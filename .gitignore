@@ -1,0 +1,18 @@
+# Go build
+/bin/
+*.test
+*.out
+coverage.*
+
+# Env — .env.example vẫn được track
+.env
+.env.*
+!.env.example
+
+# Log diff của shadow proxy (golden file thì CÓ track)
+/test/shadow/diffs/
+/test/shadow/*.jsonl
+
+# Editor / OS
+.DS_Store
+*.swp
