@@ -107,7 +107,7 @@ func asValidationErrors(err error, out *validator.ValidationErrors) bool {
 	return errors.As(err, out)
 }
 
-// Task 20 (golden capture) đã verify 2 nguồn cho các chuỗi dưới đây — KHÔNG
+// Task 20 (golden capture) đã verify 2 nguồn cho 5 chuỗi dưới đây — KHÔNG
 // còn là phỏng đoán chưa kiểm chứng:
 //
 //  1. Đối chiếu trực tiếp với source class-validator (node_modules/
@@ -120,25 +120,67 @@ func asValidationErrors(err error, out *validator.ValidationErrors) bool {
 //     email↔IsEmail ("$property must be an email"). Đây LÀ format đúng cho
 //     trường hợp KHÔNG override message.
 //  2. Golden capture thật (test/golden/responses/validation-*.json) cho
-//     thấy MỌI DTO hiện có trong NestJS (RegisterDto/LoginDto,
-//     AddCartItemDto, ...) đều override message bằng chuỗi tiếng Việt tuỳ
-//     biến qua { message: '...' } — vd. RegisterDto.email dùng
+//     thấy RegisterDto/LoginDto (auth/login — DTO duy nhất capture được vì
+//     đây là endpoint @Public() duy nhất có cả required-field và bad-format
+//     path) override message bằng chuỗi tiếng Việt tuỳ biến qua
+//     { message: '...' } — vd. RegisterDto.email dùng
 //     @IsNotEmpty({message:'Email không được để trống'}) và
 //     @IsEmail({},{message:'Email không hợp lệ'}). Golden
 //     validation-missing-required.json / validation-bad-format.json chụp
 //     đúng 2 chuỗi này, KHÁC với format ở (1) — xem task-20-report.md.
 //
-// Kết luận: describe() không sai ở CÔNG THỨC (khớp default template của
-// class-validator), nhưng KHÔNG CÓ CƠ CHẾ mang message tuỳ biến theo field —
-// nên với các DTO thật hiện có, nhánh required/uuid4/min/max/email dưới đây
-// gần như KHÔNG BAO GIỜ là chuỗi user thấy trong response NestJS thật. Khi
-// một task sau port DTO thật sang Go, field đó cần validate:"..." KÈM chuỗi
-// message tuỳ biến lấy từ chính DTO NestJS (decorator theo field), không thể
-// suy ra chỉ từ tên validation tag như hàm này làm. Nhánh "unknown field"
-// (unknownFieldName() ở trên, không phải hàm này) KHÔNG có vấn đề này —
-// message "property X should not exist" do ValidationPipe cấp toàn cục, hiện
-// diện GIỐNG NHAU trên mọi DTO, và đã được golden validation-key-la.json xác
-// nhận khớp nguyên văn.
+// SỬA LẠI (R-37, review sau khi báo cáo Task 20 nộp lần đầu): kết luận ban
+// đầu — "MỌI DTO NestJS hiện có đều override message, nên nhánh dưới đây
+// gần như không bao giờ là chuỗi user thấy" — là SAI khi khái quát hoá từ
+// 2 DTO đã xem (RegisterDto/LoginDto, AddCartItemDto) ra toàn bộ hệ thống.
+// Đếm lại trên toàn bộ backend NestJS (không phải chỉ 2 DTO nói trên):
+//
+//	$ find src -iname '*.dto.ts' | wc -l                              → 65 file
+//	$ find src -iname '*.dto.ts' | xargs grep -L 'message:' | wc -l   → 41 file KHÔNG có bất kỳ
+//	                                                                     override nào
+//	  Trong 41 file đó, 31 file có ít nhất 1 decorator ràng buộc thật
+//	  (IsString/IsInt/IsUUID/Min/Max/... — không tính riêng IsOptional,
+//	  vốn không tự sinh message) — nghĩa là 31/65 DTO (~48%) hoàn toàn
+//	  KHÔNG override, và default message của class-validator CHÍNH LÀ
+//	  chuỗi client nhận được cho các DTO đó.
+//
+// Ví dụ cụ thể, cao-stakes nhất: src/modules/flash-sale/dto/
+// place-flash-sale-order.dto.ts — body của POST
+// /flash-sale/campaigns/:id/purchase (mua hàng flash-sale, endpoint traffic
+// cao nhất hệ thống) — dùng @IsUUID('all'), @IsInt(), @Min(1), @Max(100)
+// và KHÔNG có { message: ... } nào. Với DTO này, "$property must be a
+// UUID"/"$property must not be less than $constraint1" v.v. (nhánh
+// uuid4/min/max dưới đây) CHÍNH LÀ msg thật NestJS trả, không phải trường
+// hợp hiếm.
+//
+// Kết luận ĐÚNG: override message tuỳ theo TỪNG DTO, không phải hành vi
+// toàn cục. describe() không sai ở CÔNG THỨC cho 5 tag nó đã model (khớp
+// default template của class-validator) — và nhánh fallback (không override)
+// này LÀ LOAD-BEARING cho gần một nửa số DTO thật, không phải một trường hợp
+// biên có thể bỏ qua. Khi port DTO thật sang Go, phải kiểm TỪNG field xem
+// NestJS có override message hay không (đọc DTO gốc) trước khi giả định
+// dùng được default template dưới đây.
+//
+// Nhánh "unknown field" (unknownFieldName() ở trên, không phải hàm này)
+// không có vấn đề "override theo DTO" này — message "property X should not
+// exist" do ValidationPipe cấp toàn cục (forbidNonWhitelisted), giống nhau
+// trên mọi DTO, và đã được golden validation-key-la.json xác nhận khớp
+// nguyên văn.
+//
+// R-38 — KHOẢNG TRỐNG CÒN LẠI, CỐ Ý CHƯA LẤP: describe() chỉ model 5 tag
+// (required/uuid4/min/max/email). 31 DTO không-override liệt kê ở trên còn
+// dùng nhiều tag khác nữa, ít nhất: MinLength, MaxLength, IsInt, IsIn,
+// IsUrl, Length, ArrayMaxSize (ngoài ra còn IsString/IsBoolean/IsEnum/
+// IsArray/IsDateString/IsNumberString/Matches/ValidateNested — chưa model
+// tag nào trong số này). Các tag đó có default template KHÁC HẲN 5 tag đã
+// model — vd. MinLength không dùng lại template số của "min" ở dưới, mà là
+// một câu riêng cho độ dài chuỗi. KHÔNG thêm switch-case cho các tag này ở
+// đây chỉ bằng cách đọc source class-validator hoặc tài liệu: đó CHÍNH LÀ
+// kiểu suy luận-không-golden mà Task 20 tồn tại để sửa, chỉ là làm lại ở một
+// tầng khác (tag khác thay vì DTO khác). Đóng từng tag một, CHỈ khi một task
+// sau port một DTO thật dùng tag đó VÀ chụp được golden xác nhận đúng chuỗi
+// cho field cụ thể đó — không lấy sẵn từ tài liệu/source rồi "giúp" điền vào
+// đây trước.
 func describe(fe validator.FieldError) string {
 	field := fe.Field()
 	switch fe.Tag() {
