@@ -6,12 +6,35 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
 )
 
-var validate = validator.New(validator.WithRequiredStructEnabled())
+var validate = newValidator()
+
+func newValidator() *validator.Validate {
+	v := validator.New(validator.WithRequiredStructEnabled())
+
+	// class-validator (NestJS) báo tên property phía client gửi lên (JSON), không
+	// phải tên field Go. Không đăng ký hàm này, fe.Field() trả về tên field Go
+	// (vd. "SkuID" thay vì "skuId") — sai hợp đồng, vì frontend hiển thị `msg`
+	// nguyên văn cho người dùng, những người chỉ biết payload JSON của họ.
+	//
+	// Trả "" khi field không có json tag hoặc bị đánh dấu json:"-": validator sẽ
+	// tự rơi về tên field Go (xem cache.go: customName chỉ bị ghi đè khi
+	// len(name) > 0, vì omitBlankFieldNames không được bật) — không có chuyện
+	// thông báo bị mất tên hay có tiền tố rỗng.
+	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
+		name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
+		if name == "-" {
+			return ""
+		}
+		return name
+	})
+	return v
+}
 
 // validationErr mang thông báo đã định dạng sẵn; StatusFor dịch nó thành 400.
 //
@@ -57,6 +80,11 @@ func DecodeStrict[T any](r *http.Request) (T, error) {
 	return dst, nil
 }
 
+// unknownFieldName trích tên field từ chuỗi lỗi của encoding/json bằng cách tìm
+// dấu " đóng đầu tiên sau tiền tố. Nếu tên key JSON gốc chứa dấu " đã escape,
+// việc quét dừng sớm và tên lấy được sẽ bị cắt cụt — kết quả vẫn là 400 an
+// toàn, chỉ là tên trong thông báo bị garbled. Đã cân nhắc, chấp nhận đánh đổi
+// này thay vì viết một parser phức tạp hơn cho một trường hợp biên hiếm gặp.
 func unknownFieldName(err error) (string, bool) {
 	const p = `json: unknown field "`
 	s := err.Error()
