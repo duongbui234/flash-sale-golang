@@ -35,8 +35,16 @@ func TestDecodeStrict_ThieuField_400(t *testing.T) {
 	if err == nil {
 		t.Fatal("mong đợi lỗi khi thiếu field required")
 	}
-	if status, _ := StatusFor(err); status != 400 {
+	status, msg := StatusFor(err)
+	if status != 400 {
 		t.Errorf("status = %d, muốn 400", status)
+	}
+	// Phải là tên property JSON phía client gửi ("skuId"), KHÔNG phải tên
+	// field Go ("SkuID") — class-validator báo tên client biết, không phải
+	// tên nội bộ struct Go. So khớp toàn bộ chuỗi, không chỉ substring tên
+	// field, để không bỏ lọt nếu phần câu chữ xung quanh trôi lệch sau này.
+	if msg != "skuId should not be empty" {
+		t.Errorf("msg = %q, muốn %q", msg, "skuId should not be empty")
 	}
 }
 
