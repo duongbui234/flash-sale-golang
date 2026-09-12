@@ -2,18 +2,31 @@
 package obs
 
 import (
-	"bytes"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
-	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
-	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
+
+// noRouteLabel gắn nhãn "route" khi chi KHÔNG match được route nào cho
+// request — 404 (path không khớp bất kỳ route nào) LẪN 405 (path khớp
+// nhưng sai method, vd GET-only route nhận POST). Đã verify bằng đọc chi
+// v5.3.2 tree.go (node.FindRoute chỉ append vào rctx.RoutePatterns khi tìm
+// được leaf CÓ handler cho đúng method — không tìm thấy leaf, hoặc thấy
+// leaf nhưng sai method, cả hai đều không append gì) VÀ bằng test thực
+// nghiệm (TestMiddleware_KhongMatchDungSentinelKhongPhaiURL): rctx.RoutePattern()
+// rỗng chính xác ở 404/405, KHÔNG BAO GIỜ rỗng cho một route đã match thật.
+//
+// Đây là traffic nguy hiểm nhất cho cardinality: bot/scanner dò URL ngẫu
+// nhiên trên API công khai, mỗi lần dò một path khác nhau — fallback về
+// r.URL.Path (như bản đầu) đẻ ra một label value mới cho MỖI LẦN DÒ, đúng
+// vấn đề mà route pattern label vốn được viết ra để chặn.
+const noRouteLabel = "-unmatched-"
 
 type Obs struct {
 	reg      *prometheus.Registry
@@ -85,8 +98,11 @@ func (o *Obs) Middleware() func(http.Handler) http.Handler {
 			// một con trỏ mà r.Context() thấy ở đây. Dùng route pattern
 			// ("/products/{id}") thay vì URL thật ("/products/7c9e...") —
 			// nếu không mỗi id sẽ là một label value và cardinality
-			// Prometheus nổ theo số bản ghi trong DB.
-			route := r.URL.Path
+			// Prometheus nổ theo số bản ghi trong DB. Rỗng nghĩa là KHÔNG
+			// match được route nào (404/405, xem noRouteLabel) — KHÔNG
+			// fallback về r.URL.Path, vì đó chính là traffic nguy hiểm nhất
+			// cho cardinality (bot dò URL ngẫu nhiên).
+			route := noRouteLabel
 			if rp := routePattern(r); rp != "" {
 				route = rp
 			}
@@ -98,28 +114,22 @@ func (o *Obs) Middleware() func(http.Handler) http.Handler {
 	}
 }
 
-// Handler phục vụ /api/v1/metrics: trả text/plain THÔ qua httpx.WriteRaw,
-// không bọc envelope JSON — Prometheus không parse được envelope. Bên
-// NestJS việc này do @SkipResponseTransform() lo; ở Go, handler tự viết
-// thân response bằng tay thay vì gọi httpx.WriteOK/WriteErr.
+// Handler phục vụ /api/v1/metrics: promhttp.HandlerFor ghi text/plain THÔ
+// thẳng vào w, không bọc envelope JSON — Prometheus không parse được
+// envelope. Bên NestJS việc này do @SkipResponseTransform() lo.
+//
+// R-27: KHÔNG tự tay Gather()+expfmt.Encode() rồi ghi qua httpx.WriteRaw dù
+// brief liệt httpx.WriteRaw là interface tiêu thụ — bản tự viết tay bỏ mất
+// những gì promhttp.HandlerFor cho không: thương lượng gzip/zstd theo
+// Accept-Encoding (Prometheus thật luôn gửi header này khi scrape),
+// thương lượng OpenMetrics/protobuf, metric tự đo lỗi
+// promhttp_metric_handler_errors_total, lọc theo name[], và tham số
+// "; escaping=<scheme>" trong Content-Type mà expfmt.Negotiate luôn thêm.
+// "Chưa ai gọi httpx.WriteRaw" là lý do YAGNI, không phải lý do viết lại hạ
+// tầng scrape-critical — WriteRaw vẫn còn nguyên cho webhook (đúng nơi doc
+// comment của nó chỉ tới), chỉ là /metrics không phải là first caller.
 func (o *Obs) Handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mfs, err := o.reg.Gather()
-		if err != nil {
-			httpx.WriteRaw(w, http.StatusInternalServerError, []byte(err.Error()), "text/plain; charset=utf-8")
-			return
-		}
-		format := expfmt.NewFormat(expfmt.TypeTextPlain)
-		var buf bytes.Buffer
-		enc := expfmt.NewEncoder(&buf, format)
-		for _, mf := range mfs {
-			if err := enc.Encode(mf); err != nil {
-				httpx.WriteRaw(w, http.StatusInternalServerError, []byte(err.Error()), "text/plain; charset=utf-8")
-				return
-			}
-		}
-		httpx.WriteRaw(w, http.StatusOK, buf.Bytes(), string(format))
-	})
+	return promhttp.HandlerFor(o.reg, promhttp.HandlerOpts{Registry: o.reg})
 }
 
 // Registry trả về registry riêng của Obs — dùng khi cần đăng ký thêm metric
