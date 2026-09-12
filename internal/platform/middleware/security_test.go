@@ -6,11 +6,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 )
 
-// Header bảo mật của Go phải khớp helmet của NestJS. Golden chụp từ Nest đang
-// chạy (xem scripts/probe/p8-security-headers-capture.mjs) — KHÔNG sửa golden
-// cho khớp code, sửa code cho khớp golden.
+// Header bảo mật của Go phải khớp helmet+CORS của NestJS. Golden chụp từ Nest
+// đang chạy (xem scripts/probe/p8-security-headers-capture.mjs) — KHÔNG sửa
+// golden cho khớp code, sửa code cho khớp golden.
 //
 // Golden đã được commit vào repo (test/golden/headers/api-v1.json), nên một
 // khi test này chạy, file đó PHẢI tồn tại. Nếu thiếu, đó là một hồi quy thật
@@ -18,6 +20,15 @@ import (
 // bình thường cần bỏ qua êm ái. Vì vậy dùng t.Fatalf, không phải t.Skipf: một
 // golden test lặng lẽ skip là chính xác kiểu "loại trừ không giải thích" có
 // thể che giấu một khác biệt header thật.
+//
+// R-17: golden giờ gồm cả 3 header CORS (access-control-allow-origin,
+// access-control-allow-credentials, vary) — chúng tĩnh (không phụ thuộc
+// Origin của request, đã verify) nên thuộc về hợp đồng này y như các header
+// helmet khác, chỉ khác là middleware chịu trách nhiệm là CORS(), không phải
+// SecurityHeaders(). Vì vậy handler thử nghiệm bọc CẢ HAI middleware bằng
+// Apply() (xem chain.go) — bọc chỉ SecurityHeaders() một mình sẽ không bao
+// giờ khớp golden, và nới lỏng assertion để bỏ qua 3 key đó mới là hành vi
+// che giấu chênh lệch mà golden test này tồn tại để ngăn.
 func TestSecurityHeaders_KhopGoldenNestJS(t *testing.T) {
 	raw, err := os.ReadFile("../../../test/golden/headers/api-v1.json")
 	if err != nil {
@@ -31,9 +42,14 @@ func TestSecurityHeaders_KhopGoldenNestJS(t *testing.T) {
 		t.Fatal("golden rỗng — chụp lại bằng scripts/probe/p8-security-headers-capture.mjs")
 	}
 
-	h := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
+	// FrontendURL phải khớp giá trị NestJS thật đã dùng lúc chụp golden
+	// (backend/.env FRONTEND_URL=http://localhost:3000) — access-control-
+	// allow-origin trong golden là literal này.
+	cfg := &config.Config{FrontendURL: "http://localhost:3000"}
+	h := Apply([]func(http.Handler) http.Handler{SecurityHeaders, CORS(cfg)},
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/products", nil))
 

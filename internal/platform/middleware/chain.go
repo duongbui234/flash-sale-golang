@@ -11,6 +11,13 @@ import (
 // (docs/adr/001-thu-tu-middleware-chain.md). Đừng đổi thứ tự ở đây mà không
 // cập nhật ADR — frontend xử lý 401 khác 403 (401 kích hoạt /auth/refresh).
 //
+// QUY ƯỚC THỨ TỰ (bắt buộc, xem Apply()): phần tử [0] của slice trả về là
+// middleware NGOÀI CÙNG (chạy pre-code trước tiên, post-code sau cùng);
+// phần tử cuối là NGOÀI CÙNG PHÍA HANDLER (chạy pre-code cuối cùng, sát
+// handler nhất). Bất kỳ ai lắp chain này (bằng Apply() hay bất kỳ hàm nào
+// khác) PHẢI tôn trọng quy ước [0]=ngoài cùng — đảo ngược thứ tự sẽ đảo
+// ngược hệ quả 401-trước-403 mà ADR-001 đo được.
+//
 // ADR-001 chỉ đo và chốt thứ tự 5 guard phụ thuộc I/O (JwtAuth → RateLimit →
 // TokenBucket → FeatureFlag → Csrf); 5 middleware I/O-free dưới đây không
 // nằm trong phạm vi đo của ADR-001 (chúng không phải APP_GUARD của NestJS)
@@ -31,4 +38,20 @@ func Base(cfg *config.Config, logger *slog.Logger) []func(http.Handler) http.Han
 		Recover(logger),
 		AccessLog(logger),
 	}
+}
+
+// Apply bọc h bằng mws theo quy ước: mws[0] là NGOÀI CÙNG.
+//
+// Nghĩa là kết quả tương đương mws[0](mws[1](...(mws[n-1](h))...)) — mws[0]
+// chạy code-trước-khi-gọi-next đầu tiên (nhận request trước tiên) và
+// code-sau-khi-next-trả-về sau cùng (thấy response sau cùng); mws[n-1] là
+// middleware sát h nhất. Đây LÀ quy ước bắt buộc của Base() — được ép bằng
+// code (test TestApply_ThuTu_Mws0LaNgoaiCung) thay vì chỉ ghi trong comment,
+// vì đảo ngược thứ tự này đảo ngược đúng hệ quả ADR-001 đo được (401 trước
+// 403 khi thiếu cả JWT lẫn CSRF hợp lệ).
+func Apply(mws []func(http.Handler) http.Handler, h http.Handler) http.Handler {
+	for i := len(mws) - 1; i >= 0; i-- {
+		h = mws[i](h)
+	}
+	return h
 }

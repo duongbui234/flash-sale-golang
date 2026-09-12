@@ -46,21 +46,19 @@ const OUT_FILE = path.resolve(
 //                                    server tự thêm khi quản lý keep-alive;
 //                                    Go net/http quản lý keep-alive khác,
 //                                    đây không phải là header ứng dụng đặt.
-//   access-control-allow-origin,
-//   access-control-allow-credentials,
-//   vary                          — thuộc CORS middleware (cors.go /
-//                                    app.enableCors), KHÔNG thuộc
-//                                    SecurityHeaders/helmet. security_test.go
-//                                    chỉ test SecurityHeaders() một mình
-//                                    (không có CORS wrap quanh nó) nên các
-//                                    header CORS không thể có mặt trong
-//                                    golden này. (Đã verify thực nghiệm:
-//                                    header CORS xuất hiện bất kể request có
-//                                    gửi Origin khớp FRONTEND_URL hay không —
-//                                    xác nhận NestJS cấu hình
-//                                    `enableCors({ origin: FRONTEND_URL })`
-//                                    bằng string tĩnh, luôn set header này,
-//                                    không phải logic của helmet.)
+//
+// R-17 (fix sau review): access-control-allow-origin,
+// access-control-allow-credentials, vary KHÔNG còn bị loại trừ. Lý do ban đầu
+// ("thuộc CORS, không thuộc SecurityHeaders/helmet, nên không thể khớp khi
+// test chỉ gọi SecurityHeaders() một mình") là đúng về mặt kỹ thuật nhưng SAI
+// về hệ quả: reviewer chỉ ra rằng 3 header này KHÔNG phụ thuộc Origin của
+// request (verify thực nghiệm — xem bên dưới), nên chúng tĩnh y hệt các
+// security header khác và PHẢI có trong golden + được test khớp, chỉ khác là
+// middleware chịu trách nhiệm là CORS() chứ không phải SecurityHeaders() —
+// nên test giờ bọc handler bằng CẢ HAI middleware (dùng Apply(), xem
+// chain.go) thay vì chỉ SecurityHeaders(). Loại các header này khỏi golden
+// sẽ che giấu đúng loại khác biệt hành vi thật mà golden test này tồn tại để
+// bắt (xem cors.go để biết chi tiết verify + hệ quả cho strangler proxy).
 const EXCLUDE = new Set([
   'date',
   'content-length',
@@ -69,16 +67,13 @@ const EXCLUDE = new Set([
   'content-type',
   'connection',
   'keep-alive',
-  'access-control-allow-origin',
-  'access-control-allow-credentials',
-  'vary',
 ]);
 
-function get(host, port, reqPath) {
+function req(method, reqPath, headers) {
   return new Promise((resolve, reject) => {
-    const r = http.request({ host, port, path: reqPath, method: 'GET' }, (res) => {
+    const r = http.request({ host: HOST, port: PORT, path: reqPath, method, headers }, (res) => {
       res.resume();
-      res.on('end', () => resolve(res.headers));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }));
     });
     r.on('error', reject);
     r.end();
@@ -86,7 +81,7 @@ function get(host, port, reqPath) {
 }
 
 async function main() {
-  const headers = await get(HOST, PORT, REQUEST_PATH);
+  const { headers } = await req('GET', REQUEST_PATH);
 
   const kept = {};
   const excluded = {};
@@ -110,6 +105,32 @@ async function main() {
   fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });
   fs.writeFileSync(OUT_FILE, JSON.stringify(sorted, null, 2) + '\n');
   console.log(`\nĐã ghi golden: ${OUT_FILE}`);
+
+  // R-17 — không đoán preflight (OPTIONS), chụp thật để cors.go khớp NestJS.
+  // Không ghi vào golden JSON (giá trị access-control-allow-headers phụ
+  // thuộc request), chỉ in ra để đối chiếu bằng mắt + làm bằng chứng cho
+  // cors_test.go / task-8-report.md.
+  console.log('\n--- OPTIONS preflight: Origin khớp + ACRM + ACRH ---');
+  console.log(await req('OPTIONS', REQUEST_PATH, {
+    Origin: 'http://localhost:3000',
+    'Access-Control-Request-Method': 'GET',
+    'Access-Control-Request-Headers': 'content-type,authorization',
+  }));
+
+  console.log('\n--- OPTIONS preflight: KHÔNG có Origin, KHÔNG có ACRH ---');
+  console.log(await req('OPTIONS', REQUEST_PATH, {
+    'Access-Control-Request-Method': 'GET',
+  }));
+
+  console.log('\n--- OPTIONS preflight: Origin SAI (evil.example.com) ---');
+  console.log(await req('OPTIONS', REQUEST_PATH, {
+    Origin: 'http://evil.example.com',
+    'Access-Control-Request-Method': 'POST',
+    'Access-Control-Request-Headers': 'content-type',
+  }));
+
+  console.log('\n--- GET: Origin SAI (kiểm chứng access-control-allow-origin vẫn tĩnh) ---');
+  console.log(await req('GET', REQUEST_PATH, { Origin: 'http://evil.example.com' }));
 }
 
 main().catch((e) => {
