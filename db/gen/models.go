@@ -8,7 +8,9 @@ import (
 	"database/sql/driver"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/shopspring/decimal"
 )
 
 type CatalogLedgerChangeType string
@@ -945,17 +947,17 @@ func (ns NullTradingSagaStatus) Value() (driver.Value, error) {
 }
 
 type CatalogAttributeValue struct {
-	ID          pgtype.UUID
-	AttributeID pgtype.UUID
+	ID          uuid.UUID
+	AttributeID uuid.UUID
 	Value       string
 	Position    int32
 }
 
 type CatalogCategory struct {
-	ID        pgtype.UUID
+	ID        uuid.UUID
 	Name      string
 	Slug      string
-	IconUrl   pgtype.Text
+	IconUrl   *string
 	Level     int32
 	Position  int32
 	ParentID  pgtype.UUID
@@ -965,14 +967,14 @@ type CatalogCategory struct {
 }
 
 type CatalogCategoryClosure struct {
-	AncestorID   pgtype.UUID
-	DescendantID pgtype.UUID
+	AncestorID   uuid.UUID
+	DescendantID uuid.UUID
 	Depth        int32
 }
 
 type CatalogInventory struct {
-	ID                pgtype.UUID
-	SkuID             pgtype.UUID
+	ID                uuid.UUID
+	SkuID             uuid.UUID
 	TotalStock        int32
 	ReservedStock     int32
 	IsFlashSale       bool
@@ -985,30 +987,30 @@ type CatalogInventory struct {
 
 type CatalogInventoryLedger struct {
 	ID             int64
-	SkuID          pgtype.UUID
+	SkuID          uuid.UUID
 	WarehouseID    pgtype.UUID
 	ChangeType     CatalogLedgerChangeType
 	Delta          int32
 	BalanceAfter   int32
 	OrderID        pgtype.UUID
 	ActorID        string
-	Reason         pgtype.Text
+	Reason         *string
 	IdempotencyKey string
 	CreatedAt      pgtype.Timestamp
 }
 
 type CatalogProduct struct {
-	ID               pgtype.UUID
-	ShopID           pgtype.UUID
+	ID               uuid.UUID
+	ShopID           uuid.UUID
 	CategoryID       pgtype.UUID
 	Name             string
-	Description      pgtype.Text
+	Description      *string
 	Status           int32
 	Deleted          int32
 	CreatedAt        pgtype.Timestamp
 	UpdatedAt        pgtype.Timestamp
 	DeletedAt        pgtype.Timestamp
-	AvgRating        pgtype.Numeric
+	AvgRating        decimal.NullDecimal
 	RatingUpdatedAt  pgtype.Timestamp
 	ReviewCount      int32
 	StarDistribution []byte
@@ -1017,17 +1019,17 @@ type CatalogProduct struct {
 }
 
 type CatalogProductAttribute struct {
-	ID        pgtype.UUID
-	ProductID pgtype.UUID
+	ID        uuid.UUID
+	ProductID uuid.UUID
 	Name      string
 	Position  int32
 }
 
 type CatalogProductImage struct {
-	ID        pgtype.UUID
-	ProductID pgtype.UUID
+	ID        uuid.UUID
+	ProductID uuid.UUID
 	Url       string
-	Alt       pgtype.Text
+	Alt       *string
 	Position  int32
 	IsMain    bool
 	CreatedAt pgtype.Timestamp
@@ -1035,20 +1037,20 @@ type CatalogProductImage struct {
 }
 
 type CatalogProductReview struct {
-	ID            pgtype.UUID
-	ProductID     pgtype.UUID
-	OrderID       pgtype.UUID
-	OrderItemID   pgtype.UUID
-	UserID        pgtype.UUID
-	ShopID        pgtype.UUID
+	ID            uuid.UUID
+	ProductID     uuid.UUID
+	OrderID       uuid.UUID
+	OrderItemID   uuid.UUID
+	UserID        uuid.UUID
+	ShopID        uuid.UUID
 	Rating        int32
-	Comment       pgtype.Text
+	Comment       *string
 	Images        []byte
-	VideoUrl      pgtype.Text
+	VideoUrl      *string
 	Status        CatalogReviewStatus
 	IsVerified    bool
 	ProfanityHits []byte
-	SellerReply   pgtype.Text
+	SellerReply   *string
 	SellerReplyAt pgtype.Timestamp
 	HelpfulCount  int32
 	EditedAt      pgtype.Timestamp
@@ -1059,11 +1061,11 @@ type CatalogProductReview struct {
 }
 
 type CatalogProductSku struct {
-	ID            pgtype.UUID
-	ProductID     pgtype.UUID
+	ID            uuid.UUID
+	ProductID     uuid.UUID
 	Sku           string
-	Price         pgtype.Numeric
-	OriginalPrice pgtype.Numeric
+	Price         decimal.Decimal
+	OriginalPrice decimal.Decimal
 	CurrencyCode  string
 	Attributes    []byte
 	Status        int32
@@ -1071,56 +1073,56 @@ type CatalogProductSku struct {
 }
 
 type CatalogProductView struct {
-	ID             pgtype.UUID
+	ID             uuid.UUID
 	Name           string
 	Status         int32
 	Deleted        int32
-	ShopID         pgtype.UUID
+	ShopID         uuid.UUID
 	ShopName       string
 	CategoryID     pgtype.UUID
-	MinPrice       pgtype.Numeric
-	MaxPrice       pgtype.Numeric
+	MinPrice       decimal.NullDecimal
+	MaxPrice       decimal.NullDecimal
 	TotalStock     int32
 	SkuCount       int32
-	AvgRating      pgtype.Numeric
+	AvgRating      decimal.NullDecimal
 	ReviewCount    int32
 	IsFlashSale    bool
-	FlashSalePrice pgtype.Numeric
-	FlashSaleStock pgtype.Int4
+	FlashSalePrice decimal.NullDecimal
+	FlashSaleStock *int32
 	CreatedAt      pgtype.Timestamp
 	UpdatedAt      pgtype.Timestamp
 	ViewedAt       pgtype.Timestamp
 	SearchVector   interface{}
-	Slug           pgtype.Text
-	Description    pgtype.Text
-	ThumbnailUrl   pgtype.Text
+	Slug           *string
+	Description    *string
+	ThumbnailUrl   *string
 	SoldCount      int32
 	SkuAttributes  []byte
-	CategoryPath   []pgtype.UUID
+	CategoryPath   []uuid.UUID
 }
 
 type CatalogReviewReport struct {
-	ID         pgtype.UUID
-	ReviewID   pgtype.UUID
-	ReporterID pgtype.UUID
+	ID         uuid.UUID
+	ReviewID   uuid.UUID
+	ReporterID uuid.UUID
 	Reason     string
-	Detail     pgtype.Text
+	Detail     *string
 	CreatedAt  pgtype.Timestamp
 }
 
 type CatalogReviewVote struct {
-	ID        pgtype.UUID
-	ReviewID  pgtype.UUID
-	UserID    pgtype.UUID
+	ID        uuid.UUID
+	ReviewID  uuid.UUID
+	UserID    uuid.UUID
 	CreatedAt pgtype.Timestamp
 }
 
 type CatalogShop struct {
-	ID          pgtype.UUID
-	OwnerID     pgtype.UUID
+	ID          uuid.UUID
+	OwnerID     uuid.UUID
 	Name        string
-	Description pgtype.Text
-	LogoUrl     pgtype.Text
+	Description *string
+	LogoUrl     *string
 	Status      int32
 	Deleted     int32
 	CreatedAt   pgtype.Timestamp
@@ -1130,7 +1132,7 @@ type CatalogShop struct {
 type IamPermission struct {
 	ID          int32
 	Key         string
-	Description pgtype.Text
+	Description *string
 	CreatedAt   pgtype.Timestamp
 }
 
@@ -1142,13 +1144,13 @@ type IamRolePermission struct {
 }
 
 type IamSellerApplication struct {
-	ID           pgtype.UUID
-	UserID       pgtype.UUID
+	ID           uuid.UUID
+	UserID       uuid.UUID
 	ShopName     string
-	Description  pgtype.Text
-	TaxCode      pgtype.Text
+	Description  *string
+	TaxCode      *string
 	Status       IamApplicationStatus
-	RejectReason pgtype.Text
+	RejectReason *string
 	ReviewedBy   pgtype.UUID
 	ReviewedAt   pgtype.Timestamp
 	CreatedAt    pgtype.Timestamp
@@ -1156,12 +1158,12 @@ type IamSellerApplication struct {
 }
 
 type IamUser struct {
-	ID        pgtype.UUID
+	ID        uuid.UUID
 	Email     string
 	Password  string
-	Name      pgtype.Text
-	Phone     pgtype.Text
-	Avatar    pgtype.Text
+	Name      *string
+	Phone     *string
+	Avatar    *string
 	Role      IamRole
 	Status    int32
 	Deleted   int32
@@ -1170,9 +1172,9 @@ type IamUser struct {
 }
 
 type MarketingCampaign struct {
-	ID          pgtype.UUID
+	ID          uuid.UUID
 	Name        string
-	Description pgtype.Text
+	Description *string
 	StartDate   pgtype.Timestamp
 	EndDate     pgtype.Timestamp
 	IsActive    bool
@@ -1180,13 +1182,13 @@ type MarketingCampaign struct {
 }
 
 type MarketingCoupon struct {
-	ID            pgtype.UUID
-	CampaignID    pgtype.UUID
+	ID            uuid.UUID
+	CampaignID    uuid.UUID
 	Code          string
 	Type          MarketingDiscountType
-	DiscountValue pgtype.Numeric
-	MinOrderValue pgtype.Numeric
-	MaxDiscount   pgtype.Numeric
+	DiscountValue decimal.Decimal
+	MinOrderValue decimal.NullDecimal
+	MaxDiscount   decimal.NullDecimal
 	UsageLimit    int32
 	UsageCount    int32
 	CreatedAt     pgtype.Timestamp
@@ -1200,7 +1202,7 @@ type MarketingCoupon struct {
 }
 
 type MarketingFlashSaleCampaign struct {
-	ID              pgtype.UUID
+	ID              uuid.UUID
 	Name            string
 	Slug            string
 	StartTime       pgtype.Timestamp
@@ -1215,10 +1217,10 @@ type MarketingFlashSaleCampaign struct {
 }
 
 type MarketingFlashSaleItem struct {
-	ID             pgtype.UUID
-	CampaignID     pgtype.UUID
-	SkuID          pgtype.UUID
-	FlashSalePrice pgtype.Numeric
+	ID             uuid.UUID
+	CampaignID     uuid.UUID
+	SkuID          uuid.UUID
+	FlashSalePrice decimal.Decimal
 	AllocatedStock int32
 	SoldCount      int32
 	CreatedAt      pgtype.Timestamp
@@ -1226,20 +1228,20 @@ type MarketingFlashSaleItem struct {
 }
 
 type MarketingPaymentDiscount struct {
-	ID             pgtype.UUID
-	GroupID        pgtype.UUID
-	CouponID       pgtype.UUID
+	ID             uuid.UUID
+	GroupID        uuid.UUID
+	CouponID       uuid.UUID
 	CouponCode     string
 	CouponKind     MarketingCouponKind
 	ShopID         pgtype.UUID
-	DiscountAmount pgtype.Numeric
+	DiscountAmount decimal.Decimal
 	CreatedAt      pgtype.Timestamp
 }
 
 type MarketingVoucherWallet struct {
-	ID           pgtype.UUID
-	UserID       pgtype.UUID
-	CouponID     pgtype.UUID
+	ID           uuid.UUID
+	UserID       uuid.UUID
+	CouponID     uuid.UUID
 	ClaimedAt    pgtype.Timestamp
 	UsedAt       pgtype.Timestamp
 	OrderGroupID pgtype.UUID
@@ -1247,27 +1249,27 @@ type MarketingVoucherWallet struct {
 }
 
 type PlatformAuditLog struct {
-	ID            pgtype.UUID
+	ID            uuid.UUID
 	UserID        pgtype.UUID
 	Action        string
 	EntityType    string
 	EntityID      string
 	OldValue      []byte
 	NewValue      []byte
-	IpAddress     pgtype.Text
-	UserAgent     pgtype.Text
-	CorrelationID pgtype.Text
+	IpAddress     *string
+	UserAgent     *string
+	CorrelationID *string
 	CreatedAt     pgtype.Timestamp
 }
 
 type PlatformEmailDeliveryLog struct {
-	ID             pgtype.UUID
+	ID             uuid.UUID
 	NotificationID pgtype.UUID
 	ToEmail        string
 	Subject        string
 	Status         string
-	ProviderID     pgtype.Text
-	ErrorMessage   pgtype.Text
+	ProviderID     *string
+	ErrorMessage   *string
 	Attempts       int32
 	CreatedAt      pgtype.Timestamp
 	UpdatedAt      pgtype.Timestamp
@@ -1275,9 +1277,9 @@ type PlatformEmailDeliveryLog struct {
 
 // Feature flag definitions — PG source of truth, Redis cache layer
 type PlatformFeatureFlag struct {
-	ID                pgtype.UUID
+	ID                uuid.UUID
 	Name              string
-	Description       pgtype.Text
+	Description       *string
 	Enabled           bool
 	RolloutPercentage int32
 	AllowedUserIds    []string
@@ -1289,12 +1291,12 @@ type PlatformFeatureFlag struct {
 	Version     int32
 	CreatedAt   pgtype.Timestamp
 	UpdatedAt   pgtype.Timestamp
-	CreatedByID pgtype.UUID
-	UpdatedByID pgtype.UUID
+	CreatedByID uuid.UUID
+	UpdatedByID uuid.UUID
 }
 
 type PlatformFileObject struct {
-	ID           pgtype.UUID
+	ID           uuid.UUID
 	Checksum     string
 	Bucket       string
 	Folder       string
@@ -1310,11 +1312,11 @@ type PlatformFileObject struct {
 }
 
 type PlatformFileReference struct {
-	ID         pgtype.UUID
-	FileID     pgtype.UUID
+	ID         uuid.UUID
+	FileID     uuid.UUID
 	EntityType int32
 	EntityID   string
-	UploadedBy pgtype.UUID
+	UploadedBy uuid.UUID
 	DeletedBy  pgtype.UUID
 	Deleted    int32
 	CreatedAt  pgtype.Timestamp
@@ -1323,12 +1325,12 @@ type PlatformFileReference struct {
 
 type PlatformIdempotencyKey struct {
 	Key          string
-	UserID       pgtype.UUID
+	UserID       uuid.UUID
 	Endpoint     string
 	Method       string
 	RequestHash  []byte
 	Status       PlatformIdempotencyStatus
-	StatusCode   pgtype.Int4
+	StatusCode   *int32
 	ResponseBody []byte
 	LockedAt     pgtype.Timestamp
 	CompletedAt  pgtype.Timestamp
@@ -1337,8 +1339,8 @@ type PlatformIdempotencyKey struct {
 }
 
 type PlatformNotification struct {
-	ID        pgtype.UUID
-	UserID    pgtype.UUID
+	ID        uuid.UUID
+	UserID    uuid.UUID
 	Type      PlatformNotificationType
 	Title     string
 	Body      string
@@ -1350,7 +1352,7 @@ type PlatformNotification struct {
 }
 
 type PlatformNotificationPreference struct {
-	UserID    pgtype.UUID
+	UserID    uuid.UUID
 	Type      PlatformNotificationType
 	Channel   PlatformNotificationChannel
 	Enabled   bool
@@ -1367,7 +1369,7 @@ type PlatformOutboxEvent struct {
 	Status        PlatformOutboxStatus
 	RetryCount    int32
 	MaxRetries    int32
-	LastError     pgtype.Text
+	LastError     *string
 	NextRetryAt   pgtype.Timestamp
 	PublishedAt   pgtype.Timestamp
 	CreatedAt     pgtype.Timestamp
@@ -1380,45 +1382,45 @@ type PlatformProcessedEvent struct {
 }
 
 type SearchSearchLog struct {
-	ID               pgtype.UUID
+	ID               uuid.UUID
 	UserID           pgtype.UUID
-	SessionID        pgtype.Text
+	SessionID        *string
 	Query            string
-	FiltersHash      pgtype.Text
+	FiltersHash      *string
 	ResultCount      int32
 	ClickedProductID pgtype.UUID
-	Source           pgtype.Text
+	Source           *string
 	CreatedAt        pgtype.Timestamp
 }
 
 type SearchSearchLog202605 struct {
-	ID               pgtype.UUID
+	ID               uuid.UUID
 	UserID           pgtype.UUID
-	SessionID        pgtype.Text
+	SessionID        *string
 	Query            string
-	FiltersHash      pgtype.Text
+	FiltersHash      *string
 	ResultCount      int32
 	ClickedProductID pgtype.UUID
-	Source           pgtype.Text
+	Source           *string
 	CreatedAt        pgtype.Timestamp
 }
 
 type SearchSearchLog202606 struct {
-	ID               pgtype.UUID
+	ID               uuid.UUID
 	UserID           pgtype.UUID
-	SessionID        pgtype.Text
+	SessionID        *string
 	Query            string
-	FiltersHash      pgtype.Text
+	FiltersHash      *string
 	ResultCount      int32
 	ClickedProductID pgtype.UUID
-	Source           pgtype.Text
+	Source           *string
 	CreatedAt        pgtype.Timestamp
 }
 
 type TradingCart struct {
-	ID        pgtype.UUID
+	ID        uuid.UUID
 	UserID    pgtype.UUID
-	SessionID pgtype.Text
+	SessionID *string
 	Status    TradingCartStatus
 	ExpiresAt pgtype.Timestamp
 	CreatedAt pgtype.Timestamp
@@ -1426,14 +1428,14 @@ type TradingCart struct {
 }
 
 type TradingCartItem struct {
-	ID         pgtype.UUID
-	CartID     pgtype.UUID
-	ShopID     pgtype.UUID
-	ShopName   pgtype.Text
-	SkuID      pgtype.UUID
+	ID         uuid.UUID
+	CartID     uuid.UUID
+	ShopID     uuid.UUID
+	ShopName   *string
+	SkuID      uuid.UUID
 	SkuInfo    []byte
-	ProductImg pgtype.Text
-	Price      pgtype.Numeric
+	ProductImg *string
+	Price      decimal.Decimal
 	Quantity   int32
 	IsSelected bool
 	Version    int32
@@ -1442,21 +1444,21 @@ type TradingCartItem struct {
 }
 
 type TradingOrder struct {
-	ID              pgtype.UUID
+	ID              uuid.UUID
 	OrderNumber     string
 	GroupID         pgtype.UUID
 	UserID          pgtype.UUID
-	ShopID          pgtype.UUID
+	ShopID          uuid.UUID
 	ShopName        string
-	SubTotal        pgtype.Numeric
-	ShippingFee     pgtype.Numeric
-	Discount        pgtype.Numeric
-	TotalPrice      pgtype.Numeric
+	SubTotal        decimal.Decimal
+	ShippingFee     decimal.Decimal
+	Discount        decimal.Decimal
+	TotalPrice      decimal.Decimal
 	CurrencyCode    string
 	ShippingAddress []byte
 	Status          TradingOrderStatus
-	AppliedCoupon   pgtype.Text
-	IdempotencyKey  pgtype.Text
+	AppliedCoupon   *string
+	IdempotencyKey  *string
 	Version         int32
 	CreatedAt       pgtype.Timestamp
 	UpdatedAt       pgtype.Timestamp
@@ -1464,88 +1466,88 @@ type TradingOrder struct {
 }
 
 type TradingOrderItem struct {
-	ID         pgtype.UUID
-	OrderID    pgtype.UUID
-	SkuID      pgtype.UUID
+	ID         uuid.UUID
+	OrderID    uuid.UUID
+	SkuID      uuid.UUID
 	SkuInfo    []byte
-	ProductImg pgtype.Text
-	Price      pgtype.Numeric
+	ProductImg *string
+	Price      decimal.Decimal
 	Quantity   int32
 }
 
 type TradingOrderStatusHistory struct {
-	ID         pgtype.UUID
-	OrderID    pgtype.UUID
+	ID         uuid.UUID
+	OrderID    uuid.UUID
 	FromStatus TradingOrderStatus
 	ToStatus   TradingOrderStatus
-	Reason     pgtype.Text
+	Reason     *string
 	ChangedBy  string
 	Metadata   []byte
 	CreatedAt  pgtype.Timestamp
 }
 
 type TradingPayment struct {
-	ID             pgtype.UUID
-	GroupID        pgtype.UUID
+	ID             uuid.UUID
+	GroupID        uuid.UUID
 	UserID         pgtype.UUID
-	Amount         pgtype.Numeric
-	RefundedAmount pgtype.Numeric
+	Amount         decimal.Decimal
+	RefundedAmount decimal.Decimal
 	CurrencyCode   string
 	Provider       TradingPaymentProvider
-	ProviderTxnID  pgtype.Text
+	ProviderTxnID  *string
 	Status         TradingPaymentStatus
 	PaidAt         pgtype.Timestamp
 	ExpiredAt      pgtype.Timestamp
 	FailedAt       pgtype.Timestamp
 	RefundedAt     pgtype.Timestamp
 	Metadata       []byte
-	FailureCode    pgtype.Text
+	FailureCode    *string
 	Version        int32
 	CreatedAt      pgtype.Timestamp
 	UpdatedAt      pgtype.Timestamp
 }
 
 type TradingPaymentTransaction struct {
-	ID           pgtype.UUID
-	PaymentID    pgtype.UUID
+	ID           uuid.UUID
+	PaymentID    uuid.UUID
 	Type         TradingPaymentTransactionType
 	Status       TradingPaymentTransactionStatus
-	Amount       pgtype.Numeric
-	ProviderRef  pgtype.Text
-	ProviderCode pgtype.Text
-	ErrorMessage pgtype.Text
+	Amount       decimal.Decimal
+	ProviderRef  *string
+	ProviderCode *string
+	ErrorMessage *string
 	RawRequest   []byte
 	RawResponse  []byte
 	CreatedAt    pgtype.Timestamp
 }
 
 type TradingRefundRequest struct {
-	ID               pgtype.UUID
-	OrderID          pgtype.UUID
-	UserID           pgtype.UUID
+	ID               uuid.UUID
+	OrderID          uuid.UUID
+	UserID           uuid.UUID
 	ReasonCode       TradingRefundReasonCode
 	ReasonText       string
 	EvidenceUrls     []string
 	Status           TradingRefundRequestStatus
-	AdminNote        pgtype.Text
+	AdminNote        *string
 	AdminUserID      pgtype.UUID
 	PaymentID        pgtype.UUID
-	RefundedAmount   pgtype.Numeric
-	ProviderRefundID pgtype.Text
+	RefundedAmount   decimal.NullDecimal
+	ProviderRefundID *string
 	CreatedAt        pgtype.Timestamp
 	ProcessedAt      pgtype.Timestamp
 }
 
 type TradingSagaState struct {
-	ID               pgtype.UUID
+	ID               uuid.UUID
 	SagaType         string
-	AggregateID      pgtype.UUID
+	AggregateID      uuid.UUID
 	CurrentStep      string
 	Payload          []byte
 	Status           TradingSagaStatus
 	CompletedSteps   []string
 	CompensationsRun []string
-	LastError        pgtype.Text
+	LastError        *string
 	StartedAt        pgtype.Timestamp
 	CompletedAt      pgtype.Timestamp
 	UpdatedAt        pgtype.Timestamp

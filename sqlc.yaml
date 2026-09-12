@@ -8,4 +8,15 @@ sql:
         package: db
         out: db/gen
         sql_package: pgx/v5
+        # PgBouncer transaction mode không giữ prepared statement giữa các tx.
         emit_prepared_queries: false
+        emit_pointers_for_null_types: true
+        overrides:
+          # Tiền: NUMERIC(19,4) → shopspring/decimal, KHÔNG BAO GIỜ float.
+          - db_type: "pg_catalog.numeric"
+            go_type: "github.com/shopspring/decimal.Decimal"
+          - db_type: "pg_catalog.numeric"
+            nullable: true
+            go_type: "github.com/shopspring/decimal.NullDecimal"
+          - db_type: "uuid"
+            go_type: "github.com/google/uuid.UUID"
