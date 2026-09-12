@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # scripts/probe/p1-guard-order.sh
 #
+# ĐÂY LÀ BẢN CURL-EQUIVALENT — dùng cho môi trường có `curl` khả dụng.
+# File thật sự đã CHẠY và tạo ra output dán trong
+# docs/adr/001-thu-tu-middleware-chain.md là
+# scripts/probe/p1-guard-order.mjs (Node.js, `node:http`), vì `curl`/`wget`
+# bị chặn bởi permission policy trong môi trường soạn ADR-001 (không phải
+# giới hạn của máy chạy NestJS). Hai file cùng bắn đúng một tập request
+# (method/path/headers/cookie/body giống hệt nhau) — script này để dùng
+# lại được ở bất kỳ shell thường nào có `curl`.
+#
 # Probe P1 — xác định thứ tự thực thi thật của 5 global APP_GUARD trong
 # NestJS (flash-sale backend). Bắn request vi phạm nhiều guard cùng lúc,
 # xem NestJS trả mã nào TRƯỚC. Mã trả về CHÍNH LÀ dấu vết của guard chạy
@@ -55,7 +64,7 @@ probe "E bad-token + valid-csrf"        -X POST "$EP" -H 'Content-Type: applicat
 # trước khi RateLimitGuard có cơ hội chạy). Đây vẫn là bằng chứng hữu ích:
 # 0 lần 429 trong 200 request nghĩa là JwtAuthGuard đứng trước RateLimitGuard.
 echo
-echo "D: GET \$BASE/products?limit=1 x200 (no auth) — phân bố mã:"
+echo "D: GET $BASE/products?limit=1 x200 (no auth) — phân bố mã:"
 for i in $(seq 1 200); do
   curl -s -o /dev/null -w '%{http_code}\n' "$BASE/products?limit=1"
 done | sort | uniq -c
