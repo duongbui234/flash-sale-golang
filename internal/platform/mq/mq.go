@@ -5,6 +5,7 @@ package mq
 
 import (
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -13,18 +14,38 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 )
 
-// reconnectInterval là khoảng chờ giữa các lần thử dial lại sau khi mất kết nối.
-const reconnectInterval = 2 * time.Second
+// defaultReconnectInterval là khoảng chờ giữa các lần thử dial lại sau khi
+// mất kết nối, dùng khi tạo Conn qua New(). Test set thẳng field
+// Conn.reconnectInterval (qua struct literal cùng package) để rút ngắn thời
+// gian chạy — KHÔNG dùng biến toàn cục dùng chung, vì một goroutine
+// supervise() còn sót lại từ test trước có thể đang đọc nó đúng lúc test
+// sau ghi đè, gây data race giữa các test hoàn toàn không liên quan.
+const defaultReconnectInterval = 2 * time.Second
+
+// amqpConn là tập con hành vi của *amqp.Connection mà package này cần.
+// Tách ra thành interface để test tiêm được một connection giả (không cần
+// broker thật) cho goroutine supervise() — *amqp.Connection thoả interface
+// này một cách tự nhiên, không cần thay đổi gì ở phía thư viện.
+type amqpConn interface {
+	NotifyClose(receiver chan *amqp.Error) chan *amqp.Error
+	Close() error
+}
 
 // Conn giữ một connection AMQP và tự nối lại ở nền. SP0 chỉ cần biết
 // "đang nối được hay không" cho /health/ready — khớp RabbitMqHealthIndicator
 // của NestJS (health/rabbitmq.health.ts) vốn đọc cờ AmqpConnection.connected,
 // KHÔNG round-trip broker.
 type Conn struct {
-	url       string
-	conn      atomic.Pointer[amqp.Connection]
+	url               string
+	dialFunc          func(url string) (amqpConn, error) // ghi đè trong test bằng dialer giả
+	reconnectInterval time.Duration                      // ghi đè trong test để chạy nhanh; New() luôn dùng defaultReconnectInterval
+
+	mu   sync.Mutex // bảo vệ conn — chỉ tráo con trỏ, không phải network I/O
+	conn amqpConn
+
 	connected atomic.Bool
 	stop      chan struct{}
+	stopOnce  sync.Once // Close() gọi nhiều lần không được close(stop) hai lần
 }
 
 // New dial tới RabbitMQ một lần (fail-fast lúc boot — lỗi thì không khởi
@@ -32,7 +53,12 @@ type Conn struct {
 func New(c *config.Config) (*Conn, error) {
 	url := fmt.Sprintf("amqp://%s:%s@%s:%d",
 		c.RabbitMQUser, c.RabbitMQPass, c.RabbitMQHost, c.RabbitMQPort)
-	m := &Conn{url: url, stop: make(chan struct{})}
+	m := &Conn{
+		url:               url,
+		dialFunc:          dialAMQP,
+		reconnectInterval: defaultReconnectInterval,
+		stop:              make(chan struct{}),
+	}
 	if err := m.dial(); err != nil {
 		return nil, err
 	}
@@ -40,17 +66,35 @@ func New(c *config.Config) (*Conn, error) {
 	return m, nil
 }
 
+// dialAMQP là dialFunc thật, dùng amqp091-go. *amqp.Connection thoả mãn
+// amqpConn nên không cần ép kiểu hay wrapper nào khác.
+func dialAMQP(url string) (amqpConn, error) {
+	conn, err := amqp.Dial(url)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
 // dial thử mở một connection mới và cập nhật cờ connected tương ứng. Gọi lúc
 // New() (đồng bộ) và từ supervise() (nền, lúc nối lại).
 func (m *Conn) dial() error {
-	conn, err := amqp.Dial(m.url)
+	conn, err := m.dialFunc(m.url)
 	if err != nil {
 		m.connected.Store(false)
 		return err
 	}
-	m.conn.Store(conn)
+	m.mu.Lock()
+	m.conn = conn
+	m.mu.Unlock()
 	m.connected.Store(true)
 	return nil
+}
+
+func (m *Conn) loadConn() amqpConn {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.conn
 }
 
 // supervise theo dõi connection hiện tại và tự nối lại khi đứt, cho tới khi
@@ -67,7 +111,7 @@ func (m *Conn) dial() error {
 // nền, không nằm trên đường đi của health check.
 func (m *Conn) supervise() {
 	for {
-		conn := m.conn.Load()
+		conn := m.loadConn()
 		if conn == nil {
 			return
 		}
@@ -88,7 +132,7 @@ func (m *Conn) supervise() {
 	}
 }
 
-// redialUntilStoppedOrConnected thử dial lại mỗi reconnectInterval.
+// redialUntilStoppedOrConnected thử dial lại mỗi m.reconnectInterval.
 // Trả về true ngay khi dial thành công. Trả về false CHỈ khi stop đã đóng —
 // dial thất bại không bao giờ khiến hàm này trả về false, nó cứ thử lại mãi.
 func (m *Conn) redialUntilStoppedOrConnected() bool {
@@ -96,7 +140,7 @@ func (m *Conn) redialUntilStoppedOrConnected() bool {
 		select {
 		case <-m.stop:
 			return false
-		case <-time.After(reconnectInterval):
+		case <-time.After(m.reconnectInterval):
 			if err := m.dial(); err != nil {
 				continue // dial thất bại; connected đã là false — thử tiếp
 			}
@@ -104,7 +148,7 @@ func (m *Conn) redialUntilStoppedOrConnected() bool {
 				// Close() đã chạy đúng lúc dial() đang thực hiện (mid-dial):
 				// connection vừa mở thành công nhưng không ai còn theo dõi
 				// nó nữa. Đóng ngay để không rò rỉ connection tới broker.
-				if conn := m.conn.Load(); conn != nil {
+				if conn := m.loadConn(); conn != nil {
 					_ = conn.Close()
 				}
 				m.connected.Store(false)
@@ -128,10 +172,15 @@ func (m *Conn) stopped() bool {
 // broker. Dùng cho /health/ready, được Kubernetes poll thường xuyên.
 func (m *Conn) Connected() bool { return m.connected.Load() }
 
-// Close dừng goroutine giám sát và đóng connection hiện tại.
+// Close dừng goroutine giám sát và đóng connection hiện tại. An toàn khi gọi
+// nhiều lần: stopOnce đảm bảo close(m.stop) chỉ chạy một lần (channel đã
+// đóng mà đóng lần nữa sẽ panic); *amqp.Connection.Close() tự thân cũng
+// idempotent, nhưng đó là bảo đảm của thư viện cho connection của NÓ, không
+// che được channel stop của chính wrapper này.
 func (m *Conn) Close() error {
-	close(m.stop)
-	if conn := m.conn.Load(); conn != nil {
+	m.stopOnce.Do(func() { close(m.stop) })
+	m.connected.Store(false)
+	if conn := m.loadConn(); conn != nil {
 		return conn.Close()
 	}
 	return nil
