@@ -6,7 +6,7 @@ import (
 )
 
 func TestLoad_ThieuBienBatBuoc_TraLoi(t *testing.T) {
-	env := map[string]string{"PORT": "8200"} // thiếu DATABASE_URL, JWT_SECRET...
+	env := map[string]string{"PORT": "8180"} // thiếu DATABASE_URL, JWT_SECRET...
 	_, err := loadFrom(env)
 	if err == nil {
 		t.Fatal("mong đợi lỗi khi thiếu biến bắt buộc, nhận nil")
@@ -20,7 +20,7 @@ func TestLoad_ThieuBienBatBuoc_TraLoi(t *testing.T) {
 
 func TestLoad_DayDu_ThanhCong(t *testing.T) {
 	env := map[string]string{
-		"NODE_ENV": "development", "PORT": "8200",
+		"NODE_ENV": "development", "PORT": "8180",
 		"FRONTEND_URL": "http://localhost:3000",
 		"DATABASE_URL": "postgresql://root:password@localhost:6432/flashsale",
 		"DIRECT_URL":   "postgresql://root:password@localhost:5432/flashsale",
@@ -34,8 +34,8 @@ func TestLoad_DayDu_ThanhCong(t *testing.T) {
 	if err != nil {
 		t.Fatalf("không mong đợi lỗi: %v", err)
 	}
-	if cfg.Port != 8200 {
-		t.Errorf("Port = %d, muốn 8200", cfg.Port)
+	if cfg.Port != 8180 {
+		t.Errorf("Port = %d, muốn 8180", cfg.Port)
 	}
 	if cfg.RedisDB != 0 {
 		t.Errorf("RedisDB mặc định = %d, muốn 0 (dùng chung DB với NestJS)", cfg.RedisDB)

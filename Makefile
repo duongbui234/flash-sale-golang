@@ -9,6 +9,7 @@ test-int:        ## integration test — cần docker compose đang chạy
 lint:
 	go vet ./...
 	gofmt -l . | tee /dev/stderr | (! read)
+	./scripts/lint-no-time-now.sh
 
 sqlc:
 	sqlc generate
