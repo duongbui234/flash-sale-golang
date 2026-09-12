@@ -106,6 +106,7 @@ flash-sale-golang/
 │   │   ├── pg/                     # pgxpool, AfterConnect, tx helper, advisory lock
 │   │   ├── redis/                  # go-redis, key builder, Lua loader
 │   │   ├── mq/                     # topology, publisher, consumer base
+│   │   ├── es/                     # client Elasticsearch (health, search)
 │   │   ├── jobs/                   # asynq — delayed/retry/dedup
 │   │   ├── log/                    # slog handler + PII masking
 │   │   ├── obs/                    # prometheus + otel
@@ -425,11 +426,11 @@ Mỗi sub-project có spec → plan → implement riêng.
 
 | SP | Phạm vi | Definition of Done |
 |---|---|---|
-| **0. Nền tảng** | Layout, config, lifecycle 3 pha, `httpx`, middleware chain, `authn` verify, `pg` + AfterConnect + boot self-test, `redis`, `mq`, `log`, `obs`, `platform/jobs` (asynq), pipeline sqlc + CI drift, `shadowproxy` + golden harness + differ | `/health/live` + `/health/ready` khớp Nest; proxy chạy `* → nest`; CI drift **đỏ** khi thêm migration giả; 2 integration test pooler/advisory-lock xanh; boot self-test xanh; **3 probe có kết luận ghi thành ADR** |
+| **0. Nền tảng** | Layout, config, lifecycle 3 pha, `httpx`, middleware chain, `authn` verify, `pg` + AfterConnect + boot self-test, `redis`, `mq` (chỉ connection + cờ `connected`), `es` (client + ping), `log`, `obs`, pipeline sqlc + CI drift, `shadowproxy` + golden harness + differ | `/health/live` + `/health/ready` khớp Nest; proxy chạy `* → nest`; CI drift **đỏ** khi thêm migration giả; 2 integration test pooler/advisory-lock xanh; boot self-test xanh; **3 probe có kết luận ghi thành ADR** |
 | **1. Read path công khai** | product, category, product-view, review read, search (ES + FTS fallback), shop public. Nơi `store_dynamic` + squirrel + allowlist ra mắt | Mỗi route shadow ≥200 request thật, 0 diff, cắt **từng route một** |
 | **2. Auth phát hành** | register/login/refresh/logout, CSRF issue, ghi session allowlist, refresh rotation + reuse detection, blocklist, RBAC permission, policies, ownership strategy, require-recent-auth, user anonymize | **Test xuyên backend**: login ở Nest → dùng token ở Go → refresh ở Go → dùng token mới ở Nest, và chiều ngược lại (vì `GETDEL refresh_token:{sid}` là rotation một lần) |
 | **3. Mutation CRUD** | shop, seller-application, product write, product-image, upload/MinIO presigned, category write, voucher, review write, admin. Idempotency interceptor xong ở đây | Parallel replay khớp **cả response lẫn dump DB** |
-| **4. Trading core** | cart, checkout, order, payment (VNPay/MoMo signer + webhook), refund, saga, outbox, idempotency, stock. Cắt queue `reservation-expiry` + mock payment confirm | Oversell test; saga compensation test; **VNPay signer khớp byte**; parallel replay xanh |
+| **4. Trading core** | `platform/jobs` (asynq) — consumer đầu tiên xuất hiện ở đây; `mq` publisher + consumer base; cart, checkout, order, payment (VNPay/MoMo signer + webhook), refund, saga, outbox, idempotency, stock. Cắt queue `reservation-expiry` + mock payment confirm | Oversell test; saga compensation test; **VNPay signer khớp byte**; parallel replay xanh |
 | **5. Flash-sale engine** | Lua atomic, queue, worker, reconcile, metrics, prewarm, kill switch. **Hai file `.lua` dùng lại nguyên xi** (không phụ thuộc ngôn ngữ; port = copy + giữ load theo SHA) | 200 buyer đồng thời, stock = 50 → `sold == 50`, `remaining == 0`, không bao giờ âm |
 | **6. Realtime & phần còn lại** | Engine.IO/Socket.IO server, notification (in-app/socket/email), feature flags, expose `/metrics`, deploy | Conformance test dùng **chính `socket.io-client` thật**: 2 namespace, 8 event, room `campaign:{id}`, reconnect, ping/pong timeout, ack |
 
