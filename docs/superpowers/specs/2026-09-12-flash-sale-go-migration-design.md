@@ -446,6 +446,8 @@ Ba probe phải hoàn thành trong SP0, kết quả ghi thành ADR:
 | **P2** | Khả thi tự viết Engine.IO/Socket.IO | 1-2 ngày: server Go tối thiểu, cho `socket.io-client` **thật** của FE connect, verify handshake EIO4 / namespace / room / ack / ping-pong | Quay lại chọn lại phương án realtime (thư viện Go, giữ Nest gateway, hoặc sửa FE) — chi phí gần 0 vì phát hiện tuần 1 |
 | **P3** | sqlc parser tiêu hoá được snapshot | Một buổi: nạp `pg_dump` snapshot, xác nhận catalog nhận `GENERATED ALWAYS` thêm qua `ALTER TABLE`, `PARTITION BY RANGE` + `PARTITION OF` không khai cột, plpgsql dollar-quoted, 5× `ALTER TYPE ADD VALUE` | Stub tối thiểu trong `db/schema/99_codegen_stubs.sql`, có header ghi rõ là đơn giản hoá cho generator |
 
+**P4 — probe bắt buộc TRƯỚC khi mở SP6** (phát sinh từ kết luận P2, 2026-09-12): `@socket.io/redis-adapter` compatibility giữa server Socket.IO của Go và của NestJS khi cả hai cùng sống trong cửa sổ strangler. Nếu realtime không cắt nguyên tử (cắt từng namespace một), message do NestJS publish phải tới được client đang nối vào Go qua cùng Redis pub/sub — nghĩa là Go phải nói đúng định dạng message của adapter đó, không chỉ đúng giao thức Engine.IO. P2 đã xác nhận giao thức phía client khả thi; câu này là phía server-to-server và **chưa hề được kiểm**.
+
 Hạng mục khác chưa quyết, không chặn SP0:
 
 - **Cursor pagination v2** — thiết kế keyset thống nhất, có version token. Thuộc Rổ 2, sau cutover.
