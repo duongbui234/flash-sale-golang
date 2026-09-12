@@ -3,7 +3,6 @@ package health
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"runtime"
 	"time"
@@ -50,10 +49,6 @@ const heapThreshold = 512 * 1024 * 1024
 //
 // Kết luận: cả ba nhánh 503 của health controller đều trả CÙNG một chuỗi.
 const serviceUnavailableMsg = "Service Unavailable Exception"
-
-// errDisconnected là lỗi cố định dùng khi MQ.Connected() == false — không
-// round-trip broker, chỉ đọc cờ (xem mq.Conn.Connected doc comment).
-var errDisconnected = errors.New("RabbitMQ disconnected")
 
 type Deps struct {
 	Pool      *pgxpool.Pool
@@ -138,39 +133,78 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
+	// R-34: mỗi check tự dựng ENTRY ĐẦY ĐỦ của nó (không chỉ status/message
+	// chung chung) — differ shadow-mode bắt được Go thiếu field lá
+	// (rabbitmq.connected, elasticsearch.cluster) mà contract test cũ (chỉ so
+	// tập khoá của details) không thấy. Mỗi hàm bên dưới mirror ĐÚNG field mà
+	// NestJS's HealthIndicator tương ứng đưa vào getStatus(key, isUp, data)
+	// — data merge vào entry CẢ KHI up lẫn down, không chỉ khi down.
 	checks := []struct {
 		name string
-		fn   func() error
+		fn   func() map[string]any
 	}{
-		{"database", func() error {
+		{"database", func() map[string]any {
 			var one int
-			return h.d.Pool.QueryRow(ctx, `SELECT 1`).Scan(&one)
-		}},
-		{"redis", func() error { return h.d.Redis.Ping(ctx).Err() }},
-		{"rabbitmq", func() error {
-			if !h.d.MQ.Connected() {
-				return errDisconnected
+			if err := h.d.Pool.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil {
+				return map[string]any{"status": "down", "message": err.Error()}
 			}
-			return nil
+			return map[string]any{"status": "up"}
 		}},
-		// ctx luôn mang deadline (WithTimeout ở trên) — Ping() của es.Client
-		// không tự áp deadline, "không bao giờ treo" của nó phụ thuộc hoàn
-		// toàn vào ctx truyền vào. KHÔNG BAO GIỜ gọi với context.Background().
-		{"elasticsearch", func() error { return h.d.ES.Ping(ctx) }},
+		{"redis", func() map[string]any {
+			if err := h.d.Redis.Ping(ctx).Err(); err != nil {
+				return map[string]any{"status": "down", "message": err.Error()}
+			}
+			return map[string]any{"status": "up"}
+		}},
+		// connected LUÔN xuất hiện (true khi up, false khi down) — khớp
+		// RabbitMqHealthIndicator.isHealthy (rabbitmq.health.ts:18-23):
+		// `getStatus(key, connected, { connected })`, tức data merge vào entry
+		// là {connected} bất kể connected true hay false.
+		{"rabbitmq", func() map[string]any {
+			connected := h.d.MQ.Connected()
+			status := "down"
+			if connected {
+				status = "up"
+			}
+			return map[string]any{"status": status, "connected": connected}
+		}},
+		// ctx luôn mang deadline (WithTimeout ở trên) — ClusterHealth() của
+		// es.Client không tự áp deadline, "không bao giờ treo" của nó phụ
+		// thuộc hoàn toàn vào ctx truyền vào. KHÔNG BAO GIỜ gọi với
+		// context.Background().
+		//
+		// Mirror ElasticsearchHealthIndicator.isHealthy (elasticsearch.
+		// health.ts:16-33) CHÍNH XÁC hai nhánh của nó:
+		//   - request cluster health THÀNH CÔNG (dù màu gì): entry luôn có
+		//     "cluster" (health.status), không có "message" — kể cả khi màu
+		//     là 'red' (down nhưng vẫn có cluster, không phải message).
+		//   - request THẤT BẠI (lỗi mạng/timeout): entry có "message", KHÔNG
+		//     có "cluster" — khác nhánh trên, không gộp chung.
+		// 'green' và 'yellow' đều coi là up (single-node dev luôn 'yellow'
+		// vì không có replica) — khớp `['green','yellow'].includes(status)`.
+		{"elasticsearch", func() map[string]any {
+			cluster, err := h.d.ES.ClusterHealth(ctx)
+			if err != nil {
+				return map[string]any{"status": "down", "message": err.Error()}
+			}
+			status := "down"
+			if cluster == "green" || cluster == "yellow" {
+				status = "up"
+			}
+			return map[string]any{"status": status, "cluster": cluster}
+		}},
 	}
 
 	res := result{Status: "ok", Info: map[string]any{}, Error: map[string]any{}, Details: map[string]any{}}
 	for _, c := range checks {
-		if err := c.fn(); err != nil {
-			res.Status = "error"
-			entry := map[string]any{"status": "down", "message": err.Error()}
-			res.Error[c.name] = entry
-			res.Details[c.name] = entry
-			continue
-		}
-		entry := map[string]any{"status": "up"}
-		res.Info[c.name] = entry
+		entry := c.fn()
 		res.Details[c.name] = entry
+		if entry["status"] == "up" {
+			res.Info[c.name] = entry
+		} else {
+			res.Status = "error"
+			res.Error[c.name] = entry
+		}
 	}
 
 	if res.Status != "ok" {
