@@ -1,0 +1,40 @@
+{
+    "success": true,
+    "data": {
+        "status": "ok",
+        "info": {
+            "database": {
+                "status": "up"
+            },
+            "redis": {
+                "status": "up"
+            },
+            "rabbitmq": {
+                "status": "up",
+                "connected": true
+            },
+            "elasticsearch": {
+                "status": "up",
+                "cluster": "green"
+            }
+        },
+        "error": {},
+        "details": {
+            "database": {
+                "status": "up"
+            },
+            "redis": {
+                "status": "up"
+            },
+            "rabbitmq": {
+                "status": "up",
+                "connected": true
+            },
+            "elasticsearch": {
+                "status": "up",
+                "cluster": "green"
+            }
+        }
+    },
+    "msg": "Thao tác thành công"
+}

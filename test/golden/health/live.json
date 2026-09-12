@@ -1,0 +1,18 @@
+{
+    "success": true,
+    "data": {
+        "status": "ok",
+        "info": {
+            "memory_heap": {
+                "status": "up"
+            }
+        },
+        "error": {},
+        "details": {
+            "memory_heap": {
+                "status": "up"
+            }
+        }
+    },
+    "msg": "Thao tác thành công"
+}
