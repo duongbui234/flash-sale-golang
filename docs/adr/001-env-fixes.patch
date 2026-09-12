@@ -1,0 +1,142 @@
+# docs/adr/001-env-fixes.patch
+#
+# Áp dụng vào repo: /home/ddevtk/code/flash-sale (KHÔNG áp vào flash-sale-golang)
+#
+# Đây là bản ghi lại 2 thay đổi cần thiết để `pnpm --filter backend
+# start:dev` boot được ở nhánh flash-sale hiện tại (commit e250ac0 lúc
+# probe P1 chạy), cộng 1 bản ghi instrumentation tạm thời dùng để lấy
+# bằng chứng white-box cho ADR-001. KHÔNG commit được vào repo
+# flash-sale (không phải repo của chúng ta để sửa lịch sử) — nên các thay
+# đổi này chỉ tồn tại dưới dạng patch file trong flash-sale-golang.
+#
+# Cách áp dụng:
+#   1) TS boot fix (SECTION 1) + guard instrumentation (SECTION 3) — cả 2
+#      đều là diff thật, git-apply được cùng lúc:
+#        cd /home/ddevtk/code/flash-sale
+#        git apply /home/ddevtk/code/flash-sale-golang/docs/adr/001-env-fixes.patch
+#      (đã verify bằng `git apply --check` trên checkout sạch — xem
+#      task-1-report.md phần "fix report". git apply tự bỏ qua các dòng
+#      comment `#` nằm ngoài phạm vi 2 diff.)
+#   2) .env change (SECTION 2) — KHÔNG phải diff (file bị gitignore, `git
+#      diff` không thấy nó) — phải tự thêm dòng đó vào `backend/.env` bằng
+#      tay, xem nội dung SECTION 2 bên dưới.
+#   3) Sau khi dùng xong SECTION 3 để tái tạo bằng chứng white-box, revert
+#      lại bằng `git checkout -- <5 file guard>` — ĐỪNG commit
+#      instrumentation này vào flash-sale.
+#
+# ===========================================================================
+# SECTION 1/3 — diff thật: fix lỗi TS2322 chặn `tsc --watch` (không sửa
+# hành vi runtime, chỉ cast kiểu cho khớp Prisma client đã generate lại)
+# ===========================================================================
+diff --git a/backend/src/modules/notification/dispatchers/in-app.dispatcher.ts b/backend/src/modules/notification/dispatchers/in-app.dispatcher.ts
+index 75cac30..edd6ff0 100644
+--- a/backend/src/modules/notification/dispatchers/in-app.dispatcher.ts
++++ b/backend/src/modules/notification/dispatchers/in-app.dispatcher.ts
+@@ -1,6 +1,6 @@
+ import { Injectable, Logger } from '@nestjs/common';
+ import { PrismaService } from 'src/core/database/prisma.service';
+-import { NotificationType } from 'src/generated/prisma/client';
++import { NotificationType, Prisma } from 'src/generated/prisma/client';
+ import { SocketDispatcher } from './socket.dispatcher';
+ import { NotificationPreferenceService } from '../services/notification-preference.service';
+ 
+@@ -37,7 +37,7 @@ export class InAppDispatcher {
+                 type: ctx.type,
+                 title: ctx.title,
+                 body: ctx.body,
+-                metadata: ctx.metadata,
++                metadata: ctx.metadata as Prisma.InputJsonValue,
+             },
+             update: {},
+         });
+#
+# ===========================================================================
+# SECTION 2/3 — KHÔNG phải diff (backend/.env bị gitignore, git không
+# track/diff được). Thêm TAY dòng dưới đây vào backend/.env (đặt cạnh dòng
+# JWT_SECRET hiện có):
+#
+#   JWT_REFRESH_SECRET=flashsale-refresh@2026asdfghjkl
+#
+# Lý do: backend/src/config/env.validation.ts có
+#   JWT_REFRESH_SECRET: Joi.string().required(),
+# — thiếu biến này thì ConfigModule.forRoot() throw ngay lúc boot:
+#   "Config validation error: \"JWT_REFRESH_SECRET\" is required"
+# Biến chỉ được dùng để ký/verify refresh token (auth.service.ts:162,206),
+# không ảnh hưởng đến bất kỳ probe guard nào ở ADR-001 (probe không test
+# refresh flow). Giá trị trên chỉ là giá trị dev, không dùng cho production.
+# ===========================================================================
+#
+# ===========================================================================
+# SECTION 3/3 — diff thật: instrumentation tạm thời (console.log 1 dòng ở
+# đầu canActivate() của cả 5 guard) dùng để lấy bằng chứng white-box thứ
+# tự invocation thật — xem ADR-001 mục "Xác nhận white-box". ĐÃ REVERT sau
+# khi lấy log xong trong lần chạy gốc; patch này cho phép TÁI TẠO lại nếu
+# cần double-check, đặc biệt cho FeatureFlagGuard (guard duy nhất không
+# route nào kích hoạt được qua HTTP nên không có cách nào xác nhận lại
+# bằng black-box).
+# ===========================================================================
+diff --git a/backend/src/common/csrf/csrf.guard.ts b/backend/src/common/csrf/csrf.guard.ts
+index 986d8eb..a64b4eb 100644
+--- a/backend/src/common/csrf/csrf.guard.ts
++++ b/backend/src/common/csrf/csrf.guard.ts
+@@ -15,6 +15,8 @@ export class CsrfGuard implements CanActivate {
+     ) {}
+ 
+     canActivate(context: ExecutionContext): boolean {
++        // eslint-disable-next-line no-console
++        console.log('[GUARD-ORDER-PROBE] CsrfGuard');
+         // Non-HTTP contexts (RabbitMQ consumer, WS) — pass through.
+         if (context.getType() !== 'http') return true;
+ 
+diff --git a/backend/src/common/guards/jwt-auth.guard.ts b/backend/src/common/guards/jwt-auth.guard.ts
+index b4f56d3..8504c46 100644
+--- a/backend/src/common/guards/jwt-auth.guard.ts
++++ b/backend/src/common/guards/jwt-auth.guard.ts
+@@ -22,6 +22,8 @@ export class JwtAuthGuard implements CanActivate {
+     ) {}
+ 
+     async canActivate(context: ExecutionContext): Promise<boolean> {
++        // eslint-disable-next-line no-console
++        console.log('[GUARD-ORDER-PROBE] JwtAuthGuard');
+         // Skip non-HTTP context (vd RabbitMQ message từ @RabbitSubscribe consumer,
+         // WebSocket gateway, gRPC). Global APP_GUARD áp lên mọi context, nhưng
+         // JWT chỉ có nghĩa với HTTP request — context khác trả true (no-op).
+diff --git a/backend/src/common/guards/rate-limit.guard.ts b/backend/src/common/guards/rate-limit.guard.ts
+index 77c2263..036a3d4 100644
+--- a/backend/src/common/guards/rate-limit.guard.ts
++++ b/backend/src/common/guards/rate-limit.guard.ts
+@@ -18,6 +18,8 @@ export class RateLimitGuard implements CanActivate {
+     ) {}
+ 
+     async canActivate(context: ExecutionContext): Promise<boolean> {
++        // eslint-disable-next-line no-console
++        console.log('[GUARD-ORDER-PROBE] RateLimitGuard');
+         // Skip non-HTTP context (RabbitMQ consumer, WebSocket, gRPC).
+         // Rate limit chỉ có nghĩa với HTTP request — bypass các context khác.
+         if (context.getType() !== 'http') return true;
+diff --git a/backend/src/core/feature-flags/feature-flag.guard.ts b/backend/src/core/feature-flags/feature-flag.guard.ts
+index ca9f9ac..039cd1e 100644
+--- a/backend/src/core/feature-flags/feature-flag.guard.ts
++++ b/backend/src/core/feature-flags/feature-flag.guard.ts
+@@ -16,6 +16,8 @@ export class FeatureFlagGuard implements CanActivate {
+     ) {}
+ 
+     async canActivate(context: ExecutionContext): Promise<boolean> {
++        // eslint-disable-next-line no-console
++        console.log('[GUARD-ORDER-PROBE] FeatureFlagGuard');
+         const flagName = this.reflector.get<string>(FEATURE_FLAG_KEY, context.getHandler());
+         if (!flagName) return true; // No decorator → pass through
+ 
+diff --git a/backend/src/throttler/token-bucket.guard.ts b/backend/src/throttler/token-bucket.guard.ts
+index 86fa05e..739c246 100644
+--- a/backend/src/throttler/token-bucket.guard.ts
++++ b/backend/src/throttler/token-bucket.guard.ts
+@@ -22,6 +22,8 @@ export class TokenBucketGuard implements CanActivate {
+     ) {}
+ 
+     async canActivate(ctx: ExecutionContext): Promise<boolean> {
++        // eslint-disable-next-line no-console
++        console.log('[GUARD-ORDER-PROBE] TokenBucketGuard');
+         const handler = ctx.getHandler();
+         const cls = ctx.getClass();
+ 
