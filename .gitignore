@@ -4,6 +4,10 @@
 *.out
 coverage.*
 
+# sqlc output — sinh lại từ `sqlc generate` (schema.sql là nguồn commit,
+# db/gen là build artifact, Task 12 mới chốt cấu hình gen thật)
+/db/gen/
+
 # Env — .env.example vẫn được track
 .env
 .env.*
