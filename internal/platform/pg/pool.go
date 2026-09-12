@@ -61,7 +61,11 @@ func buildPoolConfig(databaseURL string) (*pgxpool.Config, error) {
 		pgxdecimal.Register(conn.TypeMap())
 		pgxuuid.Register(conn.TypeMap())
 		for _, name := range EnumTypes {
-			t, err := conn.LoadType(ctx, name)
+			// LoadType resolve tên qua $1::text::regtype::oid — Postgres fold
+			// identifier KHÔNG quote về lowercase, nhưng Prisma tạo các enum
+			// này với tên quoted, giữ nguyên hoa/thường (vd. "LedgerChangeType").
+			// Không quote ⇒ tra "ledgerchangetype" ⇒ luôn luôn "does not exist".
+			t, err := conn.LoadType(ctx, quoteQualified(name))
 			if err != nil {
 				return fmt.Errorf("nạp enum %s: %w", name, err)
 			}
