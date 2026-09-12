@@ -59,6 +59,18 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("rabbitmq: %w", err)
 	}
+	// es.New KHÔNG dial/ping — chỉ dựng client object, nên err ở đây gần như
+	// chỉ bắt lỗi cấu hình (URL sai dạng), KHÔNG bắt được ES không reachable.
+	// Đây là CỐ Ý, không phải thiếu sót (R-33): NestJS's
+	// ProductIndexBootstrap.onApplicationBootstrap() (product-index.
+	// bootstrap.ts:26-28) bắt lỗi bootstrap ES và ăn nó với comment "Do NOT
+	// throw — app should still start so admins can fix" — app NestJS khởi
+	// động được ngay cả khi Elasticsearch chết, vì module search có circuit
+	// breaker + fallback full-text sang Postgres. Việc Go không fail-fast ở
+	// đây, khác với pg/redis/rabbitmq (đều fail-fast), là ĐÚNG PARITY với
+	// NestJS chứ không phải bất đối xứng cần sửa — bắt Go fail-fast ở ES sẽ
+	// tạo ra một khác biệt hành vi mới: Go từ chối khởi động trong tình huống
+	// NestJS vẫn phục vụ traffic (ở chế độ suy giảm).
 	esClient, err := es.New(cfg)
 	if err != nil {
 		return fmt.Errorf("elasticsearch: %w", err)
