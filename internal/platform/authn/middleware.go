@@ -63,23 +63,36 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 				httpx.WriteErr(w, http.StatusUnauthorized, "Token không hợp lệ")
 				return
 			}
-			active, err := v.sessionActive(r.Context(), user.SID)
+			state, err := v.checkSession(r.Context(), user.SID)
 			if err != nil {
 				httpx.WriteErr(w, http.StatusInternalServerError, "Internal server error")
 				return
 			}
-			if !active {
-				// R-34 (ghi chú, CHƯA sửa trong lượt này): NestJS phân biệt 2 message
-				// ở đây — "Phiên đăng nhập đã bị thu hồi" khi session:{sid} vắng mặt
-				// (jwt-auth.guard.ts:58) và "Token / Phiên đăng nhập đã bị thu hồi"
-				// khi có trong blocklist (jwt-auth.guard.ts:64) — sessionActive() ở
-				// đây trả về cùng một bool cho cả 2 case nên đã collapse thành 1
-				// message, và message generic "Unauthorized" bên dưới không khớp
-				// NGUYÊN VĂN với NestJS ở cả 2 case. Cả 2 message NestJS đều nằm
-				// trên đường 401 mà interceptors.ts nuốt im lặng (không đọc msg),
-				// nên việc tách case + sửa message chính xác bị hoãn sang task
-				// golden-capture (cần bằng chứng sống phân biệt 2 case, không suy
-				// luận) thay vì đoán một trong hai chuỗi ở đây — xem task-18-report.md.
+			switch state {
+			case sessionMissing:
+				// R-34 ĐÃ ĐÓNG bởi Task 20 (golden capture) — bằng chứng sống, không
+				// suy luận: login (user_000006@flashsale.com) → logout thật qua
+				// NestJS (tự DEL session:{sid} + SET blocklist:sid:{sid}) → replay
+				// access token cũ vào GET /api/v1/cart → 401 "Phiên đăng nhập đã bị
+				// thu hồi", khớp nguyên văn jwt-auth.guard.ts:58. Xem
+				// test/golden/responses/authn-401-session-revoked.json và
+				// task-20-report.md.
+				httpx.WriteErr(w, http.StatusUnauthorized, "Phiên đăng nhập đã bị thu hồi")
+				return
+			case sessionBlocklisted:
+				// R-34 CHƯA ĐÓNG (xem task-20-report.md): NestJS dùng nguyên văn
+				// "Token / Phiên đăng nhập đã bị thu hồi" ở nhánh này
+				// (jwt-auth.guard.ts:64), nhưng KHÔNG có luồng nghiệp vụ thật nào
+				// tạo ra trạng thái "blocklisted mà allowlist vẫn còn": mọi call site
+				// NestJS ghi blocklist:sid:{sid} (auth.service.ts logout()/
+				// refreshTokens() reuse-detection/revokeSession(), và
+				// user-anonymization.service.ts) đều DEL session:{sid} CÙNG LÚC,
+				// và allowlist được kiểm TRƯỚC blocklist (xem session.go) — nên
+				// nhánh này không thể quan sát được qua bất kỳ request nào một
+				// client thật có thể tạo ra. Task 20 không tự ý ghi Redis để ép
+				// trạng thái này (task-20-brief.md cấm việc đó), nên giữ nguyên
+				// placeholder "Unauthorized" cho tới khi có bằng chứng sống thật —
+				// KHÔNG đoán chuỗi NestJS dù đã biết nó từ source.
 				httpx.WriteErr(w, http.StatusUnauthorized, "Unauthorized")
 				return
 			}
@@ -123,11 +136,11 @@ func (v *Verifier) VerifyForTest(ctx context.Context, raw string) (*User, error)
 	if err != nil {
 		return nil, err
 	}
-	active, err := v.sessionActive(ctx, user.SID)
+	state, err := v.checkSession(ctx, user.SID)
 	if err != nil {
 		return nil, err
 	}
-	if !active {
+	if state != sessionOK {
 		return nil, errBadToken
 	}
 	return user, nil
