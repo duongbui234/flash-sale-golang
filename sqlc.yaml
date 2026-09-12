@@ -1,0 +1,11 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query
+    gen:
+      go:
+        package: db
+        out: db/gen
+        sql_package: pgx/v5
+        emit_prepared_queries: false
