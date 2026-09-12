@@ -83,5 +83,7 @@ jobs:
             echo "Chạy ./scripts/schema-snapshot.sh && sqlc generate rồi commit."
             exit 1
           fi
-      - run: sqlc generate && git diff --exit-code db/gen
+      # rm trước khi generate: sqlc không tự xoá file sinh ra cho query đã bị
+      # xoá, nên nếu thiếu bước rm này, xoá một query.sql sẽ không bị gate bắt.
+      - run: rm -f db/gen/*.go && sqlc generate && git diff --exit-code db/gen
         if: steps.nest_checkout.outcome == 'success'
