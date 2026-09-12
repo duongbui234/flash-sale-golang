@@ -7,7 +7,7 @@ import (
 )
 
 // TryAdvisoryXactLock giữ hashtext() Ở PHÍA SERVER với đúng chuỗi literal mà
-// NestJS dùng (outbox-cleanup.service.ts:35, idempotency-cleanup.service.ts:22).
+// NestJS dùng (outbox-cleanup.service.ts:36, idempotency-cleanup.service.ts:23).
 //
 // Tự hash bằng Go sẽ ra key khác ⇒ Go và NestJS KHÔNG loại trừ nhau ⇒ cron
 // chạy đôi (spec §6.5 nguy cơ #1).
