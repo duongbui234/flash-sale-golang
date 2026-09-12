@@ -1,0 +1,12 @@
+# routes.yaml — trạng thái khởi đầu của SP0: mọi thứ về NestJS.
+# SP1 bắt đầu đổi từng route sang shadow rồi go, xếp rule cụ thể TRƯỚC
+# wildcard "*" (rule cuối cùng — LoadRoutes/Reload từ chối nạp nếu "*"
+# không phải rule cuối, vì mọi rule sau nó sẽ không bao giờ được khớp).
+#
+# Áp dụng thay đổi không cần restart proxy: sửa file này rồi
+#   kill -HUP <pid shadowproxy>
+# Reload thất bại (YAML hỏng, mode/match sai) sẽ GIỮ NGUYÊN bảng đang chạy
+# và ghi log lỗi — routing đang hoạt động không bao giờ bị gián đoạn bởi
+# một lần sửa file hỏng.
+- match: "*"
+  mode: nest

@@ -1,0 +1,152 @@
+package proxy
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeTemp(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "routes.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestTable_KhopCuThePhaiThangWildcard(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/products/{id}"
+  mode: go
+- match: "GET /api/v1/products"
+  mode: shadow
+- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	tests := []struct {
+		method, path string
+		want         Mode
+	}{
+		{"GET", "/api/v1/products", ModeShadow},
+		{"GET", "/api/v1/products/7c9e6679", ModeGo},
+		{"POST", "/api/v1/products", ModeNest}, // method khác → rơi wildcard
+		{"GET", "/api/v1/cart", ModeNest},
+	}
+	for _, tc := range tests {
+		if got := tbl.Mode(tc.method, tc.path); got != tc.want {
+			t.Errorf("Mode(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
+	}
+}
+
+// Không có wildcard thì mặc định vẫn phải là nest — an toàn khi thiếu cấu hình.
+func TestTable_MacDinhNest(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `[]`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	if got := tbl.Mode("GET", "/bat/ky"); got != ModeNest {
+		t.Errorf("mặc định = %v, want ModeNest", got)
+	}
+}
+
+// TestTable_ModeKhongHopLe: mode ngoài nest/shadow/go phải bị từ chối lúc
+// nạp — thà fail-fast lúc load còn hơn để một giá trị rác lọt vào bảng rồi
+// gây hành vi khó hiểu lúc match.
+func TestTable_ModeKhongHopLe(t *testing.T) {
+	_, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/products"
+  mode: banana
+`))
+	if err == nil {
+		t.Fatal("mong đợi lỗi với mode không hợp lệ, nhận nil")
+	}
+	if !strings.Contains(err.Error(), "banana") {
+		t.Errorf("lỗi phải nêu giá trị mode sai; nhận: %v", err)
+	}
+}
+
+// TestTable_WildcardKhongPhaiCuoiCung: đây là judgement call của task-19 —
+// wildcard "*" đặt sớm sẽ che khuất MỌI rule cụ thể xếp sau nó (Mode() trả
+// rule đầu tiên khớp). Thay vì chỉ ghi chú bằng comment và tin người viết
+// routes.yaml sẽ luôn xếp đúng thứ tự, ta validate cứng lúc LoadRoutes/
+// Reload: "*" phải là rule cuối cùng, nếu không thì từ chối nạp — che khuất
+// một rule "go"/"shadow" quan trọng phía sau bằng sai thứ tự file là một
+// lớp lỗi hoàn toàn có thể tự động bắt được, và cấu hình này càng nhạy cảm
+// (nó là toàn bộ cơ chế cutover/rollback) thì càng nên fail-fast thay vì
+// im lặng làm sai.
+func TestTable_WildcardKhongPhaiCuoiCung(t *testing.T) {
+	_, err := LoadRoutes(writeTemp(t, `
+- match: "*"
+  mode: nest
+- match: "GET /api/v1/products"
+  mode: go
+`))
+	if err == nil {
+		t.Fatal("mong đợi lỗi khi \"*\" không phải rule cuối, nhận nil")
+	}
+	if !strings.Contains(err.Error(), "*") {
+		t.Errorf("lỗi phải nhắc tới wildcard; nhận: %v", err)
+	}
+}
+
+// TestTable_ReloadThatBai_GiuBangCu: đây là toàn bộ lý do route table dùng
+// atomic.Pointer thay vì field thường — routes.yaml hỏng lúc SIGHUP không
+// được phép làm sập bảng đang chạy tốt. Table cũ (đã LoadRoutes thành
+// công) phải tiếp tục phục vụ y nguyên sau một Reload thất bại.
+func TestTable_ReloadThatBai_GiuBangCu(t *testing.T) {
+	good := writeTemp(t, `
+- match: "GET /api/v1/products"
+  mode: go
+- match: "*"
+  mode: nest
+`)
+	tbl, err := LoadRoutes(good)
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	if got := tbl.Mode("GET", "/api/v1/products"); got != ModeGo {
+		t.Fatalf("trước reload: Mode = %v, want ModeGo", got)
+	}
+
+	bad := writeTemp(t, `not: [valid, yaml, mapping`)
+	if err := tbl.Reload(bad); err == nil {
+		t.Fatal("mong đợi Reload lỗi với YAML hỏng, nhận nil")
+	}
+
+	// Bảng cũ phải còn nguyên — vẫn ModeGo, KHÔNG rơi về ModeNest mặc định.
+	if got := tbl.Mode("GET", "/api/v1/products"); got != ModeGo {
+		t.Errorf("sau reload lỗi: Mode = %v, want ModeGo (giữ bảng cũ)", got)
+	}
+}
+
+// TestTable_ReloadThanhCong_ApDungBangMoi: chiều ngược lại — reload với file
+// hợp lệ phải thay bảng ngay, đây chính là cơ chế cutover/rollback (§6.1).
+func TestTable_ReloadThanhCong_ApDungBangMoi(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	if got := tbl.Mode("GET", "/api/v1/products"); got != ModeNest {
+		t.Fatalf("trước reload: Mode = %v, want ModeNest", got)
+	}
+
+	next := writeTemp(t, `- match: "GET /api/v1/products"
+  mode: go
+- match: "*"
+  mode: nest
+`)
+	if err := tbl.Reload(next); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if got := tbl.Mode("GET", "/api/v1/products"); got != ModeGo {
+		t.Errorf("sau reload: Mode = %v, want ModeGo", got)
+	}
+}
