@@ -28,12 +28,32 @@ import (
 // bọc ngoài AccessLog + toàn bộ chain phía trong (guard I/O của Task 18 +
 // handler) để không có gì phía trong panic mà thoát khỏi envelope lỗi chuẩn.
 //
+// R-19 — CORS đứng NGOÀI SecurityHeaders (không phải ngược lại): NestJS
+// đăng ký `app.enableCors(...)` ở main.ts:33 TRƯỚC `app.use(apiHelmet)` ở
+// main.ts:58. Express chạy middleware theo đúng thứ tự đăng ký, nên CORS
+// chạy trước helmet. Trên request OPTIONS (preflight), gói `cors` tự trả
+// lời và kết thúc response (short-circuit) mà không gọi `next()` — nghĩa
+// là helmet KHÔNG BAO GIỜ chạy cho preflight, đã verify thực nghiệm trên
+// NestJS thật ở :8100 (xem TestBase_Preflight_KhongCoSecurityHeaders):
+// response OPTIONS có đủ 3 header CORS nhưng KHÔNG có bất kỳ header bảo
+// mật nào (không CSP, không HSTS, không X-Frame-Options...). Go phải mô
+// phỏng đúng thứ tự đăng ký này: CORS ở vị trí [0] (ngoài cùng), để khi nó
+// short-circuit trên OPTIONS, SecurityHeaders (nằm phía trong, tại [1])
+// không bao giờ được gọi tới — y hệt việc helmet không bao giờ chạy trên
+// preflight thật.
+//
+// Với request KHÔNG PHẢI OPTIONS, việc hoán đổi này không đổi hành vi quan
+// sát được: SecurityHeaders và CORS chỉ Set() các header KHÁC KEY nhau rồi
+// gọi next — không đọc lại header của nhau — nên tập header cuối cùng là
+// hợp của cả hai bất kể ai chạy trước. Thứ tự chỉ có ý nghĩa đúng một chỗ:
+// CORS chấm dứt chain sớm trên OPTIONS.
+//
 // Các middleware phụ thuộc I/O (rate limit, CSRF, JWT) được thêm ở Task 18,
 // chèn vào đúng vị trí ADR-001 chỉ định — tức là SAU AccessLog, TRƯỚC handler.
 func Base(cfg *config.Config, logger *slog.Logger) []func(http.Handler) http.Handler {
 	return []func(http.Handler) http.Handler{
-		func(next http.Handler) http.Handler { return SecurityHeaders(next) },
 		CORS(cfg),
+		func(next http.Handler) http.Handler { return SecurityHeaders(next) },
 		func(next http.Handler) http.Handler { return CorrelationID(next) },
 		Recover(logger),
 		AccessLog(logger),
