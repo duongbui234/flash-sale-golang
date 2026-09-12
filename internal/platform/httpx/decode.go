@@ -107,10 +107,38 @@ func asValidationErrors(err error, out *validator.ValidationErrors) bool {
 	return errors.As(err, out)
 }
 
-// GIỚI HẠN ĐÃ BIẾT: các chuỗi dưới đây là phỏng đoán tốt nhất về output của
-// class-validator. Chúng CHƯA được verify với NestJS thật. Task 20 (golden
-// capture) sẽ chụp thông báo thật cho từng DTO; khi đó sửa lại hàm này theo
-// golden, đừng sửa golden theo hàm này.
+// Task 20 (golden capture) đã verify 2 nguồn cho các chuỗi dưới đây — KHÔNG
+// còn là phỏng đoán chưa kiểm chứng:
+//
+//  1. Đối chiếu trực tiếp với source class-validator (node_modules/
+//     class-validator/cjs/decorator/.../*.js tại backend NestJS đang chạy):
+//     mỗi nhánh dưới đây khớp NGUYÊN VĂN defaultMessage của decorator tương
+//     ứng khi KHÔNG có { message: ... } tuỳ biến — required↔IsNotEmpty
+//     ("$property should not be empty"), uuid4↔IsUUID ("$property must be a
+//     UUID"), min↔Min ("$property must not be less than $constraint1"),
+//     max↔Max ("$property must not be greater than $constraint1"),
+//     email↔IsEmail ("$property must be an email"). Đây LÀ format đúng cho
+//     trường hợp KHÔNG override message.
+//  2. Golden capture thật (test/golden/responses/validation-*.json) cho
+//     thấy MỌI DTO hiện có trong NestJS (RegisterDto/LoginDto,
+//     AddCartItemDto, ...) đều override message bằng chuỗi tiếng Việt tuỳ
+//     biến qua { message: '...' } — vd. RegisterDto.email dùng
+//     @IsNotEmpty({message:'Email không được để trống'}) và
+//     @IsEmail({},{message:'Email không hợp lệ'}). Golden
+//     validation-missing-required.json / validation-bad-format.json chụp
+//     đúng 2 chuỗi này, KHÁC với format ở (1) — xem task-20-report.md.
+//
+// Kết luận: describe() không sai ở CÔNG THỨC (khớp default template của
+// class-validator), nhưng KHÔNG CÓ CƠ CHẾ mang message tuỳ biến theo field —
+// nên với các DTO thật hiện có, nhánh required/uuid4/min/max/email dưới đây
+// gần như KHÔNG BAO GIỜ là chuỗi user thấy trong response NestJS thật. Khi
+// một task sau port DTO thật sang Go, field đó cần validate:"..." KÈM chuỗi
+// message tuỳ biến lấy từ chính DTO NestJS (decorator theo field), không thể
+// suy ra chỉ từ tên validation tag như hàm này làm. Nhánh "unknown field"
+// (unknownFieldName() ở trên, không phải hàm này) KHÔNG có vấn đề này —
+// message "property X should not exist" do ValidationPipe cấp toàn cục, hiện
+// diện GIỐNG NHAU trên mọi DTO, và đã được golden validation-key-la.json xác
+// nhận khớp nguyên văn.
 func describe(fe validator.FieldError) string {
 	field := fe.Field()
 	switch fe.Tag() {

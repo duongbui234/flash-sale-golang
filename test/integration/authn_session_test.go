@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -107,6 +110,98 @@ func TestAuthnSession_AllowlistVaBlocklist(t *testing.T) {
 		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
 		if _, err := v.VerifyForTest(ctx, token); err == nil {
 			t.Fatal("session bị blocklist PHẢI bị từ chối dù allowlist vẫn còn, nhưng VerifyForTest chấp nhận")
+		}
+	})
+}
+
+// TestAuthnMiddleware_SessionMessages_KhopGolden khoá NGUYÊN VĂN msg HTTP mà
+// nhánh !active (nay là switch state) của Middleware() trả về — Task 20
+// (golden capture) tách sessionActive (bool) thành sessionState (3 giá trị)
+// để mang đúng message NestJS theo từng lý do thu hồi, thay vì gộp chung
+// "Unauthorized" như trước (R-34, task-18-report.md, để lại nhánh này chưa
+// sửa vì thiếu bằng chứng sống).
+//
+// Gọi thẳng Middleware() (không qua VerifyForTest, vốn chỉ trả accept/reject
+// dạng error) để khoá đúng response HTTP thật — cùng cách
+// authn_redis_error_test.go đã làm cho nhánh lỗi Redis.
+func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
+	cfg := newConfig(t)
+	rdb := newRedis(t)
+	ctx := context.Background()
+	v := authn.NewVerifier(cfg, rdb)
+
+	sidPrefix := "go-authn-int-test-sid-" + randSuffix(t)
+
+	call := func(t *testing.T, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		okCalled := false
+		h := v.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			okCalled = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if okCalled {
+			t.Fatal("handler PHẢI KHÔNG được gọi khi session không active")
+		}
+		return rec
+	}
+
+	msgOf := func(t *testing.T, rec *httptest.ResponseRecorder) string {
+		t.Helper()
+		var env struct {
+			Msg string `json:"msg"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+			t.Fatalf("parse envelope lỗi: %v; body=%s", err, rec.Body.String())
+		}
+		return env.Msg
+	}
+
+	t.Run("session missing -> 401 khớp bằng chứng sống (golden authn-401-session-revoked)", func(t *testing.T) {
+		sid := sidPrefix + "-missing"
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+
+		rec := call(t, token)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, muốn 401", rec.Code)
+		}
+		// Bằng chứng sống thật: login user_000006@flashsale.com → logout thật
+		// qua NestJS → replay access token cũ — xem
+		// test/golden/responses/authn-401-session-revoked.json.
+		if want := "Phiên đăng nhập đã bị thu hồi"; msgOf(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q", msgOf(t, rec), want)
+		}
+	})
+
+	t.Run("blocklisted dù allowlist còn -> 401 placeholder (CHƯA có bằng chứng sống)", func(t *testing.T) {
+		sid := sidPrefix + "-blocklisted"
+		sessKey := appredis.Keys.Session(sid)
+		blockKey := appredis.Keys.BlocklistSID(sid)
+		if err := rdb.Set(ctx, sessKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), sessKey).Err() })
+		if err := rdb.Set(ctx, blockKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup blocklist key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), blockKey).Err() })
+
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		rec := call(t, token)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, muốn 401", rec.Code)
+		}
+		// KHÔNG PHẢI golden — Task 20 không capture được nhánh này (không có
+		// luồng nghiệp vụ thật tạo ra "blocklisted mà allowlist vẫn còn", và
+		// task-20-brief.md cấm tự ghi Redis để ép trạng thái — xem
+		// task-20-report.md). Test này khoá HÀNH VI HIỆN TẠI (placeholder) để
+		// một thay đổi vô tình không lọt qua; khi có bằng chứng sống thật, sửa
+		// cả middleware.go lẫn test này cùng lúc, không sửa riêng test.
+		if want := "Unauthorized"; msgOf(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q (placeholder — xem task-20-report.md)", msgOf(t, rec), want)
 		}
 	})
 }

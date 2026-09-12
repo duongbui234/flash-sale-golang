@@ -1,0 +1,41 @@
+{
+  "body": {
+    "data": null,
+    "msg": "Token không tồn tại",
+    "success": false
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "id": "products-list-default",
+    "method": "GET",
+    "note": "GET /products KHÔNG được đánh dấu @Public() trong NestJS hiện tại (xem src/modules/product/product.controller.ts — @Get() ở đây không có @Public() kèm theo, khác với health.controller.ts). Vì vậy request này chụp một 401 THẬT (\"Token không tồn tại\"), không phải 200 như task-20-brief.md giả định lúc viết. Đây là hành vi đúng của NestJS, ghi lại nguyên văn — không \"sửa\" request để né 401.\n",
+    "path": "/api/v1/products?limit=2"
+  },
+  "status": 401,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}
