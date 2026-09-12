@@ -1,0 +1,136 @@
+// cmd/api/main.go
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/ddevtk/flash-sale-golang/internal/health"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
+	applog "github.com/ddevtk/flash-sale-golang/internal/platform/log"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "fatal:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	ctx := context.Background()
+
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	logger := applog.New(cfg.Env)
+
+	pool, err := pg.New(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	// Self-test lúc boot: sai codec decimal/uuid/enum thì KHÔNG nhận traffic.
+	if err := pg.SelfTest(ctx, pool); err != nil {
+		return fmt.Errorf("self-test postgres: %w", err)
+	}
+	logger.Info("postgres sẵn sàng, self-test pass")
+
+	rdb := appredis.New(cfg)
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		return fmt.Errorf("redis: %w", err)
+	}
+
+	amqpConn, err := mq.New(cfg)
+	if err != nil {
+		return fmt.Errorf("rabbitmq: %w", err)
+	}
+	esClient, err := es.New(cfg)
+	if err != nil {
+		return fmt.Errorf("elasticsearch: %w", err)
+	}
+
+	readiness := lifecycle.NewReadiness()
+	drain := lifecycle.NewDrainTracker()
+	observability := obs.New()
+
+	// Kiến trúc router (task-17, hai điểm phải đúng):
+	//
+	//  1. obs.Middleware() được đăng ký qua r.Use() của CHÍNH chi.Router —
+	//     KHÔNG bọc từ bên ngoài router. chi ghi route context vào request
+	//     bên trong Mux.ServeHTTP (routeHTTP là "endpoint" trong cùng của
+	//     chuỗi middleware do r.Use() lắp), nên middleware nào bọc router
+	//     từ NGOÀI sẽ không bao giờ thấy route pattern đã khớp — nhãn
+	//     route sẽ âm thầm suy biến về URL thô và cardinality metric nổ.
+	//     Đã verify với source chi ở task observability.
+	//  2. middleware.Base() được lắp bằng middleware.Apply() — dùng thẳng
+	//     hàm đã viết cho việc này, không hand-roll lại một vòng lặp
+	//     r.Use() cho cùng mục đích. Base() không đứa nào cần route
+	//     context của chi, nên bọc chúng từ NGOÀI router qua Apply() không
+	//     đổi hành vi so với r.Use() (thuật toán ghép chuỗi bên trong chi
+	//     giống hệt Apply — mws[0] ngoài cùng) nhưng tách rõ: middleware
+	//     cần route context (obs) đi qua r.Use(); middleware không cần đi
+	//     qua Apply().
+	r := chi.NewRouter()
+	r.Use(observability.Middleware())
+
+	r.Route("/api/v1", func(r chi.Router) {
+		health.New(health.Deps{
+			Pool: pool, Redis: rdb, MQ: amqpConn, ES: esClient, Readiness: readiness,
+		}).Mount(r)
+		r.Method(http.MethodGet, "/metrics", observability.Handler())
+		// SP1+ mount thêm module domain ở đây.
+	})
+
+	handler := middleware.Apply(middleware.Base(cfg, logger), r)
+
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", cfg.Port), Handler: handler}
+
+	// Shutdown 3 pha — thứ tự hook khớp main.ts:98-124 của NestJS.
+	sd := lifecycle.NewShutdown(logger)
+	sd.RegisterPhase1("readiness-flip", func(context.Context) error {
+		readiness.MarkNotReady()
+		return nil
+	})
+	sd.RegisterPhase1("http-stop-accepting", func(c context.Context) error {
+		return srv.Shutdown(c)
+	})
+	sd.RegisterPhase2("drain-http", func(c context.Context) error {
+		return drain.AwaitDrain(c, "http", lifecycle.Phase2Budget)
+	})
+	sd.RegisterPhase3("pg-close", func(context.Context) error { pool.Close(); return nil })
+	sd.RegisterPhase3("redis-close", func(context.Context) error { return rdb.Close() })
+	sd.RegisterPhase3("mq-close", func(context.Context) error { return amqpConn.Close() })
+
+	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("api đang lắng nghe", "addr", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-sigCtx.Done():
+		return sd.Run(context.Background(), "SIGTERM")
+	}
+}
