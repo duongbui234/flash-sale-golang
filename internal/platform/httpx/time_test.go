@@ -46,10 +46,40 @@ func TestTime_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestTime_Null(t *testing.T) {
+func TestTime_UnmarshalNull_ValueType(t *testing.T) {
+	type DTO struct {
+		T Time `json:"t"`
+	}
+	src := `{"t":null}`
+	var v DTO
+	if err := json.Unmarshal([]byte(src), &v); err != nil {
+		t.Fatalf("unmarshal null vào value-type Time phải thành công, nhưng lỗi: %v", err)
+	}
+	if !v.T.IsZero() {
+		t.Errorf("unmarshal null vào Time phải để field ở zero value, nhưng nhận %v", v.T)
+	}
+}
+
+func TestTime_UnmarshalNull_PointerType(t *testing.T) {
+	type DTO struct {
+		T *Time `json:"t"`
+	}
+	src := `{"t":null}`
+	var v DTO
+	if err := json.Unmarshal([]byte(src), &v); err != nil {
+		t.Fatalf("unmarshal null vào *Time phải thành công, nhưng lỗi: %v", err)
+	}
+	if v.T != nil {
+		t.Errorf("unmarshal null vào *Time phải để pointer ở nil, nhưng nhận non-nil")
+	}
+}
+
+func TestNilPointerMarshalDefaultBehavior(t *testing.T) {
+	// Kiểm tra rằng encoding/json marshals nil pointers as "null" bất kể type.
+	// Đây không phải là test của Time.MarshalJSON — chỉ xác nhận default behavior.
 	var p *Time
 	out, _ := json.Marshal(p)
 	if string(out) != "null" {
-		t.Errorf("con trỏ nil phải ra null, nhận %s", out)
+		t.Errorf("nil pointer JSON marshal phải ra null, nhận %s", out)
 	}
 }
