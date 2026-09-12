@@ -18,6 +18,16 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap (R-26) không có lời gọi trực tiếp nào trong package này — nó tồn
+// tại để http.ResponseController (net/http, đi theo chuỗi Unwrap()) chạm
+// được tới http.Flusher/http.Hijacker THẬT của w bên dưới statusRecorder.
+// Thiếu method này, AccessLog bọc quanh một handler cần hijack (vd: server
+// Engine.IO/Socket.IO viết tay ở một sub-project sau) sẽ âm thầm mất khả
+// năng đó — lỗi kinh điển của Go middleware, chỉ lộ ra khi có handler cần
+// hijack. ĐỪNG xoá vì "không ai gọi" — stdlib gọi nó phản chiếu qua
+// interface, không qua lời gọi trực tiếp trong code này.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
 // AccessLog thay LoggingInterceptor: 4xx → warn, 5xx → error, còn lại → info.
 func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
