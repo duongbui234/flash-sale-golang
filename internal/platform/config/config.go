@@ -69,7 +69,7 @@ func loadFrom(env map[string]string) (*Config, error) {
 
 	c := &Config{
 		Env:         or(str("NODE_ENV", false), "development"),
-		Port:        num("PORT", 8200, false),
+		Port:        num("PORT", 8180, false),
 		FrontendURL: str("FRONTEND_URL", true),
 
 		DatabaseURL: str("DATABASE_URL", true),
