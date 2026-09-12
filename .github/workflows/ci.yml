@@ -70,7 +70,12 @@ jobs:
       - uses: actions/setup-go@v5
         if: steps.nest_checkout.outcome == 'success'
         with: { go-version: '1.25.0' }
-      - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+      # Pin CỨNG version — khớp version ghi trong header db/gen/*.go đã commit.
+      # sqlc đổi format code sinh ra giữa các bản; @latest sẽ tạo false red
+      # (drift job đỏ vì đổi version, không phải vì đổi schema/query). Chỉ
+      # bump version này CÙNG LÚC với một commit regenerate db/gen — không
+      # bao giờ để nó trôi tự do.
+      - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
         if: steps.nest_checkout.outcome == 'success'
       - name: Sinh lại snapshot từ migrations của Prisma
         if: steps.nest_checkout.outcome == 'success'
@@ -85,5 +90,7 @@ jobs:
           fi
       # rm trước khi generate: sqlc không tự xoá file sinh ra cho query đã bị
       # xoá, nên nếu thiếu bước rm này, xoá một query.sql sẽ không bị gate bắt.
+      # An toàn CHỈ VÌ db/gen hiện chỉ chứa output của sqlc — nếu sau này có
+      # file viết tay đặt trong db/gen, glob này sẽ xoá nó không báo trước.
       - run: rm -f db/gen/*.go && sqlc generate && git diff --exit-code db/gen
         if: steps.nest_checkout.outcome == 'success'
