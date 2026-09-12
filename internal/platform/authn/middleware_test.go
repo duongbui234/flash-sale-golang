@@ -1,10 +1,25 @@
 package authn
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+// bodyMsg đọc field "msg" của envelope httpx từ response recorder — dùng để
+// khoá lại (R-34) các chuỗi thông báo PHẢI khớp nguyên văn NestJS, không chỉ
+// khớp status code.
+func bodyMsg(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var env struct {
+		Msg string `json:"msg"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("parse envelope lỗi: %v; body=%s", err, rec.Body.String())
+	}
+	return env.Msg
+}
 
 // Test HTTP-level của Verifier.CSRF() — thuần, không cần Redis (CSRF() không
 // đụng tới v.secret/v.rdb) nên dùng &Verifier{} giá trị zero là đủ.
@@ -51,6 +66,11 @@ func TestCSRF_Middleware(t *testing.T) {
 		if rec.Code != http.StatusForbidden || okCalled {
 			t.Fatalf("POST cookie!=header phải 403 và KHÔNG gọi handler, status=%d okCalled=%v", rec.Code, okCalled)
 		}
+		// R-34: message này user-visible (FE render qua toast.error cho mọi lỗi
+		// không phải 401 — interceptors.ts) nên PHẢI khớp nguyên văn csrf.guard.ts:29.
+		if want := "CSRF token invalid or missing"; bodyMsg(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q", bodyMsg(t, rec), want)
+		}
 	})
 
 	t.Run("POST thiếu cookie thì 403", func(t *testing.T) {
@@ -89,6 +109,12 @@ func TestMiddleware_TuChoiTruocKhiChamRedis(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized || okCalled {
 			t.Fatalf("status=%d okCalled=%v, muốn 401 và không gọi handler", rec.Code, okCalled)
 		}
+		// R-34: khớp nguyên văn jwt-auth.guard.ts:42 (dù interceptors.ts nuốt msg
+		// này im lặng trên 401 — vẫn phải đúng, không có gì đảm bảo mọi caller
+		// tương lai đều đi qua interceptor đó).
+		if want := "Token không tồn tại"; bodyMsg(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q", bodyMsg(t, rec), want)
+		}
 	})
 
 	t.Run("token rác -> 401, không panic vì rdb nil", func(t *testing.T) {
@@ -99,6 +125,10 @@ func TestMiddleware_TuChoiTruocKhiChamRedis(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		if rec.Code != http.StatusUnauthorized || okCalled {
 			t.Fatalf("status=%d okCalled=%v, muốn 401 và không gọi handler", rec.Code, okCalled)
+		}
+		// R-34: khớp nguyên văn jwt-auth.guard.ts:78 (nhánh catch-all).
+		if want := "Token không hợp lệ"; bodyMsg(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q", bodyMsg(t, rec), want)
 		}
 	})
 
@@ -113,6 +143,10 @@ func TestMiddleware_TuChoiTruocKhiChamRedis(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		if rec.Code != http.StatusUnauthorized || okCalled {
 			t.Fatalf("status=%d okCalled=%v, muốn 401 và không gọi handler", rec.Code, okCalled)
+		}
+		// R-34: khớp nguyên văn jwt-auth.guard.ts:47 (nhánh tokenType !== 'access').
+		if want := "Token không hợp lệ"; bodyMsg(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q", bodyMsg(t, rec), want)
 		}
 	})
 }

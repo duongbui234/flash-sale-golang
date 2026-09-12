@@ -48,12 +48,19 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw := bearerToken(r)
 			if raw == "" {
-				httpx.WriteErr(w, http.StatusUnauthorized, "Unauthorized")
+				// R-34: khớp nguyên văn jwt-auth.guard.ts:42. Message này hiếm khi
+				// tới mắt người dùng thật (interceptors.ts:60-97 nuốt mọi 401 vào
+				// luồng refresh-and-retry, không đọc msg) nhưng vẫn phải đúng —
+				// không có gì đảm bảo mọi caller tương lai đều đi qua interceptor đó.
+				httpx.WriteErr(w, http.StatusUnauthorized, "Token không tồn tại")
 				return
 			}
 			user, err := v.parseAccessToken(raw)
 			if err != nil {
-				httpx.WriteErr(w, http.StatusUnauthorized, "Unauthorized")
+				// R-34: khớp nguyên văn jwt-auth.guard.ts:47,51,78 — nhánh catch-all
+				// dùng chung một message cho mọi lý do parse thất bại (sai chữ ký,
+				// sai alg, hết hạn, sai tokenType, thiếu sid).
+				httpx.WriteErr(w, http.StatusUnauthorized, "Token không hợp lệ")
 				return
 			}
 			active, err := v.sessionActive(r.Context(), user.SID)
@@ -62,6 +69,17 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 				return
 			}
 			if !active {
+				// R-34 (ghi chú, CHƯA sửa trong lượt này): NestJS phân biệt 2 message
+				// ở đây — "Phiên đăng nhập đã bị thu hồi" khi session:{sid} vắng mặt
+				// (jwt-auth.guard.ts:58) và "Token / Phiên đăng nhập đã bị thu hồi"
+				// khi có trong blocklist (jwt-auth.guard.ts:64) — sessionActive() ở
+				// đây trả về cùng một bool cho cả 2 case nên đã collapse thành 1
+				// message, và message generic "Unauthorized" bên dưới không khớp
+				// NGUYÊN VĂN với NestJS ở cả 2 case. Cả 2 message NestJS đều nằm
+				// trên đường 401 mà interceptors.ts nuốt im lặng (không đọc msg),
+				// nên việc tách case + sửa message chính xác bị hoãn sang task
+				// golden-capture (cần bằng chứng sống phân biệt 2 case, không suy
+				// luận) thay vì đoán một trong hai chuỗi ở đây — xem task-18-report.md.
 				httpx.WriteErr(w, http.StatusUnauthorized, "Unauthorized")
 				return
 			}
@@ -84,7 +102,11 @@ func (v *Verifier) CSRF() func(http.Handler) http.Handler {
 			}
 			c, err := r.Cookie(CSRFCookieName)
 			if err != nil || !csrfMatch(c.Value, r.Header.Get(CSRFHeaderName)) {
-				httpx.WriteErr(w, http.StatusForbidden, "Invalid CSRF token")
+				// R-34: khớp nguyên văn csrf.guard.ts:29. Khác với các message 401 ở
+				// Middleware() (nuốt im lặng bởi interceptors.ts), message 403 này
+				// LÀ user-visible — 6 call site FE render e.response?.data?.msg qua
+				// toast.error cho mọi lỗi không phải 401.
+				httpx.WriteErr(w, http.StatusForbidden, "CSRF token invalid or missing")
 				return
 			}
 			next.ServeHTTP(w, r)
