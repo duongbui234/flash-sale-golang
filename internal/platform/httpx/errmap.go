@@ -67,6 +67,11 @@ func classify(err error) (int, string) {
 //
 // Lỗi nội bộ thường (không triển khai UserMessager) không bao giờ lộ chi tiết
 // ra ngoài — status 500 luôn kèm "Internal server error".
+//
+// PRECONDITION: err không được là nil. Nhánh err == nil trong classify chỉ
+// tồn tại cho đầy đủ về mặt phòng thủ; nếu gọi với nil, msg trả về sẽ rỗng và
+// (kết hợp với WriteError) tạo ra thân response vô nghĩa
+// {"success":false,"data":null,"msg":""} với status 200.
 func StatusFor(err error) (int, string) {
 	status, msg := classify(err)
 
@@ -81,6 +86,9 @@ func StatusFor(err error) (int, string) {
 }
 
 // WriteError là lối tắt: dịch err rồi ghi envelope.
+//
+// PRECONDITION: err không được là nil, cùng lý do như StatusFor — gọi với nil
+// sẽ ghi ra status 200 kèm msg rỗng, một envelope lỗi vô nghĩa.
 func WriteError(w http.ResponseWriter, err error) {
 	status, msg := StatusFor(err)
 	WriteErr(w, status, msg)
