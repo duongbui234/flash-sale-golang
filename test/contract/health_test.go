@@ -3,8 +3,10 @@ package contract
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"testing"
 )
 
@@ -23,6 +25,15 @@ import (
 // vẫn skip êm; nhưng chạy KHÔNG -short mà thiếu GO_UPSTREAM thì kêu to
 // bằng t.Fatal, buộc người gọi (hoặc CI) phải thấy và xử lý, thay vì âm
 // thầm đạt "PASS" mà không kiểm tra gì.
+//
+// R-34 (post-shadow-differ finding): bản trước của test này chỉ so TẬP
+// KHOÁ của `data.details` (thiếu/thừa indicator), không so GIÁ TRỊ của
+// từng field lá bên trong mỗi indicator. Differ shadow-mode bắt được điều
+// key-set-only bỏ lọt: Go thiếu `rabbitmq.connected` (bool) và
+// `elasticsearch.cluster` (string) mà golden có. So sánh giờ đệ quy toàn bộ
+// `data` — mọi indicator, mọi field lá, mọi giá trị — không chỉ `details`
+// mà cả `info`/`error` (trước đây hai field này KHÔNG được so sánh chút
+// nào, kể cả nông; xem ghi chú "shallow comparison" trong task-17-report.md).
 func TestHealthReady_KhopGoldenNestJS(t *testing.T) {
 	if testing.Short() {
 		t.Skip("bỏ qua contract test ở chế độ -short")
@@ -51,35 +62,59 @@ func TestHealthReady_KhopGoldenNestJS(t *testing.T) {
 		t.Fatalf("parse response Go: %v", err)
 	}
 
-	if got["success"] != want["success"] {
-		t.Errorf("success = %v, muốn %v", got["success"], want["success"])
+	// So ĐỆ QUY toàn bộ response (success/data/msg, và bên trong data:
+	// status/info/error/details, và bên trong TỪNG indicator: mọi field
+	// lá) — không chỉ tập khoá ở một cấp như bản cũ. deepDiff báo từng chỗ
+	// khác biệt kèm đường dẫn để dễ debug, thay vì một bool duy nhất.
+	for _, d := range deepDiff("$", got, want) {
+		t.Error(d)
 	}
-	if got["msg"] != want["msg"] {
-		t.Errorf("msg = %q, muốn %q", got["msg"], want["msg"])
-	}
-	wd := want["data"].(map[string]any)
-	gd, ok := got["data"].(map[string]any)
-	if !ok {
-		t.Fatalf("data không phải object: %T", got["data"])
-	}
-	if gd["status"] != wd["status"] {
-		t.Errorf("data.status = %v, muốn %v", gd["status"], wd["status"])
-	}
-	// Tập khoá của details phải TRÙNG — thiếu một indicator là thiếu một
-	// điều kiện sẵn sàng, và K8s sẽ đưa pod vào rotation quá sớm.
-	wdet := wd["details"].(map[string]any)
-	gdet, ok := gd["details"].(map[string]any)
-	if !ok {
-		t.Fatalf("data.details không phải object")
-	}
-	for k := range wdet {
-		if _, has := gdet[k]; !has {
-			t.Errorf("thiếu indicator %q trong details", k)
+}
+
+// deepDiff so sánh đệ quy hai giá trị đã unmarshal từ JSON (map[string]any,
+// []any, hoặc scalar: string/float64/bool/nil), gom mọi khác biệt (khoá
+// thiếu, khoá thừa, giá trị khác) thành danh sách message có tiền tố
+// đường dẫn (vd "$.data.details.rabbitmq.connected"). path là gốc để bắt
+// đầu — truyền "$" cho lời gọi ngoài cùng.
+func deepDiff(path string, got, want any) []string {
+	switch w := want.(type) {
+	case map[string]any:
+		g, ok := got.(map[string]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: kiểu khác nhau — got %T (%v), muốn object", path, got, got)}
 		}
-	}
-	for k := range gdet {
-		if _, has := wdet[k]; !has {
-			t.Errorf("thừa indicator %q trong details", k)
+		var diffs []string
+		for k, wv := range w {
+			gv, has := g[k]
+			if !has {
+				diffs = append(diffs, fmt.Sprintf("%s.%s: THIẾU trong response Go (muốn %v)", path, k, wv))
+				continue
+			}
+			diffs = append(diffs, deepDiff(path+"."+k, gv, wv)...)
 		}
+		for k, gv := range g {
+			if _, has := w[k]; !has {
+				diffs = append(diffs, fmt.Sprintf("%s.%s: THỪA trong response Go (got %v, golden không có)", path, k, gv))
+			}
+		}
+		return diffs
+	case []any:
+		g, ok := got.([]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: kiểu khác nhau — got %T (%v), muốn array", path, got, got)}
+		}
+		if len(g) != len(want.([]any)) {
+			return []string{fmt.Sprintf("%s: độ dài array khác — got %d phần tử, muốn %d", path, len(g), len(w))}
+		}
+		var diffs []string
+		for i := range w {
+			diffs = append(diffs, deepDiff(fmt.Sprintf("%s[%d]", path, i), g[i], w[i])...)
+		}
+		return diffs
+	default:
+		if !reflect.DeepEqual(got, want) {
+			return []string{fmt.Sprintf("%s: got %#v, muốn %#v", path, got, want)}
+		}
+		return nil
 	}
 }
