@@ -35,9 +35,21 @@ type Captured struct {
 // GET/HEAD gần như luôn không mang body, nên một GET/HEAD với body vượt
 // 1MiB gần chắc chắn là bất thường (client hỏng hoặc lạm dụng), không phải
 // traffic thật. Ta không cần một giới hạn tinh vi hơn ở đây: nhánh mutation
-// (POST/PUT/...) không bao giờ đi qua io.ReadAll này — httputil.ReverseProxy
-// stream thẳng, không buffer — nên upload lớn trên các route ghi vẫn không
-// bị chặn hay tốn RAM thêm.
+// (POST/PUT/...) không bao giờ đi qua nhánh đọc body này — httputil.
+// ReverseProxy stream thẳng, không buffer — nên upload lớn trên các route
+// ghi vẫn không bị chặn hay tốn RAM thêm.
+//
+// Ngưỡng này được thực thi bằng cách kiểm tra r.ContentLength TRƯỚC KHI
+// đụng vào r.Body (xem serveShadow) — KHÔNG đọc-rồi-Close()-rồi-cố-ghép-lại
+// bằng MultiReader như bản trước đó từng làm. Bài học từ một bug thật
+// (fix task-19): net/http đảm bảo Read() trên r.Body của server không bao
+// giờ trả nhiều hơn r.ContentLength byte khi ContentLength đã biết
+// (>= 0) — nên chỉ cần so sánh ContentLength là đủ để chặn trên bộ nhớ
+// buffer, không cần io.LimitReader phòng thủ thêm; và quan trọng hơn,
+// quyết định mirror-hay-không được chốt XONG trước khi có bất kỳ thao tác
+// nào (đọc hay Close) chạm vào r.Body, nên nhánh "bỏ qua mirror" luôn có
+// thể forward y nguyên r cho Nest — không có Body nào từng bị đụng vào để
+// mà hỏng.
 const maxMirrorBodyBytes = 1 << 20 // 1MiB
 
 // mirrorTimeout giới hạn thời gian goroutine mirror chờ Go trả lời — mirror
@@ -105,21 +117,47 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Đọc body có giới hạn (xem doc comment maxMirrorBodyBytes). Nếu vượt
-	// ngưỡng, KHÔNG mirror — nhưng vẫn phải phục vụ Nest với body ĐẦY ĐỦ,
-	// nguyên vẹn: ghép lại phần đã đọc (qua LimitReader) với phần còn lại
-	// của stream gốc, không được cắt cụt request thật của client.
-	limited := io.LimitReader(r.Body, maxMirrorBodyBytes+1)
-	head, _ := io.ReadAll(limited)
-	_ = r.Body.Close()
-	if len(head) > maxMirrorBodyBytes {
-		p.logger.Warn("bỏ qua mirror: body vượt ngưỡng buffer",
-			slog.String("path", r.URL.Path), slog.Int("limit_bytes", maxMirrorBodyBytes))
-		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(head), r.Body))
+	// Quyết định mirror-hay-không TRƯỚC KHI đụng vào r.Body — dựa trên
+	// Content-Length đã khai báo, không phải bằng cách đọc rồi Close() rồi
+	// cố ghép lại phần còn thiếu (đó chính là bug đã bị review bắt được:
+	// Read trên một Body đã Close() luôn lỗi — http: invalid Read on
+	// closed Body — làm ReverseProxy không forward được cho Nest và trả
+	// 502 rỗng thẳng cho client, hỏng đúng con đường mà cả proxy này tồn
+	// tại để không bao giờ được hỏng).
+	//
+	// ContentLength < 0 nghĩa là độ dài không biết trước lúc này (chunked/
+	// Transfer-Encoding) — không thể biết trước có vượt ngưỡng hay không
+	// mà không đọc hết, nên xử lý như vượt ngưỡng: bỏ mirror. Trong cả hai
+	// trường hợp (vượt ngưỡng hoặc không xác định), r.Body CHƯA hề bị đụng
+	// vào, nên forward thẳng r nguyên vẹn cho Nest — giống hệt khi không ở
+	// shadow mode.
+	if r.ContentLength < 0 || r.ContentLength > maxMirrorBodyBytes {
+		p.logger.Warn("bỏ qua mirror: body vượt ngưỡng hoặc độ dài không xác định trước",
+			slog.String("path", r.URL.Path),
+			slog.Int64("content_length", r.ContentLength),
+			slog.Int64("limit_bytes", int64(maxMirrorBodyBytes)))
 		p.nest.ServeHTTP(w, r)
 		return
 	}
-	body := head
+
+	// r.ContentLength đã trong ngưỡng, và net/http đảm bảo r.Body không
+	// bao giờ yield nhiều hơn r.ContentLength byte (xem doc comment
+	// maxMirrorBodyBytes) — io.ReadAll ở đây có chặn trên tự nhiên, không
+	// cần LimitReader.
+	body, err := io.ReadAll(r.Body)
+	_ = r.Body.Close()
+	if err != nil {
+		// Content-Length hứa hẹn đủ nhưng đọc thật sự lỗi giữa chừng (kết
+		// nối đứt, client gửi thiếu...) — lỗi tầng transport, không phải
+		// lỗi của shadow mode: forward trực tiếp cũng sẽ gặp đúng lỗi này
+		// khi ReverseProxy tự đọc body. Không mirror (không có body đáng
+		// tin), và KHÔNG phục vụ tiếp với body cụt trong im lặng — báo lỗi
+		// thẳng cho client.
+		p.logger.Error("đọc body thất bại giữa chừng — không mirror, không phục vụ tiếp",
+			slog.String("path", r.URL.Path), slog.String("error", err.Error()))
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
 
 	// Bản sao cho Go chạy nền; client KHÔNG BAO GIỜ thấy response này —
 	// nó chỉ tồn tại để Differ so sánh (Task 21).

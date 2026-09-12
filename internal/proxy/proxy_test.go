@@ -294,3 +294,161 @@ func TestProxy_ModeShadow_MethodVaBodyGiuNguyen(t *testing.T) {
 		t.Errorf("go body = %q, want ping (mirror phải nhận cùng body đã gửi cho nest)", goGot.body)
 	}
 }
+
+// closeSensitiveBody bọc một io.Reader và, giống *http.body THẬT của
+// net/http (khác với io.NopCloser), làm Read() lỗi SAU KHI Close() đã được
+// gọi. Đây chính là lý do bug gốc (đọc lại r.Body sau khi đã Close() nó)
+// không lộ ra khi test qua httptest.NewRequest với body kiểu *bytes.Reader
+// — httptest.NewRequest bọc body đó bằng io.NopCloser, mà Close() của
+// io.NopCloser là no-op, không hề vô hiệu hoá Read() tiếp theo, nên một
+// unit test "ngây thơ" dùng httptest.NewRequest trực tiếp SẼ PASS dù code
+// có bug — đúng như đã xảy ra khi review chỉ ra rằng bug chỉ lộ diện qua
+// tiến trình HTTP thật (server thật của net/http trả
+// http.ErrBodyReadAfterClose sau Close(), không phải no-op).
+type closeSensitiveBody struct {
+	r      io.Reader
+	closed bool
+}
+
+func (b *closeSensitiveBody) Read(p []byte) (int, error) {
+	if b.closed {
+		return 0, http.ErrBodyReadAfterClose
+	}
+	return b.r.Read(p)
+}
+func (b *closeSensitiveBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+// TestProxy_ModeShadow_BodyVuotNguong_VanPhucVuNestDayDu tái hiện bug thật
+// bị code review bắt được: một GET có body vượt maxMirrorBodyBytes trên
+// route shadow từng làm HỎNG LUÔN path client — code cũ đọc "head" rồi
+// Close() r.Body, sau đó cố ghép phần còn lại bằng
+// io.MultiReader(head, r.Body-đã-đóng); Read trên Body đã Close() luôn lỗi
+// (http: invalid Read on closed Body / ErrBodyReadAfterClose), khiến
+// ReverseProxy không forward được cho Nest và trả 502 RỖNG thẳng cho
+// client — đúng cái path mà cả proxy này tồn tại để không bao giờ được
+// hỏng. Dùng closeSensitiveBody (không phải httptest.NewRequest mặc định)
+// để test này thực sự bắt được lỗi thay vì pass giả nhờ io.NopCloser.
+//
+// Bất biến phải giữ: GET với body > ngưỡng trên route shadow vẫn phải tới
+// Nest với body ĐẦY ĐỦ, y nguyên byte-for-byte, và client phải nhận đúng
+// response THẬT của Nest — không phải 502.
+func TestProxy_ModeShadow_BodyVuotNguong_VanPhucVuNestDayDu(t *testing.T) {
+	big := bytes.Repeat([]byte("x"), maxMirrorBodyBytes+1024) // vượt ngưỡng ~1KiB
+
+	var nestGotLen int
+	var nestGotBody []byte
+	var nestReadErr error
+	nestDone := make(chan struct{}, 1)
+	nest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		nestGotLen = len(b)
+		nestGotBody = b
+		nestReadErr = err
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("nest-response-that-must-reach-client"))
+		nestDone <- struct{}{}
+	}))
+	defer nest.Close()
+
+	goSrv := httptest.NewServer(newRecordingUpstream("go-response").handler())
+	defer goSrv.Close()
+
+	tbl := tableWithMode(t, `- match: "GET /api/v1/upload"
+  mode: shadow
+- match: "*"
+  mode: nest
+`)
+	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/upload", nil)
+	req.ContentLength = int64(len(big))
+	req.Body = &closeSensitiveBody{r: bytes.NewReader(big)}
+	p.ServeHTTP(rec, req)
+
+	select {
+	case <-nestDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Nest không nhận được request trong 2s")
+	}
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("client status = %d (%s), want 200 — client phải nhận response THẬT của Nest, không phải 502",
+			rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); got != "nest-response-that-must-reach-client" {
+		t.Errorf("client body = %q, want response thật của Nest", got)
+	}
+	if nestReadErr != nil {
+		t.Errorf("Nest đọc body lỗi: %v (body phải tới đủ, không cụt)", nestReadErr)
+	}
+	if nestGotLen != len(big) {
+		t.Errorf("Nest nhận %d byte, want %d (đủ, không bị cắt cụt)", nestGotLen, len(big))
+	}
+	if !bytes.Equal(nestGotBody, big) {
+		t.Errorf("Nest nhận body khác với body client gửi — không byte-for-byte")
+	}
+}
+
+// erroringBody yields đúng len(data) byte rồi trả lỗi ở lần Read tiếp theo —
+// mô phỏng kết nối đứt giữa chừng dù Content-Length đã hứa hẹn đủ hơn.
+type erroringBody struct {
+	data []byte
+	err  error
+	pos  int
+}
+
+func (b *erroringBody) Read(p []byte) (int, error) {
+	if b.pos >= len(b.data) {
+		return 0, b.err
+	}
+	n := copy(p, b.data[b.pos:])
+	b.pos += n
+	return n, nil
+}
+func (b *erroringBody) Close() error { return nil }
+
+// TestProxy_ModeShadow_DocBodyLoiGiuaChung: Content-Length hứa hẹn một body
+// nằm trong ngưỡng, nhưng đọc thật sự lỗi giữa chừng (kết nối đứt). Không
+// còn body đáng tin để mirror LẪN để forward — proxy phải báo lỗi cho
+// client thay vì mirror hoặc forward một body bị cụt trong im lặng.
+func TestProxy_ModeShadow_DocBodyLoiGiuaChung(t *testing.T) {
+	nestHit := false
+	nest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nestHit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer nest.Close()
+	goSrv := httptest.NewServer(newRecordingUpstream("go-response").handler())
+	defer goSrv.Close()
+
+	tbl := tableWithMode(t, `- match: "GET /api/v1/flaky"
+  mode: shadow
+- match: "*"
+  mode: nest
+`)
+	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/flaky", nil)
+	req.ContentLength = 100 // hứa 100 byte
+	req.Body = &erroringBody{data: []byte("only 10 b"), err: io.ErrUnexpectedEOF}
+
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, req)
+
+	if nestHit {
+		t.Error("Nest không nên nhận request khi body đọc lỗi giữa chừng — không có body đáng tin để forward")
+	}
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", rec.Code)
+	}
+}
