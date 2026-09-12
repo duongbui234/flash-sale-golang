@@ -21,6 +21,36 @@ import (
 // của NestJS (health/health.controller.ts:37).
 const heapThreshold = 512 * 1024 * 1024
 
+// serviceUnavailableMsg là msg mà envelope lỗi phải mang cho CẢ BA nhánh 503
+// dưới đây (Live() vượt ngưỡng heap, Ready() đang shutdown, Ready() có
+// backend down) — R-32, sửa lại sau khi review chỉ ra brief gốc ("Service
+// Unavailable") sai.
+//
+// Dẫn xuất (đã đọc trực tiếp source, không đoán):
+//   - health.controller.ts:52-60 (nhánh đang shutdown) throw
+//     `new ServiceUnavailableException({status, info, error, details})` —
+//     một OBJECT, không phải string.
+//   - health-check.service.js:56-75 (case 'error', dùng CHUNG cho cả
+//     Live() vượt ngưỡng heap lẫn Ready() có backend down — cả hai đều đi
+//     qua HealthCheckService.check(), không phải hai đường khác nhau) throw
+//     `new ServiceUnavailableException(result)`, và
+//     health-check-executor.service.js:92-106 (getResult) xác nhận `result`
+//     chỉ có đúng 4 field {status, info, error, details} — KHÔNG có
+//     "message". Nên cả ba nhánh đều đưa một OBJECT không có "message" vào
+//     constructor.
+//   - http.exception.js (initMessage()): isString(response) → false (object);
+//     isObject(response) && isString(response.message) → false (không có
+//     field "message"); rơi xuống nhánh cuối:
+//     `this.constructor.name.match(/[A-Z][a-z]+|[0-9]+/g).join(' ')`. Với
+//     class ServiceUnavailableException, kết quả là "Service Unavailable
+//     Exception" (BA từ, có "Exception") — KHÔNG phải "Service Unavailable".
+//   - http-exception.filter.ts:24-33: `body.message ?? exception.message` —
+//     body (= exception.getResponse(), chính object trên) không có
+//     "message", nên rơi về exception.message vừa tính ở trên.
+//
+// Kết luận: cả ba nhánh 503 của health controller đều trả CÙNG một chuỗi.
+const serviceUnavailableMsg = "Service Unavailable Exception"
+
 // errDisconnected là lỗi cố định dùng khi MQ.Connected() == false — không
 // round-trip broker, chỉ đọc cờ (xem mq.Conn.Connected doc comment).
 var errDisconnected = errors.New("RabbitMQ disconnected")
@@ -86,21 +116,22 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if res.Status != "ok" {
-		httpx.WriteErr(w, http.StatusServiceUnavailable, "Service Unavailable")
+		httpx.WriteErr(w, http.StatusServiceUnavailable, serviceUnavailableMsg)
 		return
 	}
 	httpx.WriteOK(w, res, "")
 }
 
 func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
-	// Short-circuit khi đang shutdown pha 1 — khớp health.controller.ts:52-64.
+	// Short-circuit khi đang shutdown pha 1 — khớp health.controller.ts:52-60.
 	// NestJS throw ServiceUnavailableException với một object, nhưng
-	// HttpExceptionFilter bỏ object đó và chỉ giữ message mặc định. PHẢI đứng
-	// TRƯỚC mọi backend check: Close() đặt cờ MQ/Redis/ES về false sau khi
-	// đóng (pha 3), nhưng readiness lật false ngay từ pha 1 — kiểm readiness
-	// trước là điều tạo ra cửa sổ ~2s trung thực giữa hai pha đó.
+	// HttpExceptionFilter bỏ object đó và chỉ giữ exception.message (xem dẫn
+	// xuất đầy đủ ở serviceUnavailableMsg). PHẢI đứng TRƯỚC mọi backend check:
+	// Close() đặt cờ MQ/Redis/ES về false sau khi đóng (pha 3), nhưng
+	// readiness lật false ngay từ pha 1 — kiểm readiness trước là điều tạo ra
+	// cửa sổ ~2s trung thực giữa hai pha đó.
 	if !h.d.Readiness.IsReady() {
-		httpx.WriteErr(w, http.StatusServiceUnavailable, "Service Unavailable")
+		httpx.WriteErr(w, http.StatusServiceUnavailable, serviceUnavailableMsg)
 		return
 	}
 
@@ -143,7 +174,7 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if res.Status != "ok" {
-		httpx.WriteErr(w, http.StatusServiceUnavailable, "Service Unavailable")
+		httpx.WriteErr(w, http.StatusServiceUnavailable, serviceUnavailableMsg)
 		return
 	}
 	httpx.WriteOK(w, res, "")
