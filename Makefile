@@ -11,7 +11,8 @@ lint:
 	gofmt -l . | tee /dev/stderr | (! read)
 	./scripts/lint-no-time-now.sh
 
-sqlc:
+sqlc:            ## regenerate từ đầu — xoá output cũ trước để bắt cả trường hợp xoá query
+	rm -f db/gen/*.go
 	sqlc generate
 
 schema:          ## sinh lại db/schema.sql từ Prisma migrations
