@@ -1,0 +1,87 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25.0' }
+      - run: go vet ./...
+      - run: ./scripts/lint-no-time-now.sh
+      - run: go test ./... -short
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: root, POSTGRES_PASSWORD: password, POSTGRES_DB: flashsale }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U root" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25.0' }
+      # Không có PgBouncer trên CI ⇒ trỏ thẳng Postgres. Bất biến
+      # "advisory lock sống qua pooler" vẫn phải verify thủ công trên local.
+      - run: go test ./test/integration/... -v -count=1
+        env:
+          DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
+          DIRECT_URL:   postgresql://root:password@localhost:5432/flashsale
+          FRONTEND_URL: http://localhost:3000
+          JWT_SECRET: ci-secret
+          JWT_REFRESH_SECRET: ci-refresh-secret
+          REDIS_HOST: localhost
+          RABBITMQ_HOST: localhost
+          RABBITMQ_USER: guest
+          RABBITMQ_PASS: guest
+          ELASTICSEARCH_NODE: http://localhost:9200
+
+  schema-drift:
+    # Đây là cơ chế biến "Prisma đổi schema" từ lỗi runtime thành lỗi build.
+    #
+    # P-08: job này checkout repo NestJS riêng (ddevtk/flash-sale) qua GitHub,
+    # có thể KHÔNG reachable từ runner (repo private, rate limit, network CI...).
+    # Vì vậy bước checkout đó có `id` riêng và chạy với `continue-on-error`;
+    # mọi bước sau chỉ chạy khi bước đó thành công (`if: steps.nest_checkout.outcome == 'success'`).
+    # Nếu checkout NestJS thất bại, job này kết thúc XANH mà không chạy drift
+    # check — nó im lặng, không giả-xanh (không bỏ qua drift thật) và không
+    # giả-đỏ (không đỏ vì lý do hạ tầng ngoài tầm kiểm soát).
+    #
+    # HỆ QUẢ: hiện tại drift check này là một LOCAL GATE bắt buộc — chạy
+    # `make schema` (hoặc ./scripts/schema-snapshot.sh && sqlc generate) rồi
+    # `git diff` trước khi commit. Nó CHỈ là một CI gate khi repo NestJS
+    # reachable được từ runner.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout NestJS (nguồn Prisma migrations)
+        id: nest_checkout
+        uses: actions/checkout@v4
+        with: { repository: ddevtk/flash-sale, path: nest, fetch-depth: 1 }
+        continue-on-error: true
+      - uses: actions/setup-go@v5
+        if: steps.nest_checkout.outcome == 'success'
+        with: { go-version: '1.25.0' }
+      - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+        if: steps.nest_checkout.outcome == 'success'
+      - name: Sinh lại snapshot từ migrations của Prisma
+        if: steps.nest_checkout.outcome == 'success'
+        run: NEST=$PWD/nest ./scripts/schema-snapshot.sh
+      - name: Đỏ nếu schema đã trôi
+        if: steps.nest_checkout.outcome == 'success'
+        run: |
+          if ! git diff --exit-code db/schema.sql; then
+            echo "::error::db/schema.sql đã trôi so với migrations của Prisma."
+            echo "Chạy ./scripts/schema-snapshot.sh && sqlc generate rồi commit."
+            exit 1
+          fi
+      - run: sqlc generate && git diff --exit-code db/gen
+        if: steps.nest_checkout.outcome == 'success'

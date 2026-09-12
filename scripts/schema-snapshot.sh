@@ -24,7 +24,15 @@ docker run -d --name "$CT" -p "$PORT:5432" \
   -e POSTGRES_USER=root -e POSTGRES_PASSWORD=password -e POSTGRES_DB=flashsale \
   postgres:16 >/dev/null
 
-until docker exec "$CT" pg_isready -U root -d flashsale >/dev/null 2>&1; do sleep 1; done
+# Chờ có biên: 60s. Job CI treo vô hạn tệ hơn job CI đỏ với thông báo rõ ràng.
+for i in $(seq 1 60); do
+  docker exec "$CT" pg_isready -U root -d flashsale >/dev/null 2>&1 && break
+  if [ "$i" -eq 60 ]; then
+    echo "Postgres tạm không sẵn sàng sau 60s — bỏ cuộc" >&2
+    exit 1
+  fi
+  sleep 1
+done
 
 URL="postgresql://root:password@localhost:$PORT/flashsale"
 ( cd "$NEST/backend" && DATABASE_URL="$URL" DIRECT_URL="$URL" pnpm exec prisma migrate deploy )
