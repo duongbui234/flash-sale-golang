@@ -34,10 +34,28 @@ func main() {
 		os.Exit(1)
 	}
 
+	// test/shadow/ chứa diff log — không track trong git (xem .gitignore),
+	// nên phải tự tạo thư mục; MkdirAll không lỗi nếu đã tồn tại.
+	if err := os.MkdirAll("test/shadow", 0o755); err != nil {
+		logger.Error("tạo test/shadow", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	diffFile, err := os.OpenFile("test/shadow/diffs.jsonl",
+		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		logger.Error("mở file diff", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	defer diffFile.Close()
+
+	// Ignore list: mỗi mục PHẢI có lý do ở docs/ignore-list.md. Rỗng lúc
+	// khởi đầu (xem docs/ignore-list.md) — không có gì bị che khỏi differ.
+	differ := proxy.NewDiffer(diffFile, nil)
+
 	p, err := proxy.New(table,
 		env("NEST_UPSTREAM", "http://localhost:8100"),
 		env("GO_UPSTREAM", "http://localhost:8180"),
-		nil, // Differ nối ở Task 21 — nil ở đây không được phép panic mirror goroutine.
+		differ,
 		logger)
 	if err != nil {
 		logger.Error("dựng proxy", slog.String("error", err.Error()))
