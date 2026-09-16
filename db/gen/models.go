@@ -960,7 +960,7 @@ type CatalogCategory struct {
 	IconUrl   *string
 	Level     int32
 	Position  int32
-	ParentID  pgtype.UUID
+	ParentID  *uuid.UUID
 	IsActive  bool
 	CreatedAt pgtype.Timestamp
 	UpdatedAt pgtype.Timestamp
@@ -988,11 +988,11 @@ type CatalogInventory struct {
 type CatalogInventoryLedger struct {
 	ID             int64
 	SkuID          uuid.UUID
-	WarehouseID    pgtype.UUID
+	WarehouseID    *uuid.UUID
 	ChangeType     CatalogLedgerChangeType
 	Delta          int32
 	BalanceAfter   int32
-	OrderID        pgtype.UUID
+	OrderID        *uuid.UUID
 	ActorID        string
 	Reason         *string
 	IdempotencyKey string
@@ -1002,7 +1002,7 @@ type CatalogInventoryLedger struct {
 type CatalogProduct struct {
 	ID               uuid.UUID
 	ShopID           uuid.UUID
-	CategoryID       pgtype.UUID
+	CategoryID       *uuid.UUID
 	Name             string
 	Description      *string
 	Status           int32
@@ -1079,7 +1079,7 @@ type CatalogProductView struct {
 	Deleted        int32
 	ShopID         uuid.UUID
 	ShopName       string
-	CategoryID     pgtype.UUID
+	CategoryID     *uuid.UUID
 	MinPrice       decimal.NullDecimal
 	MaxPrice       decimal.NullDecimal
 	TotalStock     int32
@@ -1151,7 +1151,7 @@ type IamSellerApplication struct {
 	TaxCode      *string
 	Status       IamApplicationStatus
 	RejectReason *string
-	ReviewedBy   pgtype.UUID
+	ReviewedBy   *uuid.UUID
 	ReviewedAt   pgtype.Timestamp
 	CreatedAt    pgtype.Timestamp
 	UpdatedAt    pgtype.Timestamp
@@ -1196,7 +1196,7 @@ type MarketingCoupon struct {
 	IsActive      bool
 	Kind          MarketingCouponKind
 	PerUserLimit  int32
-	ShopID        pgtype.UUID
+	ShopID        *uuid.UUID
 	UpdatedAt     pgtype.Timestamp
 	Version       int32
 }
@@ -1211,7 +1211,7 @@ type MarketingFlashSaleCampaign struct {
 	MaxUserPerSku   int32
 	QueueBatchSize  int32
 	QueueIntervalMs int32
-	CreatedBy       pgtype.UUID
+	CreatedBy       *uuid.UUID
 	CreatedAt       pgtype.Timestamp
 	UpdatedAt       pgtype.Timestamp
 }
@@ -1233,7 +1233,7 @@ type MarketingPaymentDiscount struct {
 	CouponID       uuid.UUID
 	CouponCode     string
 	CouponKind     MarketingCouponKind
-	ShopID         pgtype.UUID
+	ShopID         *uuid.UUID
 	DiscountAmount decimal.Decimal
 	CreatedAt      pgtype.Timestamp
 }
@@ -1244,13 +1244,13 @@ type MarketingVoucherWallet struct {
 	CouponID     uuid.UUID
 	ClaimedAt    pgtype.Timestamp
 	UsedAt       pgtype.Timestamp
-	OrderGroupID pgtype.UUID
+	OrderGroupID *uuid.UUID
 	ExpiresAt    pgtype.Timestamp
 }
 
 type PlatformAuditLog struct {
 	ID            uuid.UUID
-	UserID        pgtype.UUID
+	UserID        *uuid.UUID
 	Action        string
 	EntityType    string
 	EntityID      string
@@ -1264,7 +1264,7 @@ type PlatformAuditLog struct {
 
 type PlatformEmailDeliveryLog struct {
 	ID             uuid.UUID
-	NotificationID pgtype.UUID
+	NotificationID *uuid.UUID
 	ToEmail        string
 	Subject        string
 	Status         string
@@ -1317,7 +1317,7 @@ type PlatformFileReference struct {
 	EntityType int32
 	EntityID   string
 	UploadedBy uuid.UUID
-	DeletedBy  pgtype.UUID
+	DeletedBy  *uuid.UUID
 	Deleted    int32
 	CreatedAt  pgtype.Timestamp
 	DeletedAt  pgtype.Timestamp
@@ -1383,43 +1383,43 @@ type PlatformProcessedEvent struct {
 
 type SearchSearchLog struct {
 	ID               uuid.UUID
-	UserID           pgtype.UUID
+	UserID           *uuid.UUID
 	SessionID        *string
 	Query            string
 	FiltersHash      *string
 	ResultCount      int32
-	ClickedProductID pgtype.UUID
+	ClickedProductID *uuid.UUID
 	Source           *string
 	CreatedAt        pgtype.Timestamp
 }
 
 type SearchSearchLog202605 struct {
 	ID               uuid.UUID
-	UserID           pgtype.UUID
+	UserID           *uuid.UUID
 	SessionID        *string
 	Query            string
 	FiltersHash      *string
 	ResultCount      int32
-	ClickedProductID pgtype.UUID
+	ClickedProductID *uuid.UUID
 	Source           *string
 	CreatedAt        pgtype.Timestamp
 }
 
 type SearchSearchLog202606 struct {
 	ID               uuid.UUID
-	UserID           pgtype.UUID
+	UserID           *uuid.UUID
 	SessionID        *string
 	Query            string
 	FiltersHash      *string
 	ResultCount      int32
-	ClickedProductID pgtype.UUID
+	ClickedProductID *uuid.UUID
 	Source           *string
 	CreatedAt        pgtype.Timestamp
 }
 
 type TradingCart struct {
 	ID        uuid.UUID
-	UserID    pgtype.UUID
+	UserID    *uuid.UUID
 	SessionID *string
 	Status    TradingCartStatus
 	ExpiresAt pgtype.Timestamp
@@ -1446,8 +1446,8 @@ type TradingCartItem struct {
 type TradingOrder struct {
 	ID              uuid.UUID
 	OrderNumber     string
-	GroupID         pgtype.UUID
-	UserID          pgtype.UUID
+	GroupID         *uuid.UUID
+	UserID          *uuid.UUID
 	ShopID          uuid.UUID
 	ShopName        string
 	SubTotal        decimal.Decimal
@@ -1489,7 +1489,7 @@ type TradingOrderStatusHistory struct {
 type TradingPayment struct {
 	ID             uuid.UUID
 	GroupID        uuid.UUID
-	UserID         pgtype.UUID
+	UserID         *uuid.UUID
 	Amount         decimal.Decimal
 	RefundedAmount decimal.Decimal
 	CurrencyCode   string
@@ -1530,8 +1530,8 @@ type TradingRefundRequest struct {
 	EvidenceUrls     []string
 	Status           TradingRefundRequestStatus
 	AdminNote        *string
-	AdminUserID      pgtype.UUID
-	PaymentID        pgtype.UUID
+	AdminUserID      *uuid.UUID
+	PaymentID        *uuid.UUID
 	RefundedAmount   decimal.NullDecimal
 	ProviderRefundID *string
 	CreatedAt        pgtype.Timestamp
