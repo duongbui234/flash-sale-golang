@@ -32,6 +32,15 @@ type Drainer interface {
 // một panic không bao giờ để lại bộ đếm treo vĩnh viễn ở 1 — nếu có, mọi
 // shutdown sau đó sẽ đốt hết 20s ngân sách pha 2 rồi mới đi tiếp.
 func Drain(d Drainer) func(http.Handler) http.Handler {
+	// Panic lúc DỰNG chain (boot), không phải lúc phục vụ request. Một
+	// Drainer nil sẽ nil-deref ở request đầu tiên — tức là lỗi lập trình lộ
+	// ra dưới dạng panic ngẫu nhiên trong production. Ở đây nó lộ ra ngay
+	// khi tiến trình khởi động, kèm câu nói rõ vấn đề. Đây cũng là hàng rào
+	// chống đúng kiểu hỏng mà middleware này sinh ra để sửa: một bộ đếm
+	// KHÔNG BAO GIỜ được tăng, trong im lặng.
+	if d == nil {
+		panic("middleware.Drain: Drainer nil — pha 2 shutdown sẽ không có gì để chờ")
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d.Add(DrainSourceHTTP)
