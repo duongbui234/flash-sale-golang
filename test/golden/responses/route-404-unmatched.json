@@ -1,7 +1,7 @@
 {
   "body": {
     "data": null,
-    "msg": "Token không tồn tại",
+    "msg": "Cannot GET /api/v1/nope",
     "success": false
   },
   "bodyRaw": null,
@@ -24,12 +24,12 @@
     "x-xss-protection": "0"
   },
   "request": {
-    "id": "products-404",
+    "id": "route-404-unmatched",
     "method": "GET",
-    "note": "Cùng lý do với products-list-default: guard toàn cục (JwtAuthGuard) chặn TRƯỚC KHI request tới handler/pipe, nên một UUID hợp lệ nhưng không tồn tại vẫn nhận 401 (\"Token không tồn tại\"), không phải 404 như tên gợi ý. Giữ nguyên id \"products-404\" để khớp task-20-brief.md, nhưng response thật là 401 — xem body đã chụp.\n",
-    "path": "/api/v1/products/00000000-0000-0000-0000-000000000000"
+    "note": "Route KHÔNG khớp. chi mặc định trả text/plain \"404 page not found\", tức là response DUY NHẤT trên cả nhánh không đi qua envelope — spec §5.1 nói envelope là phổ quát (HttpExceptionFilter có @Catch() rỗng). Golden này chốt chuỗi msg thật: \"Cannot GET /api/v1/nope\". Đã kiểm thêm (không chụp thành file riêng): msg dùng originalUrl, tức là GỒM query string và KHÔNG decode — `/api/v1/nope?x=1&y=2`      -> \"Cannot GET /api/v1/nope?x=1&y=2\" `/api/v1/nope/%3Cscript%3E` -> \"Cannot GET /api/v1/nope/%3Cscript%3E\"\n",
+    "path": "/api/v1/nope"
   },
-  "status": 401,
+  "status": 404,
   "volatileHeaders": [
     "connection",
     "content-length",

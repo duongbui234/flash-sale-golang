@@ -16,6 +16,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/health"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	applog "github.com/ddevtk/flash-sale-golang/internal/platform/log"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
@@ -113,6 +114,35 @@ func run() error {
 	//     qua Apply().
 	r := chi.NewRouter()
 	r.Use(observability.Middleware())
+
+	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
+	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là
+	// {success,data,msg}). Mặc định của chi thì không: NotFound trả
+	// text/plain "404 page not found", MethodNotAllowed trả 405 THÂN RỖNG.
+	//
+	// Chuỗi + STATUS dưới đây là ĐÃ CHỤP từ NestJS thật ở :8100, không đoán
+	// (xem test/golden/responses/route-404-*.json):
+	//   GET  /api/v1/nope        -> 404 {"success":false,"data":null,"msg":"Cannot GET /api/v1/nope"}
+	//   POST /api/v1/health/live -> 404 {"success":false,"data":null,"msg":"Cannot POST /api/v1/health/live"}
+	//
+	// Điểm quan trọng: NestJS trả 404 CHO CẢ HAI — sai method KHÔNG ra 405.
+	// Express match theo (method, path) nên một path chỉ đăng ký GET đơn
+	// giản là "không có route" với POST, và NotFoundException của Nest sinh
+	// message "Cannot <METHOD> <originalUrl>". chi thì phân biệt được và mặc
+	// định trả 405; ta phải ép nó về 404 để khớp. Nếu SP1+ có route nào
+	// NestJS thật sự trả 405, hãy chụp lại rồi tách riêng — đừng suy diễn.
+	//
+	// originalUrl gồm CẢ query string và KHÔNG được decode:
+	// `GET /api/v1/nope?x=1&y=2` -> "Cannot GET /api/v1/nope?x=1&y=2";
+	// `GET /api/v1/nope/%3Cscript%3E` -> giữ nguyên "%3Cscript%3E".
+	// r.URL.RequestURI() cho đúng chuỗi đó (RawPath/EscapedPath + RawQuery),
+	// khác r.URL.Path (đã decode).
+	notFoundEnvelope := func(w http.ResponseWriter, req *http.Request) {
+		httpx.WriteErr(w, http.StatusNotFound,
+			fmt.Sprintf("Cannot %s %s", req.Method, req.URL.RequestURI()))
+	}
+	r.NotFound(notFoundEnvelope)
+	r.MethodNotAllowed(notFoundEnvelope)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		health.New(health.Deps{

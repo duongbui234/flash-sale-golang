@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
 // bodyMsg đọc field "msg" của envelope httpx từ response recorder — dùng để
@@ -111,8 +113,9 @@ func TestMiddleware_TuChoiTruocKhiChamRedis(t *testing.T) {
 		}
 		// R-34: khớp nguyên văn jwt-auth.guard.ts:42 (dù interceptors.ts nuốt msg
 		// này im lặng trên 401 — vẫn phải đúng, không có gì đảm bảo mọi caller
-		// tương lai đều đi qua interceptor đó).
-		if want := "Token không tồn tại"; bodyMsg(t, rec) != want {
+		// tương lai đều đi qua interceptor đó). Chuỗi ĐỌC TỪ GOLDEN
+		// (cart-401-no-token: GET /api/v1/cart/items không token), không gõ tay.
+		if want := goldenMsg(t, "cart-401-no-token"); bodyMsg(t, rec) != want {
 			t.Errorf("msg = %q, muốn %q", bodyMsg(t, rec), want)
 		}
 	})
@@ -126,8 +129,9 @@ func TestMiddleware_TuChoiTruocKhiChamRedis(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized || okCalled {
 			t.Fatalf("status=%d okCalled=%v, muốn 401 và không gọi handler", rec.Code, okCalled)
 		}
-		// R-34: khớp nguyên văn jwt-auth.guard.ts:78 (nhánh catch-all).
-		if want := "Token không hợp lệ"; bodyMsg(t, rec) != want {
+		// R-34: khớp nguyên văn jwt-auth.guard.ts:78 (nhánh catch-all). Chuỗi
+		// ĐỌC TỪ GOLDEN authn-401-bad-token (Bearer rác gửi vào NestJS thật).
+		if want := goldenMsg(t, "authn-401-bad-token"); bodyMsg(t, rec) != want {
 			t.Errorf("msg = %q, muốn %q", bodyMsg(t, rec), want)
 		}
 	})
@@ -145,8 +149,27 @@ func TestMiddleware_TuChoiTruocKhiChamRedis(t *testing.T) {
 			t.Fatalf("status=%d okCalled=%v, muốn 401 và không gọi handler", rec.Code, okCalled)
 		}
 		// R-34: khớp nguyên văn jwt-auth.guard.ts:47 (nhánh tokenType !== 'access').
-		if want := "Token không hợp lệ"; bodyMsg(t, rec) != want {
+		// CÙNG chuỗi với nhánh catch-all, nên dùng CÙNG golden — nếu NestJS
+		// sau này tách hai message, golden sẽ tách và chỗ này phải đổi theo.
+		if want := goldenMsg(t, "authn-401-bad-token"); bodyMsg(t, rec) != want {
 			t.Errorf("msg = %q, muốn %q", bodyMsg(t, rec), want)
 		}
 	})
+}
+
+// goldenMsg đọc nguyên văn chuỗi `msg` từ một response NestJS ĐÃ CHỤP, thay
+// vì gõ lại bằng tay ở đây.
+//
+// Vì sao: 10 golden trong test/golden/responses/ được chụp XONG rồi không ai
+// đọc, trong khi đúng những chuỗi chúng ghim lại được chép tay vào test. Hệ
+// quả là chụp lại golden sau một thay đổi bên NestJS KHÔNG làm gì đỏ cả —
+// golden mới và hằng số cũ sống song song, và chỉ frontend mới phát hiện ra.
+// Đọc từ file khiến golden trở thành bản sao DUY NHẤT của sự thật.
+func goldenMsg(t *testing.T, id string) string {
+	t.Helper()
+	msg, err := golden.Msg(id)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return msg
 }

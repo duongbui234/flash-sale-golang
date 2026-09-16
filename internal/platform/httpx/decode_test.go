@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
 type addItemDTO struct {
@@ -23,9 +25,12 @@ func TestDecodeStrict_KeyLa_400_DungThongBaoNestJS(t *testing.T) {
 	if status != 400 {
 		t.Errorf("status = %d, muốn 400", status)
 	}
-	// Khớp chuỗi class-validator sinh ra khi forbidNonWhitelisted bật.
-	if msg != "property hacker should not exist" {
-		t.Errorf("msg = %q, muốn %q", msg, "property hacker should not exist")
+	// Khớp chuỗi class-validator sinh ra khi forbidNonWhitelisted bật —
+	// ĐỌC TỪ GOLDEN validation-key-la (POST /api/v1/auth/login với key thừa
+	// "hacker", chụp từ NestJS thật), không gõ tay.
+	want := goldenMsg(t, "validation-key-la")
+	if msg != want {
+		t.Errorf("msg = %q, muốn %q", msg, want)
 	}
 }
 
@@ -69,4 +74,21 @@ func TestDecodeStrict_JSONHong_KhongPanic(t *testing.T) {
 	if status, _ := StatusFor(err); status != 400 {
 		t.Errorf("status = %d, muốn 400", status)
 	}
+}
+
+// goldenMsg đọc nguyên văn chuỗi `msg` từ một response NestJS ĐÃ CHỤP, thay
+// vì gõ lại bằng tay ở đây.
+//
+// Vì sao: 10 golden trong test/golden/responses/ được chụp XONG rồi không ai
+// đọc, trong khi đúng những chuỗi chúng ghim lại được chép tay vào test. Hệ
+// quả là chụp lại golden sau một thay đổi bên NestJS KHÔNG làm gì đỏ cả —
+// golden mới và hằng số cũ sống song song, và chỉ frontend mới phát hiện ra.
+// Đọc từ file khiến golden trở thành bản sao DUY NHẤT của sự thật.
+func goldenMsg(t *testing.T, id string) string {
+	t.Helper()
+	msg, err := golden.Msg(id)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return msg
 }

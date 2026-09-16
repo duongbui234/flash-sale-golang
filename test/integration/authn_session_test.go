@@ -14,6 +14,8 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
 // testClaims khớp JwtPayload của jwt-auth.guard.ts:8-14 ({sub, role, sid,
@@ -169,9 +171,10 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 			t.Fatalf("status = %d, muốn 401", rec.Code)
 		}
 		// Bằng chứng sống thật: login user_000006@flashsale.com → logout thật
-		// qua NestJS → replay access token cũ — xem
-		// test/golden/responses/authn-401-session-revoked.json.
-		if want := "Phiên đăng nhập đã bị thu hồi"; msgOf(t, rec) != want {
+		// qua NestJS → replay access token cũ. ĐỌC THẲNG TỪ golden thay vì
+		// chép tay chuỗi ra đây — chép tay khiến việc chụp lại golden sau một
+		// thay đổi bên NestJS không làm gì đỏ.
+		if want := goldenMsg(t, "authn-401-session-revoked"); msgOf(t, rec) != want {
 			t.Errorf("msg = %q, muốn %q", msgOf(t, rec), want)
 		}
 	})
@@ -204,4 +207,21 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 			t.Errorf("msg = %q, muốn %q (placeholder — xem task-20-report.md)", msgOf(t, rec), want)
 		}
 	})
+}
+
+// goldenMsg đọc nguyên văn chuỗi `msg` từ một response NestJS ĐÃ CHỤP, thay
+// vì gõ lại bằng tay ở đây.
+//
+// Vì sao: 10 golden trong test/golden/responses/ được chụp XONG rồi không ai
+// đọc, trong khi đúng những chuỗi chúng ghim lại được chép tay vào test. Hệ
+// quả là chụp lại golden sau một thay đổi bên NestJS KHÔNG làm gì đỏ cả —
+// golden mới và hằng số cũ sống song song, và chỉ frontend mới phát hiện ra.
+// Đọc từ file khiến golden trở thành bản sao DUY NHẤT của sự thật.
+func goldenMsg(t *testing.T, id string) string {
+	t.Helper()
+	msg, err := golden.Msg(id)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return msg
 }
