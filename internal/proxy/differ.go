@@ -41,22 +41,45 @@ import (
 //
 // R-41 — cam kết CÓ và KHÔNG CÓ của phép so số (áp dụng từ khi decode dùng
 // json.Decoder.UseNumber() thay vì json.Unmarshal mặc định):
+//
 //   - CÓ: so số theo ĐÚNG LITERAL xuất hiện trên wire (chuỗi chữ số gốc,
 //     dạng json.Number), không quy về float64 trước. "1.0" và "1" — hai
 //     literal khác nhau — LÀ diff, dù cùng giá trị toán học; số nguyên vượt
 //     phạm vi biểu diễn chính xác của float64 (2^53, xem BigInt của
 //     outbox_events/inventory_ledger) không còn bị hai giá trị khác nhau
 //     làm tròn trùng nhau rồi lọt lưới.
+//
 //   - KHÔNG: differ này KHÔNG chuẩn hoá số học — nó không biết "1e2" và
 //     "100" là cùng một số, không biết "-0" và "0" là cùng một số. Nếu một
-//     trong hai backend từng đổi cách format số hợp lệ về mặt toán học
-//     nhưng khác chữ (không phải trường hợp bình thường: Go và JS đều dùng
-//     thuật toán "chuỗi thập phân ngắn nhất round-trip" cho float64 nên
-//     cùng một giá trị luôn ra cùng một chuỗi — đã verify thực nghiệm), đó
-//     sẽ là một diff nhìn thấy được. Hướng đánh đổi này là CỐ Ý: một diff
-//     giả (thấy được, dễ loại bỏ bằng mắt) an toàn hơn một diff bị bỏ sót
-//     (vô hình, không ai biết để mà loại bỏ) — đặc biệt đúng với công cụ
-//     quyết định route nào được cắt sang Go.
+//     trong hai backend đổi cách format một số hợp lệ về mặt toán học nhưng
+//     khác chữ, đó sẽ là một diff nhìn thấy được. Hướng đánh đổi này là CỐ
+//     Ý: một diff giả (thấy được, dễ loại bỏ bằng mắt) an toàn hơn một diff
+//     bị bỏ sót (vô hình, không ai biết để mà loại bỏ) — đặc biệt đúng với
+//     công cụ quyết định route nào được cắt sang Go.
+//
+//     Về mức độ hay gặp của diff giả đó: với các giá trị float64 HỮU HẠN
+//     KHÁC KHÔNG, Go (strconv.FormatFloat 'g'/-1) và JS (Number.prototype.
+//     toString) đều dùng thuật toán "chuỗi thập phân ngắn nhất round-trip"
+//     nên cùng một giá trị cho cùng một chuỗi.
+//
+//     NGOẠI LỆ ĐÃ BIẾT — SỐ KHÔNG ÂM. `encoding/json` của Go xuất -0.0 là
+//     "-0"; `JSON.stringify` của JS xuất cùng giá trị đó là "0" (JS
+//     stringify số 0 không dấu, theo Number::toString của ECMA-262). Hai
+//     literal khác nhau ⇒ differ sẽ BÁO DIFF cho hai giá trị bằng nhau về
+//     mặt IEEE-754.
+//
+//     Bản trước của comment này khẳng định "đã verify thực nghiệm" rằng hai
+//     bên LUÔN ra cùng chuỗi. Khẳng định đó SAI, và thí nghiệm ấy không thể
+//     đã kiểm được ca này: một hằng `-0.0` viết trong nguồn Go bị compiler
+//     hằng-gấp (constant folding) về +0 ngay lúc biên dịch, nên muốn tạo ra
+//     -0 thật phải đi qua một phép tính runtime (vd. math.Copysign(0, -1)
+//     hoặc 0 * -1 với biến). Chỉ có phần khẳng định BẰNG CHỨNG là sai; HÀNH
+//     VI của differ không đổi và vẫn đúng ý đồ (báo dư còn hơn bỏ sót).
+//
+//     Thực tế ảnh hưởng: gần như bằng không với hệ này — tiền đi qua
+//     NUMERIC/decimal (chuỗi, không phải float), và -0 chỉ sinh ra từ phép
+//     tính float. Ghi lại ở đây để khi nó xảy ra, người đọc log nhận ra
+//     ngay đây là diff giả đã biết chứ không phải một sai lệch thật.
 type JSONDiffer struct {
 	mu     sync.Mutex
 	out    io.Writer
