@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -31,14 +32,27 @@ func main() {
 	}
 }
 
-func run() error {
-	ctx := context.Background()
+// bootTimeout chặn trần cho TOÀN BỘ chuỗi boot phụ thuộc I/O (pg.New +
+// SelfTest + Redis ping + RabbitMQ dial). Không có nó, một Postgres/Redis
+// treo (TCP không RST, chỉ im lặng) giữ tiến trình lại vô thời hạn: không
+// deadline, không log, không crash — K8s không restart vì process vẫn sống,
+// và readiness probe không bao giờ được mount vì ListenAndServe chưa chạy.
+// 30s rộng hơn nhiều lần thời gian boot thật (đo được ~0.3s local) nhưng
+// hữu hạn, và thất bại vì hết hạn sẽ nói rõ nó hết hạn.
+const bootTimeout = 30 * time.Second
 
+func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 	logger := applog.New(cfg.Env)
+
+	// CỐ Ý tách khỏi sigCtx bên dưới: sigCtx KHÔNG được mang deadline này,
+	// nếu không thì đúng bootTimeout giây sau khi khởi động xong, sigCtx tự
+	// Done và tiến trình tưởng mình nhận SIGTERM rồi tự tắt.
+	ctx, cancelBoot := context.WithTimeout(context.Background(), bootTimeout)
+	defer cancelBoot()
 
 	pool, err := pg.New(ctx, cfg)
 	if err != nil {
@@ -108,9 +122,17 @@ func run() error {
 		// SP1+ mount thêm module domain ở đây.
 	})
 
-	handler := middleware.Apply(middleware.Base(cfg, logger), r)
+	handler := middleware.Apply(middleware.Base(cfg, logger, drain), r)
 
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", cfg.Port), Handler: handler}
+	// ReadHeaderTimeout chặn Slowloris: không có nó, một client mở connection
+	// rồi nhỏ giọt header mãi mãi sẽ giữ một goroutine + một slot connection
+	// vô thời hạn (Go KHÔNG có timeout mặc định nào ở đây). 10s rộng rãi so
+	// với mọi client thật nhưng hữu hạn.
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", cfg.Port),
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 
 	// Shutdown 3 pha — thứ tự hook khớp main.ts:98-124 của NestJS.
 	sd := lifecycle.NewShutdown(logger)
@@ -121,14 +143,21 @@ func run() error {
 	sd.RegisterPhase1("http-stop-accepting", func(c context.Context) error {
 		return srv.Shutdown(c)
 	})
+	// middleware.DrainSourceHTTP, KHÔNG phải literal "http": middleware.Drain
+	// tăng bộ đếm ở CHÍNH tên đó. Dùng hằng số chung để hai đầu không thể
+	// lệch chuỗi mà vẫn compile — lệch chuỗi = pha 2 chờ một nguồn rỗng và
+	// về ngay, tức là quay lại đúng bug "pha 2 là no-op".
 	sd.RegisterPhase2("drain-http", func(c context.Context) error {
-		return drain.AwaitDrain(c, "http", lifecycle.Phase2Budget)
+		return drain.AwaitDrain(c, middleware.DrainSourceHTTP, lifecycle.Phase2Budget)
 	})
 	sd.RegisterPhase3("pg-close", func(context.Context) error { pool.Close(); return nil })
 	sd.RegisterPhase3("redis-close", func(context.Context) error { return rdb.Close() })
 	sd.RegisterPhase3("mq-close", func(context.Context) error { return amqpConn.Close() })
 
-	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	// context.Background(), KHÔNG phải ctx: ctx mang bootTimeout (xem trên).
+	// Boot đã xong ở điểm này, deadline đó không còn nghĩa gì với vòng đời
+	// phục vụ — kế thừa nó sẽ biến "boot xong 30s" thành một SIGTERM giả.
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
 	errCh := make(chan error, 1)
