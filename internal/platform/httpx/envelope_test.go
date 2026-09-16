@@ -3,6 +3,7 @@ package httpx
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,18 +34,33 @@ func TestWriteErr_DataLuonNull(t *testing.T) {
 	}
 }
 
+// R-10 (final review) ĐỔI KỲ VỌNG của test này, không phải sửa cho khớp code.
+//
+// Bốn dòng đầu trước đây kỳ vọng pgx.ErrNoRows → 404 và SQLSTATE
+// 23505/23503/23514 → 409/409/400, theo bảng ở spec §5.1. Tiền đề của spec
+// sai: NestJS KHÔNG có ánh xạ Prisma toàn cục nào (HttpExceptionFilter
+// @Catch() rỗng, app.module.ts:129); mã lỗi được bắt từng service một và
+// thứ không ai bắt thì thành 500. Nên ánh xạ tự động ấy phát ra status VÀ
+// chuỗi mà frontend chưa bao giờ nhận. Xem doc comment của classify().
+//
+// Ba sentinel giữ nguyên — chúng vốn đã là opt-in tường minh.
 func TestStatusFor(t *testing.T) {
 	tests := []struct {
 		name       string
 		err        error
 		wantStatus int
+		wantMsg    string
 	}{
-		{"ErrNoRows → 404", pgx.ErrNoRows, http.StatusNotFound},
-		{"23505 unique → 409", &pgconn.PgError{Code: "23505"}, http.StatusConflict},
-		{"23503 fk → 409", &pgconn.PgError{Code: "23503"}, http.StatusConflict},
-		{"23514 check → 400", &pgconn.PgError{Code: "23514"}, http.StatusBadRequest},
-		{"sentinel NotFound → 404", ErrNotFound, http.StatusNotFound},
-		{"lỗi lạ → 500", errors.New("bùm"), http.StatusInternalServerError},
+		// Lỗi DB THÔ, chưa service nào diễn giải ⇒ 500, y như NestJS.
+		{"ErrNoRows (thô) → 500", pgx.ErrNoRows, http.StatusInternalServerError, "Internal server error"},
+		{"23505 unique (thô) → 500", &pgconn.PgError{Code: "23505"}, http.StatusInternalServerError, "Internal server error"},
+		{"23503 fk (thô) → 500", &pgconn.PgError{Code: "23503"}, http.StatusInternalServerError, "Internal server error"},
+		{"23514 check (thô) → 500", &pgconn.PgError{Code: "23514"}, http.StatusInternalServerError, "Internal server error"},
+		// Opt-in tường minh của service ⇒ giữ nguyên hành vi cũ.
+		{"sentinel NotFound → 404", ErrNotFound, http.StatusNotFound, "Không tìm thấy tài nguyên"},
+		{"sentinel Conflict → 409", ErrConflict, http.StatusConflict, "Xung đột dữ liệu"},
+		{"sentinel BadRequest → 400", ErrBadRequest, http.StatusBadRequest, "Yêu cầu không hợp lệ"},
+		{"lỗi lạ → 500", errors.New("bùm"), http.StatusInternalServerError, "Internal server error"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -52,10 +68,41 @@ func TestStatusFor(t *testing.T) {
 			if got != tc.wantStatus {
 				t.Errorf("status = %d, muốn %d", got, tc.wantStatus)
 			}
-			if msg == "" {
-				t.Error("msg không được rỗng")
+			// So NGUYÊN VĂN msg, không chỉ "khác rỗng": bản trước chỉ kiểm
+			// msg != "" nên 4 chuỗi tự chế ("Dữ liệu đã tồn tại", "Tham chiếu
+			// không hợp lệ"...) trôi qua mà không ai nhìn. Đúng cái test đó lẽ
+			// ra phải là nơi chặn chúng lại.
+			if msg != tc.wantMsg {
+				t.Errorf("msg = %q, muốn %q", msg, tc.wantMsg)
 			}
 		})
+	}
+}
+
+// Một lỗi DB thô đi qua wrap vẫn phải ra 500 — errors.As/Is xuyên qua wrap,
+// nên nếu ánh xạ SQLSTATE bị thêm lại "cho đủ" thì test này cũng đỏ.
+func TestStatusFor_LoiDBThoQuaWrapVanLa500(t *testing.T) {
+	err := fmt.Errorf("lấy sku: %w", &pgconn.PgError{Code: "23505"})
+	status, msg := StatusFor(err)
+	if status != http.StatusInternalServerError || msg != "Internal server error" {
+		t.Errorf("status=%d msg=%q, muốn 500 / %q — SQLSTATE KHÔNG được tự ánh xạ "+
+			"sang 4xx kèm chuỗi tự chế; service phải opt-in bằng sentinel",
+			status, msg, "Internal server error")
+	}
+}
+
+// Service opt-in + kèm nguyên văn message NestJS: status từ sentinel, msg từ
+// UserMessage(). Đây là đường đi ĐÚNG mà doc comment của classify mô tả.
+func TestStatusFor_OptInKemMessageThat(t *testing.T) {
+	err := &localValidationErr{msg: "Sản phẩm không tồn tại"}
+	// localValidationErr.Is chỉ khớp ErrBadRequest; dựng một lỗi 404 opt-in
+	// bằng wrap sentinel để kiểm đúng đường service sẽ dùng.
+	notFound := fmt.Errorf("sku abc: %w", ErrNotFound)
+	if status, msg := StatusFor(notFound); status != http.StatusNotFound || msg != "Không tìm thấy tài nguyên" {
+		t.Errorf("wrap ErrNotFound: status=%d msg=%q, muốn 404 + msg chung chung", status, msg)
+	}
+	if status, msg := StatusFor(err); status != http.StatusBadRequest || msg != "Sản phẩm không tồn tại" {
+		t.Errorf("UserMessager: status=%d msg=%q, muốn 400 + nguyên văn message", status, msg)
 	}
 }
 
