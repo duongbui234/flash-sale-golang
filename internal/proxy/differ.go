@@ -2,6 +2,7 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,6 +36,27 @@ import (
 //     (không có "lá" nào để so có cấu trúc); nếu CHỈ MỘT bên hỏng, luôn là
 //     diff — một bên trả được JSON còn bên kia thì không đã là một khác
 //     biệt hành vi nghiêm trọng, không cần so tiếp gì thêm để biết nó tệ.
+//     Thông báo NÊU RÕ bên nào hỏng, không chỉ nói "một bên" — người đọc
+//     log cần biết nhìn vào backend nào.
+//
+// R-41 — cam kết CÓ và KHÔNG CÓ của phép so số (áp dụng từ khi decode dùng
+// json.Decoder.UseNumber() thay vì json.Unmarshal mặc định):
+//   - CÓ: so số theo ĐÚNG LITERAL xuất hiện trên wire (chuỗi chữ số gốc,
+//     dạng json.Number), không quy về float64 trước. "1.0" và "1" — hai
+//     literal khác nhau — LÀ diff, dù cùng giá trị toán học; số nguyên vượt
+//     phạm vi biểu diễn chính xác của float64 (2^53, xem BigInt của
+//     outbox_events/inventory_ledger) không còn bị hai giá trị khác nhau
+//     làm tròn trùng nhau rồi lọt lưới.
+//   - KHÔNG: differ này KHÔNG chuẩn hoá số học — nó không biết "1e2" và
+//     "100" là cùng một số, không biết "-0" và "0" là cùng một số. Nếu một
+//     trong hai backend từng đổi cách format số hợp lệ về mặt toán học
+//     nhưng khác chữ (không phải trường hợp bình thường: Go và JS đều dùng
+//     thuật toán "chuỗi thập phân ngắn nhất round-trip" cho float64 nên
+//     cùng một giá trị luôn ra cùng một chuỗi — đã verify thực nghiệm), đó
+//     sẽ là một diff nhìn thấy được. Hướng đánh đổi này là CỐ Ý: một diff
+//     giả (thấy được, dễ loại bỏ bằng mắt) an toàn hơn một diff bị bỏ sót
+//     (vô hình, không ai biết để mà loại bỏ) — đặc biệt đúng với công cụ
+//     quyết định route nào được cắt sang Go.
 type JSONDiffer struct {
 	mu     sync.Mutex
 	out    io.Writer
@@ -64,9 +86,8 @@ func (d *JSONDiffer) Compare(req *http.Request, nest, goResp *Captured) {
 		diffs = append(diffs, fmt.Sprintf("status: nest=%d go=%d", nest.Status, goResp.Status))
 	}
 
-	var nv, gv any
-	nErr := json.Unmarshal(nest.Body, &nv)
-	gErr := json.Unmarshal(goResp.Body, &gv)
+	nv, nErr := decodeJSON(nest.Body)
+	gv, gErr := decodeJSON(goResp.Body)
 	switch {
 	case nErr != nil && gErr != nil:
 		// Judgement call 3a: cả hai đều không phải JSON — không có gì để so
@@ -74,9 +95,12 @@ func (d *JSONDiffer) Compare(req *http.Request, nest, goResp *Captured) {
 		if string(nest.Body) != string(goResp.Body) {
 			diffs = append(diffs, "body (không phải JSON) khác nhau")
 		}
-	case nErr != nil || gErr != nil:
-		// Judgement call 3b: một bên hỏng, bên kia không — luôn là diff.
-		diffs = append(diffs, "một bên là JSON hợp lệ, bên kia không")
+	case nErr != nil:
+		// Judgement call 3b: nest hỏng, go không — nêu rõ bên nào để người
+		// đọc log biết nhìn vào backend nào.
+		diffs = append(diffs, fmt.Sprintf("body: nest không phải JSON hợp lệ (%v), go thì có", nErr))
+	case gErr != nil:
+		diffs = append(diffs, fmt.Sprintf("body: go không phải JSON hợp lệ (%v), nest thì có", gErr))
 	default:
 		diffs = append(diffs, d.walk("", nv, gv)...)
 	}
@@ -105,8 +129,31 @@ func (d *JSONDiffer) Compare(req *http.Request, nest, goResp *Captured) {
 	_, _ = d.out.Write(append(line, '\n'))
 }
 
+// decodeJSON parse data thành any, GIỮ NGUYÊN literal số gốc trên wire
+// (json.Number, bản chất là string) thay vì để json.Unmarshal quy về
+// float64 — xem R-41 trong doc comment JSONDiffer. Yêu cầu TOÀN BỘ data là
+// đúng MỘT giá trị JSON, không có rác thừa ở cuối: json.Decoder.Decode một
+// mình chỉ đọc giá trị JSON ĐẦU TIÊN rồi dừng, ÂM THẦM bỏ qua phần còn lại
+// của data — khác với json.Unmarshal (validate toàn bộ input). Không kiểm
+// thêm ở đây sẽ nới lỏng phát hiện "JSON hỏng" (judgement call 3) một cách
+// không chủ ý, nên đọc thêm một token sau giá trị đầu để chắc chắn không
+// còn gì ngoài khoảng trắng.
+func decodeJSON(data []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("dữ liệu thừa sau giá trị JSON đầu tiên")
+	}
+	return v, nil
+}
+
 // walk so đệ quy theo cấu trúc object/array, tuyệt đối ở lá. Quy tắc: khuyết
-// key KHÁC null (presence trap), số KHÁC chuỗi (type trap).
+// key KHÁC null (presence trap), số KHÁC chuỗi (type trap), literal số
+// KHÁC literal số dù cùng giá trị toán học (R-41).
 func (d *JSONDiffer) walk(path string, nest, goResp any) []string {
 	if d.ignore[path] {
 		return nil
@@ -116,7 +163,7 @@ func (d *JSONDiffer) walk(path string, nest, goResp any) []string {
 	case map[string]any:
 		g, ok := goResp.(map[string]any)
 		if !ok {
-			return []string{fmt.Sprintf("%s: nest là object, go là %T", at(path), goResp)}
+			return []string{fmt.Sprintf("%s: nest là object %#v, go là %T %#v", at(path), nest, goResp, goResp)}
 		}
 		var out []string
 		for k, nvv := range n {
@@ -143,7 +190,7 @@ func (d *JSONDiffer) walk(path string, nest, goResp any) []string {
 	case []any:
 		g, ok := goResp.([]any)
 		if !ok {
-			return []string{fmt.Sprintf("%s: nest là mảng, go là %T", at(path), goResp)}
+			return []string{fmt.Sprintf("%s: nest là mảng %#v, go là %T %#v", at(path), nest, goResp, goResp)}
 		}
 		if len(n) != len(g) {
 			return []string{fmt.Sprintf("%s: độ dài mảng nest=%d go=%d", at(path), len(n), len(g))}
@@ -155,9 +202,13 @@ func (d *JSONDiffer) walk(path string, nest, goResp any) []string {
 		return out
 
 	default:
-		// Lá: so tuyệt đối CẢ kiểu lẫn giá trị. encoding/json decode số thành
-		// float64 và chuỗi thành string, nên "5" vs 5 lệch kiểu → bị bắt;
-		// và "100.0000" vs "100" đều là string nhưng giá trị khác → bị bắt.
+		// Lá: so tuyệt đối CẢ kiểu lẫn giá trị. decodeJSON dùng UseNumber()
+		// nên số JSON decode thành json.Number (bản chất string, giữ đúng
+		// literal gốc) thay vì float64 — "5" (chuỗi) vs 5 (số) vẫn lệch kiểu
+		// (string vs json.Number) → bị bắt; "100.0000" vs "100" (đều string)
+		// giá trị khác → bị bắt; "1.0" vs "1" (đều json.Number) giờ cũng lệch
+		// GIÁ TRỊ literal → bị bắt (R-41 — trước đây cả hai quy về float64
+		// 1.0 nên lọt lưới).
 		if fmt.Sprintf("%T|%v", nest, nest) != fmt.Sprintf("%T|%v", goResp, goResp) {
 			return []string{fmt.Sprintf("%s: nest=%#v go=%#v", at(path), nest, goResp)}
 		}

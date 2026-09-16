@@ -114,6 +114,57 @@ func TestDiffer_MotBenJSONHongLaDiff(t *testing.T) {
 	if out == "" {
 		t.Error("một bên JSON hỏng phải báo diff, nhận rỗng")
 	}
+	// R-41 (nhân tiện): thông báo phải NÊU RÕ bên nào hỏng — ở đây go hỏng,
+	// nest thì không. Một dòng "một bên hỏng, bên kia không" không nói cho
+	// người đọc biết nên nhìn vào backend nào.
+	if !strings.Contains(out, "go") {
+		t.Errorf("thông báo phải nêu rõ 'go' là bên JSON hỏng, nhận: %s", out)
+	}
+}
+
+// R-41: JSON số được decode thẳng về float64 sẽ làm "1.0" và "1" — hai
+// literal khác nhau trên wire — trở thành CÙNG một giá trị float64, nên
+// differ (dùng float64) sẽ không thấy khác biệt. Đây là một điểm mù thật:
+// differ phải thấy khác biệt ở literal, không được coi 1.0 và 1 là "cùng
+// một số nên bỏ qua".
+func TestDiffer_SoThoi1Cham0VaSo1LaDiff(t *testing.T) {
+	out := diffOf(t, `{"qty":1.0}`, `{"qty":1}`)
+	if !strings.Contains(out, "qty") {
+		t.Errorf("literal số \"1.0\" vs \"1\" phải là diff (R-41), nhận: %s", out)
+	}
+}
+
+// R-41: số nguyên vượt phạm vi biểu diễn chính xác của float64 (2^53).
+// 9007199254740993 và 9007199254740992 là hai số NGUYÊN KHÁC NHAU, nhưng
+// nếu decode qua float64 cả hai làm tròn về cùng một giá trị (đã verify
+// thực nghiệm: cả hai parse ra 9.007199254740992e+15, so sánh == true) —
+// một differ dùng float64 sẽ mù trước một khác biệt có thật ở tầng dữ liệu
+// (outbox_events.id, inventory_ledger dùng BigInt).
+func TestDiffer_SoNguyenVuotPhamViAnToanFloat64LaDiff(t *testing.T) {
+	out := diffOf(t, `{"id":9007199254740993}`, `{"id":9007199254740992}`)
+	if !strings.Contains(out, "id") {
+		t.Errorf("hai số nguyên khác nhau vượt 2^53 phải là diff (R-41), nhận: %s", out)
+	}
+}
+
+// Số ở các độ sâu/kiểu khác nhau (nguyên trong mảng, phân số ở object lồng)
+// vẫn phải so đúng bằng literal — không có tình cờ nào làm hai số THỰC SỰ
+// bằng nhau (cùng literal) bị báo nhầm thành diff.
+func TestDiffer_SoGiongHetLiteralKhongPhaiDiff(t *testing.T) {
+	out := diffOf(t, `{"a":[1,2,3],"b":{"c":0.5}}`, `{"a":[1,2,3],"b":{"c":0.5}}`)
+	if out != "" {
+		t.Errorf("số giống hệt literal không được báo diff, nhận: %s", out)
+	}
+}
+
+// R-41 (nhân tiện): thông báo lệch kiểu object/mảng phải cho thấy GIÁ TRỊ,
+// không chỉ %T của bên bất ngờ — nếu không, người đọc log không biết
+// "object" đó chứa gì hay "không phải object" đó thực ra là gì.
+func TestDiffer_LechKieuObjectBaoGomGiaTri(t *testing.T) {
+	out := diffOf(t, `{"data":{"a":1}}`, `{"data":"oops"}`)
+	if !strings.Contains(out, "oops") {
+		t.Errorf("thông báo lệch object/mảng phải chứa giá trị bên kia (\"oops\"), nhận: %s", out)
+	}
 }
 
 // alwaysFailWriter mô phỏng một file diff hỏng lúc ghi (đĩa đầy, file bị
