@@ -19,20 +19,49 @@ import (
 // key mà NestJS ghi phải đọc được qua redis.Keys.Session của Go — không đi
 // qua bất kỳ API nào của chính Go để tự tạo/tự xác nhận session của mình.
 //
-// Cố ý dùng t.Fatal (không t.Skip) khi thiếu biến môi trường: đây là task
-// làm rõ ràng để chạy integration test qua `make test-int`, một skip êm ái
-// ở đây không phân biệt được với PASS thật (xem newPool/newConfig).
+// crossBackendEnv là CÔNG TẮC OPT-IN của test này.
+//
+// Vì sao cần: test này phụ thuộc một NestJS ĐANG CHẠY ở :8100 — một thứ
+// không tồn tại và không thể tồn tại trên CI runner. Bản trước t.Fatal khi
+// thiếu NEST_UPSTREAM/SMOKE_USER_*, nên job `integration` của CI (vốn không
+// set biến nào trong ba biến đó) chỉ có thể ĐỎ VĨNH VIỄN. Một job bắt buộc
+// đỏ vĩnh viễn tệ hơn không có job: nó dạy mọi người phớt lờ CI, và thứ bị
+// phớt lờ cùng nó là schema-drift gate.
+//
+// Ranh giới với R-22 (skip→fatal): R-22 chốt rằng một skip ÊM không được
+// phép đọc như một PASS — KHÔNG chốt rằng test phải đỏ ở nơi phụ thuộc của
+// nó không thể có mặt. Công tắc này giữ đúng cả hai vế:
+//   - BẬT (RUN_CROSS_BACKEND=1) mà thiếu cấu hình / NestJS chết ⇒ t.Fatal,
+//     kêu to. Người đã tường minh yêu cầu chạy nó phải thấy nó hỏng.
+//   - TẮT ⇒ skip, nhưng skip NÓI RÕ nó đã không kiểm điều gì, chứ không
+//     lặng lẽ tính vào cột PASS.
+const crossBackendEnv = "RUN_CROSS_BACKEND"
+
 func TestAuthn_TokenNestJS_GoVerifyDuoc(t *testing.T) {
+	if os.Getenv(crossBackendEnv) == "" {
+		t.Skipf("BỎ QUA: %s chưa bật.\n"+
+			"  CHƯA KIỂM: NestJS(:8100) phát hành access token → Go verify được "+
+			"bằng JWT_SECRET dùng chung, và session:{sid} NestJS ghi vào Redis "+
+			"đọc được bằng key builder của Go. Đây là BẰNG CHỨNG DUY NHẤT hai "+
+			"backend chia sẻ được state phiên — chưa có gì thay thế nó.\n"+
+			"  Chạy: NestJS sống ở :8100 rồi `set -a && . .env && set +a && make test-int`.",
+			crossBackendEnv)
+	}
+
 	cfg := newConfig(t) // t.Fatal nếu -short hoặc thiếu biến môi trường chung
 
+	// Từ đây trở xuống dùng t.Fatal chứ không t.Skip: công tắc đã BẬT nghĩa
+	// là người gọi tường minh yêu cầu chạy test này, nên mọi thứ thiếu là
+	// lỗi setup và phải kêu to (đúng tinh thần newPool/newConfig).
 	nest := os.Getenv("NEST_UPSTREAM")
 	if nest == "" {
-		t.Fatal("NEST_UPSTREAM chưa set — chạy: set -a && . .env && set +a && make test-int")
+		t.Fatalf("%s đã bật nhưng NEST_UPSTREAM chưa set — chạy: set -a && . .env && set +a && make test-int", crossBackendEnv)
 	}
 	email := os.Getenv("SMOKE_USER_EMAIL")
 	pass := os.Getenv("SMOKE_USER_PASSWORD")
 	if email == "" || pass == "" {
-		t.Fatal("SMOKE_USER_EMAIL/SMOKE_USER_PASSWORD chưa set — xem .env.example")
+		t.Fatalf("%s đã bật nhưng SMOKE_USER_EMAIL/SMOKE_USER_PASSWORD chưa set — "+
+			"giá trị thật nằm ở .env (gitignore), KHÔNG ở .env.example", crossBackendEnv)
 	}
 
 	body, _ := json.Marshal(map[string]string{"email": email, "password": pass})
