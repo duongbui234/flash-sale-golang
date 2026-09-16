@@ -166,6 +166,17 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 	mirror.RequestURI = ""
 
 	r.Body = io.NopCloser(bytes.NewReader(body))
+	// GIỚI HẠN ĐÃ BIẾT, CHƯA SỬA (sẽ cắn ở SP6 — realtime/Engine.IO):
+	// httptest.ResponseRecorder KHÔNG triển khai http.Hijacker (và cũng
+	// không Flusher theo nghĩa streaming tới client). Chế độ shadow vì thế
+	// KHÔNG phục vụ được WebSocket upgrade hay long-polling/SSE: upstream
+	// gọi Hijack() sẽ nhận http.ErrNotSupported, và một response streaming
+	// bị gom trọn vào bộ nhớ rồi mới ghi ra một lần.
+	//
+	// Không sửa trong SP0 là CÓ CHỦ Ý: route realtime hiện đi thẳng chế độ
+	// "nest" (không shadow) theo routes.yaml, nên chưa có gì hỏng. SP6 nếu
+	// muốn shadow chúng thì phải thay recorder này bằng một ResponseWriter
+	// vừa ghi thẳng ra w vừa tee sang buffer, và tự forward Hijack/Flush.
 	nestRec := httptest.NewRecorder()
 	p.nest.ServeHTTP(nestRec, r)
 
