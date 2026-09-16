@@ -1,14 +1,39 @@
 name: CI
 on: [push, pull_request]
 
+env:
+  GO_VERSION: '1.25.0'
+  NODE_VERSION: '24'
+  # Pin CỨNG pnpm — lockfile của repo NestJS là lockfileVersion 9.0 và
+  # pnpm-workspace.yaml của nó dùng cú pháp `allowBuilds` (pnpm 10+).
+  # `--frozen-lockfile` sẽ đỏ nếu pnpm quá cũ để đọc lockfile đó.
+  PNPM_VERSION: '11.1.2'
+  # Repo NestJS — nguồn DUY NHẤT của Prisma migrations (DDL). Go KHÔNG BAO
+  # GIỜ migrate; mọi thứ ở đây chỉ REPLAY migrations của Prisma.
+  #
+  # CẢNH BÁO vận hành: repo Go này hiện KHÔNG có git remote nào
+  # (`git remote -v` rỗng), nên chưa có workflow run nào từng chạy thật.
+  # Giá trị dưới đây là remote THẬT của repo NestJS trên máy dev
+  # (git@github.com:duongbui234/flash-sale.git) — bản trước ghi
+  # `ddevtk/flash-sale`, một repo không tồn tại, nên checkout sẽ luôn
+  # thất bại và MỌI job phụ thuộc nó sẽ luôn im lặng bỏ qua.
+  NEST_REPO: duongbui234/flash-sale
+
 jobs:
   unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: '1.25.0' }
+        with: { go-version: '${{ env.GO_VERSION }}' }
       - run: go vet ./...
+      # gofmt: `make lint` có bước này nhưng CI thì không — nghĩa là code
+      # chưa format vẫn merge được rồi làm đỏ `make lint` của người tiếp
+      # theo. Dạng `| tee /dev/stderr | (! read)` copy từ Makefile: gofmt -l
+      # LUÔN exit 0 (nó chỉ liệt kê file), nên phải tự biến "có dòng nào
+      # in ra" thành exit code khác 0.
+      - name: gofmt
+        run: gofmt -l . | tee /dev/stderr | (! read)
       - run: ./scripts/lint-no-time-now.sh
       - run: go test ./... -short
 
@@ -27,11 +52,75 @@ jobs:
         ports: ['6379:6379']
     steps:
       - uses: actions/checkout@v4
+
+      # service `postgres` ở trên khởi động RỖNG — không có schema iam/
+      # catalog/trading/marketing/platform/search, không có extension
+      # unaccent, không có public.uuid_generate_v7(). pg.New đặt AfterConnect
+      # nạp 21 enum schema-qualified, nên MỌI lần lấy connection đều hỏng
+      # ngay từ câu đầu: `ERROR: schema "catalog" does not exist
+      # (SQLSTATE 3F000)` — kéo sập toàn bộ test PgBouncer + advisory lock.
+      # Đã tái hiện được với một database không schema.
+      #
+      # Cách sửa ĐÚNG là REPLAY Prisma migrations (Prisma sở hữu DDL, Go
+      # không bao giờ migrate) — chính là việc scripts/schema-snapshot.sh
+      # làm ở local (`prisma migrate deploy`). KHÔNG dùng `psql -f
+      # db/schema.sql`: snapshot đó chỉ dump 6 schema nghiệp vụ, KHÔNG có
+      # `CREATE EXTENSION unaccent` và KHÔNG có public.uuid_generate_v7()
+      # mà catalog.immutable_unaccent() và 80+ cột `DEFAULT
+      # public.uuid_generate_v7()` phụ thuộc vào ⇒ nạp thẳng sẽ lỗi.
+      - name: Checkout NestJS (nguồn Prisma migrations)
+        id: nest_checkout
+        uses: actions/checkout@v4
+        with: { repository: '${{ env.NEST_REPO }}', path: nest, fetch-depth: 1 }
+        continue-on-error: true
+
+      # Bỏ qua PHẢI KÊU TO. R-22 chốt rằng một skip ÊM không được phép đọc
+      # như một PASS; nó KHÔNG chốt rằng test phải đỏ ở nơi NestJS không thể
+      # tồn tại. Nên: vẫn xanh, nhưng nói thẳng ra là đã không kiểm gì.
+      - name: Báo to khi bỏ qua integration
+        if: steps.nest_checkout.outcome != 'success'
+        run: |
+          echo "::warning title=Integration KHÔNG chạy::Không checkout được ${NEST_REPO} — không có Prisma migrations để dựng schema, nên toàn bộ integration test (PgBouncer, advisory lock, authn/Redis) ĐÃ KHÔNG CHẠY. Job này xanh vì lý do hạ tầng, KHÔNG phải vì đã kiểm tra."
+          {
+            echo "### ⚠️ Integration test ĐÃ KHÔNG CHẠY"
+            echo
+            echo "Checkout \`${NEST_REPO}\` thất bại ⇒ không replay được Prisma migrations ⇒ Postgres của job rỗng schema."
+            echo "**Chưa kiểm:** PgBouncer transaction mode, advisory lock qua pooler, session/blocklist authn trên Redis."
+            echo "Chạy local: \`set -a && . .env && set +a && make test-int\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: pnpm/action-setup@v4
+        if: steps.nest_checkout.outcome == 'success'
+        with: { version: '${{ env.PNPM_VERSION }}' }
+      - uses: actions/setup-node@v4
+        if: steps.nest_checkout.outcome == 'success'
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - name: pnpm install (repo NestJS)
+        if: steps.nest_checkout.outcome == 'success'
+        working-directory: nest
+        run: pnpm install --frozen-lockfile
+      - name: Áp Prisma migrations vào Postgres của job
+        if: steps.nest_checkout.outcome == 'success'
+        working-directory: nest/backend
+        # prisma.config.ts đọc DIRECT_URL (fallback DATABASE_URL) — đặt cả
+        # hai, giống scripts/schema-snapshot.sh.
+        env:
+          DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
+          DIRECT_URL: postgresql://root:password@localhost:5432/flashsale
+        run: pnpm exec prisma migrate deploy
+
       - uses: actions/setup-go@v5
-        with: { go-version: '1.25.0' }
+        if: steps.nest_checkout.outcome == 'success'
+        with: { go-version: '${{ env.GO_VERSION }}' }
       # Không có PgBouncer trên CI ⇒ trỏ thẳng Postgres. Bất biến
       # "advisory lock sống qua pooler" vẫn phải verify thủ công trên local.
-      - run: go test ./test/integration/... -v -count=1
+      #
+      # RUN_CROSS_BACKEND CỐ Ý không set: authn_cross_backend_test cần một
+      # NestJS ĐANG CHẠY (login thật rồi bắt Go verify token đó), thứ CI
+      # không có. Test đó tự skip và tự in ra nó đã không kiểm gì.
+      - name: go test ./test/integration/...
+        if: steps.nest_checkout.outcome == 'success'
+        run: go test ./test/integration/... -v -count=1
         env:
           DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
           DIRECT_URL:   postgresql://root:password@localhost:5432/flashsale
@@ -47,29 +136,63 @@ jobs:
   schema-drift:
     # Đây là cơ chế biến "Prisma đổi schema" từ lỗi runtime thành lỗi build.
     #
-    # P-08: job này checkout repo NestJS riêng (ddevtk/flash-sale) qua GitHub,
-    # có thể KHÔNG reachable từ runner (repo private, rate limit, network CI...).
-    # Vì vậy bước checkout đó có `id` riêng và chạy với `continue-on-error`;
-    # mọi bước sau chỉ chạy khi bước đó thành công (`if: steps.nest_checkout.outcome == 'success'`).
-    # Nếu checkout NestJS thất bại, job này kết thúc XANH mà không chạy drift
-    # check — nó im lặng, không giả-xanh (không bỏ qua drift thật) và không
-    # giả-đỏ (không đỏ vì lý do hạ tầng ngoài tầm kiểm soát).
+    # P-08: job này checkout repo NestJS riêng qua GitHub, có thể KHÔNG
+    # reachable từ runner (repo private, rate limit, network CI...). Vì vậy
+    # bước checkout đó có `id` riêng và chạy với `continue-on-error`; mọi
+    # bước sau chỉ chạy khi bước đó thành công.
     #
-    # HỆ QUẢ: hiện tại drift check này là một LOCAL GATE bắt buộc — chạy
-    # `make schema` (hoặc ./scripts/schema-snapshot.sh && sqlc generate) rồi
-    # `git diff` trước khi commit. Nó CHỈ là một CI gate khi repo NestJS
-    # reachable được từ runner.
+    # Bản trước dừng ở đó và job kết thúc XANH TRONG IM LẶNG — một run xanh
+    # không phân biệt được "đã so và không trôi" với "chưa hề so". Với đúng
+    # cái gate được quảng cáo là tính chất an toàn đầu bảng của nhánh này,
+    # im lặng là kiểu hỏng tệ nhất. Giờ bỏ qua sẽ phát ::warning:: + một
+    # dòng vào job summary nói thẳng là drift CHƯA ĐƯỢC KIỂM.
+    #
+    # Bản trước còn thiếu hẳn Node/pnpm: scripts/schema-snapshot.sh chạy
+    # `cd $NEST/backend && pnpm exec prisma migrate deploy`, nên kể cả khi
+    # checkout thành công thì bước đó cũng chỉ có thể ĐỎ vì lý do hạ tầng.
+    # Hai kết cục khả dĩ của bản cũ là "xanh im lặng" hoặc "đỏ vì hạ tầng" —
+    # không có kết cục nào là "đã kiểm drift".
+    #
+    # HỆ QUẢ (vẫn đúng): khi repo NestJS không reachable, drift check là
+    # LOCAL GATE bắt buộc — chạy `make schema && make sqlc` rồi `git diff`
+    # trước khi commit.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Checkout NestJS (nguồn Prisma migrations)
         id: nest_checkout
         uses: actions/checkout@v4
-        with: { repository: ddevtk/flash-sale, path: nest, fetch-depth: 1 }
+        with: { repository: '${{ env.NEST_REPO }}', path: nest, fetch-depth: 1 }
         continue-on-error: true
+
+      - name: Báo to khi bỏ qua drift gate
+        if: steps.nest_checkout.outcome != 'success'
+        run: |
+          echo "::warning title=Schema drift gate KHÔNG chạy::Không checkout được ${NEST_REPO} — db/schema.sql và db/gen ĐÃ KHÔNG được so với Prisma migrations. Job này xanh vì lý do hạ tầng, KHÔNG phải vì schema không trôi."
+          {
+            echo "### ⚠️ Schema drift gate ĐÃ KHÔNG CHẠY"
+            echo
+            echo "Checkout \`${NEST_REPO}\` thất bại ⇒ không có Prisma migrations để replay."
+            echo "**Chưa kiểm:** \`db/schema.sql\` có khớp migrations không, \`db/gen\` có khớp \`sqlc generate\` không."
+            echo "Chạy local trước khi merge: \`make schema && make sqlc && git diff --exit-code db/\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: pnpm/action-setup@v4
+        if: steps.nest_checkout.outcome == 'success'
+        with: { version: '${{ env.PNPM_VERSION }}' }
+      - uses: actions/setup-node@v4
+        if: steps.nest_checkout.outcome == 'success'
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      # schema-snapshot.sh gọi `pnpm exec prisma` TRONG nest/backend — cần
+      # node_modules của workspace đã cài, không chỉ có binary pnpm.
+      - name: pnpm install (repo NestJS)
+        if: steps.nest_checkout.outcome == 'success'
+        working-directory: nest
+        run: pnpm install --frozen-lockfile
+
       - uses: actions/setup-go@v5
         if: steps.nest_checkout.outcome == 'success'
-        with: { go-version: '1.25.0' }
+        with: { go-version: '${{ env.GO_VERSION }}' }
       # Pin CỨNG version — khớp version ghi trong header db/gen/*.go đã commit.
       # sqlc đổi format code sinh ra giữa các bản; @latest sẽ tạo false red
       # (drift job đỏ vì đổi version, không phải vì đổi schema/query). Chỉ
