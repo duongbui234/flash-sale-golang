@@ -451,6 +451,10 @@ Ba probe phải hoàn thành trong SP0, kết quả ghi thành ADR:
 
 **P4 — probe bắt buộc TRƯỚC khi mở SP6** (phát sinh từ kết luận P2, 2026-09-12): `@socket.io/redis-adapter` compatibility giữa server Socket.IO của Go và của NestJS khi cả hai cùng sống trong cửa sổ strangler. Nếu realtime không cắt nguyên tử (cắt từng namespace một), message do NestJS publish phải tới được client đang nối vào Go qua cùng Redis pub/sub — nghĩa là Go phải nói đúng định dạng message của adapter đó, không chỉ đúng giao thức Engine.IO. P2 đã xác nhận giao thức phía client khả thi; câu này là phía server-to-server và **chưa hề được kiểm**.
 
+**P5 — ĐIỀU KIỆN VÀO BẮT BUỘC trước lần cutover route đầu tiên** (phát sinh từ final review SP0): `GET /api/v1/health/live/` (có gạch chéo cuối) — NestJS trả **200**, chi trả **404**. Express mặc định coi `/path` và `/path/` là cùng một route; chi thì không. Ảnh hưởng **mọi endpoint**, không riêng health. Hiện KHÔNG có phơi nhiễm vì `routes.yaml` để `* → nest`, nhưng nó thành thật ngay khi route đầu tiên được cắt. Phải xử lý (chụp golden từ NestJS rồi khớp, nhiều khả năng bằng `StripSlashes` của chi) **trước** lần cutover đầu, không phải trong backlog.
+
+**P6 — khoảng trống của lá chắn PII, nay đã thành vấn đề sống** (phát sinh từ final review SP0): `MaskDeep` (`internal/platform/log/pii.go`) chỉ duyệt `map[string]any` và `[]any`. Từ khi masking được nối vào logger (Important 7), một lời gọi `logger.Info("req", "body", someStruct)` hoặc `map[string]string` sẽ **đi thẳng vào log không được che**. Trước đây vô hại vì hàm không được gọi; giờ nó là lỗ hổng thật trong một lá chắn an ninh. SP1 phải mở rộng `MaskDeep` sang struct qua reflection, hoặc cấm log giá trị có cấu trúc.
+
 Hạng mục khác chưa quyết, không chặn SP0:
 
 - **Cursor pagination v2** — thiết kế keyset thống nhất, có version token. Thuộc Rổ 2, sau cutover.
