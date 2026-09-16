@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,4 +117,19 @@ func TestBase_Drain_DemCaPreflightBiShortCircuit(t *testing.T) {
 	if err := d.AwaitDrain(context.Background(), DrainSourceHTTP, 50*time.Millisecond); err != nil {
 		t.Errorf("AwaitDrain = %v, muốn nil — Drain phải Done() cả khi CORS short-circuit", err)
 	}
+}
+
+// Drainer nil phải nổ ở BOOT, không phải ở request đầu tiên trong
+// production. Test này khoá hàng rào đó.
+func TestDrain_NilDrainer_PanicNgayLucDungChain(t *testing.T) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("Drain(nil) không panic — lỗi sẽ thành nil-deref ở request đầu tiên")
+		}
+		if msg, _ := r.(string); !strings.Contains(msg, "Drainer nil") {
+			t.Errorf("panic = %v, muốn thông báo nêu rõ Drainer nil", r)
+		}
+	}()
+	Drain(nil)
 }
