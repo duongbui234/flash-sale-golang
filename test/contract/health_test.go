@@ -8,6 +8,8 @@ import (
 	"os"
 	"reflect"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
 // So response của Go với golden chụp từ NestJS. So CÓ CẤU TRÚC, lá tuyệt đối
@@ -26,6 +28,15 @@ import (
 // bằng t.Fatal, buộc người gọi (hoặc CI) phải thấy và xử lý, thay vì âm
 // thầm đạt "PASS" mà không kiểm tra gì.
 //
+// R-09 (final review): golden của /health/{live,ready} từng tồn tại ở HAI
+// nơi — test/golden/health/{live,ready}.json (chỉ thân envelope, chép tay từ
+// task 17) và test/golden/responses/health-{live,ready}.json (bản chụp thô
+// đầy đủ status + header + body, từ scripts/capture-golden.sh). Hai thư mục
+// golden cho cùng một endpoint ĐÃ trôi khỏi nhau một lần: bản
+// responses/ ghi `cache-control: no-cache, no-store, must-revalidate` mà
+// bản health/ không có, nên Go thiếu header đó suốt mà không test nào đỏ.
+// test/golden/health/ đã bị XOÁ; đây đọc từ nơi còn lại.
+//
 // R-34 (post-shadow-differ finding): bản trước của test này chỉ so TẬP
 // KHOÁ của `data.details` (thiếu/thừa indicator), không so GIÁ TRỊ của
 // từng field lá bên trong mỗi indicator. Differ shadow-mode bắt được điều
@@ -43,21 +54,21 @@ func TestHealthReady_KhopGoldenNestJS(t *testing.T) {
 		t.Fatal("GO_UPSTREAM chưa set — chạy `make run-api` (hoặc `go run ./cmd/api`) " +
 			"rồi `GO_UPSTREAM=http://localhost:8180 go test ./test/contract/...`")
 	}
-	raw, err := os.ReadFile("../golden/health/ready.json")
+	rec, err := golden.Load("health-ready")
 	if err != nil {
-		t.Skipf("chưa có golden: %v", err)
+		// KHÔNG t.Skip: golden là file đã commit, thiếu nó là hỏng repo chứ
+		// không phải "môi trường chưa sẵn sàng".
+		t.Fatalf("%v", err)
 	}
-	var want map[string]any
-	if err := json.Unmarshal(raw, &want); err != nil {
-		t.Fatalf("golden hỏng: %v", err)
-	}
+	// rec.Body là TOÀN BỘ envelope {success,data,msg} như NestJS trả.
+	want := rec.Body
 
 	resp, err := http.Get(goUp + "/api/v1/health/ready")
 	if err != nil {
 		t.Fatalf("gọi Go: %v", err)
 	}
 	defer resp.Body.Close()
-	var got map[string]any
+	var got any
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatalf("parse response Go: %v", err)
 	}

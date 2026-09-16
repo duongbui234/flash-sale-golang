@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
+	db "github.com/ddevtk/flash-sale-golang/db/gen"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
@@ -49,6 +50,29 @@ const heapThreshold = 512 * 1024 * 1024
 //
 // Kết luận: cả ba nhánh 503 của health controller đều trả CÙNG một chuỗi.
 const serviceUnavailableMsg = "Service Unavailable Exception"
+
+// noStoreCacheControl là giá trị @nestjs/terminus gắn cho MỌI response của
+// route có @HealthCheck() — golden test/golden/responses/health-{live,ready}
+// .json đều ghi lại nó, Go thì không phát gì cả.
+//
+// Đã xác nhận bằng bằng chứng sống trên NestJS ở :8100, CẢ HAI status:
+//
+//	GET /api/v1/health/live  -> 200, cache-control: no-cache, no-store, must-revalidate
+//	GET /api/v1/health/ready -> 503, cache-control: no-cache, no-store, must-revalidate
+//	GET /api/v1/health       -> 503, cache-control: no-cache, no-store, must-revalidate
+//
+// ⇒ phải đặt TRƯỚC mọi nhánh ghi response, không chỉ nhánh thành công.
+//
+// CỐ Ý đặt trong handler chứ KHÔNG phải middleware của nhóm route /health:
+// decorator @HealthCheck() gắn theo TỪNG handler, không theo controller.
+// Đã verify: GET /api/v1/health/nope -> 404 KHÔNG có cache-control. Một
+// middleware bọc cả nhóm sẽ gắn nhầm header vào chính 404 đó.
+const noStoreCacheControl = "no-cache, no-store, must-revalidate"
+
+// setNoStore phải được gọi ở đầu MỌI handler health, trước mọi nhánh return.
+func setNoStore(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", noStoreCacheControl)
+}
 
 type Deps struct {
 	Pool      *pgxpool.Pool
@@ -92,6 +116,8 @@ type result struct {
 // nhận được, vì mục đích của chỉ số này là bắt heap ĐANG PHÌNH LÊN bất
 // thường (rò rỉ), không phải để hai con số bằng nhau giữa hai runtime.
 func (h *Handler) Live(w http.ResponseWriter, r *http.Request) {
+	setNoStore(w)
+
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 
@@ -118,6 +144,8 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
+	setNoStore(w)
+
 	// Short-circuit khi đang shutdown pha 1 — khớp health.controller.ts:52-60.
 	// NestJS throw ServiceUnavailableException với một object, nhưng
 	// HttpExceptionFilter bỏ object đó và chỉ giữ exception.message (xem dẫn
@@ -143,9 +171,14 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 		name string
 		fn   func() map[string]any
 	}{
+		// Gọi qua db.Queries (sqlc) chứ KHÔNG Pool.QueryRow thẳng: db/gen/
+		// health.sql.go's HealthPing trước đây không có call site nào, nên
+		// đường sqlc→pgx CHƯA TỪNG chạy ở runtime. Health check là chỗ rẻ
+		// nhất và sớm nhất để đường đó được thực thi thật mỗi lần probe —
+		// một lỗi trong lớp sinh code (sai kiểu scan, sai sql_package) sẽ lộ
+		// ra ở /health/ready thay vì ở query nghiệp vụ đầu tiên của SP1.
 		{"database", func() map[string]any {
-			var one int
-			if err := h.d.Pool.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil {
+			if _, err := db.New(h.d.Pool).HealthPing(ctx); err != nil {
 				return map[string]any{"status": "down", "message": err.Error()}
 			}
 			return map[string]any{"status": "up"}
