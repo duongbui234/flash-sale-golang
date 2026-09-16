@@ -20,3 +20,19 @@ sql:
             go_type: "github.com/shopspring/decimal.NullDecimal"
           - db_type: "uuid"
             go_type: "github.com/google/uuid.UUID"
+          # Cột uuid NULLABLE: không có override này, sqlc bỏ qua override
+          # non-nullable ở trên và rơi về pgtype.UUID — 25 field pgtype.UUID
+          # sống lẫn với 86 field uuid.UUID trong cùng db/gen/models.go. Hai
+          # kiểu uuid trong một model set nghĩa là mọi tầng phía trên phải
+          # chuyển đổi qua lại, và mỗi lần chuyển là một chỗ để làm rơi giá
+          # trị NULL thành uuid.Nil (một UUID HỢP LỆ toàn số 0) mà không có
+          # lỗi nào báo.
+          #
+          # *uuid.UUID (chứ không pgtype.UUID) khớp emit_pointers_for_null_types
+          # đã bật ở trên: NULL là nil pointer — không thể nhầm với giá trị.
+          #
+          # Làm NGAY BÂY GIỜ vì nó chỉ là một lần regenerate; làm giữa chừng
+          # SP1+ thì vừa regenerate vừa phải sửa code chuyển đổi đã viết.
+          - db_type: "uuid"
+            nullable: true
+            go_type: "*github.com/google/uuid.UUID"
