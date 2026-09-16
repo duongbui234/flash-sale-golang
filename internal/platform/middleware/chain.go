@@ -50,8 +50,19 @@ import (
 //
 // Các middleware phụ thuộc I/O (rate limit, CSRF, JWT) được thêm ở Task 18,
 // chèn vào đúng vị trí ADR-001 chỉ định — tức là SAU AccessLog, TRƯỚC handler.
-func Base(cfg *config.Config, logger *slog.Logger) []func(http.Handler) http.Handler {
+//
+// Drain đứng ở vị trí [0] — NGOÀI CÙNG, ngoài cả CORS. Hai lý do:
+//  1. "Request đang bay" phải tính TOÀN BỘ thời gian request ở trong tiến
+//     trình, kể cả phần CORS short-circuit một preflight — pha 2 shutdown
+//     chờ đúng cái đó.
+//  2. Nó KHÔNG đọc/ghi header và KHÔNG short-circuit, nên đặt nó ra ngoài
+//     CORS không đụng tới hệ quả R-19 (CORS phải ở ngoài SecurityHeaders để
+//     helmet không bao giờ chạy trên preflight) — quan hệ thứ tự GIỮA CORS
+//     và SecurityHeaders vẫn y nguyên, chỉ dịch cả hai vào trong một nấc.
+//     TestBase_Preflight_KhongCoSecurityHeaders vẫn khoá hệ quả đó.
+func Base(cfg *config.Config, logger *slog.Logger, drain Drainer) []func(http.Handler) http.Handler {
 	return []func(http.Handler) http.Handler{
+		Drain(drain),
 		CORS(cfg),
 		func(next http.Handler) http.Handler { return SecurityHeaders(next) },
 		func(next http.Handler) http.Handler { return CorrelationID(next) },

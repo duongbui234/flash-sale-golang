@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 )
 
 // R-18: Apply() phải bọc theo đúng quy ước mws[0]=NGOÀI CÙNG — ép bằng code,
@@ -97,7 +98,7 @@ func TestBase_Preflight_KhongCoSecurityHeaders(t *testing.T) {
 
 	cfg := &config.Config{FrontendURL: "http://localhost:3000"}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := Apply(Base(cfg, logger), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := Apply(Base(cfg, logger, lifecycle.NewDrainTracker()), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("preflight phải bị CORS chặn lại từ trước, không được chạm tới handler cuối")
 	}))
 

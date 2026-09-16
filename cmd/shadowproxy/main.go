@@ -80,7 +80,12 @@ func main() {
 	}()
 
 	addr := ":" + env("PROXY_PORT", "8000")
-	srv := &http.Server{Addr: addr, Handler: p}
+	// ReadHeaderTimeout chặn Slowloris. Ở ĐÂY quan trọng hơn ở cmd/api: đây
+	// là cổng frontend thật sự trỏ vào (mặc định 8000), tức là bề mặt tiếp
+	// xúc Internet của cả hệ. Go không đặt timeout mặc định nào cho việc đọc
+	// header, nên thiếu dòng này một client nhỏ giọt header có thể giữ
+	// goroutine + connection vô thời hạn. 10s — cùng giá trị với cmd/api.
+	srv := &http.Server{Addr: addr, Handler: p, ReadHeaderTimeout: 10 * time.Second}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
