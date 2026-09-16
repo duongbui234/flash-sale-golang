@@ -4,9 +4,6 @@ package httpx
 import (
 	"errors"
 	"net/http"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Sentinel error cho tầng service. Store trả lỗi pgx thô; service dịch sang
@@ -22,34 +19,64 @@ var (
 // class-validator sinh ra ra tới client, thay vì một câu chung chung.
 type UserMessager interface{ UserMessage() string }
 
-// classify quyết định status HTTP + thông báo mặc định cho một lỗi, theo
-// đúng bảng ánh xạ SQLSTATE → HTTP của spec §5.1.
+// classify quyết định status HTTP + thông báo mặc định cho một lỗi.
 //
-// CẢNH BÁO (spec §5.1): không phải chỗ nào 23505 cũng là 409.
-// review-vote.service.ts:48 bắt P2002 và coi là race LÀNH TÍNH (trả thành công).
-// Những chỗ như vậy phải xử lý tại service TRƯỚC khi lỗi tới đây.
+// MẶC ĐỊNH LÀ 500 "Internal server error" — CÓ CHỦ ĐÍCH, và đây là thay đổi
+// so với bảng ở spec §5.1 (spec đã được sửa lại cho khớp; xem mục 5.1).
+//
+// Tiền đề của spec SAI. Spec trình bày `P2002 → 409` / `P2025 → 404` như
+// hành vi TOÀN CỤC của NestJS. Không phải: filter toàn cục DUY NHẤT là
+// HttpExceptionFilter với `@Catch()` rỗng (backend/src/app.module.ts:129) và
+// nó KHÔNG có bất kỳ ánh xạ Prisma nào. Mã lỗi Prisma được bắt TỪNG SERVICE
+// MỘT (review-vote.service.ts:48, payment.service.ts:355,
+// flash-sale-campaign.service.ts:121); thứ KHÔNG được bắt sẽ thành 500.
+//
+// Nên một bảng SQLSTATE → 404/409 kèm thông báo tự chế ("Không tìm thấy tài
+// nguyên", "Dữ liệu đã tồn tại", "Tham chiếu không hợp lệ", "Dữ liệu vi phạm
+// ràng buộc") phát ra những chuỗi mà frontend CHƯA BAO GIỜ nhận được.
+//
+// Lý lẽ chọn hướng sai-thì-sai-cho-to (quan trọng khi xử các ca biên sau
+// này): mặc định sai phải hỏng ỒN ÀO ở shadow mode chứ đừng hỏng HỢP LÝ.
+// Một 500 đứng cạnh 404 của Nest là một diff không thể bỏ qua. Một 404 kèm
+// chữ tự chế đứng cạnh 404 của Nest trông "gần đúng" — nó lọt qua mắt người
+// đọc diff và ship thẳng ra production, nơi frontend hiển thị một câu tiếng
+// Việt chưa từng tồn tại.
+//
+// Muốn 404 hay 409? Service PHẢI opt-in TƯỜNG MINH, bằng cách bọc lỗi thô
+// vào một trong ba sentinel khai ở đầu file:
+//
+//	if errors.Is(err, pgx.ErrNoRows) {
+//	    return fmt.Errorf("sku %s: %w", id, httpx.ErrNotFound)
+//	}
+//
+// Và nên đi xa hơn một bước: kèm nguyên văn message NestJS bằng cách cho
+// kiểu lỗi của service triển khai UserMessager (xem validationErr trong
+// decode.go làm mẫu) — StatusFor sẽ lấy status từ sentinel nhưng msg từ
+// UserMessage(). Chuỗi đó phải là chuỗi ĐÃ CHỤP (test/golden/responses/),
+// không phải chuỗi tự nghĩ ra. Ba thông báo chung chung gắn với sentinel bên
+// dưới là PHAO CỨU SINH cho trường hợp chưa chụp được, KHÔNG phải mục tiêu.
+//
+// SQLSTATE CỐ Ý KHÔNG được ánh xạ ở đây (ghi lại để lần sau đừng "thêm lại
+// cho đủ"): 23505 unique_violation (Prisma P2002), 23503
+// foreign_key_violation (P2003), 23514 check_violation. Tất cả rơi xuống
+// 500 — đúng như NestJS làm với một lỗi DB không ai bắt. CẢNH BÁO kèm theo
+// vẫn còn giá trị: review-vote.service.ts:48 bắt P2002 và coi là race LÀNH
+// TÍNH (trả THÀNH CÔNG) — chỗ như vậy phải xử lý tại service, và một bảng
+// máy móc 23505 → 409 sẽ làm SAI chính endpoint đó.
+//
+// pgx.ErrNoRows cũng KHÔNG còn tự động thành 404, cùng lý do: một `:one`
+// không trả row là lỗi DB thô chưa ai diễn giải, không phải một quyết định
+// hợp đồng. Service nào muốn nó là 404 thì dịch sang ErrNotFound.
 func classify(err error) (int, string) {
 	switch {
 	case err == nil:
 		return http.StatusOK, ""
-	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound, "Không tìm thấy tài nguyên"
 	case errors.Is(err, ErrConflict):
 		return http.StatusConflict, "Xung đột dữ liệu"
 	case errors.Is(err, ErrBadRequest):
 		return http.StatusBadRequest, "Yêu cầu không hợp lệ"
-	}
-
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505": // unique_violation — tương đương Prisma P2002
-			return http.StatusConflict, "Dữ liệu đã tồn tại"
-		case "23503": // foreign_key_violation — tương đương P2003
-			return http.StatusConflict, "Tham chiếu không hợp lệ"
-		case "23514": // check_violation — NestJS chưa xử lý riêng, ta map 400
-			return http.StatusBadRequest, "Dữ liệu vi phạm ràng buộc"
-		}
 	}
 
 	// Không bao giờ lộ chi tiết lỗi nội bộ — khớp HttpExceptionFilter.

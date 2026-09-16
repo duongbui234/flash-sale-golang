@@ -172,18 +172,21 @@ Hợp đồng: `{ success: bool, data: T, msg: string }` — key là **`msg`**. 
 
 `HttpExceptionFilter` để trống `@Catch()` ⇒ bắt mọi lỗi kể cả DB sập, luôn trả `{ success: false, data: null, msg }`. Với `message` là mảng (validation) nó lấy **phần tử đầu**.
 
+> **SỬA LẠI (R-10, review cuối SP0).** Bản đầu của mục này trình bày `P2002 → 409` / `P2025 → 404` như hành vi **toàn cục** của NestJS. **Tiền đề đó sai.** Filter toàn cục duy nhất là `HttpExceptionFilter` với `@Catch()` rỗng (`backend/src/app.module.ts:129`) và nó **không có ánh xạ Prisma nào**. Mã lỗi Prisma được bắt **từng service một** — `review-vote.service.ts:48`, `payment.service.ts:355`, `flash-sale-campaign.service.ts:121` — và **thứ không ai bắt sẽ thành 500**. Bảng dưới đây đã được sửa cho khớp thực tế; đừng port lại bảng cũ.
+
 Bảng ánh xạ lỗi:
 
-| Nguồn | NestJS | Go |
+| Nguồn | NestJS (thực tế) | Go |
 |---|---|---|
 | Validation | `ValidationPipe` → 400, `msg[0]` | `DecodeStrict` → 400, lỗi đầu tiên theo thứ tự field |
-| Không tìm thấy | `P2025` → 404 | `pgx.ErrNoRows` → 404 |
-| Trùng unique | `P2002` → 409 | `SQLSTATE 23505` |
-| Vi phạm FK | `P2003` | `SQLSTATE 23503` |
-| Vi phạm CHECK | chưa xử lý riêng | `SQLSTATE 23514` |
-| Guard business (CAS 0 row) | → 409 | `ErrNoRows` từ `:one` → 409 |
+| Lỗi DB thô không ai bắt (`P2025`/`P2002`/`P2003`, CHECK…) | → **500**, `"Internal server error"` | `pgx.ErrNoRows`, `SQLSTATE 23505/23503/23514` → **500** (mặc định của `httpx.classify`) |
+| Không tìm thấy — service CÓ bắt | service tự `throw NotFoundException('<msg riêng>')` | service wrap `httpx.ErrNotFound` → 404, **kèm `UserMessager`** mang nguyên văn msg đã chụp |
+| Trùng unique — service CÓ bắt | service tự `throw ConflictException('<msg riêng>')` | service wrap `httpx.ErrConflict` → 409, kèm `UserMessager` |
+| Guard business (CAS 0 row) | service tự quyết định status + msg | service wrap sentinel tương ứng, kèm `UserMessager` |
 
-**Cảnh báo**: `review-vote.service.ts:48` bắt `P2002` và coi là **race lành tính** (trả thành công). Map `23505` → 409 máy móc sẽ đổi hành vi endpoint đó. Mọi chỗ bắt mã lỗi Prisma phải port có chủ đích.
+**Vì sao mặc định là 500 chứ không phải "đoán 404/409 cho gần đúng"**: một mặc định sai phải hỏng **ồn ào** trong shadow mode. 500 đứng cạnh 404 của Nest là diff không thể bỏ qua; còn 404 kèm một chuỗi tiếng Việt tự chế đứng cạnh 404 của Nest trông "gần đúng" — nó lọt qua mắt người đọc diff rồi ship, và frontend hiển thị một câu chưa từng tồn tại. **Mọi status 4xx và mọi chuỗi `msg` phải đến từ một bản chụp** trong `test/golden/responses/`, không từ suy đoán.
+
+**Cảnh báo (vẫn nguyên giá trị)**: `review-vote.service.ts:48` bắt `P2002` và coi là **race lành tính** (trả thành công). Một bảng máy móc `23505` → 409 sẽ làm **sai** chính endpoint đó. Mọi chỗ bắt mã lỗi Prisma phải port có chủ đích, từng chỗ một.
 
 ### 5.2 Ba bẫy serialization
 
