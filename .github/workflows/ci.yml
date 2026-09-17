@@ -11,12 +11,13 @@ env:
   # Repo NestJS — nguồn DUY NHẤT của Prisma migrations (DDL). Go KHÔNG BAO
   # GIỜ migrate; mọi thứ ở đây chỉ REPLAY migrations của Prisma.
   #
-  # CẢNH BÁO vận hành: repo Go này hiện KHÔNG có git remote nào
-  # (`git remote -v` rỗng), nên chưa có workflow run nào từng chạy thật.
-  # Giá trị dưới đây là remote THẬT của repo NestJS trên máy dev
-  # (git@github.com:duongbui234/flash-sale.git) — bản trước ghi
-  # `ddevtk/flash-sale`, một repo không tồn tại, nên checkout sẽ luôn
-  # thất bại và MỌI job phụ thuộc nó sẽ luôn im lặng bỏ qua.
+  # Repo này PRIVATE, nên GITHUB_TOKEN mặc định của job KHÔNG đọc được nó —
+  # checkout không truyền credential sẽ luôn thất bại và job rơi vào nhánh
+  # "báo to khi bỏ qua" (đã xảy ra ở run đầu tiên của PR #1: hai job xanh
+  # mà không kiểm gì). Hai bước checkout dùng secret NEST_DEPLOY_KEY: private
+  # key của một deploy key CHỈ-ĐỌC gắn trên duongbui234/flash-sale.
+  # Xoay key: tạo cặp mới, thay deploy key trên repo NestJS, rồi
+  # `gh secret set NEST_DEPLOY_KEY` trên repo này.
   NEST_REPO: duongbui234/flash-sale
 
 jobs:
@@ -71,7 +72,11 @@ jobs:
       - name: Checkout NestJS (nguồn Prisma migrations)
         id: nest_checkout
         uses: actions/checkout@v4
-        with: { repository: '${{ env.NEST_REPO }}', path: nest, fetch-depth: 1 }
+        with:
+          repository: '${{ env.NEST_REPO }}'
+          ssh-key: '${{ secrets.NEST_DEPLOY_KEY }}'
+          path: nest
+          fetch-depth: 1
         continue-on-error: true
 
       # Bỏ qua PHẢI KÊU TO. R-22 chốt rằng một skip ÊM không được phép đọc
@@ -162,7 +167,11 @@ jobs:
       - name: Checkout NestJS (nguồn Prisma migrations)
         id: nest_checkout
         uses: actions/checkout@v4
-        with: { repository: '${{ env.NEST_REPO }}', path: nest, fetch-depth: 1 }
+        with:
+          repository: '${{ env.NEST_REPO }}'
+          ssh-key: '${{ secrets.NEST_DEPLOY_KEY }}'
+          path: nest
+          fetch-depth: 1
         continue-on-error: true
 
       - name: Báo to khi bỏ qua drift gate
