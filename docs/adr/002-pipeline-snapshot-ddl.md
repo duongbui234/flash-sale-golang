@@ -266,3 +266,128 @@ này "nếu parser từ chối" — không xảy ra ở đây).
   `flashsale_minio`, `flash-sale-mailpit`, `fs-elasticsearch`) không đổi
   trước/sau khi chạy script, và NestJS dev server ở `:8100` không bị động
   tới.
+
+## Bằng chứng gate drift BÁO ĐỎ (bổ sung 2026-09-17)
+
+DoD SP0 ghi "CI drift **đỏ** khi thêm migration giả". Các mục ở trên chỉ
+chứng minh script **deterministic**: không đổi thì không có diff. Chúng
+chưa chứng minh chiều ngược lại, rằng có đổi thì gate đỏ. Một gate chưa
+từng được thấy đỏ thì chưa phải là gate. Mục này đóng khoảng trống đó.
+
+### Cách làm — không đụng repo NestJS
+
+Dựng bản sao tạm `nest/backend` trong scratchpad:
+- `prisma.config.ts` và `package.json` là **file chép thật**, vì đường dẫn
+  `prisma/migrations` được resolve tương đối theo vị trí file config.
+- `node_modules`, `schema.prisma`, `models/` là symlink sang repo thật.
+- `prisma/migrations/` là **thư mục chép thật**, để thả được migration giả
+  vào.
+
+Sau đó chạy **đúng lệnh gate của CI** (`ci.yml`, job `schema-drift`) hai
+lần: một lần đối chứng, một lần có migration giả.
+
+### Lần đối chứng đầu tiên VÔ HIỆU — ghi lại vì nó là bài học
+
+Bản sao đầu tiên symlink cả từng thư mục migration. Kết quả:
+
+```
+No migration found in prisma/migrations
+pg_dump: error: no matching schemas were found
+$ git diff --exit-code db/schema.sql
+EXIT=0
+```
+
+**Prisma không đi theo symlink thư mục migration**, nên áp 0 migration.
+`pg_dump` lỗi, script (`set -e`) thoát **trước** bước `awk` ghi file,
+`db/schema.sql` giữ nguyên, và `git diff` sạch. `EXIT=0` ở đây có nghĩa là
+"không ghi gì", **không** có nghĩa là "khớp".
+
+Nếu bỏ qua lần đối chứng mà chạy thẳng lần có migration giả, kết quả cũng
+sẽ là "không đỏ", và sẽ dẫn tới kết luận SAI rằng gate hỏng. Lỗi bị che
+chỉ vì lệnh test cục bộ nối script qua `| tail` nên mất exit code. Trên CI
+thì không bị che: bước `run:` của GitHub Actions chạy `bash -eo pipefail`,
+nên script lỗi là bước đỏ.
+
+### Lần 1 — đối chứng hợp lệ (24 migration chép thật)
+
+```
+24 migrations found in prisma/migrations
+All migrations have been successfully applied.
+wrote db/schema.sql (2829 dòng)
+script exit=0
+$ git diff --exit-code db/schema.sql
+gate exit=0
+```
+
+Bản sao tạm sinh ra `db/schema.sql` **giống từng byte** bản đã commit. Vậy
+mọi diff ở lần 2 chỉ có thể đến từ migration giả.
+
+### Lần 2 — thêm migration giả `20991231000000_drift_gate_canary`
+
+```sql
+CREATE TABLE "catalog"."drift_gate_canary" (
+  "id" UUID NOT NULL DEFAULT public.uuid_generate_v7(),
+  "note" TEXT NOT NULL,
+  CONSTRAINT "drift_gate_canary_pkey" PRIMARY KEY ("id")
+);
+```
+
+```
+25 migrations found in prisma/migrations
+All migrations have been successfully applied.
+wrote db/schema.sql (2848 dòng)
+script exit=0
+$ git diff --exit-code db/schema.sql
++CREATE TABLE catalog.drift_gate_canary (
++    id uuid DEFAULT public.uuid_generate_v7() NOT NULL,
++    note text NOT NULL
++);
++ALTER TABLE ONLY catalog.drift_gate_canary
++    ADD CONSTRAINT drift_gate_canary_pkey PRIMARY KEY (id);
+gate exit=1
+```
+
+**Đỏ.** Diff có +19 dòng, gồm đúng bảng giả và primary key của nó, không có
+dòng nhiễu nào (đã lược comment `-- Name:` của `pg_dump` ở trên).
+
+### Lần 2b — nửa sqlc của gate
+
+Chạy trên `db/schema.sql` đã có bảng giả:
+
+```
+$ rm -f db/gen/*.go && sqlc generate && git diff --exit-code db/gen
++type CatalogDriftGateCanary struct {
++	ID   uuid.UUID
++	Note string
++}
+gate exit=1
+```
+
+**Đỏ.** Cả hai nửa của gate đều bắt được migration giả. Sau đó cây code đã
+được khôi phục bằng `git checkout -- db/schema.sql db/gen`.
+
+### Trên CI — nhánh thử `ci-canary-drift` (đã xoá)
+
+Nhánh thử thêm đúng một bước vào job `schema-drift`: thả migration giả ở
+trên vào repo NestJS vừa checkout, **trước** bước sinh lại snapshot. Các
+bước gate giữ nguyên. Run
+[35209183464](https://github.com/duongbui234/flash-sale-golang/actions/runs/35209183464):
+
+| Bước | Kết quả |
+|---|---|
+| Checkout NestJS (deploy key) | success |
+| Báo to khi bỏ qua drift gate | skipped — tức là checkout **đã** thành công |
+| pnpm install / CANARY — thả migration giả | success |
+| Sinh lại snapshot (`25 migrations found`, `Applying migration 20991231000000_drift_gate_canary`) | success |
+| **Đỏ nếu schema đã trôi** | **failure** — `::error::db/schema.sql đã trôi so với migrations của Prisma.` |
+
+Đỏ ở đúng bước gate, vì đúng lý do. Không phải đỏ do hạ tầng.
+
+**Đối chứng trên CI** là run
+[35206530400](https://github.com/duongbui234/flash-sale-golang/actions/runs/35206530400)
+(commit `5b8bace`, không có migration giả). Cùng job `schema-drift`, cùng
+các bước, nhưng xanh: schema sinh lại trên máy CI khớp từng byte bản đã
+commit. Vậy diff ở nhánh thử chỉ có thể đến từ migration giả.
+
+Nhánh thử **không bao giờ merge**. Nó đã bị xoá cả local lẫn remote sau
+khi lấy bằng chứng.
