@@ -10,11 +10,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
-	db "github.com/ddevtk/flash-sale-golang/db/gen"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/platformdb"
 )
 
 // heapThreshold khớp MemoryHealthIndicator.checkHeap('memory_heap', 512MB)
@@ -171,14 +171,15 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 		name string
 		fn   func() map[string]any
 	}{
-		// Gọi qua db.Queries (sqlc) chứ KHÔNG Pool.QueryRow thẳng: db/gen/
-		// health.sql.go's HealthPing trước đây không có call site nào, nên
+		// Gọi qua platformdb.Queries (sqlc) chứ KHÔNG Pool.QueryRow thẳng:
+		// HealthPing (internal/platform/platformdb/health.sql.go, sinh từ
+		// db/query/platform/health.sql) trước đây không có call site nào, nên
 		// đường sqlc→pgx CHƯA TỪNG chạy ở runtime. Health check là chỗ rẻ
 		// nhất và sớm nhất để đường đó được thực thi thật mỗi lần probe —
 		// một lỗi trong lớp sinh code (sai kiểu scan, sai sql_package) sẽ lộ
 		// ra ở /health/ready thay vì ở query nghiệp vụ đầu tiên của SP1.
 		{"database", func() map[string]any {
-			if _, err := db.New(h.d.Pool).HealthPing(ctx); err != nil {
+			if _, err := platformdb.New(h.d.Pool).HealthPing(ctx); err != nil {
 				return map[string]any{"status": "down", "message": err.Error()}
 			}
 			return map[string]any{"status": "up"}

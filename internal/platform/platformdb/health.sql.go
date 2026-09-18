@@ -3,7 +3,7 @@
 //   sqlc v1.31.1
 // source: health.sql
 
-package db
+package platformdb
 
 import (
 	"context"
@@ -13,7 +13,7 @@ const healthPing = `-- name: HealthPing :one
 SELECT 1::int AS ok
 `
 
-// db/query/health.sql
+// db/query/platform/health.sql
 func (q *Queries) HealthPing(ctx context.Context) (int32, error) {
 	row := q.db.QueryRow(ctx, healthPing)
 	var ok int32

@@ -1,38 +1,81 @@
 version: "2"
+
+# Override Ở CẤP GỐC (ADR-004 §7): áp cho MỌI package sqlc theo context
+# (platformdb, catalogdb, iamdb, ...). Để trong từng mục `sql:` thì mỗi context
+# mới phải chép lại cả khối, và chỉ cần một bản chép thiếu là package đó có
+# kiểu tiền/uuid khác phần còn lại.
+#
+# Đã kiểm: bỏ khối này đi thì 14 decimal.Decimal + 8 decimal.NullDecimal →
+# pgtype.Numeric, 85 uuid.UUID + 25 *uuid.UUID → pgtype.UUID. sqlc đọc config
+# ở chế độ strict: gõ sai khoá (`overide:`, `golang:`) là `sqlc generate` đỏ,
+# không lặng lẽ bỏ qua.
+overrides:
+  go:
+    overrides:
+      # Tiền: NUMERIC(19,4) → shopspring/decimal, KHÔNG BAO GIỜ float.
+      - db_type: "pg_catalog.numeric"
+        go_type: "github.com/shopspring/decimal.Decimal"
+      - db_type: "pg_catalog.numeric"
+        nullable: true
+        go_type: "github.com/shopspring/decimal.NullDecimal"
+      - db_type: "uuid"
+        go_type: "github.com/google/uuid.UUID"
+      # Cột uuid NULLABLE: không có override này, sqlc bỏ qua override
+      # non-nullable ở trên và rơi về pgtype.UUID — 25 field pgtype.UUID
+      # sống lẫn với 86 field uuid.UUID trong cùng models.go đủ-mọi-bảng của
+      # db/gen cũ. Hai kiểu uuid trong một model set nghĩa là mọi tầng phía
+      # trên phải chuyển đổi qua lại, và mỗi lần chuyển là một chỗ để làm rơi
+      # giá trị NULL thành uuid.Nil (một UUID HỢP LỆ toàn số 0) mà không có
+      # lỗi nào báo.
+      #
+      # *uuid.UUID (chứ không pgtype.UUID) khớp emit_pointers_for_null_types
+      # đã bật trong gen.go bên dưới: NULL là nil pointer — không thể nhầm
+      # với giá trị.
+      #
+      # Làm NGAY BÂY GIỜ vì nó chỉ là một lần regenerate; làm giữa chừng
+      # SP1+ thì vừa regenerate vừa phải sửa code chuyển đổi đã viết.
+      - db_type: "uuid"
+        nullable: true
+        go_type: "*github.com/google/uuid.UUID"
+
+# Mỗi context một mục (ADR-004 §5): query ở db/query/<ctx>/, code sinh ở
+# internal/<ctx>/internal/<ctx>db/ (riêng platform: internal/platform/platformdb/).
+# Mọi mục dùng CHUNG db/schema.sql — sqlc cần thấy cả schema để parse các query
+# đọc chéo (`-- cross-read`).
+#
+# CHỈ thêm mục mới CÙNG LÚC với query đầu tiên của context đó: thư mục query
+# rỗng, không tồn tại (git không track thư mục rỗng) hay chỉ có .gitkeep đều
+# làm `sqlc generate` đỏ ("no queries contained in paths" / "no such file or
+# directory") — và đỏ cho CẢ run, không package nào được sinh.
 sql:
   - engine: postgresql
     schema: db/schema.sql
-    queries: db/query
+    queries: db/query/platform
     gen:
-      go:
-        package: db
-        out: db/gen
+      # &go_chung: mục sau dùng lại bằng merge key `<<: *go_chung` rồi chỉ ghi
+      # đè package/out (đã kiểm với sqlc v1.31.1: mục thứ hai nhận đủ
+      # sql_package, emit_pointers_for_null_types, omit_unused_structs).
+      go: &go_chung
+        package: platformdb
+        out: internal/platform/platformdb
         sql_package: pgx/v5
         # PgBouncer transaction mode không giữ prepared statement giữa các tx.
         emit_prepared_queries: false
         emit_pointers_for_null_types: true
-        overrides:
-          # Tiền: NUMERIC(19,4) → shopspring/decimal, KHÔNG BAO GIỜ float.
-          - db_type: "pg_catalog.numeric"
-            go_type: "github.com/shopspring/decimal.Decimal"
-          - db_type: "pg_catalog.numeric"
-            nullable: true
-            go_type: "github.com/shopspring/decimal.NullDecimal"
-          - db_type: "uuid"
-            go_type: "github.com/google/uuid.UUID"
-          # Cột uuid NULLABLE: không có override này, sqlc bỏ qua override
-          # non-nullable ở trên và rơi về pgtype.UUID — 25 field pgtype.UUID
-          # sống lẫn với 86 field uuid.UUID trong cùng db/gen/models.go. Hai
-          # kiểu uuid trong một model set nghĩa là mọi tầng phía trên phải
-          # chuyển đổi qua lại, và mỗi lần chuyển là một chỗ để làm rơi giá
-          # trị NULL thành uuid.Nil (một UUID HỢP LỆ toàn số 0) mà không có
-          # lỗi nào báo.
-          #
-          # *uuid.UUID (chứ không pgtype.UUID) khớp emit_pointers_for_null_types
-          # đã bật ở trên: NULL là nil pointer — không thể nhầm với giá trị.
-          #
-          # Làm NGAY BÂY GIỜ vì nó chỉ là một lần regenerate; làm giữa chừng
-          # SP1+ thì vừa regenerate vừa phải sửa code chuyển đổi đã viết.
-          - db_type: "uuid"
-            nullable: true
-            go_type: "*github.com/google/uuid.UUID"
+        # Chỉ sinh model/enum mà query CỦA package này chạm tới. Tắt đi thì
+        # MỌI package context chứa đủ 67 struct + 21 enum của cả schema
+        # (1554 dòng mỗi package, 88 tên kiểu trùng giữa hai package bất kỳ,
+        # catalogdb.IamUser ≠ iamdb.IamUser) — tức là lộ bảng của context
+        # khác qua chính package sqlc, ngược với ranh giới sở hữu dữ liệu.
+        # Hệ quả: platformdb/models.go hiện rỗng (HealthPing không đọc bảng).
+        omit_unused_structs: true
+
+  # Mẫu cho context tiếp theo (bỏ comment khi có query đầu tiên):
+  # - engine: postgresql
+  #   schema: db/schema.sql
+  #   queries: db/query/catalog
+  #   gen:
+  #     go:
+  #       <<: *go_chung
+  #       package: catalogdb
+  #       out: internal/catalog/internal/catalogdb
