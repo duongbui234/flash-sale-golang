@@ -174,7 +174,7 @@ mọi context ──► platform, events       platform ──► events (chỉ 
 2. `<ctx>db` chỉ context đó import được (luật `internal/`, compiler ép).
 3. Import chéo module phải có trong allowlist; import chéo context phải theo DAG.
 4. `events` là lá.
-5. Handler không chạm DB.
+5. Handler không chạm DB. `test/arch` ép ở mức import: `handler*.go` không import `database/sql`, hệ pgx của jackc, `internal/platform/pg` hay package sqlc `*db`.
 6. squirrel và SQL dựng bằng `fmt.Sprintf` chỉ được có trong `store_dynamic.go`.
 7. Chỉ `platform/clock` gọi `time.Now()` (đã có `scripts/lint-no-time-now.sh`).
 
@@ -187,11 +187,14 @@ Ba luật bổ sung, cũng do `test/arch` ép:
 Các luật ở mức package (1, 3, 4, 8, 9 ở trên) cũng phủ cả thư mục mà mọi file `.go` bị build tag loại trừ — `test/arch` tổng hợp package cho thư mục đó từ lượt quét file thay vì chỉ từ `go list` — trừ đúng một ngoại lệ: thư mục gốc của module.
 
 **Khoảng trống đã biết của việc ép luật:**
+- **Truy cập DB trong code Go chỉ được kiểm qua import; SQL trong code Go không được quét.**
+  - Luật 5 chỉ kiểm IMPORT của file `handler*.go`. Handler vẫn gọi được pool qua field của một struct khai ở file khác mà không import gì: `h.d.Pool.Exec(ctx, "DELETE FROM catalog.products")` trong `handler.go`, với `Deps` (có `*pgxpool.Pool`) khai ở `module.go`, vẫn build xanh và `test/arch` xanh.
+  - Chuỗi SQL trong MỌI file `.go` — không riêng `store.go`/`store_dynamic.go` — không được quét: luật `ownership` chỉ đọc file `.sql` tĩnh dưới `db/query/`. SQL viết tay hay dựng động trong code Go, hàm/procedure có ghi, `COPY` đều nằm ngoài luật.
+  - Việc BẮT BUỘC trước handler đầu tiên của SP1: kiểm có kiểu (`go/types`, importer `"source"`, chỉ stdlib — không thêm dependency) để bắt handler chạm kiểu pgx/pool qua bất kỳ đường nào, HOẶC thiết kế để handler chỉ giữ interface service (không giữ struct có pool) và ép thiết kế đó bằng máy.
 - Nửa sau của luật 6 (SQL dựng bằng `fmt.Sprintf` chỉ nằm trong `store_dynamic.go`) CHƯA do máy ép: muốn đúng phải phân tích luồng dữ liệu `Sprintf → Exec/Query`, so import không đủ. Ép bằng review cho tới khi có analyzer riêng (spec §7.6, SP1).
 - Phía ĐỌC chéo schema (`readers`) chưa bị ép; chỉ phía ghi.
-- Luật `ownership` quét file `.sql` tĩnh; SQL động trong `store_dynamic.go`, hàm/procedure có ghi, `COPY` chưa được phủ.
 - Với `omit_unused_structs`, nửa sqlc của cổng drift chỉ phản ứng khi schema đổi ở bảng/enum mà query đang dùng; bảng mới chưa ai query chỉ bị nửa `db/schema.sql` bắt.
-- Luật `ownership` (c) ép grant ghi CHÉO CONTEXT (compiler-backed: sqlc package của mỗi context nằm ở `internal/<ctx>/internal/<ctx>db`, code ngoài context không import được), nhưng TRONG một context lại suy chủ module từ TÊN FILE `.sql` và tin theo quy ước đặt tên; SQL viết tay trong `store.go`/`store_dynamic.go` không bị quét. Ép "một module chỉ được gọi method sinh từ đúng file query của mình" là việc BẮT BUỘC khi SP1 thêm query thật đầu tiên.
+- Luật `ownership` (c) ép grant ghi CHÉO CONTEXT (compiler-backed: sqlc package của mỗi context nằm ở `internal/<ctx>/internal/<ctx>db`, code ngoài context không import được), nhưng TRONG một context lại suy chủ module từ TÊN FILE `.sql` và tin theo quy ước đặt tên. Ép "một module chỉ được gọi method sinh từ đúng file query của mình" là việc BẮT BUỘC khi SP1 thêm query thật đầu tiên.
 
 Luật 2 do compiler ép. Các luật còn lại do `test/arch` ép, chạy trong `go test ./... -short`, tức là cả trên CI job `unit`.
 
