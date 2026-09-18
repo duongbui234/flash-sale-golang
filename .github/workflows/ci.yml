@@ -14,8 +14,10 @@ env:
   # Repo này PRIVATE, nên GITHUB_TOKEN mặc định của job KHÔNG đọc được nó —
   # checkout không truyền credential sẽ luôn thất bại và job rơi vào nhánh
   # "báo to khi bỏ qua" (đã xảy ra ở run đầu tiên của PR #1: hai job xanh
-  # mà không kiểm gì). Hai bước checkout dùng secret NEST_DEPLOY_KEY: private
-  # key của một deploy key CHỈ-ĐỌC gắn trên duongbui234/flash-sale.
+  # mà không kiểm gì). Bước checkout dùng secret NEST_DEPLOY_KEY: private
+  # key của một deploy key CHỈ-ĐỌC gắn trên duongbui234/flash-sale. Từ R-42
+  # chỉ còn job `schema-drift` cần repo NestJS — `integration` nạp thẳng
+  # db/schema.sql.
   # Xoay key: tạo cặp mới, thay deploy key trên repo NestJS, rồi
   # `gh secret set NEST_DEPLOY_KEY` trên repo này.
   NEST_REPO: duongbui234/flash-sale
@@ -42,11 +44,17 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # Cùng bản với scripts/schema-snapshot.sh (PG_IMAGE) — db/schema.sql
+        # được sinh bởi pg_dump 16.15 và nạp lại vào đúng bản đó.
+        image: postgres:16.15
         env: { POSTGRES_USER: root, POSTGRES_PASSWORD: password, POSTGRES_DB: flashsale }
         ports: ['5432:5432']
+        # `-h 127.0.0.1` (review R-42): lúc init, entrypoint của image dựng một
+        # server TẠM chỉ nghe Unix socket rồi tắt nó đi. pg_isready qua socket
+        # trả 0 cả trong pha tạm đó, nên bước nạp ngay sau có thể nối vào một
+        # server đang shutdown. TCP chỉ server thật mới phục vụ.
         options: >-
-          --health-cmd "pg_isready -U root" --health-interval 5s
+          --health-cmd "pg_isready -h 127.0.0.1 -U root -d flashsale" --health-interval 5s
           --health-timeout 5s --health-retries 10
       redis:
         image: redis:7
@@ -54,68 +62,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # service `postgres` ở trên khởi động RỖNG — không có schema iam/
-      # catalog/trading/marketing/platform/search, không có extension
-      # unaccent, không có public.uuid_generate_v7(). pg.New đặt AfterConnect
-      # nạp 21 enum schema-qualified, nên MỌI lần lấy connection đều hỏng
-      # ngay từ câu đầu: `ERROR: schema "catalog" does not exist
-      # (SQLSTATE 3F000)` — kéo sập toàn bộ test PgBouncer + advisory lock.
-      # Đã tái hiện được với một database không schema.
+      # service `postgres` ở trên khởi động RỖNG. pg.New đặt AfterConnect nạp
+      # 21 enum schema-qualified, nên thiếu schema là MỌI lần lấy connection
+      # đều hỏng ngay câu đầu (`schema "catalog" does not exist`).
       #
-      # Cách sửa ĐÚNG là REPLAY Prisma migrations (Prisma sở hữu DDL, Go
-      # không bao giờ migrate) — chính là việc scripts/schema-snapshot.sh
-      # làm ở local (`prisma migrate deploy`). KHÔNG dùng `psql -f
-      # db/schema.sql`: snapshot đó chỉ dump 6 schema nghiệp vụ, KHÔNG có
-      # `CREATE EXTENSION unaccent` và KHÔNG có public.uuid_generate_v7()
-      # mà catalog.immutable_unaccent() và 80+ cột `DEFAULT
-      # public.uuid_generate_v7()` phụ thuộc vào ⇒ nạp thẳng sẽ lỗi.
-      - name: Checkout NestJS (nguồn Prisma migrations)
-        id: nest_checkout
-        uses: actions/checkout@v4
-        with:
-          repository: '${{ env.NEST_REPO }}'
-          ssh-key: '${{ secrets.NEST_DEPLOY_KEY }}'
-          path: nest
-          fetch-depth: 1
-        continue-on-error: true
-
-      # Bỏ qua PHẢI KÊU TO. R-22 chốt rằng một skip ÊM không được phép đọc
-      # như một PASS; nó KHÔNG chốt rằng test phải đỏ ở nơi NestJS không thể
-      # tồn tại. Nên: vẫn xanh, nhưng nói thẳng ra là đã không kiểm gì.
-      - name: Báo to khi bỏ qua integration
-        if: steps.nest_checkout.outcome != 'success'
+      # R-42: dựng schema bằng chính db/schema.sql — KHÔNG replay Prisma
+      # migrations nữa. Trước R-42 cách này bị cấm vì snapshot chỉ dump 6
+      # schema nghiệp vụ, thiếu `CREATE EXTENSION unaccent` và
+      # public.uuid_generate_v7() (DEFAULT của 34 cột). Giờ snapshot dump cả
+      # schema public nên tự đủ — test/integration/schema_snapshot_test.go
+      # chứng minh điều đó ở mỗi run.
+      #
+      # Được gì: job không còn phụ thuộc repo NestJS (deploy key, pnpm install),
+      # và test chạy trên ĐÚNG schema mà sqlc đã sinh code từ đó.
+      # Mất gì so với replay migrations: DỮ LIỆU seed mà migration chèn vào
+      # (row system user iam.users 00000000-…, từ migration
+      # phase_14_system_user — pg_dump -s không dump data) và bảng
+      # _prisma_migrations. KHÔNG mất GRANT/REVOKE nào: pg_dump hiện không sinh
+      # dòng nào (REVOKE ... FROM PUBLIC trên inventory_ledger là no-op). Test
+      # nào cần system user thì phải tự tạo nó.
+      # Ai bảo đảm schema.sql == migrations: job `schema-drift` bên dưới.
+      #
+      # PGOPTIONS check_function_bodies=off: đúng điều pg_dump tự đặt ở đầu
+      # dump (awk đã bỏ dòng SET đó). pg_dump mặc định xếp hàm trước bảng (thân
+      # `AS $$…$$` là chuỗi, không tạo dependency); thiếu option này, một hàm
+      # LANGUAGE sql đọc bảng làm việc nạp đỏ dù dump đúng.
+      # test/integration/schema_snapshot_test.go (napSchema) nạp y hệt vậy.
+      - name: Nạp db/schema.sql vào Postgres của job
         run: |
-          echo "::warning title=Integration KHÔNG chạy::Không checkout được ${NEST_REPO} — không có Prisma migrations để dựng schema, nên toàn bộ integration test (PgBouncer, advisory lock, authn/Redis) ĐÃ KHÔNG CHẠY. Job này xanh vì lý do hạ tầng, KHÔNG phải vì đã kiểm tra."
-          {
-            echo "### ⚠️ Integration test ĐÃ KHÔNG CHẠY"
-            echo
-            echo "Checkout \`${NEST_REPO}\` thất bại ⇒ không replay được Prisma migrations ⇒ Postgres của job rỗng schema."
-            echo "**Chưa kiểm:** PgBouncer transaction mode, advisory lock qua pooler, session/blocklist authn trên Redis."
-            echo "Chạy local: \`set -a && . .env && set +a && make test-int\`."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: pnpm/action-setup@v4
-        if: steps.nest_checkout.outcome == 'success'
-        with: { version: '${{ env.PNPM_VERSION }}' }
-      - uses: actions/setup-node@v4
-        if: steps.nest_checkout.outcome == 'success'
-        with: { node-version: '${{ env.NODE_VERSION }}' }
-      - name: pnpm install (repo NestJS)
-        if: steps.nest_checkout.outcome == 'success'
-        working-directory: nest
-        run: pnpm install --frozen-lockfile
-      - name: Áp Prisma migrations vào Postgres của job
-        if: steps.nest_checkout.outcome == 'success'
-        working-directory: nest/backend
-        # prisma.config.ts đọc DIRECT_URL (fallback DATABASE_URL) — đặt cả
-        # hai, giống scripts/schema-snapshot.sh.
-        env:
-          DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
-          DIRECT_URL: postgresql://root:password@localhost:5432/flashsale
-        run: pnpm exec prisma migrate deploy
+          docker exec -i -e PGOPTIONS='-c check_function_bodies=off' \
+            "${{ job.services.postgres.id }}" \
+            psql -v ON_ERROR_STOP=1 -q -U root -d flashsale < db/schema.sql
 
       - uses: actions/setup-go@v5
-        if: steps.nest_checkout.outcome == 'success'
         with: { go-version: '${{ env.GO_VERSION }}' }
       # Không có PgBouncer trên CI ⇒ trỏ thẳng Postgres. Bất biến
       # "advisory lock sống qua pooler" vẫn phải verify thủ công trên local.
@@ -124,7 +103,6 @@ jobs:
       # NestJS ĐANG CHẠY (login thật rồi bắt Go verify token đó), thứ CI
       # không có. Test đó tự skip và tự in ra nó đã không kiểm gì.
       - name: go test ./test/integration/...
-        if: steps.nest_checkout.outcome == 'success'
         run: go test ./test/integration/... -v -count=1
         env:
           DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
