@@ -49,8 +49,12 @@ jobs:
         image: postgres:16.15
         env: { POSTGRES_USER: root, POSTGRES_PASSWORD: password, POSTGRES_DB: flashsale }
         ports: ['5432:5432']
+        # `-h 127.0.0.1` (review R-42): lúc init, entrypoint của image dựng một
+        # server TẠM chỉ nghe Unix socket rồi tắt nó đi. pg_isready qua socket
+        # trả 0 cả trong pha tạm đó, nên bước nạp ngay sau có thể nối vào một
+        # server đang shutdown. TCP chỉ server thật mới phục vụ.
         options: >-
-          --health-cmd "pg_isready -U root" --health-interval 5s
+          --health-cmd "pg_isready -h 127.0.0.1 -U root -d flashsale" --health-interval 5s
           --health-timeout 5s --health-retries 10
       redis:
         image: redis:7
@@ -71,11 +75,23 @@ jobs:
       #
       # Được gì: job không còn phụ thuộc repo NestJS (deploy key, pnpm install),
       # và test chạy trên ĐÚNG schema mà sqlc đã sinh code từ đó.
-      # Mất gì: GRANT/REVOKE (awk trong script lọc bỏ) — chưa test nào dựa vào.
+      # Mất gì so với replay migrations: DỮ LIỆU seed mà migration chèn vào
+      # (row system user iam.users 00000000-…, từ migration
+      # phase_14_system_user — pg_dump -s không dump data) và bảng
+      # _prisma_migrations. KHÔNG mất GRANT/REVOKE nào: pg_dump hiện không sinh
+      # dòng nào (REVOKE ... FROM PUBLIC trên inventory_ledger là no-op). Test
+      # nào cần system user thì phải tự tạo nó.
       # Ai bảo đảm schema.sql == migrations: job `schema-drift` bên dưới.
+      #
+      # PGOPTIONS check_function_bodies=off: đúng điều pg_dump tự đặt ở đầu
+      # dump (awk đã bỏ dòng SET đó). pg_dump mặc định xếp hàm trước bảng (thân
+      # `AS $$…$$` là chuỗi, không tạo dependency); thiếu option này, một hàm
+      # LANGUAGE sql đọc bảng làm việc nạp đỏ dù dump đúng.
+      # test/integration/schema_snapshot_test.go (napSchema) nạp y hệt vậy.
       - name: Nạp db/schema.sql vào Postgres của job
         run: |
-          docker exec -i "${{ job.services.postgres.id }}" \
+          docker exec -i -e PGOPTIONS='-c check_function_bodies=off' \
+            "${{ job.services.postgres.id }}" \
             psql -v ON_ERROR_STOP=1 -q -U root -d flashsale < db/schema.sql
 
       - uses: actions/setup-go@v5
