@@ -1,0 +1,683 @@
+package arch
+
+import (
+	"fmt"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// Phần LUẬT của test kiến trúc: hàm thuần, nhận Repo (package + import + file)
+// và Policy (dữ liệu ADR-004, xem policy_test.go), trả danh sách vi phạm.
+// Không exec, không đọc đĩa ⇒ unit test được bằng dữ liệu tổng hợp
+// (rules_unit_test.go); phần nạp dữ liệu từ repo thật ở deps_test.go.
+//
+// Luật (ADR-004 §5, những luật compiler KHÔNG ép):
+//
+//	L1-platform   internal/platform/** không phụ thuộc context nào (trực tiếp,
+//	              gián tiếp, kể cả trong file test); trong module chỉ import
+//	              platform/** và events (+ test/** trong file test).
+//	L3-allowlist  import chéo module giữa các module nghiệp vụ (dưới context)
+//	              phải có trong allowlist, mức module, áp cả trong một context;
+//	              cạnh khai mà không còn import nào dùng cũng đỏ.
+//	L3-dag        import chéo context phải theo DAG; context không import
+//	              health/proxy.
+//	L4-events     internal/events chỉ import stdlib + uuid + decimal.
+//	L5-handler    handler*.go (trừ _test.go) không import database/sql, hệ pgx
+//	              của jackc, hay package *db của module.
+//	L6-squirrel   squirrel chỉ được import trong store_dynamic.go.
+//	platformdb    chỉ platform/** và health import internal/platform/platformdb.
+//	shadowproxy   cmd/shadowproxy không phụ thuộc (kể cả gián tiếp)
+//	              platform/pg|redis|mq hay context nào.
+//	bo-cuc        thư mục internal/<x> phải được ADR khai; thư mục gom nhóm
+//	              (internal, internal/platform, context nhiều module) không có .go.
+//	policy        chính dữ liệu policy sai: DAG có vòng, allowlist trái DAG /
+//	              thiếu lý do / khai trùng, ngoại lệ thừa / thiếu lý do.
+//
+// Luật 2 (<ctx>db chỉ context đó import) do compiler ép qua internal/. Luật 7
+// (time.Now) do scripts/lint-no-time-now.sh ép. Nửa sau của luật 6 (SQL dựng
+// bằng fmt.Sprintf) CHƯA ép ở đây — xem ghi chú ở luatSquirrel.
+
+// Pkg là một package của module chính, rút gọn về đúng thứ luật cần.
+type Pkg struct {
+	Rel         string   // thư mục so với gốc module, dạng "internal/catalog/shop"; "" là gốc
+	Name        string   // tên trong mệnh đề package (db/gen có Name "db")
+	Imports     []string // import trực tiếp của file KHÔNG phải _test.go
+	TestImports []string // import trực tiếp của file _test.go (cả package x_test)
+}
+
+// File là một file .go, cho luật mức file (L5, L6, bo-cuc).
+type File struct {
+	Rel     string // "internal/catalog/shop/handler.go"
+	Imports []string
+}
+
+// Repo là toàn bộ dữ liệu đầu vào của luật.
+type Repo struct {
+	Module string // đường dẫn module, vd "github.com/ddevtk/flash-sale-golang"
+	Pkgs   []Pkg
+	Files  []File
+}
+
+// Canh là một cạnh phụ thuộc. Trong DAG: đầu mút là <context> hoặc
+// <context>/<module>. Trong allowlist: đầu mút là khoá module — <context một
+// module> hoặc <context nhiều module>/<module> — và LyDo bắt buộc.
+type Canh struct{ Tu, Den, LyDo string }
+
+// NgoaiLe miễn đúng vi phạm có (Luat, ChoNao) khớp chính xác.
+type NgoaiLe struct{ Luat, ChoNao, LyDo string }
+
+// Policy là dữ liệu kiến trúc mà luật đọc (ADR-004 → policy_test.go).
+type Policy struct {
+	Contexts  map[string]bool // tên context → true nếu nhiều module
+	DAG       []Canh
+	Allowlist []Canh
+	NgoaiLe   []NgoaiLe
+}
+
+// ViPham là một vi phạm. ChoNao là thư mục package hoặc file (tương đối),
+// hoặc mục policy bị lỗi.
+type ViPham struct{ Luat, ChoNao, ChiTiet string }
+
+func (v ViPham) String() string { return fmt.Sprintf("[%s] %s: %s", v.Luat, v.ChoNao, v.ChiTiet) }
+
+const (
+	LuatBoCuc      = "bo-cuc"
+	LuatPlatform   = "L1-platform"
+	LuatAllowlist  = "L3-allowlist"
+	LuatDAG        = "L3-dag"
+	LuatEvents     = "L4-events"
+	LuatHandler    = "L5-handler"
+	LuatSquirrel   = "L6-squirrel"
+	LuatPlatformDB = "platformdb"
+	LuatShadow     = "shadowproxy"
+	LuatPolicy     = "policy"
+)
+
+var luatBiet = map[string]bool{
+	LuatBoCuc: true, LuatPlatform: true, LuatAllowlist: true, LuatDAG: true, LuatEvents: true,
+	LuatHandler: true, LuatSquirrel: true, LuatPlatformDB: true, LuatShadow: true, LuatPolicy: true,
+}
+
+// KiemTra chạy mọi luật, áp ngoại lệ, trả vi phạm đã sắp xếp.
+func KiemTra(r Repo, p Policy) []ViPham {
+	c := &chiMuc{r: r, p: p, pkg: map[string]*Pkg{}, allow: map[Canh]bool{}}
+	for i := range r.Pkgs {
+		c.pkg[r.Pkgs[i].Rel] = &r.Pkgs[i]
+	}
+	for _, e := range p.Allowlist {
+		c.allow[Canh{Tu: e.Tu, Den: e.Den}] = true
+	}
+
+	var vs []ViPham
+	for _, luat := range []func() []ViPham{
+		c.kiemPolicy, c.luatBoCuc, c.luatPlatform, c.luatCheoModule, c.luatEvents,
+		c.luatHandler, c.luatSquirrel, c.luatPlatformDB, c.luatShadowProxy,
+	} {
+		vs = append(vs, luat()...)
+	}
+	vs = apNgoaiLe(vs, p.NgoaiLe)
+	sort.Slice(vs, func(i, j int) bool { return vs[i].String() < vs[j].String() })
+	return vs
+}
+
+type chiMuc struct {
+	r     Repo
+	p     Policy
+	pkg   map[string]*Pkg // Rel → package
+	allow map[Canh]bool   // (Tu, Den) của allowlist, LyDo để rỗng
+}
+
+// ---- phân loại vị trí trên cây ADR-004 §4 ----
+
+const (
+	loaiPlatform = "platform"
+	loaiEvents   = "events"
+	loaiHealth   = "health"
+	loaiProxy    = "proxy"
+	loaiContext  = "context"
+	loaiNgoai    = "ngoai" // không nằm dưới internal/<x>/: cmd, test, db, spike, gốc
+)
+
+type viTri struct {
+	loai      string
+	ctx       string // tên context (loai == loaiContext)
+	module    string // khoá module: "catalog/shop", "search"; "catalog/internal" là phần dùng chung
+	dungChung bool   // internal/<ctx nhiều module>/internal/** — sqlc riêng vùng
+	la        bool   // context không có trong policy
+}
+
+// viTri phân loại một thư mục. Context = thư mục con trực tiếp của internal/
+// trừ platform, events, health, proxy — KỂ CẢ thư mục chưa khai (la = true):
+// thư mục lạ vẫn được đối xử như context (platform không được import nó,
+// DAG không có cạnh nào tới nó), đồng thời luật bo-cuc báo nó chưa khai.
+func (c *chiMuc) viTri(rel string) viTri {
+	ps := strings.Split(rel, "/")
+	if len(ps) < 2 || ps[0] != "internal" {
+		return viTri{loai: loaiNgoai}
+	}
+	switch ps[1] {
+	case loaiPlatform, loaiEvents, loaiHealth, loaiProxy:
+		return viTri{loai: ps[1]}
+	}
+	nhieu, co := c.p.Contexts[ps[1]]
+	v := viTri{loai: loaiContext, ctx: ps[1], module: ps[1], la: !co}
+	if nhieu && len(ps) >= 3 {
+		v.module = ps[1] + "/" + ps[2]
+		v.dungChung = ps[2] == "internal"
+	}
+	return v
+}
+
+// relCua trả đường dẫn tương đối nếu imp thuộc module chính.
+func (c *chiMuc) relCua(imp string) (string, bool) { return relTrongModule(c.r.Module, imp) }
+
+func relTrongModule(module, imp string) (string, bool) {
+	if imp == module {
+		return "", true
+	}
+	if rest, ok := strings.CutPrefix(imp, module+"/"); ok {
+		return rest, true
+	}
+	return "", false
+}
+
+// duoi: rel là goc hoặc nằm trong cây goc.
+func duoi(rel, goc string) bool { return rel == goc || strings.HasPrefix(rel, goc+"/") }
+
+func duoiMot(rel string, gocs []string) bool {
+	return slices.ContainsFunc(gocs, func(g string) bool { return duoi(rel, g) })
+}
+
+// laStd: đúng quy tắc của cmd/go (search.IsStandardImportPath) — phần tử đầu
+// của đường dẫn không có dấu chấm. Chỉ gọi cho import NGOÀI module.
+func laStd(imp string) bool {
+	dau, _, _ := strings.Cut(imp, "/")
+	return !strings.Contains(dau, ".")
+}
+
+// hop: hợp các tập, đã sắp xếp, không lặp.
+func hop(ds ...[]string) []string {
+	var out []string
+	for _, d := range ds {
+		out = append(out, d...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func trongTest(test bool) string {
+	if test {
+		return " (trong file _test.go)"
+	}
+	return ""
+}
+
+// duongDi duyệt theo chiều rộng các package TRONG module mà goc phụ thuộc.
+// Bước đầu theo import của goc (kèm import file test nếu coTest — test của
+// goc được link cùng goc); các bước sau chỉ theo import không-test, vì test
+// của package khác không bao giờ được link vào. diTiep(rel) == false: ghi
+// nhận nút nhưng không đi xuyên qua nó. Trả thứ tự gặp + map con → cha để
+// dựng lại chuỗi (đường ngắn nhất).
+func (c *chiMuc) duongDi(goc *Pkg, coTest bool, diTiep func(rel string) bool) ([]string, map[string]string) {
+	cha := map[string]string{goc.Rel: goc.Rel}
+	var thuTu, hang []string
+	tham := func(tu string, imps []string) {
+		for _, imp := range imps {
+			rel, ok := c.relCua(imp)
+			if !ok {
+				continue
+			}
+			if _, da := cha[rel]; da {
+				continue
+			}
+			cha[rel] = tu
+			thuTu = append(thuTu, rel)
+			hang = append(hang, rel)
+		}
+	}
+	tham(goc.Rel, goc.Imports)
+	if coTest {
+		tham(goc.Rel, goc.TestImports)
+	}
+	for len(hang) > 0 {
+		n := hang[0]
+		hang = hang[1:]
+		if pk, ok := c.pkg[n]; ok && diTiep(n) {
+			tham(n, pk.Imports)
+		}
+	}
+	return thuTu, cha
+}
+
+func chuoi(cha map[string]string, goc, den string) string {
+	ds := []string{den}
+	for n := den; n != goc; {
+		n = cha[n]
+		ds = append(ds, n)
+	}
+	slices.Reverse(ds)
+	return strings.Join(ds, " → ")
+}
+
+// ---- L1 ----
+
+func (c *chiMuc) luatPlatform() []ViPham {
+	var vs []ViPham
+	for i := range c.r.Pkgs {
+		pk := &c.r.Pkgs[i]
+		if c.viTri(pk.Rel).loai != loaiPlatform {
+			continue
+		}
+		for _, nhom := range []struct {
+			imps []string
+			test bool
+		}{{pk.Imports, false}, {pk.TestImports, true}} {
+			for _, imp := range nhom.imps {
+				rel, ok := c.relCua(imp)
+				if !ok {
+					continue // stdlib, thư viện ngoài: không phải việc của L1
+				}
+				vt := c.viTri(rel)
+				switch {
+				case vt.loai == loaiPlatform, vt.loai == loaiEvents:
+				case nhom.test && duoi(rel, relTest):
+				case vt.loai == loaiContext:
+					vs = append(vs, ViPham{LuatPlatform, pk.Rel, fmt.Sprintf(
+						"import context %q%s — platform là tầng 0, không được biết tới nghiệp vụ (ADR-004 §5 luật 1)",
+						rel, trongTest(nhom.test))})
+				default:
+					vs = append(vs, ViPham{LuatPlatform, pk.Rel, fmt.Sprintf(
+						"import %q%s — trong module, platform chỉ được import platform/**, events "+
+							"(và test/** trong file test) (ADR-004 §4: platform ──► events, chỉ vậy)",
+						rel, trongTest(nhom.test))})
+				}
+			}
+		}
+		// Gián tiếp: đi xuyên qua mọi thứ trừ platform (package platform khác
+		// tự bị kiểm ở vòng của nó — tránh một import sai nhân thành N báo cáo)
+		// và dừng ở context đầu tiên gặp trên mỗi đường.
+		thuTu, cha := c.duongDi(pk, true, func(rel string) bool {
+			l := c.viTri(rel).loai
+			return l != loaiPlatform && l != loaiContext
+		})
+		for _, n := range thuTu {
+			if c.viTri(n).loai == loaiContext && cha[n] != pk.Rel {
+				vs = append(vs, ViPham{LuatPlatform, pk.Rel,
+					"phụ thuộc gián tiếp context: " + chuoi(cha, pk.Rel, n) + " (ADR-004 §5 luật 1)"})
+			}
+		}
+	}
+	return vs
+}
+
+// ---- L3 ----
+
+func (c *chiMuc) dagChoPhep(a, b viTri) bool {
+	return slices.ContainsFunc(c.p.DAG, func(e Canh) bool {
+		return (e.Tu == a.ctx || e.Tu == a.module) && (e.Den == b.ctx || e.Den == b.module)
+	})
+}
+
+func (c *chiMuc) luatCheoModule() []ViPham {
+	var vs []ViPham
+	daDung := map[Canh]bool{}
+	for _, pk := range c.r.Pkgs {
+		va := c.viTri(pk.Rel)
+		if va.loai != loaiContext {
+			continue
+		}
+		for _, imp := range hop(pk.Imports, pk.TestImports) {
+			rel, ok := c.relCua(imp)
+			if !ok {
+				continue
+			}
+			vb := c.viTri(rel)
+			switch vb.loai {
+			case loaiHealth, loaiProxy:
+				vs = append(vs, ViPham{LuatDAG, pk.Rel, fmt.Sprintf(
+					"import %q — context chỉ được import platform, events và context khác theo DAG (ADR-004 §4)", rel)})
+				continue
+			case loaiContext:
+			default:
+				continue // platform, events: mọi context được; cmd/test/db: không phải cạnh module
+			}
+			if vb.module == va.module || (vb.ctx == va.ctx && vb.dungChung) {
+				continue // cùng module, hoặc sqlc riêng vùng của chính context (compiler ép phần còn lại)
+			}
+			if vb.ctx != va.ctx && !c.dagChoPhep(va, vb) {
+				vs = append(vs, ViPham{LuatDAG, pk.Rel, fmt.Sprintf(
+					"import %q: cạnh %s → %s không có trong DAG ADR-004 §4 — đọc chéo dữ liệu thì dùng "+
+						"SQL `-- cross-read` ở phía đọc, không import", rel, va.module, vb.module)})
+			}
+			k := Canh{Tu: va.module, Den: vb.module}
+			if c.allow[k] {
+				daDung[k] = true
+				continue
+			}
+			vs = append(vs, ViPham{LuatAllowlist, pk.Rel, fmt.Sprintf(
+				"import %q: cạnh chéo module %s → %s chưa khai trong allowlistADR004 (policy_test.go, ADR-004 §3.7)",
+				rel, va.module, vb.module)})
+		}
+	}
+	for _, e := range c.p.Allowlist {
+		k := Canh{Tu: e.Tu, Den: e.Den}
+		if !daDung[k] && c.khoaHopLe(e.Tu, false) && c.khoaHopLe(e.Den, false) {
+			vs = append(vs, ViPham{LuatAllowlist, "allowlist " + e.Tu + " → " + e.Den,
+				"không còn import nào dùng cạnh này — xoá khỏi allowlistADR004"})
+		}
+	}
+	return vs
+}
+
+// ---- L4 ----
+
+func (c *chiMuc) luatEvents() []ViPham {
+	var vs []ViPham
+	for _, pk := range c.r.Pkgs {
+		if c.viTri(pk.Rel).loai != loaiEvents {
+			continue
+		}
+		for _, nhom := range []struct {
+			imps []string
+			test bool
+		}{{pk.Imports, false}, {pk.TestImports, true}} {
+			for _, imp := range nhom.imps {
+				var ok bool
+				if rel, trong := c.relCua(imp); trong {
+					ok = duoi(rel, relEvents) || (nhom.test && duoi(rel, relTest))
+				} else {
+					ok = laStd(imp) || slices.Contains(eventsDuocImport, imp)
+				}
+				if !ok {
+					vs = append(vs, ViPham{LuatEvents, pk.Rel, fmt.Sprintf(
+						"import %q%s — events là package lá: chỉ stdlib + %s (ADR-004 §3.6, §5 luật 4)",
+						imp, trongTest(nhom.test), strings.Join(eventsDuocImport, ", "))})
+				}
+			}
+		}
+	}
+	return vs
+}
+
+// ---- L5 ----
+
+func laFileHandler(rel string) bool {
+	b := path.Base(rel)
+	return strings.HasPrefix(b, "handler") && strings.HasSuffix(b, ".go") && !strings.HasSuffix(b, "_test.go")
+}
+
+// laImportDB: database/sql, mọi package hệ pgx của jackc (pgx, pgx/v5/...,
+// pgx-shopspring-decimal), hoặc package của module có tên thư mục hay tên
+// package kết thúc bằng "db" (quy ước sqlc: platformdb, catalogdb; db/gen hôm
+// nay có tên package "db").
+func (c *chiMuc) laImportDB(imp string) bool {
+	if duoi(imp, "database/sql") || strings.HasPrefix(imp, "github.com/jackc/pgx") {
+		return true
+	}
+	rel, ok := c.relCua(imp)
+	if !ok {
+		return false
+	}
+	if strings.HasSuffix(path.Base(rel), "db") {
+		return true
+	}
+	pk, co := c.pkg[rel]
+	return co && strings.HasSuffix(pk.Name, "db")
+}
+
+func (c *chiMuc) luatHandler() []ViPham {
+	var vs []ViPham
+	for _, f := range c.r.Files {
+		if !laFileHandler(f.Rel) {
+			continue
+		}
+		for _, imp := range f.Imports {
+			if c.laImportDB(imp) {
+				vs = append(vs, ViPham{LuatHandler, f.Rel, fmt.Sprintf(
+					"import %q — handler không chạm DB, đi qua service (ADR-004 §5 luật 5)", imp)})
+			}
+		}
+	}
+	return vs
+}
+
+// ---- L6 ----
+
+// luatSquirrel áp cho MỌI file, kể cả _test.go. Chỉ ép nửa "squirrel" của
+// ADR-004 §5 luật 6. Nửa "SQL dựng bằng fmt.Sprintf" cần phân tích luồng dữ
+// liệu (Sprintf → Exec/Query, spec §7.6), không phải so import — để cho một
+// analyzer riêng; heuristic dò chữ SELECT trong chuỗi format sẽ vừa lọt vừa
+// báo nhầm.
+func (c *chiMuc) luatSquirrel() []ViPham {
+	var vs []ViPham
+	for _, f := range c.r.Files {
+		if path.Base(f.Rel) == fileDynamic {
+			continue
+		}
+		for _, imp := range f.Imports {
+			if duoi(imp, importSquirrel) {
+				vs = append(vs, ViPham{LuatSquirrel, f.Rel, fmt.Sprintf(
+					"import %q — squirrel chỉ được dùng trong %s (ranh giới injection, spec §7.6, ADR-004 §5 luật 6)",
+					imp, fileDynamic)})
+			}
+		}
+	}
+	return vs
+}
+
+// ---- platformdb ----
+
+func (c *chiMuc) luatPlatformDB() []ViPham {
+	var vs []ViPham
+	for _, pk := range c.r.Pkgs {
+		if duoiMot(pk.Rel, platformDBDuocImport) {
+			continue
+		}
+		for _, imp := range hop(pk.Imports, pk.TestImports) {
+			if rel, ok := c.relCua(imp); ok && duoi(rel, relPlatformDB) {
+				vs = append(vs, ViPham{LuatPlatformDB, pk.Rel, fmt.Sprintf(
+					"import %q — chỉ %s được import sqlc của platform; context dùng <ctx>db của mình",
+					rel, strings.Join(platformDBDuocImport, ", "))})
+			}
+		}
+	}
+	return vs
+}
+
+// ---- shadowproxy ----
+
+func (c *chiMuc) luatShadowProxy() []ViPham {
+	goc, co := c.pkg[relShadowProxy]
+	if !co {
+		return nil // repo thật: kiemKhongRong bảo đảm package này có mặt
+	}
+	cam := func(rel string) bool { return duoiMot(rel, shadowProxyCam) || c.viTri(rel).loai == loaiContext }
+	thuTu, cha := c.duongDi(goc, false, func(rel string) bool { return !cam(rel) })
+	var vs []ViPham
+	for _, n := range thuTu {
+		if cam(n) {
+			vs = append(vs, ViPham{LuatShadow, relShadowProxy, "phụ thuộc " + chuoi(cha, relShadowProxy, n) +
+				" — proxy là đường cutover/rollback, không được kéo Postgres/Redis/RabbitMQ hay nghiệp vụ vào"})
+		}
+	}
+	return vs
+}
+
+// ---- bo-cuc ----
+
+func (c *chiMuc) laThuMucGomNhom(d string) bool {
+	if d == "internal" || d == relPlatform {
+		return true
+	}
+	ctx, ok := strings.CutPrefix(d, "internal/")
+	return ok && !strings.Contains(ctx, "/") && c.p.Contexts[ctx]
+}
+
+func (c *chiMuc) luatBoCuc() []ViPham {
+	var vs []ViPham
+	thuMuc := map[string]bool{}
+	for _, pk := range c.r.Pkgs {
+		thuMuc[pk.Rel] = true
+	}
+	for _, f := range c.r.Files {
+		thuMuc[path.Dir(f.Rel)] = true
+	}
+	daBao := map[string]bool{}
+	for d := range thuMuc {
+		if vt := c.viTri(d); vt.loai == loaiContext && vt.la && !daBao[vt.ctx] {
+			daBao[vt.ctx] = true
+			vs = append(vs, ViPham{LuatBoCuc, "internal/" + vt.ctx,
+				"thư mục không có trong ADR-004 §4 — khai context trong ADR + contextADR004 (và dagADR004 " +
+					"nếu cần) trước khi tạo"})
+		}
+	}
+	for _, f := range c.r.Files {
+		if d := path.Dir(f.Rel); c.laThuMucGomNhom(d) {
+			vs = append(vs, ViPham{LuatBoCuc, f.Rel,
+				d + "/ chỉ để gom nhóm, không chứa file .go; không có facade theo context (ADR-004 §3.1)"})
+		}
+	}
+	return vs
+}
+
+// ---- policy ----
+
+// khoaHopLe: k là <context> hoặc <context>/<module>. Context một module chỉ có
+// dạng <context>. Context nhiều module: dạng <context>/<module>; dạng
+// <context> (cả context) chỉ hợp lệ khi caContext (DAG).
+func (c *chiMuc) khoaHopLe(k string, caContext bool) bool {
+	ctx, mod, coMod := strings.Cut(k, "/")
+	nhieu, co := c.p.Contexts[ctx]
+	switch {
+	case !co:
+		return false
+	case !coMod:
+		return !nhieu || caContext
+	default:
+		return nhieu && mod != "" && !strings.Contains(mod, "/")
+	}
+}
+
+func ctxCua(k string) string { ctx, _, _ := strings.Cut(k, "/"); return ctx }
+
+func (c *chiMuc) kiemPolicy() []ViPham {
+	var vs []ViPham
+	bao := func(cho, msg string) { vs = append(vs, ViPham{LuatPolicy, cho, msg}) }
+
+	ke := map[string][]string{}
+	for _, e := range c.p.DAG {
+		cho := "DAG " + e.Tu + " → " + e.Den
+		switch {
+		case !c.khoaHopLe(e.Tu, true) || !c.khoaHopLe(e.Den, true):
+			bao(cho, "đầu mút phải là <context> hoặc <context nhiều module>/<module> có trong contextADR004")
+		case ctxCua(e.Tu) == ctxCua(e.Den):
+			bao(cho, "DAG chỉ khai cạnh GIỮA hai context; cạnh trong một context khai ở allowlist")
+		default:
+			ke[ctxCua(e.Tu)] = append(ke[ctxCua(e.Tu)], ctxCua(e.Den))
+		}
+	}
+	if vong := timVong(ke); vong != "" {
+		bao("DAG", "có vòng giữa các context: "+vong+" (ADR-004 §4 là DAG)")
+	}
+
+	daThay := map[Canh]bool{}
+	for _, e := range c.p.Allowlist {
+		cho := "allowlist " + e.Tu + " → " + e.Den
+		k := Canh{Tu: e.Tu, Den: e.Den}
+		switch {
+		case strings.TrimSpace(e.LyDo) == "":
+			bao(cho, "thiếu LyDo — mỗi cạnh chéo module phải ghi vì sao cần")
+		case !c.khoaHopLe(e.Tu, false) || !c.khoaHopLe(e.Den, false):
+			bao(cho, "đầu mút phải là khoá module: <context một module> hoặc <context nhiều module>/<module>")
+		case e.Tu == e.Den:
+			bao(cho, "cạnh tự trỏ")
+		case daThay[k]:
+			bao(cho, "khai trùng")
+		case ctxCua(e.Tu) != ctxCua(e.Den) && !c.dagChoPhep(
+			viTri{ctx: ctxCua(e.Tu), module: e.Tu}, viTri{ctx: ctxCua(e.Den), module: e.Den}):
+			bao(cho, "cạnh chéo context trái DAG ADR-004 §4 — phải sửa ADR + dagADR004 trước, không phải allowlist")
+		}
+		daThay[k] = true
+	}
+
+	for _, n := range c.p.NgoaiLe {
+		cho := "ngoại lệ " + n.Luat + " @ " + n.ChoNao
+		if !luatBiet[n.Luat] {
+			bao(cho, "luật không tồn tại")
+		}
+		if strings.TrimSpace(n.LyDo) == "" {
+			bao(cho, "thiếu LyDo")
+		}
+	}
+	return vs
+}
+
+// timVong trả một vòng dạng "a → b → a", hoặc "" nếu đồ thị không vòng.
+// Duyệt theo khoá đã sắp xếp để thông báo ổn định giữa các lần chạy.
+func timVong(ke map[string][]string) string {
+	const (
+		chuaTham = iota
+		dangTham
+		xong
+	)
+	mau := map[string]int{}
+	var ngan []string
+	var dfs func(n string) string
+	dfs = func(n string) string {
+		mau[n] = dangTham
+		ngan = append(ngan, n)
+		for _, m := range ke[n] {
+			switch mau[m] {
+			case dangTham:
+				i := slices.Index(ngan, m)
+				return strings.Join(append(slices.Clone(ngan[i:]), m), " → ")
+			case chuaTham:
+				if v := dfs(m); v != "" {
+					return v
+				}
+			}
+		}
+		ngan = ngan[:len(ngan)-1]
+		mau[n] = xong
+		return ""
+	}
+	nut := make([]string, 0, len(ke))
+	for n := range ke {
+		nut = append(nut, n)
+	}
+	slices.Sort(nut)
+	for _, n := range nut {
+		if mau[n] == chuaTham {
+			if v := dfs(n); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+// apNgoaiLe bỏ vi phạm được miễn và báo ngoại lệ không còn khớp gì (thừa).
+func apNgoaiLe(vs []ViPham, ngoaiLe []NgoaiLe) []ViPham {
+	daDung := make([]bool, len(ngoaiLe))
+	var out []ViPham
+	for _, v := range vs {
+		mien := false
+		for i, n := range ngoaiLe {
+			if n.Luat == v.Luat && n.ChoNao == v.ChoNao {
+				daDung[i], mien = true, true
+			}
+		}
+		if !mien {
+			out = append(out, v)
+		}
+	}
+	for i, n := range ngoaiLe {
+		if !daDung[i] && luatBiet[n.Luat] {
+			out = append(out, ViPham{LuatPolicy, "ngoại lệ " + n.Luat + " @ " + n.ChoNao,
+				"không còn vi phạm nào khớp — xoá khỏi ngoaiLeADR004"})
+		}
+	}
+	return out
+}
