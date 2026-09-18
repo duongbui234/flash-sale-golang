@@ -316,10 +316,11 @@ CI:  postgres:16.15 tạm  →  prisma migrate deploy (24 migration)
      →  db/schema.sql
      →  tự kiểm extension (exit 1 nếu file thiếu dòng CREATE EXTENSION của một
         extension không built-in, hoặc extension nằm ngoài danh sách -n)
-     →  sqlc generate  →  git diff --exit-code
+     →  git diff --exit-code db/schema.sql
+     →  make sqlc-drift  (xoá code sqlc theo header → sqlc generate → git status --porcelain -- internal db)
 ```
 
-`git diff --exit-code` là cơ chế bắt drift: Nest thêm migration mà chưa chạy pipeline ⇒ build Go đỏ.
+Hai bước so cuối là cơ chế bắt drift: Nest thêm migration mà chưa chạy pipeline ⇒ build Go đỏ. Nửa sqlc dùng `git status --porcelain` chứ không `git diff --exit-code`, vì `git diff` bỏ qua file sinh MỚI chưa track (ADR-004). Với `omit_unused_structs`, nửa sqlc chỉ phản ứng khi schema đổi ở bảng/enum mà query đang dùng; bảng mới chưa ai query chỉ bị nửa `db/schema.sql` bắt.
 
 **`db/schema.sql` tự đủ (R-42).** Nó gồm cả schema `public` (extension `unaccent`, hàm `uuid_generate_v7()`), nên nạp thẳng được vào một Postgres trắng. Job CI `integration` dựng schema bằng chính file này (với `check_function_bodies=off`, như `pg_dump` tự đặt) thay vì replay migrations; `test/integration/schema_snapshot_test.go` chứng minh tính tự đủ ở mỗi run. DB dựng như vậy thiếu dữ liệu seed của migration (vd system user). Bằng chứng RED/GREEN ở ADR-002.
 
