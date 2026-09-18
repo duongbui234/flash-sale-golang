@@ -302,6 +302,17 @@ var cacCaLuat = []caLuat{
 	{ten: "shadowproxy phu thuoc gian tiep amqp091",
 		sua:  them("internal/proxy", "github.com/rabbitmq/amqp091-go"),
 		muon: []string{LuatShadow}, chua: "github.com/rabbitmq/amqp091-go"},
+	{ten: "shadowproxy phu thuoc gian tiep platform/es",
+		sua:  them("internal/proxy", m("internal/platform/es")),
+		muon: []string{LuatShadow}, chua: "cmd/shadowproxy → internal/proxy → internal/platform/es"},
+	{ten: "shadowproxy import thang go-elasticsearch",
+		sua:  them("cmd/shadowproxy", "github.com/elastic/go-elasticsearch/v8"),
+		muon: []string{LuatShadow}, chua: "github.com/elastic/go-elasticsearch"},
+	// Tiền tố driver so bằng HasPrefix thuần, không đòi ranh giới "/":
+	// module anh em cùng tiền tố (wrapper driver) cũng bị cấm.
+	{ten: "shadowproxy phu thuoc gian tiep wrapper pgx-shopspring-decimal",
+		sua:  them("internal/proxy", "github.com/jackc/pgx-shopspring-decimal"),
+		muon: []string{LuatShadow}, chua: "github.com/jackc/pgx-shopspring-decimal"},
 
 	// bo-cuc — thư mục internal/ đã khai; thư mục gom nhóm không có .go.
 	{ten: "bo-cuc thu muc internal chua khai",
