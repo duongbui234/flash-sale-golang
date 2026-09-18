@@ -30,7 +30,8 @@ import (
 //	L6-squirrel   squirrel chỉ được import trong store_dynamic.go.
 //	platformdb    chỉ platform/** và health import internal/platform/platformdb.
 //	shadowproxy   cmd/shadowproxy không phụ thuộc (kể cả gián tiếp)
-//	              platform/pg|redis|mq hay context nào.
+//	              platform/pg|redis|mq|es hay context nào; bao đóng phụ thuộc
+//	              của nó không import driver (tiền tố shadowProxyCanImport).
 //	bo-cuc        thư mục internal/<x> phải được ADR khai; thư mục gom nhóm
 //	              (internal, internal/platform, context nhiều module) không có .go.
 //	policy        chính dữ liệu policy sai: DAG có vòng, allowlist trái DAG /
@@ -508,7 +509,7 @@ func (c *chiMuc) luatShadowProxy() []ViPham {
 	for _, n := range thuTu {
 		if cam(n) {
 			vs = append(vs, ViPham{LuatShadow, relShadowProxy, "phụ thuộc " + chuoi(cha, relShadowProxy, n) +
-				" — proxy là đường cutover/rollback, không được kéo Postgres/Redis/RabbitMQ hay nghiệp vụ vào"})
+				" — proxy là đường cutover/rollback, không được kéo Postgres/Redis/RabbitMQ/Elasticsearch hay nghiệp vụ vào"})
 		}
 	}
 	// Kiểm import ngoài module (driver trực tiếp) của cmd/shadowproxy và các
@@ -522,10 +523,12 @@ func (c *chiMuc) luatShadowProxy() []ViPham {
 			continue
 		}
 		for _, imp := range pk.Imports {
-			for _, cap := range shadowProxyCanImport {
-				if duoi(imp, cap) {
+			for _, tienTo := range shadowProxyCanImport {
+				// HasPrefix thuần (không duoi): bắt cả wrapper cùng tiền tố,
+				// vd github.com/jackc/pgx-shopspring-decimal.
+				if strings.HasPrefix(imp, tienTo) {
 					vs = append(vs, ViPham{LuatShadow, relShadowProxy, "phụ thuộc " + chuoi(cha, relShadowProxy, n) +
-						" import " + imp + " — proxy không được import driver " + cap})
+						" import " + imp + " — proxy không được import driver " + tienTo})
 				}
 			}
 		}

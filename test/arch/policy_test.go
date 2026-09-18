@@ -104,23 +104,27 @@ const (
 var platformDBDuocImport = []string{relPlatform, relHealth}
 
 // shadowProxyCam: cmd/shadowproxy không được phụ thuộc (kể cả gián tiếp) các
-// package này, cũng như bất kỳ context nào. Luật bổ sung, ADR-004 §5 chưa ghi.
+// package này (và gói con), cũng như bất kỳ context nào — ADR-004 §5 luật 9.
 // Lý do: proxy là đường cutover VÀ rollback của cả cuộc di trú (spec §6.1,
-// cmd/shadowproxy/main.go). Lỗi Postgres/Redis/RabbitMQ hay một bug nghiệp
-// vụ không được phép kéo chết cả đường rollback.
+// cmd/shadowproxy/main.go). Lỗi Postgres/Redis/RabbitMQ/Elasticsearch hay một
+// bug nghiệp vụ không được phép kéo chết cả đường rollback.
 var shadowProxyCam = []string{
 	relPlatformPG,
 	"internal/platform/redis",
 	"internal/platform/mq",
+	"internal/platform/es",
 }
 
-// shadowProxyCanImport: cmd/shadowproxy KHÔNG được import trực tiếp (hay gián
-// tiếp qua phụ thuộc) các package với tiền tố này. Bảo vệ đường rollback khỏi
-// lỗi driver database/cache/queue ngoài module.
+// shadowProxyCanImport: cmd/shadowproxy và bao đóng phụ thuộc của nó KHÔNG
+// được import package ngoài module có đường dẫn BẮT ĐẦU bằng một tiền tố ở
+// đây (ADR-004 §5 luật 9). So bằng strings.HasPrefix thuần, không đòi ranh
+// giới "/": module anh em cùng tiền tố — thường là wrapper của driver, vd
+// github.com/jackc/pgx-shopspring-decimal — cũng bị cấm.
 var shadowProxyCanImport = []string{
 	"github.com/jackc/pgx",
 	"github.com/redis/go-redis",
 	"github.com/rabbitmq/amqp091-go",
+	"github.com/elastic/go-elasticsearch",
 }
 
 // eventsDuocImport: ngoài stdlib, internal/events (package lá, ADR-004 §3.6)
