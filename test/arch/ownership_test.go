@@ -356,6 +356,19 @@ func kiemThamChieuModule(s *schemaDB, f *fileSoHuu) []string {
 }
 
 // ─── Luật (c): query chỉ ghi bảng được phép ─────────────────────────────────
+//
+// Luật (c) ép quy tắc ghi: trích xuất INSERT/UPDATE/DELETE từ các file *.sql
+// trong db/query/<ctx>/<module>* và kiểm rằng module chỉ được ghi bảng do module
+// đó sở hữu hoặc bảng có tên module đó trong writers (cột đúng nếu UPDATE).
+//
+// GIỚI HẠN (trong 1 context):
+//   - Luật (c) CHỈ ĐỌC từ file db/query/*.sql. SQL hand-written trong store.go
+//     hoặc xây dựng động trong store_dynamic.go KHÔNG bị quét (sẽ thêm khi SP1).
+//   - Luật (c) ĐỀ DÙNG module lấy từ TÊN FILE duy nhất. Các module trong context
+//     có thể import `<ctx>db` package (internal) chung, nên một module CÓ THỂ ĐặtSQL
+//     trong file tên theo module khác và vượt qua. Ngăn chặn "module X chỉ gọi các
+//     method từ query files tên X" là công việc bắt buộc khi SP1 thêm queries thật.
+//   - Phía ĐỌC (SELECT) KHÔNG bị ép, xem ADR-004 §6.
 
 // moduleCuaFileQuery suy ra module từ đường dẫn tính từ db/query, vd
 // "catalog/product_detail.sql" → "catalog/product", "search/search_log.sql" →
@@ -808,6 +821,12 @@ func TestOwnership_TongHop_C_QueryChiGhiBangDuocPhep(t *testing.T) {
 			{"db/query/catalog/Product.sql", "tên package Go"},
 			{"db/query/catalog/product_.sql", "chủ đề rỗng"},
 		}},
+		{"DO/is-distinct-from-dung-SET-stop", map[string]string{
+			"catalog/stock.sql": "UPDATE catalog.products SET sold_count = CASE WHEN $1::int IS DISTINCT FROM sold_count THEN 1 ELSE 0 END, name = 'x' WHERE id = $2;",
+		}, [][]string{{"catalog/stock", "UPDATE catalog.products cột name", "chỉ cấp cột sold_count, updated_at"}}},
+		{"XANH/is-distinct-from-chi-cap-cot-duoc", map[string]string{
+			"catalog/stock.sql": "UPDATE catalog.products SET sold_count = CASE WHEN $1::int IS DISTINCT FROM sold_count THEN 1 ELSE 0 END WHERE id = $2;",
+		}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.ten, func(t *testing.T) {
@@ -994,7 +1013,7 @@ func docTenBang(ts []tokenSQL, j int) (ten string, coSchema bool, sau int) {
 
 // docCotSet đọc tên cột trong `SET a = ..., (b, c) = ...` bắt đầu tại token
 // SET ở vị trí k. Dừng ở FROM/WHERE/RETURNING cùng cấp ngoặc, hoặc ở ngoặc
-// đóng của câu con (CTE).
+// đóng của câu con (CTE). Không dừng ở FROM nếu trước là DISTINCT (IS [NOT] DISTINCT FROM).
 func docCotSet(ts []tokenSQL, k int) []string {
 	if kwAt(ts, k) != "SET" {
 		return nil
@@ -1034,7 +1053,12 @@ func docCotSet(ts []tokenSQL, k int) []string {
 			continue
 		}
 		switch kwAt(ts, q) {
-		case "FROM", "WHERE", "RETURNING":
+		case "FROM":
+			// Không dừng nếu trước là DISTINCT (IS [NOT] DISTINCT FROM)
+			if kwAt(ts, q-1) != "DISTINCT" {
+				return cot
+			}
+		case "WHERE", "RETURNING":
 			return cot
 		}
 		if choCot {

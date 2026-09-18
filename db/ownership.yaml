@@ -38,6 +38,13 @@
 #     là bảng khử trùng của inbox.
 #   - iam/rbac: ADR ghi authz → platform/authz (cơ chế) + iam/rbac (dữ liệu).
 #     Các strategy ownership của authz đọc catalog nên được tính là reader iam/rbac.
+#
+# GIỚI HẠN (do công việc SP1):
+#   - test/arch/ownership_test.go luật (c) ĐỌC từ db/query/*.sql chỉ. SQL
+#     hand-written trong store.go hoặc xây động trong store_dynamic.go không quét.
+#   - Luật (c) DÙNG TÊN FILE để quyết module. Trong 1 context, các module import
+#     `<ctx>db` chung (internal) nên một module CÓ THỂ ĐẶT SQL trong file tên khác.
+#     Luật "module X chỉ gọi query files X" chưa ép. Sẽ thêm khi SP1.
 
 tables:
   # ── catalog ──────────────────────────────────────────────────────────────
