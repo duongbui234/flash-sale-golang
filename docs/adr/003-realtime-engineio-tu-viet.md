@@ -658,6 +658,12 @@ khả thi → dừng, quay lại quyết định D4 với người dùng trướ
    trong `go.mod`: bỏ nó ra thì `go build ./...` gãy ngay trên máy nào đã chạy
    `sqlc generate`. Task 4 sở hữu việc cấu hình module lần cuối.
 
+**Cập nhật (ADR-004):** `spike/` giờ là module riêng
+`github.com/ddevtk/flash-sale-golang/spike`, và `coder/websocket` đã rời
+`go.mod` gốc (chỉ còn trong `spike/go.mod`). pgx ở lại `go.mod` gốc vì
+`internal/platform/pg` và code sqlc dùng nó trực tiếp. Code sqlc giờ nằm ở
+`internal/platform/platformdb/` và được commit.
+
 ## Khoảng trống đã biết
 
 Nói thẳng những gì ADR này **không** chứng minh:
@@ -673,28 +679,34 @@ Nói thẳng những gì ADR này **không** chứng minh:
 
 ## Phụ lục: cách chạy lại
 
+Từ ADR-004, `spike/` là Go module riêng (`spike/go.mod`), nằm ngoài `./...` của
+module gốc. Lệnh cũ `go run ./spike/engineio` (dùng ở B1 ngày 2026-09-12) giờ
+báo `main module (github.com/ddevtk/flash-sale-golang) does not contain package
+.../spike/engineio`. Chạy từ gốc repo bằng `go -C spike run ./<server>` như
+dưới đây. Đường dẫn file `.js` không đổi.
+
 ```bash
 cd /home/ddevtk/code/flash-sale-golang
 
 # B1 — websocket-only /flash-sale
-go run ./spike/engineio &
+go -C spike run ./engineio &
 node spike/engineio/client_test.js; echo "exit=$?"
 
 # B3 — chứng minh hướng ping của EIO v4
-SPIKE_NO_PING=1 SPIKE_PING_INTERVAL=500 SPIKE_PING_TIMEOUT=1000 go run ./spike/engineio &
+SPIKE_NO_PING=1 SPIKE_PING_INTERVAL=500 SPIKE_PING_TIMEOUT=1000 go -C spike run ./engineio &
 node spike/engineio/client_test.js          # → disconnect: ping timeout
 
 # B4 — /notifications trên server tối thiểu (phải HỎNG)
-go run ./spike/engineio &
+go -C spike run ./engineio &
 node spike/engineio/client_notifications.js # → xhr poll error
 
 # B5/B6 — /notifications trên server có long-polling (phải CHẠY)
-go run ./spike/engineio-poll &
+go -C spike run ./engineio-poll &
 node spike/engineio/client_notifications.js                           # polling → upgrade
 SPIKE_TRANSPORTS=polling node spike/engineio/client_notifications.js  # polling thuần
 
 # B9 — đo lại vai trò của NOOP lúc upgrade
-SPIKE_NO_NOOP=1 go run ./spike/engineio-poll &
+SPIKE_NO_NOOP=1 go -C spike run ./engineio-poll &
 node spike/engineio/client_notifications.js   # vẫn upgrade được, chỉ chậm hơn
 
 # B2 — so sánh verbatim với NestJS thật
