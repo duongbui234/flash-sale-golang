@@ -1,0 +1,117 @@
+// cmd/api/wire.go
+//
+// Wiring HTTP của cmd/api (ADR-004 §5: "Wiring → cmd/api/wire.go,
+// cmd/api/wire_<ctx>.go"). main.go chỉ boot hạ tầng + lifecycle rồi gọi
+// buildRouter; mọi thứ về cây route nằm ở đây để cmd/api/router_test.go dựng
+// được router THẬT mà không cần hạ tầng.
+package main
+
+import (
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/ddevtk/flash-sale-golang/internal/health"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
+)
+
+// routerDeps gom mọi thứ buildRouter/buildMux cần: các handle hạ tầng ĐÃ
+// dựng sẵn ở run(). Dựng router KHÔNG dial/ping gì — Mount của module chỉ
+// đăng ký route, handler chỉ chạm dependency khi được gọi — nên test truyền
+// Pool/Redis/MQ/ES = nil được (xem router_test.go: testDeps).
+//
+// Để các handle hạ tầng ở dạng phẳng (không lồng health.Deps): khi SP1+ có
+// module domain, wire_<ctx>.go lấy Pool/Redis/... từ đây để dựng module của
+// context đó, không phải mở rộng một struct Deps của module khác.
+type routerDeps struct {
+	Cfg    *config.Config
+	Logger *slog.Logger
+	Drain  *lifecycle.DrainTracker
+	Obs    *obs.Obs
+
+	Pool      *pgxpool.Pool
+	Redis     *goredis.Client
+	MQ        *mq.Conn
+	ES        *es.Client
+	Readiness *lifecycle.Readiness
+}
+
+// buildRouter trả handler hoàn chỉnh cho http.Server: middleware.Base bọc
+// NGOÀI (qua Apply) cây route chi của buildMux.
+//
+// middleware.Base() được lắp bằng middleware.Apply() — dùng thẳng hàm đã
+// viết cho việc này, không hand-roll lại một vòng lặp r.Use() cho cùng mục
+// đích. Base() không đứa nào cần route context của chi, nên bọc chúng từ
+// NGOÀI router qua Apply() không đổi hành vi so với r.Use() (thuật toán ghép
+// chuỗi bên trong chi giống hệt Apply — mws[0] ngoài cùng) nhưng tách rõ:
+// middleware cần route context (obs) đi qua r.Use() trong buildMux;
+// middleware không cần đi qua Apply() ở đây.
+func buildRouter(d routerDeps) http.Handler {
+	return middleware.Apply(middleware.Base(d.Cfg, d.Logger, d.Drain), buildMux(d))
+}
+
+// buildMux dựng cây route chi, CHƯA bọc middleware.Base. Tách khỏi
+// buildRouter vì chi.Walk cần chi.Routes, còn buildRouter trả http.Handler
+// đã bọc — router_test.go Walk trên buildMux và gửi request qua buildRouter.
+//
+// obs.Middleware() được đăng ký qua r.Use() của CHÍNH chi.Router — KHÔNG
+// bọc từ bên ngoài router (task-17). chi ghi route context vào request bên
+// trong Mux.ServeHTTP (routeHTTP là "endpoint" trong cùng của chuỗi
+// middleware do r.Use() lắp), nên middleware nào bọc router từ NGOÀI sẽ
+// không bao giờ thấy route pattern đã khớp — nhãn route sẽ âm thầm suy biến
+// về URL thô và cardinality metric nổ. Đã verify với source chi ở task
+// observability.
+func buildMux(d routerDeps) *chi.Mux {
+	r := chi.NewRouter()
+	r.Use(d.Obs.Middleware())
+
+	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
+	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là
+	// {success,data,msg}). Mặc định của chi thì không: NotFound trả
+	// text/plain "404 page not found", MethodNotAllowed trả 405 THÂN RỖNG.
+	//
+	// Chuỗi + STATUS dưới đây là ĐÃ CHỤP từ NestJS thật ở :8100, không đoán
+	// (xem test/golden/responses/route-404-*.json):
+	//   GET  /api/v1/nope        -> 404 {"success":false,"data":null,"msg":"Cannot GET /api/v1/nope"}
+	//   POST /api/v1/health/live -> 404 {"success":false,"data":null,"msg":"Cannot POST /api/v1/health/live"}
+	//
+	// Điểm quan trọng: NestJS trả 404 CHO CẢ HAI — sai method KHÔNG ra 405.
+	// Express match theo (method, path) nên một path chỉ đăng ký GET đơn
+	// giản là "không có route" với POST, và NotFoundException của Nest sinh
+	// message "Cannot <METHOD> <originalUrl>". chi thì phân biệt được và mặc
+	// định trả 405; ta phải ép nó về 404 để khớp. Nếu SP1+ có route nào
+	// NestJS thật sự trả 405, hãy chụp lại rồi tách riêng — đừng suy diễn.
+	//
+	// originalUrl gồm CẢ query string và KHÔNG được decode:
+	// `GET /api/v1/nope?x=1&y=2` -> "Cannot GET /api/v1/nope?x=1&y=2";
+	// `GET /api/v1/nope/%3Cscript%3E` -> giữ nguyên "%3Cscript%3E".
+	// r.URL.RequestURI() cho đúng chuỗi đó (RawPath/EscapedPath + RawQuery),
+	// khác r.URL.Path (đã decode).
+	notFoundEnvelope := func(w http.ResponseWriter, req *http.Request) {
+		httpx.WriteErr(w, http.StatusNotFound,
+			fmt.Sprintf("Cannot %s %s", req.Method, req.URL.RequestURI()))
+	}
+	r.NotFound(notFoundEnvelope)
+	r.MethodNotAllowed(notFoundEnvelope)
+
+	r.Route("/api/v1", func(r chi.Router) {
+		// health GIỮ r.Route("/health") tới khi xong P5 (trailing slash) —
+		// ADR-004 §6. Module mới mount bằng ĐƯỜNG DẪN ĐẦY ĐỦ (ADR-004 §3 ý 4).
+		health.New(health.Deps{
+			Pool: d.Pool, Redis: d.Redis, MQ: d.MQ, ES: d.ES, Readiness: d.Readiness,
+		}).Mount(r)
+		r.Method(http.MethodGet, "/metrics", d.Obs.Handler())
+		// SP1+ mount thêm module domain ở đây, qua wire_<ctx>.go.
+	})
+	return r
+}

@@ -3,6 +3,7 @@ package proxy
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -148,5 +149,44 @@ func TestTable_ReloadThanhCong_ApDungBangMoi(t *testing.T) {
 	}
 	if got := tbl.Mode("GET", "/api/v1/products"); got != ModeGo {
 		t.Errorf("sau reload: Mode = %v, want ModeGo", got)
+	}
+}
+
+// TestTable_Rules: Rules() là cửa sổ CHỈ-ĐỌC cho code ngoài package
+// (cmd/api/router_test.go đối chiếu routes.yaml với router chi) — để bên đó
+// không phải viết parser routes.yaml thứ hai có thể lệch ngữ nghĩa với
+// parseRules. Phải: đúng thứ tự file, tách đúng method/path, "*" không có
+// method/path, và là BẢN SAO (sửa kết quả không được đụng bảng đang chạy).
+func TestTable_Rules(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/products/{id}"
+  mode: go
+- match: "POST /api/v1/cart/"
+  mode: shadow
+- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	got := tbl.Rules()
+	want := []Rule{
+		{Match: "GET /api/v1/products/{id}", Method: "GET", Path: "/api/v1/products/{id}", Mode: ModeGo},
+		{Match: "POST /api/v1/cart/", Method: "POST", Path: "/api/v1/cart/", Mode: ModeShadow},
+		{Match: "*", Mode: ModeNest},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Rules() = %+v\nwant %+v", got, want)
+	}
+
+	// Bản sao: sửa phần tử trả về không được đổi hành vi Mode() của bảng.
+	got[0].Mode = ModeNest
+	if m := tbl.Mode("GET", "/api/v1/products/7c9e6679"); m != ModeGo {
+		t.Errorf("sửa kết quả Rules() làm đổi bảng: Mode = %v, want ModeGo", m)
+	}
+
+	// Bảng chưa nạp (zero value) → nil, không panic.
+	if r := (&Table{}).Rules(); r != nil {
+		t.Errorf("Table rỗng: Rules() = %+v, want nil", r)
 	}
 }

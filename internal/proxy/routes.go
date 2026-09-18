@@ -28,8 +28,36 @@ type rule struct {
 	Mode  Mode   `yaml:"mode"`
 
 	method  string
+	path    string // nguyên văn phần sau method, giữ cho Rules()
 	segs    []string
 	wildAll bool
+}
+
+// Rule là bản chụp CHỈ-ĐỌC của một rule đã parse + validate. Dành cho code
+// NGOÀI package cần đối chiếu bảng với thứ khác — cmd/api/router_test.go
+// đối chiếu với router chi (ADR-004 §3 ý 5) — mà không phải viết parser
+// routes.yaml thứ hai, thứ có thể lệch ngữ nghĩa với parseRules mà không
+// ai hay.
+type Rule struct {
+	Match  string // nguyên văn trong routes.yaml, vd "GET /api/v1/products/{id}" hoặc "*"
+	Method string // rỗng khi Match == "*"
+	Path   string // rỗng khi Match == "*"
+	Mode   Mode
+}
+
+// Rules trả BẢN SAO các rule của bảng hiện hành, đúng thứ tự file (nil nếu
+// bảng chưa nạp). Bản sao: sửa kết quả không đụng bảng Mode() đang dùng.
+// Không nằm trên hot-path — proxy phục vụ request chỉ gọi Mode().
+func (t *Table) Rules() []Rule {
+	rules := t.rules.Load()
+	if rules == nil {
+		return nil
+	}
+	out := make([]Rule, 0, len(*rules))
+	for _, r := range *rules {
+		out = append(out, Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode})
+	}
+	return out
 }
 
 // Table nắm giữ bảng route hiện hành. Reload thay toàn bộ bảng bằng một
@@ -109,6 +137,7 @@ func parseRules(raw []byte) ([]rule, error) {
 			return nil, fmt.Errorf("rule %q: cần dạng \"METHOD /path\"", r.Match)
 		}
 		r.method = parts[0]
+		r.path = parts[1]
 		r.segs = strings.Split(strings.Trim(parts[1], "/"), "/")
 	}
 	return rules, nil
