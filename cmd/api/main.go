@@ -11,12 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
-	"github.com/ddevtk/flash-sale-golang/internal/health"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
-	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	applog "github.com/ddevtk/flash-sale-golang/internal/platform/log"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
@@ -95,64 +91,12 @@ func run() error {
 	drain := lifecycle.NewDrainTracker()
 	observability := obs.New()
 
-	// Kiến trúc router (task-17, hai điểm phải đúng):
-	//
-	//  1. obs.Middleware() được đăng ký qua r.Use() của CHÍNH chi.Router —
-	//     KHÔNG bọc từ bên ngoài router. chi ghi route context vào request
-	//     bên trong Mux.ServeHTTP (routeHTTP là "endpoint" trong cùng của
-	//     chuỗi middleware do r.Use() lắp), nên middleware nào bọc router
-	//     từ NGOÀI sẽ không bao giờ thấy route pattern đã khớp — nhãn
-	//     route sẽ âm thầm suy biến về URL thô và cardinality metric nổ.
-	//     Đã verify với source chi ở task observability.
-	//  2. middleware.Base() được lắp bằng middleware.Apply() — dùng thẳng
-	//     hàm đã viết cho việc này, không hand-roll lại một vòng lặp
-	//     r.Use() cho cùng mục đích. Base() không đứa nào cần route
-	//     context của chi, nên bọc chúng từ NGOÀI router qua Apply() không
-	//     đổi hành vi so với r.Use() (thuật toán ghép chuỗi bên trong chi
-	//     giống hệt Apply — mws[0] ngoài cùng) nhưng tách rõ: middleware
-	//     cần route context (obs) đi qua r.Use(); middleware không cần đi
-	//     qua Apply().
-	r := chi.NewRouter()
-	r.Use(observability.Middleware())
-
-	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
-	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là
-	// {success,data,msg}). Mặc định của chi thì không: NotFound trả
-	// text/plain "404 page not found", MethodNotAllowed trả 405 THÂN RỖNG.
-	//
-	// Chuỗi + STATUS dưới đây là ĐÃ CHỤP từ NestJS thật ở :8100, không đoán
-	// (xem test/golden/responses/route-404-*.json):
-	//   GET  /api/v1/nope        -> 404 {"success":false,"data":null,"msg":"Cannot GET /api/v1/nope"}
-	//   POST /api/v1/health/live -> 404 {"success":false,"data":null,"msg":"Cannot POST /api/v1/health/live"}
-	//
-	// Điểm quan trọng: NestJS trả 404 CHO CẢ HAI — sai method KHÔNG ra 405.
-	// Express match theo (method, path) nên một path chỉ đăng ký GET đơn
-	// giản là "không có route" với POST, và NotFoundException của Nest sinh
-	// message "Cannot <METHOD> <originalUrl>". chi thì phân biệt được và mặc
-	// định trả 405; ta phải ép nó về 404 để khớp. Nếu SP1+ có route nào
-	// NestJS thật sự trả 405, hãy chụp lại rồi tách riêng — đừng suy diễn.
-	//
-	// originalUrl gồm CẢ query string và KHÔNG được decode:
-	// `GET /api/v1/nope?x=1&y=2` -> "Cannot GET /api/v1/nope?x=1&y=2";
-	// `GET /api/v1/nope/%3Cscript%3E` -> giữ nguyên "%3Cscript%3E".
-	// r.URL.RequestURI() cho đúng chuỗi đó (RawPath/EscapedPath + RawQuery),
-	// khác r.URL.Path (đã decode).
-	notFoundEnvelope := func(w http.ResponseWriter, req *http.Request) {
-		httpx.WriteErr(w, http.StatusNotFound,
-			fmt.Sprintf("Cannot %s %s", req.Method, req.URL.RequestURI()))
-	}
-	r.NotFound(notFoundEnvelope)
-	r.MethodNotAllowed(notFoundEnvelope)
-
-	r.Route("/api/v1", func(r chi.Router) {
-		health.New(health.Deps{
-			Pool: pool, Redis: rdb, MQ: amqpConn, ES: esClient, Readiness: readiness,
-		}).Mount(r)
-		r.Method(http.MethodGet, "/metrics", observability.Handler())
-		// SP1+ mount thêm module domain ở đây.
+	// Dựng router ở cmd/api/wire.go (ADR-004 §5) — kiến trúc router (obs qua
+	// r.Use, Base qua Apply, 404/405 → envelope) được giải thích tại đó.
+	handler := buildRouter(routerDeps{
+		Cfg: cfg, Logger: logger, Drain: drain, Obs: observability,
+		Pool: pool, Redis: rdb, MQ: amqpConn, ES: esClient, Readiness: readiness,
 	})
-
-	handler := middleware.Apply(middleware.Base(cfg, logger, drain), r)
 
 	// ReadHeaderTimeout chặn Slowloris: không có nó, một client mở connection
 	// rồi nhỏ giọt header mãi mãi sẽ giữ một goroutine + một slot connection

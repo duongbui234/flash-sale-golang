@@ -1,0 +1,307 @@
+# db/ownership.yaml: chủ của từng bảng trong db/schema.sql (ADR-004 §3 ý 8, §5, §6).
+# test/arch/ownership_test.go ép file này trong `go test ./... -short`.
+#
+# Định dạng, mỗi bảng một mục:
+#   <schema>.<bảng>:
+#     owner: <ctx>/<module>      # hoặc <ctx> nếu là context một module:
+#                                # flashsale, search, notification, featureflag, upload
+#     writers:                   # NGOẠI LỆ: module khác chủ nhưng vẫn ghi bảng
+#       - module: <id>
+#         insert: true           # được INSERT (cả dòng)
+#         delete: true           # được DELETE / TRUNCATE
+#         update: [cột, ...]     # được UPDATE ĐÚNG các cột này (không có "mọi cột")
+#         why: "..."             # bắt buộc: lý do + bằng chứng
+#     readers: [<id>, ...]       # module khác chủ có ĐỌC bảng. Test KHÔNG ép phía đọc
+#                                # (ADR-004 §6); bên đọc phải có header `-- cross-read:`
+#
+# Chủ được làm mọi thao tác trên bảng của mình. INSERT ... ON CONFLICT DO UPDATE
+# tính là cả insert lẫn update. MERGE chỉ chủ được dùng.
+#
+# Partition con (search.search_log_YYYY_MM) KHÔNG khai ở đây: nó kế thừa chủ
+# của bảng cha. Module search tự tạo và xoá partition mỗi tháng lúc chạy
+# (search/services/search-log-partition.service.ts:45,79), nên danh sách
+# partition trong schema.sql chỉ là ảnh chụp tại một thời điểm.
+#
+# Bằng chứng file:line lấy từ repo NestJS, commit e250ac0. Đường dẫn tính từ
+# backend/src/modules/, trừ khi bắt đầu bằng core/ (tức backend/src/core/).
+# "(+updated_at)" nghĩa là Prisma @updatedAt tự SET thêm cột updated_at.
+#
+# Chủ quyết theo bảng ánh xạ 27 module ở ADR-004 §4. Bốn chỗ ADR chưa ghi
+# thẳng, đã chọn như sau (cần chủ dự án chốt):
+#   - platform/storage: core/storage (MinioService và GC) là nơi DUY NHẤT ghi
+#     file_objects/file_references. Nó không có route, và được catalog/shop,
+#     catalog/review gọi (shop.service.ts:101, review.service.ts:420). DAG chỉ
+#     cho phép mọi context import platform, không cho import upload. Vì vậy chủ
+#     là platform/storage; module upload chỉ giữ route.
+#   - platform/audit: core/audit/audit.service.ts, cơ chế dùng chung, 11 module gọi.
+#   - platform/inbox: ADR ghi messaging → platform/{mq,inbox}; processed_events
+#     là bảng khử trùng của inbox.
+#   - iam/rbac: ADR ghi authz → platform/authz (cơ chế) + iam/rbac (dữ liệu).
+#     Các strategy ownership của authz đọc catalog nên được tính là reader iam/rbac.
+#
+# ĐƯỢC ĐẢM BẢO (giữa các context, do compiler bảo chứng):
+#   test/arch/ownership_test.go luật (c) kiểm quyền ghi xuyên ranh giới context.
+#   Package sqlc `<ctx>db` nằm ở internal/<ctx>/internal/<ctx>db nên code ngoài
+#   context KHÔNG import được. Vì vậy một context chỉ ghi bảng qua file query ở
+#   db/query/<ctx>/ của chính nó, và luật (c) đối chiếu file đó với file này
+#   (chủ bảng + writers).
+#
+# GIỚI HẠN:
+#   - TRONG MỘT CONTEXT: module chỉ được suy ra từ TÊN FILE. Mọi module trong
+#     context đều import được `<ctx>db` chung, nên một module CÓ THỂ đặt SQL vào
+#     file mang tên module khác mà vẫn lọt. Ép "module X chỉ gọi method sinh từ
+#     file query tên X" là việc bắt buộc khi SP1 thêm query thật.
+#   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay hay dựng động trong mọi file .go
+#     không bị quét. `DO $$…$$` và bảng bị `TRUNCATE … CASCADE` xoá theo cũng
+#     không được đếm (ADR-004 §5, "Khoảng trống đã biết").
+
+tables:
+  # ── catalog ──────────────────────────────────────────────────────────────
+  catalog.attribute_values:
+    owner: catalog/product            # product/product.repository.ts:30,248,337 (nested create)
+
+  catalog.categories:
+    owner: catalog/category           # category/category.service.ts:38,131,181,195,223
+
+  catalog.category_closures:
+    owner: catalog/category           # category/category.service.ts:51,58,159,170
+    readers:
+      - catalog/productview           # product-view/helpers/product-view-sql.ts:78
+
+  catalog.inventories:
+    owner: catalog/stock              # stock/stock.service.ts:34,79,122 (reserve/release/confirmSold)
+    writers:
+      - module: catalog/product
+        insert: true
+        why: "tạo dòng tồn kho khi tạo SKU (nested create) — product/product.repository.ts:44,262,356"
+      - module: flashsale
+        update: [is_flash_sale, flash_sale_stock, flash_sale_reserved, flash_sale_sold, updated_at]
+        why: "6 chỗ ghi cột flash-sale (ADR-004 §6) (+updated_at) — flash-sale/campaign/flash-sale-campaign.service.ts:255,353,503; flash-sale/order/flash-sale-order.service.ts:295; flash-sale/workers/flash-sale-reconcile.service.ts:154,211"
+    readers:
+      - catalog/product               # product/product.repository.ts:161,181,197,277 (include sku.inventory)
+      - catalog/productview           # product-view/helpers/product-view-sql.ts:45; product-view/product-view.service.ts:119
+      - flashsale                     # flash-sale/campaign/flash-sale-campaign.service.ts:232
+      - trading/cart                  # cart/cart-validation.service.ts:70; cart/cart.service.ts:93,236
+
+  catalog.inventory_ledger:
+    owner: catalog/stock              # stock/stock.service.ts:197
+
+  catalog.product_attributes:
+    owner: catalog/product            # product/product.repository.ts:26,244,331
+
+  catalog.product_images:
+    owner: catalog/productimage       # product-image/product-image.service.ts:54,59,84,90,109,149
+    readers:
+      - catalog/productview           # product-view/helpers/product-view-sql.ts:61
+
+  catalog.product_reviews:
+    owner: catalog/review             # review/services/review.service.ts:136,242,292,343; review/services/review-admin.service.ts:70; review/services/review-report.service.ts:78; review/services/review-vote.service.ts:55,68
+
+  catalog.product_skus:
+    owner: catalog/product            # product/product.repository.ts:38,209,256,290,304,323,348
+    writers:
+      - module: catalog/stock
+        update: [sold_count]
+        why: "confirmSold tăng sold_count của SKU — stock/stock.service.ts:159"
+    readers:
+      - catalog/productview           # product-view/helpers/product-view-sql.ts:39,44,54,70
+      - catalog/review                # review/services/review.service.ts:501 (kiểm "đã mua")
+      - flashsale                     # flash-sale/campaign/flash-sale-campaign.service.ts:230,348,496; flash-sale/order/flash-sale-order.service.ts:233
+      - trading/cart                  # cart/cart-validation.service.ts:66; cart/cart.service.ts:89,234
+      - trading/order                 # order/order.repository.ts:55
+
+  catalog.product_view:
+    owner: catalog/productview        # product-view/product-view.service.ts:24,101,124,139
+    readers:
+      - search                        # search/services/search-fallback.service.ts:92
+
+  catalog.products:
+    owner: catalog/product            # product/product.repository.ts:18,203,214,235,285,295,309
+    writers:
+      - module: catalog/review
+        update: [avg_rating, review_count, star_distribution, rating_updated_at, updated_at]
+        why: "gộp điểm đánh giá vào sản phẩm (+updated_at) — review/services/review-aggregation.service.ts:70,105,144,187,205"
+      - module: catalog/stock
+        update: [sold_count, updated_at]
+        why: "confirmSold tăng sold_count tổng (+updated_at) — stock/stock.service.ts:164"
+    readers:
+      - catalog/category              # category/category.service.ts:208 (đếm SP trước khi xoá)
+      - catalog/productimage          # product-image/product-image.service.ts:116,128
+      - catalog/productview           # product-view/helpers/product-view-sql.ts:33; product-view/product-view.service.ts:71,76
+      - catalog/review                # review/consumers/review-aggregation.consumer.ts:69,94,127,143 (SELECT ... FOR UPDATE)
+      - flashsale                     # flash-sale/order/flash-sale-order.service.ts:235
+      - iam/rbac                      # authz/strategies/ownership/product-ownership.strategy.ts:10
+      - trading/cart                  # cart/cart-validation.service.ts:69; cart/cart.service.ts:92
+      - trading/order                 # order/order.repository.ts:56
+
+  catalog.review_reports:
+    owner: catalog/review             # review/services/review-report.service.ts:57
+
+  catalog.review_votes:
+    owner: catalog/review             # review/services/review-vote.service.ts:43,46,66
+
+  catalog.shops:
+    owner: catalog/shop               # shop/shop.repository.ts:37,44
+    writers:
+      - module: iam/sellerapp
+        insert: true
+        why: "duyệt đơn người bán thì tạo shop; shop KHÔNG tự tạo dòng — seller-application/seller-application.service.ts:72"
+    readers:
+      - catalog/product               # product/product.repository.ts:174
+      - catalog/productimage          # product-image/product-image.service.ts:130
+      - catalog/productview           # product-view/helpers/product-view-sql.ts:34
+      - catalog/review                # review/services/review.service.ts:333,370
+      - flashsale                     # flash-sale/order/flash-sale-order.service.ts:249
+      - iam/rbac                      # authz/strategies/ownership/shop-ownership.strategy.ts:10; authz/strategies/ownership/product-ownership.strategy.ts:13
+      - marketing/voucher             # voucher/seller-voucher.controller.ts:43,52; voucher/voucher.repository.ts:31,117
+      - trading/cart                  # cart/cart-validation.service.ts:69; cart/cart.service.ts:92
+      - trading/order                 # order/order-stats.service.ts:45; order/order.repository.ts:164; order/order.service.ts:276
+
+  # ── iam ──────────────────────────────────────────────────────────────────
+  iam.permissions:
+    owner: iam/rbac                   # authz/authz.service.ts:86
+
+  iam.role_permissions:
+    owner: iam/rbac                   # authz/authz.service.ts:142
+
+  iam.seller_applications:
+    owner: iam/sellerapp              # seller-application/seller-application.service.ts:29,39,57,116
+
+  iam.users:
+    owner: iam/auth                   # auth/auth.service.ts:57; auth/services/user-anonymization.service.ts:35
+    writers:
+      - module: iam/sellerapp
+        update: [role, updated_at]
+        why: "duyệt đơn thì nâng role USER→SELLER (+updated_at) — seller-application/seller-application.service.ts:81"
+    readers:
+      - notification                  # notification/dispatchers/email.dispatcher.ts:29
+      - trading/refund                # refund/refund.service.ts:273,287
+
+  # ── marketing ────────────────────────────────────────────────────────────
+  marketing.campaigns:
+    owner: marketing/voucher          # voucher/voucher.service.ts:379,438,512,566
+
+  marketing.coupons:
+    owner: marketing/voucher          # voucher/voucher.service.ts:265,361,387,443,465,521,571,586
+
+  marketing.flash_sale_campaigns:
+    owner: flashsale                  # flash-sale/campaign/flash-sale-campaign.service.ts:93,170,451,532; flash-sale/workers/flash-sale.processor.ts:139,177; flash-sale/workers/flash-sale-reconcile.service.ts:181
+    readers:
+      - catalog/productview           # product-view/helpers/product-view-sql.ts:53
+
+  marketing.flash_sale_items:
+    owner: flashsale                  # flash-sale/campaign/flash-sale-campaign.service.ts:273,368; flash-sale/order/flash-sale-order.service.ts:289; flash-sale/workers/flash-sale-reconcile.service.ts:150
+    readers:
+      - catalog/productview           # product-view/helpers/product-view-sql.ts:52
+
+  marketing.payment_discounts:
+    owner: marketing/voucher          # voucher/voucher.service.ts:348
+
+  marketing.voucher_wallets:
+    owner: marketing/voucher          # voucher/voucher.service.ts:99,284,365
+
+  # ── platform ─────────────────────────────────────────────────────────────
+  platform.audit_logs:
+    owner: platform/audit             # core/audit/audit.service.ts:40
+    writers:
+      - module: iam/auth
+        insert: true
+        why: "ẩn danh user ghi audit thẳng, bỏ qua AuditService — auth/services/user-anonymization.service.ts:49"
+
+  platform.email_delivery_logs:
+    owner: notification               # notification/email/email-delivery-log.service.ts:9,17,24
+
+  platform.feature_flags:
+    owner: featureflag                # core/feature-flags/feature-flags.repository.ts:28,55,78,94
+
+  platform.file_objects:
+    owner: platform/storage           # core/storage/minio.service.ts:178,186,237,256,267,283,299,331,343; core/storage/file-garbage-collector.service.ts:119
+    readers:
+      - catalog/review                # review/services/review.service.ts:411
+
+  platform.file_references:
+    owner: platform/storage           # core/storage/minio.service.ts:229,303,327
+
+  platform.idempotency_keys:
+    owner: platform/idempotency       # idempotency/idempotency.service.ts:58,120,139,157; idempotency/idempotency-cleanup.service.ts:31
+
+  platform.notification_preferences:
+    owner: notification               # notification/services/notification-preference.service.ts:50,54
+
+  platform.notifications:
+    owner: notification               # notification/dispatchers/in-app.dispatcher.ts:32; notification/services/notification.service.ts:45,63
+
+  platform.outbox_events:
+    owner: platform/outbox            # outbox/outbox-writer.service.ts:48; outbox/outbox-publisher.service.ts:146,158; outbox/outbox-cleanup.service.ts:44
+
+  platform.processed_events:
+    owner: platform/inbox             # messaging/consumers/processed-event.service.ts:28
+
+  # ── search ───────────────────────────────────────────────────────────────
+  search.search_log:
+    owner: search                     # search/services/search-log.service.ts:37; partition: search/services/search-log-partition.service.ts:45,79
+
+  # ── trading ──────────────────────────────────────────────────────────────
+  trading.cart_items:
+    owner: trading/cart               # cart/cart.service.ts:165,189,254,286,314,341
+    writers:
+      - module: trading/checkout
+        delete: true
+        why: "đặt hàng xong thì xoá các item đã chọn khỏi giỏ — checkout/checkout.service.ts:246"
+    readers:
+      - trading/checkout              # checkout/checkout.controller.ts:107; checkout/checkout.service.ts:73
+
+  trading.carts:
+    owner: trading/cart               # cart/cart.service.ts:36
+    readers:
+      - trading/checkout              # checkout/checkout.controller.ts:94
+
+  trading.order_items:
+    owner: trading/order              # order không tự ghi; chỉ đọc: order/order.repository.ts:32,78,111,149
+    writers:
+      - module: trading/checkout
+        insert: true
+        why: "tạo order kèm item (nested createMany) — checkout/checkout.service.ts:195"
+      - module: flashsale
+        insert: true
+        why: "tạo order flash-sale kèm item (nested create) — flash-sale/order/flash-sale-order.service.ts:270"
+    readers:
+      - catalog/review                # review/services/review.service.ts:499 (kiểm "đã mua")
+      - flashsale                     # flash-sale/order/flash-sale-order.service.ts:285
+      - trading/checkout              # checkout/checkout.service.ts:206,318
+      - trading/payment               # payment/payment.service.ts:314
+      - trading/refund                # refund/refund.service.ts:272,286
+
+  trading.order_status_histories:
+    owner: trading/order              # order/order.service.ts:90
+
+  trading.orders:
+    owner: trading/order              # order/order.service.ts:74,105 (chuyển trạng thái)
+    writers:
+      - module: trading/checkout
+        insert: true
+        why: "checkout tạo order PENDING — checkout/checkout.service.ts:178"
+      - module: flashsale
+        insert: true
+        why: "flash-sale tạo order PENDING — flash-sale/order/flash-sale-order.service.ts:255"
+    readers:
+      - catalog/review                # review/services/review.service.ts:500 (kiểm "đã mua")
+      - trading/checkout              # checkout/checkout.service.ts:316
+      - trading/payment               # payment/payment.service.ts:100,307,488,659
+      - trading/refund                # refund/refund.service.ts:31,132,272,286
+
+  trading.payment_transactions:
+    owner: trading/payment            # payment/payment.service.ts:232,339,517,544
+
+  trading.payments:
+    owner: trading/payment            # payment/payment.service.ts:176,210,227,323,363,556,646
+    readers:
+      - trading/refund                # refund/refund.service.ts:245,297,302
+
+  trading.refund_requests:
+    owner: trading/refund             # refund/refund.service.ts:55,108,158,201
+    readers:
+      - catalog/review                # review/services/review.service.ts:495
+
+  trading.saga_states:
+    owner: trading/saga               # saga/saga-state.repository.ts:41,74,92,104,121

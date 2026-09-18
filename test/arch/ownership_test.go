@@ -1,0 +1,1213 @@
+// test/arch/ownership_test.go
+package arch
+
+// Luật SỞ HỮU BẢNG (ADR-004 §3 ý 8, §5, §6): mỗi bảng trong db/schema.sql có
+// đúng một module chủ, khai trong db/ownership.yaml. Chạy trong
+// `go test ./... -short` (không cần DB, không cần mạng). Ép ba luật:
+//
+//	(a) Mọi CREATE TABLE trong db/schema.sql có chủ, và mọi mục trong yaml là
+//	    bảng có thật. Partition con KẾ THỪA chủ của bảng cha và KHÔNG được khai
+//	    riêng. Lý do: module search tự tạo/xoá partition search_log_YYYY_MM mỗi
+//	    tháng lúc chạy (NestJS search-log-partition.service.ts:45,79). Danh sách
+//	    partition trong schema.sql vì thế chỉ là ảnh chụp; nếu bắt khai từng
+//	    partition thì mỗi lần snapshot lại test sẽ đỏ, dù không có quyết định
+//	    sở hữu nào mới. Ghi vào partition con được tính là ghi vào bảng gốc.
+//	(b) Mọi tham chiếu module (owner, writers, readers) trỏ tới context hợp lệ
+//	    ở ADR-004 §4, đúng dạng <ctx>/<module>, hoặc <ctx> nếu là context một
+//	    module. Mỗi ngoại lệ ghi phải có lý do, và các cột trong update phải có
+//	    thật.
+//	(c) Mọi INSERT/UPDATE/DELETE/TRUNCATE/MERGE trong
+//	    db/query/<ctx>/<module>[_<chủ đề>].sql chỉ được nhắm bảng do module đó
+//	    sở hữu, hoặc bảng có module đó trong writers: đúng thao tác, và nếu là
+//	    UPDATE thì đúng cột.
+//
+// Phía ĐỌC không ép ở đây. ADR-004 §6: đọc chéo giữ trật tự bằng header
+// `-- cross-read:` và `readers`.
+//
+// Mỗi luật có hai loại test:
+//   - test "tổng hợp": dữ liệu viết ngay trong file, gồm ca ĐỎ và ca XANH, để
+//     chứng minh luật biết đỏ;
+//   - test chạy trên file thật của repo.
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	duongSchema    = "../../db/schema.sql"
+	duongOwnership = "../../db/ownership.yaml"
+	thuMucQuery    = "../../db/query"
+)
+
+var (
+	contextNhieuModule, contextMotModule = contextSoHuu(contextADR004)
+	// Tên module = tên package Go (ADR-004 §5): chữ thường, không gạch ngang, không gạch dưới.
+	reTenModule = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+)
+
+// contextSoHuu tách context theo số module cho luật sở hữu, DẪN XUẤT từ
+// contextADR004 (policy_test.go, ADR-004 §4) chứ không chép tay: bỏ một
+// context khỏi policy thì owner/writers/readers nhắc tới nó cũng bị từ chối.
+// Cộng thêm "platform" (nhiều module): platform không phải context nghiệp vụ
+// nhưng các cơ chế dùng chung (platform/storage, platform/audit,
+// platform/inbox) là chủ bảng hạ tầng (ADR-004 §4, db/ownership.yaml).
+func contextSoHuu(ctx map[string]bool) (nhieu, mot map[string]bool) {
+	nhieu, mot = map[string]bool{"platform": true}, map[string]bool{}
+	for c, nhieuModule := range ctx {
+		if nhieuModule {
+			nhieu[c] = true
+		} else {
+			mot[c] = true
+		}
+	}
+	return nhieu, mot
+}
+
+// ─── db/ownership.yaml ──────────────────────────────────────────────────────
+
+type fileSoHuu struct {
+	Tables map[string]soHuuBang `yaml:"tables"`
+}
+
+type soHuuBang struct {
+	Owner   string       `yaml:"owner"`
+	Writers []ngoaiLeGhi `yaml:"writers"`
+	Readers []string     `yaml:"readers"`
+}
+
+// ngoaiLeGhi: một module KHÁC chủ được ghi bảng. INSERT và DELETE cấp theo
+// dòng. UPDATE cấp theo cột; danh sách rỗng nghĩa là không được UPDATE.
+type ngoaiLeGhi struct {
+	Module string   `yaml:"module"`
+	Insert bool     `yaml:"insert"`
+	Delete bool     `yaml:"delete"`
+	Update []string `yaml:"update"`
+	Why    string   `yaml:"why"`
+}
+
+func napSoHuu(data []byte) (*fileSoHuu, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	// Gõ sai khoá (vd "writer:") phải báo lỗi, không được bỏ qua êm: bỏ qua
+	// êm nghĩa là một ngoại lệ tưởng đã khai hoá ra không có hiệu lực.
+	dec.KnownFields(true)
+	var f fileSoHuu
+	if err := dec.Decode(&f); err != nil {
+		return nil, err
+	}
+	if len(f.Tables) == 0 {
+		return nil, fmt.Errorf("không có mục nào dưới 'tables'")
+	}
+	return &f, nil
+}
+
+// ─── db/schema.sql ──────────────────────────────────────────────────────────
+
+type bangSchema struct {
+	dong int
+	cot  map[string]bool
+	cha  string // chỉ partition con mới có: tên bảng cha trực tiếp
+}
+
+type schemaDB struct {
+	bang map[string]*bangSchema // khoá "<schema>.<bảng>" đã chuẩn hoá
+}
+
+const tenSQL = `(?:"(?:[^"]|"")+"|[\w$]+)(?:\s*\.\s*(?:"(?:[^"]|"")+"|[\w$]+))?`
+
+var (
+	reCreateTable = regexp.MustCompile(`(?i)^\s*CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(` + tenSQL + `)(.*)$`)
+	rePartitionOf = regexp.MustCompile(`(?i)^\s*PARTITION\s+OF\s+(` + tenSQL + `)`)
+	reAttach      = regexp.MustCompile(`(?i)^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(` + tenSQL + `)\s+ATTACH\s+PARTITION\s+(` + tenSQL + `)`)
+	reRangBuoc    = regexp.MustCompile(`(?i)^(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE|LIKE)\b`)
+	// pg_dump ghi đúng một header như thế này cho mỗi bảng. Đây là nguồn đếm
+	// độc lập với reCreateTable, dùng để chặn trường hợp parser lặng lẽ bỏ sót
+	// một dạng CREATE TABLE.
+	reHeaderPgDump = regexp.MustCompile(`(?m)^-- Name: [^;]+; Type: TABLE; Schema: `)
+)
+
+// chuanHoaTen: `"Catalog".Products` → `Catalog.products`. Tên không có ngoặc
+// kép được hạ về chữ thường, tên có ngoặc kép giữ nguyên, như Postgres.
+func chuanHoaTen(raw string) string {
+	var phan []string
+	var cur strings.Builder
+	trongNhay, coNhay := false, false
+	chot := func() {
+		s := cur.String()
+		if !coNhay {
+			s = strings.ToLower(s)
+		}
+		phan = append(phan, s)
+		cur.Reset()
+		coNhay = false
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch {
+		case c == '"' && trongNhay && i+1 < len(raw) && raw[i+1] == '"':
+			cur.WriteByte('"')
+			i++
+		case c == '"':
+			trongNhay = !trongNhay
+			coNhay = true
+		case c == '.' && !trongNhay:
+			chot()
+		case (c == ' ' || c == '\t') && !trongNhay:
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	chot()
+	return strings.Join(phan, ".")
+}
+
+func docSchema(src string) (*schemaDB, error) {
+	s := &schemaDB{bang: map[string]*bangSchema{}}
+	dongs := strings.Split(src, "\n")
+	type ganPartition struct {
+		cha, con string
+		dong     int
+	}
+	var gan []ganPartition
+	for i := 0; i < len(dongs); i++ {
+		if m := reAttach.FindStringSubmatch(dongs[i]); m != nil {
+			gan = append(gan, ganPartition{chuanHoaTen(m[1]), chuanHoaTen(m[2]), i + 1})
+			continue
+		}
+		m := reCreateTable.FindStringSubmatch(dongs[i])
+		if m == nil {
+			continue
+		}
+		ten := chuanHoaTen(m[1])
+		if _, lap := s.bang[ten]; lap {
+			return nil, fmt.Errorf("db/schema.sql:%d: CREATE TABLE %s lặp", i+1, ten)
+		}
+		b := &bangSchema{dong: i + 1, cot: map[string]bool{}}
+		s.bang[ten] = b
+		if p := rePartitionOf.FindStringSubmatch(m[2]); p != nil {
+			// PARTITION OF không liệt kê cột: cột lấy từ bảng cha ở dưới.
+			gan = append(gan, ganPartition{chuanHoaTen(p[1]), ten, i + 1})
+			continue
+		}
+		if !strings.Contains(m[2], "(") {
+			return nil, fmt.Errorf("db/schema.sql:%d: không hiểu dạng CREATE TABLE %s", i+1, ten)
+		}
+		// pg_dump ghi mỗi cột một dòng; ràng buộc thì nằm ở ALTER TABLE hoặc
+		// ở dòng CONSTRAINT.
+		for i++; i < len(dongs); i++ {
+			d := strings.TrimSpace(dongs[i])
+			if strings.HasPrefix(d, ")") {
+				break
+			}
+			if d == "" || strings.HasPrefix(d, "--") || reRangBuoc.MatchString(d) {
+				continue
+			}
+			b.cot[tenCotDau(d)] = true
+		}
+	}
+	for _, g := range gan {
+		con, cha := s.bang[g.con], s.bang[g.cha]
+		if con == nil || cha == nil {
+			return nil, fmt.Errorf("db/schema.sql:%d: partition %s → %s trỏ tới bảng không có", g.dong, g.con, g.cha)
+		}
+		con.cha = g.cha
+	}
+	for ten, b := range s.bang {
+		if b.cha != "" && len(b.cot) == 0 {
+			b.cot = s.bang[s.goc(ten)].cot
+		}
+	}
+	if len(s.bang) == 0 {
+		return nil, fmt.Errorf("db/schema.sql: không đọc được CREATE TABLE nào")
+	}
+	return s, nil
+}
+
+func tenCotDau(dong string) string {
+	if strings.HasPrefix(dong, `"`) {
+		if j := strings.Index(dong[1:], `"`); j >= 0 {
+			return dong[1 : 1+j]
+		}
+	}
+	return strings.ToLower(strings.TrimSuffix(strings.Fields(dong)[0], ","))
+}
+
+// goc: bảng gốc của một chuỗi partition. Partition lồng nhiều tầng thì đi
+// ngược lên tới tận gốc.
+func (s *schemaDB) goc(ten string) string {
+	daQua := map[string]bool{}
+	for {
+		b := s.bang[ten]
+		if b == nil || b.cha == "" || daQua[ten] {
+			return ten
+		}
+		daQua[ten] = true
+		ten = b.cha
+	}
+}
+
+// ─── Luật (a): mọi bảng có chủ ──────────────────────────────────────────────
+
+func kiemMoiBangCoChu(s *schemaDB, f *fileSoHuu) []string {
+	var loi []string
+	for _, ten := range slices.Sorted(maps.Keys(s.bang)) {
+		b := s.bang[ten]
+		_, daKhai := f.Tables[ten]
+		if b.cha != "" {
+			goc := s.goc(ten)
+			switch {
+			case daKhai:
+				loi = append(loi, fmt.Sprintf("%s là partition của %s: partition con kế thừa chủ bảng cha, xoá mục %s khỏi db/ownership.yaml", ten, b.cha, ten))
+			case strings.TrimSpace(f.Tables[goc].Owner) == "":
+				loi = append(loi, fmt.Sprintf("%s (partition của %s) không có chủ vì bảng gốc %s chưa có chủ", ten, b.cha, goc))
+			}
+			continue
+		}
+		switch {
+		case !daKhai:
+			loi = append(loi, fmt.Sprintf("db/schema.sql:%d: bảng %s chưa có chủ trong db/ownership.yaml", b.dong, ten))
+		case strings.TrimSpace(f.Tables[ten].Owner) == "":
+			loi = append(loi, fmt.Sprintf("bảng %s có mục trong db/ownership.yaml nhưng owner rỗng", ten))
+		}
+	}
+	for _, ten := range slices.Sorted(maps.Keys(f.Tables)) {
+		if s.bang[ten] == nil {
+			loi = append(loi, fmt.Sprintf("db/ownership.yaml khai %s nhưng db/schema.sql không có bảng này (đã xoá hay đổi tên?)", ten))
+		}
+	}
+	return loi
+}
+
+// ─── Luật (b): tham chiếu module hợp lệ ─────────────────────────────────────
+
+func danhSachContext() string {
+	return strings.Join(slices.Sorted(maps.Keys(contextNhieuModule)), ", ") + " (nhiều module); " +
+		strings.Join(slices.Sorted(maps.Keys(contextMotModule)), ", ") + " (một module)"
+}
+
+// loiModuleID trả "" nếu id hợp lệ, ngược lại trả mô tả lỗi.
+func loiModuleID(id string) string {
+	p := strings.Split(id, "/")
+	switch {
+	case len(p) > 2:
+		return fmt.Sprintf("%q sai dạng: phải là <ctx>/<module> hoặc <ctx>", id)
+	case contextMotModule[p[0]] && len(p) == 1:
+		return ""
+	case contextMotModule[p[0]]:
+		return fmt.Sprintf("%q: %s là context một module, ghi %s, không có /<module>", id, p[0], p[0])
+	case contextNhieuModule[p[0]] && len(p) == 1:
+		return fmt.Sprintf("%q: context %s có nhiều module, ghi %s/<module>", id, p[0], p[0])
+	case contextNhieuModule[p[0]] && !reTenModule.MatchString(p[1]):
+		return fmt.Sprintf("%q: tên module phải là tên package Go, chữ thường, không gạch (ADR-004 §5)", id)
+	case contextNhieuModule[p[0]]:
+		return ""
+	default:
+		return fmt.Sprintf("%q: context %q không có trong ADR-004 §4 [%s]", id, p[0], danhSachContext())
+	}
+}
+
+func kiemThamChieuModule(s *schemaDB, f *fileSoHuu) []string {
+	var loi []string
+	for _, ten := range slices.Sorted(maps.Keys(f.Tables)) {
+		m := f.Tables[ten]
+		// owner rỗng đã do luật (a) báo, không báo lặp ở đây.
+		if m.Owner != "" {
+			if e := loiModuleID(m.Owner); e != "" {
+				loi = append(loi, ten+": owner "+e)
+			}
+		}
+		daGhi := map[string]bool{}
+		for _, w := range m.Writers {
+			tag := fmt.Sprintf("%s: writers[%s]", ten, w.Module)
+			if e := loiModuleID(w.Module); e != "" {
+				loi = append(loi, tag+": "+e)
+			}
+			if w.Module == m.Owner {
+				loi = append(loi, tag+": trùng owner, chủ không cần khai ngoại lệ")
+			}
+			if daGhi[w.Module] {
+				loi = append(loi, tag+": khai lặp, hãy gộp thành một mục")
+			}
+			daGhi[w.Module] = true
+			if !w.Insert && !w.Delete && len(w.Update) == 0 {
+				loi = append(loi, tag+": không cấp thao tác nào (insert/delete/update)")
+			}
+			if strings.TrimSpace(w.Why) == "" {
+				loi = append(loi, tag+": thiếu why, mọi ngoại lệ ghi phải có lý do và bằng chứng")
+			}
+			if b := s.bang[ten]; b != nil {
+				for _, c := range w.Update {
+					if !b.cot[c] {
+						loi = append(loi, fmt.Sprintf("%s: update cột %q không có trong bảng", tag, c))
+					}
+				}
+			}
+		}
+		daDoc := map[string]bool{}
+		for _, r := range m.Readers {
+			tag := fmt.Sprintf("%s: readers[%s]", ten, r)
+			if e := loiModuleID(r); e != "" {
+				loi = append(loi, tag+": "+e)
+			}
+			if r == m.Owner {
+				loi = append(loi, tag+": trùng owner, chủ không cần khai là reader")
+			}
+			if daDoc[r] {
+				loi = append(loi, tag+": khai lặp")
+			}
+			daDoc[r] = true
+		}
+	}
+	return loi
+}
+
+// ─── Luật (c): query chỉ ghi bảng được phép ─────────────────────────────────
+//
+// Luật (c) ép quy tắc ghi: trích xuất INSERT/UPDATE/DELETE từ các file *.sql
+// trong db/query/<ctx>/<module>* và kiểm rằng module chỉ được ghi bảng do module
+// đó sở hữu hoặc bảng có tên module đó trong writers (cột đúng nếu UPDATE).
+//
+// ĐƯỢC ĐẢM BẢO (giữa các context, do compiler bảo chứng):
+//   Luật (c) kiểm quyền ghi xuyên ranh giới context. Package sqlc `<ctx>db`
+//   nằm ở internal/<ctx>/internal/<ctx>db nên code ngoài context KHÔNG import
+//   được (luật internal/ của compiler). Vì vậy một context chỉ ghi bảng qua
+//   file query ở db/query/<ctx>/ của chính nó, và luật (c) đối chiếu từng file
+//   đó với db/ownership.yaml (chủ bảng + writers).
+//
+// GIỚI HẠN:
+//   - TRONG MỘT CONTEXT: module chỉ được suy ra từ TÊN FILE. Mọi module trong
+//     context đều import được package `<ctx>db` chung, nên một module CÓ THỂ
+//     đặt SQL vào file mang tên module khác mà vẫn lọt. Ép "module X chỉ gọi
+//     method sinh từ file query tên X" là việc bắt buộc khi SP1 thêm query thật.
+//   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay hay dựng động trong MỌI file .go
+//     (không riêng store.go/store_dynamic.go) KHÔNG bị quét (ADR-004 §5).
+//   - Thân `DO $$…$$` là MỘT token chuỗi với tachToken, nên câu ghi bên trong
+//     không được đếm; `TRUNCATE … CASCADE` chỉ tính các bảng được liệt kê,
+//     không tính bảng của chủ khác bị CASCADE xoá theo.
+//   - PHÍA ĐỌC (SELECT): không bị ép, xem ADR-004 §6.
+
+// moduleCuaFileQuery suy ra module từ đường dẫn tính từ db/query, vd
+// "catalog/product_detail.sql" → "catalog/product", "search/search_log.sql" →
+// "search". Trả (id, "") nếu hợp lệ, hoặc ("", lỗi).
+func moduleCuaFileQuery(duong string) (string, string) {
+	p := strings.Split(duong, "/")
+	if len(p) != 2 {
+		return "", "sai vị trí: file query phải nằm ở db/query/<ctx>/<module>[_<chủ đề>].sql (ADR-004 §5)"
+	}
+	ctx := p[0]
+	mod, chuDe, coChuDe := strings.Cut(strings.TrimSuffix(p[1], ".sql"), "_")
+	switch {
+	case coChuDe && chuDe == "":
+		return "", fmt.Sprintf("tên file %q có '_' nhưng chủ đề rỗng", p[1])
+	case contextMotModule[ctx] && mod != ctx:
+		return "", fmt.Sprintf("%s là context một module, tên file phải là %s[_<chủ đề>].sql", ctx, ctx)
+	case contextMotModule[ctx]:
+		return ctx, ""
+	case contextNhieuModule[ctx] && !reTenModule.MatchString(mod):
+		return "", fmt.Sprintf("tên module %q phải là tên package Go, chữ thường, không gạch (ADR-004 §5)", mod)
+	case contextNhieuModule[ctx]:
+		return ctx + "/" + mod, ""
+	default:
+		return "", fmt.Sprintf("context %q không có trong ADR-004 §4 [%s]", ctx, danhSachContext())
+	}
+}
+
+func kiemQueryGhi(s *schemaDB, f *fileSoHuu, files map[string]string) []string {
+	var loi []string
+	for _, duong := range slices.Sorted(maps.Keys(files)) {
+		mod, e := moduleCuaFileQuery(duong)
+		if e != "" {
+			loi = append(loi, "db/query/"+duong+": "+e)
+			continue
+		}
+		for _, g := range timThaoTacGhi(files[duong]) {
+			if e := kiemMotThaoTac(s, f, mod, g); e != "" {
+				loi = append(loi, fmt.Sprintf("db/query/%s:%d: %s", duong, g.dong, e))
+			}
+		}
+	}
+	return loi
+}
+
+func kiemMotThaoTac(s *schemaDB, f *fileSoHuu, mod string, g thaoTacGhi) string {
+	OP := strings.ToUpper(g.op)
+	switch {
+	case g.bang == "":
+		return OP + ": không đọc được bảng đích"
+	case !g.coSchema:
+		return fmt.Sprintf("%s %s: phải ghi đủ <schema>.<bảng>, không dựa vào search_path", OP, g.bang)
+	case s.bang[g.bang] == nil:
+		return fmt.Sprintf("%s %s: bảng không có trong db/schema.sql", OP, g.bang)
+	}
+	goc := s.goc(g.bang)
+	tenHien := g.bang
+	if goc != g.bang {
+		tenHien = fmt.Sprintf("%s (partition của %s)", g.bang, goc)
+	}
+	m := f.Tables[goc]
+	if m.Owner == "" {
+		return fmt.Sprintf("%s %s: bảng chưa có chủ trong db/ownership.yaml", OP, tenHien)
+	}
+	if m.Owner == mod {
+		return ""
+	}
+	i := slices.IndexFunc(m.Writers, func(w ngoaiLeGhi) bool { return w.Module == mod })
+	if i < 0 {
+		return fmt.Sprintf("module %s %s %s: chủ là %s, và %s không có trong writers", mod, OP, tenHien, m.Owner, mod)
+	}
+	w := m.Writers[i]
+	switch g.op {
+	case "insert":
+		if w.Insert {
+			return ""
+		}
+	case "delete":
+		if w.Delete {
+			return ""
+		}
+	case "merge":
+		return fmt.Sprintf("module %s MERGE %s: MERGE gộp insert/update/delete nên chỉ chủ (%s) được dùng", mod, tenHien, m.Owner)
+	case "update":
+		if len(w.Update) == 0 {
+			break
+		}
+		if len(g.cot) == 0 {
+			return fmt.Sprintf("module %s UPDATE %s: không đọc được cột trong SET, writers chỉ cấp cột %s", mod, tenHien, strings.Join(w.Update, ", "))
+		}
+		var la []string
+		for _, c := range g.cot {
+			if !slices.Contains(w.Update, c) {
+				la = append(la, c)
+			}
+		}
+		if len(la) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("module %s UPDATE %s cột %s: writers chỉ cấp cột %s", mod, tenHien, strings.Join(la, ", "), strings.Join(w.Update, ", "))
+	}
+	return fmt.Sprintf("module %s %s %s: writers của %s không cấp thao tác %s (chủ là %s)", mod, OP, tenHien, mod, g.op, m.Owner)
+}
+
+// ─── Test trên file thật của repo ───────────────────────────────────────────
+
+func docFile(t *testing.T, duong string) string {
+	t.Helper()
+	b, err := os.ReadFile(duong)
+	if err != nil {
+		t.Fatalf("đọc %s: %v", duong, err)
+	}
+	return string(b)
+}
+
+func napThat(t *testing.T) (*schemaDB, *fileSoHuu, string) {
+	t.Helper()
+	src := docFile(t, duongSchema)
+	s, err := docSchema(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := napSoHuu([]byte(docFile(t, duongOwnership)))
+	if err != nil {
+		t.Fatalf("db/ownership.yaml: %v", err)
+	}
+	return s, f, src
+}
+
+func baoLoi(t *testing.T, luat string, loi []string) {
+	t.Helper()
+	if len(loi) > 0 {
+		t.Errorf("%s: %d vi phạm\n  %s", luat, len(loi), strings.Join(loi, "\n  "))
+	}
+}
+
+func TestOwnership_MoiBangCoChu(t *testing.T) {
+	s, f, src := napThat(t)
+	if n := len(reHeaderPgDump.FindAllString(src, -1)); n != len(s.bang) {
+		t.Fatalf("parser đọc được %d CREATE TABLE nhưng pg_dump có %d header TABLE: sửa docSchema trước", len(s.bang), n)
+	}
+	baoLoi(t, "(a) mọi bảng có chủ", kiemMoiBangCoChu(s, f))
+	con := 0
+	for _, b := range s.bang {
+		if b.cha != "" {
+			con++
+		}
+	}
+	t.Logf("đã kiểm %d CREATE TABLE: %d bảng khai chủ + %d partition con kế thừa", len(s.bang), len(f.Tables), con)
+}
+
+func TestOwnership_ThamChieuModuleHopLe(t *testing.T) {
+	s, f, _ := napThat(t)
+	baoLoi(t, "(b) tham chiếu module hợp lệ", kiemThamChieuModule(s, f))
+}
+
+func TestOwnership_QueryChiGhiBangDuocPhep(t *testing.T) {
+	s, f, _ := napThat(t)
+	files := map[string]string{}
+	err := filepath.WalkDir(thuMucQuery, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".sql") {
+			return err
+		}
+		rel, err := filepath.Rel(thuMucQuery, p)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		files[filepath.ToSlash(rel)] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("duyệt %s: %v", thuMucQuery, err)
+	}
+	// Chặn xanh rỗng: repo luôn có ít nhất db/query/platform/health.sql. Không
+	// thấy file nào nghĩa là đường dẫn hay cây đã đổi, và luật (c) không kiểm gì.
+	if len(files) == 0 {
+		t.Fatalf("không thấy file .sql nào dưới %s — đường dẫn/cây đã đổi? Luật (c) đang xanh vì không kiểm gì", thuMucQuery)
+	}
+	baoLoi(t, "(c) query chỉ ghi bảng được phép", kiemQueryGhi(s, f, files))
+	soCau := 0
+	for _, noiDung := range files {
+		soCau += len(timThaoTacGhi(noiDung))
+	}
+	t.Logf("đã kiểm %d file query, %d câu ghi", len(files), soCau)
+}
+
+// ─── Test tổng hợp: mỗi luật có ca ĐỎ và ca XANH ────────────────────────────
+
+const schemaTongHop = `
+CREATE TABLE catalog.products (
+    id uuid NOT NULL,
+    name text NOT NULL,
+    sold_count integer DEFAULT 0 NOT NULL,
+    "position" integer,
+    updated_at timestamp NOT NULL
+);
+CREATE TABLE catalog.inventories (
+    id uuid NOT NULL,
+    total_stock integer NOT NULL,
+    flash_sale_sold integer NOT NULL,
+    CONSTRAINT inventories_chk CHECK ((total_stock >= 0))
+);
+CREATE TABLE search.search_log (
+    id uuid NOT NULL,
+    created_at timestamp NOT NULL
+)
+PARTITION BY RANGE (created_at);
+CREATE TABLE search.search_log_2026_05 (
+    id uuid NOT NULL,
+    created_at timestamp NOT NULL
+);
+CREATE TABLE search.search_log_2026_07 PARTITION OF search.search_log FOR VALUES FROM ('2026-07-01') TO ('2026-08-01');
+ALTER TABLE ONLY search.search_log ATTACH PARTITION search.search_log_2026_05 FOR VALUES FROM ('2026-05-01') TO ('2026-06-01');
+`
+
+const yamlTongHop = `
+tables:
+  catalog.products:
+    owner: catalog/product
+    writers:
+      - module: catalog/stock
+        update: [sold_count, updated_at]
+        why: confirmSold
+    readers: [trading/cart]
+  catalog.inventories:
+    owner: catalog/stock
+    writers:
+      - module: catalog/product
+        insert: true
+        why: tạo dòng tồn kho khi tạo SKU
+      - module: flashsale
+        update: [flash_sale_sold]
+        why: bán flash sale
+  search.search_log:
+    owner: search
+`
+
+func napTongHop(t *testing.T) (*schemaDB, *fileSoHuu) {
+	t.Helper()
+	s, err := docSchema(schemaTongHop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := napSoHuu([]byte(yamlTongHop))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, f
+}
+
+// khopLoi: muon rỗng nghĩa là phải XANH (không có lỗi nào). Nếu không rỗng,
+// số lỗi phải bằng len(muon), và mỗi phần tử của muon (một nhóm chuỗi con)
+// phải khớp CÙNG MỘT lỗi.
+func khopLoi(t *testing.T, loi []string, muon [][]string) {
+	t.Helper()
+	if len(loi) != len(muon) {
+		t.Errorf("mong %d lỗi, có %d:\n  %s", len(muon), len(loi), strings.Join(loi, "\n  "))
+		return
+	}
+	for _, can := range muon {
+		if !slices.ContainsFunc(loi, func(l string) bool {
+			for _, c := range can {
+				if !strings.Contains(l, c) {
+					return false
+				}
+			}
+			return true
+		}) {
+			t.Errorf("không có lỗi nào chứa đủ %q; lỗi thực tế:\n  %s", can, strings.Join(loi, "\n  "))
+		}
+	}
+}
+
+// Context của luật sở hữu phải là ĐÚNG contextADR004 (+ platform): bỏ một
+// context khỏi policy thì ownership.yaml cũng không được nhắc tới nó nữa.
+func TestOwnership_ContextDanXuatTuPolicy(t *testing.T) {
+	p := maps.Clone(contextADR004)
+	delete(p, "upload")
+	p["kho"] = true
+	nhieu, mot := contextSoHuu(p)
+	if nhieu["upload"] || mot["upload"] {
+		t.Errorf("đã bỏ upload khỏi policy mà luật sở hữu vẫn nhận nó: nhiều=%v một=%v", nhieu, mot)
+	}
+	if !nhieu["kho"] {
+		t.Errorf("policy thêm context nhiều module kho mà luật sở hữu không thấy: nhiều=%v", nhieu)
+	}
+	if !nhieu["platform"] || mot["platform"] {
+		t.Errorf("platform phải luôn là chủ nhiều module (platform/storage, platform/audit, ...): nhiều=%v một=%v", nhieu, mot)
+	}
+	if len(nhieu)+len(mot) != len(p)+1 {
+		t.Errorf("luật sở hữu có %d context, muốn đúng %d của policy + platform", len(nhieu)+len(mot), len(p))
+	}
+}
+
+func TestOwnership_TongHop_A_MoiBangCoChu(t *testing.T) {
+	cases := []struct {
+		ten  string
+		sua  func(f *fileSoHuu)
+		muon [][]string
+	}{
+		{"XANH/du-chu-partition-ke-thua", func(f *fileSoHuu) {}, nil},
+		{"DO/thieu-bang", func(f *fileSoHuu) { delete(f.Tables, "catalog.inventories") },
+			[][]string{{"catalog.inventories", "chưa có chủ"}}},
+		{"DO/owner-rong", func(f *fileSoHuu) { f.Tables["catalog.products"] = soHuuBang{} },
+			[][]string{{"catalog.products", "owner rỗng"}}},
+		{"DO/khai-rieng-partition-con", func(f *fileSoHuu) {
+			f.Tables["search.search_log_2026_05"] = soHuuBang{Owner: "search"}
+		}, [][]string{{"search.search_log_2026_05", "partition", "kế thừa"}}},
+		{"DO/bang-cha-mat-chu-keo-theo-partition", func(f *fileSoHuu) { delete(f.Tables, "search.search_log") },
+			[][]string{
+				{"db/schema.sql:", "bảng search.search_log chưa có chủ"},
+				{"search.search_log_2026_05", "bảng gốc search.search_log chưa có chủ"},
+				{"search.search_log_2026_07", "bảng gốc search.search_log chưa có chủ"},
+			}},
+		{"DO/muc-yaml-khong-co-trong-schema", func(f *fileSoHuu) {
+			f.Tables["catalog.da_xoa"] = soHuuBang{Owner: "catalog/product"}
+		}, [][]string{{"catalog.da_xoa", "không có bảng này"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.ten, func(t *testing.T) {
+			s, f := napTongHop(t)
+			c.sua(f)
+			khopLoi(t, kiemMoiBangCoChu(s, f), c.muon)
+		})
+	}
+}
+
+func TestOwnership_TongHop_B_ThamChieuModuleHopLe(t *testing.T) {
+	datOwner := func(ten, owner string) func(*fileSoHuu) {
+		return func(f *fileSoHuu) {
+			m := f.Tables[ten]
+			m.Owner = owner
+			f.Tables[ten] = m
+		}
+	}
+	suaWriter := func(sua func(w *ngoaiLeGhi)) func(*fileSoHuu) {
+		return func(f *fileSoHuu) {
+			m := f.Tables["catalog.products"]
+			m.Writers = slices.Clone(m.Writers)
+			sua(&m.Writers[0])
+			f.Tables["catalog.products"] = m
+		}
+	}
+	cases := []struct {
+		ten  string
+		sua  func(f *fileSoHuu)
+		muon [][]string
+	}{
+		{"XANH/hop-le", func(f *fileSoHuu) {}, nil},
+		{"DO/owner-context-khong-co-trong-ADR", datOwner("catalog.products", "inventory/stock"),
+			[][]string{{"catalog.products: owner", `"inventory"`, "ADR-004 §4"}}},
+		{"DO/owner-context-nhieu-module-thieu-module", datOwner("catalog.products", "catalog"),
+			[][]string{{"catalog.products: owner", "nhiều module"}}},
+		{"DO/owner-context-mot-module-co-module-con", datOwner("search.search_log", "search/log"),
+			[][]string{{"search.search_log: owner", "một module"}}},
+		{"DO/owner-ten-module-sai-quy-uoc-package", datOwner("catalog.products", "catalog/product-view"),
+			[][]string{{"catalog.products: owner", "tên package Go"}}},
+		{"DO/owner-sai-dang", datOwner("catalog.products", "catalog/product/x"),
+			[][]string{{"catalog.products: owner", "sai dạng"}}},
+		{"DO/writer-module-sai", suaWriter(func(w *ngoaiLeGhi) { w.Module = "kho/stock" }),
+			[][]string{{"writers[kho/stock]", "ADR-004 §4"}}},
+		{"DO/writer-trung-owner", suaWriter(func(w *ngoaiLeGhi) { w.Module = "catalog/product" }),
+			[][]string{{"writers[catalog/product]", "trùng owner"}}},
+		{"DO/writer-khong-cap-thao-tac", suaWriter(func(w *ngoaiLeGhi) { w.Update = nil }),
+			[][]string{{"writers[catalog/stock]", "không cấp thao tác"}}},
+		{"DO/writer-thieu-why", suaWriter(func(w *ngoaiLeGhi) { w.Why = "  " }),
+			[][]string{{"writers[catalog/stock]", "thiếu why"}}},
+		{"DO/writer-update-cot-khong-co", suaWriter(func(w *ngoaiLeGhi) { w.Update = []string{"sold_count", "so_luong_ban"} }),
+			[][]string{{"writers[catalog/stock]", `"so_luong_ban"`, "không có trong bảng"}}},
+		{"DO/writer-khai-lap", func(f *fileSoHuu) {
+			m := f.Tables["catalog.products"]
+			m.Writers = append(slices.Clone(m.Writers), m.Writers[0])
+			f.Tables["catalog.products"] = m
+		}, [][]string{{"writers[catalog/stock]", "khai lặp"}}},
+		{"DO/reader-sai-trung-owner-lap", func(f *fileSoHuu) {
+			m := f.Tables["catalog.products"]
+			m.Readers = []string{"trading/cart", "trading/cart", "catalog/product", "gio/cart"}
+			f.Tables["catalog.products"] = m
+		}, [][]string{
+			{"readers[trading/cart]", "khai lặp"},
+			{"readers[catalog/product]", "trùng owner"},
+			{"readers[gio/cart]", "ADR-004 §4"},
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.ten, func(t *testing.T) {
+			s, f := napTongHop(t)
+			c.sua(f)
+			khopLoi(t, kiemThamChieuModule(s, f), c.muon)
+		})
+	}
+}
+
+func TestOwnership_TongHop_C_QueryChiGhiBangDuocPhep(t *testing.T) {
+	cases := []struct {
+		ten   string
+		files map[string]string
+		muon  [][]string
+	}{
+		{"XANH/chu-ghi-bang-cua-minh", map[string]string{
+			"catalog/product.sql": "-- name: DoiTen :exec\nUPDATE catalog.products SET name = $1 WHERE id = $2;\n" +
+				"-- name: Xoa :exec\nDELETE FROM catalog.products WHERE id = $1;",
+			"catalog/stock_reserve.sql": "UPDATE ONLY catalog.inventories SET total_stock = total_stock - @qty WHERE id = @id;",
+		}, nil},
+		{"XANH/writer-dung-thao-tac-dung-cot", map[string]string{
+			"catalog/stock_sold.sql":        "UPDATE catalog.products SET sold_count = sold_count + sqlc.arg(qty), updated_at = now() WHERE id = sqlc.arg(id);",
+			"catalog/product_inventory.sql": "INSERT INTO catalog.inventories (id, total_stock) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING;",
+			"flashsale/flashsale_order.sql": "UPDATE catalog.inventories AS i SET flash_sale_sold = i.flash_sale_sold + 1 WHERE i.id = $1 RETURNING i.id;",
+		}, nil},
+		{"XANH/ghi-partition-con-tinh-la-bang-goc", map[string]string{
+			"search/search_log.sql": "INSERT INTO search.search_log_2026_05 (id, created_at) VALUES ($1, $2);\nDELETE FROM search.search_log_2026_07;",
+		}, nil},
+		{"XANH/doc-co-khoa-dong-khong-phai-ghi", map[string]string{
+			"catalog/review.sql": "-- cross-read: catalog.products (chủ: catalog/product)\n" +
+				"SELECT id FROM catalog.products WHERE id = $1 FOR UPDATE;\n" +
+				"SELECT id FROM catalog.products FOR NO KEY UPDATE SKIP LOCKED;\n" +
+				"SELECT id FROM catalog.products FOR UPDATE OF products NOWAIT;",
+		}, nil},
+		{"XANH/tu-khoa-trong-comment-va-chuoi-khong-tinh", map[string]string{
+			"trading/order.sql": "-- UPDATE catalog.products SET name = 'x'\n" +
+				"/* DELETE FROM catalog.products /* lồng */ INSERT INTO catalog.inventories */\n" +
+				"SELECT 'DELETE FROM catalog.products' AS a, E'it\\'s UPDATE catalog.products SET x' AS b,\n" +
+				"       $$UPDATE catalog.products SET name = 1$$ AS c, $tag$TRUNCATE catalog.inventories$tag$ AS d,\n" +
+				"       \"update\" FROM catalog.products;",
+			"platform/health.sql": "-- name: HealthPing :one\nSELECT 1::int AS ok;",
+		}, nil},
+		{"DO/khong-phai-chu-cung-khong-phai-writer", map[string]string{
+			"trading/order.sql": "UPDATE catalog.products SET name = $1 WHERE id = $2;",
+		}, [][]string{{"db/query/trading/order.sql:1", "trading/order", "UPDATE catalog.products", "chủ là catalog/product", "không có trong writers"}}},
+		{"DO/writer-update-cot-khong-duoc-cap", map[string]string{
+			"catalog/stock.sql": "UPDATE catalog.products\n   SET sold_count = 1,\n       name = 'x'\n WHERE id = $1;",
+		}, [][]string{{"db/query/catalog/stock.sql:1", "cột name", "chỉ cấp cột sold_count, updated_at"}}},
+		{"DO/writer-sai-thao-tac", map[string]string{
+			"catalog/stock.sql": "DELETE FROM catalog.products WHERE id = $1;",
+		}, [][]string{{"catalog/stock", "DELETE catalog.products", "không cấp thao tác delete"}}},
+		{"DO/writer-chi-insert-ma-update", map[string]string{
+			"catalog/product.sql": "UPDATE catalog.inventories SET total_stock = 0;",
+		}, [][]string{{"catalog/product", "UPDATE catalog.inventories", "không cấp thao tác update"}}},
+		{"DO/on-conflict-do-update-la-update", map[string]string{
+			"catalog/product.sql": "INSERT INTO catalog.inventories (id, total_stock) VALUES ($1, $2)\nON CONFLICT (id) DO UPDATE SET total_stock = EXCLUDED.total_stock;",
+		}, [][]string{{"db/query/catalog/product.sql:2", "UPDATE catalog.inventories", "không cấp thao tác update"}}},
+		{"DO/delete-giau-trong-CTE", map[string]string{
+			"catalog/review.sql": "WITH d AS (\n  DELETE FROM catalog.products WHERE id = $1 RETURNING id\n)\nSELECT count(*) FROM d;",
+		}, [][]string{{"db/query/catalog/review.sql:2", "catalog/review", "DELETE catalog.products"}}},
+		{"DO/ten-co-ngoac-kep", map[string]string{
+			"trading/order.sql": `UPDATE "catalog"."products" SET "position" = 1;`,
+		}, [][]string{{"trading/order", "UPDATE catalog.products"}}},
+		{"DO/truncate-nhieu-bang", map[string]string{
+			"trading/order.sql": "TRUNCATE TABLE ONLY catalog.inventories, catalog.products RESTART IDENTITY;",
+		}, [][]string{{"DELETE catalog.inventories", "chủ là catalog/stock"}, {"DELETE catalog.products", "chủ là catalog/product"}}},
+		{"DO/merge-chi-chu-duoc-dung", map[string]string{
+			"flashsale/flashsale.sql": "MERGE INTO catalog.inventories i USING (SELECT $1::uuid AS id) s ON i.id = s.id\n" +
+				"WHEN MATCHED THEN UPDATE SET flash_sale_sold = 1\nWHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);",
+		}, [][]string{{"flashsale", "MERGE catalog.inventories", "chỉ chủ"}}},
+		{"DO/ghi-partition-con-cua-bang-nguoi-khac", map[string]string{
+			"catalog/product.sql": "DELETE FROM search.search_log_2026_07;",
+		}, [][]string{{"search.search_log_2026_07 (partition của search.search_log)", "chủ là search"}}},
+		{"DO/thieu-schema", map[string]string{
+			"catalog/product.sql": "UPDATE products SET name = $1;",
+		}, [][]string{{"UPDATE products", "<schema>.<bảng>"}}},
+		{"DO/bang-khong-co-trong-schema", map[string]string{
+			"catalog/product.sql": "INSERT INTO catalog.khong_ton_tai (id) VALUES (1);",
+		}, [][]string{{"catalog.khong_ton_tai", "không có trong db/schema.sql"}}},
+		{"DO/vi-tri-file-sai", map[string]string{
+			"health.sql":           "SELECT 1;",
+			"catalog/sub/x.sql":    "SELECT 1;",
+			"kho/stock.sql":        "SELECT 1;",
+			"search/log.sql":       "SELECT 1;",
+			"catalog/Product.sql":  "SELECT 1;",
+			"catalog/product_.sql": "SELECT 1;",
+		}, [][]string{
+			{"db/query/health.sql", "sai vị trí"},
+			{"db/query/catalog/sub/x.sql", "sai vị trí"},
+			{"db/query/kho/stock.sql", `"kho"`, "ADR-004 §4"},
+			{"db/query/search/log.sql", "search[_<chủ đề>].sql"},
+			{"db/query/catalog/Product.sql", "tên package Go"},
+			{"db/query/catalog/product_.sql", "chủ đề rỗng"},
+		}},
+		{"DO/is-distinct-from-dung-SET-stop", map[string]string{
+			"catalog/stock.sql": "UPDATE catalog.products SET sold_count = CASE WHEN $1::int IS DISTINCT FROM sold_count THEN 1 ELSE 0 END, name = 'x' WHERE id = $2;",
+		}, [][]string{{"catalog/stock", "UPDATE catalog.products cột name", "chỉ cấp cột sold_count, updated_at"}}},
+		{"XANH/is-distinct-from-chi-cap-cot-duoc", map[string]string{
+			"catalog/stock.sql": "UPDATE catalog.products SET sold_count = CASE WHEN $1::int IS DISTINCT FROM sold_count THEN 1 ELSE 0 END WHERE id = $2;",
+		}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.ten, func(t *testing.T) {
+			s, f := napTongHop(t)
+			khopLoi(t, kiemQueryGhi(s, f, c.files), c.muon)
+		})
+	}
+}
+
+func TestOwnership_NapYAML_TuChoiSaiDang(t *testing.T) {
+	cases := map[string]string{
+		"khoa-go-sai":       "tables:\n  catalog.products:\n    owner: catalog/product\n    writer:\n      - module: catalog/stock\n",
+		"bang-khai-hai-lan": "tables:\n  catalog.products:\n    owner: catalog/product\n  catalog.products:\n    owner: catalog/stock\n",
+		"rong":              "tables: {}\n",
+	}
+	for _, ten := range slices.Sorted(maps.Keys(cases)) {
+		t.Run("DO/"+ten, func(t *testing.T) {
+			if _, err := napSoHuu([]byte(cases[ten])); err == nil {
+				t.Errorf("mong lỗi khi nạp yaml %q, nhưng nạp thành công", ten)
+			} else {
+				t.Logf("lỗi đúng như mong: %v", err)
+			}
+		})
+	}
+}
+
+// ─── Quét câu ghi trong SQL ─────────────────────────────────────────────────
+//
+// Đây là lexer tối thiểu, không phải parser SQL đầy đủ. Nó bỏ comment (kể cả
+// /* */ lồng nhau), chuỗi '...', E'...', $tag$...$tag$ và tên trong ngoặc kép,
+// để từ khoá nằm trong đó không bị tính. Sau đó nó tìm đích của
+// INSERT INTO / UPDATE / DELETE FROM / TRUNCATE / MERGE INTO ở MỌI vị trí
+// trong câu, nên câu ghi giấu trong CTE vẫn bị bắt.
+
+type thaoTacGhi struct {
+	op       string // insert | update | delete | merge
+	bang     string // tên đã chuẩn hoá; rỗng nếu không đọc được
+	coSchema bool
+	cot      []string // chỉ với update: các cột trong SET
+	dong     int
+}
+
+type tokenSQL struct {
+	s    string // ident: nguyên văn; tên trong ngoặc kép: đã bỏ ngoặc
+	loai byte   // 'i' ident, 'q' tên trong ngoặc kép, 'p' dấu câu/khác
+	dong int
+}
+
+func laDauTen(c byte) bool {
+	return c == '_' || c >= 0x80 || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+}
+func laTen(c byte) bool { return laDauTen(c) || ('0' <= c && c <= '9') || c == '$' }
+
+var reDollarTag = regexp.MustCompile(`^\$(?:[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)?\$`)
+
+func tachToken(sql string) []tokenSQL {
+	var ts []tokenSQL
+	dong, n := 1, len(sql)
+	for i := 0; i < n; {
+		c := sql[i]
+		switch {
+		case c == '\n':
+			dong++
+			i++
+		case c == ' ' || c == '\t' || c == '\r':
+			i++
+		case c == '-' && i+1 < n && sql[i+1] == '-':
+			for i < n && sql[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < n && sql[i+1] == '*':
+			sau := 1
+			for i += 2; i < n && sau > 0; {
+				switch {
+				case strings.HasPrefix(sql[i:], "/*"):
+					sau++
+					i += 2
+				case strings.HasPrefix(sql[i:], "*/"):
+					sau--
+					i += 2
+				default:
+					if sql[i] == '\n' {
+						dong++
+					}
+					i++
+				}
+			}
+		case c == '\'':
+			// E'...' cho phép thoát bằng \; chuỗi thường thoát bằng ''.
+			gach := i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e') && (i < 2 || !laTen(sql[i-2]))
+			batDau := dong
+			for i++; i < n; i++ {
+				if sql[i] == '\n' {
+					dong++
+				}
+				if gach && sql[i] == '\\' {
+					i++
+					continue
+				}
+				if sql[i] == '\'' {
+					if i+1 < n && sql[i+1] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+			}
+			i++
+			ts = append(ts, tokenSQL{"''", 'p', batDau})
+		case c == '"':
+			var b strings.Builder
+			batDau := dong
+			for i++; i < n; i++ {
+				if sql[i] == '"' {
+					if i+1 < n && sql[i+1] == '"' {
+						b.WriteByte('"')
+						i++
+						continue
+					}
+					break
+				}
+				if sql[i] == '\n' {
+					dong++
+				}
+				b.WriteByte(sql[i])
+			}
+			i++
+			ts = append(ts, tokenSQL{b.String(), 'q', batDau})
+		case c == '$' && reDollarTag.MatchString(sql[i:]):
+			tag := reDollarTag.FindString(sql[i:])
+			than := sql[i+len(tag):]
+			ket := strings.Index(than, tag)
+			if ket < 0 {
+				ket = len(than)
+			}
+			ts = append(ts, tokenSQL{"$$", 'p', dong})
+			dong += strings.Count(than[:ket], "\n")
+			i += len(tag) + ket + len(tag)
+		case laDauTen(c):
+			j := i
+			for j < n && laTen(sql[j]) {
+				j++
+			}
+			ts = append(ts, tokenSQL{sql[i:j], 'i', dong})
+			i = j
+		default:
+			ts = append(ts, tokenSQL{string(c), 'p', dong})
+			i++
+		}
+	}
+	return ts
+}
+
+// kwAt: từ khoá viết hoa tại vị trí j (chỉ với ident không trong ngoặc kép), "" nếu không phải.
+func kwAt(ts []tokenSQL, j int) string {
+	if j < 0 || j >= len(ts) || ts[j].loai != 'i' {
+		return ""
+	}
+	return strings.ToUpper(ts[j].s)
+}
+
+func laDau(ts []tokenSQL, j int, s string) bool {
+	return j >= 0 && j < len(ts) && ts[j].loai == 'p' && ts[j].s == s
+}
+
+func chuanToken(t tokenSQL) string {
+	if t.loai == 'q' {
+		return t.s
+	}
+	return strings.ToLower(t.s)
+}
+
+// docTenBang đọc tên bảng tại j: `a` hoặc `a.b` (từng phần có thể trong ngoặc kép).
+func docTenBang(ts []tokenSQL, j int) (ten string, coSchema bool, sau int) {
+	laTenTok := func(k int) bool { return k < len(ts) && (ts[k].loai == 'i' || ts[k].loai == 'q') }
+	if !laTenTok(j) {
+		return "", false, j
+	}
+	if laDau(ts, j+1, ".") && laTenTok(j+2) {
+		return chuanToken(ts[j]) + "." + chuanToken(ts[j+2]), true, j + 3
+	}
+	return chuanToken(ts[j]), false, j + 1
+}
+
+// docCotSet đọc tên cột trong `SET a = ..., (b, c) = ...` bắt đầu tại token
+// SET ở vị trí k. Dừng ở FROM/WHERE/RETURNING cùng cấp ngoặc, hoặc ở ngoặc
+// đóng của câu con (CTE). Không dừng ở FROM nếu trước là DISTINCT (IS [NOT] DISTINCT FROM).
+func docCotSet(ts []tokenSQL, k int) []string {
+	if kwAt(ts, k) != "SET" {
+		return nil
+	}
+	var cot []string
+	sau, choCot := 0, true
+	for q := k + 1; q < len(ts); q++ {
+		t := ts[q]
+		if t.loai == 'p' {
+			switch t.s {
+			case "(":
+				if sau == 0 && choCot { // (a, b) = (...)
+					for q++; q < len(ts) && !laDau(ts, q, ")"); q++ {
+						if ts[q].loai != 'p' {
+							cot = append(cot, chuanToken(ts[q]))
+						}
+					}
+					choCot = false
+					continue
+				}
+				sau++
+			case "[":
+				sau++
+			case ")", "]":
+				if sau == 0 {
+					return cot
+				}
+				sau--
+			case ",":
+				if sau == 0 {
+					choCot = true
+				}
+			}
+			continue
+		}
+		if sau > 0 {
+			continue
+		}
+		switch kwAt(ts, q) {
+		case "FROM":
+			// Không dừng nếu trước là DISTINCT (IS [NOT] DISTINCT FROM)
+			if kwAt(ts, q-1) != "DISTINCT" {
+				return cot
+			}
+		case "WHERE", "RETURNING":
+			return cot
+		}
+		if choCot {
+			cot = append(cot, chuanToken(t))
+			choCot = false
+		}
+	}
+	return cot
+}
+
+// Từ đứng ngay trước UPDATE/DELETE mà không phải câu ghi:
+// SELECT ... FOR [NO KEY] UPDATE, ON CONFLICT DO UPDATE (xử lý riêng),
+// ON UPDATE/DELETE, trigger BEFORE/AFTER/INSTEAD OF, OR, và nhánh THEN của
+// MERGE (MERGE đã bị tính riêng).
+var khongPhaiGhi = map[string]bool{"FOR": true, "KEY": true, "DO": true, "ON": true, "BEFORE": true, "AFTER": true, "OR": true, "OF": true, "THEN": true}
+
+func timThaoTacGhi(sql string) []thaoTacGhi {
+	ts := tachToken(sql)
+	var kq []thaoTacGhi
+	batDau := 0
+	for i := 0; i <= len(ts); i++ {
+		if i == len(ts) || laDau(ts, i, ";") {
+			kq = append(kq, quetCauLenh(ts[batDau:i])...)
+			batDau = i + 1
+		}
+	}
+	return kq
+}
+
+func quetCauLenh(ts []tokenSQL) []thaoTacGhi {
+	var kq []thaoTacGhi
+	insertCuoi := -1
+	them := func(op string, j, dong int) int {
+		ten, coSchema, sau := docTenBang(ts, j)
+		kq = append(kq, thaoTacGhi{op: op, bang: ten, coSchema: coSchema, dong: dong})
+		return sau
+	}
+	for i := range ts {
+		truoc := kwAt(ts, i-1)
+		switch kwAt(ts, i) {
+		case "INSERT":
+			if kwAt(ts, i+1) == "INTO" && truoc != "THEN" {
+				them("insert", i+2, ts[i].dong)
+				insertCuoi = len(kq) - 1
+			}
+		case "UPDATE":
+			if truoc == "DO" && insertCuoi >= 0 { // INSERT ... ON CONFLICT ... DO UPDATE SET
+				g := kq[insertCuoi]
+				kq = append(kq, thaoTacGhi{op: "update", bang: g.bang, coSchema: g.coSchema, cot: docCotSet(ts, i+1), dong: ts[i].dong})
+				continue
+			}
+			if khongPhaiGhi[truoc] {
+				continue
+			}
+			j := i + 1
+			if kwAt(ts, j) == "ONLY" {
+				j++
+			}
+			sau := them("update", j, ts[i].dong)
+			// SET nằm sau tên bảng, có thể cách bởi `*`, `AS`, alias.
+			for q := sau; q < len(ts) && q <= sau+3; q++ {
+				if kwAt(ts, q) == "SET" {
+					kq[len(kq)-1].cot = docCotSet(ts, q)
+					break
+				}
+			}
+		case "DELETE":
+			if kwAt(ts, i+1) == "FROM" && !khongPhaiGhi[truoc] {
+				j := i + 2
+				if kwAt(ts, j) == "ONLY" {
+					j++
+				}
+				them("delete", j, ts[i].dong)
+			}
+		case "TRUNCATE":
+			j := i + 1
+			if kwAt(ts, j) == "TABLE" {
+				j++
+			}
+			for {
+				if kwAt(ts, j) == "ONLY" {
+					j++
+				}
+				sau := them("delete", j, ts[i].dong)
+				if laDau(ts, sau, "*") {
+					sau++
+				}
+				if !laDau(ts, sau, ",") {
+					break
+				}
+				j = sau + 1
+			}
+		case "MERGE":
+			if kwAt(ts, i+1) == "INTO" {
+				them("merge", i+2, ts[i].dong)
+			}
+		}
+	}
+	return kq
+}

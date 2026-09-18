@@ -1,0 +1,46 @@
+# .github/CODEOWNERS — ADR-004 §3: giao việc theo thư mục.
+#
+# Dự án hiện một người, nên mọi dòng cùng một handle. Giá trị của file là
+# RANH GIỚI sở hữu: khi có đội, chỉ cần đổi handle theo từng dòng. Dòng sau
+# thắng dòng trước (quy tắc của GitHub).
+*                               @duongbui234
+
+# Hạ tầng dùng chung — thay đổi ảnh hưởng mọi context.
+/internal/platform/             @duongbui234
+/cmd/                           @duongbui234
+/.github/                       @duongbui234
+/Makefile                       @duongbui234
+/sqlc.yaml                      @duongbui234
+/scripts/                       @duongbui234
+
+# Luật kiến trúc — đổi = đổi ADR-004; luôn cần người giữ kiến trúc duyệt.
+/test/arch/policy_test.go       @duongbui234
+/db/ownership.yaml              @duongbui234
+/docs/adr/                      @duongbui234
+
+# Hợp đồng với NestJS/frontend (đóng băng).
+/test/golden/                   @duongbui234
+/test/contract/                 @duongbui234
+/routes.yaml                    @duongbui234
+/db/schema.sql                  @duongbui234
+
+# Bounded context (ADR-004 §4) — mỗi dòng là một đội tương lai; code sqlc và
+# query của context đi cùng context.
+/internal/iam/                  @duongbui234
+/db/query/iam/                  @duongbui234
+/internal/catalog/              @duongbui234
+/db/query/catalog/              @duongbui234
+/internal/marketing/            @duongbui234
+/db/query/marketing/            @duongbui234
+/internal/trading/              @duongbui234
+/db/query/trading/              @duongbui234
+/internal/flashsale/            @duongbui234
+/db/query/flashsale/            @duongbui234
+/internal/search/               @duongbui234
+/db/query/search/               @duongbui234
+/internal/notification/         @duongbui234
+/db/query/notification/         @duongbui234
+/internal/featureflag/          @duongbui234
+/db/query/featureflag/          @duongbui234
+/internal/upload/               @duongbui234
+/internal/events/               @duongbui234

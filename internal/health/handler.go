@@ -7,14 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	goredis "github.com/redis/go-redis/v9"
-
-	db "github.com/ddevtk/flash-sale-golang/db/gen"
-	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
-	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
-	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 )
 
 // heapThreshold khớp MemoryHealthIndicator.checkHeap('memory_heap', 512MB)
@@ -72,14 +65,6 @@ const noStoreCacheControl = "no-cache, no-store, must-revalidate"
 // setNoStore phải được gọi ở đầu MỌI handler health, trước mọi nhánh return.
 func setNoStore(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", noStoreCacheControl)
-}
-
-type Deps struct {
-	Pool      *pgxpool.Pool
-	Redis     *goredis.Client
-	MQ        *mq.Conn
-	ES        *es.Client
-	Readiness *lifecycle.Readiness
 }
 
 type Handler struct{ d Deps }
@@ -161,76 +146,9 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	// R-34: mỗi check tự dựng ENTRY ĐẦY ĐỦ của nó (không chỉ status/message
-	// chung chung) — differ shadow-mode bắt được Go thiếu field lá
-	// (rabbitmq.connected, elasticsearch.cluster) mà contract test cũ (chỉ so
-	// tập khoá của details) không thấy. Mỗi hàm bên dưới mirror ĐÚNG field mà
-	// NestJS's HealthIndicator tương ứng đưa vào getStatus(key, isUp, data)
-	// — data merge vào entry CẢ KHI up lẫn down, không chỉ khi down.
-	checks := []struct {
-		name string
-		fn   func() map[string]any
-	}{
-		// Gọi qua db.Queries (sqlc) chứ KHÔNG Pool.QueryRow thẳng: db/gen/
-		// health.sql.go's HealthPing trước đây không có call site nào, nên
-		// đường sqlc→pgx CHƯA TỪNG chạy ở runtime. Health check là chỗ rẻ
-		// nhất và sớm nhất để đường đó được thực thi thật mỗi lần probe —
-		// một lỗi trong lớp sinh code (sai kiểu scan, sai sql_package) sẽ lộ
-		// ra ở /health/ready thay vì ở query nghiệp vụ đầu tiên của SP1.
-		{"database", func() map[string]any {
-			if _, err := db.New(h.d.Pool).HealthPing(ctx); err != nil {
-				return map[string]any{"status": "down", "message": err.Error()}
-			}
-			return map[string]any{"status": "up"}
-		}},
-		{"redis", func() map[string]any {
-			if err := h.d.Redis.Ping(ctx).Err(); err != nil {
-				return map[string]any{"status": "down", "message": err.Error()}
-			}
-			return map[string]any{"status": "up"}
-		}},
-		// connected LUÔN xuất hiện (true khi up, false khi down) — khớp
-		// RabbitMqHealthIndicator.isHealthy (rabbitmq.health.ts:18-23):
-		// `getStatus(key, connected, { connected })`, tức data merge vào entry
-		// là {connected} bất kể connected true hay false.
-		{"rabbitmq", func() map[string]any {
-			connected := h.d.MQ.Connected()
-			status := "down"
-			if connected {
-				status = "up"
-			}
-			return map[string]any{"status": status, "connected": connected}
-		}},
-		// ctx luôn mang deadline (WithTimeout ở trên) — ClusterHealth() của
-		// es.Client không tự áp deadline, "không bao giờ treo" của nó phụ
-		// thuộc hoàn toàn vào ctx truyền vào. KHÔNG BAO GIỜ gọi với
-		// context.Background().
-		//
-		// Mirror ElasticsearchHealthIndicator.isHealthy (elasticsearch.
-		// health.ts:16-33) CHÍNH XÁC hai nhánh của nó:
-		//   - request cluster health THÀNH CÔNG (dù màu gì): entry luôn có
-		//     "cluster" (health.status), không có "message" — kể cả khi màu
-		//     là 'red' (down nhưng vẫn có cluster, không phải message).
-		//   - request THẤT BẠI (lỗi mạng/timeout): entry có "message", KHÔNG
-		//     có "cluster" — khác nhánh trên, không gộp chung.
-		// 'green' và 'yellow' đều coi là up (single-node dev luôn 'yellow'
-		// vì không có replica) — khớp `['green','yellow'].includes(status)`.
-		{"elasticsearch", func() map[string]any {
-			cluster, err := h.d.ES.ClusterHealth(ctx)
-			if err != nil {
-				return map[string]any{"status": "down", "message": err.Error()}
-			}
-			status := "down"
-			if cluster == "green" || cluster == "yellow" {
-				status = "up"
-			}
-			return map[string]any{"status": status, "cluster": cluster}
-		}},
-	}
-
 	res := result{Status: "ok", Info: map[string]any{}, Error: map[string]any{}, Details: map[string]any{}}
-	for _, c := range checks {
-		entry := c.fn()
+	for _, c := range readyChecks(h.d) {
+		entry := c.fn(ctx)
 		res.Details[c.name] = entry
 		if entry["status"] == "up" {
 			res.Info[c.name] = entry
