@@ -1,0 +1,201 @@
+# ADR-004: Bố cục thư mục "L2+": bounded context, ranh giới do máy ép
+
+- **Trạng thái:** Đã chốt (2026-09-18)
+- **Người quyết định:** chủ dự án, chọn qua câu hỏi có bảng điểm
+- **Bằng chứng:** vòng đánh giá 10 tác tử. Khảo sát đồ thị 27 module NestJS và quy ước Go; 4 phương án thiết kế cụ thể cho repo này; 3 giám khảo với 3 bộ trọng số; tổng hợp. Báo cáo gốc: `.superpowers/research/2026-09-18-layout-enterprise.md` (không commit).
+- **Thay thế:** cây thư mục ở spec §4.1 và phần wiring ở §4.2. **Giữ nguyên** D3 (idiomatic Go, `handler → service → store`, wiring tường minh) và §7.5 (`pgx.Tx` qua ranh giới).
+
+## 1. Bối cảnh
+
+SP0 đã merge theo layout của spec §4.1: `cmd/` + `internal/platform/*` + dự kiến 27 module xếp phẳng dưới `internal/`. Khi bắt đầu SP1, chủ dự án yêu cầu *"tổ chức cấu trúc thư mục chuẩn enterprise"*. Yêu cầu này **bắt buộc cho mọi package và file mới**.
+
+### "Chuẩn enterprise" trong Go nghĩa là gì
+
+Go **không có** chuẩn "enterprise" chính thức cho cây thư mục.
+
+- **Quy ước chính thức** của Go team (go.dev/doc/modules/layout, CodeReviewComments, blog package-names):
+  - `cmd/<bin>/main.go`, logic server nằm trong `internal/`;
+  - luật `internal/` do compiler ép;
+  - interface khai ở package **dùng**;
+  - tên package ngắn, trùng tên thư mục.
+- **`golang-standards/project-layout`** (`api/ configs/ build/ deployments/ pkg/ tools/`…) *tự ghi* trong README rằng nó "NOT an official standard". Russ Cox (tech lead Go) đã phản đối việc gọi nó là chuẩn. Dùng nó như **bảng gợi ý tên khi đã có file thật**, không phải checklist phải lấp đủ.
+- **Codebase Go lớn**: Grafana, Kubernetes, CockroachDB chủ yếu **đóng gói theo feature**. Mattermost và Gitea chia theo tầng, và phải trả giá bằng package rất lớn.
+
+**Định nghĩa dùng cho repo này.** "Enterprise" gồm 4 điều đo được:
+1. Đúng quy ước chính thức ở trên.
+2. Ranh giới dữ liệu và phụ thuộc **hiện ra trên cây** và **được máy ép** (compiler `internal/` + `test/arch` chạy trong `go test -short`).
+3. Chia được việc: CODEOWNERS theo thư mục; người mới đọc cây là nắm được hệ thống.
+4. Chỉ tạo thư mục khi đã có file thật.
+
+## 2. Phương án đã xét
+
+| Phương án | Ý chính |
+|---|---|
+| L1 feature phẳng | 22 package phẳng dưới `internal/`, mỗi module NestJS một package, sqlc riêng từng module |
+| **L2 bounded context** | Module gom theo vùng nghiệp vụ khớp schema DB: `internal/<ctx>/<module>/`, sqlc riêng từng vùng |
+| L3 hexagonal | `internal/<ctx>/{domain,ports,app,adapters/…}` |
+| L4 theo tầng | `internal/{handler,service,repository,model,dto}/` |
+
+**10 tiêu chí** (0–5):
+- C1: idiom & tooling
+- C2: truy vết về NestJS
+- C3: sở hữu dữ liệu
+- C4: phụ thuộc chéo không vòng import
+- C5: test
+- C6: quy mô đội & luật do máy ép
+- C7: cắt / rollback từng route
+- C8: giá trị học Go
+- C9: số file phải chạm để thêm một endpoint
+- C10: không lật quyết định cũ
+
+| Phương án | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | Idiom | Enterprise | Migration | **TB** |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **L2** | 4.0 | 3.5 | **4.5** | 4.0 | 3.7 | **4.5** | 4.0 | 4.2 | 3.8 | 3.7 | 74.2 | **80.9** | **82.4** | **79.2** |
+| L1 | 4.0 | **4.2** | 2.8 | **4.2** | **4.0** | 3.3 | 4.0 | 4.2 | **4.0** | 3.3 | **79.1** | 72.0 | 77.8 | 76.3 |
+| L3 | 1.7 | 2.0 | 4.0 | 3.2 | 3.7 | 3.0 | 3.2 | 2.0 | 1.3 | 1.0 | 39.7 | 59.0 | 46.5 | 48.4 |
+| L4 | 2.0 | 3.0 | 1.3 | 2.2 | 2.8 | 1.5 | 2.5 | 1.7 | 2.3 | 2.2 | 41.5 | 40.5 | 43.7 | 41.9 |
+
+- Các cột C1–C10 là điểm trung bình của 3 giám khảo.
+- L2 thắng 2/3 giám khảo, và vẫn thắng khi mọi tiêu chí có trọng số bằng nhau (79.7 so với 76.0).
+- **L3 bị loại** vì phải lật D3, và bảo đảm transaction lùi từ kiểm lúc compile (`pgx.Tx`) xuống type assertion lúc runtime.
+- **L4 bị loại** vì xoá ranh giới giữa 27 module: port 1:1 sẽ đụng tên hàng loạt.
+- **L1 là phương án dự phòng.** Nếu ưu tiên "ít nghi lễ" hơn "đội lớn điều hướng được", L1 thắng.
+
+## 3. Quyết định: L2+
+
+L2 làm khung, ghép thêm các ý tốt từ phương án khác:
+
+1. **`internal/<ctx>/` chỉ là thư mục gom nhóm, không chứa file `.go`**, giống `internal/platform` hôm nay. Không có facade theo context. Wiring nằm ở `cmd/api/wire_<ctx>.go`.
+2. **`internal/platform/` là hạ tầng, KHÔNG có route HTTP.** Có route thì đó là module, không phải platform (feature-flags → `internal/featureflag`, upload → `internal/upload`).
+3. **Phụ thuộc chéo module khai bằng interface nhỏ, không export, ở phía dùng.** Constructor trả kiểu concrete.
+4. **Mount route bằng đường dẫn đầy đủ.** Không bao giờ `r.Route("<tiền tố>")` trên tiền tố mà module khác cũng dùng. Đã tái hiện: hai module cùng `r.Route("/shops")` làm chi v5 panic `attempting to Mount() a handler on an existing path, '/shops'`. Tiền tố `/products` được product, review và product-image dùng chung; `/shops` được shop và voucher dùng chung.
+5. **`cmd/api/router_test.go`:** `chi.Walk` phải thấy mọi rule `shadow`/`go` trong `routes.yaml`, và mọi route không nằm trong danh sách public phải trả 401 khi thiếu token.
+6. **`internal/events/` là package lá**, gồm exchange, routing key và payload, mỗi context phát sự kiện có một file. Chỉ tạo khi có producer đầu tiên.
+7. **Allowlist cạnh phụ thuộc ở mức module**, áp cả cho cạnh bên trong một context.
+8. **`db/ownership.yaml`:** chủ của từng bảng ở mức module, ngoại lệ ghi tới mức cột, `readers` cho đọc chéo. Test đỏ khi có bảng không chủ.
+9. **Luật mức file:** `handler*.go` không import `*db` hay pgx; squirrel và SQL dựng bằng `fmt.Sprintf` chỉ được có trong `store_dynamic.go` (§7.6).
+10. **Cổng drift dùng `git status --porcelain`**, vì `git diff` bỏ qua file sinh mới chưa được track. Chạy lại bằng chứng "migration giả thì gate phải đỏ" trên đường dẫn mới.
+11. **`spike/` là Go module riêng**, để ra khỏi `./...`: `go test ./...` và `go vet ./...` không còn compile code throwaway.
+12. **Không tạo thư mục rỗng** cho đủ bộ golang-standards. `routes.yaml` và `sqlc.yaml` giữ ở gốc. `configs/`, `api/`, `build/`, `deployments/` chỉ tạo khi có file thật.
+
+## 4. Cây thư mục
+
+★ = có module của SP1.
+
+```
+flash-sale-golang/
+├── .github/{CODEOWNERS, workflows/ci.yml}
+├── cmd/
+│   ├── api/{main.go, wire.go, wire_<ctx>.go, router_test.go}
+│   └── shadowproxy/main.go
+├── internal/
+│   ├── events/                    package lá (tạo khi có producer đầu tiên, SP3/SP4)
+│   ├── health/  proxy/            SP0, giữ nguyên
+│   ├── platform/                  TẦNG 0: không import context nào, không có route HTTP
+│   │   ├── authn/ clock/ config/ es/ httpx/ lifecycle/ log/ middleware/ mq/ obs/ pg/ redis/   (SP0)
+│   │   ├── platformdb/            ← db/gen (sqlc, package platformdb)
+│   │   └── ratelimit/ pagination/ … (tạo khi cần, SP1+)
+│   ├── iam/{internal/iamdb, auth, rbac, sellerapp}                                   SP2–SP3
+│   ├── catalog/                   schema catalog
+│   │   ├── internal/catalogdb/    sqlc riêng vùng
+│   │   ├── category/ ★ shop/ ★ product/ ★ productview/ ★ review/ ★
+│   │   └── productimage/ stock/
+│   ├── marketing/{internal/marketingdb, voucher}                                     SP3
+│   ├── trading/{internal/tradingdb, cart, checkout, order, payment, refund, saga}     SP4
+│   ├── flashsale/                 SP5 (context một module)
+│   ├── search/ ★                  schema search (context một module)
+│   ├── notification/  featureflag/  upload/                                          SP3–SP6
+├── db/
+│   ├── schema.sql                 (tự đủ từ R-42, PR #2)
+│   ├── ownership.yaml
+│   └── query/<ctx>/<module>[_<chủ đề>].sql
+├── test/{arch, contract, golden, integration, shadow}/
+├── scripts/  docs/
+├── spike/                         Go module riêng; xoá sau SP6
+└── go.mod go.sum Makefile routes.yaml sqlc.yaml .env.example
+```
+
+**Ánh xạ 27 module NestJS → Go**
+
+| NestJS | Go | SP |
+|---|---|---|
+| category, shop, product, product-view, review | `catalog/{category,shop,product,productview,review}` | 1 (đọc), 3 (ghi) |
+| search | `search` | 1 |
+| auth · authz | `iam/auth` · `platform/authz` (cơ chế) + `iam/rbac` (dữ liệu) | 2 |
+| seller-application · product-image · voucher · upload · admin, feature-flags · idempotency | `iam/sellerapp` · `catalog/productimage` · `marketing/voucher` · `upload` · `featureflag` · `platform/idempotency` | 3 |
+| cart, checkout, order, payment, refund, saga · stock · outbox · jobs · messaging | `trading/*` · `catalog/stock` · `platform/outbox` · `platform/jobs` · `platform/{mq,inbox}` | 4 |
+| flash-sale | `flashsale` | 5 |
+| notification | `notification` | 6 |
+
+**DAG giữa các context.** Mũi tên đọc là "được phép import".
+
+```
+flashsale ──► trading ──► marketing/voucher
+   │  │          │
+   │  └──────────┴──► catalog/stock        iam/sellerapp ──► catalog/shop
+   └──► featureflag                        search ──► catalog/productview
+mọi context ──► platform, events       platform ──► events (chỉ vậy)
+```
+
+Đọc chéo schema được làm bằng **SQL trong file `.sql` của bên đọc**, kèm header `-- cross-read`, chứ **không** bằng import. Ví dụ review kiểm "đã mua" đọc `trading.orders`. Nếu biến chỗ này thành import thì DAG bị phá.
+
+## 5. Luật đặt file
+
+**Tên package** viết chữ thường, không gạch ngang, trùng tên thư mục. Đổi tên từ NestJS: `flash-sale→flashsale`, `product-view→productview`, `product-image→productimage`, `seller-application→sellerapp`, `feature-flags→featureflag`.
+
+| Loại | Đặt ở |
+|---|---|
+| `main` của binary | `cmd/<bin>/main.go`, chỉ boot và lifecycle |
+| Wiring | `cmd/api/wire.go`, `cmd/api/wire_<ctx>.go` |
+| Module NestJS `X` | `internal/<ctx>/<x>/`; context chỉ có một module thì `internal/<x>/` |
+| Đăng ký route + guard | `module.go` → `Mount(r)` bằng **đường dẫn đầy đủ** |
+| Controller chính / phụ | `handler.go` / `handler_<tên>.go` |
+| Nghiệp vụ, ranh giới tx | `service.go` / `service_<tên>.go`. Method tham gia tx của bên gọi nhận `pgx.Tx` và có hậu tố `Tx` |
+| Query tĩnh | `db/query/<ctx>/<module>[_<chủ đề>].sql` |
+| Code sqlc sinh | `internal/<ctx>/internal/<ctx>db/` · `internal/platform/platformdb/`. Không sửa tay |
+| Bọc sqlc / pgx + squirrel viết tay | `store.go` / `store_dynamic.go`, chỉ khi gặp một trong 4 điều kiện §7.1 |
+| Đọc bảng của module khác | File `.sql` của bên đọc, header `-- cross-read: <schema.table> (chủ: <ctx>/<m>)`, khai `readers` trong `db/ownership.yaml` |
+| DTO JSON | `dto.go` |
+| Interface cho dependency | Package **dùng**, không export, nhỏ |
+| Consumer RabbitMQ / job nghiệp vụ | `consumer.go` / `jobs.go` của module xử lý |
+| Exchange, routing key, payload | `internal/events/<ctx phát>.go` |
+| Cơ chế dùng chung không có route | `internal/platform/<tên>/` |
+| Unit test | `*_test.go` cạnh code |
+| Integration mức store | `<module>/store_integration_test.go` |
+| Integration xuyên context / hạ tầng | `test/integration/` |
+| Golden / contract / kiến trúc | `test/golden/` / `test/contract/` / `test/arch/` |
+| Code throwaway | `spike/` (Go module riêng) |
+| Config vận hành, Dockerfile | Gốc repo, cho tới khi có ≥2 file cùng loại |
+
+**Luật phụ thuộc** (máy ép):
+1. `platform` không import context nào.
+2. `<ctx>db` chỉ context đó import được (luật `internal/`, compiler ép).
+3. Import chéo module phải có trong allowlist; import chéo context phải theo DAG.
+4. `events` là lá.
+5. Handler không chạm DB.
+6. squirrel và SQL dựng bằng `fmt.Sprintf` chỉ được có trong `store_dynamic.go`.
+7. Chỉ `platform/clock` gọi `time.Now()` (đã có `scripts/lint-no-time-now.sh`).
+
+Luật 2 do compiler ép. Các luật còn lại do `test/arch` ép, chạy trong `go test ./... -short`, tức là cả trên CI job `unit`.
+
+## 6. Hệ quả và rủi ro
+
+- **Khoảng cách L2 và L1 hẹp** (79.2 so với 76.3), và phụ thuộc trọng số. Nếu thực tế cho thấy nghi lễ quá nặng thì L1 là đường lùi, với chi phí di chuyển thấp.
+- **Context chỉ khớp schema một phần.** Schema `platform` chia cho platform, notification và featureflag; `marketing` chia cho voucher và flashsale. Vì vậy `ownership.yaml` phải theo **từng bảng**, không chỉ theo schema.
+- **Đọc chéo schema là khớp nối ngầm** (ít nhất 9 chỗ). Test chỉ ép được phía **ghi**; phía đọc giữ trật tự bằng header và `readers`.
+- **Dùng chung `pgx.Tx` xuyên context** nghĩa là đây là modular monolith, không phải bounded context tự trị kiểu DDD. Tách thành service riêng về sau sẽ phải thiết kế lại thành saga.
+- **Enum bị nhân bản** khi hai package sqlc cùng đọc một kiểu. Phải dùng kỷ luật ép `::text` khi đọc chéo.
+- **`GET /health/`:** giữ `r.Route("/health")` như hiện tại cho tới khi xong P5 (trailing slash).
+- **Flash-sale ghi `catalog.inventories` ở 6 chỗ.** API của `catalog/stock` phải phủ đủ cả 6 chỗ trước SP5.
+
+## 7. Triển khai
+
+Một PR "bố cục" **trước dòng code SP1 đầu tiên**. Đây là lúc rẻ nhất, vì SP0 chưa có module domain nào:
+
+- `git mv db/gen internal/platform/platformdb`; `db/query/health.sql` → `db/query/platform/`; `sqlc.yaml` chuyển sang nhiều package, 4 override đưa lên cấp gốc.
+- Code SP0 phải chạm 3 file: import ở `internal/health/handler.go`, tách `buildRouter` ra `cmd/api/wire.go`, và một comment ở `enum_drift_test.go`.
+- Các file mới: `spike/go.mod`, `test/arch/*`, `db/ownership.yaml`, `.github/CODEOWNERS`, `cmd/api/router_test.go`.
+- `Makefile` và `ci.yml`: cổng drift chuyển sang `git status --porcelain`. **Sửa luôn lỗi gofmt vô hiệu trong `make lint`**: `(! read)` dưới dash luôn exit 0; CI không bị vì chạy bash.
+- Spec §4.1/§4.2 trỏ về ADR này. Chạy lại bằng chứng ADR-002 trên đường dẫn mới.
+
+Kế hoạch chi tiết (TDD, từng bước) sẽ được viết vào `docs/superpowers/plans/` sau khi ADR này được duyệt.
