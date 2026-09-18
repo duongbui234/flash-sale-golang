@@ -227,7 +227,7 @@ Mỗi pattern `awk` lọc bỏ khỏi `db/schema.sql`, kèm lý do:
 | `OWNER TO ` | `ALTER ... OWNER TO root` — phân quyền sở hữu, không ảnh hưởng kiểu dữ liệu hay cấu trúc bảng mà sqlc cần. |
 | `^GRANT ` | Phân quyền, không ảnh hưởng kiểu dữ liệu. |
 | `^REVOKE ` | Phân quyền, không ảnh hưởng kiểu dữ liệu (thực tế lần chạy này raw dump không có dòng nào khớp — xem "Khoảng trống đã biết" — pattern giữ làm phòng thủ). |
-| `^\\restrict ` | Meta-command `psql` do `pg_dump` 16.15+ tự chèn (hardening), theo sau là token random mỗi lần chạy — giữ lại phá tính deterministic của snapshot (phát hiện thực nghiệm, xem Bằng chứng). |
+| `^\\restrict ` | Meta-command `psql` do `pg_dump` 16.10+ tự chèn (hardening), theo sau là token random mỗi lần chạy — giữ lại phá tính deterministic của snapshot (phát hiện thực nghiệm, xem Bằng chứng). |
 | `^\\unrestrict ` | Cùng lý do — dòng đóng cặp với `\restrict`, cùng token random. |
 
 **Kết quả parser sqlc: PASS ngay lần đầu, không cần stub.**
@@ -427,12 +427,13 @@ về và gate **đỏ giả** dù schema không đổi.
   - pin `PG_IMAGE=postgres:16.15`, cùng lập luận R-24 pin sqlc (`postgres:16.15`
     trùng image ID `f1c3376c…` với `postgres:16` đang có ở local, nên output
     không đổi);
-  - thêm `-n public -e unaccent -T public._prisma_migrations`;
+  - thêm `-n public -e unaccent -T public._prisma_migrations` (sau review:
+    `-e '*'` và bước tự kiểm extension, xem mục review bên dưới);
   - awk bỏ `-- Dumped from/by … version` và `CREATE SCHEMA public;`.
 - CI `integration`: nạp `db/schema.sql` bằng `psql -v ON_ERROR_STOP=1`, bỏ
   checkout NestJS, pnpm và Prisma; service pin `postgres:16.15`.
 - `test/integration/schema_snapshot_test.go`: 2 test tĩnh (chạy cả `-short`)
-  và 1 test nạp vào database trắng.
+  và 1 test nạp vào database trắng (sau review: thêm 2 test).
 
 ### RED — trước khi sửa script
 
@@ -486,15 +487,64 @@ Sinh lại từ repo NestJS thật (không có migration giả):
 
 Tổng duyệt job `integration` ở local: container `postgres:16.15` trắng, chạy
 đúng lệnh nạp của CI (`psql exit=0`), rồi `go test ./test/integration/...`
-với bộ biến môi trường của CI. Kết quả: 10 PASS, 1 SKIP (test xuyên backend
-cần NestJS chạy, tự skip như thiết kế). `TestPgBouncer_SelfTestPass` qua
+với bộ biến môi trường của CI. Kết quả: 10 test, 9 PASS và 1 SKIP (test
+xuyên backend cần NestJS chạy, tự skip như thiết kế). Bản đầu của ADR này ghi
+nhầm "10 PASS"; review đã bắt được. `TestPgBouncer_SelfTestPass` qua
 nghĩa là đủ 21 enum mà `pg.New` nạp lúc kết nối đều có trong file.
 
 ### Hệ quả
 
 - Job `integration` không còn cần repo NestJS; chỉ `schema-drift` cần.
-- DB dựng từ `db/schema.sql` **không có GRANT/REVOKE** (awk lọc bỏ), ví dụ
-  `REVOKE UPDATE, DELETE ON catalog.inventory_ledger`. Hiện chưa test nào dựa
-  vào chúng. Test nào cần thì phải chạy trên DB replay migrations.
+- So với DB replay migrations, DB dựng từ `db/schema.sql` **thiếu dữ liệu
+  seed** mà migration chèn vào (row system user `iam.users`
+  `00000000-0000-0000-0000-000000000000`, từ migration `phase_14_system_user`;
+  `pg_dump -s` không dump data) và **thiếu bảng `_prisma_migrations`**. Test
+  nào cần system user thì phải tự tạo nó.
+- DB đó **không** thiếu GRANT/REVOKE nào: `pg_dump` hiện không sinh dòng nào,
+  vì `REVOKE UPDATE, DELETE ON catalog.inventory_ledger FROM PUBLIC` là no-op
+  (PUBLIC vốn không có các quyền đó; ACL thực tế của hai DB như nhau). Bản đầu
+  của ADR này ghi sai điều ngược lại. Rủi ro thật nằm ở tương lai, với một
+  GRANT/REVOKE **có hiệu lực**: lần đầu tiên trên một object để lại header
+  `-- Name: …; Type: ACL` (awk không lọc header), nên gate đỏ nhưng diff không
+  cho biết quyền gì; mọi thay đổi quyền sau đó trên object đó thì gate mù.
+- **Gate không thấy phiên bản extension.** pg_dump không bao giờ in `VERSION`
+  (chỉ in khi `--binary-upgrade`), nên `CREATE EXTENSION pg_trgm VERSION '1.3'`
+  và `ALTER EXTENSION … UPDATE` không đổi byte nào. DB nạp từ file luôn có bản
+  mặc định của image. Đây là giới hạn của pg_dump, không sửa được bằng script.
 - Nâng Postgres: đổi `PG_IMAGE` và image service CI **cùng lúc** với một
   commit sinh lại `db/schema.sql`.
+
+### Review đối nghịch R-42 (2026-09-18)
+
+Có 4 góc nhìn (job CI, toàn vẹn gate, chất lượng test, độ đúng của tài liệu),
+ra 12 phát hiện. Mỗi phát hiện được 2 người kiểm chứng độc lập tìm cách bác
+bỏ. Không có phát hiện critical. Xử lý:
+
+| Phát hiện | Xử lý | Bằng chứng |
+|---|---|---|
+| `-e unaccent` là **allowlist** (có `-n` thì pg_dump chỉ dump extension khớp `-e`). Migration thêm `pg_trgm` không làm file đổi byte nào: file không còn phản ánh đúng DB, và mất tính tự đủ ngay khi có object dùng tới extension đó | `-e '*'`, cộng **bước tự kiểm** trong script: mọi extension có OID ≥ 16384 (cùng luật "built-in" của pg_dump) trong DB dựng từ migrations phải có `CREATE EXTENSION` trong file, thiếu thì script `exit 1` | **RED:** giữ `-e unaccent`, migration giả `CREATE EXTENSION pg_trgm` → `LỖI: … THIẾU …: pg_trgm`, script exit 1. **GREEN:** `-e '*'` → exit 0, file có `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`, gate thấy +14 −0 (2 câu lệnh: `CREATE EXTENSION` và `COMMENT ON EXTENSION pg_trgm`). Với migration thật: giống từng byte bản đã commit |
+| awk bỏ `SET check_function_bodies = false;`, mà từ R-42 file được **thực thi**. pg_dump xếp hàm trước bảng, nên hàm `LANGUAGE sql` đọc bảng sẽ làm việc nạp đỏ | Nơi nạp tự đặt option: CI dùng `docker exec -e PGOPTIONS='-c check_function_bodies=off'`, test dùng `napSchema` | **RED:** `TestNapSchema_ChapNhanHamThamChieuBangKhaiBaoSau` → `relation "public.t" does not exist`. **GREEN:** PASS. psql thật: không có PGOPTIONS thì `ERROR`, có thì exit 0 |
+| Health check `pg_isready` qua Unix socket báo sẵn sàng cả khi server tạm lúc init đang chạy | `-h 127.0.0.1` ở service CI và ở vòng chờ của script | Tự đo trên `postgres:16.15`: có 2 lần dò socket=0 trong khi TCP=2. Hai người kiểm chứng **bất đồng** về xác suất xảy ra trên runner GitHub (một người tái hiện được khi đĩa chậm; người kia đo 8 run thật, thấy khoảng cách luôn đủ an toàn). Vẫn sửa vì rẻ và đã kiểm chứng |
+| Cờ `-T public._prisma_migrations` không có test bảo vệ | `TestSchemaSQL_KhongChuaSoSachPrisma` | **Mutation:** chèn DDL `_prisma_migrations` vào `db/schema.sql` → FAIL; khôi phục → PASS |
+| Tài liệu sai: "10 PASS"; "mất GRANT/REVOKE"; `\restrict` "từ 16.15"; commit message nói "script exit 1" | Sửa: 9 PASS + 1 SKIP; thứ thật sự mất là dữ liệu seed và `_prisma_migrations`; `\restrict` từ 16.10; chính xác là **gate** exit 1 | Đo lại, grep dump thô: 0 dòng GRANT/REVOKE |
+| Rò database thử khi `go test` bị timeout; kiểm uuid chỉ nhìn nibble version | **Không sửa**: cả 2 người kiểm chứng kết luận không phải lỗi | — |
+
+Tổng duyệt lại job `integration` với lệnh nạp mới: `psql exit=0`, rồi 12
+test, **11 PASS và 1 SKIP**.
+
+### Vòng cố phá các bản sửa (2026-09-18)
+
+Sau khi sửa theo review, 3 tác tử khác cố phá riêng từng bản sửa.
+
+| Kết quả | Xử lý | Bằng chứng |
+|---|---|---|
+| **Phá được bước tự kiểm extension.** Nó so chuỗi con bằng `grep -F`: chỉ cần một comment trong thân hàm chứa `CREATE EXTENSION IF NOT EXISTS pg_trgm ` là bước kiểm tưởng extension đã có | Postgres tự sinh **đúng dòng** mà pg_dump sẽ in (`format` + `quote_ident`, cùng luật quote với `fmtId` của pg_dump), rồi so **khớp cả dòng** (`grep -qxF`) | **RED:** bản sao script bị ép về `-e unaccent`, migration giả `pg_trgm` + hàm plpgsql có comment đó → script **exit 0**, file có 0 dòng `CREATE EXTENSION pg_trgm` thật. **GREEN:** cùng ca đó → exit 1, in đúng dòng còn thiếu |
+| Extension nằm trong schema **không thuộc danh sách `-n`** (ví dụ `CREATE EXTENSION citext SCHEMA extensions`): bước kiểm báo ổn nhưng file nạp lỗi | Bước kiểm thứ hai: schema của mọi extension phải thuộc `SCHEMAS` hoặc `pg_catalog`. `SCHEMAS` là nguồn duy nhất của danh sách `-n` | **RED:** script HEAD → exit 0, rồi nạp file thì lỗi `schema "extensions" does not exist`. **GREEN:** exit 1, `citext (schema extensions)` |
+| Gate không thấy phiên bản extension | Ghi thành giới hạn (mục Hệ quả): pg_dump không in `VERSION` | — |
+| Test loader **xanh giả** khi shell có sẵn `PGOPTIONS='-c check_function_bodies=off'` | Test tự đặt `check_function_bodies = on` trước khi gọi `napSchema` | Mutant bỏ `SET` khỏi `napSchema`, chạy với `PGOPTIONS`: bản test cũ PASS (xanh giả), bản test mới FAIL `relation "public.t" does not exist` |
+| Rò database `schema_selftest_*` khi `go test` bị giết giữa chừng (`-timeout`, Ctrl-C) | Ghi thành giới hạn trong comment, kèm câu lệnh dọn tay. CI không bị vì runner mới mỗi lần | — |
+| Câu chữ: GRANT đầu tiên trên một object để lại header ACL (gate đỏ, không mù); "mọi hàm trước mọi bảng" là nói quá; pg_trgm làm gate thấy +14 dòng chứ không phải 2; test còn lại là bốn chứ không phải ba; sơ đồ spec đặt bước tự kiểm trước bước ghi file | Sửa từng câu | — |
+| **Không phá được:** `PGOPTIONS` qua `docker exec -e` tới đúng phiên psql; YAML và health-cmd hợp lệ (actionlint sạch, cách đặt ngoặc kép giống run thật đã chạy); `SET` áp cho `Exec` sau trên cùng connection; test không phụ thuộc thứ tự (`-shuffle`, `-count=3`); OID 16384 đúng là ngưỡng `g_last_builtin_oid + 1` của pg_dump 16 | — | — |
+
+Sau vòng này, sinh lại từ migration thật vẫn **giống từng byte** bản đã
+commit, qua hai lần chạy.
