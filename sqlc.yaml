@@ -5,10 +5,15 @@ version: "2"
 # mới phải chép lại cả khối, và chỉ cần một bản chép thiếu là package đó có
 # kiểu tiền/uuid khác phần còn lại.
 #
-# Đã kiểm: bỏ khối này đi thì 14 decimal.Decimal + 8 decimal.NullDecimal →
-# pgtype.Numeric, 85 uuid.UUID + 25 *uuid.UUID → pgtype.UUID. sqlc đọc config
-# ở chế độ strict: gõ sai khoá (`overide:`, `golang:`) là `sqlc generate` đỏ,
-# không lặng lẽ bỏ qua.
+# Đã kiểm (với db/gen cũ, sinh đủ mọi bảng): bỏ khối này đi thì 14
+# decimal.Decimal + 8 decimal.NullDecimal → pgtype.Numeric, 85 uuid.UUID + 25
+# *uuid.UUID → pgtype.UUID. sqlc đọc config ở chế độ strict: gõ sai khoá
+# (`overide:`, `golang:`) là `sqlc generate` đỏ, không lặng lẽ bỏ qua.
+#
+# Nay có omit_unused_structs và chỉ `SELECT 1`: bỏ khối này đi thì code sinh
+# KHÔNG đổi. Vì vậy test/arch/codegen_test.go (kiemOverrideSqlc) đọc chính
+# file này và ép: đúng 4 override dưới đây, và không mục `sql:` nào tự khai
+# `overrides` (override theo column ở đó che được override gốc).
 overrides:
   go:
     overrides:
