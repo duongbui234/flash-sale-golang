@@ -39,12 +39,18 @@
 #   - iam/rbac: ADR ghi authz → platform/authz (cơ chế) + iam/rbac (dữ liệu).
 #     Các strategy ownership của authz đọc catalog nên được tính là reader iam/rbac.
 #
-# GIỚI HẠN (do công việc SP1):
-#   - test/arch/ownership_test.go luật (c) ĐỌC từ db/query/*.sql chỉ. SQL
-#     hand-written trong store.go hoặc xây động trong store_dynamic.go không quét.
-#   - Luật (c) DÙNG TÊN FILE để quyết module. Trong 1 context, các module import
-#     `<ctx>db` chung (internal) nên một module CÓ THỂ ĐẶT SQL trong file tên khác.
-#     Luật "module X chỉ gọi query files X" chưa ép. Sẽ thêm khi SP1.
+# ĐỀ ĐẢM BẢO (ACROSS CONTEXTS, compiler-backed):
+#   test/arch/ownership_test.go luật (c) kiểm WRITE GRANT qua context border:
+#   sqlc package `<ctx>db` nằm ở internal/<ctx>/internal/<ctx>db (internal) nên code
+#   ngoài context KHÔNG thể import được. Cross-context write chỉ qua query file ở
+#   db/query/<ctx>/, mà rule (c) kiểm so với yaml (bảng chủ + writers).
+#
+# GIỚI HẠN:
+#   - TRONG 1 CONTEXT: module suy ra từ TÊN FILE. Các module trong context import
+#     `<ctx>db` chung (internal) nên một module CÓ THỂ đặt SQL trong file tên khác
+#     và vượt qua. Ngăn chặn "module X chỉ gọi query files tên X" sẽ thêm khi SP1.
+#   - CHỈ ĐỌC db/query/*.sql: SQL hand-written trong store.go hoặc xây động
+#     trong store_dynamic.go không quét (sẽ thêm khi SP1).
 
 tables:
   # ── catalog ──────────────────────────────────────────────────────────────

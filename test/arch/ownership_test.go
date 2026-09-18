@@ -361,14 +361,20 @@ func kiemThamChieuModule(s *schemaDB, f *fileSoHuu) []string {
 // trong db/query/<ctx>/<module>* và kiểm rằng module chỉ được ghi bảng do module
 // đó sở hữu hoặc bảng có tên module đó trong writers (cột đúng nếu UPDATE).
 //
-// GIỚI HẠN (trong 1 context):
-//   - Luật (c) CHỈ ĐỌC từ file db/query/*.sql. SQL hand-written trong store.go
-//     hoặc xây dựng động trong store_dynamic.go KHÔNG bị quét (sẽ thêm khi SP1).
-//   - Luật (c) ĐỀ DÙNG module lấy từ TÊN FILE duy nhất. Các module trong context
-//     có thể import `<ctx>db` package (internal) chung, nên một module CÓ THỂ ĐặtSQL
+// ĐỀ ĐẢM BẢO (ACROSS CONTEXTS, compiler-backed):
+//   Luật (c) kiểm WRITE GRANT qua context border: sqlc package `<ctx>db` nằm ở
+//   internal/<ctx>/internal/<ctx>db (internal) nên code ngoài context KHÔNG thể
+//   import được. Cross-context write chỉ có thể từ query file ở db/query/<ctx>/,
+//   mà rule (c) kiểm so với db/ownership.yaml (bảng chủ + writers).
+//
+// GIỚI HẠN:
+//   - TRONG 1 CONTEXT: module suy ra từ TÊN FILE duy nhất. Các module trong context
+//     có thể import `<ctx>db` package (internal) chung, nên một module CÓ THỂ đặt SQL
 //     trong file tên theo module khác và vượt qua. Ngăn chặn "module X chỉ gọi các
 //     method từ query files tên X" là công việc bắt buộc khi SP1 thêm queries thật.
-//   - Phía ĐỌC (SELECT) KHÔNG bị ép, xem ADR-004 §6.
+//   - CHỈ ĐỌC db/query/*.sql: SQL hand-written trong store.go hoặc xây dựng động
+//     trong store_dynamic.go KHÔNG bị quét (sẽ thêm khi SP1).
+//   - PHÍA ĐỌC (SELECT): không bị ép, xem ADR-004 §6.
 
 // moduleCuaFileQuery suy ra module từ đường dẫn tính từ db/query, vd
 // "catalog/product_detail.sql" → "catalog/product", "search/search_log.sql" →
