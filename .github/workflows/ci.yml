@@ -1,0 +1,228 @@
+name: CI
+on: [push, pull_request]
+
+env:
+  GO_VERSION: '1.25.0'
+  NODE_VERSION: '24'
+  # Pin CỨNG pnpm — lockfile của repo NestJS là lockfileVersion 9.0 và
+  # pnpm-workspace.yaml của nó dùng cú pháp `allowBuilds` (pnpm 10+).
+  # `--frozen-lockfile` sẽ đỏ nếu pnpm quá cũ để đọc lockfile đó.
+  PNPM_VERSION: '11.1.2'
+  # Repo NestJS — nguồn DUY NHẤT của Prisma migrations (DDL). Go KHÔNG BAO
+  # GIỜ migrate; mọi thứ ở đây chỉ REPLAY migrations của Prisma.
+  #
+  # Repo này PRIVATE, nên GITHUB_TOKEN mặc định của job KHÔNG đọc được nó —
+  # checkout không truyền credential sẽ luôn thất bại và job rơi vào nhánh
+  # "báo to khi bỏ qua" (đã xảy ra ở run đầu tiên của PR #1: hai job xanh
+  # mà không kiểm gì). Hai bước checkout dùng secret NEST_DEPLOY_KEY: private
+  # key của một deploy key CHỈ-ĐỌC gắn trên duongbui234/flash-sale.
+  # Xoay key: tạo cặp mới, thay deploy key trên repo NestJS, rồi
+  # `gh secret set NEST_DEPLOY_KEY` trên repo này.
+  NEST_REPO: duongbui234/flash-sale
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '${{ env.GO_VERSION }}' }
+      - run: go vet ./...
+      # gofmt: `make lint` có bước này nhưng CI thì không — nghĩa là code
+      # chưa format vẫn merge được rồi làm đỏ `make lint` của người tiếp
+      # theo. Dạng `| tee /dev/stderr | (! read)` copy từ Makefile: gofmt -l
+      # LUÔN exit 0 (nó chỉ liệt kê file), nên phải tự biến "có dòng nào
+      # in ra" thành exit code khác 0.
+      - name: gofmt
+        run: gofmt -l . | tee /dev/stderr | (! read)
+      - run: ./scripts/lint-no-time-now.sh
+      - run: go test ./... -short
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: root, POSTGRES_PASSWORD: password, POSTGRES_DB: flashsale }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U root" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+
+      # service `postgres` ở trên khởi động RỖNG — không có schema iam/
+      # catalog/trading/marketing/platform/search, không có extension
+      # unaccent, không có public.uuid_generate_v7(). pg.New đặt AfterConnect
+      # nạp 21 enum schema-qualified, nên MỌI lần lấy connection đều hỏng
+      # ngay từ câu đầu: `ERROR: schema "catalog" does not exist
+      # (SQLSTATE 3F000)` — kéo sập toàn bộ test PgBouncer + advisory lock.
+      # Đã tái hiện được với một database không schema.
+      #
+      # Cách sửa ĐÚNG là REPLAY Prisma migrations (Prisma sở hữu DDL, Go
+      # không bao giờ migrate) — chính là việc scripts/schema-snapshot.sh
+      # làm ở local (`prisma migrate deploy`). KHÔNG dùng `psql -f
+      # db/schema.sql`: snapshot đó chỉ dump 6 schema nghiệp vụ, KHÔNG có
+      # `CREATE EXTENSION unaccent` và KHÔNG có public.uuid_generate_v7()
+      # mà catalog.immutable_unaccent() và 80+ cột `DEFAULT
+      # public.uuid_generate_v7()` phụ thuộc vào ⇒ nạp thẳng sẽ lỗi.
+      - name: Checkout NestJS (nguồn Prisma migrations)
+        id: nest_checkout
+        uses: actions/checkout@v4
+        with:
+          repository: '${{ env.NEST_REPO }}'
+          ssh-key: '${{ secrets.NEST_DEPLOY_KEY }}'
+          path: nest
+          fetch-depth: 1
+        continue-on-error: true
+
+      # Bỏ qua PHẢI KÊU TO. R-22 chốt rằng một skip ÊM không được phép đọc
+      # như một PASS; nó KHÔNG chốt rằng test phải đỏ ở nơi NestJS không thể
+      # tồn tại. Nên: vẫn xanh, nhưng nói thẳng ra là đã không kiểm gì.
+      - name: Báo to khi bỏ qua integration
+        if: steps.nest_checkout.outcome != 'success'
+        run: |
+          echo "::warning title=Integration KHÔNG chạy::Không checkout được ${NEST_REPO} — không có Prisma migrations để dựng schema, nên toàn bộ integration test (PgBouncer, advisory lock, authn/Redis) ĐÃ KHÔNG CHẠY. Job này xanh vì lý do hạ tầng, KHÔNG phải vì đã kiểm tra."
+          {
+            echo "### ⚠️ Integration test ĐÃ KHÔNG CHẠY"
+            echo
+            echo "Checkout \`${NEST_REPO}\` thất bại ⇒ không replay được Prisma migrations ⇒ Postgres của job rỗng schema."
+            echo "**Chưa kiểm:** PgBouncer transaction mode, advisory lock qua pooler, session/blocklist authn trên Redis."
+            echo "Chạy local: \`set -a && . .env && set +a && make test-int\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: pnpm/action-setup@v4
+        if: steps.nest_checkout.outcome == 'success'
+        with: { version: '${{ env.PNPM_VERSION }}' }
+      - uses: actions/setup-node@v4
+        if: steps.nest_checkout.outcome == 'success'
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - name: pnpm install (repo NestJS)
+        if: steps.nest_checkout.outcome == 'success'
+        working-directory: nest
+        run: pnpm install --frozen-lockfile
+      - name: Áp Prisma migrations vào Postgres của job
+        if: steps.nest_checkout.outcome == 'success'
+        working-directory: nest/backend
+        # prisma.config.ts đọc DIRECT_URL (fallback DATABASE_URL) — đặt cả
+        # hai, giống scripts/schema-snapshot.sh.
+        env:
+          DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
+          DIRECT_URL: postgresql://root:password@localhost:5432/flashsale
+        run: pnpm exec prisma migrate deploy
+
+      - uses: actions/setup-go@v5
+        if: steps.nest_checkout.outcome == 'success'
+        with: { go-version: '${{ env.GO_VERSION }}' }
+      # Không có PgBouncer trên CI ⇒ trỏ thẳng Postgres. Bất biến
+      # "advisory lock sống qua pooler" vẫn phải verify thủ công trên local.
+      #
+      # RUN_CROSS_BACKEND CỐ Ý không set: authn_cross_backend_test cần một
+      # NestJS ĐANG CHẠY (login thật rồi bắt Go verify token đó), thứ CI
+      # không có. Test đó tự skip và tự in ra nó đã không kiểm gì.
+      - name: go test ./test/integration/...
+        if: steps.nest_checkout.outcome == 'success'
+        run: go test ./test/integration/... -v -count=1
+        env:
+          DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
+          DIRECT_URL:   postgresql://root:password@localhost:5432/flashsale
+          FRONTEND_URL: http://localhost:3000
+          JWT_SECRET: ci-secret
+          JWT_REFRESH_SECRET: ci-refresh-secret
+          REDIS_HOST: localhost
+          RABBITMQ_HOST: localhost
+          RABBITMQ_USER: guest
+          RABBITMQ_PASS: guest
+          ELASTICSEARCH_NODE: http://localhost:9200
+
+  schema-drift:
+    # Đây là cơ chế biến "Prisma đổi schema" từ lỗi runtime thành lỗi build.
+    #
+    # P-08: job này checkout repo NestJS riêng qua GitHub, có thể KHÔNG
+    # reachable từ runner (repo private, rate limit, network CI...). Vì vậy
+    # bước checkout đó có `id` riêng và chạy với `continue-on-error`; mọi
+    # bước sau chỉ chạy khi bước đó thành công.
+    #
+    # Bản trước dừng ở đó và job kết thúc XANH TRONG IM LẶNG — một run xanh
+    # không phân biệt được "đã so và không trôi" với "chưa hề so". Với đúng
+    # cái gate được quảng cáo là tính chất an toàn đầu bảng của nhánh này,
+    # im lặng là kiểu hỏng tệ nhất. Giờ bỏ qua sẽ phát ::warning:: + một
+    # dòng vào job summary nói thẳng là drift CHƯA ĐƯỢC KIỂM.
+    #
+    # Bản trước còn thiếu hẳn Node/pnpm: scripts/schema-snapshot.sh chạy
+    # `cd $NEST/backend && pnpm exec prisma migrate deploy`, nên kể cả khi
+    # checkout thành công thì bước đó cũng chỉ có thể ĐỎ vì lý do hạ tầng.
+    # Hai kết cục khả dĩ của bản cũ là "xanh im lặng" hoặc "đỏ vì hạ tầng" —
+    # không có kết cục nào là "đã kiểm drift".
+    #
+    # HỆ QUẢ (vẫn đúng): khi repo NestJS không reachable, drift check là
+    # LOCAL GATE bắt buộc — chạy `make schema && make sqlc` rồi `git diff`
+    # trước khi commit.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout NestJS (nguồn Prisma migrations)
+        id: nest_checkout
+        uses: actions/checkout@v4
+        with:
+          repository: '${{ env.NEST_REPO }}'
+          ssh-key: '${{ secrets.NEST_DEPLOY_KEY }}'
+          path: nest
+          fetch-depth: 1
+        continue-on-error: true
+
+      - name: Báo to khi bỏ qua drift gate
+        if: steps.nest_checkout.outcome != 'success'
+        run: |
+          echo "::warning title=Schema drift gate KHÔNG chạy::Không checkout được ${NEST_REPO} — db/schema.sql và db/gen ĐÃ KHÔNG được so với Prisma migrations. Job này xanh vì lý do hạ tầng, KHÔNG phải vì schema không trôi."
+          {
+            echo "### ⚠️ Schema drift gate ĐÃ KHÔNG CHẠY"
+            echo
+            echo "Checkout \`${NEST_REPO}\` thất bại ⇒ không có Prisma migrations để replay."
+            echo "**Chưa kiểm:** \`db/schema.sql\` có khớp migrations không, \`db/gen\` có khớp \`sqlc generate\` không."
+            echo "Chạy local trước khi merge: \`make schema && make sqlc && git diff --exit-code db/\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: pnpm/action-setup@v4
+        if: steps.nest_checkout.outcome == 'success'
+        with: { version: '${{ env.PNPM_VERSION }}' }
+      - uses: actions/setup-node@v4
+        if: steps.nest_checkout.outcome == 'success'
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      # schema-snapshot.sh gọi `pnpm exec prisma` TRONG nest/backend — cần
+      # node_modules của workspace đã cài, không chỉ có binary pnpm.
+      - name: pnpm install (repo NestJS)
+        if: steps.nest_checkout.outcome == 'success'
+        working-directory: nest
+        run: pnpm install --frozen-lockfile
+
+      - uses: actions/setup-go@v5
+        if: steps.nest_checkout.outcome == 'success'
+        with: { go-version: '${{ env.GO_VERSION }}' }
+      # Pin CỨNG version — khớp version ghi trong header db/gen/*.go đã commit.
+      # sqlc đổi format code sinh ra giữa các bản; @latest sẽ tạo false red
+      # (drift job đỏ vì đổi version, không phải vì đổi schema/query). Chỉ
+      # bump version này CÙNG LÚC với một commit regenerate db/gen — không
+      # bao giờ để nó trôi tự do.
+      - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+        if: steps.nest_checkout.outcome == 'success'
+      - name: Sinh lại snapshot từ migrations của Prisma
+        if: steps.nest_checkout.outcome == 'success'
+        run: NEST=$PWD/nest ./scripts/schema-snapshot.sh
+      - name: Đỏ nếu schema đã trôi
+        if: steps.nest_checkout.outcome == 'success'
+        run: |
+          if ! git diff --exit-code db/schema.sql; then
+            echo "::error::db/schema.sql đã trôi so với migrations của Prisma."
+            echo "Chạy ./scripts/schema-snapshot.sh && sqlc generate rồi commit."
+            exit 1
+          fi
+      # rm trước khi generate: sqlc không tự xoá file sinh ra cho query đã bị
+      # xoá, nên nếu thiếu bước rm này, xoá một query.sql sẽ không bị gate bắt.
+      # An toàn CHỈ VÌ db/gen hiện chỉ chứa output của sqlc — nếu sau này có
+      # file viết tay đặt trong db/gen, glob này sẽ xoá nó không báo trước.
+      - run: rm -f db/gen/*.go && sqlc generate && git diff --exit-code db/gen
+        if: steps.nest_checkout.outcome == 'success'

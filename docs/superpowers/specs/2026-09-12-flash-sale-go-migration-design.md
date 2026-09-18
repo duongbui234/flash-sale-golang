@@ -106,6 +106,7 @@ flash-sale-golang/
 │   │   ├── pg/                     # pgxpool, AfterConnect, tx helper, advisory lock
 │   │   ├── redis/                  # go-redis, key builder, Lua loader
 │   │   ├── mq/                     # topology, publisher, consumer base
+│   │   ├── es/                     # client Elasticsearch (health, search)
 │   │   ├── jobs/                   # asynq — delayed/retry/dedup
 │   │   ├── log/                    # slog handler + PII masking
 │   │   ├── obs/                    # prometheus + otel
@@ -171,18 +172,21 @@ Hợp đồng: `{ success: bool, data: T, msg: string }` — key là **`msg`**. 
 
 `HttpExceptionFilter` để trống `@Catch()` ⇒ bắt mọi lỗi kể cả DB sập, luôn trả `{ success: false, data: null, msg }`. Với `message` là mảng (validation) nó lấy **phần tử đầu**.
 
+> **SỬA LẠI (R-10, review cuối SP0).** Bản đầu của mục này trình bày `P2002 → 409` / `P2025 → 404` như hành vi **toàn cục** của NestJS. **Tiền đề đó sai.** Filter toàn cục duy nhất là `HttpExceptionFilter` với `@Catch()` rỗng (`backend/src/app.module.ts:129`) và nó **không có ánh xạ Prisma nào**. Mã lỗi Prisma được bắt **từng service một** — `review-vote.service.ts:48`, `payment.service.ts:355`, `flash-sale-campaign.service.ts:121` — và **thứ không ai bắt sẽ thành 500**. Bảng dưới đây đã được sửa cho khớp thực tế; đừng port lại bảng cũ.
+
 Bảng ánh xạ lỗi:
 
-| Nguồn | NestJS | Go |
+| Nguồn | NestJS (thực tế) | Go |
 |---|---|---|
 | Validation | `ValidationPipe` → 400, `msg[0]` | `DecodeStrict` → 400, lỗi đầu tiên theo thứ tự field |
-| Không tìm thấy | `P2025` → 404 | `pgx.ErrNoRows` → 404 |
-| Trùng unique | `P2002` → 409 | `SQLSTATE 23505` |
-| Vi phạm FK | `P2003` | `SQLSTATE 23503` |
-| Vi phạm CHECK | chưa xử lý riêng | `SQLSTATE 23514` |
-| Guard business (CAS 0 row) | → 409 | `ErrNoRows` từ `:one` → 409 |
+| Lỗi DB thô không ai bắt (`P2025`/`P2002`/`P2003`, CHECK…) | → **500**, `"Internal server error"` | `pgx.ErrNoRows`, `SQLSTATE 23505/23503/23514` → **500** (mặc định của `httpx.classify`) |
+| Không tìm thấy — service CÓ bắt | service tự `throw NotFoundException('<msg riêng>')` | service wrap `httpx.ErrNotFound` → 404, **kèm `UserMessager`** mang nguyên văn msg đã chụp |
+| Trùng unique — service CÓ bắt | service tự `throw ConflictException('<msg riêng>')` | service wrap `httpx.ErrConflict` → 409, kèm `UserMessager` |
+| Guard business (CAS 0 row) | service tự quyết định status + msg | service wrap sentinel tương ứng, kèm `UserMessager` |
 
-**Cảnh báo**: `review-vote.service.ts:48` bắt `P2002` và coi là **race lành tính** (trả thành công). Map `23505` → 409 máy móc sẽ đổi hành vi endpoint đó. Mọi chỗ bắt mã lỗi Prisma phải port có chủ đích.
+**Vì sao mặc định là 500 chứ không phải "đoán 404/409 cho gần đúng"**: một mặc định sai phải hỏng **ồn ào** trong shadow mode. 500 đứng cạnh 404 của Nest là diff không thể bỏ qua; còn 404 kèm một chuỗi tiếng Việt tự chế đứng cạnh 404 của Nest trông "gần đúng" — nó lọt qua mắt người đọc diff rồi ship, và frontend hiển thị một câu chưa từng tồn tại. **Mọi status 4xx và mọi chuỗi `msg` phải đến từ một bản chụp** trong `test/golden/responses/`, không từ suy đoán.
+
+**Cảnh báo (vẫn nguyên giá trị)**: `review-vote.service.ts:48` bắt `P2002` và coi là **race lành tính** (trả thành công). Một bảng máy móc `23505` → 409 sẽ làm **sai** chính endpoint đó. Mọi chỗ bắt mã lỗi Prisma phải port có chủ đích, từng chỗ một.
 
 ### 5.2 Ba bẫy serialization
 
@@ -425,11 +429,11 @@ Mỗi sub-project có spec → plan → implement riêng.
 
 | SP | Phạm vi | Definition of Done |
 |---|---|---|
-| **0. Nền tảng** | Layout, config, lifecycle 3 pha, `httpx`, middleware chain, `authn` verify, `pg` + AfterConnect + boot self-test, `redis`, `mq`, `log`, `obs`, `platform/jobs` (asynq), pipeline sqlc + CI drift, `shadowproxy` + golden harness + differ | `/health/live` + `/health/ready` khớp Nest; proxy chạy `* → nest`; CI drift **đỏ** khi thêm migration giả; 2 integration test pooler/advisory-lock xanh; boot self-test xanh; **3 probe có kết luận ghi thành ADR** |
+| **0. Nền tảng** | Layout, config, lifecycle 3 pha, `httpx`, middleware chain, `authn` verify, `pg` + AfterConnect + boot self-test, `redis`, `mq` (chỉ connection + cờ `connected`), `es` (client + ping), `log`, `obs`, pipeline sqlc + CI drift, `shadowproxy` + golden harness + differ | `/health/live` + `/health/ready` khớp Nest; proxy chạy `* → nest`; CI drift **đỏ** khi thêm migration giả; 2 integration test pooler/advisory-lock xanh; boot self-test xanh; **3 probe có kết luận ghi thành ADR** |
 | **1. Read path công khai** | product, category, product-view, review read, search (ES + FTS fallback), shop public. Nơi `store_dynamic` + squirrel + allowlist ra mắt | Mỗi route shadow ≥200 request thật, 0 diff, cắt **từng route một** |
 | **2. Auth phát hành** | register/login/refresh/logout, CSRF issue, ghi session allowlist, refresh rotation + reuse detection, blocklist, RBAC permission, policies, ownership strategy, require-recent-auth, user anonymize | **Test xuyên backend**: login ở Nest → dùng token ở Go → refresh ở Go → dùng token mới ở Nest, và chiều ngược lại (vì `GETDEL refresh_token:{sid}` là rotation một lần) |
 | **3. Mutation CRUD** | shop, seller-application, product write, product-image, upload/MinIO presigned, category write, voucher, review write, admin. Idempotency interceptor xong ở đây | Parallel replay khớp **cả response lẫn dump DB** |
-| **4. Trading core** | cart, checkout, order, payment (VNPay/MoMo signer + webhook), refund, saga, outbox, idempotency, stock. Cắt queue `reservation-expiry` + mock payment confirm | Oversell test; saga compensation test; **VNPay signer khớp byte**; parallel replay xanh |
+| **4. Trading core** | `platform/jobs` (asynq) — consumer đầu tiên xuất hiện ở đây; `mq` publisher + consumer base; cart, checkout, order, payment (VNPay/MoMo signer + webhook), refund, saga, outbox, idempotency, stock. Cắt queue `reservation-expiry` + mock payment confirm | Oversell test; saga compensation test; **VNPay signer khớp byte**; parallel replay xanh |
 | **5. Flash-sale engine** | Lua atomic, queue, worker, reconcile, metrics, prewarm, kill switch. **Hai file `.lua` dùng lại nguyên xi** (không phụ thuộc ngôn ngữ; port = copy + giữ load theo SHA) | 200 buyer đồng thời, stock = 50 → `sold == 50`, `remaining == 0`, không bao giờ âm |
 | **6. Realtime & phần còn lại** | Engine.IO/Socket.IO server, notification (in-app/socket/email), feature flags, expose `/metrics`, deploy | Conformance test dùng **chính `socket.io-client` thật**: 2 namespace, 8 event, room `campaign:{id}`, reconnect, ping/pong timeout, ack |
 
@@ -444,6 +448,12 @@ Ba probe phải hoàn thành trong SP0, kết quả ghi thành ADR:
 | **P1** | Thứ tự 5 global guard của NestJS | Bắn request vi phạm nhiều guard cùng lúc (không token + CSRF sai + vượt rate limit) vào Nest đang chạy, xem trả `401`/`403`/`429`. 3 request, ~10 phút | Không thất bại được — kết quả *là* câu trả lời |
 | **P2** | Khả thi tự viết Engine.IO/Socket.IO | 1-2 ngày: server Go tối thiểu, cho `socket.io-client` **thật** của FE connect, verify handshake EIO4 / namespace / room / ack / ping-pong | Quay lại chọn lại phương án realtime (thư viện Go, giữ Nest gateway, hoặc sửa FE) — chi phí gần 0 vì phát hiện tuần 1 |
 | **P3** | sqlc parser tiêu hoá được snapshot | Một buổi: nạp `pg_dump` snapshot, xác nhận catalog nhận `GENERATED ALWAYS` thêm qua `ALTER TABLE`, `PARTITION BY RANGE` + `PARTITION OF` không khai cột, plpgsql dollar-quoted, 5× `ALTER TYPE ADD VALUE` | Stub tối thiểu trong `db/schema/99_codegen_stubs.sql`, có header ghi rõ là đơn giản hoá cho generator |
+
+**P4 — probe bắt buộc TRƯỚC khi mở SP6** (phát sinh từ kết luận P2, 2026-09-12): `@socket.io/redis-adapter` compatibility giữa server Socket.IO của Go và của NestJS khi cả hai cùng sống trong cửa sổ strangler. Nếu realtime không cắt nguyên tử (cắt từng namespace một), message do NestJS publish phải tới được client đang nối vào Go qua cùng Redis pub/sub — nghĩa là Go phải nói đúng định dạng message của adapter đó, không chỉ đúng giao thức Engine.IO. P2 đã xác nhận giao thức phía client khả thi; câu này là phía server-to-server và **chưa hề được kiểm**.
+
+**P5 — ĐIỀU KIỆN VÀO BẮT BUỘC trước lần cutover route đầu tiên** (phát sinh từ final review SP0): `GET /api/v1/health/live/` (có gạch chéo cuối) — NestJS trả **200**, chi trả **404**. Express mặc định coi `/path` và `/path/` là cùng một route; chi thì không. Ảnh hưởng **mọi endpoint**, không riêng health. Hiện KHÔNG có phơi nhiễm vì `routes.yaml` để `* → nest`, nhưng nó thành thật ngay khi route đầu tiên được cắt. Phải xử lý (chụp golden từ NestJS rồi khớp, nhiều khả năng bằng `StripSlashes` của chi) **trước** lần cutover đầu, không phải trong backlog.
+
+**P6 — khoảng trống của lá chắn PII, nay đã thành vấn đề sống** (phát sinh từ final review SP0): `MaskDeep` (`internal/platform/log/pii.go`) chỉ duyệt `map[string]any` và `[]any`. Từ khi masking được nối vào logger (Important 7), một lời gọi `logger.Info("req", "body", someStruct)` hoặc `map[string]string` sẽ **đi thẳng vào log không được che**. Trước đây vô hại vì hàm không được gọi; giờ nó là lỗ hổng thật trong một lá chắn an ninh. SP1 phải mở rộng `MaskDeep` sang struct qua reflection, hoặc cấm log giá trị có cấu trúc.
 
 Hạng mục khác chưa quyết, không chặn SP0:
 

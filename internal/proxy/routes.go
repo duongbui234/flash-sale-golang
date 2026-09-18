@@ -1,0 +1,148 @@
+// Package proxy chứa route table và reverse-proxy handler của shadowproxy —
+// tiến trình đứng ở cổng 8000 (nơi frontend đã trỏ tới) và quyết định, theo
+// từng route, request được NestJS (8100) phục vụ, Go (8180) phục vụ, hay
+// NestJS phục vụ trong khi một bản sao được bắn sang Go để so sánh
+// (shadow). routes.yaml là cơ chế cutover VÀ rollback của cả cuộc di trú —
+// đổi một route sang "go" và đổi lại là cùng một thao tác.
+package proxy
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"sync/atomic"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Mode string
+
+const (
+	ModeNest   Mode = "nest"   // NestJS phục vụ, Go không thấy gì
+	ModeShadow Mode = "shadow" // NestJS trả cho client; bản sao bắn sang Go để diff
+	ModeGo     Mode = "go"     // đã cắt hẳn sang Go
+)
+
+type rule struct {
+	Match string `yaml:"match"`
+	Mode  Mode   `yaml:"mode"`
+
+	method  string
+	segs    []string
+	wildAll bool
+}
+
+// Table nắm giữ bảng route hiện hành. Reload thay toàn bộ bảng bằng một
+// thao tác atomic.Pointer.Store — không có khoảng hở nào mà request đọc
+// được một bảng nửa-vời, và không cần khóa (mutex) trên đường hot-path của
+// Mode().
+type Table struct{ rules atomic.Pointer[[]rule] }
+
+// LoadRoutes đọc routes.yaml lần đầu. Lỗi ở đây (file không đọc được, YAML
+// hỏng, mode/match sai) phải chặn tiến trình khởi động — không có bảng cũ
+// nào để rơi về.
+func LoadRoutes(path string) (*Table, error) {
+	t := &Table{}
+	if err := t.Reload(path); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// Reload cho phép sửa routes.yaml và áp dụng ngay, không restart proxy — đó
+// là cơ chế cutover VÀ rollback (di chuyển một route sang "go" và di
+// chuyển lại là cùng một dòng cấu hình).
+//
+// Toàn bộ việc parse + validate rules mới xảy ra TRƯỚC t.rules.Store(): nếu
+// bất kỳ bước nào lỗi, ta return sớm và KHÔNG đụng vào bảng đang chạy. Gọi
+// Reload trên một *Table đã có bảng cũ (từ lần LoadRoutes/Reload trước) mà
+// gặp lỗi thì bảng cũ tiếp tục được Mode() dùng y nguyên — đây là toàn bộ
+// điểm của việc dùng atomic.Pointer thay vì gán field thường.
+func (t *Table) Reload(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	rules, err := parseRules(raw)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	t.rules.Store(&rules)
+	return nil
+}
+
+// parseRules parse + validate toàn bộ danh sách rule trước khi trả về.
+// Không rule nào được ghi vào Table nếu bất kỳ rule nào khác trong cùng
+// file sai — routes.yaml được nạp toàn-hoặc-không (fail-fast trên cấu hình
+// tồi thay vì cho một phần bảng sai lọt vào production).
+func parseRules(raw []byte) ([]rule, error) {
+	var rules []rule
+	if err := yaml.Unmarshal(raw, &rules); err != nil {
+		return nil, err
+	}
+	for i := range rules {
+		r := &rules[i]
+		switch r.Mode {
+		case ModeNest, ModeShadow, ModeGo:
+		default:
+			return nil, fmt.Errorf("rule %q: mode %q không hợp lệ", r.Match, r.Mode)
+		}
+		if r.Match == "*" {
+			r.wildAll = true
+			// Judgement call (task-19): Mode() trả rule ĐẦU TIÊN khớp, nên
+			// một "*" đặt sớm sẽ che khuất mọi rule cụ thể xếp sau nó trong
+			// cùng file — các rule đó không bao giờ được thi hành, và vì
+			// routes.yaml chính là cơ chế cutover/rollback của cả cuộc di
+			// trú, một lỗi thứ tự im lặng ở đây là quá nguy hiểm để chỉ ghi
+			// chú bằng comment. Validate cứng: "*" bắt buộc là rule cuối
+			// cùng, nạp thất bại nếu không — thà chặn boot/reload còn hơn
+			// route "go"/"shadow" quan trọng bị nuốt mất mà không ai biết.
+			if i != len(rules)-1 {
+				return nil, fmt.Errorf(
+					"rule \"*\" phải là rule cuối cùng (đang ở vị trí %d/%d) — rule %q phía sau sẽ không bao giờ được khớp",
+					i+1, len(rules), rules[i+1].Match)
+			}
+			continue
+		}
+		parts := strings.SplitN(r.Match, " ", 2)
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("rule %q: cần dạng \"METHOD /path\"", r.Match)
+		}
+		r.method = parts[0]
+		r.segs = strings.Split(strings.Trim(parts[1], "/"), "/")
+	}
+	return rules, nil
+}
+
+// Mode trả chế độ của rule ĐẦU TIÊN khớp — rule cụ thể phải xếp trước
+// wildcard trong routes.yaml (và LoadRoutes/Reload từ chối nạp nếu "*"
+// không phải rule cuối, xem parseRules).
+func (t *Table) Mode(method, path string) Mode {
+	rules := t.rules.Load()
+	if rules == nil {
+		return ModeNest
+	}
+	got := strings.Split(strings.Trim(path, "/"), "/")
+	for _, r := range *rules {
+		if r.wildAll {
+			return r.Mode
+		}
+		if r.method != method || len(r.segs) != len(got) {
+			continue
+		}
+		ok := true
+		for i, seg := range r.segs {
+			if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
+				continue // placeholder khớp mọi giá trị
+			}
+			if seg != got[i] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return r.Mode
+		}
+	}
+	return ModeNest // mặc định an toàn: thiếu cấu hình → về NestJS, không phải Go
+}

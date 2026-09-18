@@ -1,0 +1,227 @@
+package integration
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
+	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
+)
+
+// testClaims khớp JwtPayload của jwt-auth.guard.ts:8-14 ({sub, role, sid,
+// exp, tokenType}) — độc lập với package authn (không import struct nội bộ
+// claims của nó), để test này verify hành vi qua API công khai (VerifyForTest)
+// giống hệt một client bên ngoài, không phải bằng cách gọi thẳng hàm nội bộ.
+type testClaims struct {
+	Role      string `json:"role"`
+	SID       string `json:"sid"`
+	TokenType string `json:"tokenType"`
+	jwt.RegisteredClaims
+}
+
+func mintAccessToken(t *testing.T, secret, sub, sid string) string {
+	t.Helper()
+	c := testClaims{
+		Role:      "USER",
+		SID:       sid,
+		TokenType: "access",
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   sub,
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	}
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatalf("ký access token thử: %v", err)
+	}
+	return raw
+}
+
+func randSuffix(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatalf("rand: %v", err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// Chứng minh sessionActive (qua VerifyForTest) hỏi ĐÚNG 2 key, ĐÚNG THỨ TỰ
+// jwt-auth.guard.ts:56-65: allowlist session:{sid} trước, blocklist
+// blocklist:sid:{sid} sau. Dùng sid tự đặt (KHÔNG phải UUID — không thể
+// trùng sid thật NestJS phát hành), tự dọn dẹp bằng t.Cleanup, KHÔNG đụng
+// tới bất kỳ key nào NestJS đang dùng.
+func TestAuthnSession_AllowlistVaBlocklist(t *testing.T) {
+	cfg := newConfig(t)
+	rdb := newRedis(t)
+	v := authn.NewVerifier(cfg, rdb)
+	ctx := context.Background()
+
+	sidPrefix := "go-authn-int-test-sid-" + randSuffix(t)
+
+	t.Run("khong co session -> tu choi (logout/reuse detection)", func(t *testing.T) {
+		sid := sidPrefix + "-no-session"
+		raw := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+
+		if _, err := v.VerifyForTest(ctx, raw); err == nil {
+			t.Fatal("thiếu session:{sid} PHẢI bị từ chối, nhưng VerifyForTest chấp nhận")
+		}
+	})
+
+	t.Run("co session, khong blocklist -> chap nhan", func(t *testing.T) {
+		sid := sidPrefix + "-active"
+		key := appredis.Keys.Session(sid)
+		if err := rdb.Set(ctx, key, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), key).Err() })
+
+		raw := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		user, err := v.VerifyForTest(ctx, raw)
+		if err != nil {
+			t.Fatalf("có session hợp lệ, không blocklist -> PHẢI được chấp nhận, nhận lỗi: %v", err)
+		}
+		if user.SID != sid || user.ID != "u-test" {
+			t.Errorf("user = %+v, muốn SID=%s ID=u-test", user, sid)
+		}
+	})
+
+	t.Run("co session VA blocklist -> tu choi (thu hoi)", func(t *testing.T) {
+		sid := sidPrefix + "-revoked"
+		sessKey := appredis.Keys.Session(sid)
+		blockKey := appredis.Keys.BlocklistSID(sid)
+		if err := rdb.Set(ctx, sessKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), sessKey).Err() })
+		if err := rdb.Set(ctx, blockKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup blocklist key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), blockKey).Err() })
+
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		if _, err := v.VerifyForTest(ctx, token); err == nil {
+			t.Fatal("session bị blocklist PHẢI bị từ chối dù allowlist vẫn còn, nhưng VerifyForTest chấp nhận")
+		}
+	})
+}
+
+// TestAuthnMiddleware_SessionMessages_KhopGolden khoá NGUYÊN VĂN msg HTTP mà
+// nhánh !active (nay là switch state) của Middleware() trả về — Task 20
+// (golden capture) tách sessionActive (bool) thành sessionState (3 giá trị)
+// để mang đúng message NestJS theo từng lý do thu hồi, thay vì gộp chung
+// "Unauthorized" như trước (R-34, task-18-report.md, để lại nhánh này chưa
+// sửa vì thiếu bằng chứng sống).
+//
+// Gọi thẳng Middleware() (không qua VerifyForTest, vốn chỉ trả accept/reject
+// dạng error) để khoá đúng response HTTP thật — cùng cách
+// authn_redis_error_test.go đã làm cho nhánh lỗi Redis.
+func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
+	cfg := newConfig(t)
+	rdb := newRedis(t)
+	ctx := context.Background()
+	v := authn.NewVerifier(cfg, rdb)
+
+	sidPrefix := "go-authn-int-test-sid-" + randSuffix(t)
+
+	call := func(t *testing.T, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		okCalled := false
+		h := v.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			okCalled = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if okCalled {
+			t.Fatal("handler PHẢI KHÔNG được gọi khi session không active")
+		}
+		return rec
+	}
+
+	msgOf := func(t *testing.T, rec *httptest.ResponseRecorder) string {
+		t.Helper()
+		var env struct {
+			Msg string `json:"msg"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+			t.Fatalf("parse envelope lỗi: %v; body=%s", err, rec.Body.String())
+		}
+		return env.Msg
+	}
+
+	t.Run("session missing -> 401 khớp bằng chứng sống (golden authn-401-session-revoked)", func(t *testing.T) {
+		sid := sidPrefix + "-missing"
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+
+		rec := call(t, token)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, muốn 401", rec.Code)
+		}
+		// Bằng chứng sống thật: login user_000006@flashsale.com → logout thật
+		// qua NestJS → replay access token cũ. ĐỌC THẲNG TỪ golden thay vì
+		// chép tay chuỗi ra đây — chép tay khiến việc chụp lại golden sau một
+		// thay đổi bên NestJS không làm gì đỏ.
+		if want := goldenMsg(t, "authn-401-session-revoked"); msgOf(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q", msgOf(t, rec), want)
+		}
+	})
+
+	t.Run("blocklisted dù allowlist còn -> 401 placeholder (CHƯA có bằng chứng sống)", func(t *testing.T) {
+		sid := sidPrefix + "-blocklisted"
+		sessKey := appredis.Keys.Session(sid)
+		blockKey := appredis.Keys.BlocklistSID(sid)
+		if err := rdb.Set(ctx, sessKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), sessKey).Err() })
+		if err := rdb.Set(ctx, blockKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup blocklist key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), blockKey).Err() })
+
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		rec := call(t, token)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, muốn 401", rec.Code)
+		}
+		// KHÔNG PHẢI golden — Task 20 không capture được nhánh này (không có
+		// luồng nghiệp vụ thật tạo ra "blocklisted mà allowlist vẫn còn", và
+		// task-20-brief.md cấm tự ghi Redis để ép trạng thái — xem
+		// task-20-report.md). Test này khoá HÀNH VI HIỆN TẠI (placeholder) để
+		// một thay đổi vô tình không lọt qua; khi có bằng chứng sống thật, sửa
+		// cả middleware.go lẫn test này cùng lúc, không sửa riêng test.
+		if want := "Unauthorized"; msgOf(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q (placeholder — xem task-20-report.md)", msgOf(t, rec), want)
+		}
+	})
+}
+
+// goldenMsg đọc nguyên văn chuỗi `msg` từ một response NestJS ĐÃ CHỤP, thay
+// vì gõ lại bằng tay ở đây.
+//
+// Vì sao: 10 golden trong test/golden/responses/ được chụp XONG rồi không ai
+// đọc, trong khi đúng những chuỗi chúng ghim lại được chép tay vào test. Hệ
+// quả là chụp lại golden sau một thay đổi bên NestJS KHÔNG làm gì đỏ cả —
+// golden mới và hằng số cũ sống song song, và chỉ frontend mới phát hiện ra.
+// Đọc từ file khiến golden trở thành bản sao DUY NHẤT của sự thật.
+func goldenMsg(t *testing.T, id string) string {
+	t.Helper()
+	msg, err := golden.Msg(id)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return msg
+}
