@@ -16,9 +16,16 @@
 // TỔNG HỢP: hiện routes.yaml chỉ có "* → nest" và mọi route Go đều public,
 // nên test trên router thật đang xanh một cách rỗng — test tổng hợp chứng
 // minh luật có răng.
+//
+// Thêm (c): router THẬT trả đúng response mà golden NestJS ghi lại, cho các
+// route phục vụ được không cần hạ tầng — khoá "PR bố cục không đổi HTTP"
+// ngay trong CI job unit (test/contract cũng so golden nhưng cần một server
+// Go đang chạy, CI không dựng).
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,7 +33,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -37,6 +46,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 	"github.com/ddevtk/flash-sale-golang/internal/proxy"
+	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
 // routesYAML là routes.yaml THẬT ở gốc repo — đúng file shadowproxy nạp.
@@ -380,6 +390,137 @@ func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 	assertViolations(t, stalePublic(walked, public), []string{
 		`"GET /api/v1/ghost"`,
 	})
+}
+
+// ---------------------------------------------------------------------------
+// (c) router thật khớp golden NestJS — không cần hạ tầng
+
+// nestEnvelope: envelope ĐÚNG THỨ TỰ KEY mà NestJS phát trên dây — ResponseDto
+// gán success → data → msg trong constructor (backend/src/shared/dto/
+// response.dto.ts), JSON.stringify giữ thứ tự gán. Golden lưu body ĐÃ PARSE
+// (key bị sắp xếp lại), nên byte mong đợi được dựng lại từ GIÁ TRỊ của golden
+// theo thứ tự này.
+type nestEnvelope struct {
+	Success bool   `json:"success"`
+	Data    any    `json:"data"`
+	Msg     string `json:"msg"`
+}
+
+// byteNestJS dựng lại byte body NestJS từ golden: envelope {success,data,msg}
+// đúng thứ tự, không escape <, >, & (JSON.stringify không escape), không có
+// xuống dòng cuối (res.json). Chỉ dùng cho envelope có data là null hoặc giá
+// trị vô hướng — map lồng thì encoding/json sắp xếp key, không còn là byte
+// của NestJS.
+func byteNestJS(t *testing.T, rec golden.Record) []byte {
+	t.Helper()
+	obj, ok := rec.Body.(map[string]any)
+	if !ok || len(obj) != 3 {
+		t.Fatalf("golden %q: body không phải envelope 3 trường {success,data,msg}: %#v", rec.Request.ID, rec.Body)
+	}
+	success, okS := obj["success"].(bool)
+	msg, okM := obj["msg"].(string)
+	data, okD := obj["data"]
+	if !okS || !okM || !okD {
+		t.Fatalf("golden %q: envelope sai kiểu trường: %#v", rec.Request.ID, obj)
+	}
+	if _, long := data.(map[string]any); long {
+		t.Fatalf("golden %q: data là object lồng — thứ tự key của NestJS không còn trong golden, không so byte được", rec.Request.ID)
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(nestEnvelope{Success: success, Data: data, Msg: msg}); err != nil {
+		t.Fatalf("dựng byte NestJS: %v", err)
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+}
+
+// soSanhHeaderGolden: hai chiều, trừ volatileHeaders mà golden ghi kèm — mọi
+// header golden có thì Go phải có đúng giá trị, và Go không phát header nào
+// golden không có (cùng quy ước với test/contract/golden_replay_test.go).
+func soSanhHeaderGolden(t *testing.T, rec golden.Record, got http.Header) {
+	t.Helper()
+	volatile := rec.VolatileSet()
+	var ten []string
+	for k := range rec.Headers {
+		ten = append(ten, k)
+	}
+	sort.Strings(ten)
+	for _, k := range ten {
+		if volatile[k] {
+			continue
+		}
+		vals, co := got[http.CanonicalHeaderKey(k)]
+		if !co {
+			t.Errorf("header %q: THIẾU ở Go (golden NestJS = %q)", k, rec.Headers[k])
+			continue
+		}
+		if g := strings.Join(vals, ", "); g != rec.Headers[k] {
+			t.Errorf("header %q:\n  Go     = %q\n  golden = %q", k, g, rec.Headers[k])
+		}
+	}
+	var thua []string
+	for k := range got {
+		lk := strings.ToLower(k)
+		if _, co := rec.Headers[lk]; !co && !volatile[lk] {
+			thua = append(thua, fmt.Sprintf("%s: %q", lk, got.Get(k)))
+		}
+	}
+	sort.Strings(thua)
+	if len(thua) > 0 {
+		t.Errorf("Go phát %d header mà NestJS không có: %s", len(thua), strings.Join(thua, "; "))
+	}
+}
+
+// Khoá "không đổi HTTP" chạy trong -short: gọi buildRouter (đúng chuỗi
+// middleware http.Server phục vụ) KHÔNG hạ tầng, rồi so với golden NestJS:
+// route không khớp và sai method so BYTE body; health/live (data là object
+// lồng) so body có cấu trúc. Cả ba so status và header hai chiều — health/live
+// phải có Cache-Control của @HealthCheck(), 404 thì không (golden ghi rõ).
+// health-ready cần Postgres/Redis/RabbitMQ/ES nên chỉ có ở test/contract.
+func TestRouter_KhopGoldenNestJS_KhongCanHaTang(t *testing.T) {
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		id           string
+		method, path string
+		soByte       bool
+	}{
+		{"route-404-unmatched", http.MethodGet, "/api/v1/nope", true},
+		{"route-404-wrong-method", http.MethodPost, "/api/v1/health/live", true},
+		{"health-live", http.MethodGet, "/api/v1/health/live", false},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			rec, err := golden.Load(tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.Request.Method != tc.method || rec.Request.Path != tc.path {
+				t.Fatalf("golden %q ghi request %s %s, test gửi %s %s — golden đã được chụp lại?",
+					tc.id, rec.Request.Method, rec.Request.Path, tc.method, tc.path)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			body := w.Body.Bytes()
+
+			if w.Code != rec.Status {
+				t.Errorf("status = %d, golden NestJS = %d; body Go: %s", w.Code, rec.Status, body)
+			}
+			if tc.soByte {
+				if want := byteNestJS(t, rec); !bytes.Equal(body, want) {
+					t.Errorf("body khác byte NestJS:\n  Go     = %q\n  NestJS = %q", body, want)
+				}
+			} else {
+				var got any
+				if err := json.Unmarshal(body, &got); err != nil {
+					t.Fatalf("body Go không phải JSON (%v): %q", err, body)
+				}
+				if !reflect.DeepEqual(got, rec.Body) {
+					t.Errorf("body khác golden:\n  Go     = %#v\n  golden = %#v", got, rec.Body)
+				}
+			}
+			soSanhHeaderGolden(t, rec, w.Header())
+		})
+	}
 }
 
 // assertViolations: got phải có đúng len(want) phần tử, phần tử i chứa
