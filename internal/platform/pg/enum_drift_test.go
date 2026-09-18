@@ -9,8 +9,9 @@ import (
 
 // EnumTypes là một danh sách CHÉP TAY 21 tên enum. Nó nằm NGOÀI mọi gate
 // hiện có:
-//   - CI drift gate chỉ so db/schema.sql và db/gen với Prisma migrations —
-//     không đụng tới EnumTypes.
+//   - CI drift gate chỉ so db/schema.sql (với Prisma migrations) và code
+//     sqlc sinh ra trong internal/ (với `sqlc generate`) — không đụng tới
+//     EnumTypes.
 //   - SelfTest lặp trên chính EnumTypes, nên nó pass bất kể danh sách có
 //     đầy đủ hay không: một enum thứ 22 do Prisma thêm sẽ KHÔNG được đăng
 //     ký, KHÔNG có gì đỏ, và chỉ lộ ra ở runtime khi một query chạm vào
