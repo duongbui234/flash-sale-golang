@@ -1,0 +1,147 @@
+# test/golden/requests.yaml
+#
+# Mỗi mục là một request được chụp NGUYÊN VĂN response từ NestJS thật (xem
+# scripts/capture-golden.sh). Đây là nguồn chân lý — khi Go bất đồng với
+# golden, Go phải đổi, KHÔNG BAO GIỜ sửa golden cho khớp Go.
+#
+# SP1+ bổ sung dần cho tới khi phủ hết 142 endpoint. Task 20 (SP0) tập
+# trung vào 2 khoảng trống Task 7/18 để lại: (1) chuỗi validation của
+# httpx.describe(), (2) 2 message 401 bị gộp của authn — nên danh sách
+# dưới đây nhiều hơn 6 mục trong task-20-brief.md gốc.
+#
+# Trường tuỳ chọn ngoài {id, method, path}:
+#   body:    JSON string gửi làm request body (đặt Content-Type: application/json).
+#   headers: map header tĩnh gửi kèm (vd. Authorization giả để test 401).
+#   special: đánh dấu request KHÔNG đơn giản — capture-golden.sh xử lý bằng
+#            một hàm riêng thay vì gọi HTTP 1 phát (xem SPECIAL_CASES trong
+#            script). Giá trị hiện có: "login-logout-reuse".
+#   note:    ghi chú giải thích tại sao mục này tồn tại / kỳ vọng gì.
+
+- id: health-live
+  method: GET
+  path: /api/v1/health/live
+
+- id: health-ready
+  method: GET
+  path: /api/v1/health/ready
+
+- id: products-list-401-no-token
+  method: GET
+  path: /api/v1/products?limit=2
+  note: >
+    ĐỔI TÊN (trước là "products-list-default"): tên cũ hứa hẹn một danh sách
+    sản phẩm 200, nhưng thứ được chụp là một 401. Một golden mang tên sai là
+    cách rẻ nhất để lần sau có người "sửa" Go cho khớp cái tên thay vì khớp
+    nội dung.
+    GET /products KHÔNG được đánh dấu @Public() trong NestJS hiện tại (xem
+    src/modules/product/product.controller.ts — @Get() ở đây không có
+    @Public() kèm theo, khác với health.controller.ts). Vì vậy request này
+    chụp một 401 THẬT ("Token không tồn tại"), không phải 200 như
+    task-20-brief.md giả định lúc viết. Đây là hành vi đúng của NestJS, ghi
+    lại nguyên văn — không "sửa" request để né 401.
+
+- id: products-detail-401-no-token
+  method: GET
+  path: /api/v1/products/00000000-0000-0000-0000-000000000000
+  note: >
+    ĐỔI TÊN (trước là "products-404"): nó chưa bao giờ chứa một 404 — xem
+    body đã chụp. Giữ tên "products-404" chỉ để khớp task-20-brief.md là ưu
+    tiên sai thứ: brief sai, bằng chứng đúng.
+    Cùng lý do với products-list-401-no-token: guard toàn cục (JwtAuthGuard) chặn
+    TRƯỚC KHI request tới handler/pipe, nên một UUID hợp lệ nhưng không tồn
+    tại vẫn nhận 401 ("Token không tồn tại"), không phải 404 như tên gợi ý.
+    Giữ nguyên id "products-404" để khớp task-20-brief.md, nhưng response
+    thật là 401 — xem body đã chụp.
+
+- id: cart-401-no-token
+  method: POST
+  path: /api/v1/cart/items
+  body: '{}'
+
+- id: validation-key-la
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"a@b.c","password":"x","hacker":"y"}'
+  note: >
+    Đường "key lạ" (forbidNonWhitelisted) của ValidationPipe — kiểm
+    unknownFieldName() trong internal/platform/httpx/decode.go.
+
+- id: validation-missing-required
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"password":"Password123!"}'
+  note: >
+    Thiếu hẳn field "email" (LoginDto = OmitType(RegisterDto, ['name'])).
+    Kiểm nhánh "required" của describe() (internal/platform/httpx/decode.go)
+    — reconstruction hiện tại đoán "<field> should not be empty", nhưng
+    RegisterDto.email dùng @IsNotEmpty({ message: 'Email không được để
+    trống' }) tuỳ biến, nên message thật KHÔNG phải dạng đoán đó.
+
+- id: validation-bad-format
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"not-an-email","password":"Password123!"}'
+  note: >
+    Email sai định dạng (password hợp lệ để cô lập lỗi còn lại về email).
+    Kiểm nhánh "email" của describe() — reconstruction hiện tại đoán
+    "<field> must be an email", nhưng RegisterDto.email dùng
+    @IsEmail({}, { message: 'Email không hợp lệ' }) tuỳ biến.
+
+- id: authn-401-bad-token
+  method: GET
+  path: /api/v1/cart
+  headers:
+    Authorization: 'Bearer this-is-not-a-valid-jwt'
+  note: >
+    Token sai định dạng/chữ ký — tái xác nhận (bằng chứng sống) message
+    "Token không hợp lệ" mà R-34 (task 18) đã khớp từ đọc source
+    jwt-auth.guard.ts, không phải để tìm mới.
+
+- id: authn-401-session-revoked
+  method: GET
+  path: /api/v1/cart
+  special: login-logout-reuse
+  note: >
+    KHÔNG phải request đơn giản — xem hàm capture_session_revoked() trong
+    capture-golden.sh. Script: (1) POST /auth/login bằng
+    user_000006@flashsale.com/Password123! lấy access token thật; (2) POST
+    /auth/logout bằng chính token đó (kèm CSRF cookie/header lấy từ bước 1)
+    — NestJS tự DEL session:{sid} và SET blocklist:sid:{sid}, script này
+    KHÔNG đụng Redis trực tiếp; (3) gọi lại path này bằng access token vừa
+    bị vô hiệu hoá. Vì jwt-auth.guard.ts kiểm allowlist (session:{sid})
+    TRƯỚC blocklist, và mọi call site ghi blocklist đều DEL session cùng
+    lúc (xem auth.service.ts logout()/refreshTokens()/revokeSession(), và
+    user-anonymization.service.ts) — nhánh "blocklisted" (isBlocked=true VÀ
+    session vẫn còn) không thể xảy ra qua bất kỳ luồng nghiệp vụ thật nào,
+    nên request này chỉ chụp được message "session missing"
+    ("Phiên đăng nhập đã bị thu hồi"), không chụp được message
+    "blocklisted" ("Token / Phiên đăng nhập đã bị thu hồi") — xem
+    task-20-report.md.
+
+- id: route-404-unmatched
+  method: GET
+  path: /api/v1/nope
+  note: >
+    Route KHÔNG khớp. chi mặc định trả text/plain "404 page not found", tức
+    là response DUY NHẤT trên cả nhánh không đi qua envelope — spec §5.1 nói
+    envelope là phổ quát (HttpExceptionFilter có @Catch() rỗng). Golden này
+    chốt chuỗi msg thật: "Cannot GET /api/v1/nope".
+    Đã kiểm thêm (không chụp thành file riêng): msg dùng originalUrl, tức là
+    GỒM query string và KHÔNG decode —
+    `/api/v1/nope?x=1&y=2`      -> "Cannot GET /api/v1/nope?x=1&y=2"
+    `/api/v1/nope/%3Cscript%3E` -> "Cannot GET /api/v1/nope/%3Cscript%3E"
+
+- id: route-404-wrong-method
+  method: POST
+  path: /api/v1/health/live
+  note: >
+    SAI METHOD trên một path CÓ tồn tại (health/live chỉ có @Get()). Điểm
+    cốt lõi: NestJS trả 404, KHÔNG phải 405 — Express match theo (method,
+    path) nên với POST thì path này đơn giản là không có route, và
+    NotFoundException sinh "Cannot POST /api/v1/health/live". chi thì phân
+    biệt được và mặc định trả 405 thân rỗng, nên phải ép r.MethodNotAllowed
+    về đúng 404 này. Đây là lý do golden phải QUYẾT ĐỊNH thay vì kỳ vọng:
+    linh cảm ban đầu là 405.
+    Đã kiểm thêm: PUT/DELETE trên path có thật cũng ra cùng dạng 404, và
+    response này KHÔNG có cache-control (decorator @HealthCheck() gắn theo
+    handler, mà handler thì không được gọi tới).
