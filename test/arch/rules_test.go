@@ -33,7 +33,9 @@ import (
 //	              platform/pg|redis|mq|es hay context nào; bao đóng phụ thuộc
 //	              của nó không import driver (tiền tố shadowProxyCanImport).
 //	bo-cuc        thư mục internal/<x> phải được ADR khai; thư mục gom nhóm
-//	              (internal, internal/platform, context nhiều module) không có .go.
+//	              (internal, internal/platform, context nhiều module) không có .go;
+//	              dưới internal/<ctx>/internal/ chỉ internal/<ctx>/internal/<ctx>db
+//	              có file .go.
 //	policy        chính dữ liệu policy sai: DAG có vòng, allowlist trái DAG /
 //	              thiếu lý do / khai trùng, ngoại lệ thừa / thiếu lý do.
 //
@@ -67,7 +69,8 @@ type Repo struct {
 // module> hoặc <context nhiều module>/<module> — và LyDo bắt buộc.
 type Canh struct{ Tu, Den, LyDo string }
 
-// NgoaiLe miễn đúng vi phạm có (Luat, ChoNao) khớp chính xác.
+// NgoaiLe miễn MỌI vi phạm có cùng cặp (Luat, ChoNao) — xem ngoaiLeADR004 về
+// độ rộng của ChoNao theo từng luật. Không miễn được luật policy.
 type NgoaiLe struct{ Luat, ChoNao, LyDo string }
 
 // Policy là dữ liệu kiến trúc mà luật đọc (ADR-004 → policy_test.go).
@@ -565,12 +568,35 @@ func (c *chiMuc) luatBoCuc() []ViPham {
 		}
 	}
 	for _, f := range c.r.Files {
-		if d := path.Dir(f.Rel); c.laThuMucGomNhom(d) {
+		d := path.Dir(f.Rel)
+		if c.laThuMucGomNhom(d) {
 			vs = append(vs, ViPham{LuatBoCuc, f.Rel,
 				d + "/ chỉ để gom nhóm, không chứa file .go; không có facade theo context (ADR-004 §3.1)"})
+			continue
+		}
+		if ctx, sai := c.ngoaiCtxDB(d); sai {
+			vs = append(vs, ViPham{LuatBoCuc, f.Rel, fmt.Sprintf(
+				"internal/%[1]s/internal/ chỉ chứa sqlc riêng vùng internal/%[1]s/internal/%[1]sdb/ (ADR-004 §4, §5) — "+
+					"package ở đây được coi là phần dùng chung của context và miễn allowlist, nên code khác đặt ở "+
+					"đây sẽ lách luật 3", ctx)})
 		}
 	}
 	return vs
+}
+
+// ngoaiCtxDB: d nằm trong internal/<ctx đã khai>/internal/ nhưng KHÔNG phải
+// đúng thư mục internal/<ctx>/internal/<ctx>db — kể cả chính
+// internal/<ctx>/internal/ và mọi thư mục con khác. Context chưa khai đã do
+// luật bo-cuc báo ở mức thư mục.
+func (c *chiMuc) ngoaiCtxDB(d string) (string, bool) {
+	ps := strings.Split(d, "/")
+	if len(ps) < 3 || ps[0] != "internal" || ps[2] != "internal" {
+		return "", false
+	}
+	if _, co := c.p.Contexts[ps[1]]; !co {
+		return "", false
+	}
+	return ps[1], !(len(ps) == 4 && ps[3] == ps[1]+"db")
 }
 
 // ---- policy ----
@@ -638,6 +664,10 @@ func (c *chiMuc) kiemPolicy() []ViPham {
 		if !luatBiet[n.Luat] {
 			bao(cho, "luật không tồn tại")
 		}
+		if n.Luat == LuatPolicy {
+			bao(cho, "luật policy không được miễn — vi phạm policy là lỗi của chính dữ liệu ADR (allowlist, DAG, "+
+				"ngoại lệ), sửa dữ liệu thay vì miễn")
+		}
 		if strings.TrimSpace(n.LyDo) == "" {
 			bao(cho, "thiếu LyDo")
 		}
@@ -690,13 +720,15 @@ func timVong(ke map[string][]string) string {
 }
 
 // apNgoaiLe bỏ vi phạm được miễn và báo ngoại lệ không còn khớp gì (thừa).
+// Vi phạm policy KHÔNG BAO GIỜ được miễn (kiemPolicy đã báo ngoại lệ nhắm
+// luật policy, nên ở đây không báo nó "thừa" thêm lần nữa).
 func apNgoaiLe(vs []ViPham, ngoaiLe []NgoaiLe) []ViPham {
 	daDung := make([]bool, len(ngoaiLe))
 	var out []ViPham
 	for _, v := range vs {
 		mien := false
 		for i, n := range ngoaiLe {
-			if n.Luat == v.Luat && n.ChoNao == v.ChoNao {
+			if v.Luat != LuatPolicy && n.Luat == v.Luat && n.ChoNao == v.ChoNao {
 				daDung[i], mien = true, true
 			}
 		}
@@ -705,7 +737,7 @@ func apNgoaiLe(vs []ViPham, ngoaiLe []NgoaiLe) []ViPham {
 		}
 	}
 	for i, n := range ngoaiLe {
-		if !daDung[i] && luatBiet[n.Luat] {
+		if !daDung[i] && luatBiet[n.Luat] && n.Luat != LuatPolicy {
 			out = append(out, ViPham{LuatPolicy, "ngoại lệ " + n.Luat + " @ " + n.ChoNao,
 				"không còn vi phạm nào khớp — xoá khỏi ngoaiLeADR004"})
 		}
