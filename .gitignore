@@ -16,3 +16,7 @@ coverage.*
 # Editor / OS
 .DS_Store
 *.swp
+
+# Worktree tạm của agent (Claude Code tạo trong checkout gốc) — bản sao repo,
+# không bao giờ commit. .claude/settings.json VẪN được track.
+/.claude/worktrees/

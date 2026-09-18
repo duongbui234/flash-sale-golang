@@ -90,54 +90,48 @@ Hai đánh giá độc lập (một bảo vệ sqlc, một bảo vệ pgx thuầ
 
 ### 4.1 Layout
 
+**Quyết định và luật đặt file đầy đủ ở [ADR-004](../../adr/004-bo-cuc-thu-muc.md)** ("L2+": bounded context, ranh giới do máy ép). ADR đó thay cây thư mục bản đầu của mục này (27 module xếp phẳng). Tóm tắt:
+
 ```
 flash-sale-golang/
 ├── cmd/
-│   ├── api/main.go                 # wiring tường minh (~250 dòng)
-│   └── shadowproxy/main.go         # proxy strangler (~350 dòng)
+│   ├── api/{main.go, wire.go, wire_<ctx>.go, router_test.go}   # boot + wiring tường minh
+│   └── shadowproxy/main.go                                     # proxy strangler
 ├── internal/
-│   ├── platform/
-│   │   ├── config/                 # env load + validate (thay Joi)
-│   │   ├── httpx/                  # envelope writer, error mapper, decode strict, httpx.Time
-│   │   ├── clock/                  # NowUTC() — đường duy nhất lấy thời gian hiện tại
-│   │   ├── middleware/             # correlationID, cors, secheaders, accesslog, recover
-│   │   ├── authn/                  # JWT verify + session allowlist + CSRF verify
-│   │   ├── authz/                  # permission, policies, ownership strategy
-│   │   ├── pg/                     # pgxpool, AfterConnect, tx helper, advisory lock
-│   │   ├── redis/                  # go-redis, key builder, Lua loader
-│   │   ├── mq/                     # topology, publisher, consumer base
-│   │   ├── es/                     # client Elasticsearch (health, search)
-│   │   ├── jobs/                   # asynq — delayed/retry/dedup
-│   │   ├── log/                    # slog handler + PII masking
-│   │   ├── obs/                    # prometheus + otel
-│   │   └── lifecycle/              # shutdown 3 pha, readiness, drain tracker
-│   ├── <27 module phẳng>/          # handler.go service.go store.go store_dynamic.go dto.go module.go
-│   └── worker/                     # consumer + cron, in-process
-├── db/
-│   ├── schema.sql                  # pg_dump snapshot — sinh ra, có commit
-│   ├── schema/99_codegen_stubs.sql # stub cho phần sqlc parser từ chối (nếu có)
-│   ├── query/*.sql                 # input sqlc
-│   └── gen/                        # output sqlc (package db)
-├── sqlc.yaml
-├── routes.yaml                     # bảng route strangler
-├── test/{contract,integration,shadow}/
-└── docs/{adr,superpowers/specs}/
+│   ├── platform/            # TẦNG 0 — hạ tầng dùng chung, KHÔNG có route HTTP, không import context
+│   │   ├── config/ httpx/ clock/ middleware/ authn/ pg/ redis/ mq/ es/ log/ obs/ lifecycle/
+│   │   ├── platformdb/      # sqlc của platform (← db/gen)
+│   │   └── authz/ jobs/ cron/ outbox/ … (tạo khi SP cần)
+│   ├── events/              # package LÁ: exchange, routing key, payload
+│   ├── <ctx>/               # thư mục gom nhóm theo bounded context (khớp schema DB), KHÔNG có file .go
+│   │   ├── internal/<ctx>db/  # sqlc riêng của context — compiler chặn context khác import
+│   │   └── <module>/        # module.go handler.go service.go store.go [store_dynamic.go] dto.go
+│   └── health/ proxy/       # SP0
+├── db/{schema.sql, ownership.yaml, query/<ctx>/<module>.sql}
+├── test/{arch,contract,golden,integration,shadow}/            # test/arch ép luật phụ thuộc
+├── spike/                   # Go module RIÊNG, ngoài ./...
+└── go.mod Makefile routes.yaml sqlc.yaml
 ```
 
-`store.go` = wrapper quanh sqlc; `store_dynamic.go` = pgx viết tay. Hai file cạnh nhau trong cùng module để ranh giới static/động luôn nhìn thấy được.
+Context: `iam`, `catalog`, `marketing`, `trading`, `flashsale`, `search`, `notification`, `featureflag`, `upload`. Context chỉ có một module thì module nằm thẳng ở `internal/<x>/`. `store.go` bọc sqlc; `store_dynamic.go` là pgx viết tay, chỉ có khi gặp một trong bốn điều kiện §7.1. Hai file đặt cạnh nhau để ranh giới static/động luôn nhìn thấy được.
 
 ### 4.2 Wiring
 
 Mỗi module lộ ra đúng ba thứ:
 
 ```go
-// internal/product/module.go
-type Deps struct { Q *db.Queries; Pool *pgxpool.Pool; Cache *redis.Client /* ... */ }
+// internal/catalog/product/module.go
+type shops interface { // khai ở phía DÙNG, không export, chỉ gồm method cần
+	Get(ctx context.Context, id uuid.UUID) (shop.Shop, error)
+}
+type Deps struct { Pool *pgxpool.Pool; Shops shops /* ... */ }
 func New(d Deps) *Module
-func (m *Module) Mount(r chi.Router)   // route + middleware per-route khai báo tại đây
+func (m *Module) Mount(r chi.Router) // route + middleware per-route khai báo tại đây, ĐƯỜNG DẪN ĐẦY ĐỦ
 ```
 
-`main.go` khởi tạo 27 module rồi `Mount`. Không DI container, không reflection. Route và guard của một endpoint nằm cùng một chỗ.
+- `cmd/api/wire.go` dựng platform; `cmd/api/wire_<ctx>.go` dựng module của từng context rồi `Mount`. Không DI container, không reflection. Route và guard của một endpoint nằm cùng một chỗ.
+- `Mount` đăng ký **đường dẫn đầy đủ**, không bao giờ `r.Route("<tiền tố>")` trên tiền tố mà module khác cũng dùng: chi panic khi hai module cùng `r.Route("/shops")` (ADR-004).
+- Phụ thuộc chéo module khai bằng interface nhỏ ở phía dùng; constructor trả kiểu concrete. Import chéo module phải có trong allowlist của `test/arch`.
 
 ### 4.3 Ánh xạ pipeline NestJS → Go
 
@@ -322,10 +316,11 @@ CI:  postgres:16.15 tạm  →  prisma migrate deploy (24 migration)
      →  db/schema.sql
      →  tự kiểm extension (exit 1 nếu file thiếu dòng CREATE EXTENSION của một
         extension không built-in, hoặc extension nằm ngoài danh sách -n)
-     →  sqlc generate  →  git diff --exit-code
+     →  git diff --exit-code db/schema.sql
+     →  make sqlc-drift  (xoá code sqlc theo header → sqlc generate → git status --porcelain -- internal db)
 ```
 
-`git diff --exit-code` là cơ chế bắt drift: Nest thêm migration mà chưa chạy pipeline ⇒ build Go đỏ.
+Hai bước so cuối là cơ chế bắt drift: Nest thêm migration mà chưa chạy pipeline ⇒ build Go đỏ. Nửa sqlc dùng `git status --porcelain` chứ không `git diff --exit-code`, vì `git diff` bỏ qua file sinh MỚI chưa track (ADR-004). Với `omit_unused_structs`, nửa sqlc chỉ phản ứng khi schema đổi ở bảng/enum mà query đang dùng; bảng mới chưa ai query chỉ bị nửa `db/schema.sql` bắt.
 
 **`db/schema.sql` tự đủ (R-42).** Nó gồm cả schema `public` (extension `unaccent`, hàm `uuid_generate_v7()`), nên nạp thẳng được vào một Postgres trắng. Job CI `integration` dựng schema bằng chính file này (với `check_function_bodies=off`, như `pg_dump` tự đặt) thay vì replay migrations; `test/integration/schema_snapshot_test.go` chứng minh tính tự đủ ở mỗi run. DB dựng như vậy thiếu dữ liệu seed của migration (vd system user). Bằng chứng RED/GREEN ở ADR-002.
 

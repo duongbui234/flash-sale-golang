@@ -29,16 +29,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: '${{ env.GO_VERSION }}' }
-      - run: go vet ./...
-      # gofmt: `make lint` có bước này nhưng CI thì không — nghĩa là code
-      # chưa format vẫn merge được rồi làm đỏ `make lint` của người tiếp
-      # theo. Dạng `| tee /dev/stderr | (! read)` copy từ Makefile: gofmt -l
-      # LUÔN exit 0 (nó chỉ liệt kê file), nên phải tự biến "có dòng nào
-      # in ra" thành exit code khác 0.
-      - name: gofmt
-        run: gofmt -l . | tee /dev/stderr | (! read)
-      - run: ./scripts/lint-no-time-now.sh
-      - run: go test ./... -short
+      # go vet + gofmt + lint-no-time-now: gọi THẲNG `make lint` thay vì chép
+      # từng lệnh sang đây. Bản chép cũ (`gofmt -l . | tee /dev/stderr |
+      # (! read)`) xanh/đỏ đúng dưới bash của Actions, trong khi CHÍNH lệnh đó
+      # trong Makefile chạy bằng /bin/sh = dash và LUÔN xanh (dash: `read`
+      # không tên biến → "arg count", exit 2, `!` lật thành 0). Hai bản chép
+      # lệch nhau mà không ai thấy. Gọi make thì CI chạy đúng recipe, đúng
+      # shell (/bin/sh = dash trên ubuntu-latest) mà người dùng chạy ở local.
+      - run: make lint
+      - run: make test   # go test ./... -short
 
   integration:
     runs-on: ubuntu-latest
@@ -102,8 +101,13 @@ jobs:
       # RUN_CROSS_BACKEND CỐ Ý không set: authn_cross_backend_test cần một
       # NestJS ĐANG CHẠY (login thật rồi bắt Go verify token đó), thứ CI
       # không có. Test đó tự skip và tự in ra nó đã không kiểm gì.
-      - name: go test ./test/integration/...
-        run: go test ./test/integration/... -v -count=1
+      #
+      # `make test-int` = go test ./internal/... ./test/integration/... -v -count=1.
+      # ./internal/... vì store_integration_test.go nằm cạnh module (ADR-004).
+      # KHÔNG ./...: test/contract t.Fatal khi thiếu GO_UPSTREAM (cần server
+      # Go đang chạy), job này không dựng — và spike/ giờ là module riêng.
+      - name: make test-int (./internal/... ./test/integration/...)
+        run: make test-int
         env:
           DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
           DIRECT_URL:   postgresql://root:password@localhost:5432/flashsale
@@ -137,8 +141,8 @@ jobs:
     # không có kết cục nào là "đã kiểm drift".
     #
     # HỆ QUẢ (vẫn đúng): khi repo NestJS không reachable, drift check là
-    # LOCAL GATE bắt buộc — chạy `make schema && make sqlc` rồi `git diff`
-    # trước khi commit.
+    # LOCAL GATE bắt buộc — commit xong, chạy `make schema && make sqlc-drift`
+    # trên cây sạch trước khi merge.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -155,13 +159,13 @@ jobs:
       - name: Báo to khi bỏ qua drift gate
         if: steps.nest_checkout.outcome != 'success'
         run: |
-          echo "::warning title=Schema drift gate KHÔNG chạy::Không checkout được ${NEST_REPO} — db/schema.sql và db/gen ĐÃ KHÔNG được so với Prisma migrations. Job này xanh vì lý do hạ tầng, KHÔNG phải vì schema không trôi."
+          echo "::warning title=Schema drift gate KHÔNG chạy::Không checkout được ${NEST_REPO} — db/schema.sql và code sqlc sinh (internal/) ĐÃ KHÔNG được kiểm drift. Job này xanh vì lý do hạ tầng, KHÔNG phải vì schema không trôi."
           {
             echo "### ⚠️ Schema drift gate ĐÃ KHÔNG CHẠY"
             echo
             echo "Checkout \`${NEST_REPO}\` thất bại ⇒ không có Prisma migrations để replay."
-            echo "**Chưa kiểm:** \`db/schema.sql\` có khớp migrations không, \`db/gen\` có khớp \`sqlc generate\` không."
-            echo "Chạy local trước khi merge: \`make schema && make sqlc && git diff --exit-code db/\`."
+            echo "**Chưa kiểm:** \`db/schema.sql\` có khớp migrations không, code sqlc sinh trong \`internal/\` có khớp \`sqlc generate\` không."
+            echo "Chạy local trên cây đã commit sạch trước khi merge: \`make schema && make sqlc-drift\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: pnpm/action-setup@v4
@@ -180,11 +184,12 @@ jobs:
       - uses: actions/setup-go@v5
         if: steps.nest_checkout.outcome == 'success'
         with: { go-version: '${{ env.GO_VERSION }}' }
-      # Pin CỨNG version — khớp version ghi trong header db/gen/*.go đã commit.
+      # Pin CỨNG version — khớp version ghi trong header code sqlc đã commit
+      # (internal/platform/platformdb/*.go, internal/<ctx>/internal/<ctx>db/*.go).
       # sqlc đổi format code sinh ra giữa các bản; @latest sẽ tạo false red
       # (drift job đỏ vì đổi version, không phải vì đổi schema/query). Chỉ
-      # bump version này CÙNG LÚC với một commit regenerate db/gen — không
-      # bao giờ để nó trôi tự do.
+      # bump version này CÙNG LÚC với một commit regenerate (`make sqlc`) —
+      # không bao giờ để nó trôi tự do.
       - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
         if: steps.nest_checkout.outcome == 'success'
       - name: Sinh lại snapshot từ migrations của Prisma
@@ -195,12 +200,15 @@ jobs:
         run: |
           if ! git diff --exit-code db/schema.sql; then
             echo "::error::db/schema.sql đã trôi so với migrations của Prisma."
-            echo "Chạy ./scripts/schema-snapshot.sh && sqlc generate rồi commit."
+            echo "Chạy make schema && make sqlc rồi commit."
             exit 1
           fi
-      # rm trước khi generate: sqlc không tự xoá file sinh ra cho query đã bị
-      # xoá, nên nếu thiếu bước rm này, xoá một query.sql sẽ không bị gate bắt.
-      # An toàn CHỈ VÌ db/gen hiện chỉ chứa output của sqlc — nếu sau này có
-      # file viết tay đặt trong db/gen, glob này sẽ xoá nó không báo trước.
-      - run: rm -f db/gen/*.go && sqlc generate && git diff --exit-code db/gen
+      # `make sqlc-drift` = `make sqlc` (xoá mọi file .go dưới internal/ có
+      # dòng đầu là header sqlc, rồi sqlc generate — bắt được cả query bị
+      # xoá) + đỏ nếu `git status --porcelain -- internal db` còn dòng nào.
+      # Porcelain chứ KHÔNG `git diff --exit-code`: git diff bỏ qua file MỚI
+      # chưa track, nên query mới mà quên commit code sinh của nó sẽ xanh giả.
+      # Recipe nằm ở Makefile để local và CI chạy CÙNG một lệnh.
+      - name: Đỏ nếu code sqlc đã trôi
         if: steps.nest_checkout.outcome == 'success'
+        run: make sqlc-drift

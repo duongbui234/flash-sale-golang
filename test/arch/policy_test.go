@@ -1,0 +1,140 @@
+package arch
+
+// File này là DỮ LIỆU của ADR-004 (docs/adr/004-bo-cuc-thu-muc.md) ở dạng
+// máy đọc được: context nào tồn tại, DAG giữa chúng, allowlist cạnh chéo
+// module, ngoại lệ. Logic của luật nằm ở rules_test.go và KHÔNG cần sửa khi
+// kiến trúc đổi — đổi kiến trúc = sửa ADR + sửa file này trong cùng một PR.
+// Vì vậy file này đáng có dòng CODEOWNERS riêng.
+
+// contextADR004 liệt kê context nghiệp vụ theo ADR-004 §4. Context = thư mục
+// con trực tiếp của internal/, trừ platform, events, health, proxy.
+//
+// Giá trị true: context NHIỀU module — internal/<ctx>/ chỉ để gom nhóm (§3.1),
+// module nằm ở internal/<ctx>/<module>/, sqlc riêng vùng ở
+// internal/<ctx>/internal/. Giá trị false: context MỘT module —
+// internal/<ctx>/ chính là module.
+//
+// Thư mục internal/<x> không có ở đây ⇒ luật bo-cuc đỏ: phải thêm context
+// vào ADR + map này (và DAG nếu nó phụ thuộc context khác) TRƯỚC khi tạo.
+var contextADR004 = map[string]bool{
+	"iam":       true,
+	"catalog":   true,
+	"marketing": true,
+	"trading":   true,
+
+	"flashsale":    false,
+	"search":       false,
+	"notification": false,
+	"featureflag":  false,
+	"upload":       false,
+}
+
+// dagADR004 là DAG giữa các context, chép từ ADR-004 §4 ("mũi tên đọc là
+// được phép import"). Đầu mút là <context> (cả context) hoặc
+// <context>/<module> (đúng một module). Cạnh KHÔNG bắc cầu: flashsale →
+// trading và trading → marketing/voucher KHÔNG cho flashsale import voucher.
+//
+// Hai cạnh ngầm của ADR không nằm ở đây vì được luật xử lý riêng:
+// "mọi context ──► platform, events" (luôn được) và "platform ──► events
+// (chỉ vậy)" (luật L1).
+var dagADR004 = []Canh{
+	{Tu: "flashsale", Den: "trading"},
+	{Tu: "flashsale", Den: "catalog/stock"},
+	{Tu: "flashsale", Den: "featureflag"},
+	{Tu: "trading", Den: "marketing/voucher"},
+	{Tu: "trading", Den: "catalog/stock"},
+	{Tu: "iam/sellerapp", Den: "catalog/shop"},
+	{Tu: "search", Den: "catalog/productview"},
+}
+
+// allowlistADR004: mọi cạnh import CHÉO MODULE (kể cả bên trong một context,
+// ADR-004 §3.7) phải khai ở đây, mức module, kèm lý do. Cạnh chéo context
+// còn phải được dagADR004 cho phép. Cạnh khai mà không còn import nào dùng
+// ⇒ đỏ (allowlist không được mục dần).
+//
+// Hiện rỗng: SP0 chưa có module nghiệp vụ nào.
+var allowlistADR004 = []Canh{}
+
+// ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,
+// ChoNao) so bằng chuỗi — KHÔNG phải từng vi phạm. ChoNao là THƯ MỤC package
+// với L1-platform, L3-allowlist, L3-dag, L4-events, platformdb (shadowproxy
+// luôn là cmd/shadowproxy); là FILE với L5-handler, L6-squirrel và bo-cuc
+// (trừ lỗi "thư mục chưa khai": internal/<ctx>). Vì vậy một ngoại lệ miễn
+// MỌI vi phạm của luật đó ở package/file ấy, kể cả vi phạm thêm vào sau.
+// Luật policy không miễn được. Ngoại lệ không còn khớp vi phạm nào ⇒ đỏ.
+//
+// Rỗng có chủ đích: internal/health (code SP0 duy nhất từng vi phạm luật
+// handler) đã được tách — phần chạm DB nằm ở checks.go/module.go, handler.go
+// chỉ còn HTTP (ADR-004 §3). Thêm ngoại lệ = một quyết định kiến trúc, phải
+// ghi LyDo và được duyệt như sửa ADR.
+var ngoaiLeADR004 = []NgoaiLe{}
+
+// policyADR004 gom dữ liệu trên thành Policy cho test chạy trên repo thật.
+func policyADR004() Policy {
+	return Policy{
+		Contexts:  contextADR004,
+		DAG:       dagADR004,
+		Allowlist: allowlistADR004,
+		NgoaiLe:   ngoaiLeADR004,
+	}
+}
+
+// Đường dẫn cố định theo cây ADR-004 §4 (tương đối so với gốc module).
+const (
+	relPlatform    = "internal/platform"
+	relEvents      = "internal/events"
+	relHealth      = "internal/health"
+	relProxy       = "internal/proxy"
+	relTest        = "test"
+	relShadowProxy = "cmd/shadowproxy"
+
+	// relPlatformPG là wrapper pool Postgres của module. Handler không được
+	// import nó (ADR-004 §5 luật 5), shadowproxy không được phụ thuộc nó (luật 9).
+	relPlatformPG = "internal/platform/pg"
+
+	// relPlatformDB là chỗ mới của db/gen (ADR-004 §4, §7). Chỉ platform/** và
+	// health được import nó — ADR-004 §5 luật 8 (luật 2 chỉ nói về <ctx>db,
+	// thứ compiler tự ép qua internal/). Compiler KHÔNG ép được platformdb:
+	// nó nằm ngay dưới internal/ của gốc nên mọi package trong module đều
+	// import được.
+	relPlatformDB = "internal/platform/platformdb"
+
+	// fileDynamic là file DUY NHẤT được import squirrel (ADR-004 §5 luật 6,
+	// spec §7.6 — ranh giới injection).
+	fileDynamic    = "store_dynamic.go"
+	importSquirrel = "github.com/Masterminds/squirrel"
+)
+
+// platformDBDuocImport: các cây thư mục được import relPlatformDB.
+var platformDBDuocImport = []string{relPlatform, relHealth}
+
+// shadowProxyCam: cmd/shadowproxy không được phụ thuộc (kể cả gián tiếp) các
+// package này (và gói con), cũng như bất kỳ context nào — ADR-004 §5 luật 9.
+// Lý do: proxy là đường cutover VÀ rollback của cả cuộc di trú (spec §6.1,
+// cmd/shadowproxy/main.go). Lỗi Postgres/Redis/RabbitMQ/Elasticsearch hay một
+// bug nghiệp vụ không được phép kéo chết cả đường rollback.
+var shadowProxyCam = []string{
+	relPlatformPG,
+	"internal/platform/redis",
+	"internal/platform/mq",
+	"internal/platform/es",
+}
+
+// shadowProxyCanImport: cmd/shadowproxy và bao đóng phụ thuộc của nó KHÔNG
+// được import package ngoài module có đường dẫn BẮT ĐẦU bằng một tiền tố ở
+// đây (ADR-004 §5 luật 9). So bằng strings.HasPrefix thuần, không đòi ranh
+// giới "/": module anh em cùng tiền tố — thường là wrapper của driver, vd
+// github.com/jackc/pgx-shopspring-decimal — cũng bị cấm.
+var shadowProxyCanImport = []string{
+	"github.com/jackc/pgx",
+	"github.com/redis/go-redis",
+	"github.com/rabbitmq/amqp091-go",
+	"github.com/elastic/go-elasticsearch",
+}
+
+// eventsDuocImport: ngoài stdlib, internal/events (package lá, ADR-004 §3.6)
+// chỉ được import đúng các module này.
+var eventsDuocImport = []string{
+	"github.com/google/uuid",
+	"github.com/shopspring/decimal",
+}

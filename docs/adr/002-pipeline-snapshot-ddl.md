@@ -1,5 +1,14 @@
 # ADR-002: Pipeline sinh DDL snapshot cho sqlc + xác nhận parser
 
+> **Đường dẫn đã đổi (ADR-004).** Bằng chứng bên dưới được ghi nguyên văn
+> theo layout lúc chạy: `db/gen/` (package `db`) và `db/query/*.sql`. Từ PR
+> bố cục, code sqlc nằm ở `internal/platform/platformdb/` (package
+> `platformdb`) và `internal/<ctx>/internal/<ctx>db/`, query ở
+> `db/query/<ctx>/`. Nửa sqlc của cổng drift giờ là `make sqlc-drift` (xoá
+> code sinh theo header, sinh lại, rồi `git status --porcelain -- internal
+> db`) thay cho `rm -f db/gen/*.go && sqlc generate && git diff --exit-code
+> db/gen`.
+
 ## Bối cảnh
 
 Go side dùng **sqlc + pgx**: SQL viết tay được sinh code type-safe, nhưng
