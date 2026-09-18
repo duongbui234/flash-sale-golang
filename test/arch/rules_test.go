@@ -502,6 +502,25 @@ func (c *chiMuc) luatShadowProxy() []ViPham {
 				" — proxy là đường cutover/rollback, không được kéo Postgres/Redis/RabbitMQ hay nghiệp vụ vào"})
 		}
 	}
+	// Kiểm import ngoài module (driver trực tiếp) của cmd/shadowproxy và các
+	// package nó phụ thuộc (trừ những package bị cấm ngay).
+	for _, n := range append([]string{relShadowProxy}, thuTu...) {
+		if cam(n) {
+			continue // bỏ qua package đã bị báo cấm trong bước trên
+		}
+		pk, ok := c.pkg[n]
+		if !ok {
+			continue
+		}
+		for _, imp := range pk.Imports {
+			for _, cap := range shadowProxyCanImport {
+				if duoi(imp, cap) {
+					vs = append(vs, ViPham{LuatShadow, relShadowProxy, "phụ thuộc " + chuoi(cha, relShadowProxy, n) +
+						" import " + imp + " — proxy không được import driver " + cap})
+				}
+			}
+		}
+	}
 	return vs
 }
 

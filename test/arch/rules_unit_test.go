@@ -285,6 +285,15 @@ var cacCaLuat = []caLuat{
 	{ten: "shadowproxy phu thuoc goi con cua mq",
 		sua:  them("internal/proxy", m("internal/platform/mq/topology")),
 		muon: []string{LuatShadow}},
+	{ten: "shadowproxy import thang pgx",
+		sua:  them("cmd/shadowproxy", "github.com/jackc/pgx/v5/pgxpool"),
+		muon: []string{LuatShadow}, chua: "github.com/jackc/pgx"},
+	{ten: "shadowproxy phu thuoc gian tiep go-redis",
+		sua:  them("internal/proxy", "github.com/redis/go-redis/v9"),
+		muon: []string{LuatShadow}, chua: "github.com/redis/go-redis"},
+	{ten: "shadowproxy phu thuoc gian tiep amqp091",
+		sua:  them("internal/proxy", "github.com/rabbitmq/amqp091-go"),
+		muon: []string{LuatShadow}, chua: "github.com/rabbitmq/amqp091-go"},
 
 	// bo-cuc — thư mục internal/ đã khai; thư mục gom nhóm không có .go.
 	{ten: "bo-cuc thu muc internal chua khai",

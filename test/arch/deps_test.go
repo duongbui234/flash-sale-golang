@@ -157,6 +157,19 @@ func TestNapRepo_BatViPhamThatTrenDia(t *testing.T) {
 	if vs := nap(); len(vs) != 0 {
 		t.Errorf("đã gỡ vi phạm mà vẫn đỏ:\n%s", lietKe(vs))
 	}
+
+	// Chứng minh napRepo bắt được thư mục chỉ chứa file //go:build integration
+	// (file đó không xuất hiện trong go list): thư mục như vậy nhập sai vẫn bị
+	// bắt (luật thấy thư mục qua lượt quét).
+	viet("internal/catalog/inttest/inttest_integration_test.go",
+		"//go:build integration\n\npackage inttest\n\nimport _ \"example.com/tmp/internal/platform/platformdb\"\n")
+	vs = nap()
+	if got, want := luatCua(vs), []string{LuatPlatformDB}; !slices.Equal(got, want) {
+		t.Fatalf("thư mục build-tag-excluded: luật = %v, muốn %v\n%s", got, want, lietKe(vs))
+	}
+	if !strings.Contains(lietKe(vs), "internal/catalog/inttest") {
+		t.Errorf("không vi phạm nào chỉ ra internal/catalog/inttest\n%s", lietKe(vs))
+	}
 }
 
 // ---- nạp dữ liệu ----
@@ -204,6 +217,7 @@ func napRepo(goc string) (Repo, []string, error) {
 
 	var loi []string
 	r := Repo{Module: module, Files: files}
+	vaNhan := map[string]bool{}
 	for _, g := range ds {
 		rel, ok := relTrongModule(module, g.ImportPath)
 		if !ok {
@@ -225,6 +239,28 @@ func napRepo(goc string) (Repo, []string, error) {
 			Imports:     hop(g.Imports, prod[rel]),
 			TestImports: hop(g.TestImports, g.XTestImports, test[rel]),
 		})
+		vaNhan[rel] = true
+	}
+	// Tổng hợp package từ thư mục mà lượt quét thấy nhưng go list không (ví dụ:
+	// thư mục chỉ chứa file //go:build integration). Theo lời bình luận ở trên
+	// (dòng 40-41), một file bị build tag loại trừ vẫn phải được kiểm qua nhập
+	// của nó — luật phải thấy thư mục đó ở Pkgs.
+	thuMucQuet := map[string]bool{}
+	for d := range prod {
+		thuMucQuet[d] = true
+	}
+	for d := range test {
+		thuMucQuet[d] = true
+	}
+	for d := range thuMucQuet {
+		if d != "" && !vaNhan[d] {
+			r.Pkgs = append(r.Pkgs, Pkg{
+				Rel:         d,
+				Name:        path.Base(d),
+				Imports:     prod[d],
+				TestImports: test[d],
+			})
+		}
 	}
 	return r, loi, nil
 }

@@ -110,6 +110,15 @@ var shadowProxyCam = []string{
 	"internal/platform/mq",
 }
 
+// shadowProxyCanImport: cmd/shadowproxy KHÔNG được import trực tiếp (hay gián
+// tiếp qua phụ thuộc) các package với tiền tố này. Bảo vệ đường rollback khỏi
+// lỗi driver database/cache/queue ngoài module.
+var shadowProxyCanImport = []string{
+	"github.com/jackc/pgx",
+	"github.com/redis/go-redis",
+	"github.com/rabbitmq/amqp091-go",
+}
+
 // eventsDuocImport: ngoài stdlib, internal/events (package lá, ADR-004 §3.6)
 // chỉ được import đúng các module này.
 var eventsDuocImport = []string{
