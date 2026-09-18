@@ -246,8 +246,8 @@ này "nếu parser từ chối" — không xảy ra ở đây).
   OF` (0 match với `pg_dump` 16.15 thật) sang `PARTITION BY RANGE` hoặc
   `ATTACH PARTITION` — nếu không, CI sẽ luôn "pass giả" hoặc cần review
   lại kỳ vọng.
-- `public.uuid_generate_v7()` không có định nghĩa trong `db/schema.sql`
-  (chỉ có chỗ dùng). Không chặn Task 12 vì sqlc không cần nó, nhưng nếu
+- **[Đã thay bằng R-42, xem mục cuối]** `public.uuid_generate_v7()` không
+  có định nghĩa trong `db/schema.sql` (chỉ có chỗ dùng). Không chặn Task 12 vì sqlc không cần nó, nhưng nếu
   tương lai có query gọi trực tiếp hàm này, cần thêm `-n public` vào
   `pg_dump` trong `scripts/schema-snapshot.sh` (không phải stub, vì đây là
   object thật, chỉ đơn giản là mở rộng danh sách `-n`).
@@ -391,3 +391,110 @@ commit. Vậy diff ở nhánh thử chỉ có thể đến từ migration giả.
 
 Nhánh thử **không bao giờ merge**. Nó đã bị xoá cả local lẫn remote sau
 khi lấy bằng chứng.
+
+## R-42: `db/schema.sql` tự đủ, drift gate phủ schema `public` (bổ sung 2026-09-18)
+
+### Vấn đề
+
+`pg_dump` chỉ dump 6 schema nghiệp vụ. Schema `public` chứa ba thứ:
+- extension `unaccent`, mà `catalog.immutable_unaccent()` gọi tới, và cột
+  GENERATED `search_vector` dựa trên hàm đó;
+- hàm plpgsql `uuid_generate_v7()`, là `DEFAULT` của 34 cột uuid;
+- bảng `_prisma_migrations`, sổ sách riêng của Prisma.
+
+Hai hệ quả:
+1. `db/schema.sql` không nạp được vào DB trắng, nên job `integration` buộc
+   phải replay migrations, tức là phụ thuộc repo NestJS.
+2. Drift gate **mù** với mọi thay đổi ở `public`.
+
+### Khảo sát (trước khi sửa)
+
+| Phép thử | Kết quả |
+|---|---|
+| Chỉ thêm `-n public` | **Chưa đủ**: không sinh `CREATE EXTENSION`, phải thêm `-e unaccent` |
+| Nạp bản có `-n public -e unaccent` vào DB trắng | Lỗi `schema "public" already exists`, vì dòng `CREATE SCHEMA public;` |
+| Bỏ dòng đó rồi nạp, sau đó dump lại | Nạp exit 0; dump lại khớp đầu vào **0 dòng khác** |
+| `sqlc generate` trên bản mới | `db/gen` giống từng byte |
+
+Phát hiện thêm: `db/schema.sql` ghi cứng `16.15 (Debian 16.15-1.pgdg13+2)`
+trong hai dòng `-- Dumped from/by`, trong khi script dùng tag trôi
+`postgres:16`. Khi Docker Hub đẩy `postgres:16` lên bản mới, CI kéo image mới
+về và gate **đỏ giả** dù schema không đổi.
+
+### Thay đổi
+
+- `scripts/schema-snapshot.sh`:
+  - pin `PG_IMAGE=postgres:16.15`, cùng lập luận R-24 pin sqlc (`postgres:16.15`
+    trùng image ID `f1c3376c…` với `postgres:16` đang có ở local, nên output
+    không đổi);
+  - thêm `-n public -e unaccent -T public._prisma_migrations`;
+  - awk bỏ `-- Dumped from/by … version` và `CREATE SCHEMA public;`.
+- CI `integration`: nạp `db/schema.sql` bằng `psql -v ON_ERROR_STOP=1`, bỏ
+  checkout NestJS, pnpm và Prisma; service pin `postgres:16.15`.
+- `test/integration/schema_snapshot_test.go`: 2 test tĩnh (chạy cả `-short`)
+  và 1 test nạp vào database trắng.
+
+### RED — trước khi sửa script
+
+Ba test mới trên `db/schema.sql` cũ:
+
+```
+--- FAIL: TestSchemaSQL_CoDuPhuThuocSchemaPublic
+    db/schema.sql thiếu "CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;"
+    db/schema.sql thiếu "CREATE FUNCTION public.uuid_generate_v7() RETURNS uuid"
+--- FAIL: TestSchemaSQL_KhongCoDongPhuThuocMoiTruong
+    còn 2 dòng phụ thuộc môi trường: ["-- Dumped from database version 16.15 (Debian 16.15-1.pgdg13+2)" …]
+--- FAIL: TestSchemaSQL_NapDuocVaoDatabaseTrang
+    nạp db/schema.sql vào database trắng lỗi — file không tự đủ:
+    ERROR: function unaccent(unknown, text) does not exist (SQLSTATE 42883)
+```
+
+Gate cũ, trên bản sao tạm của repo NestJS có thêm migration giả **chỉ đụng
+`public`** (`CREATE FUNCTION public.drift_gate_public_canary() …`):
+
+```
+25 migrations found in prisma/migrations
+Applying migration `20991231000001_public_canary`
+All migrations have been successfully applied.
+wrote db/schema.sql (2829 dòng)
+script exit=0
+$ git diff --exit-code db/schema.sql
+gate exit=0
+```
+
+Migration giả **được áp thật**, nhưng file vẫn 2829 dòng như cũ và gate xanh.
+Đây là bằng chứng gate mù với `public`.
+
+### GREEN — sau khi sửa script
+
+Cùng migration giả đó:
+
+```
+wrote db/schema.sql (2907 dòng)
++-- Name: drift_gate_public_canary(); Type: FUNCTION; Schema: public; Owner: root
++CREATE FUNCTION public.drift_gate_public_canary() RETURNS integer
+gate exit=1
+```
+
+Sinh lại từ repo NestJS thật (không có migration giả):
+- 2897 dòng; chạy hai lần **giống từng byte**;
+- so với bản cũ: **+70 −2**. Hai dòng bị xoá đúng là hai dòng `-- Dumped
+  from/by`, phần thêm chỉ gồm object của `public`;
+- `make sqlc`: `db/gen` không đổi một byte;
+- ba test mới: PASS; database thử được dọn (0 database `schema_selftest_*`
+  sót lại).
+
+Tổng duyệt job `integration` ở local: container `postgres:16.15` trắng, chạy
+đúng lệnh nạp của CI (`psql exit=0`), rồi `go test ./test/integration/...`
+với bộ biến môi trường của CI. Kết quả: 10 PASS, 1 SKIP (test xuyên backend
+cần NestJS chạy, tự skip như thiết kế). `TestPgBouncer_SelfTestPass` qua
+nghĩa là đủ 21 enum mà `pg.New` nạp lúc kết nối đều có trong file.
+
+### Hệ quả
+
+- Job `integration` không còn cần repo NestJS; chỉ `schema-drift` cần.
+- DB dựng từ `db/schema.sql` **không có GRANT/REVOKE** (awk lọc bỏ), ví dụ
+  `REVOKE UPDATE, DELETE ON catalog.inventory_ledger`. Hiện chưa test nào dựa
+  vào chúng. Test nào cần thì phải chạy trên DB replay migrations.
+- Nâng Postgres: đổi `PG_IMAGE` và image service CI **cùng lúc** với một
+  commit sinh lại `db/schema.sql`.
