@@ -252,6 +252,14 @@ var cacCaLuat = []caLuat{
 		sua: ghep(func(r *Repo, _ *Policy) { timPkg(r, "db/gen").Name = "db" },
 			themFile("internal/search/handler.go", m("db/gen"))),
 		muon: []string{LuatHandler}},
+	// platform/pg là wrapper pool của module: import nó = cầm *pgxpool.Pool
+	// mà không cần import pgx nào (tên thư mục/package không kết thúc "db").
+	{ten: "L5 handler import platform/pg",
+		sua:  themFile("internal/catalog/shop/handler_x.go", m("internal/platform/pg")),
+		muon: []string{LuatHandler}, chua: `internal/catalog/shop/handler_x.go: import "example.com/app/internal/platform/pg"`},
+	{ten: "L5 handler import goi con cua platform/pg",
+		sua:  themFile("internal/search/handler.go", m("internal/platform/pg/pgtest")),
+		muon: []string{LuatHandler}},
 
 	// L6 — squirrel chỉ trong store_dynamic.go.
 	{ten: "L6 squirrel trong store.go",

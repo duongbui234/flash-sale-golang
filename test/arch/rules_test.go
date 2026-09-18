@@ -25,7 +25,8 @@ import (
 //	              health/proxy.
 //	L4-events     internal/events chỉ import stdlib + uuid + decimal.
 //	L5-handler    handler*.go (trừ _test.go) không import database/sql, hệ pgx
-//	              của jackc, hay package *db của module.
+//	              của jackc, internal/platform/pg hay package *db của module.
+//	              Chỉ xét IMPORT (xem laImportDB).
 //	L6-squirrel   squirrel chỉ được import trong store_dynamic.go.
 //	platformdb    chỉ platform/** và health import internal/platform/platformdb.
 //	shadowproxy   cmd/shadowproxy không phụ thuộc (kể cả gián tiếp)
@@ -408,10 +409,18 @@ func laFileHandler(rel string) bool {
 	return strings.HasPrefix(b, "handler") && strings.HasSuffix(b, ".go") && !strings.HasSuffix(b, "_test.go")
 }
 
-// laImportDB: database/sql, mọi package hệ pgx của jackc (pgx, pgx/v5/...,
-// pgx-shopspring-decimal), hoặc package của module có tên thư mục hay tên
-// package kết thúc bằng "db" (quy ước sqlc: platformdb, catalogdb; db/gen hôm
-// nay có tên package "db").
+// laImportDB: import mà handler*.go không được có —
+//   - database/sql, mọi package hệ pgx của jackc (pgx, pgx/v5/...,
+//     pgx-shopspring-decimal);
+//   - internal/platform/pg (và gói con): wrapper pool của chính module —
+//     import nó là cầm được *pgxpool.Pool mà không cần import pgx nào;
+//   - package của module có tên thư mục hay tên package kết thúc bằng "db"
+//     (quy ước sqlc: internal/platform/platformdb, internal/<ctx>/internal/<ctx>db).
+//
+// Chỉ xét IMPORT của chính file handler: handler vẫn gọi được pool qua field
+// của một struct khai ở file khác (vd Deps ở module.go) mà không import gì —
+// khoảng trống đã ghi ở ADR-004 §5, cần kiểm có kiểu trước handler đầu tiên
+// của SP1.
 func (c *chiMuc) laImportDB(imp string) bool {
 	if duoi(imp, "database/sql") || strings.HasPrefix(imp, "github.com/jackc/pgx") {
 		return true
@@ -420,7 +429,7 @@ func (c *chiMuc) laImportDB(imp string) bool {
 	if !ok {
 		return false
 	}
-	if strings.HasSuffix(path.Base(rel), "db") {
+	if duoi(rel, relPlatformPG) || strings.HasSuffix(path.Base(rel), "db") {
 		return true
 	}
 	pk, co := c.pkg[rel]

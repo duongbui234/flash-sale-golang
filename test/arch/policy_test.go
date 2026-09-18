@@ -83,6 +83,10 @@ const (
 	relTest        = "test"
 	relShadowProxy = "cmd/shadowproxy"
 
+	// relPlatformPG là wrapper pool Postgres của module. Handler không được
+	// import nó (ADR-004 §5 luật 5), shadowproxy không được phụ thuộc nó (luật 9).
+	relPlatformPG = "internal/platform/pg"
+
 	// relPlatformDB là chỗ mới của db/gen (ADR-004 §4, §7). Chỉ platform/** và
 	// health được import nó — luật bổ sung, ADR-004 §5 chưa ghi thành dòng
 	// riêng (luật 2 chỉ nói về <ctx>db, thứ compiler tự ép qua internal/).
@@ -105,7 +109,7 @@ var platformDBDuocImport = []string{relPlatform, relHealth}
 // cmd/shadowproxy/main.go). Lỗi Postgres/Redis/RabbitMQ hay một bug nghiệp
 // vụ không được phép kéo chết cả đường rollback.
 var shadowProxyCam = []string{
-	"internal/platform/pg",
+	relPlatformPG,
 	"internal/platform/redis",
 	"internal/platform/mq",
 }
