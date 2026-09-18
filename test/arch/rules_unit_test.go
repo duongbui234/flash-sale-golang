@@ -11,8 +11,9 @@ import (
 // Unit test cho luật bằng dữ liệu TỔNG HỢP: không exec, không đọc đĩa.
 //
 // Cách dựng: coBan() là một cây ADR-004 thu nhỏ nhưng đủ mọi loại cạnh hợp lệ
-// (DAG, allowlist, sqlc riêng vùng, x_test tự import, helper test/**, ngoại
-// lệ health). Ca "hop le" chạy nó nguyên vẹn và phải ra 0 vi phạm, nên mọi
+// (DAG, allowlist, sqlc riêng vùng, x_test tự import, helper test/**, health
+// sau khi tách: handler.go chỉ còn HTTP, phần chạm DB ở checks.go/module.go).
+// Ca "hop le" chạy nó nguyên vẹn và phải ra 0 vi phạm, nên mọi
 // ca khác chỉ cần thêm MỘT đột biến và so ĐÚNG tập luật bị vi phạm — vừa bắt
 // luật bỏ sót, vừa bắt luật báo lan sang luật khác.
 //

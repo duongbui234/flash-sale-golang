@@ -93,10 +93,10 @@ const (
 	relPlatformPG = "internal/platform/pg"
 
 	// relPlatformDB là chỗ mới của db/gen (ADR-004 §4, §7). Chỉ platform/** và
-	// health được import nó — luật bổ sung, ADR-004 §5 chưa ghi thành dòng
-	// riêng (luật 2 chỉ nói về <ctx>db, thứ compiler tự ép qua internal/).
-	// Compiler KHÔNG ép được platformdb: nó nằm ngay dưới internal/ của gốc
-	// nên mọi package trong module đều import được.
+	// health được import nó — ADR-004 §5 luật 8 (luật 2 chỉ nói về <ctx>db,
+	// thứ compiler tự ép qua internal/). Compiler KHÔNG ép được platformdb:
+	// nó nằm ngay dưới internal/ của gốc nên mọi package trong module đều
+	// import được.
 	relPlatformDB = "internal/platform/platformdb"
 
 	// fileDynamic là file DUY NHẤT được import squirrel (ADR-004 §5 luật 6,
