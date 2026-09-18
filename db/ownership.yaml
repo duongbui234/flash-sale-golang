@@ -27,7 +27,7 @@
 # "(+updated_at)" nghĩa là Prisma @updatedAt tự SET thêm cột updated_at.
 #
 # Chủ quyết theo bảng ánh xạ 27 module ở ADR-004 §4. Bốn chỗ ADR chưa ghi
-# thẳng, đã chọn như sau (cần chủ dự án chốt):
+# thẳng, đã chọn như sau (chủ dự án duyệt 2026-09-19):
 #   - platform/storage: core/storage (MinioService và GC) là nơi DUY NHẤT ghi
 #     file_objects/file_references. Nó không có route, và được catalog/shop,
 #     catalog/review gọi (shop.service.ts:101, review.service.ts:420). DAG chỉ

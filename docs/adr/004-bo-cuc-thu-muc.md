@@ -127,7 +127,7 @@ flash-sale-golang/
 | flash-sale | `flashsale` | 5 |
 | notification | `notification` | 6 |
 
-**Chủ bảng hạ tầng dùng chung.** Sáu bảng, thuộc bốn chủ, mà ADR chưa ghi thẳng ở bản đầu, chốt trong `db/ownership.yaml`, dựa trên bằng chứng từ code NestJS: `platform.file_objects`/`platform.file_references` → `platform/storage`; `platform.audit_logs` → `platform/audit`; `platform.processed_events` → `platform/inbox`; `iam.permissions`/`iam.role_permissions` → `iam/rbac`.
+**Chủ bảng hạ tầng dùng chung.** Sáu bảng, thuộc bốn chủ, mà ADR chưa ghi thẳng ở bản đầu, chốt trong `db/ownership.yaml` dựa trên bằng chứng từ code NestJS, chủ dự án duyệt 2026-09-19: `platform.file_objects`/`platform.file_references` → `platform/storage`; `platform.audit_logs` → `platform/audit`; `platform.processed_events` → `platform/inbox`; `iam.permissions`/`iam.role_permissions` → `iam/rbac`.
 
 **DAG giữa các context.** Mũi tên đọc là "được phép import".
 
