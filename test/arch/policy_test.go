@@ -55,8 +55,13 @@ var dagADR004 = []Canh{
 // Hiện rỗng: SP0 chưa có module nghiệp vụ nào.
 var allowlistADR004 = []Canh{}
 
-// ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là (Luat, ChoNao)
-// khớp CHÍNH XÁC ViPham; ngoại lệ không còn khớp vi phạm nào ⇒ đỏ.
+// ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,
+// ChoNao) so bằng chuỗi — KHÔNG phải từng vi phạm. ChoNao là THƯ MỤC package
+// với L1-platform, L3-allowlist, L3-dag, L4-events, platformdb (shadowproxy
+// luôn là cmd/shadowproxy); là FILE với L5-handler, L6-squirrel và bo-cuc
+// (trừ lỗi "thư mục chưa khai": internal/<ctx>). Vì vậy một ngoại lệ miễn
+// MỌI vi phạm của luật đó ở package/file ấy, kể cả vi phạm thêm vào sau.
+// Luật policy không miễn được. Ngoại lệ không còn khớp vi phạm nào ⇒ đỏ.
 //
 // Rỗng có chủ đích: internal/health (code SP0 duy nhất từng vi phạm luật
 // handler) đã được tách — phần chạm DB nằm ở checks.go/module.go, handler.go

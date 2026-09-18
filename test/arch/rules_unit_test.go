@@ -329,6 +329,23 @@ var cacCaLuat = []caLuat{
 		muon: []string{LuatBoCuc}},
 	{ten: "hop le: context mot module co file o goc",
 		sua: themFile("internal/search/search.go", "fmt")},
+	// internal/<ctx>/internal/ chỉ chứa <ctx>db/: package nằm ở đó được coi
+	// là "sqlc riêng vùng" và miễn allowlist, nên code dùng chung đặt ở đó
+	// (hay file .go đặt thẳng vào) sẽ lách luật 3.
+	{ten: "hop le: file trong ctxdb",
+		sua: themFile("internal/catalog/internal/catalogdb/models.go", "context")},
+	{ten: "bo-cuc file go dat thang trong internal cua context",
+		sua:  themFile("internal/catalog/internal/helper.go", "fmt"),
+		muon: []string{LuatBoCuc}, chua: "internal/catalog/internal/helper.go"},
+	{ten: "bo-cuc goi khac ctxdb trong internal cua context",
+		sua:  themFile("internal/catalog/internal/util/util.go", "fmt"),
+		muon: []string{LuatBoCuc}, chua: "internal/catalog/internal/catalogdb"},
+	{ten: "bo-cuc ctxdb sai ten context",
+		sua:  themFile("internal/catalog/internal/searchdb/db.go"),
+		muon: []string{LuatBoCuc}},
+	{ten: "bo-cuc file go dat thang trong internal cua context mot module",
+		sua:  themFile("internal/search/internal/x.go"),
+		muon: []string{LuatBoCuc}},
 
 	// policy — chính dữ liệu policy_test.go sai.
 	// Ngoại lệ thật của ADR-004 hiện rỗng, nên mỗi ca tự dựng ngoại lệ nó cần.
@@ -348,6 +365,17 @@ var cacCaLuat = []caLuat{
 				p.NgoaiLe = append(p.NgoaiLe, NgoaiLe{LuatHandler, "internal/catalog/shop/handler_x.go", ""})
 			}),
 		muon: []string{LuatPolicy}},
+	// Ngoại lệ không được miễn vi phạm policy: policy là lỗi của chính dữ
+	// liệu ADR (allowlist thiếu lý do, DAG có vòng...), miễn nó là tắt kiểm.
+	{ten: "policy ngoai le khong che duoc vi pham policy",
+		sua: func(_ *Repo, p *Policy) {
+			p.Allowlist[0].LyDo = ""
+			p.NgoaiLe = append(p.NgoaiLe, NgoaiLe{LuatPolicy, "allowlist catalog/review → catalog/product", "che lỗi"})
+		},
+		muon: []string{LuatPolicy, LuatPolicy}, chua: "thiếu LyDo"},
+	{ten: "policy ngoai le cho luat policy khong khop gi chi bao mot lan",
+		sua:  func(_ *Repo, p *Policy) { p.NgoaiLe = append(p.NgoaiLe, NgoaiLe{LuatPolicy, "x", "thử"}) },
+		muon: []string{LuatPolicy}, chua: "không được miễn"},
 	{ten: "policy ngoai le cho luat khong ton tai",
 		sua:  func(_ *Repo, p *Policy) { p.NgoaiLe = append(p.NgoaiLe, NgoaiLe{"L9", "x.go", "thử"}) },
 		muon: []string{LuatPolicy}},
