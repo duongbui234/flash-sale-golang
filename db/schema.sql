@@ -3,8 +3,6 @@
 --
 
 
--- Dumped from database version 16.15 (Debian 16.15-1.pgdg13+2)
--- Dumped by pg_dump version 16.15 (Debian 16.15-1.pgdg13+2)
 
 
 --
@@ -40,6 +38,20 @@ CREATE SCHEMA platform;
 
 
 --
+-- Name: public; Type: SCHEMA; Schema: -; Owner: pg_database_owner
+--
+
+
+
+
+--
+-- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: pg_database_owner
+--
+
+COMMENT ON SCHEMA public IS 'standard public schema';
+
+
+--
 -- Name: search; Type: SCHEMA; Schema: -; Owner: root
 --
 
@@ -53,6 +65,20 @@ CREATE SCHEMA search;
 
 CREATE SCHEMA trading;
 
+
+
+--
+-- Name: unaccent; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
+
+
+--
+-- Name: EXTENSION unaccent; Type: COMMENT; Schema: -; Owner: 
+--
+
+COMMENT ON EXTENSION unaccent IS 'text search dictionary that removes accents';
 
 
 --
@@ -345,6 +371,48 @@ CREATE FUNCTION catalog.immutable_unaccent(text) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
     AS $_$ SELECT unaccent('public.unaccent', $1) $_$;
 
+
+
+--
+-- Name: uuid_generate_v7(); Type: FUNCTION; Schema: public; Owner: root
+--
+
+CREATE FUNCTION public.uuid_generate_v7() RETURNS uuid
+    LANGUAGE plpgsql PARALLEL SAFE
+    AS $$
+DECLARE
+  uuid_bytes bytea;
+BEGIN
+  -- Bắt đầu với 16 byte ngẫu nhiên (Postgres 13+ built-in, không cần pgcrypto)
+  uuid_bytes = uuid_send(gen_random_uuid());
+
+  -- Overlay 6 byte đầu bằng Unix timestamp millisecond (48-bit big-endian).
+  -- int8send() trả về 8 byte, lấy 6 byte cuối (FROM 3) → 48-bit timestamp.
+  uuid_bytes = overlay(
+    uuid_bytes
+    placing substring(int8send((extract(epoch from clock_timestamp()) * 1000)::bigint) FROM 3)
+    from 1 for 6
+  );
+
+  -- Set version bits = 7 (0111) trong upper 4 bits của byte 6 (0-indexed).
+  -- Mask & 15 (0x0F) giữ lower 4 bits, OR | 112 (0x70 = 01110000) set version.
+  uuid_bytes = set_byte(uuid_bytes, 6, ((get_byte(uuid_bytes, 6) & 15) | 112));
+
+  -- Set variant bits = 10xx trong upper 2 bits của byte 8 (0-indexed).
+  -- Mask & 63 (0x3F) giữ lower 6 bits, OR | 128 (0x80 = 10000000) set variant.
+  uuid_bytes = set_byte(uuid_bytes, 8, ((get_byte(uuid_bytes, 8) & 63) | 128));
+
+  RETURN encode(uuid_bytes, 'hex')::uuid;
+END;
+$$;
+
+
+
+--
+-- Name: FUNCTION uuid_generate_v7(); Type: COMMENT; Schema: public; Owner: root
+--
+
+COMMENT ON FUNCTION public.uuid_generate_v7() IS 'UUID v7 (RFC 9562) generator — time-ordered, 48-bit Unix timestamp millisecond + 74-bit random. Replace với uuidv7() built-in khi nâng Postgres 18+.';
 
 
 

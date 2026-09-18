@@ -20,9 +20,16 @@ cleanup() { docker rm -f "$CT" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 cleanup
 
+# Pin CỨNG bản minor — cùng lý do R-24 pin sqlc. Tag trôi `postgres:16` sẽ tự
+# nhảy sang 16.x mới trên runner CI (luôn pull), trong khi máy dev giữ image
+# cũ: output pg_dump đổi giữa hai nơi dù schema không đổi. Định dạng dump CÓ
+# đổi giữa các bản minor — dòng `\restrict` chen vào từ 16.15. Chỉ nâng bản
+# này CÙNG LÚC với một commit sinh lại db/schema.sql.
+PG_IMAGE=postgres:16.15
+
 docker run -d --name "$CT" -p "$PORT:5432" \
   -e POSTGRES_USER=root -e POSTGRES_PASSWORD=password -e POSTGRES_DB=flashsale \
-  postgres:16 >/dev/null
+  "$PG_IMAGE" >/dev/null
 
 # Chờ có biên: 60s. Job CI treo vô hạn tệ hơn job CI đỏ với thông báo rõ ràng.
 for i in $(seq 1 60); do
@@ -37,8 +44,16 @@ done
 URL="postgresql://root:password@localhost:$PORT/flashsale"
 ( cd "$NEST/backend" && DATABASE_URL="$URL" DIRECT_URL="$URL" pnpm exec prisma migrate deploy )
 
+# `-n public -e unaccent` (R-42): schema public chứa extension unaccent (mà
+# catalog.immutable_unaccent() gọi) và hàm plpgsql uuid_generate_v7() (DEFAULT
+# của 34 cột uuid). Thiếu chúng thì db/schema.sql không nạp được vào DB trắng,
+# và drift gate MÙ với mọi thay đổi ở public. `-n public` một mình KHÔNG sinh
+# CREATE EXTENSION — phải có `-e`.
+# `-T public._prisma_migrations`: sổ sách nội bộ của Prisma, không phải schema
+# nghiệp vụ; giữ lại thì sqlc sinh thêm một model thừa.
 docker exec "$CT" pg_dump -U root -d flashsale -s \
   -n iam -n catalog -n trading -n marketing -n platform -n search \
+  -n public -e unaccent -T public._prisma_migrations \
   > /tmp/schema.raw.sql
 
 # Bỏ các statement sqlc không cần và có thể làm parser sặc.
@@ -50,6 +65,11 @@ docker exec "$CT" pg_dump -U root -d flashsale -s \
 #     dump/restore). Token theo sau là random MỖI LẦN chạy pg_dump — giữ lại sẽ làm
 #     db/schema.sql khác nhau giữa hai lần chạy dù schema thật không đổi, phá luôn
 #     mục tiêu "deterministic" mà Task 12 cần để làm CI drift-check.
+#   -- Dumped from/by ... version      : comment ghi bản minor Postgres, kể cả hậu
+#     tố build Debian ("16.15-1.pgdg13+2"). Không mang thông tin schema nào; giữ
+#     lại thì image đổi bản build là drift gate ĐỎ GIẢ (R-42).
+#   CREATE SCHEMA public;             : mọi database trắng đều đã có schema public,
+#     nên dòng này làm việc nạp file lỗi "schema "public" already exists" (R-42).
 awk '
   /^SET /                           {next}
   /^SELECT pg_catalog\.set_config/  {next}
@@ -58,6 +78,8 @@ awk '
   /^REVOKE /                        {next}
   /^\\restrict /                    {next}
   /^\\unrestrict /                  {next}
+  /^-- Dumped (from database|by pg_dump) version / {next}
+  /^CREATE SCHEMA public;$/         {next}
   {print}
 ' /tmp/schema.raw.sql > "$OUT"
 

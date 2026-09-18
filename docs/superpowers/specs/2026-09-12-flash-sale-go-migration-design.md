@@ -314,13 +314,17 @@ Có optional param **không** tự động nghĩa là phải dynamic. Điều ki
 ### 7.2 Pipeline snapshot & CI drift
 
 ```
-CI:  postgres tạm  →  prisma migrate deploy (24 migration)
+CI:  postgres:16.15 tạm  →  prisma migrate deploy (24 migration)
      →  pg_dump -s -n iam -n catalog -n trading -n marketing -n platform -n search
-     →  filter script (bỏ REVOKE/GRANT/ALTER OWNER/SET/set_config; mỗi dòng bỏ có comment lý do)
+                   -n public -e unaccent -T public._prisma_migrations
+     →  filter script (bỏ REVOKE/GRANT/ALTER OWNER/SET/set_config/\restrict, dòng version
+        của pg_dump, CREATE SCHEMA public; mỗi pattern bỏ có comment lý do)
      →  db/schema.sql  →  sqlc generate  →  git diff --exit-code
 ```
 
 `git diff --exit-code` là cơ chế bắt drift: Nest thêm migration mà chưa chạy pipeline ⇒ build Go đỏ.
+
+**`db/schema.sql` tự đủ (R-42).** Nó gồm cả schema `public` (extension `unaccent`, hàm `uuid_generate_v7()`), nên nạp thẳng được vào một Postgres trắng. Job CI `integration` dựng schema bằng chính file này thay vì replay migrations; `test/integration/schema_snapshot_test.go` chứng minh tính tự đủ ở mỗi run. Bằng chứng RED/GREEN ở ADR-002.
 
 **Tuyệt đối không dùng `prisma migrate diff --from-empty --to-schema-datamodel`** — nó sinh DDL từ `schema.prisma` và bỏ mất toàn bộ phần viết tay: cột `catalog.product_view.search_vector` (`GENERATED ALWAYS AS ... STORED`), partition của `search.search_log`, plpgsql `uuid_generate_v7()`, `catalog.immutable_unaccent(text)`, partial unique index `ux_product_images_main`, 18 CHECK constraint, `REVOKE UPDATE, DELETE ON catalog.inventory_ledger FROM PUBLIC`. Thiếu `search_vector` ⇒ `sqlc generate` **fail** ở query FTS.
 
