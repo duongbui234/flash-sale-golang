@@ -37,7 +37,8 @@ import (
 //	              dưới internal/<ctx>/internal/ chỉ internal/<ctx>/internal/<ctx>db
 //	              có file .go.
 //	policy        chính dữ liệu policy sai: DAG có vòng, allowlist trái DAG /
-//	              thiếu lý do / khai trùng, ngoại lệ thừa / thiếu lý do.
+//	              thiếu lý do / khai trùng, ngoại lệ thừa / thiếu lý do / nhắm
+//	              luật policy (vi phạm policy không miễn được).
 //
 // Luật 2 (<ctx>db chỉ context đó import) do compiler ép qua internal/. Luật 7
 // (time.Now) do scripts/lint-no-time-now.sh ép. Nửa sau của luật 6 (SQL dựng
@@ -46,7 +47,7 @@ import (
 // Pkg là một package của module chính, rút gọn về đúng thứ luật cần.
 type Pkg struct {
 	Rel         string   // thư mục so với gốc module, dạng "internal/catalog/shop"; "" là gốc
-	Name        string   // tên trong mệnh đề package (db/gen có Name "db")
+	Name        string   // tên trong mệnh đề package (vd "platformdb"; L5 xét cả tên này)
 	Imports     []string // import trực tiếp của file KHÔNG phải _test.go
 	TestImports []string // import trực tiếp của file _test.go (cả package x_test)
 }

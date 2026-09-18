@@ -126,7 +126,8 @@ func TestNapRepo_BatViPhamThatTrenDia(t *testing.T) {
 	viet("spike/go.mod", "module example.com/spike\n\ngo 1.25\n")
 	viet("spike/handler.go", "package spike\n\nimport _ \"database/sql\"\n")
 
-	// Policy không ngoại lệ: ngoại lệ health của ADR sẽ "thừa" ở module giả.
+	// Policy không ngoại lệ (ngoaiLeADR004 thật cũng rỗng): ngoại lệ thêm vào
+	// ADR sau này không được thành "thừa" ở module giả này.
 	p := Policy{Contexts: contextADR004, DAG: dagADR004}
 	nap := func() []ViPham {
 		t.Helper()
