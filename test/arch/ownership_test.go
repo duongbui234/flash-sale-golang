@@ -50,13 +50,29 @@ const (
 	thuMucQuery    = "../../db/query"
 )
 
-// Context lấy từ ADR-004 §4. Muốn thêm/bớt context thì sửa ADR trước, rồi mới sửa ở đây.
 var (
-	contextNhieuModule = map[string]bool{"iam": true, "catalog": true, "marketing": true, "trading": true, "platform": true}
-	contextMotModule   = map[string]bool{"flashsale": true, "search": true, "notification": true, "featureflag": true, "upload": true}
+	contextNhieuModule, contextMotModule = contextSoHuu(contextADR004)
 	// Tên module = tên package Go (ADR-004 §5): chữ thường, không gạch ngang, không gạch dưới.
 	reTenModule = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 )
+
+// contextSoHuu tách context theo số module cho luật sở hữu, DẪN XUẤT từ
+// contextADR004 (policy_test.go, ADR-004 §4) chứ không chép tay: bỏ một
+// context khỏi policy thì owner/writers/readers nhắc tới nó cũng bị từ chối.
+// Cộng thêm "platform" (nhiều module): platform không phải context nghiệp vụ
+// nhưng các cơ chế dùng chung (platform/storage, platform/audit,
+// platform/inbox) là chủ bảng hạ tầng (ADR-004 §4, db/ownership.yaml).
+func contextSoHuu(ctx map[string]bool) (nhieu, mot map[string]bool) {
+	nhieu, mot = map[string]bool{"platform": true}, map[string]bool{}
+	for c, nhieuModule := range ctx {
+		if nhieuModule {
+			nhieu[c] = true
+		} else {
+			mot[c] = true
+		}
+	}
+	return nhieu, mot
+}
 
 // ─── db/ownership.yaml ──────────────────────────────────────────────────────
 
@@ -361,19 +377,23 @@ func kiemThamChieuModule(s *schemaDB, f *fileSoHuu) []string {
 // trong db/query/<ctx>/<module>* và kiểm rằng module chỉ được ghi bảng do module
 // đó sở hữu hoặc bảng có tên module đó trong writers (cột đúng nếu UPDATE).
 //
-// ĐỀ ĐẢM BẢO (ACROSS CONTEXTS, compiler-backed):
-//   Luật (c) kiểm WRITE GRANT qua context border: sqlc package `<ctx>db` nằm ở
-//   internal/<ctx>/internal/<ctx>db (internal) nên code ngoài context KHÔNG thể
-//   import được. Cross-context write chỉ có thể từ query file ở db/query/<ctx>/,
-//   mà rule (c) kiểm so với db/ownership.yaml (bảng chủ + writers).
+// ĐƯỢC ĐẢM BẢO (giữa các context, do compiler bảo chứng):
+//   Luật (c) kiểm quyền ghi xuyên ranh giới context. Package sqlc `<ctx>db`
+//   nằm ở internal/<ctx>/internal/<ctx>db nên code ngoài context KHÔNG import
+//   được (luật internal/ của compiler). Vì vậy một context chỉ ghi bảng qua
+//   file query ở db/query/<ctx>/ của chính nó, và luật (c) đối chiếu từng file
+//   đó với db/ownership.yaml (chủ bảng + writers).
 //
 // GIỚI HẠN:
-//   - TRONG 1 CONTEXT: module suy ra từ TÊN FILE duy nhất. Các module trong context
-//     có thể import `<ctx>db` package (internal) chung, nên một module CÓ THỂ đặt SQL
-//     trong file tên theo module khác và vượt qua. Ngăn chặn "module X chỉ gọi các
-//     method từ query files tên X" là công việc bắt buộc khi SP1 thêm queries thật.
-//   - CHỈ ĐỌC db/query/*.sql: SQL hand-written trong store.go hoặc xây dựng động
-//     trong store_dynamic.go KHÔNG bị quét (sẽ thêm khi SP1).
+//   - TRONG MỘT CONTEXT: module chỉ được suy ra từ TÊN FILE. Mọi module trong
+//     context đều import được package `<ctx>db` chung, nên một module CÓ THỂ
+//     đặt SQL vào file mang tên module khác mà vẫn lọt. Ép "module X chỉ gọi
+//     method sinh từ file query tên X" là việc bắt buộc khi SP1 thêm query thật.
+//   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay hay dựng động trong MỌI file .go
+//     (không riêng store.go/store_dynamic.go) KHÔNG bị quét (ADR-004 §5).
+//   - Thân `DO $$…$$` là MỘT token chuỗi với tachToken, nên câu ghi bên trong
+//     không được đếm; `TRUNCATE … CASCADE` chỉ tính các bảng được liệt kê,
+//     không tính bảng của chủ khác bị CASCADE xoá theo.
 //   - PHÍA ĐỌC (SELECT): không bị ép, xem ADR-004 §6.
 
 // moduleCuaFileQuery suy ra module từ đường dẫn tính từ db/query, vd
@@ -548,6 +568,11 @@ func TestOwnership_QueryChiGhiBangDuocPhep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("duyệt %s: %v", thuMucQuery, err)
 	}
+	// Chặn xanh rỗng: repo luôn có ít nhất db/query/platform/health.sql. Không
+	// thấy file nào nghĩa là đường dẫn hay cây đã đổi, và luật (c) không kiểm gì.
+	if len(files) == 0 {
+		t.Fatalf("không thấy file .sql nào dưới %s — đường dẫn/cây đã đổi? Luật (c) đang xanh vì không kiểm gì", thuMucQuery)
+	}
 	baoLoi(t, "(c) query chỉ ghi bảng được phép", kiemQueryGhi(s, f, files))
 	soCau := 0
 	for _, noiDung := range files {
@@ -640,6 +665,27 @@ func khopLoi(t *testing.T, loi []string, muon [][]string) {
 		}) {
 			t.Errorf("không có lỗi nào chứa đủ %q; lỗi thực tế:\n  %s", can, strings.Join(loi, "\n  "))
 		}
+	}
+}
+
+// Context của luật sở hữu phải là ĐÚNG contextADR004 (+ platform): bỏ một
+// context khỏi policy thì ownership.yaml cũng không được nhắc tới nó nữa.
+func TestOwnership_ContextDanXuatTuPolicy(t *testing.T) {
+	p := maps.Clone(contextADR004)
+	delete(p, "upload")
+	p["kho"] = true
+	nhieu, mot := contextSoHuu(p)
+	if nhieu["upload"] || mot["upload"] {
+		t.Errorf("đã bỏ upload khỏi policy mà luật sở hữu vẫn nhận nó: nhiều=%v một=%v", nhieu, mot)
+	}
+	if !nhieu["kho"] {
+		t.Errorf("policy thêm context nhiều module kho mà luật sở hữu không thấy: nhiều=%v", nhieu)
+	}
+	if !nhieu["platform"] || mot["platform"] {
+		t.Errorf("platform phải luôn là chủ nhiều module (platform/storage, platform/audit, ...): nhiều=%v một=%v", nhieu, mot)
+	}
+	if len(nhieu)+len(mot) != len(p)+1 {
+		t.Errorf("luật sở hữu có %d context, muốn đúng %d của policy + platform", len(nhieu)+len(mot), len(p))
 	}
 }
 

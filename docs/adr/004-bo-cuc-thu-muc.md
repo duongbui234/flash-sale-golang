@@ -198,7 +198,7 @@ Các luật ở mức package (1, 3, 4, 8, 9 ở trên) cũng phủ cả thư m�
 - Nửa sau của luật 6 (SQL dựng bằng `fmt.Sprintf` chỉ nằm trong `store_dynamic.go`) CHƯA do máy ép: muốn đúng phải phân tích luồng dữ liệu `Sprintf → Exec/Query`, so import không đủ. Ép bằng review cho tới khi có analyzer riêng (spec §7.6, SP1).
 - Phía ĐỌC chéo schema (`readers`) chưa bị ép; chỉ phía ghi.
 - Với `omit_unused_structs`, nửa sqlc của cổng drift chỉ phản ứng khi schema đổi ở bảng/enum mà query đang dùng; bảng mới chưa ai query chỉ bị nửa `db/schema.sql` bắt.
-- Luật `ownership` (c) ép grant ghi CHÉO CONTEXT (compiler-backed: sqlc package của mỗi context nằm ở `internal/<ctx>/internal/<ctx>db`, code ngoài context không import được), nhưng TRONG một context lại suy chủ module từ TÊN FILE `.sql` và tin theo quy ước đặt tên. Ép "một module chỉ được gọi method sinh từ đúng file query của mình" là việc BẮT BUỘC khi SP1 thêm query thật đầu tiên.
+- Luật `ownership` (c) ép quyền ghi CHÉO CONTEXT (do compiler bảo chứng: package sqlc của mỗi context nằm ở `internal/<ctx>/internal/<ctx>db`, code ngoài context không import được), nhưng TRONG một context lại suy chủ module từ TÊN FILE `.sql` và tin theo quy ước đặt tên. Ép "một module chỉ được gọi method sinh từ đúng file query của mình" là việc BẮT BUỘC khi SP1 thêm query thật đầu tiên.
 
 Luật 2 do compiler ép. Các luật còn lại do `test/arch` ép, chạy trong `go test ./... -short`, tức là cả trên CI job `unit`.
 
