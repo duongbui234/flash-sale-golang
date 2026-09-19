@@ -28,7 +28,7 @@ func newHandler(svc treeService) *handler { return &handler{svc: svc} }
 func (h *handler) tree(w http.ResponseWriter, r *http.Request) {
 	nodes, err := h.svc.Tree(r.Context())
 	if err != nil {
-		httpx.WriteError(w, err)
+		httpx.Fail(w, r, err)
 		return
 	}
 	httpx.WriteOK(w, nodes, msgTree)

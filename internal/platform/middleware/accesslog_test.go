@@ -3,6 +3,8 @@ package middleware
 import (
 	"bufio"
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
@@ -77,6 +80,44 @@ func TestAccessLog_GhiAttrMirror(t *testing.T) {
 			h.ServeHTTP(httptest.NewRecorder(), tc.ctx(httptest.NewRequest(http.MethodGet, "/x", nil)))
 			if !strings.Contains(buf.String(), tc.want) {
 				t.Errorf("access log thiếu %s:\n%s", tc.want, buf.String())
+			}
+		})
+	}
+}
+
+// Spec SP1 §11.4 (hoãn từ 1a): handler trả 5xx qua httpx.Fail thì access log
+// ghi thêm attr error = nguyên nhân — client chỉ thấy "Internal server error".
+// Dưới 500, hoặc 5xx không qua Fail, thì không có attr error.
+func TestAccessLog_GhiLoiKhi5xxQuaFail(t *testing.T) {
+	for name, tc := range map[string]struct {
+		handler http.HandlerFunc
+		level   string
+		coLoi   bool
+	}{
+		"Fail 500": {func(w http.ResponseWriter, r *http.Request) {
+			httpx.Fail(w, r, errors.New(`pg: invalid input syntax for type uuid: "abc"`))
+		}, `"level":"ERROR"`, true},
+		"Fail 404": {func(w http.ResponseWriter, r *http.Request) {
+			httpx.Fail(w, r, fmt.Errorf("x: %w", httpx.ErrNotFound))
+		}, `"level":"WARN"`, false},
+		"500 không qua Fail": {func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}, `"level":"ERROR"`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			h := AccessLog(slog.New(slog.NewJSONHandler(&buf, nil)))(tc.handler)
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+			log := buf.String()
+			if !strings.Contains(log, tc.level) {
+				t.Errorf("access log thiếu %s:\n%s", tc.level, log)
+			}
+			want := `"error":"pg: invalid input syntax for type uuid: \"abc\""`
+			if got := strings.Contains(log, `"error":`); got != tc.coLoi {
+				t.Errorf("có attr error = %v, muốn %v:\n%s", got, tc.coLoi, log)
+			}
+			if tc.coLoi && !strings.Contains(log, want) {
+				t.Errorf("access log thiếu %s:\n%s", want, log)
 			}
 		})
 	}
