@@ -12,7 +12,9 @@ import (
 //
 // Cách dựng: coBan() là một cây ADR-004 thu nhỏ nhưng đủ mọi loại cạnh hợp lệ
 // (DAG, allowlist, sqlc riêng vùng, x_test tự import, helper test/**, health
-// sau khi tách: handler.go chỉ còn HTTP, phần chạm DB ở checks.go/module.go).
+// sau khi tách: handler.go chỉ còn HTTP, phần chạm DB ở checks.go/module.go;
+// cờ mirror và đúng bốn package được đọc nó; bao đóng ngoài module của
+// shadowproxy).
 // Ca "hop le" chạy nó nguyên vẹn và phải ra 0 vi phạm, nên mọi
 // ca khác chỉ cần thêm MỘT đột biến và so ĐÚNG tập luật bị vi phạm — vừa bắt
 // luật bỏ sót, vừa bắt luật báo lan sang luật khác.
@@ -32,7 +34,7 @@ func coBan() Repo {
 	r := Repo{Module: modThu}
 	r.Pkgs = []Pkg{
 		pk("cmd/api", m("internal/health"), m("internal/platform/pg"), m("internal/catalog/shop"),
-			m("internal/search"), m("internal/flashsale"), m("internal/iam/sellerapp")),
+			m("internal/search"), m("internal/flashsale"), m("internal/iam/sellerapp"), m("internal/platform/mirror")),
 		pk("cmd/shadowproxy", "net/http", m("internal/proxy"), m("internal/platform/clock")),
 		pk("internal/proxy", "net/http", "gopkg.in/yaml.v3"),
 		pk("internal/health", m("internal/platform/pg"), m("internal/platform/platformdb"),
@@ -45,6 +47,11 @@ func coBan() Repo {
 		pk("internal/platform/mq", m("internal/events"), "github.com/rabbitmq/amqp091-go"), // platform ──► events: được
 		pk("internal/platform/platformdb", "github.com/jackc/pgx/v5"),
 		pk("internal/platform/httpx", "net/http"),
+		// Cờ mirror và đúng các package được đọc nó (spec SP1 §4.3).
+		pk("internal/platform/mirror", "context", "crypto/subtle", "net/http"),
+		pk("internal/platform/middleware", m("internal/platform/mirror"), m("internal/platform/httpx")),
+		pk("internal/platform/obs", m("internal/platform/mirror")),
+		pk("internal/platform/ratelimit", m("internal/platform/mirror"), "github.com/redis/go-redis/v9"),
 
 		pk("internal/events", "encoding/json", "github.com/google/uuid", "github.com/shopspring/decimal"),
 		pk("test/golden", "encoding/json"),
@@ -68,11 +75,25 @@ func coBan() Repo {
 	themTest(&r, "internal/platform/httpx", "testing", m("test/golden"))               // platform test dùng helper test/**
 	themTest(&r, "internal/events", "testing", m("internal/events"), m("test/golden")) // events_test tự import events
 	themTest(&r, "internal/catalog/shop", m("internal/catalog/shop"), "github.com/jackc/pgx/v5")
+	themTest(&r, "internal/platform/mirror", "testing", m("internal/platform/mirror")) // mirror_test tự import
+
+	// Package ngoài module trong bao đóng của cmd/shadowproxy (go list -deps).
+	r.DepsNgoai = map[string][]string{
+		"net/http":         {"context", "crypto/tls"},
+		"gopkg.in/yaml.v3": {"bytes", "errors"},
+	}
 
 	r.Files = []File{
 		// internal/health sau khi tách (ADR-004 §3): handler.go chỉ còn HTTP;
 		// phần chạm DB ở checks.go/module.go — L5 chỉ xét file handler*.go.
-		{Rel: "internal/health/handler.go", Imports: []string{"net/http", m("internal/platform/httpx")}},
+		// DungKieu: go/types thấy handler dùng http, httpx, lifecycle (qua
+		// h.d.Readiness) — Deps có *pgxpool.Pool nhưng Pool không được chọn tới.
+		{Rel: "internal/health/handler.go", Imports: []string{"net/http", m("internal/platform/httpx")},
+			DungKieu: []DungKieu{
+				{Dong: 60, Ma: "w", Pkg: "net/http"},
+				{Dong: 61, Ma: "h.d.Readiness", Pkg: m("internal/platform/lifecycle")},
+				{Dong: 62, Ma: "httpx.WriteErr", Pkg: m("internal/platform/httpx")},
+			}},
 		{Rel: "internal/health/checks.go", Imports: []string{"context", m("internal/platform/platformdb")}},
 		{Rel: "internal/health/module.go", Imports: []string{"github.com/go-chi/chi/v5",
 			"github.com/jackc/pgx/v5/pgxpool"}},
@@ -149,6 +170,24 @@ func themFile(rel string, imps ...string) dotBien {
 		}
 		r.Files = append(r.Files, File{Rel: rel, Imports: imps})
 	}
+}
+
+// themDungKieu thêm chỗ dùng kiểu (kết quả go/types) vào file rel.
+func themDungKieu(rel string, ds ...DungKieu) dotBien {
+	return func(r *Repo, _ *Policy) {
+		for i := range r.Files {
+			if r.Files[i].Rel == rel {
+				r.Files[i].DungKieu = append(r.Files[i].DungKieu, ds...)
+				return
+			}
+		}
+		r.Files = append(r.Files, File{Rel: rel, DungKieu: ds})
+	}
+}
+
+// themDepNgoai thêm import cho một package ngoài module trong DepsNgoai.
+func themDepNgoai(pkg string, imps ...string) dotBien {
+	return func(r *Repo, _ *Policy) { r.DepsNgoai[pkg] = append(r.DepsNgoai[pkg], imps...) }
 }
 
 func themAllowlist(tu, den, lyDo string) dotBien {
@@ -262,6 +301,41 @@ var cacCaLuat = []caLuat{
 		sua:  themFile("internal/search/handler.go", m("internal/platform/pg/pgtest")),
 		muon: []string{LuatHandler}},
 
+	// L5-kieu — handler không chạm DB kể cả khi KHÔNG import gì: pool, Queries
+	// hay kiểu pgx tới tay qua field/biến khai ở file khác (go/types, ADR-004
+	// §8.1). Ca đỏ bắt buộc h.d.Pool.Exec(...) chạy thật trên mã nguồn ở
+	// deps_test.go (TestNapRepo_KieuVaDepsNgoaiTrenDia).
+	{ten: "L5-kieu handler dung pool qua field cua Deps o file khac",
+		sua: themDungKieu("internal/catalog/shop/handler.go",
+			DungKieu{Dong: 20, Ma: "h.d.Pool", Pkg: "github.com/jackc/pgx/v5/pgxpool"},
+			DungKieu{Dong: 20, Ma: "h.d.Pool.Exec", Pkg: "github.com/jackc/pgx/v5/pgconn"}),
+		muon: []string{LuatHandlerKieu}, chua: "internal/catalog/shop/handler.go: dòng 20: h.d.Pool dùng"},
+	{ten: "L5-kieu hai dong la hai vi pham",
+		sua: themDungKieu("internal/catalog/shop/handler.go",
+			DungKieu{Dong: 20, Ma: "h.d.Pool", Pkg: "github.com/jackc/pgx/v5/pgxpool"},
+			DungKieu{Dong: 21, Ma: "rows", Pkg: "github.com/jackc/pgx/v5"}),
+		muon: []string{LuatHandlerKieu, LuatHandlerKieu}},
+	{ten: "L5-kieu handler phu goi Queries cua ctxdb",
+		sua: themDungKieu("internal/catalog/shop/handler_admin.go",
+			DungKieu{Dong: 9, Ma: "h.q.ListShops", Pkg: m("internal/catalog/internal/catalogdb")}),
+		muon: []string{LuatHandlerKieu}},
+	{ten: "L5-kieu handler dung kieu cua platform/pg",
+		sua:  themDungKieu("internal/search/handler.go", DungKieu{Dong: 7, Ma: "h.pool", Pkg: m("internal/platform/pg")}),
+		muon: []string{LuatHandlerKieu}},
+	{ten: "L5-kieu handler dung platformdb",
+		sua: themDungKieu("internal/health/handler.go",
+			DungKieu{Dong: 70, Ma: "platformdb.New", Pkg: m("internal/platform/platformdb")}),
+		muon: []string{LuatHandlerKieu}},
+	{ten: "L5-kieu handler dung database/sql",
+		sua:  themDungKieu("internal/search/handler.go", DungKieu{Dong: 8, Ma: "sql.ErrNoRows", Pkg: "database/sql"}),
+		muon: []string{LuatHandlerKieu}},
+	{ten: "hop le: L5-kieu bo qua handler_test.go",
+		sua: themDungKieu("internal/catalog/shop/handler_test.go",
+			DungKieu{Dong: 5, Ma: "pool", Pkg: "github.com/jackc/pgx/v5/pgxpool"})},
+	{ten: "hop le: L5-kieu chi xet handler*.go",
+		sua: themDungKieu("internal/catalog/shop/module.go",
+			DungKieu{Dong: 5, Ma: "Pool", Pkg: "github.com/jackc/pgx/v5/pgxpool"})},
+
 	// L6 — squirrel chỉ trong store_dynamic.go.
 	{ten: "L6 squirrel trong store.go",
 		sua:  themFile("internal/catalog/shop/store.go", importSquirrel),
@@ -280,6 +354,26 @@ var cacCaLuat = []caLuat{
 	{ten: "platformdb bi file test ngoai platform import",
 		sua:  themTrongTest("test/integration", m("internal/platform/platformdb")),
 		muon: []string{LuatPlatformDB}},
+
+	// mirror — chỉ middleware, obs, ratelimit, cmd/api import platform/mirror
+	// (spec SP1 §4.3); coBan đã có đủ bốn package đó import nó.
+	{ten: "mirror bi context import",
+		sua:  them("internal/catalog/shop", m("internal/platform/mirror")),
+		muon: []string{LuatMirror}, chua: `internal/catalog/shop: import "internal/platform/mirror"`},
+	{ten: "mirror bi platform ngoai allowlist import",
+		sua:  them("internal/platform/guard", m("internal/platform/mirror")),
+		muon: []string{LuatMirror}},
+	{ten: "mirror bi goi con cua package duoc phep import",
+		sua:  them("internal/platform/middleware/x", m("internal/platform/mirror")),
+		muon: []string{LuatMirror}},
+	{ten: "mirror bi health import",
+		sua:  them("internal/health", m("internal/platform/mirror")),
+		muon: []string{LuatMirror}},
+	{ten: "mirror bi file test ngoai allowlist import",
+		sua:  themTrongTest("test/integration", m("internal/platform/mirror")),
+		muon: []string{LuatMirror}, chua: "_test.go"},
+	{ten: "hop le: file test cua package duoc phep import mirror",
+		sua: themTrongTest("internal/platform/ratelimit", m("internal/platform/mirror"))},
 
 	// shadowproxy — không pg/redis/mq/context, kể cả gián tiếp.
 	{ten: "shadowproxy import thang redis",
@@ -314,6 +408,21 @@ var cacCaLuat = []caLuat{
 	{ten: "shadowproxy phu thuoc gian tiep wrapper pgx-shopspring-decimal",
 		sua:  them("internal/proxy", "github.com/jackc/pgx-shopspring-decimal"),
 		muon: []string{LuatShadow}, chua: "github.com/jackc/pgx-shopspring-decimal"},
+	// R-12: driver kéo vào GIÁN TIẾP qua package NGOÀI module — chỉ thấy được
+	// trên bao đóng go list -deps (DepsNgoai), không thấy trên riêng module.
+	{ten: "shadowproxy keo driver qua thu vien ngoai",
+		sua: ghep(them("internal/proxy", "github.com/vidu/cache"),
+			themDepNgoai("github.com/vidu/cache", "sync", "github.com/redis/go-redis/v9")),
+		muon: []string{LuatShadow},
+		chua: "cmd/shadowproxy → internal/proxy → github.com/vidu/cache → github.com/redis/go-redis/v9"},
+	{ten: "shadowproxy keo driver qua hai tang thu vien ngoai",
+		sua: ghep(themDepNgoai("gopkg.in/yaml.v3", "github.com/vidu/a"),
+			themDepNgoai("github.com/vidu/a", "github.com/jackc/pgx/v5/pgconn")),
+		muon: []string{LuatShadow},
+		chua: "internal/proxy → gopkg.in/yaml.v3 → github.com/vidu/a → github.com/jackc/pgx/v5/pgconn"},
+	{ten: "hop le: thu vien ngoai khong keo driver",
+		sua: ghep(them("internal/proxy", "github.com/google/uuid"),
+			themDepNgoai("github.com/google/uuid", "crypto/rand", "encoding/hex"))},
 
 	// bo-cuc — thư mục internal/ đã khai; thư mục gom nhóm không có .go.
 	{ten: "bo-cuc thu muc internal chua khai",

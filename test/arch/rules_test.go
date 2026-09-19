@@ -27,11 +27,17 @@ import (
 //	L5-handler    handler*.go (trừ _test.go) không import database/sql, hệ pgx
 //	              của jackc, internal/platform/pg hay package *db của module.
 //	              Chỉ xét IMPORT (xem laImportDB).
+//	L5-kieu       handler*.go (trừ _test.go) trong internal/ không dùng object
+//	              hay kiểu của các package đó qua BẤT KỲ đường nào — theo
+//	              go/types (File.DungKieu), ADR-004 §8.1.
 //	L6-squirrel   squirrel chỉ được import trong store_dynamic.go.
 //	platformdb    chỉ platform/** và health import internal/platform/platformdb.
+//	mirror        chỉ mirrorDuocImport import internal/platform/mirror (spec
+//	              SP1 §4.3).
 //	shadowproxy   cmd/shadowproxy không phụ thuộc (kể cả gián tiếp)
 //	              platform/pg|redis|mq|es hay context nào; bao đóng phụ thuộc
-//	              của nó không import driver (tiền tố shadowProxyCanImport).
+//	              của nó — kể cả phần NGOÀI module theo go list -deps (R-12) —
+//	              không kéo driver (tiền tố shadowProxyCanImport).
 //	bo-cuc        thư mục internal/<x> phải được ADR khai; thư mục gom nhóm
 //	              (internal, internal/platform, context nhiều module) không có .go;
 //	              dưới internal/<ctx>/internal/ chỉ internal/<ctx>/internal/<ctx>db
@@ -52,10 +58,25 @@ type Pkg struct {
 	TestImports []string // import trực tiếp của file _test.go (cả package x_test)
 }
 
-// File là một file .go, cho luật mức file (L5, L6, bo-cuc).
+// File là một file .go, cho luật mức file (L5, L5-kieu, L6, bo-cuc).
 type File struct {
 	Rel     string // "internal/catalog/shop/handler.go"
 	Imports []string
+	// DungKieu: chỉ có ở handler*.go (không _test) thuộc package trong
+	// internal/ — mọi chỗ file dùng object hay kiểu của package KHÁC, theo
+	// go/types (deps_test.go, napDungKieu). Luật L5-kieu đọc trường này.
+	DungKieu []DungKieu
+}
+
+// DungKieu: dòng Dong của file dùng object hoặc kiểu thuộc package Pkg,
+// qua biểu thức Ma. Kiểu con trỏ/slice/array/map/chan/tuple/chữ ký hàm và
+// đối số kiểu được mở ra; kiểu có tên thì KHÔNG mở phần bên trong (struct
+// Deps của chính package không kéo pgx vào chỉ vì có field *pgxpool.Pool —
+// chỉ khi field đó được chọn tới).
+type DungKieu struct {
+	Dong int    // dòng trong file
+	Ma   string // biểu thức, vd "h.d.Pool"
+	Pkg  string // import path của package chứa object/kiểu, vd "github.com/jackc/pgx/v5/pgxpool"
 }
 
 // Repo là toàn bộ dữ liệu đầu vào của luật.
@@ -63,6 +84,12 @@ type Repo struct {
 	Module string // đường dẫn module, vd "github.com/ddevtk/flash-sale-golang"
 	Pkgs   []Pkg
 	Files  []File
+	// DepsNgoai: import trực tiếp (không test) của từng package NGOÀI module
+	// (thư viện ngoài và stdlib) trong bao đóng `go list -deps
+	// ./cmd/shadowproxy`. Luật shadowproxy đi xuyên qua chúng để bắt driver
+	// bị kéo vào gián tiếp qua thư viện ngoài (R-12). nil: package ngoài
+	// module là lá (dữ liệu tổng hợp không khai).
+	DepsNgoai map[string][]string
 }
 
 // Canh là một cạnh phụ thuộc. Trong DAG: đầu mút là <context> hoặc
@@ -89,21 +116,24 @@ type ViPham struct{ Luat, ChoNao, ChiTiet string }
 func (v ViPham) String() string { return fmt.Sprintf("[%s] %s: %s", v.Luat, v.ChoNao, v.ChiTiet) }
 
 const (
-	LuatBoCuc      = "bo-cuc"
-	LuatPlatform   = "L1-platform"
-	LuatAllowlist  = "L3-allowlist"
-	LuatDAG        = "L3-dag"
-	LuatEvents     = "L4-events"
-	LuatHandler    = "L5-handler"
-	LuatSquirrel   = "L6-squirrel"
-	LuatPlatformDB = "platformdb"
-	LuatShadow     = "shadowproxy"
-	LuatPolicy     = "policy"
+	LuatBoCuc       = "bo-cuc"
+	LuatPlatform    = "L1-platform"
+	LuatAllowlist   = "L3-allowlist"
+	LuatDAG         = "L3-dag"
+	LuatEvents      = "L4-events"
+	LuatHandler     = "L5-handler"
+	LuatHandlerKieu = "L5-kieu"
+	LuatSquirrel    = "L6-squirrel"
+	LuatPlatformDB  = "platformdb"
+	LuatMirror      = "mirror"
+	LuatShadow      = "shadowproxy"
+	LuatPolicy      = "policy"
 )
 
 var luatBiet = map[string]bool{
 	LuatBoCuc: true, LuatPlatform: true, LuatAllowlist: true, LuatDAG: true, LuatEvents: true,
-	LuatHandler: true, LuatSquirrel: true, LuatPlatformDB: true, LuatShadow: true, LuatPolicy: true,
+	LuatHandler: true, LuatHandlerKieu: true, LuatSquirrel: true, LuatPlatformDB: true, LuatMirror: true,
+	LuatShadow: true, LuatPolicy: true,
 }
 
 // KiemTra chạy mọi luật, áp ngoại lệ, trả vi phạm đã sắp xếp.
@@ -119,7 +149,7 @@ func KiemTra(r Repo, p Policy) []ViPham {
 	var vs []ViPham
 	for _, luat := range []func() []ViPham{
 		c.kiemPolicy, c.luatBoCuc, c.luatPlatform, c.luatCheoModule, c.luatEvents,
-		c.luatHandler, c.luatSquirrel, c.luatPlatformDB, c.luatShadowProxy,
+		c.luatHandler, c.luatHandlerKieu, c.luatSquirrel, c.luatPlatformDB, c.luatMirror, c.luatShadowProxy,
 	} {
 		vs = append(vs, luat()...)
 	}
@@ -422,10 +452,10 @@ func laFileHandler(rel string) bool {
 //   - package của module có tên thư mục hay tên package kết thúc bằng "db"
 //     (quy ước sqlc: internal/platform/platformdb, internal/<ctx>/internal/<ctx>db).
 //
-// Chỉ xét IMPORT của chính file handler: handler vẫn gọi được pool qua field
-// của một struct khai ở file khác (vd Deps ở module.go) mà không import gì —
-// khoảng trống đã ghi ở ADR-004 §5, cần kiểm có kiểu trước handler đầu tiên
-// của SP1.
+// L5-handler chỉ xét IMPORT của chính file handler. Handler vẫn cầm được pool
+// qua field của một struct khai ở file khác (vd Deps ở module.go) mà không
+// import gì — phần đó do L5-kieu bắt, dùng CÙNG hàm này cho package của
+// object/kiểu mà go/types thấy.
 func (c *chiMuc) laImportDB(imp string) bool {
 	if duoi(imp, "database/sql") || strings.HasPrefix(imp, "github.com/jackc/pgx") {
 		return true
@@ -452,6 +482,48 @@ func (c *chiMuc) luatHandler() []ViPham {
 				vs = append(vs, ViPham{LuatHandler, f.Rel, fmt.Sprintf(
 					"import %q — handler không chạm DB, đi qua service (ADR-004 §5 luật 5)", imp)})
 			}
+		}
+	}
+	return vs
+}
+
+// luatHandlerKieu (ADR-004 §8.1): handler*.go không dùng object hay kiểu
+// thuộc package DB (laImportDB) qua BẤT KỲ đường nào — kể cả h.d.Pool.Exec(…)
+// với Deps khai ở module.go, thứ L5-handler không thấy vì handler.go không
+// import gì. Một vi phạm cho mỗi DÒNG (một lệnh gọi chạm cả pgxpool lẫn
+// pgconn vẫn là một chỗ phải sửa).
+//
+// Giới hạn: wrapper viết tay che hết kiểu DB (interface ở module.go với
+// Exec(ctx, sql string) error) thì handler vẫn chạy SQL được mà không chạm
+// kiểu nào ở đây — ép bằng review, như nửa Sprintf của luật 6.
+func (c *chiMuc) luatHandlerKieu() []ViPham {
+	var vs []ViPham
+	for _, f := range c.r.Files {
+		if !laFileHandler(f.Rel) {
+			continue
+		}
+		theoDong := map[int][]DungKieu{}
+		var dongs []int
+		for _, d := range f.DungKieu {
+			if !c.laImportDB(d.Pkg) {
+				continue
+			}
+			if _, co := theoDong[d.Dong]; !co {
+				dongs = append(dongs, d.Dong)
+			}
+			theoDong[d.Dong] = append(theoDong[d.Dong], d)
+		}
+		slices.Sort(dongs)
+		for _, n := range dongs {
+			ds := theoDong[n]
+			var pkgs []string
+			for _, d := range ds {
+				pkgs = append(pkgs, d.Pkg)
+			}
+			vs = append(vs, ViPham{LuatHandlerKieu, f.Rel, fmt.Sprintf(
+				"dòng %d: %s dùng %s — handler không chạm DB, kể cả qua field/biến khai ở file khác; "+
+					"giữ interface service, không giữ pool/Queries (ADR-004 §5 luật 5, §8.1)",
+				n, ds[0].Ma, strings.Join(hop(pkgs), ", "))})
 		}
 	}
 	return vs
@@ -500,41 +572,81 @@ func (c *chiMuc) luatPlatformDB() []ViPham {
 	return vs
 }
 
-// ---- shadowproxy ----
+// ---- mirror ----
 
-func (c *chiMuc) luatShadowProxy() []ViPham {
-	goc, co := c.pkg[relShadowProxy]
-	if !co {
-		return nil // repo thật: kiemKhongRong bảo đảm package này có mặt
-	}
-	cam := func(rel string) bool { return duoiMot(rel, shadowProxyCam) || c.viTri(rel).loai == loaiContext }
-	thuTu, cha := c.duongDi(goc, false, func(rel string) bool { return !cam(rel) })
+// luatMirror (spec SP1 §4.3): chỉ đúng các package trong mirrorDuocImport
+// được import relMirror (hoặc gói con của nó), cả trong file test; riêng
+// relMirror được tự import trong file test (package mirror_test). Chỉ xét
+// import TRỰC TIẾP: context gọi ratelimit — thứ bên trong đọc cờ — là đúng
+// thiết kế.
+func (c *chiMuc) luatMirror() []ViPham {
 	var vs []ViPham
-	for _, n := range thuTu {
-		if cam(n) {
-			vs = append(vs, ViPham{LuatShadow, relShadowProxy, "phụ thuộc " + chuoi(cha, relShadowProxy, n) +
-				" — proxy là đường cutover/rollback, không được kéo Postgres/Redis/RabbitMQ/Elasticsearch hay nghiệp vụ vào"})
-		}
-	}
-	// Kiểm import ngoài module (driver trực tiếp) của cmd/shadowproxy và các
-	// package nó phụ thuộc (trừ những package bị cấm ngay).
-	for _, n := range append([]string{relShadowProxy}, thuTu...) {
-		if cam(n) {
-			continue // bỏ qua package đã bị báo cấm trong bước trên
-		}
-		pk, ok := c.pkg[n]
-		if !ok {
+	for _, pk := range c.r.Pkgs {
+		if pk.Rel == relMirror || slices.Contains(mirrorDuocImport, pk.Rel) {
 			continue
 		}
-		for _, imp := range pk.Imports {
-			for _, tienTo := range shadowProxyCanImport {
-				// HasPrefix thuần (không duoi): bắt cả wrapper cùng tiền tố,
-				// vd github.com/jackc/pgx-shopspring-decimal.
-				if strings.HasPrefix(imp, tienTo) {
-					vs = append(vs, ViPham{LuatShadow, relShadowProxy, "phụ thuộc " + chuoi(cha, relShadowProxy, n) +
-						" import " + imp + " — proxy không được import driver " + tienTo})
+		for _, nhom := range []struct {
+			imps []string
+			test bool
+		}{{pk.Imports, false}, {pk.TestImports, true}} {
+			for _, imp := range nhom.imps {
+				if rel, ok := c.relCua(imp); ok && duoi(rel, relMirror) {
+					vs = append(vs, ViPham{LuatMirror, pk.Rel, fmt.Sprintf(
+						"import %q%s — chỉ %s được đọc cờ mirror: nó là cách DUY NHẤT để Go chạy khác đi giữa "+
+							"shadow và thật (spec SP1 §4.3, mirrorDuocImport ở policy_test.go)",
+						rel, trongTest(nhom.test), strings.Join(mirrorDuocImport, ", "))})
 				}
 			}
+		}
+	}
+	return vs
+}
+
+// ---- shadowproxy ----
+
+// luatShadowProxy duyệt theo chiều rộng bao đóng phụ thuộc (không test) của
+// cmd/shadowproxy. Nút trong module mang tên rel và đi theo Pkg.Imports (gồm
+// cả file bị build tag loại trừ); nút NGOÀI module mang import path và đi theo
+// DepsNgoai (go list -deps, R-12) — nhờ vậy driver bị một thư viện ngoài kéo
+// vào cũng bị bắt. Dừng ở nút bị cấm đầu tiên trên mỗi đường; mỗi nút báo
+// một lần, theo đường ngắn nhất.
+func (c *chiMuc) luatShadowProxy() []ViPham {
+	if _, co := c.pkg[relShadowProxy]; !co {
+		return nil // repo thật: kiemKhongRong bảo đảm package này có mặt
+	}
+	cha := map[string]string{relShadowProxy: relShadowProxy}
+	hang := []string{relShadowProxy}
+	var vs []ViPham
+	bao := func(n, ly string) {
+		vs = append(vs, ViPham{LuatShadow, relShadowProxy, "phụ thuộc " + chuoi(cha, relShadowProxy, n) + " — " + ly})
+	}
+	for len(hang) > 0 {
+		n := hang[0]
+		hang = hang[1:]
+		imps := c.r.DepsNgoai[n]
+		if pk, ok := c.pkg[n]; ok {
+			imps = pk.Imports
+		}
+		for _, imp := range imps {
+			ten, trong := c.relCua(imp)
+			if !trong {
+				ten = imp
+			}
+			if _, da := cha[ten]; da {
+				continue
+			}
+			cha[ten] = n
+			if trong && (duoiMot(ten, shadowProxyCam) || c.viTri(ten).loai == loaiContext) {
+				bao(ten, "proxy là đường cutover/rollback, không được kéo Postgres/Redis/RabbitMQ/Elasticsearch hay nghiệp vụ vào")
+				continue
+			}
+			// HasPrefix thuần (không duoi): bắt cả wrapper cùng tiền tố, vd
+			// github.com/jackc/pgx-shopspring-decimal.
+			if i := slices.IndexFunc(shadowProxyCanImport, func(p string) bool { return strings.HasPrefix(imp, p) }); !trong && i >= 0 {
+				bao(ten, "proxy không được kéo driver "+shadowProxyCanImport[i]+" vào, kể cả gián tiếp qua thư viện ngoài")
+				continue
+			}
+			hang = append(hang, ten)
 		}
 	}
 	return vs
