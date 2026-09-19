@@ -13,6 +13,11 @@
 # theo rule GET (P5).
 - match: "GET /api/v1/categories/tree"
   mode: go
+# SP1 lát 1b.1 (spec §11.A), thứ tự cắt: breadcrumb → shops/{id} → images →
+# descendants; mỗi route qua shadow rồi mới go. Breadcrumb tất định (mỗi
+# (descendant_id, depth) một dòng closure) nên không khai unordered.
+- match: "GET /api/v1/categories/{id}/breadcrumb"
+  mode: shadow
 # Nest khai @Get('me') TRƯỚC @Get(':id') (shop.controller.ts:24,107), nên
 # /shops/me (mọi hoa/thường — rule nest so không phân biệt hoa thường, P8)
 # là route "me" cần JWT, không phải shop id. Rule này phải đứng TRƯỚC

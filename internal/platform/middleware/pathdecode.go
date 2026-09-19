@@ -29,15 +29,19 @@ import (
 //     Ngoài tiền tố thì đi tiếp (Nest: "/zzz/%FF" → 404 của router);
 //   - segment hợp lệ khi url.PathUnescape không lỗi VÀ kết quả là UTF-8 hợp lệ
 //     (decodeURIComponent ném URIError cho overlong, surrogate, chuỗi cụt);
-//   - msg in NGUYÊN segment thô, giữ hoa/thường ('%ff' khác '%FF').
+//   - msg in NGUYÊN segment thô, giữ hoa/thường ('%ff' khác '%FF');
+//   - response 400 KHÔNG có X-Correlation-ID: lỗi decode của Nest xảy ra ở
+//     chính lớp forRoutes('*') chứa CorrelationIdMiddleware, nên header đó
+//     không bao giờ được đặt (golden categories-breadcrumb-pct-ff). Ở Go,
+//     CorrelationID (Base) đã chạy trước nên phải gỡ header; id vẫn nằm trong
+//     context cho log.
 //
-// Giới hạn đã biết (spec §11.4): "%zz" bị net/http chặn trước router (ID-002);
-// response 400 ở Go vẫn có X-Correlation-ID (CorrelationID ở Base chạy trước),
-// Nest thì không — header này thuộc nhóm volatile mà differ và golden không so.
+// Giới hạn đã biết (spec §11.4): "%zz" bị net/http chặn trước router (ID-002).
 func DecodeSegments(prefix string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if seg, hong := segmentHong(duongTho(r), prefix); hong {
+				w.Header().Del("X-Correlation-ID")
 				httpx.WriteErr(w, http.StatusBadRequest, "Failed to decode param '"+seg+"'")
 				return
 			}
