@@ -137,7 +137,7 @@ func (m *Module) Mount(r chi.Router) // route + middleware per-route khai báo t
 
 | NestJS | Go |
 |---|---|
-| `trust proxy = 1` | `middleware.RealIP` — 1 hop |
+| `trust proxy = 1` | `httpx.ClientIP` — phần tử **phải nhất** của XFF. **Không** dùng `middleware.RealIP` của chi: nó ưu tiên `True-Client-IP`/`X-Real-IP` rồi lấy phần tử trái nhất, nên vừa lệch Nest vừa giả mạo được (sửa ở [spec SP1 §7.2](2026-09-19-sp1-read-path-design.md)) |
 | `swaggerHelmet` /api/docs + `apiHelmet` | `middleware.SecurityHeaders` hai biến thể theo prefix |
 | `cookieParser()` | không cần — `r.Cookie()` stdlib |
 | CORS `origin: FRONTEND_URL, credentials: true` | `middleware.CORS` |
@@ -252,7 +252,7 @@ Ba chế độ: `nest` (mặc định), `shadow` (Nest trả cho client; bản s
 
 | Loại | Cơ chế | Lý do |
 |---|---|---|
-| GET/HEAD (~57 `@Get`) | **Shadow diff** | Idempotent, mirror an toàn |
+| GET/HEAD (~57 `@Get`) | **Shadow diff** | Mirror an toàn **chỉ khi** Go tắt tác dụng phụ theo dấu mirror: GET ở hệ này vẫn ghi Redis (rate limit) và `/search` ghi DB — xem [spec SP1 §4](2026-09-19-sp1-read-path-design.md) |
 | Mutation (~85) | **Parallel replay** — reset DB về seed xác định, chạy kịch bản lên Nest, chụp `(response + dump DB)`; reset lại, chạy lên Go, so cả hai | Không mirror được, nhưng lặp lại được |
 
 Parallel replay so **cả trạng thái DB sau đó** (`pg_dump --data-only` đã sort, bỏ cột sinh tự động) — quan trọng hơn response, vì một bản port có thể trả 201 giống hệt mà ghi sai `inventory_ledger`.
@@ -271,8 +271,9 @@ Không so byte thô: thứ tự key JSON khác nhau là đương nhiên (Go theo
 1. k6 scripts trong `load-test/` — bắn qua proxy
 2. Playwright E2E trong `frontend/e2e`
 3. Frontend Next.js chạy tay — bắt các đường chỉ FE gọi theo một cách nhất định (thứ tự query param, header lạ)
+4. `test/shadow/trafficgen` trong repo Go — k6 gọi `/products` không token nên chỉ nhận 401, Playwright không đăng nhập, FE không gọi images/descendants/`shops/:id`. Traffic tổng hợp này **được tính** vào ngưỡng §6.6 (spec SP1, quyết định S7)
 
-### 6.5 Bảy nguy cơ khi hai backend cùng sống
+### 6.5 Tám nguy cơ khi hai backend cùng sống
 
 | # | Nguy cơ | Xử lý |
 |---|---|---|
@@ -283,6 +284,7 @@ Không so byte thô: thứ tự key JSON khác nhau là đương nhiên (Go theo
 | 5 | Cache L1 in-memory của feature flags, invalidate qua Pub/Sub `feature-flags:invalidate` | Go phải subscribe **đúng channel đó** và parse đúng payload |
 | 6 | Ghi `TIMESTAMP` sai múi giờ (§5.2 ①) | `clock.NowUTC()` + lint + self-test. **Nguy cơ hỏng dữ liệu duy nhất trong bảng** |
 | 7 | Prisma migrate chạy khi Go đang chạy | Expand-Contract đã có (`check-safe-migration.sh` trong husky). Thêm: mọi migration trong cửa sổ strangler phải chạy pipeline snapshot → `sqlc generate` → build Go **trước khi** apply |
+| 8 | **GET có tác dụng phụ** — RateLimitGuard ZADD trên mọi GET kể cả `@Public`, TokenBucket, `/search` INSERT `search_log`, cache search dùng chung | Proxy gắn dấu mirror có bí mật; Go tắt mọi tác dụng phụ khi thấy dấu ([spec SP1 §4](2026-09-19-sp1-read-path-design.md)) |
 
 ### 6.6 Quy trình cutover
 
@@ -432,7 +434,7 @@ Mỗi sub-project có spec → plan → implement riêng.
 | SP | Phạm vi | Definition of Done |
 |---|---|---|
 | **0. Nền tảng** | Layout, config, lifecycle 3 pha, `httpx`, middleware chain, `authn` verify, `pg` + AfterConnect + boot self-test, `redis`, `mq` (chỉ connection + cờ `connected`), `es` (client + ping), `log`, `obs`, pipeline sqlc + CI drift, `shadowproxy` + golden harness + differ | `/health/live` + `/health/ready` khớp Nest; proxy chạy `* → nest`; CI drift **đỏ** khi thêm migration giả; 2 integration test pooler/advisory-lock xanh; boot self-test xanh; **3 probe có kết luận ghi thành ADR** |
-| **1. Read path công khai** | product, category, product-view, review read, search (ES + FTS fallback), shop public. Nơi `store_dynamic` + squirrel + allowlist ra mắt | Mỗi route shadow ≥200 request thật, 0 diff, cắt **từng route một** |
+| **1. Read path công khai** | product, category, product-view, review read, search (ES + FTS fallback), shop public. Nơi `store_dynamic` + squirrel + allowlist ra mắt | Mỗi route shadow ≥200 request (traffic tổng hợp từ `trafficgen` được tính), 0 diff, cắt **từng route một**. Chi tiết: [spec SP1](2026-09-19-sp1-read-path-design.md) |
 | **2. Auth phát hành** | register/login/refresh/logout, CSRF issue, ghi session allowlist, refresh rotation + reuse detection, blocklist, RBAC permission, policies, ownership strategy, require-recent-auth, user anonymize | **Test xuyên backend**: login ở Nest → dùng token ở Go → refresh ở Go → dùng token mới ở Nest, và chiều ngược lại (vì `GETDEL refresh_token:{sid}` là rotation một lần) |
 | **3. Mutation CRUD** | shop, seller-application, product write, product-image, upload/MinIO presigned, category write, voucher, review write, admin. Idempotency interceptor xong ở đây | Parallel replay khớp **cả response lẫn dump DB** |
 | **4. Trading core** | `platform/jobs` (asynq) — consumer đầu tiên xuất hiện ở đây; `mq` publisher + consumer base; cart, checkout, order, payment (VNPay/MoMo signer + webhook), refund, saga, outbox, idempotency, stock. Cắt queue `reservation-expiry` + mock payment confirm | Oversell test; saga compensation test; **VNPay signer khớp byte**; parallel replay xanh |

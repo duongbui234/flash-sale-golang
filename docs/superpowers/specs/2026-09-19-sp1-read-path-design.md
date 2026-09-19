@@ -1,0 +1,597 @@
+# SP1: Read path công khai — thiết kế
+
+- **Ngày:** 2026-09-19. **Nhánh:** `sp1-spec`.
+- **Spec gốc:** [`2026-09-12-flash-sale-go-migration-design.md`](2026-09-12-flash-sale-go-migration-design.md), §9 dòng SP1.
+- **Bố cục:** [ADR-004](../../adr/004-bo-cuc-thu-muc.md) (L2+). **Thứ tự guard:** [ADR-001](../../adr/001-thu-tu-middleware-chain.md).
+- **Bằng chứng:** [báo cáo khảo sát SP1](../research/2026-09-18-sp1-khao-sat.md), gọi tắt là "khảo sát". Mã `KS-R<n>` trong spec này trỏ tới mục nguy cơ R<n> của báo cáo đó, để khỏi lẫn với mã ruling `R-<nn>` của SP0.
+
+## 0. Tóm tắt
+
+SP1 port 11 route GET sang Go, và cắt **từng route một** qua shadow.
+
+Ở hệ này GET **không vô hại**:
+- Mọi GET đều ghi Redis, vì RateLimitGuard ZADD cả trên route `@Public` (KS-R1).
+- `/search` INSERT vào `search.search_log` (KS-R2) và dùng chung cache Redis với Nest (KS-R3).
+
+Mirror mù quáng sẽ nhân đôi các tác dụng phụ đó lên người dùng thật. Vì vậy, trước route đầu tiên phải có một **đường ống shadow**: proxy đánh dấu được bản mirror, và Go dựa vào dấu đó để tắt mọi tác dụng phụ.
+
+SP1 chia **4 lát dọc**. Mỗi lát có một plan và một PR:
+
+| Lát | Nội dung |
+|---|---|
+| 1a | đường ống shadow + `GET /categories/tree` |
+| 1b | các route dùng sqlc |
+| 1c | các route dùng `store_dynamic` |
+| 1d | search |
+
+Spec này thiết kế **chi tiết lát 1a**. Với 1b–1d, spec chỉ ghi phạm vi, quyết định đã chốt và rủi ro. Trước khi viết plan cho một lát sau, mục của lát đó được bổ sung chi tiết ngay trong file này và phải được duyệt. Lý do: 1a sẽ dạy ta nhiều điều về differ và traffic, những điều đó làm thay đổi thiết kế các lát sau.
+
+## 1. Phạm vi
+
+### 1.1 Trong SP1
+
+Mọi route có prefix `/api/v1`.
+
+| # | Route | Auth | Lát | Tầng dữ liệu |
+|---|---|---|---|---|
+| 1 | `GET /categories/tree` | public | 1a | sqlc |
+| 2 | `GET /categories/:id/breadcrumb` | public | 1b | sqlc |
+| 3 | `GET /shops/:id` | public | 1b | sqlc |
+| 4 | `GET /products/:productId/images` | public | 1b | sqlc |
+| 5 | `GET /categories/:id/descendants` | public | 1b | sqlc, 2 query |
+| 6 | `GET /products/:idOrSlug` | JWT, không kiểm permission | 1b | sqlc, tra view + 5 query ghép map |
+| 7 | `GET /products/:productId/reviews` | public | 1c | `store_dynamic` (§7.1 điều kiện 1) |
+| 8 | `GET /products` | JWT | 1c | `store_dynamic` (§7.1 điều kiện 1, 2, 4) |
+| 9 | `GET /search/suggest` | public + TokenBucket | 1d | ES |
+| 10 | `GET /search/popular` | public + TokenBucket | 1d | sqlc aggregate + cache Redis |
+| 11 | `GET /search` | public + TokenBucket | 1d | ES + FTS (`store_dynamic`) + INSERT log |
+
+Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
+
+### 1.2 Ngoài SP1
+
+| Route | Đi đâu | Lý do |
+|---|---|---|
+| `GET /products/skus/search` | SP5 | autocomplete của admin flash-sale |
+| `/shops/me`, `/shops/admin/list`, `/reviews/me`, `/seller/reviews`, `/admin/reviews/queue` | SP3 | cần PoliciesGuard (RBAC của SP2) |
+| `/admin/search/dlq/size` | SP4/SP6 | cần AMQP và RBAC |
+| `/shops/:shopId/vouchers`, `/feature-flags/bootstrap`, `/webhooks/*`, `/metrics`, `/api/docs*`, `/socket.io/` | cụm của chúng | ngoài read path |
+
+`routes.yaml` là **allowlist từng route**. Cấm dùng wildcard `shadow`, vì `GET /webhooks/vnpay/ipn` có tác dụng phụ nghiệp vụ.
+
+### 1.3 Nguyên tắc
+
+- **Hợp đồng đóng băng.** Mọi hành vi quan sát được phải khớp Nest, kể cả lỗi.
+- **Port nguyên lỗi (Rổ 2 của spec gốc §7.8), và ghi sổ.** Ví dụ:
+  - `Boolean('false') === true`
+  - cursor hỏng thì về trang 1
+  - `OFFSET 1` nuốt dòng
+  - `shops/:id` lộ `ownerId`
+- **Sai khác mà Go không thể hoặc không nên khớp phải đăng ký** trong `docs/intentional-diffs.md` (§10.5).
+
+## 2. Sổ quyết định
+
+"Chủ dự án" = quyết định do chủ dự án chốt trong buổi brainstorm 2026-09-19. "Mặc định" = rút từ spec gốc hoặc khảo sát, đã trình và không bị bác.
+
+| Mã | Quyết định | Ai chốt | Căn cứ |
+|---|---|---|---|
+| S1 | Phạm vi = public + `/products` + `/products/:idOrSlug`; `skus/search` sang SP5; route RBAC sang SP3/SP4 | chủ dự án | khảo sát §6 Q1 |
+| S2 | `/search` **không INSERT** `search_log` khi request là mirror; bật lại khi cắt | chủ dự án | KS-R2 |
+| S3 | **Bỏ hẳn** RateLimit và TokenBucket cho request mirror; differ loại cặp 429 | chủ dự án | KS-R1 |
+| S4 | Cache search: khi shadow, Go bỏ qua cache (không đọc, không ghi, không lock); sau khi cắt, dùng namespace key **v2** | chủ dự án | KS-R3 |
+| S5 | Khi shadow, proxy gỡ `If-None-Match`/`If-Modified-Since`; Go không phát ETag (sai khác đăng ký); differ loại cặp 304 làm lưới an toàn | chủ dự án | KS-R5 |
+| S6 | Thứ tự không xác định: phát SQL **cùng dạng Prisma**; differ so **multiset** cho descendants, popular, images; `skus` của detail so **đúng thứ tự** | chủ dự án | KS-R13 |
+| S7 | Traffic tổng hợp từ script trong repo Go **được tính** vào ngưỡng ≥200 | chủ dự án | KS-R11 |
+| S8 | Proxy đứng sau ingress, **trong suốt với XFF**; Go lấy IP = phần tử **phải nhất** của XFF | chủ dự án | KS-R4 |
+| S9 | Chia 4 lát dọc 1a→1d | chủ dự án | §3 |
+| S10 | Dấu mirror mang **bí mật bắt buộc** `SHADOW_MIRROR_SECRET` ở cả proxy lẫn Go | chủ dự án | §4 |
+| S11 | Override sqlc `timestamp` → `time.Time` / `*time.Time`; luật 10 nâng lên 6 override | chủ dự án | §9.3 |
+| S12 | Field hay đổi → outcome `diff_volatile`, **không** đọc lại Nest | chủ dự án | §11 |
+| S13 | HEAD dùng rule GET ở proxy, và `middleware.GetHead` ở Go | mặc định | KS-R6 |
+| S14 | Cursor popular/price quét toàn bảng: port nguyên; tối ưu keyset sau cutover, kèm property test | mặc định | KS-R8 |
+| S15 | Phụ thuộc hỏng: mô phỏng Nest (RateLimit fail-open, TokenBucket 500, `/popular` lỗi DB thì `[]`); ngoại lệ JWT khi Redis lỗi (R-35 của SP0) | mặc định | KS-R16 |
+
+## 3. Chia lát và thứ tự cắt
+
+**Luật chia:** mỗi món nền vào cùng lát với route **đầu tiên** cần nó. Kiểm lại bằng khảo sát:
+- tree, breadcrumb, `shops/:id`, images, descendants và detail không có DTO query, nên bộ decode query theo JS chỉ cần từ 1c;
+- squirrel chỉ cần từ reviews;
+- ES, breaker, TokenBucket và cache chỉ cần ở `/search*`.
+
+| Lát | Route, theo thứ tự cắt | Nền mới đi kèm |
+|---|---|---|
+| **1a** | tree | Proxy P1–P6, differ ghi mọi cặp + báo cáo, dấu mirror, `ClientIP`, `ratelimit`, `guard`, `StripSlashes`, `GetHead`, probe health, máy ép ADR-004 §8.1/§8.2/§8.4 + R-12, golden kèm fixture, trafficgen ẩn danh, `intentional-diffs.md`, `cutover-log.md` |
+| **1b** | breadcrumb → `shops/:id` → images → descendants → detail | Table so khớp trên `EscapedPath`, rule `/shops/me`, differ multiset + `diff_volatile`, helper UUID, trafficgen có login, seed + rebuild `product_view` |
+| **1c** | reviews → `/products` | gói `jsquery`, ma trận `msg[0]`, `store_dynamic` + squirrel + allowlist sort, analyzer `Sprintf` (ADR-004 §8.3), port cursor Prisma, EXPLAIN partial index |
+| **1d** | suggest → popular → search | client ES, breaker, TokenBucket, bỏ `search_log` khi mirror, cache v2, P6 `MaskDeep` |
+
+Mỗi route cắt riêng, theo spec gốc §6.6. Lát sau có thể bắt đầu khi PR của lát trước đã merge, **không** phải chờ mọi route của lát trước cắt xong.
+
+## 4. Luồng request và dấu mirror
+
+### 4.1 Topology
+
+```
+client ──► nginx ingress ──► shadowproxy ──┬─► NestJS  (trả lời client)
+          (ghi XFF)          (không nối XFF)└─► Go      (chỉ mode shadow: bản mirror, response dùng để diff)
+                                              (mode go: proxy chuyển thẳng sang Go)
+```
+
+### 4.2 Hợp đồng dấu mirror
+
+1. Header là `X-Shadow-Mirror`, giá trị là bí mật `SHADOW_MIRROR_SECRET`.
+2. Proxy **xoá** header này khỏi **mọi** request của client, ở cả ba mode, trước khi forward.
+3. Proxy gắn header **chỉ** lên bản mirror ở mode shadow.
+4. `SHADOW_MIRROR_SECRET` **bắt buộc** ở cả `cmd/shadowproxy` lẫn `cmd/api`, dài tối thiểu 32 byte. Thiếu thì **không boot**, giống `JWT_SECRET` (`config.go`, `str(…, true)`); ngắn hơn 32 byte cũng không boot (kiểm độ dài là phần mới).
+   - Lý do không cho phép "env rỗng thì tắt": nếu Go thiếu bí mật mà proxy vẫn mirror, Go sẽ âm thầm ZADD và INSERT gấp đôi, và không có tín hiệu nào báo ra.
+5. Go so sánh bằng `subtle.ConstantTimeCompare`.
+   - Khớp: đặt cờ vào context.
+   - Không khớp (kể cả khi có header với giá trị sai): coi là request thường.
+   - Cả hai trường hợp đều **xoá header** trước khi đi tiếp vào trong.
+   - Lý do cần bí mật: nếu ai đó gọi thẳng Go, bỏ qua proxy, thì một header tự đặt là đủ để né rate limit và né ghi log.
+6. Không tầng nào được log giá trị header này.
+
+### 4.3 Ai được đọc cờ mirror
+
+Package `internal/platform/mirror` cung cấp:
+- `Middleware(secret string) func(http.Handler) http.Handler`
+- `Is(ctx context.Context) bool`
+- `With(ctx context.Context) context.Context`, chỉ dùng cho test
+
+`test/arch` khoá danh sách package được import `platform/mirror`:
+- `platform/middleware` (AccessLog)
+- `platform/obs`
+- `platform/ratelimit`
+- `cmd/api`
+- Từ 1d: thêm `search`.
+
+Import từ bất kỳ nơi nào khác là đỏ. Lý do: cờ mirror là cách **duy nhất** để Go chạy khác đi giữa shadow và thật. Nếu cờ này được đọc ở chỗ không ai ngờ, "0 diff" không còn chứng minh được gì.
+
+### 4.4 Tác dụng phụ bị tắt khi mirror
+
+| Tác dụng phụ | Ở Nest | Lát | Cách tắt |
+|---|---|---|---|
+| RateLimit ZADD | `rate-limit.guard.ts:41-54` | 1a | `ratelimit` return sớm khi `mirror.Is` |
+| TokenBucket HMSET | `throttler/token-bucket.lua:25-26` | 1d | như trên |
+| INSERT `search_log` | `search.service.ts:121-134` | 1d | `search` bỏ INSERT khi `mirror.Is` |
+| Cache/lock search | `search-cache.service.ts:64-107`, `search-suggest.service.ts:41-45,102`, `search-popular.service.ts:94-100` | 1d | `search` bỏ qua cache khi `mirror.Is` |
+
+Log và metric **không** bị tắt, mà được gắn nhãn `mirror` (§7.1).
+
+## 5. Proxy (lát 1a)
+
+Code nằm ở `internal/proxy` và `cmd/shadowproxy`. Luật 9 của ADR-004 (không phụ thuộc hạ tầng) vẫn giữ nguyên.
+
+**P1. Không nối XFF: đổi `Director` sang `Rewrite`.** Theo `go doc` (Go 1.25):
+- trước khi gọi `Rewrite`, net/http xoá `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, và **xoá các tham số query không parse được** (ví dụ chứa `;`);
+- `SetURL` đổi `Host` sang host của target.
+
+Vì vậy `Rewrite` phải chép lại từ `pr.In`:
+
+```go
+Rewrite: func(pr *httputil.ProxyRequest) {
+	pr.SetURL(target)
+	pr.Out.Host = pr.In.Host                    // giữ Host gốc như NewSingleHostReverseProxy
+	pr.Out.URL.RawQuery = pr.In.URL.RawQuery    // giữ nguyên chuỗi query, kể cả phần Go không parse được
+	for _, h := range forwardedHeaders {        // Forwarded, X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto
+		if v, ok := pr.In.Header[h]; ok {
+			pr.Out.Header[h] = v
+		}
+	}
+}
+```
+
+Test khoá riêng từng điều sau:
+- Upstream nhận `X-Forwarded-For` giống từng byte với request vào, kể cả khi có nhiều dòng header.
+- Không có XFF vào thì upstream cũng không có XFF.
+- `Host` được giữ nguyên.
+- `?a=1;b=2` tới upstream nguyên văn.
+- `-Proto`/`-Host` được giữ; `-Proto` cần cho cookie `secure` ở luồng login, vẫn đi Nest.
+
+Áp dụng cho cả hai reverse proxy (nest và go). Bản mirror đi qua reverse proxy go nên cũng được áp dụng.
+
+**P2. Dấu mirror**, theo §4.2 mục 2–3. Test:
+- Client gửi `X-Shadow-Mirror` ở mode nest, go hoặc shadow: header không tới upstream nào, **trừ** bản mirror.
+- Bản mirror mang đúng bí mật.
+
+**P3. Correlation id dùng chung**, chỉ ở mode shadow. Nếu request chưa có `X-Correlation-ID`, proxy sinh `req-<uuid>` (cùng định dạng hai backend đang sinh) và gắn vào request **trước khi** clone bản mirror.
+- Cả hai backend đều đọc header này nếu có: `correlation-id.middleware.ts:10` bên Nest, `internal/platform/middleware/correlation.go` bên Go.
+- Nhờ vậy dòng diff nối được với log của cả hai phía.
+
+**P4. Gỡ header điều kiện**, chỉ ở mode shadow. Bỏ `If-None-Match` và `If-Modified-Since` khỏi request **trước khi** clone, nên cả hai bản đều không có. Chỉ hai header này quyết định `req.fresh` của Express.
+- Cái giá: trong lúc một route đang shadow, trình duyệt nhận 200 đủ thân thay cho 304 (ID-007, §10.5).
+
+**P5. HEAD dùng rule của GET.** Trong `Table`, một rule `GET` khớp cả request `HEAD`, trừ khi một rule `HEAD` riêng khớp trước. Thứ tự "rule đầu tiên thắng" giữ nguyên. Test:
+- HEAD tới route đang shadow thì được mirror.
+- Rule `HEAD` riêng đặt trước thì thắng.
+
+**P6. Tra bảng trả về cả rule.** Thêm `(*Table).Match(method, path) Rule`; `Mode()` gọi qua hàm này. Proxy truyền `Rule.Match` (mẫu, ví dụ `GET /api/v1/categories/tree`) cho differ, để thống kê được **theo route** chứ không theo URL cụ thể.
+
+## 6. Differ và báo cáo (lát 1a)
+
+### 6.1 Ghi mọi cặp
+
+Hiện `JSONDiffer.Compare` **im lặng khi khớp** (`internal/proxy/differ.go:101`), nên không đếm được số cặp đã so. Sửa thành ghi **mỗi cặp một dòng** vào `test/shadow/results.jsonl`. File này đã nằm trong `.gitignore` qua `/test/shadow/*.jsonl`; file cũ `diffs.jsonl` bị bỏ.
+
+```json
+{"ts":"2026-09-20T03:04:05.123Z","rule":"GET /api/v1/categories/tree","method":"GET",
+ "uri":"/api/v1/categories/tree?x=1","correlationId":"req-…","nestStatus":200,"goStatus":200,
+ "outcome":"match","diffs":[]}
+```
+
+`ts` lấy từ `platform/clock`, vì luật 7 cấm gọi `time.Now()` ngoài `clock`.
+
+### 6.2 Luật phân loại `outcome`
+
+Xét theo thứ tự, luật đầu tiên đúng thì thắng:
+
+| # | Điều kiện | `outcome` | Tính vào ngưỡng? |
+|---|---|---|---|
+| 1 | `ErrorHandler` của reverse proxy phía Go chạy (lỗi transport, timeout `mirrorTimeout`) | `go_error` | có, **như một diff** |
+| 2 | Nest hoặc Go trả 429 | `skip_429` | không |
+| 3 | Nest trả 304 | `skip_304` | không |
+| 4 | Không có diff | `match` | có |
+| 5 | Có diff, và mọi đường diff thuộc danh sách `volatile` của rule (từ 1b) | `diff_volatile` | báo riêng |
+| 6 | Còn lại | `diff` | có |
+
+Ignore list (`docs/ignore-list.md`) vẫn **rỗng**.
+
+### 6.3 Báo cáo
+
+`test/shadow/report` (package `main`) đọc `results.jsonl` và in bảng Markdown theo rule, gồm các cột: tổng, match, diff, diff_volatile, skip_429, skip_304, go_error.
+
+Cờ dòng lệnh:
+- `-since <RFC3339>`: chỉ đếm một phiên.
+- `-require "<rule>" -min 200`: exit 1 nếu `match < 200`, hoặc `diff + go_error > 0`.
+
+Bảng này là bằng chứng dán vào PR cắt route (§10.4).
+
+## 7. Nền phía Go (lát 1a)
+
+### 7.1 Middleware `mirror` và nhãn
+
+`Base()` chèn `mirror.Middleware(cfg.ShadowMirrorSecret)` **ngay sau** `CorrelationID`, trước `Recover`/`AccessLog`, để access log của request mirror mang nhãn. Thứ tự các middleware khác giữ nguyên như ADR-001 và R-19.
+
+- AccessLog ghi thêm attr `mirror=true|false`.
+- Metric HTTP của `obs` có thêm label `mirror`.
+
+### 7.2 `httpx.ClientIP(r)`
+
+Mô phỏng `req.ip` với `trust proxy = 1` (`BE/main.ts:52`, gói `proxy-addr`):
+1. Nối mọi dòng `X-Forwarded-For` bằng `", "`, như Node gộp header lặp.
+2. Tách theo `,` và trim khoảng trắng.
+3. Có ít nhất một phần tử thì trả phần tử **phải nhất**.
+4. Không có XFF thì trả host của `r.RemoteAddr`.
+
+Tuyệt đối không dùng `middleware.RealIP` của chi. Hàm đó ưu tiên `True-Client-IP` và `X-Real-IP` rồi mới tới phần tử **trái nhất** của XFF, nên vừa khác Nest vừa bị giả mạo được (KS-R4). Spec gốc §4.3 đã được sửa theo (§15).
+
+Ca đã biết: không có XFF thì Node trả dạng IPv4-mapped `::ffff:1.2.3.4` còn Go trả `1.2.3.4`. Ca này chỉ gặp ở dev, vì ingress luôn ghi XFF (ID-005).
+
+### 7.3 `internal/platform/ratelimit`
+
+Port nguyên `common/guards/rate-limit.guard.ts`:
+
+| Mặt | Hành vi |
+|---|---|
+| Subject | `authn.UserFrom(ctx)` có user thì dùng `user.ID`, nếu không thì `httpx.ClientIP(r)`. Route public không qua authn nên luôn dùng IP, giống `jwt-auth.guard.ts:35` return trước khi gán `req.user` |
+| Key | `redis.Keys.RateLimit(subject, r.URL.EscapedPath())`, tương ứng `req.path` thô của Express. `StripSlashes` của chi chỉ đổi `RoutePath` chứ không đổi `r.URL`, nên `/tree/` vẫn có key riêng, giống Nest |
+| Lệnh | Một pipeline: `ZREMRANGEBYSCORE key 0 now-window` → `ZCARD key` → `ZADD key now "<now>-<6 ký tự base36 ngẫu nhiên>"` → `EXPIRE key ceil(window/1000)+1` |
+| Quyết định | Theo ZCARD đọc **trước** ZADD. `count >= max` thì trả 429 `Quá nhiều request. Vui lòng thử lại sau <ceil(window/1000)> giây.` |
+| Cấu hình | `RATE_LIMIT_MAX` (mặc định 100), `RATE_LIMIT_WINDOW_MS` (mặc định 60000), cùng tên env với Nest (`config/env.validation.ts:39-40`). SP1 không có route nào dùng `@RateLimit` override (chỉ auth, payment, refund, webhook có), nên chưa làm override |
+| Redis lỗi | **Fail-open**: log warn rồi cho qua. Khớp ioredis: `results[1][1] ?? 0` ra 0 khi lệnh lỗi (KS-R1) |
+| Mirror | `mirror.Is(ctx)` thì return ngay, không chạm Redis |
+
+`now` lấy từ `platform/clock`, tính bằng mili giây.
+
+### 7.4 `internal/platform/guard`
+
+Chồng guard theo route, theo thứ tự ADR-001: JWT → RateLimit → (TokenBucket, FeatureFlag, CSRF, thêm ở lát hoặc SP sau).
+
+```go
+type Set struct {
+	Verifier *authn.Verifier
+	Limiter  *ratelimit.Limiter
+}
+
+func (s Set) Public() func(http.Handler) http.Handler    // RateLimit
+func (s Set) Protected() func(http.Handler) http.Handler // authn → RateLimit
+```
+
+- Mỗi route trong `Mount` phải bọc bằng đúng một trong hai.
+- `cmd/api/router_test.go` mở rộng phép kiểm "route không công khai trả 401" với một **danh sách route public khai tường minh**:
+  - route trong danh sách, gọi không token, thì không được trả 401;
+  - route ngoài danh sách thì phải trả 401.
+- 404 do không khớp route không đi qua guard, nên không ZADD, giống Nest (`routes-resolver.js:72-82`).
+
+### 7.5 `StripSlashes`, `GetHead`, health
+
+- `buildMux` đăng ký `r.Use(middleware.StripSlashes, middleware.GetHead)` của chi, **sau** `obs.Middleware()`. Middleware cấp mux chạy trước bước so route, nên cả hai đều có tác dụng.
+  - `StripSlashes` là P5 của spec gốc. Express `strict: false` chấp nhận **một** dấu `/` cuối.
+  - `GetHead` tiện tay sửa lỗi SP0 "HEAD `/health/*` trả 404" (khảo sát §7).
+- `health.Mount` chuyển từ `r.Route("/health", …)` sang đường dẫn đầy đủ. ADR-004 §6 chỉ giữ `r.Route` tới khi xong P5.
+- Golden HEAD và golden dấu `/` cuối được chụp **cho từng route**, không suy từ lý thuyết.
+
+### 7.6 Config mới
+
+| Biến | Bắt buộc | Mặc định | Dùng ở |
+|---|---|---|---|
+| `SHADOW_MIRROR_SECRET` | có, ≥32 byte | — | api, shadowproxy |
+| `RATE_LIMIT_MAX` | không | 100 | api |
+| `RATE_LIMIT_WINDOW_MS` | không | 60000 | api |
+
+Cập nhật `.env.example` và CI theo. Giá trị dev của bí mật phải thay trước lần deploy thật đầu tiên, cùng danh sách với `JWT_SECRET`.
+
+### 7.7 Probe `/health/ready` khi phụ thuộc sập
+
+Khảo sát kết luận Nest trả **500** `Internal server error` khi DB hoặc Redis sập, vì indicator ném lỗi thô chứ không phải `HealthCheckError` (`health.controller.ts:63-70`). Nhưng kết luận đó đến từ **đọc code**. Go hiện trả 503 (`internal/health/handler.go:125,142,162`), và 503 đó đã được chụp từ Nest ở một kịch bản khác.
+
+Probe `scripts/probe/p-health-down.mjs`:
+- Dựng một app Nest tối giản từ `node_modules` và `dist` của repo Nest: đúng `HealthController`, đúng `HttpExceptionFilter`, với Prisma/Redis giả ném lỗi.
+- Chụp status và body.
+- Probe **không** chạy app Nest đầy đủ, vì một instance thứ hai sẽ chạy cron và consumer trên hạ tầng dùng chung. Probe cũng không đụng container.
+
+Kết quả của probe được lưu thành golden `health-ready-db-down` và `health-ready-redis-down` trong `test/golden/responses/` (ghi rõ nguồn là probe, không phải app đầy đủ), và Go sửa cho khớp các golden đó. Nếu probe không kết luận được thì đăng ký diff.
+
+## 8. Máy ép (lát 1a)
+
+Các mục này thuộc ADR-004 §8 và phải xong **trước handler đầu tiên**.
+
+| Mục | Làm gì | Ở đâu |
+|---|---|---|
+| §8.1: luật 5 có kiểu (R-09) | Dùng `go/types` với importer `"source"`, chỉ stdlib, không thêm dependency. Với mỗi `handler*.go`, mọi định danh dùng trong file (`types.Info.Uses`, `Types`, `Selections`) mà kiểu hoặc đối tượng thuộc `github.com/jackc/pgx*`, `internal/platform/pg`, hay package sqlc `*db` đều đỏ. Nhờ vậy bắt được cả `h.deps.Pool.Exec(…)` với `Deps` khai ở file khác. Có ca đỏ và ca xanh như các luật khác | `test/arch` |
+| §8.2: luật (c) theo method sinh | Đọc các file `*.sql.go` trong package sqlc để lập map method → file `.sql` nguồn (sqlc sinh file `<nguồn>.sql.go`). Module X gọi (selector trên `*Queries`) một method sinh từ file không thuộc X, theo `db/query/<ctx>/<X>[_<chủ đề>].sql`, thì đỏ. Tên method sqlc là duy nhất trong một package, nên phân tích AST là đủ | `test/arch` |
+| §8.4: danh sách module đóng | `owner`/`writers`/`readers` trong `db/ownership.yaml` phải thuộc danh sách module khai ở policy, gồm module đã có thư mục và module tương lai khai tường minh. Gõ nhầm là đỏ | `test/arch` |
+| R-12 | Luật 9 (shadowproxy) kiểm trên `go list -deps ./cmd/shadowproxy`, nên bắt được driver bị kéo vào gián tiếp qua package ngoài module | `test/arch` |
+| Cờ mirror | Allowlist import `platform/mirror` (§4.3) | `test/arch` |
+| §8.3: analyzer `Sprintf`-SQL | Hoãn sang 1c, trước SQL dựng động đầu tiên | — |
+| §8.5: RabbitMQ trong CI | Không kích hoạt trong SP1, vì read path không dùng MQ | — |
+
+## 9. Route `GET /api/v1/categories/tree`
+
+### 9.1 Hợp đồng Nest
+
+Nguồn: `category.controller.ts:19-25`, `category.service.ts:69-91`.
+
+- Handler có `@Public()`, nên bỏ qua `Authorization` hoàn toàn, kể cả token hỏng (KS-R10). Route không có DTO query, nên query lạ bị bỏ qua.
+- Query `findMany` toàn bảng `catalog.categories`, `orderBy: [level asc, position asc, name asc]`, không có `take`.
+- Dựng cây trong 2 lượt:
+  - Lượt 1 dựng map `id → {...row, children: []}`.
+  - Lượt 2 duyệt **theo thứ tự hàng**. Có `parentId` và cha tồn tại thì node được đẩy vào `children` của cha. Còn lại, gồm cả trường hợp cha không tồn tại, thì node thành root.
+- Node có 10 key theo thứ tự model Prisma, cộng `children`:
+  `id, name, slug, iconUrl|null, level, position, parentId|null, isActive, createdAt, updatedAt, children`
+- `createdAt`/`updatedAt` là `TIMESTAMP(3)` được hiểu là UTC, in dạng `YYYY-MM-DDTHH:mm:ss.SSSZ`.
+- msg là `Lấy cây category thành công`.
+- Có RateLimit theo IP (route public).
+
+### 9.2 Thiết kế Go
+
+| File | Nội dung |
+|---|---|
+| `db/query/catalog/category.sql` | `-- name: ListCategoriesForTree :many`: liệt kê 10 cột tường minh, `ORDER BY level ASC, position ASC, name ASC`. PG tự sort nên collation giống hệt Nest |
+| `sqlc.yaml` | thêm mục `catalogdb` theo mẫu đã comment trong file (`<<: *go_chung`, `out: internal/catalog/internal/catalogdb`) |
+| `internal/catalog/category/module.go` | `Deps{Queries, Guards guard.Set}`, `New`, `Mount(r)`: `r.With(d.Guards.Public()).Get("/categories/tree", h.tree)`, dùng đường dẫn đầy đủ bên dưới `/api/v1` |
+| `internal/catalog/category/handler.go` | chỉ làm việc HTTP: gọi `svc.Tree(ctx)`, rồi `httpx.WriteOK(w, nodes, "Lấy cây category thành công")` |
+| `internal/catalog/category/service.go` | `Tree(ctx) ([]*Node, error)`: gọi query qua một interface nhỏ không export (ADR-004 §5), rồi dựng cây đúng thuật toán 2 lượt. Dùng con trỏ `*Node` để giữ ngữ nghĩa tham chiếu như JS: node đã gắn vào cha vẫn nhận thêm con ở các lượt sau |
+| `internal/catalog/category/dto.go` | `Node`: `IconURL *string`, `ParentID *uuid.UUID` (không `omitempty`), `CreatedAt`/`UpdatedAt httpx.Time`, `Children []*Node`. `Children` luôn khởi tạo `[]*Node{}` nên lá ra `[]`. Bảng rỗng trả `[]`, không phải `null` |
+| `cmd/api/wire_catalog.go` | dựng `catalogdb.New(pool)` và `category.New(…)`, rồi `Mount` |
+| `db/ownership.yaml` | không đổi: `catalog.categories` đã có chủ `catalog/category` |
+
+### 9.3 Override `timestamp` của sqlc (S11)
+
+Với `sql_package: pgx/v5`, sqlc sinh cột `timestamp` thành `pgtype.Timestamp`, và muốn lấy giá trị thật phải tự kiểm `Valid`. Schema có 84 cột `TIMESTAMP(3)` và 1 cột `TIMESTAMP(6)` (spec gốc §5.2 ①). Quên kiểm một lần là NULL biến thành `"0001-01-01T00:00:00.000Z"`, không có lỗi nào báo. Đây là cùng lý do SP0 đã override uuid.
+
+Thêm 2 override ở cấp gốc `sqlc.yaml`:
+
+```yaml
+      - db_type: "pg_catalog.timestamp"
+        go_type: "time.Time"
+      - db_type: "pg_catalog.timestamp"
+        nullable: true
+        go_type: "*time.Time"
+```
+
+- Luật 10 (`test/arch/codegen_test.go`, `kiemOverrideSqlc`) đổi từ "đúng 4 override" thành "đúng 6".
+- Code sinh bị cấm chứa thêm `pgtype.Timestamp`.
+- pgx đọc `timestamp` vào `time.Time` với location UTC. DTO vẫn bắt buộc dùng `httpx.Time` (spec gốc §5.2 ①).
+
+### 9.4 Ca biên, mỗi ca có test
+
+| Ca | Kỳ vọng | Tầng test |
+|---|---|---|
+| Thứ tự anh em | giữ đúng thứ tự hàng của query | unit |
+| Cha không tồn tại | node thành root | unit |
+| Bảng rỗng | `data: []` | unit |
+| Chu trình (A↔B, hoặc A tự làm cha mình) | JS: `JSON.stringify` ném lỗi, trả 500 `Internal server error`. Go: `encoding/json` phát hiện chu trình con trỏ (sau 1000 mức), `writeJSON` trả 500 cùng envelope (`envelope.go:49-53`). Test khoá rằng Go **không** tràn stack | unit |
+| Tên tiếng Việt, cùng `level`/`position` | thứ tự theo collation của PG | `store_integration_test.go` |
+| HEAD, dấu `/` cuối, `?x=1`, `Authorization: Bearer rác` | giống request thường | golden |
+| `If-None-Match` | Nest 304, Go 200 (ID-001) | golden |
+| Quá ngưỡng | 429 đúng message; điền sẵn ZSET trong Redis thật | integration |
+| Request mirror | không tạo key `rate_limit:*` nào | integration |
+
+### 9.5 `routes.yaml`
+
+```yaml
+- match: "GET /api/v1/categories/tree"
+  mode: shadow
+- match: "*"
+  mode: nest
+```
+
+HEAD tự đi theo rule GET (P5).
+
+## 10. Kiểm chứng lát 1a
+
+### 10.1 Golden kèm fixture, chạy trên CI
+
+**Vấn đề.** `test/contract/golden_replay_test.go` replay sang một Go đang chạy (`GO_UPSTREAM`) và bị skip ở `-short`, nên CI không bao giờ chạy nó. Với route có dữ liệu, cách này còn mong manh: DB dev đổi là golden lệch.
+
+**Thiết kế:**
+1. Thêm một trường mới vào mục `test/golden/requests.yaml`: `fixture: [catalog.categories]`, liệt kê các bảng mà route đọc.
+2. `scripts/capture-golden.sh`: với mục có `fixture`, **trong cùng một lượt**:
+   - chạy `docker exec flashsale_postgres pg_dump -U root -d flashsale --data-only --column-inserts -t <bảng>…`, chỉ đọc, trên container đang chạy (không khởi động container nào), ghi ra `test/golden/fixtures/<id>.sql`;
+   - sau đó chụp response như hiện nay.
+   - Dùng `--column-inserts` để fixture là SQL thuần, `pgx` `Exec` được (không cần `COPY FROM stdin`).
+3. Dời helper dựng DB trắng (`taoDatabaseTrang`, `napSchema` trong `test/integration/schema_snapshot_test.go`) sang package dùng chung `test/testdb` (file không phải `_test.go`, chỉ test import).
+4. Test mới `cmd/api/golden_fixture_test.go`, skip ở `-short`:
+   - Với mỗi golden có `fixture`: dựng DB trắng từ `db/schema.sql` cộng fixture, và dựng **router thật** (`buildRouter`) với pool và Redis thật.
+   - Replay đúng request đã chụp, rồi so status, và so body như differ (có cấu trúc, lá tuyệt đối).
+5. `make test-int` thêm `./cmd/...`, nên job `integration` của CI chạy test này.
+6. Golden 200 chụp **từ Nest thật**. Golden nào Go cố ý khác (ID-001) thì test ghi rõ kỳ vọng lệch thay vì bỏ qua.
+
+**Golden cần chụp cho tree:** 200, HEAD, dấu `/` cuối, `?x=1`, `Authorization: Bearer rác`, `If-None-Match` (lấy ETag từ lần chụp 200). Việc chụp cũng ZADD vào Redis dev, không đáng kể.
+
+### 10.2 Sinh traffic: `test/shadow/trafficgen`
+
+Là package `main`. Lát 1a chỉ có request ẩn danh; phần login nhiều tài khoản để sang 1b.
+
+- **Người dùng ảo.** Mỗi người dùng ảo gắn một `X-Forwarded-For: 10.<a>.<b>.<c>` cố định của riêng nó, giả vai ingress. Proxy trong suốt với XFF (P1), còn Nest và Go đều lấy phần tử phải nhất, nên tải được trải qua nhiều bucket rate limit.
+- **Nhịp độ.** Giữ dưới 100 request/phút cho mỗi cặp (IP, path). Ví dụ 300 request ở 2 request/giây với 20 IP, mỗi IP khoảng 15 request trong 150 giây.
+- **Biến thể.** Kịch bản cho mỗi route là dữ liệu Go (`scenarios_<ctx>.go`). Với tree: thường, HEAD, dấu `/` cuối, `?x=1`, `Authorization: Bearer rác`, `If-None-Match` giả.
+- **Cờ dòng lệnh:** `-proxy`, `-route`, `-n`, `-rps`, `-ips`.
+- Unit test kiểm hai điều: kịch bản phủ đủ biến thể, và bộ lập lịch không vượt nhịp (IP, path).
+- Traffic duyệt tay qua FE cũng được tính.
+
+### 10.3 Runbook phiên shadow
+
+1. **Nest:** do chủ dự án chạy (`:8100`), cùng hạ tầng dev. Agent **không** khởi động container.
+2. **Go api:** `go run ./cmd/api` (`:8180`), dùng chung `DATABASE_URL`/`REDIS_*` với Nest, và `SHADOW_MIRROR_SECRET=<bí mật dev>`.
+3. **Proxy:** `ROUTES_FILE=routes.yaml NEST_UPSTREAM=http://localhost:8100 GO_UPSTREAM=http://localhost:8180 SHADOW_MIRROR_SECRET=<cùng bí mật> go run ./cmd/shadowproxy` (`:8000`).
+4. `go run ./test/shadow/trafficgen -proxy http://localhost:8000 -route categories-tree -n 300 -rps 2 -ips 20` (`-route` là tên kịch bản trong `scenarios_<ctx>.go`, không phải mẫu rule)
+5. `go run ./test/shadow/report -since <mốc bắt đầu> -require "GET /api/v1/categories/tree" -min 200`: **exit 0** mới đạt.
+6. Có `diff` hoặc `go_error` thì sửa Go, **không** sửa golden hay ignore list, rồi chạy lại từ bước 4.
+
+### 10.4 Cắt route và `docs/cutover-log.md`
+
+- PR 1a để tree ở `shadow`. PR body chứa bảng báo cáo của một phiên đạt ngưỡng, chạy trên đầu nhánh.
+- Sau khi merge, **một PR riêng** đổi đúng một dòng `routes.yaml` sang `go`, kèm một dòng mới trong `docs/cutover-log.md`:
+
+  | Ngày | Route | Mode | match | diff | diff_volatile | skip | go_error | PR | Ghi chú |
+  |---|---|---|---|---|---|---|---|---|---|
+
+- Rollback là revert đúng dòng đó rồi `kill -HUP` proxy.
+
+### 10.5 `docs/intentional-diffs.md`
+
+Mỗi mục gồm: mã, route, hành vi Nest, hành vi Go, lý do, khi nào xem lại. Các mục khởi đầu (1a):
+
+| Mã | Phạm vi | Nest | Go / proxy | Lý do | Xem lại khi |
+|---|---|---|---|---|---|
+| ID-001 | mọi GET đã cắt | ETag weak, 304 khi `req.fresh` | không phát ETag, luôn 200 | byte JSON khác nhau nên không tái tạo được ETag; API không đặt `Cache-Control` | FE bắt đầu dựa vào cache HTTP |
+| ID-002 | mọi route qua proxy | `%xx` hỏng trong path: 400 `Failed to decode param '<raw>'` (envelope JSON) | net/http trả 400 `text/plain` `400 Bad Request` ngay lúc parse, ở **mọi mode** | proxy không nhận được request để chuyển tiếp | có yêu cầu giữ envelope cho ca này |
+| ID-003 | route đã cắt | Express không phân biệt hoa thường khi so route | `Table` và chi phân biệt, nên biến thể hoa về Nest (hoặc 404 khi đã tắt Nest) | FE luôn dùng chữ thường | trước khi tắt Nest |
+| ID-004 | `OPTIONS` | Nest trả preflight | `Table` so method, nên preflight luôn về Nest | Go đã có `middleware.CORS` nhưng chưa kiểm khi thiếu Nest | trước khi tắt Nest |
+| ID-005 | RateLimit | không có XFF: subject là `::ffff:a.b.c.d` | `a.b.c.d` | chỉ gặp ở dev; prod luôn có XFF từ ingress | đổi topology |
+| ID-006 | route `Protected` | JWT gặp Redis lỗi: 401 `Token không hợp lệ` | 500 | R-35 của SP0: sự cố Redis không phải "không có phiên"; trả 401 sẽ đẩy mọi người dùng vào luồng refresh hoặc đăng xuất hàng loạt mỗi khi Redis chập chờn | — |
+| ID-007 | route đang `shadow` | client có thể nhận 304 | client luôn nhận 200 đủ thân | P4 gỡ header điều kiện để so được | tự hết khi route rời shadow |
+
+### 10.6 DoD của lát 1a
+
+1. CI xanh cả 3 job (`unit`, `integration`, `schema-drift`); job `integration` chạy golden-fixture của tree.
+2. Mỗi thay đổi P1–P6 có test proxy riêng; differ có test cho từng dòng của §6.2 (trừ dòng 5, thuộc 1b).
+3. Mỗi luật mới ở §8 có ca đỏ và ca xanh, và chạy xanh trên repo thật.
+4. Probe `/health/ready` có kết luận, Go đã khớp hoặc đã đăng ký.
+5. Báo cáo một phiên shadow trên đầu nhánh: `GET /api/v1/categories/tree` có **match ≥ 200, diff = 0, go_error = 0**, dán vào PR.
+6. Có `docs/intentional-diffs.md` và `docs/cutover-log.md`. ADR-004 §8 đánh dấu các mục đã xong. Memory tiến độ được cập nhật.
+
+## 11. Lát 1b: route dùng sqlc (phạm vi và quyết định)
+
+**Route**, theo thứ tự cắt: breadcrumb → `shops/:id` → images → descendants → detail. Hợp đồng từng route ở khảo sát §3.
+
+**Nền mới:**
+- **Table so khớp trên `r.URL.EscapedPath()`** (KS-R7). Nhờ vậy `a%2Fb` là một segment như ở Express. chi cũng route trên `RawPath` khi có.
+- **Rule `GET /api/v1/shops/me → nest` đứng trước `GET /api/v1/shops/{id}`**, vì placeholder khớp mọi segment. Thêm test Table cho thứ tự này.
+- **Rule khai được thêm trường trong `routes.yaml`:**
+  - `unordered: [<đường JSON>]`: differ so mảng ở đường đó như multiset. Dùng cho descendants và images (S6).
+  - `volatile: [<đường JSON>]`: diff chỉ nằm ở các đường này thì ra `diff_volatile`. Dùng cho `viewedAt`, `updatedAt`, `totalStock` của detail (KS-R18).
+  - Khai cạnh rule, để việc nới lỏng so sánh luôn nằm trong diff được review.
+- **Không đọc lại Nest khi diff hay đổi (S12).** Đọc lại sẽ ZADD thêm vào bucket của người dùng thật (subject là userId ở route JWT). `diff_volatile` được đếm riêng, và PR cắt route phải kèm mẫu đã xem bằng tay.
+- **Helper UUID** (KS-R14):
+  - Tham số id là text, ép kiểu phía server `$1::text::uuid`. Như vậy PG `uuid_in` quyết định hợp lệ, và 22P02 đi về 500 mặc định (`errmap.go`), giống Prisma P2007.
+  - Không dùng `uuid.Parse` của Go cho id trong path, vì nó nhận cả `urn:uuid:` lẫn `{…}`.
+  - Regex lỏng `/i` của detail (`product.controller.ts:32-35`) port nguyên văn.
+- **trafficgen có login:** đăng nhập nhiều tài khoản seed qua Nest, gắn Bearer, trải đều theo thời gian. Có thêm id rác, slug, UUID viết hoa.
+- **Seed + rebuild `product_view`** (KS-R11, khảo sát §4): cần đủ ca null (`logoUrl`, `description`, `avgRating`, `minPrice`), sản phẩm đã xoá hoặc không active, sản phẩm không ảnh. Rebuild cần cặp cookie/header CSRF.
+
+**Quyết định đã chốt:**
+- `skus` của detail: SQL cùng dạng Prisma (`WHERE product_id IN (…)`, không `ORDER BY`), differ so **đúng thứ tự**, vì FE thêm vào giỏ SKU active **đầu tiên** (S6).
+- Descendants: Q1 closure giống hệt Prisma; thứ tự cuối lấy từ Q1; tie trong cùng depth so multiset.
+- `shops/:id` giữ nguyên hợp đồng đóng băng: không lọc `deleted`, vẫn lộ `ownerId`.
+- Detail trả 404 `Không tìm thấy sản phẩm` khi `!view || deleted===1 || status!==1`. Khi `variants` null thì `attributes` và `skus` đều là `[]`.
+
+**Rủi ro:** thứ tự tie khi dữ liệu lớn; chi có backtrack từ `tree` sang `{id}` hay không (`/categories/tree/breadcrumb`) phải có golden riêng.
+
+## 12. Lát 1c: `store_dynamic` (phạm vi và quyết định)
+
+**Route**, theo thứ tự cắt: reviews → `/products`.
+
+**Nền mới:**
+- **`internal/platform/jsquery`:** decode query theo ngữ nghĩa Express `simple` (`node:querystring`), và ép kiểu như class-transformer (KS-R9):
+  - Key lặp thành mảng, và mọi field DTO gặp mảng thì 400.
+  - `a[b]` giữ nguyên thành một key.
+  - `;` giữ nguyên.
+  - `%` hỏng được giữ nguyên.
+  - `Number()`: `''` thành 0, `'0x10'` thành 16, `'1e1'` thành 10, `' 5'` thành 5, `Infinity`.
+  - `Boolean()`: `'false'` và `'0'` thành `true`, `''` thành `false`.
+  - Lọc `prototype`/`constructor`/`__proto__` (`stripProtoKeys`).
+- **Ma trận `msg[0]`**, chụp golden cho từng route. Thứ tự: lỗi whitelist trước; field lớp con trước field kế thừa; trong một field, decorator viết dưới báo trước. **Lỗi query thắng lỗi `ParseUUIDPipe` của path.**
+- **`store_dynamic.go`**, theo spec gốc §7.6: squirrel chỉ ở file này, `sortAllowlist` cho mỗi endpoint, `identQuote()`, và **analyzer `Sprintf`-SQL** trong `test/arch` (ADR-004 §8.3), xong trước SQL dựng động đầu tiên.
+- **Port nguyên cursor của Prisma** (KS-R8):
+  - recent: keyset qua subselect với `LIMIT n+1 OFFSET 1`.
+  - popular/price: điều kiện tập cha có xét NULL, không LIMIT, rồi `findIndex`/slice trong bộ nhớ.
+  - reviews: keyset trên giá trị **hiện tại** của dòng cursor, cột cuối dùng `<=`, kèm `OFFSET 1`.
+  - Không có mệnh đề `NULLS`.
+  - Đủ 5 ca biên trong khảo sát, mỗi ca một golden.
+- **EXPLAIN** các biến thể dùng partial `idx_pv_flash` qua `QueryExecModeCacheDescribe` + PgBouncer (spec gốc §7.1 điều kiện 2).
+
+**Quyết định đã chốt:**
+- Quét toàn bảng ở trang ≥2 của popular/price được port nguyên (S14).
+- Đo tải mirror lên PgBouncer **trước** khi shadow `/products`. Nếu không chịu nổi, thêm trường `sample: <0..1>` cho rule trong `routes.yaml` (proxy mirror theo tỉ lệ), và ngưỡng ≥200 tính trên số đã mirror.
+- `/products` liệt kê **25 cột tường minh**, không lấy `search_vector`. Decimal là chuỗi đã cắt số 0 cuối (shopspring `.String()`). jsonb (`skuAttributes`, `images` của review) được decode rồi encode lại theo ngữ nghĩa JS. `helpfulCount` là số.
+
+## 13. Lát 1d: search (phạm vi và quyết định)
+
+**Route**, theo thứ tự cắt: suggest → popular → search.
+
+**Nền mới:**
+- **Client ES** cấu hình như Nest: MaxRetries 2, RequestTimeout 3000 (`elasticsearch-client.provider.ts:14-21`). Chỉ đọc alias `products`.
+- **Breaker port đúng tham số opossum:** timeout 1500, ngưỡng lỗi 50%, volume 5, cửa sổ 10s, reset 30s, không `errorFilter` (KS-R17). Breaker chạy theo từng process, nên Nest và Go có thể lệch nhau về `degraded`/`backend`. Cách phân loại các diff này được chốt trong addendum 1d.
+- **TokenBucket:** dùng lại **nguyên file** `token-bucket.lua`, load theo SHA. Fail-open chỉ khi lỗi chứa `ECONNREFUSED`, `Connection is closed` hoặc `READONLY`; lỗi khác trả 500. Bỏ qua khi mirror.
+- **`search_log`:**
+  - bỏ INSERT khi mirror (S2);
+  - `user_id` và `session_id` luôn NULL;
+  - INSERT kiểu fire-and-forget, lỗi thì nuốt và log. Nest nuốt lỗi y như vậy; DB dev hiện thiếu partition tháng 9.
+- **Cache:** shadow thì bỏ qua (S4); sau khi cắt, dùng namespace v2 (ví dụ `search:v2:result:<h>`), **không bao giờ** ghi `null`.
+- **P6:** mở rộng `MaskDeep` sang struct, hoặc cấm log giá trị có cấu trúc. Làm **trước** log đầu tiên có `q`.
+
+**Hợp đồng đặc thù:**
+- Tiền trong `/search` là **JSON number**.
+- `nameHighlight` và các field chép từ `_source` có thể **khuyết key**.
+- `totalEstimate` bị chặn trên ở 1000.
+- Nhánh FTS có shape riêng (khảo sát §3).
+- Golden cho mapping ES/FTS chụp trên dữ liệu đóng băng.
+
+**Xung đột đã biết, giải trong addendum 1d:** khảo sát xếp suggest trước popular vì Go-suggest sẽ đọc key popular do Nest ghi. Với namespace v2 (S4), Go-suggest không còn đọc key đó nữa, nên thứ tự và nguồn danh sách popular cho suggest phải thiết kế lại.
+
+**Điều kiện vào:** chủ dự án bật container Elasticsearch dev. Chạy seed → rebuild `product_view` → reindex.
+
+## 14. Chưa xác minh, và lát sẽ xử lý
+
+| Điều chưa biết | Lát | Cách xử lý |
+|---|---|---|
+| `/health/ready` của Nest khi phụ thuộc sập | 1a | probe §7.7 |
+| Nest xử lý HEAD, `/x/`, `//x` trên process thật | 1a (tree), 1b | golden từng route |
+| Trình duyệt có thực sự gửi `If-None-Match` không | 1a | đếm `skip_304` (phải bằng 0 nhờ P4) và golden 304 |
+| chi có backtrack từ `tree` sang `{id}` không | 1b | golden `/categories/tree/breadcrumb` |
+| Topology và collation của PG prod | 1b | ghi vào `cutover-log` khi có môi trường prod |
+| EXPLAIN partial index qua PgBouncer | 1c | §12 |
+| Tải mirror lên PgBouncer | 1c | đo trước khi shadow `/products` |
+| Unicode của V8 và Go (`toLowerCase`, `\s`) | 1d | golden với chuỗi đặc biệt |
+| Half-open của opossum, định dạng bucket ES | 1d | probe riêng trong addendum |
+
+## 15. Sửa spec gốc (cùng commit với spec này)
+
+- **§4.3:** dòng `trust proxy = 1` đổi từ `middleware.RealIP` sang `httpx.ClientIP` (phần tử phải nhất của XFF), kèm lý do.
+- **§6.2:** "GET/HEAD: idempotent, mirror an toàn" được chú thích: mirror chỉ an toàn khi Go tắt tác dụng phụ theo dấu mirror (spec SP1 §4).
+- **§6.4:** thêm nguồn traffic thứ 4: `test/shadow/trafficgen` trong repo Go (S7).
+- **§6.5:** thêm nguy cơ #8: GET có tác dụng phụ (RateLimit, TokenBucket, `search_log`, cache search dùng chung).
+- **§9, dòng SP1:** DoD ghi rõ traffic tổng hợp được tính (S7), và trỏ về spec này.
