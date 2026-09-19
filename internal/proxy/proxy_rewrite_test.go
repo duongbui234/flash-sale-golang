@@ -28,6 +28,13 @@ var cacMode = []Mode{ModeNest, ModeGo, ModeShadow}
 //   - mode shadow: request của Nest VÀ bản mirror của Go.
 func quaProxy(t *testing.T, mode Mode, req *http.Request) []upstreamNhan {
 	t.Helper()
+	return quaProxyRule(t, "GET /api/v1/products", mode, req)
+}
+
+// quaProxyRule như quaProxy, với mẫu rule cho trước thay cho
+// "GET /api/v1/products". req phải khớp rule đó.
+func quaProxyRule(t *testing.T, match string, mode Mode, req *http.Request) []upstreamNhan {
+	t.Helper()
 	nestUp := newRecordingUpstream("nest-response")
 	nest := httptest.NewServer(nestUp.handler())
 	t.Cleanup(nest.Close)
@@ -35,11 +42,11 @@ func quaProxy(t *testing.T, mode Mode, req *http.Request) []upstreamNhan {
 	goSrv := httptest.NewServer(goUp.handler())
 	t.Cleanup(goSrv.Close)
 
-	tbl := tableWithMode(t, fmt.Sprintf(`- match: "GET /api/v1/products"
+	tbl := tableWithMode(t, fmt.Sprintf(`- match: %q
   mode: %s
 - match: "*"
   mode: nest
-`, mode))
+`, match, mode))
 	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)

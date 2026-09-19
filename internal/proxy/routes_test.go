@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -296,5 +297,61 @@ func TestTable_RuleHEADRiengDatTruocThang(t *testing.T) {
 	}
 	if got := sau.Match("HEAD", "/api/v1/products"); got.Match != "GET /api/v1/products" || got.Mode != ModeShadow {
 		t.Errorf("rule HEAD đặt sau: Match(HEAD) = %+v, muốn rule GET (khớp trước) mode shadow", got)
+	}
+}
+
+// TestTable_Match_TrenEscapedPath (P7, KS-R7): Match nhận path ở dạng ESCAPE
+// (r.URL.EscapedPath()) và so từng segment NGUYÊN VĂN, như Express so route
+// trên pathname thô:
+//   - "%2F" nằm trong MỘT segment: /products/x%2Fimages là {id}="x%2Fimages"
+//     (chi và Express cùng route vào detail), không phải rule images;
+//   - segment escape không được decode: tre%65 không phải tree;
+//   - chỉ bỏ đúng MỘT "/" cuối;
+//   - segment rỗng ("//" ở đầu, giữa hay cuối) và path không bắt đầu bằng "/"
+//     không khớp rule nào, kể cả "*": trả Rule{Mode: ModeNest};
+//   - vì vậy placeholder không bao giờ khớp segment rỗng.
+func TestTable_Match_TrenEscapedPath(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/products/{productId}/images"
+  mode: shadow
+- match: "GET /api/v1/products/{id}"
+  mode: go
+- match: "GET /api/v1/categories/tree"
+  mode: go
+- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	tests := []struct {
+		path string
+		want string // Rule.Match muốn nhận; "" nghĩa là Rule{Mode: ModeNest}
+	}{
+		{"/api/v1/products/7c9e6679/images", "GET /api/v1/products/{productId}/images"},
+		{"/api/v1/products/x%2Fimages", "GET /api/v1/products/{id}"},
+		{"/api/v1/products/%7Ba%7D", "GET /api/v1/products/{id}"},
+		{"/api/v1/categories/tree", "GET /api/v1/categories/tree"},
+		{"/api/v1/categories/tree/", "GET /api/v1/categories/tree"},
+		{"/api/v1/categories/tre%65", "*"},
+		{"/api/v1/categories%2Ftree", "*"},
+		{"/api/v1/categories/tree//", ""},
+		{"//api/v1/categories/tree", ""},
+		{"api/v1/categories/tree", ""},
+		{"/api/v1/products//images", ""},
+		{"/", ""},
+		{"", ""},
+	}
+	for _, tc := range tests {
+		got := tbl.Match(http.MethodGet, tc.path)
+		if tc.want == "" {
+			if got != (Rule{Mode: ModeNest}) {
+				t.Errorf("Match(GET %q) = %+v, muốn Rule{Mode: ModeNest}", tc.path, got)
+			}
+			continue
+		}
+		if got.Match != tc.want {
+			t.Errorf("Match(GET %q) = %+v, muốn rule %q", tc.path, got, tc.want)
+		}
 	}
 }
