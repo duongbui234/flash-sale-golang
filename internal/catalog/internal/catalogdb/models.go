@@ -22,3 +22,9 @@ type CatalogCategory struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+type CatalogCategoryClosure struct {
+	AncestorID   uuid.UUID
+	DescendantID uuid.UUID
+	Depth        int32
+}

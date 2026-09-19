@@ -70,7 +70,8 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/health":       "health/health.controller.ts:81 @Public() legacy()",
 	"GET /api/v1/metrics":      "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
 
-	"GET /api/v1/categories/tree": "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
+	"GET /api/v1/categories/tree":            "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
+	"GET /api/v1/categories/{id}/breadcrumb": "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -870,6 +871,45 @@ func TestRouter_ParamTongHop_DecodeMotLanTruocGuard(t *testing.T) {
 			}
 			if zadd := strings.Contains(log.String(), "rate limit"); zadd != tc.coZADD {
 				t.Errorf("GET %s: Limiter chạy = %v, muốn %v\n%s", tc.path, zadd, tc.coZADD, log.String())
+			}
+		})
+	}
+}
+
+// Route breadcrumb trên router THẬT, không hạ tầng (spec SP1 §11.A; KS1b mảng
+// Category §5, bản sửa C6, C7). Mọi status + msg đã probe trên Nest :8100.
+//   - chi backtrack từ static "tree" sang {id}, như Nest coi "tree" là :id:
+//     /categories/tree/breadcrumb vào route breadcrumb (golden: 500 do 22P02),
+//     còn /categories/tree vẫn là route tree.
+//   - param rỗng ⇒ 404 "Cannot GET <originalUrl>" của DecodePathParams, TRƯỚC
+//     Limiter: testDeps có Redis nil, chạm Limiter là panic ⇒ 500.
+//   - "%FF" ⇒ 400 của DecodeSegments, trước khi so route.
+func TestRouter_Breadcrumb_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/categories/tree/breadcrumb": "/api/v1/categories/{id}/breadcrumb",
+		"/api/v1/categories/tree":            "/api/v1/categories/tree",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/categories//breadcrumb", http.StatusNotFound, "Cannot GET /api/v1/categories//breadcrumb"},
+		{"/api/v1/categories//breadcrumb/", http.StatusNotFound, "Cannot GET /api/v1/categories//breadcrumb/"},
+		{"/api/v1/categories/%FF/breadcrumb", http.StatusBadRequest, "Failed to decode param '%FF'"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
 			}
 		})
 	}

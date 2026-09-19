@@ -31,3 +31,21 @@ type Node struct {
 	UpdatedAt httpx.Time `json:"updatedAt"`
 	Children  []*Node    `json:"children"`
 }
+
+// Category là một phần tử của GET /api/v1/categories/{id}/breadcrumb (spec
+// SP1 §11.A): getBreadcrumb trả NGUYÊN dòng Prisma `c.ancestor`
+// (category.service.ts:119), nên đúng 10 field của Node — cùng thứ tự, cùng
+// tag, cùng quy ước null/httpx.Time — và KHÔNG có children. Breadcrumb là
+// []*Category: phần tử nil ra null như ancestor undefined của Nest.
+type Category struct {
+	ID        uuid.UUID  `json:"id"`
+	Name      string     `json:"name"`
+	Slug      string     `json:"slug"`
+	IconURL   *string    `json:"iconUrl"`
+	Level     int32      `json:"level"`
+	Position  int32      `json:"position"`
+	ParentID  *uuid.UUID `json:"parentId"`
+	IsActive  bool       `json:"isActive"`
+	CreatedAt httpx.Time `json:"createdAt"`
+	UpdatedAt httpx.Time `json:"updatedAt"`
+}
