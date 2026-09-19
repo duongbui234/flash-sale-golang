@@ -359,6 +359,11 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 		t.Fatal("không có golden nào kèm fixture — replay không kiểm được gì; chụp bằng " +
 			"CHI_MUC=<tiền tố id> NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh")
 	}
+	// Spec so sánh lấy từ rule routes.yaml khớp request golden, như proxy.
+	tbl, err := proxy.LoadRoutes(routesYAML)
+	if err != nil {
+		t.Fatalf("nạp %s: %v", routesYAML, err)
+	}
 	ctx := context.Background()
 
 	for _, id := range ids {
@@ -420,9 +425,13 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			// Golden chỉ áp unordered của rule khớp, KHÔNG áp volatile: dữ
+			// liệu fixture đóng băng nên mọi lệch vẫn phải là match (spec
+			// §11.5).
+			spec := tbl.Match(rec.Request.Method, u.EscapedPath()).Spec.ChiUnordered()
 			var out bytes.Buffer
 			req, _ := http.NewRequest(rec.Request.Method, rec.Request.Path, nil)
-			proxy.NewDiffer(&out, nil).Compare(proxy.Rule{Match: "golden:" + id}, req,
+			proxy.NewDiffer(&out, nil).Compare(proxy.Rule{Match: "golden:" + id, Spec: spec}, req,
 				&proxy.Captured{Status: muon.Status, Body: nestBody},
 				&proxy.Captured{Status: resp.StatusCode, Header: resp.Header, Body: goBody})
 			var kq proxy.Result
