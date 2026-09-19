@@ -363,14 +363,6 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 `,
 			want: []string{`"GET /api/v1/health/{kind}" mode go`},
 		},
-		{
-			name: "wildcard go không đối chiếu được bằng Walk",
-			yaml: `
-- match: "*"
-  mode: go
-`,
-			want: []string{`"*" mode go`},
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -385,6 +377,22 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 			assertViolations(t, uncoveredRules(tbl.Rules(), walked), tc.want)
 		})
 	}
+}
+
+// "*" ở mode go: proxy.LoadRoutes đã từ chối nạp (P9, spec §11.3), nên
+// routes.yaml không bao giờ tới được luật (a) với rule đó. Nhánh wildcard của
+// uncoveredRules vẫn giữ làm lớp phòng thủ thứ hai, kiểm bằng Rule dựng tay.
+func TestRouter_WalkThayMoiRuleShadowGo_WildcardGo(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "routes.yaml")
+	if err := os.WriteFile(p, []byte("- match: \"*\"\n  mode: go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proxy.LoadRoutes(p); err == nil {
+		t.Error(`LoadRoutes nạp được "*" mode go, muốn lỗi (P9)`)
+	}
+	walked := walkRoutes(t, buildMux(testDeps()))
+	assertViolations(t, uncoveredRules([]proxy.Rule{{Match: "*", Mode: proxy.ModeGo}}, walked),
+		[]string{`"*" mode go`})
 }
 
 // ---------------------------------------------------------------------------

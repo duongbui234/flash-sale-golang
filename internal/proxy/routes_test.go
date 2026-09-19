@@ -201,7 +201,7 @@ func TestTable_Match_TraVeRule(t *testing.T) {
 - match: "GET /api/v1/products/{id}"
   mode: shadow
 - match: "*"
-  mode: go
+  mode: nest
 `))
 	if err != nil {
 		t.Fatalf("LoadRoutes: %v", err)
@@ -212,7 +212,7 @@ func TestTable_Match_TraVeRule(t *testing.T) {
 	}{
 		{"GET", "/api/v1/products/7c9e6679",
 			Rule{Match: "GET /api/v1/products/{id}", Method: "GET", Path: "/api/v1/products/{id}", Mode: ModeShadow}},
-		{"POST", "/api/v1/products/7c9e6679", Rule{Match: "*", Mode: ModeGo}},
+		{"POST", "/api/v1/products/7c9e6679", Rule{Match: "*", Mode: ModeNest}},
 	}
 	for _, tc := range tests {
 		if got := tbl.Match(tc.method, tc.path); got != tc.want {
@@ -352,6 +352,109 @@ func TestTable_Match_TrenEscapedPath(t *testing.T) {
 		}
 		if got.Match != tc.want {
 			t.Errorf("Match(GET %q) = %+v, muốn rule %q", tc.path, got, tc.want)
+		}
+	}
+}
+
+// TestTable_RuleNestKhongPhanBietHoaThuong (P8, KS1b nền Go §2): Express so
+// route không phân biệt hoa thường, nên Nest trả 401 cho /shops/ME (route
+// @Get('me')). Rule mode nest vì vậy so literal không phân biệt hoa thường —
+// chiều an toàn, chỉ đẩy thêm traffic về Nest. Rule shadow/go vẫn phân biệt
+// (ID-003): biến thể hoa rơi xuống rule sau, cuối cùng về Nest qua "*".
+// Literal so trên path escape nên "%6De" không phải "me" (Express cũng vậy).
+func TestTable_RuleNestKhongPhanBietHoaThuong(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/shops/me"
+  mode: nest
+- match: "GET /api/v1/shops/{id}"
+  mode: shadow
+- match: "GET /api/v1/categories/tree"
+  mode: go
+- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	tests := []struct{ method, path, want string }{
+		{"GET", "/api/v1/shops/me", "GET /api/v1/shops/me"},
+		{"GET", "/api/v1/shops/ME", "GET /api/v1/shops/me"},
+		{"GET", "/api/v1/shops/mE", "GET /api/v1/shops/me"},
+		{"GET", "/api/v1/shops/me/", "GET /api/v1/shops/me"},
+		{"HEAD", "/api/v1/shops/me", "GET /api/v1/shops/me"},
+		{"GET", "/API/V1/Shops/Me", "GET /api/v1/shops/me"},
+		{"GET", "/api/v1/shops/%6De", "GET /api/v1/shops/{id}"},
+		{"GET", "/api/v1/shops/019ea7e7-5a6d-73e0-9dd1-5766fae854b3", "GET /api/v1/shops/{id}"},
+		{"GET", "/API/v1/shops/019ea7e7-5a6d-73e0-9dd1-5766fae854b3", "*"},
+		{"GET", "/api/v1/categories/TREE", "*"},
+	}
+	for _, tc := range tests {
+		if got := tbl.Match(tc.method, tc.path); got.Match != tc.want {
+			t.Errorf("Match(%s %s) = %+v, muốn rule %q", tc.method, tc.path, got, tc.want)
+		}
+	}
+
+	// Thứ tự quyết định: {id} đứng trước thì nuốt /shops/me.
+	nguoc, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/shops/{id}"
+  mode: shadow
+- match: "GET /api/v1/shops/me"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	if got := nguoc.Match("GET", "/api/v1/shops/me"); got.Match != "GET /api/v1/shops/{id}" || got.Mode != ModeShadow {
+		t.Errorf("{id} đứng trước: Match(GET /api/v1/shops/me) = %+v, muốn rule {id} mode shadow", got)
+	}
+}
+
+// TestTable_WildcardChiDuocModeNest (P9, spec §1.2): "*" ở mode shadow/go
+// đẩy MỌI path sang Go. parseRules từ chối, nên cả LoadRoutes lẫn Reload
+// (SIGHUP) đều không nạp được; Reload lỗi thì giữ bảng cũ.
+func TestTable_WildcardChiDuocModeNest(t *testing.T) {
+	for _, mode := range []Mode{ModeShadow, ModeGo} {
+		t.Run(string(mode), func(t *testing.T) {
+			yaml := `
+- match: "GET /api/v1/categories/tree"
+  mode: go
+- match: "*"
+  mode: ` + string(mode) + "\n"
+			_, err := LoadRoutes(writeTemp(t, yaml))
+			if err == nil || !strings.Contains(err.Error(), `"*"`) || !strings.Contains(err.Error(), string(mode)) {
+				t.Fatalf("LoadRoutes \"*\" mode %s: err = %v, muốn lỗi nêu \"*\" và mode", mode, err)
+			}
+
+			tbl := tableWithMode(t, `- match: "*"
+  mode: nest
+`)
+			if err := tbl.Reload(writeTemp(t, yaml)); err == nil {
+				t.Fatalf("Reload \"*\" mode %s: err = nil, muốn lỗi", mode)
+			}
+			if got := tbl.Match("GET", "/api/v1/cart"); got != (Rule{Match: "*", Mode: ModeNest}) {
+				t.Errorf("sau Reload lỗi: Match = %+v, muốn bảng cũ (\"*\" nest)", got)
+			}
+		})
+	}
+}
+
+// TestRoutesYAML_ShopsMeVeNest: routes.yaml THẬT phải đưa /shops/me (mọi
+// hoa/thường, "/" cuối, HEAD) về Nest bằng rule riêng, để khi
+// GET /api/v1/shops/{id} lên shadow/go thì /shops/me không bị nuốt.
+func TestRoutesYAML_ShopsMeVeNest(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/v1/shops/me"},
+		{"GET", "/api/v1/shops/ME"},
+		{"GET", "/api/v1/shops/me/"},
+		{"HEAD", "/api/v1/shops/me"},
+	} {
+		got := tbl.Match(c.method, c.path)
+		if got.Match != "GET /api/v1/shops/me" || got.Mode != ModeNest {
+			t.Errorf("routes.yaml: Match(%s %s) = %+v, muốn rule \"GET /api/v1/shops/me\" mode nest", c.method, c.path, got)
 		}
 	}
 }

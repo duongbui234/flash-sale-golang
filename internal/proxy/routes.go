@@ -122,6 +122,12 @@ func parseRules(raw []byte) ([]rule, error) {
 			return nil, fmt.Errorf("rule %q: mode %q không hợp lệ", r.Match, r.Mode)
 		}
 		if r.Match == "*" {
+			// P9 (spec §1.2, §11.3): allowlist TỪNG route — "*" ở mode
+			// shadow/go đẩy MỌI path sang Go. Chặn ngay khi parse nên cả
+			// LoadRoutes lẫn Reload (SIGHUP) đều từ chối, giữ bảng cũ.
+			if r.Mode != ModeNest {
+				return nil, fmt.Errorf("rule \"*\" mode %s: wildcard chỉ được ở mode nest — liệt kê từng route shadow/go", r.Mode)
+			}
 			r.wildAll = true
 			// Judgement call (task-19): Match() trả rule ĐẦU TIÊN khớp, nên
 			// một "*" đặt sớm sẽ che khuất mọi rule cụ thể xếp sau nó trong
@@ -190,7 +196,7 @@ func (t *Table) Match(method, path string) Rule {
 			if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
 				continue // placeholder khớp mọi segment (tachPath đã loại segment rỗng)
 			}
-			if seg != got[i] {
+			if !literalKhop(r.Mode, seg, got[i]) {
 				ok = false
 				break
 			}
@@ -200,6 +206,22 @@ func (t *Table) Match(method, path string) Rule {
 		}
 	}
 	return Rule{Mode: ModeNest}
+}
+
+// literalKhop so một segment literal của rule với segment của request (P8,
+// spec §11.3). Rule mode nest so KHÔNG phân biệt hoa thường, như Express
+// (sensitive:false): Nest trả 401 cho /shops/ME vì khớp route @Get('me').
+// Chiều này an toàn — chỉ đẩy thêm traffic về Nest. Rule shadow/go vẫn phân
+// biệt (ID-003): biến thể hoa rơi xuống rule sau, cuối cùng về Nest.
+//
+// Segment request ở dạng escape (EscapedPath) nên chỉ gồm byte ASCII:
+// strings.EqualFold ở đây là so ASCII không phân biệt hoa thường; "%6De"
+// không bằng "me", đúng như Express so trên path thô.
+func literalKhop(mode Mode, ruleSeg, reqSeg string) bool {
+	if mode == ModeNest {
+		return strings.EqualFold(ruleSeg, reqSeg)
+	}
+	return ruleSeg == reqSeg
 }
 
 // tachPath tách path request (dạng escape) thành segment như path-to-regexp
