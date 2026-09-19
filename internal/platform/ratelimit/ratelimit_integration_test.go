@@ -28,13 +28,13 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/golang-jwt/jwt/v5"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 )
@@ -299,9 +299,9 @@ func TestLimiter_Subject_UserIDHoacIP(t *testing.T) {
 	})
 }
 
-// Key dùng r.URL.EscapedPath() (req.path thô của Express). StripSlashes của
-// chi chỉ đổi RoutePath, không đổi r.URL, nên /tree/ có key RIÊNG dù cùng
-// route với /tree — giống Nest.
+// Key dùng r.URL.EscapedPath() (req.path thô của Express). StripSlashes
+// (internal/platform/middleware, đúng bản cmd/api dùng) chỉ đổi RoutePath,
+// không đổi r.URL, nên /tree/ có key RIÊNG dù cùng route với /tree — giống Nest.
 func TestLimiter_PathCoGachCheoCuoi_KeyRieng(t *testing.T) {
 	rdb, _ := redisThat(t)
 	ctx := context.Background()
@@ -312,7 +312,7 @@ func TestLimiter_PathCoGachCheoCuoi_KeyRieng(t *testing.T) {
 
 	l := New(rdb, 100, 60*time.Second, loggerBo())
 	r := chi.NewRouter()
-	r.Use(chimw.StripSlashes)
+	r.Use(middleware.StripSlashes)
 	r.With(l.Middleware()).Get(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
 	for _, p := range []string{path, path + "/"} {
