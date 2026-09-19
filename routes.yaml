@@ -13,5 +13,11 @@
 # theo rule GET (P5).
 - match: "GET /api/v1/categories/tree"
   mode: go
+# Nest khai @Get('me') TRƯỚC @Get(':id') (shop.controller.ts:24,107), nên
+# /shops/me (mọi hoa/thường — rule nest so không phân biệt hoa thường, P8)
+# là route "me" cần JWT, không phải shop id. Rule này phải đứng TRƯỚC
+# GET /api/v1/shops/{id} khi route đó lên shadow/go (spec §11.3).
+- match: "GET /api/v1/shops/me"
+  mode: nest
 - match: "*"
   mode: nest
