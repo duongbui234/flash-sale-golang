@@ -603,7 +603,7 @@ Thứ tự khớp Nest: decode segment (400) → khớp route (404) → JWT (401
 - **`httpx.Fail(w, r, err)`**: ghi envelope như `WriteError`. Khi status ≥500 thì cất `err` vào một chỗ trong context, và AccessLog ghi thêm attr `error` (việc hoãn từ 1a). Thông điệp lỗi của pgx có thể chứa input của người dùng; việc che thông tin nhạy cảm thuộc P6.
 - **Giới hạn đã biết:**
   - `%zz` bị net/http chặn trước router (ID-002).
-  - Response 400 do decode ở Go vẫn có header `X-Correlation-ID`, còn Nest thì không. Header này vốn nằm trong nhóm volatile mà differ và golden không so.
+  - Response 400 do decode ở Nest **không** có header `X-Correlation-ID` (middleware correlation chưa chạy), và golden so header hai chiều. Vì vậy `DecodeSegments` của Go gỡ header này khi trả 400; golden lát 1b.1 khoá điều đó. Bản đầu của spec ghi nhầm đây là giới hạn chấp nhận được.
   - Byte non-ASCII thô trong request-line: Nest trả 400 thân rỗng, Go trả 200. Trong topology thật, proxy đã escape trước khi chuyển tiếp nên không gặp.
 
 ### 11.5 Differ và độ bền (1b.1)
