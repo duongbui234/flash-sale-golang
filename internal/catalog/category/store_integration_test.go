@@ -7,14 +7,18 @@ package category
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/internal/catalogdb"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
@@ -111,5 +115,107 @@ func TestStore_TenTiengViet_ThuTuTheoCollationPG(t *testing.T) {
 		`"updatedAt":"2026-06-09T01:02:03.004Z","children":[]}`
 	if b != want {
 		t.Errorf("node gốc:\n  Go   = %s\n  muốn = %s", b, want)
+	}
+}
+
+// chenNhanh chèn một category con của cha (uuid.Nil ⇒ root) kèm đủ dòng
+// catalog.category_closures như CategoryService.create (category.service.ts:
+// 51-58): self depth 0 và mỗi tổ tiên của cha với depth + 1.
+func chenNhanh(t *testing.T, pool *pgxpool.Pool, id, cha uuid.UUID, ten string, level int32) {
+	t.Helper()
+	ctx := context.Background()
+	var chaID *uuid.UUID
+	if cha != uuid.Nil {
+		chaID = &cha
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO catalog.categories
+		(id, name, slug, level, "position", parent_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, 0, $5, '2026-09-19 09:00:00.12', '2026-09-19 09:00:01')`,
+		id, ten, "slug-"+id.String()[:8]+"-"+string(rune('a'+level)), level, chaID); err != nil {
+		t.Fatalf("chèn %q: %v", ten, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO catalog.category_closures (ancestor_id, descendant_id, depth)
+		SELECT $1::uuid, $1::uuid, 0
+		UNION ALL
+		SELECT ancestor_id, $1::uuid, depth + 1 FROM catalog.category_closures WHERE descendant_id = $2::uuid`,
+		id, chaID); err != nil {
+		t.Fatalf("closure của %q: %v", ten, err)
+	}
+}
+
+// Breadcrumb trên PG thật (spec SP1 §11.A): chuỗi 4 tầng ra root → chính node
+// (Q1 depth DESC), []uuid.UUID của Q2 mã hoá được sang uuid[] (pgxuuid của
+// pg.New), và id đi dạng text để PG uuid_in quyết định: HOA, {…}, 32 hex liền
+// đều hợp lệ như Nest (KS1b bản sửa C5).
+func TestStore_Breadcrumb_ChuoiBonTangVaDangID(t *testing.T) {
+	pool := poolTrang(t)
+	svc := newService(catalogdb.New(pool))
+	ids := []uuid.UUID{uuid.New(), uuid.New(), uuid.New(), uuid.New()}
+	cha := uuid.Nil
+	for i, id := range ids {
+		chenNhanh(t, pool, id, cha, "Tầng "+string(rune('1'+i)), int32(i))
+		cha = id
+	}
+	// Nhánh khác cùng gốc: không được lọt vào breadcrumb của lá.
+	chenNhanh(t, pool, uuid.New(), ids[0], "Nhánh khác", 1)
+
+	la := ids[3].String()
+	for _, tc := range []struct{ ten, id string }{
+		{"thuong", la},
+		{"HOA", strings.ToUpper(la)},
+		{"ngoac-nhon", "{" + la + "}"},
+		{"hex32-lien", strings.ReplaceAll(la, "-", "")},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			out, err := svc.Breadcrumb(context.Background(), tc.id)
+			if err != nil {
+				t.Fatalf("Breadcrumb(%q): %v", tc.id, err)
+			}
+			var got []uuid.UUID
+			for _, n := range out {
+				if n == nil {
+					t.Fatalf("phần tử nil trong %s", jsonNest(t, out))
+				}
+				got = append(got, n.ID)
+			}
+			if !slices.Equal(got, ids) {
+				t.Errorf("breadcrumb = %v, muốn %v (root → lá)", got, ids)
+			}
+		})
+	}
+
+	out, err := svc.Breadcrumb(context.Background(), la)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":"` + ids[1].String() + `","name":"Tầng 2","slug":"slug-` + ids[1].String()[:8] + `-b","iconUrl":null,` +
+		`"level":1,"position":0,"parentId":"` + ids[0].String() + `","isActive":true,` +
+		`"createdAt":"2026-09-19T09:00:00.120Z","updatedAt":"2026-09-19T09:00:01.000Z"}`
+	if got := jsonNest(t, out[1]); got != want {
+		t.Errorf("node tầng 2:\n  Go   = %s\n  muốn = %s", got, want)
+	}
+}
+
+// uuid hợp lệ nhưng không có closure (kể cả nil uuid) ⇒ 404 "Category không
+// tồn tại"; id PG không nhận ("abc", "tree", "urn:uuid:…", khoảng trắng) ⇒
+// lỗi 22P02 của Q1 đi lên thành 500 (KS1b bản sửa C1, C5).
+func TestStore_Breadcrumb_404Va22P02(t *testing.T) {
+	pool := poolTrang(t)
+	svc := newService(catalogdb.New(pool))
+	for _, id := range []string{uuid.New().String(), "00000000-0000-0000-0000-000000000000"} {
+		_, err := svc.Breadcrumb(context.Background(), id)
+		if status, msg := httpx.StatusFor(err); status != 404 || msg != "Category không tồn tại" {
+			t.Errorf("Breadcrumb(%q): err=%v ⇒ %d %q, muốn 404 \"Category không tồn tại\"", id, err, status, msg)
+		}
+	}
+	for _, id := range []string{"abc", "tree", "urn:uuid:" + uuid.New().String(), " " + uuid.New().String()} {
+		_, err := svc.Breadcrumb(context.Background(), id)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "22P02" {
+			t.Errorf("Breadcrumb(%q): err=%v, muốn PgError 22P02", id, err)
+		}
+		if status, msg := httpx.StatusFor(err); status != 500 || msg != "Internal server error" {
+			t.Errorf("Breadcrumb(%q): %d %q, muốn 500", id, status, msg)
+		}
 	}
 }
