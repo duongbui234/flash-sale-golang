@@ -46,7 +46,7 @@ func soCap(t *testing.T, ignore []string, nest, goResp *Captured) Result {
 	t.Helper()
 	var buf bytes.Buffer
 	d := newTestDiffer(&buf, ignore)
-	d.Compare("GET /api/v1/x", httptest.NewRequest("GET", "/api/v1/x", nil), nest, goResp)
+	d.Compare(Rule{Match: "GET /api/v1/x"}, httptest.NewRequest("GET", "/api/v1/x", nil), nest, goResp)
 	kq := docKetQua(t, &buf)
 	if len(kq) != 1 {
 		t.Fatalf("muốn đúng 1 dòng kết quả, nhận %d:\n%s", len(kq), buf.String())
@@ -91,7 +91,7 @@ func TestDiffer_GhiMoiCap_DongDayDu(t *testing.T) {
 	d := newTestDiffer(&buf, nil)
 	req := httptest.NewRequest("GET", "/api/v1/categories/tree?x=1", nil)
 	req.Header.Set("X-Correlation-ID", "req-abc")
-	d.Compare("GET /api/v1/categories/tree", req,
+	d.Compare(Rule{Match: "GET /api/v1/categories/tree"}, req,
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"a":1}`)},
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"a":1}`)})
 
@@ -108,7 +108,7 @@ func TestDiffer_MoiCapMotDong(t *testing.T) {
 	var buf bytes.Buffer
 	d := newTestDiffer(&buf, nil)
 	for _, body := range []string{`{"a":1}`, `{"a":2}`, `{"a":1}`} {
-		d.Compare("GET /api/v1/x", httptest.NewRequest("GET", "/api/v1/x", nil),
+		d.Compare(Rule{Match: "GET /api/v1/x"}, httptest.NewRequest("GET", "/api/v1/x", nil),
 			&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"a":1}`)},
 			&Captured{Status: 200, Header: http.Header{}, Body: []byte(body)})
 	}
@@ -308,7 +308,7 @@ func TestDiffer_GhiFileLoiKhongPanic(t *testing.T) {
 			t.Fatalf("Compare panic khi writer lỗi: %v", r)
 		}
 	}()
-	d.Compare("GET /x", req,
+	d.Compare(Rule{Match: "GET /x"}, req,
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"qty":5}`)},
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"qty":6}`)})
 }

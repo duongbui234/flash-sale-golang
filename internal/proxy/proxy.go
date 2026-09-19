@@ -38,15 +38,18 @@ const correlationHeader = "X-Correlation-ID"
 var conditionalHeaders = []string{"If-None-Match", "If-Modified-Since"}
 
 // Differ nhận cặp response Nest/Go của cùng một request để so sánh. rule là
-// mẫu của rule routes.yaml đã khớp (Rule.Match, vd "GET /api/v1/products/{id}")
-// để thống kê theo route, không theo URL cụ thể (spec §5 P6). diff của Proxy
-// có thể là nil, nên mọi lời gọi p.diff.Compare phải qua nil-check trước.
+// NGUYÊN rule routes.yaml đã khớp lúc request tới: Rule.Match (mẫu, vd
+// "GET /api/v1/products/{id}") để thống kê theo route, không theo URL cụ thể
+// (spec §5 P6), và Rule.Spec để biết so thế nào (spec §11.5). Proxy không tra
+// lại bảng, nên Reload chen giữa cũng không làm đọc nhầm Spec của bảng mới.
+// diff của Proxy có thể là nil, nên mọi lời gọi p.diff.Compare phải qua
+// nil-check trước.
 //
 // goResp là nil khi và chỉ khi nest.Err khác nil: leg Nest lỗi thì proxy
 // không mirror (không có response Nest để so), chỉ báo để differ ghi một dòng
 // skip_nest_error.
 type Differ interface {
-	Compare(rule string, req *http.Request, nest, goResp *Captured)
+	Compare(rule Rule, req *http.Request, nest, goResp *Captured)
 }
 
 // Captured là bản chụp một response upstream (status/header/body) để đưa
@@ -259,16 +262,16 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.goRP.ServeHTTP(w, r)
 
 	case ModeShadow:
-		p.serveShadow(w, r, rule.Match)
+		p.serveShadow(w, r, rule)
 
 	default: // ModeNest và bất kỳ giá trị lạ nào khác — an toàn về phía Nest
 		p.nest.ServeHTTP(w, r)
 	}
 }
 
-// serveShadow phục vụ request từ Nest và mirror sang Go; rule là mẫu của
-// rule đã khớp, chuyển nguyên cho Differ.
-func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule string) {
+// serveShadow phục vụ request từ Nest và mirror sang Go; rule là rule đã
+// khớp (kể cả Spec), chuyển nguyên cho Differ.
+func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 	// CHỐT AN TOÀN CỨNG: chỉ mirror phương thức idempotent. Mirror một
 	// mutation nghĩa là chạy nó hai lần — hai order, hai lần trừ kho, hai
 	// outbox row (spec §6.2). Đây là kiểm tra bằng CODE, không phải bằng
@@ -391,7 +394,7 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule string)
 		goResp := p.goiMirror(mirror)
 		if goResp.Err != nil {
 			p.logger.Warn("mirror sang Go lỗi",
-				slog.String("rule", rule), slog.String("path", mirror.URL.Path),
+				slog.String("rule", rule.Match), slog.String("path", mirror.URL.Path),
 				slog.String("error", goResp.Err.Error()))
 		}
 		if p.diff != nil {

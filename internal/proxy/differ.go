@@ -137,16 +137,17 @@ func NewDiffer(out io.Writer, ignore []string) *JSONDiffer {
 
 // Compare cài Differ. Ghi ĐÚNG MỘT dòng Result (JSON Lines) ra out cho MỖI
 // cặp, kể cả cặp khớp: một file kết quả không có dòng nào nghĩa là "chưa so
-// cặp nào", không phải "đã so và khớp". rule là mẫu của rule routes.yaml đã
-// khớp (xem Differ). goResp nil khi leg Nest lỗi (nest.Err khác nil): proxy
-// không mirror, dòng ghi ra là skip_nest_error với goStatus 0.
-func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captured) {
+// cặp nào", không phải "đã so và khớp". rule là rule routes.yaml đã khớp
+// (xem Differ); dòng kết quả ghi mẫu rule.Match. goResp nil khi leg Nest lỗi
+// (nest.Err khác nil): proxy không mirror, dòng ghi ra là skip_nest_error
+// với goStatus 0.
+func (d *JSONDiffer) Compare(rule Rule, req *http.Request, nest, goResp *Captured) {
 	if goResp == nil {
 		goResp = &Captured{}
 	}
 	res := Result{
 		TS:            d.now().UTC().Format(tsLayout),
-		Rule:          rule,
+		Rule:          rule.Match,
 		Method:        req.Method,
 		URI:           req.URL.RequestURI(),
 		CorrelationID: req.Header.Get(correlationHeader),
@@ -161,7 +162,7 @@ func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captu
 		// có thì ghi một dòng lỗi thay vì im lặng nuốt: báo cáo sẽ từ chối
 		// dòng này (không có outcome hợp lệ) và báo to.
 		line = []byte(fmt.Sprintf(`{"rule":%q,"method":%q,"uri":%q,"error":"marshal result: %s"}`,
-			rule, req.Method, req.URL.RequestURI(), err))
+			rule.Match, req.Method, req.URL.RequestURI(), err))
 	}
 
 	d.mu.Lock()
