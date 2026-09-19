@@ -428,12 +428,15 @@ func (d *JSONDiffer) soDoan(spec *CompareSpec, path string, n, g []any, dau, cuo
 		c := chuanHoaJSON(n[i])
 		choCap[c] = append(choCap[c], i)
 	}
-	coCap := make([]bool, len(n))
+	// coCap[i-dau]: cấp phát theo độ dài ĐOẠN, không theo cả mảng — mảng có
+	// khoá by gần duy nhất chia thành ~n đoạn, cấp phát len(n) mỗi đoạn là
+	// O(n²).
+	coCap := make([]bool, cuoi-dau)
 	var goLe []int
 	for j := dau; j < cuoi; j++ {
 		c := chuanHoaJSON(g[j])
 		if is := choCap[c]; len(is) > 0 {
-			coCap[is[0]] = true
+			coCap[is[0]-dau] = true
 			choCap[c] = is[1:]
 			continue
 		}
@@ -441,7 +444,7 @@ func (d *JSONDiffer) soDoan(spec *CompareSpec, path string, n, g []any, dau, cuo
 	}
 	var nestLe []int
 	for i := dau; i < cuoi; i++ {
-		if !coCap[i] {
+		if !coCap[i-dau] {
 			nestLe = append(nestLe, i)
 		}
 	}

@@ -2,9 +2,12 @@ package proxy
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -177,6 +180,48 @@ func TestDiffer_Unordered_ThieuFieldByLaDiff(t *testing.T) {
 		`{"data":[{"id":"a","depth":null},{"id":"b","depth":null}]}`,
 		`{"data":[{"id":"b","depth":null},{"id":"a","depth":null}]}`),
 		OutcomeMatch)
+}
+
+// mangDepthDuyNhat dựng mảng n phần tử {"id", "depth": i}: khoá by [depth]
+// duy nhất nên walkKhongThuTu chia thành n đoạn một phần tử — ca xấu nhất cho
+// cấp phát theo đoạn.
+func mangDepthDuyNhat(n int) []any {
+	a := make([]any, n)
+	for i := range a {
+		a[i] = map[string]any{"id": "x", "depth": json.Number(strconv.Itoa(i))}
+	}
+	return a
+}
+
+// TestDiffer_Unordered_CapPhatTheoDoan (X3): soDoan cấp phát theo độ dài
+// ĐOẠN, không theo độ dài cả mảng. Cấp phát theo cả mảng cho mỗi đoạn là
+// O(n²): mảng 10000 phần tử khoá duy nhất tốn ~100 MB chỉ cho cờ "có cặp".
+func TestDiffer_Unordered_CapPhatTheoDoan(t *testing.T) {
+	const n = 10000
+	nest, goResp := mangDepthDuyNhat(n), mangDepthDuyNhat(n)
+	d := newTestDiffer(&bytes.Buffer{}, nil)
+	var truoc, sau runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&truoc)
+	ds := d.walkKhongThuTu(specDescendants, "data", nest, goResp, []string{"depth"})
+	runtime.ReadMemStats(&sau)
+	if len(ds) != 0 {
+		t.Fatalf("hai mảng giống hệt: lệch = %v, muốn không lệch", ds)
+	}
+	if capPhat := sau.TotalAlloc - truoc.TotalAlloc; capPhat > 32<<20 {
+		t.Errorf("so mảng %d phần tử khoá duy nhất cấp phát %d MB, muốn ≤ 32 MB (cấp phát theo đoạn, O(n))", n, capPhat>>20)
+	}
+}
+
+// BenchmarkDiffer_Unordered_KhoaDuyNhat: so mảng unordered lớn có khoá by
+// duy nhất (chuẩn bị cho /products mảng lớn ở 1c).
+func BenchmarkDiffer_Unordered_KhoaDuyNhat(b *testing.B) {
+	nest, goResp := mangDepthDuyNhat(5000), mangDepthDuyNhat(5000)
+	d := newTestDiffer(&bytes.Buffer{}, nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		d.walkKhongThuTu(specDescendants, "data", nest, goResp, []string{"depth"})
+	}
 }
 
 // specVolatile: detail khai các lá hay đổi.
