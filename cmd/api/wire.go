@@ -7,7 +7,6 @@
 package main
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -91,9 +90,14 @@ func buildRouter(d routerDeps) http.Handler {
 // về URL thô và cardinality metric nổ. Đã verify với source chi ở task
 // observability.
 //
-// middleware.StripSlashes (tự viết) và chimw.GetHead (spec SP1 §7.5) đứng
-// SAU obs. Middleware cấp mux chạy TRƯỚC bước so route, nên cả hai đều có
-// tác dụng:
+// middleware.DecodeSegments, middleware.StripSlashes (tự viết) và
+// chimw.GetHead (spec SP1 §7.5, §11.4) đứng SAU obs. Middleware cấp mux chạy
+// TRƯỚC bước so route, nên cả ba đều có tác dụng:
+//   - DecodeSegments("/api/v1"): mọi segment dưới /api/v1 phải decode được
+//     thành UTF-8 hợp lệ, không thì 400 "Failed to decode param '<segment
+//     thô>'" — trước khi so route, nên trước mọi guard và kể cả khi không
+//     route nào khớp, như middleware toàn cục forRoutes('*') của Nest.
+//     TestRouter_SegmentKhongDecodeDuoc_400TruocKhiSoRoute khoá điều này.
 //   - StripSlashes (P5 của spec gốc): Express strict:false nhận MỘT dấu "/"
 //     cuối, và so route trên pathname THÔ. KHÔNG dùng chimw.StripSlashes:
 //     bản đó lấy r.URL.Path (ĐÃ decode) khi có "/" cuối, trong khi chi so
@@ -108,7 +112,7 @@ func buildRouter(d routerDeps) http.Handler {
 //     thành 404) — sửa lỗi SP0 "HEAD /health/* trả 404".
 func buildMux(d routerDeps) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(d.Obs.Middleware(), middleware.StripSlashes, chimw.GetHead)
+	r.Use(d.Obs.Middleware(), middleware.DecodeSegments("/api/v1"), middleware.StripSlashes, chimw.GetHead)
 
 	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
 	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là
@@ -127,17 +131,10 @@ func buildMux(d routerDeps) *chi.Mux {
 	// định trả 405; ta phải ép nó về 404 để khớp. Nếu SP1+ có route nào
 	// NestJS thật sự trả 405, hãy chụp lại rồi tách riêng — đừng suy diễn.
 	//
-	// originalUrl gồm CẢ query string và KHÔNG được decode:
-	// `GET /api/v1/nope?x=1&y=2` -> "Cannot GET /api/v1/nope?x=1&y=2";
-	// `GET /api/v1/nope/%3Cscript%3E` -> giữ nguyên "%3Cscript%3E".
-	// r.URL.RequestURI() cho đúng chuỗi đó (RawPath/EscapedPath + RawQuery),
-	// khác r.URL.Path (đã decode).
-	notFoundEnvelope := func(w http.ResponseWriter, req *http.Request) {
-		httpx.WriteErr(w, http.StatusNotFound,
-			fmt.Sprintf("Cannot %s %s", req.Method, req.URL.RequestURI()))
-	}
-	r.NotFound(notFoundEnvelope)
-	r.MethodNotAllowed(notFoundEnvelope)
+	// Chuỗi "Cannot <METHOD> <originalUrl>" (gồm query, không decode) do
+	// httpx.WriteRouteNotFound dựng.
+	r.NotFound(httpx.WriteRouteNotFound)
+	r.MethodNotAllowed(httpx.WriteRouteNotFound)
 
 	g := guards(d)
 	r.Route("/api/v1", func(r chi.Router) {
