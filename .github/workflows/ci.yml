@@ -86,7 +86,7 @@ jobs:
       # dump (awk đã bỏ dòng SET đó). pg_dump mặc định xếp hàm trước bảng (thân
       # `AS $$…$$` là chuỗi, không tạo dependency); thiếu option này, một hàm
       # LANGUAGE sql đọc bảng làm việc nạp đỏ dù dump đúng.
-      # test/integration/schema_snapshot_test.go (napSchema) nạp y hệt vậy.
+      # test/testdb (NapSchema, dùng ở test/integration và golden-fixture) nạp y hệt vậy.
       - name: Nạp db/schema.sql vào Postgres của job
         run: |
           docker exec -i -e PGOPTIONS='-c check_function_bodies=off' \

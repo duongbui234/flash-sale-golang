@@ -132,14 +132,23 @@ func buildMux(d routerDeps) *chi.Mux {
 	r.NotFound(notFoundEnvelope)
 	r.MethodNotAllowed(notFoundEnvelope)
 
+	g := guards(d)
 	r.Route("/api/v1", func(r chi.Router) {
 		// Mọi module mount bằng ĐƯỜNG DẪN ĐẦY ĐỦ (ADR-004 §3 ý 4), kể cả
 		// health từ khi P5 (StripSlashes ở trên) xong.
+		//
+		// health và /metrics cũng qua RateLimit: NestJS gắn RateLimitGuard
+		// làm APP_GUARD (app.module.ts:133-134), @Public() chỉ khiến
+		// JwtAuthGuard bỏ qua chứ không miễn RateLimit — nên hai route này
+		// ZADD theo IP như mọi route public khác.
+		pub := r.With(g.Public())
 		health.New(health.Deps{
 			Pool: d.Pool, Redis: d.Redis, MQ: d.MQ, ES: d.ES, Readiness: d.Readiness,
-		}).Mount(r)
-		r.Method(http.MethodGet, "/metrics", d.Obs.Handler())
-		// SP1+ mount thêm module domain ở đây, qua wire_<ctx>.go.
+		}).Mount(pub)
+		pub.Method(http.MethodGet, "/metrics", d.Obs.Handler())
+
+		// Module domain: mỗi context một wire_<ctx>.go, nhận chung bộ guard.
+		mountCatalog(r, d, g)
 	})
 	return r
 }

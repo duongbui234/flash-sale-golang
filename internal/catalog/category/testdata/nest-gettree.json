@@ -1,0 +1,343 @@
+{
+  "nguon": "scripts/probe/p-category-tree.mjs — CategoryService.getTree() THẬT từ backend/dist; KHÔNG sửa tay",
+  "ca": [
+    {
+      "ten": "thu-tu-hang",
+      "ghiChu": "con gắn vào cha theo đúng thứ tự hàng; cháu gắn vào con",
+      "rows": [
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000001",
+          "name": "Điện tử",
+          "slug": "slug-1",
+          "iconUrl": null,
+          "level": 0,
+          "position": 0,
+          "parentId": null,
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000002",
+          "name": "Thời trang",
+          "slug": "slug-2",
+          "iconUrl": null,
+          "level": 0,
+          "position": 1,
+          "parentId": null,
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000003",
+          "name": "Áo",
+          "slug": "slug-3",
+          "iconUrl": null,
+          "level": 1,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000002",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000004",
+          "name": "Điện thoại",
+          "slug": "slug-4",
+          "iconUrl": null,
+          "level": 1,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000001",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000005",
+          "name": "Laptop",
+          "slug": "slug-5",
+          "iconUrl": null,
+          "level": 1,
+          "position": 1,
+          "parentId": "019ea7e7-0000-7000-8000-000000000001",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000006",
+          "name": "iPhone",
+          "slug": "slug-6",
+          "iconUrl": null,
+          "level": 2,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000004",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        }
+      ],
+      "nestJSON": "[{\"id\":\"019ea7e7-0000-7000-8000-000000000001\",\"name\":\"Điện tử\",\"slug\":\"slug-1\",\"iconUrl\":null,\"level\":0,\"position\":0,\"parentId\":null,\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[{\"id\":\"019ea7e7-0000-7000-8000-000000000004\",\"name\":\"Điện thoại\",\"slug\":\"slug-4\",\"iconUrl\":null,\"level\":1,\"position\":0,\"parentId\":\"019ea7e7-0000-7000-8000-000000000001\",\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[{\"id\":\"019ea7e7-0000-7000-8000-000000000006\",\"name\":\"iPhone\",\"slug\":\"slug-6\",\"iconUrl\":null,\"level\":2,\"position\":0,\"parentId\":\"019ea7e7-0000-7000-8000-000000000004\",\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]}]},{\"id\":\"019ea7e7-0000-7000-8000-000000000005\",\"name\":\"Laptop\",\"slug\":\"slug-5\",\"iconUrl\":null,\"level\":1,\"position\":1,\"parentId\":\"019ea7e7-0000-7000-8000-000000000001\",\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]}]},{\"id\":\"019ea7e7-0000-7000-8000-000000000002\",\"name\":\"Thời trang\",\"slug\":\"slug-2\",\"iconUrl\":null,\"level\":0,\"position\":1,\"parentId\":null,\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[{\"id\":\"019ea7e7-0000-7000-8000-000000000003\",\"name\":\"Áo\",\"slug\":\"slug-3\",\"iconUrl\":null,\"level\":1,\"position\":0,\"parentId\":\"019ea7e7-0000-7000-8000-000000000002\",\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]}]}]"
+    },
+    {
+      "ten": "con-dung-truoc-cha",
+      "ghiChu": "lượt 1 dựng đủ map trước khi gắn: con đứng trước cha trong thứ tự hàng vẫn gắn được",
+      "rows": [
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000001",
+          "name": "Con",
+          "slug": "slug-1",
+          "iconUrl": null,
+          "level": 0,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000002",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000002",
+          "name": "Cha",
+          "slug": "slug-2",
+          "iconUrl": null,
+          "level": 1,
+          "position": 0,
+          "parentId": null,
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        }
+      ],
+      "nestJSON": "[{\"id\":\"019ea7e7-0000-7000-8000-000000000002\",\"name\":\"Cha\",\"slug\":\"slug-2\",\"iconUrl\":null,\"level\":1,\"position\":0,\"parentId\":null,\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[{\"id\":\"019ea7e7-0000-7000-8000-000000000001\",\"name\":\"Con\",\"slug\":\"slug-1\",\"iconUrl\":null,\"level\":0,\"position\":0,\"parentId\":\"019ea7e7-0000-7000-8000-000000000002\",\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]}]}]"
+    },
+    {
+      "ten": "cha-khong-ton-tai",
+      "ghiChu": "parentId trỏ tới id không có trong bảng: node thành root, giữ vị trí theo thứ tự hàng",
+      "rows": [
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000001",
+          "name": "Gốc 1",
+          "slug": "slug-1",
+          "iconUrl": null,
+          "level": 0,
+          "position": 0,
+          "parentId": null,
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000002",
+          "name": "Mồ côi",
+          "slug": "slug-2",
+          "iconUrl": null,
+          "level": 0,
+          "position": 1,
+          "parentId": "019ea7e7-0000-7000-8000-000000000099",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000003",
+          "name": "Gốc 2",
+          "slug": "slug-3",
+          "iconUrl": null,
+          "level": 0,
+          "position": 2,
+          "parentId": null,
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        }
+      ],
+      "nestJSON": "[{\"id\":\"019ea7e7-0000-7000-8000-000000000001\",\"name\":\"Gốc 1\",\"slug\":\"slug-1\",\"iconUrl\":null,\"level\":0,\"position\":0,\"parentId\":null,\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]},{\"id\":\"019ea7e7-0000-7000-8000-000000000002\",\"name\":\"Mồ côi\",\"slug\":\"slug-2\",\"iconUrl\":null,\"level\":0,\"position\":1,\"parentId\":\"019ea7e7-0000-7000-8000-000000000099\",\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]},{\"id\":\"019ea7e7-0000-7000-8000-000000000003\",\"name\":\"Gốc 2\",\"slug\":\"slug-3\",\"iconUrl\":null,\"level\":0,\"position\":2,\"parentId\":null,\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]}]"
+    },
+    {
+      "ten": "rong",
+      "ghiChu": "bảng rỗng: data là [] (không phải null)",
+      "rows": [],
+      "nestJSON": "[]"
+    },
+    {
+      "ten": "chu-trinh-hai-nut",
+      "ghiChu": "A↔B: không node nào của chu trình thành root ⇒ biến mất, KHÔNG ném lỗi",
+      "rows": [
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000001",
+          "name": "Gốc",
+          "slug": "slug-1",
+          "iconUrl": null,
+          "level": 0,
+          "position": 0,
+          "parentId": null,
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000002",
+          "name": "A",
+          "slug": "slug-2",
+          "iconUrl": null,
+          "level": 1,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000003",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000003",
+          "name": "B",
+          "slug": "slug-3",
+          "iconUrl": null,
+          "level": 1,
+          "position": 1,
+          "parentId": "019ea7e7-0000-7000-8000-000000000002",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        }
+      ],
+      "nestJSON": "[{\"id\":\"019ea7e7-0000-7000-8000-000000000001\",\"name\":\"Gốc\",\"slug\":\"slug-1\",\"iconUrl\":null,\"level\":0,\"position\":0,\"parentId\":null,\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]}]"
+    },
+    {
+      "ten": "tu-lam-cha",
+      "ghiChu": "A.parentId = A: A tự gắn vào children của chính nó, không thành root ⇒ biến mất",
+      "rows": [
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000001",
+          "name": "Gốc",
+          "slug": "slug-1",
+          "iconUrl": null,
+          "level": 0,
+          "position": 0,
+          "parentId": null,
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000002",
+          "name": "A",
+          "slug": "slug-2",
+          "iconUrl": null,
+          "level": 1,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000002",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        }
+      ],
+      "nestJSON": "[{\"id\":\"019ea7e7-0000-7000-8000-000000000001\",\"name\":\"Gốc\",\"slug\":\"slug-1\",\"iconUrl\":null,\"level\":0,\"position\":0,\"parentId\":null,\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]}]"
+    },
+    {
+      "ten": "chu-trinh-co-nhanh",
+      "ghiChu": "nhánh treo dưới chu trình (C con của A, A↔B) cũng biến mất",
+      "rows": [
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000001",
+          "name": "Gốc",
+          "slug": "slug-1",
+          "iconUrl": null,
+          "level": 0,
+          "position": 0,
+          "parentId": null,
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000002",
+          "name": "A",
+          "slug": "slug-2",
+          "iconUrl": null,
+          "level": 1,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000003",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000003",
+          "name": "B",
+          "slug": "slug-3",
+          "iconUrl": null,
+          "level": 1,
+          "position": 1,
+          "parentId": "019ea7e7-0000-7000-8000-000000000002",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000004",
+          "name": "C",
+          "slug": "slug-4",
+          "iconUrl": null,
+          "level": 2,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000002",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        }
+      ],
+      "nestJSON": "[{\"id\":\"019ea7e7-0000-7000-8000-000000000001\",\"name\":\"Gốc\",\"slug\":\"slug-1\",\"iconUrl\":null,\"level\":0,\"position\":0,\"parentId\":null,\"isActive\":true,\"createdAt\":\"2026-06-08T15:43:43.445Z\",\"updatedAt\":\"2026-06-08T15:43:43.445Z\",\"children\":[]}]"
+    },
+    {
+      "ten": "chi-co-chu-trinh",
+      "ghiChu": "mọi node nằm trong chu trình: data là []",
+      "rows": [
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000001",
+          "name": "A",
+          "slug": "slug-1",
+          "iconUrl": null,
+          "level": 0,
+          "position": 0,
+          "parentId": "019ea7e7-0000-7000-8000-000000000002",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        },
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000002",
+          "name": "B",
+          "slug": "slug-2",
+          "iconUrl": null,
+          "level": 0,
+          "position": 1,
+          "parentId": "019ea7e7-0000-7000-8000-000000000001",
+          "isActive": true,
+          "createdAt": "2026-06-08T15:43:43.445Z",
+          "updatedAt": "2026-06-08T15:43:43.445Z"
+        }
+      ],
+      "nestJSON": "[]"
+    },
+    {
+      "ten": "du-cot",
+      "ghiChu": "iconUrl có giá trị, isActive false, mili giây có số 0 cuối, createdAt khác updatedAt",
+      "rows": [
+        {
+          "id": "019ea7e7-0000-7000-8000-000000000001",
+          "name": "Gia dụng & \"bếp\"",
+          "slug": "slug-1",
+          "iconUrl": "https://cdn.example/icons/gia-dung.png",
+          "level": 0,
+          "position": 0,
+          "parentId": null,
+          "isActive": false,
+          "createdAt": "2026-06-08T15:43:43.510Z",
+          "updatedAt": "2026-06-09T01:02:03.004Z"
+        }
+      ],
+      "nestJSON": "[{\"id\":\"019ea7e7-0000-7000-8000-000000000001\",\"name\":\"Gia dụng & \\\"bếp\\\"\",\"slug\":\"slug-1\",\"iconUrl\":\"https://cdn.example/icons/gia-dung.png\",\"level\":0,\"position\":0,\"parentId\":null,\"isActive\":false,\"createdAt\":\"2026-06-08T15:43:43.510Z\",\"updatedAt\":\"2026-06-09T01:02:03.004Z\",\"children\":[]}]"
+    }
+  ]
+}

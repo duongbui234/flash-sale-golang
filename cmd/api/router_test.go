@@ -47,6 +47,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 	"github.com/ddevtk/flash-sale-golang/internal/proxy"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
@@ -65,6 +66,8 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/health/ready": "health/health.controller.ts:48 @Public() ready()",
 	"GET /api/v1/health":       "health/health.controller.ts:81 @Public() legacy()",
 	"GET /api/v1/metrics":      "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
+
+	"GET /api/v1/categories/tree": "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -75,9 +78,15 @@ var sampleParamValues = []string{"1", "00000000-0000-4000-8000-000000000001", "x
 // testDeps dựng routerDeps KHÔNG có hạ tầng thật: Pool/Redis/MQ/ES = nil.
 // Hợp lệ vì Mount chỉ đăng ký route (không chạm dependency), và handler chỉ
 // chạm dependency khi được gọi — test không gọi handler của route public.
+//
+// RateLimitMax/RateLimitWindowMS = mặc định của config.Load (100, 60000):
+// health và /metrics đi qua Limiter, nên test nào gắn Redis THẬT hay Redis
+// chết (fail-open, ZCARD = 0) vào deps này phải thấy ngưỡng thật — với 0,
+// "0 >= 0" là 429 cho mọi request.
 func testDeps() routerDeps {
 	return routerDeps{
-		Cfg:       &config.Config{Env: "test", FrontendURL: "http://localhost:3000"},
+		Cfg: &config.Config{Env: "test", FrontendURL: "http://localhost:3000",
+			RateLimitMax: 100, RateLimitWindowMS: 60000},
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Drain:     lifecycle.NewDrainTracker(),
 		Obs:       obs.New(),
@@ -664,6 +673,21 @@ func TestGuards_DungTuConfigVaRedisCuaDeps(t *testing.T) {
 	want := `{"success":false,"data":null,"msg":"Quá nhiều request. Vui lòng thử lại sau 2 giây."}`
 	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != want {
 		t.Errorf("Public() = %d %s\nmuốn 429 %s", rec.Code, rec.Body.String(), want)
+	}
+}
+
+// Proxy không import internal/platform/mirror (luật 9: proxy không kéo gì của
+// api vào), nên tên header và độ dài tối thiểu của bí mật được khai HAI nơi.
+// cmd/api là nơi duy nhất import được cả hai (mirrorDuocImport ở
+// test/arch/policy_test.go) — khoá chúng bằng nhau ở đây. Lệch tên header là
+// Go không bao giờ nhận ra bản mirror: mọi request mirror ZADD như thật.
+func TestMirror_HangSoProxyTrungApi(t *testing.T) {
+	if proxy.MirrorHeader != mirror.Header {
+		t.Errorf("proxy.MirrorHeader = %q, mirror.Header = %q", proxy.MirrorHeader, mirror.Header)
+	}
+	if proxy.MinMirrorSecretLen != config.MinShadowMirrorSecretLen {
+		t.Errorf("proxy.MinMirrorSecretLen = %d, config.MinShadowMirrorSecretLen = %d",
+			proxy.MinMirrorSecretLen, config.MinShadowMirrorSecretLen)
 	}
 }
 
