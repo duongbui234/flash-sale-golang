@@ -1,0 +1,111 @@
+{
+  "body": {
+    "data": [
+      {
+        "createdAt": "2026-06-08T15:43:43.513Z",
+        "depth": 1,
+        "iconUrl": null,
+        "id": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+        "isActive": true,
+        "level": 1,
+        "name": "Áo",
+        "parentId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+        "position": 0,
+        "slug": "ao",
+        "updatedAt": "2026-06-08T15:43:43.513Z"
+      },
+      {
+        "createdAt": "2026-06-08T15:43:43.525Z",
+        "depth": 1,
+        "iconUrl": null,
+        "id": "019ea7e7-71a4-77da-ae18-08d307046463",
+        "isActive": true,
+        "level": 1,
+        "name": "Quần",
+        "parentId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+        "position": 1,
+        "slug": "quan",
+        "updatedAt": "2026-06-08T15:43:43.525Z"
+      },
+      {
+        "createdAt": "2026-06-08T15:43:43.528Z",
+        "depth": 1,
+        "iconUrl": null,
+        "id": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+        "isActive": true,
+        "level": 1,
+        "name": "Giày",
+        "parentId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+        "position": 2,
+        "slug": "giay",
+        "updatedAt": "2026-06-08T15:43:43.528Z"
+      },
+      {
+        "createdAt": "2026-06-08T15:43:43.516Z",
+        "depth": 2,
+        "iconUrl": null,
+        "id": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+        "isActive": true,
+        "level": 2,
+        "name": "Áo thun",
+        "parentId": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+        "position": 0,
+        "slug": "ao-thun",
+        "updatedAt": "2026-06-08T15:43:43.516Z"
+      },
+      {
+        "createdAt": "2026-06-08T15:43:43.521Z",
+        "depth": 2,
+        "iconUrl": null,
+        "id": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+        "isActive": true,
+        "level": 2,
+        "name": "Áo sơ mi",
+        "parentId": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+        "position": 1,
+        "slug": "ao-so-mi",
+        "updatedAt": "2026-06-08T15:43:43.521Z"
+      }
+    ],
+    "msg": "Lấy descendants thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "fixture": [
+      "catalog.categories",
+      "catalog.category_closures"
+    ],
+    "id": "categories-descendants-root-thoi-trang",
+    "method": "GET",
+    "note": "Root Thời trang ⇒ tie ở cả depth 1 (3 node) lẫn depth 2 (2 node).",
+    "path": "/api/v1/categories/019ea7e7-7195-75cc-9bc3-60c3c52da896/descendants"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

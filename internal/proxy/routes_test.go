@@ -543,3 +543,44 @@ func TestRoutesYAML_ProductImagesShadow(t *testing.T) {
 		t.Errorf("routes.yaml: Spec của rule images = %+v, muốn Unordered {data: [position createdAt]}, không volatile", got.Spec)
 	}
 }
+
+// Rule descendants trên routes.yaml THẬT (spec §11.A, §11.5): mode shadow,
+// unordered data theo by [depth] — dãy depth phải bằng nhau theo vị trí, chỉ
+// đoạn cùng depth mới so như multiset. Không va rule tree (khác số segment)
+// hay breadcrumb (segment cuối khác). "tree" vào rule này như Nest coi
+// "tree" là :id.
+func TestRoutesYAML_CategoriesDescendantsShadow(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	const rule, uuid = "GET /api/v1/categories/{id}/descendants", "019ea7e7-70d7-77b2-9815-aee09d13ccde"
+	for _, c := range []struct{ method, path, rule string }{
+		{"GET", "/api/v1/categories/" + uuid + "/descendants", rule},
+		{"GET", "/api/v1/categories/" + uuid + "/descendants/", rule},
+		{"HEAD", "/api/v1/categories/" + uuid + "/descendants", rule},
+		{"GET", "/api/v1/categories/tree/descendants", rule},
+		{"GET", "/api/v1/categories/abc/descendants", rule},
+		{"GET", "/api/v1/categories/%FF/descendants", rule},
+		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
+		{"GET", "/api/v1/categories//descendants", ""},
+		{"GET", "/api/v1/categories/" + uuid + "/descendants//", ""},
+		{"GET", "/api/v1/Categories/" + uuid + "/Descendants", "*"},
+		{"GET", "/api/v1/categories/" + uuid + "/descendants/x", "*"},
+		{"GET", "/api/v1/categories/" + uuid + "/breadcrumb", "GET /api/v1/categories/{id}/breadcrumb"},
+		{"GET", "/api/v1/categories/tree", "GET /api/v1/categories/tree"},
+	} {
+		got := tbl.Match(c.method, c.path)
+		if got.Match != c.rule {
+			t.Errorf("routes.yaml: Match(%s %s) = %+v, muốn rule %q", c.method, c.path, got, c.rule)
+		}
+		if c.rule == rule && got.Mode != ModeShadow {
+			t.Errorf("routes.yaml: Match(%s %s).Mode = %s, muốn %s", c.method, c.path, got.Mode, ModeShadow)
+		}
+	}
+
+	got := tbl.Match("GET", "/api/v1/categories/"+uuid+"/descendants")
+	if got.Spec == nil || !reflect.DeepEqual(got.Spec.Unordered, map[string][]string{"data": {"depth"}}) || len(got.Spec.Volatile) != 0 {
+		t.Errorf("routes.yaml: Spec của rule descendants = %+v, muốn Unordered {data: [depth]}, không volatile", got.Spec)
+	}
+}

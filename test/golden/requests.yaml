@@ -624,3 +624,137 @@
     Seed 2 ảnh trùng (position, created_at), một ảnh alt NULL: thứ tự giữa hai
     ảnh do PG quyết định (không tie-break) — replay so đoạn đó như multiset
     theo unordered by [position, createdAt] của routes.yaml.
+
+- id: categories-descendants
+  method: GET
+  path: /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Root Điện tử: 3 node depth 1 rồi 5 node depth 2, mỗi phần tử 10 key như
+    breadcrumb rồi "depth" cuối. Thứ tự trong cùng depth là quicksort của PG
+    trên thứ tự vật lý của closure (KS1b C3) — fixture NGUYÊN BẢNG (pg_dump
+    theo thứ tự vật lý) nên replay tái tạo đúng thứ tự đó.
+
+- id: categories-descendants-head
+  method: HEAD
+  path: /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: categories-descendants-gach-cuoi
+  method: GET
+  path: /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants/
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: categories-descendants-uuid-hoa
+  method: GET
+  path: /api/v1/categories/019EA7E7-70D7-77B2-9815-AEE09D13CCDE/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    id đi dạng text rồi ::uuid phía server: PG uuid_in nhận chữ HOA, data in
+    id chữ thường lấy từ DB. Không uuid.Parse ở Go (spec §11.A).
+
+- id: categories-descendants-ngoac-nhon
+  method: GET
+  path: '/api/v1/categories/{019ea7e7-70d7-77b2-9815-aee09d13ccde}/descendants'
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    PG uuid_in nhận {…}. Chụp gửi "{" thô tới Nest; replay qua net/http gửi
+    %7B…%7D (EscapedPath) — cùng id sau khi decode, như proxy chuyển tiếp.
+
+- id: categories-descendants-pct30
+  method: GET
+  path: /api/v1/categories/%3019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    "%30" là "0": Express decode param đúng một lần ⇒ 200. Có RawPath nên chi
+    trả param THÔ; thiếu DecodePathParams thì Go ra 500 (KS1b bản sửa C7).
+
+- id: categories-descendants-giua
+  method: GET
+  path: /api/v1/categories/019ea7e7-716e-72ed-80cd-9e3ab35a97c1/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Node giữa Điện thoại ⇒ 3 lá cùng depth 1 (tie).
+
+- id: categories-descendants-root-thoi-trang
+  method: GET
+  path: /api/v1/categories/019ea7e7-7195-75cc-9bc3-60c3c52da896/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Root Thời trang ⇒ tie ở cả depth 1 (3 node) lẫn depth 2 (2 node).
+
+- id: categories-descendants-la
+  method: GET
+  path: /api/v1/categories/019ea7e7-7176-728b-b5a1-b1c3f825bf7a/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Lá iPhone ⇒ Q1 rỗng ⇒ 200 với data [] (không 404 như breadcrumb).
+
+- id: categories-descendants-khong-ton-tai
+  method: GET
+  path: /api/v1/categories/019ea7e7-0000-7000-8000-000000000000/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    uuid hợp lệ, không có closure ⇒ 200 data [] (getDescendants không kiểm
+    category có tồn tại hay không; KS1b bản sửa C4).
+
+- id: categories-descendants-id-rac
+  method: GET
+  path: /api/v1/categories/abc/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Không pipe, Prisma gửi nguyên chuỗi: PG từ chối (22P02) ⇒ 500 "Internal
+    server error". trafficgen giữ id rác ở mức ~5% vì mỗi 500 Nest ghi stack.
+
+- id: categories-descendants-tree
+  method: GET
+  path: /api/v1/categories/tree/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Nest coi "tree" là :id (khác số segment với @Get('tree')) ⇒ 500 do 22P02;
+    chi backtrack từ static "tree" sang {id} nên Go cũng 500 (spec §11.A).
+
+- id: categories-descendants-pct-ff
+  method: GET
+  path: /api/v1/categories/%FF/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng ⇒ 400 "Failed to decode param '%FF'" trước
+    mọi guard, không có X-Correlation-ID (DecodeSegments, spec §11.4).
+
+- id: categories-descendants-param-rong
+  method: GET
+  path: /api/v1/categories//descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Segment rỗng: path-to-regexp không cho :id rỗng ⇒ 404 "Cannot GET
+    <originalUrl>". chi khớp {id}="" nên DecodePathParams trả 404 đó.
+
+- id: categories-descendants-hai-gach-cuoi
+  method: GET
+  path: /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants//
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Hai "/" cuối: Express chỉ bỏ qua MỘT ⇒ 404 "Cannot GET <originalUrl>";
+    RoutePath chỉ cắt một "/" nên Go cũng 404.
+
+- id: categories-descendants-seed-goc-co-icon
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000401/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Seed root có icon_url ⇒ 1 node là seed 402 is_active=false: getDescendants
+    không lọc is_active ⇒ "isActive":false vẫn có mặt.
+
+- id: categories-descendants-seed-da-tat
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000402/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Seed is_active=false, không có con ⇒ 200 data [].
+
+- id: categories-descendants-seed-sau-4-tang
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000403/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Seed root của nhánh sâu 4 tầng (403 → 404 → 405 → 406) ⇒ 3 node depth
+    1, 2, 3 — depth 3 không có trên dữ liệu dev gốc.

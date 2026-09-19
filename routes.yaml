@@ -36,5 +36,15 @@
   unordered:
     - path: data
       by: [position, createdAt]
+# descendants: Q1 ORDER BY depth KHÔNG tie-break (giữ nguyên Prisma) ⇒ thứ tự
+# các node cùng depth là quicksort của PG trên thứ tự vật lý của closure. Cùng
+# SQL trên cùng DB thì Go ra y hệt Nest (KS1b C3); unordered là lưới an toàn
+# khi closure bị ghi giữa lượt đọc của Nest và của Go. Dãy depth vẫn phải bằng
+# nhau theo vị trí (spec §11.5, S21).
+- match: "GET /api/v1/categories/{id}/descendants"
+  mode: shadow
+  unordered:
+    - path: data
+      by: [depth]
 - match: "*"
   mode: nest
