@@ -28,3 +28,15 @@ type CatalogCategoryClosure struct {
 	DescendantID uuid.UUID
 	Depth        int32
 }
+
+type CatalogShop struct {
+	ID          uuid.UUID
+	OwnerID     uuid.UUID
+	Name        string
+	Description *string
+	LogoUrl     *string
+	Status      int32
+	Deleted     int32
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
