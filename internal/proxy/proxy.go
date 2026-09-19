@@ -40,6 +40,10 @@ var conditionalHeaders = []string{"If-None-Match", "If-Modified-Since"}
 // mẫu của rule routes.yaml đã khớp (Rule.Match, vd "GET /api/v1/products/{id}")
 // để thống kê theo route, không theo URL cụ thể (spec §5 P6). diff của Proxy
 // có thể là nil, nên mọi lời gọi p.diff.Compare phải qua nil-check trước.
+//
+// goResp là nil khi và chỉ khi nest.Err khác nil: leg Nest lỗi thì proxy
+// không mirror (không có response Nest để so), chỉ báo để differ ghi một dòng
+// skip_nest_error.
 type Differ interface {
 	Compare(rule string, req *http.Request, nest, goResp *Captured)
 }
@@ -48,10 +52,14 @@ type Differ interface {
 // cho Differ so sánh — không phải *http.Response thật, vì response thật đã
 // bị httptest.ResponseRecorder tiêu thụ vào bộ nhớ.
 //
-// Err khác nil (và Status/Header/Body rỗng) khi bản mirror sang Go không có
-// response dùng được: ErrorHandler của reverse proxy phía Go chạy (Go chết,
-// từ chối kết nối, hết mirrorTimeout trước khi có header), hoặc hết
-// mirrorTimeout khi đang nhận thân. Phía Nest luôn có Err == nil.
+// Phía Go: Err khác nil (và Status/Header/Body rỗng) khi bản mirror sang Go
+// không có response dùng được: ErrorHandler của reverse proxy phía Go chạy
+// (Go chết, từ chối kết nối, hết mirrorTimeout trước khi có header), hoặc
+// hết mirrorTimeout khi đang nhận thân.
+//
+// Phía Nest: Err khác nil khi ErrorHandler của reverse proxy phía Nest chạy
+// (client huỷ, Nest sập, từ chối kết nối). Status khi đó là 502 mà client
+// nhận, thân rỗng. Không có bản mirror nào đi kèm (goResp nil).
 type Captured struct {
 	Status int
 	Header http.Header
@@ -128,9 +136,13 @@ func New(table *Table, nestURL, goURL, mirrorSecret string, diff Differ, logger 
 	}
 	mirrorRP := newReverseProxy(g, mirrorSecret)
 	mirrorRP.ErrorHandler = ghiLoiMirror
+	nestRP := newReverseProxy(n, "")
+	nestRP.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		ghiLoiNest(logger, w, r, err)
+	}
 	return &Proxy{
 		table:         table,
-		nest:          newReverseProxy(n, ""),
+		nest:          nestRP,
 		goRP:          newReverseProxy(g, ""),
 		mirrorRP:      mirrorRP,
 		diff:          diff,
@@ -154,6 +166,26 @@ func ghiLoiMirror(w http.ResponseWriter, r *http.Request, err error) {
 	if l, ok := r.Context().Value(loiMirrorKey{}).(*loiMirror); ok {
 		l.err = err
 	}
+	w.WriteHeader(http.StatusBadGateway)
+}
+
+// loiNestKey là khoá context mang *loiMirror cho leg Nest của nhánh shadow.
+// Chỉ serveShadow gắn nó; ở mode nest thường không có khoá, ErrorHandler chỉ
+// log và trả 502.
+type loiNestKey struct{}
+
+// ghiLoiNest là ErrorHandler của reverse proxy phía Nest. Client nhận y như
+// ErrorHandler mặc định của httputil (502 thân rỗng); lỗi được log bằng slog
+// thay cho "http: proxy error" của log chuẩn. Ở nhánh shadow, lỗi còn được
+// ghi vào context của lần gọi để serveShadow biết leg Nest lỗi — khi đó KHÔNG
+// mirror và differ ghi skip_nest_error (spec §6.2), không đổ lỗi cho Go.
+func ghiLoiNest(logger *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
+	if l, ok := r.Context().Value(loiNestKey{}).(*loiMirror); ok {
+		l.err = err
+	}
+	logger.Warn("proxy sang Nest lỗi",
+		slog.String("method", r.Method), slog.String("path", r.URL.Path),
+		slog.String("error", err.Error()))
 	w.WriteHeader(http.StatusBadGateway)
 }
 
@@ -311,10 +343,24 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule string)
 	// "nest" (không shadow) theo routes.yaml, nên chưa có gì hỏng. SP6 nếu
 	// muốn shadow chúng thì phải thay recorder này bằng một ResponseWriter
 	// vừa ghi thẳng ra w vừa tee sang buffer, và tự forward Hijack/Flush.
+	var loiN loiMirror
 	nestRec := httptest.NewRecorder()
-	p.nest.ServeHTTP(nestRec, r)
+	p.nest.ServeHTTP(nestRec, r.WithContext(context.WithValue(r.Context(), loiNestKey{}, &loiN)))
 
 	copyTo(w, nestRec)
+
+	// Leg Nest lỗi (client huỷ, Nest sập, từ chối kết nối): không có response
+	// Nest để so, nên KHÔNG mirror — một cặp nest=502/go=200 sẽ thành "diff"
+	// đổ cho Go và làm trượt cổng cắt route. Differ ghi skip_nest_error, report
+	// không tính (spec §6.2).
+	if loiN.err != nil {
+		if p.diff != nil {
+			p.diff.Compare(rule, r,
+				&Captured{Status: nestRec.Code, Header: nestRec.Header().Clone(), Body: nestRec.Body.Bytes(), Err: loiN.err},
+				nil)
+		}
+		return
+	}
 
 	p.wg.Add(1)
 	go func() {

@@ -24,9 +24,9 @@ type Result struct {
 	URI           string   `json:"uri"`           // path + query như request gửi tới
 	CorrelationID string   `json:"correlationId"` // X-Correlation-ID dùng chung cho Nest và bản mirror (P3)
 	NestStatus    int      `json:"nestStatus"`    // status Nest trả (cũng là status client nhận)
-	GoStatus      int      `json:"goStatus"`      // status Go trả; 0 khi outcome là go_error (không có response)
+	GoStatus      int      `json:"goStatus"`      // status Go trả; 0 khi outcome là go_error hay skip_nest_error (không có response Go)
 	Outcome       string   `json:"outcome"`       // một trong các hằng Outcome* (spec §6.2)
-	Diffs         []string `json:"diffs"`         // các đường lệch; với go_error là thông điệp lỗi; luôn là mảng, không null
+	Diffs         []string `json:"diffs"`         // các đường lệch; với go_error/skip_nest_error là thông điệp lỗi; luôn là mảng, không null
 }
 
 // Giá trị của Result.Outcome — spec §6.2.
@@ -37,6 +37,11 @@ const (
 	OutcomeSkip429      = "skip_429"
 	OutcomeSkip304      = "skip_304"
 	OutcomeGoError      = "go_error"
+	// OutcomeSkipNestError: leg Nest lỗi (ErrorHandler của reverse proxy
+	// phía Nest chạy — client huỷ, Nest sập, từ chối kết nối). Không có
+	// response Nest để so nên proxy KHÔNG mirror; report không tính dòng này
+	// vào ngưỡng (spec §6.2, §6.3).
+	OutcomeSkipNestError = "skip_nest_error"
 )
 
 // tsLayout: mili giây và hậu tố "Z", cùng dạng Date.prototype.toISOString()
@@ -133,8 +138,12 @@ func NewDiffer(out io.Writer, ignore []string) *JSONDiffer {
 // Compare cài Differ. Ghi ĐÚNG MỘT dòng Result (JSON Lines) ra out cho MỖI
 // cặp, kể cả cặp khớp: một file kết quả không có dòng nào nghĩa là "chưa so
 // cặp nào", không phải "đã so và khớp". rule là mẫu của rule routes.yaml đã
-// khớp (xem Differ).
+// khớp (xem Differ). goResp nil khi leg Nest lỗi (nest.Err khác nil): proxy
+// không mirror, dòng ghi ra là skip_nest_error với goStatus 0.
 func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captured) {
+	if goResp == nil {
+		goResp = &Captured{}
+	}
 	res := Result{
 		TS:            d.now().UTC().Format(tsLayout),
 		Rule:          rule,
@@ -163,8 +172,14 @@ func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captu
 // phanLoai áp luật phân loại của spec §6.2, xét theo thứ tự, luật đầu tiên
 // đúng thì thắng. Diffs trả về luôn khác nil (JSON "[]" chứ không "null").
 //
+//  0. Leg Nest lỗi (nest.Err: ErrorHandler của reverse proxy phía Nest chạy —
+//     client huỷ, Nest sập, từ chối kết nối) → skip_nest_error; diffs mang
+//     thông điệp lỗi. Xét TRƯỚC go_error: không có response Nest thì proxy
+//     không mirror, không có gì để so và không được đổ lỗi cho Go. Report
+//     không tính dòng này vào ngưỡng.
 //  1. Mirror lỗi (Captured.Err: ErrorHandler của reverse proxy phía Go chạy,
-//     hoặc hết mirrorTimeout) → go_error; diffs mang thông điệp lỗi.
+//     hoặc hết mirrorTimeout) → go_error; diffs mang thông điệp lỗi. Chỉ xảy
+//     ra khi leg Nest thành công.
 //  2. Nest hoặc Go trả 429 → skip_429: request mirror không qua rate limit
 //     (S3), nên cặp này không so được.
 //  3. Nest trả 304 → skip_304: lưới an toàn, vì proxy đã gỡ header điều kiện
@@ -175,6 +190,8 @@ func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captu
 //  6. Còn lại → diff.
 func (d *JSONDiffer) phanLoai(nest, goResp *Captured) (string, []string) {
 	switch {
+	case nest.Err != nil:
+		return OutcomeSkipNestError, []string{"nest: " + nest.Err.Error()}
 	case goResp.Err != nil:
 		return OutcomeGoError, []string{"go: " + goResp.Err.Error()}
 	case nest.Status == http.StatusTooManyRequests || goResp.Status == http.StatusTooManyRequests:

@@ -232,6 +232,7 @@ Xét theo thứ tự, luật đầu tiên đúng thì thắng:
 
 | # | Điều kiện | `outcome` | Tính vào ngưỡng? |
 |---|---|---|---|
+| 0 | `ErrorHandler` của reverse proxy phía **Nest** chạy (client huỷ, Nest sập, từ chối kết nối). Không có response Nest để so, nên proxy **không mirror**; client vẫn nhận 502 của `ErrorHandler` như trước. Dòng kết quả ghi `nestStatus: 502`, `goStatus: 0` và `diffs: ["nest: <lỗi>"]`. Luật này đứng trước `go_error` vì không có bản mirror nào; khi leg Nest thành công thì `go_error` vẫn là luật đầu tiên | `skip_nest_error` | không (report hiện riêng) |
 | 1 | `ErrorHandler` của reverse proxy phía Go chạy (lỗi transport, timeout), **hoặc** hết `mirrorTimeout` khi Go đang gửi dở thân (lúc đó `ReverseProxy` không gọi `ErrorHandler`, chỉ để lại thân cụt). Dòng kết quả ghi `goStatus: 0` và `diffs: ["go: <lỗi>"]` | `go_error` | có, **như một diff** |
 | 2 | Nest hoặc Go trả 429 | `skip_429` | không |
 | 3 | Nest trả 304 | `skip_304` | không |
@@ -243,7 +244,7 @@ Ignore list (`docs/ignore-list.md`) vẫn **rỗng**.
 
 ### 6.3 Báo cáo
 
-`test/shadow/report` (package `main`) đọc `results.jsonl` và in bảng Markdown theo rule, gồm các cột: tổng, match, diff, diff_volatile, skip_429, skip_304, go_error.
+`test/shadow/report` (package `main`) đọc `results.jsonl` và in bảng Markdown theo rule, gồm các cột: tổng, match, diff, diff_volatile, skip_429, skip_304, skip_nest_error, go_error. Cột skip_nest_error hiện riêng để thấy phiên có bao nhiêu request Nest lỗi, nhưng **không** tính vào ngưỡng.
 
 Cờ dòng lệnh:
 - `-since <RFC3339>`: chỉ đếm một phiên.

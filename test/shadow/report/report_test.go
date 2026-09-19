@@ -60,6 +60,7 @@ func TestReport_Tally_DemTheoRuleVaOutcome(t *testing.T) {
 		lap(2, dong(t, ts, ruleTree, proxy.OutcomeSkip429)),
 		lap(1, dong(t, ts, ruleTree, proxy.OutcomeSkip304)),
 		lap(1, dong(t, ts, ruleTree, proxy.OutcomeGoError)),
+		lap(2, dong(t, ts, ruleTree, proxy.OutcomeSkipNestError)),
 		[]string{""},
 		lap(2, dong(t, ts, ruleShop, proxy.OutcomeMatch)),
 	)
@@ -68,7 +69,7 @@ func TestReport_Tally_DemTheoRuleVaOutcome(t *testing.T) {
 		t.Fatalf("tally: %v", err)
 	}
 	want := map[string]*dem{
-		ruleTree: {Tong: 9, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, GoError: 1},
+		ruleTree: {Tong: 11, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, SkipNestError: 2, GoError: 1},
 		ruleShop: {Tong: 2, Match: 2},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -124,25 +125,26 @@ func TestReport_Tally_DongHong(t *testing.T) {
 }
 
 // TestReport_Render_BangMarkdown: bảng Markdown theo rule (sắp theo chữ),
-// đúng bảy cột số của spec §6.3.
+// đúng tám cột số của spec §6.3 (skip_nest_error đứng cạnh các cột skip).
 func TestReport_Render_BangMarkdown(t *testing.T) {
 	var buf bytes.Buffer
 	render(&buf, map[string]*dem{
-		ruleTree: {Tong: 9, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, GoError: 1},
+		ruleTree: {Tong: 11, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, SkipNestError: 2, GoError: 1},
 		ruleShop: {Tong: 2, Match: 2},
 	})
-	want := "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | go_error |\n" +
-		"|---|---:|---:|---:|---:|---:|---:|---:|\n" +
-		"| GET /api/v1/categories/tree | 9 | 3 | 1 | 1 | 2 | 1 | 1 |\n" +
-		"| GET /api/v1/shops/{id} | 2 | 2 | 0 | 0 | 0 | 0 | 0 |\n"
+	want := "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | skip_nest_error | go_error |\n" +
+		"|---|---:|---:|---:|---:|---:|---:|---:|---:|\n" +
+		"| GET /api/v1/categories/tree | 11 | 3 | 1 | 1 | 2 | 1 | 2 | 1 |\n" +
+		"| GET /api/v1/shops/{id} | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |\n"
 	if buf.String() != want {
 		t.Errorf("render:\n nhận\n%s muốn\n%s", buf.String(), want)
 	}
 }
 
 // TestReport_Check: rule trong -require không đạt khi match < min, hoặc
-// diff + go_error > 0. diff_volatile và skip không làm trượt; rule không bắt
-// buộc có diff cũng không; rule bắt buộc vắng mặt là match 0.
+// diff + go_error > 0. diff_volatile và skip (kể cả skip_nest_error: lỗi phía
+// Nest, không có mirror) không làm trượt; rule không bắt buộc có diff cũng
+// không; rule bắt buộc vắng mặt là match 0.
 func TestReport_Check(t *testing.T) {
 	tests := []struct {
 		ten     string
@@ -151,6 +153,8 @@ func TestReport_Check(t *testing.T) {
 		want    []string
 	}{
 		{"đạt", map[string]*dem{ruleTree: {Tong: 210, Match: 200, DiffVolatile: 4, Skip429: 3, Skip304: 3}},
+			[]string{ruleTree}, nil},
+		{"skip_nest_error không làm trượt", map[string]*dem{ruleTree: {Tong: 205, Match: 200, SkipNestError: 5}},
 			[]string{ruleTree}, nil},
 		{"thiếu match", map[string]*dem{ruleTree: {Tong: 199, Match: 199}},
 			[]string{ruleTree}, []string{`rule "GET /api/v1/categories/tree": match 199 < 200`}},
@@ -200,7 +204,7 @@ func TestReport_Run(t *testing.T) {
 		{"-require dính diff phiên trước", []string{"-in", in, "-require", ruleTree, "-min", "3"},
 			1, "", "diff + go_error = 1 > 0"},
 		{"-require lặp, rule vắng mặt", []string{"-in", in, "-require", ruleTree, "-require", ruleShop, "-min", "1"},
-			1, "| GET /api/v1/shops/{id} | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", `rule "GET /api/v1/shops/{id}": match 0 < 1`},
+			1, "| GET /api/v1/shops/{id} | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", `rule "GET /api/v1/shops/{id}": match 0 < 1`},
 		{"file không có", []string{"-in", in + ".khong"}, 2, "", "no such file"},
 		{"-since hỏng", []string{"-in", in, "-since", "hôm qua"}, 2, "", "-since"},
 		{"đối số thừa", []string{"-in", in, "thua"}, 2, "", "thua"},
