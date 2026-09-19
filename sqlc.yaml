@@ -10,10 +10,14 @@ version: "2"
 # *uuid.UUID → pgtype.UUID. sqlc đọc config ở chế độ strict: gõ sai khoá
 # (`overide:`, `golang:`) là `sqlc generate` đỏ, không lặng lẽ bỏ qua.
 #
-# Nay có omit_unused_structs và chỉ `SELECT 1`: bỏ khối này đi thì code sinh
-# KHÔNG đổi. Vì vậy test/arch/codegen_test.go (kiemOverrideSqlc) đọc chính
-# file này và ép: đúng 6 override dưới đây, và không mục `sql:` nào tự khai
-# `overrides` (override theo column ở đó che được override gốc).
+# Từ SP1 lát 1a có ListCategoriesForTree (catalogdb): bỏ khối này đi thì
+# catalogdb/models.go đổi uuid.UUID/*uuid.UUID → pgtype.UUID và time.Time →
+# pgtype.Timestamp (đã thử), nên luật pgtype của test/arch/codegen_test.go và
+# catalogdb/kieu_test.go có răng với uuid và timestamp. numeric thì CHƯA có
+# query nào chạm — với numeric, chỉ phần đọc cấu hình bắt được. Vì vậy
+# test/arch/codegen_test.go (kiemOverrideSqlc) vẫn đọc chính file này và ép:
+# đúng 6 override dưới đây, và không mục `sql:` nào tự khai `overrides`
+# (override theo column ở đó che được override gốc).
 overrides:
   go:
     overrides:

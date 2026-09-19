@@ -63,9 +63,12 @@ import (
 //     TestBase_Preflight_KhongCoSecurityHeaders vẫn khoá hệ quả đó.
 //
 // mirror.Middleware (spec SP1 §7.1) đứng NGAY SAU CorrelationID, trước
-// Recover/AccessLog: access log và log panic của request mirror phải mang
-// nhãn mirror, và header X-Shadow-Mirror bị xoá trước khi bất kỳ tầng nào
-// có thể log nó. Nó không đọc/ghi header response và không short-circuit,
+// Recover/AccessLog: access log của request mirror mang nhãn mirror (AccessLog
+// đọc mirror.Is), và header X-Shadow-Mirror bị xoá trước khi bất kỳ tầng nào
+// có thể log nó. Log panic của Recover KHÔNG gắn nhãn mirror — nó chỉ có
+// correlationId (do log handler thêm), và request panic không có dòng access
+// log (AccessLog không chạy phần sau next khi panic). Muốn tách log panic của
+// bản mirror thì phải thêm attr mirror trong Recover. Nó không đọc/ghi header response và không short-circuit,
 // nên không đụng tới hệ quả R-19 hay thứ tự ADR-001.
 // TestBase_MirrorNgaySauCorrelationID khoá vị trí này.
 func Base(cfg *config.Config, logger *slog.Logger, drain Drainer) []func(http.Handler) http.Handler {

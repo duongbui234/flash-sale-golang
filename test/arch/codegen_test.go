@@ -22,16 +22,19 @@ import (
 // việc:
 //
 //  1. kiemOverrideSqlc (cuối file) đọc sqlc.yaml và ép 6 override đó CÒN ĐÓ,
-//     đúng dạng, và không mục sql[] nào tự khai overrides cục bộ. Đây là
-//     phần có răng NGAY HÔM NAY: sqlc chạy với omit_unused_structs và query
-//     duy nhất là `SELECT 1` (HealthPing) — platformdb/models.go rỗng, không
-//     cột uuid/numeric/timestamp nào được sinh — nên xoá cả khối override gốc
-//     thì `make sqlc` ra y hệt, cổng drift và luật pgtype bên dưới đều vẫn
-//     xanh (đã thử). Chỉ đọc cấu hình mới bắt được.
+//     đúng dạng, và không mục sql[] nào tự khai overrides cục bộ. sqlc chạy
+//     với omit_unused_structs, nên override của một kiểu chỉ đổi code sinh
+//     khi có query chạm cột kiểu đó. Với numeric thì CHƯA có query nào (lát
+//     1a), nên xoá override numeric thì `make sqlc` ra y hệt — chỉ đọc cấu
+//     hình mới bắt được.
 //  2. timKieuPgtypeCam cấm pgtype.UUID/Numeric/Timestamp và con trỏ kép (**)
 //     trong code sqlc sinh. Luật này chỉ bắt được override hỏng khi đã có
-//     query chạm cột kiểu đó; từ đó nó bắt cả những cách hỏng mà đọc cấu
-//     hình không thấy (vd sqlc đổi cách khớp override khi nâng version).
+//     query chạm cột kiểu đó. Từ SP1 lát 1a, ListCategoriesForTree (catalogdb)
+//     chạm uuid, uuid nullable và timestamp: xoá khối override gốc thì
+//     catalogdb/models.go ra pgtype.UUID và pgtype.Timestamp (đã thử), nên
+//     luật này có răng với uuid và timestamp. Nó còn bắt những cách hỏng mà
+//     đọc cấu hình không thấy (vd sqlc đổi cách khớp override khi nâng
+//     version).
 //
 // Luật pgtype chỉ xét file có DÒNG ĐẦU là header sqlc (cùng nhận diện với
 // `make sqlc`): code viết tay được dùng pgtype khi thật sự cần. So NGUYÊN TỪ:
@@ -126,9 +129,11 @@ func TestCodegen_RepoThat_KhongCoPgtypeCam(t *testing.T) {
 	}
 }
 
-// ─── sqlc.yaml: 4 override cấp gốc phải còn đó ─────────────────────────────
+// ─── sqlc.yaml: 6 override cấp gốc phải còn đó ─────────────────────────────
 
-// overrideSqlc là một override theo db_type của sqlc (dạng go_type chuỗi).
+// overrideSqlc là một override theo db_type của sqlc. GoType là go_type đã
+// chuẩn hoá thành chuỗi: go_type dạng chuỗi giữ nguyên, dạng object
+// ({import, type, pointer}) đi qua goTypeObject.
 type overrideSqlc struct {
 	DBType   string
 	Nullable bool

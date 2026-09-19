@@ -47,8 +47,8 @@ type Rule struct {
 }
 
 // Rules trả BẢN SAO các rule của bảng hiện hành, đúng thứ tự file (nil nếu
-// bảng chưa nạp). Bản sao: sửa kết quả không đụng bảng Mode() đang dùng.
-// Không nằm trên hot-path — proxy phục vụ request chỉ gọi Mode().
+// bảng chưa nạp). Bản sao: sửa kết quả không đụng bảng Match() đang dùng.
+// Không nằm trên hot-path — proxy phục vụ request chỉ gọi Match().
 func (t *Table) Rules() []Rule {
 	rules := t.rules.Load()
 	if rules == nil {
@@ -69,7 +69,7 @@ func (r *rule) snapshot() Rule {
 // Table nắm giữ bảng route hiện hành. Reload thay toàn bộ bảng bằng một
 // thao tác atomic.Pointer.Store — không có khoảng hở nào mà request đọc
 // được một bảng nửa-vời, và không cần khóa (mutex) trên đường hot-path của
-// Mode().
+// Match().
 type Table struct{ rules atomic.Pointer[[]rule] }
 
 // LoadRoutes đọc routes.yaml lần đầu. Lỗi ở đây (file không đọc được, YAML
@@ -90,7 +90,7 @@ func LoadRoutes(path string) (*Table, error) {
 // Toàn bộ việc parse + validate rules mới xảy ra TRƯỚC t.rules.Store(): nếu
 // bất kỳ bước nào lỗi, ta return sớm và KHÔNG đụng vào bảng đang chạy. Gọi
 // Reload trên một *Table đã có bảng cũ (từ lần LoadRoutes/Reload trước) mà
-// gặp lỗi thì bảng cũ tiếp tục được Mode() dùng y nguyên — đây là toàn bộ
+// gặp lỗi thì bảng cũ tiếp tục được Match() dùng y nguyên — đây là toàn bộ
 // điểm của việc dùng atomic.Pointer thay vì gán field thường.
 func (t *Table) Reload(path string) error {
 	raw, err := os.ReadFile(path)
@@ -123,7 +123,7 @@ func parseRules(raw []byte) ([]rule, error) {
 		}
 		if r.Match == "*" {
 			r.wildAll = true
-			// Judgement call (task-19): Mode() trả rule ĐẦU TIÊN khớp, nên
+			// Judgement call (task-19): Match() trả rule ĐẦU TIÊN khớp, nên
 			// một "*" đặt sớm sẽ che khuất mọi rule cụ thể xếp sau nó trong
 			// cùng file — các rule đó không bao giờ được thi hành, và vì
 			// routes.yaml chính là cơ chế cutover/rollback của cả cuộc di
