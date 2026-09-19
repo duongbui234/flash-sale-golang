@@ -635,7 +635,7 @@ func TestRouter_KhopGoldenNestJS_KhongCanHaTang(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// (d) StripSlashes + GetHead (spec SP1 §7.5). Golden NestJS cho HEAD và
+// (d) RoutePath + GetHead (spec SP1 §7.5, §11.4). Golden NestJS cho HEAD và
 // path có "/" cuối CHƯA có (NestJS không chạy lúc viết test này) — các test
 // dưới đây khoá HÀNH VI GO; Task 17 chụp golden từng route và so thật.
 
@@ -655,7 +655,7 @@ func goiRouter(h http.Handler, method, path string) *httptest.ResponseRecorder {
 }
 
 // Express strict:false nhận MỘT dấu "/" cuối (router@2.2.0 layer.js:86-90,
-// path-to-regexp trailing: true). StripSlashes ở buildMux phải cho mọi route
+// path-to-regexp trailing: true). RoutePath ở buildMux phải cho mọi route
 // health trả y hệt khi có "/" cuối: cùng status, cùng body, cùng Cache-Control.
 func TestRouter_GachCheoCuoi_GiongKhongGachCheo(t *testing.T) {
 	h := buildRouter(depsKhongSanSang())
@@ -682,7 +682,7 @@ func TestRouter_GachCheoCuoi_GiongKhongGachCheo(t *testing.T) {
 // router@2.2.0 với strict:false). chi route trên RawPath khi có, nhưng
 // chimw.StripSlashes lại lấy r.URL.Path (ĐÃ decode) khi có "/" cuối — nên
 // chỉ riêng dạng có "/" cuối từng khớp /health/live và trả 200. Bản tự viết
-// ở middleware.StripSlashes giữ path thô. "/api/v1/health/live/" vẫn 200,
+// ở middleware.RoutePath giữ path thô. "/api/v1/health/live/" vẫn 200,
 // "//" vẫn 404.
 func TestRouter_GachCheoCuoi_SoTrenPathTho(t *testing.T) {
 	h := buildRouter(testDeps())
@@ -717,7 +717,7 @@ func TestRouter_GachCheoCuoi_SoTrenPathTho(t *testing.T) {
 // (đã chạy path-to-regexp của router@2.2.0 với sensitive:false, end:true,
 // trailing:true: "/api/v1/health/live//", "/api/v1//health/live",
 // "//api/v1/health/live" đều không khớp) ⇒ 404 "Cannot GET <originalUrl>".
-// Hành vi chi đo được: StripSlashes chỉ cắt đúng MỘT dấu, nên cả ba đều 404
+// Hành vi chi đo được: RoutePath chỉ cắt đúng MỘT dấu, nên cả ba đều 404
 // với đúng envelope đó. Test này xanh cả TRƯỚC khi thêm StripSlashes — nó
 // chặn việc "chuẩn hoá quá tay" (RedirectSlashes, CleanPath) sau này.
 func TestRouter_HaiGachCheo_404(t *testing.T) {
@@ -800,6 +800,76 @@ func TestRouter_SegmentKhongDecodeDuoc_400TruocKhiSoRoute(t *testing.T) {
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
 			if rec.Code != tc.code || rec.Body.String() != want {
 				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+// subrouterAPI trả sub-router "/api/v1" của mux THẬT (buildMux). Lát này chưa
+// có route Go nào có param, nên test gắn route TỔNG HỢP vào đúng sub-router
+// đó: request đi qua đúng chuỗi middleware cấp mux (DecodeSegments,
+// RoutePath, GetHead) và đúng Mount "/api/v1" như route thật.
+func subrouterAPI(t *testing.T, mux *chi.Mux) chi.Router {
+	t.Helper()
+	for _, rt := range mux.Routes() {
+		if rt.Pattern == "/api/v1/*" && rt.SubRoutes != nil {
+			if r, ok := rt.SubRoutes.(chi.Router); ok {
+				return r
+			}
+		}
+	}
+	t.Fatal("buildMux không có sub-router /api/v1/*")
+	return nil
+}
+
+// Spec SP1 §11.4, thứ tự Nest: decode segment (400) → khớp route (404) →
+// JWT (401) → RateLimit → handler. Route tổng hợp dùng guards(d) THẬT với
+// Redis đã đóng: Limiter chạm Redis thì log warn, không log nghĩa là không
+// ZADD. Param tới handler đã decode ĐÚNG MỘT LẦN (KS1b bản sửa C7).
+func TestRouter_ParamTongHop_DecodeMotLanTruocGuard(t *testing.T) {
+	var log bytes.Buffer
+	d := testDeps()
+	d.Cfg.JWTSecret = "test-secret"
+	d.Redis = redisDaDong(t)
+	d.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+	mux := buildMux(d)
+	g := guards(d)
+	tra := func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(chi.URLParam(r, "id"))) }
+	api := subrouterAPI(t, mux)
+	api.With(g.Public()).Get("/__tong-hop/{id}/x", tra)
+	api.With(g.Protected()).Get("/__tong-hop-bv/{id}", tra)
+
+	for _, tc := range []struct {
+		path    string
+		code    int
+		body    string
+		coZADD  bool
+		thanErr bool // body là msg của envelope lỗi
+	}{
+		{"/api/v1/__tong-hop/%2541/x", http.StatusOK, "%41", true, false},
+		{"/api/v1/__tong-hop/%3019ea7e7-0000-7000-8000-000000000001/x", http.StatusOK, "019ea7e7-0000-7000-8000-000000000001", true, false},
+		{"/api/v1/__tong-hop/{a}/x", http.StatusOK, "{a}", true, false},
+		{"/api/v1/__tong-hop/a%2Fb/x/", http.StatusOK, "a/b", true, false},
+		{"/api/v1/__tong-hop//x", http.StatusNotFound, "Cannot GET /api/v1/__tong-hop//x", false, true},
+		{"/api/v1/__tong-hop-bv/%FF", http.StatusBadRequest, "Failed to decode param '%FF'", false, true},
+		{"/api/v1/__tong-hop-bv/1", http.StatusUnauthorized, "Token không tồn tại", false, true},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			log.Reset()
+			rec := goiRouter(mux, http.MethodGet, tc.path)
+			body := rec.Body.String()
+			if tc.thanErr {
+				body = ""
+				var env nestEnvelope
+				if err := json.Unmarshal(rec.Body.Bytes(), &env); err == nil && !env.Success && env.Data == nil {
+					body = env.Msg
+				}
+			}
+			if rec.Code != tc.code || body != tc.body {
+				t.Errorf("GET %s = %d %s\nmuốn %d %q", tc.path, rec.Code, rec.Body.String(), tc.code, tc.body)
+			}
+			if zadd := strings.Contains(log.String(), "rate limit"); zadd != tc.coZADD {
+				t.Errorf("GET %s: Limiter chạy = %v, muốn %v\n%s", tc.path, zadd, tc.coZADD, log.String())
 			}
 		})
 	}
