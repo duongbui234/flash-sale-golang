@@ -73,8 +73,10 @@ func (c caProbe) dongSqlc() []catalogdb.CatalogCategory {
 
 // storeGia thay catalogdb.Queries: trả đúng các dòng cho sẵn, hoặc lỗi.
 //   - ListCategoriesForTree và ListCategoriesByIDs (Q2) trả rows/err;
-//   - ListBreadcrumbClosures (Q1) trả closures/errQ1;
-//   - goi (nếu khác nil) ghi lại tham số của Q1, Q2 theo thứ tự gọi.
+//   - ListBreadcrumbClosures và ListDescendantClosures (Q1) trả closures/errQ1;
+//   - goi (nếu khác nil) ghi lại tham số của từng query theo thứ tự gọi — Q1
+//     của breadcrumb vào q1, Q1 của descendants vào q1Con, để test bắt được
+//     service gọi nhầm Q1.
 type storeGia struct {
 	rows []catalogdb.CatalogCategory
 	err  error
@@ -85,8 +87,9 @@ type storeGia struct {
 }
 
 type nhatKyGoi struct {
-	q1 []string
-	q2 [][]uuid.UUID
+	q1    []string
+	q1Con []string
+	q2    [][]uuid.UUID
 }
 
 func (s storeGia) ListCategoriesForTree(context.Context) ([]catalogdb.CatalogCategory, error) {
@@ -96,6 +99,13 @@ func (s storeGia) ListCategoriesForTree(context.Context) ([]catalogdb.CatalogCat
 func (s storeGia) ListBreadcrumbClosures(_ context.Context, id string) ([]catalogdb.CatalogCategoryClosure, error) {
 	if s.goi != nil {
 		s.goi.q1 = append(s.goi.q1, id)
+	}
+	return s.closures, s.errQ1
+}
+
+func (s storeGia) ListDescendantClosures(_ context.Context, id string) ([]catalogdb.CatalogCategoryClosure, error) {
+	if s.goi != nil {
+		s.goi.q1Con = append(s.goi.q1Con, id)
 	}
 	return s.closures, s.errQ1
 }
@@ -294,6 +304,121 @@ func TestBreadcrumb_LoiStoreDiLen500(t *testing.T) {
 	} {
 		t.Run(ten, func(t *testing.T) {
 			_, err := newService(st).Breadcrumb(context.Background(), "abc")
+			if !errors.Is(err, goc) {
+				t.Fatalf("err = %v, muốn bọc lỗi gốc", err)
+			}
+			if status, msg := httpx.StatusFor(err); status != 500 || msg != "Internal server error" {
+				t.Errorf("StatusFor = %d %q, muốn 500", status, msg)
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Descendants (spec SP1 §11.A; KS1b mảng Category §2, §6.2, bản sửa C1–C3).
+
+// Thứ tự output là thứ tự Q1 (depth ASC; tie giữ đúng thứ tự dòng PG trả),
+// KHÔNG phải thứ tự Q2 và KHÔNG sort lại trong Go: getDescendants map theo
+// closures (category.service.ts:99). Q1 nhận NGUYÊN chuỗi id, Q2 nhận
+// descendant id theo đúng thứ tự Q1. Mỗi phần tử là 10 key như breadcrumb rồi
+// depth ở CUỐI (`{ ...c.descendant, depth: c.depth }`).
+func TestDescendants_ThuTuTheoQ1KhongTheoQ2(t *testing.T) {
+	goc := dongCat(1, "gốc", nil)
+	x := dongCat(4, "x", &goc.ID)
+	y := dongCat(2, "y", &goc.ID)
+	z := dongCat(3, "z", &y.ID)
+	goi := &nhatKyGoi{}
+	st := storeGia{
+		closures: []catalogdb.CatalogCategoryClosure{ // tie depth 1: x trước y dù id x lớn hơn
+			{AncestorID: goc.ID, DescendantID: x.ID, Depth: 1},
+			{AncestorID: goc.ID, DescendantID: y.ID, Depth: 1},
+			{AncestorID: goc.ID, DescendantID: z.ID, Depth: 2},
+		},
+		rows: []catalogdb.CatalogCategory{z, y, x}, // Q2 trả lộn thứ tự
+		goi:  goi,
+	}
+	const id = "{5B000000-0000-0000-0000-000000000001}"
+	out, err := newService(st).Descendants(context.Background(), id)
+	if err != nil {
+		t.Fatalf("Descendants: %v", err)
+	}
+	var ten []string
+	for _, d := range out {
+		ten = append(ten, d.Name)
+	}
+	if strings.Join(ten, ",") != "x,y,z" {
+		t.Errorf("thứ tự = %v, muốn [x y z] theo Q1", ten)
+	}
+	if len(goi.q1Con) != 1 || goi.q1Con[0] != id || len(goi.q1) != 0 {
+		t.Errorf("Q1 descendants nhận %q, Q1 breadcrumb nhận %q; muốn đúng một lần %q ở Q1 descendants", goi.q1Con, goi.q1, id)
+	}
+	if len(goi.q2) != 1 || !slices.Equal(goi.q2[0], []uuid.UUID{x.ID, y.ID, z.ID}) {
+		t.Errorf("Q2 nhận %v, muốn một lần [x y z] theo thứ tự Q1", goi.q2)
+	}
+	want := `{"id":"5b000000-0000-0000-0000-000000000003","name":"z","slug":"slug-z","iconUrl":null,"level":3,` +
+		`"position":0,"parentId":"5b000000-0000-0000-0000-000000000002","isActive":true,` +
+		`"createdAt":"2026-09-19T09:00:00.003Z","updatedAt":"2026-09-19T09:00:01.000Z","depth":2}`
+	if got := jsonNest(t, out[2]); got != want {
+		t.Errorf("phần tử z:\n  Go   = %s\n  muốn = %s", got, want)
+	}
+}
+
+// Q1 rỗng (lá, hoặc uuid hợp lệ không có closure) ⇒ 200 với data [] — KHÔNG
+// phải 404 như breadcrumb, và không phải null (sqlc trả slice nil). Nest vẫn
+// chạy Q2 `IN (NULL)`; Go bỏ Q2 vì không quan sát được qua HTTP.
+func TestDescendants_Q1Rong_MangRongKhongNil(t *testing.T) {
+	goi := &nhatKyGoi{}
+	out, err := newService(storeGia{goi: goi}).Descendants(context.Background(), "00000000-0000-0000-0000-000000000000")
+	if err != nil {
+		t.Fatalf("Descendants: %v", err)
+	}
+	if out == nil || len(out) != 0 {
+		t.Fatalf("Descendants = %#v, muốn slice rỗng khác nil", out)
+	}
+	if got := jsonNest(t, out); got != "[]" {
+		t.Errorf("JSON = %s, muốn []", got)
+	}
+	if len(goi.q2) != 0 {
+		t.Errorf("Q2 được gọi %d lần khi Q1 rỗng", len(goi.q2))
+	}
+}
+
+// Descendant có trong Q1 mà mất ở Q2 (bị xoá giữa hai query — Nest không chạy
+// chung transaction) ⇒ phần tử chỉ còn key depth: `{ ...undefined, depth }`
+// của Nest (KS1b bản sửa C1, C2). Embed *Category nil cho đúng dạng đó.
+func TestDescendants_DescendantMatOQ2_ChiConDepth(t *testing.T) {
+	goc := dongCat(1, "gốc", nil)
+	a := dongCat(2, "a", &goc.ID)
+	b := dongCat(3, "b", &a.ID)
+	st := storeGia{
+		closures: []catalogdb.CatalogCategoryClosure{
+			{AncestorID: goc.ID, DescendantID: a.ID, Depth: 1},
+			{AncestorID: goc.ID, DescendantID: b.ID, Depth: 2},
+		},
+		rows: []catalogdb.CatalogCategory{b},
+	}
+	out, err := newService(st).Descendants(context.Background(), goc.ID.String())
+	if err != nil {
+		t.Fatalf("Descendants: %v", err)
+	}
+	if got := jsonNest(t, out); !strings.HasPrefix(got, `[{"depth":1},{"id":"5b000000-0000-0000-0000-000000000003",`) ||
+		!strings.HasSuffix(got, `,"depth":2}]`) {
+		t.Errorf("JSON = %s, muốn [{\"depth\":1},{b…,\"depth\":2}]", got)
+	}
+}
+
+// Lỗi của Q1 (vd 22P02 khi id không phải uuid) hay Q2 đi thẳng lên (bọc %w)
+// ⇒ 500 "Internal server error" như Prisma ném lỗi thô.
+func TestDescendants_LoiStoreDiLen500(t *testing.T) {
+	goc := errors.New("pg sập")
+	a := dongCat(1, "a", nil)
+	q1 := []catalogdb.CatalogCategoryClosure{{AncestorID: a.ID, DescendantID: a.ID, Depth: 1}}
+	for ten, st := range map[string]storeGia{
+		"Q1": {errQ1: goc},
+		"Q2": {closures: q1, err: goc},
+	} {
+		t.Run(ten, func(t *testing.T) {
+			_, err := newService(st).Descendants(context.Background(), "abc")
 			if !errors.Is(err, goc) {
 				t.Fatalf("err = %v, muốn bọc lỗi gốc", err)
 			}

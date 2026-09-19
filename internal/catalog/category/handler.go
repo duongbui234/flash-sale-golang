@@ -13,17 +13,19 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
 
-// msg khớp @ResponseMessage của category.controller.ts:22 (tree) và :38
-// (breadcrumb).
+// msg khớp @ResponseMessage của category.controller.ts:22 (tree), :30
+// (descendants) và :38 (breadcrumb).
 const (
-	msgTree       = "Lấy cây category thành công"
-	msgBreadcrumb = "Lấy breadcrumb thành công"
+	msgTree        = "Lấy cây category thành công"
+	msgDescendants = "Lấy descendants thành công"
+	msgBreadcrumb  = "Lấy breadcrumb thành công"
 )
 
 // categoryService là phần service mà handler cần.
 type categoryService interface {
 	Tree(ctx context.Context) ([]*Node, error)
 	Breadcrumb(ctx context.Context, id string) ([]*Category, error)
+	Descendants(ctx context.Context, id string) ([]Descendant, error)
 }
 
 type handler struct{ svc categoryService }
@@ -52,4 +54,16 @@ func (h *handler) breadcrumb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteOK(w, nodes, msgBreadcrumb)
+}
+
+// descendants: GET /api/v1/categories/{id}/descendants (category.controller.
+// ts:27-33, @Public(), không pipe). Như breadcrumb: id đã decode đúng một lần
+// và không rỗng, chuyển NGUYÊN cho service.
+func (h *handler) descendants(w http.ResponseWriter, r *http.Request) {
+	ds, err := h.svc.Descendants(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.WriteOK(w, ds, msgDescendants)
 }

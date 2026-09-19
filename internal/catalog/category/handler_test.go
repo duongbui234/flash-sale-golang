@@ -15,10 +15,12 @@ import (
 )
 
 // serviceGia thay service thật cho handler: Tree trả nodes/err, Breadcrumb
-// trả bc/err và ghi id nhận được vào *idNhan (nếu khác nil).
+// trả bc/err, Descendants trả ds/err; hai route có id ghi id nhận được vào
+// *idNhan (nếu khác nil).
 type serviceGia struct {
 	nodes  []*Node
 	bc     []*Category
+	ds     []Descendant
 	err    error
 	idNhan *string
 }
@@ -30,6 +32,13 @@ func (s serviceGia) Breadcrumb(_ context.Context, id string) ([]*Category, error
 		*s.idNhan = id
 	}
 	return s.bc, s.err
+}
+
+func (s serviceGia) Descendants(_ context.Context, id string) ([]Descendant, error) {
+	if s.idNhan != nil {
+		*s.idNhan = id
+	}
+	return s.ds, s.err
 }
 
 func goiTree(svc categoryService) *httptest.ResponseRecorder {
@@ -168,6 +177,70 @@ func TestHandlerBreadcrumb_404CategoryKhongTonTai(t *testing.T) {
 func TestHandlerBreadcrumb_LoiService500_CatLoiChoAccessLog(t *testing.T) {
 	loi := errors.New("invalid input syntax for type uuid")
 	rec, req := goiBreadcrumb(serviceGia{err: loi}, "abc")
+	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
+		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
+	}
+	if got := httpx.ErrFrom(req.Context()); got != loi {
+		t.Errorf("httpx.ErrFrom = %v, muốn %v", got, loi)
+	}
+}
+
+// goiDescendants gọi handler với param id đặt sẵn trong route context của
+// chi, như sau DecodePathParams (id đã decode đúng một lần, không rỗng).
+func goiDescendants(svc categoryService, id string) (*httptest.ResponseRecorder, *http.Request) {
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/categories/x/descendants", nil)
+	req = req.WithContext(httpx.WithErrSlot(context.WithValue(req.Context(), chi.RouteCtxKey, rctx)))
+	rec := httptest.NewRecorder()
+	newHandler(svc).descendants(rec, req)
+	return rec, req
+}
+
+// Envelope thành công: msg của @ResponseMessage (category.controller.ts:30);
+// mỗi phần tử 10 key như breadcrumb rồi depth ở CUỐI; phần tử mất Category
+// chỉ còn {"depth":n}. id đi NGUYÊN tới service (không uuid.Parse — spec
+// §11.A).
+func TestHandlerDescendants_200Envelope(t *testing.T) {
+	cha := uuid.MustParse("5b1b0000-0000-7000-8000-000000000401")
+	c := &Category{
+		ID: uuid.MustParse("5b1b0000-0000-7000-8000-000000000402"), Name: "Đã tắt", Slug: "da-tat",
+		Level: 1, Position: 0, ParentID: &cha, IsActive: false,
+		CreatedAt: httpx.NewTime(time.Date(2026, 9, 19, 9, 0, 0, 402_000_000, time.UTC)),
+		UpdatedAt: httpx.NewTime(time.Date(2026, 9, 19, 9, 0, 0, 0, time.UTC)),
+	}
+	var id string
+	rec, _ := goiDescendants(serviceGia{ds: []Descendant{{Category: c, Depth: 1}, {Depth: 2}}, idNhan: &id},
+		"{5B1B0000-0000-7000-8000-000000000401}")
+
+	want := `{"success":true,"data":[{"id":"5b1b0000-0000-7000-8000-000000000402","name":"Đã tắt","slug":"da-tat",` +
+		`"iconUrl":null,"level":1,"position":0,"parentId":"5b1b0000-0000-7000-8000-000000000401","isActive":false,` +
+		`"createdAt":"2026-09-19T09:00:00.402Z","updatedAt":"2026-09-19T09:00:00.000Z","depth":1},{"depth":2}],` +
+		`"msg":"Lấy descendants thành công"}`
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Errorf("= %d %s\nmuốn 200 %s", rec.Code, rec.Body.String(), want)
+	}
+	if id != "{5B1B0000-0000-7000-8000-000000000401}" {
+		t.Errorf("service nhận id %q, muốn nguyên chuỗi param", id)
+	}
+}
+
+// Q1 rỗng ⇒ 200 với data [] (KS1b bản sửa C4) — không phải 404 như
+// breadcrumb.
+func TestHandlerDescendants_MangRong(t *testing.T) {
+	rec, _ := goiDescendants(serviceGia{ds: []Descendant{}}, "019ea7e7-0000-7000-8000-000000000000")
+	want := `{"success":true,"data":[],"msg":"Lấy descendants thành công"}`
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Errorf("= %d %s\nmuốn 200 %s", rec.Code, rec.Body.String(), want)
+	}
+}
+
+// Lỗi DB (vd 22P02 với id "abc") ⇒ 500 như Nest; nguyên nhân vào slot qua
+// httpx.Fail để AccessLog ghi attr error.
+func TestHandlerDescendants_LoiService500_CatLoiChoAccessLog(t *testing.T) {
+	loi := errors.New("invalid input syntax for type uuid")
+	rec, req := goiDescendants(serviceGia{err: loi}, "abc")
 	want := `{"success":false,"data":null,"msg":"Internal server error"}`
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
