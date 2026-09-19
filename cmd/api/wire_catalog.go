@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/category"
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/shop"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 )
 
@@ -16,4 +17,5 @@ import (
 // guard dùng chung do buildMux dựng một lần (guards(d)).
 func mountCatalog(r chi.Router, d routerDeps, g guard.Set) {
 	category.New(category.Deps{DB: d.Pool, Guards: g}).Mount(r)
+	shop.New(shop.Deps{DB: d.Pool, Guards: g}).Mount(r)
 }
