@@ -1,0 +1,74 @@
+package middleware
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+)
+
+// DecodeSegments port bước decode path của middleware toàn cục NestJS (spec
+// SP1 §11.4; KS1b mảng nền Go, bản sửa C1).
+//
+// AppModule.configure áp CorrelationId/DrainTracker/HttpMetrics với
+// forRoutes('*') (app.module.ts:139). Với setGlobalPrefix('api/v1'), Nest
+// đăng ký lớp đó thành '/api/v1/{*path}'; path-to-regexp tách giá trị wildcard
+// theo "/" và decodeURIComponent TỪNG segment (router@2.2.0 layer.js:219-233).
+// Segment nào hỏng thì Express trả 400 "Failed to decode param '<segment thô>'"
+// — trước mọi guard (không 401, không ZADD) và kể cả khi không route nào khớp.
+//
+// Vì vậy middleware này phải đứng ở cấp mux (buildMux), TRƯỚC bước so route:
+//   - path THÔ = r.URL.RawPath nếu khác rỗng, không thì r.URL.EscapedPath()
+//     (duongTho) — khi RawPath rỗng thì EscapedPath() chính là path gốc;
+//   - chỉ xét path bằng prefix hoặc bắt đầu bằng prefix + "/", so tiền tố
+//     KHÔNG phân biệt hoa thường như Express (probe: "/API/V1/zzz/%FF" → 400).
+//     Ngoài tiền tố thì đi tiếp (Nest: "/zzz/%FF" → 404 của router);
+//   - segment hợp lệ khi url.PathUnescape không lỗi VÀ kết quả là UTF-8 hợp lệ
+//     (decodeURIComponent ném URIError cho overlong, surrogate, chuỗi cụt);
+//   - msg in NGUYÊN segment thô, giữ hoa/thường ('%ff' khác '%FF').
+//
+// Giới hạn đã biết (spec §11.4): "%zz" bị net/http chặn trước router (ID-002);
+// response 400 ở Go vẫn có X-Correlation-ID (CorrelationID ở Base chạy trước),
+// Nest thì không — header này thuộc nhóm volatile mà differ và golden không so.
+func DecodeSegments(prefix string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if seg, hong := segmentHong(duongTho(r), prefix); hong {
+				httpx.WriteErr(w, http.StatusBadRequest, "Failed to decode param '"+seg+"'")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// duongTho trả path THÔ của request, đúng chuỗi Express so route: RawPath nếu
+// net/url giữ nó (path gốc khác escape(Path)), không thì EscapedPath() — lúc
+// đó escape(Path) trùng path gốc. KHÔNG dùng thẳng EscapedPath(): nó bỏ
+// RawPath có ký tự như "{", "|" và escape lại, nên "{a}%FF" thành
+// "%7Ba%7D%FF" (KS1b, bản sửa C7).
+func duongTho(r *http.Request) string {
+	if r.URL.RawPath != "" {
+		return r.URL.RawPath
+	}
+	return r.URL.EscapedPath()
+}
+
+// segmentHong trả segment đầu tiên (thô) dưới prefix không decode được.
+func segmentHong(p, prefix string) (string, bool) {
+	if len(p) < len(prefix) || !strings.EqualFold(p[:len(prefix)], prefix) {
+		return "", false
+	}
+	rest := p[len(prefix):]
+	if rest != "" && rest[0] != '/' {
+		return "", false // "/api/v1%FF", "/api/v12/…": không thuộc '/api/v1/{*path}'
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		if v, err := url.PathUnescape(seg); err != nil || !utf8.ValidString(v) {
+			return seg, true
+		}
+	}
+	return "", false
+}

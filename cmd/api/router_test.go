@@ -773,6 +773,38 @@ func TestRouter_HeadHealthLive_200ThanRong(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// (e) Decode segment toàn cục (spec SP1 §11.4; KS1b mảng nền Go, bản sửa C1).
+// Middleware toàn cục forRoutes('*') của Nest được đăng ký thành
+// '/api/v1/{*path}', nên MỌI segment sau /api/v1 bị decodeURIComponent: hỏng
+// thì 400 "Failed to decode param '<segment thô>'" TRƯỚC khi so route — kể cả
+// khi không route nào khớp (400, không phải 404). Ngoài /api/v1 thì không có
+// bước này: 404 của router. Mọi status + msg dưới đây đã probe trên Nest :8100.
+func TestRouter_SegmentKhongDecodeDuoc_400TruocKhiSoRoute(t *testing.T) {
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/health/%FF", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/api/v1/nope/%C0%80", http.StatusBadRequest, "Failed to decode param '%C0%80'"},
+		{"/api/v1/categories/tree%FF", http.StatusBadRequest, "Failed to decode param 'tree%FF'"},
+		{"/API/V1/zzz/%FF", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/zzz/%FF", http.StatusNotFound, "Cannot GET /zzz/%FF"},
+		{"/api/v1%FF", http.StatusNotFound, "Cannot GET /api/v1%FF"},
+		{"/api/v1/%E1%BB%87", http.StatusNotFound, "Cannot GET /api/v1/%E1%BB%87"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
 // redisDaDong: client trỏ vào cổng vừa đóng — Redis lỗi thật, không cần hạ
 // tầng. Limiter fail-open với ZCARD = 0.
 func redisDaDong(t *testing.T) *goredis.Client {
