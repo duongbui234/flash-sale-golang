@@ -14,7 +14,7 @@ func diffOf(t *testing.T, nestBody, goBody string) string {
 	var buf bytes.Buffer
 	d := NewDiffer(&buf, nil)
 	req := httptest.NewRequest("GET", "/api/v1/x", nil)
-	d.Compare(req,
+	d.Compare("GET /x", req,
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(nestBody)},
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(goBody)})
 	return buf.String()
@@ -51,7 +51,7 @@ func TestDiffer_BatBaBayGiaTriLa(t *testing.T) {
 func TestDiffer_StatusLechLaDiff(t *testing.T) {
 	var buf bytes.Buffer
 	d := NewDiffer(&buf, nil)
-	d.Compare(httptest.NewRequest("GET", "/x", nil),
+	d.Compare("GET /x", httptest.NewRequest("GET", "/x", nil),
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{}`)},
 		&Captured{Status: 404, Header: http.Header{}, Body: []byte(`{}`)})
 	if !strings.Contains(buf.String(), "status") {
@@ -59,11 +59,24 @@ func TestDiffer_StatusLechLaDiff(t *testing.T) {
 	}
 }
 
+// TestDiffer_GhiMauRule (P6): dòng diff mang mẫu rule proxy truyền vào, để
+// gom được theo route.
+func TestDiffer_GhiMauRule(t *testing.T) {
+	var buf bytes.Buffer
+	d := NewDiffer(&buf, nil)
+	d.Compare("GET /api/v1/products/{id}", httptest.NewRequest("GET", "/api/v1/products/7", nil),
+		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"a":1}`)},
+		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"a":2}`)})
+	if !strings.Contains(buf.String(), `"rule":"GET /api/v1/products/{id}"`) {
+		t.Errorf("dòng diff phải có rule, nhận: %s", buf.String())
+	}
+}
+
 func TestDiffer_IgnoreList(t *testing.T) {
 	var buf bytes.Buffer
 	d := NewDiffer(&buf, []string{"data.serverTime"})
 	req := httptest.NewRequest("GET", "/x", nil)
-	d.Compare(req,
+	d.Compare("GET /x", req,
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"data":{"serverTime":"a"}}`)},
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"data":{"serverTime":"b"}}`)})
 	if buf.String() != "" {
@@ -77,7 +90,7 @@ func TestDiffer_IgnoreList(t *testing.T) {
 func TestDiffer_StatusLechVanBaoCaBody(t *testing.T) {
 	var buf bytes.Buffer
 	d := NewDiffer(&buf, nil)
-	d.Compare(httptest.NewRequest("GET", "/x", nil),
+	d.Compare("GET /x", httptest.NewRequest("GET", "/x", nil),
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"qty":5}`)},
 		&Captured{Status: 404, Header: http.Header{}, Body: []byte(`{"qty":6}`)})
 	out := buf.String()
@@ -189,7 +202,7 @@ func TestDiffer_GhiFileLoiKhongPanic(t *testing.T) {
 			t.Fatalf("Compare panic khi writer lỗi: %v", r)
 		}
 	}()
-	d.Compare(req,
+	d.Compare("GET /x", req,
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"qty":5}`)},
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"qty":6}`)})
 }

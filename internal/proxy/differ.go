@@ -100,7 +100,8 @@ func NewDiffer(out io.Writer, ignore []string) *JSONDiffer {
 // Compare cài Differ. Ghi một dòng JSON (JSON Lines) ra out cho mỗi request
 // có ít nhất một diff; im lặng hoàn toàn (không ghi gì) khi hai bên khớp —
 // một diff log rỗng có nghĩa là "đã kiểm và khớp", không phải "chưa kiểm".
-func (d *JSONDiffer) Compare(req *http.Request, nest, goResp *Captured) {
+// rule là mẫu của rule routes.yaml đã khớp (xem Differ).
+func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captured) {
 	var diffs []string
 
 	// Judgement call 1: báo CHUNG với body, không short-circuit — xem doc
@@ -134,6 +135,7 @@ func (d *JSONDiffer) Compare(req *http.Request, nest, goResp *Captured) {
 	sort.Strings(diffs)
 
 	rec := map[string]any{
+		"rule":   rule,
 		"method": req.Method,
 		"path":   req.URL.RequestURI(),
 		"diffs":  diffs,

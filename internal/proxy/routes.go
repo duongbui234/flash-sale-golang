@@ -8,6 +8,7 @@ package proxy
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -55,9 +56,14 @@ func (t *Table) Rules() []Rule {
 	}
 	out := make([]Rule, 0, len(*rules))
 	for _, r := range *rules {
-		out = append(out, Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode})
+		out = append(out, r.snapshot())
 	}
 	return out
+}
+
+// snapshot chụp rule nội bộ thành Rule công khai (bản sao, chỉ-đọc).
+func (r *rule) snapshot() Rule {
+	return Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode}
 }
 
 // Table nắm giữ bảng route hiện hành. Reload thay toàn bộ bảng bằng một
@@ -143,20 +149,31 @@ func parseRules(raw []byte) ([]rule, error) {
 	return rules, nil
 }
 
-// Mode trả chế độ của rule ĐẦU TIÊN khớp — rule cụ thể phải xếp trước
-// wildcard trong routes.yaml (và LoadRoutes/Reload từ chối nạp nếu "*"
-// không phải rule cuối, xem parseRules).
+// Mode trả chế độ của rule ĐẦU TIÊN khớp (xem Match).
 func (t *Table) Mode(method, path string) Mode {
+	return t.Match(method, path).Mode
+}
+
+// Match trả rule ĐẦU TIÊN khớp — rule cụ thể phải xếp trước wildcard trong
+// routes.yaml (và LoadRoutes/Reload từ chối nạp nếu "*" không phải rule
+// cuối, xem parseRules). Không rule nào khớp, hoặc bảng chưa nạp, thì trả
+// Rule{Mode: ModeNest}: mặc định an toàn về NestJS, không phải Go.
+//
+// Proxy dùng Rule.Match (mẫu, vd "GET /api/v1/products/{id}") làm khoá
+// thống kê của differ, để báo cáo đếm theo route chứ không theo URL cụ thể
+// (spec §5 P6).
+func (t *Table) Match(method, path string) Rule {
 	rules := t.rules.Load()
 	if rules == nil {
-		return ModeNest
+		return Rule{Mode: ModeNest}
 	}
 	got := strings.Split(strings.Trim(path, "/"), "/")
-	for _, r := range *rules {
+	for i := range *rules {
+		r := &(*rules)[i]
 		if r.wildAll {
-			return r.Mode
+			return r.snapshot()
 		}
-		if r.method != method || len(r.segs) != len(got) {
+		if !methodKhop(r.method, method) || len(r.segs) != len(got) {
 			continue
 		}
 		ok := true
@@ -170,8 +187,16 @@ func (t *Table) Mode(method, path string) Mode {
 			}
 		}
 		if ok {
-			return r.Mode
+			return r.snapshot()
 		}
 	}
-	return ModeNest // mặc định an toàn: thiếu cấu hình → về NestJS, không phải Go
+	return Rule{Mode: ModeNest}
+}
+
+// methodKhop: rule khớp đúng method của nó; riêng rule GET khớp cả request
+// HEAD (spec §5 P5, S13), vì Express trả HEAD bằng handler GET và Go dùng
+// middleware.GetHead. Muốn HEAD đi khác GET thì đặt một rule HEAD riêng
+// TRƯỚC rule GET: thứ tự "rule đầu tiên thắng" không đổi.
+func methodKhop(ruleMethod, method string) bool {
+	return ruleMethod == method || (method == http.MethodHead && ruleMethod == http.MethodGet)
 }
