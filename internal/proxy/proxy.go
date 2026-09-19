@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -62,8 +63,9 @@ type Differ interface {
 // hết mirrorTimeout khi đang nhận thân.
 //
 // Phía Nest: Err khác nil khi ErrorHandler của reverse proxy phía Nest chạy
-// (client huỷ, Nest sập, từ chối kết nối). Status khi đó là 502 mà client
-// nhận, thân rỗng. Không có bản mirror nào đi kèm (goResp nil).
+// (client huỷ, Nest sập, từ chối kết nối) — Status khi đó là 502 mà client
+// nhận, thân rỗng — hoặc khi Nest đứt giữa thân (Status là status Nest đã
+// gửi, Body là phần đã nhận). Không có bản mirror nào đi kèm (goResp nil).
 type Captured struct {
 	Status int
 	Header http.Header
@@ -139,6 +141,7 @@ func New(table *Table, nestURL, goURL, mirrorSecret string, diff Differ, logger 
 		return nil, err
 	}
 	mirrorRP := newReverseProxy(g, mirrorSecret)
+	mirrorRP.Transport = transportGhiLoiThan{base: http.DefaultTransport}
 	mirrorRP.ErrorHandler = ghiLoiMirror
 	// httputil tự log (qua ErrorLog, mặc định là log chuẩn ra stderr) các lỗi
 	// không đi qua ErrorHandler: "read error during body copy", "suppressing
@@ -176,6 +179,41 @@ func ghiLoiMirror(w http.ResponseWriter, r *http.Request, err error) {
 		l.err = err
 	}
 	w.WriteHeader(http.StatusBadGateway)
+}
+
+// transportGhiLoiThan là Transport của mirrorRP (spec §11.5): bọc resp.Body
+// để lỗi đọc thân (Go đứt giữa thân) được ghi vào loiMirror của lần gọi.
+// ReverseProxy không gọi ErrorHandler cho lỗi lúc chép thân, và ctx của bản
+// mirror không có http.ServerContextKey nên nó cũng không panic — chỉ dừng
+// chép, để lại recorder với status 200 và thân cụt. Không bắt ở đây thì cặp
+// đó ra "diff" (JSON hỏng) đổ cho Go thay vì go_error.
+type transportGhiLoiThan struct{ base http.RoundTripper }
+
+func (t transportGhiLoiThan) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if l, ok := req.Context().Value(loiMirrorKey{}).(*loiMirror); ok {
+		resp.Body = &thanGhiLoi{ReadCloser: resp.Body, loi: l}
+	}
+	return resp, nil
+}
+
+// thanGhiLoi ghi lỗi Read ĐẦU TIÊN khác io.EOF vào loi, nếu lần gọi chưa có
+// lỗi nào. Chỉ goroutine đang chạy mirrorRP.ServeHTTP đọc thân, nên không cần
+// khoá (xem loiMirror).
+type thanGhiLoi struct {
+	io.ReadCloser
+	loi *loiMirror
+}
+
+func (b *thanGhiLoi) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF && b.loi.err == nil {
+		b.loi.err = fmt.Errorf("đọc thân response của Go: %w", err)
+	}
+	return n, err
 }
 
 // loiNestKey là khoá context mang *loiMirror cho leg Nest của nhánh shadow.
@@ -366,7 +404,7 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 	// vừa ghi thẳng ra w vừa tee sang buffer, và tự forward Hijack/Flush.
 	var loiN loiMirror
 	nestRec := httptest.NewRecorder()
-	p.nest.ServeHTTP(nestRec, r.WithContext(context.WithValue(r.Context(), loiNestKey{}, &loiN)))
+	p.goiNestShadow(w, nestRec, r.WithContext(context.WithValue(r.Context(), loiNestKey{}, &loiN)), rule)
 
 	copyTo(w, nestRec)
 
@@ -405,11 +443,44 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 	}()
 }
 
+// loiNestDutGiuaThan là lý do của dòng skip_nest_error khi leg Nest đứt giữa
+// thân (spec §11.5).
+var loiNestDutGiuaThan = errors.New("nest đứt giữa thân")
+
+// goiNestShadow chạy leg Nest của nhánh shadow vào nestRec. Request mang ctx
+// của server (http.ServerContextKey), nên khi Nest đứt giữa thân,
+// ReverseProxy panic(http.ErrAbortHandler). Khi đó: ghi một dòng
+// skip_nest_error, chép phần đã nhận ra w, rồi panic(http.ErrAbortHandler)
+// lại để client bị cắt kết nối y như ở mode nest — nuốt panic sẽ trả client
+// một response cụt như thể thành công. Không mirror: không có response Nest
+// trọn vẹn để so. Panic khác thì panic lại nguyên, không ghi gì.
+func (p *Proxy) goiNestShadow(w http.ResponseWriter, nestRec *httptest.ResponseRecorder, r *http.Request, rule Rule) {
+	defer func() {
+		rec := recover()
+		if rec == nil {
+			return
+		}
+		if rec == http.ErrAbortHandler {
+			p.logger.Warn("nest đứt giữa thân — không mirror",
+				slog.String("rule", rule.Match), slog.String("path", r.URL.Path))
+			if p.diff != nil {
+				p.diff.Compare(rule, r,
+					&Captured{Status: nestRec.Code, Header: nestRec.Header().Clone(), Body: nestRec.Body.Bytes(), Err: loiNestDutGiuaThan},
+					nil)
+			}
+			copyTo(w, nestRec)
+		}
+		panic(rec)
+	}()
+	p.nest.ServeHTTP(nestRec, r)
+}
+
 // goiMirror gửi bản mirror sang Go, trần thời gian p.mirrorTimeout, và chụp
 // response. Captured.Err khác nil (không status, không thân) khi:
 //   - ErrorHandler của mirrorRP chạy: Go chết, từ chối kết nối, hoặc hết giờ
 //     trước khi Go trả header;
-//   - hết giờ khi đang nhận thân: ReverseProxy KHÔNG gọi ErrorHandler cho
+//   - đọc thân lỗi: Go đứt giữa thân (transportGhiLoiThan ghi lỗi), hoặc
+//     hết giờ khi đang nhận thân. ReverseProxy KHÔNG gọi ErrorHandler cho
 //     lỗi lúc chép thân, chỉ dừng chép, nên recorder giữ status 200 và một
 //     thân cụt. Không bắt ca này thì cặp đó thành "diff" (JSON hỏng) thay
 //     cho go_error.
