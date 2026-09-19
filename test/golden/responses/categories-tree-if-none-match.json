@@ -1,0 +1,42 @@
+{
+  "body": null,
+  "bodyRaw": "",
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "etagFrom": "categories-tree",
+    "fixture": [
+      "catalog.categories"
+    ],
+    "headers": {
+      "If-None-Match": "W/\"1350-hYUi+5rTD//5dZEuWxv+EJ5p5ao\""
+    },
+    "id": "categories-tree-if-none-match",
+    "method": "GET",
+    "note": "If-None-Match = ETag vừa chụp của categories-tree ⇒ Nest 304 thân rỗng. Go không phát ETag, luôn 200 (ID-001, docs/intentional-diffs.md): cmd/api/golden_fixture_test.go (lechCoChuY) khoá golden này là 304 và Go trả như categories-tree.\n",
+    "path": "/api/v1/categories/tree"
+  },
+  "status": 304,
+  "volatileHeaders": [
+    "connection",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

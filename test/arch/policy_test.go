@@ -57,17 +57,53 @@ var allowlistADR004 = []Canh{}
 
 // ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,
 // ChoNao) so bằng chuỗi — KHÔNG phải từng vi phạm. ChoNao là THƯ MỤC package
-// với L1-platform, L3-allowlist, L3-dag, L4-events, platformdb (shadowproxy
-// luôn là cmd/shadowproxy); là FILE với L5-handler, L6-squirrel và bo-cuc
-// (trừ lỗi "thư mục chưa khai": internal/<ctx>). Vì vậy một ngoại lệ miễn
-// MỌI vi phạm của luật đó ở package/file ấy, kể cả vi phạm thêm vào sau.
-// Luật policy không miễn được. Ngoại lệ không còn khớp vi phạm nào ⇒ đỏ.
+// với L1-platform, L3-allowlist, L3-dag, L4-events, platformdb, mirror
+// (shadowproxy luôn là cmd/shadowproxy); là FILE với L5-handler, L5-kieu,
+// L6-squirrel và bo-cuc (trừ lỗi "thư mục chưa khai": internal/<ctx>). Vì
+// vậy một ngoại lệ miễn MỌI vi phạm của luật đó ở package/file ấy, kể cả vi
+// phạm thêm vào sau. Luật policy không miễn được. Ngoại lệ không còn khớp vi
+// phạm nào ⇒ đỏ.
 //
 // Rỗng có chủ đích: internal/health (code SP0 duy nhất từng vi phạm luật
 // handler) đã được tách — phần chạm DB nằm ở checks.go/module.go, handler.go
 // chỉ còn HTTP (ADR-004 §3). Thêm ngoại lệ = một quyết định kiến trúc, phải
 // ghi LyDo và được duyệt như sửa ADR.
 var ngoaiLeADR004 = []NgoaiLe{}
+
+// moduleADR004: danh sách ĐÓNG mọi module hợp lệ (ADR-004 §4, §8.4) — module
+// đã có thư mục và module tương lai khai tường minh. owner/writers/readers
+// trong db/ownership.yaml phải nằm ở đây: gõ nhầm (catalog/prodcut) đỏ ngay,
+// không phải chờ query đầu tiên của module đó bị luật (c) từ chối. Context một
+// module ghi đúng tên context; platform/<x> là cơ chế dùng chung ở
+// internal/platform/<x>/. Thêm module = sửa ADR-004 §4 + danh sách này trong
+// cùng PR.
+var moduleADR004 = []string{
+	// Bảng ánh xạ 27 module NestJS → Go (ADR-004 §4).
+	"catalog/category", "catalog/shop", "catalog/product", "catalog/productview", "catalog/review",
+	"catalog/productimage", "catalog/stock",
+	"iam/auth", "iam/rbac", "iam/sellerapp",
+	"marketing/voucher",
+	"trading/cart", "trading/checkout", "trading/order", "trading/payment", "trading/refund", "trading/saga",
+	"flashsale", "search", "notification", "featureflag", "upload",
+
+	// platform: SP0 đã có thư mục.
+	"platform/authn", "platform/clock", "platform/config", "platform/es", "platform/httpx", "platform/lifecycle",
+	"platform/log", "platform/middleware", "platform/mq", "platform/obs", "platform/pg", "platform/platformdb",
+	"platform/redis",
+	// platform: SP1 lát 1a (spec SP1 §4.3, §7.3, §7.4).
+	"platform/mirror", "platform/ratelimit", "platform/guard",
+	// platform: tương lai (ADR-004 §4 cây thư mục và bảng ánh xạ).
+	"platform/pagination", "platform/storage", "platform/audit", "platform/inbox", "platform/authz",
+	"platform/idempotency", "platform/outbox", "platform/jobs",
+}
+
+// moduleGoiNgoaiCay: module (cùng dạng id với tên file query) của package Go
+// gọi method sqlc mà KHÔNG nằm dưới internal/<ctx>/<module>/,
+// internal/<ctx một module>/ hay internal/platform/<x>/. Luật ownership (c)
+// theo method sinh cần biết module của bên gọi. Chỉ internal/health: nó gọi
+// HealthPing, sinh từ db/query/platform/health.sql (health được import
+// platformdb, ADR-004 §5 luật 8), nên module của nó là platform/health.
+var moduleGoiNgoaiCay = map[string]string{relHealth: "platform/health"}
 
 // policyADR004 gom dữ liệu trên thành Policy cho test chạy trên repo thật.
 func policyADR004() Policy {
@@ -107,6 +143,22 @@ const (
 
 // platformDBDuocImport: các cây thư mục được import relPlatformDB.
 var platformDBDuocImport = []string{relPlatform, relHealth}
+
+// relMirror: cờ "request này là bản mirror của shadowproxy" (spec SP1 §4).
+const relMirror = "internal/platform/mirror"
+
+// mirrorDuocImport: ĐÚNG các package được import relMirror (spec SP1 §4.3),
+// so khớp chính xác (gói con của các package này KHÔNG được). File _test.go
+// của chính mirror được miễn. Lý do khoá: cờ mirror là cách DUY NHẤT để Go
+// chạy khác đi giữa shadow và thật; nếu nó được đọc ở chỗ không ai ngờ thì
+// "0 diff" không còn chứng minh được gì. Từ lát 1d thêm "internal/search"
+// (bỏ INSERT search_log, bỏ cache khi mirror — spec §4.4).
+var mirrorDuocImport = []string{
+	"internal/platform/middleware", // AccessLog gắn attr mirror
+	"internal/platform/obs",        // label mirror của metric
+	"internal/platform/ratelimit",  // bỏ ZADD khi mirror
+	"cmd/api",                      // wiring + router_test khoá proxy.MirrorHeader == mirror.Header
+}
 
 // shadowProxyCam: cmd/shadowproxy không được phụ thuộc (kể cả gián tiếp) các
 // package này (và gói con), cũng như bất kỳ context nào — ADR-004 §5 luật 9.

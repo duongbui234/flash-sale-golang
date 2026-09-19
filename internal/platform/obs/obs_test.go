@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
 // /api/v1/metrics phải là text/plain THÔ — Prometheus không parse được envelope
@@ -120,10 +121,43 @@ func TestMiddleware_KhongMatchDungSentinelKhongPhaiURL(t *testing.T) {
 	// phân biệt để quan sát được). Điều test này bảo vệ là: route KHÔNG BAO
 	// GIỜ chứa URL thật ở cả hai dòng, cả hai đều dùng đúng sentinel.
 	wantLines := []string{
-		`http_requests_total{method="GET",route="` + noRouteLabel + `",status="404"} 1`,
-		`http_requests_total{method="POST",route="` + noRouteLabel + `",status="405"} 1`,
+		`http_requests_total{method="GET",mirror="false",route="` + noRouteLabel + `",status="404"} 1`,
+		`http_requests_total{method="POST",mirror="false",route="` + noRouteLabel + `",status="405"} 1`,
 	}
 	for _, want := range wantLines {
+		if !strings.Contains(body, want) {
+			t.Errorf("thiếu dòng %q trong:\n%s", want, body)
+		}
+	}
+}
+
+// Spec SP1 §7.1, §4.4: metric HTTP KHÔNG bị tắt cho request mirror, mà có
+// thêm label mirror="true"|"false" ở CẢ counter lẫn histogram — để tách được
+// traffic shadow khỏi traffic thật trên dashboard.
+func TestMiddleware_NhanMirror(t *testing.T) {
+	o := New()
+	r := chi.NewRouter()
+	r.Use(o.Middleware())
+	r.Get("/api/v1/categories/tree", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	thuong := httptest.NewRequest(http.MethodGet, "/api/v1/categories/tree", nil)
+	r.ServeHTTP(httptest.NewRecorder(), thuong)
+	ban := httptest.NewRequest(http.MethodGet, "/api/v1/categories/tree", nil)
+	r.ServeHTTP(httptest.NewRecorder(), ban.WithContext(mirror.With(ban.Context())))
+	r.ServeHTTP(httptest.NewRecorder(), ban.WithContext(mirror.With(ban.Context())))
+
+	rec := httptest.NewRecorder()
+	o.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body := rec.Body.String()
+
+	for _, want := range []string{
+		`http_requests_total{method="GET",mirror="false",route="/api/v1/categories/tree",status="200"} 1`,
+		`http_requests_total{method="GET",mirror="true",route="/api/v1/categories/tree",status="200"} 2`,
+		`http_request_duration_seconds_count{method="GET",mirror="false",route="/api/v1/categories/tree",status="200"} 1`,
+		`http_request_duration_seconds_count{method="GET",mirror="true",route="/api/v1/categories/tree",status="200"} 2`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("thiếu dòng %q trong:\n%s", want, body)
 		}

@@ -11,6 +11,9 @@
 //	    ngược với NestJS (JwtAuthGuard là APP_GUARD toàn cục, opt-out bằng
 //	    @Public()), nên quên gắn ở Go là lộ route. Test này là cơ chế tự động
 //	    mà comment ở internal/platform/authn/middleware.go nói là còn thiếu.
+//	    Chiều ngược lại (spec §7.4): route TRONG publicRoutes gọi không token
+//	    thì KHÔNG được 401 — bọc nhầm authn quanh route @Public() là đổi hợp
+//	    đồng HTTP.
 //
 // Mỗi luật có một test trên router THẬT và một test "bắt được" trên input
 // TỔNG HỢP: hiện routes.yaml chỉ có "* → nest" và mọi route Go đều public,
@@ -29,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,12 +42,15 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 	"github.com/ddevtk/flash-sale-golang/internal/proxy"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
@@ -60,10 +67,10 @@ const routesYAML = "../../routes.yaml"
 var publicRoutes = map[string]string{
 	"GET /api/v1/health/live":  "health/health.controller.ts:34 @Public() live()",
 	"GET /api/v1/health/ready": "health/health.controller.ts:48 @Public() ready()",
-	// NestJS: GET /api/v1/health. chi.Walk in "/health/" vì health mount
-	// bằng r.Route("/health") + Get("/") — giữ nguyên tới P5 (ADR-004 §6).
-	"GET /api/v1/health/": "health/health.controller.ts:81 @Public() legacy()",
-	"GET /api/v1/metrics": "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
+	"GET /api/v1/health":       "health/health.controller.ts:81 @Public() legacy()",
+	"GET /api/v1/metrics":      "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
+
+	"GET /api/v1/categories/tree": "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -73,10 +80,18 @@ var sampleParamValues = []string{"1", "00000000-0000-4000-8000-000000000001", "x
 
 // testDeps dựng routerDeps KHÔNG có hạ tầng thật: Pool/Redis/MQ/ES = nil.
 // Hợp lệ vì Mount chỉ đăng ký route (không chạm dependency), và handler chỉ
-// chạm dependency khi được gọi — test không gọi handler của route public.
+// chạm dependency khi được gọi. Test nào gọi handler cần hạ tầng (vd
+// TestRouter_RoutePublicKhongTra401 gọi tree) thì nhận 500 do Recover bắt
+// panic trên Pool nil, và phải chấp nhận điều đó có chủ ý.
+//
+// RateLimitMax/RateLimitWindowMS = mặc định của config.Load (100, 60000):
+// health và /metrics đi qua Limiter, nên test nào gắn Redis THẬT hay Redis
+// chết (fail-open, ZCARD = 0) vào deps này phải thấy ngưỡng thật — với 0,
+// "0 >= 0" là 429 cho mọi request.
 func testDeps() routerDeps {
 	return routerDeps{
-		Cfg:       &config.Config{Env: "test", FrontendURL: "http://localhost:3000"},
+		Cfg: &config.Config{Env: "test", FrontendURL: "http://localhost:3000",
+			RateLimitMax: 100, RateLimitWindowMS: 60000},
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Drain:     lifecycle.NewDrainTracker(),
 		Obs:       obs.New(),
@@ -222,6 +237,40 @@ func routesWithoutAuthn(walked []walkedRoute, routes chi.Routes, h http.Handler,
 	return bad
 }
 
+// publicRoutesBi401 là nửa còn lại của luật (b) (spec §7.4): gọi từng route
+// THUỘC public (không token, path param điền giá trị mẫu) qua h và trả các
+// route ra 401 — route @Public() bên Nest mà Go bọc nhầm authn. status ghi
+// status nhận được của mỗi route public (để test log).
+//
+// Không đòi 2xx: test chạy -short không có hạ tầng, nên route cần Postgres
+// (tree) chạm Pool nil, panic, Recover trả 500. Điều luật này khoá là "không
+// phải 401", và 401 chỉ đến từ authn — mọi status khác (kể cả 5xx do thiếu
+// hạ tầng, 503 khi chưa sẵn sàng, 429) đều chứng minh authn không chặn trước.
+func publicRoutesBi401(walked []walkedRoute, routes chi.Routes, h http.Handler, public map[string]string) (bad []string, status map[string]int) {
+	status = map[string]int{}
+	for _, w := range walked {
+		if _, ok := public[w.key()]; !ok {
+			continue
+		}
+		path, ok := samplePath(routes, w.method, w.pattern)
+		if !ok {
+			bad = append(bad, fmt.Sprintf(
+				"%s: không dựng được path mẫu khớp đúng pattern này (đã thử %q) — thêm giá trị vào sampleParamValues",
+				w.key(), sampleParamValues))
+			continue
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(w.method, path, nil))
+		status[w.key()] = rec.Code
+		if rec.Code == http.StatusUnauthorized {
+			bad = append(bad, fmt.Sprintf(
+				"%s (gọi %s %s không token): status 401 — route public (@Public() bên NestJS: %s) không được gắn authn",
+				w.key(), w.method, path, public[w.key()]))
+		}
+	}
+	return bad, status
+}
+
 // stalePublic trả các mục của public mà router không còn route tương ứng.
 func stalePublic(walked []walkedRoute, public map[string]string) []string {
 	have := make(map[string]bool, len(walked))
@@ -363,6 +412,30 @@ func TestRouter_RouteKhongPublicTra401(t *testing.T) {
 	}
 }
 
+// Nửa kia của luật (b), spec §7.4: route trong publicRoutes gọi không token
+// thì KHÔNG được 401 — bọc nhầm Protected() quanh một route @Public() là
+// đổi hợp đồng HTTP (Nest trả 200, Go trả 401). Deps không hạ tầng: route
+// cần Postgres (tree) ra 500 do Pool nil, vẫn chứng minh được authn không
+// chặn trước (xem publicRoutesBi401). Mỗi mục publicRoutes đều phải được gọi.
+func TestRouter_RoutePublicKhongTra401(t *testing.T) {
+	d := testDeps()
+	mux := buildMux(d)
+	walked := walkRoutes(t, mux)
+
+	bad, status := publicRoutesBi401(walked, mux, buildRouter(d), publicRoutes)
+	for _, v := range bad {
+		t.Error(v)
+	}
+	for k := range publicRoutes {
+		code, goi := status[k]
+		if !goi {
+			t.Errorf("publicRoutes có %q nhưng test không gọi được route này", k)
+			continue
+		}
+		t.Logf("%s không token → %d", k, code)
+	}
+}
+
 // Luật (b) phải bắt được route không public mà không gắn authn — chạy trên
 // một router TỔNG HỢP, với authn.Verifier THẬT cho các route có bảo vệ.
 func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
@@ -390,6 +463,35 @@ func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 	assertViolations(t, stalePublic(walked, public), []string{
 		`"GET /api/v1/ghost"`,
 	})
+}
+
+// Nửa "public không được 401" phải bắt được route @Public() bị bọc nhầm authn
+// — router TỔNG HỢP, Verifier THẬT.
+func TestRouter_RoutePublicKhongTra401_BatDuocRoutePublicGanAuthn(t *testing.T) {
+	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil).Middleware()
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	loi := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+
+	mux := chi.NewRouter()
+	mux.Get("/api/v1/health/live", ok)                 // public, đúng
+	mux.Get("/api/v1/categories/tree", loi)            // public, thiếu hạ tầng → 500: vẫn hợp lệ
+	mux.With(guard).Get("/api/v1/categories/{id}", ok) // public nhưng gắn authn → phải bị bắt
+	mux.With(guard).Get("/api/v1/cart", ok)            // không public → ngoài phạm vi nửa này
+
+	public := map[string]string{
+		"GET /api/v1/health/live":     "tổng hợp",
+		"GET /api/v1/categories/tree": "tổng hợp",
+		"GET /api/v1/categories/{id}": "tổng hợp",
+	}
+	walked := walkRoutes(t, mux)
+
+	bad, status := publicRoutesBi401(walked, mux, mux, public)
+	assertViolations(t, bad, []string{
+		"GET /api/v1/categories/{id} (gọi GET /api/v1/categories/1 không token): status 401",
+	})
+	if len(status) != 3 || status["GET /api/v1/categories/tree"] != http.StatusInternalServerError {
+		t.Errorf("status = %v, muốn đủ 3 route public, tree = 500", status)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -520,6 +622,201 @@ func TestRouter_KhopGoldenNestJS_KhongCanHaTang(t *testing.T) {
 			}
 			soSanhHeaderGolden(t, rec, w.Header())
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// (d) StripSlashes + GetHead (spec SP1 §7.5). Golden NestJS cho HEAD và
+// path có "/" cuối CHƯA có (NestJS không chạy lúc viết test này) — các test
+// dưới đây khoá HÀNH VI GO; Task 17 chụp golden từng route và so thật.
+
+// depsKhongSanSang: Readiness đã lật ⇒ Ready() trả 503 ngay ở nhánh
+// short-circuit, không chạm Pool/Redis/MQ/ES (nil). Nhờ vậy /health và
+// /health/ready gọi được mà không cần hạ tầng.
+func depsKhongSanSang() routerDeps {
+	d := testDeps()
+	d.Readiness.MarkNotReady()
+	return d
+}
+
+func goiRouter(h http.Handler, method, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	return rec
+}
+
+// Express strict:false nhận MỘT dấu "/" cuối (router@2.2.0 layer.js:86-90,
+// path-to-regexp trailing: true). StripSlashes ở buildMux phải cho mọi route
+// health trả y hệt khi có "/" cuối: cùng status, cùng body, cùng Cache-Control.
+func TestRouter_GachCheoCuoi_GiongKhongGachCheo(t *testing.T) {
+	h := buildRouter(depsKhongSanSang())
+	for _, p := range []string{"/api/v1/health/live", "/api/v1/health/ready", "/api/v1/health"} {
+		t.Run(p, func(t *testing.T) {
+			goc := goiRouter(h, http.MethodGet, p)
+			if goc.Code == http.StatusNotFound {
+				t.Fatalf("GET %s = 404 — route phải tồn tại: %s", p, goc.Body.String())
+			}
+			coGach := goiRouter(h, http.MethodGet, p+"/")
+			if coGach.Code != goc.Code || coGach.Body.String() != goc.Body.String() {
+				t.Errorf("GET %s/ = %d %s\nGET %s  = %d %s", p, coGach.Code, coGach.Body.String(), p, goc.Code, goc.Body.String())
+			}
+			if a, b := coGach.Header().Get("Cache-Control"), goc.Header().Get("Cache-Control"); a != b {
+				t.Errorf("Cache-Control khác nhau: có / = %q, không / = %q", a, b)
+			}
+		})
+	}
+}
+
+// Express 5.2.1/router@2.2.0 so route trên pathname THÔ (không decode), có
+// hay không có "/" cuối cũng vậy: "/api/v1/health/%6Cive/" và
+// "/api/v1/health%2Flive/" ra 404 "Cannot GET <originalUrl>" (đã chạy
+// router@2.2.0 với strict:false). chi route trên RawPath khi có, nhưng
+// chimw.StripSlashes lại lấy r.URL.Path (ĐÃ decode) khi có "/" cuối — nên
+// chỉ riêng dạng có "/" cuối từng khớp /health/live và trả 200. Bản tự viết
+// ở middleware.StripSlashes giữ path thô. "/api/v1/health/live/" vẫn 200,
+// "//" vẫn 404.
+func TestRouter_GachCheoCuoi_SoTrenPathTho(t *testing.T) {
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/api/v1/health/%6Cive/", http.StatusNotFound},
+		{"/api/v1/health%2Flive/", http.StatusNotFound},
+		{"/api/v1/health/%6Cive", http.StatusNotFound},
+		{"/api/v1/health%2Flive", http.StatusNotFound},
+		{"//", http.StatusNotFound},
+		{"/api/v1/health/live/", http.StatusOK},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			if rec.Code != tc.code {
+				t.Fatalf("GET %s = %d %s, muốn %d", tc.path, rec.Code, rec.Body.String(), tc.code)
+			}
+			if tc.code != http.StatusNotFound {
+				return
+			}
+			want := `{"success":false,"data":null,"msg":"Cannot GET ` + tc.path + `"}`
+			if rec.Body.String() != want {
+				t.Errorf("GET %s body = %s\nmuốn %s", tc.path, rec.Body.String(), want)
+			}
+		})
+	}
+}
+
+// Hai dấu "/" cuối, hoặc "//" giữa path, KHÔNG khớp route ở Express
+// (đã chạy path-to-regexp của router@2.2.0 với sensitive:false, end:true,
+// trailing:true: "/api/v1/health/live//", "/api/v1//health/live",
+// "//api/v1/health/live" đều không khớp) ⇒ 404 "Cannot GET <originalUrl>".
+// Hành vi chi đo được: StripSlashes chỉ cắt đúng MỘT dấu, nên cả ba đều 404
+// với đúng envelope đó. Test này xanh cả TRƯỚC khi thêm StripSlashes — nó
+// chặn việc "chuẩn hoá quá tay" (RedirectSlashes, CleanPath) sau này.
+func TestRouter_HaiGachCheo_404(t *testing.T) {
+	h := buildRouter(testDeps())
+	for _, p := range []string{"/api/v1/health/live//", "/api/v1//health/live", "//api/v1/health/live"} {
+		t.Run(p, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, p)
+			want := `{"success":false,"data":null,"msg":"Cannot GET ` + p + `"}`
+			if rec.Code != http.StatusNotFound || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn 404 %s", p, rec.Code, rec.Body.String(), want)
+			}
+		})
+	}
+}
+
+// Express chạy handler GET cho HEAD (router@2.2.0 route.js:64-66,111-113);
+// chi thì không, và 405 bị ép thành 404 — lỗi SP0 "HEAD /health/* trả 404"
+// (khảo sát KS-R6). GetHead ở buildMux sửa điều đó. Đo qua server THẬT
+// (httptest.NewServer) vì chính net/http mới là thứ bỏ thân response của HEAD;
+// ResponseRecorder vẫn ghi thân.
+func TestRouter_HeadHealthLive_200ThanRong(t *testing.T) {
+	srv := httptest.NewServer(buildRouter(testDeps()))
+	defer srv.Close()
+	for _, p := range []string{"/api/v1/health/live", "/api/v1/health/live/"} {
+		t.Run(p, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodHead, srv.URL+p, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("HEAD %s = %d, muốn 200", p, resp.StatusCode)
+			}
+			if len(body) != 0 {
+				t.Errorf("HEAD %s có thân %q, muốn rỗng", p, body)
+			}
+			// Chạy ĐÚNG handler GET: có Cache-Control của @HealthCheck() và
+			// Content-Type JSON của envelope.
+			if got := resp.Header.Get("Cache-Control"); got != "no-cache, no-store, must-revalidate" {
+				t.Errorf("Cache-Control = %q — HEAD không chạy handler GET", got)
+			}
+			if got := resp.Header.Get("Content-Type"); got != "application/json; charset=utf-8" {
+				t.Errorf("Content-Type = %q", got)
+			}
+			t.Logf("HEAD %s: Content-Length=%q", p, resp.Header.Get("Content-Length"))
+		})
+	}
+}
+
+// redisDaDong: client trỏ vào cổng vừa đóng — Redis lỗi thật, không cần hạ
+// tầng. Limiter fail-open với ZCARD = 0.
+func redisDaDong(t *testing.T) *goredis.Client {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	rdb := goredis.NewClient(&goredis.Options{Addr: addr, MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
+	t.Cleanup(func() { _ = rdb.Close() })
+	return rdb
+}
+
+// guards() dựng Verifier và Limiter từ config + Redis của routerDeps. Nối dây
+// max/window kiểm KHÔNG cần hạ tầng: Redis đã đóng ⇒ fail-open với ZCARD = 0,
+// và RATE_LIMIT_MAX = 0 ⇒ 0 >= 0 ⇒ 429 (Nest cũng vậy với limit 0). Message
+// mang số giây từ RATE_LIMIT_WINDOW_MS = 1500 ⇒ "2 giây"; quên
+// *time.Millisecond thì ra "0 giây".
+func TestGuards_DungTuConfigVaRedisCuaDeps(t *testing.T) {
+	d := testDeps()
+	d.Cfg.JWTSecret = "test-secret"
+	d.Cfg.RateLimitMax = 0
+	d.Cfg.RateLimitWindowMS = 1500
+	d.Redis = redisDaDong(t)
+	g := guards(d)
+
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	rec := goiRouter(g.Protected()(ok), http.MethodGet, "/x")
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("Protected() không token = %d, muốn 401", rec.Code)
+	}
+	rec = goiRouter(g.Public()(ok), http.MethodGet, "/x")
+	want := `{"success":false,"data":null,"msg":"Quá nhiều request. Vui lòng thử lại sau 2 giây."}`
+	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != want {
+		t.Errorf("Public() = %d %s\nmuốn 429 %s", rec.Code, rec.Body.String(), want)
+	}
+}
+
+// Proxy không import internal/platform/mirror (luật 9: proxy không kéo gì của
+// api vào), nên tên header và độ dài tối thiểu của bí mật được khai HAI nơi.
+// cmd/api là nơi duy nhất import được cả hai (mirrorDuocImport ở
+// test/arch/policy_test.go) — khoá chúng bằng nhau ở đây. Lệch tên header là
+// Go không bao giờ nhận ra bản mirror: mọi request mirror ZADD như thật.
+func TestMirror_HangSoProxyTrungApi(t *testing.T) {
+	if proxy.MirrorHeader != mirror.Header {
+		t.Errorf("proxy.MirrorHeader = %q, mirror.Header = %q", proxy.MirrorHeader, mirror.Header)
+	}
+	if proxy.MinMirrorSecretLen != config.MinShadowMirrorSecretLen {
+		t.Errorf("proxy.MinMirrorSecretLen = %d, config.MinShadowMirrorSecretLen = %d",
+			proxy.MinMirrorSecretLen, config.MinShadowMirrorSecretLen)
 	}
 }
 

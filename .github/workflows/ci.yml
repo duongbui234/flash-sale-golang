@@ -86,7 +86,7 @@ jobs:
       # dump (awk đã bỏ dòng SET đó). pg_dump mặc định xếp hàm trước bảng (thân
       # `AS $$…$$` là chuỗi, không tạo dependency); thiếu option này, một hàm
       # LANGUAGE sql đọc bảng làm việc nạp đỏ dù dump đúng.
-      # test/integration/schema_snapshot_test.go (napSchema) nạp y hệt vậy.
+      # test/testdb (NapSchema, dùng ở test/integration và golden-fixture) nạp y hệt vậy.
       - name: Nạp db/schema.sql vào Postgres của job
         run: |
           docker exec -i -e PGOPTIONS='-c check_function_bodies=off' \
@@ -102,11 +102,13 @@ jobs:
       # NestJS ĐANG CHẠY (login thật rồi bắt Go verify token đó), thứ CI
       # không có. Test đó tự skip và tự in ra nó đã không kiểm gì.
       #
-      # `make test-int` = go test ./internal/... ./test/integration/... -v -count=1.
+      # `make test-int` = go test ./internal/... ./cmd/... ./test/integration/... -v -count=1.
       # ./internal/... vì store_integration_test.go nằm cạnh module (ADR-004).
+      # ./cmd/... vì golden kèm fixture (cmd/api/golden_fixture_test.go, spec
+      # SP1 §10.1) replay router THẬT trên DB trắng + fixture, Redis thật.
       # KHÔNG ./...: test/contract t.Fatal khi thiếu GO_UPSTREAM (cần server
       # Go đang chạy), job này không dựng — và spike/ giờ là module riêng.
-      - name: make test-int (./internal/... ./test/integration/...)
+      - name: make test-int (./internal/... ./cmd/... ./test/integration/...)
         run: make test-int
         env:
           DATABASE_URL: postgresql://root:password@localhost:5432/flashsale
@@ -119,6 +121,9 @@ jobs:
           RABBITMQ_USER: guest
           RABBITMQ_PASS: guest
           ELASTICSEARCH_NODE: http://localhost:9200
+          # Giá trị test KHÔNG bí mật, chỉ cần >= 32 byte để config.Load qua
+          # (spec SP1 §4.2 ý 4). Không dùng ở môi trường thật nào.
+          SHADOW_MIRROR_SECRET: ci-shadow-mirror-secret-not-a-real-one-0123456789
 
   schema-drift:
     # Đây là cơ chế biến "Prisma đổi schema" từ lỗi runtime thành lỗi build.

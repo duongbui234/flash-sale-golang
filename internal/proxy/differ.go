@@ -9,7 +9,44 @@ import (
 	"net/http"
 	"sort"
 	"sync"
+	"time"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 )
+
+// Result là MỘT dòng của test/shadow/results.jsonl: kết quả so một cặp
+// response Nest/Go (spec §6.1). Differ ghi mọi cặp, kể cả cặp khớp, để báo
+// cáo (test/shadow/report) đếm được số cặp đã so theo từng rule.
+type Result struct {
+	TS            string   `json:"ts"`            // UTC, dạng 2006-01-02T15:04:05.000Z (lấy từ platform/clock)
+	Rule          string   `json:"rule"`          // mẫu rule routes.yaml đã khớp (Rule.Match)
+	Method        string   `json:"method"`        // method của request
+	URI           string   `json:"uri"`           // path + query như request gửi tới
+	CorrelationID string   `json:"correlationId"` // X-Correlation-ID dùng chung cho Nest và bản mirror (P3)
+	NestStatus    int      `json:"nestStatus"`    // status Nest trả (cũng là status client nhận)
+	GoStatus      int      `json:"goStatus"`      // status Go trả; 0 khi outcome là go_error hay skip_nest_error (không có response Go)
+	Outcome       string   `json:"outcome"`       // một trong các hằng Outcome* (spec §6.2)
+	Diffs         []string `json:"diffs"`         // các đường lệch; với go_error/skip_nest_error là thông điệp lỗi; luôn là mảng, không null
+}
+
+// Giá trị của Result.Outcome — spec §6.2.
+const (
+	OutcomeMatch        = "match"
+	OutcomeDiff         = "diff"
+	OutcomeDiffVolatile = "diff_volatile" // 1b mới dùng; khai sẵn cho report
+	OutcomeSkip429      = "skip_429"
+	OutcomeSkip304      = "skip_304"
+	OutcomeGoError      = "go_error"
+	// OutcomeSkipNestError: leg Nest lỗi (ErrorHandler của reverse proxy
+	// phía Nest chạy — client huỷ, Nest sập, từ chối kết nối). Không có
+	// response Nest để so nên proxy KHÔNG mirror; report không tính dòng này
+	// vào ngưỡng (spec §6.2, §6.3).
+	OutcomeSkipNestError = "skip_nest_error"
+)
+
+// tsLayout: mili giây và hậu tố "Z", cùng dạng Date.prototype.toISOString()
+// của JS. Chỉ đúng khi thời điểm đã ở UTC (Compare gọi .UTC() trước).
+const tsLayout = "2006-01-02T15:04:05.000Z"
 
 // JSONDiffer so response NestJS với response Go: CÓ CẤU TRÚC ở tầng object,
 // TUYỆT ĐỐI ở giá trị lá (spec §6.3). Không so byte — thứ tự key hai bên khác
@@ -84,6 +121,7 @@ type JSONDiffer struct {
 	mu     sync.Mutex
 	out    io.Writer
 	ignore map[string]bool
+	now    func() time.Time // clock.NowUTC; test thay bằng đồng hồ cố định
 }
 
 // NewDiffer nhận danh sách đường JSON bỏ qua, dạng "data.serverTime".
@@ -94,13 +132,83 @@ func NewDiffer(out io.Writer, ignore []string) *JSONDiffer {
 	for _, p := range ignore {
 		m[p] = true
 	}
-	return &JSONDiffer{out: out, ignore: m}
+	return &JSONDiffer{out: out, ignore: m, now: clock.NowUTC}
 }
 
-// Compare cài Differ. Ghi một dòng JSON (JSON Lines) ra out cho mỗi request
-// có ít nhất một diff; im lặng hoàn toàn (không ghi gì) khi hai bên khớp —
-// một diff log rỗng có nghĩa là "đã kiểm và khớp", không phải "chưa kiểm".
-func (d *JSONDiffer) Compare(req *http.Request, nest, goResp *Captured) {
+// Compare cài Differ. Ghi ĐÚNG MỘT dòng Result (JSON Lines) ra out cho MỖI
+// cặp, kể cả cặp khớp: một file kết quả không có dòng nào nghĩa là "chưa so
+// cặp nào", không phải "đã so và khớp". rule là mẫu của rule routes.yaml đã
+// khớp (xem Differ). goResp nil khi leg Nest lỗi (nest.Err khác nil): proxy
+// không mirror, dòng ghi ra là skip_nest_error với goStatus 0.
+func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captured) {
+	if goResp == nil {
+		goResp = &Captured{}
+	}
+	res := Result{
+		TS:            d.now().UTC().Format(tsLayout),
+		Rule:          rule,
+		Method:        req.Method,
+		URI:           req.URL.RequestURI(),
+		CorrelationID: req.Header.Get(correlationHeader),
+		NestStatus:    nest.Status,
+		GoStatus:      goResp.Status,
+	}
+	res.Outcome, res.Diffs = d.phanLoai(nest, goResp)
+
+	line, err := json.Marshal(res)
+	if err != nil {
+		// Không thể xảy ra với Result (chỉ string/int/[]string), nhưng nếu
+		// có thì ghi một dòng lỗi thay vì im lặng nuốt: báo cáo sẽ từ chối
+		// dòng này (không có outcome hợp lệ) và báo to.
+		line = []byte(fmt.Sprintf(`{"rule":%q,"method":%q,"uri":%q,"error":"marshal result: %s"}`,
+			rule, req.Method, req.URL.RequestURI(), err))
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, _ = d.out.Write(append(line, '\n'))
+}
+
+// phanLoai áp luật phân loại của spec §6.2, xét theo thứ tự, luật đầu tiên
+// đúng thì thắng. Diffs trả về luôn khác nil (JSON "[]" chứ không "null").
+//
+//  0. Leg Nest lỗi (nest.Err: ErrorHandler của reverse proxy phía Nest chạy —
+//     client huỷ, Nest sập, từ chối kết nối) → skip_nest_error; diffs mang
+//     thông điệp lỗi. Xét TRƯỚC go_error: không có response Nest thì proxy
+//     không mirror, không có gì để so và không được đổ lỗi cho Go. Report
+//     không tính dòng này vào ngưỡng.
+//  1. Mirror lỗi (Captured.Err: ErrorHandler của reverse proxy phía Go chạy,
+//     hoặc hết mirrorTimeout) → go_error; diffs mang thông điệp lỗi. Chỉ xảy
+//     ra khi leg Nest thành công.
+//  2. Nest hoặc Go trả 429 → skip_429: request mirror không qua rate limit
+//     (S3), nên cặp này không so được.
+//  3. Nest trả 304 → skip_304: lưới an toàn, vì proxy đã gỡ header điều kiện
+//     (P4).
+//  4. Không có diff → match.
+//  5. (từ lát 1b) mọi đường diff thuộc danh sách volatile của rule →
+//     diff_volatile. Lát 1a chưa có danh sách này nên không bao giờ ra.
+//  6. Còn lại → diff.
+func (d *JSONDiffer) phanLoai(nest, goResp *Captured) (string, []string) {
+	switch {
+	case nest.Err != nil:
+		return OutcomeSkipNestError, []string{"nest: " + nest.Err.Error()}
+	case goResp.Err != nil:
+		return OutcomeGoError, []string{"go: " + goResp.Err.Error()}
+	case nest.Status == http.StatusTooManyRequests || goResp.Status == http.StatusTooManyRequests:
+		return OutcomeSkip429, []string{}
+	case nest.Status == http.StatusNotModified:
+		return OutcomeSkip304, []string{}
+	}
+	diffs := d.soSanh(nest, goResp)
+	if len(diffs) == 0 {
+		return OutcomeMatch, []string{}
+	}
+	return OutcomeDiff, diffs
+}
+
+// soSanh so status và thân của một cặp, trả các đường lệch đã sắp xếp (nil
+// khi khớp).
+func (d *JSONDiffer) soSanh(nest, goResp *Captured) []string {
 	var diffs []string
 
 	// Judgement call 1: báo CHUNG với body, không short-circuit — xem doc
@@ -128,28 +236,8 @@ func (d *JSONDiffer) Compare(req *http.Request, nest, goResp *Captured) {
 		diffs = append(diffs, d.walk("", nv, gv)...)
 	}
 
-	if len(diffs) == 0 {
-		return
-	}
 	sort.Strings(diffs)
-
-	rec := map[string]any{
-		"method": req.Method,
-		"path":   req.URL.RequestURI(),
-		"diffs":  diffs,
-	}
-	line, err := json.Marshal(rec)
-	if err != nil {
-		// Không thể xảy ra với các kiểu dữ liệu ở trên (string/[]string),
-		// nhưng nếu có, đừng để một lỗi marshal làm mất luôn dòng log —
-		// ghi một dòng lỗi thay vì im lặng nuốt.
-		line = []byte(fmt.Sprintf(`{"method":%q,"path":%q,"error":"marshal diff record: %s"}`,
-			req.Method, req.URL.RequestURI(), err))
-	}
-
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, _ = d.out.Write(append(line, '\n'))
+	return diffs
 }
 
 // decodeJSON parse data thành any, GIỮ NGUYÊN literal số gốc trên wire

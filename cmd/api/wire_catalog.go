@@ -1,0 +1,19 @@
+// cmd/api/wire_catalog.go
+//
+// Wiring của context catalog (ADR-004 §5: "cmd/api/wire_<ctx>.go"). cmd/api
+// không import được internal/catalog/internal/catalogdb (luật internal/ của
+// compiler), nên chỉ truyền pool; module tự dựng Queries (spec SP1 §9.2).
+package main
+
+import (
+	"github.com/go-chi/chi/v5"
+
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/category"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+)
+
+// mountCatalog gắn các module của catalog vào r (đã ở dưới /api/v1). g là bộ
+// guard dùng chung do buildMux dựng một lần (guards(d)).
+func mountCatalog(r chi.Router, d routerDeps, g guard.Set) {
+	category.New(category.Deps{DB: d.Pool, Guards: g}).Mount(r)
+}

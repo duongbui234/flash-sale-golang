@@ -3,30 +3,69 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
-// Differ nhận cặp response Nest/Go của cùng một request để so sánh. Cài đặt
-// thật ở Task 21 — ở task này diff luôn là nil (xem cmd/shadowproxy), nên
-// mọi lời gọi p.diff.Compare phải qua nil-check trước.
+// MirrorHeader là header đánh dấu bản mirror, giá trị là bí mật dùng chung
+// với Go (SHADOW_MIRROR_SECRET) — spec §4.2. Trùng tên với mirror.Header của
+// Go nhưng package proxy KHÔNG import internal/platform/mirror (luật 9: proxy
+// không kéo gì của Go vào); cmd/api/router_test.go khoá hai hằng này bằng
+// nhau.
+const MirrorHeader = "X-Shadow-Mirror"
+
+// MinMirrorSecretLen là độ dài tối thiểu (byte) của bí mật dấu mirror —
+// spec §4.2 mục 4, cùng ngưỡng với config của cmd/api.
+const MinMirrorSecretLen = 32
+
+// correlationHeader là header correlation mà cả hai backend đọc nếu có
+// (Nest: correlation-id.middleware.ts:10; Go: middleware.CorrelationID).
+const correlationHeader = "X-Correlation-ID"
+
+// conditionalHeaders là hai header quyết định req.fresh của Express, tức là
+// quyết định Nest trả 304 thay cho thân đầy đủ — spec §5 P4.
+var conditionalHeaders = []string{"If-None-Match", "If-Modified-Since"}
+
+// Differ nhận cặp response Nest/Go của cùng một request để so sánh. rule là
+// mẫu của rule routes.yaml đã khớp (Rule.Match, vd "GET /api/v1/products/{id}")
+// để thống kê theo route, không theo URL cụ thể (spec §5 P6). diff của Proxy
+// có thể là nil, nên mọi lời gọi p.diff.Compare phải qua nil-check trước.
+//
+// goResp là nil khi và chỉ khi nest.Err khác nil: leg Nest lỗi thì proxy
+// không mirror (không có response Nest để so), chỉ báo để differ ghi một dòng
+// skip_nest_error.
 type Differ interface {
-	Compare(req *http.Request, nest, goResp *Captured)
+	Compare(rule string, req *http.Request, nest, goResp *Captured)
 }
 
 // Captured là bản chụp một response upstream (status/header/body) để đưa
 // cho Differ so sánh — không phải *http.Response thật, vì response thật đã
 // bị httptest.ResponseRecorder tiêu thụ vào bộ nhớ.
+//
+// Phía Go: Err khác nil (và Status/Header/Body rỗng) khi bản mirror sang Go
+// không có response dùng được: ErrorHandler của reverse proxy phía Go chạy
+// (Go chết, từ chối kết nối, hết mirrorTimeout trước khi có header), hoặc
+// hết mirrorTimeout khi đang nhận thân.
+//
+// Phía Nest: Err khác nil khi ErrorHandler của reverse proxy phía Nest chạy
+// (client huỷ, Nest sập, từ chối kết nối). Status khi đó là 502 mà client
+// nhận, thân rỗng. Không có bản mirror nào đi kèm (goResp nil).
 type Captured struct {
 	Status int
 	Header http.Header
 	Body   []byte
+	Err    error
 }
 
 // maxMirrorBodyBytes chặn trên kích thước body được buffer vào RAM để bắn
@@ -52,17 +91,24 @@ type Captured struct {
 // mà hỏng.
 const maxMirrorBodyBytes = 1 << 20 // 1MiB
 
-// mirrorTimeout giới hạn thời gian goroutine mirror chờ Go trả lời — mirror
-// không có client thật đang chờ, nhưng vẫn cần một trần để một Go service
-// treo không làm rò rỉ goroutine vô thời hạn.
-const mirrorTimeout = 10 * time.Second
+// defaultMirrorTimeout giới hạn thời gian goroutine mirror chờ Go trả lời —
+// mirror không có client thật đang chờ, nhưng vẫn cần một trần để một Go
+// service treo không làm rò rỉ goroutine vô thời hạn. Hết trần thì cặp đó
+// là go_error (spec §6.2). New đặt Proxy.mirrorTimeout bằng giá trị này;
+// test trong package rút ngắn nó.
+const defaultMirrorTimeout = 10 * time.Second
 
 type Proxy struct {
-	table  *Table
-	nest   *httputil.ReverseProxy
-	goRP   *httputil.ReverseProxy
-	diff   Differ
-	logger *slog.Logger
+	table *Table
+	nest  *httputil.ReverseProxy
+	goRP  *httputil.ReverseProxy
+	// mirrorRP chỉ phục vụ bản mirror ở mode shadow: cùng đích với goRP
+	// nhưng Rewrite gắn MirrorHeader = bí mật (spec §4.2 mục 3).
+	mirrorRP *httputil.ReverseProxy
+	diff     Differ
+	logger   *slog.Logger
+
+	mirrorTimeout time.Duration
 
 	// wg đếm các goroutine mirror còn đang chạy nền. Shutdown dùng nó để
 	// cho mirror một cơ hội chạy xong thay vì bị giết ngang khi tiến trình
@@ -70,9 +116,17 @@ type Proxy struct {
 	wg sync.WaitGroup
 }
 
-// New dựng Proxy. diff có thể là nil (chưa cài Differ — Task 21); mọi
-// đường gọi p.diff.Compare bên dưới đều nil-check trước.
-func New(table *Table, nestURL, goURL string, diff Differ, logger *slog.Logger) (*Proxy, error) {
+// New dựng Proxy. mirrorSecret là bí mật dấu mirror (SHADOW_MIRROR_SECRET),
+// bắt buộc dài tối thiểu MinMirrorSecretLen byte: thiếu thì không dựng,
+// giống cmd/api không boot khi thiếu (spec §4.2 mục 4). Thông báo lỗi chỉ
+// nêu độ dài, không bao giờ nêu giá trị.
+//
+// diff có thể là nil (chưa cài Differ); mọi đường gọi p.diff.Compare bên
+// dưới đều nil-check trước.
+func New(table *Table, nestURL, goURL, mirrorSecret string, diff Differ, logger *slog.Logger) (*Proxy, error) {
+	if len(mirrorSecret) < MinMirrorSecretLen {
+		return nil, fmt.Errorf("bí mật dấu mirror dài %d byte, cần tối thiểu %d", len(mirrorSecret), MinMirrorSecretLen)
+	}
 	n, err := url.Parse(nestURL)
 	if err != nil {
 		return nil, err
@@ -81,29 +135,137 @@ func New(table *Table, nestURL, goURL string, diff Differ, logger *slog.Logger) 
 	if err != nil {
 		return nil, err
 	}
+	mirrorRP := newReverseProxy(g, mirrorSecret)
+	mirrorRP.ErrorHandler = ghiLoiMirror
+	// httputil tự log (qua ErrorLog, mặc định là log chuẩn ra stderr) các lỗi
+	// không đi qua ErrorHandler: "read error during body copy", "suppressing
+	// panic for copyResponse error in test"… Với bản mirror, goiMirror đã log
+	// bằng slog và dòng go_error của differ mang lỗi — không in lặp ra stderr.
+	mirrorRP.ErrorLog = log.New(io.Discard, "", 0)
+	nestRP := newReverseProxy(n, "")
+	nestRP.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		ghiLoiNest(logger, w, r, err)
+	}
 	return &Proxy{
-		table:  table,
-		nest:   httputil.NewSingleHostReverseProxy(n),
-		goRP:   httputil.NewSingleHostReverseProxy(g),
-		diff:   diff,
-		logger: logger,
+		table:         table,
+		nest:          nestRP,
+		goRP:          newReverseProxy(g, ""),
+		mirrorRP:      mirrorRP,
+		diff:          diff,
+		logger:        logger,
+		mirrorTimeout: defaultMirrorTimeout,
 	}, nil
 }
 
+// loiMirror giữ lỗi của MỘT lần gọi mirror. mirrorRP dùng chung cho mọi
+// request, nên lỗi đi theo context của chính lần gọi đó (khoá loiMirrorKey)
+// chứ không qua field của Proxy. Chỉ goroutine đang gọi mirrorRP.ServeHTTP
+// đọc và ghi nó, nên không cần khoá.
+type loiMirror struct{ err error }
+
+type loiMirrorKey struct{}
+
+// ghiLoiMirror là ErrorHandler của mirrorRP: ghi lỗi vào loiMirror của lần
+// gọi để goiMirror đưa vào Captured.Err. Không log ở đây: goiMirror log một
+// lần, và dòng go_error của differ đã mang thông điệp lỗi.
+func ghiLoiMirror(w http.ResponseWriter, r *http.Request, err error) {
+	if l, ok := r.Context().Value(loiMirrorKey{}).(*loiMirror); ok {
+		l.err = err
+	}
+	w.WriteHeader(http.StatusBadGateway)
+}
+
+// loiNestKey là khoá context mang *loiMirror cho leg Nest của nhánh shadow.
+// Chỉ serveShadow gắn nó; ở mode nest thường không có khoá, ErrorHandler chỉ
+// log và trả 502.
+type loiNestKey struct{}
+
+// ghiLoiNest là ErrorHandler của reverse proxy phía Nest. Client nhận y như
+// ErrorHandler mặc định của httputil (502 thân rỗng); lỗi được log bằng slog
+// thay cho "http: proxy error" của log chuẩn. Ở nhánh shadow, lỗi còn được
+// ghi vào context của lần gọi để serveShadow biết leg Nest lỗi — khi đó KHÔNG
+// mirror và differ ghi skip_nest_error (spec §6.2), không đổ lỗi cho Go.
+func ghiLoiNest(logger *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
+	if l, ok := r.Context().Value(loiNestKey{}).(*loiMirror); ok {
+		l.err = err
+	}
+	logger.Warn("proxy sang Nest lỗi",
+		slog.String("method", r.Method), slog.String("path", r.URL.Path),
+		slog.String("error", err.Error()))
+	w.WriteHeader(http.StatusBadGateway)
+}
+
+// forwardedHeaders là bốn header chuyển tiếp mà ReverseProxy (chế độ
+// Rewrite) xoá khỏi request đi ra TRƯỚC khi gọi Rewrite (go doc
+// httputil.ReverseProxy, Go 1.25).
+var forwardedHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"}
+
+// newReverseProxy là hàm dựng CHUNG cho mọi reverse proxy của Proxy: Nest,
+// Go, và bản mirror (bản mirror đi qua reverse proxy phía Go) — spec §5 P1.
+//
+// Proxy đứng sau ingress và phải TRONG SUỐT (S8): Go lấy IP client là phần
+// tử PHẢI NHẤT của X-Forwarded-For, nên proxy không được nối IP của chính
+// nó vào như Director mặc định vẫn làm. Rewrite không nối gì, nhưng trước
+// khi gọi Rewrite, net/http xoá forwardedHeaders và xoá các tham số query
+// không parse được (vd chứa ";"), còn SetURL đổi Host sang host của target.
+// Vì vậy phải chép lại cả ba thứ từ pr.In, nguyên văn:
+//   - Host gốc (như NewSingleHostReverseProxy);
+//   - chuỗi query gốc, kể cả phần Go không parse được mà Express thì có;
+//   - từng dòng của mỗi header chuyển tiếp, đúng thứ tự, không gộp.
+//
+// slices.Clone: Rewrite không được sửa pr.In, nên Out không dùng chung mảng
+// giá trị với In.
+//
+// CỐ Ý (S8): header chuyển tiếp được chép lại từ pr.In KỂ CẢ KHI client ghi
+// chúng trong Connection (vd `Connection: X-Forwarded-For`). net/http đã xoá
+// header hop-by-hop khỏi pr.Out, nhưng pr.In vẫn còn, nên bản chép lại sống
+// sót — khác chế độ Director (ở đó removeHopByHopHeaders xoá XFF gốc, rồi
+// XFF chỉ còn IP của peer, tức RemoteAddr). Proxy phải trong suốt với XFF mà
+// ingress đặt: Go và Nest cùng lấy
+// phần tử phải nhất, và XFF là thứ ingress kiểm soát, không phải client. Đừng
+// "sửa" bằng cách lọc theo Connection mà không xét lại S8.
+//
+// Dấu mirror (spec §4.2 mục 2–3, §5 P2) cũng xử lý ở đây, tại bước CUỐI
+// trước khi request rời proxy, nên không đường đi nào (kể cả nhánh shadow rơi
+// về Nest) quên được: MirrorHeader client tự gửi LUÔN bị xoá, ở mọi reverse
+// proxy; chỉ reverse proxy của bản mirror (mirrorSecret khác rỗng) gắn lại
+// header với giá trị là bí mật.
+func newReverseProxy(target *url.URL, mirrorSecret string) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = pr.In.Host
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+			for _, h := range forwardedHeaders {
+				if v, ok := pr.In.Header[h]; ok {
+					pr.Out.Header[h] = slices.Clone(v)
+				}
+			}
+			pr.Out.Header.Del(MirrorHeader)
+			if mirrorSecret != "" {
+				pr.Out.Header.Set(MirrorHeader, mirrorSecret)
+			}
+		},
+	}
+}
+
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch p.table.Mode(r.Method, r.URL.Path) {
+	rule := p.table.Match(r.Method, r.URL.Path)
+	switch rule.Mode {
 	case ModeGo:
 		p.goRP.ServeHTTP(w, r)
 
 	case ModeShadow:
-		p.serveShadow(w, r)
+		p.serveShadow(w, r, rule.Match)
 
 	default: // ModeNest và bất kỳ giá trị lạ nào khác — an toàn về phía Nest
 		p.nest.ServeHTTP(w, r)
 	}
 }
 
-func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
+// serveShadow phục vụ request từ Nest và mirror sang Go; rule là mẫu của
+// rule đã khớp, chuyển nguyên cho Differ.
+func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule string) {
 	// CHỐT AN TOÀN CỨNG: chỉ mirror phương thức idempotent. Mirror một
 	// mutation nghĩa là chạy nó hai lần — hai order, hai lần trừ kho, hai
 	// outbox row (spec §6.2). Đây là kiểm tra bằng CODE, không phải bằng
@@ -159,13 +321,32 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Từ đây request CHẮC CHẮN được mirror. Làm việc trên bản sao của r
+	// (handler không sửa request nhận vào), và chuẩn bị nó TRƯỚC khi clone
+	// bản mirror, để Nest và Go nhận cùng một request:
+	//   - P3: chưa có X-Correlation-ID thì sinh "req-<uuid>" (cùng định dạng
+	//     hai backend tự sinh), để dòng kết quả của differ nối được với log
+	//     của cả hai phía;
+	//   - P4: gỡ If-None-Match / If-Modified-Since, để Nest không trả 304
+	//     (Go không phát ETag — S5). Cái giá: trong lúc route đang shadow,
+	//     trình duyệt nhận 200 đủ thân thay cho 304 (ID-007).
+	// Cả hai chỉ áp dụng khi mirror: nhánh rơi về Nest ở trên giữ nguyên
+	// request như mode nest.
+	r = r.Clone(r.Context())
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if r.Header.Get(correlationHeader) == "" {
+		r.Header.Set(correlationHeader, "req-"+uuid.NewString())
+	}
+	for _, h := range conditionalHeaders {
+		r.Header.Del(h)
+	}
+
 	// Bản sao cho Go chạy nền; client KHÔNG BAO GIỜ thấy response này —
-	// nó chỉ tồn tại để Differ so sánh (Task 21).
+	// nó chỉ tồn tại để Differ so sánh.
 	mirror := r.Clone(context.WithoutCancel(r.Context()))
 	mirror.Body = io.NopCloser(bytes.NewReader(body))
 	mirror.RequestURI = ""
 
-	r.Body = io.NopCloser(bytes.NewReader(body))
 	// GIỚI HẠN ĐÃ BIẾT, CHƯA SỬA (sẽ cắn ở SP6 — realtime/Engine.IO):
 	// httptest.ResponseRecorder KHÔNG triển khai http.Hijacker (và cũng
 	// không Flusher theo nghĩa streaming tới client). Chế độ shadow vì thế
@@ -177,10 +358,24 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 	// "nest" (không shadow) theo routes.yaml, nên chưa có gì hỏng. SP6 nếu
 	// muốn shadow chúng thì phải thay recorder này bằng một ResponseWriter
 	// vừa ghi thẳng ra w vừa tee sang buffer, và tự forward Hijack/Flush.
+	var loiN loiMirror
 	nestRec := httptest.NewRecorder()
-	p.nest.ServeHTTP(nestRec, r)
+	p.nest.ServeHTTP(nestRec, r.WithContext(context.WithValue(r.Context(), loiNestKey{}, &loiN)))
 
 	copyTo(w, nestRec)
+
+	// Leg Nest lỗi (client huỷ, Nest sập, từ chối kết nối): không có response
+	// Nest để so, nên KHÔNG mirror — một cặp nest=502/go=200 sẽ thành "diff"
+	// đổ cho Go và làm trượt cổng cắt route. Differ ghi skip_nest_error, report
+	// không tính (spec §6.2).
+	if loiN.err != nil {
+		if p.diff != nil {
+			p.diff.Compare(rule, r,
+				&Captured{Status: nestRec.Code, Header: nestRec.Header().Clone(), Body: nestRec.Body.Bytes(), Err: loiN.err},
+				nil)
+		}
+		return
+	}
 
 	p.wg.Add(1)
 	go func() {
@@ -190,16 +385,42 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 				p.logger.Error("mirror panic", slog.Any("error", rec))
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), mirrorTimeout)
-		defer cancel()
-		goRec := httptest.NewRecorder()
-		p.goRP.ServeHTTP(goRec, mirror.WithContext(ctx))
+		goResp := p.goiMirror(mirror)
+		if goResp.Err != nil {
+			p.logger.Warn("mirror sang Go lỗi",
+				slog.String("rule", rule), slog.String("path", mirror.URL.Path),
+				slog.String("error", goResp.Err.Error()))
+		}
 		if p.diff != nil {
-			p.diff.Compare(mirror,
+			p.diff.Compare(rule, mirror,
 				&Captured{Status: nestRec.Code, Header: nestRec.Header().Clone(), Body: nestRec.Body.Bytes()},
-				&Captured{Status: goRec.Code, Header: goRec.Header().Clone(), Body: goRec.Body.Bytes()})
+				goResp)
 		}
 	}()
+}
+
+// goiMirror gửi bản mirror sang Go, trần thời gian p.mirrorTimeout, và chụp
+// response. Captured.Err khác nil (không status, không thân) khi:
+//   - ErrorHandler của mirrorRP chạy: Go chết, từ chối kết nối, hoặc hết giờ
+//     trước khi Go trả header;
+//   - hết giờ khi đang nhận thân: ReverseProxy KHÔNG gọi ErrorHandler cho
+//     lỗi lúc chép thân, chỉ dừng chép, nên recorder giữ status 200 và một
+//     thân cụt. Không bắt ca này thì cặp đó thành "diff" (JSON hỏng) thay
+//     cho go_error.
+func (p *Proxy) goiMirror(mirror *http.Request) *Captured {
+	var loi loiMirror
+	ctx, cancel := context.WithTimeout(
+		context.WithValue(context.Background(), loiMirrorKey{}, &loi), p.mirrorTimeout)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	p.mirrorRP.ServeHTTP(rec, mirror.WithContext(ctx))
+	if loi.err == nil && ctx.Err() != nil {
+		loi.err = fmt.Errorf("hết %s khi đang nhận thân response của Go: %w", p.mirrorTimeout, ctx.Err())
+	}
+	if loi.err != nil {
+		return &Captured{Err: loi.err}
+	}
+	return &Captured{Status: rec.Code, Header: rec.Header().Clone(), Body: rec.Body.Bytes()}
 }
 
 // Shutdown chờ (bounded bởi ctx) các goroutine mirror đang bay dở kết thúc.
@@ -207,11 +428,10 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 // xong trước khi goroutine mirror được spawn — nên bị giết ngang lúc tiến
 // trình thoát không làm hỏng bất kỳ request nào đang phục vụ. Lý do vẫn nên
 // gọi Shutdown: (1) một Go service treo trong mirrorTimeout không nên kéo
-// dài quá trình tắt máy vô thời hạn — ctx ở đây chặn trên; (2) từ Task 21
-// trở đi, Differ nhiều khả năng ghi kết quả so sánh xuống đĩa/log — cho
-// mirror một cơ hội chạy xong thay vì bị cắt ngang giữa chừng giúp không
-// mất/không làm hỏng dữ liệu so sánh đó, dù ở Task 19 này (diff == nil)
-// chưa có gì để mất.
+// dài quá trình tắt máy vô thời hạn — ctx ở đây chặn trên; (2) Differ ghi
+// mỗi cặp một dòng vào test/shadow/results.jsonl — cho mirror một cơ hội
+// chạy xong thay vì bị cắt ngang giữa chừng giúp không mất dòng kết quả của
+// những cặp đang bay.
 func (p *Proxy) Shutdown(ctx context.Context) {
 	done := make(chan struct{})
 	go func() {
