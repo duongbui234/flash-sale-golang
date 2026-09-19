@@ -1,0 +1,222 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ddevtk/flash-sale-golang/internal/proxy"
+)
+
+const (
+	ruleTree = "GET /api/v1/categories/tree"
+	ruleShop = "GET /api/v1/shops/{id}"
+)
+
+// dong dựng một dòng results.jsonl đúng dạng differ ghi.
+func dong(t *testing.T, ts, rule, outcome string) string {
+	t.Helper()
+	b, err := json.Marshal(proxy.Result{
+		TS: ts, Rule: rule, Method: "GET", URI: "/x", CorrelationID: "req-1",
+		NestStatus: 200, GoStatus: 200, Outcome: outcome, Diffs: []string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// lap trả n bản sao của một dòng.
+func lap(n int, line string) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = line
+	}
+	return out
+}
+
+func noiDong(lines ...[]string) string {
+	var all []string
+	for _, l := range lines {
+		all = append(all, l...)
+	}
+	return strings.Join(all, "\n") + "\n"
+}
+
+// TestReport_Tally_DemTheoRuleVaOutcome: mỗi dòng cộng vào đúng rule và
+// đúng cột outcome; tổng là số dòng của rule; dòng trống bị bỏ qua.
+func TestReport_Tally_DemTheoRuleVaOutcome(t *testing.T) {
+	ts := "2026-09-20T03:04:05.123Z"
+	in := noiDong(
+		lap(3, dong(t, ts, ruleTree, proxy.OutcomeMatch)),
+		lap(1, dong(t, ts, ruleTree, proxy.OutcomeDiff)),
+		lap(1, dong(t, ts, ruleTree, proxy.OutcomeDiffVolatile)),
+		lap(2, dong(t, ts, ruleTree, proxy.OutcomeSkip429)),
+		lap(1, dong(t, ts, ruleTree, proxy.OutcomeSkip304)),
+		lap(1, dong(t, ts, ruleTree, proxy.OutcomeGoError)),
+		[]string{""},
+		lap(2, dong(t, ts, ruleShop, proxy.OutcomeMatch)),
+	)
+	got, err := tally(strings.NewReader(in), time.Time{})
+	if err != nil {
+		t.Fatalf("tally: %v", err)
+	}
+	want := map[string]*dem{
+		ruleTree: {Tong: 9, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, GoError: 1},
+		ruleShop: {Tong: 2, Match: 2},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("tally:\n nhận %s\n muốn %s", inDem(got), inDem(want))
+	}
+}
+
+// inDem in bảng đếm để báo lỗi dễ đọc (map giữ con trỏ, %v chỉ in địa chỉ).
+func inDem(m map[string]*dem) string {
+	var b strings.Builder
+	for k, v := range m {
+		fmt.Fprintf(&b, "%s: %+v; ", k, *v)
+	}
+	return b.String()
+}
+
+// TestReport_Tally_Since: -since chỉ đếm một phiên: dòng có ts TRƯỚC mốc bị
+// bỏ, dòng đúng mốc và sau mốc được đếm.
+func TestReport_Tally_Since(t *testing.T) {
+	in := noiDong([]string{
+		dong(t, "2026-09-20T02:59:59.999Z", ruleTree, proxy.OutcomeDiff),
+		dong(t, "2026-09-20T03:00:00.000Z", ruleTree, proxy.OutcomeMatch),
+		dong(t, "2026-09-20T04:00:00.000Z", ruleTree, proxy.OutcomeMatch),
+	})
+	since := time.Date(2026, 9, 20, 10, 0, 0, 0, time.FixedZone("ICT", 7*3600)) // = 03:00:00Z
+	got, err := tally(strings.NewReader(in), since)
+	if err != nil {
+		t.Fatalf("tally: %v", err)
+	}
+	if want := (dem{Tong: 2, Match: 2}); got[ruleTree] == nil || *got[ruleTree] != want {
+		t.Errorf("tally -since: nhận %+v, muốn %+v", got[ruleTree], want)
+	}
+}
+
+// TestReport_Tally_DongHong: dòng không đọc được là LỖI kèm số dòng, không
+// lặng lẽ bỏ qua: một dòng bị bỏ có thể chính là dòng diff.
+func TestReport_Tally_DongHong(t *testing.T) {
+	ok := dong(t, "2026-09-20T03:04:05.123Z", ruleTree, proxy.OutcomeMatch)
+	tests := []struct{ ten, line, want string }{
+		{"JSON hỏng", `{"ts":`, "dòng 2"},
+		{"outcome lạ", dong(t, "2026-09-20T03:04:05.123Z", ruleTree, "banana"), `outcome lạ "banana"`},
+		{"thiếu outcome", `{"ts":"2026-09-20T03:04:05.123Z","rule":"x","error":"marshal result"}`, `outcome lạ ""`},
+		{"ts hỏng", dong(t, "hôm qua", ruleTree, proxy.OutcomeMatch), `ts "hôm qua"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ten, func(t *testing.T) {
+			_, err := tally(strings.NewReader(ok+"\n"+tc.line+"\n"), time.Time{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, muốn lỗi chứa %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestReport_Render_BangMarkdown: bảng Markdown theo rule (sắp theo chữ),
+// đúng bảy cột số của spec §6.3.
+func TestReport_Render_BangMarkdown(t *testing.T) {
+	var buf bytes.Buffer
+	render(&buf, map[string]*dem{
+		ruleTree: {Tong: 9, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, GoError: 1},
+		ruleShop: {Tong: 2, Match: 2},
+	})
+	want := "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | go_error |\n" +
+		"|---|---:|---:|---:|---:|---:|---:|---:|\n" +
+		"| GET /api/v1/categories/tree | 9 | 3 | 1 | 1 | 2 | 1 | 1 |\n" +
+		"| GET /api/v1/shops/{id} | 2 | 2 | 0 | 0 | 0 | 0 | 0 |\n"
+	if buf.String() != want {
+		t.Errorf("render:\n nhận\n%s muốn\n%s", buf.String(), want)
+	}
+}
+
+// TestReport_Check: rule trong -require không đạt khi match < min, hoặc
+// diff + go_error > 0. diff_volatile và skip không làm trượt; rule không bắt
+// buộc có diff cũng không; rule bắt buộc vắng mặt là match 0.
+func TestReport_Check(t *testing.T) {
+	tests := []struct {
+		ten     string
+		d       map[string]*dem
+		require []string
+		want    []string
+	}{
+		{"đạt", map[string]*dem{ruleTree: {Tong: 210, Match: 200, DiffVolatile: 4, Skip429: 3, Skip304: 3}},
+			[]string{ruleTree}, nil},
+		{"thiếu match", map[string]*dem{ruleTree: {Tong: 199, Match: 199}},
+			[]string{ruleTree}, []string{`rule "GET /api/v1/categories/tree": match 199 < 200`}},
+		{"có diff", map[string]*dem{ruleTree: {Tong: 201, Match: 200, Diff: 1}},
+			[]string{ruleTree}, []string{`rule "GET /api/v1/categories/tree": diff + go_error = 1 > 0`}},
+		{"có go_error", map[string]*dem{ruleTree: {Tong: 202, Match: 200, GoError: 2}},
+			[]string{ruleTree}, []string{`rule "GET /api/v1/categories/tree": diff + go_error = 2 > 0`}},
+		{"vắng mặt", map[string]*dem{},
+			[]string{ruleTree}, []string{`rule "GET /api/v1/categories/tree": match 0 < 200`}},
+		{"rule không bắt buộc có diff", map[string]*dem{ruleTree: {Tong: 200, Match: 200}, ruleShop: {Tong: 1, Diff: 1}},
+			[]string{ruleTree}, nil},
+		{"không -require", map[string]*dem{ruleShop: {Tong: 1, Diff: 1}}, nil, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ten, func(t *testing.T) {
+			if got := check(tc.d, tc.require, 200); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("check = %q, muốn %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestReport_Run: đường dòng lệnh đầy đủ. Exit 0 khi đạt (hoặc không có
+// -require), 1 khi không đạt, 2 khi dùng sai hay không đọc được đầu vào.
+// Rule bắt buộc vắng mặt vẫn có hàng (toàn số 0) trong bảng.
+func TestReport_Run(t *testing.T) {
+	in := filepath.Join(t.TempDir(), "results.jsonl")
+	body := noiDong(
+		lap(1, dong(t, "2026-09-19T23:00:00.000Z", ruleTree, proxy.OutcomeDiff)), // phiên trước
+		lap(3, dong(t, "2026-09-20T03:04:05.123Z", ruleTree, proxy.OutcomeMatch)),
+	)
+	if err := os.WriteFile(in, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		ten        string
+		args       []string
+		wantExit   int
+		stdoutChua string
+		stderrChua string
+	}{
+		{"không -require", []string{"-in", in}, 0, "| GET /api/v1/categories/tree | 4 | 3 | 1 |", ""},
+		{"-require đạt", []string{"-in", in, "-since", "2026-09-20T00:00:00Z", "-require", ruleTree, "-min", "3"},
+			0, "| GET /api/v1/categories/tree | 3 | 3 | 0 |", ""},
+		{"-require thiếu match", []string{"-in", in, "-since", "2026-09-20T00:00:00Z", "-require", ruleTree},
+			1, "| GET /api/v1/categories/tree | 3 | 3 |", "match 3 < 200"},
+		{"-require dính diff phiên trước", []string{"-in", in, "-require", ruleTree, "-min", "3"},
+			1, "", "diff + go_error = 1 > 0"},
+		{"-require lặp, rule vắng mặt", []string{"-in", in, "-require", ruleTree, "-require", ruleShop, "-min", "1"},
+			1, "| GET /api/v1/shops/{id} | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", `rule "GET /api/v1/shops/{id}": match 0 < 1`},
+		{"file không có", []string{"-in", in + ".khong"}, 2, "", "no such file"},
+		{"-since hỏng", []string{"-in", in, "-since", "hôm qua"}, 2, "", "-since"},
+		{"đối số thừa", []string{"-in", in, "thua"}, 2, "", "thua"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ten, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if got := run(tc.args, &stdout, &stderr); got != tc.wantExit {
+				t.Errorf("exit %d, muốn %d\nstdout:\n%s\nstderr:\n%s", got, tc.wantExit, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stdout.String(), tc.stdoutChua) {
+				t.Errorf("stdout thiếu %q:\n%s", tc.stdoutChua, stdout.String())
+			}
+			if !strings.Contains(stderr.String(), tc.stderrChua) {
+				t.Errorf("stderr thiếu %q:\n%s", tc.stderrChua, stderr.String())
+			}
+		})
+	}
+}
