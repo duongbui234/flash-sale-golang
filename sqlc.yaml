@@ -94,12 +94,13 @@ sql:
         # Hệ quả: platformdb/models.go hiện rỗng (HealthPing không đọc bảng).
         omit_unused_structs: true
 
-  # Mẫu cho context tiếp theo (bỏ comment khi có query đầu tiên):
-  # - engine: postgresql
-  #   schema: db/schema.sql
-  #   queries: db/query/catalog
-  #   gen:
-  #     go:
-  #       <<: *go_chung
-  #       package: catalogdb
-  #       out: internal/catalog/internal/catalogdb
+  # catalog (spec SP1 §9.2): query đầu tiên là ListCategoriesForTree. Không
+  # khai `overrides` ở đây — override cấp gốc áp cho mọi mục (luật 10).
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query/catalog
+    gen:
+      go:
+        <<: *go_chung
+        package: catalogdb
+        out: internal/catalog/internal/catalogdb
