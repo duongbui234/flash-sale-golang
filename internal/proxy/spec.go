@@ -25,6 +25,32 @@ type CompareSpec struct {
 	Volatile map[string]bool
 }
 
+// ChiUnordered trả bản chỉ giữ Unordered (nil khi s nil hoặc không khai
+// unordered). Golden replay dùng nó: dữ liệu fixture đóng băng nên không nới
+// volatile, mọi lệch vẫn phải là match (spec §11.5). Không sửa s.
+func (s *CompareSpec) ChiUnordered() *CompareSpec {
+	if s == nil || len(s.Unordered) == 0 {
+		return nil
+	}
+	return &CompareSpec{Unordered: s.Unordered}
+}
+
+// byCua trả danh sách by của mảng tại đường cụ thể path, nếu path (đã chuẩn
+// hoá) được khai unordered. An toàn với s nil.
+func (s *CompareSpec) byCua(path string) ([]string, bool) {
+	if s == nil {
+		return nil, false
+	}
+	by, ok := s.Unordered[ChuanHoaDuong(path)]
+	return by, ok
+}
+
+// laVolatile: đường cụ thể path (đã chuẩn hoá) được khai volatile. An toàn
+// với s nil.
+func (s *CompareSpec) laVolatile(path string) bool {
+	return s != nil && s.Volatile[ChuanHoaDuong(path)]
+}
+
 // duongHopLe là cú pháp đường JSON được khai trong routes.yaml: tên field
 // nối bằng ".", chỉ số mảng chỉ được viết [*].
 var duongHopLe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*|\[\*\])*$`)
