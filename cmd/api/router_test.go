@@ -11,6 +11,9 @@
 //	    ngược với NestJS (JwtAuthGuard là APP_GUARD toàn cục, opt-out bằng
 //	    @Public()), nên quên gắn ở Go là lộ route. Test này là cơ chế tự động
 //	    mà comment ở internal/platform/authn/middleware.go nói là còn thiếu.
+//	    Chiều ngược lại (spec §7.4): route TRONG publicRoutes gọi không token
+//	    thì KHÔNG được 401 — bọc nhầm authn quanh route @Public() là đổi hợp
+//	    đồng HTTP.
 //
 // Mỗi luật có một test trên router THẬT và một test "bắt được" trên input
 // TỔNG HỢP: hiện routes.yaml chỉ có "* → nest" và mọi route Go đều public,
@@ -77,7 +80,9 @@ var sampleParamValues = []string{"1", "00000000-0000-4000-8000-000000000001", "x
 
 // testDeps dựng routerDeps KHÔNG có hạ tầng thật: Pool/Redis/MQ/ES = nil.
 // Hợp lệ vì Mount chỉ đăng ký route (không chạm dependency), và handler chỉ
-// chạm dependency khi được gọi — test không gọi handler của route public.
+// chạm dependency khi được gọi. Test nào gọi handler cần hạ tầng (vd
+// TestRouter_RoutePublicKhongTra401 gọi tree) thì nhận 500 do Recover bắt
+// panic trên Pool nil, và phải chấp nhận điều đó có chủ ý.
 //
 // RateLimitMax/RateLimitWindowMS = mặc định của config.Load (100, 60000):
 // health và /metrics đi qua Limiter, nên test nào gắn Redis THẬT hay Redis
@@ -232,6 +237,40 @@ func routesWithoutAuthn(walked []walkedRoute, routes chi.Routes, h http.Handler,
 	return bad
 }
 
+// publicRoutesBi401 là nửa còn lại của luật (b) (spec §7.4): gọi từng route
+// THUỘC public (không token, path param điền giá trị mẫu) qua h và trả các
+// route ra 401 — route @Public() bên Nest mà Go bọc nhầm authn. status ghi
+// status nhận được của mỗi route public (để test log).
+//
+// Không đòi 2xx: test chạy -short không có hạ tầng, nên route cần Postgres
+// (tree) chạm Pool nil, panic, Recover trả 500. Điều luật này khoá là "không
+// phải 401", và 401 chỉ đến từ authn — mọi status khác (kể cả 5xx do thiếu
+// hạ tầng, 503 khi chưa sẵn sàng, 429) đều chứng minh authn không chặn trước.
+func publicRoutesBi401(walked []walkedRoute, routes chi.Routes, h http.Handler, public map[string]string) (bad []string, status map[string]int) {
+	status = map[string]int{}
+	for _, w := range walked {
+		if _, ok := public[w.key()]; !ok {
+			continue
+		}
+		path, ok := samplePath(routes, w.method, w.pattern)
+		if !ok {
+			bad = append(bad, fmt.Sprintf(
+				"%s: không dựng được path mẫu khớp đúng pattern này (đã thử %q) — thêm giá trị vào sampleParamValues",
+				w.key(), sampleParamValues))
+			continue
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(w.method, path, nil))
+		status[w.key()] = rec.Code
+		if rec.Code == http.StatusUnauthorized {
+			bad = append(bad, fmt.Sprintf(
+				"%s (gọi %s %s không token): status 401 — route public (@Public() bên NestJS: %s) không được gắn authn",
+				w.key(), w.method, path, public[w.key()]))
+		}
+	}
+	return bad, status
+}
+
 // stalePublic trả các mục của public mà router không còn route tương ứng.
 func stalePublic(walked []walkedRoute, public map[string]string) []string {
 	have := make(map[string]bool, len(walked))
@@ -373,6 +412,30 @@ func TestRouter_RouteKhongPublicTra401(t *testing.T) {
 	}
 }
 
+// Nửa kia của luật (b), spec §7.4: route trong publicRoutes gọi không token
+// thì KHÔNG được 401 — bọc nhầm Protected() quanh một route @Public() là
+// đổi hợp đồng HTTP (Nest trả 200, Go trả 401). Deps không hạ tầng: route
+// cần Postgres (tree) ra 500 do Pool nil, vẫn chứng minh được authn không
+// chặn trước (xem publicRoutesBi401). Mỗi mục publicRoutes đều phải được gọi.
+func TestRouter_RoutePublicKhongTra401(t *testing.T) {
+	d := testDeps()
+	mux := buildMux(d)
+	walked := walkRoutes(t, mux)
+
+	bad, status := publicRoutesBi401(walked, mux, buildRouter(d), publicRoutes)
+	for _, v := range bad {
+		t.Error(v)
+	}
+	for k := range publicRoutes {
+		code, goi := status[k]
+		if !goi {
+			t.Errorf("publicRoutes có %q nhưng test không gọi được route này", k)
+			continue
+		}
+		t.Logf("%s không token → %d", k, code)
+	}
+}
+
 // Luật (b) phải bắt được route không public mà không gắn authn — chạy trên
 // một router TỔNG HỢP, với authn.Verifier THẬT cho các route có bảo vệ.
 func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
@@ -400,6 +463,35 @@ func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 	assertViolations(t, stalePublic(walked, public), []string{
 		`"GET /api/v1/ghost"`,
 	})
+}
+
+// Nửa "public không được 401" phải bắt được route @Public() bị bọc nhầm authn
+// — router TỔNG HỢP, Verifier THẬT.
+func TestRouter_RoutePublicKhongTra401_BatDuocRoutePublicGanAuthn(t *testing.T) {
+	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil).Middleware()
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	loi := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+
+	mux := chi.NewRouter()
+	mux.Get("/api/v1/health/live", ok)                 // public, đúng
+	mux.Get("/api/v1/categories/tree", loi)            // public, thiếu hạ tầng → 500: vẫn hợp lệ
+	mux.With(guard).Get("/api/v1/categories/{id}", ok) // public nhưng gắn authn → phải bị bắt
+	mux.With(guard).Get("/api/v1/cart", ok)            // không public → ngoài phạm vi nửa này
+
+	public := map[string]string{
+		"GET /api/v1/health/live":     "tổng hợp",
+		"GET /api/v1/categories/tree": "tổng hợp",
+		"GET /api/v1/categories/{id}": "tổng hợp",
+	}
+	walked := walkRoutes(t, mux)
+
+	bad, status := publicRoutesBi401(walked, mux, mux, public)
+	assertViolations(t, bad, []string{
+		"GET /api/v1/categories/{id} (gọi GET /api/v1/categories/1 không token): status 401",
+	})
+	if len(status) != 3 || status["GET /api/v1/categories/tree"] != http.StatusInternalServerError {
+		t.Errorf("status = %v, muốn đủ 3 route public, tree = 500", status)
+	}
 }
 
 // ---------------------------------------------------------------------------

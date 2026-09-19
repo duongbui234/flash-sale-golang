@@ -18,6 +18,11 @@ const bienChayMain = "SHADOWPROXY_TEST_CHAY_MAIN"
 // cả khi nạp routes.yaml, và log không bao giờ chứa giá trị bí mật. Ca đủ 32
 // byte chứng minh bước kiểm cho qua: tiến trình đi tiếp tới routes.yaml (trỏ
 // vào file không tồn tại nên dừng ở đó, không mở cổng nào).
+//
+// Bí mật là dấu dễ nhận lặp lại (biMatDai) để assert "không lộ" có nghĩa:
+// output không được chứa nguyên giá trị, cũng không được chứa dấu — bắt cả lộ
+// một phần (cắt ngắn, che nửa vời). Với "kkkk…" thì assert gần như rỗng: một
+// dòng log in 8 byte đầu của bí mật vẫn lọt.
 func TestShadowproxy_BiMatMirror(t *testing.T) {
 	if os.Getenv(bienChayMain) == "1" {
 		main()
@@ -27,8 +32,8 @@ func TestShadowproxy_BiMatMirror(t *testing.T) {
 		ten, secret, muonLog, khongMuonLog string
 	}{
 		{"thieu", "", "SHADOW_MIRROR_SECRET", "nạp routes.yaml"},
-		{"31 byte", strings.Repeat("k", 31), "SHADOW_MIRROR_SECRET", "nạp routes.yaml"},
-		{"du 32 byte", strings.Repeat("k", 32), "nạp routes.yaml", "SHADOW_MIRROR_SECRET"},
+		{"31 byte", biMatDai(31), "SHADOW_MIRROR_SECRET", "nạp routes.yaml"},
+		{"du 32 byte", biMatDai(32), "nạp routes.yaml", "SHADOW_MIRROR_SECRET"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.ten, func(t *testing.T) {
@@ -51,9 +56,20 @@ func TestShadowproxy_BiMatMirror(t *testing.T) {
 			if strings.Contains(string(out), tc.khongMuonLog) {
 				t.Errorf("log không được chứa %q; output:\n%s", tc.khongMuonLog, out)
 			}
-			if tc.secret != "" && strings.Contains(string(out), tc.secret) {
-				t.Errorf("log lộ giá trị bí mật; output:\n%s", out)
+			if tc.secret != "" && (strings.Contains(string(out), tc.secret) || strings.Contains(string(out), dauBiMat)) {
+				t.Errorf("log lộ giá trị bí mật (hay một phần, dấu %q); output:\n%s", dauBiMat, out)
 			}
 		})
 	}
+}
+
+// dauBiMat lặp kín mọi bí mật thử — chuỗi không bao giờ tự xuất hiện trong
+// log. Vì bí mật là dauBiMat lặp lại, mọi đoạn con dài từ 2*len(dauBiMat)-1
+// byte (9) của nó đều chứa trọn dauBiMat: lộ một phần (cắt đầu, cắt đuôi,
+// che nửa vời) cũng bị bắt.
+const dauBiMat = "BIMAT"
+
+// biMatDai dựng bí mật thử dài đúng n byte bằng cách lặp dauBiMat.
+func biMatDai(n int) string {
+	return strings.Repeat(dauBiMat, n/len(dauBiMat)+1)[:n]
 }
