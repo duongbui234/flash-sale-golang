@@ -24,6 +24,8 @@
 #   etagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
 #            được gửi làm If-None-Match (header thật được ghi vào request
 #            của golden, nên replay không cần trường này).
+# Trường ngoài danh sách trên là lỗi: test/golden đọc file này strict
+# (KnownFields), nên gõ sai tên (vd `fixtures:`) làm `make test` đỏ.
 
 - id: health-live
   method: GET
