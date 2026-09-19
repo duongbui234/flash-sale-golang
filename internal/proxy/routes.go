@@ -159,6 +159,12 @@ func (t *Table) Mode(method, path string) Mode {
 // cuối, xem parseRules). Không rule nào khớp, hoặc bảng chưa nạp, thì trả
 // Rule{Mode: ModeNest}: mặc định an toàn về NestJS, không phải Go.
 //
+// path phải ở dạng ESCAPE — r.URL.EscapedPath(), không phải r.URL.Path đã
+// decode (spec §11.3 P7, KS-R7). Express so route trên pathname thô và chi
+// (sau middleware.RoutePath) cũng vậy: "x%2Fimages" là MỘT segment, "tre%65"
+// không phải "tree". Tách path theo tachPath: mỗi segment so nguyên văn.
+// Path có segment rỗng không khớp rule nào, kể cả "*".
+//
 // Proxy dùng Rule.Match (mẫu, vd "GET /api/v1/products/{id}") làm khoá
 // thống kê của differ, để báo cáo đếm theo route chứ không theo URL cụ thể
 // (spec §5 P6).
@@ -167,7 +173,10 @@ func (t *Table) Match(method, path string) Rule {
 	if rules == nil {
 		return Rule{Mode: ModeNest}
 	}
-	got := strings.Split(strings.Trim(path, "/"), "/")
+	got, ok := tachPath(path)
+	if !ok {
+		return Rule{Mode: ModeNest}
+	}
 	for i := range *rules {
 		r := &(*rules)[i]
 		if r.wildAll {
@@ -179,7 +188,7 @@ func (t *Table) Match(method, path string) Rule {
 		ok := true
 		for i, seg := range r.segs {
 			if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
-				continue // placeholder khớp mọi giá trị
+				continue // placeholder khớp mọi segment (tachPath đã loại segment rỗng)
 			}
 			if seg != got[i] {
 				ok = false
@@ -191,6 +200,29 @@ func (t *Table) Match(method, path string) Rule {
 		}
 	}
 	return Rule{Mode: ModeNest}
+}
+
+// tachPath tách path request (dạng escape) thành segment như path-to-regexp
+// của Express so route (KS1b nền Go §1.1): path phải bắt đầu bằng "/"; bỏ
+// đúng MỘT "/" cuối (Express nhận một "/" cuối, không nhận "//"); rồi tách
+// theo "/". ok = false khi path không bắt đầu bằng "/" hoặc có segment rỗng
+// ("//" ở bất kỳ đâu, hay path chỉ là "/"): Express không khớp segment rỗng
+// vào param nào, nên placeholder {x} cũng không được khớp.
+//
+// Khác pattern của rule: pattern vẫn chuẩn hoá bằng strings.Trim như
+// parseRules, để rule cũ kiểu "POST /api/v1/cart/" không đổi nghĩa.
+func tachPath(path string) (segs []string, ok bool) {
+	rest, ok := strings.CutPrefix(path, "/")
+	if !ok {
+		return nil, false
+	}
+	segs = strings.Split(strings.TrimSuffix(rest, "/"), "/")
+	for _, s := range segs {
+		if s == "" {
+			return nil, false
+		}
+	}
+	return segs, true
 }
 
 // methodKhop: rule khớp đúng method của nó; riêng rule GET khớp cả request

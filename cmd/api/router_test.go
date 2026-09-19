@@ -119,11 +119,12 @@ func walkRoutes(t *testing.T, routes chi.Routes) []walkedRoute {
 	return out
 }
 
-// shapeOf chuẩn hoá một path về "hình dạng" để so rule routes.yaml với
-// pattern chi: bỏ "/" hai đầu rồi tách segment — ĐÚNG như proxy.Table.Mode
-// (strings.Trim(path, "/")), vì câu hỏi là "path proxy đẩy sang Go có route
-// Go không" — và mọi segment trọn vẹn dạng {…} (proxy: {id}; chi: {id} hay
-// {id:regex}) thành "{}", vì tên param hai bên không cần trùng.
+// shapeOf chuẩn hoá một PATTERN về "hình dạng" để so rule routes.yaml với
+// pattern chi: bỏ "/" hai đầu rồi tách segment — pattern của rule được Trim
+// như parseRules (strings.Trim(path, "/")); path REQUEST thì proxy tách khác
+// (proxy.Table.Match), nhưng ở đây chỉ so pattern với pattern — và mọi
+// segment trọn vẹn dạng {…} (proxy: {id}; chi: {id} hay {id:regex}) thành
+// "{}", vì tên param hai bên không cần trùng.
 //
 // Hệ quả CÓ CHỦ Ý: "/x" và "/x/" cùng hình dạng (proxy coi là một). Việc chi
 // có thật sự phục vụ cả hai dạng là điều kiện P5 (spec, trailing slash) —

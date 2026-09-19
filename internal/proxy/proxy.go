@@ -249,8 +249,11 @@ func newReverseProxy(target *url.URL, mirrorSecret string) *httputil.ReverseProx
 	}
 }
 
+// ServeHTTP tra bảng bằng r.URL.EscapedPath() (spec §11.3 P7): đúng chuỗi
+// mà reverse proxy ghi vào request-line gửi xuống upstream, nên rule khớp
+// trên cùng path mà Nest và Go sẽ route.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	rule := p.table.Match(r.Method, r.URL.Path)
+	rule := p.table.Match(r.Method, r.URL.EscapedPath())
 	switch rule.Mode {
 	case ModeGo:
 		p.goRP.ServeHTTP(w, r)
