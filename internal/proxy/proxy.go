@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,7 +13,28 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+// MirrorHeader là header đánh dấu bản mirror, giá trị là bí mật dùng chung
+// với Go (SHADOW_MIRROR_SECRET) — spec §4.2. Trùng tên với mirror.Header của
+// Go nhưng package proxy KHÔNG import internal/platform/mirror (luật 9: proxy
+// không kéo gì của Go vào); cmd/api/router_test.go khoá hai hằng này bằng
+// nhau.
+const MirrorHeader = "X-Shadow-Mirror"
+
+// MinMirrorSecretLen là độ dài tối thiểu (byte) của bí mật dấu mirror —
+// spec §4.2 mục 4, cùng ngưỡng với config của cmd/api.
+const MinMirrorSecretLen = 32
+
+// correlationHeader là header correlation mà cả hai backend đọc nếu có
+// (Nest: correlation-id.middleware.ts:10; Go: middleware.CorrelationID).
+const correlationHeader = "X-Correlation-ID"
+
+// conditionalHeaders là hai header quyết định req.fresh của Express, tức là
+// quyết định Nest trả 304 thay cho thân đầy đủ — spec §5 P4.
+var conditionalHeaders = []string{"If-None-Match", "If-Modified-Since"}
 
 // Differ nhận cặp response Nest/Go của cùng một request để so sánh. Cài đặt
 // thật ở Task 21 — ở task này diff luôn là nil (xem cmd/shadowproxy), nên
@@ -59,11 +81,14 @@ const maxMirrorBodyBytes = 1 << 20 // 1MiB
 const mirrorTimeout = 10 * time.Second
 
 type Proxy struct {
-	table  *Table
-	nest   *httputil.ReverseProxy
-	goRP   *httputil.ReverseProxy
-	diff   Differ
-	logger *slog.Logger
+	table *Table
+	nest  *httputil.ReverseProxy
+	goRP  *httputil.ReverseProxy
+	// mirrorRP chỉ phục vụ bản mirror ở mode shadow: cùng đích với goRP
+	// nhưng Rewrite gắn MirrorHeader = bí mật (spec §4.2 mục 3).
+	mirrorRP *httputil.ReverseProxy
+	diff     Differ
+	logger   *slog.Logger
 
 	// wg đếm các goroutine mirror còn đang chạy nền. Shutdown dùng nó để
 	// cho mirror một cơ hội chạy xong thay vì bị giết ngang khi tiến trình
@@ -71,9 +96,17 @@ type Proxy struct {
 	wg sync.WaitGroup
 }
 
-// New dựng Proxy. diff có thể là nil (chưa cài Differ — Task 21); mọi
-// đường gọi p.diff.Compare bên dưới đều nil-check trước.
-func New(table *Table, nestURL, goURL string, diff Differ, logger *slog.Logger) (*Proxy, error) {
+// New dựng Proxy. mirrorSecret là bí mật dấu mirror (SHADOW_MIRROR_SECRET),
+// bắt buộc dài tối thiểu MinMirrorSecretLen byte: thiếu thì không dựng,
+// giống cmd/api không boot khi thiếu (spec §4.2 mục 4). Thông báo lỗi chỉ
+// nêu độ dài, không bao giờ nêu giá trị.
+//
+// diff có thể là nil (chưa cài Differ); mọi đường gọi p.diff.Compare bên
+// dưới đều nil-check trước.
+func New(table *Table, nestURL, goURL, mirrorSecret string, diff Differ, logger *slog.Logger) (*Proxy, error) {
+	if len(mirrorSecret) < MinMirrorSecretLen {
+		return nil, fmt.Errorf("bí mật dấu mirror dài %d byte, cần tối thiểu %d", len(mirrorSecret), MinMirrorSecretLen)
+	}
 	n, err := url.Parse(nestURL)
 	if err != nil {
 		return nil, err
@@ -83,11 +116,12 @@ func New(table *Table, nestURL, goURL string, diff Differ, logger *slog.Logger) 
 		return nil, err
 	}
 	return &Proxy{
-		table:  table,
-		nest:   newReverseProxy(n),
-		goRP:   newReverseProxy(g),
-		diff:   diff,
-		logger: logger,
+		table:    table,
+		nest:     newReverseProxy(n, ""),
+		goRP:     newReverseProxy(g, ""),
+		mirrorRP: newReverseProxy(g, mirrorSecret),
+		diff:     diff,
+		logger:   logger,
 	}, nil
 }
 
@@ -111,7 +145,13 @@ var forwardedHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Hos
 //
 // slices.Clone: Rewrite không được sửa pr.In, nên Out không dùng chung mảng
 // giá trị với In.
-func newReverseProxy(target *url.URL) *httputil.ReverseProxy {
+//
+// Dấu mirror (spec §4.2 mục 2–3, §5 P2) cũng xử lý ở đây, tại bước CUỐI
+// trước khi request rời proxy, nên không đường đi nào (kể cả nhánh shadow rơi
+// về Nest) quên được: MirrorHeader client tự gửi LUÔN bị xoá, ở mọi reverse
+// proxy; chỉ reverse proxy của bản mirror (mirrorSecret khác rỗng) gắn lại
+// header với giá trị là bí mật.
+func newReverseProxy(target *url.URL, mirrorSecret string) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
@@ -121,6 +161,10 @@ func newReverseProxy(target *url.URL) *httputil.ReverseProxy {
 				if v, ok := pr.In.Header[h]; ok {
 					pr.Out.Header[h] = slices.Clone(v)
 				}
+			}
+			pr.Out.Header.Del(MirrorHeader)
+			if mirrorSecret != "" {
+				pr.Out.Header.Set(MirrorHeader, mirrorSecret)
 			}
 		},
 	}
@@ -195,13 +239,32 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Từ đây request CHẮC CHẮN được mirror. Làm việc trên bản sao của r
+	// (handler không sửa request nhận vào), và chuẩn bị nó TRƯỚC khi clone
+	// bản mirror, để Nest và Go nhận cùng một request:
+	//   - P3: chưa có X-Correlation-ID thì sinh "req-<uuid>" (cùng định dạng
+	//     hai backend tự sinh), để dòng kết quả của differ nối được với log
+	//     của cả hai phía;
+	//   - P4: gỡ If-None-Match / If-Modified-Since, để Nest không trả 304
+	//     (Go không phát ETag — S5). Cái giá: trong lúc route đang shadow,
+	//     trình duyệt nhận 200 đủ thân thay cho 304 (ID-007).
+	// Cả hai chỉ áp dụng khi mirror: nhánh rơi về Nest ở trên giữ nguyên
+	// request như mode nest.
+	r = r.Clone(r.Context())
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if r.Header.Get(correlationHeader) == "" {
+		r.Header.Set(correlationHeader, "req-"+uuid.NewString())
+	}
+	for _, h := range conditionalHeaders {
+		r.Header.Del(h)
+	}
+
 	// Bản sao cho Go chạy nền; client KHÔNG BAO GIỜ thấy response này —
-	// nó chỉ tồn tại để Differ so sánh (Task 21).
+	// nó chỉ tồn tại để Differ so sánh.
 	mirror := r.Clone(context.WithoutCancel(r.Context()))
 	mirror.Body = io.NopCloser(bytes.NewReader(body))
 	mirror.RequestURI = ""
 
-	r.Body = io.NopCloser(bytes.NewReader(body))
 	// GIỚI HẠN ĐÃ BIẾT, CHƯA SỬA (sẽ cắn ở SP6 — realtime/Engine.IO):
 	// httptest.ResponseRecorder KHÔNG triển khai http.Hijacker (và cũng
 	// không Flusher theo nghĩa streaming tới client). Chế độ shadow vì thế
@@ -229,7 +292,7 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.Background(), mirrorTimeout)
 		defer cancel()
 		goRec := httptest.NewRecorder()
-		p.goRP.ServeHTTP(goRec, mirror.WithContext(ctx))
+		p.mirrorRP.ServeHTTP(goRec, mirror.WithContext(ctx))
 		if p.diff != nil {
 			p.diff.Compare(mirror,
 				&Captured{Status: nestRec.Code, Header: nestRec.Header().Clone(), Body: nestRec.Body.Bytes()},

@@ -40,7 +40,7 @@ func quaProxy(t *testing.T, mode Mode, req *http.Request) []upstreamNhan {
 - match: "*"
   mode: nest
 `, mode))
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
