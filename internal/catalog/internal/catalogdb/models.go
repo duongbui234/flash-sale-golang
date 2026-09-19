@@ -29,6 +29,17 @@ type CatalogCategoryClosure struct {
 	Depth        int32
 }
 
+type CatalogProductImage struct {
+	ID        uuid.UUID
+	ProductID uuid.UUID
+	Url       string
+	Alt       *string
+	Position  int32
+	IsMain    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type CatalogShop struct {
 	ID          uuid.UUID
 	OwnerID     uuid.UUID

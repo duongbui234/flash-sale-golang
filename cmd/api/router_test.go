@@ -70,9 +70,10 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/health":       "health/health.controller.ts:81 @Public() legacy()",
 	"GET /api/v1/metrics":      "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
 
-	"GET /api/v1/categories/tree":            "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
-	"GET /api/v1/categories/{id}/breadcrumb": "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
-	"GET /api/v1/shops/{id}":                 "modules/shop/shop.controller.ts:107-113 @Get(':id') @Public() getPublicShop()",
+	"GET /api/v1/categories/tree":             "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
+	"GET /api/v1/categories/{id}/breadcrumb":  "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
+	"GET /api/v1/shops/{id}":                  "modules/shop/shop.controller.ts:107-113 @Get(':id') @Public() getPublicShop()",
+	"GET /api/v1/products/{productId}/images": "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -944,6 +945,51 @@ func TestRouter_Shop_KhopRouteVaParam(t *testing.T) {
 		{"/api/v1/shops/%FF", http.StatusBadRequest, "Failed to decode param '%FF'"},
 		{"/api/v1/shops/%ff", http.StatusBadRequest, "Failed to decode param '%ff'"},
 		{"/api/v1/shops/%E0%A4", http.StatusBadRequest, "Failed to decode param '%E0%A4'"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+// Route products/{productId}/images trên router THẬT, không hạ tầng (spec
+// SP1 §11.A; KS1b mảng images §2, §5). Mọi status + msg đã probe trên Nest
+// :8100.
+//   - {productId} nhận mọi segment đơn, kể cả "skus" và "abc" (Nest cũng coi
+//     là :productId rồi 500 do 22P02); segment cuối phải đúng "images".
+//   - param rỗng ("/products//images") và "/" thừa ⇒ 404 "Cannot GET
+//     <originalUrl>", TRƯỚC Limiter: testDeps có Redis nil, chạm Limiter là
+//     panic ⇒ 500.
+//   - escape đúng cú pháp mà UTF-8 hỏng ⇒ 400 giữ NGUYÊN hoa/thường của hex,
+//     kể cả khi segment hỏng đứng sau segment "images".
+func TestRouter_ProductImages_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for _, path := range []string{
+		"/api/v1/products/abc/images", "/api/v1/products/skus/images",
+		"/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != "/api/v1/products/{productId}/images" {
+			t.Errorf("GET %s khớp pattern %q, muốn \"/api/v1/products/{productId}/images\"", path, got)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/products//images", http.StatusNotFound, "Cannot GET /api/v1/products//images"},
+		{"/api/v1/products//images/", http.StatusNotFound, "Cannot GET /api/v1/products//images/"},
+		{"/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images//", http.StatusNotFound, "Cannot GET /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images//"},
+		{"/api/v1/products/%FF/images", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/api/v1/products/%ff/images", http.StatusBadRequest, "Failed to decode param '%ff'"},
+		{"/api/v1/products/%C0%AF/images", http.StatusBadRequest, "Failed to decode param '%C0%AF'"},
+		{"/api/v1/products/abc/images/%ED%A0%80", http.StatusBadRequest, "Failed to decode param '%ED%A0%80'"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := goiRouter(h, http.MethodGet, tc.path)
