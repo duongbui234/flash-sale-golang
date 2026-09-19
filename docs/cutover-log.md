@@ -8,3 +8,4 @@ Rollback: revert đúng dòng `routes.yaml`, rồi `kill -HUP <pid shadowproxy>`
 
 | Ngày | Route | Mode | match | diff | diff_volatile | skip | go_error | PR | Ghi chú |
 |---|---|---|---|---|---|---|---|---|---|
+| 2026-09-19 | `GET /api/v1/categories/tree` | shadow → go | 300 | 0 | 0 | 0 | 0 | #5 | Phiên shadow MOC `2026-09-19T09:36:29Z` trên HEAD `42235ad` (PR #4): trafficgen 300 request (GET, `/` cuối, `?x=1`, HEAD, Bearer rác, `If-None-Match`), 20 IP; `report -require … -min 200` exit 0. 6 golden NestJS thật khớp trong CI. |

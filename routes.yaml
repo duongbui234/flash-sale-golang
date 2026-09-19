@@ -12,6 +12,6 @@
 # Allowlist TỪNG route (spec SP1 §1.2): cấm "*" ở mode shadow/go. HEAD tự đi
 # theo rule GET (P5).
 - match: "GET /api/v1/categories/tree"
-  mode: shadow
+  mode: go
 - match: "*"
   mode: nest
