@@ -458,3 +458,41 @@ func TestRoutesYAML_ShopsMeVeNest(t *testing.T) {
 		}
 	}
 }
+
+// TestRoutesYAML_ShopsIDShadow: routes.yaml THẬT đưa GET /api/v1/shops/{id}
+// lên shadow (spec §11.A) mà KHÔNG nuốt /shops/me: mọi segment đơn khác "me"
+// (không phân biệt hoa thường) vào rule {id}, kể cả "m%65" — Express so trên
+// path thô nên Nest cũng coi đó là :id (KS1b mảng shops, C6). Rule shadow so
+// literal phân biệt hoa thường: /API/... về "*" (ID-003).
+func TestRoutesYAML_ShopsIDShadow(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	const uuid = "019ea7e7-6e96-719b-8d0f-c4849ec277db"
+	for _, c := range []struct{ method, path, rule string }{
+		{"GET", "/api/v1/shops/" + uuid, "GET /api/v1/shops/{id}"},
+		{"GET", "/api/v1/shops/" + uuid + "/", "GET /api/v1/shops/{id}"},
+		{"HEAD", "/api/v1/shops/" + uuid, "GET /api/v1/shops/{id}"},
+		{"GET", "/api/v1/shops/abc", "GET /api/v1/shops/{id}"},
+		{"GET", "/api/v1/shops/admin", "GET /api/v1/shops/{id}"},
+		{"GET", "/api/v1/shops/m%65", "GET /api/v1/shops/{id}"},
+		{"GET", "/api/v1/shops/Me", "GET /api/v1/shops/me"},
+		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
+		{"GET", "/api/v1/shops//", ""},
+		{"GET", "/api/v1/shops/" + uuid + "//", ""},
+		{"GET", "/API/v1/shops/" + uuid, "*"},
+	} {
+		got := tbl.Match(c.method, c.path)
+		if got.Match != c.rule {
+			t.Errorf("routes.yaml: Match(%s %s) = %+v, muốn rule %q", c.method, c.path, got, c.rule)
+		}
+		muonMode := ModeNest
+		if c.rule == "GET /api/v1/shops/{id}" {
+			muonMode = ModeShadow
+		}
+		if got.Mode != muonMode {
+			t.Errorf("routes.yaml: Match(%s %s).Mode = %s, muốn %s", c.method, c.path, got.Mode, muonMode)
+		}
+	}
+}

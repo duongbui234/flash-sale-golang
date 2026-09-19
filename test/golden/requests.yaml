@@ -328,3 +328,148 @@
   path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000406/breadcrumb
   fixture: [catalog.categories, catalog.category_closures]
   note: Seed nhánh sâu 4 tầng (403 → 404 → 405 → 406) ⇒ 4 node, root trước.
+
+- id: shops-by-id
+  method: GET
+  path: /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Shop dev (status=1, deleted=0, logo_url NULL): 9 key theo thứ tự model
+    Prisma, msg "Lấy thông tin shop thành công". Fixture WHERE: shop này + 4
+    shop seed 5b1b… (status 0/-1, deleted=1, description NULL) — ca 404 chỉ
+    chứng minh Go lọc đúng khi bảng còn dòng bị lọc.
+
+- id: shops-by-id-head
+  method: HEAD
+  path: /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: shops-by-id-gach-cuoi
+  method: GET
+  path: /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db/
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: shops-by-id-uuid-hoa
+  method: GET
+  path: /api/v1/shops/019EA7E7-6E96-719B-8D0F-C4849EC277DB
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    id đi dạng text rồi ::uuid phía server: PG uuid_in nhận chữ HOA, data vẫn
+    in id chữ thường lấy từ DB. Không uuid.Parse ở Go (spec §11.A).
+
+- id: shops-by-id-ngoac-nhon
+  method: GET
+  path: '/api/v1/shops/{019ea7e7-6e96-719b-8d0f-c4849ec277db}'
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    PG uuid_in nhận {…}. Chụp gửi "{" thô tới Nest; replay qua net/http gửi
+    %7B…%7D (EscapedPath) — cùng id sau khi decode, như proxy chuyển tiếp.
+
+- id: shops-by-id-hex32
+  method: GET
+  path: /api/v1/shops/019ea7e76e96719b8d0fc4849ec277db
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: PG uuid_in nhận 32 hex liền, không gạch.
+
+- id: shops-by-id-pct30
+  method: GET
+  path: /api/v1/shops/%3019ea7e7-6e96-719b-8d0f-c4849ec277db
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    "%30" là "0": Express decode param đúng một lần ⇒ 200. Có RawPath nên chi
+    trả param THÔ; thiếu DecodePathParams thì Go ra 500 (KS1b bản sửa C7).
+
+- id: shops-by-id-khong-ton-tai
+  method: GET
+  path: /api/v1/shops/019ea7e7-0000-7000-8000-000000000000
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    uuid hợp lệ, không có dòng ⇒ 404 "Shop không tồn tại hoặc đã ngừng hoạt
+    động" (shop.service.ts:127).
+
+- id: shops-by-id-id-rac
+  method: GET
+  path: /api/v1/shops/abc
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Không pipe, Prisma gửi nguyên chuỗi: PG từ chối (22P02) ⇒ 500 "Internal
+    server error". trafficgen giữ id rác ở mức ~5% vì mỗi 500 Nest ghi stack.
+
+- id: shops-by-id-admin
+  method: GET
+  path: /api/v1/shops/admin
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Một segment "admin" không phải route admin (GET admin/list có 2 segment):
+    Nest coi là :id ⇒ 500 do 22P02 (KS1b mảng shops, C8).
+
+- id: shops-by-id-pct00
+  method: GET
+  path: /api/v1/shops/%00
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    "%00" decode ra NUL (UTF-8 hợp lệ, qua được DecodeSegments): PG từ chối
+    byte 0x00 trong text (22021) ⇒ 500 ở cả hai phía.
+
+- id: shops-by-id-pct-ff
+  method: GET
+  path: /api/v1/shops/%FF
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng ⇒ 400 "Failed to decode param '%FF'" trước
+    mọi guard (DecodeSegments, spec §11.4).
+
+- id: shops-by-id-pct-ff-thuong
+  method: GET
+  path: /api/v1/shops/%ff
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Như pct-ff nhưng hex chữ thường: message giữ NGUYÊN chuỗi thô '%ff' (Go
+    đọc RawPath, không phải EscapedPath chuẩn hoá thành %FF).
+
+- id: shops-by-id-param-rong
+  method: GET
+  path: /api/v1/shops//
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Segment rỗng: path-to-regexp không cho :id rỗng ⇒ 404 "Cannot GET
+    <originalUrl>". Proxy không khớp rule nào (segment rỗng ⇒ nest), nhưng
+    router Go vẫn phải trả đúng: chi khớp {id}="" nên DecodePathParams trả 404.
+
+- id: shops-by-id-hai-gach-cuoi
+  method: GET
+  path: /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db//
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Hai "/" cuối: Express chỉ bỏ qua MỘT ⇒ 404 "Cannot GET <originalUrl>";
+    RoutePath chỉ cắt một "/" nên Go cũng 404.
+
+- id: shops-by-id-seed-status-0
+  method: GET
+  path: /api/v1/shops/5b1b0000-0000-7000-8000-000000000101
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: Seed status=0 (tạm ngưng) ⇒ 404 vì findFirst lọc status = 1.
+
+- id: shops-by-id-seed-status-am
+  method: GET
+  path: /api/v1/shops/5b1b0000-0000-7000-8000-000000000102
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: Seed status=-1 (admin ban) ⇒ 404 như status=0.
+
+- id: shops-by-id-seed-da-xoa
+  method: GET
+  path: /api/v1/shops/5b1b0000-0000-7000-8000-000000000103
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Seed status=1, deleted=1: findFirst KHÔNG lọc deleted ⇒ 200 kèm
+    "deleted":1 (KS1b mảng shops, bản sửa C2).
+
+- id: shops-by-id-seed-co-logo
+  method: GET
+  path: /api/v1/shops/5b1b0000-0000-7000-8000-000000000104
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Seed description NULL, logo_url khác NULL ⇒ "description":null,
+    "logoUrl":"https://…" — key null vẫn có mặt.
