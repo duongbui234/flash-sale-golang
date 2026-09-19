@@ -1,0 +1,109 @@
+// cmd/api/health_golden_test.go
+//
+// GET /api/v1/health/ready qua router THẬT (buildRouter: middleware.Base bọc
+// cây chi) so với golden do scripts/probe/p-health-down.mjs chụp. Đây là bản
+// thay cho replay của test/contract, vốn bỏ qua các golden này (notServedYet:
+// replay cần làm sập hạ tầng dùng chung). Chỉ gồm hai kịch bản dựng được KHÔNG
+// cần hạ tầng; các kịch bản còn lại (chỉ Redis sập, chỉ RabbitMQ/ES down) cần
+// phụ thuộc khác đang up và được khoá ở internal/health/handler_test.go.
+//
+// So như TestRouter_KhopGoldenNestJS_KhongCanHaTang: status, BYTE body (data
+// là null nên byteNestJS dựng lại được), header hai chiều trừ volatile.
+package main
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/test/golden"
+)
+
+// diaChiChet trả 127.0.0.1:<cổng> vừa được giải phóng: không tiến trình nào
+// nghe, dial bị từ chối ngay.
+func diaChiChet(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+// depsMoiPhuThuocSap: testDeps() với Pool/Redis/ES là driver THẬT trỏ vào
+// cổng không ai nghe, MQ là mq.Conn giá trị 0 (Connected() = false).
+func depsMoiPhuThuocSap(t *testing.T) routerDeps {
+	t.Helper()
+	addr := diaChiChet(t)
+	d := testDeps()
+
+	pool, err := pgxpool.New(context.Background(), "postgres://probe:probe@"+addr+"/probe?connect_timeout=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	rdb := goredis.NewClient(&goredis.Options{Addr: addr})
+	t.Cleanup(func() { _ = rdb.Close() })
+	esc, err := es.New(&config.Config{ElasticsearchNode: "http://" + addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d.Pool, d.Redis, d.MQ, d.ES = pool, rdb, &mq.Conn{}, esc
+	return d
+}
+
+func TestRouter_HealthReadyKhopGoldenProbe_KhongCanHaTang(t *testing.T) {
+	for _, tc := range []struct {
+		ten    string
+		golden string
+		deps   func(t *testing.T) routerDeps
+	}{
+		{
+			ten: "đang shutdown", golden: "health-ready-shutting-down",
+			deps: func(*testing.T) routerDeps {
+				// Pool/Redis/MQ/ES = nil: nhánh shutdown trả 503 trước mọi
+				// indicator, không chạm tới chúng.
+				d := testDeps()
+				d.Readiness.MarkNotReady()
+				return d
+			},
+		},
+		{
+			// Probe ca all-down: NestJS trả ĐÚNG response của db-down (so cả
+			// byte body) khi mọi phụ thuộc cùng sập.
+			ten: "mọi phụ thuộc sập", golden: "health-ready-db-down",
+			deps: depsMoiPhuThuocSap,
+		},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			rec, err := golden.Load(tc.golden)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			buildRouter(tc.deps(t)).ServeHTTP(w, httptest.NewRequest(rec.Request.Method, rec.Request.Path, nil))
+			body := w.Body.Bytes()
+
+			if w.Code != rec.Status {
+				t.Errorf("status = %d, golden NestJS = %d; body Go: %s", w.Code, rec.Status, body)
+			}
+			if want := byteNestJS(t, rec); !bytes.Equal(body, want) {
+				t.Errorf("body khác byte NestJS:\n  Go     = %q\n  NestJS = %q", body, want)
+			}
+			soSanhHeaderGolden(t, rec, w.Header())
+		})
+	}
+}

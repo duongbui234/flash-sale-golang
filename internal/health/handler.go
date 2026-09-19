@@ -16,8 +16,9 @@ const heapThreshold = 512 * 1024 * 1024
 
 // serviceUnavailableMsg là msg mà envelope lỗi phải mang cho CẢ BA nhánh 503
 // dưới đây (Live() vượt ngưỡng heap, Ready() đang shutdown, Ready() có
-// backend down) — R-32, sửa lại sau khi review chỉ ra brief gốc ("Service
-// Unavailable") sai.
+// indicator down kiểu HealthCheckError: RabbitMQ, Elasticsearch) — R-32, sửa
+// lại sau khi review chỉ ra brief gốc ("Service Unavailable") sai. DB/Redis
+// sập KHÔNG thuộc nhánh này: đó là 500 (xem Ready).
 //
 // Dẫn xuất (đã đọc trực tiếp source, không đoán):
 //   - health.controller.ts:52-60 (nhánh đang shutdown) throw
@@ -42,6 +43,8 @@ const heapThreshold = 512 * 1024 * 1024
 //     "message", nên rơi về exception.message vừa tính ở trên.
 //
 // Kết luận: cả ba nhánh 503 của health controller đều trả CÙNG một chuỗi.
+// Probe p-health-down.mjs xác nhận chuỗi này cho Ready() (golden
+// health-ready-{shutting,rabbitmq,elasticsearch}-down.json).
 const serviceUnavailableMsg = "Service Unavailable Exception"
 
 // noStoreCacheControl là giá trị @nestjs/terminus gắn cho MỌI response của
@@ -53,6 +56,10 @@ const serviceUnavailableMsg = "Service Unavailable Exception"
 //	GET /api/v1/health/live  -> 200, cache-control: no-cache, no-store, must-revalidate
 //	GET /api/v1/health/ready -> 503, cache-control: no-cache, no-store, must-revalidate
 //	GET /api/v1/health       -> 503, cache-control: no-cache, no-store, must-revalidate
+//
+// Nhánh 500 (DB/Redis sập) cũng mang header này: Nest đặt header của
+// @Header() ngay sau guard, trước khi gọi handler, nên lỗi ném từ handler
+// vẫn giữ nó (golden health-ready-{db,redis}-down.json, chụp bằng probe).
 //
 // ⇒ phải đặt TRƯỚC mọi nhánh ghi response, không chỉ nhánh thành công.
 //
@@ -67,9 +74,15 @@ func setNoStore(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", noStoreCacheControl)
 }
 
-type Handler struct{ d Deps }
+// checks là các indicator của Ready, dựng một lần từ Deps. Là field (không
+// gọi readyChecks ngay trong Ready) để handler_test.go thay bằng check giả mà
+// không cần hạ tầng.
+type Handler struct {
+	d      Deps
+	checks []check
+}
 
-func NewHandler(d Deps) *Handler { return &Handler{d: d} }
+func NewHandler(d Deps) *Handler { return &Handler{d: d, checks: readyChecks(d)} }
 
 // result khớp HealthCheckResult của @nestjs/terminus.
 type result struct {
@@ -147,8 +160,19 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	res := result{Status: "ok", Info: map[string]any{}, Error: map[string]any{}, Details: map[string]any{}}
-	for _, c := range readyChecks(h.d) {
-		entry := c.fn(ctx)
+	for _, c := range h.checks {
+		entry, err := c.fn(ctx)
+		if err != nil {
+			// Lỗi thô (DB/Redis sập) ⇒ 500 "Internal server error", KHÔNG
+			// phải 503: HealthCheckExecutor ném tiếp mọi lỗi không phải
+			// HealthCheckError và HttpExceptionFilter (@Catch() rỗng) biến
+			// nó thành 500 — httpx.WriteError là bản Go của filter đó.
+			// Trả ngay được: executor ném ở lỗi thô ĐẦU TIÊN nó gặp, nên một
+			// indicator down đứng trước hay sau cũng không đổi kết quả (probe
+			// ca db-down+rabbitmq-down cho đúng response của db-down).
+			httpx.WriteError(w, err)
+			return
+		}
 		res.Details[c.name] = entry
 		if entry["status"] == "up" {
 			res.Info[c.name] = entry
