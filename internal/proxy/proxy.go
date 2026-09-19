@@ -36,11 +36,12 @@ const correlationHeader = "X-Correlation-ID"
 // quyết định Nest trả 304 thay cho thân đầy đủ — spec §5 P4.
 var conditionalHeaders = []string{"If-None-Match", "If-Modified-Since"}
 
-// Differ nhận cặp response Nest/Go của cùng một request để so sánh. Cài đặt
-// thật ở Task 21 — ở task này diff luôn là nil (xem cmd/shadowproxy), nên
-// mọi lời gọi p.diff.Compare phải qua nil-check trước.
+// Differ nhận cặp response Nest/Go của cùng một request để so sánh. rule là
+// mẫu của rule routes.yaml đã khớp (Rule.Match, vd "GET /api/v1/products/{id}")
+// để thống kê theo route, không theo URL cụ thể (spec §5 P6). diff của Proxy
+// có thể là nil, nên mọi lời gọi p.diff.Compare phải qua nil-check trước.
 type Differ interface {
-	Compare(req *http.Request, nest, goResp *Captured)
+	Compare(rule string, req *http.Request, nest, goResp *Captured)
 }
 
 // Captured là bản chụp một response upstream (status/header/body) để đưa
@@ -171,19 +172,22 @@ func newReverseProxy(target *url.URL, mirrorSecret string) *httputil.ReverseProx
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch p.table.Mode(r.Method, r.URL.Path) {
+	rule := p.table.Match(r.Method, r.URL.Path)
+	switch rule.Mode {
 	case ModeGo:
 		p.goRP.ServeHTTP(w, r)
 
 	case ModeShadow:
-		p.serveShadow(w, r)
+		p.serveShadow(w, r, rule.Match)
 
 	default: // ModeNest và bất kỳ giá trị lạ nào khác — an toàn về phía Nest
 		p.nest.ServeHTTP(w, r)
 	}
 }
 
-func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
+// serveShadow phục vụ request từ Nest và mirror sang Go; rule là mẫu của
+// rule đã khớp, chuyển nguyên cho Differ.
+func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule string) {
 	// CHỐT AN TOÀN CỨNG: chỉ mirror phương thức idempotent. Mirror một
 	// mutation nghĩa là chạy nó hai lần — hai order, hai lần trừ kho, hai
 	// outbox row (spec §6.2). Đây là kiểm tra bằng CODE, không phải bằng
@@ -294,7 +298,7 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request) {
 		goRec := httptest.NewRecorder()
 		p.mirrorRP.ServeHTTP(goRec, mirror.WithContext(ctx))
 		if p.diff != nil {
-			p.diff.Compare(mirror,
+			p.diff.Compare(rule, mirror,
 				&Captured{Status: nestRec.Code, Header: nestRec.Header().Clone(), Body: nestRec.Body.Bytes()},
 				&Captured{Status: goRec.Code, Header: goRec.Header().Clone(), Body: goRec.Body.Bytes()})
 		}

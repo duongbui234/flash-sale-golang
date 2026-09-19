@@ -190,3 +190,111 @@ func TestTable_Rules(t *testing.T) {
 		t.Errorf("Table rỗng: Rules() = %+v, want nil", r)
 	}
 }
+
+// TestTable_Match_TraVeRule (P6): Match trả CẢ rule khớp, để proxy thống kê
+// được theo mẫu route (vd "GET /api/v1/products/{id}") chứ không theo URL
+// cụ thể. Không rule nào khớp thì trả Rule{Mode: ModeNest}: Match rỗng,
+// mode an toàn về phía Nest.
+func TestTable_Match_TraVeRule(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/products/{id}"
+  mode: shadow
+- match: "*"
+  mode: go
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	tests := []struct {
+		method, path string
+		want         Rule
+	}{
+		{"GET", "/api/v1/products/7c9e6679",
+			Rule{Match: "GET /api/v1/products/{id}", Method: "GET", Path: "/api/v1/products/{id}", Mode: ModeShadow}},
+		{"POST", "/api/v1/products/7c9e6679", Rule{Match: "*", Mode: ModeGo}},
+	}
+	for _, tc := range tests {
+		if got := tbl.Match(tc.method, tc.path); got != tc.want {
+			t.Errorf("Match(%s %s) = %+v, muốn %+v", tc.method, tc.path, got, tc.want)
+		}
+	}
+
+	khongWildcard, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/products/{id}"
+  mode: shadow
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	if got := khongWildcard.Match("GET", "/api/v1/cart"); got != (Rule{Mode: ModeNest}) {
+		t.Errorf("không rule nào khớp: Match = %+v, muốn Rule{Mode: ModeNest}", got)
+	}
+	if got := (&Table{}).Match("GET", "/api/v1/cart"); got != (Rule{Mode: ModeNest}) {
+		t.Errorf("bảng chưa nạp: Match = %+v, muốn Rule{Mode: ModeNest}", got)
+	}
+}
+
+// TestTable_HEADDungRuleGET (P5, S13): Express trả HEAD bằng handler GET,
+// nên HEAD của một route đang shadow cũng phải được mirror. Rule GET khớp
+// request HEAD; rule của method khác (POST) thì không. Mode() đi qua Match
+// nên cho cùng kết quả.
+func TestTable_HEADDungRuleGET(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `
+- match: "POST /api/v1/cart"
+  mode: go
+- match: "GET /api/v1/products"
+  mode: shadow
+- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	if got := tbl.Match("HEAD", "/api/v1/products"); got.Match != "GET /api/v1/products" || got.Mode != ModeShadow {
+		t.Errorf("Match(HEAD /api/v1/products) = %+v, muốn rule GET mode shadow", got)
+	}
+	if got := tbl.Mode("HEAD", "/api/v1/products"); got != ModeShadow {
+		t.Errorf("Mode(HEAD /api/v1/products) = %v, muốn ModeShadow", got)
+	}
+	if got := tbl.Mode("HEAD", "/api/v1/cart"); got != ModeNest {
+		t.Errorf("Mode(HEAD /api/v1/cart) = %v, muốn ModeNest (HEAD không khớp rule POST)", got)
+	}
+}
+
+// TestTable_RuleHEADRiengDatTruocThang (P5): muốn HEAD đi khác GET thì đặt
+// một rule HEAD riêng TRƯỚC rule GET. Thứ tự "rule đầu tiên thắng" giữ
+// nguyên: rule HEAD đặt SAU rule GET thì rule GET khớp trước và thắng.
+func TestTable_RuleHEADRiengDatTruocThang(t *testing.T) {
+	truoc, err := LoadRoutes(writeTemp(t, `
+- match: "HEAD /api/v1/products"
+  mode: nest
+- match: "GET /api/v1/products"
+  mode: shadow
+- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	if got := truoc.Match("HEAD", "/api/v1/products"); got.Match != "HEAD /api/v1/products" || got.Mode != ModeNest {
+		t.Errorf("rule HEAD đặt trước: Match(HEAD) = %+v, muốn rule HEAD mode nest", got)
+	}
+	if got := truoc.Mode("GET", "/api/v1/products"); got != ModeShadow {
+		t.Errorf("rule HEAD đặt trước: Mode(GET) = %v, muốn ModeShadow", got)
+	}
+
+	sau, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/products"
+  mode: shadow
+- match: "HEAD /api/v1/products"
+  mode: nest
+- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	if got := sau.Match("HEAD", "/api/v1/products"); got.Match != "GET /api/v1/products" || got.Mode != ModeShadow {
+		t.Errorf("rule HEAD đặt sau: Match(HEAD) = %+v, muốn rule GET (khớp trước) mode shadow", got)
+	}
+}
