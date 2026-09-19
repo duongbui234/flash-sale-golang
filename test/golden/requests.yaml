@@ -215,3 +215,116 @@
     Go không phát ETag, luôn 200 (ID-001, docs/intentional-diffs.md):
     cmd/api/golden_fixture_test.go (lechCoChuY) khoá golden này là 304 và Go
     trả như categories-tree.
+
+# ── SP1 lát 1b.1: GET /api/v1/categories/{id}/breadcrumb (spec SP1 §11.A) ──
+# Fixture NGUYÊN BẢNG categories + category_closures (bảng nhỏ, spec §11.6):
+# Go phải đọc đúng hai bảng lúc chụp, gồm cả dữ liệu seed biên 5b1b…
+# (scripts/seed-sp1b.sql). Nguyên bảng chứ không WHERE: ca 404/[] chỉ chứng
+# minh được Go lọc đúng khi bảng còn dòng khác. Mọi mục kèm fixture, kể cả ca
+# không chạm DB (400, param rỗng), để cmd/api/golden_fixture_test.go replay
+# chúng trên router thật.
+# Mọi hành vi dưới đây đã probe trên Nest :8100 (KS1b mảng Category §3).
+
+- id: categories-breadcrumb
+  method: GET
+  path: /api/v1/categories/019ea7e7-7176-728b-b5a1-b1c3f825bf7a/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Lá iPhone (depth 2): Điện tử → Điện thoại → iPhone, root trước, chính node
+    cuối (Q1 depth DESC). Mỗi node 10 key như tree, không có children.
+
+- id: categories-breadcrumb-head
+  method: HEAD
+  path: /api/v1/categories/019ea7e7-7176-728b-b5a1-b1c3f825bf7a/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: categories-breadcrumb-gach-cuoi
+  method: GET
+  path: /api/v1/categories/019ea7e7-7176-728b-b5a1-b1c3f825bf7a/breadcrumb/
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: categories-breadcrumb-uuid-hoa
+  method: GET
+  path: /api/v1/categories/019EA7E7-7176-728B-B5A1-B1C3F825BF7A/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    id đi dạng text rồi ::uuid phía server: PG uuid_in nhận chữ HOA, data vẫn
+    in id chữ thường lấy từ DB. Không uuid.Parse ở Go (spec §11.A).
+
+- id: categories-breadcrumb-ngoac-nhon
+  method: GET
+  path: '/api/v1/categories/{019ea7e7-7176-728b-b5a1-b1c3f825bf7a}/breadcrumb'
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    PG uuid_in nhận {…}. Chụp gửi "{" thô tới Nest; replay qua net/http gửi
+    %7B…%7D (EscapedPath) — cùng id sau khi decode, như proxy chuyển tiếp.
+
+- id: categories-breadcrumb-pct30
+  method: GET
+  path: /api/v1/categories/%3019ea7e7-7176-728b-b5a1-b1c3f825bf7a/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    "%30" là "0": Express decode param đúng một lần ⇒ 200. Có RawPath nên chi
+    trả param THÔ; thiếu DecodePathParams thì Go ra 500 (KS1b bản sửa C7).
+
+- id: categories-breadcrumb-khong-ton-tai
+  method: GET
+  path: /api/v1/categories/019ea7e7-0000-7000-8000-000000000000/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    uuid hợp lệ, không có closure ⇒ 404 "Category không tồn tại"
+    (category.service.ts:118 — chỉ xét closures.length === 0).
+
+- id: categories-breadcrumb-id-rac
+  method: GET
+  path: /api/v1/categories/abc/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Không pipe, Prisma gửi nguyên chuỗi: PG từ chối (22P02) ⇒ 500 "Internal
+    server error". trafficgen giữ id rác ở mức ~5% vì mỗi 500 Nest ghi stack.
+
+- id: categories-breadcrumb-tree
+  method: GET
+  path: /api/v1/categories/tree/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Nest coi "tree" là :id (khác số segment với @Get('tree')) ⇒ 500 do 22P02;
+    chi backtrack từ static "tree" sang {id} nên Go cũng 500 (spec §11.A).
+
+- id: categories-breadcrumb-pct-ff
+  method: GET
+  path: /api/v1/categories/%FF/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng ⇒ 400 "Failed to decode param '%FF'" trước
+    mọi guard (DecodeSegments, spec §11.4).
+
+- id: categories-breadcrumb-param-rong
+  method: GET
+  path: /api/v1/categories//breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Segment rỗng: path-to-regexp không cho :id rỗng ⇒ 404 "Cannot GET
+    <originalUrl>". chi khớp {id}="" nên DecodePathParams trả 404 đó.
+
+- id: categories-breadcrumb-seed-co-icon
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000401/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Seed root có icon_url (chuỗi, không null) ⇒ breadcrumb 1 node.
+
+- id: categories-breadcrumb-seed-da-tat
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000402/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Seed is_active=false, con của 401: getBreadcrumb không lọc is_active ⇒
+    2 node, node cuối "isActive":false.
+
+- id: categories-breadcrumb-seed-sau-4-tang
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000406/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Seed nhánh sâu 4 tầng (403 → 404 → 405 → 406) ⇒ 4 node, root trước.

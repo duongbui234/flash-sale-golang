@@ -70,6 +70,27 @@ func TestDecodeSegments_400KhiSegmentKhongDecodeDuoc(t *testing.T) {
 	}
 }
 
+// Lỗi decode của Nest nằm ở CHÍNH lớp forRoutes('*') chứa
+// CorrelationIdMiddleware, nên response 400 không có X-Correlation-ID (golden
+// categories-breadcrumb-pct-ff: header không có, cũng không nằm trong
+// volatileHeaders). Ở Go, CorrelationID (Base) chạy trước và đã đặt header:
+// DecodeSegments phải gỡ nó khi trả 400, còn request đi tiếp thì giữ.
+func TestDecodeSegments_400KhongCoCorrelationID(t *testing.T) {
+	h := CorrelationID(DecodeSegments("/api/v1")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+	for path, muon := range map[string]bool{
+		"/api/v1/categories/%FF/breadcrumb": false,
+		"/api/v1/categories/x/breadcrumb":   true,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if co := rec.Header().Get("X-Correlation-ID") != ""; co != muon {
+			t.Errorf("GET %s = %d, có X-Correlation-ID = %v, muốn %v", path, rec.Code, co, muon)
+		}
+	}
+}
+
 // muxThamSo dựng router tổng hợp như buildMux: RoutePath ở cấp mux, route
 // mount dưới r.Route("/api/v1") (chi Mount để lại key "*" rỗng trong
 // URLParams), mỗi route bọc DecodePathParams. Handler trả các param đã decode
