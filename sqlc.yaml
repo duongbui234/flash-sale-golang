@@ -12,7 +12,7 @@ version: "2"
 #
 # Nay có omit_unused_structs và chỉ `SELECT 1`: bỏ khối này đi thì code sinh
 # KHÔNG đổi. Vì vậy test/arch/codegen_test.go (kiemOverrideSqlc) đọc chính
-# file này và ép: đúng 4 override dưới đây, và không mục `sql:` nào tự khai
+# file này và ép: đúng 6 override dưới đây, và không mục `sql:` nào tự khai
 # `overrides` (override theo column ở đó che được override gốc).
 overrides:
   go:
@@ -42,6 +42,25 @@ overrides:
       - db_type: "uuid"
         nullable: true
         go_type: "*github.com/google/uuid.UUID"
+      # Thời gian (spec SP1 §9.3, S11): TIMESTAMP(3)/(6) không múi giờ →
+      # time.Time, KHÔNG pgtype.Timestamp. Với pgtype.Timestamp phải tự kiểm
+      # Valid; quên một lần là NULL thành "0001-01-01T00:00:00.000Z" mà không
+      # lỗi nào báo — cùng lý do override uuid ở trên. DTO vẫn bắt buộc dùng
+      # httpx.Time.
+      - db_type: "pg_catalog.timestamp"
+        go_type: "time.Time"
+      # Cột timestamp NULLABLE → *time.Time (NULL là nil). PHẢI là go_type
+      # dạng object: đã probe với sqlc v1.31.1 (2026-09-19, query chạm
+      # catalog.products.deleted_at), dạng chuỗi "*time.Time" sinh ra
+      # **time.Time — bật hay tắt emit_pointers_for_null_types đều vậy — còn
+      # dạng chuỗi "time.Time" thì mất con trỏ. Dạng chuỗi "*…uuid.UUID" ở
+      # trên KHÔNG bị lỗi này (probe: *uuid.UUID).
+      - db_type: "pg_catalog.timestamp"
+        nullable: true
+        go_type:
+          import: "time"
+          type: "Time"
+          pointer: true
 
 # Mỗi context một mục (ADR-004 §5): query ở db/query/<ctx>/, code sinh ở
 # internal/<ctx>/internal/<ctx>db/ (riêng platform: internal/platform/platformdb/).
