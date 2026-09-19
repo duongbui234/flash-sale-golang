@@ -27,6 +27,18 @@ const shutdownTimeout = 10 * time.Second
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
+	// Bí mật dấu mirror (spec §4.2 mục 4): bắt buộc, tối thiểu
+	// proxy.MinMirrorSecretLen byte, kiểm TRƯỚC mọi việc khác. Không cho
+	// "env rỗng thì tắt mirror": Go cũng bắt buộc có bí mật, và nếu hai bên
+	// lệch nhau thì Go âm thầm chạy tác dụng phụ lần hai cho mỗi bản mirror.
+	// Chỉ log độ dài, KHÔNG BAO GIỜ log giá trị (§4.2 mục 6).
+	mirrorSecret := os.Getenv("SHADOW_MIRROR_SECRET")
+	if len(mirrorSecret) < proxy.MinMirrorSecretLen {
+		logger.Error("SHADOW_MIRROR_SECRET thiếu hoặc quá ngắn — không boot",
+			slog.Int("len", len(mirrorSecret)), slog.Int("min", proxy.MinMirrorSecretLen))
+		os.Exit(1)
+	}
+
 	routesPath := env("ROUTES_FILE", "routes.yaml")
 	table, err := proxy.LoadRoutes(routesPath)
 	if err != nil {
@@ -55,6 +67,7 @@ func main() {
 	p, err := proxy.New(table,
 		env("NEST_UPSTREAM", "http://localhost:8100"),
 		env("GO_UPSTREAM", "http://localhost:8180"),
+		mirrorSecret,
 		differ,
 		logger)
 	if err != nil {
