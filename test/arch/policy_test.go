@@ -70,6 +70,41 @@ var allowlistADR004 = []Canh{}
 // ghi LyDo và được duyệt như sửa ADR.
 var ngoaiLeADR004 = []NgoaiLe{}
 
+// moduleADR004: danh sách ĐÓNG mọi module hợp lệ (ADR-004 §4, §8.4) — module
+// đã có thư mục và module tương lai khai tường minh. owner/writers/readers
+// trong db/ownership.yaml phải nằm ở đây: gõ nhầm (catalog/prodcut) đỏ ngay,
+// không phải chờ query đầu tiên của module đó bị luật (c) từ chối. Context một
+// module ghi đúng tên context; platform/<x> là cơ chế dùng chung ở
+// internal/platform/<x>/. Thêm module = sửa ADR-004 §4 + danh sách này trong
+// cùng PR.
+var moduleADR004 = []string{
+	// Bảng ánh xạ 27 module NestJS → Go (ADR-004 §4).
+	"catalog/category", "catalog/shop", "catalog/product", "catalog/productview", "catalog/review",
+	"catalog/productimage", "catalog/stock",
+	"iam/auth", "iam/rbac", "iam/sellerapp",
+	"marketing/voucher",
+	"trading/cart", "trading/checkout", "trading/order", "trading/payment", "trading/refund", "trading/saga",
+	"flashsale", "search", "notification", "featureflag", "upload",
+
+	// platform: SP0 đã có thư mục.
+	"platform/authn", "platform/clock", "platform/config", "platform/es", "platform/httpx", "platform/lifecycle",
+	"platform/log", "platform/middleware", "platform/mq", "platform/obs", "platform/pg", "platform/platformdb",
+	"platform/redis",
+	// platform: SP1 lát 1a (spec SP1 §4.3, §7.3, §7.4).
+	"platform/mirror", "platform/ratelimit", "platform/guard",
+	// platform: tương lai (ADR-004 §4 cây thư mục và bảng ánh xạ).
+	"platform/pagination", "platform/storage", "platform/audit", "platform/inbox", "platform/authz",
+	"platform/idempotency", "platform/outbox", "platform/jobs",
+}
+
+// moduleGoiNgoaiCay: module (cùng dạng id với tên file query) của package Go
+// gọi method sqlc mà KHÔNG nằm dưới internal/<ctx>/<module>/,
+// internal/<ctx một module>/ hay internal/platform/<x>/. Luật ownership (c)
+// theo method sinh cần biết module của bên gọi. Chỉ internal/health: nó gọi
+// HealthPing, sinh từ db/query/platform/health.sql (health được import
+// platformdb, ADR-004 §5 luật 8), nên module của nó là platform/health.
+var moduleGoiNgoaiCay = map[string]string{relHealth: "platform/health"}
+
 // policyADR004 gom dữ liệu trên thành Policy cho test chạy trên repo thật.
 func policyADR004() Policy {
 	return Policy{
