@@ -279,7 +279,7 @@ Port nguyên `common/guards/rate-limit.guard.ts`:
 | Mặt | Hành vi |
 |---|---|
 | Subject | `authn.UserFrom(ctx)` có user thì dùng `user.ID`, nếu không thì `httpx.ClientIP(r)`. Route public không qua authn nên luôn dùng IP, giống `jwt-auth.guard.ts:35` return trước khi gán `req.user` |
-| Key | `redis.Keys.RateLimit(subject, r.URL.EscapedPath())`, tương ứng `req.path` thô của Express. `StripSlashes` của chi chỉ đổi `RoutePath` chứ không đổi `r.URL`, nên `/tree/` vẫn có key riêng, giống Nest |
+| Key | `redis.Keys.RateLimit(subject, r.URL.EscapedPath())`, tương ứng `req.path` thô của Express. `StripSlashes` (bản tự viết, §7.5) chỉ đổi `RoutePath` chứ không đổi `r.URL`, nên `/tree/` vẫn có key riêng, giống Nest |
 | Lệnh | Một pipeline: `ZREMRANGEBYSCORE key 0 now-window` → `ZCARD key` → `ZADD key now "<now>-<6 ký tự base36 ngẫu nhiên>"` → `EXPIRE key ceil(window/1000)+1` |
 | Quyết định | Theo ZCARD đọc **trước** ZADD. `count >= max` thì trả 429 `Quá nhiều request. Vui lòng thử lại sau <ceil(window/1000)> giây.` |
 | Cấu hình | `RATE_LIMIT_MAX` (mặc định 100), `RATE_LIMIT_WINDOW_MS` (mặc định 60000), cùng tên env với Nest (`config/env.validation.ts:39-40`). SP1 không có route nào dùng `@RateLimit` override (chỉ auth, payment, refund, webhook có), nên chưa làm override |
@@ -310,8 +310,8 @@ func (s Set) Protected() func(http.Handler) http.Handler // authn → RateLimit
 
 ### 7.5 `StripSlashes`, `GetHead`, health
 
-- `buildMux` đăng ký `r.Use(middleware.StripSlashes, middleware.GetHead)` của chi, **sau** `obs.Middleware()`. Middleware cấp mux chạy trước bước so route, nên cả hai đều có tác dụng.
-  - `StripSlashes` là P5 của spec gốc. Express `strict: false` chấp nhận **một** dấu `/` cuối.
+- `buildMux` đăng ký `r.Use(middleware.StripSlashes, chimw.GetHead)`, **sau** `obs.Middleware()`. Middleware cấp mux chạy trước bước so route, nên cả hai đều có tác dụng.
+  - `StripSlashes` là P5 của spec gốc. Express `strict: false` chấp nhận **một** dấu `/` cuối, và so route trên pathname **thô**. Dùng bản tự viết ở `internal/platform/middleware`, **không** dùng `chimw.StripSlashes`: bản của chi lấy `r.URL.Path` (đã decode) khi có `/` cuối, trong khi chi so trên `r.URL.RawPath` khi không có, nên `/api/v1/health/%6Cive/` và `/api/v1/health%2Flive/` từng khớp `/health/live` (Go 200, Nest 404). Bản tự viết lấy path theo đúng thứ tự của chi (`RoutePath` → `RawPath` → `Path`), cắt **một** dấu `/` rồi gán `RoutePath`, không đổi `r.URL`.
   - `GetHead` tiện tay sửa lỗi SP0 "HEAD `/health/*` trả 404" (khảo sát §7).
 - `health.Mount` chuyển từ `r.Route("/health", …)` sang đường dẫn đầy đủ. ADR-004 §6 chỉ giữ `r.Route` tới khi xong P5.
 - Golden HEAD và golden dấu `/` cuối được chụp **cho từng route**, không suy từ lý thuyết.

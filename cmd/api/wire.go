@@ -91,17 +91,24 @@ func buildRouter(d routerDeps) http.Handler {
 // về URL thô và cardinality metric nổ. Đã verify với source chi ở task
 // observability.
 //
-// StripSlashes và GetHead của chi (spec SP1 §7.5) đứng SAU obs. Middleware
-// cấp mux chạy TRƯỚC bước so route, nên cả hai đều có tác dụng:
+// middleware.StripSlashes (tự viết) và chimw.GetHead (spec SP1 §7.5) đứng
+// SAU obs. Middleware cấp mux chạy TRƯỚC bước so route, nên cả hai đều có
+// tác dụng:
 //   - StripSlashes (P5 của spec gốc): Express strict:false nhận MỘT dấu "/"
-//     cuối. Nó chỉ đổi RoutePath, KHÔNG đổi r.URL — nên 404 vẫn in
-//     originalUrl, và key rate limit (r.URL.EscapedPath) của "/x/" vẫn khác
-//     "/x", đều giống Nest. Hai dấu "/" cuối vẫn 404, cũng giống Nest.
+//     cuối, và so route trên pathname THÔ. KHÔNG dùng chimw.StripSlashes:
+//     bản đó lấy r.URL.Path (ĐÃ decode) khi có "/" cuối, trong khi chi so
+//     trên r.URL.RawPath khi không có — nên "/api/v1/health/%6Cive/" và
+//     "/api/v1/health%2Flive/" từng khớp /health/live (200, Nest 404). Bản
+//     tự viết lấy path theo đúng thứ tự của chi (RoutePath → RawPath →
+//     Path), cắt MỘT dấu "/" rồi gán RoutePath; KHÔNG đổi r.URL — nên 404
+//     vẫn in originalUrl, và key rate limit (r.URL.EscapedPath) của "/x/"
+//     vẫn khác "/x", đều giống Nest. Hai dấu "/" cuối vẫn 404, cũng giống
+//     Nest. TestRouter_GachCheoCuoi_SoTrenPathTho khoá điều này.
 //   - GetHead: Express chạy handler GET cho HEAD; chi thì không (và 405 bị ép
 //     thành 404) — sửa lỗi SP0 "HEAD /health/* trả 404".
 func buildMux(d routerDeps) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(d.Obs.Middleware(), chimw.StripSlashes, chimw.GetHead)
+	r.Use(d.Obs.Middleware(), middleware.StripSlashes, chimw.GetHead)
 
 	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
 	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là

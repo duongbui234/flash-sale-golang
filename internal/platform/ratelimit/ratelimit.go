@@ -76,7 +76,7 @@ func hauToNgauNhien() string {
 //     Route public không qua authn nên luôn dùng IP, giống jwt-auth.guard.ts:35
 //     return trước khi gán req.user.
 //   - Key: redis.Keys.RateLimit(subject, r.URL.EscapedPath()) — req.path thô
-//     của Express. StripSlashes của chi không đổi r.URL nên "/x/" có key riêng.
+//     của Express. middleware.StripSlashes không đổi r.URL nên "/x/" có key riêng.
 //   - MỘT pipeline (không MULTI, như ioredis pipeline()): ZREMRANGEBYSCORE key
 //     0 now-window → ZCARD → ZADD now "<now>-<6 ký tự>" → EXPIRE
 //     ceil(window/1000)+1. Quyết định theo ZCARD đọc TRƯỚC ZADD, nên request

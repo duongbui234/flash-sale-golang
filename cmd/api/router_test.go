@@ -575,6 +575,43 @@ func TestRouter_GachCheoCuoi_GiongKhongGachCheo(t *testing.T) {
 	}
 }
 
+// Express 5.2.1/router@2.2.0 so route trên pathname THÔ (không decode), có
+// hay không có "/" cuối cũng vậy: "/api/v1/health/%6Cive/" và
+// "/api/v1/health%2Flive/" ra 404 "Cannot GET <originalUrl>" (đã chạy
+// router@2.2.0 với strict:false). chi route trên RawPath khi có, nhưng
+// chimw.StripSlashes lại lấy r.URL.Path (ĐÃ decode) khi có "/" cuối — nên
+// chỉ riêng dạng có "/" cuối từng khớp /health/live và trả 200. Bản tự viết
+// ở middleware.StripSlashes giữ path thô. "/api/v1/health/live/" vẫn 200,
+// "//" vẫn 404.
+func TestRouter_GachCheoCuoi_SoTrenPathTho(t *testing.T) {
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/api/v1/health/%6Cive/", http.StatusNotFound},
+		{"/api/v1/health%2Flive/", http.StatusNotFound},
+		{"/api/v1/health/%6Cive", http.StatusNotFound},
+		{"/api/v1/health%2Flive", http.StatusNotFound},
+		{"//", http.StatusNotFound},
+		{"/api/v1/health/live/", http.StatusOK},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			if rec.Code != tc.code {
+				t.Fatalf("GET %s = %d %s, muốn %d", tc.path, rec.Code, rec.Body.String(), tc.code)
+			}
+			if tc.code != http.StatusNotFound {
+				return
+			}
+			want := `{"success":false,"data":null,"msg":"Cannot GET ` + tc.path + `"}`
+			if rec.Body.String() != want {
+				t.Errorf("GET %s body = %s\nmuốn %s", tc.path, rec.Body.String(), want)
+			}
+		})
+	}
+}
+
 // Hai dấu "/" cuối, hoặc "//" giữa path, KHÔNG khớp route ở Express
 // (đã chạy path-to-regexp của router@2.2.0 với sensitive:false, end:true,
 // trailing:true: "/api/v1/health/live//", "/api/v1//health/live",
