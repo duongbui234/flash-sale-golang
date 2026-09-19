@@ -188,7 +188,12 @@ Test khoá riêng từng điều sau:
 - `?a=1;b=2` tới upstream nguyên văn.
 - `-Proto`/`-Host` được giữ; `-Proto` cần cho cookie `secure` ở luồng login, vẫn đi Nest.
 
-Áp dụng cho cả hai reverse proxy (nest và go). Bản mirror đi qua reverse proxy go nên cũng được áp dụng.
+Áp dụng cho cả ba reverse proxy, dựng bằng cùng một hàm:
+- `nest`;
+- `go`, dùng cho mode go;
+- `mirror`, cùng đích Go, dùng cho bản mirror ở mode shadow.
+
+Tách riêng reverse proxy `mirror` để **chỉ** nó gắn dấu mirror (P2). Nhờ vậy traffic thật ở mode go không bao giờ mang dấu.
 
 **P2. Dấu mirror**, theo §4.2 mục 2–3. Test:
 - Client gửi `X-Shadow-Mirror` ở mode nest, go hoặc shadow: header không tới upstream nào, **trừ** bản mirror.
@@ -227,7 +232,7 @@ Xét theo thứ tự, luật đầu tiên đúng thì thắng:
 
 | # | Điều kiện | `outcome` | Tính vào ngưỡng? |
 |---|---|---|---|
-| 1 | `ErrorHandler` của reverse proxy phía Go chạy (lỗi transport, timeout `mirrorTimeout`) | `go_error` | có, **như một diff** |
+| 1 | `ErrorHandler` của reverse proxy phía Go chạy (lỗi transport, timeout), **hoặc** hết `mirrorTimeout` khi Go đang gửi dở thân (lúc đó `ReverseProxy` không gọi `ErrorHandler`, chỉ để lại thân cụt). Dòng kết quả ghi `goStatus: 0` và `diffs: ["go: <lỗi>"]` | `go_error` | có, **như một diff** |
 | 2 | Nest hoặc Go trả 429 | `skip_429` | không |
 | 3 | Nest trả 304 | `skip_304` | không |
 | 4 | Không có diff | `match` | có |
@@ -338,7 +343,7 @@ Các mục này thuộc ADR-004 §8 và phải xong **trước handler đầu ti
 
 | Mục | Làm gì | Ở đâu |
 |---|---|---|
-| §8.1: luật 5 có kiểu (R-09) | Dùng `go/types` với importer `"source"`, chỉ stdlib, không thêm dependency. Với mỗi `handler*.go`, mọi định danh dùng trong file (`types.Info.Uses`, `Types`, `Selections`) mà kiểu hoặc đối tượng thuộc `github.com/jackc/pgx*`, `internal/platform/pg`, hay package sqlc `*db` đều đỏ. Nhờ vậy bắt được cả `h.deps.Pool.Exec(…)` với `Deps` khai ở file khác. Có ca đỏ và ca xanh như các luật khác | `test/arch` |
+| §8.1: luật 5 có kiểu (R-09) | Dùng `go/types`, chỉ stdlib, không thêm dependency. Importer là `"gc"`, đọc export data do `go list -deps -export` sinh ra. Không dùng `"source"` vì đo được 2 phút 59 giây cho riêng `internal/health`, do go-elasticsearch kéo theo khoảng 1.100 package; `"gc"` mất khoảng 0,45 giây. Với mỗi `handler*.go`, mọi định danh dùng trong file (`types.Info.Uses`, `Types`, `Selections`) mà kiểu hoặc đối tượng thuộc `github.com/jackc/pgx*`, `internal/platform/pg`, hay package sqlc `*db` đều đỏ. Nhờ vậy bắt được cả `h.deps.Pool.Exec(…)` với `Deps` khai ở file khác. Có ca đỏ và ca xanh như các luật khác | `test/arch` |
 | §8.2: luật (c) theo method sinh | Đọc các file `*.sql.go` trong package sqlc để lập map method → file `.sql` nguồn (sqlc sinh file `<nguồn>.sql.go`). Module X gọi (selector trên `*Queries`) một method sinh từ file không thuộc X, theo `db/query/<ctx>/<X>[_<chủ đề>].sql`, thì đỏ. Tên method sqlc là duy nhất trong một package, nên phân tích AST là đủ | `test/arch` |
 | §8.4: danh sách module đóng | `owner`/`writers`/`readers` trong `db/ownership.yaml` phải thuộc danh sách module khai ở policy, gồm module đã có thư mục và module tương lai khai tường minh. Gõ nhầm là đỏ | `test/arch` |
 | R-12 | Luật 9 (shadowproxy) kiểm trên `go list -deps ./cmd/shadowproxy`, nên bắt được driver bị kéo vào gián tiếp qua package ngoài module | `test/arch` |
@@ -369,11 +374,11 @@ Nguồn: `category.controller.ts:19-25`, `category.service.ts:69-91`.
 |---|---|
 | `db/query/catalog/category.sql` | `-- name: ListCategoriesForTree :many`: liệt kê 10 cột tường minh, `ORDER BY level ASC, position ASC, name ASC`. PG tự sort nên collation giống hệt Nest |
 | `sqlc.yaml` | thêm mục `catalogdb` theo mẫu đã comment trong file (`<<: *go_chung`, `out: internal/catalog/internal/catalogdb`) |
-| `internal/catalog/category/module.go` | `Deps{Queries, Guards guard.Set}`, `New`, `Mount(r)`: `r.With(d.Guards.Public()).Get("/categories/tree", h.tree)`, dùng đường dẫn đầy đủ bên dưới `/api/v1` |
+| `internal/catalog/category/module.go` | `Deps{DB, Guards guard.Set}`: `DB` là pool Postgres. `New` tự gọi `catalogdb.New(d.DB)`, vì `cmd/api` **không import được** `internal/catalog/internal/catalogdb` (luật `internal/` của compiler). `Mount(r)`: `r.With(d.Guards.Public()).Get("/categories/tree", h.tree)`, dùng đường dẫn đầy đủ bên dưới `/api/v1` |
 | `internal/catalog/category/handler.go` | chỉ làm việc HTTP: gọi `svc.Tree(ctx)`, rồi `httpx.WriteOK(w, nodes, "Lấy cây category thành công")` |
 | `internal/catalog/category/service.go` | `Tree(ctx) ([]*Node, error)`: gọi query qua một interface nhỏ không export (ADR-004 §5), rồi dựng cây đúng thuật toán 2 lượt. Dùng con trỏ `*Node` để giữ ngữ nghĩa tham chiếu như JS: node đã gắn vào cha vẫn nhận thêm con ở các lượt sau |
 | `internal/catalog/category/dto.go` | `Node`: `IconURL *string`, `ParentID *uuid.UUID` (không `omitempty`), `CreatedAt`/`UpdatedAt httpx.Time`, `Children []*Node`. `Children` luôn khởi tạo `[]*Node{}` nên lá ra `[]`. Bảng rỗng trả `[]`, không phải `null` |
-| `cmd/api/wire_catalog.go` | dựng `catalogdb.New(pool)` và `category.New(…)`, rồi `Mount` |
+| `cmd/api/wire_catalog.go` | `mountCatalog(r, d, g)`: dựng `category.New(category.Deps{DB: d.Pool, Guards: g})`, rồi `Mount` |
 | `db/ownership.yaml` | không đổi: `catalog.categories` đã có chủ `catalog/category` |
 
 ### 9.3 Override `timestamp` của sqlc (S11)
@@ -387,11 +392,17 @@ Thêm 2 override ở cấp gốc `sqlc.yaml`:
         go_type: "time.Time"
       - db_type: "pg_catalog.timestamp"
         nullable: true
-        go_type: "*time.Time"
+        go_type:
+          import: "time"
+          type: "Time"
+          pointer: true
 ```
 
+Nullable phải viết **dạng object**. Với sqlc v1.31.1, dạng chuỗi `go_type: "*time.Time"` sinh ra `**time.Time`, bật hay tắt `emit_pointers_for_null_types` đều vậy (đã chạy thử).
+
 - Luật 10 (`test/arch/codegen_test.go`, `kiemOverrideSqlc`) đổi từ "đúng 4 override" thành "đúng 6".
-- Code sinh bị cấm chứa thêm `pgtype.Timestamp`.
+- Luật 10 từ chối override nullable viết dạng chuỗi.
+- Code sinh bị cấm chứa `pgtype.Timestamp` (so nguyên từ, để `pgtype.Timestamptz` không bị bắt nhầm) và con trỏ kép `**`.
 - pgx đọc `timestamp` vào `time.Time` với location UTC. DTO vẫn bắt buộc dùng `httpx.Time` (spec gốc §5.2 ①).
 
 ### 9.4 Ca biên, mỗi ca có test
