@@ -70,6 +70,23 @@ func TestHandlerTree_LoiService500(t *testing.T) {
 	}
 }
 
+// Lỗi 500 đi qua httpx.Fail (spec SP1 §11.4): nguyên nhân được cất vào slot
+// của context để AccessLog ghi attr error; client vẫn chỉ thấy envelope 500.
+func TestHandlerTree_LoiService500_CatLoiChoAccessLog(t *testing.T) {
+	loi := errors.New("pg sập")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/categories/tree", nil)
+	req = req.WithContext(httpx.WithErrSlot(req.Context()))
+	rec := httptest.NewRecorder()
+	newHandler(treeGia{err: loi}).tree(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, muốn 500", rec.Code)
+	}
+	if got := httpx.ErrFrom(req.Context()); got != loi {
+		t.Errorf("httpx.ErrFrom = %v, muốn %v — handler phải trả lỗi bằng httpx.Fail", got, loi)
+	}
+}
+
 // Lưới an toàn (spec §9.4 "không tràn stack"): thuật toán 2 lượt không bao giờ
 // đưa chu trình tới encoder (TestTree_KhopGetTreeNestJS). Nếu một thay đổi sau
 // này làm được điều đó, encoding/json phát hiện chu trình con trỏ sau 1000 mức
