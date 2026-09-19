@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,8 +39,10 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -60,10 +63,8 @@ const routesYAML = "../../routes.yaml"
 var publicRoutes = map[string]string{
 	"GET /api/v1/health/live":  "health/health.controller.ts:34 @Public() live()",
 	"GET /api/v1/health/ready": "health/health.controller.ts:48 @Public() ready()",
-	// NestJS: GET /api/v1/health. chi.Walk in "/health/" vì health mount
-	// bằng r.Route("/health") + Get("/") — giữ nguyên tới P5 (ADR-004 §6).
-	"GET /api/v1/health/": "health/health.controller.ts:81 @Public() legacy()",
-	"GET /api/v1/metrics": "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
+	"GET /api/v1/health":       "health/health.controller.ts:81 @Public() legacy()",
+	"GET /api/v1/metrics":      "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -520,6 +521,149 @@ func TestRouter_KhopGoldenNestJS_KhongCanHaTang(t *testing.T) {
 			}
 			soSanhHeaderGolden(t, rec, w.Header())
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// (d) StripSlashes + GetHead (spec SP1 §7.5). Golden NestJS cho HEAD và
+// path có "/" cuối CHƯA có (NestJS không chạy lúc viết test này) — các test
+// dưới đây khoá HÀNH VI GO; Task 17 chụp golden từng route và so thật.
+
+// depsKhongSanSang: Readiness đã lật ⇒ Ready() trả 503 ngay ở nhánh
+// short-circuit, không chạm Pool/Redis/MQ/ES (nil). Nhờ vậy /health và
+// /health/ready gọi được mà không cần hạ tầng.
+func depsKhongSanSang() routerDeps {
+	d := testDeps()
+	d.Readiness.MarkNotReady()
+	return d
+}
+
+func goiRouter(h http.Handler, method, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	return rec
+}
+
+// Express strict:false nhận MỘT dấu "/" cuối (router@2.2.0 layer.js:86-90,
+// path-to-regexp trailing: true). StripSlashes ở buildMux phải cho mọi route
+// health trả y hệt khi có "/" cuối: cùng status, cùng body, cùng Cache-Control.
+func TestRouter_GachCheoCuoi_GiongKhongGachCheo(t *testing.T) {
+	h := buildRouter(depsKhongSanSang())
+	for _, p := range []string{"/api/v1/health/live", "/api/v1/health/ready", "/api/v1/health"} {
+		t.Run(p, func(t *testing.T) {
+			goc := goiRouter(h, http.MethodGet, p)
+			if goc.Code == http.StatusNotFound {
+				t.Fatalf("GET %s = 404 — route phải tồn tại: %s", p, goc.Body.String())
+			}
+			coGach := goiRouter(h, http.MethodGet, p+"/")
+			if coGach.Code != goc.Code || coGach.Body.String() != goc.Body.String() {
+				t.Errorf("GET %s/ = %d %s\nGET %s  = %d %s", p, coGach.Code, coGach.Body.String(), p, goc.Code, goc.Body.String())
+			}
+			if a, b := coGach.Header().Get("Cache-Control"), goc.Header().Get("Cache-Control"); a != b {
+				t.Errorf("Cache-Control khác nhau: có / = %q, không / = %q", a, b)
+			}
+		})
+	}
+}
+
+// Hai dấu "/" cuối, hoặc "//" giữa path, KHÔNG khớp route ở Express
+// (đã chạy path-to-regexp của router@2.2.0 với sensitive:false, end:true,
+// trailing:true: "/api/v1/health/live//", "/api/v1//health/live",
+// "//api/v1/health/live" đều không khớp) ⇒ 404 "Cannot GET <originalUrl>".
+// Hành vi chi đo được: StripSlashes chỉ cắt đúng MỘT dấu, nên cả ba đều 404
+// với đúng envelope đó. Test này xanh cả TRƯỚC khi thêm StripSlashes — nó
+// chặn việc "chuẩn hoá quá tay" (RedirectSlashes, CleanPath) sau này.
+func TestRouter_HaiGachCheo_404(t *testing.T) {
+	h := buildRouter(testDeps())
+	for _, p := range []string{"/api/v1/health/live//", "/api/v1//health/live", "//api/v1/health/live"} {
+		t.Run(p, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, p)
+			want := `{"success":false,"data":null,"msg":"Cannot GET ` + p + `"}`
+			if rec.Code != http.StatusNotFound || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn 404 %s", p, rec.Code, rec.Body.String(), want)
+			}
+		})
+	}
+}
+
+// Express chạy handler GET cho HEAD (router@2.2.0 route.js:64-66,111-113);
+// chi thì không, và 405 bị ép thành 404 — lỗi SP0 "HEAD /health/* trả 404"
+// (khảo sát KS-R6). GetHead ở buildMux sửa điều đó. Đo qua server THẬT
+// (httptest.NewServer) vì chính net/http mới là thứ bỏ thân response của HEAD;
+// ResponseRecorder vẫn ghi thân.
+func TestRouter_HeadHealthLive_200ThanRong(t *testing.T) {
+	srv := httptest.NewServer(buildRouter(testDeps()))
+	defer srv.Close()
+	for _, p := range []string{"/api/v1/health/live", "/api/v1/health/live/"} {
+		t.Run(p, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodHead, srv.URL+p, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("HEAD %s = %d, muốn 200", p, resp.StatusCode)
+			}
+			if len(body) != 0 {
+				t.Errorf("HEAD %s có thân %q, muốn rỗng", p, body)
+			}
+			// Chạy ĐÚNG handler GET: có Cache-Control của @HealthCheck() và
+			// Content-Type JSON của envelope.
+			if got := resp.Header.Get("Cache-Control"); got != "no-cache, no-store, must-revalidate" {
+				t.Errorf("Cache-Control = %q — HEAD không chạy handler GET", got)
+			}
+			if got := resp.Header.Get("Content-Type"); got != "application/json; charset=utf-8" {
+				t.Errorf("Content-Type = %q", got)
+			}
+			t.Logf("HEAD %s: Content-Length=%q", p, resp.Header.Get("Content-Length"))
+		})
+	}
+}
+
+// redisDaDong: client trỏ vào cổng vừa đóng — Redis lỗi thật, không cần hạ
+// tầng. Limiter fail-open với ZCARD = 0.
+func redisDaDong(t *testing.T) *goredis.Client {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	rdb := goredis.NewClient(&goredis.Options{Addr: addr, MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
+	t.Cleanup(func() { _ = rdb.Close() })
+	return rdb
+}
+
+// guards() dựng Verifier và Limiter từ config + Redis của routerDeps. Nối dây
+// max/window kiểm KHÔNG cần hạ tầng: Redis đã đóng ⇒ fail-open với ZCARD = 0,
+// và RATE_LIMIT_MAX = 0 ⇒ 0 >= 0 ⇒ 429 (Nest cũng vậy với limit 0). Message
+// mang số giây từ RATE_LIMIT_WINDOW_MS = 1500 ⇒ "2 giây"; quên
+// *time.Millisecond thì ra "0 giây".
+func TestGuards_DungTuConfigVaRedisCuaDeps(t *testing.T) {
+	d := testDeps()
+	d.Cfg.JWTSecret = "test-secret"
+	d.Cfg.RateLimitMax = 0
+	d.Cfg.RateLimitWindowMS = 1500
+	d.Redis = redisDaDong(t)
+	g := guards(d)
+
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	rec := goiRouter(g.Protected()(ok), http.MethodGet, "/x")
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("Protected() không token = %d, muốn 401", rec.Code)
+	}
+	rec = goiRouter(g.Public()(ok), http.MethodGet, "/x")
+	want := `{"success":false,"data":null,"msg":"Quá nhiều request. Vui lòng thử lại sau 2 giây."}`
+	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != want {
+		t.Errorf("Public() = %d %s\nmuốn 429 %s", rec.Code, rec.Body.String(), want)
 	}
 }
 
