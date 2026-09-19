@@ -21,20 +21,34 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Request là phần mô tả request đã được ghi kèm vào mỗi bản chụp — đủ để
 // REPLAY lại chính request đó sang một backend khác.
+//
+// Cùng struct đọc được mục của requests.yaml (YeuCauChup): tag yaml khớp tên
+// trường trong file đó.
 type Request struct {
-	ID      string            `json:"id"`
-	Method  string            `json:"method"`
-	Path    string            `json:"path"`
-	Body    string            `json:"body"`
-	Headers map[string]string `json:"headers"`
+	ID      string            `json:"id" yaml:"id"`
+	Method  string            `json:"method" yaml:"method"`
+	Path    string            `json:"path" yaml:"path"`
+	Body    string            `json:"body" yaml:"body"`
+	Headers map[string]string `json:"headers" yaml:"headers"`
 	// Special != "" nghĩa là request KHÔNG dựng lại được bằng một lệnh gọi
 	// HTTP đơn (xem SPECIAL_CASES trong scripts/capture-golden.sh).
-	Special string `json:"special"`
-	Note    string `json:"note"`
+	Special string `json:"special" yaml:"special"`
+	Note    string `json:"note" yaml:"note"`
+	// Fixture: các bảng route đọc (spec SP1 §10.1). Khác rỗng ⇒
+	// capture-golden.sh đã dump data của đúng các bảng này CÙNG LƯỢT chụp,
+	// vào fixtures/<id>.sql; golden chỉ so được trên DB trắng + fixture đó
+	// (cmd/api/golden_fixture_test.go), không trên DB của một Go đang chạy.
+	Fixture []string `json:"fixture" yaml:"fixture"`
+	// EtagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
+	// được gửi làm If-None-Match. capture-golden.sh ghi header thật vào
+	// Headers, nên replay không cần đọc trường này.
+	EtagFrom string `json:"etagFrom" yaml:"etagFrom"`
 }
 
 // Record là một bản chụp response thô từ NestJS.
@@ -117,6 +131,60 @@ func Msg(id string) (string, error) {
 		return "", err
 	}
 	return rec.Msg()
+}
+
+// FixturesDir trả đường dẫn tuyệt đối tới test/golden/fixtures.
+func FixturesDir() string {
+	return filepath.Join(filepath.Dir(ResponsesDir()), "fixtures")
+}
+
+// FixtureSQL đọc fixtures/<id>.sql: data do pg_dump --data-only
+// --column-inserts sinh CÙNG LƯỢT chụp golden <id>, nạp được bằng pgx Exec
+// (simple protocol, nhiều câu lệnh).
+func FixtureSQL(id string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(FixturesDir(), id+".sql"))
+	if err != nil {
+		return "", fmt.Errorf("đọc fixture của golden %q: %w (chạy ./scripts/capture-golden.sh?)", id, err)
+	}
+	return string(raw), nil
+}
+
+// BodyNest trả thân response NestJS của golden <id> dưới dạng byte để đưa cho
+// differ: bodyRaw nguyên văn nếu thân không phải JSON (vd HEAD: chuỗi rỗng),
+// còn không thì JSON của trường body GIỮ ĐÚNG literal số như trong file
+// (json.RawMessage, không đi qua float64 như Record.Body) — differ so số theo
+// literal (R-41).
+func BodyNest(id string) ([]byte, error) {
+	raw, err := os.ReadFile(filepath.Join(ResponsesDir(), id+".json"))
+	if err != nil {
+		return nil, fmt.Errorf("đọc golden %q: %w", id, err)
+	}
+	var f struct {
+		Body    json.RawMessage `json:"body"`
+		BodyRaw *string         `json:"bodyRaw"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("golden %q hỏng: %w", id, err)
+	}
+	if f.BodyRaw != nil {
+		return []byte(*f.BodyRaw), nil
+	}
+	return f.Body, nil
+}
+
+// YeuCauChup đọc test/golden/requests.yaml — danh sách request mà
+// scripts/capture-golden.sh chụp.
+func YeuCauChup() ([]Request, error) {
+	p := filepath.Join(filepath.Dir(ResponsesDir()), "requests.yaml")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, fmt.Errorf("đọc %s: %w", p, err)
+	}
+	var reqs []Request
+	if err := yaml.Unmarshal(raw, &reqs); err != nil {
+		return nil, fmt.Errorf("%s hỏng: %w", p, err)
+	}
+	return reqs, nil
 }
 
 // IDs liệt kê mọi golden hiện có, đã sắp xếp.

@@ -86,6 +86,18 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 			if reason, skip := notServedYet[id]; skip {
 				t.Skipf("CHƯA KIỂM %s (%s %s): %s", id, rec.Request.Method, rec.Request.Path, reason)
 			}
+			// Golden kèm fixture (spec SP1 §10.1) KHÔNG phải "chưa kiểm": nó
+			// được replay ở cmd/api/golden_fixture_test.go trên DB trắng +
+			// fixtures/<id>.sql — đúng dữ liệu lúc chụp. Ở đây GO_UPSTREAM đọc
+			// DB dev, nên so sẽ lệch vì dữ liệu chứ không vì Go. Không phải bộ
+			// lọc âm thầm: điều kiện là trường request.fixture do chính golden
+			// ghi, mỗi golden in lý do riêng, và test bên cmd/api đỏ nếu một
+			// golden kèm fixture thiếu file hay thiếu mục trong requests.yaml.
+			if len(rec.Request.Fixture) > 0 {
+				t.Skipf("KIỂM Ở cmd/api/golden_fixture_test.go — %s (%s %s) kèm fixture %v: "+
+					"dữ liệu lúc chụp chỉ tái lập được trên DB trắng + fixtures/%s.sql",
+					id, rec.Request.Method, rec.Request.Path, rec.Request.Fixture, id)
+			}
 			if rec.Request.Special != "" {
 				t.Fatalf("golden %q là special %q nhưng không có trong notServedYet — "+
 					"request special không replay được bằng một lệnh gọi HTTP đơn; "+
@@ -236,6 +248,13 @@ func TestGoldenSkipList_KhongCoMucThua(t *testing.T) {
 		}
 		if strings.TrimSpace(reason) == "" {
 			t.Errorf("notServedYet[%q] không có lý do — mỗi mục bỏ qua phải nói vì sao", id)
+		}
+		// Golden kèm fixture là route Go ĐÃ phục vụ, kiểm ở
+		// cmd/api/golden_fixture_test.go — để nó trong notServedYet là che
+		// mất nơi nó thật sự được kiểm.
+		if rec, err := golden.Load(id); err == nil && len(rec.Request.Fixture) > 0 {
+			t.Errorf("notServedYet có %q nhưng golden này kèm fixture — nó được replay ở "+
+				"cmd/api/golden_fixture_test.go, xoá khỏi notServedYet", id)
 		}
 	}
 }
