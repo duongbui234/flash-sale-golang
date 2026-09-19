@@ -30,6 +30,10 @@ func main() {
 // scheduler.go), rồi bắn thật qua client — mỗi request đúng thời điểm tương
 // đối đã lập lịch, tính từ lúc Run bắt đầu. In tổng kết theo status ra out
 // và trả lại cho gọi tiếp (test dùng để kiểm thêm mà không phải parse out).
+//
+// Có request lỗi transport (proxy không nghe, kết nối đứt, hết timeout) thì
+// vẫn in tổng kết nhưng TRẢ LỖI kèm số lỗi và một lỗi mẫu, để main exit ≠ 0:
+// phiên shadow không được "thành công" khi proxy chết (spec §10.3 bước 4).
 func Run(proxyURL, routeName string, n, rps, ips int, client *http.Client, out io.Writer) (map[int]int, error) {
 	sc, ok := catalog[routeName]
 	if !ok {
@@ -40,6 +44,7 @@ func Run(proxyURL, routeName string, n, rps, ips int, client *http.Client, out i
 	var mu sync.Mutex
 	counts := make(map[int]int)
 	loiTransport := 0
+	var loiMau error
 
 	var wg sync.WaitGroup
 	start := time.Now()
@@ -55,6 +60,9 @@ func Run(proxyURL, routeName string, n, rps, ips int, client *http.Client, out i
 			defer mu.Unlock()
 			if err != nil {
 				loiTransport++
+				if loiMau == nil {
+					loiMau = err
+				}
 				return
 			}
 			counts[status]++
@@ -70,6 +78,10 @@ func Run(proxyURL, routeName string, n, rps, ips int, client *http.Client, out i
 	sort.Ints(statuses)
 	for _, s := range statuses {
 		fmt.Fprintf(out, "  %d: %d\n", s, counts[s])
+	}
+	if loiTransport > 0 {
+		return counts, fmt.Errorf("%d/%d request lỗi transport (proxy %s không nghe?), ví dụ: %w",
+			loiTransport, n, proxyURL, loiMau)
 	}
 	return counts, nil
 }

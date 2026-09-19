@@ -78,3 +78,33 @@ func TestRun_KhongCoKichBan(t *testing.T) {
 		t.Fatal("muốn lỗi khi -route không có trong catalog, được nil")
 	}
 }
+
+// TestRun_LoiTransport_TraLoi: proxy không nghe thì mọi request lỗi
+// transport. Run phải trả lỗi (main exit ≠ 0) và nêu số lỗi, để bước 4 của
+// runbook phiên shadow (spec §10.3) không "xanh" khi proxy chết — trước đây
+// người vận hành chỉ biết ở bước 5 (report: match < min) mà không rõ lý do.
+// Tổng kết vẫn được in ra out.
+func TestRun_LoiTransport_TraLoi(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+
+	const n = 6
+	var out strings.Builder
+	counts, err := Run(url, "categories-tree", n, 1000, 2, http.DefaultClient, &out)
+	if err == nil {
+		t.Fatalf("Run trả nil dù %d/%d request lỗi transport; out:\n%s", n, n, out.String())
+	}
+	if !strings.Contains(err.Error(), "6/6 request lỗi transport") {
+		t.Errorf("err = %v, muốn nêu số lỗi \"6/6 request lỗi transport\"", err)
+	}
+	if !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("err = %v, muốn kèm một lỗi mẫu để biết nguyên nhân", err)
+	}
+	if len(counts) != 0 {
+		t.Errorf("counts = %v, muốn rỗng", counts)
+	}
+	if !strings.Contains(out.String(), "6 lỗi transport") {
+		t.Errorf("out thiếu tổng kết lỗi transport:\n%s", out.String())
+	}
+}
