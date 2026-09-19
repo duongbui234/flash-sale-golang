@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -136,6 +137,11 @@ func New(table *Table, nestURL, goURL, mirrorSecret string, diff Differ, logger 
 	}
 	mirrorRP := newReverseProxy(g, mirrorSecret)
 	mirrorRP.ErrorHandler = ghiLoiMirror
+	// httputil tự log (qua ErrorLog, mặc định là log chuẩn ra stderr) các lỗi
+	// không đi qua ErrorHandler: "read error during body copy", "suppressing
+	// panic for copyResponse error in test"… Với bản mirror, goiMirror đã log
+	// bằng slog và dòng go_error của differ mang lỗi — không in lặp ra stderr.
+	mirrorRP.ErrorLog = log.New(io.Discard, "", 0)
 	nestRP := newReverseProxy(n, "")
 	nestRP.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		ghiLoiNest(logger, w, r, err)
@@ -209,6 +215,15 @@ var forwardedHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Hos
 //
 // slices.Clone: Rewrite không được sửa pr.In, nên Out không dùng chung mảng
 // giá trị với In.
+//
+// CỐ Ý (S8): header chuyển tiếp được chép lại từ pr.In KỂ CẢ KHI client ghi
+// chúng trong Connection (vd `Connection: X-Forwarded-For`). net/http đã xoá
+// header hop-by-hop khỏi pr.Out, nhưng pr.In vẫn còn, nên bản chép lại sống
+// sót — khác chế độ Director (ở đó removeHopByHopHeaders xoá XFF gốc, rồi
+// XFF chỉ còn IP của peer, tức RemoteAddr). Proxy phải trong suốt với XFF mà
+// ingress đặt: Go và Nest cùng lấy
+// phần tử phải nhất, và XFF là thứ ingress kiểm soát, không phải client. Đừng
+// "sửa" bằng cách lọc theo Connection mà không xét lại S8.
 //
 // Dấu mirror (spec §4.2 mục 2–3, §5 P2) cũng xử lý ở đây, tại bước CUỐI
 // trước khi request rời proxy, nên không đường đi nào (kể cả nhánh shadow rơi
