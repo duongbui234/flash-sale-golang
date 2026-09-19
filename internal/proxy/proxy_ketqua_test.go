@@ -167,3 +167,72 @@ func TestProxy_MirrorLoi_CapturedErr(t *testing.T) {
 		t.Errorf("nest = %+v, muốn 200 không lỗi", c.nest)
 	}
 }
+
+// TestProxy_NestLoi_KhongMirror_GhiSkipNestError (spec §6.2): khi leg Nest
+// lỗi (ErrorHandler của reverse proxy phía Nest chạy) thì KHÔNG có response
+// Nest để so — không được mirror, và không được đổ cho Go bằng một dòng
+// "diff" (nest=502, go=200). Differ ghi đúng một dòng skip_nest_error, Go
+// không nhận request nào, client vẫn nhận 502 của ErrorHandler như trước.
+//   - Nest chết: từ chối kết nối.
+//   - Client huỷ giữa chừng: ctx của client hết hạn khi Nest chưa trả header.
+func TestProxy_NestLoi_KhongMirror_GhiSkipNestError(t *testing.T) {
+	nestChet := httptest.NewServer(http.NotFoundHandler())
+	nestChetURL := nestChet.URL
+	nestChet.Close()
+
+	tests := []struct {
+		ten    string
+		nest   func(t *testing.T) string
+		ctxReq func() (context.Context, context.CancelFunc)
+	}{
+		{"Nest chết", func(*testing.T) string { return nestChetURL },
+			func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }},
+		{"client huỷ giữa chừng", func(t *testing.T) string { return goServer(t, treoToiKhiHuy(false)) },
+			func() (context.Context, context.CancelFunc) {
+				return context.WithTimeout(context.Background(), 50*time.Millisecond)
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ten, func(t *testing.T) {
+			goUp := newRecordingUpstream(`{"a":1}`)
+			var buf bytes.Buffer
+			p, err := New(tableWithMode(t, `- match: "GET /api/v1/products"
+  mode: shadow
+`), tc.nest(t), goServer(t, goUp.handler()), testMirrorSecret, newTestDiffer(&buf, nil), silentLogger())
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			ctx, cancel := tc.ctxReq()
+			defer cancel()
+			rec := httptest.NewRecorder()
+			p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/products", nil).WithContext(ctx))
+			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer scancel()
+			p.Shutdown(sctx)
+
+			if rec.Code != http.StatusBadGateway {
+				t.Errorf("client nhận %d, muốn 502 của ErrorHandler như trước", rec.Code)
+			}
+			if n := goUp.hitCount(); n != 0 {
+				t.Errorf("Go nhận %d request, muốn 0 — lỗi phía Nest thì không mirror", n)
+			}
+			kq := docKetQua(t, &buf)
+			if len(kq) != 1 {
+				t.Fatalf("muốn đúng 1 dòng kết quả, nhận %d:\n%s", len(kq), buf.String())
+			}
+			r := kq[0]
+			if r.Outcome != OutcomeSkipNestError {
+				t.Errorf("outcome %q, muốn %q (diffs %q)", r.Outcome, OutcomeSkipNestError, r.Diffs)
+			}
+			if r.NestStatus != http.StatusBadGateway || r.GoStatus != 0 {
+				t.Errorf("nestStatus=%d goStatus=%d, muốn 502 và 0", r.NestStatus, r.GoStatus)
+			}
+			if len(r.Diffs) != 1 || !strings.HasPrefix(r.Diffs[0], "nest: ") {
+				t.Errorf("diffs = %q, muốn một thông điệp lỗi dạng nest: …", r.Diffs)
+			}
+			if r.Rule != "GET /api/v1/products" || !reqUUID.MatchString(r.CorrelationID) {
+				t.Errorf("rule=%q correlationId=%q", r.Rule, r.CorrelationID)
+			}
+		})
+	}
+}

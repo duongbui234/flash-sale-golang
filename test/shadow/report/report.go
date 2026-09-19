@@ -12,9 +12,9 @@ import (
 )
 
 // dem là số cặp của MỘT rule, theo từng outcome (spec §6.2). Tong là số dòng
-// của rule, bằng tổng sáu cột còn lại.
+// của rule, bằng tổng bảy cột còn lại.
 type dem struct {
-	Tong, Match, Diff, DiffVolatile, Skip429, Skip304, GoError int
+	Tong, Match, Diff, DiffVolatile, Skip429, Skip304, SkipNestError, GoError int
 }
 
 // tally đọc results.jsonl (mỗi dòng một proxy.Result) và đếm theo rule. Chỉ
@@ -58,6 +58,8 @@ func tally(r io.Reader, since time.Time) (map[string]*dem, error) {
 			d.Skip429++
 		case proxy.OutcomeSkip304:
 			d.Skip304++
+		case proxy.OutcomeSkipNestError:
+			d.SkipNestError++
 		case proxy.OutcomeGoError:
 			d.GoError++
 		default:
@@ -73,26 +75,29 @@ func tally(r io.Reader, since time.Time) (map[string]*dem, error) {
 }
 
 // render in bảng Markdown, mỗi rule một hàng, sắp theo thứ tự chữ của rule.
-// Bảng này là bằng chứng dán vào PR cắt route (spec §10.4).
+// Bảng này là bằng chứng dán vào PR cắt route (spec §10.4). skip_nest_error
+// (leg Nest lỗi, không có mirror) hiện riêng để người đọc thấy phiên có bao
+// nhiêu request Nest lỗi, nhưng KHÔNG tính vào ngưỡng (xem check).
 func render(w io.Writer, d map[string]*dem) {
 	rules := make([]string, 0, len(d))
 	for r := range d {
 		rules = append(rules, r)
 	}
 	sort.Strings(rules)
-	fmt.Fprintln(w, "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | go_error |")
-	fmt.Fprintln(w, "|---|---:|---:|---:|---:|---:|---:|---:|")
+	fmt.Fprintln(w, "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | skip_nest_error | go_error |")
+	fmt.Fprintln(w, "|---|---:|---:|---:|---:|---:|---:|---:|---:|")
 	for _, r := range rules {
 		c := d[r]
-		fmt.Fprintf(w, "| %s | %d | %d | %d | %d | %d | %d | %d |\n",
-			r, c.Tong, c.Match, c.Diff, c.DiffVolatile, c.Skip429, c.Skip304, c.GoError)
+		fmt.Fprintf(w, "| %s | %d | %d | %d | %d | %d | %d | %d | %d |\n",
+			r, c.Tong, c.Match, c.Diff, c.DiffVolatile, c.Skip429, c.Skip304, c.SkipNestError, c.GoError)
 	}
 }
 
 // check trả lý do KHÔNG ĐẠT của từng rule trong require, theo thứ tự đã cho
 // (nil khi mọi rule đều đạt). Một rule không đạt khi match < min, hoặc
 // diff + go_error > 0 (go_error tính như một diff, spec §6.2). diff_volatile
-// và skip_* không làm trượt. Rule vắng mặt trong d coi như toàn số 0.
+// và skip_* (kể cả skip_nest_error: lỗi phía Nest thì không có mirror, không
+// có gì để đổ cho Go) không làm trượt. Rule vắng mặt trong d coi như toàn số 0.
 func check(d map[string]*dem, require []string, min int) []string {
 	var out []string
 	for _, r := range require {

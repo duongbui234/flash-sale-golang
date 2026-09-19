@@ -1,6 +1,7 @@
 // Command report đọc test/shadow/results.jsonl (shadowproxy ghi, mỗi cặp
 // Nest/Go một dòng) và in bảng Markdown theo rule: tổng, match, diff,
-// diff_volatile, skip_429, skip_304, go_error — spec §6.3.
+// diff_volatile, skip_429, skip_304, skip_nest_error, go_error — spec §6.3.
+// skip_nest_error (leg Nest lỗi, không mirror) hiện riêng, không tính vào ngưỡng.
 //
 //	go run ./test/shadow/report -since 2026-09-20T03:00:00Z \
 //	    -require "GET /api/v1/categories/tree" -min 200

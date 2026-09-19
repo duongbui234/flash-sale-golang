@@ -125,12 +125,14 @@ func TestDiffer_MoiCapMotDong(t *testing.T) {
 
 // TestDiffer_PhanLoaiOutcome (spec §6.2): mỗi dòng của bảng phân loại, xét
 // theo thứ tự, luật đầu tiên đúng thì thắng. Các ca "thắng" kiểm thứ tự:
-// go_error thắng 429, 429 thắng 304, 304 thắng diff.
+// skip_nest_error thắng mọi luật (không có mirror, goResp nil), go_error
+// thắng 429, 429 thắng 304, 304 thắng diff.
 func TestDiffer_PhanLoaiOutcome(t *testing.T) {
 	c := func(status int, body string) *Captured {
 		return &Captured{Status: status, Header: http.Header{}, Body: []byte(body)}
 	}
 	goLoi := &Captured{Err: errors.New("dial tcp 127.0.0.1:8180: connect: connection refused")}
+	nestLoi := &Captured{Status: 502, Header: http.Header{}, Err: errors.New("dial tcp 127.0.0.1:8100: connect: connection refused")}
 	tests := []struct {
 		ten          string
 		nest, goResp *Captured
@@ -138,6 +140,8 @@ func TestDiffer_PhanLoaiOutcome(t *testing.T) {
 		coDiffs      bool
 		diffChua     string
 	}{
+		{"0 skip_nest_error (không mirror)", nestLoi, nil, OutcomeSkipNestError, true, "nest: dial tcp 127.0.0.1:8100"},
+		{"0 skip_nest_error thắng go_error", nestLoi, goLoi, OutcomeSkipNestError, true, "nest: dial tcp 127.0.0.1:8100"},
 		{"1 go_error", c(200, `{"a":1}`), goLoi, OutcomeGoError, true, "connection refused"},
 		{"1 go_error thắng 429", c(429, `{}`), goLoi, OutcomeGoError, true, "connection refused"},
 		{"2 skip_429 phía nest", c(429, `{"a":1}`), c(200, `{"a":2}`), OutcomeSkip429, false, ""},
@@ -174,6 +178,17 @@ func TestDiffer_GoError_GoStatusBang0(t *testing.T) {
 		&Captured{Err: errors.New("context deadline exceeded")})
 	if r.NestStatus != 200 || r.GoStatus != 0 {
 		t.Errorf("nestStatus=%d goStatus=%d, muốn 200 và 0", r.NestStatus, r.GoStatus)
+	}
+}
+
+// TestDiffer_SkipNestError_GoStatusBang0: lỗi phía Nest thì không có bản
+// mirror (goResp nil); dòng kết quả mang status client nhận (502) và
+// goStatus 0 — không có response Go nào để đổ lỗi.
+func TestDiffer_SkipNestError_GoStatusBang0(t *testing.T) {
+	r := soCap(t, nil,
+		&Captured{Status: 502, Header: http.Header{}, Err: errors.New("context canceled")}, nil)
+	if r.Outcome != OutcomeSkipNestError || r.NestStatus != 502 || r.GoStatus != 0 {
+		t.Errorf("outcome=%q nestStatus=%d goStatus=%d, muốn skip_nest_error 502 0", r.Outcome, r.NestStatus, r.GoStatus)
 	}
 }
 
