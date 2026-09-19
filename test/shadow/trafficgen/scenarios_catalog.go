@@ -28,9 +28,9 @@ type Variant struct {
 // PathKey trả path dùng làm khoá rate limit: KHÔNG kèm query, và dấu "/"
 // cuối tạo path khác — khớp key phía server (spec §7.3:
 // `redis.Keys.RateLimit(subject, r.URL.EscapedPath())`, tương ứng
-// `req.path` thô của Express, không đổi khi có query hay khi StripSlashes
-// đổi RoutePath). Path của kịch bản theo id viết sẵn ở dạng escape (`%7B`,
-// `%FF`), nên trùng đúng EscapedPath mà server thấy.
+// `req.path` thô của Express, không đổi khi có query hay khi
+// middleware.RoutePath đặt RoutePath). Path của kịch bản theo id viết sẵn ở
+// dạng escape (`%7B`, `%FF`), nên trùng đúng EscapedPath mà server thấy.
 func (v Variant) PathKey() string { return v.Path }
 
 // Scenario là dữ liệu Go thuần cho một route — tên kịch bản (tham số -route)
@@ -127,9 +127,13 @@ func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 	return dungKichBanTheoID(ten, kb, d)
 }
 
-// dungKichBanTheoID dựng đủ số chu kỳ để mọi id thật và mọi id seed đều được
-// dùng ít nhất một lần; id thật xoay vòng qua mọi slot dùng id thật, id seed
-// xoay vòng qua các slot "seed".
+// dungKichBanTheoID dựng đủ số chu kỳ để mọi id thật và mọi id seed đều có
+// mặt trong Variants ít nhất một lần; id thật xoay vòng qua mọi slot dùng id
+// thật, id seed xoay vòng qua các slot "seed". Schedule chỉ bắn Variants[i %
+// len] với i < -n, nên mọi id chỉ thực sự được GỬI khi -n ≥ len(Variants)
+// (vd 300 product id ⇒ 19 chu kỳ = 380 biến thể: -n 300 chỉ gửi 240 id thật
+// đầu). Id seed nằm ở các chu kỳ đầu nên luôn được gửi khi -n ≥ 20·ceil(số
+// seed/slot seed).
 func dungKichBanTheoID(ten string, kb kichBanTheoID, d *DuLieu) (Scenario, error) {
 	thuc, seed := kb.nhom(d.NhomID), kb.nhom(d.Seed)
 	if len(thuc) == 0 {

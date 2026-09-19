@@ -4,8 +4,13 @@
 //
 // Trước mọi guard là middleware.DecodePathParams (spec SP1 §11.4): Express
 // decode param và loại param rỗng ngay lúc khớp route, trước APP_GUARD — nên
-// param rỗng ra 404, không 401, không ZADD. Mỗi route đã buộc bọc đúng một
-// trong Public()/Protected(), nên không route có param nào quên được bước này.
+// param rỗng ra 404, không 401, không ZADD. Route nào bọc Public() hoặc
+// Protected() thì có bước này. Việc bọc là QUY ƯỚC, máy ép chỉ một phần:
+// router_test luật (b) buộc route ngoài publicRoutes trả 401 khi thiếu token
+// (tức phải qua Protected()), nhưng một route public mount trần (`r.Get` không
+// qua Public()) vẫn qua mọi test chung — và mất cả DecodePathParams lẫn
+// RateLimit. Bốn route có param của 1b.1 được TestRouter_*_KhopRouteVaParam
+// khoá riêng (param rỗng ⇒ 404).
 //
 // Mỗi route trong Mount phải bọc bằng ĐÚNG MỘT trong hai: Public() hoặc
 // Protected(). NestJS áp JwtAuthGuard và RateLimitGuard làm APP_GUARD toàn cục
