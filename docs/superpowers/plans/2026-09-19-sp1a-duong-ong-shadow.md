@@ -8689,7 +8689,9 @@ Hai lần gài trên repo thật. Mỗi lần đỏ đúng một vi phạm, và 
 sed -i 's|^    owner: catalog/category           # category/category.service.ts:38|    owner: catalog/categori           # category/category.service.ts:38|' db/ownership.yaml
 printf 'package pg\n\nimport (\n\t"context"\n\n\t"github.com/ddevtk/flash-sale-golang/internal/platform/platformdb"\n)\n\nfunc ping(ctx context.Context, db platformdb.DBTX) {\n\t_, _ = platformdb.New(db).HealthPing(ctx)\n}\n' > internal/platform/pg/zz_ping.go
 go test ./test/arch/ -short -count=1 -run 'TestOwnership_ThamChieuModuleHopLe|TestOwnership_GoiMethodSinhDungModule'
-rm -f internal/platform/pg/zz_ping.go && git checkout -- db/ownership.yaml
+rm -f internal/platform/pg/zz_ping.go
+sed -i 's|^    owner: catalog/categori           # category/category.service.ts:38|    owner: catalog/category           # category/category.service.ts:38|' db/ownership.yaml
+git diff --stat -- db/ownership.yaml   # vẫn còn thay đổi comment GIỚI HẠN của Step 3 (chưa commit)
 ```
 
 Expected: FAIL với đúng hai vi phạm:
@@ -11651,7 +11653,7 @@ PASS
 ok  	github.com/ddevtk/flash-sale-golang/internal/catalog/internal/catalogdb	0.004s
 ````
 
-Kiểm test có răng (khôi phục ngay sau đó): xoá hai dòng override `- db_type: "pg_catalog.timestamp"` / `go_type: "time.Time"` (bản non-null) khỏi `sqlc.yaml`, chạy `make sqlc && go test ./internal/catalog/internal/catalogdb/ -count=1`. Expected:
+Kiểm test có răng (khôi phục ngay sau đó). **Trước tiên sao lưu** bản `sqlc.yaml` đang có mục `catalogdb` (chưa commit, nên `git checkout` sẽ trả về bản CŨ không có mục này): `cp sqlc.yaml /tmp/sqlc.yaml.task15`. Rồi xoá hai dòng override `- db_type: "pg_catalog.timestamp"` / `go_type: "time.Time"` (bản non-null) khỏi `sqlc.yaml`, chạy `make sqlc && go test ./internal/catalog/internal/catalogdb/ -count=1`. Expected:
 
 ````
 --- FAIL: TestListCategoriesForTree_KieuTheoOverrideGoc (0.00s)
@@ -11660,7 +11662,7 @@ Kiểm test có răng (khôi phục ngay sau đó): xoá hai dòng override `- d
 FAIL
 ````
 
-Sau đó `git checkout -- sqlc.yaml && make sqlc`.
+Sau đó khôi phục đúng bản đã sao lưu, **không** dùng `git checkout`: `cp /tmp/sqlc.yaml.task15 sqlc.yaml && rm -f /tmp/sqlc.yaml.task15 && make sqlc`, rồi `git diff --stat -- sqlc.yaml` phải còn thấy mục `catalogdb`.
 
 - [ ] **Step 5: Cổng + commit**
 
