@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -313,7 +314,7 @@ func (d *JSONDiffer) walk(spec *CompareSpec, path string, nest, goResp any) []le
 	case map[string]any:
 		g, ok := goResp.(map[string]any)
 		if !ok {
-			return []lech{{path, lechKieu, fmt.Sprintf("nest là object %#v, go là %T %#v", nest, goResp, goResp)}}
+			return []lech{lechKieuLa(path, nest, goResp)}
 		}
 		var out []lech
 		for k, nvv := range n {
@@ -340,7 +341,7 @@ func (d *JSONDiffer) walk(spec *CompareSpec, path string, nest, goResp any) []le
 	case []any:
 		g, ok := goResp.([]any)
 		if !ok {
-			return []lech{{path, lechKieu, fmt.Sprintf("nest là mảng %#v, go là %T %#v", nest, goResp, goResp)}}
+			return []lech{lechKieuLa(path, nest, goResp)}
 		}
 		if by, co := spec.byCua(path); co {
 			return d.walkKhongThuTu(spec, path, n, g, by)
@@ -365,12 +366,40 @@ func (d *JSONDiffer) walk(spec *CompareSpec, path string, nest, goResp any) []le
 		if fmt.Sprintf("%T|%v", nest, nest) == fmt.Sprintf("%T|%v", goResp, goResp) {
 			return nil
 		}
-		kind := lechKieu
-		if fmt.Sprintf("%T", nest) == fmt.Sprintf("%T", goResp) {
-			kind = lechGiaTri
+		if fmt.Sprintf("%T", nest) != fmt.Sprintf("%T", goResp) {
+			return []lech{lechKieuLa(path, nest, goResp)}
 		}
-		return []lech{{path, kind, fmt.Sprintf("nest=%#v go=%#v", nest, goResp)}}
+		return []lech{{path, lechGiaTri, fmt.Sprintf("nest=%#v go=%#v", nest, goResp)}}
 	}
+}
+
+// lechKieuLa là lệch kiểu JSON tại path, thông điệp nêu KIỂU của từng bên
+// (moTaJSON): json.Number bản chất là string nên %#v in số 5 và chuỗi "5"
+// giống hệt nhau, che đúng cái bẫy decimal/tiền (chuỗi hay số) mà differ
+// phải làm lộ.
+func lechKieuLa(path string, nest, goResp any) lech {
+	return lech{path, lechKieu, fmt.Sprintf("lệch kiểu nest=%s go=%s", moTaJSON(nest), moTaJSON(goResp))}
+}
+
+// moTaJSON mô tả một giá trị đã decode bằng decodeJSON: kiểu JSON rồi giá
+// trị — số in literal gốc, chuỗi có ngoặc kép, object/mảng in dạng chuẩn hoá
+// (rút gọn).
+func moTaJSON(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "null"
+	case json.Number:
+		return "số " + x.String()
+	case string:
+		return "chuỗi " + strconv.Quote(x)
+	case bool:
+		return "bool " + strconv.FormatBool(x)
+	case map[string]any:
+		return "object " + rutGon(chuanHoaJSON(x))
+	case []any:
+		return "mảng " + rutGon(chuanHoaJSON(x))
+	}
+	return fmt.Sprintf("%T %#v", v, v)
 }
 
 // walkKhongThuTu so hai mảng tại đường unordered path (spec §11.5, S21):
