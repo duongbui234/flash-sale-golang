@@ -16,11 +16,16 @@
 #            một hàm riêng thay vì gọi HTTP 1 phát (xem SPECIAL_CASES trong
 #            script). Giá trị hiện có: "login-logout-reuse".
 #   note:    ghi chú giải thích tại sao mục này tồn tại / kỳ vọng gì.
-#   fixture: danh sách bảng (schema.bảng) mà route đọc (spec SP1 §10.1).
-#            capture-golden.sh dump data các bảng đó CÙNG LƯỢT chụp vào
-#            test/golden/fixtures/<id>.sql (scripts/dump-fixture.sh);
-#            cmd/api/golden_fixture_test.go replay golden trên DB trắng +
-#            fixture đó, và đỏ nếu mục khai fixture mà chưa có golden.
+#   fixture: dữ liệu mà route đọc (spec SP1 §10.1, §11.6). Mỗi phần tử là
+#            "<schema.bảng>" (nguyên bảng, cho bảng nhỏ) hoặc
+#            "<schema.bảng> WHERE <điều kiện>" (chỉ các dòng thoả điều kiện,
+#            cho bảng lớn; một dòng, không có ";", nên viết trong nháy kép).
+#            Mỗi bảng một lần; kèm đủ bảng phụ route đọc tới (vd images cần
+#            cả dòng catalog.products). capture-golden.sh dump dữ liệu đó
+#            CÙNG LƯỢT chụp vào test/golden/fixtures/<id>.sql
+#            (scripts/dump-fixture.sh); cmd/api/golden_fixture_test.go replay
+#            golden trên DB trắng + fixture đó, và đỏ nếu mục khai fixture mà
+#            chưa có golden. Phần tử sai dạng làm `make test` đỏ.
 #   etagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
 #            được gửi làm If-None-Match (header thật được ghi vào request
 #            của golden, nên replay không cần trường này).

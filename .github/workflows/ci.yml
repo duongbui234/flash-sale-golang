@@ -124,6 +124,10 @@ jobs:
           # Giá trị test KHÔNG bí mật, chỉ cần >= 32 byte để config.Load qua
           # (spec SP1 §4.2 ý 4). Không dùng ở môi trường thật nào.
           SHADOW_MIRROR_SECRET: ci-shadow-mirror-secret-not-a-real-one-0123456789
+          # test/integration/dump_fixture_test.go chạy scripts/dump-fixture.sh
+          # thật: script `docker exec` vào container Postgres (mặc định
+          # flashsale_postgres, tên ở dev). Trên CI đó là service `postgres`.
+          PG_CONTAINER: ${{ job.services.postgres.id }}
 
   schema-drift:
     # Đây là cơ chế biến "Prisma đổi schema" từ lỗi runtime thành lỗi build.

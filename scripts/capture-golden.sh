@@ -32,8 +32,9 @@
 # và user_000006@flashsale.com / Password123! tồn tại (dùng cho
 # authn-401-session-revoked — xem requests.yaml).
 #
-# Golden kèm fixture (spec SP1 §10.1): mục có `fixture: [<bảng>...]` được
-# dump data bằng scripts/dump-fixture.sh (docker exec pg_dump, CHỈ ĐỌC, trên
+# Golden kèm fixture (spec SP1 §10.1, §11.6): mục có `fixture: [...]` (mỗi
+# phần tử "<schema.bảng>" hoặc "<schema.bảng> WHERE <điều kiện>") được dump
+# data bằng scripts/dump-fixture.sh (docker exec pg_dump / psql, CHỈ ĐỌC, trên
 # container flashsale_postgres đang chạy) vào test/golden/fixtures/<id>.sql
 # NGAY TRƯỚC khi chụp, trong cùng lượt — nên fixture là đúng dữ liệu NestJS
 # vừa đọc. cmd/api/golden_fixture_test.go replay golden đó trên DB trắng +
@@ -207,9 +208,10 @@ def write_record(req_id, request_meta, status, raw_headers, body_text):
 
 
 def dump_fixture(r):
-    """Mục có `fixture`: dump data các bảng đó NGAY TRƯỚC khi chụp, cùng
-    lượt (spec SP1 §10.1). Lỗi dump thì dừng — golden mà không có fixture
-    khớp là golden không replay được."""
+    """Mục có `fixture`: dump data NGAY TRƯỚC khi chụp, cùng lượt (spec SP1
+    §10.1, §11.6). Mỗi phần tử (kể cả dạng "<schema.bảng> WHERE <điều kiện>",
+    có dấu cách) đi thành MỘT tham số của dump-fixture.sh. Lỗi dump thì dừng —
+    golden mà không có fixture khớp là golden không replay được."""
     out = FIXTURE_DIR / f"{r['id']}.sql"
     subprocess.run(['scripts/dump-fixture.sh', str(out), *r['fixture']], check=True)
 
