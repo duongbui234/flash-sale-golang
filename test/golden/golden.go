@@ -21,6 +21,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -43,9 +44,11 @@ type Request struct {
 	// HTTP đơn (xem SPECIAL_CASES trong scripts/capture-golden.sh).
 	Special string `json:"special" yaml:"special"`
 	Note    string `json:"note" yaml:"note"`
-	// Fixture: các bảng route đọc (spec SP1 §10.1). Khác rỗng ⇒
-	// capture-golden.sh đã dump data của đúng các bảng này CÙNG LƯỢT chụp,
-	// vào fixtures/<id>.sql; golden chỉ so được trên DB trắng + fixture đó
+	// Fixture: dữ liệu route đọc (spec SP1 §10.1, §11.6). Mỗi phần tử là
+	// "<schema.bảng>" (nguyên bảng) hoặc "<schema.bảng> WHERE <điều kiện>"
+	// (chỉ các dòng thoả điều kiện) — luật ở kiemFixture. Khác rỗng ⇒
+	// capture-golden.sh đã dump đúng dữ liệu này CÙNG LƯỢT chụp, vào
+	// fixtures/<id>.sql; golden chỉ so được trên DB trắng + fixture đó
 	// (cmd/api/golden_fixture_test.go), không trên DB của một Go đang chạy.
 	Fixture []string `json:"fixture" yaml:"fixture"`
 	// EtagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
@@ -141,9 +144,10 @@ func FixturesDir() string {
 	return filepath.Join(filepath.Dir(ResponsesDir()), "fixtures")
 }
 
-// FixtureSQL đọc fixtures/<id>.sql: data do pg_dump --data-only
-// --column-inserts sinh CÙNG LƯỢT chụp golden <id>, nạp được bằng pgx Exec
-// (simple protocol, nhiều câu lệnh).
+// FixtureSQL đọc fixtures/<id>.sql: data do scripts/dump-fixture.sh sinh
+// CÙNG LƯỢT chụp golden <id> (pg_dump --data-only --column-inserts cho bảng
+// nguyên, INSERT … json_populate_record cho phần tử WHERE), nạp được bằng pgx
+// Exec (simple protocol, nhiều câu lệnh).
 func FixtureSQL(id string) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(FixturesDir(), id+".sql"))
 	if err != nil {
@@ -193,7 +197,8 @@ func YeuCauChup() ([]Request, error) {
 // docYeuCauChup đọc nội dung requests.yaml ở chế độ STRICT (KnownFields):
 // gõ sai tên trường (vd `fixtures:` thay vì `fixture:`) là lỗi, không phải
 // một trường bị bỏ qua im lặng làm mục đó thành "không kèm fixture". File
-// không có mục nào cũng là lỗi.
+// không có mục nào cũng là lỗi, và phần tử `fixture` sai dạng (kiemFixture)
+// cũng vậy.
 func docYeuCauChup(raw []byte) ([]Request, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -205,7 +210,48 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 	if len(reqs) == 0 {
 		return nil, errors.New("không có mục nào")
 	}
+	for _, r := range reqs {
+		if err := kiemFixture(r.Fixture); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
+		}
+	}
 	return reqs, nil
+}
+
+// mauFixture: một phần tử của Request.Fixture — "<schema.bảng>" hoặc
+// "<schema.bảng> WHERE <điều kiện>". CÙNG biểu thức với MAU trong
+// scripts/dump-fixture.sh.
+var mauFixture = regexp.MustCompile(`^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)( WHERE (.+))?$`)
+
+// kiemFixture kiểm các phần tử fixture của một mục theo đúng luật mà
+// scripts/dump-fixture.sh áp khi chụp, để lỗi hiện ngay ở `make test` thay vì
+// giữa một lượt chụp golden:
+//   - đúng dạng mauFixture, trên một dòng;
+//   - điều kiện WHERE không rỗng và không có ";" (mỗi phần tử một SELECT);
+//   - mỗi bảng khai một lần (hai lần là trùng dòng, nạp vỡ khoá chính).
+func kiemFixture(ds []string) error {
+	daKhai := map[string]bool{}
+	for _, f := range ds {
+		m := mauFixture.FindStringSubmatch(f)
+		if m == nil || strings.ContainsAny(f, "\r\n") {
+			return fmt.Errorf(`fixture %q sai dạng: muốn "<schema.bảng>" hoặc "<schema.bảng> WHERE <điều kiện>", một dòng`, f)
+		}
+		bang := m[1] + "." + m[2]
+		if daKhai[bang] {
+			return fmt.Errorf("fixture: bảng %s khai hơn một lần — gộp điều kiện bằng OR", bang)
+		}
+		daKhai[bang] = true
+		if m[3] == "" {
+			continue
+		}
+		if strings.TrimSpace(m[4]) == "" {
+			return fmt.Errorf("fixture %q: điều kiện WHERE rỗng", f)
+		}
+		if strings.Contains(m[4], ";") {
+			return fmt.Errorf("fixture %q: điều kiện không được chứa ';'", f)
+		}
+	}
+	return nil
 }
 
 // IDs liệt kê mọi golden hiện có, đã sắp xếp.

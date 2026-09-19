@@ -1,16 +1,28 @@
 #!/usr/bin/env bash
-# scripts/dump-fixture.sh <file-ra> <schema.bảng>...
+# scripts/dump-fixture.sh <file-ra> <mục>...
 #
-# Dump DATA (không schema) của các bảng cho golden kèm fixture (spec SP1
-# §10.1). scripts/capture-golden.sh gọi script này ngay TRƯỚC khi chụp mục có
+# Dump DATA (không schema) cho golden kèm fixture (spec SP1 §10.1, §11.6).
+# scripts/capture-golden.sh gọi script này ngay TRƯỚC khi chụp mục có
 # `fixture`, trong cùng một lượt, để dữ liệu trong fixture là dữ liệu NestJS
 # vừa đọc. Chạy riêng được để thử (chỉ đọc):
 #   ./scripts/dump-fixture.sh /tmp/thu.sql catalog.categories
+#   ./scripts/dump-fixture.sh /tmp/thu.sql "catalog.shops WHERE id = '…'"
+#
+# Mỗi <mục> có một trong hai dạng:
+#   "<schema.bảng>"                    : nguyên bảng, bằng pg_dump (bảng nhỏ).
+#   "<schema.bảng> WHERE <điều kiện>"  : chỉ các dòng thoả <điều kiện> (bảng
+#     lớn: products 46 MB, product_images 33 MB... không commit nguyên bảng
+#     được). <điều kiện> là SQL của mệnh đề WHERE, trên một dòng, không có
+#     ";" (mỗi mục đúng một câu SELECT).
+# Mỗi bảng chỉ khai một lần trong một lượt: khai hai lần là trùng dòng, nạp
+# fixture sẽ vỡ khoá chính. test/golden (docYeuCauChup) kiểm cùng các luật
+# này trên requests.yaml, ngay ở `make test`.
 #
 # CHỈ ĐỌC, trên container ĐANG CHẠY (docker exec). Không khởi động hay dừng
-# container nào.
+# container nào. Biến môi trường: PG_CONTAINER (mặc định flashsale_postgres),
+# PG_USER (root), PG_DB (flashsale).
 #
-# Cờ pg_dump và lý do:
+# Dạng nguyên bảng — cờ pg_dump và lý do:
 #   --data-only --column-inserts : SQL thuần (INSERT kèm tên cột), pgx Exec
 #     được (không cần COPY FROM stdin), và không lệ thuộc thứ tự cột.
 #   --disable-triggers : catalog.categories có FK tự tham chiếu (parent_id);
@@ -21,8 +33,27 @@
 #     đó là cảnh báo đã xử lý, script chỉ in stderr khi pg_dump lỗi.
 #   --strict-names : mỗi -t phải khớp ít nhất một bảng — gõ sai tên bảng là
 #     lỗi, không phải một fixture rỗng.
+# Mọi mục nguyên bảng đi chung MỘT lần pg_dump, nên fixture chỉ gồm bảng nhỏ
+# giữ đúng từng byte như trước khi có dạng WHERE.
 #
-# Lọc (cùng lý do với awk của scripts/schema-snapshot.sh):
+# Dạng WHERE — một câu SELECT chỉ đọc sinh ra, cho mỗi dòng:
+#   INSERT INTO s.t (<cột>) SELECT <cột> FROM json_populate_record(NULL::s.t, '<row_to_json>');
+#   - row_to_json giữ nguyên mili giây của timestamp(3), literal của numeric
+#     (2376120.0000) và jsonb; json_populate_record đọc ngược lại đúng kiểu.
+#   - <cột> chỉ gồm cột is_generated='NEVER': cột GENERATED ALWAYS (vd
+#     product_view.search_vector) không INSERT được, DB trắng tự tính lại.
+#   - ORDER BY theo khoá chính: fixture ổn định giữa hai lần chụp. Bảng không
+#     có khoá chính là lỗi.
+#   - Bọc bằng ALTER TABLE ... DISABLE/ENABLE TRIGGER ALL như --disable-triggers:
+#     tập con thường thiếu dòng cha (FK tới shops, categories...).
+#   - Mọi phiên psql chạy với default_transaction_read_only=on: <điều kiện> có
+#     gọi hàm ghi (nextval...) cũng bị Postgres từ chối.
+# Các khối WHERE nối SAU phần pg_dump, theo đúng thứ tự khai, mở đầu bằng
+# `SET search_path = public;`: phần pg_dump đặt search_path rỗng cho cả phiên
+# nạp, trong khi cột GENERATED của product_view gọi
+# catalog.immutable_unaccent → unaccent() không kèm schema (nằm ở public).
+#
+# Lọc output pg_dump (cùng lý do với awk của scripts/schema-snapshot.sh):
 #   \restrict / \unrestrict : meta-command của psql (pg_dump 16.10+), token
 #     ngẫu nhiên mỗi lần — pgx không chạy được, và làm fixture đổi byte giữa
 #     hai lần chụp dù data không đổi.
@@ -30,7 +61,7 @@
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then
-  echo "dùng: $0 <file-ra> <schema.bảng>..." >&2
+  echo "dùng: $0 <file-ra> <schema.bảng>|\"<schema.bảng> WHERE <điều kiện>\"..." >&2
   exit 2
 fi
 OUT=$1
@@ -40,26 +71,118 @@ PG_CONTAINER=${PG_CONTAINER:-flashsale_postgres}
 PG_USER=${PG_USER:-root}
 PG_DB=${PG_DB:-flashsale}
 
-TFLAGS=()
-for t in "$@"; do TFLAGS+=(-t "$t"); done
+# Cùng biểu thức với mauFixture trong test/golden/golden.go.
+MAU='^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)( WHERE (.+))?$'
+
+NGUYEN=() # mục nguyên bảng → một lần pg_dump
+LOC=()    # mục WHERE, giữ thứ tự khai
+declare -A DA_KHAI=()
+for muc in "$@"; do
+  if [[ $muc == *$'\n'* || $muc == *$'\r'* ]] || ! [[ $muc =~ $MAU ]]; then
+    echo "LỖI: mục fixture sai dạng: \"$muc\" (muốn \"<schema.bảng>\" hoặc \"<schema.bảng> WHERE <điều kiện>\", một dòng)" >&2
+    exit 2
+  fi
+  bang="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+  dk="${BASH_REMATCH[4]}"
+  if [[ -n ${DA_KHAI[$bang]:-} ]]; then
+    echo "LỖI: bảng $bang khai hơn một lần — gộp điều kiện bằng OR" >&2
+    exit 2
+  fi
+  DA_KHAI[$bang]=1
+  if [[ -z ${BASH_REMATCH[3]} ]]; then
+    NGUYEN+=("$bang")
+    continue
+  fi
+  if [[ -z ${dk//[[:space:]]/} ]]; then
+    echo "LỖI: mục fixture \"$muc\": điều kiện WHERE rỗng" >&2
+    exit 2
+  fi
+  if [[ $dk == *';'* ]]; then
+    echo "LỖI: mục fixture \"$muc\": điều kiện không được chứa ';'" >&2
+    exit 2
+  fi
+  LOC+=("$muc")
+done
 
 loi=$(mktemp)
 tho=$(mktemp)
-trap 'rm -f "$loi" "$tho"' EXIT
+ra=$(mktemp)
+trap 'rm -f "$loi" "$tho" "$ra"' EXIT
 
-if ! docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" \
-  --data-only --column-inserts --disable-triggers --strict-names "${TFLAGS[@]}" \
-  > "$tho" 2> "$loi"; then
-  cat "$loi" >&2
-  echo "LỖI: pg_dump fixture thất bại ($*)" >&2
-  exit 1
+if [ "${#NGUYEN[@]}" -gt 0 ]; then
+  TFLAGS=()
+  for t in "${NGUYEN[@]}"; do TFLAGS+=(-t "$t"); done
+  if ! docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" \
+    --data-only --column-inserts --disable-triggers --strict-names "${TFLAGS[@]}" \
+    > "$tho" 2> "$loi"; then
+    cat "$loi" >&2
+    echo "LỖI: pg_dump fixture thất bại (${NGUYEN[*]})" >&2
+    exit 1
+  fi
+  awk '
+    /^\\restrict /                    {next}
+    /^\\unrestrict /                  {next}
+    /^-- Dumped (from database|by pg_dump) version / {next}
+    {print}
+  ' "$tho" > "$ra"
 fi
 
+# psql_doc: psql trong container, không đọc psqlrc, dừng ở lỗi đầu tiên, mọi
+# giao dịch chỉ đọc. SQL đọc từ stdin; -v truyền tham số (psql tự quote).
+psql_doc() {
+  docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' "$PG_CONTAINER" \
+    psql -X -q -At -v ON_ERROR_STOP=1 -U "$PG_USER" -d "$PG_DB" "$@"
+}
+
+if [ "${#LOC[@]}" -gt 0 ]; then
+  printf 'SET search_path = public;\n\n' >> "$ra"
+fi
+for muc in "${LOC[@]}"; do
+  [[ $muc =~ $MAU ]]
+  sch=${BASH_REMATCH[1]}
+  bang=${BASH_REMATCH[2]}
+  dk=${BASH_REMATCH[4]}
+
+  # Cột khoá chính, theo thứ tự trong khoá. ::regclass báo lỗi khi bảng
+  # không tồn tại (tương đương --strict-names).
+  if ! pk=$(psql_doc -v sch="$sch" -v bang="$bang" <<'SQL'
+SELECT coalesce(string_agg(format('_dong.%I', a.attname), ', ' ORDER BY k.ord), '')
+FROM pg_catalog.pg_index i
+CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+WHERE i.indrelid = format('%I.%I', :'sch', :'bang')::regclass AND i.indisprimary;
+SQL
+  ); then
+    echo "LỖI: fixture \"$muc\": không đọc được khoá chính" >&2
+    exit 1
+  fi
+  if [ -z "$pk" ]; then
+    echo "LỖI: fixture \"$muc\": bảng $sch.$bang không có khoá chính — không sắp được dòng" >&2
+    exit 1
+  fi
+
+  printf -- '--\n-- Lọc: %s\n--\n\n' "$muc" >> "$ra"
+  if ! psql_doc -v sch="$sch" -v bang="$bang" -v dk="$dk" -v pk="$pk" >> "$ra" <<'SQL'
+SELECT format('ALTER TABLE %I.%I DISABLE TRIGGER ALL;', :'sch', :'bang');
+WITH cot AS (
+  SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) AS ds
+  FROM information_schema.columns
+  WHERE table_schema = :'sch' AND table_name = :'bang' AND is_generated = 'NEVER'
+)
+SELECT format('INSERT INTO %I.%I (%s) SELECT %s FROM json_populate_record(NULL::%I.%I, %L);',
+              :'sch', :'bang', cot.ds, cot.ds, :'sch', :'bang', row_to_json(_dong)::text)
+FROM :"sch".:"bang" AS _dong, cot
+WHERE :dk
+ORDER BY :pk;
+SELECT format('ALTER TABLE %I.%I ENABLE TRIGGER ALL;', :'sch', :'bang');
+SQL
+  then
+    echo "LỖI: fixture \"$muc\": SELECT sinh INSERT thất bại" >&2
+    exit 1
+  fi
+  printf '\n' >> "$ra"
+done
+
 mkdir -p "$(dirname "$OUT")"
-awk '
-  /^\\restrict /                    {next}
-  /^\\unrestrict /                  {next}
-  /^-- Dumped (from database|by pg_dump) version / {next}
-  {print}
-' "$tho" > "$OUT"
+cat "$ra" > "$OUT"
 echo "fixture $OUT ($(grep -c '^INSERT ' "$OUT") dòng INSERT: $*)"
