@@ -376,7 +376,11 @@ func (d *JSONDiffer) walk(spec *CompareSpec, path string, nest, goResp any) []le
 // walkKhongThuTu so hai mảng tại đường unordered path (spec §11.5, S21):
 //  1. độ dài lệch → do-dai;
 //  2. dãy khoá by (khoaBy) của hai bên so theo vị trí; lệch đầu tiên →
-//     phan-tu và dừng (sau chỗ lệch, các đoạn không còn thẳng hàng);
+//     phan-tu và dừng (sau chỗ lệch, các đoạn không còn thẳng hàng). Khi by
+//     khác rỗng, phần tử (bên nào cũng vậy) không phải object hoặc VẮNG một
+//     field by cũng là phan-tu và dừng: coi field vắng là null thì một tên
+//     by gõ sai cho mọi phần tử cùng khoá, cả mảng thành một multiset và lệch
+//     thứ tự thật bị nuốt thành match;
 //  3. trong mỗi đoạn liên tiếp có khoá bằng nhau (hai bên cùng ranh giới vì
 //     dãy khoá đã bằng nhau), loại các cặp trùng dạng chuẩn hoá JSON —
 //     tức so như multiset;
@@ -391,10 +395,18 @@ func (d *JSONDiffer) walkKhongThuTu(spec *CompareSpec, path string, n, g []any, 
 	}
 	kn := make([]string, len(n))
 	for i := range n {
-		kn[i] = khoaBy(n[i], by)
-		if kg := khoaBy(g[i], by); kg != kn[i] {
-			return []lech{{path, lechPhanTu, fmt.Sprintf("thứ tự nhóm theo %v lệch tại [%d]: nest=%s go=%s", by, i, kn[i], kg)}}
+		k, loi := khoaBy(n[i], by)
+		if loi != "" {
+			return []lech{{path, lechPhanTu, fmt.Sprintf("phần tử [%d] %s (nest)", i, loi)}}
 		}
+		kg, loi := khoaBy(g[i], by)
+		if loi != "" {
+			return []lech{{path, lechPhanTu, fmt.Sprintf("phần tử [%d] %s (go)", i, loi)}}
+		}
+		if kg != k {
+			return []lech{{path, lechPhanTu, fmt.Sprintf("thứ tự nhóm theo %v lệch tại [%d]: nest=%s go=%s", by, i, k, kg)}}
+		}
+		kn[i] = k
 	}
 	var out []lech
 	for dau := 0; dau < len(n); {
@@ -473,18 +485,27 @@ func (d *JSONDiffer) soDoan(spec *CompareSpec, path string, n, g []any, dau, cuo
 }
 
 // khoaBy là khoá nhóm của một phần tử mảng unordered: JSON của mảng giá trị
-// các field by (field vắng là null). by rỗng, hoặc phần tử không phải
-// object, cho khoá rỗng.
-func khoaBy(e any, by []string) string {
+// các field by. by rỗng cho khoá rỗng với mọi phần tử (cả mảng là một
+// multiset). Khi by khác rỗng, phần tử không phải object hoặc vắng một field
+// by trả loi khác rỗng (mô tả chỗ thiếu) — field có mặt với giá trị null vẫn
+// là khoá hợp lệ, chỉ field VẮNG mới là lỗi.
+func khoaBy(e any, by []string) (khoa, loi string) {
+	if len(by) == 0 {
+		return "", ""
+	}
 	m, ok := e.(map[string]any)
-	if len(by) == 0 || !ok {
-		return ""
+	if !ok {
+		return "", fmt.Sprintf("không phải object, không lấy được field by %v", by)
 	}
 	vals := make([]any, len(by))
 	for i, b := range by {
-		vals[i] = m[b]
+		v, co := m[b]
+		if !co {
+			return "", fmt.Sprintf("thiếu field by %q", b)
+		}
+		vals[i] = v
 	}
-	return chuanHoaJSON(vals)
+	return chuanHoaJSON(vals), ""
 }
 
 // chuanHoaJSON là dạng chuẩn hoá của một giá trị đã decode bằng decodeJSON:

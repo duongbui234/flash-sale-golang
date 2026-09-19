@@ -151,6 +151,34 @@ func TestDiffer_Unordered_KhongCoCap(t *testing.T) {
 		OutcomeDiff, `data: go thừa phần tử [1]: {"depth":1,"n":"c"}`, `data: nest [1] không có ở go: {"depth":1,"n":"b"}`)
 }
 
+// TestDiffer_Unordered_ThieuFieldByLaDiff (X1): phần tử thiếu một field by
+// (ở bất kỳ bên nào) hoặc không phải object là diff "phan-tu", không được coi
+// field vắng là null. Nếu coi là null, một tên by gõ sai (vd "postion") cho
+// mọi phần tử cùng khoá [null,…], cả mảng thành một multiset và lệch thứ tự
+// thật bị nuốt thành match.
+func TestDiffer_Unordered_ThieuFieldByLaDiff(t *testing.T) {
+	goSai := &CompareSpec{Unordered: map[string][]string{"data": {"postion", "createdAt"}}}
+	muonOutcome(t, soSpec(t, goSai,
+		`{"data":[{"id":"a","position":0,"createdAt":"t"},{"id":"b","position":1,"createdAt":"t"}]}`,
+		`{"data":[{"id":"b","position":1,"createdAt":"t"},{"id":"a","position":0,"createdAt":"t"}]}`),
+		OutcomeDiff, `data: phần tử [0] thiếu field by "postion" (nest)`)
+	// Chỉ phía Go thiếu field by.
+	muonOutcome(t, soSpec(t, specDescendants,
+		`{"data":[{"id":"a","depth":1},{"id":"b","depth":1}]}`,
+		`{"data":[{"id":"a","depth":1},{"id":"b"}]}`),
+		OutcomeDiff, `data: phần tử [1] thiếu field by "depth" (go)`)
+	// Phần tử không phải object khi by khác rỗng.
+	muonOutcome(t, soSpec(t, specDescendants,
+		`{"data":[{"id":"a","depth":1},{"id":"b","depth":1}]}`,
+		`{"data":[{"id":"a","depth":1},2]}`),
+		OutcomeDiff, `data: phần tử [1] không phải object, không lấy được field by [depth] (go)`)
+	// Field by có mặt với giá trị null vẫn là khoá hợp lệ (khác với vắng).
+	muonOutcome(t, soSpec(t, specDescendants,
+		`{"data":[{"id":"a","depth":null},{"id":"b","depth":null}]}`,
+		`{"data":[{"id":"b","depth":null},{"id":"a","depth":null}]}`),
+		OutcomeMatch)
+}
+
 // specVolatile: detail khai các lá hay đổi.
 var specVolatile = &CompareSpec{Volatile: map[string]bool{
 	"data.viewedAt": true, "data.skus[*].soldCount": true,
