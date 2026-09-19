@@ -470,7 +470,7 @@ Là package `main`. Lát 1a chỉ có request ẩn danh; phần login nhiều t�
 1. **Nest:** do chủ dự án chạy (`:8100`), cùng hạ tầng dev. Agent **không** khởi động container.
 2. **Go api:** `go run ./cmd/api` (`:8180`), dùng chung `DATABASE_URL`/`REDIS_*` với Nest, và `SHADOW_MIRROR_SECRET=<bí mật dev>`.
 3. **Proxy:** `ROUTES_FILE=routes.yaml NEST_UPSTREAM=http://localhost:8100 GO_UPSTREAM=http://localhost:8180 SHADOW_MIRROR_SECRET=<cùng bí mật> go run ./cmd/shadowproxy` (`:8000`).
-4. `go run ./test/shadow/trafficgen -proxy http://localhost:8000 -route categories-tree -n 300 -rps 2 -ips 20` (`-route` là tên kịch bản trong `scenarios_<ctx>.go`, không phải mẫu rule)
+4. `go run ./test/shadow/trafficgen -proxy http://localhost:8000 -route categories-tree -n 300 -rps 2 -ips 20` (`-route` là tên kịch bản trong `scenarios_<ctx>.go`, không phải mẫu rule). Có request lỗi transport (proxy không nghe…) thì trafficgen in số lỗi và **exit 1**: dừng, sửa rồi chạy lại bước này.
 5. `go run ./test/shadow/report -since <mốc bắt đầu> -require "GET /api/v1/categories/tree" -min 200`: **exit 0** mới đạt.
 6. Có `diff` hoặc `go_error` thì sửa Go, **không** sửa golden hay ignore list, rồi chạy lại từ bước 4.
 
