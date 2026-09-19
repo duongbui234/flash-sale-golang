@@ -14,12 +14,13 @@ package arch
 //	    sở hữu nào mới. Ghi vào partition con được tính là ghi vào bảng gốc.
 //	(b) Mọi tham chiếu module (owner, writers, readers) trỏ tới context hợp lệ
 //	    ở ADR-004 §4, đúng dạng <ctx>/<module>, hoặc <ctx> nếu là context một
-//	    module. Mỗi ngoại lệ ghi phải có lý do, và các cột trong update phải có
-//	    thật.
+//	    module, VÀ có trong danh sách module đóng moduleADR004 (ADR-004 §8.4).
+//	    Mỗi ngoại lệ ghi phải có lý do, và các cột trong update phải có thật.
 //	(c) Mọi INSERT/UPDATE/DELETE/TRUNCATE/MERGE trong
 //	    db/query/<ctx>/<module>[_<chủ đề>].sql chỉ được nhắm bảng do module đó
 //	    sở hữu, hoặc bảng có module đó trong writers: đúng thao tác, và nếu là
-//	    UPDATE thì đúng cột.
+//	    UPDATE thì đúng cột. Và module chỉ được gọi method sqlc sinh từ file
+//	    query của chính nó (kiemGoiMethodSinh, ADR-004 §8.2).
 //
 // Phía ĐỌC không ép ở đây. ADR-004 §6: đọc chéo giữ trật tự bằng header
 // `-- cross-read:` và `readers`.
@@ -32,9 +33,13 @@ package arch
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -48,6 +53,7 @@ const (
 	duongSchema    = "../../db/schema.sql"
 	duongOwnership = "../../db/ownership.yaml"
 	thuMucQuery    = "../../db/query"
+	thuMucInternal = "../../internal"
 )
 
 var (
@@ -295,8 +301,63 @@ func danhSachContext() string {
 		strings.Join(slices.Sorted(maps.Keys(contextMotModule)), ", ") + " (một module)"
 }
 
-// loiModuleID trả "" nếu id hợp lệ, ngược lại trả mô tả lỗi.
+// moduleDong: tập của moduleADR004 (policy_test.go), danh sách module đóng.
+var moduleDong = tapChuoi(moduleADR004)
+
+func tapChuoi(ds []string) map[string]bool {
+	m := map[string]bool{}
+	for _, s := range ds {
+		m[s] = true
+	}
+	return m
+}
+
+// loiModuleID trả "" nếu id hợp lệ — đúng dạng VÀ có trong danh sách module
+// đóng (ADR-004 §8.4) — ngược lại trả mô tả lỗi.
 func loiModuleID(id string) string {
+	if e := loiDangModuleID(id); e != "" {
+		return e
+	}
+	if !moduleDong[id] {
+		return fmt.Sprintf("%q: không có trong danh sách module đóng moduleADR004 (policy_test.go) — gõ nhầm? "+
+			"Module mới phải khai ở ADR-004 §4 và moduleADR004 trước (ADR-004 §8.4)", id)
+	}
+	return ""
+}
+
+// kiemDanhSachModule: chính danh sách module đóng phải đúng dạng, không lặp,
+// và mọi context (kể cả platform) có ít nhất một module — bỏ một context
+// khỏi policy thì các mục của nó đỏ ở đây.
+func kiemDanhSachModule(ds []string) []string {
+	var loi []string
+	daThay, coModule := map[string]bool{}, map[string]bool{}
+	for _, id := range ds {
+		if e := loiDangModuleID(id); e != "" {
+			loi = append(loi, "moduleADR004: "+e)
+			continue
+		}
+		if daThay[id] {
+			loi = append(loi, fmt.Sprintf("moduleADR004: %q khai lặp", id))
+		}
+		daThay[id] = true
+		coModule[ctxCua(id)] = true
+	}
+	for _, ctx := range slices.Sorted(maps.Keys(contextNhieuModule)) {
+		if !coModule[ctx] {
+			loi = append(loi, "moduleADR004: context "+ctx+" không có module nào — khai module của nó (ADR-004 §4)")
+		}
+	}
+	for _, ctx := range slices.Sorted(maps.Keys(contextMotModule)) {
+		if !coModule[ctx] {
+			loi = append(loi, "moduleADR004: context "+ctx+" không có module nào — context một module ghi đúng tên context")
+		}
+	}
+	return loi
+}
+
+// loiDangModuleID trả "" nếu id đúng dạng <ctx>/<module> hoặc <ctx> với
+// context có thật (chưa xét danh sách đóng), ngược lại trả mô tả lỗi.
+func loiDangModuleID(id string) string {
 	p := strings.Split(id, "/")
 	switch {
 	case len(p) > 2:
@@ -385,10 +446,10 @@ func kiemThamChieuModule(s *schemaDB, f *fileSoHuu) []string {
 //   đó với db/ownership.yaml (chủ bảng + writers).
 //
 // GIỚI HẠN:
-//   - TRONG MỘT CONTEXT: module chỉ được suy ra từ TÊN FILE. Mọi module trong
-//     context đều import được package `<ctx>db` chung, nên một module CÓ THỂ
-//     đặt SQL vào file mang tên module khác mà vẫn lọt. Ép "module X chỉ gọi
-//     method sinh từ file query tên X" là việc bắt buộc khi SP1 thêm query thật.
+//   - TRONG MỘT CONTEXT: module của câu ghi được suy ra từ TÊN FILE. Mọi
+//     module trong context đều import được package `<ctx>db` chung; việc
+//     module X chỉ gọi method sinh từ file query tên X do kiemGoiMethodSinh
+//     ép (bên dưới), theo tên method trên AST.
 //   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay hay dựng động trong MỌI file .go
 //     (không riêng store.go/store_dynamic.go) KHÔNG bị quét (ADR-004 §5).
 //   - Thân `DO $$…$$` là MỘT token chuỗi với tachToken, nên câu ghi bên trong
@@ -496,6 +557,176 @@ func kiemMotThaoTac(s *schemaDB, f *fileSoHuu, mod string, g thaoTacGhi) string 
 		return fmt.Sprintf("module %s UPDATE %s cột %s: writers chỉ cấp cột %s", mod, tenHien, strings.Join(la, ", "), strings.Join(w.Update, ", "))
 	}
 	return fmt.Sprintf("module %s %s %s: writers của %s không cấp thao tác %s (chủ là %s)", mod, OP, tenHien, mod, g.op, m.Owner)
+}
+
+// ─── Luật (c) theo method sinh ──────────────────────────────────────────────
+//
+// Luật (c) ở trên suy module từ TÊN FILE .sql, trong khi mọi module của một
+// context đều import được <ctx>db chung — module A vẫn gọi được method sinh
+// từ file query của module B. Luật này đóng lỗ đó (ADR-004 §8.2, spec SP1 §8):
+//
+//  1. Lập map method → file query nguồn từ code sqlc sinh (file có dòng đầu
+//     headerSqlc): package sqlc ở internal/<ctx>/internal/<ctx>db/ (query ở
+//     db/query/<ctx>/) và internal/platform/platformdb/ (query ở
+//     db/query/platform/). sqlc sinh <nguồn>.sql thành <nguồn>.sql.go, nên
+//     mỗi method trên *Queries trong file đó sinh từ đúng file query ấy.
+//  2. Mọi file .go (cả _test.go) import được package sqlc đó — cây
+//     internal/<ctx>/ với <ctx>db, platformDBDuocImport với platformdb — có
+//     selector x.M (gọi, method value, gọi qua interface nhỏ của bên dùng)
+//     trùng tên một method sinh M: module của file phải là module của file
+//     query sinh ra M.
+//
+// Chỉ AST, không go/types: tên method sqlc là duy nhất trong một package, và
+// service gọi query qua interface nhỏ không export (ADR-004 §5) nên lời gọi
+// không lộ kiểu *Queries nào — go/types sẽ bỏ sót đúng đường chính. Giá phải
+// trả: method viết tay trùng tên một method sinh của module khác cùng context
+// cũng bị tính; đặt tên query khác đi.
+
+type methodSinh struct {
+	fileQuery string // tính từ db/query, vd "catalog/category.sql"
+	module    string
+}
+
+// kiemGoiMethodSinh nhận nội dung file .go (khoá: đường dẫn từ gốc repo, dạng
+// "internal/..."), trả vi phạm, số method sinh đã lập map và số selector đã
+// khớp một method sinh (để test trên repo thật chặn xanh rỗng).
+func kiemGoiMethodSinh(files map[string]string) (loi []string, soMethod, soGoi int) {
+	fset := token.NewFileSet()
+	sinh := map[string]map[string]methodSinh{} // thư mục package sqlc → method → nguồn
+	for _, rel := range slices.Sorted(maps.Keys(files)) {
+		d := path.Dir(rel)
+		ctx, laSqlc := ctxCuaThuMucSqlc(d)
+		dongDau, _, _ := strings.Cut(files[rel], "\n")
+		if !laSqlc || dongDau != headerSqlc || !strings.HasSuffix(rel, ".sql.go") {
+			continue
+		}
+		fileQuery := ctx + "/" + strings.TrimSuffix(path.Base(rel), ".go")
+		mod, e := moduleCuaFileQuery(fileQuery)
+		if e != "" {
+			loi = append(loi, fmt.Sprintf("%s: sinh từ db/query/%s: %s", rel, fileQuery, e))
+			continue
+		}
+		f, err := parser.ParseFile(fset, rel, files[rel], parser.SkipObjectResolution)
+		if err != nil {
+			loi = append(loi, err.Error())
+			continue
+		}
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || len(fd.Recv.List) != 1 || !laQueries(fd.Recv.List[0].Type) {
+				continue
+			}
+			if sinh[d] == nil {
+				sinh[d] = map[string]methodSinh{}
+			}
+			sinh[d][fd.Name.Name] = methodSinh{fileQuery, mod}
+			soMethod++
+		}
+	}
+
+	for _, rel := range slices.Sorted(maps.Keys(files)) {
+		d := path.Dir(rel)
+		if _, laSqlc := ctxCuaThuMucSqlc(d); laSqlc {
+			continue // chính package sqlc
+		}
+		var toi []map[string]methodSinh
+		for _, dSinh := range slices.Sorted(maps.Keys(sinh)) {
+			if coTheImportSqlc(d, dSinh) {
+				toi = append(toi, sinh[dSinh])
+			}
+		}
+		if len(toi) == 0 {
+			continue
+		}
+		f, err := parser.ParseFile(fset, rel, files[rel], parser.SkipObjectResolution)
+		if err != nil {
+			loi = append(loi, err.Error())
+			continue
+		}
+		modGoi := moduleCuaPkgGo(d)
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			for _, ms := range toi {
+				m, co := ms[sel.Sel.Name]
+				if !co {
+					continue
+				}
+				soGoi++
+				dong := fset.Position(sel.Sel.Pos()).Line
+				switch {
+				case modGoi == "":
+					loi = append(loi, fmt.Sprintf("%s:%d: gọi %s (sinh từ db/query/%s) nhưng không suy được module "+
+						"của bên gọi — code gọi query phải nằm trong một module (ADR-004 §5)", rel, dong, sel.Sel.Name, m.fileQuery))
+				case modGoi != m.module:
+					loi = append(loi, fmt.Sprintf("%s:%d: module %s gọi %s — method sinh từ db/query/%s (module %s); "+
+						"module chỉ được gọi method sinh từ file query của chính nó (ADR-004 §8.2)",
+						rel, dong, modGoi, sel.Sel.Name, m.fileQuery, m.module))
+				}
+			}
+			return true
+		})
+	}
+	return loi, soMethod, soGoi
+}
+
+// ctxCuaThuMucSqlc: d là package sqlc — internal/platform/platformdb (query ở
+// db/query/platform) hoặc internal/<ctx đã khai>/internal/<ctx>db (query ở
+// db/query/<ctx>). Trả tên thư mục query.
+func ctxCuaThuMucSqlc(d string) (string, bool) {
+	if d == relPlatformDB {
+		return "platform", true
+	}
+	p := strings.Split(d, "/")
+	if len(p) == 4 && p[0] == "internal" && p[2] == "internal" && p[3] == p[1]+"db" {
+		_, co := contextADR004[p[1]]
+		return p[1], co
+	}
+	return "", false
+}
+
+// coTheImportSqlc: package ở dGoi import được package sqlc ở dSinh — <ctx>db
+// chỉ trong cây internal/<ctx>/ (luật internal/ của compiler), platformdb chỉ
+// trong platformDBDuocImport (ADR-004 §5 luật 8).
+func coTheImportSqlc(dGoi, dSinh string) bool {
+	if dSinh == relPlatformDB {
+		return duoiMot(dGoi, platformDBDuocImport)
+	}
+	ctx, _ := ctxCuaThuMucSqlc(dSinh)
+	return duoi(dGoi, "internal/"+ctx)
+}
+
+// moduleCuaPkgGo: module của package Go ở thư mục d, cùng dạng id với
+// moduleCuaFileQuery — "<ctx>/<module>", "<ctx một module>", "platform/<x>",
+// hoặc theo moduleGoiNgoaiCay. "" nếu không suy được (vd file đặt thẳng ở
+// thư mục gom nhóm internal/<ctx>/).
+func moduleCuaPkgGo(d string) string {
+	for goc, m := range moduleGoiNgoaiCay {
+		if duoi(d, goc) {
+			return m
+		}
+	}
+	p := strings.Split(d, "/")
+	switch {
+	case len(p) < 2 || p[0] != "internal":
+		return ""
+	case contextMotModule[p[1]]:
+		return p[1]
+	case contextNhieuModule[p[1]] && len(p) >= 3 && p[2] != "internal":
+		return p[1] + "/" + p[2] // cả platform/<x>: contextSoHuu coi platform là nhiều module
+	}
+	return ""
+}
+
+// laQueries: kiểu receiver là Queries hoặc *Queries.
+func laQueries(e ast.Expr) bool {
+	if s, ok := e.(*ast.StarExpr); ok {
+		e = s.X
+	}
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "Queries"
 }
 
 // ─── Test trên file thật của repo ───────────────────────────────────────────
@@ -778,6 +1009,18 @@ func TestOwnership_TongHop_B_ThamChieuModuleHopLe(t *testing.T) {
 			{"readers[catalog/product]", "trùng owner"},
 			{"readers[gio/cart]", "ADR-004 §4"},
 		}},
+		// Danh sách module đóng (ADR-004 §8.4): đúng dạng, context có thật,
+		// nhưng module không có trong moduleADR004 — gõ nhầm.
+		{"DO/owner-module-khong-co-trong-danh-sach", datOwner("catalog.products", "catalog/prodcut"),
+			[][]string{{"catalog.products: owner", `"catalog/prodcut"`, "moduleADR004"}}},
+		{"DO/writer-module-khong-co-trong-danh-sach", suaWriter(func(w *ngoaiLeGhi) { w.Module = "catalog/stok" }),
+			[][]string{{"writers[catalog/stok]", "moduleADR004"}}},
+		{"DO/reader-module-khong-co-trong-danh-sach", func(f *fileSoHuu) {
+			m := f.Tables["catalog.products"]
+			m.Readers = []string{"trading/kart", "platform/storage"}
+			f.Tables["catalog.products"] = m
+		}, [][]string{{"readers[trading/kart]", "moduleADR004"}}},
+		{"XANH/module-platform-trong-danh-sach", datOwner("search.search_log", "platform/audit"), nil},
 	}
 	for _, c := range cases {
 		t.Run(c.ten, func(t *testing.T) {
@@ -886,6 +1129,139 @@ func TestOwnership_TongHop_C_QueryChiGhiBangDuocPhep(t *testing.T) {
 			khopLoi(t, kiemQueryGhi(s, f, c.files), c.muon)
 		})
 	}
+}
+
+// Chính danh sách module đóng cũng là dữ liệu policy: mỗi mục đúng dạng,
+// context có thật, không lặp, và mọi context đều có ít nhất một module.
+func TestOwnership_TongHop_DanhSachModule(t *testing.T) {
+	bo := func(ctx string) []string {
+		return slices.DeleteFunc(slices.Clone(moduleADR004), func(id string) bool { return ctxCua(id) == ctx })
+	}
+	cases := []struct {
+		ten  string
+		ds   []string
+		muon [][]string
+	}{
+		{"XANH/danh-sach-that", slices.Clone(moduleADR004), nil},
+		{"DO/khai-lap", append(slices.Clone(moduleADR004), "catalog/shop"),
+			[][]string{{`"catalog/shop"`, "khai lặp"}}},
+		{"DO/context-khong-co", append(slices.Clone(moduleADR004), "kho/stock"),
+			[][]string{{`"kho/stock"`, "ADR-004 §4"}}},
+		{"DO/context-nhieu-module-thieu-module", append(slices.Clone(moduleADR004), "catalog"),
+			[][]string{{`"catalog"`, "nhiều module"}}},
+		{"DO/context-mot-module-co-module-con", append(slices.Clone(moduleADR004), "search/log"),
+			[][]string{{`"search/log"`, "một module"}}},
+		{"DO/context-khong-con-module-nao", bo("trading"),
+			[][]string{{"context trading", "không có module nào"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.ten, func(t *testing.T) {
+			khopLoi(t, kiemDanhSachModule(c.ds), c.muon)
+		})
+	}
+}
+
+func TestOwnership_DanhSachModuleHopLe(t *testing.T) {
+	baoLoi(t, "danh sách module đóng moduleADR004", kiemDanhSachModule(moduleADR004))
+}
+
+// ─── Luật (c) theo method sinh (ADR-004 §8.2, spec SP1 §8) ──────────────────
+
+// Mã nguồn tổng hợp: một file sqlc sinh (dòng đầu là headerSqlc) chứa các
+// method trên *Queries, sinh từ db/query/<ctx>/<nguon>.
+func fileSinhTongHop(nguon string, methods ...string) string {
+	s := headerSqlc + "\n// versions:\n//   sqlc v1.31.1\n// source: " + nguon + "\n\npackage db\n\nimport \"context\"\n"
+	for _, m := range methods {
+		s += "\nfunc (q *Queries) " + m + "(ctx context.Context) error { return nil }\n"
+	}
+	return s
+}
+
+func TestOwnership_TongHop_C_GoiMethodSinh(t *testing.T) {
+	coBan := map[string]string{
+		// WithTx ở db.go (không phải *.sql.go): không phải method sinh từ query.
+		"internal/catalog/internal/catalogdb/db.go": headerSqlc + "\n\npackage catalogdb\n\ntype Queries struct{}\n\n" +
+			"func (q *Queries) WithTx() *Queries { return q }\n",
+		"internal/catalog/internal/catalogdb/category.sql.go":   fileSinhTongHop("category.sql", "ListCategoriesForTree"),
+		"internal/catalog/internal/catalogdb/shop_admin.sql.go": fileSinhTongHop("shop_admin.sql", "ListShopsForAdmin"),
+		"internal/platform/platformdb/health.sql.go":            fileSinhTongHop("health.sql", "HealthPing"),
+		// Gọi qua interface nhỏ không export (ADR-004 §5) vẫn là selector cùng tên.
+		"internal/catalog/category/service.go": "package category\n\nfunc (s *Service) Tree(ctx context.Context) {\n" +
+			"\ts.q.ListCategoriesForTree(ctx)\n}\n",
+		"internal/catalog/shop/module.go": "package shop\n\nfunc New(q *catalogdb.Queries) {\n\tq.WithTx().ListShopsForAdmin(nil)\n}\n",
+		"internal/health/checks.go":       "package health\n\nfunc ping() {\n\tplatformdb.New(nil).HealthPing(nil)\n}\n",
+	}
+	cases := []struct {
+		ten  string
+		them map[string]string
+		muon [][]string
+	}{
+		{"XANH/moi-module-goi-method-cua-file-minh", nil, nil},
+		{"XANH/cung-ten-o-context-khac-khong-lien-quan", map[string]string{
+			// search không import được catalogdb (compiler): trùng tên là chuyện khác.
+			"internal/search/service.go": "package search\n\nfunc f(x t) { x.ListCategoriesForTree(nil) }\n",
+		}, nil},
+		{"XANH/file-khong-header-sqlc-khong-phai-file-sinh", map[string]string{
+			"internal/catalog/internal/catalogdb/tay.sql.go": "package catalogdb\n\nfunc (q *Queries) Tay() {}\n",
+			"internal/catalog/product/service.go":            "package product\n\nfunc f(q *catalogdb.Queries) { q.Tay() }\n",
+		}, nil},
+		{"DO/module-khac-cung-context-goi-qua-interface", map[string]string{
+			"internal/catalog/product/service.go": "package product\n\nfunc f(q querier) {\n\tq.ListCategoriesForTree(nil)\n}\n",
+		}, [][]string{{"internal/catalog/product/service.go:4", "module catalog/product gọi ListCategoriesForTree",
+			"db/query/catalog/category.sql (module catalog/category)"}}},
+		{"DO/method-value-khong-goi-van-tinh", map[string]string{
+			"internal/catalog/review/service.go": "package review\n\nvar f = (*catalogdb.Queries).ListShopsForAdmin\n",
+		}, [][]string{{"internal/catalog/review/service.go:3", "module catalog/review", "shop_admin.sql (module catalog/shop)"}}},
+		{"DO/goi-trong-file-test", map[string]string{
+			"internal/catalog/shop/store_integration_test.go": "package shop\n\nfunc T() {\n\tq.ListCategoriesForTree(nil)\n}\n",
+		}, [][]string{{"internal/catalog/shop/store_integration_test.go:4", "module catalog/shop"}}},
+		{"DO/platform-module-khac-goi-method-cua-health", map[string]string{
+			"internal/platform/audit/audit.go": "package audit\n\nfunc f() {\n\tplatformdb.New(nil).HealthPing(nil)\n}\n",
+		}, [][]string{{"internal/platform/audit/audit.go:4", "module platform/audit gọi HealthPing",
+			"db/query/platform/health.sql (module platform/health)"}}},
+		{"DO/khong-suy-duoc-module-ben-goi", map[string]string{
+			"internal/catalog/x.go": "package catalog\n\nfunc f() {\n\tq.ListShopsForAdmin(nil)\n}\n",
+		}, [][]string{{"internal/catalog/x.go:4", "không suy được module"}}},
+		{"DO/file-sinh-sai-quy-uoc-ten", map[string]string{
+			"internal/catalog/internal/catalogdb/Category.sql.go": fileSinhTongHop("Category.sql", "ListX"),
+		}, [][]string{{"internal/catalog/internal/catalogdb/Category.sql.go", "db/query/catalog/Category.sql", "tên package Go"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.ten, func(t *testing.T) {
+			files := maps.Clone(coBan)
+			maps.Copy(files, c.them)
+			loi, _, _ := kiemGoiMethodSinh(files)
+			khopLoi(t, loi, c.muon)
+		})
+	}
+}
+
+func TestOwnership_GoiMethodSinhDungModule(t *testing.T) {
+	files := map[string]string{}
+	err := filepath.WalkDir(thuMucInternal, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
+			return err
+		}
+		rel, err := filepath.Rel(thuMucInternal, p)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		files["internal/"+filepath.ToSlash(rel)] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("duyệt %s: %v", thuMucInternal, err)
+	}
+	loi, soMethod, soGoi := kiemGoiMethodSinh(files)
+	// Chặn xanh rỗng: repo luôn có HealthPing (platformdb) và lời gọi của nó ở
+	// internal/health/checks.go.
+	if soMethod == 0 || soGoi == 0 {
+		t.Fatalf("thấy %d method sinh, %d lời gọi — header sqlc, đường dẫn hay cây đã đổi? Luật đang xanh vì không kiểm gì",
+			soMethod, soGoi)
+	}
+	baoLoi(t, "(c) module chỉ gọi method sinh từ file query của mình", loi)
+	t.Logf("đã kiểm %d method sinh, %d lời gọi", soMethod, soGoi)
 }
 
 func TestOwnership_NapYAML_TuChoiSaiDang(t *testing.T) {

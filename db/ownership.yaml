@@ -47,10 +47,12 @@
 #   (chủ bảng + writers).
 #
 # GIỚI HẠN:
-#   - TRONG MỘT CONTEXT: module chỉ được suy ra từ TÊN FILE. Mọi module trong
-#     context đều import được `<ctx>db` chung, nên một module CÓ THỂ đặt SQL vào
-#     file mang tên module khác mà vẫn lọt. Ép "module X chỉ gọi method sinh từ
-#     file query tên X" là việc bắt buộc khi SP1 thêm query thật.
+#   - TRONG MỘT CONTEXT: module của câu ghi được suy ra từ TÊN FILE. Mọi module
+#     trong context đều import được `<ctx>db` chung; việc module X chỉ gọi
+#     method sinh từ file query tên X do luật (c) theo method sinh ép
+#     (ownership_test.go, kiemGoiMethodSinh).
+#   - owner/writers/readers phải có trong danh sách module đóng moduleADR004
+#     (test/arch/policy_test.go, ADR-004 §8.4): module mới khai ở đó trước.
 #   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay hay dựng động trong mọi file .go
 #     không bị quét. `DO $$…$$` và bảng bị `TRUNCATE … CASCADE` xoá theo cũng
 #     không được đếm (ADR-004 §5, "Khoảng trống đã biết").
