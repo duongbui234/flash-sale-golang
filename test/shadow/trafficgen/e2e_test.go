@@ -35,7 +35,7 @@ func TestRun_BanThatQuaHttptestServer(t *testing.T) {
 	const n = 60
 	const ips = 5
 	var out strings.Builder
-	counts, err := Run(srv.URL, "categories-tree", n, 1000, ips, srv.Client(), &out)
+	counts, err := Run(srv.URL, "categories-tree", n, 1000, ips, nil, srv.Client(), &out)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -68,12 +68,67 @@ func TestRun_BanThatQuaHttptestServer(t *testing.T) {
 	}
 }
 
+// Kịch bản theo id bắn thật: request-line mà server nhận (RequestURI) đúng
+// dạng từng biến thể — UUID hoa giữ nguyên, {uuid} đi dạng %7B…%7D, %FF giữ
+// nguyên, "/" cuối giữ nguyên — và có HEAD thật. Đây là dạng proxy chuyển
+// tiếp nguyên văn (EscapedPath) cho cả Nest lẫn Go.
+func TestRun_KichBanTheoID_RequestLineDungDang(t *testing.T) {
+	d := docDuLieuMau(t)
+	var mu sync.Mutex
+	thay := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		thay[r.Method+" "+r.RequestURI] = true
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	var out strings.Builder
+	if _, err := Run(srv.URL, "shops-id", 40, 1000, 5, d, srv.Client(), &out); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	id := d.Shops[0]
+	for _, muon := range []string{
+		"GET /api/v1/shops/" + id,
+		"HEAD /api/v1/shops/" + d.Shops[1],
+		"GET /api/v1/shops/" + strings.ToUpper(d.Shops[0]),
+		"GET /api/v1/shops/%7B" + d.Shops[1] + "%7D",
+		"GET /api/v1/shops/%FF",
+		"GET /api/v1/shops/khong-phai-uuid",
+		"GET /api/v1/shops/" + d.Seed.Shops[0],
+		"GET /api/v1/shops/" + d.Seed.Shops[3],
+	} {
+		if !thay[muon] {
+			t.Errorf("server không nhận %q", muon)
+		}
+	}
+	gachCuoi := false
+	for k := range thay {
+		if strings.HasPrefix(k, "GET /api/v1/shops/") && strings.HasSuffix(k, "/") {
+			gachCuoi = true
+		}
+	}
+	if !gachCuoi {
+		t.Errorf("không có request nào giữ dấu / cuối; nhận: %v", thay)
+	}
+}
+
+// Kịch bản theo id mà thiếu -data thì Run báo lỗi trước khi bắn.
+func TestRun_KichBanTheoID_ThieuData(t *testing.T) {
+	var out strings.Builder
+	if _, err := Run("http://localhost:0", "products-images", 1, 1, 1, nil, http.DefaultClient, &out); err == nil ||
+		!strings.Contains(err.Error(), "-data") {
+		t.Fatalf("err = %v, muốn lỗi nêu -data", err)
+	}
+}
+
 // TestRun_KhongCoKichBan khoá thông điệp lỗi khi -route trỏ tới kịch bản
 // không tồn tại trong catalog — người vận hành gõ sai tên phải biết ngay,
 // không im lặng bắn 0 request.
 func TestRun_KhongCoKichBan(t *testing.T) {
 	var out strings.Builder
-	_, err := Run("http://localhost:0", "khong-ton-tai", 1, 1, 1, http.DefaultClient, &out)
+	_, err := Run("http://localhost:0", "khong-ton-tai", 1, 1, 1, nil, http.DefaultClient, &out)
 	if err == nil {
 		t.Fatal("muốn lỗi khi -route không có trong catalog, được nil")
 	}
@@ -91,7 +146,7 @@ func TestRun_LoiTransport_TraLoi(t *testing.T) {
 
 	const n = 6
 	var out strings.Builder
-	counts, err := Run(url, "categories-tree", n, 1000, 2, http.DefaultClient, &out)
+	counts, err := Run(url, "categories-tree", n, 1000, 2, nil, http.DefaultClient, &out)
 	if err == nil {
 		t.Fatalf("Run trả nil dù %d/%d request lỗi transport; out:\n%s", n, n, out.String())
 	}

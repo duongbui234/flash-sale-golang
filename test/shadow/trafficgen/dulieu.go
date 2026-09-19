@@ -1,0 +1,88 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+)
+
+// tienToSeed: mọi id của seed lát 1b.1 (scripts/seed-sp1b.sql, spec SP1
+// §11.1) có dạng 5b1b0000-0000-7000-8000-<12 hex>.
+const tienToSeed = "5b1b0000-0000-7000-8000-"
+
+// mauUUID: id trong file -data phải là UUID chữ thường dạng chuẩn — dạng mà
+// Postgres in ra. Biến thể "hoa" và "{uuid}" được trafficgen dựng TỪ dạng này.
+var mauUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// NhomID: id theo nhóm đối tượng, mỗi nhóm phục vụ các route đọc nó.
+type NhomID struct {
+	Categories []string `json:"categories"` // breadcrumb, descendants
+	Shops      []string `json:"shops"`      // shops/{id}
+	Products   []string `json:"products"`   // products/{id}/images
+}
+
+// DuLieu là nội dung file -data do scripts/trafficgen-data.sh sinh (spec SP1
+// §11.1 "Dữ liệu cho trafficgen"): trafficgen không đọc DB. Nhóm ở cấp ngoài
+// là id THẬT (không thuộc seed); Seed là id seed biên (tiền tố tienToSeed).
+type DuLieu struct {
+	NhomID
+	Seed NhomID `json:"seed"`
+}
+
+// DocFileDuLieu đọc file -data (xem DocDuLieu).
+func DocFileDuLieu(path string) (*DuLieu, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("mở file -data: %w", err)
+	}
+	defer f.Close()
+	d, err := DocDuLieu(f)
+	if err != nil {
+		return nil, fmt.Errorf("file -data %s: %w", path, err)
+	}
+	return d, nil
+}
+
+// DocDuLieu đọc JSON của file -data ở chế độ chặt: trường lạ là lỗi (script
+// và trafficgen đã lệch nhau), mỗi id phải là UUID chữ thường, id thật không
+// được mang tiền tố seed và id seed phải mang nó. Nhóm rỗng thì hợp lệ ở đây;
+// kịch bản cần nhóm nào sẽ tự kiểm lúc dựng (timKichBan).
+func DocDuLieu(r io.Reader) (*DuLieu, error) {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	var d DuLieu
+	if err := dec.Decode(&d); err != nil {
+		return nil, err
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return nil, errors.New("còn dữ liệu sau object JSON")
+	}
+	for _, n := range []struct {
+		ten  string
+		ids  []string
+		seed bool
+	}{
+		{"categories", d.Categories, false},
+		{"shops", d.Shops, false},
+		{"products", d.Products, false},
+		{"seed.categories", d.Seed.Categories, true},
+		{"seed.shops", d.Seed.Shops, true},
+		{"seed.products", d.Seed.Products, true},
+	} {
+		for _, id := range n.ids {
+			switch {
+			case !mauUUID.MatchString(id):
+				return nil, fmt.Errorf("%s: %q không phải UUID chữ thường", n.ten, id)
+			case n.seed && !strings.HasPrefix(id, tienToSeed):
+				return nil, fmt.Errorf("%s: %q thiếu tiền tố seed %s", n.ten, id, tienToSeed)
+			case !n.seed && strings.HasPrefix(id, tienToSeed):
+				return nil, fmt.Errorf("%s: %q là id seed, không thuộc nhóm id thật", n.ten, id)
+			}
+		}
+	}
+	return &d, nil
+}
