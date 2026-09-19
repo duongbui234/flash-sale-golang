@@ -14,8 +14,11 @@
 package golden
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -173,16 +176,34 @@ func BodyNest(id string) ([]byte, error) {
 }
 
 // YeuCauChup đọc test/golden/requests.yaml — danh sách request mà
-// scripts/capture-golden.sh chụp.
+// scripts/capture-golden.sh chụp — ở chế độ strict (docYeuCauChup).
 func YeuCauChup() ([]Request, error) {
 	p := filepath.Join(filepath.Dir(ResponsesDir()), "requests.yaml")
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		return nil, fmt.Errorf("đọc %s: %w", p, err)
 	}
-	var reqs []Request
-	if err := yaml.Unmarshal(raw, &reqs); err != nil {
+	reqs, err := docYeuCauChup(raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s hỏng: %w", p, err)
+	}
+	return reqs, nil
+}
+
+// docYeuCauChup đọc nội dung requests.yaml ở chế độ STRICT (KnownFields):
+// gõ sai tên trường (vd `fixtures:` thay vì `fixture:`) là lỗi, không phải
+// một trường bị bỏ qua im lặng làm mục đó thành "không kèm fixture". File
+// không có mục nào cũng là lỗi.
+func docYeuCauChup(raw []byte) ([]Request, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	var reqs []Request
+	// io.EOF: file rỗng hoặc chỉ có comment — rơi xuống nhánh không có mục.
+	if err := dec.Decode(&reqs); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if len(reqs) == 0 {
+		return nil, errors.New("không có mục nào")
 	}
 	return reqs, nil
 }
