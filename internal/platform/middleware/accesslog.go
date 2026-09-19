@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
 type statusRecorder struct {
@@ -29,6 +30,8 @@ func (s *statusRecorder) WriteHeader(code int) {
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // AccessLog thay LoggingInterceptor: 4xx → warn, 5xx → error, còn lại → info.
+// Attr mirror (spec SP1 §7.1) tách log của bản mirror khỏi traffic thật; log
+// KHÔNG bị tắt cho request mirror (spec §4.4).
 func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +44,7 @@ func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 				slog.String("url", r.URL.RequestURI()),
 				slog.Int("status", sr.status),
 				slog.Int64("durationMs", time.Since(start).Milliseconds()),
+				slog.Bool("mirror", mirror.Is(r.Context())),
 			}
 			switch {
 			case sr.status >= 500:

@@ -2,12 +2,16 @@ package middleware
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
 // flushHijackRecorder tái sử dụng httptest.ResponseRecorder (đã implement
@@ -53,5 +57,27 @@ func TestAccessLog_FlushHijackXuyenQuaWrapper(t *testing.T) {
 	}
 	if !fw.hijacked {
 		t.Error("Hijack() không tới được recorder thật — Unwrap() không hoạt động")
+	}
+}
+
+// Spec SP1 §7.1: access log gắn attr mirror=true|false. Log KHÔNG bị tắt cho
+// request mirror, chỉ được gắn nhãn (spec §4.4).
+func TestAccessLog_GhiAttrMirror(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ctx  func(*http.Request) *http.Request
+		want string
+	}{
+		"request thường": {func(r *http.Request) *http.Request { return r }, `"mirror":false`},
+		"request mirror": {func(r *http.Request) *http.Request { return r.WithContext(mirror.With(r.Context())) }, `"mirror":true`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			h := AccessLog(slog.New(slog.NewJSONHandler(&buf, nil)))(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+			h.ServeHTTP(httptest.NewRecorder(), tc.ctx(httptest.NewRequest(http.MethodGet, "/x", nil)))
+			if !strings.Contains(buf.String(), tc.want) {
+				t.Errorf("access log thiếu %s:\n%s", tc.want, buf.String())
+			}
+		})
 	}
 }
