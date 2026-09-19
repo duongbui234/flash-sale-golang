@@ -24,5 +24,8 @@
 # GET /api/v1/shops/{id} khi route đó lên shadow/go (spec §11.3).
 - match: "GET /api/v1/shops/me"
   mode: nest
+# shops/{id}: một dòng theo khoá chính, tất định — không khai unordered.
+- match: "GET /api/v1/shops/{id}"
+  mode: shadow
 - match: "*"
   mode: nest
