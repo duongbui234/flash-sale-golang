@@ -885,7 +885,11 @@ func TestRouter_ParamTongHop_DecodeMotLanTruocGuard(t *testing.T) {
 //     /categories/tree/breadcrumb vào route breadcrumb (golden: 500 do 22P02),
 //     còn /categories/tree vẫn là route tree.
 //   - param rỗng ⇒ 404 "Cannot GET <originalUrl>" của DecodePathParams, TRƯỚC
-//     Limiter: testDeps có Redis nil, chạm Limiter là panic ⇒ 500.
+//     handler: testDeps có pool nil, chạm handler là panic ⇒ Recover
+//     trả 500. Test này KHÔNG khoá thứ tự với Limiter: Limiter có Redis nil
+//     cho request đi thẳng (ratelimit.go, l.rdb == nil), không panic — thứ tự
+//     404 trước Limiter do TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá
+//     (coZADD).
 //   - "%FF" ⇒ 400 của DecodeSegments, trước khi so route.
 func TestRouter_Breadcrumb_KhopRouteVaParam(t *testing.T) {
 	mux := buildMux(testDeps())
@@ -924,7 +928,11 @@ func TestRouter_Breadcrumb_KhopRouteVaParam(t *testing.T) {
 //     của Nest mà Go chưa có — rule nest của routes.yaml (so không phân biệt
 //     hoa thường, P8) giữ nó ở Nest, không phải router Go.
 //   - param rỗng ("/shops//") và "/" thừa ⇒ 404 "Cannot GET <originalUrl>",
-//     TRƯỚC Limiter: testDeps có Redis nil, chạm Limiter là panic ⇒ 500.
+//     TRƯỚC handler: testDeps có pool nil, chạm handler là panic ⇒ Recover
+//     trả 500. Test này KHÔNG khoá thứ tự với Limiter: Limiter có Redis nil
+//     cho request đi thẳng (ratelimit.go, l.rdb == nil), không panic — thứ tự
+//     404 trước Limiter do TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá
+//     (coZADD).
 //   - escape đúng cú pháp mà UTF-8 hỏng ⇒ 400 giữ NGUYÊN hoa/thường của hex.
 func TestRouter_Shop_KhopRouteVaParam(t *testing.T) {
 	mux := buildMux(testDeps())
@@ -963,8 +971,11 @@ func TestRouter_Shop_KhopRouteVaParam(t *testing.T) {
 //   - {productId} nhận mọi segment đơn, kể cả "skus" và "abc" (Nest cũng coi
 //     là :productId rồi 500 do 22P02); segment cuối phải đúng "images".
 //   - param rỗng ("/products//images") và "/" thừa ⇒ 404 "Cannot GET
-//     <originalUrl>", TRƯỚC Limiter: testDeps có Redis nil, chạm Limiter là
-//     panic ⇒ 500.
+//     <originalUrl>", TRƯỚC handler: testDeps có pool nil, chạm handler là panic ⇒ Recover
+//     trả 500. Test này KHÔNG khoá thứ tự với Limiter: Limiter có Redis nil
+//     cho request đi thẳng (ratelimit.go, l.rdb == nil), không panic — thứ tự
+//     404 trước Limiter do TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá
+//     (coZADD).
 //   - escape đúng cú pháp mà UTF-8 hỏng ⇒ 400 giữ NGUYÊN hoa/thường của hex,
 //     kể cả khi segment hỏng đứng sau segment "images".
 func TestRouter_ProductImages_KhopRouteVaParam(t *testing.T) {
@@ -1008,8 +1019,11 @@ func TestRouter_ProductImages_KhopRouteVaParam(t *testing.T) {
 //     /categories/tree/descendants vào route descendants (golden: 500 do
 //     22P02), còn /categories/tree vẫn là route tree.
 //   - param rỗng và "/" thừa ⇒ 404 "Cannot GET <originalUrl>" của
-//     DecodePathParams/RoutePath, TRƯỚC Limiter: testDeps có Redis nil, chạm
-//     Limiter là panic ⇒ 500.
+//     DecodePathParams/RoutePath, TRƯỚC handler: testDeps có pool nil, chạm handler là panic ⇒ Recover
+//     trả 500. Test này KHÔNG khoá thứ tự với Limiter: Limiter có Redis nil
+//     cho request đi thẳng (ratelimit.go, l.rdb == nil), không panic — thứ tự
+//     404 trước Limiter do TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá
+//     (coZADD).
 //   - escape đúng cú pháp mà UTF-8 hỏng ⇒ 400 của DecodeSegments, giữ NGUYÊN
 //     hoa/thường của hex.
 func TestRouter_Descendants_KhopRouteVaParam(t *testing.T) {

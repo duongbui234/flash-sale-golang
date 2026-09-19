@@ -4,10 +4,19 @@
 --   docker exec -i flashsale_postgres psql -U root -d flashsale -v ON_ERROR_STOP=1 < scripts/seed-sp1b-clean.sql
 --
 -- Xoá THEO TIỀN TỐ id 5b1b0000-0000-7000-8000-, con trước cha theo khoá
--- ngoại. Chỉ xoá dòng mà CHÍNH id (hoặc descendant_id với closure) mang tiền
--- tố: nếu dòng ngoài seed trỏ vào dòng seed bằng khoá ngoại RESTRICT (vd đơn
--- hàng ở shop seed, category thật gắn dưới category seed), DELETE lỗi và cả
--- transaction huỷ, thay vì âm thầm xoá dữ liệu không phải của seed.
+-- ngoại. Các DELETE chỉ CHỌN dòng mà chính id (hoặc descendant_id với
+-- closure) mang tiền tố, nhưng khoá ngoại vẫn quyết định số phận dòng ngoài
+-- seed trỏ vào dòng seed:
+--   - FK RESTRICT (vd đơn hàng, review hay flash_sale_items ở sản phẩm/shop
+--     seed, category thật gắn dưới category seed): DELETE lỗi và cả
+--     transaction huỷ — không xoá gì.
+--   - FK CASCADE (product_images/product_skus/product_attributes → products,
+--     inventories → product_skus, marketing.coupons → shops, trading.carts /
+--     marketing.voucher_wallets / iam.seller_applications → users,
+--     category_closures → categories): dòng ngoài seed treo dưới đối tượng
+--     seed (vd admin thêm ảnh hay SKU không mang tiền tố vào sản phẩm seed,
+--     coupon cho shop seed) bị XOÁ THEO, không lỗi. Chỉ trên DB dev; user seed
+--     không đăng nhập được nên cart/wallet gần như không phát sinh.
 --
 -- product_view: lát 1b.2 rebuild toàn bộ qua Nest, nên sẽ có dòng cho sản
 -- phẩm seed (không có khoá ngoại, không bị cascade). Xoá kèm để không sót.

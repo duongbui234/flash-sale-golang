@@ -110,7 +110,7 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 |---|---|---|
 | **1a** | tree | Proxy P1–P6, differ ghi mọi cặp + báo cáo, dấu mirror, `ClientIP`, `ratelimit`, `guard`, `StripSlashes`, `GetHead`, probe health, máy ép ADR-004 §8.1/§8.2/§8.4 + R-12, golden kèm fixture, trafficgen ẩn danh, `intentional-diffs.md`, `cutover-log.md` |
 | **1b.1** | breadcrumb → `shops/:id` → images → descendants | Table trên `EscapedPath` + `EqualFold` cho rule nest, rule `/shops/me`, decode segment + `RoutePath` + `DecodePathParams`, `httpx.Fail`, differ `unordered`/`volatile`, fixture `WHERE`, seed dữ liệu biên (§11) |
-| **1b.2** | detail | rebuild `product_view`, `auth: golden`, trafficgen có login, `volatile`, sửa parse Bearer, jsonb theo JS (§11.B) |
+| **1b.2** | detail | rebuild `product_view`, `auth: golden`, trafficgen có login, cấu hình `volatile` của detail (máy đã có từ 1b.1), sửa parse Bearer, jsonb theo JS (§11.B) |
 | **1c** | reviews → `/products` | gói `jsquery`, ma trận `msg[0]`, `store_dynamic` + squirrel + allowlist sort, analyzer `Sprintf` (ADR-004 §8.3), port cursor Prisma, EXPLAIN partial index |
 | **1d** | suggest → popular → search | client ES, breaker, TokenBucket, bỏ `search_log` khi mirror, cache v2, P6 `MaskDeep` |
 
@@ -480,7 +480,7 @@ Là package `main`. Lát 1a chỉ có request ẩn danh; phần login nhiều t�
 2. **Go api:** `go run ./cmd/api` (`:8180`), dùng chung `DATABASE_URL`/`REDIS_*` với Nest, và `SHADOW_MIRROR_SECRET=<bí mật dev>`.
 3. **Proxy:** `ROUTES_FILE=routes.yaml NEST_UPSTREAM=http://localhost:8100 GO_UPSTREAM=http://localhost:8180 SHADOW_MIRROR_SECRET=<cùng bí mật> go run ./cmd/shadowproxy` (`:8000`).
 4. `go run ./test/shadow/trafficgen -proxy http://localhost:8000 -route categories-tree -n 300 -rps 2 -ips 20` (`-route` là tên kịch bản trong `scenarios_<ctx>.go`, không phải mẫu rule). Có request lỗi transport (proxy không nghe…) thì trafficgen in số lỗi và **exit 1**: dừng, sửa rồi chạy lại bước này.
-5. `go run ./test/shadow/report -since <mốc bắt đầu> -require "GET /api/v1/categories/tree" -min 200`: **exit 0** mới đạt.
+5. `go run ./test/shadow/report -since <mốc bắt đầu> -require "GET /api/v1/categories/tree" -min 200`: **exit 0** mới đạt. Từ lát 1b thêm `-min-2xx 150` (DoD §11.A: ≥150 match có status Nest 2xx), để một phiên toàn 404 không "đạt".
 6. Có `diff` hoặc `go_error` thì sửa Go, **không** sửa golden hay ignore list, rồi chạy lại từ bước 4.
 
 ### 10.4 Cắt route và `docs/cutover-log.md`
@@ -530,7 +530,8 @@ Mục này là **addendum chi tiết** của lát 1b, viết theo quy trình ở
 | **1b.2** | `products/:idOrSlug` (detail, JWT) | một plan, một PR |
 
 - Phần nền chung (11.3–11.6) và seed dữ liệu biên (11.1) đi cùng **1b.1**.
-- Rebuild `product_view`, golden có JWT, trafficgen đăng nhập, `volatile` và việc sửa parse Bearer đi cùng **1b.2**.
+- Rebuild `product_view`, golden có JWT, trafficgen đăng nhập và việc sửa parse Bearer đi cùng **1b.2**.
+- **`volatile`:** máy (khai trong `routes.yaml`, outcome `diff_volatile`, `report -mau-volatile`, §11.5) vào **1b.1**, nhưng không rule nào của 1b.1 khai `volatile`. Rule đầu tiên dùng nó là detail của **1b.2** (§11.B).
 - Mỗi route vẫn cắt riêng bằng một PR một dòng, như tree (§10.4).
 
 ### 11.1 Dữ liệu dev (S17)
@@ -604,7 +605,7 @@ Thứ tự khớp Nest: decode segment (400) → khớp route (404) → JWT (401
 - **Giới hạn đã biết:**
   - `%zz` bị net/http chặn trước router (ID-002).
   - Response 400 do decode ở Nest **không** có header `X-Correlation-ID` (middleware correlation chưa chạy), và golden so header hai chiều. Vì vậy `DecodeSegments` của Go gỡ header này khi trả 400; golden lát 1b.1 khoá điều đó. Bản đầu của spec ghi nhầm đây là giới hạn chấp nhận được.
-  - Byte non-ASCII thô trong request-line: Nest trả 400 thân rỗng, Go trả 200. Trong topology thật, proxy đã escape trước khi chuyển tiếp nên không gặp.
+  - Byte non-ASCII thô trong request-line (ID-010): Nest trả 400 thân rỗng. Go route và decode trên path **thô** (`r.URL.RawPath`, không escape lại): UTF-8 hợp lệ (`é`) thì ra như dạng `%XX` tương ứng (vd `/shops/é` → 500 do 22P02, như `/shops/%C3%A9`); byte không phải UTF-8 (`\xff`) thì 400 envelope `Failed to decode param '\ufffd'` (json.Marshal đổi byte hỏng thành U+FFFD), không `X-Correlation-ID`. Trong topology thật, proxy chuyển tiếp `EscapedPath()` nên không gặp.
 
 ### 11.5 Differ và độ bền (1b.1)
 
@@ -657,8 +658,9 @@ Hợp đồng dưới đây đã probe trên NestJS thật (KS1b). **Nguyên t�
 **Chi tiết:**
 - **Thứ tự tie của descendants** do PG quicksort trên thứ tự vật lý của closure. Khi giữ đúng dạng Q1, Go ra y hệt Nest trên cùng DB (KS1b đã chạy thử nhiều biến thể SQL). Không được viết thành JOIN, thêm tie-break hay sort trong Go.
 - **DTO:**
-  - breadcrumb là mảng các `*Node`, để phần tử có thể là `null`;
-  - descendants là struct nhúng `*Node` kèm `Depth`, để khi Node thiếu thì chỉ còn key `depth`;
+  - dùng type `Category` riêng: 10 key như `Node` của tree nhưng **không có `children`** (`internal/catalog/category/dto.go`). Dùng `*Node` thì mỗi phần tử thừa key `children`, sai hợp đồng Nest;
+  - breadcrumb là mảng các `*Category`, để phần tử có thể là `null`;
+  - descendants là struct `Descendant` nhúng `*Category` kèm `Depth`, để khi Category thiếu thì chỉ còn key `depth`;
   - thời gian dùng `httpx.Time`.
 - **sqlc:** thêm query vào `db/query/catalog/category.sql`, và tạo mới `db/query/catalog/shop.sql`, `db/query/catalog/productimage.sql`. Tên method phải duy nhất trong package `catalogdb`.
 - **`publicRoutes`** thêm 4 pattern, mỗi pattern kèm bằng chứng `@Public()`.
