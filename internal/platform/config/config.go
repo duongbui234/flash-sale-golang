@@ -29,7 +29,22 @@ type Config struct {
 	RabbitMQPass string
 
 	ElasticsearchNode string
+
+	// ShadowMirrorSecret là giá trị header X-Shadow-Mirror mà shadowproxy gắn
+	// lên bản mirror (spec SP1 §4.2). BẮT BUỘC, dài >= MinShadowMirrorSecretLen
+	// byte: thiếu thì Go không nhận ra request mirror và âm thầm ZADD gấp đôi.
+	// Không bao giờ log giá trị này.
+	ShadowMirrorSecret string
+
+	// RateLimitMax / RateLimitWindowMS: cùng tên env và cùng mặc định với
+	// NestJS (config/env.validation.ts:39-40).
+	RateLimitMax      int
+	RateLimitWindowMS int
 }
+
+// MinShadowMirrorSecretLen là độ dài tối thiểu (byte) của SHADOW_MIRROR_SECRET,
+// spec SP1 §4.2 ý 4. Giá trị dev sinh bằng `openssl rand -hex 32` (64 byte).
+const MinShadowMirrorSecretLen = 32
 
 // Load đọc từ môi trường thật. Fail-fast: gọi lúc boot, lỗi thì không khởi động.
 func Load() (*Config, error) {
@@ -89,6 +104,16 @@ func loadFrom(env map[string]string) (*Config, error) {
 		RabbitMQPass: str("RABBITMQ_PASS", true),
 
 		ElasticsearchNode: str("ELASTICSEARCH_NODE", true),
+
+		ShadowMirrorSecret: str("SHADOW_MIRROR_SECRET", true),
+		RateLimitMax:       num("RATE_LIMIT_MAX", 100, false),
+		RateLimitWindowMS:  num("RATE_LIMIT_WINDOW_MS", 60000, false),
+	}
+
+	// Có mà ngắn quá cũng không boot. Chỉ nêu độ dài tối thiểu, KHÔNG in giá
+	// trị hay độ dài thật của bí mật (spec §4.2 ý 6).
+	if c.ShadowMirrorSecret != "" && len(c.ShadowMirrorSecret) < MinShadowMirrorSecretLen {
+		missing = append(missing, fmt.Sprintf("SHADOW_MIRROR_SECRET (ngắn hơn %d byte)", MinShadowMirrorSecretLen))
 	}
 
 	if len(missing) > 0 {
