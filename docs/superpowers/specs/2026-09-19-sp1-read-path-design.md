@@ -412,8 +412,8 @@ Nullable phải viết **dạng object**. Với sqlc v1.31.1, dạng chuỗi `go
 | Thứ tự anh em | giữ đúng thứ tự hàng của query | unit |
 | Cha không tồn tại | node thành root | unit |
 | Bảng rỗng | `data: []` | unit |
-| Chu trình (A↔B, hoặc A tự làm cha mình) | JS: `JSON.stringify` ném lỗi, trả 500 `Internal server error`. Go: `encoding/json` phát hiện chu trình con trỏ (sau 1000 mức), `writeJSON` trả 500 cùng envelope (`envelope.go:49-53`). Test khoá rằng Go **không** tràn stack | unit |
-| Tên tiếng Việt, cùng `level`/`position` | thứ tự theo collation của PG | `store_integration_test.go` |
+| Chu trình (A↔B, hoặc A tự làm cha mình) | Nest trả **200**, và các node trong chu trình **biến mất** khỏi cây: mỗi node đều có cha tồn tại nên không node nào thành root, và từ root không đi tới được chu trình. Kết quả này đo bằng probe chạy `CategoryService.getTree()` thật (`scripts/probe/p-category-tree.mjs`); bản đầu của spec đoán sai là 500. Go khớp 200. Thêm một lưới an toàn: nếu chu trình lọt tới encoder thì `encoding/json` phát hiện chu trình con trỏ và `writeJSON` trả 500, không tràn stack | unit, so byte với output probe |
+| Tên tiếng Việt, cùng `level`/`position` | thứ tự theo collation của PG. Test so với thứ tự chính PG trả về, không ghim cứng danh sách, vì Postgres dev (Alpine/musl) và CI (Debian/glibc) xếp `en_US.utf8` khác nhau | `store_integration_test.go` |
 | HEAD, dấu `/` cuối, `?x=1`, `Authorization: Bearer rác` | giống request thường | golden |
 | `If-None-Match` | Nest 304, Go 200 (ID-001) | golden |
 | Quá ngưỡng | 429 đúng message; điền sẵn ZSET trong Redis thật | integration |
@@ -439,10 +439,12 @@ HEAD tự đi theo rule GET (P5).
 **Thiết kế:**
 1. Thêm một trường mới vào mục `test/golden/requests.yaml`: `fixture: [catalog.categories]`, liệt kê các bảng mà route đọc.
 2. `scripts/capture-golden.sh`: với mục có `fixture`, **trong cùng một lượt**:
-   - chạy `docker exec flashsale_postgres pg_dump -U root -d flashsale --data-only --column-inserts -t <bảng>…`, chỉ đọc, trên container đang chạy (không khởi động container nào), ghi ra `test/golden/fixtures/<id>.sql`;
+   - chạy `scripts/dump-fixture.sh`, tức là `docker exec flashsale_postgres pg_dump -U root -d flashsale --data-only --column-inserts --disable-triggers --strict-names -t <bảng>…`, chỉ đọc, trên container đang chạy (không khởi động container nào), ghi ra `test/golden/fixtures/<id>.sql`;
    - sau đó chụp response như hiện nay.
    - Dùng `--column-inserts` để fixture là SQL thuần, `pgx` `Exec` được (không cần `COPY FROM stdin`).
-3. Dời helper dựng DB trắng (`taoDatabaseTrang`, `napSchema` trong `test/integration/schema_snapshot_test.go`) sang package dùng chung `test/testdb` (file không phải `_test.go`, chỉ test import).
+   - Dùng `--disable-triggers` vì `categories.parent_id` là FK tự tham chiếu. Nạp fixture vì vậy cần superuser; `root` ở dev và CI đều là superuser.
+   - Dùng `--strict-names` để gõ sai tên bảng thì báo lỗi, không ra fixture rỗng.
+3. Dời helper dựng DB trắng (`taoDatabaseTrang`, `napSchema` trong `test/integration/schema_snapshot_test.go`) sang package dùng chung `test/testdb` (file không phải `_test.go`, chỉ test import). Việc dời xảy ra ở task của route tree, vì `store_integration_test.go` của nó là nơi đầu tiên cần helper.
 4. Test mới `cmd/api/golden_fixture_test.go`, skip ở `-short`:
    - Với mỗi golden có `fixture`: dựng DB trắng từ `db/schema.sql` cộng fixture, và dựng **router thật** (`buildRouter`) với pool và Redis thật.
    - Replay đúng request đã chụp, rồi so status, và so body như differ (có cấu trúc, lá tuyệt đối).
@@ -494,6 +496,8 @@ Mỗi mục gồm: mã, route, hành vi Nest, hành vi Go, lý do, khi nào xem 
 | ID-005 | RateLimit | không có XFF: subject là `::ffff:a.b.c.d` | `a.b.c.d` | chỉ gặp ở dev; prod luôn có XFF từ ingress | đổi topology |
 | ID-006 | route `Protected` | JWT gặp Redis lỗi: 401 `Token không hợp lệ` | 500 | R-35 của SP0: sự cố Redis không phải "không có phiên"; trả 401 sẽ đẩy mọi người dùng vào luồng refresh hoặc đăng xuất hàng loạt mỗi khi Redis chập chờn | — |
 | ID-007 | route đang `shadow` | client có thể nhận 304 | client luôn nhận 200 đủ thân | P4 gỡ header điều kiện để so được | tự hết khi route rời shadow |
+| ID-008 | Redis sập, ở mọi route qua RateLimit và `/health/ready` | ioredis thử lại lâu (`/health/ready`: 500 sau khoảng 43 giây) | go-redis thử lại ngắn hơn (khoảng 1,7 giây) | status và body khớp; chỉ độ trễ khác (probe Task 14) | cắt `/health/*` sang Go |
+| ID-009 | mọi response JSON | không escape `<>&` | `json.Marshal` escape thành `\u003c…` | parse ra hai bên bằng nhau; chỉ byte khác | có consumer so byte |
 
 ### 10.6 DoD của lát 1a
 
@@ -593,7 +597,7 @@ Mỗi mục gồm: mã, route, hành vi Nest, hành vi Go, lý do, khi nào xem 
 | Nest xử lý HEAD, `/x/`, `//x` trên process thật | 1a (tree), 1b | golden từng route |
 | Trình duyệt có thực sự gửi `If-None-Match` không | 1a | đếm `skip_304` (phải bằng 0 nhờ P4) và golden 304 |
 | chi có backtrack từ `tree` sang `{id}` không | 1b | golden `/categories/tree/breadcrumb` |
-| Topology và collation của PG prod | 1b | ghi vào `cutover-log` khi có môi trường prod |
+| Topology và collation của PG prod | 1b | ghi vào `cutover-log` khi có môi trường prod. Đã biết: Postgres dev chạy Alpine/musl, CI chạy Debian/glibc, và hai bên xếp `en_US.utf8` khác nhau. Shadow so Nest với Go trên **cùng** một DB nên không bị ảnh hưởng |
 | EXPLAIN partial index qua PgBouncer | 1c | §12 |
 | Tải mirror lên PgBouncer | 1c | đo trước khi shadow `/products` |
 | Unicode của V8 và Go (`toLowerCase`, `\s`) | 1d | golden với chuỗi đặc biệt |
