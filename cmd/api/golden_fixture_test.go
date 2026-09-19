@@ -46,7 +46,9 @@ var lechCoChuY = map[string]struct {
 	ma         string // mã trong docs/intentional-diffs.md
 	nestStatus int    // status golden NestJS phải có
 	giong      string // golden mà response Go phải khớp
-}{}
+}{
+	"categories-tree-if-none-match": {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "categories-tree"},
+}
 
 // goldenCoFixture: id các golden có request.fixture, đã sắp xếp.
 func goldenCoFixture(t *testing.T) []string {

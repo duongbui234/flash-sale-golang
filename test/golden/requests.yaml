@@ -153,3 +153,58 @@
     Đã kiểm thêm: PUT/DELETE trên path có thật cũng ra cùng dạng 404, và
     response này KHÔNG có cache-control (decorator @HealthCheck() gắn theo
     handler, mà handler thì không được gọi tới).
+
+# ── SP1 lát 1a: GET /api/v1/categories/tree (spec SP1 §9, §10.1) ──────────
+# Route đọc DB ⇒ mọi mục kèm fixture: capture dump catalog.categories cùng
+# lượt, cmd/api/golden_fixture_test.go replay trên DB trắng + fixture đó.
+# Sáu biến thể khớp kịch bản categories-tree của test/shadow/trafficgen.
+
+- id: categories-tree
+  method: GET
+  path: /api/v1/categories/tree
+  fixture: [catalog.categories]
+  note: >
+    Cây category công khai (@Public(), category.controller.ts:19-25). ETag
+    của response này được mục categories-tree-if-none-match dùng lại.
+
+- id: categories-tree-head
+  method: HEAD
+  path: /api/v1/categories/tree
+  fixture: [catalog.categories]
+  note: >
+    Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead
+    (spec §7.5, KS-R6).
+
+- id: categories-tree-gach-cuoi
+  method: GET
+  path: /api/v1/categories/tree/
+  fixture: [catalog.categories]
+  note: >
+    Express strict:false nhận MỘT dấu "/" cuối; Go dùng middleware.StripSlashes.
+
+- id: categories-tree-query-la
+  method: GET
+  path: /api/v1/categories/tree?x=1
+  fixture: [catalog.categories]
+  note: Route không có DTO query nên query lạ bị bỏ qua.
+
+- id: categories-tree-bearer-rac
+  method: GET
+  path: /api/v1/categories/tree
+  headers:
+    Authorization: 'Bearer rac'
+  fixture: [catalog.categories]
+  note: >
+    @Public() nên JwtAuthGuard bỏ qua Authorization hoàn toàn, kể cả token
+    hỏng (KS-R10) — không 401.
+
+- id: categories-tree-if-none-match
+  method: GET
+  path: /api/v1/categories/tree
+  etagFrom: categories-tree
+  fixture: [catalog.categories]
+  note: >
+    If-None-Match = ETag vừa chụp của categories-tree ⇒ Nest 304 thân rỗng.
+    Go không phát ETag, luôn 200 (ID-001, docs/intentional-diffs.md):
+    cmd/api/golden_fixture_test.go (lechCoChuY) khoá golden này là 304 và Go
+    trả như categories-tree.
