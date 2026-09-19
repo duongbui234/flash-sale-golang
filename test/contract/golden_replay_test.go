@@ -25,6 +25,20 @@ import (
 // TestGoldenSkipList_KhongCoMucThua bên dưới đỏ nếu danh sách này nhắc tới
 // một golden không còn tồn tại, nên nó không thể mục ruỗng trong im lặng.
 var notServedYet = map[string]string{
+	// Go CÓ phục vụ /health/ready, nhưng 5 golden này chụp bằng
+	// scripts/probe/p-health-down.mjs (special probe-health-down) ở kịch bản
+	// một phụ thuộc sập. Replay cần làm sập Postgres/Redis/RabbitMQ/ES đang
+	// dùng chung, hoặc cho GO_UPSTREAM đang chạy vào shutdown: test này không
+	// làm được. Hợp đồng của chúng được khoá ở
+	// internal/health/handler_test.go (TestReady_KhopGoldenNestJS) và
+	// checks_test.go. KHÔNG xoá khi cắt route: lý do là kịch bản, không phải
+	// route.
+	"health-ready-db-down":            "probe DB sập (500) — replay cần làm sập Postgres dùng chung; khoá ở internal/health",
+	"health-ready-redis-down":         "probe Redis sập (500) — replay cần làm sập Redis dùng chung; khoá ở internal/health",
+	"health-ready-rabbitmq-down":      "probe RabbitMQ mất kết nối (503) — replay cần làm sập RabbitMQ dùng chung; khoá ở internal/health",
+	"health-ready-elasticsearch-down": "probe Elasticsearch không tới được (503) — replay cần ES sập; khoá ở internal/health",
+	"health-ready-shutting-down":      "probe đang shutdown (503) — replay cần cho server Go đang chạy vào shutdown; khoá ở internal/health",
+
 	"products-list-401-no-token":   "Go chưa mount /api/v1/products (SP1 — module catalog)",
 	"products-detail-401-no-token": "Go chưa mount /api/v1/products/{id} (SP1 — module catalog)",
 	"cart-401-no-token":            "Go chưa mount /api/v1/cart/items (SP1 — module trading)",
