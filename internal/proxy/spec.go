@@ -55,6 +55,12 @@ func (s *CompareSpec) laVolatile(path string) bool {
 // nối bằng ".", chỉ số mảng chỉ được viết [*].
 var duongHopLe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*|\[\*\])*$`)
 
+// tenFieldHopLe là cú pháp một tên field trong `by`: field trực tiếp của phần
+// tử mảng, không chấm, không [*], không khoảng trắng. Tên sai cú pháp không
+// bao giờ có trong phần tử, và differ sẽ báo "thiếu field by" ở MỌI cặp — từ
+// chối ngay lúc nạp cho rõ lý do.
+var tenFieldHopLe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 // chiSoMang là chỉ số mảng cụ thể trong đường differ sinh ra, vd "[12]".
 var chiSoMang = regexp.MustCompile(`\[[0-9]+\]`)
 
@@ -100,7 +106,8 @@ func (u *unorderedYAML) UnmarshalYAML(n *yaml.Node) error {
 }
 
 // dungSpec validate và dựng CompareSpec từ phần khai của một rule. Không khai
-// gì thì trả nil. Lỗi khi: đường sai cú pháp, by có tên field rỗng, một đường
+// gì thì trả nil. Lỗi khi: đường sai cú pháp, by có tên field rỗng hoặc sai
+// cú pháp (tenFieldHopLe), một đường
 // khai hai lần (kể cả vừa unordered vừa volatile), hay một đường unordered
 // nằm trong một đường unordered khác (lát 1b không cần, thuật toán giữ đơn
 // giản). parseRules gọi hàm này trước khi Store bảng, nên lỗi ở bất kỳ rule
@@ -128,6 +135,9 @@ func dungSpec(unordered []unorderedYAML, volatile []string) (*CompareSpec, error
 		for _, b := range u.By {
 			if b == "" {
 				return nil, fmt.Errorf("unordered %q: by có tên field rỗng", u.Path)
+			}
+			if !tenFieldHopLe.MatchString(b) {
+				return nil, fmt.Errorf("unordered %q: by: tên field %q sai cú pháp (một tên field trực tiếp của phần tử, dạng [A-Za-z_][A-Za-z0-9_]*)", u.Path, b)
 			}
 		}
 		if s.Unordered == nil {
