@@ -299,9 +299,10 @@ func TestLimiter_Subject_UserIDHoacIP(t *testing.T) {
 	})
 }
 
-// Key dùng r.URL.EscapedPath() (req.path thô của Express). StripSlashes
-// (internal/platform/middleware, đúng bản cmd/api dùng) chỉ đổi RoutePath,
-// không đổi r.URL, nên /tree/ có key RIÊNG dù cùng route với /tree — giống Nest.
+// Key dùng r.URL.EscapedPath() (req.path thô của Express). RoutePath
+// (internal/platform/middleware, đúng bản cmd/api dùng) chỉ đổi RoutePath của
+// chi, không đổi r.URL, nên /tree/ có key RIÊNG dù cùng route với /tree —
+// giống Nest.
 func TestLimiter_PathCoGachCheoCuoi_KeyRieng(t *testing.T) {
 	rdb, _ := redisThat(t)
 	ctx := context.Background()
@@ -312,14 +313,14 @@ func TestLimiter_PathCoGachCheoCuoi_KeyRieng(t *testing.T) {
 
 	l := New(rdb, 100, 60*time.Second, loggerBo())
 	r := chi.NewRouter()
-	r.Use(middleware.StripSlashes)
+	r.Use(middleware.RoutePath)
 	r.With(l.Middleware()).Get(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
 	for _, p := range []string{path, path + "/"} {
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, yeuCau(p, "192.0.2.13:1"))
 		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s: status=%d, muốn 200 (StripSlashes phải route được)", p, rec.Code)
+			t.Fatalf("GET %s: status=%d, muốn 200 (RoutePath phải route được)", p, rec.Code)
 		}
 	}
 	for _, k := range []string{keyKhong, keyCo} {

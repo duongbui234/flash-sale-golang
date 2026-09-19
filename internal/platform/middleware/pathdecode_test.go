@@ -3,7 +3,12 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
 
 // DecodeSegments phải trả 400 cho ĐÚNG những path mà NestJS trả 400. Mọi ca
@@ -62,5 +67,88 @@ func TestDecodeSegments_400KhiSegmentKhongDecodeDuoc(t *testing.T) {
 				t.Errorf("GET %s = %d %s (next chạy: %v)\nmuốn 400 %s", tc.path, rec.Code, rec.Body.String(), vao, want)
 			}
 		})
+	}
+}
+
+// muxThamSo dựng router tổng hợp như buildMux: RoutePath ở cấp mux, route
+// mount dưới r.Route("/api/v1") (chi Mount để lại key "*" rỗng trong
+// URLParams), mỗi route bọc DecodePathParams. Handler trả các param đã decode
+// nối bằng "|".
+func muxThamSo() *chi.Mux {
+	mux := chi.NewRouter()
+	mux.Use(RoutePath)
+	mux.NotFound(httpx.WriteRouteNotFound)
+	tra := func(ten ...string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var gt []string
+			for _, k := range ten {
+				gt = append(gt, chi.URLParam(r, k))
+			}
+			_, _ = w.Write([]byte(strings.Join(gt, "|")))
+		}
+	}
+	mux.Route("/api/v1", func(r chi.Router) {
+		r.With(DecodePathParams).Get("/p/{id}", tra("id"))
+		r.With(DecodePathParams).Get("/p/{id}/x", tra("id"))
+		r.With(DecodePathParams).Get("/q/{a}/{b}", tra("a", "b"))
+		r.With(DecodePathParams).Get("/tinh", tra())
+	})
+	return mux
+}
+
+// Express decode mỗi param ĐÚNG MỘT LẦN bằng decodeURIComponent
+// (router@2.2.0 layer.js:72); RoutePath giữ param chi ở dạng thô nên
+// DecodePathParams decode một lần là khớp (KS1b bản sửa C7; probe Nest:
+// "%30<uuid>" → 200 như id thường).
+func TestDecodePathParams_DecodeDungMotLan(t *testing.T) {
+	mux := muxThamSo()
+	for _, tc := range []struct{ path, want string }{
+		{"/api/v1/p/%2541", "%41"}, // decode hai lần sẽ ra "A"
+		{"/api/v1/p/%2541/x", "%41"},
+		{"/api/v1/p/%3019ea7e7-0000-7000-8000-000000000001", "019ea7e7-0000-7000-8000-000000000001"},
+		{"/api/v1/p/{a}", "{a}"},
+		{"/api/v1/p/%7Ba%7D", "{a}"},
+		{"/api/v1/p/a%2Fb", "a/b"},
+		{"/api/v1/p/a%2Fb/", "a/b"},
+		{"/api/v1/p/%C3%A9", "é"},
+		{"/api/v1/p/a+b", "a+b"}, // decodeURIComponent không đổi "+"
+		{"/api/v1/q/%41/%42", "A|B"},
+		{"/api/v1/tinh", ""}, // không param: key "*" của Mount không bị coi là param rỗng
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			if rec.Code != http.StatusOK || rec.Body.String() != tc.want {
+				t.Errorf("GET %s = %d %q, muốn 200 %q", tc.path, rec.Code, rec.Body.String(), tc.want)
+			}
+		})
+	}
+}
+
+// chi khớp param RỖNG khi param nằm giữa path ("/p//x" → id=""), Express thì
+// không khớp route nào: 404 "Cannot GET <originalUrl>" (probe KS1b:
+// "/api/v1/categories//breadcrumb"). Handler không được chạy.
+func TestDecodePathParams_ParamRong404(t *testing.T) {
+	mux := muxThamSo()
+	for _, p := range []string{"/api/v1/p//x", "/api/v1/q//b", "/api/v1/q/a//"} {
+		t.Run(p, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+			want := `{"success":false,"data":null,"msg":"Cannot GET ` + p + `"}`
+			if rec.Code != http.StatusNotFound || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn 404 %s", p, rec.Code, rec.Body.String(), want)
+			}
+		})
+	}
+}
+
+// Lưới an toàn: route nằm ngoài DecodeSegments (hoặc router quên nó) vẫn
+// không đưa byte UTF-8 hỏng tới handler — cùng 400 như Nest.
+func TestDecodePathParams_UTF8Hong400(t *testing.T) {
+	rec := httptest.NewRecorder()
+	muxThamSo().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/p/%C0%80/x", nil))
+	want := `{"success":false,"data":null,"msg":"Failed to decode param '%C0%80'"}`
+	if rec.Code != http.StatusBadRequest || rec.Body.String() != want {
+		t.Errorf("= %d %s\nmuốn 400 %s", rec.Code, rec.Body.String(), want)
 	}
 }

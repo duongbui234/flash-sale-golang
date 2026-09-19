@@ -8,12 +8,14 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// StripSlashes phải so route trên path THÔ như router@2.2.0 của NestJS: chỉ
-// cắt MỘT dấu "/" cuối, không bao giờ để chi so trên bản đã decode. Router tổng
-// hợp: /a/b là route duy nhất; mọi request khác ra 404 của chi.
-func TestStripSlashes_CatMotGachCheoTrenPathTho(t *testing.T) {
+// RoutePath phải cho chi so route trên path THÔ như router@2.2.0 của NestJS,
+// chỉ cắt MỘT dấu "/" cuối, và để param của chi LUÔN ở dạng thô — kể cả khi
+// net/url bỏ RawPath (RawPath rỗng khi escape(Path) trùng path gốc, như
+// "%2541", "%FF"). Router tổng hợp: /a/b là route literal duy nhất, /p/{id}
+// trả param thô chi thấy; mọi request khác ra 404 của chi.
+func TestRoutePath_SoTrenPathThoCatMotGachCheo(t *testing.T) {
 	mux := chi.NewRouter()
-	mux.Use(StripSlashes)
+	mux.Use(RoutePath)
 	mux.Get("/a/b", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Get("/p/{id}", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(chi.URLParam(r, "id")))
@@ -37,6 +39,16 @@ func TestStripSlashes_CatMotGachCheoTrenPathTho(t *testing.T) {
 		// Param giữ dạng THÔ như khi không có "/" cuối — không lúc raw lúc decode.
 		{"/p/x%2Fy", http.StatusOK, "x%2Fy"},
 		{"/p/x%2Fy/", http.StatusOK, "x%2Fy"},
+		// RawPath rỗng (escape(Path) trùng path gốc): chi mặc định so trên
+		// Path ĐÃ decode, nên "%2541" từng ra "%41" và DecodePathParams sẽ
+		// decode lần hai thành "A" (KS1b, bản sửa C7). RoutePath giữ thô.
+		{"/p/%2541", http.StatusOK, "%2541"},
+		{"/p/%2541/", http.StatusOK, "%2541"},
+		{"/p/%FF", http.StatusOK, "%FF"},
+		// RawPath khác rỗng: dùng NGUYÊN RawPath, không EscapedPath() (bản
+		// này escape lại "{a}" thành "%7Ba%7D"); giữ hoa/thường "%ff".
+		{"/p/{a}", http.StatusOK, "{a}"},
+		{"/p/%ff", http.StatusOK, "%ff"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
@@ -58,9 +70,9 @@ func TestStripSlashes_CatMotGachCheoTrenPathTho(t *testing.T) {
 
 // Ngoài chi (không có route context) thì không làm gì — không đổi r.URL như
 // nhánh rctx == nil của chimw.StripSlashes.
-func TestStripSlashes_KhongCoRouteContext_DiThang(t *testing.T) {
+func TestRoutePath_KhongCoRouteContext_DiThang(t *testing.T) {
 	var got string
-	h := StripSlashes(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.URL.Path }))
+	h := RoutePath(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.URL.Path }))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/a/b/", nil))
 	if got != "/a/b/" {
 		t.Errorf("r.URL.Path = %q, muốn giữ nguyên %q", got, "/a/b/")

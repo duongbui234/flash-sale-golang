@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
 
@@ -42,6 +44,51 @@ func DecodeSegments(prefix string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// DecodePathParams decode param của route đã khớp theo kiểu Express (spec SP1
+// §11.4): decodeParam = decodeURIComponent ĐÚNG MỘT LẦN cho mỗi param
+// (router@2.2.0 layer.js:72, 219-233). Là middleware inline (guard.Set gắn nó
+// đầu Public()/Protected()), nên chạy SAU khi chi khớp route và TRƯỚC authn,
+// RateLimit — đúng thứ tự Nest: khớp route (404) → JwtAuthGuard (401) →
+// RateLimit → handler.
+//
+// Cần RoutePath ở cấp mux: nhờ nó rctx.URLParams luôn ở dạng thô. Với mỗi
+// param (theo thứ tự khai trong pattern):
+//   - rỗng → 404 "Cannot <METHOD> <originalUrl>" (httpx.WriteRouteNotFound):
+//     chi khớp "/categories//breadcrumb" với id="", còn path-to-regexp của
+//     Express không cho param rỗng nên không route nào khớp;
+//   - url.PathUnescape rồi ghi đè Values[i], để handler dùng chi.URLParam như
+//     bình thường. Lỗi hoặc UTF-8 hỏng → 400 như DecodeSegments. Với route
+//     dưới /api/v1 thì DecodeSegments đã chặn trước; nhánh này là lưới an
+//     toàn, không để byte hỏng tới handler.
+//
+// Bỏ qua key "*": đó là wildcard mà chi Mount (r.Route("/api/v1")) dùng để
+// nối sub-router, bị chi đặt về rỗng trước khi vào sub-router — không phải
+// param của route.
+func DecodePathParams(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rctx := chi.RouteContext(r.Context()); rctx != nil {
+			p := &rctx.URLParams
+			for i := range p.Values {
+				if i < len(p.Keys) && p.Keys[i] == "*" {
+					continue
+				}
+				raw := p.Values[i]
+				if raw == "" {
+					httpx.WriteRouteNotFound(w, r)
+					return
+				}
+				v, err := url.PathUnescape(raw)
+				if err != nil || !utf8.ValidString(v) {
+					httpx.WriteErr(w, http.StatusBadRequest, "Failed to decode param '"+raw+"'")
+					return
+				}
+				p.Values[i] = v
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // duongTho trả path THÔ của request, đúng chuỗi Express so route: RawPath nếu
