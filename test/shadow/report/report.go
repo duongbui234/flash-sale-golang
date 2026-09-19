@@ -17,24 +17,39 @@ type dem struct {
 	Tong, Match, Diff, DiffVolatile, Skip429, Skip304, SkipNestError, GoError int
 }
 
+// tranDong là độ dài tối đa (byte) của một dòng results.jsonl. Dòng diff có
+// thể dài (một đường lệch cho mỗi phần tử mảng): nới trần 64KiB mặc định của
+// Scanner lên 16MiB. Biến (không phải hằng) để test hạ trần.
+var tranDong = 16 << 20
+
 // tally đọc results.jsonl (mỗi dòng một proxy.Result) và đếm theo rule. Chỉ
 // đếm dòng có ts >= since; since rỗng (zero) thì đếm hết. Dòng trống bị bỏ
-// qua. Dòng không đọc được (JSON hỏng, ts hỏng, outcome lạ) là LỖI kèm số
-// dòng: bỏ qua trong im lặng thì dòng bị bỏ có thể chính là dòng diff.
+// qua. Dòng không đọc được (JSON hỏng, ts hỏng, outcome lạ, dòng lỗi dự
+// phòng của differ, dòng dài quá tranDong) là LỖI kèm số dòng: bỏ qua trong
+// im lặng thì dòng bị bỏ có thể chính là dòng diff.
 func tally(r io.Reader, since time.Time) (map[string]*dem, error) {
 	out := map[string]*dem{}
 	sc := bufio.NewScanner(r)
-	// Dòng diff có thể dài (một đường lệch cho mỗi phần tử mảng): nới trần
-	// 64KiB mặc định của Scanner lên 16MiB.
-	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
-	for n := 1; sc.Scan(); n++ {
+	sc.Buffer(make([]byte, 0, min(64*1024, tranDong)), tranDong)
+	// n là số thứ tự của dòng Scan ĐANG đọc: khi Scan trả false vì lỗi, n
+	// chính là dòng hỏng (vd dài quá trần).
+	n := 1
+	for ; sc.Scan(); n++ {
 		line := sc.Bytes()
 		if len(line) == 0 {
 			continue
 		}
-		var res proxy.Result
+		var res struct {
+			proxy.Result
+			// Error chỉ có ở dòng dự phòng differ ghi khi marshal Result lỗi
+			// ({"rule","method","uri","error"}, không ts/outcome).
+			Error string `json:"error"`
+		}
 		if err := json.Unmarshal(line, &res); err != nil {
 			return nil, fmt.Errorf("dòng %d: %w", n, err)
+		}
+		if res.Error != "" && res.TS == "" && res.Outcome == "" {
+			return nil, fmt.Errorf("dòng %d: differ ghi dòng lỗi thay cho kết quả (rule %q): %s", n, res.Rule, res.Error)
 		}
 		ts, err := time.Parse(time.RFC3339, res.TS)
 		if err != nil {
@@ -69,7 +84,7 @@ func tally(r io.Reader, since time.Time) (map[string]*dem, error) {
 		out[res.Rule] = d
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("dòng %d: %w", n, err)
 	}
 	return out, nil
 }

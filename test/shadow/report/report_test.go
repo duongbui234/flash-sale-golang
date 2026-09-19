@@ -113,6 +113,12 @@ func TestReport_Tally_DongHong(t *testing.T) {
 		{"outcome lạ", dong(t, "2026-09-20T03:04:05.123Z", ruleTree, "banana"), `outcome lạ "banana"`},
 		{"thiếu outcome", `{"ts":"2026-09-20T03:04:05.123Z","rule":"x","error":"marshal result"}`, `outcome lạ ""`},
 		{"ts hỏng", dong(t, "hôm qua", ruleTree, proxy.OutcomeMatch), `ts "hôm qua"`},
+		// Đúng dạng dòng dự phòng differ ghi khi marshal Result lỗi
+		// (internal/proxy/differ.go): không ts, không outcome, có "error".
+		{"dòng dự phòng của differ",
+			fmt.Sprintf(`{"rule":%q,"method":%q,"uri":%q,"error":"marshal result: %s"}`,
+				ruleTree, "GET", "/api/v1/categories/tree", "json: lỗi thử"),
+			`dòng 2: differ ghi dòng lỗi thay cho kết quả (rule "GET /api/v1/categories/tree"): marshal result: json: lỗi thử`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.ten, func(t *testing.T) {
@@ -121,6 +127,22 @@ func TestReport_Tally_DongHong(t *testing.T) {
 				t.Errorf("err = %v, muốn lỗi chứa %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestReport_Tally_DongQuaDai: lỗi của Scanner (dòng dài quá trần) cũng
+// phải kèm số dòng — không thì người vận hành phải tự dò trong file hàng
+// trăm nghìn dòng.
+func TestReport_Tally_DongQuaDai(t *testing.T) {
+	cu := tranDong
+	tranDong = 1024
+	t.Cleanup(func() { tranDong = cu })
+
+	ok := dong(t, "2026-09-20T03:04:05.123Z", ruleTree, proxy.OutcomeMatch)
+	dai := `{"diffs":["` + strings.Repeat("x", 2048) + `"]}`
+	_, err := tally(strings.NewReader(ok+"\n"+ok+"\n"+dai+"\n"+ok+"\n"), time.Time{})
+	if err == nil || !strings.Contains(err.Error(), "dòng 3") || !strings.Contains(err.Error(), "token too long") {
+		t.Errorf("err = %v, muốn lỗi chứa \"dòng 3\" và \"token too long\"", err)
 	}
 }
 
