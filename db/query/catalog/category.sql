@@ -23,6 +23,19 @@ FROM catalog.category_closures
 WHERE descendant_id = sqlc.arg(id)::text::uuid
 ORDER BY depth DESC;
 
+-- name: ListDescendantClosures :many
+-- GET /api/v1/categories/{id}/descendants (spec SP1 §11.A) — Q1 của
+-- getDescendants (category.service.ts:93-100, includeSelf=false nên depth > 0),
+-- cùng dạng SQL Prisma phát ra (KS1b mảng Category §2): 3 cột của closure, lọc
+-- ancestor_id, depth ASC. KHÔNG thêm tie-break, KHÔNG JOIN: thứ tự các dòng
+-- cùng depth là quicksort của PG trên thứ tự seq scan — cùng dạng SQL thì Go
+-- ra y hệt Nest trên cùng DB (KS1b C3). id đi dạng TEXT như breadcrumb. Bỏ
+-- OFFSET 0 và viết literal 0 thay tham số: không đổi plan (KS1b §6.1).
+SELECT ancestor_id, descendant_id, depth
+FROM catalog.category_closures
+WHERE ancestor_id = sqlc.arg(id)::text::uuid AND depth > 0
+ORDER BY depth ASC;
+
 -- name: ListCategoriesByIDs :many
 -- Q2 chung của breadcrumb và descendants (category.service.ts:115 `include`):
 -- Prisma phát `id IN ($1,…,$n)` không ORDER BY; ANY cho cùng tập dòng, và

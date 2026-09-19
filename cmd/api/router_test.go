@@ -74,6 +74,7 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/categories/{id}/breadcrumb":  "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
 	"GET /api/v1/shops/{id}":                  "modules/shop/shop.controller.ts:107-113 @Get(':id') @Public() getPublicShop()",
 	"GET /api/v1/products/{productId}/images": "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
+	"GET /api/v1/categories/{id}/descendants": "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -990,6 +991,51 @@ func TestRouter_ProductImages_KhopRouteVaParam(t *testing.T) {
 		{"/api/v1/products/%ff/images", http.StatusBadRequest, "Failed to decode param '%ff'"},
 		{"/api/v1/products/%C0%AF/images", http.StatusBadRequest, "Failed to decode param '%C0%AF'"},
 		{"/api/v1/products/abc/images/%ED%A0%80", http.StatusBadRequest, "Failed to decode param '%ED%A0%80'"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+// Route descendants trên router THẬT, không hạ tầng (spec SP1 §11.A; KS1b
+// mảng Category §3, §5). Mọi status + msg đã probe trên Nest :8100.
+//   - chi backtrack từ static "tree" sang {id}, như Nest coi "tree" là :id:
+//     /categories/tree/descendants vào route descendants (golden: 500 do
+//     22P02), còn /categories/tree vẫn là route tree.
+//   - param rỗng và "/" thừa ⇒ 404 "Cannot GET <originalUrl>" của
+//     DecodePathParams/RoutePath, TRƯỚC Limiter: testDeps có Redis nil, chạm
+//     Limiter là panic ⇒ 500.
+//   - escape đúng cú pháp mà UTF-8 hỏng ⇒ 400 của DecodeSegments, giữ NGUYÊN
+//     hoa/thường của hex.
+func TestRouter_Descendants_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/categories/tree/descendants": "/api/v1/categories/{id}/descendants",
+		"/api/v1/categories/abc/descendants":  "/api/v1/categories/{id}/descendants",
+		"/api/v1/categories/tree":             "/api/v1/categories/tree",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/categories//descendants", http.StatusNotFound, "Cannot GET /api/v1/categories//descendants"},
+		{"/api/v1/categories//descendants/", http.StatusNotFound, "Cannot GET /api/v1/categories//descendants/"},
+		{"/api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants//", http.StatusNotFound, "Cannot GET /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants//"},
+		{"/api/v1/categories/%FF/descendants", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/api/v1/categories/%ff/descendants", http.StatusBadRequest, "Failed to decode param '%ff'"},
+		{"/api/v1/categories/%C3%28/descendants", http.StatusBadRequest, "Failed to decode param '%C3%28'"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := goiRouter(h, http.MethodGet, tc.path)

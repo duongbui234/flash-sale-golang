@@ -219,3 +219,118 @@ func TestStore_Breadcrumb_404Va22P02(t *testing.T) {
 		}
 	}
 }
+
+// Descendants trên PG thật (spec SP1 §11.A; KS1b C3): thứ tự là thứ tự dòng
+// của CHÍNH Q1 trên PG (depth ASC, tie trong cùng depth do quicksort của PG
+// quyết định) — kỳ vọng lấy từ PG, không ghim cứng, vì Go không được sort
+// lại. Không lọc is_active; id đi dạng text để PG uuid_in quyết định: HOA,
+// {…}, 32 hex liền đều hợp lệ như Nest (KS1b bản sửa C5).
+func TestStore_Descendants_ThuTuTheoPGVaDangID(t *testing.T) {
+	pool := poolTrang(t)
+	ctx := context.Background()
+	svc := newService(catalogdb.New(pool))
+	goc := uuid.New()
+	chenNhanh(t, pool, goc, uuid.Nil, "Gốc", 0)
+	// Ba con cùng depth 1 (tie), hai cháu depth 2, một chắt depth 3; chèn xen
+	// kẽ để thứ tự vật lý khác thứ tự depth.
+	con := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
+	chau := []uuid.UUID{uuid.New(), uuid.New()}
+	chat := uuid.New()
+	chenNhanh(t, pool, con[0], goc, "Con 1", 1)
+	chenNhanh(t, pool, chau[0], con[0], "Cháu 1", 2)
+	chenNhanh(t, pool, con[1], goc, "Con 2", 1)
+	chenNhanh(t, pool, chat, chau[0], "Chắt", 3)
+	chenNhanh(t, pool, chau[1], con[1], "Cháu 2", 2)
+	chenNhanh(t, pool, con[2], goc, "Con 3", 1)
+	// Nhánh khác: không được lọt vào descendants của gốc.
+	chenNhanh(t, pool, uuid.New(), uuid.Nil, "Gốc khác", 0)
+	if _, err := pool.Exec(ctx, `UPDATE catalog.categories SET is_active = false,
+		icon_url = 'https://cdn.example/tat.png' WHERE id = $1`, con[1]); err != nil {
+		t.Fatal(err)
+	}
+
+	type dong struct {
+		id    uuid.UUID
+		depth int32
+	}
+	var muon []dong
+	rows, err := pool.Query(ctx, `SELECT descendant_id, depth FROM catalog.category_closures
+		WHERE ancestor_id = $1 AND depth > 0 ORDER BY depth ASC`, goc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var d dong
+		if err := rows.Scan(&d.id, &d.depth); err != nil {
+			t.Fatal(err)
+		}
+		muon = append(muon, d)
+	}
+	if rows.Err() != nil || len(muon) != 6 {
+		t.Fatalf("PG trả %d dòng (err %v), muốn 6", len(muon), rows.Err())
+	}
+
+	s := goc.String()
+	for _, tc := range []struct{ ten, id string }{
+		{"thuong", s},
+		{"HOA", strings.ToUpper(s)},
+		{"ngoac-nhon", "{" + s + "}"},
+		{"hex32-lien", strings.ReplaceAll(s, "-", "")},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			out, err := svc.Descendants(ctx, tc.id)
+			if err != nil {
+				t.Fatalf("Descendants(%q): %v", tc.id, err)
+			}
+			var got []dong
+			for _, d := range out {
+				if d.Category == nil {
+					t.Fatalf("phần tử thiếu Category trong %s", jsonNest(t, out))
+				}
+				got = append(got, dong{d.ID, d.Depth})
+			}
+			if !slices.Equal(got, muon) {
+				t.Errorf("descendants = %v, muốn đúng thứ tự PG %v", got, muon)
+			}
+		})
+	}
+
+	out, err := svc.Descendants(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(out, func(d Descendant) bool { return d.ID == con[1] })
+	want := `{"id":"` + con[1].String() + `","name":"Con 2","slug":"slug-` + con[1].String()[:8] + `-b",` +
+		`"iconUrl":"https://cdn.example/tat.png","level":1,"position":0,"parentId":"` + s + `","isActive":false,` +
+		`"createdAt":"2026-09-19T09:00:00.120Z","updatedAt":"2026-09-19T09:00:01.000Z","depth":1}`
+	if i < 0 || jsonNest(t, out[i]) != want {
+		t.Errorf("phần tử Con 2 (tắt, có icon):\n  Go   = %s\n  muốn = %s", jsonNest(t, out), want)
+	}
+}
+
+// Lá, uuid hợp lệ không có closure (kể cả nil uuid) ⇒ [] (không 404 như
+// breadcrumb); id PG không nhận ("abc", "tree", "urn:uuid:…", khoảng trắng)
+// ⇒ lỗi 22P02 của Q1 đi lên thành 500 (KS1b bản sửa C1, C4, C5).
+func TestStore_Descendants_RongVa22P02(t *testing.T) {
+	pool := poolTrang(t)
+	svc := newService(catalogdb.New(pool))
+	goc, la := uuid.New(), uuid.New()
+	chenNhanh(t, pool, goc, uuid.Nil, "Gốc", 0)
+	chenNhanh(t, pool, la, goc, "Lá", 1)
+	for _, id := range []string{la.String(), uuid.New().String(), "00000000-0000-0000-0000-000000000000"} {
+		out, err := svc.Descendants(context.Background(), id)
+		if err != nil || out == nil || len(out) != 0 {
+			t.Errorf("Descendants(%q) = %#v, %v; muốn slice rỗng khác nil", id, out, err)
+		}
+	}
+	for _, id := range []string{"abc", "tree", "urn:uuid:" + uuid.New().String(), " " + uuid.New().String()} {
+		_, err := svc.Descendants(context.Background(), id)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "22P02" {
+			t.Errorf("Descendants(%q): err=%v, muốn PgError 22P02", id, err)
+		}
+		if status, msg := httpx.StatusFor(err); status != 500 || msg != "Internal server error" {
+			t.Errorf("Descendants(%q): %d %q, muốn 500", id, status, msg)
+		}
+	}
+}

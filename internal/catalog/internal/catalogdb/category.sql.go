@@ -128,3 +128,37 @@ func (q *Queries) ListCategoriesForTree(ctx context.Context) ([]CatalogCategory,
 	}
 	return items, nil
 }
+
+const listDescendantClosures = `-- name: ListDescendantClosures :many
+SELECT ancestor_id, descendant_id, depth
+FROM catalog.category_closures
+WHERE ancestor_id = $1::text::uuid AND depth > 0
+ORDER BY depth ASC
+`
+
+// GET /api/v1/categories/{id}/descendants (spec SP1 §11.A) — Q1 của
+// getDescendants (category.service.ts:93-100, includeSelf=false nên depth > 0),
+// cùng dạng SQL Prisma phát ra (KS1b mảng Category §2): 3 cột của closure, lọc
+// ancestor_id, depth ASC. KHÔNG thêm tie-break, KHÔNG JOIN: thứ tự các dòng
+// cùng depth là quicksort của PG trên thứ tự seq scan — cùng dạng SQL thì Go
+// ra y hệt Nest trên cùng DB (KS1b C3). id đi dạng TEXT như breadcrumb. Bỏ
+// OFFSET 0 và viết literal 0 thay tham số: không đổi plan (KS1b §6.1).
+func (q *Queries) ListDescendantClosures(ctx context.Context, id string) ([]CatalogCategoryClosure, error) {
+	rows, err := q.db.Query(ctx, listDescendantClosures, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogCategoryClosure
+	for rows.Next() {
+		var i CatalogCategoryClosure
+		if err := rows.Scan(&i.AncestorID, &i.DescendantID, &i.Depth); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

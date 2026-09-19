@@ -16,6 +16,7 @@ import (
 type store interface {
 	ListCategoriesForTree(ctx context.Context) ([]catalogdb.CatalogCategory, error)
 	ListBreadcrumbClosures(ctx context.Context, id string) ([]catalogdb.CatalogCategoryClosure, error)
+	ListDescendantClosures(ctx context.Context, id string) ([]catalogdb.CatalogCategoryClosure, error)
 	ListCategoriesByIDs(ctx context.Context, ids []uuid.UUID) ([]catalogdb.CatalogCategory, error)
 }
 
@@ -113,6 +114,45 @@ func (s *service) Breadcrumb(ctx context.Context, id string) ([]*Category, error
 	out := make([]*Category, len(closures))
 	for i, c := range closures {
 		out[i] = theoID[c.AncestorID]
+	}
+	return out, nil
+}
+
+// Descendants port CategoryService.getDescendants (category.service.ts:93-100;
+// controller không truyền includeSelf nên depth > 0), đúng hai query như
+// Prisma `include` (KS1b mảng Category §2, bản sửa C1):
+//   - Q1 closure theo ancestor_id, depth ASC, id là chuỗi NGUYÊN như
+//     Breadcrumb. Thứ tự các dòng cùng depth do PG quyết định (quicksort trên
+//     seq scan) và output giữ NGUYÊN thứ tự đó: KHÔNG sort, KHÔNG tie-break
+//     trong Go (KS1b C3 — cùng dạng SQL thì ra y hệt Nest trên cùng DB).
+//   - Q1 rỗng (lá, hoặc id không có closure) ⇒ 200 với [] — không 404. Nest
+//     vẫn chạy Q2 `IN (NULL)`; Go bỏ Q2 vì không quan sát được qua HTTP. Luôn
+//     trả slice khác nil để JSON ra [] chứ không phải null.
+//   - Q2 lấy category theo các descendant id; descendant có ở Q1 mà mất ở Q2
+//     ⇒ Category nil, JSON chỉ còn {"depth":n} như Nest.
+func (s *service) Descendants(ctx context.Context, id string) ([]Descendant, error) {
+	closures, err := s.q.ListDescendantClosures(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("closure của descendants: %w", err)
+	}
+	if len(closures) == 0 {
+		return []Descendant{}, nil
+	}
+	ids := make([]uuid.UUID, len(closures))
+	for i, c := range closures {
+		ids[i] = c.DescendantID
+	}
+	rows, err := s.q.ListCategoriesByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("category của descendants: %w", err)
+	}
+	theoID := make(map[uuid.UUID]*Category, len(rows))
+	for _, r := range rows {
+		theoID[r.ID] = taoCategory(r)
+	}
+	out := make([]Descendant, len(closures))
+	for i, c := range closures {
+		out[i] = Descendant{Category: theoID[c.DescendantID], Depth: c.Depth}
 	}
 	return out, nil
 }

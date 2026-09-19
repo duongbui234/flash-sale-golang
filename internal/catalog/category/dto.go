@@ -49,3 +49,14 @@ type Category struct {
 	CreatedAt httpx.Time `json:"createdAt"`
 	UpdatedAt httpx.Time `json:"updatedAt"`
 }
+
+// Descendant là một phần tử của GET /api/v1/categories/{id}/descendants (spec
+// SP1 §11.A): `{ ...c.descendant, depth: c.depth }` của category.service.ts:99
+// — 10 field của Category rồi depth ở CUỐI. Embed CON TRỎ: descendant mất ở
+// Q2 (bị xoá giữa hai query) thì Category nil và encoding/json bỏ qua mọi
+// field nhúng, ra đúng {"depth":n} như spread undefined của Nest (KS1b §6.3,
+// đã probe).
+type Descendant struct {
+	*Category
+	Depth int32 `json:"depth"`
+}
