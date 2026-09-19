@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 )
@@ -83,11 +84,46 @@ func New(table *Table, nestURL, goURL string, diff Differ, logger *slog.Logger) 
 	}
 	return &Proxy{
 		table:  table,
-		nest:   httputil.NewSingleHostReverseProxy(n),
-		goRP:   httputil.NewSingleHostReverseProxy(g),
+		nest:   newReverseProxy(n),
+		goRP:   newReverseProxy(g),
 		diff:   diff,
 		logger: logger,
 	}, nil
+}
+
+// forwardedHeaders là bốn header chuyển tiếp mà ReverseProxy (chế độ
+// Rewrite) xoá khỏi request đi ra TRƯỚC khi gọi Rewrite (go doc
+// httputil.ReverseProxy, Go 1.25).
+var forwardedHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"}
+
+// newReverseProxy là hàm dựng CHUNG cho mọi reverse proxy của Proxy: Nest,
+// Go, và bản mirror (bản mirror đi qua reverse proxy phía Go) — spec §5 P1.
+//
+// Proxy đứng sau ingress và phải TRONG SUỐT (S8): Go lấy IP client là phần
+// tử PHẢI NHẤT của X-Forwarded-For, nên proxy không được nối IP của chính
+// nó vào như Director mặc định vẫn làm. Rewrite không nối gì, nhưng trước
+// khi gọi Rewrite, net/http xoá forwardedHeaders và xoá các tham số query
+// không parse được (vd chứa ";"), còn SetURL đổi Host sang host của target.
+// Vì vậy phải chép lại cả ba thứ từ pr.In, nguyên văn:
+//   - Host gốc (như NewSingleHostReverseProxy);
+//   - chuỗi query gốc, kể cả phần Go không parse được mà Express thì có;
+//   - từng dòng của mỗi header chuyển tiếp, đúng thứ tự, không gộp.
+//
+// slices.Clone: Rewrite không được sửa pr.In, nên Out không dùng chung mảng
+// giá trị với In.
+func newReverseProxy(target *url.URL) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = pr.In.Host
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+			for _, h := range forwardedHeaders {
+				if v, ok := pr.In.Header[h]; ok {
+					pr.Out.Header[h] = slices.Clone(v)
+				}
+			}
+		},
+	}
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
