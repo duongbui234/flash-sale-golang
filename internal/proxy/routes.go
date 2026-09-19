@@ -7,7 +7,10 @@
 package proxy
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -25,25 +28,31 @@ const (
 )
 
 type rule struct {
-	Match string `yaml:"match"`
-	Mode  Mode   `yaml:"mode"`
+	Match     string          `yaml:"match"`
+	Mode      Mode            `yaml:"mode"`
+	Unordered []unorderedYAML `yaml:"unordered"`
+	Volatile  []string        `yaml:"volatile"`
 
 	method  string
 	path    string // nguyên văn phần sau method, giữ cho Rules()
 	segs    []string
 	wildAll bool
+	spec    *CompareSpec
 }
 
 // Rule là bản chụp CHỈ-ĐỌC của một rule đã parse + validate. Dành cho code
 // NGOÀI package cần đối chiếu bảng với thứ khác — cmd/api/router_test.go
 // đối chiếu với router chi (ADR-004 §3 ý 5) — mà không phải viết parser
 // routes.yaml thứ hai, thứ có thể lệch ngữ nghĩa với parseRules mà không
-// ai hay.
+// ai hay. Proxy cũng truyền nguyên Rule đã khớp cho Differ.
+//
+// Rule so sánh được bằng == (Spec là con trỏ): cmd/api dùng nó làm khoá map.
 type Rule struct {
 	Match  string // nguyên văn trong routes.yaml, vd "GET /api/v1/products/{id}" hoặc "*"
 	Method string // rỗng khi Match == "*"
 	Path   string // rỗng khi Match == "*"
 	Mode   Mode
+	Spec   *CompareSpec // nil khi rule không khai unordered/volatile; chỉ đọc
 }
 
 // Rules trả BẢN SAO các rule của bảng hiện hành, đúng thứ tự file (nil nếu
@@ -63,7 +72,7 @@ func (t *Table) Rules() []Rule {
 
 // snapshot chụp rule nội bộ thành Rule công khai (bản sao, chỉ-đọc).
 func (r *rule) snapshot() Rule {
-	return Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode}
+	return Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode, Spec: r.spec}
 }
 
 // Table nắm giữ bảng route hiện hành. Reload thay toàn bộ bảng bằng một
@@ -109,9 +118,15 @@ func (t *Table) Reload(path string) error {
 // Không rule nào được ghi vào Table nếu bất kỳ rule nào khác trong cùng
 // file sai — routes.yaml được nạp toàn-hoặc-không (fail-fast trên cấu hình
 // tồi thay vì cho một phần bảng sai lọt vào production).
+//
+// Đọc strict (KnownFields): key gõ sai như "volatil:" là lỗi, không bị bỏ
+// qua trong im lặng — một spec so sánh bị bỏ qua sẽ đổi kết quả phiên shadow
+// mà không ai hay. File rỗng là bảng rỗng, như yaml.Unmarshal trước đây.
 func parseRules(raw []byte) ([]rule, error) {
 	var rules []rule
-	if err := yaml.Unmarshal(raw, &rules); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&rules); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	for i := range rules {
@@ -121,6 +136,11 @@ func parseRules(raw []byte) ([]rule, error) {
 		default:
 			return nil, fmt.Errorf("rule %q: mode %q không hợp lệ", r.Match, r.Mode)
 		}
+		spec, err := dungSpec(r.Unordered, r.Volatile)
+		if err != nil {
+			return nil, fmt.Errorf("rule %q: %w", r.Match, err)
+		}
+		r.spec = spec
 		if r.Match == "*" {
 			// P9 (spec §1.2, §11.3): allowlist TỪNG route — "*" ở mode
 			// shadow/go đẩy MỌI path sang Go. Chặn ngay khi parse nên cả

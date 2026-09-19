@@ -422,7 +422,7 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 
 			var out bytes.Buffer
 			req, _ := http.NewRequest(rec.Request.Method, rec.Request.Path, nil)
-			proxy.NewDiffer(&out, nil).Compare("golden:"+id, req,
+			proxy.NewDiffer(&out, nil).Compare(proxy.Rule{Match: "golden:" + id}, req,
 				&proxy.Captured{Status: muon.Status, Body: nestBody},
 				&proxy.Captured{Status: resp.StatusCode, Header: resp.Header, Body: goBody})
 			var kq proxy.Result
