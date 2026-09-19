@@ -13,6 +13,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -129,6 +131,7 @@ func parseRules(raw []byte) ([]rule, error) {
 	if err := dec.Decode(&rules); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
+	daCo := map[string]string{} // "METHOD /seg/…" → mẫu rule đầu tiên mang khoá đó
 	for i := range rules {
 		r := &rules[i]
 		switch r.Mode {
@@ -171,9 +174,30 @@ func parseRules(raw []byte) ([]rule, error) {
 		r.method = parts[0]
 		r.path = parts[1]
 		r.segs = strings.Split(strings.Trim(parts[1], "/"), "/")
+		// Mẫu không bao giờ khớp request nào là rule CHẾT IM LẶNG: request
+		// có method viết hoa (net/http), path bắt đầu bằng "/" và không có
+		// segment rỗng (tachPath, P7). Nguy hiểm nhất ở rule nest ngoại lệ
+		// (/shops/me): gõ sai thì path đó rơi vào rule {id} shadow/go.
+		if !methodHopLe.MatchString(r.method) {
+			return nil, fmt.Errorf("rule %q: method %q phải là token chữ hoa (vd GET)", r.Match, r.method)
+		}
+		if !strings.HasPrefix(r.path, "/") {
+			return nil, fmt.Errorf("rule %q: path %q phải bắt đầu bằng \"/\" (đúng một dấu cách sau method)", r.Match, r.path)
+		}
+		if slices.Contains(r.segs, "") {
+			return nil, fmt.Errorf("rule %q: path có segment rỗng — không request nào khớp được (P7)", r.Match)
+		}
+		khoa := r.method + " /" + strings.Join(r.segs, "/")
+		if truoc, co := daCo[khoa]; co {
+			return nil, fmt.Errorf("rule %q: trùng khoá (method, segment) với rule %q phía trước — rule sau không bao giờ được khớp", r.Match, truoc)
+		}
+		daCo[khoa] = r.Match
 	}
 	return rules, nil
 }
+
+// methodHopLe: method HTTP của rule, token chữ hoa như request net/http mang.
+var methodHopLe = regexp.MustCompile(`^[A-Z]+$`)
 
 // Mode trả chế độ của rule ĐẦU TIÊN khớp (xem Match).
 func (t *Table) Mode(method, path string) Mode {

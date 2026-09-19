@@ -240,7 +240,7 @@ func TestDiffer_Volatile(t *testing.T) {
 	muonOutcome(t, soSpec(t, specVolatile, `{"data":{"viewedAt":"a"}}`, `{"data":{}}`),
 		OutcomeDiff, `data.viewedAt: go thiếu key`)
 	muonOutcome(t, soSpec(t, specVolatile, `{"data":{"viewedAt":5}}`, `{"data":{"viewedAt":"5"}}`),
-		OutcomeDiff, `data.viewedAt: nest="5" go="5"`)
+		OutcomeDiff, `data.viewedAt: lệch kiểu nest=số 5 go=chuỗi "5"`)
 	muonOutcome(t, soSpec(t, specVolatile, `{"data":{"viewedAt":"a","name":"x"}}`, `{"data":{"viewedAt":"b","name":"y"}}`),
 		OutcomeDiff, `data.name: nest="x" go="y"`, `data.viewedAt: nest="a" go="b"`)
 
@@ -249,6 +249,24 @@ func TestDiffer_Volatile(t *testing.T) {
 		&Captured{Status: 200, Header: http.Header{}, Body: []byte(`{"data":{"viewedAt":"a"}}`)},
 		&Captured{Status: 404, Header: http.Header{}, Body: []byte(`{"data":{"viewedAt":"b"}}`)})
 	muonOutcome(t, docKetQua(t, &buf)[0], OutcomeDiff, `data.viewedAt: nest="a" go="b"`, `status: nest=200 go=404`)
+}
+
+// TestDiffer_LechKieuNeuRoKieu: lệch kiểu ở lá phải nêu kiểu JSON của từng
+// bên. json.Number là kiểu string nên %#v in số 5 và chuỗi "5" giống hệt
+// nhau ("5") — đúng cái bẫy decimal/tiền (chuỗi hay số) mà cuộc port phải
+// bắt, hiện lên như một diff vô lý.
+func TestDiffer_LechKieuNeuRoKieu(t *testing.T) {
+	tests := []struct{ nest, goResp, muon string }{
+		{`{"a":5}`, `{"a":"5"}`, `a: lệch kiểu nest=số 5 go=chuỗi "5"`},
+		{`{"a":"100.00"}`, `{"a":100}`, `a: lệch kiểu nest=chuỗi "100.00" go=số 100`},
+		{`{"a":null}`, `{"a":"x"}`, `a: lệch kiểu nest=null go=chuỗi "x"`},
+		{`{"a":true}`, `{"a":1}`, `a: lệch kiểu nest=bool true go=số 1`},
+		{`{"a":"x"}`, `{"a":{"b":1}}`, `a: lệch kiểu nest=chuỗi "x" go=object {"b":1}`},
+		{`{"a":1}`, `{"a":[1]}`, `a: lệch kiểu nest=số 1 go=mảng [1]`},
+	}
+	for _, tc := range tests {
+		muonOutcome(t, soSpec(t, nil, tc.nest, tc.goResp), OutcomeDiff, tc.muon)
+	}
 }
 
 // TestCompareSpec_ChiUnordered: golden replay chỉ áp unordered, không nới

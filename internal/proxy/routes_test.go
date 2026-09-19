@@ -73,6 +73,53 @@ func TestTable_ModeKhongHopLe(t *testing.T) {
 	}
 }
 
+// TestParseRules_MauKhongBaoGioKhop: mẫu rule mà sau P7 (tachPath từ chối
+// segment rỗng, path phải bắt đầu bằng "/") không bao giờ khớp request nào
+// là rule CHẾT IM LẶNG — nguy hiểm nhất ở rule nest ngoại lệ kiểu /shops/me:
+// gõ sai thì /shops/me rơi vào {id} shadow/go. Từ chối lúc nạp, toàn-hoặc-
+// không như P9 (Reload giữ bảng cũ).
+func TestParseRules_MauKhongBaoGioKhop(t *testing.T) {
+	tests := []struct{ ten, match, loi string }{
+		{"segment rỗng giữa pattern", "GET /api/v1/shops//me", "segment rỗng"},
+		{"segment rỗng ở đầu sau prefix", "GET /api//v1/x", "segment rỗng"},
+		{"path chỉ là /", "GET /", "segment rỗng"},
+		{"path rỗng", "GET ", `phải bắt đầu bằng "/"`},
+		{"khoảng trắng thừa giữa method và path", "GET  /api/v1/x", `phải bắt đầu bằng "/"`},
+		{"path không bắt đầu bằng /", "GET api/v1/x", `phải bắt đầu bằng "/"`},
+		{"method viết thường", "get /api/v1/x", "method"},
+		{"method có ký tự lạ", "G-T /api/v1/x", "method"},
+		{"rule trùng khoá (method, segment)", "GET /api/v1/shops/me/", "trùng"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ten, func(t *testing.T) {
+			_, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/shops/me"
+  mode: nest
+- match: "`+tc.match+`"
+  mode: nest
+- match: "*"
+  mode: nest
+`))
+			if err == nil || !strings.Contains(err.Error(), tc.loi) {
+				t.Errorf("match %q: err = %v, muốn lỗi chứa %q", tc.match, err, tc.loi)
+			}
+		})
+	}
+	// Mẫu hợp lệ vẫn nạp được: "/" cuối (Trim), rule HEAD riêng trước GET cùng path.
+	if _, err := LoadRoutes(writeTemp(t, `
+- match: "HEAD /api/v1/x"
+  mode: nest
+- match: "GET /api/v1/x"
+  mode: nest
+- match: "POST /api/v1/cart/"
+  mode: nest
+- match: "*"
+  mode: nest
+`)); err != nil {
+		t.Errorf("mẫu hợp lệ bị từ chối: %v", err)
+	}
+}
+
 // TestTable_WildcardKhongPhaiCuoiCung: đây là judgement call của task-19 —
 // wildcard "*" đặt sớm sẽ che khuất MỌI rule cụ thể xếp sau nó (Mode() trả
 // rule đầu tiên khớp). Thay vì chỉ ghi chú bằng comment và tin người viết
