@@ -10,19 +10,24 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/health"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 )
 
 // routerDeps gom mọi thứ buildRouter/buildMux cần: các handle hạ tầng ĐÃ
@@ -44,6 +49,20 @@ type routerDeps struct {
 	MQ        *mq.Conn
 	ES        *es.Client
 	Readiness *lifecycle.Readiness
+}
+
+// guards dựng bộ guard dùng chung cho mọi module (spec SP1 §7.4): Verifier
+// và Limiter dùng CÙNG Redis client (cùng DB index với NestJS) và config của
+// routerDeps. Module domain nhận guard.Set qua wire_<ctx>.go và bọc MỖI route
+// trong Mount bằng đúng một trong Public()/Protected().
+//
+// Dựng không dial gì: d.Redis nil (router_test) thì Limiter cho qua.
+func guards(d routerDeps) guard.Set {
+	return guard.Set{
+		Verifier: authn.NewVerifier(d.Cfg, d.Redis),
+		Limiter: ratelimit.New(d.Redis, d.Cfg.RateLimitMax,
+			time.Duration(d.Cfg.RateLimitWindowMS)*time.Millisecond, d.Logger),
+	}
 }
 
 // buildRouter trả handler hoàn chỉnh cho http.Server: middleware.Base bọc
@@ -71,9 +90,25 @@ func buildRouter(d routerDeps) http.Handler {
 // không bao giờ thấy route pattern đã khớp — nhãn route sẽ âm thầm suy biến
 // về URL thô và cardinality metric nổ. Đã verify với source chi ở task
 // observability.
+//
+// middleware.StripSlashes (tự viết) và chimw.GetHead (spec SP1 §7.5) đứng
+// SAU obs. Middleware cấp mux chạy TRƯỚC bước so route, nên cả hai đều có
+// tác dụng:
+//   - StripSlashes (P5 của spec gốc): Express strict:false nhận MỘT dấu "/"
+//     cuối, và so route trên pathname THÔ. KHÔNG dùng chimw.StripSlashes:
+//     bản đó lấy r.URL.Path (ĐÃ decode) khi có "/" cuối, trong khi chi so
+//     trên r.URL.RawPath khi không có — nên "/api/v1/health/%6Cive/" và
+//     "/api/v1/health%2Flive/" từng khớp /health/live (200, Nest 404). Bản
+//     tự viết lấy path theo đúng thứ tự của chi (RoutePath → RawPath →
+//     Path), cắt MỘT dấu "/" rồi gán RoutePath; KHÔNG đổi r.URL — nên 404
+//     vẫn in originalUrl, và key rate limit (r.URL.EscapedPath) của "/x/"
+//     vẫn khác "/x", đều giống Nest. Hai dấu "/" cuối vẫn 404, cũng giống
+//     Nest. TestRouter_GachCheoCuoi_SoTrenPathTho khoá điều này.
+//   - GetHead: Express chạy handler GET cho HEAD; chi thì không (và 405 bị ép
+//     thành 404) — sửa lỗi SP0 "HEAD /health/* trả 404".
 func buildMux(d routerDeps) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(d.Obs.Middleware())
+	r.Use(d.Obs.Middleware(), middleware.StripSlashes, chimw.GetHead)
 
 	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
 	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là
@@ -104,14 +139,23 @@ func buildMux(d routerDeps) *chi.Mux {
 	r.NotFound(notFoundEnvelope)
 	r.MethodNotAllowed(notFoundEnvelope)
 
+	g := guards(d)
 	r.Route("/api/v1", func(r chi.Router) {
-		// health GIỮ r.Route("/health") tới khi xong P5 (trailing slash) —
-		// ADR-004 §6. Module mới mount bằng ĐƯỜNG DẪN ĐẦY ĐỦ (ADR-004 §3 ý 4).
+		// Mọi module mount bằng ĐƯỜNG DẪN ĐẦY ĐỦ (ADR-004 §3 ý 4), kể cả
+		// health từ khi P5 (StripSlashes ở trên) xong.
+		//
+		// health và /metrics cũng qua RateLimit: NestJS gắn RateLimitGuard
+		// làm APP_GUARD (app.module.ts:133-134), @Public() chỉ khiến
+		// JwtAuthGuard bỏ qua chứ không miễn RateLimit — nên hai route này
+		// ZADD theo IP như mọi route public khác.
+		pub := r.With(g.Public())
 		health.New(health.Deps{
 			Pool: d.Pool, Redis: d.Redis, MQ: d.MQ, ES: d.ES, Readiness: d.Readiness,
-		}).Mount(r)
-		r.Method(http.MethodGet, "/metrics", d.Obs.Handler())
-		// SP1+ mount thêm module domain ở đây, qua wire_<ctx>.go.
+		}).Mount(pub)
+		pub.Method(http.MethodGet, "/metrics", d.Obs.Handler())
+
+		// Module domain: mỗi context một wire_<ctx>.go, nhận chung bộ guard.
+		mountCatalog(r, d, g)
 	})
 	return r
 }

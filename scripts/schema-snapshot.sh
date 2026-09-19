@@ -71,7 +71,7 @@ docker exec "$CT" pg_dump -U root -d flashsale -s $NFLAGS \
 # Bỏ các statement sqlc không cần và có thể làm parser sặc.
 # Mỗi pattern bỏ đi đều có lý do ghi tại đây — đừng thêm pattern mới mà không ghi.
 #   SET / SELECT pg_catalog.set_config : chỉ là session setup của pg_dump. Từ R-42
-#     file này còn được THỰC THI (CI integration, napSchema trong test) — nơi nạp
+#     file này còn được THỰC THI (CI integration, testdb.NapSchema trong test) — nơi nạp
 #     phải tự đặt lại check_function_bodies=off, vì pg_dump mặc định xếp hàm
 #     trước bảng (thân `AS $$…$$` là chuỗi, không tạo dependency).
 #   ALTER ... OWNER TO / GRANT / REVOKE : phân quyền, không ảnh hưởng kiểu dữ liệu.

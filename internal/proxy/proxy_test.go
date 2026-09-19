@@ -78,7 +78,7 @@ func TestProxy_ModeNest_ChiGoiNest(t *testing.T) {
 	tbl := tableWithMode(t, `- match: "*"
   mode: nest
 `)
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestProxy_ModeGo_ChiGoiGo(t *testing.T) {
 - match: "*"
   mode: nest
 `)
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestProxy_ModeShadow_ClientChiThayNest(t *testing.T) {
 - match: "*"
   mode: nest
 `)
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestProxy_ModeShadow_KhongMirrorMutation(t *testing.T) {
 - match: "*"
   mode: nest
 `)
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestProxy_ModeShadow_NilDiffer_KhongPanic(t *testing.T) {
 - match: "*"
   mode: nest
 `)
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger()) // diff == nil
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger()) // diff == nil
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestProxy_ModeShadow_MethodVaBodyGiuNguyen(t *testing.T) {
 - match: "*"
   mode: nest
 `)
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestProxy_ModeShadow_BodyVuotNguong_VanPhucVuNestDayDu(t *testing.T) {
 - match: "*"
   mode: nest
 `)
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -433,7 +433,7 @@ func TestProxy_ModeShadow_DocBodyLoiGiuaChung(t *testing.T) {
 - match: "*"
   mode: nest
 `)
-	p, err := New(tbl, nest.URL, goSrv.URL, nil, silentLogger())
+	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

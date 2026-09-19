@@ -1,4 +1,4 @@
-# routes.yaml — trạng thái khởi đầu của SP0: mọi thứ về NestJS.
+# routes.yaml — bảng route của shadowproxy. SP0 để mọi thứ về NestJS;
 # SP1 bắt đầu đổi từng route sang shadow rồi go, xếp rule cụ thể TRƯỚC
 # wildcard "*" (rule cuối cùng — LoadRoutes/Reload từ chối nạp nếu "*"
 # không phải rule cuối, vì mọi rule sau nó sẽ không bao giờ được khớp).
@@ -8,5 +8,10 @@
 # Reload thất bại (YAML hỏng, mode/match sai) sẽ GIỮ NGUYÊN bảng đang chạy
 # và ghi log lỗi — routing đang hoạt động không bao giờ bị gián đoạn bởi
 # một lần sửa file hỏng.
+#
+# Allowlist TỪNG route (spec SP1 §1.2): cấm "*" ở mode shadow/go. HEAD tự đi
+# theo rule GET (P5).
+- match: "GET /api/v1/categories/tree"
+  mode: shadow
 - match: "*"
   mode: nest

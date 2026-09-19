@@ -1,0 +1,288 @@
+{
+  "body": {
+    "data": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [],
+                "createdAt": "2026-06-08T15:43:43.478Z",
+                "iconUrl": null,
+                "id": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+                "isActive": true,
+                "level": 2,
+                "name": "iPhone",
+                "parentId": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "position": 0,
+                "slug": "iphone",
+                "updatedAt": "2026-06-08T15:43:43.478Z"
+              },
+              {
+                "children": [],
+                "createdAt": "2026-06-08T15:43:43.484Z",
+                "iconUrl": null,
+                "id": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+                "isActive": true,
+                "level": 2,
+                "name": "Samsung",
+                "parentId": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "position": 1,
+                "slug": "samsung",
+                "updatedAt": "2026-06-08T15:43:43.484Z"
+              },
+              {
+                "children": [],
+                "createdAt": "2026-06-08T15:43:43.489Z",
+                "iconUrl": null,
+                "id": "019ea7e7-7180-7782-af16-cd81c607983d",
+                "isActive": true,
+                "level": 2,
+                "name": "Xiaomi",
+                "parentId": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "position": 2,
+                "slug": "xiaomi",
+                "updatedAt": "2026-06-08T15:43:43.489Z"
+              }
+            ],
+            "createdAt": "2026-06-08T15:43:43.472Z",
+            "iconUrl": null,
+            "id": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+            "isActive": true,
+            "level": 1,
+            "name": "Điện thoại",
+            "parentId": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+            "position": 0,
+            "slug": "dien-thoai",
+            "updatedAt": "2026-06-08T15:43:43.472Z"
+          },
+          {
+            "children": [
+              {
+                "children": [],
+                "createdAt": "2026-06-08T15:43:43.497Z",
+                "iconUrl": null,
+                "id": "019ea7e7-7189-7409-b5d9-e696f765568c",
+                "isActive": true,
+                "level": 2,
+                "name": "MacBook",
+                "parentId": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "position": 0,
+                "slug": "macbook",
+                "updatedAt": "2026-06-08T15:43:43.497Z"
+              },
+              {
+                "children": [],
+                "createdAt": "2026-06-08T15:43:43.502Z",
+                "iconUrl": null,
+                "id": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+                "isActive": true,
+                "level": 2,
+                "name": "Dell",
+                "parentId": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "position": 1,
+                "slug": "dell",
+                "updatedAt": "2026-06-08T15:43:43.502Z"
+              }
+            ],
+            "createdAt": "2026-06-08T15:43:43.494Z",
+            "iconUrl": null,
+            "id": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+            "isActive": true,
+            "level": 1,
+            "name": "Laptop",
+            "parentId": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+            "position": 1,
+            "slug": "laptop",
+            "updatedAt": "2026-06-08T15:43:43.494Z"
+          },
+          {
+            "children": [],
+            "createdAt": "2026-06-08T15:43:43.506Z",
+            "iconUrl": null,
+            "id": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+            "isActive": true,
+            "level": 1,
+            "name": "Phụ kiện",
+            "parentId": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+            "position": 2,
+            "slug": "phu-kien",
+            "updatedAt": "2026-06-08T15:43:43.506Z"
+          }
+        ],
+        "createdAt": "2026-06-08T15:43:43.445Z",
+        "iconUrl": null,
+        "id": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+        "isActive": true,
+        "level": 0,
+        "name": "Điện tử",
+        "parentId": null,
+        "position": 0,
+        "slug": "dien-tu",
+        "updatedAt": "2026-06-08T15:43:43.445Z"
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [],
+                "createdAt": "2026-06-08T15:43:43.516Z",
+                "iconUrl": null,
+                "id": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+                "isActive": true,
+                "level": 2,
+                "name": "Áo thun",
+                "parentId": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "position": 0,
+                "slug": "ao-thun",
+                "updatedAt": "2026-06-08T15:43:43.516Z"
+              },
+              {
+                "children": [],
+                "createdAt": "2026-06-08T15:43:43.521Z",
+                "iconUrl": null,
+                "id": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+                "isActive": true,
+                "level": 2,
+                "name": "Áo sơ mi",
+                "parentId": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "position": 1,
+                "slug": "ao-so-mi",
+                "updatedAt": "2026-06-08T15:43:43.521Z"
+              }
+            ],
+            "createdAt": "2026-06-08T15:43:43.513Z",
+            "iconUrl": null,
+            "id": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+            "isActive": true,
+            "level": 1,
+            "name": "Áo",
+            "parentId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+            "position": 0,
+            "slug": "ao",
+            "updatedAt": "2026-06-08T15:43:43.513Z"
+          },
+          {
+            "children": [],
+            "createdAt": "2026-06-08T15:43:43.525Z",
+            "iconUrl": null,
+            "id": "019ea7e7-71a4-77da-ae18-08d307046463",
+            "isActive": true,
+            "level": 1,
+            "name": "Quần",
+            "parentId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+            "position": 1,
+            "slug": "quan",
+            "updatedAt": "2026-06-08T15:43:43.525Z"
+          },
+          {
+            "children": [],
+            "createdAt": "2026-06-08T15:43:43.528Z",
+            "iconUrl": null,
+            "id": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+            "isActive": true,
+            "level": 1,
+            "name": "Giày",
+            "parentId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+            "position": 2,
+            "slug": "giay",
+            "updatedAt": "2026-06-08T15:43:43.528Z"
+          }
+        ],
+        "createdAt": "2026-06-08T15:43:43.510Z",
+        "iconUrl": null,
+        "id": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+        "isActive": true,
+        "level": 0,
+        "name": "Thời trang",
+        "parentId": null,
+        "position": 1,
+        "slug": "thoi-trang",
+        "updatedAt": "2026-06-08T15:43:43.510Z"
+      },
+      {
+        "children": [
+          {
+            "children": [],
+            "createdAt": "2026-06-08T15:43:43.535Z",
+            "iconUrl": null,
+            "id": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+            "isActive": true,
+            "level": 1,
+            "name": "Đồ bếp",
+            "parentId": "019ea7e7-71ac-707a-b357-70271552a14f",
+            "position": 0,
+            "slug": "do-bep",
+            "updatedAt": "2026-06-08T15:43:43.535Z"
+          },
+          {
+            "children": [],
+            "createdAt": "2026-06-08T15:43:43.539Z",
+            "iconUrl": null,
+            "id": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+            "isActive": true,
+            "level": 1,
+            "name": "Nội thất",
+            "parentId": "019ea7e7-71ac-707a-b357-70271552a14f",
+            "position": 1,
+            "slug": "noi-that",
+            "updatedAt": "2026-06-08T15:43:43.539Z"
+          }
+        ],
+        "createdAt": "2026-06-08T15:43:43.532Z",
+        "iconUrl": null,
+        "id": "019ea7e7-71ac-707a-b357-70271552a14f",
+        "isActive": true,
+        "level": 0,
+        "name": "Gia dụng",
+        "parentId": null,
+        "position": 2,
+        "slug": "gia-dung",
+        "updatedAt": "2026-06-08T15:43:43.532Z"
+      }
+    ],
+    "msg": "Lấy cây category thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "fixture": [
+      "catalog.categories"
+    ],
+    "headers": {
+      "Authorization": "Bearer rac"
+    },
+    "id": "categories-tree-bearer-rac",
+    "method": "GET",
+    "note": "@Public() nên JwtAuthGuard bỏ qua Authorization hoàn toàn, kể cả token hỏng (KS-R10) — không 401.\n",
+    "path": "/api/v1/categories/tree"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

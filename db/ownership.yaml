@@ -27,7 +27,7 @@
 # "(+updated_at)" nghĩa là Prisma @updatedAt tự SET thêm cột updated_at.
 #
 # Chủ quyết theo bảng ánh xạ 27 module ở ADR-004 §4. Bốn chỗ ADR chưa ghi
-# thẳng, đã chọn như sau (cần chủ dự án chốt):
+# thẳng, đã chọn như sau (chủ dự án duyệt 2026-09-19):
 #   - platform/storage: core/storage (MinioService và GC) là nơi DUY NHẤT ghi
 #     file_objects/file_references. Nó không có route, và được catalog/shop,
 #     catalog/review gọi (shop.service.ts:101, review.service.ts:420). DAG chỉ
@@ -47,10 +47,12 @@
 #   (chủ bảng + writers).
 #
 # GIỚI HẠN:
-#   - TRONG MỘT CONTEXT: module chỉ được suy ra từ TÊN FILE. Mọi module trong
-#     context đều import được `<ctx>db` chung, nên một module CÓ THỂ đặt SQL vào
-#     file mang tên module khác mà vẫn lọt. Ép "module X chỉ gọi method sinh từ
-#     file query tên X" là việc bắt buộc khi SP1 thêm query thật.
+#   - TRONG MỘT CONTEXT: module của câu ghi được suy ra từ TÊN FILE. Mọi module
+#     trong context đều import được `<ctx>db` chung; việc module X chỉ gọi
+#     method sinh từ file query tên X do luật (c) theo method sinh ép
+#     (ownership_test.go, kiemGoiMethodSinh).
+#   - owner/writers/readers phải có trong danh sách module đóng moduleADR004
+#     (test/arch/policy_test.go, ADR-004 §8.4): module mới khai ở đó trước.
 #   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay hay dựng động trong mọi file .go
 #     không bị quét. `DO $$…$$` và bảng bị `TRUNCATE … CASCADE` xoá theo cũng
 #     không được đếm (ADR-004 §5, "Khoảng trống đã biết").

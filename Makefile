@@ -8,10 +8,12 @@ test:            ## unit test, không cần hạ tầng
 
 # ./internal/...: store_integration_test.go nằm cạnh module (ADR-004 §5), tự
 # Skip khi -short và Fatal khi thiếu env như test/integration.
+# ./cmd/...: router THẬT với Postgres/Redis thật — golden kèm fixture
+# (cmd/api/golden_fixture_test.go, spec SP1 §10.1) và rate limit của router.
 # KHÔNG dùng ./...: nó kéo cả test/contract, vốn t.Fatal khi thiếu GO_UPSTREAM
 # (cần một server Go ĐANG CHẠY — lệnh này không dựng).
 test-int:        ## integration test — cần docker compose đang chạy
-	go test ./internal/... ./test/integration/... -v -count=1
+	go test ./internal/... ./cmd/... ./test/integration/... -v -count=1
 
 # gofmt -l LUÔN exit 0 (chỉ liệt kê file), nên phải tự biến "có output" thành
 # exit 1. KHÔNG dùng `| (! read)`: recipe chạy bằng /bin/sh — dash trên Ubuntu —

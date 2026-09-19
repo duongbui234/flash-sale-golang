@@ -1,0 +1,87 @@
+package golden
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// requests.yaml đọc ở chế độ strict: gõ sai tên trường (vd `fixtures:` thay
+// vì `fixture:`) phải là lỗi. Đọc lỏng thì trường sai bị bỏ qua im lặng — mục
+// đó thành "không kèm fixture", và mọi test dựa vào trường ấy xanh rỗng.
+func TestDocYeuCauChup_TruongLaBaoLoi(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		ten  string // tên trường lạ phải có trong lỗi
+	}{
+		{
+			name: "fixtures thay vì fixture",
+			yaml: `
+- id: categories-tree
+  method: GET
+  path: /api/v1/categories/tree
+  fixtures: [catalog.categories]
+`,
+			ten: "fixtures",
+		},
+		{
+			name: "etag_from thay vì etagFrom",
+			yaml: `
+- id: categories-tree-if-none-match
+  method: GET
+  path: /api/v1/categories/tree
+  etag_from: categories-tree
+`,
+			ten: "etag_from",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, err := docYeuCauChup([]byte(tc.yaml))
+			if err == nil {
+				t.Fatalf("không báo lỗi với trường lạ %q; đọc được %+v", tc.ten, reqs)
+			}
+			if !strings.Contains(err.Error(), tc.ten) {
+				t.Errorf("lỗi không nêu trường lạ %q: %v", tc.ten, err)
+			}
+		})
+	}
+}
+
+func TestDocYeuCauChup_DocDuTruong(t *testing.T) {
+	reqs, err := docYeuCauChup([]byte(`
+- id: a
+  method: GET
+  path: /api/v1/a?x=1
+  body: '{"k":1}'
+  headers:
+    Authorization: 'Bearer rac'
+  special: login-logout-reuse
+  note: ghi chú
+  fixture: [catalog.categories, catalog.products]
+  etagFrom: b
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reqs) != 1 {
+		t.Fatalf("đọc được %d mục, muốn 1", len(reqs))
+	}
+	r := reqs[0]
+	if r.ID != "a" || r.Method != "GET" || r.Path != "/api/v1/a?x=1" || r.Body != `{"k":1}` ||
+		r.Headers["Authorization"] != "Bearer rac" || r.Special != "login-logout-reuse" ||
+		r.Note != "ghi chú" || r.EtagFrom != "b" ||
+		!slices.Equal(r.Fixture, []string{"catalog.categories", "catalog.products"}) {
+		t.Errorf("đọc sai: %+v", r)
+	}
+}
+
+// File rỗng không phải "không có mục nào để chụp" hợp lệ: capture-golden.sh
+// không có gì để chụp và test đồng bộ requests.yaml ↔ golden mất căn cứ.
+func TestDocYeuCauChup_RongBaoLoi(t *testing.T) {
+	for _, raw := range []string{"", "# chỉ có comment\n", "[]\n"} {
+		if reqs, err := docYeuCauChup([]byte(raw)); err == nil {
+			t.Errorf("%q: không báo lỗi; đọc được %+v", raw, reqs)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
 // noRouteLabel gắn nhãn "route" khi chi KHÔNG match được route nào cho
@@ -44,17 +45,20 @@ func New() *Obs {
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{Namespace: "flash_sale"}),
 	)
+	// Label mirror ("true"|"false", spec SP1 §7.1): metric của bản mirror
+	// shadowproxy gửi sang KHÔNG bị tắt, chỉ tách khỏi traffic thật.
+	labels := []string{"method", "route", "status", "mirror"}
 	o := &Obs{
 		reg: reg,
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "http_requests_total",
-			Help: "Tổng số HTTP request theo method/route/status",
-		}, []string{"method", "route", "status"}),
+			Help: "Tổng số HTTP request theo method/route/status/mirror",
+		}, labels),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "http_request_duration_seconds",
 			Help:    "Thời gian xử lý HTTP request",
 			Buckets: prometheus.DefBuckets,
-		}, []string{"method", "route", "status"}),
+		}, labels),
 	}
 	reg.MustRegister(o.requests, o.duration)
 	return o
@@ -107,8 +111,9 @@ func (o *Obs) Middleware() func(http.Handler) http.Handler {
 				route = rp
 			}
 			status := strconv.Itoa(sw.status)
-			o.requests.WithLabelValues(r.Method, route, status).Inc()
-			o.duration.WithLabelValues(r.Method, route, status).
+			isMirror := strconv.FormatBool(mirror.Is(r.Context()))
+			o.requests.WithLabelValues(r.Method, route, status, isMirror).Inc()
+			o.duration.WithLabelValues(r.Method, route, status, isMirror).
 				Observe(time.Since(start).Seconds())
 		})
 	}

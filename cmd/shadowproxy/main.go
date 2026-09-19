@@ -27,6 +27,18 @@ const shutdownTimeout = 10 * time.Second
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
+	// Bí mật dấu mirror (spec §4.2 mục 4): bắt buộc, tối thiểu
+	// proxy.MinMirrorSecretLen byte, kiểm TRƯỚC mọi việc khác. Không cho
+	// "env rỗng thì tắt mirror": Go cũng bắt buộc có bí mật, và nếu hai bên
+	// lệch nhau thì Go âm thầm chạy tác dụng phụ lần hai cho mỗi bản mirror.
+	// Chỉ log độ dài, KHÔNG BAO GIỜ log giá trị (§4.2 mục 6).
+	mirrorSecret := os.Getenv("SHADOW_MIRROR_SECRET")
+	if len(mirrorSecret) < proxy.MinMirrorSecretLen {
+		logger.Error("SHADOW_MIRROR_SECRET thiếu hoặc quá ngắn — không boot",
+			slog.Int("len", len(mirrorSecret)), slog.Int("min", proxy.MinMirrorSecretLen))
+		os.Exit(1)
+	}
+
 	routesPath := env("ROUTES_FILE", "routes.yaml")
 	table, err := proxy.LoadRoutes(routesPath)
 	if err != nil {
@@ -34,27 +46,31 @@ func main() {
 		os.Exit(1)
 	}
 
-	// test/shadow/ chứa diff log — không track trong git (xem .gitignore),
-	// nên phải tự tạo thư mục; MkdirAll không lỗi nếu đã tồn tại.
+	// test/shadow/results.jsonl: MỖI cặp Nest/Go đã so là một dòng
+	// proxy.Result (spec §6.1), kể cả cặp khớp; test/shadow/report đọc file
+	// này. Không track trong git (/test/shadow/*.jsonl trong .gitignore), nên
+	// phải tự tạo thư mục; MkdirAll không lỗi nếu đã tồn tại. Mở APPEND: các
+	// phiên nối tiếp nhau, report lọc phiên bằng -since.
 	if err := os.MkdirAll("test/shadow", 0o755); err != nil {
 		logger.Error("tạo test/shadow", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	diffFile, err := os.OpenFile("test/shadow/diffs.jsonl",
+	resultsFile, err := os.OpenFile("test/shadow/results.jsonl",
 		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		logger.Error("mở file diff", slog.String("error", err.Error()))
+		logger.Error("mở file kết quả", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	defer diffFile.Close()
+	defer resultsFile.Close()
 
 	// Ignore list: mỗi mục PHẢI có lý do ở docs/ignore-list.md. Rỗng lúc
 	// khởi đầu (xem docs/ignore-list.md) — không có gì bị che khỏi differ.
-	differ := proxy.NewDiffer(diffFile, nil)
+	differ := proxy.NewDiffer(resultsFile, nil)
 
 	p, err := proxy.New(table,
 		env("NEST_UPSTREAM", "http://localhost:8100"),
 		env("GO_UPSTREAM", "http://localhost:8180"),
+		mirrorSecret,
 		differ,
 		logger)
 	if err != nil {

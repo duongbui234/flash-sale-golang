@@ -3,6 +3,7 @@ package health
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/platformdb"
 )
@@ -14,9 +15,17 @@ import (
 // mọi thứ gọi Postgres/Redis/RabbitMQ/Elasticsearch nằm ở đây, handler.go chỉ
 // còn phần HTTP (no-store, readiness short-circuit, gom kết quả, envelope).
 // Cùng package nên hành vi không đổi — golden/contract test của /health canh.
+//
+// fn trả entry, HOẶC err != nil khi indicator NestJS tương ứng ném LỖI THÔ
+// (không phải HealthCheckError). Hai loại cho hai status khác nhau
+// (health-check-executor.service.js, executeHealthIndicators):
+// HealthCheckError được gom vào `error` rồi HealthCheckService ném 503; lỗi
+// khác bị executor ném tiếp, HttpExceptionFilter biến thành 500 "Internal
+// server error". Probe scripts/probe/p-health-down.mjs đã chạy cả hai
+// (golden health-ready-*-down.json).
 type check struct {
 	name string
-	fn   func(ctx context.Context) map[string]any
+	fn   func(ctx context.Context) (map[string]any, error)
 }
 
 // R-34: mỗi check tự dựng ENTRY ĐẦY ĐỦ của nó (không chỉ status/message
@@ -34,29 +43,37 @@ func readyChecks(d Deps) []check {
 		// nhất và sớm nhất để đường đó được thực thi thật mỗi lần probe —
 		// một lỗi trong lớp sinh code (sai kiểu scan, sai sql_package) sẽ lộ
 		// ra ở /health/ready thay vì ở query nghiệp vụ đầu tiên của SP1.
-		{"database", func(ctx context.Context) map[string]any {
+		//
+		// Lỗi là lỗi THÔ: health.controller.ts:63-66 `await
+		// this.prisma.$queryRaw...` không bọc gì, lỗi Prisma bay thẳng ra
+		// (probe: PrismaClientKnownRequestError P2010 ⇒ 500).
+		{"database", func(ctx context.Context) (map[string]any, error) {
 			if _, err := platformdb.New(d.Pool).HealthPing(ctx); err != nil {
-				return map[string]any{"status": "down", "message": err.Error()}
+				return nil, fmt.Errorf("health database: %w", err)
 			}
-			return map[string]any{"status": "up"}
+			return map[string]any{"status": "up"}, nil
 		}},
-		{"redis", func(ctx context.Context) map[string]any {
+		// Lỗi là lỗi THÔ, cùng lý do: health.controller.ts:67-70 `await
+		// this.redis.getClient().ping()` (probe: MaxRetriesPerRequestError
+		// của ioredis ⇒ 500).
+		{"redis", func(ctx context.Context) (map[string]any, error) {
 			if err := d.Redis.Ping(ctx).Err(); err != nil {
-				return map[string]any{"status": "down", "message": err.Error()}
+				return nil, fmt.Errorf("health redis: %w", err)
 			}
-			return map[string]any{"status": "up"}
+			return map[string]any{"status": "up"}, nil
 		}},
 		// connected LUÔN xuất hiện (true khi up, false khi down) — khớp
 		// RabbitMqHealthIndicator.isHealthy (rabbitmq.health.ts:18-23):
 		// `getStatus(key, connected, { connected })`, tức data merge vào entry
-		// là {connected} bất kể connected true hay false.
-		{"rabbitmq", func(ctx context.Context) map[string]any {
+		// là {connected} bất kể connected true hay false. Khi down, indicator
+		// ném HealthCheckError ⇒ entry down, không bao giờ lỗi thô.
+		{"rabbitmq", func(ctx context.Context) (map[string]any, error) {
 			connected := d.MQ.Connected()
 			status := "down"
 			if connected {
 				status = "up"
 			}
-			return map[string]any{"status": status, "connected": connected}
+			return map[string]any{"status": status, "connected": connected}, nil
 		}},
 		// ctx luôn mang deadline (WithTimeout ở trên) — ClusterHealth() của
 		// es.Client không tự áp deadline, "không bao giờ treo" của nó phụ
@@ -72,16 +89,18 @@ func readyChecks(d Deps) []check {
 		//     có "cluster" — khác nhánh trên, không gộp chung.
 		// 'green' và 'yellow' đều coi là up (single-node dev luôn 'yellow'
 		// vì không có replica) — khớp `['green','yellow'].includes(status)`.
-		{"elasticsearch", func(ctx context.Context) map[string]any {
+		// Indicator bọc MỌI lỗi thành HealthCheckError (khối catch) ⇒ entry
+		// down, không bao giờ lỗi thô.
+		{"elasticsearch", func(ctx context.Context) (map[string]any, error) {
 			cluster, err := d.ES.ClusterHealth(ctx)
 			if err != nil {
-				return map[string]any{"status": "down", "message": err.Error()}
+				return map[string]any{"status": "down", "message": err.Error()}, nil
 			}
 			status := "down"
 			if cluster == "green" || cluster == "yellow" {
 				status = "up"
 			}
-			return map[string]any{"status": status, "cluster": cluster}
+			return map[string]any{"status": status, "cluster": cluster}, nil
 		}},
 	}
 }

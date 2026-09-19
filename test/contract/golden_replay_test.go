@@ -25,6 +25,20 @@ import (
 // TestGoldenSkipList_KhongCoMucThua bên dưới đỏ nếu danh sách này nhắc tới
 // một golden không còn tồn tại, nên nó không thể mục ruỗng trong im lặng.
 var notServedYet = map[string]string{
+	// Go CÓ phục vụ /health/ready, nhưng 5 golden này chụp bằng
+	// scripts/probe/p-health-down.mjs (special probe-health-down) ở kịch bản
+	// một phụ thuộc sập. Replay cần làm sập Postgres/Redis/RabbitMQ/ES đang
+	// dùng chung, hoặc cho GO_UPSTREAM đang chạy vào shutdown: test này không
+	// làm được. Hợp đồng của chúng được khoá ở
+	// internal/health/handler_test.go (TestReady_KhopGoldenNestJS) và
+	// checks_test.go. KHÔNG xoá khi cắt route: lý do là kịch bản, không phải
+	// route.
+	"health-ready-db-down":            "probe DB sập (500) — replay cần làm sập Postgres dùng chung; khoá ở internal/health",
+	"health-ready-redis-down":         "probe Redis sập (500) — replay cần làm sập Redis dùng chung; khoá ở internal/health",
+	"health-ready-rabbitmq-down":      "probe RabbitMQ mất kết nối (503) — replay cần làm sập RabbitMQ dùng chung; khoá ở internal/health",
+	"health-ready-elasticsearch-down": "probe Elasticsearch không tới được (503) — replay cần ES sập; khoá ở internal/health",
+	"health-ready-shutting-down":      "probe đang shutdown (503) — replay cần cho server Go đang chạy vào shutdown; khoá ở internal/health",
+
 	"products-list-401-no-token":   "Go chưa mount /api/v1/products (SP1 — module catalog)",
 	"products-detail-401-no-token": "Go chưa mount /api/v1/products/{id} (SP1 — module catalog)",
 	"cart-401-no-token":            "Go chưa mount /api/v1/cart/items (SP1 — module trading)",
@@ -71,6 +85,18 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 			}
 			if reason, skip := notServedYet[id]; skip {
 				t.Skipf("CHƯA KIỂM %s (%s %s): %s", id, rec.Request.Method, rec.Request.Path, reason)
+			}
+			// Golden kèm fixture (spec SP1 §10.1) KHÔNG phải "chưa kiểm": nó
+			// được replay ở cmd/api/golden_fixture_test.go trên DB trắng +
+			// fixtures/<id>.sql — đúng dữ liệu lúc chụp. Ở đây GO_UPSTREAM đọc
+			// DB dev, nên so sẽ lệch vì dữ liệu chứ không vì Go. Không phải bộ
+			// lọc âm thầm: điều kiện là trường request.fixture do chính golden
+			// ghi, mỗi golden in lý do riêng, và test bên cmd/api đỏ nếu một
+			// golden kèm fixture thiếu file hay thiếu mục trong requests.yaml.
+			if len(rec.Request.Fixture) > 0 {
+				t.Skipf("KIỂM Ở cmd/api/golden_fixture_test.go — %s (%s %s) kèm fixture %v: "+
+					"dữ liệu lúc chụp chỉ tái lập được trên DB trắng + fixtures/%s.sql",
+					id, rec.Request.Method, rec.Request.Path, rec.Request.Fixture, id)
 			}
 			if rec.Request.Special != "" {
 				t.Fatalf("golden %q là special %q nhưng không có trong notServedYet — "+
@@ -222,6 +248,13 @@ func TestGoldenSkipList_KhongCoMucThua(t *testing.T) {
 		}
 		if strings.TrimSpace(reason) == "" {
 			t.Errorf("notServedYet[%q] không có lý do — mỗi mục bỏ qua phải nói vì sao", id)
+		}
+		// Golden kèm fixture là route Go ĐÃ phục vụ, kiểm ở
+		// cmd/api/golden_fixture_test.go — để nó trong notServedYet là che
+		// mất nơi nó thật sự được kiểm.
+		if rec, err := golden.Load(id); err == nil && len(rec.Request.Fixture) > 0 {
+			t.Errorf("notServedYet có %q nhưng golden này kèm fixture — nó được replay ở "+
+				"cmd/api/golden_fixture_test.go, xoá khỏi notServedYet", id)
 		}
 	}
 }

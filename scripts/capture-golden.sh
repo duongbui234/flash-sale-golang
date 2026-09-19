@@ -32,7 +32,17 @@
 # và user_000006@flashsale.com / Password123! tồn tại (dùng cho
 # authn-401-session-revoked — xem requests.yaml).
 #
+# Golden kèm fixture (spec SP1 §10.1): mục có `fixture: [<bảng>...]` được
+# dump data bằng scripts/dump-fixture.sh (docker exec pg_dump, CHỈ ĐỌC, trên
+# container flashsale_postgres đang chạy) vào test/golden/fixtures/<id>.sql
+# NGAY TRƯỚC khi chụp, trong cùng lượt — nên fixture là đúng dữ liệu NestJS
+# vừa đọc. cmd/api/golden_fixture_test.go replay golden đó trên DB trắng +
+# fixture. Mục có `etagFrom: <id>` gửi If-None-Match = ETag của mục <id> đã
+# chụp trước trong lượt, và ghi header thật vào request của golden.
+#
 # Chạy: NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
+# Chỉ một nhóm mục (id bắt đầu bằng tiền tố):
+#   CHI_MUC=categories-tree NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
 set -euo pipefail
 
 NEST=${NEST_UPSTREAM:-http://localhost:8100}
@@ -42,6 +52,8 @@ mkdir -p "$OUT"
 python3 - "$NEST" "$OUT" <<'PY'
 import http.client
 import json
+import os
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -56,6 +68,11 @@ PORT = parsed.port or (443 if parsed.scheme == 'https' else 80)
 
 REQS_FILE = Path('test/golden/requests.yaml')
 reqs = yaml.safe_load(REQS_FILE.read_text(encoding='utf-8'))
+FIXTURE_DIR = Path('test/golden/fixtures')
+
+# ETag (header thô, trước khi lọc VOLATILE) của từng mục đã chụp trong lượt
+# này — cho mục `etagFrom`.
+etags = {}
 
 # Header đổi theo từng request, HOẶC là chi tiết tầng transport không do
 # tầng ứng dụng quyết định — ghi lại NHƯNG đánh dấu bỏ qua khi so sánh với
@@ -189,11 +206,32 @@ def write_record(req_id, request_meta, status, raw_headers, body_text):
     print(f"{req_id:28s} -> {status}")
 
 
+def dump_fixture(r):
+    """Mục có `fixture`: dump data các bảng đó NGAY TRƯỚC khi chụp, cùng
+    lượt (spec SP1 §10.1). Lỗi dump thì dừng — golden mà không có fixture
+    khớp là golden không replay được."""
+    out = FIXTURE_DIR / f"{r['id']}.sql"
+    subprocess.run(['scripts/dump-fixture.sh', str(out), *r['fixture']], check=True)
+
+
 def capture_plain(r):
+    headers = dict(r.get('headers') or {})
+    src = r.get('etagFrom')
+    if src:
+        if src not in etags:
+            print(f"LỖI: {r['id']}: etagFrom {src!r} chưa được chụp trước trong lượt này "
+                  f"(hoặc response của nó không có ETag)", file=sys.stderr)
+            sys.exit(1)
+        headers['If-None-Match'] = etags[src]
+        # Ghi header THẬT vào request của golden: replay chỉ cần đọc headers.
+        r = {**r, 'headers': headers}
     status, raw_headers, body_text = http_request(
-        r.get('method', 'GET'), r['path'], r.get('body'), r.get('headers'),
+        r.get('method', 'GET'), r['path'], r.get('body'), headers,
     )
     guard_against_rate_limit(r['id'], status, body_text)
+    etag = fold_headers(raw_headers).get('etag')
+    if etag:
+        etags[r['id']] = etag
     write_record(r['id'], r, status, raw_headers, body_text)
 
 
@@ -261,6 +299,17 @@ SPECIAL_CASES = {
     'login-logout-reuse': capture_session_revoked,
 }
 
+# CHI_MUC=<tiền tố id>: chỉ chụp các mục có id bắt đầu bằng tiền tố đó. Chụp
+# lại CẢ file khi một phụ thuộc dev đang tắt (vd Elasticsearch) sẽ ghi đè
+# golden cũ bằng response của môi trường thiếu — health-ready thành 503. Mục
+# etagFrom phải cùng nhóm với mục nguồn của nó.
+chi_muc = os.environ.get('CHI_MUC', '')
+if chi_muc:
+    reqs = [r for r in reqs if r['id'].startswith(chi_muc)]
+    if not reqs:
+        print(f"LỖI: CHI_MUC={chi_muc!r} không khớp mục nào trong {REQS_FILE}", file=sys.stderr)
+        sys.exit(1)
+
 captured = 0
 for r in reqs:
     # Nhịp nhẹ giữa các request — /auth/login bị throttle 2 tầng (xem
@@ -268,6 +317,9 @@ for r in reqs:
     # capacity=5) nên không bắt buộc, nhưng thêm khoảng nghỉ nhỏ cho an
     # toàn và không đổi hành vi các request khác.
     time.sleep(0.3)
+
+    if r.get('fixture'):
+        dump_fixture(r)
 
     special = r.get('special')
     if special:

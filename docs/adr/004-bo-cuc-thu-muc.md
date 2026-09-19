@@ -127,7 +127,7 @@ flash-sale-golang/
 | flash-sale | `flashsale` | 5 |
 | notification | `notification` | 6 |
 
-**Chủ bảng hạ tầng dùng chung.** Sáu bảng, thuộc bốn chủ, mà ADR chưa ghi thẳng ở bản đầu, chốt trong `db/ownership.yaml`, dựa trên bằng chứng từ code NestJS: `platform.file_objects`/`platform.file_references` → `platform/storage`; `platform.audit_logs` → `platform/audit`; `platform.processed_events` → `platform/inbox`; `iam.permissions`/`iam.role_permissions` → `iam/rbac`.
+**Chủ bảng hạ tầng dùng chung.** Sáu bảng, thuộc bốn chủ, mà ADR chưa ghi thẳng ở bản đầu, chốt trong `db/ownership.yaml` dựa trên bằng chứng từ code NestJS, chủ dự án duyệt 2026-09-19: `platform.file_objects`/`platform.file_references` → `platform/storage`; `platform.audit_logs` → `platform/audit`; `platform.processed_events` → `platform/inbox`; `iam.permissions`/`iam.role_permissions` → `iam/rbac`.
 
 **DAG giữa các context.** Mũi tên đọc là "được phép import".
 
@@ -174,15 +174,23 @@ mọi context ──► platform, events       platform ──► events (chỉ 
 2. `<ctx>db` chỉ context đó import được (luật `internal/`, compiler ép).
 3. Import chéo module phải có trong allowlist; import chéo context phải theo DAG.
 4. `events` là lá.
-5. Handler không chạm DB. `test/arch` ép ở mức import: `handler*.go` không import `database/sql`, hệ pgx của jackc, `internal/platform/pg` hay package sqlc `*db`.
+5. Handler không chạm DB. `test/arch` ép ở hai mức:
+   - **Import:** `handler*.go` không import `database/sql`, hệ pgx của jackc, `internal/platform/pg` hay package sqlc `*db`.
+   - **Kiểu** (luật `L5-kieu`, từ SP1 lát 1a): `go/types`, với importer `"gc"` đọc export data của `go list -deps -export`, bắt mọi định danh trong `handler*.go` có object hoặc kiểu thuộc các package đó. Luật này bắt cả khi handler đi qua field của struct khai ở file khác, ví dụ `h.d.Pool.Exec(…)`. Không dùng importer `"source"`, vì riêng `internal/health` đã mất 2 phút 59 giây.
 6. squirrel và SQL dựng bằng `fmt.Sprintf` chỉ được có trong `store_dynamic.go`.
 7. Chỉ `platform/clock` gọi `time.Now()` (đã có `scripts/lint-no-time-now.sh`).
 
-Ba luật bổ sung, cũng do `test/arch` ép:
+Bốn luật bổ sung, cũng do `test/arch` ép:
 
 8. Chỉ `internal/platform/**` và `internal/health` được import `internal/platform/platformdb`. Compiler không ép được điều này vì platformdb nằm ngay dưới `internal/` của gốc.
-9. `cmd/shadowproxy` không phụ thuộc (kể cả gián tiếp) `internal/platform/{pg,redis,mq,es}` hay context nào; bao đóng phụ thuộc của nó cũng không được import trực tiếp (hay gián tiếp) DRIVER — đường dẫn bắt đầu bằng `github.com/jackc/pgx`, `github.com/redis/go-redis`, `github.com/rabbitmq/amqp091-go` hay `github.com/elastic/go-elasticsearch` (`test/arch/policy_test.go`, biến `shadowProxyCam` và `shadowProxyCanImport`). Tiền tố so bằng chuỗi thuần, không đòi ranh giới `/`, nên wrapper cùng tiền tố như `github.com/jackc/pgx-shopspring-decimal` cũng bị cấm. Lý do: proxy là đường cutover VÀ rollback của cả cuộc di trú, lỗi hạ tầng hay bug nghiệp vụ không được kéo chết nó.
-10. 4 override kiểu ở cấp gốc `sqlc.yaml` (numeric → `decimal.Decimal`/`decimal.NullDecimal`, uuid → `uuid.UUID`/`*uuid.UUID`) phải còn đúng như vậy, và không mục `sql[]` nào tự khai `overrides` (override theo cột ở đó che được override gốc). `test/arch` đọc `sqlc.yaml` để ép điều này (`test/arch/codegen_test.go`, `kiemOverrideSqlc`). Code sqlc sinh cũng không được chứa `pgtype.UUID`/`pgtype.Numeric`. Nhưng với `omit_unused_structs` và query duy nhất là `SELECT 1`, hiện không cột uuid/numeric nào được sinh: xoá cả khối override thì `make sqlc` ra y hệt. Vì vậy luật cấm pgtype chỉ bắt được override hỏng từ khi có query đầu tiên chạm cột uuid/numeric; trước đó, phần đọc `sqlc.yaml` là thứ duy nhất có răng.
+9. `cmd/shadowproxy` không phụ thuộc (kể cả gián tiếp) `internal/platform/{pg,redis,mq,es}` hay context nào; bao đóng phụ thuộc của nó cũng không được import trực tiếp (hay gián tiếp) DRIVER — đường dẫn bắt đầu bằng `github.com/jackc/pgx`, `github.com/redis/go-redis`, `github.com/rabbitmq/amqp091-go` hay `github.com/elastic/go-elasticsearch` (`test/arch/policy_test.go`, biến `shadowProxyCam` và `shadowProxyCanImport`). Tiền tố so bằng chuỗi thuần, không đòi ranh giới `/`, nên wrapper cùng tiền tố như `github.com/jackc/pgx-shopspring-decimal` cũng bị cấm. Lý do: proxy là đường cutover VÀ rollback của cả cuộc di trú, lỗi hạ tầng hay bug nghiệp vụ không được kéo chết nó. Từ SP1 lát 1a (R-12), luật duyệt cả bao đóng qua package **ngoài** module (dữ liệu `go list -deps`), nên driver bị kéo vào gián tiếp qua thư viện ngoài cũng đỏ. Ví dụ: `pgx-google-uuid` kéo theo `pgx/v5/pgtype`.
+10. **6 override** kiểu ở cấp gốc `sqlc.yaml` phải còn đúng như vậy:
+    - numeric → `decimal.Decimal`/`decimal.NullDecimal`;
+    - uuid → `uuid.UUID`/`*uuid.UUID`;
+    - timestamp → `time.Time`/`*time.Time`, từ SP1 lát 1a. Override nullable của timestamp phải viết **dạng object** `{import, type, pointer: true}`, vì với sqlc v1.31.1 dạng chuỗi `"*time.Time"` sinh ra `**time.Time`.
+
+    Không mục `sql[]` nào tự khai `overrides` (override theo cột ở đó che được override gốc). `test/arch` đọc `sqlc.yaml` để ép điều này (`test/arch/codegen_test.go`, `kiemOverrideSqlc`). Code sqlc sinh cũng không được chứa `pgtype.UUID`/`pgtype.Numeric`/`pgtype.Timestamp` (so nguyên từ, để `pgtype.Timestamptz` không bị bắt nhầm), hay con trỏ kép `**`. Với `omit_unused_structs`, luật cấm kiểu trong code sinh chỉ có răng từ khi có query chạm cột kiểu đó. Trước lúc đó, phần đọc `sqlc.yaml` là thứ duy nhất có răng.
+11. Chỉ `internal/platform/middleware`, `internal/platform/obs`, `internal/platform/ratelimit` và `cmd/api` được import `internal/platform/mirror`, **kể cả trong file `_test.go`** (spec SP1 §4.3). Lý do: cờ mirror là cách duy nhất để Go chạy khác đi giữa shadow và thật. Nếu nó được đọc ở chỗ không ai ngờ, "0 diff" không còn chứng minh được gì.
 
 Luật bố cục (`bo-cuc`, cũng do `test/arch` ép): mỗi thư mục `internal/<x>` phải là context đã khai (hoặc `platform`, `events`, `health`, `proxy`); `internal/`, `internal/platform/` và `internal/<ctx nhiều module>/` không chứa file `.go`; dưới `internal/<ctx>/internal/` chỉ đúng thư mục `<ctx>db/` được chứa file `.go`. Package nằm dưới `internal/<ctx>/internal/` được coi là sqlc riêng vùng và miễn allowlist, nên code khác đặt ở đó sẽ lách luật 3.
 
@@ -191,19 +199,18 @@ Ngoại lệ (`ngoaiLeADR004`, hiện rỗng) miễn theo cặp (luật, package
 Các luật ở mức package (1, 3, 4, 8, 9 ở trên) cũng phủ cả thư mục mà mọi file `.go` bị build tag loại trừ — `test/arch` tổng hợp package cho thư mục đó từ lượt quét file thay vì chỉ từ `go list` — trừ đúng một ngoại lệ: thư mục gốc của module.
 
 **Khoảng trống đã biết của việc ép luật:**
-- **Truy cập DB trong code Go chỉ được kiểm qua import; SQL trong code Go không được quét.**
-  - Luật 5 chỉ kiểm IMPORT của file `handler*.go`. Handler vẫn gọi được pool qua field của một struct khai ở file khác mà không import gì: `h.d.Pool.Exec(ctx, "DELETE FROM catalog.products")` trong `handler.go`, với `Deps` (có `*pgxpool.Pool`) khai ở `module.go`, vẫn build xanh và `test/arch` xanh.
+- **SQL trong code Go không được quét.**
+  - Đã đóng ở SP1 lát 1a: luật 5 **mức kiểu** (`L5-kieu`) bắt `h.d.Pool.Exec(…)` đi qua field của struct khai ở file khác.
   - Chuỗi SQL trong MỌI file `.go` — không riêng `store.go`/`store_dynamic.go` — không được quét: luật `ownership` chỉ đọc file `.sql` tĩnh dưới `db/query/`. SQL viết tay hay dựng động trong code Go, hàm/procedure có ghi, `COPY` đều nằm ngoài luật.
-  - Việc BẮT BUỘC trước handler đầu tiên của SP1: kiểm có kiểu (`go/types`, importer `"source"`, chỉ stdlib — không thêm dependency) để bắt handler chạm kiểu pgx/pool qua bất kỳ đường nào, HOẶC thiết kế để handler chỉ giữ interface service (không giữ struct có pool) và ép thiết kế đó bằng máy.
 - Nửa sau của luật 6 (SQL dựng bằng `fmt.Sprintf` chỉ nằm trong `store_dynamic.go`) CHƯA do máy ép: muốn đúng phải phân tích luồng dữ liệu `Sprintf → Exec/Query`, so import không đủ. Ép bằng review cho tới khi có analyzer riêng (spec §7.6, SP1).
 - Phía ĐỌC chéo schema (`readers`) chưa bị ép; chỉ phía ghi.
 - Với `omit_unused_structs`, nửa sqlc của cổng drift chỉ phản ứng khi schema đổi ở bảng/enum mà query đang dùng; bảng mới chưa ai query chỉ bị nửa `db/schema.sql` bắt.
-- Luật `ownership` (c) ép quyền ghi CHÉO CONTEXT (do compiler bảo chứng: package sqlc của mỗi context nằm ở `internal/<ctx>/internal/<ctx>db`, code ngoài context không import được), nhưng TRONG một context lại suy chủ module từ TÊN FILE `.sql` và tin theo quy ước đặt tên. Ép "một module chỉ được gọi method sinh từ đúng file query của mình" là việc BẮT BUỘC khi SP1 thêm query thật đầu tiên.
+- Luật `ownership` (c) ép quyền ghi CHÉO CONTEXT (do compiler bảo chứng: package sqlc của mỗi context nằm ở `internal/<ctx>/internal/<ctx>db`, code ngoài context không import được), và TRONG một context, từ SP1 lát 1a, ép theo **method sinh**: module X chỉ được gọi method sqlc sinh từ `db/query/<ctx>/X[_<chủ đề>].sql`. Luật kiểm theo tên trên AST, nên có thể báo nhầm khi một method viết tay trùng tên với method sinh của module khác trong cùng context.
 - Luật 3 chỉ xét import TRỰC TIẾP của package nằm trong context. Cạnh chéo module có thể ẩn qua một package trung gian ngoài `internal/` — vd module A import helper `test/**` (trong file test), helper đó import module B — và allowlist/DAG không thấy. `internal/health` import context cũng không bị luật nào xét (luật 1 chỉ áp cho platform, luật 3 chỉ cho package trong context).
 - Luật `ownership` (c) không đếm đủ hai dạng ghi: thân `DO $$…$$` là một token chuỗi với bộ tách token, nên câu ghi bên trong không được thấy; `TRUNCATE … CASCADE` chỉ được tính cho các bảng liệt kê, trong khi `CASCADE` xoá cả hàng của bảng khác (có thể của chủ khác) có khoá ngoại trỏ tới.
-- Danh sách module chưa đóng: luật `ownership` (b) chỉ kiểm `owner`/`writers`/`readers` đúng dạng `<ctx>/<module>` và context có thật, không kiểm module có tồn tại. Gõ nhầm (vd `catalog/prodcut`) chỉ lộ ra khi query đầu tiên của module đó bị luật (c) từ chối.
+- Danh sách module đã đóng từ SP1 lát 1a (`moduleADR004` trong `test/arch/policy_test.go`): gõ nhầm `owner`/`writers`/`readers` sẽ đỏ ngay. Danh sách chưa bị ép khớp với thư mục thật, vì module tương lai được khai trước.
 
-**Ai ép luật nào.** Luật 2 do compiler ép. Luật 7 do `scripts/lint-no-time-now.sh` ép, chạy trong `make lint` (CI job `unit` gọi `make lint`), không phải `test/arch`. Luật 6 chỉ có nửa squirrel được máy ép (`test/arch`); nửa `fmt.Sprintf` chưa được ép (xem khoảng trống ở trên). Các luật 1, 3, 4, 5 (mức import), 8, 9, 10, luật bố cục và các luật của `db/ownership.yaml` do `test/arch` ép, chạy trong `go test ./... -short`, tức là cả trên CI job `unit`.
+**Ai ép luật nào.** Luật 2 do compiler ép. Luật 7 do `scripts/lint-no-time-now.sh` ép, chạy trong `make lint` (CI job `unit` gọi `make lint`), không phải `test/arch`. Luật 6 chỉ có nửa squirrel được máy ép (`test/arch`); nửa `fmt.Sprintf` chưa được ép (xem khoảng trống ở trên). Các luật 1, 3, 4, 5 (mức import và mức kiểu), 8, 9, 10, 11, luật bố cục và các luật của `db/ownership.yaml` do `test/arch` ép, chạy trong `go test ./... -short`, tức là cả trên CI job `unit`.
 
 ## 6. Hệ quả và rủi ro
 
@@ -212,7 +219,7 @@ Các luật ở mức package (1, 3, 4, 8, 9 ở trên) cũng phủ cả thư m�
 - **Đọc chéo schema là khớp nối ngầm** (ít nhất 9 chỗ). Test chỉ ép được phía **ghi**; phía đọc giữ trật tự bằng header và `readers`.
 - **Dùng chung `pgx.Tx` xuyên context** nghĩa là đây là modular monolith, không phải bounded context tự trị kiểu DDD. Tách thành service riêng về sau sẽ phải thiết kế lại thành saga.
 - **Enum bị nhân bản** khi hai package sqlc cùng đọc một kiểu. Phải dùng kỷ luật ép `::text` khi đọc chéo.
-- **`GET /health/`:** giữ `r.Route("/health")` như hiện tại cho tới khi xong P5 (trailing slash).
+- **`GET /health`:** P5 (`StripSlashes`) đã xong ở SP1 lát 1a. Từ đó health mount bằng đường dẫn đầy đủ như mọi module, và đi qua `guard.Public()` (rate limit) như Nest.
 - **Flash-sale ghi `catalog.inventories` ở 6 chỗ.** API của `catalog/stock` phải phủ đủ cả 6 chỗ trước SP5.
 
 ## 7. Triển khai
@@ -279,8 +286,8 @@ Sau đợt sửa final review (báo cáo `.superpowers/sdd/2026-09-18-bo-cuc-l2/
 
 Các khoảng trống ở §5 không được để trôi qua SP1. Mỗi mục có mốc riêng:
 
-1. **Kiểm luật 5 có kiểu** — trước handler đầu tiên: `go/types` với importer `"source"` (chỉ stdlib) bắt handler chạm kiểu pgx/pool qua bất kỳ đường nào; hoặc thiết kế handler chỉ giữ interface service và ép điều đó bằng máy.
-2. **Luật (c) theo method sinh mà module gọi** — cùng query thật đầu tiên: module X chỉ được gọi method sqlc sinh từ `db/query/<ctx>/X[_<chủ đề>].sql`, không chỉ suy chủ từ tên file.
-3. **Analyzer `fmt.Sprintf`-SQL** (nửa sau luật 6, spec §7.6) — trước SQL dựng động đầu tiên.
-4. **Danh sách module đóng** — trước query thật đầu tiên: luật `ownership` (b) từ chối module không có trong danh sách, để gõ nhầm `owner`/`writers`/`readers` đỏ ngay.
-5. **Service RabbitMQ trong job CI `integration`** — khi `store_integration_test.go` đầu tiên cần MQ (job hiện chỉ có `postgres` và `redis`).
+1. **Kiểm luật 5 có kiểu** — trước handler đầu tiên. **XONG ở SP1 lát 1a (Task 11):** luật `L5-kieu`, dùng `go/types` với importer `"gc"` trên export data. Importer `"source"` mất 2 phút 59 giây cho riêng `internal/health`.
+2. **Luật (c) theo method sinh mà module gọi** — cùng query thật đầu tiên: module X chỉ được gọi method sqlc sinh từ `db/query/<ctx>/X[_<chủ đề>].sql`, không chỉ suy chủ từ tên file. **XONG ở SP1 lát 1a (Task 12).**
+3. **Analyzer `fmt.Sprintf`-SQL** (nửa sau luật 6, spec §7.6) — trước SQL dựng động đầu tiên. Chưa làm, để SP1 lát 1c.
+4. **Danh sách module đóng** — trước query thật đầu tiên: luật `ownership` (b) từ chối module không có trong danh sách, để gõ nhầm `owner`/`writers`/`readers` đỏ ngay. **XONG ở SP1 lát 1a (Task 12).**
+5. **Service RabbitMQ trong job CI `integration`** — khi `store_integration_test.go` đầu tiên cần MQ (job hiện chỉ có `postgres` và `redis`). Không kích hoạt trong SP1, vì read path không dùng MQ.

@@ -1,16 +1,19 @@
 package middleware
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
 // R-18: Apply() phải bọc theo đúng quy ước mws[0]=NGOÀI CÙNG — ép bằng code,
@@ -127,5 +130,64 @@ func TestBase_Preflight_KhongCoSecurityHeaders(t *testing.T) {
 			t.Errorf("header bảo mật %q RÒ RỈ vào response OPTIONS (giá trị %q) — NestJS thật không có header này trên preflight vì helmet không chạy (main.ts:33 CORS đăng ký trước main.ts:58 helmet)",
 				k, rec.Header().Get(k))
 		}
+	}
+}
+
+// biMatMirror dài đúng 32 byte — chỉ dùng trong test, không phải bí mật thật.
+const biMatMirror = "0123456789abcdef0123456789abcdef"
+
+// Spec SP1 §7.1: Base() chèn mirror.Middleware NGAY SAU CorrelationID, trước
+// Recover/AccessLog. Khoá VỊ TRÍ bằng hành vi của từng phần tử: [3] phải là
+// CorrelationID (tự sinh X-Correlation-ID), [4] phải là mirror (đặt cờ khi
+// header khớp bí mật, xoá header). Chèn sai chỗ thì một trong hai đỏ.
+func TestBase_MirrorNgaySauCorrelationID(t *testing.T) {
+	cfg := &config.Config{FrontendURL: "http://localhost:3000", ShadowMirrorSecret: biMatMirror}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mws := Base(cfg, logger, lifecycle.NewDrainTracker())
+	if len(mws) != 7 {
+		t.Fatalf("Base() có %d middleware, muốn 7 (Drain, CORS, SecurityHeaders, CorrelationID, mirror, Recover, AccessLog)", len(mws))
+	}
+
+	rec := httptest.NewRecorder()
+	mws[3](http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := rec.Header().Get("X-Correlation-ID"); !strings.HasPrefix(got, "req-") {
+		t.Errorf("Base()[3] không phải CorrelationID: X-Correlation-ID = %q", got)
+	}
+
+	var co, conHeader bool
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(mirror.Header, biMatMirror)
+	mws[4](http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		co = mirror.Is(r.Context())
+		_, conHeader = r.Header[http.CanonicalHeaderKey(mirror.Header)]
+	})).ServeHTTP(httptest.NewRecorder(), req)
+	if !co {
+		t.Error("Base()[4] không phải mirror.Middleware: header khớp bí mật mà cờ không được đặt")
+	}
+	if conHeader {
+		t.Error("Base()[4]: header X-Shadow-Mirror còn tới phía trong")
+	}
+}
+
+// Qua CẢ chuỗi Base(): access log của request mirror mang mirror=true (mirror
+// đứng NGOÀI AccessLog), và giá trị bí mật không xuất hiện trong log (spec
+// §4.2 ý 6).
+func TestBase_AccessLogCoNhanMirror(t *testing.T) {
+	cfg := &config.Config{FrontendURL: "http://localhost:3000", ShadowMirrorSecret: biMatMirror}
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	h := Apply(Base(cfg, logger, lifecycle.NewDrainTracker()),
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/categories/tree", nil)
+	req.Header.Set(mirror.Header, biMatMirror)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if !strings.Contains(buf.String(), `"mirror":true`) {
+		t.Errorf("access log của request mirror thiếu \"mirror\":true:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), biMatMirror) {
+		t.Errorf("log chứa giá trị bí mật mirror:\n%s", buf.String())
 	}
 }

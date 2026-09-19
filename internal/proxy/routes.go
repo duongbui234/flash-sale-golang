@@ -8,6 +8,7 @@ package proxy
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -46,8 +47,8 @@ type Rule struct {
 }
 
 // Rules trả BẢN SAO các rule của bảng hiện hành, đúng thứ tự file (nil nếu
-// bảng chưa nạp). Bản sao: sửa kết quả không đụng bảng Mode() đang dùng.
-// Không nằm trên hot-path — proxy phục vụ request chỉ gọi Mode().
+// bảng chưa nạp). Bản sao: sửa kết quả không đụng bảng Match() đang dùng.
+// Không nằm trên hot-path — proxy phục vụ request chỉ gọi Match().
 func (t *Table) Rules() []Rule {
 	rules := t.rules.Load()
 	if rules == nil {
@@ -55,15 +56,20 @@ func (t *Table) Rules() []Rule {
 	}
 	out := make([]Rule, 0, len(*rules))
 	for _, r := range *rules {
-		out = append(out, Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode})
+		out = append(out, r.snapshot())
 	}
 	return out
+}
+
+// snapshot chụp rule nội bộ thành Rule công khai (bản sao, chỉ-đọc).
+func (r *rule) snapshot() Rule {
+	return Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode}
 }
 
 // Table nắm giữ bảng route hiện hành. Reload thay toàn bộ bảng bằng một
 // thao tác atomic.Pointer.Store — không có khoảng hở nào mà request đọc
 // được một bảng nửa-vời, và không cần khóa (mutex) trên đường hot-path của
-// Mode().
+// Match().
 type Table struct{ rules atomic.Pointer[[]rule] }
 
 // LoadRoutes đọc routes.yaml lần đầu. Lỗi ở đây (file không đọc được, YAML
@@ -84,7 +90,7 @@ func LoadRoutes(path string) (*Table, error) {
 // Toàn bộ việc parse + validate rules mới xảy ra TRƯỚC t.rules.Store(): nếu
 // bất kỳ bước nào lỗi, ta return sớm và KHÔNG đụng vào bảng đang chạy. Gọi
 // Reload trên một *Table đã có bảng cũ (từ lần LoadRoutes/Reload trước) mà
-// gặp lỗi thì bảng cũ tiếp tục được Mode() dùng y nguyên — đây là toàn bộ
+// gặp lỗi thì bảng cũ tiếp tục được Match() dùng y nguyên — đây là toàn bộ
 // điểm của việc dùng atomic.Pointer thay vì gán field thường.
 func (t *Table) Reload(path string) error {
 	raw, err := os.ReadFile(path)
@@ -117,7 +123,7 @@ func parseRules(raw []byte) ([]rule, error) {
 		}
 		if r.Match == "*" {
 			r.wildAll = true
-			// Judgement call (task-19): Mode() trả rule ĐẦU TIÊN khớp, nên
+			// Judgement call (task-19): Match() trả rule ĐẦU TIÊN khớp, nên
 			// một "*" đặt sớm sẽ che khuất mọi rule cụ thể xếp sau nó trong
 			// cùng file — các rule đó không bao giờ được thi hành, và vì
 			// routes.yaml chính là cơ chế cutover/rollback của cả cuộc di
@@ -143,20 +149,31 @@ func parseRules(raw []byte) ([]rule, error) {
 	return rules, nil
 }
 
-// Mode trả chế độ của rule ĐẦU TIÊN khớp — rule cụ thể phải xếp trước
-// wildcard trong routes.yaml (và LoadRoutes/Reload từ chối nạp nếu "*"
-// không phải rule cuối, xem parseRules).
+// Mode trả chế độ của rule ĐẦU TIÊN khớp (xem Match).
 func (t *Table) Mode(method, path string) Mode {
+	return t.Match(method, path).Mode
+}
+
+// Match trả rule ĐẦU TIÊN khớp — rule cụ thể phải xếp trước wildcard trong
+// routes.yaml (và LoadRoutes/Reload từ chối nạp nếu "*" không phải rule
+// cuối, xem parseRules). Không rule nào khớp, hoặc bảng chưa nạp, thì trả
+// Rule{Mode: ModeNest}: mặc định an toàn về NestJS, không phải Go.
+//
+// Proxy dùng Rule.Match (mẫu, vd "GET /api/v1/products/{id}") làm khoá
+// thống kê của differ, để báo cáo đếm theo route chứ không theo URL cụ thể
+// (spec §5 P6).
+func (t *Table) Match(method, path string) Rule {
 	rules := t.rules.Load()
 	if rules == nil {
-		return ModeNest
+		return Rule{Mode: ModeNest}
 	}
 	got := strings.Split(strings.Trim(path, "/"), "/")
-	for _, r := range *rules {
+	for i := range *rules {
+		r := &(*rules)[i]
 		if r.wildAll {
-			return r.Mode
+			return r.snapshot()
 		}
-		if r.method != method || len(r.segs) != len(got) {
+		if !methodKhop(r.method, method) || len(r.segs) != len(got) {
 			continue
 		}
 		ok := true
@@ -170,8 +187,16 @@ func (t *Table) Mode(method, path string) Mode {
 			}
 		}
 		if ok {
-			return r.Mode
+			return r.snapshot()
 		}
 	}
-	return ModeNest // mặc định an toàn: thiếu cấu hình → về NestJS, không phải Go
+	return Rule{Mode: ModeNest}
+}
+
+// methodKhop: rule khớp đúng method của nó; riêng rule GET khớp cả request
+// HEAD (spec §5 P5, S13), vì Express trả HEAD bằng handler GET và Go dùng
+// middleware.GetHead. Muốn HEAD đi khác GET thì đặt một rule HEAD riêng
+// TRƯỚC rule GET: thứ tự "rule đầu tiên thắng" không đổi.
+func methodKhop(ruleMethod, method string) bool {
+	return ruleMethod == method || (method == http.MethodHead && ruleMethod == http.MethodGet)
 }
