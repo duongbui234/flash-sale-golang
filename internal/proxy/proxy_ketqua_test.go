@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,6 +32,21 @@ func treoToiKhiHuy(coThanDo bool) http.Handler {
 		case <-r.Context().Done():
 		case <-time.After(5 * time.Second):
 		}
+	})
+}
+
+// catGiuaThan là upstream trả 200 với Content-Length 100 nhưng chỉ gửi
+// dauThan rồi đóng kết nối (hijack): bên đọc gặp io.ErrUnexpectedEOF giữa
+// thân — "đứt giữa thân".
+func catGiuaThan(dauThan string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			panic(err)
+		}
+		defer conn.Close()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n" + dauThan)
+		_ = buf.Flush()
 	})
 }
 
@@ -77,10 +93,10 @@ func goServer(t *testing.T, h http.Handler) string {
 
 // TestProxy_KetQua_TungDongBangOutcome (spec §6.1, §6.2): đi trọn đường
 // proxy → hai upstream → JSONDiffer, mỗi dòng của bảng phân loại một ca.
-// go_error gồm ba nguồn: Go chết (từ chối kết nối), Go không trả header
-// trong mirrorTimeout, và Go trả header rồi treo giữa thân. Ở mọi ca client
-// vẫn nhận nguyên response của Nest, và dòng kết quả mang rule mẫu cùng
-// correlation id proxy sinh.
+// go_error gồm bốn nguồn: Go chết (từ chối kết nối), Go không trả header
+// trong mirrorTimeout, Go trả header rồi treo giữa thân, và Go đứt kết nối
+// giữa thân (spec §11.5). Ở mọi ca client vẫn nhận nguyên response của Nest,
+// và dòng kết quả mang rule mẫu cùng correlation id proxy sinh.
 func TestProxy_KetQua_TungDongBangOutcome(t *testing.T) {
 	goChet := httptest.NewServer(http.NotFoundHandler())
 	goChetURL := goChet.URL
@@ -99,6 +115,8 @@ func TestProxy_KetQua_TungDongBangOutcome(t *testing.T) {
 			func(t *testing.T) string { return goServer(t, treoToiKhiHuy(false)) }, OutcomeGoError, 0},
 		{"go_error Go treo giữa thân", traVe(200, `{"a":1}`),
 			func(t *testing.T) string { return goServer(t, treoToiKhiHuy(true)) }, OutcomeGoError, 0},
+		{"go_error Go đứt giữa thân", traVe(200, `{"a":1}`),
+			func(t *testing.T) string { return goServer(t, catGiuaThan(`{"data":[`)) }, OutcomeGoError, 0},
 		{"skip_429 Nest", traVe(429, `{"msg":"chậm lại"}`),
 			func(t *testing.T) string { return goServer(t, traVe(200, `{"a":1}`)) }, OutcomeSkip429, 200},
 		{"skip_429 Go", traVe(200, `{"a":1}`),
@@ -234,5 +252,97 @@ func TestProxy_NestLoi_KhongMirror_GhiSkipNestError(t *testing.T) {
 				t.Errorf("rule=%q correlationId=%q", r.Rule, r.CorrelationID)
 			}
 		})
+	}
+}
+
+// TestProxy_GoDutGiuaThan_LoiDocThan (spec §11.5): Go gửi header rồi đứt
+// kết nối giữa thân. ReverseProxy không gọi ErrorHandler cho lỗi chép thân,
+// và ctx của mirror không có http.ServerContextKey nên nó cũng không panic —
+// Transport của mirror phải tự ghi lỗi đọc thân, để cặp ra go_error kèm lỗi
+// thay vì "diff" (JSON hỏng) đổ cho Go.
+func TestProxy_GoDutGiuaThan_LoiDocThan(t *testing.T) {
+	r, rec := quaDiffer(t, traVe(200, `{"a":1}`), goServer(t, catGiuaThan(`{"data":[`)))
+	if r.Outcome != OutcomeGoError || len(r.Diffs) != 1 || !strings.HasPrefix(r.Diffs[0], "go: đọc thân response của Go: ") {
+		t.Errorf("outcome=%q diffs=%q, muốn go_error với diffs [\"go: đọc thân response của Go: …\"]", r.Outcome, r.Diffs)
+	}
+	if rec.Code != 200 || rec.Body.String() != `{"a":1}` {
+		t.Errorf("client nhận %d %q, muốn nguyên response Nest", rec.Code, rec.Body.String())
+	}
+}
+
+// TestProxy_NestDutGiuaThan_SkipNestErrorVaCatClient (spec §11.5): ở mode
+// shadow, leg Nest chạy trong ctx của server nên Nest đứt giữa thân làm
+// ReverseProxy panic(http.ErrAbortHandler). Proxy phải: ghi đúng một dòng
+// skip_nest_error ("nest đứt giữa thân"), KHÔNG mirror, rồi panic lại để
+// client bị cắt kết nối y như ở mode nest — không nhận một 200 trọn vẹn.
+// Proxy chạy sau httptest.NewServer để có ctx server thật.
+func TestProxy_NestDutGiuaThan_SkipNestErrorVaCatClient(t *testing.T) {
+	nest := httptest.NewServer(catGiuaThan(`{"data":[`))
+	t.Cleanup(nest.Close)
+	goUp := newRecordingUpstream(`{"a":1}`)
+	var buf bytes.Buffer
+	p, err := New(tableWithMode(t, `- match: "GET /api/v1/products"
+  mode: shadow
+`), nest.URL, goServer(t, goUp.handler()), testMirrorSecret, newTestDiffer(&buf, nil), silentLogger())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	front := httptest.NewServer(p)
+
+	resp, err := front.Client().Get(front.URL + "/api/v1/products")
+	if err == nil {
+		_, err = io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+	if err == nil {
+		t.Error("client đọc trọn response, muốn bị cắt kết nối như mode nest")
+	}
+	// Close chờ handler của proxy chạy xong: dòng kết quả được ghi trong
+	// goroutine của server, trước khi nó panic lại.
+	front.Close()
+	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer scancel()
+	p.Shutdown(sctx)
+
+	if n := goUp.hitCount(); n != 0 {
+		t.Errorf("Go nhận %d request, muốn 0 — Nest đứt thì không mirror", n)
+	}
+	kq := docKetQua(t, &buf)
+	if len(kq) != 1 {
+		t.Fatalf("muốn đúng 1 dòng kết quả, nhận %d:\n%s", len(kq), buf.String())
+	}
+	if r := kq[0]; r.Outcome != OutcomeSkipNestError || r.GoStatus != 0 ||
+		len(r.Diffs) != 1 || r.Diffs[0] != "nest: nest đứt giữa thân" {
+		t.Errorf("outcome=%q goStatus=%d diffs=%q, muốn skip_nest_error, 0, [\"nest: nest đứt giữa thân\"]",
+			r.Outcome, r.GoStatus, r.Diffs)
+	}
+}
+
+// panicTransport là Transport panic với giá trị cho trước.
+type panicTransport struct{ v any }
+
+func (p panicTransport) RoundTrip(*http.Request) (*http.Response, error) { panic(p.v) }
+
+// TestProxy_NestPanicKhac_PanicLaiNguyen: recover ở leg Nest chỉ xử lý
+// http.ErrAbortHandler. Panic khác đi tiếp nguyên giá trị, differ không nhận
+// gì (net/http của server sẽ log và cắt kết nối như trước).
+func TestProxy_NestPanicKhac_PanicLaiNguyen(t *testing.T) {
+	p, d, _ := shadowProxy(t, `- match: "GET /api/v1/products"
+  mode: shadow
+`)
+	p.nest.Transport = panicTransport{v: "boom"}
+
+	func() {
+		defer func() {
+			if rec := recover(); rec != "boom" {
+				t.Errorf("recover() = %v, muốn panic nguyên giá trị \"boom\"", rec)
+			}
+		}()
+		p.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/products", nil))
+	}()
+	select {
+	case c := <-d.calls:
+		t.Errorf("differ nhận %+v, muốn không có lời gọi nào", c)
+	default:
 	}
 }
