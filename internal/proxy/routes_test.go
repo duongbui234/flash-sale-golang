@@ -496,3 +496,50 @@ func TestRoutesYAML_ShopsIDShadow(t *testing.T) {
 		}
 	}
 }
+
+// TestRoutesYAML_ProductImagesShadow: routes.yaml THẬT đưa
+// GET /api/v1/products/{productId}/images lên shadow (spec §11.A) kèm
+// unordered by [position, createdAt] (spec §11.5): Q2 không tie-break, hai ảnh
+// trùng (position, created_at) có thứ tự không xác định. Rule 5 segment không
+// nuốt /products/{idOrSlug} (4 segment) hay /products/{id}/reviews (segment
+// cuối khác) — KS1b mảng images §5. Rule shadow so literal phân biệt hoa
+// thường: /Products/…/Images về "*" (ID-003).
+func TestRoutesYAML_ProductImagesShadow(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	const rule, uuid = "GET /api/v1/products/{productId}/images", "019ea7e7-736c-753f-a134-600cdf4d7387"
+	for _, c := range []struct{ method, path, rule string }{
+		{"GET", "/api/v1/products/" + uuid + "/images", rule},
+		{"GET", "/api/v1/products/" + uuid + "/images/", rule},
+		{"HEAD", "/api/v1/products/" + uuid + "/images", rule},
+		{"GET", "/api/v1/products/abc/images", rule},
+		{"GET", "/api/v1/products/skus/images", rule},
+		{"GET", "/api/v1/products/%FF/images", rule},
+		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
+		{"GET", "/api/v1/products//images", ""},
+		{"GET", "/api/v1/products/" + uuid + "/images//", ""},
+		{"GET", "/api/v1/Products/" + uuid + "/Images", "*"},
+		{"GET", "/api/v1/products/" + uuid, "*"},
+		{"GET", "/api/v1/products/" + uuid + "/reviews", "*"},
+		{"GET", "/api/v1/products/" + uuid + "/images/x", "*"},
+	} {
+		got := tbl.Match(c.method, c.path)
+		if got.Match != c.rule {
+			t.Errorf("routes.yaml: Match(%s %s) = %+v, muốn rule %q", c.method, c.path, got, c.rule)
+		}
+		muonMode := ModeNest
+		if c.rule == rule {
+			muonMode = ModeShadow
+		}
+		if got.Mode != muonMode {
+			t.Errorf("routes.yaml: Match(%s %s).Mode = %s, muốn %s", c.method, c.path, got.Mode, muonMode)
+		}
+	}
+
+	got := tbl.Match("GET", "/api/v1/products/"+uuid+"/images")
+	if got.Spec == nil || !reflect.DeepEqual(got.Spec.Unordered, map[string][]string{"data": {"position", "createdAt"}}) || len(got.Spec.Volatile) != 0 {
+		t.Errorf("routes.yaml: Spec của rule images = %+v, muốn Unordered {data: [position createdAt]}, không volatile", got.Spec)
+	}
+}

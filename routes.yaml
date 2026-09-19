@@ -27,5 +27,14 @@
 # shops/{id}: một dòng theo khoá chính, tất định — không khai unordered.
 - match: "GET /api/v1/shops/{id}"
   mode: shadow
+# images: Q2 ORDER BY position, created_at KHÔNG tie-break (giữ nguyên Prisma,
+# S6) ⇒ hai ảnh trùng (position, createdAt) ra thứ tự tuỳ PG. Dãy khoá
+# (position, createdAt) vẫn phải bằng nhau theo vị trí — chỉ đoạn khoá trùng
+# mới so như multiset (spec §11.5, S21).
+- match: "GET /api/v1/products/{productId}/images"
+  mode: shadow
+  unordered:
+    - path: data
+      by: [position, createdAt]
 - match: "*"
   mode: nest
