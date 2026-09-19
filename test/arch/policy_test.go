@@ -57,11 +57,12 @@ var allowlistADR004 = []Canh{}
 
 // ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,
 // ChoNao) so bằng chuỗi — KHÔNG phải từng vi phạm. ChoNao là THƯ MỤC package
-// với L1-platform, L3-allowlist, L3-dag, L4-events, platformdb (shadowproxy
-// luôn là cmd/shadowproxy); là FILE với L5-handler, L6-squirrel và bo-cuc
-// (trừ lỗi "thư mục chưa khai": internal/<ctx>). Vì vậy một ngoại lệ miễn
-// MỌI vi phạm của luật đó ở package/file ấy, kể cả vi phạm thêm vào sau.
-// Luật policy không miễn được. Ngoại lệ không còn khớp vi phạm nào ⇒ đỏ.
+// với L1-platform, L3-allowlist, L3-dag, L4-events, platformdb, mirror
+// (shadowproxy luôn là cmd/shadowproxy); là FILE với L5-handler, L5-kieu,
+// L6-squirrel và bo-cuc (trừ lỗi "thư mục chưa khai": internal/<ctx>). Vì
+// vậy một ngoại lệ miễn MỌI vi phạm của luật đó ở package/file ấy, kể cả vi
+// phạm thêm vào sau. Luật policy không miễn được. Ngoại lệ không còn khớp vi
+// phạm nào ⇒ đỏ.
 //
 // Rỗng có chủ đích: internal/health (code SP0 duy nhất từng vi phạm luật
 // handler) đã được tách — phần chạm DB nằm ở checks.go/module.go, handler.go
@@ -107,6 +108,22 @@ const (
 
 // platformDBDuocImport: các cây thư mục được import relPlatformDB.
 var platformDBDuocImport = []string{relPlatform, relHealth}
+
+// relMirror: cờ "request này là bản mirror của shadowproxy" (spec SP1 §4).
+const relMirror = "internal/platform/mirror"
+
+// mirrorDuocImport: ĐÚNG các package được import relMirror (spec SP1 §4.3),
+// so khớp chính xác (gói con của các package này KHÔNG được). File _test.go
+// của chính mirror được miễn. Lý do khoá: cờ mirror là cách DUY NHẤT để Go
+// chạy khác đi giữa shadow và thật; nếu nó được đọc ở chỗ không ai ngờ thì
+// "0 diff" không còn chứng minh được gì. Từ lát 1d thêm "internal/search"
+// (bỏ INSERT search_log, bỏ cache khi mirror — spec §4.4).
+var mirrorDuocImport = []string{
+	"internal/platform/middleware", // AccessLog gắn attr mirror
+	"internal/platform/obs",        // label mirror của metric
+	"internal/platform/ratelimit",  // bỏ ZADD khi mirror
+	"cmd/api",                      // wiring + router_test khoá proxy.MirrorHeader == mirror.Header
+}
 
 // shadowProxyCam: cmd/shadowproxy không được phụ thuộc (kể cả gián tiếp) các
 // package này (và gói con), cũng như bất kỳ context nào — ADR-004 §5 luật 9.
