@@ -42,7 +42,7 @@
 # khi closure bị ghi giữa lượt đọc của Nest và của Go. Dãy depth vẫn phải bằng
 # nhau theo vị trí (spec §11.5, S21).
 - match: "GET /api/v1/categories/{id}/descendants"
-  mode: shadow
+  mode: go
   unordered:
     - path: data
       by: [depth]
