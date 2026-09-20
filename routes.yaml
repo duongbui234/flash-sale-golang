@@ -17,7 +17,7 @@
 # descendants; mỗi route qua shadow rồi mới go. Breadcrumb tất định (mỗi
 # (descendant_id, depth) một dòng closure) nên không khai unordered.
 - match: "GET /api/v1/categories/{id}/breadcrumb"
-  mode: shadow
+  mode: go
 # Nest khai @Get('me') TRƯỚC @Get(':id') (shop.controller.ts:24,107), nên
 # /shops/me (mọi hoa/thường — rule nest so không phân biệt hoa thường, P8)
 # là route "me" cần JWT, không phải shop id. Rule này phải đứng TRƯỚC
