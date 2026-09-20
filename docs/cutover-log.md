@@ -38,7 +38,7 @@ Phiên shadow của route JWT đăng nhập thật vào NestJS (spec SP1 §11.2)
 
   Phải ra đúng một dòng `20 0`. Khác đi là trafficgen đã bỏ lại phiên (sống 7 ngày): tìm nguyên nhân trước khi chạy phiên kế.
 
-Tác dụng phụ **đã đo** trên dev (phiên shadow thử mốc `2026-09-20T17:09:08Z`, chụp golden và rebuild cùng ngày; đo bằng SELECT chỉ đọc trên `platform.audit_logs` và `ZCARD user_sessions:<id>`):
+Tác dụng phụ **đã đo** trên dev (phiên shadow của PR 1b.2, mốc `2026-09-20T20:03:19Z` trên HEAD `223d80a`; phiên thử lúc soạn plan, mốc `2026-09-20T17:09:08Z`, cho cùng các con số; chụp golden và rebuild đo cùng đợt; đo bằng SELECT chỉ đọc trên `platform.audit_logs` và `ZCARD user_sessions:<id>`):
 
 | Việc | Login | Dòng `platform.audit_logs` | Phiên còn lại |
 |---|---:|---:|---:|
