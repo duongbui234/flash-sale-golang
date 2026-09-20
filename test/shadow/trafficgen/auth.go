@@ -443,15 +443,19 @@ func (b *boPhien) dangXuat(ctx context.Context) (dong, tong int, err error) {
 // logout đóng phiên p và trả (phiên đã hết nằm trong Redis chưa, lỗi gộp).
 //
 // Token sắp hết hạn thì refresh trước (logout cần Bearer còn hạn). Refresh 401
-// nghĩa là NestJS đã thu hồi phiên — không còn gì để đóng. Refresh lỗi KHÁC
-// 401 (transport, timeout 30 s, 429, 5xx) thì phiên VẪN sống và access token
+// nghĩa là NestJS đã thu hồi phiên — không còn gì để đóng. Kết luận đó chỉ
+// đúng khi THẬT SỰ gửi refresh token: phiên login-201-hỏng (access token không
+// giải mã được) có p.exp zero và p.refresh rỗng, refresh với cookie rỗng luôn
+// ra 401 dù phiên còn sống. Không có refresh token hoặc không biết hạn thì
+// không refresh, đi thẳng tới POST logout bằng access token hiện có. Refresh lỗi
+// KHÁC 401 (transport, timeout 30 s, 429, 5xx) thì phiên VẪN sống và access token
 // hiện có còn hạn tới 120 s, nên vẫn thử đóng bằng nó rồi mới gộp lỗi (M4a):
 // bỏ luôn bước logout là để phiên nằm lại Redis 7 ngày dù còn cơ hội đóng.
 func (b *boPhien) logout(ctx context.Context, p *phien) (bool, error) {
 	p.khoa.Lock()
 	defer p.khoa.Unlock()
 	var loi []error
-	if canLamMoi(time.Now(), p.exp) {
+	if p.refresh != "" && !p.exp.IsZero() && canLamMoi(time.Now(), p.exp) {
 		err := b.lamMoi(ctx, p)
 		if la401(err) {
 			return true, nil // NestJS đã thu hồi: không còn phiên nào trong Redis
