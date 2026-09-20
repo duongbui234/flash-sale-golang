@@ -30,8 +30,10 @@
 #   5. Đếm catalog.product_view và số product deleted=0 CHƯA có view, bằng psql
 #      CHỈ ĐỌC (docker exec vào container đang chạy).
 #
-# Tác dụng phụ ngoài product_view: một lần login admin tạo một phiên Redis
-# (logout xoá) và một dòng platform.audit_logs. Rebuild KHÔNG phát outbox nên
+# Tác dụng phụ ngoài product_view: một lượt chạy tạo một phiên Redis (logout
+# xoá) và HAI dòng platform.audit_logs — `user.login.success` lúc login và
+# `user.logout` lúc logout (spec SP1 §11.2, bảng "đã đo" của docs/cutover-log.md;
+# script này LUÔN logout nên luôn đủ hai dòng). Rebuild KHÔNG phát outbox nên
 # Elasticsearch không đồng bộ theo; lát 1b không đọc ES.
 #
 # KHÔNG BAO GIỜ in mật khẩu, access token, refresh token hay cookie: output
@@ -45,7 +47,9 @@
 #   REBUILD_TIMEOUT     số giây chờ _rebuild-all, mặc định 1800
 #   REBUILD_BATCH       tuỳ chọn; có thì gửi {"batchSize": N} (Nest mặc định 200)
 #   ENV_FILE            mặc định <gốc repo>/.env
-#   PG_CONTAINER (flashsale_postgres), PG_USER (root), PG_DB (flashsale): bước đếm
+# Ba biến của bước đếm CHỈ đọc từ môi trường, KHÔNG qua ENV_FILE (chúng tả
+# container dev đang chạy, không phải cấu hình ứng dụng):
+#   PG_CONTAINER (flashsale_postgres), PG_USER (root), PG_DB (flashsale)
 #
 # --dry-run: chỉ kiểm cấu hình và cổng NestJS. Không login, không rebuild,
 # không đụng DB.
@@ -232,7 +236,19 @@ class Phien:
 
     def logout(self):
         """True khi Nest nhận logout. 401 (access token hết hạn sau 900 s) thì
-        refresh MỘT lần rồi logout lại."""
+        refresh MỘT lần rồi logout lại.
+
+        Lỗi mạng (Nest chết hay mạng đứt đúng lúc logout) trả False chứ không
+        ném: người gọi đang ở khối `finally` và phải in được dòng CẢNH BÁO
+        "phiên admin CÒN trong Redis" — traceback ở đó vừa mất dòng cảnh báo
+        vừa che lý do gốc (T4(b))."""
+        try:
+            return self._logout()
+        except OSError as e:
+            print(f'LỖI: logout thất bại (lỗi mạng): {e}', file=sys.stderr)
+            return False
+
+    def _logout(self):
         st, _, than = goi('POST', '/api/v1/auth/logout', headers=self.header())
         print(f'logout: {st}')
         if st == 401 and self.refresh:
@@ -257,7 +273,8 @@ class Phien:
 
 def dem_view():
     """psql CHỈ ĐỌC trong container đang chạy. Trả True khi đếm được và mọi
-    product deleted=0 đã có view."""
+    product deleted=0 đã có view. Thiếu docker hay không có quyền vào socket
+    docker (OSError) cũng là "không đếm được", không phải traceback (T4(a))."""
     lenh = ['docker', 'exec', '-i', '-e', 'PGOPTIONS=-c default_transaction_read_only=on',
             os.environ.get('PG_CONTAINER') or 'flashsale_postgres',
             'psql', '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1',
@@ -265,7 +282,11 @@ def dem_view():
             '-c', "SELECT (SELECT count(*) FROM catalog.product_view) || ' ' || "
                   "(SELECT count(*) FROM catalog.products p WHERE p.deleted = 0 "
                   "AND NOT EXISTS (SELECT 1 FROM catalog.product_view v WHERE v.id = p.id))"]
-    kq = subprocess.run(lenh, capture_output=True, text=True)
+    try:
+        kq = subprocess.run(lenh, capture_output=True, text=True)
+    except OSError as e:
+        print(f'LỖI: không đếm được catalog.product_view: {e}', file=sys.stderr)
+        return False
     phan = kq.stdout.split()
     if kq.returncode != 0 or len(phan) != 2 or not all(p.isdigit() for p in phan):
         print(f'LỖI: không đếm được catalog.product_view: {kq.stderr.strip() or kq.stdout.strip()}', file=sys.stderr)
@@ -277,13 +298,16 @@ def dem_view():
     return True
 
 
-def dung_khi_sigterm(signum, frame):
-    # SIGTERM mặc định giết tiến trình mà không chạy finally: đổi thành
-    # SystemExit để vẫn logout.
-    sys.exit(143)
+def dung_khi_tin_hieu(signum, _frame):
+    # SIGTERM và SIGHUP mặc định giết tiến trình mà không chạy finally: đổi
+    # thành SystemExit để vẫn logout. SIGHUP là ca đóng terminal hay rớt SSH
+    # giữa lượt — script giữ MỘT PHIÊN ADMIN trong 180–354 giây, bỏ lại là
+    # phiên sống 7 ngày mà không một dòng cảnh báo nào (M2, M9).
+    sys.exit(128 + signum)
 
 
-signal.signal(signal.SIGTERM, dung_khi_sigterm)
+for _sig in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(_sig, dung_khi_tin_hieu)
 
 # 2. Login. Sai thì dừng ngay: không có phiên nào để logout, và không thử lại.
 st, hdrs, than = goi('POST', '/api/v1/auth/login', body={'email': email, 'password': mat_khau})
