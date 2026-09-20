@@ -26,9 +26,24 @@
 #            (scripts/dump-fixture.sh); cmd/api/golden_fixture_test.go replay
 #            golden trên DB trắng + fixture đó, và đỏ nếu mục khai fixture mà
 #            chưa có golden. Phần tử sai dạng làm `make test` đỏ.
+#            Dạng thứ ba (lát 1b.2): "<schema.bảng> WHERE <điều kiện> ORDER BY
+#            <định danh>[, <định danh>…]" sắp dòng theo danh sách đó thay cho
+#            khoá chính (định danh [a-z_][a-z0-9_]*, kể cả ctid; cách nhau
+#            bằng ", "; không ASC/DESC). Dùng khi route trả dòng KHÔNG ORDER
+#            BY (detail: skus), vd "... ORDER BY status, ctid".
 #   etagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
 #            được gửi làm If-None-Match (header thật được ghi vào request
 #            của golden, nên replay không cần trường này).
+#   auth:    mục cần access token (spec SP1 §11.6). Token KHÔNG BAO GIỜ nằm
+#            trong file này hay trong golden: capture-golden.sh login một lần
+#            mỗi lượt (GOLDEN_USER_EMAIL, mặc định user_049900@flashsale.com;
+#            mật khẩu từ SEED_USER_PASSWORD) và gắn Authorization lúc gửi;
+#            replay tự ký token + SET phiên tạm (test/testauth). Giá trị:
+#              golden      → Authorization: Bearer <tok>
+#              golden-thua → Authorization: Bearer <tok> thua  (split(' ') của Nest)
+#            Mục có auth không được kèm special, không tự khai header
+#            Authorization. Golden kèm fixture trỏ vào route không public, có
+#            status ngoài {400, 401}, bắt buộc khai auth (make test đỏ nếu thiếu).
 # Trường ngoài danh sách trên là lỗi: test/golden đọc file này strict
 # (KnownFields), nên gõ sai tên (vd `fixtures:`) làm `make test` đỏ.
 
