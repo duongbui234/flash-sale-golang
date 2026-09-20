@@ -72,11 +72,17 @@ NEST=${NEST_UPSTREAM:-http://localhost:8100}
 GOLDEN_DIR=${GOLDEN_DIR:-test/golden}
 mkdir -p "$GOLDEN_DIR/responses"
 
-python3 - "$NEST" "$GOLDEN_DIR" <<'PY'
+# exec: python THAY tiến trình bash, nên tín hiệu gửi vào PID của script
+# (SIGTERM, SIGHUP — vd `kill <pid>` hay `timeout N ./scripts/capture-golden.sh`)
+# tới thẳng python và khối finally bên dưới vẫn logout. Không có exec thì bash
+# chết còn python mồ côi chạy tiếp tới hết lượt, ghi đè golden (M1); cùng lý do
+# với scripts/rebuild-product-view.sh.
+exec python3 - "$NEST" "$GOLDEN_DIR" <<'PY'
 import http.client
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -183,7 +189,24 @@ def che(text):
 
 
 def loi(msg):
+    """MỌI dòng stderr của script đi qua đây (hoặc canh_bao) — tức qua che() —
+    kể cả dòng hướng dẫn đi kèm một lỗi. Một print thẳng ra stderr là một chỗ
+    bí mật có thể lọt."""
     print(che(f'LỖI: {msg}'), file=sys.stderr)
+
+
+def canh_bao(msg):
+    print(che(f'CẢNH BÁO: {msg}'), file=sys.stderr)
+
+
+def doc_data(text):
+    """Trường `data` của envelope Nest, hoặc None khi thân không phải envelope
+    JSON. Không bao giờ in nguyên thân: thân 201 của login chứa access token."""
+    try:
+        v = json.loads(text)
+    except ValueError:
+        return None
+    return v.get('data') if isinstance(v, dict) else None
 
 
 def bien_env(*ten):
@@ -205,11 +228,25 @@ def bien_env(*ten):
 AUTH_HOP_LE = ('golden', 'golden-thua')
 GOLDEN_USER_EMAIL_MAC_DINH = 'user_049900@flashsale.com'
 
+# Một JWT ba phần, ở BẤT KỲ đâu trong mục — cùng biểu thức với mauJWT của
+# test/golden/golden.go. Luật `^Bearer eyJ` bên dưới chỉ nhìn headers
+# .Authorization, nên chính ba dạng header lát 1b.2 ghi lại ("Bearer␠␠eyJ…",
+# "bearer eyJ…", "Bearer\teyJ…") và mọi vị trí khác (Cookie, body, note) đều
+# lọt (M0). Giữ cả hai: neo `^Bearer eyJ` bắt được token giả/cắt ngắn ở đúng
+# chỗ nó phải nằm, còn quét này bắt token thật ở mọi chỗ.
+MAU_JWT = re.compile(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}')
+
 
 def kiem_muc(r):
+    if MAU_JWT.search(json.dumps(r, ensure_ascii=False, sort_keys=True, default=str)):
+        loi(f"{r['id']}: mục chứa chuỗi dạng JWT — token thật không được vào git "
+            '(mục cần token thì khai `auth: golden`)')
+        sys.exit(2)
     hdr_authz = [v for k, v in (r.get('headers') or {}).items() if k.lower() == 'authorization']
     auth = r.get('auth')
-    if auth is None:
+    # `auth: ''` xử như KHÔNG khai — cùng luật kiemAuth của Go (Auth ∈ {"",
+    # "golden", "golden-thua"}), để `make test` và lượt chụp không lệch nhau.
+    if not auth:
         if any(re.match(r'^Bearer eyJ', v) for v in hdr_authz):
             loi(f"{r['id']}: header Authorization có dạng token thật — dùng `auth: golden`")
             sys.exit(2)
@@ -266,12 +303,9 @@ def guard_against_rate_limit(req_id, status, body_text):
     thay vì 400/401 thật) — người vận hành đợi rồi chạy lại, không âm thầm
     commit nhầm."""
     if status == 429:
-        loi(f"{req_id} bị rate limit (429): {body_text}")
-        print(
+        loi(f'{req_id} bị rate limit (429): {body_text}\n'
             'Đợi ~90s cho TokenBucket + RateLimitGuard của /auth/login hồi '
-            'phục rồi chạy lại toàn bộ script.',
-            file=sys.stderr,
-        )
+            'phục rồi chạy lại toàn bộ script.')
         sys.exit(1)
 
 
@@ -315,8 +349,8 @@ def capture_plain(r):
     src = r.get('etagFrom')
     if src:
         if src not in etags:
-            print(f"LỖI: {r['id']}: etagFrom {src!r} chưa được chụp trước trong lượt này "
-                  f"(hoặc response của nó không có ETag)", file=sys.stderr)
+            loi(f"{r['id']}: etagFrom {src!r} chưa được chụp trước trong lượt này "
+                '(hoặc response của nó không có ETag)')
             sys.exit(1)
         headers['If-None-Match'] = etags[src]
         # Ghi header THẬT vào request của golden: replay chỉ cần đọc headers.
@@ -330,6 +364,14 @@ def capture_plain(r):
         r.get('method', 'GET'), r['path'], r.get('body'), gui,
     )
     guard_against_rate_limit(r['id'], status, body_text)
+    # Mục CÓ `auth` không bao giờ hợp lệ ở 401: chốt §11.6 miễn `auth` cho
+    # status 401, và replay của Go sẽ tự ký token nên luôn ra khác. 401 ở đây
+    # nghĩa là phiên bị đá hoặc access token hết hạn giữa lượt — ghi tiếp là
+    # ghi đè golden 200 bằng 401 cho mọi mục `auth` còn lại (M3(a)).
+    if r.get('auth') and status == 401:
+        loi(f"{r['id']}: mục `auth` nhận 401 — phiên của lượt chụp không còn hiệu lực "
+            '(bị đá, hoặc access token hết hạn giữa lượt). KHÔNG ghi golden; chạy lại cả lượt.')
+        sys.exit(1)
     etag = fold_headers(raw_headers).get('etag')
     if etag:
         etags[r['id']] = etag
@@ -346,16 +388,11 @@ def dang_nhap(email, mat_khau):
         'POST', '/api/v1/auth/login', json.dumps({'email': email, 'password': mat_khau}),
     )
     if status not in (200, 201):
-        loi(f'login {email} thất bại (status={status}): {body}')
-        print(
+        loi(f'login {email} thất bại (status={status}): {body}\n'
             'Có thể do rate limit /auth/login (TokenBucket capacity=5, '
             'RateLimitGuard 5/60s) hoặc sai mật khẩu — kiểm tra trước khi '
-            'đợi rồi chạy lại. KHÔNG thử lại tự động.',
-            file=sys.stderr,
-        )
+            'đợi rồi chạy lại. KHÔNG thử lại tự động.')
         sys.exit(1)
-    token = json.loads(body)['data']['accessToken']
-    giu_kin(token, cam_ghi=True)
 
     cookie_parts = []
     xsrf = None
@@ -367,11 +404,26 @@ def dang_nhap(email, mat_khau):
             cookie_parts.append(f'{name}={value}')
             if name == 'XSRF-TOKEN':
                 xsrf = value
-    if xsrf is None:
-        # CsrfGuard đòi cặp cookie/header bằng nhau: thiếu thì không logout được.
-        loi(f'login {email} không trả cookie XSRF-TOKEN — không thể logout; '
-            'phiên vừa tạo còn trong Redis tới khi hết hạn (7 ngày).')
+
+    # Status đã là 200/201 ⇒ PHIÊN ĐÃ ĐƯỢC TẠO. Từ đây mọi nhánh lỗi phải nói
+    # rõ phiên còn hay không, thay vì ném traceback (M3(c), M8).
+    data = doc_data(body)
+    token = data.get('accessToken') if isinstance(data, dict) else None
+    if not isinstance(token, str) or not token:
+        loi(f'login {email}: status {status} nhưng thân không có data.accessToken — '
+            'không có token để logout; phiên vừa tạo CÒN trong Redis tới khi hết hạn (7 ngày).')
         sys.exit(1)
+    giu_kin(token, cam_ghi=True)
+
+    if xsrf is None:
+        # CsrfGuard của Nest là double-submit KHÔNG TRẠNG THÁI (csrf.service.ts
+        # chỉ timingSafeEqual cookie với header), nên một cặp tự sinh cũng qua.
+        # Thà vậy còn hơn bỏ dở với một phiên không logout được — cùng cách xử
+        # lý với class Phien của scripts/rebuild-product-view.sh (M3(b)).
+        xsrf = secrets.token_hex(32)
+        giu_kin(xsrf, cam_ghi=True)
+        cookie_parts.append(f'XSRF-TOKEN={xsrf}')
+        canh_bao(f'login {email} không trả cookie XSRF-TOKEN; dùng cặp cookie/header tự sinh để vẫn logout được.')
     return {'email': email, 'token': token, 'cookie': '; '.join(cookie_parts), 'xsrf': xsrf}
 
 
@@ -431,7 +483,7 @@ chi_muc = os.environ.get('CHI_MUC', '')
 if chi_muc:
     reqs = [r for r in reqs if r['id'].startswith(chi_muc)]
     if not reqs:
-        print(f"LỖI: CHI_MUC={chi_muc!r} không khớp mục nào trong {REQS_FILE}", file=sys.stderr)
+        loi(f'CHI_MUC={chi_muc!r} không khớp mục nào trong {REQS_FILE}')
         sys.exit(1)
 
 # Kiểm mọi mục của lượt và mọi biến môi trường cần tới TRƯỚC khi gọi mạng: một

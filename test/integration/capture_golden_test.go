@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,7 +13,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
@@ -33,11 +36,17 @@ import (
 
 const captureGoldenSh = "scripts/capture-golden.sh" // chạy với cmd.Dir = gốc repo
 
-// nestGia: NestJS giả, ghi lại mọi request theo thứ tự nhận.
+// nestGia: NestJS giả, ghi lại mọi request theo thứ tự nhận. Ba trường cấu
+// hình đặt TRƯỚC khi chạy script (server chưa nhận request nào), đọc trong
+// handler.
 type nestGia struct {
 	srv                  *httptest.Server
 	matKhau              string // mật khẩu "đúng" của mọi tài khoản
 	token, refresh, xsrf string
+
+	cho        time.Duration // ngủ trước khi trả /api/v1/thu/cham (ca bị ngắt giữa lượt)
+	khongXSRF  bool          // login 201 nhưng không có cookie XSRF-TOKEN
+	thieuToken bool          // login 201 nhưng thân không có data.accessToken
 
 	mu      sync.Mutex
 	suKien  []string      // "login <email>", "logout", "<METHOD> <path> [<Authorization>]"
@@ -73,8 +82,15 @@ func taoNestGia(t *testing.T) *nestGia {
 		// Đúng dạng KS1b mảng golden JWT §1.2: 201, refreshToken HttpOnly có
 		// Path riêng, XSRF-TOKEN Path=/, accessToken trong data.
 		w.Header().Add("Set-Cookie", "refreshToken="+n.refresh+"; Max-Age=604800; Path=/api/v1/auth/refresh; HttpOnly; SameSite=Lax")
-		w.Header().Add("Set-Cookie", "XSRF-TOKEN="+n.xsrf+"; Max-Age=604800; Path=/; SameSite=Strict")
+		if !n.khongXSRF {
+			w.Header().Add("Set-Cookie", "XSRF-TOKEN="+n.xsrf+"; Max-Age=604800; Path=/; SameSite=Strict")
+		}
 		w.WriteHeader(http.StatusCreated)
+		if n.thieuToken {
+			// 201 nên PHIÊN ĐÃ ĐƯỢC TẠO, nhưng thân không dùng được.
+			_, _ = io.WriteString(w, `{"success":true,"data":{"permissions":[]},"msg":"Đăng nhập thành công"}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"success":true,"data":{"accessToken":"`+n.token+`","permissions":[]},"msg":"Đăng nhập thành công"}`)
 	})
 	mux.HandleFunc("POST /api/v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +110,12 @@ func taoNestGia(t *testing.T) *nestGia {
 		case "/api/v1/thu/429":
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = io.WriteString(w, `{"success":false,"data":null,"msg":"Quá nhiều request."}`)
+		case "/api/v1/thu/401": // phiên bị đá / token hết hạn giữa lượt
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"success":false,"data":null,"msg":"Token không tồn tại"}`)
+		case "/api/v1/thu/cham": // trả chậm: ca gửi tín hiệu giữa lượt
+			time.Sleep(n.cho)
+			_, _ = io.WriteString(w, `{"success":true,"data":{"ok":1},"msg":"ok"}`)
 		case "/api/v1/thu/vong": // vọng lại header Authorization trong thân
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": authz, "msg": "ok"})
 		default:
@@ -128,10 +150,36 @@ func canPythonYAML(t *testing.T) {
 // .env), chỉ giữ những gì env đưa vào. Trả output gộp, exit code và GOLDEN_DIR.
 func chayCapture(t *testing.T, n *nestGia, yamlReqs string, env ...string) (string, int, string) {
 	t.Helper()
+	dir := taoGoldenDirTam(t, yamlReqs)
+	cmd := lenhCapture(t, n, dir, env...)
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return string(out), 0, dir
+	case errors.As(err, &ee):
+		return string(out), ee.ExitCode(), dir
+	default:
+		t.Fatalf("không chạy được %s: %v", captureGoldenSh, err)
+		return "", -1, ""
+	}
+}
+
+// taoGoldenDirTam: một GOLDEN_DIR tạm chỉ có requests.yaml.
+func taoGoldenDirTam(t *testing.T, yamlReqs string) string {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "requests.yaml"), []byte(yamlReqs), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+// lenhCapture dựng lệnh chạy script với n là NestJS và dir là GOLDEN_DIR. Môi
+// trường: bỏ hết biến tài khoản/mật khẩu thật của phiên (nạp từ .env), chỉ giữ
+// những gì env đưa vào.
+func lenhCapture(t *testing.T, n *nestGia, dir string, env ...string) *exec.Cmd {
+	t.Helper()
 	cmd := exec.Command(captureGoldenSh)
 	cmd.Dir = "../.."
 	boQua := []string{"SEED_USER_PASSWORD=", "SMOKE_USER_PASSWORD=", "SMOKE_USER_EMAIL=",
@@ -143,16 +191,16 @@ func chayCapture(t *testing.T, n *nestGia, yamlReqs string, env ...string) (stri
 	}
 	cmd.Env = append(cmd.Env, "NEST_UPSTREAM="+n.srv.URL, "GOLDEN_DIR="+dir)
 	cmd.Env = append(cmd.Env, env...)
-	out, err := cmd.CombinedOutput()
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-		return string(out), 0, dir
-	case errors.As(err, &ee):
-		return string(out), ee.ExitCode(), dir
-	default:
-		t.Fatalf("không chạy được %s: %v", captureGoldenSh, err)
-		return "", -1, ""
+	return cmd
+}
+
+// khongCoGolden: các id KHÔNG được có file golden trong dir.
+func khongCoGolden(t *testing.T, dir string, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		if _, err := os.Stat(filepath.Join(dir, "responses", id+".json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("golden %q được ghi dù không được phép (%v)", id, err)
+		}
 	}
 }
 
@@ -430,4 +478,197 @@ func TestCaptureGolden_SpecialDungSmokeUserTuEnv(t *testing.T) {
 			t.Errorf("thiếu biến mà vẫn gọi mạng: %d request", len(got))
 		}
 	})
+}
+
+// M1: tín hiệu gửi vào PID của script phải tới thẳng python (script `exec
+// python3 -`), nếu không thì bash chết mà python mồ côi vẫn chạy tiếp: gọi
+// NestJS và GHI ĐÈ golden cho tới hết lượt. Đây là ca tương ứng của
+// TestRebuildProductView_BiNgat_VanLogout bên script rebuild.
+func TestCaptureGolden_BiNgat_VanLogout(t *testing.T) {
+	canPythonYAML(t)
+	if testing.Short() {
+		t.Skip("chờ thật 2 giây — bỏ qua ở chế độ -short")
+	}
+	n := taoNestGia(t)
+	n.cho = 2 * time.Second
+	dir := taoGoldenDirTam(t, `
+- id: kin
+  method: GET
+  path: /api/v1/thu/kin
+  auth: golden
+- id: cham
+  method: GET
+  path: /api/v1/thu/cham
+- id: sau
+  method: GET
+  path: /api/v1/thu/sau
+`)
+	cmd := lenhCapture(t, n, dir, "SEED_USER_PASSWORD="+n.matKhau)
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("không chạy được %s: %v", captureGoldenSh, err)
+	}
+	// Đợi NestJS giả nhận mục chậm rồi mới ngắt.
+	han := time.Now().Add(20 * time.Second)
+	for !slices.Contains(n.cacSuKien(), "GET /api/v1/thu/cham") {
+		if time.Now().After(han) {
+			_ = cmd.Process.Kill()
+			t.Fatalf("script không tới mục `cham`; output:\n%s", buf.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("gửi SIGTERM: %v", err)
+	}
+	err := cmd.Wait() // Wait xong thì buf mới đủ
+	out := buf.String()
+	var ee *exec.ExitError
+	code := 0
+	if errors.As(err, &ee) {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatalf("chờ script: %v", err)
+	}
+	if code != 143 {
+		t.Errorf("exit=%d, muốn 143 (128+SIGTERM):\n%s", code, out)
+	}
+	muon := []string{
+		"login user_049900@flashsale.com",
+		"GET /api/v1/thu/kin Bearer " + n.token,
+		"GET /api/v1/thu/cham",
+		"logout",
+	}
+	if got := n.cacSuKien(); !slices.Equal(got, muon) {
+		t.Errorf("NestJS giả nhận %q; muốn login → kin → cham → logout (không có mục `sau`)", got)
+	}
+	// Mục đang dở lúc nhận tín hiệu và mục sau nó KHÔNG được ghi.
+	khongCoGolden(t, dir, "cham", "sau")
+	if _, err := os.Stat(filepath.Join(dir, "responses", "kin.json")); err != nil {
+		t.Errorf("mục chụp xong trước tín hiệu phải còn: %v", err)
+	}
+	khongRo(t, n, out, dir)
+}
+
+// M3(a): phiên bị đá hoặc token hết hạn giữa lượt ⇒ mọi mục `auth` còn lại
+// nhận 401. Chốt §11.6 miễn `auth` cho status 401, tức mục CÓ `auth` không bao
+// giờ hợp lệ ở 401: dừng với lỗi rõ ràng, KHÔNG ghi đè golden 200 bằng 401.
+func TestCaptureGolden_MucAuthNhan401_KhongGhiGolden(t *testing.T) {
+	canPythonYAML(t)
+	n := taoNestGia(t)
+	out, code, dir := chayCapture(t, n, `
+- id: kin
+  method: GET
+  path: /api/v1/thu/kin
+  auth: golden
+- id: kin-401
+  method: GET
+  path: /api/v1/thu/401
+  auth: golden
+- id: sau
+  method: GET
+  path: /api/v1/thu/sau
+`, "SEED_USER_PASSWORD="+n.matKhau)
+	if code != 1 || !strings.Contains(out, "kin-401") || !strings.Contains(out, "401") {
+		t.Fatalf("exit=%d, muốn 1 và báo mục `auth` nhận 401:\n%s", code, out)
+	}
+	if got := n.cacSuKien(); len(got) != 4 || got[3] != "logout" {
+		t.Errorf("NestJS giả nhận %q; muốn login → kin → kin-401 → logout", got)
+	}
+	khongCoGolden(t, dir, "kin-401", "sau")
+	khongRo(t, n, out, dir)
+}
+
+// M3(b), M8: login 201 (PHIÊN ĐÃ TẠO) nhưng thiếu cookie XSRF-TOKEN. CsrfGuard
+// của Nest là double-submit không trạng thái, nên cặp tự sinh cũng logout
+// được — như class Phien của scripts/rebuild-product-view.sh. Thà vậy còn hơn
+// bỏ dở với một phiên sống 7 ngày.
+func TestCaptureGolden_LoginThieuXSRF_TuSinhVanLogout(t *testing.T) {
+	canPythonYAML(t)
+	n := taoNestGia(t)
+	n.khongXSRF = true
+	out, code, dir := chayCapture(t, n, reqsCoAuth, "CHI_MUC=kin", "SEED_USER_PASSWORD="+n.matKhau)
+	if code != 0 || !strings.Contains(out, "CẢNH BÁO") || !strings.Contains(out, "XSRF-TOKEN") {
+		t.Fatalf("exit=%d, muốn 0 và một dòng CẢNH BÁO về XSRF-TOKEN:\n%s", code, out)
+	}
+	if len(n.logouts) != 1 {
+		t.Fatalf("logout được gọi %d lần, muốn đúng 1", len(n.logouts))
+	}
+	lo := n.logouts[0]
+	tu := lo.Get("X-Xsrf-Token")
+	if tu == "" || !strings.Contains(lo.Get("Cookie"), "XSRF-TOKEN="+tu) {
+		t.Errorf("logout thiếu cặp cookie/header XSRF tự sinh: cookie=%q", lo.Get("Cookie"))
+	}
+	khongRo(t, n, out, dir, tu)
+}
+
+// M3(c), M8: login 201 nhưng thân không có data.accessToken — không cứu được
+// phiên (không có token), nhưng phải in CẢNH BÁO "phiên còn trong Redis" thay
+// vì traceback.
+func TestCaptureGolden_LoginThieuAccessToken_CanhBaoKhongTraceback(t *testing.T) {
+	canPythonYAML(t)
+	n := taoNestGia(t)
+	n.thieuToken = true
+	out, code, dir := chayCapture(t, n, reqsCoAuth, "CHI_MUC=kin", "SEED_USER_PASSWORD="+n.matKhau)
+	if code != 1 || !strings.Contains(out, "accessToken") || !strings.Contains(out, "phiên") {
+		t.Fatalf("exit=%d, muốn 1 và báo thiếu data.accessToken:\n%s", code, out)
+	}
+	if strings.Contains(out, "Traceback") {
+		t.Errorf("script ném traceback thay vì báo lỗi:\n%s", out)
+	}
+	if got, muon := n.cacSuKien(), []string{"login user_049900@flashsale.com"}; !slices.Equal(got, muon) {
+		t.Errorf("NestJS giả nhận %q, muốn đúng một lần login", got)
+	}
+	khongCoGolden(t, dir, "kin")
+}
+
+// M0 (phần Python): vòng kiểm trước-khi-gọi-mạng chỉ neo `^Bearer eyJ` trên
+// headers.Authorization, nên chính ba dạng header lát 1b.2 ghi lại (hai dấu
+// cách, scheme thường, tab) và mọi vị trí khác (Cookie, body, note) đều lọt.
+// Quét mẫu JWT ba phần trên cả mục — cùng luật với kiemRoToken của Go.
+func TestCaptureGolden_QuetJWTTrenToanMuc(t *testing.T) {
+	canPythonYAML(t)
+	const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJnaWEiLCJzaWQiOiJnaWEifQ.chu-ky-gia-khong-that"
+	for _, tc := range []struct{ name, muc string }{
+		{"Authorization hai dấu cách", "  headers:\n    Authorization: 'Bearer  " + jwt + "'\n"},
+		{"Authorization scheme thường", "  headers:\n    authorization: 'bearer " + jwt + "'\n"},
+		{"Cookie", "  headers:\n    Cookie: 'refreshToken=" + jwt + "'\n"},
+		{"note", "  note: 'token dùng khi probe: " + jwt + "'\n"},
+	} {
+		t.Run(tc.name+" → exit 2 trước khi gọi mạng", func(t *testing.T) {
+			t.Parallel()
+			n := taoNestGia(t)
+			reqs := "- id: mo\n  method: GET\n  path: /api/v1/thu/mo\n- id: ro\n  method: GET\n  path: /api/v1/thu/ro\n" + tc.muc
+			out, code, _ := chayCapture(t, n, reqs, "SEED_USER_PASSWORD="+n.matKhau)
+			if code != 2 || !strings.Contains(out, "dạng JWT") {
+				t.Fatalf("exit=%d, muốn 2 và báo chuỗi dạng JWT:\n%s", code, out)
+			}
+			if got := n.cacSuKien(); len(got) != 0 {
+				t.Errorf("mục rò token mà vẫn gọi mạng: %d request", len(got))
+			}
+		})
+	}
+}
+
+// T3(b): `auth: ''` xử như KHÔNG khai, đúng luật kiemAuth của Go (Auth ∈ {"",
+// "golden", "golden-thua"}). Trước đây script coi '' là giá trị lạ và exit 2,
+// nên `make test` xanh mà lượt chụp vẫn hỏng.
+func TestCaptureGolden_AuthRong_NhuKhongKhai(t *testing.T) {
+	canPythonYAML(t)
+	n := taoNestGia(t)
+	out, code, dir := chayCapture(t, n, `
+- id: rong
+  method: GET
+  path: /api/v1/thu/mo
+  auth: ''
+`)
+	if code != 0 {
+		t.Fatalf("exit=%d:\n%s", code, out)
+	}
+	if got, muon := n.cacSuKien(), []string{"GET /api/v1/thu/mo"}; !slices.Equal(got, muon) {
+		t.Errorf("NestJS giả nhận %q, muốn %q (không login, không gắn Authorization)", got, muon)
+	}
+	if rec := docGoldenTam(t, dir, "rong"); rec.Request.Auth != "" {
+		t.Errorf("golden rong: auth = %q, muốn rỗng", rec.Request.Auth)
+	}
 }
