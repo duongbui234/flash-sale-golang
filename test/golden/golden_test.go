@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -372,6 +374,51 @@ func TestDocYeuCauChup_RongBaoLoi(t *testing.T) {
 	for _, raw := range []string{"", "# chỉ có comment\n", "[]\n"} {
 		if reqs, err := docYeuCauChup([]byte(raw)); err == nil {
 			t.Errorf("%q: không báo lỗi; đọc được %+v", raw, reqs)
+		}
+	}
+}
+
+// M11: comment của cả hai file khẳng định ba biểu thức tách một phần tử
+// `fixture` là "CÙNG biểu thức" ở bash và Go. Không test nào so văn bản chúng:
+// parity chỉ dựa vào hai bảng ca chép tay (TestTachFixture ở đây và bảng dạng
+// sai của test/integration/dump_fixture_test.go), nên một lần sửa regex ở một
+// file là hai bên lệch nhau mà mọi cổng vẫn xanh.
+//
+// Test này so ĐÚNG VĂN BẢN, và kiểm luôn `export LC_ALL=C` của script: dưới
+// locale UTF-8, `[[ =~ ]]` của bash dùng regcomp của glibc nên dải `[a-z]` đi
+// theo collation (chữ có dấu lọt vào), còn RE2 của Go so theo byte. Cùng văn
+// bản chỉ có nghĩa "cùng luật" khi script chạy ở locale C.
+func TestRegexFixture_KhopVoiDumpFixtureSh(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("không xác định được vị trí package")
+	}
+	sh := filepath.Join(filepath.Dir(file), "..", "..", "scripts", "dump-fixture.sh")
+	raw, err := os.ReadFile(sh)
+	if err != nil {
+		t.Fatalf("đọc %s: %v", sh, err)
+	}
+	src := string(raw)
+
+	if !regexp.MustCompile(`(?m)^export LC_ALL=C$`).MatchString(src) {
+		t.Errorf("%s thiếu dòng `export LC_ALL=C`: dải [a-z] của bash sẽ theo locale, "+
+			"không còn cùng luật với RE2 của Go", sh)
+	}
+	for _, tc := range []struct {
+		ten string         // tên biến trong script
+		re  *regexp.Regexp // biểu thức tương ứng ở đây
+	}{
+		{"MAU", mauFixture},
+		{"MAU_SAP", mauSapFixture},
+		{"MAU_SAP_SAI", mauSapSaiFixture},
+	} {
+		m := regexp.MustCompile(`(?m)^` + tc.ten + `='(.*)'$`).FindStringSubmatch(src)
+		if m == nil {
+			t.Errorf("%s không có dòng %s='…'", sh, tc.ten)
+			continue
+		}
+		if m[1] != tc.re.String() {
+			t.Errorf("biểu thức %s lệch nhau:\n  %s: %s\n  golden.go: %s", tc.ten, sh, m[1], tc.re)
 		}
 	}
 }

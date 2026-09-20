@@ -100,6 +100,11 @@ func TestDumpFixture_TuChoiMucSaiDang(t *testing.T) {
 		{"ORDER BY rỗng", []string{"catalog.shops WHERE true ORDER BY "}, "ORDER BY sai dạng"},
 		{"order by viết thường", []string{"catalog.shops WHERE true order by id"}, "ORDER BY sai dạng"},
 		{"ORDER BY ngay sau WHERE", []string{"catalog.shops WHERE ORDER BY id"}, "ORDER BY sai dạng"},
+		// M11: dưới locale UTF-8, `[a-z]` của bash đi theo collation của glibc
+		// nên chữ có dấu lọt qua, trong khi RE2 của Go so theo byte và từ
+		// chối. Script phải `export LC_ALL=C` để hai bên cùng một luật.
+		{"ORDER BY định danh có dấu", []string{"catalog.a WHERE x = 1 ORDER BY é"}, "ORDER BY sai dạng"},
+		{"tên bảng có dấu", []string{"catalog.é"}, "sai dạng"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ra, code := chayDumpFixture(t, env, append([]string{out}, tc.muc...)...)

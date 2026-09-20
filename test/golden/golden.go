@@ -48,7 +48,8 @@ type Request struct {
 	// "<schema.bảng>" (nguyên bảng), "<schema.bảng> WHERE <điều kiện>" (chỉ
 	// các dòng thoả điều kiện, sắp theo khoá chính) hoặc "<schema.bảng> WHERE
 	// <điều kiện> ORDER BY <định danh>[, <định danh>…]" (sắp theo danh sách
-	// đó, vd "status, ctid") — luật ở kiemFixture. Khác rỗng ⇒
+	// đó, vd "status, ctid", rồi KHOÁ CHÍNH NỐI SAU làm tie-break — xem mục
+	// "Dạng ORDER BY" của scripts/dump-fixture.sh) — luật ở kiemFixture. Khác rỗng ⇒
 	// capture-golden.sh đã dump đúng dữ liệu này CÙNG LƯỢT chụp, vào
 	// fixtures/<id>.sql; golden chỉ so được trên DB trắng + fixture đó
 	// (cmd/api/golden_fixture_test.go), không trên DB của một Go đang chạy.

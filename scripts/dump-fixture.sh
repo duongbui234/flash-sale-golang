@@ -16,8 +16,9 @@
 #     được). <điều kiện> là SQL của mệnh đề WHERE, trên một dòng, không có
 #     ";" (mỗi mục đúng một câu SELECT). Dòng sắp theo khoá chính.
 #   "<schema.bảng> WHERE <điều kiện> ORDER BY <định danh>[, <định danh>…]" :
-#     như trên, nhưng dòng sắp theo ĐÚNG danh sách đó thay cho khoá chính
-#     (lát 1b.2). Định danh dạng [a-z_][a-z0-9_]* — tên cột, hoặc cột hệ thống
+#     như trên, nhưng dòng sắp theo ĐÚNG danh sách đó, rồi KHOÁ CHÍNH NỐI SAU
+#     làm tie-break (lát 1b.2) — xem "Dạng ORDER BY" dưới. Bảng không có khoá
+#     chính thì chỉ danh sách đó. Định danh dạng [a-z_][a-z0-9_]* — tên cột, hoặc cột hệ thống
 #     ctid (thứ tự vật lý); cách nhau bằng ", "; không ASC/DESC, không biểu thức.
 #     Dùng khi route trả dòng KHÔNG ORDER BY (detail: skus), nên thứ tự chèn
 #     trong DB fixture phải trùng thứ tự Nest đã trả — xem "Dạng ORDER BY" dưới.
@@ -80,6 +81,14 @@
 #     hai lần chụp dù data không đổi.
 #   -- Dumped from/by ... version : bản minor của Postgres, không phải data.
 set -euo pipefail
+
+# `[[ =~ ]]` của bash dùng regcomp của glibc, nên dải `[a-z]` của ba biểu thức
+# dưới đây đi theo collation của locale: dưới en_US.UTF-8, "catalog.é" hay
+# "ORDER BY é" LỌT, trong khi RE2 của Go (tachFixture) so theo byte và từ chối.
+# Locale C làm hai bên cùng một luật — đó là điều comment của cả hai file
+# khẳng định, và test/golden/golden_test.go (TestRegexFixture_KhopVoiDumpFixtureSh)
+# khoá. psql chạy trong container nên không bị ảnh hưởng.
+export LC_ALL=C
 
 if [ "$#" -lt 2 ]; then
   echo "dùng: $0 <file-ra> <schema.bảng>|\"<schema.bảng> WHERE <điều kiện>[ ORDER BY <định danh>[, <định danh>…]]\"..." >&2
