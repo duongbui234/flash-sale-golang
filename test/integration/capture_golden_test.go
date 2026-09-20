@@ -650,9 +650,9 @@ func TestCaptureGolden_QuetJWTTrenToanMuc(t *testing.T) {
 	}
 }
 
-// T3(b): `auth: ''` xử như KHÔNG khai, đúng luật kiemAuth của Go (Auth ∈ {"",
-// "golden", "golden-thua"}). Trước đây script coi '' là giá trị lạ và exit 2,
-// nên `make test` xanh mà lượt chụp vẫn hỏng.
+// T3(b): mục khai `auth` bằng CHUỖI RỖNG xử như không khai, đúng luật kiemAuth
+// của Go (Auth ∈ {"", "golden", "golden-thua"}). Trước đây script coi chuỗi
+// rỗng là giá trị lạ và exit 2, nên `make test` xanh mà lượt chụp vẫn hỏng.
 func TestCaptureGolden_AuthRong_NhuKhongKhai(t *testing.T) {
 	canPythonYAML(t)
 	n := taoNestGia(t)
