@@ -209,6 +209,11 @@ ON CONFLICT DO NOTHING;
 -- 208 deleted=2, status=1 → 200 (`=== 1` nguyên văn, không phải `!== 0`).
 -- Không chèn search_vector (cột GENERATED). Danh sách cột theo đúng thứ tự
 -- INSERT của ProductViewService.rebuild.
+-- PHÉP ĐỐI CHIẾU với SQL rebuild của Nest (buildProductViewSelectSQL) chỉ chạy
+-- BẰNG TAY lúc soạn plan và lúc review, không có test thường trực: test seed
+-- chỉ khoá đúng các giá trị viết dưới đây. Nest đổi buildProductViewSelectSQL
+-- thì phải đối chiếu lại ba dòng này (chạy câu của Nest trên dev, bỏ điều kiện
+-- `p.deleted = 0`, so từng cột) và sửa cả ở đây lẫn ở test seed.
 INSERT INTO catalog.product_view (id, name, status, deleted, shop_id, shop_name, category_id, min_price, max_price, total_stock, sku_count, avg_rating, review_count, is_flash_sale, flash_sale_price, flash_sale_stock, slug, description, sold_count, thumbnail_url, sku_attributes, category_path, created_at, updated_at, viewed_at) VALUES
   ('5b1b0000-0000-7000-8000-000000000201', 'Seed 1b sản phẩm đã xoá',          1, 1, '5b1b0000-0000-7000-8000-000000000104', 'Seed 1b Có Logo Store', '5b1b0000-0000-7000-8000-000000000401', NULL, NULL, 0, 0, NULL, 0, false, NULL, NULL, 'seed-1b-san-pham-da-xoa-000000000201',          'Sản phẩm seed lát 1b: deleted=1.',                        0, 'https://picsum.photos/seed/5b1b-2011/600/600', NULL, '{5b1b0000-0000-7000-8000-000000000401}', '2026-09-19 09:00:00.201', '2026-09-19 09:30:00.201', '2026-09-19 09:30:00.201'),
   ('5b1b0000-0000-7000-8000-000000000207', 'Seed 1b sản phẩm đã xoá còn view', 1, 0, '5b1b0000-0000-7000-8000-000000000104', 'Seed 1b Có Logo Store', '5b1b0000-0000-7000-8000-000000000401', NULL, NULL, 0, 0, NULL, 0, false, NULL, NULL, 'seed-1b-san-pham-da-xoa-con-view-000000000207', 'Sản phẩm seed lát 1b: product deleted=1, view còn sống.', 0, NULL,                                           NULL, '{5b1b0000-0000-7000-8000-000000000401}', '2026-09-19 09:00:00.207', '2026-09-19 09:30:00.207', '2026-09-19 09:00:00.207'),
