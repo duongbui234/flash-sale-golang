@@ -108,6 +108,11 @@ jobs:
       # SP1 §10.1) replay router THẬT trên DB trắng + fixture, Redis thật.
       # KHÔNG ./...: test/contract t.Fatal khi thiếu GO_UPSTREAM (cần server
       # Go đang chạy), job này không dựng — và spike/ giờ là module riêng.
+      # test/integration/capture_golden_test.go chạy scripts/capture-golden.sh
+      # thật (bash + python3 + PyYAML) với một NestJS giả. Thiếu PyYAML thì
+      # test đó Fatal ở make test-int (ở job unit nó tự Skip vì -short).
+      - name: PyYAML cho scripts/capture-golden.sh
+        run: python3 -c 'import yaml' || sudo apt-get install -y python3-yaml
       - name: make test-int (./internal/... ./cmd/... ./test/integration/...)
         run: make test-int
         env:
