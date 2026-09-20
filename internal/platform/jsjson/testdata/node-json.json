@@ -1,0 +1,869 @@
+{
+  "nguon": "scripts/probe/p-jsjson.mjs — JSON.stringify(JSON.parse(vao)) của Node THẬT; KHÔNG sửa tay",
+  "ca": [
+    {
+      "ten": "key-so-nguyen-len-truoc",
+      "vao": "{\"a\":\"x\",\"10\":\"y\",\"Size\":\"M\"}",
+      "ra": "{\"10\":\"y\",\"a\":\"x\",\"Size\":\"M\"}",
+      "loi": false
+    },
+    {
+      "ten": "key-so-nguyen-tang-dan",
+      "vao": "{\"10\":1,\"2\":2,\"0\":3,\"b\":4,\"1\":5}",
+      "ra": "{\"0\":3,\"1\":5,\"2\":2,\"10\":1,\"b\":4}",
+      "loi": false
+    },
+    {
+      "ten": "key-01-khong-phai-chi-so",
+      "vao": "{\"b\":1,\"01\":2,\"1\":3}",
+      "ra": "{\"1\":3,\"b\":1,\"01\":2}",
+      "loi": false
+    },
+    {
+      "ten": "key-am-khong-phai-chi-so",
+      "vao": "{\"b\":1,\"-1\":2,\"1\":3}",
+      "ra": "{\"1\":3,\"b\":1,\"-1\":2}",
+      "loi": false
+    },
+    {
+      "ten": "key-4294967294-la-chi-so",
+      "vao": "{\"b\":1,\"4294967294\":2,\"5\":3}",
+      "ra": "{\"5\":3,\"4294967294\":2,\"b\":1}",
+      "loi": false
+    },
+    {
+      "ten": "key-4294967295-khong-phai-chi-so",
+      "vao": "{\"b\":1,\"4294967295\":2,\"5\":3}",
+      "ra": "{\"5\":3,\"b\":1,\"4294967295\":2}",
+      "loi": false
+    },
+    {
+      "ten": "key-4294967296-khong-phai-chi-so",
+      "vao": "{\"b\":1,\"4294967296\":2,\"9007199254740991\":3,\"5\":4}",
+      "ra": "{\"5\":4,\"b\":1,\"4294967296\":2,\"9007199254740991\":3}",
+      "loi": false
+    },
+    {
+      "ten": "key-dang-so-khac",
+      "vao": "{\"z\":0,\"1.5\":1,\"1e3\":2,\" 1\":3,\"1 \":4,\"+1\":5,\"00\":6,\"\":7,\"٣\":8}",
+      "ra": "{\"z\":0,\"1.5\":1,\"1e3\":2,\" 1\":3,\"1 \":4,\"+1\":5,\"00\":6,\"\":7,\"٣\":8}",
+      "loi": false
+    },
+    {
+      "ten": "key-trung-gia-tri-sau-thang",
+      "vao": "{\"a\":1,\"b\":2,\"a\":3}",
+      "ra": "{\"a\":3,\"b\":2}",
+      "loi": false
+    },
+    {
+      "ten": "key-trung-chi-so",
+      "vao": "{\"a\":1,\"2\":2,\"a\":3,\"2\":4,\"1\":5}",
+      "ra": "{\"1\":5,\"2\":4,\"a\":3}",
+      "loi": false
+    },
+    {
+      "ten": "key-trung-qua-escape",
+      "vao": "{\"\\u0061\":1,\"b\":2,\"a\":{\"x\":1.0}}",
+      "ra": "{\"a\":{\"x\":1},\"b\":2}",
+      "loi": false
+    },
+    {
+      "ten": "key-proto",
+      "vao": "{\"__proto__\":1,\"constructor\":2,\"toString\":3}",
+      "ra": "{\"__proto__\":1,\"constructor\":2,\"toString\":3}",
+      "loi": false
+    },
+    {
+      "ten": "key-can-escape",
+      "vao": "{\"a\\\"b\":1,\"c\\\\d\":2,\"e\\nf\":3,\"<k>&\":4}",
+      "ra": "{\"a\\\"b\":1,\"c\\\\d\":2,\"e\\nf\":3,\"<k>&\":4}",
+      "loi": false
+    },
+    {
+      "ten": "thu-tu-pg-jsonb-that",
+      "vao": "{\"Size\": \"S\", \"Màu sắc\": \"Đỏ\", \"Chất liệu\": \"Silk\"}",
+      "ra": "{\"Size\":\"S\",\"Màu sắc\":\"Đỏ\",\"Chất liệu\":\"Silk\"}",
+      "loi": false
+    },
+    {
+      "ten": "seed-sp1b-305",
+      "vao": "{\"Size\": \"M\", \"10000\": \"x\", \"he_so\": 1.0}",
+      "ra": "{\"10000\":\"x\",\"Size\":\"M\",\"he_so\":1}",
+      "loi": false
+    },
+    {
+      "ten": "long-nhau",
+      "vao": "{\"b\":{\"2\":[{\"10\":1.0,\"a\":[]}],\"1\":{}},\"3\":[[1.50,{\"9\":null,\"x\":true}],false]}",
+      "ra": "{\"3\":[[1.5,{\"9\":null,\"x\":true}],false],\"b\":{\"1\":{},\"2\":[{\"10\":1,\"a\":[]}]}}",
+      "loi": false
+    },
+    {
+      "ten": "so-1.0",
+      "vao": "1.0",
+      "ra": "1",
+      "loi": false
+    },
+    {
+      "ten": "so-1e21",
+      "vao": "1e21",
+      "ra": "1e+21",
+      "loi": false
+    },
+    {
+      "ten": "so-1e21-dang-pg",
+      "vao": "1000000000000000000000",
+      "ra": "1e+21",
+      "loi": false
+    },
+    {
+      "ten": "so-1e20",
+      "vao": "1e20",
+      "ra": "100000000000000000000",
+      "loi": false
+    },
+    {
+      "ten": "so-ngay-duoi-1e21",
+      "vao": "999999999999999900000",
+      "ra": "999999999999999900000",
+      "loi": false
+    },
+    {
+      "ten": "so-lam-tron-len-1e21",
+      "vao": "999999999999999999999",
+      "ra": "1e+21",
+      "loi": false
+    },
+    {
+      "ten": "so-1e-7",
+      "vao": "1e-7",
+      "ra": "1e-7",
+      "loi": false
+    },
+    {
+      "ten": "so-1e-7-dang-pg",
+      "vao": "0.0000001",
+      "ra": "1e-7",
+      "loi": false
+    },
+    {
+      "ten": "so-1e-6",
+      "vao": "0.000001",
+      "ra": "0.000001",
+      "loi": false
+    },
+    {
+      "ten": "so-1.5e-7",
+      "vao": "1.5e-7",
+      "ra": "1.5e-7",
+      "loi": false
+    },
+    {
+      "ten": "so-0.000001234",
+      "vao": "0.000001234",
+      "ra": "0.000001234",
+      "loi": false
+    },
+    {
+      "ten": "so-17-chu-so",
+      "vao": "123456789012345680000",
+      "ra": "123456789012345680000",
+      "loi": false
+    },
+    {
+      "ten": "so-20-chu-so-mat-chinh-xac",
+      "vao": "12345678901234567890",
+      "ra": "12345678901234567000",
+      "loi": false
+    },
+    {
+      "ten": "so-2-mu-53-cong-1",
+      "vao": "9007199254740993",
+      "ra": "9007199254740992",
+      "loi": false
+    },
+    {
+      "ten": "so-am-0",
+      "vao": "-0",
+      "ra": "0",
+      "loi": false
+    },
+    {
+      "ten": "so-am-0.0",
+      "vao": "-0.0",
+      "ra": "0",
+      "loi": false
+    },
+    {
+      "ten": "so-am-nho-ve-0",
+      "vao": "-1e-400",
+      "ra": "0",
+      "loi": false
+    },
+    {
+      "ten": "so-tran-duong",
+      "vao": "1e400",
+      "ra": "null",
+      "loi": false
+    },
+    {
+      "ten": "so-tran-am",
+      "vao": "-1e400",
+      "ra": "null",
+      "loi": false
+    },
+    {
+      "ten": "so-0.1",
+      "vao": "0.1",
+      "ra": "0.1",
+      "loi": false
+    },
+    {
+      "ten": "so-0.30000000000000004",
+      "vao": "0.30000000000000004",
+      "ra": "0.30000000000000004",
+      "loi": false
+    },
+    {
+      "ten": "so-2.50",
+      "vao": "2.50",
+      "ra": "2.5",
+      "loi": false
+    },
+    {
+      "ten": "so-199000.0000",
+      "vao": "199000.0000",
+      "ra": "199000",
+      "loi": false
+    },
+    {
+      "ten": "so-E-hoa-dau-cong",
+      "vao": "1E+2",
+      "ra": "100",
+      "loi": false
+    },
+    {
+      "ten": "so-1e23",
+      "vao": "1e23",
+      "ra": "1e+23",
+      "loi": false
+    },
+    {
+      "ten": "so-1.2e21",
+      "vao": "1.2e21",
+      "ra": "1.2e+21",
+      "loi": false
+    },
+    {
+      "ten": "so-nho-nhat",
+      "vao": "5e-324",
+      "ra": "5e-324",
+      "loi": false
+    },
+    {
+      "ten": "so-lon-nhat",
+      "vao": "1.7976931348623157e308",
+      "ra": "1.7976931348623157e+308",
+      "loi": false
+    },
+    {
+      "ten": "so-am-thap-phan",
+      "vao": "-123.456",
+      "ra": "-123.456",
+      "loi": false
+    },
+    {
+      "ten": "so-am-mu",
+      "vao": "-2.5e-10",
+      "ra": "-2.5e-10",
+      "loi": false
+    },
+    {
+      "ten": "so-4.35",
+      "vao": "4.35",
+      "ra": "4.35",
+      "loi": false
+    },
+    {
+      "ten": "so-0",
+      "vao": "0",
+      "ra": "0",
+      "loi": false
+    },
+    {
+      "ten": "so-0e5",
+      "vao": "0e5",
+      "ra": "0",
+      "loi": false
+    },
+    {
+      "ten": "so-100",
+      "vao": "100",
+      "ra": "100",
+      "loi": false
+    },
+    {
+      "ten": "so-trong-mang",
+      "vao": "[1.0,1e21,1e-7,123456789012345680000,-0,2.50]",
+      "ra": "[1,1e+21,1e-7,123456789012345680000,0,2.5]",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-html",
+      "vao": "\"<b>&</b> 'x'\"",
+      "ra": "\"<b>&</b> 'x'\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-tieng-viet",
+      "vao": "\"Màu sắc: Đỏ — tiếng Việt\"",
+      "ra": "\"Màu sắc: Đỏ — tiếng Việt\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-u2028-u2029-escape",
+      "vao": "\"a\\u2028b\\u2029c\"",
+      "ra": "\"a b c\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-u2028-u2029-tho",
+      "vao": "\"a b c\"",
+      "ra": "\"a b c\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-escape-thua",
+      "vao": "\"\\u0041\\/\\u00e9\\u007f\"",
+      "ra": "\"A/é\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-dieu-khien",
+      "vao": "\"\\u0000\\u0001\\u001f\\b\\f\\n\\r\\t\\\"\\\\\"",
+      "ra": "\"\\u0000\\u0001\\u001f\\b\\f\\n\\r\\t\\\"\\\\\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-so-1.0-giu-nguyen",
+      "vao": "\"1.0\"",
+      "ra": "\"1.0\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-cap-surrogate",
+      "vao": "\"\\ud83d\\ude00\"",
+      "ra": "\"😀\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-cap-surrogate-HOA",
+      "vao": "\"\\uD83D\\uDE00\"",
+      "ra": "\"😀\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-emoji-tho",
+      "vao": "\"😀\"",
+      "ra": "\"😀\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-surrogate-cao-le",
+      "vao": "\"a\\ud800b\"",
+      "ra": "\"a\\ud800b\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-surrogate-thap-le",
+      "vao": "\"\\udc00x\"",
+      "ra": "\"\\udc00x\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-surrogate-nguoc",
+      "vao": "\"\\ude00\\ud83d\"",
+      "ra": "\"\\ude00\\ud83d\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-surrogate-cao-cuoi",
+      "vao": "\"\\uDBFF\"",
+      "ra": "\"\\udbff\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-surrogate-cao-roi-cap",
+      "vao": "\"\\ud83d\\ud83d\\ude00\"",
+      "ra": "\"\\ud83d😀\"",
+      "loi": false
+    },
+    {
+      "ten": "chuoi-rong",
+      "vao": "\"\"",
+      "ra": "\"\"",
+      "loi": false
+    },
+    {
+      "ten": "mang-rong",
+      "vao": "[]",
+      "ra": "[]",
+      "loi": false
+    },
+    {
+      "ten": "object-rong",
+      "vao": "{}",
+      "ra": "{}",
+      "loi": false
+    },
+    {
+      "ten": "mang-lan-kieu",
+      "vao": "[null,true,false,\"x\",1,{\"a\":[]},[[]]]",
+      "ra": "[null,true,false,\"x\",1,{\"a\":[]},[[]]]",
+      "loi": false
+    },
+    {
+      "ten": "khoang-trang",
+      "vao": " \t\r\n{ \"x\" : [ 1 , 2 ] , \"y\" : { } , \"z\" : null } \n",
+      "ra": "{\"x\":[1,2],\"y\":{},\"z\":null}",
+      "loi": false
+    },
+    {
+      "ten": "null",
+      "vao": "null",
+      "ra": "null",
+      "loi": false
+    },
+    {
+      "ten": "true",
+      "vao": "true",
+      "ra": "true",
+      "loi": false
+    },
+    {
+      "ten": "loi-rong",
+      "vao": "",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-chi-khoang-trang",
+      "vao": "  ",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-thua-sau-gia-tri",
+      "vao": "1 2",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-phay-cuoi-mang",
+      "vao": "[1,]",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-phay-cuoi-object",
+      "vao": "{\"a\":1,}",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-thieu-phay",
+      "vao": "[1 2]",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-thieu-hai-cham",
+      "vao": "{\"a\" 1}",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-key-khong-ngoac",
+      "vao": "{a:1}",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-nhay-don",
+      "vao": "{'a':1}",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-so-0-dung-dau",
+      "vao": "01",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-so-thieu-phan-le",
+      "vao": "1.",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-so-thieu-phan-nguyen",
+      "vao": ".5",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-so-thieu-mu",
+      "vao": "1e",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-so-dau-cong",
+      "vao": "+1",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-so-hex",
+      "vao": "0x10",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-NaN",
+      "vao": "NaN",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-Infinity",
+      "vao": "Infinity",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-literal-cut",
+      "vao": "nul",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-literal-HOA",
+      "vao": "True",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-chuoi-chua-dong",
+      "vao": "\"abc",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-chuoi-xuong-dong-tho",
+      "vao": "\"a\nb\"",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-chuoi-tab-tho",
+      "vao": "\"a\tb\"",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-escape-la",
+      "vao": "\"\\x41\"",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-escape-u-cut",
+      "vao": "\"\\u12\"",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-escape-u-khong-hex",
+      "vao": "\"\\u12g4\"",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-mang-chua-dong",
+      "vao": "[1",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-object-chua-dong",
+      "vao": "{\"a\":1",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-dong-thua",
+      "vao": "[]]",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-bom",
+      "vao": "﻿1",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-nbsp",
+      "vao": " 1",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "loi-comment",
+      "vao": "1 // x",
+      "ra": null,
+      "loi": true
+    },
+    {
+      "ten": "so-ngau-nhien-00",
+      "vao": "4.6431083639618005e-19",
+      "ra": "4.643108363961801e-19",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-01",
+      "vao": "3.6663319049403070e+15",
+      "ra": "3666331904940307",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-02",
+      "vao": "2.5457775846589357e+5",
+      "ra": "254577.75846589357",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-03",
+      "vao": "-9.2235386152751742e+27",
+      "ra": "-9.223538615275174e+27",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-04",
+      "vao": "1.0325193095486611e+13",
+      "ra": "10325193095486.611",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-05",
+      "vao": "6.0919970739632844e-12",
+      "ra": "6.0919970739632844e-12",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-06",
+      "vao": "3.0920930264983328e+16",
+      "ra": "30920930264983330",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-07",
+      "vao": "-6.2723317886702722e-5",
+      "ra": "-0.00006272331788670272",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-08",
+      "vao": "8.6408993767108767e-24",
+      "ra": "8.640899376710877e-24",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-09",
+      "vao": "4.7606766531243921e+20",
+      "ra": "476067665312439200000",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-10",
+      "vao": "2.7583908450324090e+13",
+      "ra": "27583908450324.09",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-11",
+      "vao": "-4.1512349904514844e-24",
+      "ra": "-4.1512349904514844e-24",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-12",
+      "vao": "7.3972291543614112e+19",
+      "ra": "73972291543614110000",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-13",
+      "vao": "2.3276610076427461e-9",
+      "ra": "2.327661007642746e-9",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-14",
+      "vao": "4.7106454188469797e+13",
+      "ra": "47106454188469.8",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-15",
+      "vao": "-5.1567148095928133e+6",
+      "ra": "-5156714.809592813",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-16",
+      "vao": "1.5388731730636209e+14",
+      "ra": "153887317306362.1",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-17",
+      "vao": "2.1103384336456654e-21",
+      "ra": "2.1103384336456654e-21",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-18",
+      "vao": "7.9881259568501269e-4",
+      "ra": "0.0007988125956850127",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-19",
+      "vao": "-3.5909331780858338e-16",
+      "ra": "-3.590933178085834e-16",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-20",
+      "vao": "3.9818801979999994e-3",
+      "ra": "0.003981880197999999",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-21",
+      "vao": "3.2316888105124235e+2",
+      "ra": "323.16888105124235",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-22",
+      "vao": "9.2277006974909450e-29",
+      "ra": "9.227700697490945e-29",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-23",
+      "vao": "-3.9018230545334516e+13",
+      "ra": "-39018230545334.516",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-24",
+      "vao": "1.7860100844409318e+15",
+      "ra": "1786010084440931.8",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-25",
+      "vao": "9.3780350657179956e-1",
+      "ra": "0.9378035065717996",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-26",
+      "vao": "3.4125551704782993e+7",
+      "ra": "34125551.70478299",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-27",
+      "vao": "-5.9608594202436504e-21",
+      "ra": "-5.9608594202436504e-21",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-28",
+      "vao": "6.6363621957134453e-2",
+      "ra": "0.06636362195713445",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-29",
+      "vao": "1.5304274521768094e+13",
+      "ra": "15304274521768.094",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-30",
+      "vao": "3.1921995209995654e-19",
+      "ra": "3.1921995209995654e-19",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-31",
+      "vao": "-7.9629005878232412e-7",
+      "ra": "-7.962900587823241e-7",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-32",
+      "vao": "8.5134803836699575e+6",
+      "ra": "8513480.383669958",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-33",
+      "vao": "7.2790356380864972e+28",
+      "ra": "7.279035638086497e+28",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-34",
+      "vao": "8.5706398964393886e-6",
+      "ra": "0.000008570639896439389",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-35",
+      "vao": "-7.6824748222716150e+18",
+      "ra": "-7682474822271615000",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-36",
+      "vao": "3.9738095316570251e+11",
+      "ra": "397380953165.7025",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-37",
+      "vao": "5.5799236092716460e+15",
+      "ra": "5579923609271646",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-38",
+      "vao": "5.0095888955984268e-27",
+      "ra": "5.009588895598427e-27",
+      "loi": false
+    },
+    {
+      "ten": "so-ngau-nhien-39",
+      "vao": "-3.0708872745744887e-13",
+      "ra": "-3.0708872745744887e-13",
+      "loi": false
+    }
+  ]
+}
