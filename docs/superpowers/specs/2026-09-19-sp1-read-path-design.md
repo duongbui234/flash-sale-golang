@@ -586,7 +586,7 @@ Nếu giữ nguyên dữ liệu này, phiên shadow sẽ ra "0 diff" mà không 
 - Mọi user seed dùng chung một mật khẩu (KS1b, cùng một hash bcrypt). Mật khẩu đọc từ env `SEED_USER_PASSWORD`, mặc định lấy `SMOKE_USER_PASSWORD`. **Không hard-code.** Tiện thể sửa `capture-golden.sh`, vốn đang hard-code tài khoản smoke.
 - Luồng: `POST /auth/login`, tự refresh trước khi access token hết hạn (900 giây), `POST /auth/logout` cuối phiên.
 - Tác dụng phụ đã biết:
-  - mỗi lần login tạo một phiên Redis 7 ngày và một dòng `platform.audit_logs`;
+  - mỗi lần login tạo một phiên Redis 7 ngày và một dòng `platform.audit_logs` (`user.login.success`); logout xoá phiên và ghi thêm một dòng `user.logout` (đo thật khi soạn plan 1b.2: mỗi vòng login + logout là hai dòng, không còn phiên nào);
   - mỗi user tối đa 5 phiên, phiên cũ nhất bị đá.
 
   Dùng dải tài khoản riêng để không đá phiên của người hay công cụ khác.
