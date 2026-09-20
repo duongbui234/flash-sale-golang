@@ -72,13 +72,29 @@ func (v *Verifier) parseAccessToken(raw string) (*User, error) {
 	return &User{ID: c.Subject, Role: c.Role, SID: c.SID}, nil
 }
 
-// bearerToken trích token từ header Authorization, khớp
-// extractTokenFromHeader (jwt-auth.guard.ts:84-87): chỉ chấp nhận scheme
-// "Bearer" chính xác (case-sensitive, giống split(' ') phía NestJS).
+// bearerToken trích token từ header Authorization, port NGUYÊN VĂN
+// extractTokenFromHeader của Nest (jwt-auth.guard.ts:84-87):
+//
+//	const [type, token] = request.headers.authorization?.split(' ') ?? [];
+//	return type === 'Bearer' ? token : undefined;
+//
+// Tách bằng ĐÚNG MỘT dấu cách; phần tử [0] phải đúng "Bearer" (phân biệt hoa
+// thường); token là phần tử [1], có thể rỗng; phần tử [2:] bị bỏ qua. Trả ""
+// nghĩa là "không có token" ⇒ Middleware() trả 401 "Token không tồn tại" (Nest
+// kiểm `!token`, nên undefined và "" như nhau). KS1b đã probe Nest thật (mảng
+// detail §3.1, mảng golden JWT §2.1):
+//
+//	"Bearer x thua"                                 ⇒ "x" (Nest nhận token)
+//	"Bearer  x" (hai dấu cách), "Bearer", "Bearer " ⇒ ""
+//	"bearer x", "Bearer\tx"                         ⇒ ""
+//
+// Bản SP0 dùng strings.CutPrefix(h, "Bearer ") nên lệch Nest ở hai ca: phần
+// thừa và hai dấu cách đều ra "Token không hợp lệ". Hợp đồng HTTP đóng băng
+// nên sửa theo Nest (spec SP1 §11.B). Có hiệu lực cho MỌI route Protected().
 func bearerToken(r *http.Request) string {
-	h := r.Header.Get("Authorization")
-	if after, found := strings.CutPrefix(h, "Bearer "); found {
-		return after
+	parts := strings.Split(r.Header.Get("Authorization"), " ")
+	if len(parts) < 2 || parts[0] != "Bearer" {
+		return ""
 	}
-	return ""
+	return parts[1]
 }

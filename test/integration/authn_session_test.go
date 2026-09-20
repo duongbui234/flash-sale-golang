@@ -209,6 +209,80 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 	})
 }
 
+// TestAuthnMiddleware_BearerTheoSplitCuaNest khoá cách Middleware() tách
+// header Authorization theo đúng extractTokenFromHeader của Nest
+// (jwt-auth.guard.ts:84-87: split(' '), phần tử [0] === 'Bearer', token là
+// phần tử [1]) — với PHIÊN THẬT trong Redis, nên ca "qua" đi tới tận handler.
+// KS1b đã probe Nest (mảng detail §3.1, mảng golden JWT §2.1):
+//   - "Bearer <tok> thua": Nest nhận token (bỏ phần tử [2:]);
+//   - "Bearer␠␠<tok>", "bearer <tok>", "Bearer\t<tok>": 401 "Token không tồn
+//     tại" dù token hợp lệ và phiên còn.
+func TestAuthnMiddleware_BearerTheoSplitCuaNest(t *testing.T) {
+	cfg := newConfig(t)
+	rdb := newRedis(t)
+	ctx := context.Background()
+	v := authn.NewVerifier(cfg, rdb)
+
+	sid := "go-authn-int-test-sid-" + randSuffix(t) + "-split"
+	key := appredis.Keys.Session(sid)
+	if err := rdb.Set(ctx, key, "1", time.Minute).Err(); err != nil {
+		t.Fatalf("setup session key: %v", err)
+	}
+	t.Cleanup(func() { _ = rdb.Del(context.Background(), key).Err() })
+	token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+
+	call := func(header string) (*httptest.ResponseRecorder, *authn.User) {
+		var user *authn.User
+		h := v.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			user, _ = authn.UserFrom(r.Context())
+			w.WriteHeader(http.StatusOK)
+		}))
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.Header.Set("Authorization", header)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec, user
+	}
+
+	for _, tc := range []struct{ name, header string }{
+		{"dạng chuẩn", "Bearer " + token},
+		{"phần thừa sau token", "Bearer " + token + " thua"},
+	} {
+		t.Run(tc.name+" -> tới handler", func(t *testing.T) {
+			rec, user := call(tc.header)
+			if rec.Code != http.StatusOK || user == nil {
+				t.Fatalf("status = %d, user = %+v; muốn 200 và handler thấy user", rec.Code, user)
+			}
+			if user.ID != "u-test" || user.SID != sid {
+				t.Errorf("user = %+v, muốn ID=u-test SID=%s", user, sid)
+			}
+		})
+	}
+
+	for _, tc := range []struct{ name, header string }{
+		{"hai dấu cách", "Bearer  " + token},
+		{"scheme chữ thường", "bearer " + token},
+		{"tab thay dấu cách", "Bearer\t" + token},
+	} {
+		t.Run(tc.name+" -> 401 Token không tồn tại", func(t *testing.T) {
+			rec, user := call(tc.header)
+			if rec.Code != http.StatusUnauthorized || user != nil {
+				t.Fatalf("status = %d, user = %+v; muốn 401 và không gọi handler", rec.Code, user)
+			}
+			var env struct {
+				Msg string `json:"msg"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatalf("parse envelope lỗi: %v; body=%s", err, rec.Body.String())
+			}
+			// Chuỗi đọc từ golden cart-401-no-token (Nest, không Authorization).
+			if want := goldenMsg(t, "cart-401-no-token"); env.Msg != want {
+				t.Errorf("msg = %q, muốn %q", env.Msg, want)
+			}
+		})
+	}
+}
+
 // goldenMsg đọc nguyên văn chuỗi `msg` từ một response NestJS ĐÃ CHỤP, thay
 // vì gõ lại bằng tay ở đây.
 //
