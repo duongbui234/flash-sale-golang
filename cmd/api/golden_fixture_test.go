@@ -475,9 +475,9 @@ func routeCuaGolden(routes chi.Routes, r golden.Request) (string, error) {
 // fixture, trỏ vào route KHÔNG thuộc public, có status ngoài {400, 401}, mà
 // không khai `auth`.
 //   - 401: chính là ca thiếu hay hỏng token, không được gắn token.
-//   - 400: ruling khi soạn plan 1b.2 — spec ghi "khác 401", nhưng DoD §11.B đòi
-//     golden "%FF → 400 TRƯỚC auth", tức không token; DecodeSegments trả 400
-//     trước mọi guard nên token không đổi được kết quả.
+//   - 400: S24 / spec §11.6 ghi "status ngoài {400, 401}… Status 400 được miễn
+//     (S24)". DoD §11.B đòi golden "%FF → 400 TRƯỚC auth", tức không token;
+//     DecodeSegments trả 400 trước mọi guard nên token không đổi được kết quả.
 //   - Không route nào khớp: 404 của router, không qua guard nào.
 //
 // Golden không kèm fixture không bị ràng: chúng không được replay ở đây.
