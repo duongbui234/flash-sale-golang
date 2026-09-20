@@ -27,10 +27,10 @@
 #            golden trên DB trắng + fixture đó, và đỏ nếu mục khai fixture mà
 #            chưa có golden. Phần tử sai dạng làm `make test` đỏ.
 #            Dạng thứ ba (lát 1b.2): "<schema.bảng> WHERE <điều kiện> ORDER BY
-#            <định danh>[, <định danh>…]" sắp dòng theo danh sách đó thay cho
-#            khoá chính (định danh [a-z_][a-z0-9_]*, kể cả ctid; cách nhau
-#            bằng ", "; không ASC/DESC). Dùng khi route trả dòng KHÔNG ORDER
-#            BY (detail: skus), vd "... ORDER BY status, ctid".
+#            <định danh>[, <định danh>…]" sắp dòng theo danh sách đó, rồi
+#            KHOÁ CHÍNH NỐI SAU làm tie-break (định danh [a-z_][a-z0-9_]*, kể
+#            cả ctid; cách nhau bằng ", "; không ASC/DESC). Dùng khi route trả
+#            dòng KHÔNG ORDER BY (detail: skus), vd "... ORDER BY status, ctid".
 #   etagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
 #            được gửi làm If-None-Match (header thật được ghi vào request
 #            của golden, nên replay không cần trường này).
