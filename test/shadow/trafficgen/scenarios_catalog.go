@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -78,7 +79,8 @@ var categoriesTreeScenario = Scenario{
 }
 
 // catalog liệt kê các kịch bản TĨNH (không cần -data) có thể truyền qua
-// -route. Kịch bản đọc id nằm ở kichBanTheoIDs; timKichBan tra cả hai.
+// -route. Kịch bản đọc id nằm ở kichBanTheoIDs, kịch bản detail (cần login) ở
+// dungKichBanDetail; timKichBan tra cả ba.
 var catalog = map[string]Scenario{
 	"categories-tree": categoriesTreeScenario,
 }
@@ -118,19 +120,22 @@ var chuKyBienThe = []string{
 const idRac = "khong-phai-uuid"
 
 // timKichBan trả kịch bản theo tên -route: kịch bản tĩnh (catalog) không cần
-// dữ liệu; kịch bản theo id (kichBanTheoIDs) dựng từ d.
+// dữ liệu; kịch bản theo id (kichBanTheoIDs) và kịch bản detail dựng từ d.
 func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 	if sc, ok := catalog[ten]; ok {
 		return sc, nil
 	}
 	kb, ok := kichBanTheoIDs[ten]
-	if !ok {
+	if !ok && ten != kichBanDetail {
 		return Scenario{}, fmt.Errorf("không có kịch bản %q trong catalog (xem scenarios_catalog.go)", ten)
 	}
 	if d == nil {
 		return Scenario{}, fmt.Errorf("kịch bản %q đọc id từ file -data: sinh bằng scripts/trafficgen-data.sh rồi truyền -data <file>", ten)
 	}
-	return dungKichBanTheoID(ten, kb, d)
+	if ten == kichBanDetail {
+		return dungKichBanDetail(d)
+	}
+	return dungKichBanTheoID(ten, kb, d.NhomID, d.Seed.NhomID)
 }
 
 // dungKichBanTheoID dựng đủ số chu kỳ để mọi id thật và mọi id seed đều có
@@ -140,8 +145,8 @@ func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 // (vd 300 product id ⇒ 19 chu kỳ = 380 biến thể: -n 300 chỉ gửi 240 id thật
 // đầu). Id seed nằm ở các chu kỳ đầu nên luôn được gửi khi -n ≥ 20·ceil(số
 // seed/slot seed).
-func dungKichBanTheoID(ten string, kb kichBanTheoID, d *DuLieu) (Scenario, error) {
-	thuc, seed := kb.nhom(d.NhomID), kb.nhom(d.Seed)
+func dungKichBanTheoID(ten string, kb kichBanTheoID, nhomThuc, nhomSeed NhomID) (Scenario, error) {
+	thuc, seed := kb.nhom(nhomThuc), kb.nhom(nhomSeed)
 	if len(thuc) == 0 {
 		return Scenario{}, fmt.Errorf("kịch bản %q: file -data không có id thật cho route này", ten)
 	}
@@ -196,4 +201,120 @@ func dungKichBanTheoID(ten string, kb kichBanTheoID, d *DuLieu) (Scenario, error
 		}
 	}
 	return Scenario{Name: ten, Variants: vs}, nil
+}
+
+// kichBanDetail: kịch bản của GET /api/v1/products/{idOrSlug} (spec SP1 §11.B)
+// — route JWT đầu tiên, nên là kịch bản đầu tiên có biến thể Auth (auth.go).
+const (
+	kichBanDetail = "products-detail"
+	pathDetail    = "/api/v1/products/"
+)
+
+// chuKyDetail: một chu kỳ 20 biến thể của products-detail, phủ đủ 11 kiểu nên
+// -n ≥ 20 là phủ đủ. Status ghi dưới đây là của NestJS khi view đã rebuild
+// (KS1b mảng detail §3.1):
+//   - get, head   : id thật, có token ⇒ 200; HEAD theo rule GET (P5).
+//   - slug        : slug thật ⇒ 200 (không khớp regex UUID ⇒ tra theo slug).
+//   - gach-cuoi   : id thật + "/" cuối ⇒ 200.
+//   - hoa         : UUID thật viết HOA ⇒ 200 (regex /i, PG uuid_in nhận).
+//   - bearer-thua : "Bearer <tok> thua" ⇒ 200: NestJS lấy split(' ')[1].
+//   - seed        : id seed …0201–…0208 lần lượt; 404 với view deleted=1
+//     (…0201) và status=0 (…0202), còn lại 200.
+//   - slug-hoa    : slug viết HOA ⇒ 404 (slug so đúng hoa/thường).
+//   - khong-token : id thật, KHÔNG token ⇒ 401, server không ZADD.
+//   - rac         : "khong-phai-uuid", có token ⇒ 404: đi nhánh slug, KHÔNG
+//     phải 500 như bốn route 1b.1 — NestJS không ghi stack trace.
+//   - ff          : "%FF", KHÔNG token ⇒ 400 "Failed to decode param", xảy ra
+//     trước mọi guard (§11.4).
+//
+// 15/20 slot là id/slug thật có token, chắc chắn 2xx; slot seed 2xx với 6/8
+// id. 4 slot còn lại không bao giờ 2xx; id rác đúng 1/20. -n 300 cho ≥225
+// request 2xx, trên ngưỡng -min-2xx 150 của DoD (§11.B).
+var chuKyDetail = []string{
+	"get", "slug", "get", "head", "get", "gach-cuoi", "slug", "hoa", "get", "seed",
+	"get", "bearer-thua", "slug", "khong-token", "get", "slug-hoa", "get", "rac", "head", "ff",
+}
+
+// dungKichBanDetail dựng đủ số chu kỳ để mọi id, mọi slug và mọi id seed của
+// nhóm detail đều có mặt ít nhất một lần (xem ghi chú về -n ở
+// dungKichBanTheoID). Id xoay vòng qua các slot get/head/gach-cuoi/hoa/
+// bearer-thua, slug qua các slot slug, id seed qua slot seed. "khong-token" và
+// "slug-hoa" mượn id/slug kế tiếp mà không tiêu nó: hai slot này không bao giờ
+// 2xx, không nên ăn mất một id của slot 2xx.
+//
+// Từ chối khi thiếu nhóm nào: detail.ids rỗng nghĩa là catalog.product_view
+// chưa rebuild, mọi request sẽ là 404 == 404 và phiên shadow "đạt" mà không so
+// được gì.
+func dungKichBanDetail(d *DuLieu) (Scenario, error) {
+	ids, slugs, seed := d.Detail.IDs, d.Detail.Slugs, d.Seed.Detail
+	switch {
+	case len(ids) == 0:
+		return Scenario{}, fmt.Errorf("kịch bản %q: file -data không có detail.ids — catalog.product_view chưa có dòng "+
+			"status=1, deleted=0: chạy scripts/rebuild-product-view.sh (spec §11.1) rồi sinh lại file bằng "+
+			"scripts/trafficgen-data.sh", kichBanDetail)
+	case len(slugs) == 0:
+		return Scenario{}, fmt.Errorf("kịch bản %q: file -data không có detail.slugs — sinh lại file bằng "+
+			"scripts/trafficgen-data.sh", kichBanDetail)
+	case len(seed) == 0:
+		return Scenario{}, fmt.Errorf("kịch bản %q: file -data không có seed.detail (id seed %s…0201–…0208) — chạy "+
+			"scripts/seed-sp1b.sql (spec §11.1) rồi sinh lại file bằng scripts/trafficgen-data.sh", kichBanDetail, tienToSeed)
+	}
+	slotID, slotSlug, slotSeed := 0, 0, 0
+	for _, k := range chuKyDetail {
+		switch k {
+		case "get", "head", "gach-cuoi", "hoa", "bearer-thua":
+			slotID++
+		case "slug":
+			slotSlug++
+		case "seed":
+			slotSeed++
+		}
+	}
+	soChuKy := max((len(ids)+slotID-1)/slotID, (len(slugs)+slotSlug-1)/slotSlug, (len(seed)+slotSeed-1)/slotSeed)
+
+	var vs []Variant
+	iID, iSlug, iSeed := 0, 0, 0
+	for range soChuKy {
+		for _, k := range chuKyDetail {
+			v := Variant{Name: k, Method: http.MethodGet, Auth: true}
+			id, slug := ids[iID%len(ids)], slugs[iSlug%len(slugs)]
+			switch k {
+			case "get":
+				v.Path = pathDetail + id
+				iID++
+			case "head":
+				v.Method = http.MethodHead
+				v.Path = pathDetail + id
+				iID++
+			case "gach-cuoi":
+				v.Path = pathDetail + id + "/"
+				iID++
+			case "hoa":
+				v.Path = pathDetail + strings.ToUpper(id)
+				iID++
+			case "bearer-thua":
+				v.Path = pathDetail + id
+				v.AuthDuoi = " thua"
+				iID++
+			case "slug":
+				v.Path = pathDetail + url.PathEscape(slug)
+				iSlug++
+			case "seed":
+				v.Path = pathDetail + seed[iSeed%len(seed)]
+				iSeed++
+			case "slug-hoa":
+				v.Path = pathDetail + url.PathEscape(strings.ToUpper(slug))
+			case "khong-token":
+				v.Path = pathDetail + id
+				v.Auth = false
+			case "rac":
+				v.Path = pathDetail + idRac
+			case "ff":
+				v.Path = pathDetail + "%FF"
+				v.Auth = false
+			}
+			vs = append(vs, v)
+		}
+	}
+	return Scenario{Name: kichBanDetail, Variants: vs}, nil
 }
