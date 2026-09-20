@@ -92,6 +92,9 @@ var moduleADR004 = []string{
 	"platform/redis",
 	// platform: SP1 lát 1a (spec SP1 §4.3, §7.3, §7.4).
 	"platform/mirror", "platform/ratelimit", "platform/guard",
+	// platform: SP1 lát 1b.2 (spec SP1 §11.B): chuẩn hoá jsonb theo
+	// JSON.parse/JSON.stringify. Không sở hữu bảng, không có file query.
+	"platform/jsjson",
 	// platform: tương lai (ADR-004 §4 cây thư mục và bảng ánh xạ).
 	"platform/pagination", "platform/storage", "platform/audit", "platform/inbox", "platform/authz",
 	"platform/idempotency", "platform/outbox", "platform/jobs",
