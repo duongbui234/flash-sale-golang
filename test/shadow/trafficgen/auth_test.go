@@ -9,8 +9,12 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
+	"os/signal"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -52,6 +56,8 @@ type nestGia struct {
 	ttl              time.Duration   // TTL access token cấp ra
 	tuChoiLogin      map[string]bool // email ⇒ login trả 401
 	thuHoiKhiRefresh int             // số lần refresh kế tiếp trả 401 "phiên đã bị thu hồi"
+	loiRefresh       int             // số lần refresh kế tiếp trả 503 (lỗi KHÁC 401)
+	boCookieXSRF     bool            // login/refresh 201 nhưng KHÔNG gửi cookie XSRF-TOKEN
 	khiNhan          func(soYeuCau int)
 
 	dem             int
@@ -147,8 +153,10 @@ func (n *nestGia) capToken(w http.ResponseWriter, p *phienGia, msg string) {
 	het := now.Add(7 * 24 * time.Hour).UTC().Format(http.TimeFormat)
 	w.Header().Add("Set-Cookie", "refreshToken="+p.refresh+
 		"; Max-Age=604800; Path=/api/v1/auth/refresh; Expires="+het+"; HttpOnly; SameSite=Lax")
-	w.Header().Add("Set-Cookie", "XSRF-TOKEN="+p.xsrf+
-		"; Max-Age=604800; Path=/; Expires="+het+"; SameSite=Strict")
+	if !n.boCookieXSRF {
+		w.Header().Add("Set-Cookie", "XSRF-TOKEN="+p.xsrf+
+			"; Max-Age=604800; Path=/; Expires="+het+"; SameSite=Strict")
+	}
 	vietEnvelope(w, http.StatusCreated, fmt.Sprintf(
 		`{"success":true,"data":{"accessToken":%q,"permissions":["product:read"]},"msg":%q}`, p.access, msg))
 }
@@ -212,6 +220,13 @@ func (n *nestGia) refresh(w http.ResponseWriter, r *http.Request) {
 		p.song = false
 		n.mu.Unlock()
 		vietLoi(w, http.StatusUnauthorized, "Phiên đăng nhập đã bị thu hồi")
+		return
+	}
+	if n.loiRefresh > 0 {
+		// Lỗi KHÁC 401 (5xx, 429, timeout): phiên VẪN còn sống bên NestJS.
+		n.loiRefresh--
+		n.mu.Unlock()
+		vietLoi(w, http.StatusServiceUnavailable, "Service Unavailable")
 		return
 	}
 	n.dangRefresh[p.email]++
@@ -407,7 +422,8 @@ func TestRun_Auth_LoginMoiNguoiMotLan_LogoutHet(t *testing.T) {
 }
 
 // Login ít nhất có thể: người dùng ảo không được giao biến thể Auth nào thì
-// không login (mỗi login là một phiên Redis 7 ngày + một dòng audit_logs).
+// không login (mỗi vòng login + logout là một phiên Redis 7 ngày và HAI dòng
+// audit_logs: user.login.success và user.logout).
 func TestRun_Auth_ChiLoginNguoiCanToken(t *testing.T) {
 	dangKyKichBanThu(t, Scenario{Name: "thu-auth-2", Variants: []Variant{
 		{Name: "co-token", Method: http.MethodGet, Path: "/api/v1/thu/a", Auth: true},
@@ -628,6 +644,134 @@ func TestRun_Auth_ClientCoJar_TuChoi(t *testing.T) {
 	}
 }
 
+// M2/M9: đóng terminal hay rớt SSH gửi SIGHUP. Mặc định SIGHUP giết tiến
+// trình NGAY, không chạy defer — một phiên shadow giữ 18 phiên user, nên 18
+// phiên nằm lại Redis tới hết TTL 7 ngày và không dòng nào cảnh báo. Trái
+// ràng buộc "luôn logout cuối lượt". capture-golden.sh đã bắt cả SIGHUP.
+//
+// Cách kiểm: Ignore SIGHUP TRƯỚC, rồi NotifyContext với đúng danh sách của
+// main. signal.Notify đè lên Ignore, nên danh sách có SIGHUP thì context bị
+// huỷ; danh sách THIẾU SIGHUP thì tín hiệu vẫn bị bỏ qua và test đỏ sạch (chứ
+// không giết luôn tiến trình test).
+func TestTinHieuDung_CoSIGHUP(t *testing.T) {
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !slices.Contains(tinHieuDung, sig) {
+			t.Errorf("tinHieuDung thiếu %v", sig)
+		}
+	}
+	signal.Ignore(syscall.SIGHUP)
+	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
+
+	ctx, dung := signal.NotifyContext(context.Background(), tinHieuDung...)
+	defer dung()
+	if err := syscall.Kill(syscall.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("SIGHUP không huỷ context: trafficgen chết mà không logout, phiên nằm lại Redis 7 ngày")
+	}
+}
+
+// moPhienThu login MỘT người dùng ảo thẳng vào NestJS giả, không qua Run.
+func moPhienThu(t *testing.T, srv *httptest.Server) (*boPhien, *phien) {
+	t.Helper()
+	bp := moBoPhien(srv.URL, srv.Client(), taiKhoanThu(1))
+	p := &phien{nguoi: 0, email: bp.tk.Email(0), ip: ipForIndex(0), khoa: &sync.Mutex{}}
+	p.khoa.Lock()
+	err := bp.login(context.Background(), p)
+	p.khoa.Unlock()
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	bp.phien[0] = p
+	return bp, p
+}
+
+// M4(a): logout refresh TRƯỚC khi đóng (logout cần Bearer còn hạn). Refresh
+// 401 nghĩa là NestJS đã thu hồi phiên — không còn gì để đóng. Nhưng refresh
+// lỗi KHÁC 401 (transport, timeout 30 s, 429, 5xx) thì phiên VẪN sống và
+// access token hiện có còn hạn tới 120 s: phải thử logout bằng nó rồi mới
+// gộp lỗi, thay vì bỏ luôn bước logout và để phiên nằm lại 7 ngày.
+func TestLogout_RefreshLoiKhac401_VanThuLogoutBangTokenHienCo(t *testing.T) {
+	nest, srv := moNestGia(t, 60*time.Second) // 60 s < ngưỡng 120 s ⇒ logout refresh trước
+	bp, p := moPhienThu(t, srv)
+	nest.mu.Lock()
+	nest.loiRefresh = 1 << 30
+	nest.mu.Unlock()
+
+	daDong, err := bp.logout(context.Background(), p)
+	nest.khoaDeKiem(t)
+	if !daDong {
+		t.Error("logout báo phiên CHƯA đóng dù POST /auth/logout đã 201")
+	}
+	if nest.soLogout != 1 || nest.soPhienSong() != 0 {
+		t.Errorf("logout %d lần, còn %d phiên sống; muốn 1 và 0 (refresh 503 không được làm mất bước logout)",
+			nest.soLogout, nest.soPhienSong())
+	}
+	if err == nil || !strings.Contains(err.Error(), "refresh") {
+		t.Errorf("err = %v, muốn gộp lỗi refresh để người chạy thấy", err)
+	}
+	nest.kiemKhongLoBiMat(t, fmt.Sprint(err))
+}
+
+// M4(b)/M8: NestJS trả 201 (phiên ĐÃ tạo) nhưng bước đọc response hỏng —
+// thiếu cookie XSRF-TOKEN. Trước đây phiên không vào bp.phien nên dangXuat
+// không bao giờ đóng nó: phiên mồ côi 7 ngày, dòng "logout 0/0" vẫn trông
+// sạch. Đọc được access token là đủ để logout: CsrfGuard của NestJS là
+// double-submit KHÔNG trạng thái, nên tự sinh một cặp XSRF là qua
+// (rebuild-product-view.sh đã dựa vào đúng điều này).
+func TestRun_Auth_Login201ThieuCookieXSRF_VanLogout(t *testing.T) {
+	dangKyKichBanThu(t, kichBanAuth4)
+	nest, srv := moNestGia(t, 900*time.Second)
+	nest.boCookieXSRF = true
+
+	var out strings.Builder
+	_, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "thu-auth-4", N: 8, RPS: 1000, IPs: 2,
+		TaiKhoan: taiKhoanThu(2), Client: srv.Client(), Out: &out})
+	nest.khoaDeKiem(t)
+	if err == nil || !strings.Contains(err.Error(), cookieXSRF) {
+		t.Fatalf("err = %v, muốn lỗi nêu thiếu cookie %s", err, cookieXSRF)
+	}
+	if nest.loginTheoEmail["user_049901@flashsale.com"] != 1 {
+		t.Errorf("login %v, muốn dừng ngay sau người đầu", nest.loginTheoEmail)
+	}
+	if nest.soLogout != 1 || nest.soPhienSong() != 0 {
+		t.Errorf("logout %d lần, còn %d phiên sống; muốn 1 và 0 (phiên 201 hỏng vẫn phải được đóng)",
+			nest.soLogout, nest.soPhienSong())
+	}
+	if !strings.Contains(out.String(), "logout 1/1") {
+		t.Errorf("out thiếu \"logout 1/1\":\n%s", out.String())
+	}
+	nest.kiemKhongLoBiMat(t, out.String(), err.Error())
+}
+
+// T5(a): `-ips` âm lọt kiem ⇒ trafficgen login THẬT rồi mới panic ở
+// make([]string, ips) trong subs (thừa một vòng login + logout, hai dòng
+// audit_logs, và exit bằng traceback). Chặn trước mọi request.
+func TestRun_IPsNhoHon1_TuChoiTruocMoiRequest(t *testing.T) {
+	dangKyKichBanThu(t, kichBanAuth4)
+	for _, ips := range []int{0, -1} {
+		t.Run(fmt.Sprint(ips), func(t *testing.T) {
+			nest, srv := moNestGia(t, 900*time.Second)
+			var out strings.Builder
+			_, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "thu-auth-4", N: 8, RPS: 1000, IPs: ips,
+				TaiKhoan: taiKhoanThu(2), Client: srv.Client(), Out: &out})
+			nest.khoaDeKiem(t)
+			if err == nil || !strings.Contains(err.Error(), "-ips") {
+				t.Fatalf("err = %v, muốn lỗi nêu -ips", err)
+			}
+			if got := maThoat(err); got != 2 {
+				t.Errorf("maThoat = %d, muốn 2 (lỗi cấu hình: sửa lệnh rồi chạy lại)", got)
+			}
+			if len(nest.loginTheoIP) != 0 || len(nest.yeuCau) != 0 {
+				t.Errorf("đã login %v / bắn %d request dù -ips = %d", nest.loginTheoIP, len(nest.yeuCau), ips)
+			}
+		})
+	}
+}
+
 func TestTaiKhoan_EmailVaKiem(t *testing.T) {
 	tk := taiKhoanThu(20)
 	for nguoi, muon := range map[int]string{
@@ -654,10 +798,18 @@ func TestTaiKhoan_EmailVaKiem(t *testing.T) {
 		{"mẫu không có %d", TaiKhoan{Mau: "co-dinh@flashsale.com", Tu: 1, SoLuong: 2, MatKhau: "x"}, 1, "-accounts"},
 		{"mẫu sai verb", TaiKhoan{Mau: "user_%s@flashsale.com", Tu: 1, SoLuong: 2, MatKhau: "x"}, 1, "-accounts"},
 		{"quá 5 phiên mỗi tài khoản", taiKhoanThu(20), 101, "5 phiên"},
+		{"-ips 0", taiKhoanThu(20), 0, "-ips"},
+		{"-ips âm", taiKhoanThu(20), -1, "-ips"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.tk.kiem(tc.ips); err == nil || !strings.Contains(err.Error(), tc.loi) {
+			err := tc.tk.kiem(tc.ips)
+			if err == nil || !strings.Contains(err.Error(), tc.loi) {
 				t.Errorf("err = %v, muốn chứa %q", err, tc.loi)
+			}
+			// Mọi lỗi của kiem là lỗi cấu hình lệnh; riêng nhóm errCauHinh và
+			// errThieuMatKhau cho exit 2 (sửa cờ rồi chạy lại).
+			if strings.HasPrefix(tc.name, "-ips") && maThoat(err) != 2 {
+				t.Errorf("maThoat = %d, muốn 2", maThoat(err))
 			}
 		})
 	}

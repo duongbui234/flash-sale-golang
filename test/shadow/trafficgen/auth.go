@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,9 +66,13 @@ func matKhauTuEnv(getenv func(string) string) string {
 	return getenv("SMOKE_USER_PASSWORD")
 }
 
+// errCauHinh đánh dấu lỗi CẤU HÌNH của lệnh (sửa cờ rồi chạy lại), phân biệt
+// với lỗi của một lượt bắn thật. Cùng mã thoát 2 với errThieuMatKhau.
+var errCauHinh = errors.New("cấu hình sai")
+
 // maThoat: mã thoát của main theo lỗi Run trả về.
 func maThoat(err error) int {
-	if errors.Is(err, errThieuMatKhau) {
+	if errors.Is(err, errThieuMatKhau) || errors.Is(err, errCauHinh) {
 		return 2
 	}
 	return 1
@@ -89,6 +95,12 @@ func (tk TaiKhoan) Email(nguoi int) string {
 
 // kiem từ chối cấu hình sẽ làm hỏng phiên shadow trước khi gửi request nào.
 func (tk TaiKhoan) kiem(ips int) error {
+	// Trước mọi request: -ips âm từng lọt qua đây, login THẬT rồi mới panic ở
+	// make([]string, ips) trong subs — thừa một vòng login + logout (hai dòng
+	// audit_logs) và exit bằng traceback (T5(a)).
+	if ips < 1 {
+		return fmt.Errorf("%w: -ips = %d, cần ít nhất 1 người dùng ảo", errCauHinh, ips)
+	}
 	if tk.MatKhau == "" {
 		return errThieuMatKhau
 	}
@@ -246,10 +258,15 @@ func (p *phien) nhanToken(viec string, status int, h http.Header, raw []byte) er
 	if err := json.Unmarshal(raw, &body); err != nil || body.Data.AccessToken == "" {
 		return fmt.Errorf("%s %s: response 201 không có data.accessToken", viec, p.email)
 	}
+	// Status đã là 201 ⇒ NestJS ĐÃ tạo phiên. Ghi access token NGAY, trước mọi
+	// bước còn có thể hỏng: có nó là còn logout được, nên dangNhap vẫn đưa
+	// phiên vào danh sách phải đóng thay vì bỏ lại phiên mồ côi 7 ngày (M4b).
+	p.access = body.Data.AccessToken
 	sub, exp, err := giaiMaJWT(body.Data.AccessToken)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", viec, p.email, err)
 	}
+	p.sub, p.exp = sub, exp
 	var refresh, xsrf string
 	for _, c := range (&http.Response{Header: h}).Cookies() {
 		switch c.Name {
@@ -259,11 +276,30 @@ func (p *phien) nhanToken(viec string, status int, h http.Header, raw []byte) er
 			xsrf = c.Value
 		}
 	}
+	// Cookie nào có thì nhận ngay; thiếu thì giữ cookie cũ (response không xoay
+	// thì không có gì để thay).
+	if refresh != "" {
+		p.refresh = refresh
+	}
+	if xsrf != "" {
+		p.xsrf = xsrf
+	}
 	if refresh == "" || xsrf == "" {
 		return fmt.Errorf("%s %s: response 201 thiếu cookie %s hoặc %s", viec, p.email, cookieRefresh, cookieXSRF)
 	}
-	p.access, p.sub, p.exp, p.refresh, p.xsrf = body.Data.AccessToken, sub, exp, refresh, xsrf
 	return nil
+}
+
+// xsrfTuSinh dựng một cặp cookie/header XSRF cho ca login 201 mà thiếu cookie
+// XSRF-TOKEN: CsrfService.verify của NestJS là double-submit KHÔNG trạng thái
+// (chỉ timingSafeEqual cookie với header), nên một cặp bất kỳ khác rỗng là
+// qua — scripts/rebuild-product-view.sh đã dựa vào đúng điều này.
+func xsrfTuSinh() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("không sinh được cặp %s dự phòng: %w", cookieXSRF, err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // login (giữ p.khoa) đăng nhập người dùng ảo p bằng XFF của chính nó.
@@ -312,8 +348,16 @@ func (b *boPhien) dangNhap(ctx context.Context, nguoi []int) error {
 		p := &phien{nguoi: i, email: email, ip: ipForIndex(i), khoa: khoaTK[email]}
 		p.khoa.Lock()
 		err := b.login(ctx, p)
+		if err != nil && p.access != "" {
+			p.hong = err
+		}
 		p.khoa.Unlock()
 		if err != nil {
+			// login trả 201 (phiên ĐÃ tạo) nhưng bước đọc response hỏng: phiên
+			// vẫn phải vào danh sách để dangXuat đóng.
+			if p.access != "" {
+				b.phien[i] = p
+			}
 			return fmt.Errorf("%w — dừng cả phiên, không thử lại", err)
 		}
 		b.phien[i] = p
@@ -385,37 +429,60 @@ func (b *boPhien) dangXuat(ctx context.Context) (dong, tong int, err error) {
 	sort.Ints(thuTu)
 	var loi []error
 	for _, i := range thuTu {
-		if e := b.logout(ctx, b.phien[i]); e != nil {
+		daDong, e := b.logout(ctx, b.phien[i])
+		if e != nil {
 			loi = append(loi, e)
-			continue
 		}
-		dong++
+		if daDong {
+			dong++
+		}
 	}
 	return dong, len(thuTu), errors.Join(loi...)
 }
 
-// logout đóng phiên p. Token sắp hết hạn thì refresh trước (logout cần Bearer
-// còn hạn); refresh 401 nghĩa là NestJS đã thu hồi phiên — không còn gì để đóng.
-func (b *boPhien) logout(ctx context.Context, p *phien) error {
+// logout đóng phiên p và trả (phiên đã hết nằm trong Redis chưa, lỗi gộp).
+//
+// Token sắp hết hạn thì refresh trước (logout cần Bearer còn hạn). Refresh 401
+// nghĩa là NestJS đã thu hồi phiên — không còn gì để đóng. Refresh lỗi KHÁC
+// 401 (transport, timeout 30 s, 429, 5xx) thì phiên VẪN sống và access token
+// hiện có còn hạn tới 120 s, nên vẫn thử đóng bằng nó rồi mới gộp lỗi (M4a):
+// bỏ luôn bước logout là để phiên nằm lại Redis 7 ngày dù còn cơ hội đóng.
+func (b *boPhien) logout(ctx context.Context, p *phien) (bool, error) {
 	p.khoa.Lock()
 	defer p.khoa.Unlock()
+	var loi []error
 	if canLamMoi(time.Now(), p.exp) {
-		if err := b.lamMoi(ctx, p); la401(err) {
-			return nil
-		} else if err != nil {
-			return fmt.Errorf("logout %s: %w", p.email, err)
+		err := b.lamMoi(ctx, p)
+		if la401(err) {
+			return true, nil // NestJS đã thu hồi: không còn phiên nào trong Redis
 		}
+		if err != nil {
+			loi = append(loi, fmt.Errorf("logout %s: %w", p.email, err))
+		}
+	}
+	if p.access == "" {
+		return false, errors.Join(append(loi, fmt.Errorf("logout %s: không có access token", p.email))...)
+	}
+	xsrf := p.xsrf
+	if xsrf == "" {
+		tam, err := xsrfTuSinh()
+		if err != nil {
+			return false, errors.Join(append(loi, err)...)
+		}
+		xsrf = tam
 	}
 	status, _, raw, err := b.goi(ctx, pathLogout, p.ip, nil, func(r *http.Request) {
 		r.Header.Set("Authorization", "Bearer "+p.access)
-		r.AddCookie(&http.Cookie{Name: cookieXSRF, Value: p.xsrf})
-		r.Header.Set(headerXSRF, p.xsrf)
+		r.AddCookie(&http.Cookie{Name: cookieXSRF, Value: xsrf})
+		r.Header.Set(headerXSRF, xsrf)
 	})
-	if err != nil {
-		return fmt.Errorf("logout %s: %w", p.email, err)
+	switch {
+	case err != nil:
+		loi = append(loi, fmt.Errorf("logout %s: %w", p.email, err))
+	case status != http.StatusOK && status != http.StatusCreated:
+		loi = append(loi, &loiHTTP{viec: "logout", email: p.email, status: status, msg: msgCuaEnvelope(raw)})
+	default:
+		return true, errors.Join(loi...)
 	}
-	if status != http.StatusOK && status != http.StatusCreated {
-		return &loiHTTP{viec: "logout", email: p.email, status: status, msg: msgCuaEnvelope(raw)}
-	}
-	return nil
+	return false, errors.Join(loi...)
 }

@@ -17,6 +17,12 @@ import (
 
 func main() { os.Exit(chay()) }
 
+// tinHieuDung: các tín hiệu làm Run dừng bắn rồi logout. SIGHUP có trong danh
+// sách vì đóng terminal hay rớt SSH gửi đúng tín hiệu đó, và mặc định nó giết
+// tiến trình NGAY — không chạy defer, nên 18 phiên của một lượt shadow sẽ nằm
+// lại Redis tới hết TTL 7 ngày (M2/M9). capture-golden.sh cũng bắt cả ba.
+var tinHieuDung = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+
 // chay là thân của main, tách ra để defer chạy xong trước os.Exit.
 func chay() int {
 	proxy := flag.String("proxy", "http://localhost:8000", "địa chỉ shadowproxy")
@@ -41,10 +47,10 @@ func chay() int {
 		}
 	}
 
-	// Ctrl-C/SIGTERM huỷ context: Run dừng bắn rồi logout mọi phiên đã login.
+	// Ctrl-C/SIGTERM/SIGHUP huỷ context: Run dừng bắn rồi logout mọi phiên đã login.
 	// Sau tín hiệu đầu, trả việc xử lý tín hiệu về mặc định để Ctrl-C lần hai
 	// thoát ngay nếu logout bị treo.
-	ctx, dung := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, dung := signal.NotifyContext(context.Background(), tinHieuDung...)
 	defer dung()
 	go func() {
 		<-ctx.Done()
@@ -82,7 +88,9 @@ type ThamSo struct {
 // nguoiCanToken trả chỉ số (tăng dần) của những người dùng ảo được giao ít
 // nhất một biến thể Auth trong n request đầu — cùng phép chia round-robin kép
 // với Schedule (request i: người i%ips, biến thể i%len). Chỉ những người này
-// login: mỗi login là một phiên Redis 7 ngày và một dòng platform.audit_logs.
+// login: mỗi vòng login + logout là một phiên Redis 7 ngày (đóng lại ở cuối
+// lượt) và HAI dòng platform.audit_logs — user.login.success và user.logout
+// (spec §11.2; bảng "đã đo" của docs/cutover-log.md).
 func nguoiCanToken(sc Scenario, n, ips int) []int {
 	if len(sc.Variants) == 0 {
 		return nil
@@ -137,8 +145,16 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 		defer func() {
 			dong, tong, loiLogout := bp.dangXuat(ctx)
 			fmt.Fprintf(p.Out, "trafficgen: refresh %d lần, logout %d/%d\n", bp.soRefresh.Load(), dong, tong)
-			if loiLogout != nil && err == nil {
-				err = fmt.Errorf("logout không hết, phiên còn lại trong Redis tới khi hết TTL: %w", loiLogout)
+			switch {
+			case loiLogout == nil:
+			case dong < tong:
+				if err == nil {
+					err = fmt.Errorf("logout không hết, phiên còn lại trong Redis tới khi hết TTL: %w", loiLogout)
+				}
+			default:
+				// Đóng hết phiên rồi, lỗi còn lại chỉ là sự cố dọc đường (vd
+				// refresh 5xx trước khi logout): báo chứ không làm hỏng lượt.
+				fmt.Fprintf(p.Out, "trafficgen: cảnh báo khi logout: %v\n", loiLogout)
 			}
 		}()
 		if err := bp.dangNhap(ctx, nguoi); err != nil {
