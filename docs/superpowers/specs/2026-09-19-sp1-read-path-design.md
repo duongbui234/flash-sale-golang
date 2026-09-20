@@ -834,8 +834,8 @@ Căn cứ: KS-R18 và KS1b. Consumer của Nest cập nhật view bất đồng 
 | Nest xử lý HEAD, `/x/`, `//x` trên process thật | 1a (tree), 1b | **Đã probe (KS1b):** HEAD 200 thân rỗng; một `/` cuối khớp; segment rỗng → 404 `Cannot GET …`; khoá bằng golden từng route |
 | Trình duyệt có thực sự gửi `If-None-Match` không | 1a | đếm `skip_304` (phải bằng 0 nhờ P4) và golden 304 |
 | chi có backtrack từ `tree` sang `{id}` không | 1b | **Đã xác minh (KS1b):** có backtrack, `/categories/tree/breadcrumb` ra 500 ở cả hai phía; khoá bằng golden |
-| Thời gian rebuild `product_view` (khoảng 50.000 dòng, một request đồng bộ) | 1b.2 | đo khi chạy; client dùng timeout dài |
-| Thứ tự `skus` khi plan của PG đổi (dữ liệu lớn, SKU `status` lẫn lộn); tie `position` của `attribute_values` trong cùng một attribute | 1b.2 | integration test so với SQL nguyên văn của Prisma trên cùng DB |
+| Thời gian rebuild `product_view` (khoảng 50.000 dòng, một request đồng bộ) | 1b.2 | **Đã đo:** `179,6 s` (lượt lúc soạn plan) và `354,4 s` (lượt của PR 1b.2), cả hai `rebuilt=50005 failed=0`. Client dùng timeout dài: `scripts/rebuild-product-view.sh` mặc định `REBUILD_TIMEOUT=1800` |
+| Thứ tự `skus` khi plan của PG đổi (dữ liệu lớn, SKU `status` lẫn lộn); tie `position` của `attribute_values` trong cùng một attribute | 1b.2 | **Đã xác minh:** integration test so với SQL nguyên văn của Prisma trên cùng DB, dưới ba plan (mặc định, sau `ANALYZE`, ép index) — `TestStore_ThuTuSkus_KhopCauPrismaNguyenVan` và `TestStore_TieViTri_KhopCauPrismaNguyenVan` (`internal/catalog/product/store_integration_test.go`) |
 | Topology và collation của PG prod | 1b | ghi vào `cutover-log` khi có môi trường prod. Đã biết: Postgres dev chạy Alpine/musl, CI chạy Debian/glibc, và hai bên xếp `en_US.utf8` khác nhau. Shadow so Nest với Go trên **cùng** một DB nên không bị ảnh hưởng |
 | EXPLAIN partial index qua PgBouncer | 1c | §12 |
 | Tải mirror lên PgBouncer | 1c | đo trước khi shadow `/products` |

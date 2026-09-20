@@ -4,6 +4,8 @@ Mỗi lần đổi mode một route trong `routes.yaml` (sang `go`, hoặc về 
 
 Cột số liệu chép từ `go run ./test/shadow/report -since <mốc phiên> -require "<rule>" -min 200 -min-2xx 150` của phiên shadow đạt ngưỡng: match ≥ 200, diff = 0, go_error = 0, và (từ lát 1b, DoD spec SP1 §11.A) ≥ 150 match có status Nest 2xx — để một phiên toàn 404 không "đạt". Ghi số match 2xx (`match_2xx`) vào cột "Ghi chú". Tree (lát 1a) chạy trước khi có cờ này. Cột "skip" là tổng `skip_429` + `skip_304` + `skip_nest_error`. `skip_nest_error` là request mà leg Nest lỗi (client huỷ, Nest sập hay từ chối kết nối): proxy không mirror nên không có gì để so, và dòng này không tính vào ngưỡng. Nếu `skip_nest_error` lớn bất thường, ghi lý do ở cột "Ghi chú". Output đầy đủ của report dán vào PR.
 
+Route có khai `volatile` trong `routes.yaml` thì report của phiên phải chạy **kèm `-mau-volatile 10`**, và PR làm thêm ba việc nữa — xem mục "Route khai `volatile`" ngay dưới.
+
 Rollback: revert đúng dòng `routes.yaml`, rồi `kill -HUP <pid shadowproxy>`, rồi thêm một dòng mới ở đây với Mode `go → nest` và lý do.
 
 ## Route khai `volatile` (đầu tiên: detail, lát 1b.2)
@@ -17,6 +19,8 @@ Rollback: revert đúng dòng `routes.yaml`, rồi `kill -HUP <pid shadowproxy>`
    - cùng một `uri` không lệch lặp lại với cùng một kiểu sai ở nhiều dòng. Lệch lặp lại là lỗi tất định của Go (đọc sai cột, sai múi giờ, sai làm tròn), không phải dữ liệu đổi. Tra log hai phía theo `correlationId`, **sửa Go** (test đỏ trước), chạy lại phiên với mốc mới. Không thêm đường vào `volatile` để cho qua.
 3. Ghi số `diff_volatile` vào cột cùng tên. Ghi vào "Ghi chú" đường volatile gặp nhiều nhất kèm số lần.
 4. `diff_volatile = 0` là kết quả mạnh nhất, không phải thiếu bằng chứng: mọi field `volatile` cũng khớp **theo giá trị** ở mọi cặp. Vẫn dán mục mẫu rỗng, để PR cho thấy report đã chạy với `-mau-volatile`.
+
+Một số field đổi **cùng lần ghi** với field đã khai nhưng **chưa** nằm trong `volatile`: `data.soldCount`, `data.skuCount`, `data.minPrice`, `data.maxPrice`, `data.avgRating`, `data.reviewCount` (consumer `rebuild` ghi gần như mọi cột của view, `applyRatingUpdate` ghi hai cột rating) và `data.skus[*].inventory.flashSaleStock` (checkout ghi cùng dòng `inventories` với các cột đã khai). Lệch ở những đường đó ra **`diff` cứng**, tức báo động oan chứ không che lỗi — DoD đòi `diff = 0` nên phiên trượt, không lọt. Cách xử lý: chạy phiên khi dev **không có tải ghi**, rồi xem tay theo `correlationId` như bước 2. Thêm đường vào `volatile` là **sửa spec**, do chủ dự án quyết, không phải cách cho phiên qua.
 
 Thêm hay bớt một đường `volatile` là sửa spec (detail: spec SP1 §11.B), không phải việc của PR cắt route. `skus` của detail so **đúng thứ tự** (S6): một `UPDATE catalog.product_skus` xen giữa hai lượt đọc làm đổi thứ tự mảng và ra `diff` thường. Xem tay cặp đó; không khai `unordered` để cho qua.
 
