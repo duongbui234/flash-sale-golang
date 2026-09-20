@@ -209,3 +209,22 @@ func TestSchedule_BienTheAuth_ThieuSubThiTheoIP(t *testing.T) {
 		t.Errorf("%d request bị lùi quá 60s, muốn 150 (một IP, một path, ngưỡng 100)", lui)
 	}
 }
+
+// products-detail: route JWT giới hạn theo (userId, path). Tham số khắc nghiệt
+// (2 người dùng ảo chung MỘT tài khoản, rps cao, file -data chỉ 3 id nên path
+// lặp dày) và tham số runbook (20 người, 20 tài khoản) đều không vượt nhịp
+// theo (sub, path) lẫn (IP, path) của biến thể không token.
+func TestSchedule_KichBanDetail_KhongVuotNhipTheoSub(t *testing.T) {
+	sc, err := timKichBan("products-detail", docDuLieuMau(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chung := []string{"sub-chung", "sub-chung"}
+	kiemKhongVuotNhip(t, Schedule(sc, 5000, 500, 2, chung), chung)
+
+	rieng := make([]string, 20)
+	for i := range rieng {
+		rieng[i] = "sub-" + ipForIndex(i)
+	}
+	kiemKhongVuotNhip(t, Schedule(sc, 300, 2, 20, rieng), rieng)
+}

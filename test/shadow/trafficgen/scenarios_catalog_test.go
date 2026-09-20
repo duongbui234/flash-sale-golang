@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -203,5 +204,155 @@ func TestKichBanTheoID_ThieuDuLieuBaoLoi(t *testing.T) {
 	}
 	if _, err := timKichBan("khong-ton-tai", d); err == nil {
 		t.Error("tên kịch bản lạ phải là lỗi")
+	}
+}
+
+// kieuBienTheDetail: 11 kiểu biến thể của kịch bản products-detail (HOP-DONG
+// 1b.2 §5). coToken: biến thể mang access token của người dùng ảo.
+var kieuBienTheDetail = map[string]struct{ coToken bool }{
+	"get": {true}, "slug": {true}, "head": {true}, "gach-cuoi": {true}, "hoa": {true}, "slug-hoa": {true},
+	"seed": {true}, "bearer-thua": {true}, "rac": {true},
+	"khong-token": {false}, "ff": {false},
+}
+
+// products-detail: chu kỳ đầu (20 biến thể) phủ đủ 11 kiểu; id rác đúng 1/20;
+// mỗi chu kỳ có 15 slot chắc chắn 2xx khi view đã rebuild (id/slug thật, có
+// token) cộng 1 slot seed; path từng kiểu đúng dạng; token không nằm trong
+// Variant; mọi id, slug và id seed đều được dùng.
+func TestKichBanDetail_PhuDuBienThe(t *testing.T) {
+	d := docDuLieuMau(t)
+	sc, err := timKichBan("products-detail", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 3 id / 12 slot, 3 slug / 3 slot, 8 id seed / 1 slot ⇒ 8 chu kỳ.
+	if sc.Name != "products-detail" || len(sc.Variants) != 160 {
+		t.Fatalf("Name=%q, %d biến thể; muốn products-detail, 160", sc.Name, len(sc.Variants))
+	}
+	thay := map[string]bool{}
+	for _, v := range sc.Variants[:20] {
+		thay[v.Name] = true
+	}
+	for k := range kieuBienTheDetail {
+		if !thay[k] {
+			t.Errorf("chu kỳ đầu (20 biến thể) thiếu kiểu %q", k)
+		}
+	}
+
+	path := func(seg string) string { return "/api/v1/products/" + seg }
+	laID, laSlug, laSlugHoa, laSeed := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, id := range d.Detail.IDs {
+		laID[id] = true
+	}
+	for _, s := range d.Detail.Slugs {
+		laSlug[path(url.PathEscape(s))] = true
+		laSlugHoa[path(url.PathEscape(strings.ToUpper(s)))] = true
+	}
+	for _, id := range d.Seed.Detail {
+		laSeed[path(id)] = true
+	}
+	dem := map[string]int{}
+	dung := map[string]bool{}
+	for i, v := range sc.Variants {
+		dem[v.Name]++
+		kieu, ok := kieuBienTheDetail[v.Name]
+		if !ok {
+			t.Fatalf("biến thể %d: kiểu lạ %q", i, v.Name)
+		}
+		if v.Auth != kieu.coToken {
+			t.Errorf("%s: Auth = %v, muốn %v", v.Name, v.Auth, kieu.coToken)
+		}
+		if muon := map[bool]string{true: " thua"}[v.Name == "bearer-thua"]; v.AuthDuoi != muon {
+			t.Errorf("%s: AuthDuoi = %q, muốn %q", v.Name, v.AuthDuoi, muon)
+		}
+		if v.Query != "" || len(v.Header) != 0 {
+			t.Errorf("%s: không được có query/header (token gắn lúc bắn): %+v", v.Name, v)
+		}
+		if muon := map[bool]string{true: http.MethodHead, false: http.MethodGet}[v.Name == "head"]; v.Method != muon {
+			t.Errorf("%s: method %s, muốn %s", v.Name, v.Method, muon)
+		}
+		seg := strings.TrimPrefix(v.Path, "/api/v1/products/")
+		hopLe := false
+		switch v.Name {
+		case "get", "head", "bearer-thua", "khong-token":
+			hopLe = laID[seg]
+		case "gach-cuoi":
+			hopLe = strings.HasSuffix(seg, "/") && laID[strings.TrimSuffix(seg, "/")]
+		case "hoa":
+			hopLe = seg == strings.ToUpper(seg) && laID[strings.ToLower(seg)]
+		case "slug":
+			hopLe = laSlug[v.Path]
+		case "slug-hoa":
+			hopLe = laSlugHoa[v.Path] && !laSlug[v.Path]
+		case "seed":
+			hopLe = laSeed[v.Path]
+		case "rac":
+			hopLe = seg == "khong-phai-uuid"
+		case "ff":
+			hopLe = seg == "%FF"
+		}
+		if !hopLe {
+			t.Errorf("%s: path %q sai dạng", v.Name, v.Path)
+		}
+		if v.Name != "khong-token" && v.Name != "slug-hoa" {
+			dung[v.Path] = true
+		}
+	}
+	soChuKy := len(sc.Variants) / 20
+	if dem["rac"] != soChuKy {
+		t.Errorf("id rác %d/%d biến thể, muốn đúng 1/20", dem["rac"], len(sc.Variants))
+	}
+	chac2xx := dem["get"] + dem["slug"] + dem["head"] + dem["gach-cuoi"] + dem["hoa"] + dem["bearer-thua"]
+	if chac2xx != 15*soChuKy || dem["seed"] != soChuKy {
+		t.Errorf("%d slot id/slug thật có token và %d slot seed trên %d chu kỳ; muốn 15 và 1 mỗi chu kỳ",
+			chac2xx, dem["seed"], soChuKy)
+	}
+	for _, id := range d.Detail.IDs {
+		if !dung[path(id)] {
+			t.Errorf("id %s không được dùng ở biến thể get/head/bearer-thua nào", id)
+		}
+	}
+	for p := range laSlug {
+		if !dung[p] {
+			t.Errorf("slug %s không được dùng", p)
+		}
+	}
+	for p := range laSeed {
+		if !dung[p] {
+			t.Errorf("id seed %s không được dùng", p)
+		}
+	}
+}
+
+// products-detail từ chối chạy khi file -data thiếu nhóm nào: view chưa
+// rebuild (detail.ids rỗng) thì mọi request là 404 == 404, phiên shadow "đạt"
+// mà không so được gì (HOP-DONG 1b.2 §5).
+func TestKichBanDetail_ThieuDuLieuBaoLoi(t *testing.T) {
+	if _, err := timKichBan("products-detail", nil); err == nil || !strings.Contains(err.Error(), "-data") {
+		t.Errorf("thiếu -data: err = %v, muốn nêu cờ -data", err)
+	}
+	d := docDuLieuMau(t)
+	for _, tc := range []struct {
+		name string
+		sua  func(*DuLieu)
+		loi  string
+	}{
+		{"view rỗng", func(d *DuLieu) { d.Detail.IDs = nil }, "rebuild-product-view.sh"},
+		{"không slug", func(d *DuLieu) { d.Detail.Slugs = nil }, "detail.slugs"},
+		{"không seed", func(d *DuLieu) { d.Seed.Detail = nil }, "seed-sp1b.sql"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ban := *d
+			tc.sua(&ban)
+			if _, err := timKichBan("products-detail", &ban); err == nil || !strings.Contains(err.Error(), tc.loi) {
+				t.Errorf("err = %v, muốn chứa %q", err, tc.loi)
+			}
+		})
+	}
+	// Bốn kịch bản 1b.1 không đọc nhóm detail: thiếu nó vẫn chạy.
+	ban := *d
+	ban.Detail, ban.Seed.Detail = NhomDetail{}, nil
+	if _, err := timKichBan("shops-id", &ban); err != nil {
+		t.Errorf("shops-id không cần nhóm detail: %v", err)
 	}
 }
