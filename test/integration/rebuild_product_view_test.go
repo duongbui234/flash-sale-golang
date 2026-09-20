@@ -68,11 +68,12 @@ type rbNestGia struct {
 	goi         []string // "<METHOD> <path>" theo thứ tự nhận
 	thanRebuild []string // thân thô của từng request _rebuild-all
 
-	rebuildStatus int           // 0 ⇒ 201
-	rebuildBody   string        // "" ⇒ rebuilt=5, failed=0
-	rebuildCho    time.Duration // ngủ trước khi trả (ca quá REBUILD_TIMEOUT)
-	token1HetHan  bool          // logout bằng token lần 1 ra 401 (rebuild lâu hơn 900 s)
-	khongXSRF     bool          // login không trả cookie XSRF-TOKEN
+	rebuildStatus   int           // 0 ⇒ 201
+	rebuildBody     string        // "" ⇒ rebuilt=5, failed=0
+	rebuildCho      time.Duration // ngủ trước khi trả (ca quá REBUILD_TIMEOUT)
+	token1HetHan    bool          // logout bằng token lần 1 ra 401 (rebuild lâu hơn 900 s)
+	khongXSRF       bool          // login không trả cookie XSRF-TOKEN
+	logoutDutKetNoi bool          // logout: đóng phắt kết nối (Nest chết đúng lúc logout)
 }
 
 func (n *rbNestGia) cacGoi() []string {
@@ -147,6 +148,17 @@ func (n *rbNestGia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		rbTraJSON(w, status, body)
 	case rbLogout:
+		if n.logoutDutKetNoi {
+			// Không trả gì: đóng phắt kết nối TCP ⇒ phía python là một OSError
+			// (http.client.RemoteDisconnected), không phải một status.
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+			panic(http.ErrAbortHandler)
+		}
 		switch {
 		case bearer == rbToken1 && n.token1HetHan, bearer != rbToken1 && bearer != rbToken2:
 			rbTraJSON(w, 401, `{"success":false,"data":null,"msg":"Token không hợp lệ"}`)
@@ -354,39 +366,104 @@ func TestRebuildProductView_QuaTimeout_VanLogout(t *testing.T) {
 	soDong(t, "các request", n.cacGoi(), []string{rbLogin, rbRebuild, rbLogout})
 }
 
-// Bị ngắt giữa lúc chờ rebuild (SIGTERM vào PID của script): vẫn logout rồi
-// mới thoát 143. Script `exec python3` nên tín hiệu tới thẳng python.
+// Bị ngắt giữa lúc chờ rebuild (tín hiệu vào PID của script): vẫn logout rồi
+// mới thoát 128+signum. Script `exec python3` nên tín hiệu tới thẳng python.
+//
+// SIGHUP cũng phải được bắt (M2, M9): rebuild giữ MỘT PHIÊN ADMIN trong
+// 180–354 giây, nên đóng terminal hay rớt SSH giữa lượt mà không chạy finally
+// là bỏ lại phiên admin trong Redis 7 ngày, không một dòng cảnh báo nào.
 func TestRebuildProductView_BiNgat_VanLogout(t *testing.T) {
 	if testing.Short() {
 		t.Skip("chờ thật 2 giây — bỏ qua ở chế độ -short")
 	}
-	n := &rbNestGia{rebuildCho: 2 * time.Second}
+	for _, tc := range []struct {
+		name string
+		sig  syscall.Signal
+	}{
+		{"SIGTERM", syscall.SIGTERM},
+		{"SIGHUP", syscall.SIGHUP},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := &rbNestGia{rebuildCho: 2 * time.Second}
+			srv := httptest.NewServer(n)
+			defer srv.Close()
+
+			var out bytes.Buffer
+			cmd := exec.Command(rebuildSh)
+			cmd.Env = rbEnv(rbEnvNest(srv.URL))
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Start(); err != nil {
+				t.Fatalf("không chạy được %s: %v", rebuildSh, err)
+			}
+			// Đợi NestJS giả nhận request rebuild rồi mới ngắt.
+			han := time.Now().Add(20 * time.Second)
+			for !slices.Contains(n.cacGoi(), rbRebuild) {
+				if time.Now().After(han) {
+					_ = cmd.Process.Kill()
+					t.Fatalf("script không tới bước rebuild; output:\n%s", out.String())
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if err := cmd.Process.Signal(tc.sig); err != nil {
+				t.Fatalf("gửi %v: %v", tc.sig, err)
+			}
+			err := cmd.Wait() // Wait xong thì out mới đủ
+			ra, code := rbKetQua(t, out.Bytes(), err)
+			rbMuon(t, ra, code, 128+int(tc.sig), "login: 201", "logout: 201")
+			soDong(t, "các request", n.cacGoi(), []string{rbLogin, rbRebuild, rbLogout})
+		})
+	}
+}
+
+// T4(b): Nest chết (hay mạng đứt) ĐÚNG LÚC logout. Lỗi mạng của logout phải
+// thành một dòng LỖI + dòng CẢNH BÁO "phiên admin CÒN trong Redis", không
+// phải traceback che mất lý do — phiên admin bỏ lại sống 7 ngày.
+func TestRebuildProductView_LogoutLoiMang_VanCanhBao(t *testing.T) {
+	n := &rbNestGia{logoutDutKetNoi: true}
 	srv := httptest.NewServer(n)
 	defer srv.Close()
 
-	var out bytes.Buffer
-	cmd := exec.Command(rebuildSh)
-	cmd.Env = rbEnv(rbEnvNest(srv.URL))
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("không chạy được %s: %v", rebuildSh, err)
+	out, code := chayRebuild(t, rbEnvNest(srv.URL))
+	rbMuon(t, out, code, 1, "rebuild: 201 rebuilt=5 failed=0",
+		"LỖI: logout thất bại", "CẢNH BÁO: phiên admin CÒN trong Redis")
+	if strings.Contains(out, "Traceback") {
+		t.Errorf("script ném traceback thay vì báo lỗi:\n%s", out)
 	}
-	// Đợi NestJS giả nhận request rebuild rồi mới ngắt.
-	han := time.Now().Add(20 * time.Second)
-	for !slices.Contains(n.cacGoi(), rbRebuild) {
-		if time.Now().After(han) {
-			_ = cmd.Process.Kill()
-			t.Fatalf("script không tới bước rebuild; output:\n%s", out.String())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatalf("gửi SIGTERM: %v", err)
-	}
-	err := cmd.Wait() // Wait xong thì out mới đủ
-	ra, code := rbKetQua(t, out.Bytes(), err)
-	rbMuon(t, ra, code, 143, "login: 201", "logout: 201")
 	soDong(t, "các request", n.cacGoi(), []string{rbLogin, rbRebuild, rbLogout})
+}
+
+// T4(a): thiếu docker (hoặc không có quyền vào socket docker) ⇒ subprocess.run
+// ném OSError. Bước đếm phải ra dòng `LỖI: không đếm được…` và exit 1, không
+// phải traceback.
+func TestRebuildProductView_ThieuDocker_BaoLoiKhongTraceback(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skipf("không có python3: %v", err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(py, filepath.Join(bin, "python3")); err != nil {
+		t.Fatalf("symlink python3: %v", err)
+	}
+	n := &rbNestGia{}
+	srv := httptest.NewServer(n)
+	defer srv.Close()
+
+	// Go tìm `bash` bằng PATH của chính tiến trình test; PATH của script chỉ
+	// có python3, nên lệnh `docker` của bước đếm không tồn tại.
+	var env []string
+	for _, kv := range rbEnv(rbEnvNest(srv.URL)) {
+		if k, _, _ := strings.Cut(kv, "="); k != "PATH" {
+			env = append(env, kv)
+		}
+	}
+	cmd := exec.Command("bash", rebuildSh)
+	cmd.Env = append(env, "PATH="+bin)
+	raw, err := cmd.CombinedOutput()
+	out, code := rbKetQua(t, raw, err)
+	rbMuon(t, out, code, 1, "rebuild: 201 rebuilt=5 failed=0", "logout: 201", "LỖI: không đếm được")
+	if strings.Contains(out, "Traceback") {
+		t.Errorf("script ném traceback thay vì báo lỗi:\n%s", out)
+	}
 }
 
 // rbEnvPG: biến để bước đếm của script đọc database ten. chayRebuild đã gỡ
