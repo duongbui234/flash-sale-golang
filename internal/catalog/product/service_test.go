@@ -120,6 +120,13 @@ func gia(s string) decimal.NullDecimal {
 
 // viewSong là một dòng view đủ cột của sản phẩm seed …0205 (status=1,
 // deleted=0), description NULL.
+//
+// SkuAttributes viết theo ĐÚNG THỨ TỰ jsonb của PG in ra (key ngắn trước, rồi
+// theo byte): "Size" (4 byte) đứng TRƯỚC "10000" (5 byte). JS thì đẩy key chỉ
+// số mảng lên đầu, nên "10000" phải lên trước — đó là phép biến đổi duy nhất
+// khoá được việc tuView gọi jsjson.Normalize cho view.SkuAttributes. Key "10"
+// vô nghĩa ở đây: PG đã tự in nó trước "Size" nên đột biến "chỉ json.Compact"
+// sống sót (seed 1b.2 dùng "10000" vì vậy).
 func viewSong() productview.View {
 	return productview.View{
 		ID: u("205"), Name: "Áo <b>&</b> thun", Status: 1, Deleted: 0,
@@ -129,7 +136,7 @@ func viewSong() productview.View {
 		IsFlashSale: true, FlashSalePrice: gia("0.0000"), FlashSaleStock: ptr(int32(5)),
 		Slug: ptr("ao-thun-000000000205"), Description: nil, ThumbnailURL: ptr("https://cdn.example/t.png"),
 		SoldCount:     7,
-		SkuAttributes: []byte(`{"10": ["x"], "Size": ["M", "S"], "he_so": ["1.0"]}`),
+		SkuAttributes: []byte(`{"Size": ["M", "S"], "10000": ["x"], "he_so": ["1.0"]}`),
 		CategoryPath:  []uuid.UUID{u("401"), u("402")},
 		CreatedAt:     time.Date(2026, 9, 19, 9, 0, 0, 205_000_000, time.UTC),
 		UpdatedAt:     time.Date(2026, 9, 19, 9, 0, 1, 0, time.UTC),
@@ -140,6 +147,9 @@ func viewSong() productview.View {
 // storeDu: 2 attribute, 4 value (Q4 trả XEN KẼ giữa hai attribute, như ORDER BY
 // position trên cả tập), 3 SKU theo thứ tự KHÔNG theo id (status 0 đứng đầu,
 // rồi …305 trước …304), inventory chỉ có cho …303 và …304.
+//
+// attributes của SKU …305 cũng viết theo thứ tự jsonb của PG ("Size" trước
+// "10000"), như viewSong.SkuAttributes.
 func storeDu() storeGia {
 	tien := decimal.RequireFromString
 	t0 := time.Date(2026, 9, 19, 9, 0, 0, 0, time.UTC)
@@ -159,7 +169,7 @@ func storeDu() storeGia {
 			{ID: u("303"), ProductID: u("205"), Sku: "SEED-205-A", Price: tien("199000.0000"), OriginalPrice: tien("250000.0000"),
 				CurrencyCode: "VND", Attributes: []byte(`{"Size": "M", "Màu sắc": "Đỏ"}`), Status: 0, SoldCount: 0},
 			{ID: u("305"), ProductID: u("205"), Sku: "SEED-205-C", Price: tien("1500.5000"), OriginalPrice: tien("1500.5000"),
-				CurrencyCode: "VND", Attributes: []byte(`{"10": "x", "Size": "M", "he_so": 1.0}`), Status: 1, SoldCount: 3},
+				CurrencyCode: "VND", Attributes: []byte(`{"Size": "M", "10000": "x", "he_so": 1.0}`), Status: 1, SoldCount: 3},
 			{ID: u("304"), ProductID: u("205"), Sku: "SEED-205-B", Price: tien("0.0000"), OriginalPrice: tien("10.1000"),
 				CurrencyCode: "USD", Attributes: []byte(`{}`), Status: 1, SoldCount: 4},
 		},
@@ -346,9 +356,14 @@ func TestDetail_KhongAttributeKhongSku_KhongGoiQ4Q5(t *testing.T) {
 
 // BYTE như Nest (KS1b mảng detail §3.2): 27 key đúng thứ tự; description null
 // vẫn có key; Decimal là chuỗi cắt số 0 cuối ("199000", "1500.5", "4.5", "0",
-// "10.1"); thời gian .SSSZ; jsonb qua jsjson (key "10" lên đầu, số 1.0 thành
-// 1, chuỗi "1.0" giữ nguyên, khoảng trắng của PG bị bỏ); <b>& không escape ở
-// tầng này; inventory null; SKU tắt có mặt.
+// "10.1"); thời gian .SSSZ; jsonb qua jsjson (key chỉ số "10000" bị ĐẨY từ vị
+// trí thứ hai — chỗ PG in nó — lên ĐẦU, số 1.0 thành 1, chuỗi "1.0" giữ
+// nguyên, khoảng trắng của PG bị bỏ); <b>& không escape ở tầng này; inventory
+// null; SKU tắt có mặt.
+//
+// Hai kỳ vọng "10000" lên đầu (skuAttributes của view và attributes của SKU
+// …305) là răng duy nhất của việc tuView/Detail gọi jsjson.Normalize: thay
+// Normalize bằng hàm chỉ json.Compact thì test này đỏ ở cả hai chỗ.
 func TestDetail_JSONDungByteNest(t *testing.T) {
 	d, err := newService(viewGia{v: viewSong(), found: true}, storeDu()).Detail(context.Background(), "x")
 	if err != nil {
@@ -360,7 +375,7 @@ func TestDetail_JSONDungByteNest(t *testing.T) {
 		`"minPrice":"199000","maxPrice":"1500.5","totalStock":30,"skuCount":2,"avgRating":"4.5","reviewCount":2,` +
 		`"isFlashSale":true,"flashSalePrice":"0","flashSaleStock":5,` +
 		`"slug":"ao-thun-000000000205","description":null,"thumbnailUrl":"https://cdn.example/t.png","soldCount":7,` +
-		`"skuAttributes":{"10":["x"],"Size":["M","S"],"he_so":["1.0"]},` +
+		`"skuAttributes":{"10000":["x"],"Size":["M","S"],"he_so":["1.0"]},` +
 		`"categoryPath":["` + p + `401","` + p + `402"],` +
 		`"createdAt":"2026-09-19T09:00:00.205Z","updatedAt":"2026-09-19T09:00:01.000Z","viewedAt":"2026-09-19T09:00:02.600Z",` +
 		`"attributes":[` +
@@ -377,7 +392,7 @@ func TestDetail_JSONDungByteNest(t *testing.T) {
 		`"flashSaleStock":0,"flashSaleReserved":0,"flashSaleSold":0,` +
 		`"createdAt":"2026-09-19T09:00:00.000Z","updatedAt":"2026-09-19T09:00:00.000Z"}},` +
 		`{"id":"` + p + `305","productId":"` + p + `205","sku":"SEED-205-C","price":"1500.5","originalPrice":"1500.5",` +
-		`"currencyCode":"VND","attributes":{"10":"x","Size":"M","he_so":1},"status":1,"soldCount":3,"inventory":null},` +
+		`"currencyCode":"VND","attributes":{"10000":"x","Size":"M","he_so":1},"status":1,"soldCount":3,"inventory":null},` +
 		`{"id":"` + p + `304","productId":"` + p + `205","sku":"SEED-205-B","price":"0","originalPrice":"10.1",` +
 		`"currencyCode":"USD","attributes":{},"status":1,"soldCount":4,` +
 		`"inventory":{"id":"` + p + `704","skuId":"` + p + `304","totalStock":20,"reservedStock":1,"isFlashSale":true,` +
