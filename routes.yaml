@@ -46,5 +46,30 @@
   unordered:
     - path: data
       by: [depth]
+# SP1 lát 1b.2 (spec §11.B): detail, route JWT đầu tiên và rule đầu tiên khai
+# volatile. Đứng sau rule images, trước "*"; hai rule products khác số segment
+# (4 và 5) nên không nuốt nhau.
+#   - KHÔNG cần rule nest đứng trước như /shops/me: Nest không có route GET tĩnh
+#     MỘT segment nào dưới /api/v1/products/. product.controller.ts chỉ có
+#     @Get() (0 segment), @Get('skus/search') (2) và @Get(':idOrSlug');
+#     review.controller.ts @Get(':productId/reviews') (2);
+#     product-image.controller.ts mount 'products/:productId/images' (2). Không
+#     controller nào khác mount dưới 'products'. Golden products-detail-skus:
+#     /products/skus là :idOrSlug ⇒ 404 "Không tìm thấy sản phẩm".
+#   - KHÔNG khai unordered: skus ra theo thứ tự Index Scan (product_id, status,
+#     TID), FE thêm SKU active ĐẦU TIÊN vào giỏ nên thứ tự là hợp đồng (S6).
+#     Một UPDATE product_skus xen giữa hai lượt đọc làm đổi thứ tự ⇒ diff
+#     thường, xem tay.
+#   - volatile (KS-R18, nguyên văn spec §11.B): consumer của Nest cập nhật
+#     product_view bất đồng bộ (viewedAt, updatedAt, totalStock); inventories và
+#     product_skus.sold_count đổi mỗi lần checkout. Chỉ lệch GIÁ TRỊ lá cùng
+#     kiểu JSON ở các đường này mới ra diff_volatile; PR cắt route phải dán mẫu
+#     `report -mau-volatile` đã xem tay (S12).
+- match: "GET /api/v1/products/{idOrSlug}"
+  mode: shadow
+  volatile: [data.viewedAt, data.updatedAt, data.totalStock, "data.skus[*].soldCount",
+    "data.skus[*].inventory.totalStock", "data.skus[*].inventory.reservedStock",
+    "data.skus[*].inventory.flashSaleReserved", "data.skus[*].inventory.flashSaleSold",
+    "data.skus[*].inventory.updatedAt"]
 - match: "*"
   mode: nest
