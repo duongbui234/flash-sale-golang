@@ -51,9 +51,12 @@ var dagADR004 = []Canh{
 // ADR-004 §3.7) phải khai ở đây, mức module, kèm lý do. Cạnh chéo context
 // còn phải được dagADR004 cho phép. Cạnh khai mà không còn import nào dùng
 // ⇒ đỏ (allowlist không được mục dần).
-//
-// Hiện rỗng: SP0 chưa có module nghiệp vụ nào.
-var allowlistADR004 = []Canh{}
+var allowlistADR004 = []Canh{
+	{Tu: "catalog/product", Den: "catalog/productview", LyDo: "S23 (spec SP1 §11.B): route detail GET /products/{idOrSlug} " +
+		"lấy 25 key đầu từ catalog.product_view, bảng của catalog/productview — luật (c) cấm product gọi method sinh " +
+		"từ productview.sql, nên product import productview.Reader, đúng như ProductController của Nest import " +
+		"ProductViewRepository (product.controller.ts:15). Một chiều; productview không import product"},
+}
 
 // ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,
 // ChoNao) so bằng chuỗi — KHÔNG phải từng vi phạm. ChoNao là THƯ MỤC package

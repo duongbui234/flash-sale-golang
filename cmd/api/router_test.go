@@ -344,12 +344,12 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 			yaml: `
 - match: "GET /api/v1/health/live"
   mode: go
-- match: "GET /api/v1/products/{id}"
+- match: "GET /api/v1/orders/{id}"
   mode: go
 - match: "*"
   mode: nest
 `,
-			want: []string{`"GET /api/v1/products/{id}" mode go`},
+			want: []string{`"GET /api/v1/orders/{id}" mode go`},
 		},
 		{
 			name: "sai method so với route đã mount",
@@ -1056,6 +1056,84 @@ func TestRouter_Descendants_KhopRouteVaParam(t *testing.T) {
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
 			if rec.Code != tc.code || rec.Body.String() != want {
 				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+// Route products/{idOrSlug} trên router THẬT, không hạ tầng (spec SP1 §11.B;
+// KS1b mảng detail §3.1, §5) — route Protected() ĐẦU TIÊN của Go. Thứ tự Nest
+// đã probe trên :8100: decode segment (400) → khớp route (404) → JWT (401) →
+// RateLimit → handler; msg 400/401/404 là chuỗi KS1b §3.1 ghi lại. Các ca
+// không token của "/" cuối, "?x=1", "%00" và HEAD là hệ quả của thứ tự đó
+// (guard chạy trước handler), golden Task 8 chụp lại từng ca có token.
+//   - {idOrSlug} nhận mọi segment đơn, kể cả "skus"; cùng vị trí với
+//     {productId} của route images mà không đụng nhau (chi giữ tên param theo
+//     từng endpoint). /products/skus/search và /products/a/b không phải route
+//     của Go.
+//   - "%FF" ⇒ 400 của DecodeSegments và param rỗng ⇒ 404 của DecodePathParams,
+//     cả hai TRƯỚC authn: request không token mà không ra 401.
+//   - không token / token rác ⇒ 401 TRƯỚC Limiter: Redis ở đây đã đóng, Limiter
+//     chạm Redis là log "rate limit: Redis lỗi" — không có dòng log đó nghĩa là
+//     không ZADD. HEAD và "/" cuối đi cùng route. "%00" decode được nên cũng
+//     tới authn (có token thì Nest 500 do PG 22021 — golden Task 8).
+//
+// Route KHÔNG nằm trong publicRoutes: TestRouter_RouteKhongPublicTra401 tự đòi
+// 401 khi thiếu token.
+func TestRouter_ProductDetail_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/products/abc":                                         "/api/v1/products/{idOrSlug}",
+		"/api/v1/products/skus":                                        "/api/v1/products/{idOrSlug}",
+		"/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387":        "/api/v1/products/{idOrSlug}",
+		"/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images": "/api/v1/products/{productId}/images",
+		"/api/v1/products/skus/search":                                 "",
+		"/api/v1/products/a/b":                                         "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	var log bytes.Buffer
+	d := testDeps()
+	d.Cfg.JWTSecret = "test-secret"
+	d.Redis = redisDaDong(t)
+	d.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+	h := buildRouter(d)
+	for _, tc := range []struct {
+		method, path, auth string
+		code               int
+		msg                string
+	}{
+		{http.MethodGet, "/api/v1/products/%FF", "", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{http.MethodGet, "/api/v1/products/%ff", "Bearer rac", http.StatusBadRequest, "Failed to decode param '%ff'"},
+		{http.MethodGet, "/api/v1/products/%C3%28", "", http.StatusBadRequest, "Failed to decode param '%C3%28'"},
+		{http.MethodGet, "/api/v1/products//", "", http.StatusNotFound, "Cannot GET /api/v1/products//"},
+		{http.MethodGet, "/api/v1/products/abc//", "", http.StatusNotFound, "Cannot GET /api/v1/products/abc//"},
+		{http.MethodGet, "/api/v1/products/a/b", "", http.StatusNotFound, "Cannot GET /api/v1/products/a/b"},
+		{http.MethodGet, "/api/v1/products/abc", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products/abc/", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products/abc?x=1", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products/%00", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products/019EA7E7-736C-753F-A134-600CDF4D7387", "bearer x", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products/abc", "Bearer rac", http.StatusUnauthorized, "Token không hợp lệ"},
+		{http.MethodHead, "/api/v1/products/abc", "", http.StatusUnauthorized, "Token không tồn tại"},
+	} {
+		t.Run(tc.method+" "+tc.path+" "+tc.auth, func(t *testing.T) {
+			log.Reset()
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
+			}
+			if strings.Contains(log.String(), "rate limit") {
+				t.Errorf("Limiter đã chạy trước khi request bị từ chối:\n%s", log.String())
 			}
 		})
 	}
