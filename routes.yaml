@@ -26,7 +26,7 @@
   mode: nest
 # shops/{id}: một dòng theo khoá chính, tất định — không khai unordered.
 - match: "GET /api/v1/shops/{id}"
-  mode: shadow
+  mode: go
 # images: Q2 ORDER BY position, created_at KHÔNG tie-break (giữ nguyên Prisma,
 # S6) ⇒ hai ảnh trùng (position, createdAt) ra thứ tự tuỳ PG. Dãy khoá
 # (position, createdAt) vẫn phải bằng nhau theo vị trí — chỉ đoạn khoá trùng
