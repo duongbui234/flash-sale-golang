@@ -39,10 +39,9 @@ var notServedYet = map[string]string{
 	"health-ready-elasticsearch-down": "probe Elasticsearch không tới được (503) — replay cần ES sập; khoá ở internal/health",
 	"health-ready-shutting-down":      "probe đang shutdown (503) — replay cần cho server Go đang chạy vào shutdown; khoá ở internal/health",
 
-	"products-list-401-no-token":   "Go chưa mount /api/v1/products (SP1 — module catalog)",
-	"products-detail-401-no-token": "Go chưa mount /api/v1/products/{id} (SP1 — module catalog)",
-	"cart-401-no-token":            "Go chưa mount /api/v1/cart/items (SP1 — module trading)",
-	"authn-401-bad-token":          "Go chưa mount /api/v1/cart (SP1 — module trading)",
+	"products-list-401-no-token": "Go chưa mount /api/v1/products (SP1 — module catalog)",
+	"cart-401-no-token":          "Go chưa mount /api/v1/cart/items (SP1 — module trading)",
+	"authn-401-bad-token":        "Go chưa mount /api/v1/cart (SP1 — module trading)",
 	"authn-401-session-revoked": "Go chưa mount /api/v1/cart (SP1), VÀ bản chụp này là special " +
 		"`login-logout-reuse` — không replay lại được bằng một lệnh gọi HTTP đơn " +
 		"(cần login/logout thật trên NestJS để lấy một token đã bị thu hồi)",
