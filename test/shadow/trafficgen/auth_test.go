@@ -58,6 +58,7 @@ type nestGia struct {
 	thuHoiKhiRefresh int             // số lần refresh kế tiếp trả 401 "phiên đã bị thu hồi"
 	loiRefresh       int             // số lần refresh kế tiếp trả 503 (lỗi KHÁC 401)
 	boCookieXSRF     bool            // login/refresh 201 nhưng KHÔNG gửi cookie XSRF-TOKEN
+	accessKhongJWT   bool            // login 201 nhưng accessToken không phải JWT (payload lạ)
 	khiNhan          func(soYeuCau int)
 
 	dem             int
@@ -146,6 +147,9 @@ func (n *nestGia) capToken(w http.ResponseWriter, p *phienGia, msg string) {
 	}
 	p.exp = now.Add(n.ttl)
 	p.access = jwtGia(p.sub, p.sid, now, p.exp, n.dem)
+	if n.accessKhongJWT {
+		p.access = fmt.Sprintf("khong-phai-jwt-%s-%d", p.sid, n.dem)
+	}
 	p.refresh = fmt.Sprintf("refresh-gia-%s-%d", p.sid, n.dem)
 	p.xsrf = fmt.Sprintf("%064x", n.dem)
 	n.biMat = append(n.biMat, p.access, p.refresh, p.xsrf)
@@ -739,6 +743,38 @@ func TestRun_Auth_Login201ThieuCookieXSRF_VanLogout(t *testing.T) {
 	}
 	if nest.soLogout != 1 || nest.soPhienSong() != 0 {
 		t.Errorf("logout %d lần, còn %d phiên sống; muốn 1 và 0 (phiên 201 hỏng vẫn phải được đóng)",
+			nest.soLogout, nest.soPhienSong())
+	}
+	if !strings.Contains(out.String(), "logout 1/1") {
+		t.Errorf("out thiếu \"logout 1/1\":\n%s", out.String())
+	}
+	nest.kiemKhongLoBiMat(t, out.String(), err.Error())
+}
+
+// Re-review đợt sửa cuối: login 201 nhưng access token KHÔNG giải mã được
+// (payload lạ). Phiên vẫn vào danh sách phải đóng (M4b), nhưng p.exp là zero
+// và p.refresh rỗng (nhanToken dừng trước khi đọc cookie). logout từng thấy
+// canLamMoi(now, zero) = true ⇒ refresh với cookie rỗng ⇒ 401 ⇒ diễn giải là
+// "NestJS đã thu hồi" và báo "đã đóng" mà KHÔNG hề POST /auth/logout: phiên
+// nằm lại Redis 7 ngày còn output in "logout 1/1". Không có refresh token thì
+// không refresh: đi thẳng tới POST logout bằng access token hiện có.
+func TestRun_Auth_Login201AccessKhongPhaiJWT_VanLogoutThat(t *testing.T) {
+	dangKyKichBanThu(t, kichBanAuth4)
+	nest, srv := moNestGia(t, 900*time.Second)
+	nest.accessKhongJWT = true
+
+	var out strings.Builder
+	_, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "thu-auth-4", N: 8, RPS: 1000, IPs: 2,
+		TaiKhoan: taiKhoanThu(2), Client: srv.Client(), Out: &out})
+	nest.khoaDeKiem(t)
+	if err == nil {
+		t.Fatal("err = nil, muốn lỗi nêu access token không giải mã được")
+	}
+	if nest.soRefresh != 0 {
+		t.Errorf("refresh %d lần, muốn 0 (không có refresh token thì không refresh)", nest.soRefresh)
+	}
+	if nest.soLogout != 1 || nest.soPhienSong() != 0 {
+		t.Errorf("logout %d lần, còn %d phiên sống; muốn 1 và 0 (phải POST /auth/logout thật)",
 			nest.soLogout, nest.soPhienSong())
 	}
 	if !strings.Contains(out.String(), "logout 1/1") {
