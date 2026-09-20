@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 )
 
@@ -104,5 +106,63 @@ func TestPublic_ChiRateLimit(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), `"level":"WARN"`) {
 		t.Errorf("Public() không chạy Limiter (không có warn Redis lỗi):\n%s", log.String())
+	}
+}
+
+// muxGuard: router tổng hợp như buildMux (RoutePath ở cấp mux, Mount
+// "/api/v1"), một route public và một route protected có param giữa path.
+// Handler trả param đã decode.
+func muxGuard(s Set) *chi.Mux {
+	mux := chi.NewRouter()
+	mux.Use(middleware.RoutePath)
+	tra := func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(chi.URLParam(r, "id"))) }
+	mux.Route("/api/v1", func(r chi.Router) {
+		r.With(s.Public()).Get("/pub/{id}/x", tra)
+		r.With(s.Protected()).Get("/bv/{id}/x", tra)
+	})
+	return mux
+}
+
+// Thứ tự Nest (spec SP1 §11.4): decode/khớp route (400/404) → JwtAuthGuard
+// (401) → RateLimit. Param rỗng giữa path là "không khớp route" ở Express:
+// 404, không 401, không ZADD (probe KS1b "/api/v1/categories//breadcrumb").
+func TestSet_ParamRong404TruocAuthnVaRateLimit(t *testing.T) {
+	for _, p := range []string{"/api/v1/pub//x", "/api/v1/bv//x"} {
+		t.Run(p, func(t *testing.T) {
+			s, log := setVaLog(t)
+			rec := httptest.NewRecorder()
+			muxGuard(s).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("GET %s = %d %s, muốn 404", p, rec.Code, rec.Body.String())
+			}
+			if got, want := msg(t, rec), "Cannot GET "+p; got != want {
+				t.Errorf("msg = %q, muốn %q", got, want)
+			}
+			if log.Len() != 0 {
+				t.Errorf("Limiter đã chạy (chạm Redis) dù param rỗng:\n%s", log.String())
+			}
+		})
+	}
+}
+
+// Public()/Protected() decode param đúng một lần trước handler; route
+// protected vẫn 401 khi thiếu token (param hợp lệ).
+func TestSet_DecodeParamTruocHandler(t *testing.T) {
+	s, log := setVaLog(t)
+	mux := muxGuard(s)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/pub/%2541/x", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "%41" {
+		t.Errorf("public %%2541 = %d %q, muốn 200 %q", rec.Code, rec.Body.String(), "%41")
+	}
+	if !strings.Contains(log.String(), `"level":"WARN"`) {
+		t.Errorf("Public() không chạy Limiter sau DecodePathParams:\n%s", log.String())
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/bv/%2541/x", nil))
+	if rec.Code != http.StatusUnauthorized || msg(t, rec) != "Token không tồn tại" {
+		t.Errorf("protected không token = %d %s, muốn 401", rec.Code, rec.Body.String())
 	}
 }

@@ -28,7 +28,7 @@ func New(d Deps) *Module { return &Module{h: NewHandler(d)} }
 // Mount gắn 3 route health vào r bằng ĐƯỜNG DẪN ĐẦY ĐỦ (ADR-004 §3 ý 4):
 // /health/live, /health/ready, và alias /health (tương thích ngược, khớp
 // legacy() của NestJS — trỏ cùng handler với /health/ready). Dấu "/" cuối
-// (/health/, /health/live/) do StripSlashes ở cmd/api/wire.go lo.
+// (/health/, /health/live/) do middleware.RoutePath ở cmd/api/wire.go lo.
 func (m *Module) Mount(r chi.Router) {
 	r.Get("/health/live", m.h.Live)
 	r.Get("/health/ready", m.h.Ready)

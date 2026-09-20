@@ -13,5 +13,38 @@
 # theo rule GET (P5).
 - match: "GET /api/v1/categories/tree"
   mode: go
+# SP1 lát 1b.1 (spec §11.A), thứ tự cắt: breadcrumb → shops/{id} → images →
+# descendants; mỗi route qua shadow rồi mới go. Breadcrumb tất định (mỗi
+# (descendant_id, depth) một dòng closure) nên không khai unordered.
+- match: "GET /api/v1/categories/{id}/breadcrumb"
+  mode: shadow
+# Nest khai @Get('me') TRƯỚC @Get(':id') (shop.controller.ts:24,107), nên
+# /shops/me (mọi hoa/thường — rule nest so không phân biệt hoa thường, P8)
+# là route "me" cần JWT, không phải shop id. Rule này phải đứng TRƯỚC
+# GET /api/v1/shops/{id} khi route đó lên shadow/go (spec §11.3).
+- match: "GET /api/v1/shops/me"
+  mode: nest
+# shops/{id}: một dòng theo khoá chính, tất định — không khai unordered.
+- match: "GET /api/v1/shops/{id}"
+  mode: shadow
+# images: Q2 ORDER BY position, created_at KHÔNG tie-break (giữ nguyên Prisma,
+# S6) ⇒ hai ảnh trùng (position, createdAt) ra thứ tự tuỳ PG. Dãy khoá
+# (position, createdAt) vẫn phải bằng nhau theo vị trí — chỉ đoạn khoá trùng
+# mới so như multiset (spec §11.5, S21).
+- match: "GET /api/v1/products/{productId}/images"
+  mode: shadow
+  unordered:
+    - path: data
+      by: [position, createdAt]
+# descendants: Q1 ORDER BY depth KHÔNG tie-break (giữ nguyên Prisma) ⇒ thứ tự
+# các node cùng depth là quicksort của PG trên thứ tự vật lý của closure. Cùng
+# SQL trên cùng DB thì Go ra y hệt Nest (KS1b C3); unordered là lưới an toàn
+# khi closure bị ghi giữa lượt đọc của Nest và của Go. Dãy depth vẫn phải bằng
+# nhau theo vị trí (spec §11.5, S21).
+- match: "GET /api/v1/categories/{id}/descendants"
+  mode: shadow
+  unordered:
+    - path: data
+      by: [depth]
 - match: "*"
   mode: nest

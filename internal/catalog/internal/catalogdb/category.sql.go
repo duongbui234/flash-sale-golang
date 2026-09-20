@@ -7,7 +7,83 @@ package catalogdb
 
 import (
 	"context"
+
+	"github.com/google/uuid"
 )
+
+const listBreadcrumbClosures = `-- name: ListBreadcrumbClosures :many
+SELECT ancestor_id, descendant_id, depth
+FROM catalog.category_closures
+WHERE descendant_id = $1::text::uuid
+ORDER BY depth DESC
+`
+
+// GET /api/v1/categories/{id}/breadcrumb (spec SP1 §11.A) — Q1 của
+// getBreadcrumb (category.service.ts:113-117), cùng dạng SQL Prisma phát ra
+// (KS1b mảng Category §2): 3 cột của closure, lọc descendant_id, depth DESC
+// (root trước, chính node cuối). Mỗi (descendant_id, depth) chỉ một dòng nên
+// thứ tự tất định. id đi dạng TEXT rồi ép phía server: PG uuid_in quyết định
+// hợp lệ như Prisma (HOA, {…}, 32 hex liền → hợp lệ; "abc", "tree" → 22P02 →
+// 500). Bỏ OFFSET 0 của Prisma: không đổi plan (KS1b đã EXPLAIN).
+func (q *Queries) ListBreadcrumbClosures(ctx context.Context, id string) ([]CatalogCategoryClosure, error) {
+	rows, err := q.db.Query(ctx, listBreadcrumbClosures, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogCategoryClosure
+	for rows.Next() {
+		var i CatalogCategoryClosure
+		if err := rows.Scan(&i.AncestorID, &i.DescendantID, &i.Depth); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCategoriesByIDs = `-- name: ListCategoriesByIDs :many
+SELECT id, name, slug, icon_url, level, "position", parent_id, is_active, created_at, updated_at
+FROM catalog.categories
+WHERE id = ANY($1::uuid[])
+`
+
+// Q2 chung của breadcrumb và descendants (category.service.ts:115 `include`):
+// Prisma phát `id IN ($1,…,$n)` không ORDER BY; ANY cho cùng tập dòng, và
+// thứ tự Q2 không ảnh hưởng output (service ghép theo thứ tự Q1).
+func (q *Queries) ListCategoriesByIDs(ctx context.Context, ids []uuid.UUID) ([]CatalogCategory, error) {
+	rows, err := q.db.Query(ctx, listCategoriesByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogCategory
+	for rows.Next() {
+		var i CatalogCategory
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.IconUrl,
+			&i.Level,
+			&i.Position,
+			&i.ParentID,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const listCategoriesForTree = `-- name: ListCategoriesForTree :many
 
@@ -43,6 +119,40 @@ func (q *Queries) ListCategoriesForTree(ctx context.Context) ([]CatalogCategory,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDescendantClosures = `-- name: ListDescendantClosures :many
+SELECT ancestor_id, descendant_id, depth
+FROM catalog.category_closures
+WHERE ancestor_id = $1::text::uuid AND depth > 0
+ORDER BY depth ASC
+`
+
+// GET /api/v1/categories/{id}/descendants (spec SP1 §11.A) — Q1 của
+// getDescendants (category.service.ts:93-100, includeSelf=false nên depth > 0),
+// cùng dạng SQL Prisma phát ra (KS1b mảng Category §2): 3 cột của closure, lọc
+// ancestor_id, depth ASC. KHÔNG thêm tie-break, KHÔNG JOIN: thứ tự các dòng
+// cùng depth là quicksort của PG trên thứ tự seq scan — cùng dạng SQL thì Go
+// ra y hệt Nest trên cùng DB (KS1b C3). id đi dạng TEXT như breadcrumb. Bỏ
+// OFFSET 0 và viết literal 0 thay tham số: không đổi plan (KS1b §6.1).
+func (q *Queries) ListDescendantClosures(ctx context.Context, id string) ([]CatalogCategoryClosure, error) {
+	rows, err := q.db.Query(ctx, listDescendantClosures, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogCategoryClosure
+	for rows.Next() {
+		var i CatalogCategoryClosure
+		if err := rows.Scan(&i.AncestorID, &i.DescendantID, &i.Depth); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -22,3 +22,32 @@ type CatalogCategory struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+type CatalogCategoryClosure struct {
+	AncestorID   uuid.UUID
+	DescendantID uuid.UUID
+	Depth        int32
+}
+
+type CatalogProductImage struct {
+	ID        uuid.UUID
+	ProductID uuid.UUID
+	Url       string
+	Alt       *string
+	Position  int32
+	IsMain    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type CatalogShop struct {
+	ID          uuid.UUID
+	OwnerID     uuid.UUID
+	Name        string
+	Description *string
+	LogoUrl     *string
+	Status      int32
+	Deleted     int32
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}

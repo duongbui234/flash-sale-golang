@@ -7,7 +7,6 @@
 package main
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -91,24 +90,31 @@ func buildRouter(d routerDeps) http.Handler {
 // về URL thô và cardinality metric nổ. Đã verify với source chi ở task
 // observability.
 //
-// middleware.StripSlashes (tự viết) và chimw.GetHead (spec SP1 §7.5) đứng
-// SAU obs. Middleware cấp mux chạy TRƯỚC bước so route, nên cả hai đều có
-// tác dụng:
-//   - StripSlashes (P5 của spec gốc): Express strict:false nhận MỘT dấu "/"
-//     cuối, và so route trên pathname THÔ. KHÔNG dùng chimw.StripSlashes:
-//     bản đó lấy r.URL.Path (ĐÃ decode) khi có "/" cuối, trong khi chi so
-//     trên r.URL.RawPath khi không có — nên "/api/v1/health/%6Cive/" và
-//     "/api/v1/health%2Flive/" từng khớp /health/live (200, Nest 404). Bản
-//     tự viết lấy path theo đúng thứ tự của chi (RoutePath → RawPath →
-//     Path), cắt MỘT dấu "/" rồi gán RoutePath; KHÔNG đổi r.URL — nên 404
-//     vẫn in originalUrl, và key rate limit (r.URL.EscapedPath) của "/x/"
-//     vẫn khác "/x", đều giống Nest. Hai dấu "/" cuối vẫn 404, cũng giống
-//     Nest. TestRouter_GachCheoCuoi_SoTrenPathTho khoá điều này.
+// middleware.DecodeSegments, middleware.RoutePath và chimw.GetHead (spec SP1
+// §7.5, §11.4) đứng SAU obs. Middleware cấp mux chạy TRƯỚC bước so route,
+// nên cả ba đều có tác dụng:
+//   - DecodeSegments("/api/v1"): mọi segment dưới /api/v1 phải decode được
+//     thành UTF-8 hợp lệ, không thì 400 "Failed to decode param '<segment
+//     thô>'" — trước khi so route, nên trước mọi guard và kể cả khi không
+//     route nào khớp, như middleware toàn cục forRoutes('*') của Nest.
+//     TestRouter_SegmentKhongDecodeDuoc_400TruocKhiSoRoute khoá điều này.
+//   - RoutePath (P5 của spec gốc, thay StripSlashes của lát 1a): Express
+//     strict:false nhận MỘT dấu "/" cuối, và so route trên pathname THÔ.
+//     RoutePath LUÔN gán rctx.RoutePath = path thô (RawPath nếu có, không thì
+//     EscapedPath()) đã cắt một "/" cuối. KHÔNG dùng chimw.StripSlashes: bản
+//     đó lấy r.URL.Path (ĐÃ decode) khi có "/" cuối — nên
+//     "/api/v1/health/%6Cive/" từng khớp /health/live (200, Nest 404). Nhờ
+//     path thô, param chi luôn ở dạng thô và middleware.DecodePathParams (đầu
+//     mỗi guard.Set) decode ĐÚNG MỘT LẦN như Express ("%2541" → "%41").
+//     KHÔNG đổi r.URL — nên 404 vẫn in originalUrl, và key rate limit
+//     (r.URL.EscapedPath) của "/x/" vẫn khác "/x", đều giống Nest. Hai dấu
+//     "/" cuối vẫn 404, cũng giống Nest. TestRouter_GachCheoCuoi_SoTrenPathTho
+//     và TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá điều này.
 //   - GetHead: Express chạy handler GET cho HEAD; chi thì không (và 405 bị ép
 //     thành 404) — sửa lỗi SP0 "HEAD /health/* trả 404".
 func buildMux(d routerDeps) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(d.Obs.Middleware(), middleware.StripSlashes, chimw.GetHead)
+	r.Use(d.Obs.Middleware(), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)
 
 	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
 	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là
@@ -127,22 +133,15 @@ func buildMux(d routerDeps) *chi.Mux {
 	// định trả 405; ta phải ép nó về 404 để khớp. Nếu SP1+ có route nào
 	// NestJS thật sự trả 405, hãy chụp lại rồi tách riêng — đừng suy diễn.
 	//
-	// originalUrl gồm CẢ query string và KHÔNG được decode:
-	// `GET /api/v1/nope?x=1&y=2` -> "Cannot GET /api/v1/nope?x=1&y=2";
-	// `GET /api/v1/nope/%3Cscript%3E` -> giữ nguyên "%3Cscript%3E".
-	// r.URL.RequestURI() cho đúng chuỗi đó (RawPath/EscapedPath + RawQuery),
-	// khác r.URL.Path (đã decode).
-	notFoundEnvelope := func(w http.ResponseWriter, req *http.Request) {
-		httpx.WriteErr(w, http.StatusNotFound,
-			fmt.Sprintf("Cannot %s %s", req.Method, req.URL.RequestURI()))
-	}
-	r.NotFound(notFoundEnvelope)
-	r.MethodNotAllowed(notFoundEnvelope)
+	// Chuỗi "Cannot <METHOD> <originalUrl>" (gồm query, không decode) do
+	// httpx.WriteRouteNotFound dựng.
+	r.NotFound(httpx.WriteRouteNotFound)
+	r.MethodNotAllowed(httpx.WriteRouteNotFound)
 
 	g := guards(d)
 	r.Route("/api/v1", func(r chi.Router) {
 		// Mọi module mount bằng ĐƯỜNG DẪN ĐẦY ĐỦ (ADR-004 §3 ý 4), kể cả
-		// health từ khi P5 (StripSlashes ở trên) xong.
+		// health từ khi P5 (RoutePath ở trên) xong.
 		//
 		// health và /metrics cũng qua RateLimit: NestJS gắn RateLimitGuard
 		// làm APP_GUARD (app.module.ts:133-134), @Public() chỉ khiến

@@ -1,0 +1,14 @@
+SET search_path = public;
+
+--
+-- Lọc: catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'
+--
+
+ALTER TABLE catalog.shops DISABLE TRIGGER ALL;
+INSERT INTO catalog.shops (id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at) SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at FROM json_populate_record(NULL::catalog.shops, '{"id":"019ea7e7-6e96-719b-8d0f-c4849ec277db","owner_id":"019ea7e7-59e9-75c4-bf78-42b546c055f6","name":"Trung tâm Đỗ Store","description":"Diverse user-facing local area network","logo_url":null,"status":1,"deleted":0,"created_at":"2026-06-08T15:43:42.957","updated_at":"2026-06-08T15:43:42.957"}');
+INSERT INTO catalog.shops (id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at) SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at FROM json_populate_record(NULL::catalog.shops, '{"id":"5b1b0000-0000-7000-8000-000000000101","owner_id":"5b1b0000-0000-7000-8000-000000000002","name":"Seed 1b Tạm Ngưng Store","description":"Shop seed lát 1b: status=0.","logo_url":null,"status":0,"deleted":0,"created_at":"2026-09-19T09:00:00.101","updated_at":"2026-09-19T09:00:00.101"}');
+INSERT INTO catalog.shops (id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at) SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at FROM json_populate_record(NULL::catalog.shops, '{"id":"5b1b0000-0000-7000-8000-000000000102","owner_id":"5b1b0000-0000-7000-8000-000000000003","name":"Seed 1b Bị Khoá Store","description":"Shop seed lát 1b: status=-1.","logo_url":null,"status":-1,"deleted":0,"created_at":"2026-09-19T09:00:00.102","updated_at":"2026-09-19T09:00:00.102"}');
+INSERT INTO catalog.shops (id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at) SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at FROM json_populate_record(NULL::catalog.shops, '{"id":"5b1b0000-0000-7000-8000-000000000103","owner_id":"5b1b0000-0000-7000-8000-000000000004","name":"Seed 1b Đã Xoá Store","description":"Shop seed lát 1b: deleted=1.","logo_url":null,"status":1,"deleted":1,"created_at":"2026-09-19T09:00:00.103","updated_at":"2026-09-19T09:00:00.103"}');
+INSERT INTO catalog.shops (id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at) SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at FROM json_populate_record(NULL::catalog.shops, '{"id":"5b1b0000-0000-7000-8000-000000000104","owner_id":"5b1b0000-0000-7000-8000-000000000001","name":"Seed 1b Có Logo Store","description":null,"logo_url":"https://picsum.photos/seed/5b1b-shop-104/200/200","status":1,"deleted":0,"created_at":"2026-09-19T09:00:00.104","updated_at":"2026-09-19T09:00:00.104"}');
+ALTER TABLE catalog.shops ENABLE TRIGGER ALL;
+

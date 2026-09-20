@@ -31,3 +31,32 @@ type Node struct {
 	UpdatedAt httpx.Time `json:"updatedAt"`
 	Children  []*Node    `json:"children"`
 }
+
+// Category là một phần tử của GET /api/v1/categories/{id}/breadcrumb (spec
+// SP1 §11.A): getBreadcrumb trả NGUYÊN dòng Prisma `c.ancestor`
+// (category.service.ts:119), nên đúng 10 field của Node — cùng thứ tự, cùng
+// tag, cùng quy ước null/httpx.Time — và KHÔNG có children. Breadcrumb là
+// []*Category: phần tử nil ra null như ancestor undefined của Nest.
+type Category struct {
+	ID        uuid.UUID  `json:"id"`
+	Name      string     `json:"name"`
+	Slug      string     `json:"slug"`
+	IconURL   *string    `json:"iconUrl"`
+	Level     int32      `json:"level"`
+	Position  int32      `json:"position"`
+	ParentID  *uuid.UUID `json:"parentId"`
+	IsActive  bool       `json:"isActive"`
+	CreatedAt httpx.Time `json:"createdAt"`
+	UpdatedAt httpx.Time `json:"updatedAt"`
+}
+
+// Descendant là một phần tử của GET /api/v1/categories/{id}/descendants (spec
+// SP1 §11.A): `{ ...c.descendant, depth: c.depth }` của category.service.ts:99
+// — 10 field của Category rồi depth ở CUỐI. Embed CON TRỎ: descendant mất ở
+// Q2 (bị xoá giữa hai query) thì Category nil và encoding/json bỏ qua mọi
+// field nhúng, ra đúng {"depth":n} như spread undefined của Nest (KS1b §6.3,
+// đã probe).
+type Descendant struct {
+	*Category
+	Depth int32 `json:"depth"`
+}

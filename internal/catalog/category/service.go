@@ -15,6 +15,9 @@ import (
 // export (ADR-004 §5), để unit test thay bằng store giả không cần Postgres.
 type store interface {
 	ListCategoriesForTree(ctx context.Context) ([]catalogdb.CatalogCategory, error)
+	ListBreadcrumbClosures(ctx context.Context, id string) ([]catalogdb.CatalogCategoryClosure, error)
+	ListDescendantClosures(ctx context.Context, id string) ([]catalogdb.CatalogCategoryClosure, error)
+	ListCategoriesByIDs(ctx context.Context, ids []uuid.UUID) ([]catalogdb.CatalogCategory, error)
 }
 
 type service struct{ q store }
@@ -62,4 +65,103 @@ func dungCay(rows []catalogdb.CatalogCategory) []*Node {
 		roots = append(roots, n)
 	}
 	return roots
+}
+
+// loiKhongTimThay là NotFoundException của Nest kèm nguyên văn message: Is
+// cho StatusFor ra 404, UserMessage thay câu chung (mẫu validationErr của
+// httpx/decode.go).
+type loiKhongTimThay string
+
+func (e loiKhongTimThay) Error() string        { return string(e) }
+func (e loiKhongTimThay) Is(target error) bool { return target == httpx.ErrNotFound }
+func (e loiKhongTimThay) UserMessage() string  { return string(e) }
+
+// errCategoryKhongTonTai: NotFoundException('Category không tồn tại') của
+// category.service.ts:118 (KS1b bản sửa C4, đã probe).
+const errCategoryKhongTonTai = loiKhongTimThay("Category không tồn tại")
+
+// Breadcrumb port CategoryService.getBreadcrumb (category.service.ts:112-120),
+// đúng hai query như Prisma `include` (KS1b mảng Category §2, bản sửa C1):
+//   - Q1 closure theo descendant_id, depth DESC. id là chuỗi NGUYÊN (đã decode
+//     một lần bởi DecodePathParams): PG uuid_in quyết định hợp lệ, id rác ra
+//     22P02 ⇒ 500 như Nest (spec §11.A — không uuid.Parse).
+//   - Q1 rỗng ⇒ 404 "Category không tồn tại". Nest vẫn chạy Q2 `IN (NULL)`
+//     trước khi ném; Go bỏ Q2 vì không quan sát được qua HTTP.
+//   - Q2 lấy category theo các ancestor id; thứ tự output lấy từ Q1 (Nest map
+//     theo closures), KHÔNG sort trong Go. Ancestor có ở Q1 mà mất ở Q2 (bị
+//     xoá giữa hai query — Nest không chạy chung transaction) ⇒ phần tử nil,
+//     JSON null như Nest.
+func (s *service) Breadcrumb(ctx context.Context, id string) ([]*Category, error) {
+	closures, err := s.q.ListBreadcrumbClosures(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("closure của breadcrumb: %w", err)
+	}
+	if len(closures) == 0 {
+		return nil, errCategoryKhongTonTai
+	}
+	ids := make([]uuid.UUID, len(closures))
+	for i, c := range closures {
+		ids[i] = c.AncestorID
+	}
+	rows, err := s.q.ListCategoriesByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("category của breadcrumb: %w", err)
+	}
+	theoID := make(map[uuid.UUID]*Category, len(rows))
+	for _, r := range rows {
+		theoID[r.ID] = taoCategory(r)
+	}
+	out := make([]*Category, len(closures))
+	for i, c := range closures {
+		out[i] = theoID[c.AncestorID]
+	}
+	return out, nil
+}
+
+// Descendants port CategoryService.getDescendants (category.service.ts:93-100;
+// controller không truyền includeSelf nên depth > 0), đúng hai query như
+// Prisma `include` (KS1b mảng Category §2, bản sửa C1):
+//   - Q1 closure theo ancestor_id, depth ASC, id là chuỗi NGUYÊN như
+//     Breadcrumb. Thứ tự các dòng cùng depth do PG quyết định (quicksort trên
+//     seq scan) và output giữ NGUYÊN thứ tự đó: KHÔNG sort, KHÔNG tie-break
+//     trong Go (KS1b C3 — cùng dạng SQL thì ra y hệt Nest trên cùng DB).
+//   - Q1 rỗng (lá, hoặc id không có closure) ⇒ 200 với [] — không 404. Nest
+//     vẫn chạy Q2 `IN (NULL)`; Go bỏ Q2 vì không quan sát được qua HTTP. Luôn
+//     trả slice khác nil để JSON ra [] chứ không phải null.
+//   - Q2 lấy category theo các descendant id; descendant có ở Q1 mà mất ở Q2
+//     ⇒ Category nil, JSON chỉ còn {"depth":n} như Nest.
+func (s *service) Descendants(ctx context.Context, id string) ([]Descendant, error) {
+	closures, err := s.q.ListDescendantClosures(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("closure của descendants: %w", err)
+	}
+	if len(closures) == 0 {
+		return []Descendant{}, nil
+	}
+	ids := make([]uuid.UUID, len(closures))
+	for i, c := range closures {
+		ids[i] = c.DescendantID
+	}
+	rows, err := s.q.ListCategoriesByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("category của descendants: %w", err)
+	}
+	theoID := make(map[uuid.UUID]*Category, len(rows))
+	for _, r := range rows {
+		theoID[r.ID] = taoCategory(r)
+	}
+	out := make([]Descendant, len(closures))
+	for i, c := range closures {
+		out[i] = Descendant{Category: theoID[c.DescendantID], Depth: c.Depth}
+	}
+	return out, nil
+}
+
+// taoCategory đổi một dòng sqlc sang DTO 10 field.
+func taoCategory(r catalogdb.CatalogCategory) *Category {
+	return &Category{
+		ID: r.ID, Name: r.Name, Slug: r.Slug, IconURL: r.IconUrl,
+		Level: r.Level, Position: r.Position, ParentID: r.ParentID, IsActive: r.IsActive,
+		CreatedAt: httpx.NewTime(r.CreatedAt), UpdatedAt: httpx.NewTime(r.UpdatedAt),
+	}
 }

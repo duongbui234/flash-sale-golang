@@ -166,11 +166,11 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 
 // ruleThieuGoldenFixture trả vi phạm: rule mode shadow/go của tbl mà không
 // request nào trong reqs khớp. "Khớp" là CHÍNH tbl.Match trên (method, path
-// bỏ query) — đúng lời gọi proxy dùng để chọn rule cho một request
-// (proxy.go: p.table.Match(r.Method, r.URL.Path)): rule đầu tiên thắng, HEAD
-// theo rule GET, bỏ "/" hai đầu. Nhờ vậy golden của một path mà rule đứng
-// trước "nuốt" mất không được tính cho rule sau. Path golden không parse
-// được là vi phạm, không bị bỏ qua.
+// dạng escape bỏ query) — đúng lời gọi proxy dùng để chọn rule cho một
+// request (proxy.go: p.table.Match(r.Method, r.URL.EscapedPath())): rule đầu
+// tiên thắng, HEAD theo rule GET, bỏ một "/" cuối, "%2F" không tách segment.
+// Nhờ vậy golden của một path mà rule đứng trước "nuốt" mất không được tính
+// cho rule sau. Path golden không parse được là vi phạm, không bị bỏ qua.
 func ruleThieuGoldenFixture(tbl *proxy.Table, reqs []golden.Request) []string {
 	var bad []string
 	phu := map[proxy.Rule]bool{}
@@ -180,7 +180,7 @@ func ruleThieuGoldenFixture(tbl *proxy.Table, reqs []golden.Request) []string {
 			bad = append(bad, fmt.Sprintf("golden %q: path %q không parse được: %v", r.ID, r.Path, err))
 			continue
 		}
-		phu[tbl.Match(r.Method, u.Path)] = true
+		phu[tbl.Match(r.Method, u.EscapedPath())] = true
 	}
 	for _, rule := range tbl.Rules() {
 		if rule.Mode == proxy.ModeNest || phu[rule] {
@@ -259,6 +259,19 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden_BatDuocRuleThieu(t *testing.T) {
 `,
 			reqs: []golden.Request{get("x-moi", "/api/v1/x/moi")},
 			want: []string{`rule "GET /api/v1/x/moi" mode go`},
+		},
+		{
+			// P7: proxy so trên EscapedPath, "%2F" nằm trong MỘT segment.
+			// So trên u.Path (đã decode thành /api/v1/x/a/y) sẽ tính nhầm
+			// golden này cho rule, trong khi proxy không bao giờ đẩy request
+			// đó vào rule ấy.
+			name: "path golden so theo EscapedPath như proxy: %2F không tách segment",
+			yaml: `
+- match: "GET /api/v1/x/{id}/y"
+  mode: shadow
+`,
+			reqs: []golden.Request{get("x-2f", "/api/v1/x/a%2Fy")},
+			want: []string{`rule "GET /api/v1/x/{id}/y" mode shadow`},
 		},
 		{
 			name: "sai method không phủ rule",
@@ -346,6 +359,11 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 		t.Fatal("không có golden nào kèm fixture — replay không kiểm được gì; chụp bằng " +
 			"CHI_MUC=<tiền tố id> NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh")
 	}
+	// Spec so sánh lấy từ rule routes.yaml khớp request golden, như proxy.
+	tbl, err := proxy.LoadRoutes(routesYAML)
+	if err != nil {
+		t.Fatalf("nạp %s: %v", routesYAML, err)
+	}
 	ctx := context.Background()
 
 	for _, id := range ids {
@@ -407,9 +425,13 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			// Golden chỉ áp unordered của rule khớp, KHÔNG áp volatile: dữ
+			// liệu fixture đóng băng nên mọi lệch vẫn phải là match (spec
+			// §11.5).
+			spec := tbl.Match(rec.Request.Method, u.EscapedPath()).Spec.ChiUnordered()
 			var out bytes.Buffer
 			req, _ := http.NewRequest(rec.Request.Method, rec.Request.Path, nil)
-			proxy.NewDiffer(&out, nil).Compare("golden:"+id, req,
+			proxy.NewDiffer(&out, nil).Compare(proxy.Rule{Match: "golden:" + id, Spec: spec}, req,
 				&proxy.Captured{Status: muon.Status, Body: nestBody},
 				&proxy.Captured{Status: resp.StatusCode, Header: resp.Header, Body: goBody})
 			var kq proxy.Result

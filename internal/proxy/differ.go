@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,7 +35,7 @@ type Result struct {
 const (
 	OutcomeMatch        = "match"
 	OutcomeDiff         = "diff"
-	OutcomeDiffVolatile = "diff_volatile" // 1b mới dùng; khai sẵn cho report
+	OutcomeDiffVolatile = "diff_volatile" // mọi lệch là giá trị lá ở đường volatile của rule (spec §11.5)
 	OutcomeSkip429      = "skip_429"
 	OutcomeSkip304      = "skip_304"
 	OutcomeGoError      = "go_error"
@@ -137,23 +139,24 @@ func NewDiffer(out io.Writer, ignore []string) *JSONDiffer {
 
 // Compare cài Differ. Ghi ĐÚNG MỘT dòng Result (JSON Lines) ra out cho MỖI
 // cặp, kể cả cặp khớp: một file kết quả không có dòng nào nghĩa là "chưa so
-// cặp nào", không phải "đã so và khớp". rule là mẫu của rule routes.yaml đã
-// khớp (xem Differ). goResp nil khi leg Nest lỗi (nest.Err khác nil): proxy
-// không mirror, dòng ghi ra là skip_nest_error với goStatus 0.
-func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captured) {
+// cặp nào", không phải "đã so và khớp". rule là rule routes.yaml đã khớp
+// (xem Differ); dòng kết quả ghi mẫu rule.Match. goResp nil khi leg Nest lỗi
+// (nest.Err khác nil): proxy không mirror, dòng ghi ra là skip_nest_error
+// với goStatus 0.
+func (d *JSONDiffer) Compare(rule Rule, req *http.Request, nest, goResp *Captured) {
 	if goResp == nil {
 		goResp = &Captured{}
 	}
 	res := Result{
 		TS:            d.now().UTC().Format(tsLayout),
-		Rule:          rule,
+		Rule:          rule.Match,
 		Method:        req.Method,
 		URI:           req.URL.RequestURI(),
 		CorrelationID: req.Header.Get(correlationHeader),
 		NestStatus:    nest.Status,
 		GoStatus:      goResp.Status,
 	}
-	res.Outcome, res.Diffs = d.phanLoai(nest, goResp)
+	res.Outcome, res.Diffs = d.phanLoai(rule.Spec, nest, goResp)
 
 	line, err := json.Marshal(res)
 	if err != nil {
@@ -161,7 +164,7 @@ func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captu
 		// có thì ghi một dòng lỗi thay vì im lặng nuốt: báo cáo sẽ từ chối
 		// dòng này (không có outcome hợp lệ) và báo to.
 		line = []byte(fmt.Sprintf(`{"rule":%q,"method":%q,"uri":%q,"error":"marshal result: %s"}`,
-			rule, req.Method, req.URL.RequestURI(), err))
+			rule.Match, req.Method, req.URL.RequestURI(), err))
 	}
 
 	d.mu.Lock()
@@ -185,10 +188,11 @@ func (d *JSONDiffer) Compare(rule string, req *http.Request, nest, goResp *Captu
 //  3. Nest trả 304 → skip_304: lưới an toàn, vì proxy đã gỡ header điều kiện
 //     (P4).
 //  4. Không có diff → match.
-//  5. (từ lát 1b) mọi đường diff thuộc danh sách volatile của rule →
-//     diff_volatile. Lát 1a chưa có danh sách này nên không bao giờ ra.
+//  5. Mọi lệch là giá trị lá cùng kiểu JSON (Kind gia-tri) tại đường thuộc
+//     spec.Volatile → diff_volatile. Mất key, lệch kiểu, lệch độ dài, phần
+//     tử không có cặp hay lệch status KHÔNG BAO GIỜ volatile (spec §11.5).
 //  6. Còn lại → diff.
-func (d *JSONDiffer) phanLoai(nest, goResp *Captured) (string, []string) {
+func (d *JSONDiffer) phanLoai(spec *CompareSpec, nest, goResp *Captured) (string, []string) {
 	switch {
 	case nest.Err != nil:
 		return OutcomeSkipNestError, []string{"nest: " + nest.Err.Error()}
@@ -199,22 +203,56 @@ func (d *JSONDiffer) phanLoai(nest, goResp *Captured) (string, []string) {
 	case nest.Status == http.StatusNotModified:
 		return OutcomeSkip304, []string{}
 	}
-	diffs := d.soSanh(nest, goResp)
-	if len(diffs) == 0 {
+	ds := d.soSanh(spec, nest, goResp)
+	if len(ds) == 0 {
 		return OutcomeMatch, []string{}
+	}
+	diffs := make([]string, len(ds))
+	volatile := true
+	for i, l := range ds {
+		diffs[i] = l.String()
+		volatile = volatile && l.Kind == lechGiaTri && spec.laVolatile(l.Path)
+	}
+	if volatile {
+		return OutcomeDiffVolatile, diffs
 	}
 	return OutcomeDiff, diffs
 }
 
-// soSanh so status và thân của một cặp, trả các đường lệch đã sắp xếp (nil
-// khi khớp).
-func (d *JSONDiffer) soSanh(nest, goResp *Captured) []string {
-	var diffs []string
+// Kind của một lệch (spec §11.5). Chỉ lechGiaTri mới có thể là volatile.
+const (
+	lechGiaTri   = "gia-tri"   // lá cùng kiểu JSON, khác giá trị
+	lechKieu     = "kieu"      // khác kiểu JSON; cả thân không phải JSON
+	lechThieuKey = "thieu-key" // Go thiếu key
+	lechThuaKey  = "thua-key"  // Go thừa key
+	lechDoDai    = "do-dai"    // độ dài mảng lệch
+	lechPhanTu   = "phan-tu"   // mảng unordered: phần tử không có cặp, hoặc thứ tự nhóm by lệch
+	lechStatus   = "status"    // status lệch
+)
+
+// lech là một chỗ lệch giữa hai response. Path là đường CỤ THỂ (chỉ số mảng
+// thật, "" là gốc); lệch status có Path "status", thân không phải JSON có
+// Path "body".
+type lech struct {
+	Path string
+	Kind string
+	Msg  string
+}
+
+// String là dạng ghi vào Result.Diffs: "<path>: <msg>", như lát 1a.
+func (l lech) String() string {
+	return at(l.Path) + ": " + l.Msg
+}
+
+// soSanh so status và thân của một cặp theo spec (nil: so như lát 1a), trả
+// các lệch đã sắp xếp theo String() (nil khi khớp).
+func (d *JSONDiffer) soSanh(spec *CompareSpec, nest, goResp *Captured) []lech {
+	var ds []lech
 
 	// Judgement call 1: báo CHUNG với body, không short-circuit — xem doc
 	// comment JSONDiffer.
 	if nest.Status != goResp.Status {
-		diffs = append(diffs, fmt.Sprintf("status: nest=%d go=%d", nest.Status, goResp.Status))
+		ds = append(ds, lech{"status", lechStatus, fmt.Sprintf("nest=%d go=%d", nest.Status, goResp.Status)})
 	}
 
 	nv, nErr := decodeJSON(nest.Body)
@@ -222,22 +260,23 @@ func (d *JSONDiffer) soSanh(nest, goResp *Captured) []string {
 	switch {
 	case nErr != nil && gErr != nil:
 		// Judgement call 3a: cả hai đều không phải JSON — không có gì để so
-		// có cấu trúc, lùi về so byte thô.
+		// có cấu trúc, lùi về so byte thô. Kind kieu: không phải lệch lá
+		// JSON nên không bao giờ volatile.
 		if string(nest.Body) != string(goResp.Body) {
-			diffs = append(diffs, "body (không phải JSON) khác nhau")
+			ds = append(ds, lech{"body", lechKieu, "cả hai không phải JSON, byte khác nhau"})
 		}
 	case nErr != nil:
 		// Judgement call 3b: nest hỏng, go không — nêu rõ bên nào để người
 		// đọc log biết nhìn vào backend nào.
-		diffs = append(diffs, fmt.Sprintf("body: nest không phải JSON hợp lệ (%v), go thì có", nErr))
+		ds = append(ds, lech{"body", lechKieu, fmt.Sprintf("nest không phải JSON hợp lệ (%v), go thì có", nErr)})
 	case gErr != nil:
-		diffs = append(diffs, fmt.Sprintf("body: go không phải JSON hợp lệ (%v), nest thì có", gErr))
+		ds = append(ds, lech{"body", lechKieu, fmt.Sprintf("go không phải JSON hợp lệ (%v), nest thì có", gErr)})
 	default:
-		diffs = append(diffs, d.walk("", nv, gv)...)
+		ds = append(ds, d.walk(spec, "", nv, gv)...)
 	}
 
-	sort.Strings(diffs)
-	return diffs
+	sort.Slice(ds, func(i, j int) bool { return ds[i].String() < ds[j].String() })
+	return ds
 }
 
 // decodeJSON parse data thành any, GIỮ NGUYÊN literal số gốc trên wire
@@ -264,8 +303,9 @@ func decodeJSON(data []byte) (any, error) {
 
 // walk so đệ quy theo cấu trúc object/array, tuyệt đối ở lá. Quy tắc: khuyết
 // key KHÁC null (presence trap), số KHÁC chuỗi (type trap), literal số
-// KHÁC literal số dù cùng giá trị toán học (R-41).
-func (d *JSONDiffer) walk(path string, nest, goResp any) []string {
+// KHÁC literal số dù cùng giá trị toán học (R-41). Mảng tại đường thuộc
+// spec.Unordered so bằng walkKhongThuTu; mảng khác so theo vị trí.
+func (d *JSONDiffer) walk(spec *CompareSpec, path string, nest, goResp any) []lech {
 	if d.ignore[path] {
 		return nil
 	}
@@ -274,25 +314,25 @@ func (d *JSONDiffer) walk(path string, nest, goResp any) []string {
 	case map[string]any:
 		g, ok := goResp.(map[string]any)
 		if !ok {
-			return []string{fmt.Sprintf("%s: nest là object %#v, go là %T %#v", at(path), nest, goResp, goResp)}
+			return []lech{lechKieuLa(path, nest, goResp)}
 		}
-		var out []string
+		var out []lech
 		for k, nvv := range n {
 			child := join(path, k)
 			gvv, has := g[k]
 			if !has {
 				if !d.ignore[child] {
-					out = append(out, fmt.Sprintf("%s: go thiếu key", child))
+					out = append(out, lech{child, lechThieuKey, "go thiếu key"})
 				}
 				continue
 			}
-			out = append(out, d.walk(child, nvv, gvv)...)
+			out = append(out, d.walk(spec, child, nvv, gvv)...)
 		}
 		for k := range g {
 			if _, has := n[k]; !has {
 				child := join(path, k)
 				if !d.ignore[child] {
-					out = append(out, fmt.Sprintf("%s: go thừa key", child))
+					out = append(out, lech{child, lechThuaKey, "go thừa key"})
 				}
 			}
 		}
@@ -301,14 +341,17 @@ func (d *JSONDiffer) walk(path string, nest, goResp any) []string {
 	case []any:
 		g, ok := goResp.([]any)
 		if !ok {
-			return []string{fmt.Sprintf("%s: nest là mảng %#v, go là %T %#v", at(path), nest, goResp, goResp)}
+			return []lech{lechKieuLa(path, nest, goResp)}
+		}
+		if by, co := spec.byCua(path); co {
+			return d.walkKhongThuTu(spec, path, n, g, by)
 		}
 		if len(n) != len(g) {
-			return []string{fmt.Sprintf("%s: độ dài mảng nest=%d go=%d", at(path), len(n), len(g))}
+			return []lech{{path, lechDoDai, fmt.Sprintf("độ dài mảng nest=%d go=%d", len(n), len(g))}}
 		}
-		var out []string
+		var out []lech
 		for i := range n {
-			out = append(out, d.walk(fmt.Sprintf("%s[%d]", path, i), n[i], g[i])...)
+			out = append(out, d.walk(spec, fmt.Sprintf("%s[%d]", path, i), n[i], g[i])...)
 		}
 		return out
 
@@ -320,11 +363,220 @@ func (d *JSONDiffer) walk(path string, nest, goResp any) []string {
 		// giá trị khác → bị bắt; "1.0" vs "1" (đều json.Number) giờ cũng lệch
 		// GIÁ TRỊ literal → bị bắt (R-41 — trước đây cả hai quy về float64
 		// 1.0 nên lọt lưới).
-		if fmt.Sprintf("%T|%v", nest, nest) != fmt.Sprintf("%T|%v", goResp, goResp) {
-			return []string{fmt.Sprintf("%s: nest=%#v go=%#v", at(path), nest, goResp)}
+		if fmt.Sprintf("%T|%v", nest, nest) == fmt.Sprintf("%T|%v", goResp, goResp) {
+			return nil
 		}
+		if fmt.Sprintf("%T", nest) != fmt.Sprintf("%T", goResp) {
+			return []lech{lechKieuLa(path, nest, goResp)}
+		}
+		return []lech{{path, lechGiaTri, fmt.Sprintf("nest=%#v go=%#v", nest, goResp)}}
+	}
+}
+
+// lechKieuLa là lệch kiểu JSON tại path, thông điệp nêu KIỂU của từng bên
+// (moTaJSON): json.Number bản chất là string nên %#v in số 5 và chuỗi "5"
+// giống hệt nhau, che đúng cái bẫy decimal/tiền (chuỗi hay số) mà differ
+// phải làm lộ.
+func lechKieuLa(path string, nest, goResp any) lech {
+	return lech{path, lechKieu, fmt.Sprintf("lệch kiểu nest=%s go=%s", moTaJSON(nest), moTaJSON(goResp))}
+}
+
+// moTaJSON mô tả một giá trị đã decode bằng decodeJSON: kiểu JSON rồi giá
+// trị — số in literal gốc, chuỗi có ngoặc kép, object/mảng in dạng chuẩn hoá
+// (rút gọn).
+func moTaJSON(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "null"
+	case json.Number:
+		return "số " + x.String()
+	case string:
+		return "chuỗi " + strconv.Quote(x)
+	case bool:
+		return "bool " + strconv.FormatBool(x)
+	case map[string]any:
+		return "object " + rutGon(chuanHoaJSON(x))
+	case []any:
+		return "mảng " + rutGon(chuanHoaJSON(x))
+	}
+	return fmt.Sprintf("%T %#v", v, v)
+}
+
+// walkKhongThuTu so hai mảng tại đường unordered path (spec §11.5, S21):
+//  1. độ dài lệch → do-dai;
+//  2. dãy khoá by (khoaBy) của hai bên so theo vị trí; lệch đầu tiên →
+//     phan-tu và dừng (sau chỗ lệch, các đoạn không còn thẳng hàng). Khi by
+//     khác rỗng, phần tử (bên nào cũng vậy) không phải object hoặc VẮNG một
+//     field by cũng là phan-tu và dừng: coi field vắng là null thì một tên
+//     by gõ sai cho mọi phần tử cùng khoá, cả mảng thành một multiset và lệch
+//     thứ tự thật bị nuốt thành match;
+//  3. trong mỗi đoạn liên tiếp có khoá bằng nhau (hai bên cùng ranh giới vì
+//     dãy khoá đã bằng nhau), loại các cặp trùng dạng chuẩn hoá JSON —
+//     tức so như multiset;
+//  4. phần tử còn lại được ghép cặp theo "id" (khi mọi phần tử còn lại là
+//     object có id kiểu chuỗi) rồi walk tiếp, để lệch lá vẫn phân loại được
+//     và một updatedAt volatile không thành "phần tử không có cặp". Đường
+//     của cặp ghép dùng CHỈ SỐ PHÍA NEST;
+//  5. phần tử không ghép được → phan-tu.
+func (d *JSONDiffer) walkKhongThuTu(spec *CompareSpec, path string, n, g []any, by []string) []lech {
+	if len(n) != len(g) {
+		return []lech{{path, lechDoDai, fmt.Sprintf("độ dài mảng nest=%d go=%d", len(n), len(g))}}
+	}
+	kn := make([]string, len(n))
+	for i := range n {
+		k, loi := khoaBy(n[i], by)
+		if loi != "" {
+			return []lech{{path, lechPhanTu, fmt.Sprintf("phần tử [%d] %s (nest)", i, loi)}}
+		}
+		kg, loi := khoaBy(g[i], by)
+		if loi != "" {
+			return []lech{{path, lechPhanTu, fmt.Sprintf("phần tử [%d] %s (go)", i, loi)}}
+		}
+		if kg != k {
+			return []lech{{path, lechPhanTu, fmt.Sprintf("thứ tự nhóm theo %v lệch tại [%d]: nest=%s go=%s", by, i, k, kg)}}
+		}
+		kn[i] = k
+	}
+	var out []lech
+	for dau := 0; dau < len(n); {
+		cuoi := dau + 1
+		for cuoi < len(n) && kn[cuoi] == kn[dau] {
+			cuoi++
+		}
+		out = append(out, d.soDoan(spec, path, n, g, dau, cuoi)...)
+		dau = cuoi
+	}
+	return out
+}
+
+// soDoan so đoạn [dau, cuoi) của hai mảng như multiset (bước 3–5 của
+// walkKhongThuTu).
+func (d *JSONDiffer) soDoan(spec *CompareSpec, path string, n, g []any, dau, cuoi int) []lech {
+	choCap := map[string][]int{} // dạng chuẩn hoá → chỉ số nest chưa có cặp, theo thứ tự
+	for i := dau; i < cuoi; i++ {
+		c := chuanHoaJSON(n[i])
+		choCap[c] = append(choCap[c], i)
+	}
+	// coCap[i-dau]: cấp phát theo độ dài ĐOẠN, không theo cả mảng — mảng có
+	// khoá by gần duy nhất chia thành ~n đoạn, cấp phát len(n) mỗi đoạn là
+	// O(n²).
+	coCap := make([]bool, cuoi-dau)
+	var goLe []int
+	for j := dau; j < cuoi; j++ {
+		c := chuanHoaJSON(g[j])
+		if is := choCap[c]; len(is) > 0 {
+			coCap[is[0]-dau] = true
+			choCap[c] = is[1:]
+			continue
+		}
+		goLe = append(goLe, j)
+	}
+	var nestLe []int
+	for i := dau; i < cuoi; i++ {
+		if !coCap[i-dau] {
+			nestLe = append(nestLe, i)
+		}
+	}
+	if len(nestLe) == 0 && len(goLe) == 0 {
 		return nil
 	}
+
+	var out []lech
+	if !coIDChuoi(n, nestLe) || !coIDChuoi(g, goLe) {
+		for _, i := range nestLe {
+			out = append(out, lech{path, lechPhanTu, fmt.Sprintf("nest [%d] không có ở go: %s", i, rutGon(chuanHoaJSON(n[i])))})
+		}
+		for _, j := range goLe {
+			out = append(out, lech{path, lechPhanTu, fmt.Sprintf("go thừa phần tử [%d]: %s", j, rutGon(chuanHoaJSON(g[j])))})
+		}
+		return out
+	}
+	goTheoID := map[string][]int{}
+	for _, j := range goLe {
+		id := idCua(g[j])
+		goTheoID[id] = append(goTheoID[id], j)
+	}
+	daGhep := map[int]bool{}
+	for _, i := range nestLe {
+		id := idCua(n[i])
+		js := goTheoID[id]
+		if len(js) == 0 {
+			out = append(out, lech{path, lechPhanTu, fmt.Sprintf("nest [%d] (id=%s) không có ở go", i, id)})
+			continue
+		}
+		goTheoID[id] = js[1:]
+		daGhep[js[0]] = true
+		out = append(out, d.walk(spec, fmt.Sprintf("%s[%d]", path, i), n[i], g[js[0]])...)
+	}
+	for _, j := range goLe {
+		if !daGhep[j] {
+			out = append(out, lech{path, lechPhanTu, fmt.Sprintf("go thừa phần tử [%d] (id=%s)", j, idCua(g[j]))})
+		}
+	}
+	return out
+}
+
+// khoaBy là khoá nhóm của một phần tử mảng unordered: JSON của mảng giá trị
+// các field by. by rỗng cho khoá rỗng với mọi phần tử (cả mảng là một
+// multiset). Khi by khác rỗng, phần tử không phải object hoặc vắng một field
+// by trả loi khác rỗng (mô tả chỗ thiếu) — field có mặt với giá trị null vẫn
+// là khoá hợp lệ, chỉ field VẮNG mới là lỗi.
+func khoaBy(e any, by []string) (khoa, loi string) {
+	if len(by) == 0 {
+		return "", ""
+	}
+	m, ok := e.(map[string]any)
+	if !ok {
+		return "", fmt.Sprintf("không phải object, không lấy được field by %v", by)
+	}
+	vals := make([]any, len(by))
+	for i, b := range by {
+		v, co := m[b]
+		if !co {
+			return "", fmt.Sprintf("thiếu field by %q", b)
+		}
+		vals[i] = v
+	}
+	return chuanHoaJSON(vals), ""
+}
+
+// chuanHoaJSON là dạng chuẩn hoá của một giá trị đã decode bằng decodeJSON:
+// json.Marshal sắp key của map và giữ nguyên literal json.Number (R-41), nên
+// hai giá trị bằng nhau theo walk cho cùng một chuỗi. Giá trị decode từ JSON
+// luôn marshal được, nên bỏ qua lỗi.
+func chuanHoaJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// coIDChuoi: mọi arr[i] (i thuộc idx) là object có "id" kiểu chuỗi.
+func coIDChuoi(arr []any, idx []int) bool {
+	for _, i := range idx {
+		m, ok := arr[i].(map[string]any)
+		if !ok {
+			return false
+		}
+		if _, ok := m["id"].(string); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// idCua trả "id" kiểu chuỗi của một phần tử (đã qua coIDChuoi).
+func idCua(e any) string {
+	id, _ := e.(map[string]any)["id"].(string)
+	return id
+}
+
+// rutGon cắt chuỗi dài quá 200 byte (giữ UTF-8 hợp lệ) để dòng diff không
+// phình theo kích thước phần tử.
+func rutGon(s string) string {
+	const tran = 200
+	if len(s) <= tran {
+		return s
+	}
+	return strings.ToValidUTF8(s[:tran], "") + "…"
 }
 
 func join(path, key string) string {
