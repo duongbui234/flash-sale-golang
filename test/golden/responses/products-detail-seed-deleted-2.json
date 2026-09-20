@@ -1,0 +1,80 @@
+{
+  "body": {
+    "data": {
+      "attributes": [],
+      "avgRating": null,
+      "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+      "categoryPath": [
+        "5b1b0000-0000-7000-8000-000000000401"
+      ],
+      "createdAt": "2026-09-19T09:00:00.208Z",
+      "deleted": 2,
+      "description": "Sản phẩm seed lát 1b: deleted=2.",
+      "flashSalePrice": null,
+      "flashSaleStock": null,
+      "id": "5b1b0000-0000-7000-8000-000000000208",
+      "isFlashSale": false,
+      "maxPrice": null,
+      "minPrice": null,
+      "name": "Seed 1b sản phẩm cờ xoá bằng 2",
+      "reviewCount": 0,
+      "shopId": "5b1b0000-0000-7000-8000-000000000104",
+      "shopName": "Seed 1b Có Logo Store",
+      "skuAttributes": null,
+      "skuCount": 0,
+      "skus": [],
+      "slug": "seed-1b-san-pham-co-xoa-bang-2-000000000208",
+      "soldCount": 0,
+      "status": 1,
+      "thumbnailUrl": null,
+      "totalStock": 0,
+      "updatedAt": "2026-09-19T09:30:00.208Z",
+      "viewedAt": "2026-09-19T09:30:00.208Z"
+    },
+    "msg": "Lấy thông tin sản phẩm thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "auth": "golden",
+    "fixture": [
+      "catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'",
+      "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'",
+      "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid",
+      "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"
+    ],
+    "id": "products-detail-seed-deleted-2",
+    "method": "GET",
+    "note": "Seed 208: view deleted=2, status=1. Nest so `=== 1` nguyên văn nên deleted=2 KHÔNG phải 404 ⇒ 200 kèm \"deleted\":2; products.deleted=2 ≠ 0 ⇒ [] và [].\n",
+    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000208"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

@@ -600,9 +600,11 @@ func TestGoldenFixture_RouteCanTokenPhaiKhaiAuth(t *testing.T) {
 	}
 }
 
-// Luật trên phải có răng — chạy trên mux và golden TỔNG HỢP. Hiện chưa route
-// Protected() nào được mount (detail là route đầu tiên), nên test trên dữ liệu
-// thật đang xanh rỗng.
+// Luật trên phải có răng — chạy trên mux và golden TỔNG HỢP. Trên dữ liệu thật
+// luật có việc từ lát 1b.2: detail là route Protected() đầu tiên được mount, và
+// mọi golden products-detail* kèm fixture có status ngoài {400, 401} đều khai
+// `auth`. Hai ca 404 không token của nhóm đó (param rỗng, hai "/" cuối) được
+// miễn vì chi không khớp route nào, như Nest trả "Cannot GET" trước guard.
 func TestGoldenFixture_RouteCanTokenPhaiKhaiAuth_BatDuocGoldenThieuAuth(t *testing.T) {
 	ok := func(http.ResponseWriter, *http.Request) {}
 	mux := chi.NewRouter()

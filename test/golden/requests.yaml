@@ -773,3 +773,287 @@
   note: >
     Seed root của nhánh sâu 4 tầng (403 → 404 → 405 → 406) ⇒ 3 node depth
     1, 2, 3 — depth 3 không có trên dữ liệu dev gốc.
+
+- id: products-detail
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Sản phẩm dev (view status=1, deleted=0; 3 attribute, 12 value, 8 SKU, 8
+    inventory): 27 key theo thứ tự model Prisma + attributes + skus, msg "Lấy
+    thông tin sản phẩm thành công". Chọn bằng SELECT chỉ đọc: thứ tự heap (ctid)
+    của 8 SKU KHÁC thứ tự id, và thứ tự Index Scan (product_id, status, TID)
+    TRÙNG "ORDER BY status, ctid" (không SKU nào bị HOT update vượt SKU khác) —
+    nên fixture product_skus khai ORDER BY status, ctid để DB fixture trả đúng
+    thứ tự Nest đã trả (spec §11.6). Fixture đủ 6 bảng route đọc, mỗi bảng gồm
+    dòng của sản phẩm này + mọi dòng seed 5b1b…: ca 404 và ca [] chỉ chứng minh
+    Go lọc đúng khi bảng còn dòng bị lọc. Không kèm catalog.shops/categories:
+    route không đọc, fixture nạp với DISABLE TRIGGER ALL nên FK không chặn.
+    auth: golden — token không nằm trong golden, replay tự ký.
+
+- id: products-detail-slug
+  method: GET
+  path: /api/v1/products/handmade-bronze-pants-600cdf4d7387
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Không khớp regex UUID ⇒ tra view theo slug (product.controller.ts:32-35);
+    cùng data với products-detail.
+
+- id: products-detail-head
+  method: HEAD
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: products-detail-gach-cuoi
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: products-detail-query-la
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387?x=1
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Query lạ bị bỏ qua — handler không đọc query, không ValidationPipe nào chạy;
+    query không vào key rate limit (req.path).
+
+- id: products-detail-uuid-hoa
+  method: GET
+  path: /api/v1/products/019EA7E7-736C-753F-A134-600CDF4D7387
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Regex UUID có cờ /i nên chữ HOA vẫn đi nhánh id; id đi dạng text rồi ::uuid
+    phía server, data in id chữ thường lấy từ DB. Không uuid.Parse ở Go.
+
+- id: products-detail-pct30
+  method: GET
+  path: /api/v1/products/%3019ea7e7-736c-753f-a134-600cdf4d7387
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    "%30" là "0": Express decode param đúng một lần RỒI mới so regex UUID ⇒ nhánh
+    id ⇒ 200. Go so regex trên param đã qua DecodePathParams.
+
+- id: products-detail-bearer-thua
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387
+  auth: golden-thua
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Authorization "Bearer <tok> thua": Nest tách header bằng split(' ') và chỉ
+    lấy phần tử [1] (jwt-auth.guard.ts:85) ⇒ token hợp lệ, 200 như products-detail.
+    Go: authn.bearerToken (Task 1).
+
+- id: products-detail-seed-du-bien-the
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000205
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 205: description null, avgRating "4.5", minPrice "120000.5" (decimal cắt
+    số 0 cuối), categoryPath 4 tầng, 2 attribute × 2 value. skus: 303 (status=0)
+    đứng TRƯỚC 304, 305 (status=1); 304 có inventory flash sale; 305 có jsonb
+    {"Size": "M", "10000": "x", "he_so": 1.0} ⇒ JSON.parse/stringify của JS đẩy
+    key số nguyên lên đầu và in 1.0 thành 1: {"10000":"x","Size":"M","he_so":1}
+    (Go: jsjson.Normalize). skuAttributes do rebuild dựng bằng jsonb_each_text
+    nên "he_so" là chuỗi ["1.0"].
+
+- id: products-detail-seed-khong-danh-muc
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000206
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 206: category_id NULL ⇒ "categoryId":null, "categoryPath":[] (không
+    phải null).
+
+- id: products-detail-seed-inventory-null
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000203
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 203: SKU 301 (status=0, có inventory) đứng trước SKU 302 (status=1,
+    KHÔNG có dòng inventories) ⇒ "inventory":null; thumbnailUrl null; attributes
+    [] (không dòng product_attributes nào).
+
+- id: products-detail-seed-khong-sku
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000204
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 204: không SKU ⇒ skus [], attributes [], minPrice/maxPrice null,
+    skuAttributes null.
+
+- id: products-detail-seed-product-da-xoa
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000207
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 207: view còn sống (status=1, deleted=0, dòng viết tay) nhưng
+    products.deleted=1 ⇒ 200 với attributes [] và skus [], DÙ fixture có
+    attribute 503, value 605, SKU 307 và inventory của nó: Q1 lọc deleted = 0,
+    không có dòng thì không đọc tiếp (product.repository.ts findAttributesAndSkus).
+
+- id: products-detail-seed-deleted-2
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000208
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 208: view deleted=2, status=1. Nest so `=== 1` nguyên văn nên deleted=2
+    KHÔNG phải 404 ⇒ 200 kèm "deleted":2; products.deleted=2 ≠ 0 ⇒ [] và [].
+
+- id: products-detail-seed-view-da-xoa
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000201
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 201: view deleted=1 (trạng thái sau markDeleted) ⇒ 404 "Không tìm thấy
+    sản phẩm".
+
+- id: products-detail-seed-view-status-0
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000202
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 202: view do rebuild dựng, status=0 ⇒ 404 (view.status !== 1).
+
+- id: products-detail-khong-ton-tai
+  method: GET
+  path: /api/v1/products/019ea7e7-0000-7000-8000-000000000000
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: UUID hợp lệ, không có dòng view ⇒ 404 "Không tìm thấy sản phẩm".
+
+- id: products-detail-slug-hoa
+  method: GET
+  path: /api/v1/products/HANDMADE-BRONZE-PANTS-600CDF4D7387
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Slug so đúng từng byte (slug = $1): viết HOA ⇒ không có dòng ⇒ 404.
+
+- id: products-detail-ngoac-nhon
+  method: GET
+  path: '/api/v1/products/{019ea7e7-736c-753f-a134-600cdf4d7387}'
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    KHÁC route images/shops: {uuid} không khớp regex UUID ⇒ đi nhánh SLUG ⇒ 404,
+    không phải 200 (PG uuid_in không được hỏi tới). Chụp gửi "{" thô; replay gửi
+    %7B…%7D, cùng chuỗi sau khi decode.
+
+- id: products-detail-hex32
+  method: GET
+  path: /api/v1/products/019ea7e7736c753fa134600cdf4d7387
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    32 hex liền không khớp regex UUID ⇒ nhánh slug ⇒ 404 (khác route images:
+    200).
+
+- id: products-detail-id-rac
+  method: GET
+  path: /api/v1/products/abc
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    KHÁC route images/shops (500 do 22P02): "abc" đi nhánh slug, PG chỉ so text
+    ⇒ 404. trafficgen bắn ca "rac" 1/20 mà không sinh stack trace ở Nest.
+
+- id: products-detail-skus
+  method: GET
+  path: /api/v1/products/skus
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Bằng chứng cho routes.yaml: Nest không có route GET tĩnh một segment dưới
+    /products/ (chỉ có skus/search, 2 segment) ⇒ "skus" là :idOrSlug ⇒ 404 "Không
+    tìm thấy sản phẩm", không phải "Cannot GET". Không cần rule nest đứng trước.
+
+- id: products-detail-pct2f
+  method: GET
+  path: /api/v1/products/a%2Fb
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    "%2F" không tách segment: Express và chi (route trên RawPath) đều khớp
+    :idOrSlug = "a%2Fb", decode một lần thành "a/b" ⇒ nhánh slug ⇒ 404.
+
+- id: products-detail-pct00
+  method: GET
+  path: /api/v1/products/%00
+  auth: golden
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    "%00" decode ra NUL (UTF-8 hợp lệ, qua được DecodeSegments và guard): nhánh
+    slug gửi text có byte 0x00, PG từ chối (22021) ⇒ 500 "Internal server
+    error". PHẢI khai auth: guard đã chạy, không token thì là 401.
+
+- id: products-detail-pct-ff
+  method: GET
+  path: /api/v1/products/%FF
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    KHÔNG token: escape hợp lệ nhưng UTF-8 hỏng ⇒ 400 "Failed to decode param
+    '%FF'" TRƯỚC JwtAuthGuard (DecodeSegments, spec §11.4) — không phải 401.
+    Status 400 được miễn khai auth (spec §11.6, S24).
+
+- id: products-detail-pct-ff-thuong
+  method: GET
+  path: /api/v1/products/%ff
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Như pct-ff, hex chữ thường: message giữ NGUYÊN chuỗi thô '%ff'. Không token.
+
+- id: products-detail-param-rong
+  method: GET
+  path: /api/v1/products//
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    KHÔNG token: segment rỗng không khớp route nào của Nest (path-to-regexp
+    không cho :idOrSlug rỗng; /products chỉ nhận MỘT "/" cuối) ⇒ 404 "Cannot GET
+    <originalUrl>", guard không chạy nên không phải 401. chi cũng không khớp
+    {idOrSlug} rỗng ở cuối path ⇒ 404 của router.
+
+- id: products-detail-hai-gach-cuoi
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387//
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    KHÔNG token: hai "/" cuối, Express chỉ bỏ qua MỘT ⇒ không route nào khớp ⇒
+    404 "Cannot GET <originalUrl>" trước guard; RoutePath chỉ cắt một "/".
+
+- id: products-detail-401-bearer-rac
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387
+  headers:
+    Authorization: 'Bearer rac'
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    Token không phải JWT ⇒ 401 "Token không hợp lệ" (khác "Token không tồn tại"
+    của products-detail-401-no-token). Header tĩnh, không phải token thật.
+
+- id: products-detail-401-hai-dau-cach
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387
+  headers:
+    Authorization: 'Bearer  x'
+  fixture: ["catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'", "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'", "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid", "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"]
+  note: >
+    HAI dấu cách: split(' ') cho ["Bearer", "", "x"], token là phần tử [1] = ""
+    ⇒ 401 "Token không TỒN TẠI", không phải "không hợp lệ" (jwt-auth.guard.ts:85;
+    Go: authn.bearerToken, Task 1).

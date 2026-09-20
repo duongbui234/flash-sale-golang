@@ -1,0 +1,218 @@
+{
+  "body": {
+    "data": {
+      "attributes": [
+        {
+          "id": "5b1b0000-0000-7000-8000-000000000501",
+          "name": "Size",
+          "position": 0,
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "values": [
+            {
+              "attributeId": "5b1b0000-0000-7000-8000-000000000501",
+              "id": "5b1b0000-0000-7000-8000-000000000601",
+              "position": 0,
+              "value": "M"
+            },
+            {
+              "attributeId": "5b1b0000-0000-7000-8000-000000000501",
+              "id": "5b1b0000-0000-7000-8000-000000000602",
+              "position": 1,
+              "value": "L"
+            }
+          ]
+        },
+        {
+          "id": "5b1b0000-0000-7000-8000-000000000502",
+          "name": "Màu sắc",
+          "position": 1,
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "values": [
+            {
+              "attributeId": "5b1b0000-0000-7000-8000-000000000502",
+              "id": "5b1b0000-0000-7000-8000-000000000603",
+              "position": 0,
+              "value": "Đỏ"
+            },
+            {
+              "attributeId": "5b1b0000-0000-7000-8000-000000000502",
+              "id": "5b1b0000-0000-7000-8000-000000000604",
+              "position": 1,
+              "value": "Xanh"
+            }
+          ]
+        }
+      ],
+      "avgRating": "4.5",
+      "categoryId": "5b1b0000-0000-7000-8000-000000000406",
+      "categoryPath": [
+        "5b1b0000-0000-7000-8000-000000000403",
+        "5b1b0000-0000-7000-8000-000000000404",
+        "5b1b0000-0000-7000-8000-000000000405",
+        "5b1b0000-0000-7000-8000-000000000406"
+      ],
+      "createdAt": "2026-09-19T09:00:00.205Z",
+      "deleted": 0,
+      "description": null,
+      "flashSalePrice": null,
+      "flashSaleStock": null,
+      "id": "5b1b0000-0000-7000-8000-000000000205",
+      "isFlashSale": false,
+      "maxPrice": "250000",
+      "minPrice": "120000.5",
+      "name": "Seed 1b sản phẩm đủ biến thể",
+      "reviewCount": 2,
+      "shopId": "5b1b0000-0000-7000-8000-000000000104",
+      "shopName": "Seed 1b Có Logo Store",
+      "skuAttributes": {
+        "10000": [
+          "x"
+        ],
+        "Màu sắc": [
+          "Xanh"
+        ],
+        "Size": [
+          "L",
+          "M"
+        ],
+        "he_so": [
+          "1.0"
+        ]
+      },
+      "skuCount": 2,
+      "skus": [
+        {
+          "attributes": {
+            "Màu sắc": "Đỏ",
+            "Size": "M"
+          },
+          "currencyCode": "VND",
+          "id": "5b1b0000-0000-7000-8000-000000000303",
+          "inventory": {
+            "createdAt": "2026-09-19T09:00:00.303Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "5b1b0000-0000-7000-8000-000000003031",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "5b1b0000-0000-7000-8000-000000000303",
+            "totalStock": 50,
+            "updatedAt": "2026-09-19T09:00:00.303Z"
+          },
+          "originalPrice": "100000",
+          "price": "80000",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "sku": "SKU-5B1B-000000000303",
+          "soldCount": 0,
+          "status": 0
+        },
+        {
+          "attributes": {
+            "Màu sắc": "Xanh",
+            "Size": "L"
+          },
+          "currencyCode": "VND",
+          "id": "5b1b0000-0000-7000-8000-000000000304",
+          "inventory": {
+            "createdAt": "2026-09-19T09:00:00.304Z",
+            "flashSaleReserved": 2,
+            "flashSaleSold": 3,
+            "flashSaleStock": 10,
+            "id": "5b1b0000-0000-7000-8000-000000003041",
+            "isFlashSale": true,
+            "reservedStock": 5,
+            "skuId": "5b1b0000-0000-7000-8000-000000000304",
+            "totalStock": 40,
+            "updatedAt": "2026-09-19T09:00:00.304Z"
+          },
+          "originalPrice": "150000",
+          "price": "120000.5",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "sku": "SKU-5B1B-000000000304",
+          "soldCount": 3,
+          "status": 1
+        },
+        {
+          "attributes": {
+            "10000": "x",
+            "Size": "M",
+            "he_so": 1
+          },
+          "currencyCode": "VND",
+          "id": "5b1b0000-0000-7000-8000-000000000305",
+          "inventory": {
+            "createdAt": "2026-09-19T09:00:00.305Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "5b1b0000-0000-7000-8000-000000003051",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "5b1b0000-0000-7000-8000-000000000305",
+            "totalStock": 7,
+            "updatedAt": "2026-09-19T09:00:00.305Z"
+          },
+          "originalPrice": "250000",
+          "price": "250000",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "sku": "SKU-5B1B-000000000305",
+          "soldCount": 0,
+          "status": 1
+        }
+      ],
+      "slug": "seed-1b-san-pham-du-bien-the-000000000205",
+      "soldCount": 0,
+      "status": 1,
+      "thumbnailUrl": null,
+      "totalStock": 42,
+      "updatedAt": "2026-09-19T09:00:00.205Z",
+      "viewedAt": "2026-09-20T18:38:42.334Z"
+    },
+    "msg": "Lấy thông tin sản phẩm thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "auth": "golden",
+    "fixture": [
+      "catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'",
+      "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'",
+      "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid",
+      "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"
+    ],
+    "id": "products-detail-seed-du-bien-the",
+    "method": "GET",
+    "note": "Seed 205: description null, avgRating \"4.5\", minPrice \"120000.5\" (decimal cắt số 0 cuối), categoryPath 4 tầng, 2 attribute × 2 value. skus: 303 (status=0) đứng TRƯỚC 304, 305 (status=1); 304 có inventory flash sale; 305 có jsonb {\"Size\": \"M\", \"10000\": \"x\", \"he_so\": 1.0} ⇒ JSON.parse/stringify của JS đẩy key số nguyên lên đầu và in 1.0 thành 1: {\"10000\":\"x\",\"Size\":\"M\",\"he_so\":1} (Go: jsjson.Normalize). skuAttributes do rebuild dựng bằng jsonb_each_text nên \"he_so\" là chuỗi [\"1.0\"].\n",
+    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000205"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}
