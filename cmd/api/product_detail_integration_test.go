@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
@@ -108,16 +110,24 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 	srv := httptest.NewServer(buildRouter(d))
 	defer srv.Close()
 
+	// goi và zcard nhận *testing.T của CHÍNH ca đang chạy: gọi t.Fatal của
+	// test cha bên trong subtest là FailNow ở sai goroutine — testing chỉ ghi
+	// nhận lỗi rồi để subtest chạy tiếp, báo cáo lộn xộn (T7(a)).
+	//
+	// Riêng t.Cleanup xoá key rate limit vẫn hẹn trên t CHA (tCha): key phải
+	// sống tới phép kiểm ZCARD ở cuối test, sau khi mọi subtest đã xong.
+	tCha := t
+
 	// goi gửi request thật (HEAD chỉ bị net/http bỏ thân khi qua server thật)
 	// và hẹn xoá key rate limit của (sub, path thô).
-	goi := func(method, duong, auth string) (int, string) {
+	goi := func(t *testing.T, method, duong, auth string) (int, string) {
 		t.Helper()
 		u, err := url.Parse(duong)
 		if err != nil {
 			t.Fatal(err)
 		}
 		key := appredis.Keys.RateLimit(sub, u.EscapedPath())
-		t.Cleanup(func() { _ = rdb.Del(context.Background(), key).Err() })
+		tCha.Cleanup(func() { _ = rdb.Del(context.Background(), key).Err() })
 		req, err := http.NewRequest(method, srv.URL+duong, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -136,7 +146,7 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 		}
 		return resp.StatusCode, string(body)
 	}
-	zcard := func(duong string) int64 {
+	zcard := func(t *testing.T, duong string) int64 {
 		t.Helper()
 		n, err := rdb.ZCard(ctx, appredis.Keys.RateLimit(sub, duong)).Result()
 		if err != nil {
@@ -165,6 +175,17 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 		`"updatedAt":"2026-09-19T09:00:01.500Z"}}]},"msg":"Lấy thông tin sản phẩm thành công"}`
 	const than404 = `{"success":false,"data":null,"msg":"Không tìm thấy sản phẩm"}`
 
+	// msg của 401 "không tồn tại" lấy từ golden NestJS, không gõ tay.
+	msgKhongTonTai, err := golden.Msg("products-detail-401-no-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgJSON, err := json.Marshal(msgKhongTonTai)
+	if err != nil {
+		t.Fatal(err)
+	}
+	than401KhongTonTai := `{"success":false,"data":null,"msg":` + string(msgJSON) + `}`
+
 	for _, tc := range []struct {
 		ten, method, duong, auth string
 		code                     int
@@ -185,17 +206,20 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 		{"404-hex32-di-nhanh-slug", http.MethodGet, "/api/v1/products/" + strings.ReplaceAll(sp, "-", ""), bearer, 404, than404},
 		{"500-NUL", http.MethodGet, "/api/v1/products/%00", bearer, 500, `{"success":false,"data":null,"msg":"Internal server error"}`},
 		{"400-FF-co-token", http.MethodGet, "/api/v1/products/%FF", bearer, 400, `{"success":false,"data":null,"msg":"Failed to decode param '%FF'"}`},
-		{"401-khong-token", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "", 401, `{"success":false,"data":null,"msg":"Token không tồn tại"}`},
+		{"401-khong-token", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "", 401, than401KhongTonTai},
 		{"401-token-rac", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "Bearer rac", 401, `{"success":false,"data":null,"msg":"Token không hợp lệ"}`},
+		// Chỉ có scheme: split(' ') cho mảng một phần tử ⇒ token là undefined
+		// bên Nest ⇒ "Token không tồn tại", không phải "không hợp lệ" (T7(c)).
+		{"401-chi-co-scheme", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "Bearer", 401, than401KhongTonTai},
 		// Hai dấu cách ⇒ split(' ') cho token rỗng ⇒ "không tồn tại", dù token hợp lệ
 		// (bản SP0 trả "không hợp lệ").
-		{"401-hai-dau-cach", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "Bearer  " + tok, 401, `{"success":false,"data":null,"msg":"Token không tồn tại"}`},
+		{"401-hai-dau-cach", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "Bearer  " + tok, 401, than401KhongTonTai},
 		{"401-phien-da-thu-hoi", http.MethodGet, "/api/v1/products/" + slug + "-khong-token",
 			"Bearer " + kyToken(t, d.Cfg.JWTSecret, sub, "go-test-detail-khong-co-phien", time.Minute),
 			401, `{"success":false,"data":null,"msg":"Phiên đăng nhập đã bị thu hồi"}`},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
-			code, than := goi(tc.method, tc.duong, tc.auth)
+			code, than := goi(t, tc.method, tc.duong, tc.auth)
 			if code != tc.code || than != tc.than {
 				t.Errorf("%s %s = %d %s\nmuốn %d %s", tc.method, tc.duong, code, than, tc.code, tc.than)
 			}
@@ -213,7 +237,7 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 		"/api/v1/products/%FF":                      0,
 		"/api/v1/products/" + slug + "-khong-token": 0,
 	} {
-		if got := zcard(duong); got != want {
+		if got := zcard(t, duong); got != want {
 			t.Errorf("ZCARD rate_limit:<userId>:%s = %d, muốn %d", duong, got, want)
 		}
 	}

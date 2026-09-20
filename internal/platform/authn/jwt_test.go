@@ -140,9 +140,15 @@ func TestParseAccessToken_TuChoiHetHan(t *testing.T) {
 //	const [type, token] = request.headers.authorization?.split(' ') ?? [];
 //	return type === 'Bearer' ? token : undefined;
 //
-// Mọi ca đã probe trên Nest thật (KS1b mảng detail §3.1, mảng golden JWT
-// §2.1): "" ở đây là 401 "Token không tồn tại" bên Nest, chuỗi khác rỗng là
-// token được đưa đi verify.
+// Các ca gửi được qua dây đã probe trên Nest thật (KS1b mảng detail §3.1,
+// mảng golden JWT §2.1): "" ở đây là 401 "Token không tồn tại" bên Nest,
+// chuỗi khác rỗng là token được đưa đi verify.
+//
+// NGOẠI LỆ hai ca OWS đầu/cuối — " Bearer x" và "Bearer x " — KHÔNG probe
+// được qua dây: parser HTTP của cả Node lẫn Go cắt optional whitespace quanh
+// giá trị header, nên Nest không bao giờ thấy dạng đó. Hai dòng ấy chỉ khoá
+// HÀM THUẦN bearerToken khớp split(' ') của jwt-auth.guard.ts, không phải một
+// hành vi đã quan sát trên Nest (T1(b) của review cuối).
 func TestBearerToken(t *testing.T) {
 	tests := []struct {
 		name   string
