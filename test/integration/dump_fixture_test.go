@@ -92,6 +92,14 @@ func TestDumpFixture_TuChoiMucSaiDang(t *testing.T) {
 		{"điều kiện rỗng", []string{"catalog.shops WHERE   "}, "điều kiện WHERE rỗng"},
 		{"có dấu chấm phẩy", []string{"catalog.shops WHERE id = 1; DELETE FROM catalog.shops"}, "không được chứa ';'"},
 		{"bảng khai hai lần", []string{"catalog.shops", "catalog.shops WHERE id = 1"}, "khai hơn một lần"},
+		{"ORDER BY không có WHERE", []string{"catalog.shops ORDER BY id"}, "sai dạng"},
+		{"ORDER BY có DESC", []string{"catalog.shops WHERE true ORDER BY id DESC"}, "ORDER BY sai dạng"},
+		{"ORDER BY chữ hoa trong định danh", []string{"catalog.shops WHERE true ORDER BY Id"}, "ORDER BY sai dạng"},
+		{"ORDER BY thiếu dấu cách sau phẩy", []string{"catalog.shops WHERE true ORDER BY status,ctid"}, "ORDER BY sai dạng"},
+		{"ORDER BY hai dấu cách", []string{"catalog.shops WHERE true ORDER BY  id"}, "ORDER BY sai dạng"},
+		{"ORDER BY rỗng", []string{"catalog.shops WHERE true ORDER BY "}, "ORDER BY sai dạng"},
+		{"order by viết thường", []string{"catalog.shops WHERE true order by id"}, "ORDER BY sai dạng"},
+		{"ORDER BY ngay sau WHERE", []string{"catalog.shops WHERE ORDER BY id"}, "ORDER BY sai dạng"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ra, code := chayDumpFixture(t, env, append([]string{out}, tc.muc...)...)
@@ -196,6 +204,130 @@ func TestDumpFixture_LocWhere_NapLaiDungDuLieu(t *testing.T) {
 	}
 }
 
+// thuTuSKU: 4 hex cuối của id các SKU thuộc sản phẩm sp, nối bằng dấu cách,
+// theo thứ tự PG trả cho câu SELECT ghép từ duoi. dat là các tham số planner đặt
+// bằng SET LOCAL trong cùng giao dịch. Chạy bằng SIMPLE protocol: câu không có
+// tham số mà đi extended protocol thì pgx giữ prepared statement và Postgres giữ
+// luôn plan của lần đầu, nên SET enable_* về sau không còn tác dụng.
+func thuTuSKU(t *testing.T, conn *pgx.Conn, sp, duoi string, dat ...string) string {
+	t.Helper()
+	execSQL(t, conn, "BEGIN")
+	defer execSQL(t, conn, "ROLLBACK")
+	for _, d := range dat {
+		execSQL(t, conn, "SET LOCAL "+d)
+	}
+	q := "SELECT right(id::text, 4) FROM catalog.product_skus WHERE product_id IN ('" + sp + "') " + duoi
+	return strings.Join(cacDong(t, conn, q, pgx.QueryExecModeSimpleProtocol), " ")
+}
+
+// Dạng thứ ba của phần tử fixture (spec SP1 §11.6, mở rộng ở lát 1b.2):
+// "… WHERE <điều kiện> ORDER BY <định danh>[, …]" sắp dòng theo danh sách đó
+// THAY cho khoá chính. Detail trả `skus` KHÔNG ORDER BY, nên thứ tự Nest trả là
+// thứ tự của plan trên thứ tự vật lý; fixture sắp theo khoá chính sẽ dựng một
+// DB trả thứ tự id, lệch golden.
+//
+// Nguồn: 5 SKU của một sản phẩm, chèn theo id GIẢM dần, status lẫn lộn, rồi
+// UPDATE …0104 (bản mới của dòng nằm CUỐI heap) ⇒ thứ tự heap khác thứ tự id.
+func TestDumpFixture_OrderBy_NapLaiDungThuTuHeap(t *testing.T) {
+	const sp = "00000000-0000-7000-8000-0000000000aa"
+	// OFFSET 0: đuôi của câu SQL nguyên văn Prisma (KS1b mảng detail §2.2 Q3).
+	const khongSap = "OFFSET 0"
+	epIndex := []string{"enable_seqscan = off", "enable_bitmapscan = off"}
+	epSeq := []string{"enable_indexscan = off", "enable_bitmapscan = off"}
+
+	src := testdb.TaoDatabaseCoSchema(t)
+	execSQL(t, src.Conn, "SET session_replication_role = replica")
+	execSQL(t, src.Conn, `INSERT INTO catalog.product_skus
+  (id, product_id, sku, price, original_price, currency_code, attributes, status, sold_count) VALUES
+  ('00000000-0000-7000-8000-000000000105', '`+sp+`', 'S5', 5, 5, 'VND', '{}', 1, 0),
+  ('00000000-0000-7000-8000-000000000104', '`+sp+`', 'S4', 4, 4, 'VND', '{}', 0, 0),
+  ('00000000-0000-7000-8000-000000000103', '`+sp+`', 'S3', 3, 3, 'VND', '{}', 1, 0),
+  ('00000000-0000-7000-8000-000000000102', '`+sp+`', 'S2', 2, 2, 'VND', '{}', 0, 0),
+  ('00000000-0000-7000-8000-000000000101', '`+sp+`', 'S1', 1, 1, 'VND', '{}', 1, 0),
+  ('00000000-0000-7000-8000-000000000100', '00000000-0000-7000-8000-0000000000bb', 'S0', 1, 1, 'VND', '{}', 1, 0)`)
+	execSQL(t, src.Conn, "UPDATE catalog.product_skus SET sold_count = 9 WHERE id = '00000000-0000-7000-8000-000000000104'")
+
+	theoID := thuTuSKU(t, src.Conn, sp, "ORDER BY id")
+	theoHeap := thuTuSKU(t, src.Conn, sp, "ORDER BY ctid")
+	theoStatusHeap := thuTuSKU(t, src.Conn, sp, "ORDER BY status, ctid")
+	if theoID != "0101 0102 0103 0104 0105" || theoHeap != "0105 0103 0102 0101 0104" ||
+		theoStatusHeap != "0102 0104 0105 0103 0101" {
+		t.Fatalf("tiền đề sai: theo id = %q, theo heap = %q, theo (status, heap) = %q", theoID, theoHeap, theoStatusHeap)
+	}
+
+	napLai := func(t *testing.T, muc string) *testdb.DB {
+		t.Helper()
+		f := filepath.Join(t.TempDir(), "fixture.sql")
+		ra, code := chayDumpFixture(t, envDB(t, src.Ten), f, muc)
+		if code != 0 {
+			t.Fatalf("dump-fixture exit=%d:\n%s", code, ra)
+		}
+		t.Log(strings.TrimSpace(ra))
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "-- Lọc: "+muc+"\n") {
+			t.Errorf("fixture thiếu dòng `-- Lọc: %s`", muc)
+		}
+		dst := testdb.TaoDatabaseCoSchema(t)
+		if err := testdb.NapSchema(context.Background(), dst.Conn, string(raw)); err != nil {
+			t.Fatalf("nạp fixture vào DB trắng: %v\n%s", err, raw)
+		}
+		// ORDER BY chỉ đổi THỨ TỰ dòng INSERT: dữ liệu vẫn đúng từng dòng, và
+		// dòng ngoài điều kiện (sản phẩm …bb) không vào fixture.
+		nguon := dongJSON(t, src.Conn, "catalog.product_skus", "product_id = '"+sp+"'", "id")
+		if dich := dongJSON(t, dst.Conn, "catalog.product_skus", "true", "id"); nguon != dich {
+			t.Errorf("nạp lại khác nguồn\n nguồn: %s\n  đích: %s", nguon, dich)
+		}
+		return dst
+	}
+	dk := "catalog.product_skus WHERE product_id = '" + sp + "'"
+
+	t.Run("không ORDER BY: sắp theo khoá chính như lát 1b.1, MẤT thứ tự heap", func(t *testing.T) {
+		dst := napLai(t, dk)
+		if got := thuTuSKU(t, dst.Conn, sp, "ORDER BY ctid"); got != theoID {
+			t.Errorf("heap của DB fixture = %q, muốn thứ tự khoá chính %q", got, theoID)
+		}
+	})
+
+	t.Run("ORDER BY ctid: heap của DB fixture trùng heap nguồn", func(t *testing.T) {
+		dst := napLai(t, dk+" ORDER BY ctid")
+		if got := thuTuSKU(t, dst.Conn, sp, "ORDER BY ctid"); got != theoHeap {
+			t.Errorf("heap của DB fixture = %q, muốn heap nguồn %q", got, theoHeap)
+		}
+		if got := thuTuSKU(t, dst.Conn, sp, khongSap, epSeq...); got != theoHeap {
+			t.Errorf("seq scan trên DB fixture = %q, muốn heap nguồn %q", got, theoHeap)
+		}
+	})
+
+	t.Run("ORDER BY status, ctid: seq scan và index scan trên DB fixture cùng một thứ tự", func(t *testing.T) {
+		dst := napLai(t, dk+" ORDER BY status, ctid")
+		for _, ep := range [][]string{epSeq, epIndex} {
+			if got := thuTuSKU(t, dst.Conn, sp, khongSap, ep...); got != theoStatusHeap {
+				t.Errorf("%v trên DB fixture = %q, muốn %q", ep, got, theoStatusHeap)
+			}
+		}
+	})
+
+	// GIỚI HẠN đã biết, khoá bằng test để không ai tin quá lời: `status, ctid`
+	// là thứ tự index scan (product_id, status, TID) của NGUỒN chỉ khi không
+	// dòng nào bị HOT update vượt qua dòng khác cùng status. Sau HOT update,
+	// mục index vẫn trỏ vào line pointer GỐC (0,2) trong khi ctid của bản sống
+	// là (0,6): index scan của nguồn trả …0104 TRƯỚC …0102, còn `status, ctid`
+	// xếp nó SAU. Golden detail (Task 8) vì vậy phải chọn sản phẩm mà hai thứ
+	// tự này trùng nhau trên DB dev — replay sẽ đỏ nếu không.
+	t.Run("giới hạn: sau HOT update, index scan của nguồn khác (status, ctid)", func(t *testing.T) {
+		got := thuTuSKU(t, src.Conn, sp, khongSap, epIndex...)
+		if muon := "0104 0102 0105 0103 0101"; got != muon {
+			t.Errorf("index scan trên nguồn = %q, muốn %q (mục index giữ TID gốc của dòng đã HOT update)", got, muon)
+		}
+		if got == theoStatusHeap {
+			t.Error("index scan của nguồn trùng (status, ctid): giới hạn ghi trong comment không còn đúng, sửa comment và spec")
+		}
+	})
+}
+
 // Script chỉ đọc (default_transaction_read_only): điều kiện gọi hàm ghi bị
 // Postgres từ chối, sequence không nhích. Bảng không tồn tại và bảng không có
 // khoá chính là lỗi, không phải fixture rỗng.
@@ -217,6 +349,7 @@ func TestDumpFixture_LoiTuPostgres(t *testing.T) {
 		{"hàm ghi trong điều kiện", "catalog.categories WHERE nextval('public.thu_chi_doc') > 0", "read-only transaction"},
 		{"bảng không tồn tại", "catalog.khong_co WHERE true", `relation "catalog.khong_co" does not exist`},
 		{"bảng không có khoá chính", "public.khong_khoa WHERE true", "không có khoá chính"},
+		{"ORDER BY cột không tồn tại", "catalog.categories WHERE true ORDER BY khong_co", `column _dong.khong_co does not exist`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ra, code := chayDumpFixture(t, env, f, tc.muc)
@@ -234,6 +367,12 @@ func TestDumpFixture_LoiTuPostgres(t *testing.T) {
 	}
 	if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("lỗi mà vẫn ghi file ra (%v)", err)
+	}
+
+	// Có ORDER BY thì không cần khoá chính: danh sách đó đã định thứ tự dòng.
+	ra, code := chayDumpFixture(t, env, f, "public.khong_khoa WHERE true ORDER BY x, ctid")
+	if code != 0 || !strings.Contains(ra, "1 dòng INSERT") {
+		t.Errorf("bảng không khoá chính kèm ORDER BY: exit=%d output=%q; muốn exit 0 và 1 dòng INSERT", code, ra)
 	}
 }
 
