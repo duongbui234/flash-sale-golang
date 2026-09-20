@@ -1,0 +1,82 @@
+{
+  "body": {
+    "data": [
+      {
+        "createdAt": "2026-06-08T15:43:43.445Z",
+        "iconUrl": null,
+        "id": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+        "isActive": true,
+        "level": 0,
+        "name": "Điện tử",
+        "parentId": null,
+        "position": 0,
+        "slug": "dien-tu",
+        "updatedAt": "2026-06-08T15:43:43.445Z"
+      },
+      {
+        "createdAt": "2026-06-08T15:43:43.472Z",
+        "iconUrl": null,
+        "id": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+        "isActive": true,
+        "level": 1,
+        "name": "Điện thoại",
+        "parentId": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+        "position": 0,
+        "slug": "dien-thoai",
+        "updatedAt": "2026-06-08T15:43:43.472Z"
+      },
+      {
+        "createdAt": "2026-06-08T15:43:43.478Z",
+        "iconUrl": null,
+        "id": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+        "isActive": true,
+        "level": 2,
+        "name": "iPhone",
+        "parentId": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+        "position": 0,
+        "slug": "iphone",
+        "updatedAt": "2026-06-08T15:43:43.478Z"
+      }
+    ],
+    "msg": "Lấy breadcrumb thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "fixture": [
+      "catalog.categories",
+      "catalog.category_closures"
+    ],
+    "id": "categories-breadcrumb-uuid-hoa",
+    "method": "GET",
+    "note": "id đi dạng text rồi ::uuid phía server: PG uuid_in nhận chữ HOA, data vẫn in id chữ thường lấy từ DB. Không uuid.Parse ở Go (spec §11.A).\n",
+    "path": "/api/v1/categories/019EA7E7-7176-728B-B5A1-B1C3F825BF7A/breadcrumb"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

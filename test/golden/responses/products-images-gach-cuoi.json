@@ -1,0 +1,76 @@
+{
+  "body": {
+    "data": [
+      {
+        "alt": "Product image 1",
+        "createdAt": "2026-06-08T15:50:10.632Z",
+        "id": "019ea7ed-5a43-7a86-a891-b3f93106746a",
+        "isMain": true,
+        "position": 0,
+        "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+        "updatedAt": "2026-06-08T15:50:10.632Z",
+        "url": "https://picsum.photos/seed/019ea7e7-0/600/600"
+      },
+      {
+        "alt": "Product image 2",
+        "createdAt": "2026-06-08T15:50:10.632Z",
+        "id": "019ea7ed-5a43-7649-8683-4474dbfeb94d",
+        "isMain": false,
+        "position": 1,
+        "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+        "updatedAt": "2026-06-08T15:50:10.632Z",
+        "url": "https://picsum.photos/seed/019ea7e7-1/600/600"
+      },
+      {
+        "alt": "Product image 3",
+        "createdAt": "2026-06-08T15:50:10.632Z",
+        "id": "019ea7ed-5a44-7015-bc8f-2f3a709c479d",
+        "isMain": false,
+        "position": 2,
+        "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+        "updatedAt": "2026-06-08T15:50:10.632Z",
+        "url": "https://picsum.photos/seed/019ea7e7-2/600/600"
+      }
+    ],
+    "msg": "Lấy danh sách ảnh sản phẩm thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "fixture": [
+      "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"
+    ],
+    "id": "products-images-gach-cuoi",
+    "method": "GET",
+    "note": "Express strict:false nhận MỘT \"/\" cuối; Go dùng middleware.RoutePath.",
+    "path": "/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images/"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

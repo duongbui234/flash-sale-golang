@@ -70,7 +70,11 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/health":       "health/health.controller.ts:81 @Public() legacy()",
 	"GET /api/v1/metrics":      "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
 
-	"GET /api/v1/categories/tree": "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
+	"GET /api/v1/categories/tree":             "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
+	"GET /api/v1/categories/{id}/breadcrumb":  "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
+	"GET /api/v1/shops/{id}":                  "modules/shop/shop.controller.ts:107-113 @Get(':id') @Public() getPublicShop()",
+	"GET /api/v1/products/{productId}/images": "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
+	"GET /api/v1/categories/{id}/descendants": "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -119,11 +123,12 @@ func walkRoutes(t *testing.T, routes chi.Routes) []walkedRoute {
 	return out
 }
 
-// shapeOf chuẩn hoá một path về "hình dạng" để so rule routes.yaml với
-// pattern chi: bỏ "/" hai đầu rồi tách segment — ĐÚNG như proxy.Table.Mode
-// (strings.Trim(path, "/")), vì câu hỏi là "path proxy đẩy sang Go có route
-// Go không" — và mọi segment trọn vẹn dạng {…} (proxy: {id}; chi: {id} hay
-// {id:regex}) thành "{}", vì tên param hai bên không cần trùng.
+// shapeOf chuẩn hoá một PATTERN về "hình dạng" để so rule routes.yaml với
+// pattern chi: bỏ "/" hai đầu rồi tách segment — pattern của rule được Trim
+// như parseRules (strings.Trim(path, "/")); path REQUEST thì proxy tách khác
+// (proxy.Table.Match), nhưng ở đây chỉ so pattern với pattern — và mọi
+// segment trọn vẹn dạng {…} (proxy: {id}; chi: {id} hay {id:regex}) thành
+// "{}", vì tên param hai bên không cần trùng.
 //
 // Hệ quả CÓ CHỦ Ý: "/x" và "/x/" cùng hình dạng (proxy coi là một). Việc chi
 // có thật sự phục vụ cả hai dạng là điều kiện P5 (spec, trailing slash) —
@@ -362,14 +367,6 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 `,
 			want: []string{`"GET /api/v1/health/{kind}" mode go`},
 		},
-		{
-			name: "wildcard go không đối chiếu được bằng Walk",
-			yaml: `
-- match: "*"
-  mode: go
-`,
-			want: []string{`"*" mode go`},
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,6 +381,22 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 			assertViolations(t, uncoveredRules(tbl.Rules(), walked), tc.want)
 		})
 	}
+}
+
+// "*" ở mode go: proxy.LoadRoutes đã từ chối nạp (P9, spec §11.3), nên
+// routes.yaml không bao giờ tới được luật (a) với rule đó. Nhánh wildcard của
+// uncoveredRules vẫn giữ làm lớp phòng thủ thứ hai, kiểm bằng Rule dựng tay.
+func TestRouter_WalkThayMoiRuleShadowGo_WildcardGo(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "routes.yaml")
+	if err := os.WriteFile(p, []byte("- match: \"*\"\n  mode: go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proxy.LoadRoutes(p); err == nil {
+		t.Error(`LoadRoutes nạp được "*" mode go, muốn lỗi (P9)`)
+	}
+	walked := walkRoutes(t, buildMux(testDeps()))
+	assertViolations(t, uncoveredRules([]proxy.Rule{{Match: "*", Mode: proxy.ModeGo}}, walked),
+		[]string{`"*" mode go`})
 }
 
 // ---------------------------------------------------------------------------
@@ -626,7 +639,7 @@ func TestRouter_KhopGoldenNestJS_KhongCanHaTang(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// (d) StripSlashes + GetHead (spec SP1 §7.5). Golden NestJS cho HEAD và
+// (d) RoutePath + GetHead (spec SP1 §7.5, §11.4). Golden NestJS cho HEAD và
 // path có "/" cuối CHƯA có (NestJS không chạy lúc viết test này) — các test
 // dưới đây khoá HÀNH VI GO; Task 17 chụp golden từng route và so thật.
 
@@ -646,7 +659,7 @@ func goiRouter(h http.Handler, method, path string) *httptest.ResponseRecorder {
 }
 
 // Express strict:false nhận MỘT dấu "/" cuối (router@2.2.0 layer.js:86-90,
-// path-to-regexp trailing: true). StripSlashes ở buildMux phải cho mọi route
+// path-to-regexp trailing: true). RoutePath ở buildMux phải cho mọi route
 // health trả y hệt khi có "/" cuối: cùng status, cùng body, cùng Cache-Control.
 func TestRouter_GachCheoCuoi_GiongKhongGachCheo(t *testing.T) {
 	h := buildRouter(depsKhongSanSang())
@@ -673,7 +686,7 @@ func TestRouter_GachCheoCuoi_GiongKhongGachCheo(t *testing.T) {
 // router@2.2.0 với strict:false). chi route trên RawPath khi có, nhưng
 // chimw.StripSlashes lại lấy r.URL.Path (ĐÃ decode) khi có "/" cuối — nên
 // chỉ riêng dạng có "/" cuối từng khớp /health/live và trả 200. Bản tự viết
-// ở middleware.StripSlashes giữ path thô. "/api/v1/health/live/" vẫn 200,
+// ở middleware.RoutePath giữ path thô. "/api/v1/health/live/" vẫn 200,
 // "//" vẫn 404.
 func TestRouter_GachCheoCuoi_SoTrenPathTho(t *testing.T) {
 	h := buildRouter(testDeps())
@@ -708,7 +721,7 @@ func TestRouter_GachCheoCuoi_SoTrenPathTho(t *testing.T) {
 // (đã chạy path-to-regexp của router@2.2.0 với sensitive:false, end:true,
 // trailing:true: "/api/v1/health/live//", "/api/v1//health/live",
 // "//api/v1/health/live" đều không khớp) ⇒ 404 "Cannot GET <originalUrl>".
-// Hành vi chi đo được: StripSlashes chỉ cắt đúng MỘT dấu, nên cả ba đều 404
+// Hành vi chi đo được: RoutePath chỉ cắt đúng MỘT dấu, nên cả ba đều 404
 // với đúng envelope đó. Test này xanh cả TRƯỚC khi thêm StripSlashes — nó
 // chặn việc "chuẩn hoá quá tay" (RedirectSlashes, CleanPath) sau này.
 func TestRouter_HaiGachCheo_404(t *testing.T) {
@@ -760,6 +773,290 @@ func TestRouter_HeadHealthLive_200ThanRong(t *testing.T) {
 				t.Errorf("Content-Type = %q", got)
 			}
 			t.Logf("HEAD %s: Content-Length=%q", p, resp.Header.Get("Content-Length"))
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// (e) Decode segment toàn cục (spec SP1 §11.4; KS1b mảng nền Go, bản sửa C1).
+// Middleware toàn cục forRoutes('*') của Nest được đăng ký thành
+// '/api/v1/{*path}', nên MỌI segment sau /api/v1 bị decodeURIComponent: hỏng
+// thì 400 "Failed to decode param '<segment thô>'" TRƯỚC khi so route — kể cả
+// khi không route nào khớp (400, không phải 404). Ngoài /api/v1 thì không có
+// bước này: 404 của router. Mọi status + msg dưới đây đã probe trên Nest :8100.
+func TestRouter_SegmentKhongDecodeDuoc_400TruocKhiSoRoute(t *testing.T) {
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/health/%FF", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/api/v1/nope/%C0%80", http.StatusBadRequest, "Failed to decode param '%C0%80'"},
+		{"/api/v1/categories/tree%FF", http.StatusBadRequest, "Failed to decode param 'tree%FF'"},
+		{"/API/V1/zzz/%FF", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/zzz/%FF", http.StatusNotFound, "Cannot GET /zzz/%FF"},
+		{"/api/v1%FF", http.StatusNotFound, "Cannot GET /api/v1%FF"},
+		{"/api/v1/%E1%BB%87", http.StatusNotFound, "Cannot GET /api/v1/%E1%BB%87"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+// subrouterAPI trả sub-router "/api/v1" của mux THẬT (buildMux). Lát này chưa
+// có route Go nào có param, nên test gắn route TỔNG HỢP vào đúng sub-router
+// đó: request đi qua đúng chuỗi middleware cấp mux (DecodeSegments,
+// RoutePath, GetHead) và đúng Mount "/api/v1" như route thật.
+func subrouterAPI(t *testing.T, mux *chi.Mux) chi.Router {
+	t.Helper()
+	for _, rt := range mux.Routes() {
+		if rt.Pattern == "/api/v1/*" && rt.SubRoutes != nil {
+			if r, ok := rt.SubRoutes.(chi.Router); ok {
+				return r
+			}
+		}
+	}
+	t.Fatal("buildMux không có sub-router /api/v1/*")
+	return nil
+}
+
+// Spec SP1 §11.4, thứ tự Nest: decode segment (400) → khớp route (404) →
+// JWT (401) → RateLimit → handler. Route tổng hợp dùng guards(d) THẬT với
+// Redis đã đóng: Limiter chạm Redis thì log warn, không log nghĩa là không
+// ZADD. Param tới handler đã decode ĐÚNG MỘT LẦN (KS1b bản sửa C7).
+func TestRouter_ParamTongHop_DecodeMotLanTruocGuard(t *testing.T) {
+	var log bytes.Buffer
+	d := testDeps()
+	d.Cfg.JWTSecret = "test-secret"
+	d.Redis = redisDaDong(t)
+	d.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+	mux := buildMux(d)
+	g := guards(d)
+	tra := func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(chi.URLParam(r, "id"))) }
+	api := subrouterAPI(t, mux)
+	api.With(g.Public()).Get("/__tong-hop/{id}/x", tra)
+	api.With(g.Protected()).Get("/__tong-hop-bv/{id}", tra)
+
+	for _, tc := range []struct {
+		path    string
+		code    int
+		body    string
+		coZADD  bool
+		thanErr bool // body là msg của envelope lỗi
+	}{
+		{"/api/v1/__tong-hop/%2541/x", http.StatusOK, "%41", true, false},
+		{"/api/v1/__tong-hop/%3019ea7e7-0000-7000-8000-000000000001/x", http.StatusOK, "019ea7e7-0000-7000-8000-000000000001", true, false},
+		{"/api/v1/__tong-hop/{a}/x", http.StatusOK, "{a}", true, false},
+		{"/api/v1/__tong-hop/a%2Fb/x/", http.StatusOK, "a/b", true, false},
+		{"/api/v1/__tong-hop//x", http.StatusNotFound, "Cannot GET /api/v1/__tong-hop//x", false, true},
+		{"/api/v1/__tong-hop-bv/%FF", http.StatusBadRequest, "Failed to decode param '%FF'", false, true},
+		{"/api/v1/__tong-hop-bv/1", http.StatusUnauthorized, "Token không tồn tại", false, true},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			log.Reset()
+			rec := goiRouter(mux, http.MethodGet, tc.path)
+			body := rec.Body.String()
+			if tc.thanErr {
+				body = ""
+				var env nestEnvelope
+				if err := json.Unmarshal(rec.Body.Bytes(), &env); err == nil && !env.Success && env.Data == nil {
+					body = env.Msg
+				}
+			}
+			if rec.Code != tc.code || body != tc.body {
+				t.Errorf("GET %s = %d %s\nmuốn %d %q", tc.path, rec.Code, rec.Body.String(), tc.code, tc.body)
+			}
+			if zadd := strings.Contains(log.String(), "rate limit"); zadd != tc.coZADD {
+				t.Errorf("GET %s: Limiter chạy = %v, muốn %v\n%s", tc.path, zadd, tc.coZADD, log.String())
+			}
+		})
+	}
+}
+
+// Route breadcrumb trên router THẬT, không hạ tầng (spec SP1 §11.A; KS1b mảng
+// Category §5, bản sửa C6, C7). Mọi status + msg đã probe trên Nest :8100.
+//   - chi backtrack từ static "tree" sang {id}, như Nest coi "tree" là :id:
+//     /categories/tree/breadcrumb vào route breadcrumb (golden: 500 do 22P02),
+//     còn /categories/tree vẫn là route tree.
+//   - param rỗng ⇒ 404 "Cannot GET <originalUrl>" của DecodePathParams, TRƯỚC
+//     handler: testDeps có pool nil, chạm handler là panic ⇒ Recover
+//     trả 500. Test này KHÔNG khoá thứ tự với Limiter: Limiter có Redis nil
+//     cho request đi thẳng (ratelimit.go, l.rdb == nil), không panic — thứ tự
+//     404 trước Limiter do TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá
+//     (coZADD).
+//   - "%FF" ⇒ 400 của DecodeSegments, trước khi so route.
+func TestRouter_Breadcrumb_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/categories/tree/breadcrumb": "/api/v1/categories/{id}/breadcrumb",
+		"/api/v1/categories/tree":            "/api/v1/categories/tree",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/categories//breadcrumb", http.StatusNotFound, "Cannot GET /api/v1/categories//breadcrumb"},
+		{"/api/v1/categories//breadcrumb/", http.StatusNotFound, "Cannot GET /api/v1/categories//breadcrumb/"},
+		{"/api/v1/categories/%FF/breadcrumb", http.StatusBadRequest, "Failed to decode param '%FF'"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+// Route shops/{id} trên router THẬT, không hạ tầng (spec SP1 §11.A; KS1b mảng
+// shops §3.2). Mọi status + msg đã probe trên Nest :8100.
+//   - {id} nhận mọi segment đơn, kể cả "me" và "admin": /shops/me là route JWT
+//     của Nest mà Go chưa có — rule nest của routes.yaml (so không phân biệt
+//     hoa thường, P8) giữ nó ở Nest, không phải router Go.
+//   - param rỗng ("/shops//") và "/" thừa ⇒ 404 "Cannot GET <originalUrl>",
+//     TRƯỚC handler: testDeps có pool nil, chạm handler là panic ⇒ Recover
+//     trả 500. Test này KHÔNG khoá thứ tự với Limiter: Limiter có Redis nil
+//     cho request đi thẳng (ratelimit.go, l.rdb == nil), không panic — thứ tự
+//     404 trước Limiter do TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá
+//     (coZADD).
+//   - escape đúng cú pháp mà UTF-8 hỏng ⇒ 400 giữ NGUYÊN hoa/thường của hex.
+func TestRouter_Shop_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for _, path := range []string{"/api/v1/shops/abc", "/api/v1/shops/admin", "/api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db"} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != "/api/v1/shops/{id}" {
+			t.Errorf("GET %s khớp pattern %q, muốn \"/api/v1/shops/{id}\"", path, got)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/shops/", http.StatusNotFound, "Cannot GET /api/v1/shops/"},
+		{"/api/v1/shops//", http.StatusNotFound, "Cannot GET /api/v1/shops//"},
+		{"/api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db//", http.StatusNotFound, "Cannot GET /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db//"},
+		{"/api/v1/shops/%FF", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/api/v1/shops/%ff", http.StatusBadRequest, "Failed to decode param '%ff'"},
+		{"/api/v1/shops/%E0%A4", http.StatusBadRequest, "Failed to decode param '%E0%A4'"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+// Route products/{productId}/images trên router THẬT, không hạ tầng (spec
+// SP1 §11.A; KS1b mảng images §2, §5). Mọi status + msg đã probe trên Nest
+// :8100.
+//   - {productId} nhận mọi segment đơn, kể cả "skus" và "abc" (Nest cũng coi
+//     là :productId rồi 500 do 22P02); segment cuối phải đúng "images".
+//   - param rỗng ("/products//images") và "/" thừa ⇒ 404 "Cannot GET
+//     <originalUrl>", TRƯỚC handler: testDeps có pool nil, chạm handler là panic ⇒ Recover
+//     trả 500. Test này KHÔNG khoá thứ tự với Limiter: Limiter có Redis nil
+//     cho request đi thẳng (ratelimit.go, l.rdb == nil), không panic — thứ tự
+//     404 trước Limiter do TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá
+//     (coZADD).
+//   - escape đúng cú pháp mà UTF-8 hỏng ⇒ 400 giữ NGUYÊN hoa/thường của hex,
+//     kể cả khi segment hỏng đứng sau segment "images".
+func TestRouter_ProductImages_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for _, path := range []string{
+		"/api/v1/products/abc/images", "/api/v1/products/skus/images",
+		"/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != "/api/v1/products/{productId}/images" {
+			t.Errorf("GET %s khớp pattern %q, muốn \"/api/v1/products/{productId}/images\"", path, got)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/products//images", http.StatusNotFound, "Cannot GET /api/v1/products//images"},
+		{"/api/v1/products//images/", http.StatusNotFound, "Cannot GET /api/v1/products//images/"},
+		{"/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images//", http.StatusNotFound, "Cannot GET /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images//"},
+		{"/api/v1/products/%FF/images", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/api/v1/products/%ff/images", http.StatusBadRequest, "Failed to decode param '%ff'"},
+		{"/api/v1/products/%C0%AF/images", http.StatusBadRequest, "Failed to decode param '%C0%AF'"},
+		{"/api/v1/products/abc/images/%ED%A0%80", http.StatusBadRequest, "Failed to decode param '%ED%A0%80'"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
+		})
+	}
+}
+
+// Route descendants trên router THẬT, không hạ tầng (spec SP1 §11.A; KS1b
+// mảng Category §3, §5). Mọi status + msg đã probe trên Nest :8100.
+//   - chi backtrack từ static "tree" sang {id}, như Nest coi "tree" là :id:
+//     /categories/tree/descendants vào route descendants (golden: 500 do
+//     22P02), còn /categories/tree vẫn là route tree.
+//   - param rỗng và "/" thừa ⇒ 404 "Cannot GET <originalUrl>" của
+//     DecodePathParams/RoutePath, TRƯỚC handler: testDeps có pool nil, chạm handler là panic ⇒ Recover
+//     trả 500. Test này KHÔNG khoá thứ tự với Limiter: Limiter có Redis nil
+//     cho request đi thẳng (ratelimit.go, l.rdb == nil), không panic — thứ tự
+//     404 trước Limiter do TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá
+//     (coZADD).
+//   - escape đúng cú pháp mà UTF-8 hỏng ⇒ 400 của DecodeSegments, giữ NGUYÊN
+//     hoa/thường của hex.
+func TestRouter_Descendants_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/categories/tree/descendants": "/api/v1/categories/{id}/descendants",
+		"/api/v1/categories/abc/descendants":  "/api/v1/categories/{id}/descendants",
+		"/api/v1/categories/tree":             "/api/v1/categories/tree",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/v1/categories//descendants", http.StatusNotFound, "Cannot GET /api/v1/categories//descendants"},
+		{"/api/v1/categories//descendants/", http.StatusNotFound, "Cannot GET /api/v1/categories//descendants/"},
+		{"/api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants//", http.StatusNotFound, "Cannot GET /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants//"},
+		{"/api/v1/categories/%FF/descendants", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{"/api/v1/categories/%ff/descendants", http.StatusBadRequest, "Failed to decode param '%ff'"},
+		{"/api/v1/categories/%C3%28/descendants", http.StatusBadRequest, "Failed to decode param '%C3%28'"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rec := goiRouter(h, http.MethodGet, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
+			}
 		})
 	}
 }

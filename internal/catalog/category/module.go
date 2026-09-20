@@ -29,8 +29,16 @@ func New(d Deps) *Module {
 }
 
 // Mount gắn route bằng ĐƯỜNG DẪN ĐẦY ĐỦ bên dưới /api/v1 (ADR-004 §3 ý 4).
-// Mỗi route bọc đúng một guard (spec §7.4): tree là @Public() bên Nest ⇒
-// Public() (chỉ RateLimit theo IP).
+// Mỗi route bọc đúng một guard (spec §7.4): tree, descendants và breadcrumb
+// là @Public() bên Nest ⇒ Public() (DecodePathParams rồi chỉ RateLimit theo
+// IP).
+//
+// "tree" khai trước "{id}/descendants" và "{id}/breadcrumb" như Nest
+// (category.controller.ts:19, 27, 35); chi vẫn backtrack /categories/tree/
+// breadcrumb (và …/descendants) sang {id}="tree" — khớp Nest, cả hai trả 500
+// (spec §11.A).
 func (m *Module) Mount(r chi.Router) {
 	r.With(m.guards.Public()).Get("/categories/tree", m.h.tree)
+	r.With(m.guards.Public()).Get("/categories/{id}/descendants", m.h.descendants)
+	r.With(m.guards.Public()).Get("/categories/{id}/breadcrumb", m.h.breadcrumb)
 }

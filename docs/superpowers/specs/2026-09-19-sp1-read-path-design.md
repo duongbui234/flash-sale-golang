@@ -90,6 +90,14 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | S13 | HEAD dùng rule GET ở proxy, và `middleware.GetHead` ở Go | mặc định | KS-R6 |
 | S14 | Cursor popular/price quét toàn bảng: port nguyên; tối ưu keyset sau cutover, kèm property test | mặc định | KS-R8 |
 | S15 | Phụ thuộc hỏng: mô phỏng Nest (RateLimit fail-open, TokenBucket 500, `/popular` lỗi DB thì `[]`); ngoại lệ JWT khi Redis lỗi (R-35 của SP0) | mặc định | KS-R16 |
+| S16 | Lát 1b tách thành 1b.1 (4 route public + nền chung + seed) và 1b.2 (detail) | chủ dự án | §11.0 |
+| S17 | Dữ liệu dev: seed SQL idempotent, chỉ thêm dòng, id có tiền tố `5b1b…`, dọn được; rebuild `product_view` bằng chính Nest; agent chạy cả hai | chủ dự án | §11.1 |
+| S18 | Tài khoản riêng, login thật: `user_049900` cho golden, `user_049901…049920` cho trafficgen; mật khẩu lấy từ env | chủ dự án | §11.2 |
+| S19 | Proxy: Table so trên `EscapedPath`, một `/` cuối, placeholder không khớp rỗng; rule nest so `EqualFold`; chặn `*` shadow/go lúc Reload; key rate limit giữ `EscapedPath` (đóng ruling 1a) | chủ dự án | §11.3 |
+| S20 | Go: decode segment toàn cục (400) trước route; `RoutePath`; `DecodePathParams` trong guard; `httpx.Fail` log nguyên nhân 500 | chủ dự án | §11.4 |
+| S21 | `unordered` có `by` và ghép cặp theo `id` (chặt hơn S6); `volatile` chỉ cho lệch lá cùng kiểu; report đếm theo status và có `-min-2xx` | chủ dự án | §11.5 |
+| S22 | Fixture lọc `WHERE`; golden route JWT dùng `auth: golden`, replay tự ký token | chủ dự án | §11.6 |
+| S23 | Detail: `catalog/product` import `catalog/productview` (allowlist); sửa parse Bearer của SP0 cho khớp Nest; jsonb chuẩn hoá theo JS | chủ dự án | §11.B |
 
 ## 3. Chia lát và thứ tự cắt
 
@@ -101,7 +109,8 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | Lát | Route, theo thứ tự cắt | Nền mới đi kèm |
 |---|---|---|
 | **1a** | tree | Proxy P1–P6, differ ghi mọi cặp + báo cáo, dấu mirror, `ClientIP`, `ratelimit`, `guard`, `StripSlashes`, `GetHead`, probe health, máy ép ADR-004 §8.1/§8.2/§8.4 + R-12, golden kèm fixture, trafficgen ẩn danh, `intentional-diffs.md`, `cutover-log.md` |
-| **1b** | breadcrumb → `shops/:id` → images → descendants → detail | Table so khớp trên `EscapedPath`, rule `/shops/me`, differ multiset + `diff_volatile`, helper UUID, trafficgen có login, seed + rebuild `product_view` |
+| **1b.1** | breadcrumb → `shops/:id` → images → descendants | Table trên `EscapedPath` + `EqualFold` cho rule nest, rule `/shops/me`, decode segment + `RoutePath` + `DecodePathParams`, `httpx.Fail`, differ `unordered`/`volatile`, fixture `WHERE`, seed dữ liệu biên (§11) |
+| **1b.2** | detail | rebuild `product_view`, `auth: golden`, trafficgen có login, cấu hình `volatile` của detail (máy đã có từ 1b.1), sửa parse Bearer, jsonb theo JS (§11.B) |
 | **1c** | reviews → `/products` | gói `jsquery`, ma trận `msg[0]`, `store_dynamic` + squirrel + allowlist sort, analyzer `Sprintf` (ADR-004 §8.3), port cursor Prisma, EXPLAIN partial index |
 | **1d** | suggest → popular → search | client ES, breaker, TokenBucket, bỏ `search_log` khi mirror, cache v2, P6 `MaskDeep` |
 
@@ -280,7 +289,7 @@ Port nguyên `common/guards/rate-limit.guard.ts`:
 | Mặt | Hành vi |
 |---|---|
 | Subject | `authn.UserFrom(ctx)` có user thì dùng `user.ID`, nếu không thì `httpx.ClientIP(r)`. Route public không qua authn nên luôn dùng IP, giống `jwt-auth.guard.ts:35` return trước khi gán `req.user` |
-| Key | `redis.Keys.RateLimit(subject, r.URL.EscapedPath())`, tương ứng `req.path` thô của Express. `StripSlashes` (bản tự viết, §7.5) chỉ đổi `RoutePath` chứ không đổi `r.URL`, nên `/tree/` vẫn có key riêng, giống Nest |
+| Key | `redis.Keys.RateLimit(subject, r.URL.EscapedPath())`, tương ứng `req.path` thô của Express. `StripSlashes` (bản tự viết, §7.5) chỉ đổi `RoutePath` chứ không đổi `r.URL`, nên `/tree/` vẫn có key riêng, giống Nest Đứng sau shadowproxy, `req.path` của Nest cũng đúng bằng `EscapedPath()` của request vào proxy (đã probe, §11.3) |
 | Lệnh | Một pipeline: `ZREMRANGEBYSCORE key 0 now-window` → `ZCARD key` → `ZADD key now "<now>-<6 ký tự base36 ngẫu nhiên>"` → `EXPIRE key ceil(window/1000)+1` |
 | Quyết định | Theo ZCARD đọc **trước** ZADD. `count >= max` thì trả 429 `Quá nhiều request. Vui lòng thử lại sau <ceil(window/1000)> giây.` |
 | Cấu hình | `RATE_LIMIT_MAX` (mặc định 100), `RATE_LIMIT_WINDOW_MS` (mặc định 60000), cùng tên env với Nest (`config/env.validation.ts:39-40`). SP1 không có route nào dùng `@RateLimit` override (chỉ auth, payment, refund, webhook có), nên chưa làm override |
@@ -471,7 +480,7 @@ Là package `main`. Lát 1a chỉ có request ẩn danh; phần login nhiều t�
 2. **Go api:** `go run ./cmd/api` (`:8180`), dùng chung `DATABASE_URL`/`REDIS_*` với Nest, và `SHADOW_MIRROR_SECRET=<bí mật dev>`.
 3. **Proxy:** `ROUTES_FILE=routes.yaml NEST_UPSTREAM=http://localhost:8100 GO_UPSTREAM=http://localhost:8180 SHADOW_MIRROR_SECRET=<cùng bí mật> go run ./cmd/shadowproxy` (`:8000`).
 4. `go run ./test/shadow/trafficgen -proxy http://localhost:8000 -route categories-tree -n 300 -rps 2 -ips 20` (`-route` là tên kịch bản trong `scenarios_<ctx>.go`, không phải mẫu rule). Có request lỗi transport (proxy không nghe…) thì trafficgen in số lỗi và **exit 1**: dừng, sửa rồi chạy lại bước này.
-5. `go run ./test/shadow/report -since <mốc bắt đầu> -require "GET /api/v1/categories/tree" -min 200`: **exit 0** mới đạt.
+5. `go run ./test/shadow/report -since <mốc bắt đầu> -require "GET /api/v1/categories/tree" -min 200`: **exit 0** mới đạt. Từ lát 1b thêm `-min-2xx 150` (DoD §11.A: ≥150 match có status Nest 2xx), để một phiên toàn 404 không "đạt".
 6. Có `diff` hoặc `go_error` thì sửa Go, **không** sửa golden hay ignore list, rồi chạy lại từ bước 4.
 
 ### 10.4 Cắt route và `docs/cutover-log.md`
@@ -509,32 +518,242 @@ Mỗi mục gồm: mã, route, hành vi Nest, hành vi Go, lý do, khi nào xem 
 5. Báo cáo một phiên shadow trên đầu nhánh: `GET /api/v1/categories/tree` có **match ≥ 200, diff = 0, go_error = 0**, dán vào PR.
 6. Có `docs/intentional-diffs.md` và `docs/cutover-log.md`. ADR-004 §8 đánh dấu các mục đã xong. Memory tiến độ được cập nhật.
 
-## 11. Lát 1b: route dùng sqlc (phạm vi và quyết định)
+## 11. Lát 1b: route dùng sqlc
 
-**Route**, theo thứ tự cắt: breadcrumb → `shops/:id` → images → descendants → detail. Hợp đồng từng route ở khảo sát §3.
+Mục này là **addendum chi tiết** của lát 1b, viết theo quy trình ở §0 và được chủ dự án duyệt ngày 2026-09-19. Bằng chứng nằm ở [khảo sát lát 1b](../research/2026-09-19-sp1b-khao-sat.md), gọi tắt "KS1b". Khảo sát gồm 6 mảng đọc code NestJS và **probe NestJS đang chạy**; mỗi khẳng định trọng yếu có một người phản biện kiểm lại. Khẳng định nào bị bác thì **bản sửa ở cuối mảng đó là bản đúng**.
 
-**Nền mới:**
-- **Table so khớp trên `r.URL.EscapedPath()`** (KS-R7). Nhờ vậy `a%2Fb` là một segment như ở Express. chi cũng route trên `RawPath` khi có.
-- **Rule `GET /api/v1/shops/me → nest` đứng trước `GET /api/v1/shops/{id}`**, vì placeholder khớp mọi segment. Thêm test Table cho thứ tự này.
-- **Rule khai được thêm trường trong `routes.yaml`:**
-  - `unordered: [<đường JSON>]`: differ so mảng ở đường đó như multiset. Dùng cho descendants và images (S6).
-  - `volatile: [<đường JSON>]`: diff chỉ nằm ở các đường này thì ra `diff_volatile`. Dùng cho `viewedAt`, `updatedAt`, `totalStock` của detail (KS-R18).
-  - Khai cạnh rule, để việc nới lỏng so sánh luôn nằm trong diff được review.
-- **Không đọc lại Nest khi diff hay đổi (S12).** Đọc lại sẽ ZADD thêm vào bucket của người dùng thật (subject là userId ở route JWT). `diff_volatile` được đếm riêng, và PR cắt route phải kèm mẫu đã xem bằng tay.
-- **Helper UUID** (KS-R14):
-  - Tham số id là text, ép kiểu phía server `$1::text::uuid`. Như vậy PG `uuid_in` quyết định hợp lệ, và 22P02 đi về 500 mặc định (`errmap.go`), giống Prisma P2007.
-  - Không dùng `uuid.Parse` của Go cho id trong path, vì nó nhận cả `urn:uuid:` lẫn `{…}`.
-  - Regex lỏng `/i` của detail (`product.controller.ts:32-35`) port nguyên văn.
-- **trafficgen có login:** đăng nhập nhiều tài khoản seed qua Nest, gắn Bearer, trải đều theo thời gian. Có thêm id rác, slug, UUID viết hoa.
-- **Seed + rebuild `product_view`** (KS-R11, khảo sát §4): cần đủ ca null (`logoUrl`, `description`, `avgRating`, `minPrice`), sản phẩm đã xoá hoặc không active, sản phẩm không ảnh. Rebuild cần cặp cookie/header CSRF.
+### 11.0 Chia lát và thứ tự cắt (S16)
 
-**Quyết định đã chốt:**
-- `skus` của detail: SQL cùng dạng Prisma (`WHERE product_id IN (…)`, không `ORDER BY`), differ so **đúng thứ tự**, vì FE thêm vào giỏ SKU active **đầu tiên** (S6).
-- Descendants: Q1 closure giống hệt Prisma; thứ tự cuối lấy từ Q1; tie trong cùng depth so multiset.
-- `shops/:id` giữ nguyên hợp đồng đóng băng: không lọc `deleted`, vẫn lộ `ownerId`.
-- Detail trả 404 `Không tìm thấy sản phẩm` khi `!view || deleted===1 || status!==1`. Khi `variants` null thì `attributes` và `skus` đều là `[]`.
+| Lát | Route, theo thứ tự cắt | Plan / PR |
+|---|---|---|
+| **1b.1** | breadcrumb → `shops/:id` → images → descendants | một plan, một PR |
+| **1b.2** | `products/:idOrSlug` (detail, JWT) | một plan, một PR |
 
-**Rủi ro:** thứ tự tie khi dữ liệu lớn; chi có backtrack từ `tree` sang `{id}` hay không (`/categories/tree/breadcrumb`) phải có golden riêng.
+- Phần nền chung (11.3–11.6) và seed dữ liệu biên (11.1) đi cùng **1b.1**.
+- Rebuild `product_view`, golden có JWT, trafficgen đăng nhập và việc sửa parse Bearer đi cùng **1b.2**.
+- **`volatile`:** máy (khai trong `routes.yaml`, outcome `diff_volatile`, `report -mau-volatile`, §11.5) vào **1b.1**, nhưng không rule nào của 1b.1 khai `volatile`. Rule đầu tiên dùng nó là detail của **1b.2** (§11.B).
+- Mỗi route vẫn cắt riêng bằng một PR một dòng, như tree (§10.4).
+
+### 11.1 Dữ liệu dev (S17)
+
+**Hiện trạng** (KS1b, probe DB):
+- `product_view` có **0 dòng**, nên mọi detail trả 404.
+- Không có shop nào có `status≠1`, `deleted=1`, `description` NULL hay `logo_url` khác NULL.
+- Không có sản phẩm `deleted=1` hay `status=0`, không có sản phẩm không ảnh; mỗi sản phẩm đúng 3 ảnh, không tie.
+- Category không có `icon_url`, không có `is_active=false`, độ sâu tối đa 3.
+
+Nếu giữ nguyên dữ liệu này, phiên shadow sẽ ra "0 diff" mà không đi qua một nhánh biên nào.
+
+**Seed** (1b.1; agent chạy, chủ dự án đã duyệt):
+- File `scripts/seed-sp1b.sql` được commit trong repo Go. Script chạy idempotent (`INSERT … ON CONFLICT DO NOTHING`) và **chỉ thêm dòng**, không sửa dòng seed cũ. Mọi id có dạng cố định `5b1b0000-0000-7000-8000-…`.
+- `scripts/seed-sp1b-clean.sql` dọn dữ liệu seed bằng cách xoá theo tiền tố id, theo đúng thứ tự khoá ngoại.
+- Các ca biên phải có:
+  - shop `status` 0 và -1; shop `status=1` mà `deleted=1`; shop có `description` NULL kèm `logo_url` khác NULL;
+  - sản phẩm `deleted=1`; sản phẩm `status=0`; sản phẩm không ảnh; sản phẩm có 2 ảnh trùng `(position, created_at)`;
+  - SKU `status=0`; SKU không có dòng `inventories`;
+  - category có `icon_url`, category `is_active=false`, một nhánh sâu 4 tầng, kèm đủ dòng `category_closures`.
+- Seed category làm đổi output của tree, route đã cắt sang Go. Hai backend đọc chung DB nên không lệch nhau; golden tree có fixture riêng nên CI không vỡ.
+
+**Rebuild `product_view`** (1b.2; agent chạy):
+- Agent gọi `POST /api/v1/admin/product-view/_rebuild-all` của Nest bằng tài khoản admin seed, kèm cặp cookie `XSRF-TOKEN` và header `x-xsrf-token` bằng nhau. Nest trả 201 `{rebuilt, failed}` và tạo khoảng 50.000 dòng.
+- Không tự chép SQL rebuild: view phải đúng là view do Nest dựng.
+- Rebuild **không** phát outbox, nên Elasticsearch không đồng bộ theo. Lát 1b không đọc ES nên chấp nhận được.
+
+**Dữ liệu cho trafficgen.** trafficgen không đọc DB. Runbook có một bước `psql` chỉ đọc, xuất file JSON gồm id category, shop, product, slug thật cùng các id seed biên. trafficgen đọc file này qua cờ `-data`.
+
+### 11.2 Tài khoản (S18)
+
+| Việc | Tài khoản |
+|---|---|
+| `capture-golden.sh` | `user_049900@flashsale.com` |
+| trafficgen | `user_049901…user_049920@flashsale.com` |
+| rebuild `product_view` | admin seed |
+
+- Mọi user seed dùng chung một mật khẩu (KS1b, cùng một hash bcrypt). Mật khẩu đọc từ env `SEED_USER_PASSWORD`, mặc định lấy `SMOKE_USER_PASSWORD`. **Không hard-code.** Tiện thể sửa `capture-golden.sh`, vốn đang hard-code tài khoản smoke.
+- Luồng: `POST /auth/login`, tự refresh trước khi access token hết hạn (900 giây), `POST /auth/logout` cuối phiên.
+- Tác dụng phụ đã biết:
+  - mỗi lần login tạo một phiên Redis 7 ngày và một dòng `platform.audit_logs`;
+  - mỗi user tối đa 5 phiên, phiên cũ nhất bị đá.
+
+  Dùng dải tài khoản riêng để không đá phiên của người hay công cụ khác.
+
+### 11.3 Nền proxy (1b.1)
+
+- **P7. Table so khớp trên `r.URL.EscapedPath()`** (KS-R7; KS1b nền Go §1).
+  - Path của request phải bắt đầu bằng `/`; chỉ cắt **đúng một** `/` cuối.
+  - Segment rỗng không khớp rule nào, trả `ModeNest`. Placeholder `{x}` **không khớp segment rỗng**.
+  - Pattern của rule vẫn chuẩn hoá bằng `Trim` như cũ.
+  - Chốt golden (`ruleThieuGoldenFixture`) cũng đổi sang `EscapedPath()`, để dùng cùng một định nghĩa với proxy.
+- **P8. Rule mode `nest` so literal không phân biệt hoa thường** (ASCII `EqualFold`). Probe: `/shops/ME` ở Nest trả 401 vì khớp route `me`. Rule shadow/go vẫn phân biệt hoa thường (ID-003). Chiều này an toàn, vì chỉ đẩy thêm traffic về Nest.
+- **P9. `parseRules` từ chối `*` ở mode shadow/go**, cả lúc `LoadRoutes` lẫn lúc `Reload`.
+- **`routes.yaml` thêm `GET /api/v1/shops/me → nest`**, đặt trước `GET /api/v1/shops/{id}`. KS1b đã liệt kê mọi va chạm theo số segment; đây là rule nest duy nhất cần thêm.
+- **Key rate limit giữ `EscapedPath()`**, và **đóng ruling hoãn từ 1a.** Probe: `ReverseProxy` ghi request-line xuống upstream bằng `EscapedPath() + ?RawQuery`, nên Nest đứng sau proxy cũng thấy `req.path` ở dạng này (key `rate_limit:…:/api/v1/shops/%7Ba%7D`). Test ở `internal/proxy` khoá tiền đề này với các ca `{a}`, `a|b`, `é`, `a#b`, `%7e`, `a;b`.
+
+### 11.4 Nền router Go (1b.1)
+
+Thứ tự khớp Nest: decode segment (400) → khớp route (404) → JWT (401) → RateLimit → handler.
+
+- **Decode segment toàn cục.** Middleware cấp mux, đặt trong `buildMux` và chạy trước khi khớp route.
+  - Mỗi segment của path dưới `/api/v1` (lấy từ `RawPath` nếu có, không thì từ `EscapedPath()`) phải qua được `url.PathUnescape` và cho ra UTF-8 hợp lệ.
+  - Không qua thì trả 400 `{"success":false,"data":null,"msg":"Failed to decode param '<segment thô>'"}`, giữ nguyên hoa/thường của segment thô.
+  - Căn cứ (KS1b, bản sửa C1 của mảng nền Go): lỗi này nằm ở middleware toàn cục `forRoutes('*')` của Nest. Nó xảy ra trước mọi guard (không 401, không ZADD), và **xảy ra cả khi không khớp route nào**.
+- **`middleware.RoutePath` thay `StripSlashes`.** Đặt `rctx.RoutePath` = `r.URL.RawPath` nếu khác rỗng, không thì `r.URL.EscapedPath()`, rồi cắt một `/` cuối. Không đổi `r.URL`. Nhờ vậy param của chi luôn ở dạng thô và chỉ decode **đúng một lần**; tránh bẫy `%2541` bị decode hai lần thành `A` (KS1b, bản sửa C7).
+- **`middleware.DecodePathParams`** được gắn vào đầu `guard.Set.Public()` và `Protected()`, nên mọi route có param đều có nó.
+  - Param rỗng (chi khớp `/categories//breadcrumb` với `id=""`) → 404 `Cannot <METHOD> <RequestURI>`. Hàm `notFoundEnvelope` được tách thành `httpx.WriteRouteNotFound` để dùng chung.
+  - Mỗi param được `PathUnescape` một lần rồi ghi đè vào `rctx.URLParams`, để handler dùng `chi.URLParam` như bình thường.
+- **`httpx.Fail(w, r, err)`**: ghi envelope như `WriteError`. Khi status ≥500 thì cất `err` vào một chỗ trong context, và AccessLog ghi thêm attr `error` (việc hoãn từ 1a). Thông điệp lỗi của pgx có thể chứa input của người dùng; việc che thông tin nhạy cảm thuộc P6.
+- **Giới hạn đã biết:**
+  - `%zz` bị net/http chặn trước router (ID-002).
+  - Response 400 do decode ở Nest **không** có header `X-Correlation-ID` (middleware correlation chưa chạy), và golden so header hai chiều. Vì vậy `DecodeSegments` của Go gỡ header này khi trả 400; golden lát 1b.1 khoá điều đó. Bản đầu của spec ghi nhầm đây là giới hạn chấp nhận được.
+  - Byte non-ASCII thô trong request-line (ID-010): Nest trả 400 thân rỗng. Go route và decode trên path **thô** (`r.URL.RawPath`, không escape lại): UTF-8 hợp lệ (`é`) thì ra như dạng `%XX` tương ứng (vd `/shops/é` → 500 do 22P02, như `/shops/%C3%A9`); byte không phải UTF-8 (`\xff`) thì 400 envelope `Failed to decode param '\ufffd'` (json.Marshal đổi byte hỏng thành U+FFFD), không `X-Correlation-ID`. Trong topology thật, proxy chuyển tiếp `EscapedPath()` nên không gặp.
+
+### 11.5 Differ và độ bền (1b.1)
+
+- **Rule mang spec so sánh.** `proxy.Rule` có thêm con trỏ `Spec *CompareSpec{Unordered map[string][]string; Volatile map[string]bool}`, nên `Rule` vẫn so sánh được bằng `==`. `Differ.Compare` nhận cả `Rule` thay vì chuỗi. Spec đi theo đúng rule đã khớp, nên SIGHUP reload chen giữa cũng không làm đọc nhầm bảng mới.
+- **Cú pháp trong `routes.yaml`.**
+  - `unordered: [{path: data, by: [depth]}]`. Viết tắt `unordered: [data]` nghĩa là `by: []`.
+  - `volatile: [data.viewedAt, "data.skus[*].soldCount"]`.
+  - Đường JSON có dạng `^[A-Za-z_]\w*(\.[A-Za-z_]\w*|\[\*\])*$`. Differ chuẩn hoá `[0]` thành `[*]` trước khi so.
+  - Validate toàn-hoặc-không ngay trong `parseRules`.
+- **`unordered` có `by`** (S21, chặt hơn S6).
+  - Dãy khoá `by` của hai bên phải bằng nhau theo đúng vị trí. Chỉ trong mỗi đoạn liên tiếp có khoá bằng nhau thì mới so như multiset, theo dạng chuẩn hoá của JSON.
+  - Phần tử lệch được **ghép cặp theo `id`** rồi walk tiếp, để lệch lá vẫn phân loại được.
+  - Descendants dùng `by: [depth]`; images dùng `by: [position, createdAt]`.
+- **`volatile`.** Cặp chỉ ra `diff_volatile` khi **mọi** lệch là giá trị lá **cùng kiểu JSON** tại đường đã khai. Mất key, lệch kiểu, lệch độ dài hay lệch status vẫn là `diff`.
+- **Golden replay chỉ áp `unordered`**, không áp `volatile`, vì dữ liệu fixture đóng băng.
+- **Report:**
+  - thêm cột đếm theo nhóm status của Nest (2xx, 4xx, 5xx);
+  - thêm cờ `-min-2xx N`: exit 1 khi số cặp `match` có status Nest 2xx nhỏ hơn N;
+  - thêm cờ `-mau-volatile N`: in N dòng mẫu cùng các đường volatile gặp nhiều nhất, để dán vào PR cắt route (S12).
+- **Độ bền:**
+  - Go đứt giữa thân: `mirrorRP` dùng một `Transport` bọc `resp.Body` để ghi lại lỗi đọc, nên cặp đó ra `go_error` thay vì `diff`.
+  - Nest đứt giữa thân: leg Nest được bọc `recover`. Gặp `http.ErrAbortHandler` thì ghi `skip_nest_error` rồi panic lại, để client vẫn bị cắt kết nối như ở mode nest.
+
+### 11.6 Golden (1b.1 và 1b.2)
+
+- **Fixture lọc theo `WHERE`.** Mục `fixture` trong `requests.yaml` nhận thêm dạng `"<schema.bảng> WHERE <điều kiện>"`.
+  - `dump-fixture.sh` sinh `INSERT` bằng một câu SELECT chỉ đọc: `format('INSERT INTO … SELECT … FROM json_populate_record(NULL::…, %L);', row_to_json(t))`. Câu này bỏ cột GENERATED (`is_generated='NEVER'`) và giữ nguyên mili giây cùng literal số. Kết quả được bọc bằng `ALTER TABLE … DISABLE/ENABLE TRIGGER ALL`.
+  - Dạng nguyên bảng vẫn dùng được cho bảng nhỏ (`categories`, `category_closures`, `shops`).
+  - Fixture phải có đủ bảng phụ mà route đọc tới. Ví dụ golden images phải kèm dòng `catalog.products` tương ứng.
+  - Lý do: dump nguyên bảng quá lớn để commit — products 46 MB, product_images 33 MB, product_skus 95 MB, inventories 59 MB.
+- **`auth: golden`** (1b.2):
+  - `capture-golden.sh` login **một lần** mỗi lượt bằng `user_049900`, gắn `Authorization: Bearer <tok>` khi chụp, logout cuối lượt. Token **không** được lưu vào golden.
+  - Khi replay, test tự ký HS256 `{sub, role:"USER", sid, tokenType:"access", iat, exp: now+300}` bằng `JWT_SECRET` của môi trường test, `SET session:<sid>` tạm trong Redis, rồi dọn key phiên và key rate limit khi xong.
+- **Chốt mở rộng:** golden kèm fixture có status khác 401 mà trỏ vào route không thuộc `publicRoutes` thì bắt buộc có `auth`; thiếu thì đỏ ở `-short`.
+
+### 11.A Bốn route của 1b.1
+
+Hợp đồng dưới đây đã probe trên NestJS thật (KS1b). **Nguyên tắc chung:**
+- Id đi qua dạng text rồi ép kiểu phía server (`$1::text::uuid`, hoặc `sqlc.arg(id)::text::uuid`). Như vậy PG `uuid_in` quyết định hợp lệ: chữ hoa, `{…}`, 32 hex liền và nhóm 4 đều trả 200; chuỗi rác, `urn:uuid:` hay có khoảng trắng trả 500 `Internal server error`.
+- Không dùng `uuid.Parse` của Go cho param.
+- `/categories/tree/breadcrumb` trả 500 ở cả hai phía, vì chi cũng backtrack sang `{id}`.
+
+| Route | Module (L2+) | SQL, cùng dạng Prisma | Hợp đồng |
+|---|---|---|---|
+| `GET /categories/{id}/breadcrumb` | `catalog/category` (đã có) | Q1: `category_closures WHERE descendant_id=$1 ORDER BY depth DESC`; Q2: `categories WHERE id = ANY($1::uuid[])`. Thứ tự cuối lấy từ **Q1**; không gom id trùng | msg `Lấy breadcrumb thành công`; mỗi node 10 key như tree, không có `children`. Q1 rỗng → 404 `Category không tồn tại`. Ancestor có trong Q1 mà mất ở Q2 (race) → phần tử `null` |
+| `GET /shops/{id}` | `catalog/shop` (mới) | `shops WHERE id=$1::text::uuid AND status=1 LIMIT 1`; **không** lọc `deleted` | msg `Lấy thông tin shop thành công`; 9 key `id, ownerId, name, description\|null, logoUrl\|null, status, deleted, createdAt, updatedAt`. Không có dòng → 404 `Shop không tồn tại hoặc đã ngừng hoạt động` |
+| `GET /products/{productId}/images` | `catalog/productimage` (mới); đọc chéo `catalog.products` bằng file `.sql` có header `-- cross-read: catalog.products (chủ: catalog/product)` (`readers` đã có) | kiểm `products WHERE id=$1 AND deleted=0` (**không** xét `status`); rồi `product_images WHERE product_id=$1 ORDER BY position ASC, created_at ASC` | msg `Lấy danh sách ảnh sản phẩm thành công`; 8 key `id, productId, url, alt\|null, position, isMain, createdAt, updatedAt`. Không có sản phẩm hoặc đã xoá → 404 `Không tìm thấy sản phẩm` |
+| `GET /categories/{id}/descendants` | `catalog/category` | Q1: `category_closures WHERE ancestor_id=$1 AND depth>0 ORDER BY depth ASC`; Q2 như breadcrumb. Thứ tự cuối lấy từ **Q1** | msg `Lấy descendants thành công`; 10 key rồi `depth` ở cuối. Q1 rỗng → 200 `[]`. Descendant mất ở Q2 → `{"depth":n}` |
+
+**Chi tiết:**
+- **Thứ tự tie của descendants** do PG quicksort trên thứ tự vật lý của closure. Khi giữ đúng dạng Q1, Go ra y hệt Nest trên cùng DB (KS1b đã chạy thử nhiều biến thể SQL). Không được viết thành JOIN, thêm tie-break hay sort trong Go.
+- **DTO:**
+  - dùng type `Category` riêng: 10 key như `Node` của tree nhưng **không có `children`** (`internal/catalog/category/dto.go`). Dùng `*Node` thì mỗi phần tử thừa key `children`, sai hợp đồng Nest;
+  - breadcrumb là mảng các `*Category`, để phần tử có thể là `null`;
+  - descendants là struct `Descendant` nhúng `*Category` kèm `Depth`, để khi Category thiếu thì chỉ còn key `depth`;
+  - thời gian dùng `httpx.Time`.
+- **sqlc:** thêm query vào `db/query/catalog/category.sql`, và tạo mới `db/query/catalog/shop.sql`, `db/query/catalog/productimage.sql`. Tên method phải duy nhất trong package `catalogdb`.
+- **`publicRoutes`** thêm 4 pattern, mỗi pattern kèm bằng chứng `@Public()`.
+- **`routes.yaml`**, theo thứ tự cắt, rule nào cũng qua `shadow` trước rồi mới `go`:
+  - `GET /api/v1/shops/me → nest` phải đứng trước `/shops/{id}`;
+  - descendants khai `unordered: [{path: data, by: [depth]}]`;
+  - images khai `unordered: [{path: data, by: [position, createdAt]}]`.
+- **Golden mỗi route** (có fixture):
+  - 200;
+  - 404 hoặc `[]`;
+  - 500 (id rác);
+  - 400 (`%FF`);
+  - 404 (param rỗng);
+  - UUID viết hoa, `{uuid}`;
+  - dấu `/` cuối, HEAD;
+  - các id seed biên (shop `status≠1` và `deleted=1`; sản phẩm đã xoá, `status=0`, không ảnh, ảnh tie; category có icon, tắt, sâu 4 tầng).
+- **trafficgen:** thêm kịch bản `categories-breadcrumb`, `shops-id`, `products-images`, `categories-descendants`, đọc id từ file `-data`. Id rác chiếm khoảng 5%, vì mỗi lần Nest trả 500 lại ghi một stack trace vào log.
+- **DoD mỗi route:**
+  - golden-fixture xanh trong CI;
+  - phiên shadow đạt **≥200 match, 0 diff, 0 go_error, và ≥150 match có status Nest 2xx**;
+  - cắt route bằng PR một dòng, kèm dòng mới trong `cutover-log`.
+
+### 11.B Route detail của 1b.2
+
+**Module** (S23):
+- `catalog/product` import `catalog/productview`, với cạnh allowlist trong `test/arch/policy_test.go`: `{catalog/product → catalog/productview}`.
+- Căn cứ:
+  - `catalog.product_view` thuộc `catalog/productview` theo `ownership.yaml`, và luật (c) theo method sinh cấm `product` gọi method sinh từ file query của productview;
+  - DAG của ADR-004 đã có cạnh `search → catalog/productview`;
+  - Nest cũng tách như vậy (`ProductViewRepository`);
+  - lát 1c sẽ đặt SQL động của view vào đúng module chủ của view.
+- `product` khai một interface nhỏ không export để đọc view. Wiring ở `wire_catalog.go`.
+- File query phải đặt tên `db/query/catalog/productview.sql`. Tên `product_view.sql` sẽ bị luật ownership hiểu là module `product`, chủ đề `view`.
+- Đọc `catalog.inventories` (chủ `catalog/stock`) bằng header cross-read; `readers` đã có sẵn.
+
+**Luồng** (KS1b, mảng detail, gồm cả bản sửa C6):
+1. `idOrSlug` khớp regex UUID lỏng `/i` (`product.controller.ts:32-35`, port nguyên văn) thì tra view theo id, ngược lại tra theo slug.
+2. `!view || deleted===1 || status!==1` → 404 `Không tìm thấy sản phẩm`.
+3. Chạy **5 query**, không JOIN:
+   1. `products WHERE id=$1 AND deleted=0 LIMIT 1`;
+   2. `product_attributes WHERE product_id … ORDER BY position ASC`;
+   3. `product_skus WHERE product_id …`, **không `ORDER BY`**;
+   4. `attribute_values WHERE attribute_id = ANY(…) ORDER BY position ASC`;
+   5. `inventories WHERE sku_id = ANY(…)`, không `ORDER BY`.
+
+   Nest chạy nhánh attributes và nhánh skus song song; Go có thể chạy tuần tự vì kết quả không đổi.
+4. Trả `{...25 key của view theo thứ tự trong product-view.prisma, attributes, skus}`, msg `Lấy thông tin sản phẩm thành công`. Product đã xoá mà view còn thì `attributes` và `skus` đều là `[]`.
+
+**Thứ tự `skus`.** Thứ tự này do plan của PG quyết định: index scan trên `(product_id, status)` theo TID. FE thêm SKU active **đầu tiên** vào giỏ, nên phải khớp chính xác (S6).
+- Giữ đúng dạng predicate của Prisma.
+- Integration test so thứ tự Go với câu SQL nguyên văn của Prisma chạy trên cùng DB, gồm cả SKU `status` lẫn lộn.
+- Differ so đúng thứ tự, không `unordered`.
+
+**Serialization:**
+- decimal dùng `shopspring .String()`;
+- thời gian dùng `httpx.Time`;
+- `inventory` ra `null` khi thiếu;
+- jsonb (`skuAttributes`, `sku.attributes`) được **chuẩn hoá theo `JSON.parse`/`JSON.stringify` của JS** (`1.0` → `1`, giữ thứ tự key như PG trả về). Việc này kéo từ 1c về.
+
+**Auth:**
+- Route dùng `guard.Protected()`; subject của rate limit là userId.
+- **Sửa parse Bearer của `internal/platform/authn` cho khớp `split(' ')` của Nest.** KS1b đã probe:
+  - `Bearer <tok> thừa`: Nest chấp nhận;
+  - `Bearer␣␣<tok>` (hai dấu cách): Nest trả 401 `Token không tồn tại`.
+
+  Hợp đồng đóng băng nên phải sửa theo Nest, kèm golden cho từng ca. Thay đổi này đụng code SP0 và có hiệu lực cho mọi route Protected.
+
+**`volatile` của detail:**
+
+```yaml
+volatile: [data.viewedAt, data.updatedAt, data.totalStock, "data.skus[*].soldCount",
+  "data.skus[*].inventory.totalStock", "data.skus[*].inventory.reservedStock",
+  "data.skus[*].inventory.flashSaleReserved", "data.skus[*].inventory.flashSaleSold",
+  "data.skus[*].inventory.updatedAt"]
+```
+
+Căn cứ: KS-R18 và KS1b. Consumer của Nest cập nhật view bất đồng bộ, còn `inventories` và `product_skus` đổi mỗi lần checkout.
+
+**Trình tự và DoD:**
+1. Rebuild `product_view` (11.1).
+2. Chụp golden `auth: golden`:
+   - 200 theo id và theo slug;
+   - UUID viết hoa;
+   - 404 (không có, view `deleted=1`, view `status=0`);
+   - `%FF` → 400 trước auth;
+   - 401 cho các dạng header Authorization;
+   - variants rỗng.
+3. Phiên shadow, trafficgen dùng tài khoản riêng. Đạt khi **≥200 match, 0 diff, 0 go_error, và ≥150 match có status Nest 2xx**. `diff_volatile` được đếm riêng, và PR cắt route kèm mẫu đã xem bằng tay (`-mau-volatile`).
+
+### 11.7 Hoãn
+
+- **Timeout Redis** (liveness phụ thuộc Redis): hoãn tới PR cắt `/health/*`, hoặc trước khi probe k8s trỏ vào Go. Đổi bây giờ sẽ làm lệch phép đo của ID-008.
+- Các mục khác của lát 1a hoãn sang 1b đều đã có chỗ trong 11.3–11.5.
 
 ## 12. Lát 1c: `store_dynamic` (phạm vi và quyết định)
 
@@ -595,9 +814,11 @@ Mỗi mục gồm: mã, route, hành vi Nest, hành vi Go, lý do, khi nào xem 
 | Điều chưa biết | Lát | Cách xử lý |
 |---|---|---|
 | `/health/ready` của Nest khi phụ thuộc sập | 1a | probe §7.7 |
-| Nest xử lý HEAD, `/x/`, `//x` trên process thật | 1a (tree), 1b | golden từng route |
+| Nest xử lý HEAD, `/x/`, `//x` trên process thật | 1a (tree), 1b | **Đã probe (KS1b):** HEAD 200 thân rỗng; một `/` cuối khớp; segment rỗng → 404 `Cannot GET …`; khoá bằng golden từng route |
 | Trình duyệt có thực sự gửi `If-None-Match` không | 1a | đếm `skip_304` (phải bằng 0 nhờ P4) và golden 304 |
-| chi có backtrack từ `tree` sang `{id}` không | 1b | golden `/categories/tree/breadcrumb` |
+| chi có backtrack từ `tree` sang `{id}` không | 1b | **Đã xác minh (KS1b):** có backtrack, `/categories/tree/breadcrumb` ra 500 ở cả hai phía; khoá bằng golden |
+| Thời gian rebuild `product_view` (khoảng 50.000 dòng, một request đồng bộ) | 1b.2 | đo khi chạy; client dùng timeout dài |
+| Thứ tự `skus` khi plan của PG đổi (dữ liệu lớn, SKU `status` lẫn lộn); tie `position` của `attribute_values` trong cùng một attribute | 1b.2 | integration test so với SQL nguyên văn của Prisma trên cùng DB |
 | Topology và collation của PG prod | 1b | ghi vào `cutover-log` khi có môi trường prod. Đã biết: Postgres dev chạy Alpine/musl, CI chạy Debian/glibc, và hai bên xếp `en_US.utf8` khác nhau. Shadow so Nest với Go trên **cùng** một DB nên không bị ảnh hưởng |
 | EXPLAIN partial index qua PgBouncer | 1c | §12 |
 | Tải mirror lên PgBouncer | 1c | đo trước khi shadow `/products` |

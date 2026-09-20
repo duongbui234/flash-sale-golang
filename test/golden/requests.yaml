@@ -16,11 +16,16 @@
 #            một hàm riêng thay vì gọi HTTP 1 phát (xem SPECIAL_CASES trong
 #            script). Giá trị hiện có: "login-logout-reuse".
 #   note:    ghi chú giải thích tại sao mục này tồn tại / kỳ vọng gì.
-#   fixture: danh sách bảng (schema.bảng) mà route đọc (spec SP1 §10.1).
-#            capture-golden.sh dump data các bảng đó CÙNG LƯỢT chụp vào
-#            test/golden/fixtures/<id>.sql (scripts/dump-fixture.sh);
-#            cmd/api/golden_fixture_test.go replay golden trên DB trắng +
-#            fixture đó, và đỏ nếu mục khai fixture mà chưa có golden.
+#   fixture: dữ liệu mà route đọc (spec SP1 §10.1, §11.6). Mỗi phần tử là
+#            "<schema.bảng>" (nguyên bảng, cho bảng nhỏ) hoặc
+#            "<schema.bảng> WHERE <điều kiện>" (chỉ các dòng thoả điều kiện,
+#            cho bảng lớn; một dòng, không có ";", nên viết trong nháy kép).
+#            Mỗi bảng một lần; kèm đủ bảng phụ route đọc tới (vd images cần
+#            cả dòng catalog.products). capture-golden.sh dump dữ liệu đó
+#            CÙNG LƯỢT chụp vào test/golden/fixtures/<id>.sql
+#            (scripts/dump-fixture.sh); cmd/api/golden_fixture_test.go replay
+#            golden trên DB trắng + fixture đó, và đỏ nếu mục khai fixture mà
+#            chưa có golden. Phần tử sai dạng làm `make test` đỏ.
 #   etagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
 #            được gửi làm If-None-Match (header thật được ghi vào request
 #            của golden, nên replay không cần trường này).
@@ -210,3 +215,546 @@
     Go không phát ETag, luôn 200 (ID-001, docs/intentional-diffs.md):
     cmd/api/golden_fixture_test.go (lechCoChuY) khoá golden này là 304 và Go
     trả như categories-tree.
+
+# ── SP1 lát 1b.1: GET /api/v1/categories/{id}/breadcrumb (spec SP1 §11.A) ──
+# Fixture NGUYÊN BẢNG categories + category_closures (bảng nhỏ, spec §11.6):
+# Go phải đọc đúng hai bảng lúc chụp, gồm cả dữ liệu seed biên 5b1b…
+# (scripts/seed-sp1b.sql). Nguyên bảng chứ không WHERE: ca 404/[] chỉ chứng
+# minh được Go lọc đúng khi bảng còn dòng khác. Mọi mục kèm fixture, kể cả ca
+# không chạm DB (400, param rỗng), để cmd/api/golden_fixture_test.go replay
+# chúng trên router thật.
+# Mọi hành vi dưới đây đã probe trên Nest :8100 (KS1b mảng Category §3).
+
+- id: categories-breadcrumb
+  method: GET
+  path: /api/v1/categories/019ea7e7-7176-728b-b5a1-b1c3f825bf7a/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Lá iPhone (depth 2): Điện tử → Điện thoại → iPhone, root trước, chính node
+    cuối (Q1 depth DESC). Mỗi node 10 key như tree, không có children.
+
+- id: categories-breadcrumb-head
+  method: HEAD
+  path: /api/v1/categories/019ea7e7-7176-728b-b5a1-b1c3f825bf7a/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: categories-breadcrumb-gach-cuoi
+  method: GET
+  path: /api/v1/categories/019ea7e7-7176-728b-b5a1-b1c3f825bf7a/breadcrumb/
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: categories-breadcrumb-uuid-hoa
+  method: GET
+  path: /api/v1/categories/019EA7E7-7176-728B-B5A1-B1C3F825BF7A/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    id đi dạng text rồi ::uuid phía server: PG uuid_in nhận chữ HOA, data vẫn
+    in id chữ thường lấy từ DB. Không uuid.Parse ở Go (spec §11.A).
+
+- id: categories-breadcrumb-ngoac-nhon
+  method: GET
+  path: '/api/v1/categories/{019ea7e7-7176-728b-b5a1-b1c3f825bf7a}/breadcrumb'
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    PG uuid_in nhận {…}. Chụp gửi "{" thô tới Nest; replay qua net/http gửi
+    %7B…%7D (EscapedPath) — cùng id sau khi decode, như proxy chuyển tiếp.
+
+- id: categories-breadcrumb-pct30
+  method: GET
+  path: /api/v1/categories/%3019ea7e7-7176-728b-b5a1-b1c3f825bf7a/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    "%30" là "0": Express decode param đúng một lần ⇒ 200. Có RawPath nên chi
+    trả param THÔ; thiếu DecodePathParams thì Go ra 500 (KS1b bản sửa C7).
+
+- id: categories-breadcrumb-khong-ton-tai
+  method: GET
+  path: /api/v1/categories/019ea7e7-0000-7000-8000-000000000000/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    uuid hợp lệ, không có closure ⇒ 404 "Category không tồn tại"
+    (category.service.ts:118 — chỉ xét closures.length === 0).
+
+- id: categories-breadcrumb-id-rac
+  method: GET
+  path: /api/v1/categories/abc/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Không pipe, Prisma gửi nguyên chuỗi: PG từ chối (22P02) ⇒ 500 "Internal
+    server error". trafficgen giữ id rác ở mức ~5% vì mỗi 500 Nest ghi stack.
+
+- id: categories-breadcrumb-tree
+  method: GET
+  path: /api/v1/categories/tree/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Nest coi "tree" là :id (khác số segment với @Get('tree')) ⇒ 500 do 22P02;
+    chi backtrack từ static "tree" sang {id} nên Go cũng 500 (spec §11.A).
+
+- id: categories-breadcrumb-pct-ff
+  method: GET
+  path: /api/v1/categories/%FF/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng ⇒ 400 "Failed to decode param '%FF'" trước
+    mọi guard (DecodeSegments, spec §11.4).
+
+- id: categories-breadcrumb-param-rong
+  method: GET
+  path: /api/v1/categories//breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Segment rỗng: path-to-regexp không cho :id rỗng ⇒ 404 "Cannot GET
+    <originalUrl>". chi khớp {id}="" nên DecodePathParams trả 404 đó.
+
+- id: categories-breadcrumb-seed-co-icon
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000401/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Seed root có icon_url (chuỗi, không null) ⇒ breadcrumb 1 node.
+
+- id: categories-breadcrumb-seed-da-tat
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000402/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Seed is_active=false, con của 401: getBreadcrumb không lọc is_active ⇒
+    2 node, node cuối "isActive":false.
+
+- id: categories-breadcrumb-seed-sau-4-tang
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000406/breadcrumb
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Seed nhánh sâu 4 tầng (403 → 404 → 405 → 406) ⇒ 4 node, root trước.
+
+- id: shops-by-id
+  method: GET
+  path: /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Shop dev (status=1, deleted=0, logo_url NULL): 9 key theo thứ tự model
+    Prisma, msg "Lấy thông tin shop thành công". Fixture WHERE: shop này + 4
+    shop seed 5b1b… (status 0/-1, deleted=1, description NULL) — ca 404 chỉ
+    chứng minh Go lọc đúng khi bảng còn dòng bị lọc.
+
+- id: shops-by-id-head
+  method: HEAD
+  path: /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: shops-by-id-gach-cuoi
+  method: GET
+  path: /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db/
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: shops-by-id-uuid-hoa
+  method: GET
+  path: /api/v1/shops/019EA7E7-6E96-719B-8D0F-C4849EC277DB
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    id đi dạng text rồi ::uuid phía server: PG uuid_in nhận chữ HOA, data vẫn
+    in id chữ thường lấy từ DB. Không uuid.Parse ở Go (spec §11.A).
+
+- id: shops-by-id-ngoac-nhon
+  method: GET
+  path: '/api/v1/shops/{019ea7e7-6e96-719b-8d0f-c4849ec277db}'
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    PG uuid_in nhận {…}. Chụp gửi "{" thô tới Nest; replay qua net/http gửi
+    %7B…%7D (EscapedPath) — cùng id sau khi decode, như proxy chuyển tiếp.
+
+- id: shops-by-id-hex32
+  method: GET
+  path: /api/v1/shops/019ea7e76e96719b8d0fc4849ec277db
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: PG uuid_in nhận 32 hex liền, không gạch.
+
+- id: shops-by-id-pct30
+  method: GET
+  path: /api/v1/shops/%3019ea7e7-6e96-719b-8d0f-c4849ec277db
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    "%30" là "0": Express decode param đúng một lần ⇒ 200. Có RawPath nên chi
+    trả param THÔ; thiếu DecodePathParams thì Go ra 500 (KS1b bản sửa C7).
+
+- id: shops-by-id-khong-ton-tai
+  method: GET
+  path: /api/v1/shops/019ea7e7-0000-7000-8000-000000000000
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    uuid hợp lệ, không có dòng ⇒ 404 "Shop không tồn tại hoặc đã ngừng hoạt
+    động" (shop.service.ts:127).
+
+- id: shops-by-id-id-rac
+  method: GET
+  path: /api/v1/shops/abc
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Không pipe, Prisma gửi nguyên chuỗi: PG từ chối (22P02) ⇒ 500 "Internal
+    server error". trafficgen giữ id rác ở mức ~5% vì mỗi 500 Nest ghi stack.
+
+- id: shops-by-id-admin
+  method: GET
+  path: /api/v1/shops/admin
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Một segment "admin" không phải route admin (GET admin/list có 2 segment):
+    Nest coi là :id ⇒ 500 do 22P02 (KS1b mảng shops, C8).
+
+- id: shops-by-id-pct00
+  method: GET
+  path: /api/v1/shops/%00
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    "%00" decode ra NUL (UTF-8 hợp lệ, qua được DecodeSegments): PG từ chối
+    byte 0x00 trong text (22021) ⇒ 500 ở cả hai phía.
+
+- id: shops-by-id-pct-ff
+  method: GET
+  path: /api/v1/shops/%FF
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng ⇒ 400 "Failed to decode param '%FF'" trước
+    mọi guard (DecodeSegments, spec §11.4).
+
+- id: shops-by-id-pct-ff-thuong
+  method: GET
+  path: /api/v1/shops/%ff
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Như pct-ff nhưng hex chữ thường: message giữ NGUYÊN chuỗi thô '%ff' (Go
+    đọc RawPath, không phải EscapedPath chuẩn hoá thành %FF).
+
+- id: shops-by-id-param-rong
+  method: GET
+  path: /api/v1/shops//
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Segment rỗng: path-to-regexp không cho :id rỗng ⇒ 404 "Cannot GET
+    <originalUrl>". Proxy không khớp rule nào (segment rỗng ⇒ nest), nhưng
+    router Go vẫn phải trả đúng: chi khớp {id}="" nên DecodePathParams trả 404.
+
+- id: shops-by-id-hai-gach-cuoi
+  method: GET
+  path: /api/v1/shops/019ea7e7-6e96-719b-8d0f-c4849ec277db//
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Hai "/" cuối: Express chỉ bỏ qua MỘT ⇒ 404 "Cannot GET <originalUrl>";
+    RoutePath chỉ cắt một "/" nên Go cũng 404.
+
+- id: shops-by-id-seed-status-0
+  method: GET
+  path: /api/v1/shops/5b1b0000-0000-7000-8000-000000000101
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: Seed status=0 (tạm ngưng) ⇒ 404 vì findFirst lọc status = 1.
+
+- id: shops-by-id-seed-status-am
+  method: GET
+  path: /api/v1/shops/5b1b0000-0000-7000-8000-000000000102
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: Seed status=-1 (admin ban) ⇒ 404 như status=0.
+
+- id: shops-by-id-seed-da-xoa
+  method: GET
+  path: /api/v1/shops/5b1b0000-0000-7000-8000-000000000103
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Seed status=1, deleted=1: findFirst KHÔNG lọc deleted ⇒ 200 kèm
+    "deleted":1 (KS1b mảng shops, bản sửa C2).
+
+- id: shops-by-id-seed-co-logo
+  method: GET
+  path: /api/v1/shops/5b1b0000-0000-7000-8000-000000000104
+  fixture: ["catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"]
+  note: >
+    Seed description NULL, logo_url khác NULL ⇒ "description":null,
+    "logoUrl":"https://…" — key null vẫn có mặt.
+
+- id: products-images
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Sản phẩm dev (status=1, deleted=0, 3 ảnh position 0/1/2): 8 key theo thứ
+    tự model Prisma, msg "Lấy danh sách ảnh sản phẩm thành công". Fixture
+    WHERE: sản phẩm này + 4 sản phẩm seed 5b1b… cùng ảnh của chúng (5 + 7
+    dòng) — ca 404 deleted chỉ chứng minh Go lọc đúng khi bảng còn dòng bị lọc.
+    Không kèm catalog.shops: route không đọc bảng đó, fixture nạp với DISABLE
+    TRIGGER ALL nên FK shop_id không chặn.
+
+- id: products-images-head
+  method: HEAD
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: products-images-gach-cuoi
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images/
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: products-images-uuid-hoa
+  method: GET
+  path: /api/v1/products/019EA7E7-736C-753F-A134-600CDF4D7387/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    productId đi dạng text rồi ::uuid phía server: PG uuid_in nhận chữ HOA,
+    productId trong data vẫn chữ thường lấy từ DB. Không uuid.Parse ở Go.
+
+- id: products-images-ngoac-nhon
+  method: GET
+  path: '/api/v1/products/{019ea7e7-736c-753f-a134-600cdf4d7387}/images'
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    PG uuid_in nhận {…}. Chụp gửi "{" thô tới Nest; replay qua net/http gửi
+    %7B…%7D (EscapedPath) — cùng id sau khi decode, như proxy chuyển tiếp.
+
+- id: products-images-hex32
+  method: GET
+  path: /api/v1/products/019ea7e7736c753fa134600cdf4d7387/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: PG uuid_in nhận 32 hex liền, không gạch.
+
+- id: products-images-pct30
+  method: GET
+  path: /api/v1/products/%3019ea7e7-736c-753f-a134-600cdf4d7387/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    "%30" là "0": Express decode param đúng một lần ⇒ 200. Có RawPath nên chi
+    trả param THÔ; thiếu DecodePathParams thì Go ra 500 (KS1b mảng images C7).
+
+- id: products-images-khong-ton-tai
+  method: GET
+  path: /api/v1/products/019ea7e7-0000-7000-8000-000000000000/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    uuid hợp lệ, không có dòng ⇒ 404 "Không tìm thấy sản phẩm"
+    (product-image.service.ts:120).
+
+- id: products-images-id-rac
+  method: GET
+  path: /api/v1/products/abc/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Không pipe, Prisma gửi nguyên chuỗi: PG từ chối (22P02) ⇒ 500 "Internal
+    server error". trafficgen giữ id rác ở mức ~5% vì mỗi 500 Nest ghi stack.
+
+- id: products-images-pct2f
+  method: GET
+  path: /api/v1/products/a%2Fb/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    "%2F" không tách segment: Express và chi (route trên RawPath) đều khớp
+    :productId = "a%2Fb", decode một lần thành "a/b" ⇒ 22P02 ⇒ 500.
+
+- id: products-images-pct00
+  method: GET
+  path: /api/v1/products/%00/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    "%00" decode ra NUL (UTF-8 hợp lệ, qua được DecodeSegments): PG từ chối
+    byte 0x00 trong text (22021) ⇒ 500 ở cả hai phía.
+
+- id: products-images-pct-ff
+  method: GET
+  path: /api/v1/products/%FF/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng ⇒ 400 "Failed to decode param '%FF'" trước
+    mọi guard (DecodeSegments, spec §11.4).
+
+- id: products-images-pct-ff-thuong
+  method: GET
+  path: /api/v1/products/%ff/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Như pct-ff nhưng hex chữ thường: message giữ NGUYÊN chuỗi thô '%ff' (Go
+    đọc RawPath, không phải EscapedPath chuẩn hoá thành %FF).
+
+- id: products-images-param-rong
+  method: GET
+  path: /api/v1/products//images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Segment rỗng: path-to-regexp không cho :productId rỗng ⇒ 404 "Cannot GET
+    <originalUrl>". Proxy không khớp rule nào (segment rỗng ⇒ nest), nhưng
+    router Go vẫn phải trả đúng: chi khớp {productId}="" nên DecodePathParams
+    trả 404.
+
+- id: products-images-hai-gach-cuoi
+  method: GET
+  path: /api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images//
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Hai "/" cuối: Express chỉ bỏ qua MỘT ⇒ 404 "Cannot GET <originalUrl>";
+    RoutePath chỉ cắt một "/" nên Go cũng 404.
+
+- id: products-images-seed-da-xoa
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000201/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Seed deleted=1 (vẫn có 1 ảnh) ⇒ 404 vì ensureProductExists lọc
+    deleted = 0.
+
+- id: products-images-seed-status-0
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000202/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Seed status=0, deleted=0 ⇒ 200 kèm ảnh: route này KHÔNG xét status (khác
+    route detail; KS1b mảng images, bản sửa C1).
+
+- id: products-images-seed-khong-anh
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000203/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: Seed không ảnh ⇒ 200 với data [] (không phải null).
+
+- id: products-images-seed-anh-trung
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000204/images
+  fixture: ["catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'", "catalog.product_images WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'"]
+  note: >
+    Seed 2 ảnh trùng (position, created_at), một ảnh alt NULL: thứ tự giữa hai
+    ảnh do PG quyết định (không tie-break) — replay so đoạn đó như multiset
+    theo unordered by [position, createdAt] của routes.yaml.
+
+- id: categories-descendants
+  method: GET
+  path: /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Root Điện tử: 3 node depth 1 rồi 5 node depth 2, mỗi phần tử 10 key như
+    breadcrumb rồi "depth" cuối. Thứ tự trong cùng depth là quicksort của PG
+    trên thứ tự vật lý của closure (KS1b C3) — fixture NGUYÊN BẢNG (pg_dump
+    theo thứ tự vật lý) nên replay tái tạo đúng thứ tự đó.
+
+- id: categories-descendants-head
+  method: HEAD
+  path: /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: categories-descendants-gach-cuoi
+  method: GET
+  path: /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants/
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: categories-descendants-uuid-hoa
+  method: GET
+  path: /api/v1/categories/019EA7E7-70D7-77B2-9815-AEE09D13CCDE/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    id đi dạng text rồi ::uuid phía server: PG uuid_in nhận chữ HOA, data in
+    id chữ thường lấy từ DB. Không uuid.Parse ở Go (spec §11.A).
+
+- id: categories-descendants-ngoac-nhon
+  method: GET
+  path: '/api/v1/categories/{019ea7e7-70d7-77b2-9815-aee09d13ccde}/descendants'
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    PG uuid_in nhận {…}. Chụp gửi "{" thô tới Nest; replay qua net/http gửi
+    %7B…%7D (EscapedPath) — cùng id sau khi decode, như proxy chuyển tiếp.
+
+- id: categories-descendants-pct30
+  method: GET
+  path: /api/v1/categories/%3019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    "%30" là "0": Express decode param đúng một lần ⇒ 200. Có RawPath nên chi
+    trả param THÔ; thiếu DecodePathParams thì Go ra 500 (KS1b bản sửa C7).
+
+- id: categories-descendants-giua
+  method: GET
+  path: /api/v1/categories/019ea7e7-716e-72ed-80cd-9e3ab35a97c1/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Node giữa Điện thoại ⇒ 3 lá cùng depth 1 (tie).
+
+- id: categories-descendants-root-thoi-trang
+  method: GET
+  path: /api/v1/categories/019ea7e7-7195-75cc-9bc3-60c3c52da896/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Root Thời trang ⇒ tie ở cả depth 1 (3 node) lẫn depth 2 (2 node).
+
+- id: categories-descendants-la
+  method: GET
+  path: /api/v1/categories/019ea7e7-7176-728b-b5a1-b1c3f825bf7a/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Lá iPhone ⇒ Q1 rỗng ⇒ 200 với data [] (không 404 như breadcrumb).
+
+- id: categories-descendants-khong-ton-tai
+  method: GET
+  path: /api/v1/categories/019ea7e7-0000-7000-8000-000000000000/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    uuid hợp lệ, không có closure ⇒ 200 data [] (getDescendants không kiểm
+    category có tồn tại hay không; KS1b bản sửa C4).
+
+- id: categories-descendants-id-rac
+  method: GET
+  path: /api/v1/categories/abc/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Không pipe, Prisma gửi nguyên chuỗi: PG từ chối (22P02) ⇒ 500 "Internal
+    server error". trafficgen giữ id rác ở mức ~5% vì mỗi 500 Nest ghi stack.
+
+- id: categories-descendants-tree
+  method: GET
+  path: /api/v1/categories/tree/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Nest coi "tree" là :id (khác số segment với @Get('tree')) ⇒ 500 do 22P02;
+    chi backtrack từ static "tree" sang {id} nên Go cũng 500 (spec §11.A).
+
+- id: categories-descendants-pct-ff
+  method: GET
+  path: /api/v1/categories/%FF/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng ⇒ 400 "Failed to decode param '%FF'" trước
+    mọi guard, không có X-Correlation-ID (DecodeSegments, spec §11.4).
+
+- id: categories-descendants-param-rong
+  method: GET
+  path: /api/v1/categories//descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Segment rỗng: path-to-regexp không cho :id rỗng ⇒ 404 "Cannot GET
+    <originalUrl>". chi khớp {id}="" nên DecodePathParams trả 404 đó.
+
+- id: categories-descendants-hai-gach-cuoi
+  method: GET
+  path: /api/v1/categories/019ea7e7-70d7-77b2-9815-aee09d13ccde/descendants//
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Hai "/" cuối: Express chỉ bỏ qua MỘT ⇒ 404 "Cannot GET <originalUrl>";
+    RoutePath chỉ cắt một "/" nên Go cũng 404.
+
+- id: categories-descendants-seed-goc-co-icon
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000401/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Seed root có icon_url ⇒ 1 node là seed 402 is_active=false: getDescendants
+    không lọc is_active ⇒ "isActive":false vẫn có mặt.
+
+- id: categories-descendants-seed-da-tat
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000402/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: Seed is_active=false, không có con ⇒ 200 data [].
+
+- id: categories-descendants-seed-sau-4-tang
+  method: GET
+  path: /api/v1/categories/5b1b0000-0000-7000-8000-000000000403/descendants
+  fixture: [catalog.categories, catalog.category_closures]
+  note: >
+    Seed root của nhánh sâu 4 tầng (403 → 404 → 405 → 406) ⇒ 3 node depth
+    1, 2, 3 — depth 3 không có trên dữ liệu dev gốc.

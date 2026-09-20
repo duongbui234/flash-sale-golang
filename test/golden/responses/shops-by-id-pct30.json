@@ -1,0 +1,54 @@
+{
+  "body": {
+    "data": {
+      "createdAt": "2026-06-08T15:43:42.957Z",
+      "deleted": 0,
+      "description": "Diverse user-facing local area network",
+      "id": "019ea7e7-6e96-719b-8d0f-c4849ec277db",
+      "logoUrl": null,
+      "name": "Trung tâm Đỗ Store",
+      "ownerId": "019ea7e7-59e9-75c4-bf78-42b546c055f6",
+      "status": 1,
+      "updatedAt": "2026-06-08T15:43:42.957Z"
+    },
+    "msg": "Lấy thông tin shop thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "fixture": [
+      "catalog.shops WHERE id = '019ea7e7-6e96-719b-8d0f-c4849ec277db' OR id::text LIKE '5b1b%'"
+    ],
+    "id": "shops-by-id-pct30",
+    "method": "GET",
+    "note": "\"%30\" là \"0\": Express decode param đúng một lần ⇒ 200. Có RawPath nên chi trả param THÔ; thiếu DecodePathParams thì Go ra 500 (KS1b bản sửa C7).\n",
+    "path": "/api/v1/shops/%3019ea7e7-6e96-719b-8d0f-c4849ec277db"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

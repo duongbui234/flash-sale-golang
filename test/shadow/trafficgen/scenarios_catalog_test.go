@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -83,5 +84,124 @@ func TestVariant_PathKeyBoQuaQueryVaGiuDauCham(t *testing.T) {
 	v3 := Variant{Path: categoriesTreePath + "/"}
 	if v1.PathKey() == v3.PathKey() {
 		t.Fatal("dấu '/' cuối phải tạo PathKey khác")
+	}
+}
+
+// kieuBienThe: tên các kiểu biến thể của kịch bản theo id (spec SP1 §11.A,
+// HOP-DONG Task 12): GET, HEAD, "/" cuối, UUID viết hoa, {uuid}, id seed
+// biên, id rác, %FF.
+var kieuBienThe = []string{"get", "head", "gach-cuoi", "hoa", "ngoac", "seed", "rac", "ff"}
+
+// Mỗi kịch bản theo id: 20 biến thể đầu tiên (một chu kỳ) đã phủ đủ 8 kiểu,
+// nên -n bất kỳ ≥ 20 cũng phủ đủ; path từng kiểu đúng dạng (đã escape, trùng
+// EscapedPath phía server); id rác đúng 5%; mọi id thật và mọi id seed đều
+// được dùng.
+func TestKichBanTheoID_PhuDuBienThe(t *testing.T) {
+	d := docDuLieuMau(t)
+	for _, tc := range []struct {
+		ten       string
+		mau       string
+		thuc      []string
+		seed      []string
+		soBienThe int
+	}{
+		{"categories-breadcrumb", "/api/v1/categories/%s/breadcrumb", d.Categories, d.Seed.Categories, 60},
+		{"categories-descendants", "/api/v1/categories/%s/descendants", d.Categories, d.Seed.Categories, 60},
+		{"shops-id", "/api/v1/shops/%s", d.Shops, d.Seed.Shops, 40},
+		{"products-images", "/api/v1/products/%s/images", d.Products, d.Seed.Products, 40},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			sc, err := timKichBan(tc.ten, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sc.Name != tc.ten || len(sc.Variants) != tc.soBienThe {
+				t.Fatalf("Name=%q, %d biến thể; muốn %q, %d", sc.Name, len(sc.Variants), tc.ten, tc.soBienThe)
+			}
+			thay := map[string]bool{}
+			for _, v := range sc.Variants[:20] {
+				thay[v.Name] = true
+			}
+			for _, k := range kieuBienThe {
+				if !thay[k] {
+					t.Errorf("chu kỳ đầu (20 biến thể) thiếu kiểu %q", k)
+				}
+			}
+
+			path := func(seg string) string { return strings.Replace(tc.mau, "%s", seg, 1) }
+			tatCa := append(append([]string{}, tc.thuc...), tc.seed...)
+			hopLe := map[string]bool{path("khong-phai-uuid"): true, path("%FF"): true}
+			for _, id := range tatCa {
+				hopLe[path(id)] = true
+				hopLe[path(id)+"/"] = true
+				hopLe[path(strings.ToUpper(id))] = true
+				hopLe[path("%7B"+id+"%7D")] = true
+			}
+			dem := map[string]int{}
+			dung := map[string]bool{}
+			for _, v := range sc.Variants {
+				dem[v.Name]++
+				if !hopLe[v.Path] {
+					t.Errorf("%s: path lạ %q", v.Name, v.Path)
+				}
+				if v.Query != "" || len(v.Header) != 0 {
+					t.Errorf("%s: không được có query/header: %+v", v.Name, v)
+				}
+				muonMethod := http.MethodGet
+				if v.Name == "head" {
+					muonMethod = http.MethodHead
+				}
+				if v.Method != muonMethod {
+					t.Errorf("%s: method %s, muốn %s", v.Name, v.Method, muonMethod)
+				}
+				switch v.Name {
+				case "get", "seed":
+					dung[v.Path] = true
+				case "rac":
+					if v.Path != path("khong-phai-uuid") {
+						t.Errorf("rac: path %q", v.Path)
+					}
+				case "ff":
+					if v.Path != path("%FF") {
+						t.Errorf("ff: path %q", v.Path)
+					}
+				}
+			}
+			if dem["rac"]*20 != len(sc.Variants) {
+				t.Errorf("id rác %d/%d biến thể, muốn đúng 5%%", dem["rac"], len(sc.Variants))
+			}
+			for _, id := range tatCa {
+				if !dung[path(id)] {
+					t.Errorf("id %s không được dùng ở biến thể get/seed nào", id)
+				}
+			}
+		})
+	}
+}
+
+// Kịch bản theo id cần -data, và cần đủ cả id thật lẫn id seed (seed 1b.1,
+// spec §11.1): thiếu seed thì phiên shadow ra "0 diff" mà không đi qua nhánh
+// biên nào — dừng ngay, không bắn.
+func TestKichBanTheoID_ThieuDuLieuBaoLoi(t *testing.T) {
+	if _, err := timKichBan("shops-id", nil); err == nil || !strings.Contains(err.Error(), "-data") {
+		t.Errorf("thiếu -data: err = %v, muốn nêu cờ -data", err)
+	}
+	d := docDuLieuMau(t)
+	khongSeed := *d
+	khongSeed.Seed.Shops = nil
+	if _, err := timKichBan("shops-id", &khongSeed); err == nil || !strings.Contains(err.Error(), "seed-sp1b.sql") {
+		t.Errorf("thiếu seed: err = %v, muốn chỉ tới scripts/seed-sp1b.sql", err)
+	}
+	khongThuc := *d
+	khongThuc.Products = nil
+	if _, err := timKichBan("products-images", &khongThuc); err == nil || !strings.Contains(err.Error(), "id thật") {
+		t.Errorf("thiếu id thật: err = %v", err)
+	}
+	// Kịch bản tĩnh không cần -data.
+	if sc, err := timKichBan("categories-tree", nil); err != nil || sc.Name != "categories-tree" {
+		t.Errorf("categories-tree: %q %v", sc.Name, err)
+	}
+	if _, err := timKichBan("khong-ton-tai", d); err == nil {
+		t.Error("tên kịch bản lạ phải là lỗi")
 	}
 }

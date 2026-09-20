@@ -124,3 +124,17 @@ func TestIPForIndex_TatDinhVaKhacNhau(t *testing.T) {
 		t.Fatal("hai chỉ số khác nhau phải ra IP khác nhau")
 	}
 }
+
+// Bộ lập lịch không đổi (HOP-DONG Task 12): kịch bản theo id cũng không vượt
+// nhịp (IP, path), cả với tham số khắc nghiệt lẫn tham số runbook.
+func TestSchedule_KichBanTheoID_KhongVuotNhip(t *testing.T) {
+	d := docDuLieuMau(t)
+	for _, ten := range []string{"categories-breadcrumb", "categories-descendants", "shops-id", "products-images"} {
+		sc, err := timKichBan(ten, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kiemKhongVuotNhipTheoIPvaPath(t, Schedule(sc, 1000, 200, 1))
+		kiemKhongVuotNhipTheoIPvaPath(t, Schedule(sc, 300, 2, 20))
+	}
+}

@@ -7,9 +7,14 @@
 package proxy
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -25,25 +30,31 @@ const (
 )
 
 type rule struct {
-	Match string `yaml:"match"`
-	Mode  Mode   `yaml:"mode"`
+	Match     string          `yaml:"match"`
+	Mode      Mode            `yaml:"mode"`
+	Unordered []unorderedYAML `yaml:"unordered"`
+	Volatile  []string        `yaml:"volatile"`
 
 	method  string
 	path    string // nguyên văn phần sau method, giữ cho Rules()
 	segs    []string
 	wildAll bool
+	spec    *CompareSpec
 }
 
 // Rule là bản chụp CHỈ-ĐỌC của một rule đã parse + validate. Dành cho code
 // NGOÀI package cần đối chiếu bảng với thứ khác — cmd/api/router_test.go
 // đối chiếu với router chi (ADR-004 §3 ý 5) — mà không phải viết parser
 // routes.yaml thứ hai, thứ có thể lệch ngữ nghĩa với parseRules mà không
-// ai hay.
+// ai hay. Proxy cũng truyền nguyên Rule đã khớp cho Differ.
+//
+// Rule so sánh được bằng == (Spec là con trỏ): cmd/api dùng nó làm khoá map.
 type Rule struct {
 	Match  string // nguyên văn trong routes.yaml, vd "GET /api/v1/products/{id}" hoặc "*"
 	Method string // rỗng khi Match == "*"
 	Path   string // rỗng khi Match == "*"
 	Mode   Mode
+	Spec   *CompareSpec // nil khi rule không khai unordered/volatile; chỉ đọc
 }
 
 // Rules trả BẢN SAO các rule của bảng hiện hành, đúng thứ tự file (nil nếu
@@ -63,7 +74,7 @@ func (t *Table) Rules() []Rule {
 
 // snapshot chụp rule nội bộ thành Rule công khai (bản sao, chỉ-đọc).
 func (r *rule) snapshot() Rule {
-	return Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode}
+	return Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode, Spec: r.spec}
 }
 
 // Table nắm giữ bảng route hiện hành. Reload thay toàn bộ bảng bằng một
@@ -109,11 +120,18 @@ func (t *Table) Reload(path string) error {
 // Không rule nào được ghi vào Table nếu bất kỳ rule nào khác trong cùng
 // file sai — routes.yaml được nạp toàn-hoặc-không (fail-fast trên cấu hình
 // tồi thay vì cho một phần bảng sai lọt vào production).
+//
+// Đọc strict (KnownFields): key gõ sai như "volatil:" là lỗi, không bị bỏ
+// qua trong im lặng — một spec so sánh bị bỏ qua sẽ đổi kết quả phiên shadow
+// mà không ai hay. File rỗng là bảng rỗng, như yaml.Unmarshal trước đây.
 func parseRules(raw []byte) ([]rule, error) {
 	var rules []rule
-	if err := yaml.Unmarshal(raw, &rules); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&rules); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
+	daCo := map[string]string{} // "METHOD /seg/…" → mẫu rule đầu tiên mang khoá đó
 	for i := range rules {
 		r := &rules[i]
 		switch r.Mode {
@@ -121,7 +139,18 @@ func parseRules(raw []byte) ([]rule, error) {
 		default:
 			return nil, fmt.Errorf("rule %q: mode %q không hợp lệ", r.Match, r.Mode)
 		}
+		spec, err := dungSpec(r.Unordered, r.Volatile)
+		if err != nil {
+			return nil, fmt.Errorf("rule %q: %w", r.Match, err)
+		}
+		r.spec = spec
 		if r.Match == "*" {
+			// P9 (spec §1.2, §11.3): allowlist TỪNG route — "*" ở mode
+			// shadow/go đẩy MỌI path sang Go. Chặn ngay khi parse nên cả
+			// LoadRoutes lẫn Reload (SIGHUP) đều từ chối, giữ bảng cũ.
+			if r.Mode != ModeNest {
+				return nil, fmt.Errorf("rule \"*\" mode %s: wildcard chỉ được ở mode nest — liệt kê từng route shadow/go", r.Mode)
+			}
 			r.wildAll = true
 			// Judgement call (task-19): Match() trả rule ĐẦU TIÊN khớp, nên
 			// một "*" đặt sớm sẽ che khuất mọi rule cụ thể xếp sau nó trong
@@ -145,9 +174,30 @@ func parseRules(raw []byte) ([]rule, error) {
 		r.method = parts[0]
 		r.path = parts[1]
 		r.segs = strings.Split(strings.Trim(parts[1], "/"), "/")
+		// Mẫu không bao giờ khớp request nào là rule CHẾT IM LẶNG: request
+		// có method viết hoa (net/http), path bắt đầu bằng "/" và không có
+		// segment rỗng (tachPath, P7). Nguy hiểm nhất ở rule nest ngoại lệ
+		// (/shops/me): gõ sai thì path đó rơi vào rule {id} shadow/go.
+		if !methodHopLe.MatchString(r.method) {
+			return nil, fmt.Errorf("rule %q: method %q phải là token chữ hoa (vd GET)", r.Match, r.method)
+		}
+		if !strings.HasPrefix(r.path, "/") {
+			return nil, fmt.Errorf("rule %q: path %q phải bắt đầu bằng \"/\" (đúng một dấu cách sau method)", r.Match, r.path)
+		}
+		if slices.Contains(r.segs, "") {
+			return nil, fmt.Errorf("rule %q: path có segment rỗng — không request nào khớp được (P7)", r.Match)
+		}
+		khoa := r.method + " /" + strings.Join(r.segs, "/")
+		if truoc, co := daCo[khoa]; co {
+			return nil, fmt.Errorf("rule %q: trùng khoá (method, segment) với rule %q phía trước — rule sau không bao giờ được khớp", r.Match, truoc)
+		}
+		daCo[khoa] = r.Match
 	}
 	return rules, nil
 }
+
+// methodHopLe: method HTTP của rule, token chữ hoa như request net/http mang.
+var methodHopLe = regexp.MustCompile(`^[A-Z]+$`)
 
 // Mode trả chế độ của rule ĐẦU TIÊN khớp (xem Match).
 func (t *Table) Mode(method, path string) Mode {
@@ -159,6 +209,12 @@ func (t *Table) Mode(method, path string) Mode {
 // cuối, xem parseRules). Không rule nào khớp, hoặc bảng chưa nạp, thì trả
 // Rule{Mode: ModeNest}: mặc định an toàn về NestJS, không phải Go.
 //
+// path phải ở dạng ESCAPE — r.URL.EscapedPath(), không phải r.URL.Path đã
+// decode (spec §11.3 P7, KS-R7). Express so route trên pathname thô và chi
+// (sau middleware.RoutePath) cũng vậy: "x%2Fimages" là MỘT segment, "tre%65"
+// không phải "tree". Tách path theo tachPath: mỗi segment so nguyên văn.
+// Path có segment rỗng không khớp rule nào, kể cả "*".
+//
 // Proxy dùng Rule.Match (mẫu, vd "GET /api/v1/products/{id}") làm khoá
 // thống kê của differ, để báo cáo đếm theo route chứ không theo URL cụ thể
 // (spec §5 P6).
@@ -167,7 +223,10 @@ func (t *Table) Match(method, path string) Rule {
 	if rules == nil {
 		return Rule{Mode: ModeNest}
 	}
-	got := strings.Split(strings.Trim(path, "/"), "/")
+	got, ok := tachPath(path)
+	if !ok {
+		return Rule{Mode: ModeNest}
+	}
 	for i := range *rules {
 		r := &(*rules)[i]
 		if r.wildAll {
@@ -179,9 +238,9 @@ func (t *Table) Match(method, path string) Rule {
 		ok := true
 		for i, seg := range r.segs {
 			if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
-				continue // placeholder khớp mọi giá trị
+				continue // placeholder khớp mọi segment (tachPath đã loại segment rỗng)
 			}
-			if seg != got[i] {
+			if !literalKhop(r.Mode, seg, got[i]) {
 				ok = false
 				break
 			}
@@ -191,6 +250,45 @@ func (t *Table) Match(method, path string) Rule {
 		}
 	}
 	return Rule{Mode: ModeNest}
+}
+
+// literalKhop so một segment literal của rule với segment của request (P8,
+// spec §11.3). Rule mode nest so KHÔNG phân biệt hoa thường, như Express
+// (sensitive:false): Nest trả 401 cho /shops/ME vì khớp route @Get('me').
+// Chiều này an toàn — chỉ đẩy thêm traffic về Nest. Rule shadow/go vẫn phân
+// biệt (ID-003): biến thể hoa rơi xuống rule sau, cuối cùng về Nest.
+//
+// Segment request ở dạng escape (EscapedPath) nên chỉ gồm byte ASCII:
+// strings.EqualFold ở đây là so ASCII không phân biệt hoa thường; "%6De"
+// không bằng "me", đúng như Express so trên path thô.
+func literalKhop(mode Mode, ruleSeg, reqSeg string) bool {
+	if mode == ModeNest {
+		return strings.EqualFold(ruleSeg, reqSeg)
+	}
+	return ruleSeg == reqSeg
+}
+
+// tachPath tách path request (dạng escape) thành segment như path-to-regexp
+// của Express so route (KS1b nền Go §1.1): path phải bắt đầu bằng "/"; bỏ
+// đúng MỘT "/" cuối (Express nhận một "/" cuối, không nhận "//"); rồi tách
+// theo "/". ok = false khi path không bắt đầu bằng "/" hoặc có segment rỗng
+// ("//" ở bất kỳ đâu, hay path chỉ là "/"): Express không khớp segment rỗng
+// vào param nào, nên placeholder {x} cũng không được khớp.
+//
+// Khác pattern của rule: pattern vẫn chuẩn hoá bằng strings.Trim như
+// parseRules, để rule cũ kiểu "POST /api/v1/cart/" không đổi nghĩa.
+func tachPath(path string) (segs []string, ok bool) {
+	rest, ok := strings.CutPrefix(path, "/")
+	if !ok {
+		return nil, false
+	}
+	segs = strings.Split(strings.TrimSuffix(rest, "/"), "/")
+	for _, s := range segs {
+		if s == "" {
+			return nil, false
+		}
+	}
+	return segs, true
 }
 
 // methodKhop: rule khớp đúng method của nó; riêng rule GET khớp cả request

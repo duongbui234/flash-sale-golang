@@ -17,16 +17,27 @@ func main() {
 	n := flag.Int("n", 300, "tổng số request bắn")
 	rps := flag.Int("rps", 2, "số request mỗi giây")
 	ips := flag.Int("ips", 20, "số người dùng ảo — mỗi người một X-Forwarded-For cố định")
+	data := flag.String("data", "", "file JSON do scripts/trafficgen-data.sh sinh; bắt buộc với kịch bản đọc id "+
+		"(categories-breadcrumb, categories-descendants, shops-id, products-images)")
 	flag.Parse()
 
+	var d *DuLieu
+	if *data != "" {
+		var err error
+		if d, err = DocFileDuLieu(*data); err != nil {
+			fmt.Fprintln(os.Stderr, "trafficgen:", err)
+			os.Exit(1)
+		}
+	}
 	client := &http.Client{Timeout: 30 * time.Second}
-	if _, err := Run(*proxy, *route, *n, *rps, *ips, client, os.Stdout); err != nil {
+	if _, err := Run(*proxy, *route, *n, *rps, *ips, d, client, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "trafficgen:", err)
 		os.Exit(1)
 	}
 }
 
-// Run tra catalog theo routeName, dựng lịch bắn bằng Schedule (hàm thuần,
+// Run tra kịch bản theo routeName (timKichBan; kịch bản theo id dựng từ d,
+// kịch bản tĩnh bỏ qua d), dựng lịch bắn bằng Schedule (hàm thuần,
 // scheduler.go), rồi bắn thật qua client — mỗi request đúng thời điểm tương
 // đối đã lập lịch, tính từ lúc Run bắt đầu. In tổng kết theo status ra out
 // và trả lại cho gọi tiếp (test dùng để kiểm thêm mà không phải parse out).
@@ -34,10 +45,10 @@ func main() {
 // Có request lỗi transport (proxy không nghe, kết nối đứt, hết timeout) thì
 // vẫn in tổng kết nhưng TRẢ LỖI kèm số lỗi và một lỗi mẫu, để main exit ≠ 0:
 // phiên shadow không được "thành công" khi proxy chết (spec §10.3 bước 4).
-func Run(proxyURL, routeName string, n, rps, ips int, client *http.Client, out io.Writer) (map[int]int, error) {
-	sc, ok := catalog[routeName]
-	if !ok {
-		return nil, fmt.Errorf("không có kịch bản %q trong catalog (xem scenarios_catalog.go)", routeName)
+func Run(proxyURL, routeName string, n, rps, ips int, d *DuLieu, client *http.Client, out io.Writer) (map[int]int, error) {
+	sc, err := timKichBan(routeName, d)
+	if err != nil {
+		return nil, err
 	}
 	reqs := Schedule(sc, n, rps, ips)
 

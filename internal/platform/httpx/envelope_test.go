@@ -2,6 +2,7 @@
 package httpx
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -31,6 +32,34 @@ func TestWriteErr_DataLuonNull(t *testing.T) {
 	want := `{"success":false,"data":null,"msg":"Hết hàng"}`
 	if got := w.Body.String(); got != want {
 		t.Errorf("body:\n got %s\nwant %s", got, want)
+	}
+}
+
+// NotFoundException của Nest cho route không khớp: "Cannot <METHOD>
+// <originalUrl>", originalUrl gồm cả query và KHÔNG decode (golden
+// route-404-unmatched, route-404-wrong-method; probe KS1b
+// "/api/v1/categories//breadcrumb"). So msg sau khi parse JSON: writeJSON
+// (encoding/json) escape "&" thành chuỗi thoát unicode, khác byte nhưng cùng
+// giá trị JSON với Nest.
+func TestWriteRouteNotFound_CannotMethodOriginalUrl(t *testing.T) {
+	for _, tc := range []struct{ method, target, msg string }{
+		{http.MethodGet, "/api/v1/nope", "Cannot GET /api/v1/nope"},
+		{http.MethodPost, "/api/v1/health/live", "Cannot POST /api/v1/health/live"},
+		{http.MethodGet, "/api/v1/nope?x=1&y=2", "Cannot GET /api/v1/nope?x=1&y=2"},
+		{http.MethodGet, "/api/v1/nope/%3Cscript%3E", "Cannot GET /api/v1/nope/%3Cscript%3E"},
+		{http.MethodGet, "/api/v1/categories//breadcrumb", "Cannot GET /api/v1/categories//breadcrumb"},
+	} {
+		t.Run(tc.method+" "+tc.target, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			WriteRouteNotFound(w, httptest.NewRequest(tc.method, tc.target, nil))
+			var env envelope
+			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+				t.Fatalf("body không phải JSON: %v; %s", err, w.Body.String())
+			}
+			if w.Code != http.StatusNotFound || env.Success || env.Data != nil || env.Msg != tc.msg {
+				t.Errorf("= %d %s\nmuốn 404 msg %q", w.Code, w.Body.String(), tc.msg)
+			}
+		})
 	}
 }
 

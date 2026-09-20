@@ -1,0 +1,72 @@
+package httpx
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func goiFail(ctxCoSlot bool, err error) (*httptest.ResponseRecorder, *http.Request) {
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	if ctxCoSlot {
+		req = req.WithContext(WithErrSlot(req.Context()))
+	}
+	rec := httptest.NewRecorder()
+	Fail(rec, req, err)
+	return rec, req
+}
+
+// Fail ghi envelope y như WriteError, và cất lỗi vào slot khi status ≥ 500 để
+// AccessLog ghi nguyên nhân (spec SP1 §11.4). Client vẫn chỉ thấy
+// "Internal server error".
+func TestFail_500CatLoiVaoSlot(t *testing.T) {
+	goc := errors.New("pg sập")
+	err := fmt.Errorf("category tree: %w", goc)
+	rec, req := goiFail(true, err)
+
+	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
+		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
+	}
+	if got := ErrFrom(req.Context()); got != err {
+		t.Errorf("ErrFrom = %v, muốn đúng lỗi đã truyền cho Fail (%v)", got, err)
+	}
+}
+
+// Lỗi dưới 500 là hợp đồng HTTP bình thường (404, 400...), không phải sự cố:
+// không cất vào slot, envelope giống hệt WriteError.
+func TestFail_Duoi500KhongCatLoi(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		msg    string
+	}{
+		{fmt.Errorf("category x: %w", ErrNotFound), http.StatusNotFound, "Không tìm thấy tài nguyên"},
+		{&localValidationErr{msg: "property hacker should not exist"}, http.StatusBadRequest, "property hacker should not exist"},
+	} {
+		t.Run(tc.msg, func(t *testing.T) {
+			rec, req := goiFail(true, tc.err)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.status || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.status, want)
+			}
+			if got := ErrFrom(req.Context()); got != nil {
+				t.Errorf("ErrFrom = %v, muốn nil cho status %d", got, tc.status)
+			}
+		})
+	}
+}
+
+// Không có slot (handler gọi ngoài AccessLog, vd test đơn vị): Fail vẫn ghi
+// envelope, không panic; ErrFrom trả nil.
+func TestFail_KhongCoSlot(t *testing.T) {
+	rec, req := goiFail(false, errors.New("bùm"))
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, muốn 500", rec.Code)
+	}
+	if got := ErrFrom(req.Context()); got != nil {
+		t.Errorf("ErrFrom = %v, muốn nil khi ctx không có slot", got)
+	}
+}
