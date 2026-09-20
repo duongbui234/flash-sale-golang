@@ -1,6 +1,8 @@
 package golden
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -117,6 +119,14 @@ func TestDocYeuCauChup_FixtureSaiDangBaoLoi(t *testing.T) {
 		{"điều kiện rỗng", `["catalog.shops WHERE   "]`, "điều kiện WHERE rỗng"},
 		{"có dấu chấm phẩy", `["catalog.shops WHERE id = 1; DELETE FROM catalog.shops"]`, "không được chứa ';'"},
 		{"bảng khai hai lần", `["catalog.shops", "catalog.shops WHERE id = 1"]`, "khai hơn một lần"},
+		{"ORDER BY không có WHERE", `["catalog.shops ORDER BY id"]`, "sai dạng"},
+		{"ORDER BY có DESC", `["catalog.shops WHERE true ORDER BY id DESC"]`, "ORDER BY sai dạng"},
+		{"ORDER BY chữ hoa trong định danh", `["catalog.shops WHERE true ORDER BY Id"]`, "ORDER BY sai dạng"},
+		{"ORDER BY thiếu dấu cách sau phẩy", `["catalog.shops WHERE true ORDER BY status,ctid"]`, "ORDER BY sai dạng"},
+		{"ORDER BY hai dấu cách", `["catalog.shops WHERE true ORDER BY  id"]`, "ORDER BY sai dạng"},
+		{"ORDER BY rỗng", `["catalog.shops WHERE true ORDER BY "]`, "ORDER BY sai dạng"},
+		{"order by viết thường", `["catalog.shops WHERE true order by id"]`, "ORDER BY sai dạng"},
+		{"ORDER BY ngay sau WHERE", `["catalog.shops WHERE ORDER BY id"]`, "ORDER BY sai dạng"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := "- id: muc-thu\n  method: GET\n  path: /api/v1/x\n  fixture: " + tc.fixture + "\n"
@@ -128,6 +138,178 @@ func TestDocYeuCauChup_FixtureSaiDangBaoLoi(t *testing.T) {
 				t.Errorf("lỗi = %v; muốn chứa %q và id mục", err, tc.loi)
 			}
 		})
+	}
+}
+
+// Dạng thứ ba của phần tử `fixture` (spec SP1 §11.6, mở rộng ở lát 1b.2):
+// "<schema.bảng> WHERE <điều kiện> ORDER BY <định danh>[, <định danh>…]". ORDER
+// BY nằm TRONG điều kiện (subquery, kết thúc bằng ")") không bị coi là phần sắp.
+func TestDocYeuCauChup_FixtureOrderByHopLe(t *testing.T) {
+	reqs, err := docYeuCauChup([]byte(`
+- id: a
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000205
+  fixture:
+    - "catalog.product_skus WHERE product_id = '5b1b0000-0000-7000-8000-000000000205' ORDER BY status, ctid"
+    - "catalog.inventories WHERE sku_id IN (SELECT id FROM catalog.product_skus ORDER BY id LIMIT 3)"
+    - "catalog.products WHERE id IN (SELECT id FROM catalog.products ORDER BY id LIMIT 1) ORDER BY _ctid_1"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	muon := []string{
+		"catalog.product_skus WHERE product_id = '5b1b0000-0000-7000-8000-000000000205' ORDER BY status, ctid",
+		"catalog.inventories WHERE sku_id IN (SELECT id FROM catalog.product_skus ORDER BY id LIMIT 3)",
+		"catalog.products WHERE id IN (SELECT id FROM catalog.products ORDER BY id LIMIT 1) ORDER BY _ctid_1",
+	}
+	if !slices.Equal(reqs[0].Fixture, muon) {
+		t.Errorf("fixture = %q, muốn %q", reqs[0].Fixture, muon)
+	}
+}
+
+// tachFixture là chỗ DUY NHẤT tách một phần tử fixture thành bảng, điều kiện và
+// danh sách sắp — cùng hai biểu thức với scripts/dump-fixture.sh.
+func TestTachFixture(t *testing.T) {
+	for _, tc := range []struct {
+		muc, bang, dk string
+		sap           []string
+	}{
+		{"catalog.shops", "catalog.shops", "", nil},
+		{"catalog.shops WHERE id = 1", "catalog.shops", "id = 1", nil},
+		{"catalog.product_skus WHERE product_id = 'x' ORDER BY status, ctid", "catalog.product_skus", "product_id = 'x'", []string{"status", "ctid"}},
+		{"catalog.a WHERE id IN (SELECT id FROM catalog.a ORDER BY id LIMIT 3)", "catalog.a", "id IN (SELECT id FROM catalog.a ORDER BY id LIMIT 3)", nil},
+		{"catalog.a WHERE id IN (SELECT id FROM catalog.a ORDER BY id LIMIT 3) ORDER BY ctid", "catalog.a", "id IN (SELECT id FROM catalog.a ORDER BY id LIMIT 3)", []string{"ctid"}},
+	} {
+		bang, dk, sap, err := tachFixture(tc.muc)
+		if err != nil {
+			t.Errorf("%q: %v", tc.muc, err)
+			continue
+		}
+		if bang != tc.bang || dk != tc.dk || !slices.Equal(sap, tc.sap) {
+			t.Errorf("%q: tách ra (%q, %q, %q), muốn (%q, %q, %q)", tc.muc, bang, dk, sap, tc.bang, tc.dk, tc.sap)
+		}
+	}
+}
+
+// Trường `auth` (spec SP1 §11.6): mục cần access token. requests.yaml chỉ ghi
+// KIỂU; token thật gắn lúc gửi (capture) hoặc tự ký (replay).
+func TestDocYeuCauChup_AuthHopLe(t *testing.T) {
+	reqs, err := docYeuCauChup([]byte(`
+- id: a
+  method: GET
+  path: /api/v1/products/x
+  auth: golden
+- id: b
+  method: GET
+  path: /api/v1/products/x
+  auth: golden-thua
+  headers:
+    X-Thu: '1'
+- id: c
+  method: GET
+  path: /api/v1/products/x
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reqs[0].Auth != AuthGolden || reqs[1].Auth != AuthGoldenThua || reqs[2].Auth != "" {
+		t.Fatalf("auth đọc sai: %q %q %q", reqs[0].Auth, reqs[1].Auth, reqs[2].Auth)
+	}
+	for _, tc := range []struct {
+		r    Request
+		muon string
+	}{
+		{reqs[0], "Bearer tok.en"},
+		{reqs[1], "Bearer tok.en thua"},
+	} {
+		got, err := tc.r.Authorization("tok.en")
+		if err != nil || got != tc.muon {
+			t.Errorf("mục %q: Authorization = %q, %v; muốn %q", tc.r.ID, got, err, tc.muon)
+		}
+	}
+	if got, err := reqs[2].Authorization("tok.en"); err == nil {
+		t.Errorf("mục không có auth mà Authorization trả %q, muốn lỗi", got)
+	}
+}
+
+// Luật của `auth` và chốt chống rò token, trên requests.yaml: sai là `make
+// test` đỏ, không đợi tới lượt chụp.
+func TestDocYeuCauChup_AuthSaiBaoLoi(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		muc  string // các dòng YAML sau id/method/path
+		loi  string
+	}{
+		{"giá trị lạ", "  auth: access\n", `auth "access" không hợp lệ`},
+		{"chữ hoa", "  auth: Golden\n", `auth "Golden" không hợp lệ`},
+		{"kèm special", "  auth: golden\n  special: login-logout-reuse\n", "không được kèm special"},
+		{"kèm header Authorization", "  auth: golden\n  headers:\n    Authorization: 'Bearer rac'\n", "không được tự khai header Authorization"},
+		{"kèm header authorization chữ thường", "  auth: golden-thua\n  headers:\n    authorization: 'x'\n", "không được tự khai header Authorization"},
+		{"token thật trong headers", "  headers:\n    Authorization: 'Bearer eyJ-dang-token-that'\n", "token thật"},
+		{"token thật, tên header chữ thường", "  headers:\n    authorization: 'Bearer eyJ-dang-token-that'\n", "token thật"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := "- id: muc-thu\n  method: GET\n  path: /api/v1/x\n" + tc.muc
+			reqs, err := docYeuCauChup([]byte(raw))
+			if err == nil {
+				t.Fatalf("không báo lỗi; đọc được %+v", reqs)
+			}
+			if !strings.Contains(err.Error(), tc.loi) || !strings.Contains(err.Error(), "muc-thu") {
+				t.Errorf("lỗi = %v; muốn chứa %q và id mục", err, tc.loi)
+			}
+		})
+	}
+	// Token rác cố ý (401) vẫn hợp lệ: không bắt đầu bằng "Bearer eyJ".
+	if _, err := docYeuCauChup([]byte("- id: a\n  method: GET\n  path: /x\n  headers:\n    Authorization: 'Bearer rac'\n")); err != nil {
+		t.Errorf("Bearer rac bị từ chối: %v", err)
+	}
+}
+
+// Chốt chống rò token, chạy ở -short trên MỌI golden đã commit: request ghi
+// trong golden phải qua cùng luật với requests.yaml (kiemAuth), và không file
+// nào chứa chuỗi dạng JWT ở bất kỳ đâu (header, thân, note).
+func TestGolden_KhongGoldenNaoRoToken(t *testing.T) {
+	ids, err := IDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		rec, err := Load(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := kiemAuth(rec.Request); err != nil {
+			t.Errorf("golden %q: %v", id, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(ResponsesDir(), id+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := kiemRoToken(raw); err != nil {
+			t.Errorf("golden %q: %v", id, err)
+		}
+	}
+}
+
+// kiemRoToken phải bắt được JWT nằm ở bất kỳ đâu trong file, và không bắt nhầm
+// các chuỗi golden hiện có.
+func TestKiemRoToken(t *testing.T) {
+	// Dựng lúc chạy: không để một chuỗi dạng JWT nằm nguyên trong repo.
+	jwt := "eyJ" + strings.Repeat("h", 33) + ".eyJ" + strings.Repeat("p", 40) + "." + strings.Repeat("s", 43)
+	for _, tc := range []struct {
+		name string
+		raw  string
+		ro   bool
+	}{
+		{"JWT trong header request", `{"request":{"headers":{"Authorization":"Bearer ` + jwt + `"}}}`, true},
+		{"JWT trong thân response", `{"body":{"data":{"accessToken":"` + jwt + `"}}}`, true},
+		{"JWT trong cookie", `{"headers":{"set-cookie":"refreshToken=` + jwt + `; Path=/"}}`, true},
+		{"Bearer rác", `{"request":{"headers":{"Authorization":"Bearer this-is-not-a-valid-jwt"}}}`, false},
+		{"chữ eyJ lẻ", `{"body":{"msg":"eyJ không phải token"}}`, false},
+	} {
+		if err := kiemRoToken([]byte(tc.raw)); (err != nil) != tc.ro {
+			t.Errorf("%s: kiemRoToken = %v, muốn rò=%v", tc.name, err, tc.ro)
+		}
 	}
 }
 

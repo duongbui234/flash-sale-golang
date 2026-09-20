@@ -10,37 +10,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 
 	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/testauth"
 )
 
-// testClaims khớp JwtPayload của jwt-auth.guard.ts:8-14 ({sub, role, sid,
-// exp, tokenType}) — độc lập với package authn (không import struct nội bộ
-// claims của nó), để test này verify hành vi qua API công khai (VerifyForTest)
-// giống hệt một client bên ngoài, không phải bằng cách gọi thẳng hàm nội bộ.
-type testClaims struct {
-	Role      string `json:"role"`
-	SID       string `json:"sid"`
-	TokenType string `json:"tokenType"`
-	jwt.RegisteredClaims
-}
-
+// mintAccessToken ký một access token USER còn hạn 1 giờ bằng test/testauth —
+// package dùng chung với replay golden `auth` của cmd/api. testauth độc lập với
+// package authn (không import struct claims nội bộ của nó), nên test ở đây vẫn
+// verify hành vi qua API công khai (VerifyForTest, Middleware) như một client
+// bên ngoài.
 func mintAccessToken(t *testing.T, secret, sub, sid string) string {
 	t.Helper()
-	c := testClaims{
-		Role:      "USER",
-		SID:       sid,
-		TokenType: "access",
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   sub,
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-		},
-	}
-	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(secret))
+	raw, err := testauth.MintAccess(secret, sub, "USER", sid, time.Now(), time.Hour)
 	if err != nil {
 		t.Fatalf("ký access token thử: %v", err)
 	}
@@ -207,6 +191,69 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 			t.Errorf("msg = %q, muốn %q (placeholder — xem task-20-report.md)", msgOf(t, rec), want)
 		}
 	})
+}
+
+// test/testauth là thứ replay golden `auth` dựa vào (cmd/api, spec SP1 §11.6):
+// phiên do SeedSession ghi và token do MintAccess ký phải qua được Verifier
+// THẬT trên Redis thật; phiên mang đúng 5 key Nest ghi và có TTL; xoá phiên là
+// token bị từ chối ngay.
+func TestTestauth_PhienVaTokenQuaVerifierThat(t *testing.T) {
+	cfg := newConfig(t)
+	rdb := newRedis(t)
+	ctx := context.Background()
+	v := authn.NewVerifier(cfg, rdb)
+
+	sid := "go-authn-int-test-sid-" + randSuffix(t) + "-testauth"
+	sub := "00000000-0000-7000-8000-" + randSuffix(t)[:12]
+	key := appredis.Keys.Session(sid)
+	now := time.Now()
+	if err := testauth.SeedSession(ctx, rdb, sid, sub, "USER", now, 5*time.Minute); err != nil {
+		t.Fatalf("SeedSession: %v", err)
+	}
+	t.Cleanup(func() { _ = rdb.Del(context.Background(), key).Err() })
+
+	raw, err := rdb.Get(ctx, key).Result()
+	if err != nil {
+		t.Fatalf("GET %s: %v", key, err)
+	}
+	var phien map[string]any
+	if err := json.Unmarshal([]byte(raw), &phien); err != nil {
+		t.Fatalf("giá trị phiên không phải JSON: %v", err)
+	}
+	if len(phien) != 5 || phien["userId"] != sub || phien["role"] != "USER" ||
+		phien["createdAt"] != float64(now.UnixMilli()) {
+		t.Errorf("giá trị phiên = %s; muốn 5 key của Nest, userId=%s, createdAt=%d", raw, sub, now.UnixMilli())
+	}
+	if ttl := rdb.TTL(ctx, key).Val(); ttl <= 0 || ttl > 5*time.Minute {
+		t.Errorf("TTL phiên = %v, muốn trong (0, 5 phút]", ttl)
+	}
+
+	token, err := testauth.MintAccess(cfg.JWTSecret, sub, "USER", sid, now, 300*time.Second)
+	if err != nil {
+		t.Fatalf("MintAccess: %v", err)
+	}
+	user, err := v.VerifyForTest(ctx, token)
+	if err != nil {
+		t.Fatalf("token + phiên của testauth bị Verifier từ chối: %v", err)
+	}
+	if user.ID != sub || user.Role != "USER" || user.SID != sid {
+		t.Errorf("user = %+v, muốn ID=%s Role=USER SID=%s", user, sub, sid)
+	}
+
+	hetHan, err := testauth.MintAccess(cfg.JWTSecret, sub, "USER", sid, now.Add(-time.Hour), time.Minute)
+	if err != nil {
+		t.Fatalf("MintAccess: %v", err)
+	}
+	if _, err := v.VerifyForTest(ctx, hetHan); err == nil {
+		t.Error("token đã hết hạn mà Verifier vẫn nhận")
+	}
+
+	if err := rdb.Del(ctx, key).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.VerifyForTest(ctx, token); err == nil {
+		t.Error("đã xoá phiên mà Verifier vẫn nhận token")
+	}
 }
 
 // TestAuthnMiddleware_BearerTheoSplitCuaNest khoá cách Middleware() tách

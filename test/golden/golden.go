@@ -45,8 +45,10 @@ type Request struct {
 	Special string `json:"special" yaml:"special"`
 	Note    string `json:"note" yaml:"note"`
 	// Fixture: dữ liệu route đọc (spec SP1 §10.1, §11.6). Mỗi phần tử là
-	// "<schema.bảng>" (nguyên bảng) hoặc "<schema.bảng> WHERE <điều kiện>"
-	// (chỉ các dòng thoả điều kiện) — luật ở kiemFixture. Khác rỗng ⇒
+	// "<schema.bảng>" (nguyên bảng), "<schema.bảng> WHERE <điều kiện>" (chỉ
+	// các dòng thoả điều kiện, sắp theo khoá chính) hoặc "<schema.bảng> WHERE
+	// <điều kiện> ORDER BY <định danh>[, <định danh>…]" (sắp theo danh sách
+	// đó, vd "status, ctid") — luật ở kiemFixture. Khác rỗng ⇒
 	// capture-golden.sh đã dump đúng dữ liệu này CÙNG LƯỢT chụp, vào
 	// fixtures/<id>.sql; golden chỉ so được trên DB trắng + fixture đó
 	// (cmd/api/golden_fixture_test.go), không trên DB của một Go đang chạy.
@@ -55,6 +57,32 @@ type Request struct {
 	// được gửi làm If-None-Match. capture-golden.sh ghi header thật vào
 	// Headers, nên replay không cần đọc trường này.
 	EtagFrom string `json:"etagFrom" yaml:"etagFrom"`
+	// Auth != "": request cần access token. Token KHÔNG BAO GIỜ nằm trong golden:
+	// capture gắn Authorization lúc gửi, replay tự ký (spec SP1 §11.6).
+	//   "golden"      → Authorization: Bearer <tok>
+	//   "golden-thua" → Authorization: Bearer <tok> thua   (ca split(' ') của Nest)
+	Auth string `json:"auth" yaml:"auth"`
+}
+
+// Giá trị hợp lệ của Request.Auth (ngoài ""). scripts/capture-golden.sh khai
+// cùng hai giá trị này (AUTH_HOP_LE).
+const (
+	AuthGolden     = "golden"
+	AuthGoldenThua = "golden-thua"
+)
+
+// Authorization trả giá trị header Authorization phải gửi cho mục có Auth, với
+// token do bên gọi cấp (replay: token tự ký). Mục không có Auth, hoặc Auth lạ,
+// là lỗi — bên gọi không được gửi thiếu header rồi đem so với một golden 200.
+func (r Request) Authorization(token string) (string, error) {
+	switch r.Auth {
+	case AuthGolden:
+		return "Bearer " + token, nil
+	case AuthGoldenThua:
+		return "Bearer " + token + " thua", nil
+	default:
+		return "", fmt.Errorf("golden %q: auth %q không dựng được header Authorization", r.ID, r.Auth)
+	}
 }
 
 // Record là một bản chụp response thô từ NestJS.
@@ -197,8 +225,8 @@ func YeuCauChup() ([]Request, error) {
 // docYeuCauChup đọc nội dung requests.yaml ở chế độ STRICT (KnownFields):
 // gõ sai tên trường (vd `fixtures:` thay vì `fixture:`) là lỗi, không phải
 // một trường bị bỏ qua im lặng làm mục đó thành "không kèm fixture". File
-// không có mục nào cũng là lỗi, và phần tử `fixture` sai dạng (kiemFixture)
-// cũng vậy.
+// không có mục nào cũng là lỗi; phần tử `fixture` sai dạng (kiemFixture) và
+// trường `auth` sai luật (kiemAuth) cũng vậy.
 func docYeuCauChup(raw []byte) ([]Request, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -214,42 +242,134 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 		if err := kiemFixture(r.Fixture); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
+		if err := kiemAuth(r); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
+		}
 	}
 	return reqs, nil
 }
 
-// mauFixture: một phần tử của Request.Fixture — "<schema.bảng>" hoặc
-// "<schema.bảng> WHERE <điều kiện>". CÙNG biểu thức với MAU trong
-// scripts/dump-fixture.sh.
-var mauFixture = regexp.MustCompile(`^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)( WHERE (.+))?$`)
+// kiemAuth: luật của trường `auth` và chốt chống rò token (spec SP1 §11.6), cho
+// MỘT request — mục của requests.yaml (docYeuCauChup) lẫn request ghi trong
+// golden đã commit (TestGolden_KhongGoldenNaoRoToken):
+//   - auth ∈ {"", "golden", "golden-thua"};
+//   - mục có auth thì không kèm special (special tự login theo cách riêng), và
+//     headers không có key Authorization (mọi hoa/thường): header đó do
+//     capture/replay dựng từ auth, khai tay là hai nguồn cho một header;
+//   - mục không có auth vẫn được khai Authorization rác (ca 401), nhưng giá
+//     trị khớp `^Bearer eyJ` là dạng của một JWT thật — không được vào git.
+func kiemAuth(r Request) error {
+	switch r.Auth {
+	case "", AuthGolden, AuthGoldenThua:
+	default:
+		return fmt.Errorf(`auth %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.Auth, AuthGolden, AuthGoldenThua)
+	}
+	for k, v := range r.Headers {
+		if !strings.EqualFold(k, "Authorization") {
+			continue
+		}
+		if r.Auth != "" {
+			return fmt.Errorf("auth %q: không được tự khai header Authorization — capture và replay dựng header đó từ auth", r.Auth)
+		}
+		if mauBearerThat.MatchString(v) {
+			return errors.New("header Authorization có dạng token thật (^Bearer eyJ) — token không được nằm trong requests.yaml hay golden; mục cần token thì khai `auth: golden`")
+		}
+	}
+	if r.Auth != "" && r.Special != "" {
+		return fmt.Errorf("auth %q: không được kèm special %q", r.Auth, r.Special)
+	}
+	return nil
+}
+
+// mauBearerThat: header Authorization mang một JWT (mọi JWT bắt đầu bằng
+// base64url của `{"`, tức "eyJ").
+var mauBearerThat = regexp.MustCompile(`^Bearer eyJ`)
+
+// mauJWT: một JWT ba phần, ở bất kỳ đâu trong file.
+var mauJWT = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)
+
+// kiemRoToken kiểm NỘI DUNG THÔ của một file golden: không được chứa chuỗi
+// dạng JWT ở bất kỳ đâu (header request, thân response, cookie, note). Rộng
+// hơn kiemAuth, vốn chỉ nhìn request.headers.
+func kiemRoToken(raw []byte) error {
+	if m := mauJWT.FindIndex(raw); m != nil {
+		return fmt.Errorf("file chứa chuỗi dạng JWT ở byte %d — token thật không được vào git "+
+			"(chụp lại bằng scripts/capture-golden.sh; mục cần token thì khai `auth: golden`)", m[0])
+	}
+	return nil
+}
+
+// Ba biểu thức tách một phần tử của Request.Fixture. CÙNG biểu thức với MAU,
+// MAU_SAP, MAU_SAP_SAI trong scripts/dump-fixture.sh.
+//
+// mauFixture: "<schema.bảng>" hoặc "<schema.bảng> WHERE <phần sau>".
+//
+// mauSapFixture áp lên <phần sau>: "<điều kiện> ORDER BY <định danh>[,
+// <định danh>…]". Danh sách định danh không có chữ hoa và chỉ có dấu cách sau
+// dấu phẩy, nên cách tách là duy nhất: " ORDER BY " CUỐI CÙNG mà phần còn lại,
+// tới hết chuỗi, là một danh sách định danh. ORDER BY trong subquery của điều
+// kiện kết thúc bằng ")" nên không bao giờ bị coi là phần sắp.
+//
+// mauSapSaiFixture áp lên <phần sau> khi mauSapFixture KHÔNG khớp: còn một
+// "order by" (mọi hoa/thường) mà sau nó không có ngoặc nào — tức một ORDER BY ở
+// đuôi, ngoài mọi subquery, nhưng viết sai dạng (DESC, chữ hoa, thiếu dấu cách
+// sau phẩy…). Để lọt thì nó thành một phần của điều kiện WHERE và chỉ vỡ thành
+// lỗi cú pháp SQL giữa một lượt chụp. Giới hạn: ORDER BY ở đuôi mà có ngoặc
+// (biểu thức như lower(name)) thì biểu thức chính quy không phân biệt được với
+// subquery; nó vẫn đi vào điều kiện WHERE và Postgres báo lỗi cú pháp lúc dump.
+var (
+	mauFixture       = regexp.MustCompile(`^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)( WHERE (.+))?$`)
+	mauSapFixture    = regexp.MustCompile(`^(.+) ORDER BY ([a-z_][a-z0-9_]*(, [a-z_][a-z0-9_]*)*)$`)
+	mauSapSaiFixture = regexp.MustCompile(`(^|[[:space:]])[Oo][Rr][Dd][Ee][Rr][[:space:]]+[Bb][Yy]([[:space:]][^()]*)?$`)
+)
+
+// tachFixture tách một phần tử fixture: bang là "<schema.bảng>", dk là điều
+// kiện WHERE ("" với dạng nguyên bảng), sap là danh sách định danh của ORDER BY
+// (nil khi không khai — dump-fixture.sh khi đó sắp theo khoá chính).
+func tachFixture(f string) (bang, dk string, sap []string, err error) {
+	m := mauFixture.FindStringSubmatch(f)
+	if m == nil || strings.ContainsAny(f, "\r\n") {
+		return "", "", nil, fmt.Errorf(`fixture %q sai dạng: muốn "<schema.bảng>", "<schema.bảng> WHERE <điều kiện>" hoặc `+
+			`"<schema.bảng> WHERE <điều kiện> ORDER BY <định danh>[, <định danh>…]", một dòng`, f)
+	}
+	bang = m[1] + "." + m[2]
+	if m[3] == "" {
+		return bang, "", nil, nil
+	}
+	dk = m[4]
+	if s := mauSapFixture.FindStringSubmatch(dk); s != nil {
+		dk, sap = s[1], strings.Split(s[2], ", ")
+	} else if mauSapSaiFixture.MatchString(dk) {
+		return "", "", nil, fmt.Errorf(`fixture %q: ORDER BY sai dạng: muốn " ORDER BY <định danh>[, <định danh>…]" ở cuối, `+
+			`định danh dạng [a-z_][a-z0-9_]*, cách nhau bằng ", " (không ASC/DESC, không biểu thức)`, f)
+	}
+	if strings.TrimSpace(dk) == "" {
+		return "", "", nil, fmt.Errorf("fixture %q: điều kiện WHERE rỗng", f)
+	}
+	if strings.Contains(dk, ";") {
+		return "", "", nil, fmt.Errorf("fixture %q: điều kiện không được chứa ';'", f)
+	}
+	return bang, dk, sap, nil
+}
 
 // kiemFixture kiểm các phần tử fixture của một mục theo đúng luật mà
 // scripts/dump-fixture.sh áp khi chụp, để lỗi hiện ngay ở `make test` thay vì
 // giữa một lượt chụp golden:
-//   - đúng dạng mauFixture, trên một dòng;
+//   - đúng dạng (tachFixture), trên một dòng;
 //   - điều kiện WHERE không rỗng và không có ";" (mỗi phần tử một SELECT);
+//   - ORDER BY, nếu có, là danh sách định danh ở cuối phần tử;
 //   - mỗi bảng khai một lần (hai lần là trùng dòng, nạp vỡ khoá chính).
 func kiemFixture(ds []string) error {
 	daKhai := map[string]bool{}
 	for _, f := range ds {
-		m := mauFixture.FindStringSubmatch(f)
-		if m == nil || strings.ContainsAny(f, "\r\n") {
-			return fmt.Errorf(`fixture %q sai dạng: muốn "<schema.bảng>" hoặc "<schema.bảng> WHERE <điều kiện>", một dòng`, f)
+		bang, _, _, err := tachFixture(f)
+		if err != nil {
+			return err
 		}
-		bang := m[1] + "." + m[2]
 		if daKhai[bang] {
 			return fmt.Errorf("fixture: bảng %s khai hơn một lần — gộp điều kiện bằng OR", bang)
 		}
 		daKhai[bang] = true
-		if m[3] == "" {
-			continue
-		}
-		if strings.TrimSpace(m[4]) == "" {
-			return fmt.Errorf("fixture %q: điều kiện WHERE rỗng", f)
-		}
-		if strings.Contains(m[4], ";") {
-			return fmt.Errorf("fixture %q: điều kiện không được chứa ';'", f)
-		}
 	}
 	return nil
 }
