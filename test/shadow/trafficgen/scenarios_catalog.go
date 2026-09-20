@@ -12,17 +12,23 @@ import (
 )
 
 // Variant là một request cụ thể trong một kịch bản — dữ liệu THUẦN, không
-// hành vi. Bộ lập lịch (scheduler.go) chỉ đọc Method/Path/Query/PathKey của
-// Variant, không đọc gì khác, nên lát 1b thêm biến thể có id/login (ví dụ
-// Path chứa UUID viết hoa, hoặc Header mang Authorization thật của một tài
-// khoản seed — spec §11 "trafficgen có login") chỉ cần thêm giá trị Variant
-// mới vào catalog bên dưới, KHÔNG cần đổi Schedule hay chữ ký của nó.
+// hành vi. Bộ lập lịch (scheduler.go) chỉ đọc PathKey và Auth của Variant:
+// biến thể Auth đếm nhịp theo sub của người dùng ảo, biến thể còn lại theo IP.
+//
+// Access token KHÔNG BAO GIỜ nằm trong Variant (Header): biến thể cần token
+// đặt Auth = true, và main.go gắn "Authorization: Bearer <token của người dùng
+// ảo phụ trách request>" ngay lúc bắn (spec SP1 §11.2, auth.go).
 type Variant struct {
 	Name   string // mô tả ngắn, dùng để test kiểm phủ đủ biến thể
 	Method string
 	Path   string      // đường dẫn đầy đủ dưới host; có/không dấu "/" cuối
 	Query  string      // không có dấu "?"; rỗng nếu không có query
 	Header http.Header // header bổ sung; nil nếu không có
+	// Auth: request mang access token của người dùng ảo. AuthDuoi (chỉ có
+	// nghĩa khi Auth) nối ngay sau token: " thua" cho ra "Bearer <tok> thua",
+	// ca split(' ') của NestJS (KS1b mảng detail §3.1).
+	Auth     bool
+	AuthDuoi string
 }
 
 // PathKey trả path dùng làm khoá rate limit: KHÔNG kèm query, và dấu "/"

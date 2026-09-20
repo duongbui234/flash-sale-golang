@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,7 +36,8 @@ func TestRun_BanThatQuaHttptestServer(t *testing.T) {
 	const n = 60
 	const ips = 5
 	var out strings.Builder
-	counts, err := Run(srv.URL, "categories-tree", n, 1000, ips, nil, srv.Client(), &out)
+	counts, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "categories-tree", N: n, RPS: 1000, IPs: ips,
+		Client: srv.Client(), Out: &out})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -85,7 +87,8 @@ func TestRun_KichBanTheoID_RequestLineDungDang(t *testing.T) {
 	defer srv.Close()
 
 	var out strings.Builder
-	if _, err := Run(srv.URL, "shops-id", 40, 1000, 5, d, srv.Client(), &out); err != nil {
+	if _, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "shops-id", N: 40, RPS: 1000, IPs: 5,
+		Data: d, Client: srv.Client(), Out: &out}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	id := d.Shops[0]
@@ -117,8 +120,8 @@ func TestRun_KichBanTheoID_RequestLineDungDang(t *testing.T) {
 // Kịch bản theo id mà thiếu -data thì Run báo lỗi trước khi bắn.
 func TestRun_KichBanTheoID_ThieuData(t *testing.T) {
 	var out strings.Builder
-	if _, err := Run("http://localhost:0", "products-images", 1, 1, 1, nil, http.DefaultClient, &out); err == nil ||
-		!strings.Contains(err.Error(), "-data") {
+	if _, err := Run(context.Background(), ThamSo{Proxy: "http://localhost:0", Route: "products-images", N: 1, RPS: 1,
+		IPs: 1, Client: http.DefaultClient, Out: &out}); err == nil || !strings.Contains(err.Error(), "-data") {
 		t.Fatalf("err = %v, muốn lỗi nêu -data", err)
 	}
 }
@@ -128,7 +131,8 @@ func TestRun_KichBanTheoID_ThieuData(t *testing.T) {
 // không im lặng bắn 0 request.
 func TestRun_KhongCoKichBan(t *testing.T) {
 	var out strings.Builder
-	_, err := Run("http://localhost:0", "khong-ton-tai", 1, 1, 1, nil, http.DefaultClient, &out)
+	_, err := Run(context.Background(), ThamSo{Proxy: "http://localhost:0", Route: "khong-ton-tai", N: 1, RPS: 1, IPs: 1,
+		Client: http.DefaultClient, Out: &out})
 	if err == nil {
 		t.Fatal("muốn lỗi khi -route không có trong catalog, được nil")
 	}
@@ -146,7 +150,8 @@ func TestRun_LoiTransport_TraLoi(t *testing.T) {
 
 	const n = 6
 	var out strings.Builder
-	counts, err := Run(url, "categories-tree", n, 1000, 2, nil, http.DefaultClient, &out)
+	counts, err := Run(context.Background(), ThamSo{Proxy: url, Route: "categories-tree", N: n, RPS: 1000, IPs: 2,
+		Client: http.DefaultClient, Out: &out})
 	if err == nil {
 		t.Fatalf("Run trả nil dù %d/%d request lỗi transport; out:\n%s", n, n, out.String())
 	}

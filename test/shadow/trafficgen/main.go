@@ -1,24 +1,35 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"sort"
 	"sync"
+	"syscall"
 	"time"
 )
 
-func main() {
+func main() { os.Exit(chay()) }
+
+// chay là thân của main, tách ra để defer chạy xong trước os.Exit.
+func chay() int {
 	proxy := flag.String("proxy", "http://localhost:8000", "địa chỉ shadowproxy")
 	route := flag.String("route", "categories-tree", "tên kịch bản trong scenarios_catalog.go (không phải mẫu route trong routes.yaml)")
 	n := flag.Int("n", 300, "tổng số request bắn")
 	rps := flag.Int("rps", 2, "số request mỗi giây")
 	ips := flag.Int("ips", 20, "số người dùng ảo — mỗi người một X-Forwarded-For cố định")
 	data := flag.String("data", "", "file JSON do scripts/trafficgen-data.sh sinh; bắt buộc với kịch bản đọc id "+
-		"(categories-breadcrumb, categories-descendants, shops-id, products-images)")
+		"(categories-breadcrumb, categories-descendants, shops-id, products-images, products-detail)")
+	accounts := flag.String("accounts", "user_%06d@flashsale.com", "mẫu email (fmt, đúng một %d) của dải tài khoản seed "+
+		"dành cho kịch bản cần login (products-detail); mật khẩu đọc từ env SEED_USER_PASSWORD, mặc định SMOKE_USER_PASSWORD")
+	accountFrom := flag.Int("account-from", 49901, "số của tài khoản đầu dải")
+	accountCount := flag.Int("account-count", 20, "số tài khoản trong dải; người dùng ảo i dùng tài khoản i % count")
 	flag.Parse()
 
 	var d *DuLieu
@@ -26,35 +37,127 @@ func main() {
 		var err error
 		if d, err = DocFileDuLieu(*data); err != nil {
 			fmt.Fprintln(os.Stderr, "trafficgen:", err)
-			os.Exit(1)
+			return 1
 		}
 	}
+
+	// Ctrl-C/SIGTERM huỷ context: Run dừng bắn rồi logout mọi phiên đã login.
+	// Sau tín hiệu đầu, trả việc xử lý tín hiệu về mặc định để Ctrl-C lần hai
+	// thoát ngay nếu logout bị treo.
+	ctx, dung := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer dung()
+	go func() {
+		<-ctx.Done()
+		dung()
+	}()
+
+	// Client KHÔNG có Jar: cookie của từng người dùng ảo do auth.go tự giữ.
 	client := &http.Client{Timeout: 30 * time.Second}
-	if _, err := Run(*proxy, *route, *n, *rps, *ips, d, client, os.Stdout); err != nil {
+	_, err := Run(ctx, ThamSo{
+		Proxy: *proxy, Route: *route, N: *n, RPS: *rps, IPs: *ips, Data: d,
+		TaiKhoan: TaiKhoan{Mau: *accounts, Tu: *accountFrom, SoLuong: *accountCount, MatKhau: matKhauTuEnv(os.Getenv)},
+		Client:   client, Out: os.Stdout,
+	})
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "trafficgen:", err)
-		os.Exit(1)
+		return maThoat(err)
 	}
+	return 0
 }
 
-// Run tra kịch bản theo routeName (timKichBan; kịch bản theo id dựng từ d,
-// kịch bản tĩnh bỏ qua d), dựng lịch bắn bằng Schedule (hàm thuần,
-// scheduler.go), rồi bắn thật qua client — mỗi request đúng thời điểm tương
-// đối đã lập lịch, tính từ lúc Run bắt đầu. In tổng kết theo status ra out
-// và trả lại cho gọi tiếp (test dùng để kiểm thêm mà không phải parse out).
+// ThamSo là tham số của một lượt Run: các cờ của main, cộng Client và Out để
+// test tiêm vào.
+type ThamSo struct {
+	Proxy    string  // -proxy
+	Route    string  // -route: tên kịch bản
+	N        int     // -n
+	RPS      int     // -rps
+	IPs      int     // -ips
+	Data     *DuLieu // -data; nil nếu không truyền
+	TaiKhoan TaiKhoan
+	Client   *http.Client // không được có Jar khi kịch bản cần login
+	Out      io.Writer
+}
+
+// nguoiCanToken trả chỉ số (tăng dần) của những người dùng ảo được giao ít
+// nhất một biến thể Auth trong n request đầu — cùng phép chia round-robin kép
+// với Schedule (request i: người i%ips, biến thể i%len). Chỉ những người này
+// login: mỗi login là một phiên Redis 7 ngày và một dòng platform.audit_logs.
+func nguoiCanToken(sc Scenario, n, ips int) []int {
+	if len(sc.Variants) == 0 {
+		return nil
+	}
+	if ips < 1 {
+		ips = 1
+	}
+	can := map[int]bool{}
+	for i := 0; i < n; i++ {
+		if sc.Variants[i%len(sc.Variants)].Auth {
+			can[i%ips] = true
+		}
+	}
+	out := make([]int, 0, len(can))
+	for i := range can {
+		out = append(out, i)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// Run tra kịch bản theo p.Route (timKichBan; kịch bản theo id dựng từ p.Data,
+// kịch bản tĩnh bỏ qua p.Data). Kịch bản có biến thể Auth thì login trước
+// (auth.go): mỗi người dùng ảo cần token login đúng một lần bằng XFF của
+// mình. Sau đó dựng lịch bắn bằng Schedule (hàm thuần, scheduler.go) với sub
+// vừa nhận, rồi bắn thật qua p.Client — mỗi request đúng thời điểm tương đối
+// đã lập lịch, tính từ lúc bắt đầu bắn. In tổng kết theo status ra p.Out và
+// trả lại cho gọi tiếp (test dùng để kiểm thêm mà không phải parse out).
+//
+// Đã login thì LUÔN logout trước khi trả về — kể cả khi login giữa chừng
+// hỏng, một phiên hỏng hẳn, hay ctx bị huỷ (Ctrl-C): dừng bắn, logout, trả lỗi.
 //
 // Có request lỗi transport (proxy không nghe, kết nối đứt, hết timeout) thì
 // vẫn in tổng kết nhưng TRẢ LỖI kèm số lỗi và một lỗi mẫu, để main exit ≠ 0:
 // phiên shadow không được "thành công" khi proxy chết (spec §10.3 bước 4).
-func Run(proxyURL, routeName string, n, rps, ips int, d *DuLieu, client *http.Client, out io.Writer) (map[int]int, error) {
-	sc, err := timKichBan(routeName, d)
+func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
+	sc, err := timKichBan(p.Route, p.Data)
 	if err != nil {
 		return nil, err
 	}
-	reqs := Schedule(sc, n, rps, ips)
+
+	var bp *boPhien
+	var subs []string
+	if nguoi := nguoiCanToken(sc, p.N, p.IPs); len(nguoi) > 0 {
+		if err := p.TaiKhoan.kiem(p.IPs); err != nil {
+			return nil, err
+		}
+		if p.Client.Jar != nil {
+			return nil, errors.New("http.Client có Jar: cookie của các người dùng ảo sẽ trộn vào nhau; dùng client không Jar")
+		}
+		bp = moBoPhien(p.Proxy, p.Client, p.TaiKhoan)
+		defer func() {
+			dong, tong, loiLogout := bp.dangXuat(ctx)
+			fmt.Fprintf(p.Out, "trafficgen: refresh %d lần, logout %d/%d\n", bp.soRefresh.Load(), dong, tong)
+			if loiLogout != nil && err == nil {
+				err = fmt.Errorf("logout không hết, phiên còn lại trong Redis tới khi hết TTL: %w", loiLogout)
+			}
+		}()
+		if err := bp.dangNhap(ctx, nguoi); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(p.Out, "trafficgen: đăng nhập %d người dùng ảo, %d tài khoản (%s…)\n",
+			len(nguoi), bp.soTaiKhoan(), p.TaiKhoan.Email(nguoi[0]))
+		subs = bp.subs(p.IPs)
+	}
+	reqs := Schedule(sc, p.N, p.RPS, p.IPs, subs)
+
+	// huy(lỗi) dừng cả lượt bắn: một phiên đăng nhập hỏng hẳn thì mọi request
+	// Auth sau đó chỉ còn là 401 == 401 vô nghĩa.
+	ctxBan, huy := context.WithCancelCause(ctx)
+	defer huy(nil)
 
 	var mu sync.Mutex
-	counts := make(map[int]int)
-	loiTransport := 0
+	counts = make(map[int]int)
+	loiTransport, chuaBan := 0, 0
 	var loiMau error
 
 	var wg sync.WaitGroup
@@ -63,50 +166,81 @@ func Run(proxyURL, routeName string, n, rps, ips int, d *DuLieu, client *http.Cl
 		wg.Add(1)
 		go func(sr ScheduledRequest) {
 			defer wg.Done()
-			if wait := time.Until(start.Add(sr.At)); wait > 0 {
-				time.Sleep(wait)
-			}
-			status, err := banMotRequest(client, proxyURL, sr)
+			status, err := banDungGio(ctxBan, huy, p, bp, start, sr)
 			mu.Lock()
 			defer mu.Unlock()
-			if err != nil {
+			switch {
+			case ctxBan.Err() != nil && err != nil:
+				chuaBan++
+			case err != nil:
 				loiTransport++
 				if loiMau == nil {
 					loiMau = err
 				}
-				return
+			default:
+				counts[status]++
 			}
-			counts[status]++
 		}(r)
 	}
 	wg.Wait()
 
-	fmt.Fprintf(out, "trafficgen: kịch bản %q, %d request, %d lỗi transport\n", routeName, n, loiTransport)
+	fmt.Fprintf(p.Out, "trafficgen: kịch bản %q, %d request, %d lỗi transport\n", p.Route, p.N, loiTransport)
 	statuses := make([]int, 0, len(counts))
 	for s := range counts {
 		statuses = append(statuses, s)
 	}
 	sort.Ints(statuses)
 	for _, s := range statuses {
-		fmt.Fprintf(out, "  %d: %d\n", s, counts[s])
+		fmt.Fprintf(p.Out, "  %d: %d\n", s, counts[s])
+	}
+	if ctxBan.Err() != nil {
+		fmt.Fprintf(p.Out, "trafficgen: dừng giữa chừng, %d request chưa bắn\n", chuaBan)
+		return counts, fmt.Errorf("dừng giữa chừng (%d/%d request chưa bắn): %w", chuaBan, p.N, context.Cause(ctxBan))
 	}
 	if loiTransport > 0 {
 		return counts, fmt.Errorf("%d/%d request lỗi transport (proxy %s không nghe?), ví dụ: %w",
-			loiTransport, n, proxyURL, loiMau)
+			loiTransport, p.N, p.Proxy, loiMau)
 	}
 	return counts, nil
 }
 
+// banDungGio chờ tới thời điểm đã lập lịch rồi bắn. Biến thể Auth lấy token
+// NGAY TRƯỚC khi bắn (bearer tự refresh nếu token sắp hết hạn); không lấy
+// được token thì huỷ cả lượt bắn (huy).
+func banDungGio(ctx context.Context, huy context.CancelCauseFunc, p ThamSo, bp *boPhien, start time.Time, sr ScheduledRequest) (int, error) {
+	if wait := time.Until(start.Add(sr.At)); wait > 0 {
+		hen := time.NewTimer(wait)
+		defer hen.Stop()
+		select {
+		case <-hen.C:
+		case <-ctx.Done():
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	authorization := ""
+	if sr.Variant.Auth {
+		tok, err := bp.bearer(ctx, sr.Nguoi)
+		if err != nil {
+			huy(err)
+			return 0, err
+		}
+		authorization = "Bearer " + tok + sr.Variant.AuthDuoi
+	}
+	return banMotRequest(ctx, p.Client, p.Proxy, sr, authorization)
+}
+
 // banMotRequest dựng và gửi đúng MỘT request theo ScheduledRequest: XFF của
-// người dùng ảo phụ trách nó, cộng header riêng của biến thể (Authorization,
-// If-None-Match, ...). Trả status code, hoặc lỗi nếu request không gửi được
-// (transport lỗi — không tính vào tổng kết theo status).
-func banMotRequest(client *http.Client, proxyURL string, sr ScheduledRequest) (int, error) {
+// người dùng ảo phụ trách nó, header riêng của biến thể (If-None-Match, ...),
+// và Authorization nếu biến thể mang token. Trả status code, hoặc lỗi nếu
+// request không gửi được (transport lỗi — không tính vào tổng kết theo status).
+func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr ScheduledRequest, authorization string) (int, error) {
 	u := proxyURL + sr.Variant.Path
 	if sr.Variant.Query != "" {
 		u += "?" + sr.Variant.Query
 	}
-	req, err := http.NewRequest(sr.Variant.Method, u, nil)
+	req, err := http.NewRequestWithContext(ctx, sr.Variant.Method, u, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -115,6 +249,9 @@ func banMotRequest(client *http.Client, proxyURL string, sr ScheduledRequest) (i
 		for _, v := range vs {
 			req.Header.Add(k, v)
 		}
+	}
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
 	}
 
 	resp, err := client.Do(req)
