@@ -207,10 +207,15 @@ func BodyNest(id string) ([]byte, error) {
 	return f.Body, nil
 }
 
+// RequestsPath trả đường dẫn tuyệt đối tới test/golden/requests.yaml.
+func RequestsPath() string {
+	return filepath.Join(filepath.Dir(ResponsesDir()), "requests.yaml")
+}
+
 // YeuCauChup đọc test/golden/requests.yaml — danh sách request mà
 // scripts/capture-golden.sh chụp — ở chế độ strict (docYeuCauChup).
 func YeuCauChup() ([]Request, error) {
-	p := filepath.Join(filepath.Dir(ResponsesDir()), "requests.yaml")
+	p := RequestsPath()
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		return nil, fmt.Errorf("đọc %s: %w", p, err)
@@ -288,9 +293,14 @@ var mauBearerThat = regexp.MustCompile(`^Bearer eyJ`)
 // mauJWT: một JWT ba phần, ở bất kỳ đâu trong file.
 var mauJWT = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)
 
-// kiemRoToken kiểm NỘI DUNG THÔ của một file golden: không được chứa chuỗi
-// dạng JWT ở bất kỳ đâu (header request, thân response, cookie, note). Rộng
-// hơn kiemAuth, vốn chỉ nhìn request.headers.
+// kiemRoToken kiểm NỘI DUNG THÔ của một file: không được chứa chuỗi dạng JWT
+// ở bất kỳ đâu (header request, thân response, cookie, note, comment YAML,
+// literal trong .sql). Rộng hơn kiemAuth rất nhiều — kiemAuth chỉ nhìn
+// headers.Authorization bằng regex NEO `^Bearer eyJ`, nên chính ba dạng
+// header mà lát 1b.2 ghi lại đều lọt: "Bearer␠␠eyJ…" (hai dấu cách), "bearer
+// eyJ…", "Bearer\teyJ…"; Cookie, body, note và comment thì không được nhìn
+// tới lần nào (M0). Vì vậy nó chạy trên CẢ requests.yaml và fixtures/*.sql,
+// không chỉ responses/*.json.
 func kiemRoToken(raw []byte) error {
 	if m := mauJWT.FindIndex(raw); m != nil {
 		return fmt.Errorf("file chứa chuỗi dạng JWT ở byte %d — token thật không được vào git "+

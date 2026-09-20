@@ -96,10 +96,22 @@ func goldenCoFixture(t *testing.T) []string {
 	return out
 }
 
+// headerDoEtagFrom là các header mà capture-golden.sh TỰ sinh từ `etagFrom`
+// (ETag của mục chụp trước trong cùng lượt) và ghi vào request của golden.
+// requests.yaml không khai chúng, nên phép so hai nguồn phải bỏ qua.
+var headerDoEtagFrom = []string{"If-None-Match"}
+
 // Chạy cả ở -short (chỉ đọc file): requests.yaml, golden và fixture phải khớp
 // nhau theo cả hai chiều, và lechCoChuY không được mục. Nhờ vậy xoá một golden
 // kèm fixture (hay quên chụp một mục mới) là đỏ, thay vì replay bên dưới lặng
 // lẽ bớt đi một ca.
+//
+// M10: mọi mục của requests.yaml có golden còn phải khớp CẢ auth, method,
+// path và headers (trừ header do etagFrom sinh) — không chỉ fixture. Replay
+// đọc request từ golden JSON, nên hai nguồn lệch nhau vẫn xanh: lỡ xoá `auth:`
+// khỏi requests.yaml thì lượt chụp sau gửi request KHÔNG token, golden 200 bị
+// ghi đè bằng 401, và chốt RouteCanTokenPhaiKhaiAuth (miễn 401) lẫn replay
+// (Go cũng 401) đều không thấy gì. Ca 200 mất trong im lặng.
 func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 	reqs, err := golden.YeuCauChup()
 	if err != nil {
@@ -113,14 +125,36 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 	}
 	coFixture := goldenCoFixture(t)
 
-	for id, bang := range khai {
-		rec, err := golden.Load(id)
+	for _, r := range reqs {
+		rec, err := golden.Load(r.ID)
 		if err != nil {
-			t.Errorf("requests.yaml khai %q kèm fixture %v nhưng chưa có golden (%v) — chạy scripts/capture-golden.sh", id, bang, err)
+			if len(r.Fixture) > 0 {
+				t.Errorf("requests.yaml khai %q kèm fixture %v nhưng chưa có golden (%v) — chạy scripts/capture-golden.sh",
+					r.ID, r.Fixture, err)
+			}
 			continue
 		}
-		if !slices.Equal(rec.Request.Fixture, bang) {
-			t.Errorf("golden %q ghi fixture %v, requests.yaml khai %v — chụp lại", id, rec.Request.Fixture, bang)
+		g := rec.Request
+		if !slices.Equal(g.Fixture, r.Fixture) {
+			t.Errorf("golden %q ghi fixture %v, requests.yaml khai %v — chụp lại", r.ID, g.Fixture, r.Fixture)
+		}
+		for _, c := range []struct{ ten, cuaGolden, cuaYAML string }{
+			{"auth", g.Auth, r.Auth},
+			{"method", g.Method, r.Method},
+			{"path", g.Path, r.Path},
+		} {
+			if c.cuaGolden != c.cuaYAML {
+				t.Errorf("golden %q ghi %s %q, requests.yaml khai %q — chụp lại", r.ID, c.ten, c.cuaGolden, c.cuaYAML)
+			}
+		}
+		hGolden := maps.Clone(g.Headers)
+		for _, h := range headerDoEtagFrom {
+			delete(hGolden, h)
+		}
+		// maps.Equal coi nil và map rỗng là bằng nhau — đúng ý ở đây.
+		if !maps.Equal(hGolden, r.Headers) {
+			t.Errorf("golden %q ghi headers %v (đã bỏ %v), requests.yaml khai %v — chụp lại",
+				r.ID, hGolden, headerDoEtagFrom, r.Headers)
 		}
 	}
 	for _, id := range coFixture {
