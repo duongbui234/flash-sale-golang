@@ -467,8 +467,8 @@ func TestRun_Auth_RefreshTuanTuTheoTaiKhoan(t *testing.T) {
 	nest.kiemKhongLoBiMat(t, out.String())
 }
 
-// Login 401 ⇒ dừng ngay cả phiên: không thử lại (5 lần sai mỗi email là khoá
-// 15 phút), không login tiếp tài khoản sau, không bắn request nào, và logout
+// Login 401 ⇒ dừng ngay cả phiên: không thử lại (5 lần sai/email là khoá 15
+// phút), không login tiếp tài khoản sau, không bắn request nào, và logout
 // những người đã login.
 func TestRun_Auth_Login401_DungCaPhien(t *testing.T) {
 	dangKyKichBanThu(t, kichBanAuth4)
