@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"reflect"
 	"sort"
 	"testing"
@@ -10,7 +11,7 @@ import (
 // TestSchedule_TongSoRequestDungN khoá bất biến đơn giản nhất: kết quả có
 // đúng n phần tử, bất kể rps/ips.
 func TestSchedule_TongSoRequestDungN(t *testing.T) {
-	reqs := Schedule(categoriesTreeScenario, 137, 5, 10)
+	reqs := Schedule(categoriesTreeScenario, 137, 5, 10, nil)
 	if len(reqs) != 137 {
 		t.Fatalf("len(reqs) = %d, muốn 137", len(reqs))
 	}
@@ -20,7 +21,7 @@ func TestSchedule_TongSoRequestDungN(t *testing.T) {
 // biến thể" (HOP-DONG task 18): với n đủ lớn so với số biến thể, mọi biến
 // thể của kịch bản phải xuất hiện ít nhất một lần trong lịch bắn.
 func TestSchedule_PhuDuBienThe(t *testing.T) {
-	reqs := Schedule(categoriesTreeScenario, 60, 10, 5)
+	reqs := Schedule(categoriesTreeScenario, 60, 10, 5, nil)
 	thay := map[string]bool{}
 	for _, r := range reqs {
 		thay[r.Variant.Name] = true
@@ -38,27 +39,33 @@ func TestSchedule_PhuDuBienThe(t *testing.T) {
 // giây — vượt xa 100 request/60s. Test này khoá rằng Schedule tự sửa việc
 // đó bằng cách lùi thời điểm, KHÔNG cần người gọi chọn tham số "khéo".
 func TestSchedule_KhongVuotNhipThamSoKhacNghiet(t *testing.T) {
-	reqs := Schedule(categoriesTreeScenario, 1000, 200, 1)
-	kiemKhongVuotNhipTheoIPvaPath(t, reqs)
+	reqs := Schedule(categoriesTreeScenario, 1000, 200, 1, nil)
+	kiemKhongVuotNhip(t, reqs, nil)
 }
 
 // TestSchedule_KhongVuotNhipThamSoRunbook dùng đúng bộ tham số ví dụ ở
 // runbook thật (spec §10.3 bước 4): 300 request, 2 rps, 20 IP.
 func TestSchedule_KhongVuotNhipThamSoRunbook(t *testing.T) {
-	reqs := Schedule(categoriesTreeScenario, 300, 2, 20)
-	kiemKhongVuotNhipTheoIPvaPath(t, reqs)
+	reqs := Schedule(categoriesTreeScenario, 300, 2, 20, nil)
+	kiemKhongVuotNhip(t, reqs, nil)
 }
 
-// kiemKhongVuotNhipTheoIPvaPath quét cửa sổ trượt 60 giây bằng hai con trỏ,
-// ĐỘC LẬP với thuật toán lùi thời điểm bên trong Schedule (không gọi lại bất
-// kỳ hàm nội bộ nào của scheduler.go ngoài rateKey/rateLimitMax/
-// rateLimitWindow, vốn cũng là khế ước công khai của gói) — để test không
-// "tự chấm điểm cho chính nó".
-func kiemKhongVuotNhipTheoIPvaPath(t *testing.T, reqs []ScheduledRequest) {
+// kiemKhongVuotNhip quét cửa sổ trượt 60 giây bằng hai con trỏ, ĐỘC LẬP với
+// thuật toán lùi thời điểm bên trong Schedule (không gọi lại bất kỳ hàm nội
+// bộ nào của scheduler.go ngoài rateKey/rateLimitMax/rateLimitWindow, vốn
+// cũng là khế ước công khai của gói) — để test không "tự chấm điểm cho chính
+// nó". Subject cũng tính lại ở đây theo đúng luật phía server (KS1b mảng
+// golden JWT §1.6 ý 6): biến thể Auth ⇒ sub của người dùng ảo (subs), biến
+// thể public ⇒ IP.
+func kiemKhongVuotNhip(t *testing.T, reqs []ScheduledRequest, subs []string) {
 	t.Helper()
 	theoKhoa := map[rateKey][]time.Duration{}
 	for _, r := range reqs {
-		k := rateKey{ip: r.IP, path: r.Variant.PathKey()}
+		subject := r.IP
+		if r.Variant.Auth {
+			subject = subs[r.Nguoi]
+		}
+		k := rateKey{subject: subject, path: r.Variant.PathKey()}
 		theoKhoa[k] = append(theoKhoa[k], r.At)
 	}
 	for k, times := range theoKhoa {
@@ -85,7 +92,7 @@ func kiemKhongVuotNhipTheoIPvaPath(t *testing.T, reqs []ScheduledRequest) {
 // nghĩa là rps được tôn trọng, không bị trễ vô cớ.
 func TestSchedule_RpsDuocTonTrongKhiKhongTacNghen(t *testing.T) {
 	const rps = 4
-	reqs := Schedule(categoriesTreeScenario, 200, rps, 100)
+	reqs := Schedule(categoriesTreeScenario, 200, rps, 100, nil)
 	for i, r := range reqs {
 		want := time.Duration(float64(i) / float64(rps) * float64(time.Second))
 		if r.At != want {
@@ -98,8 +105,8 @@ func TestSchedule_RpsDuocTonTrongKhiKhongTacNghen(t *testing.T) {
 // TestSchedule_TatDinh khoá yêu cầu "hàm thuần" của HOP-DONG task 18: cùng
 // tham số phải luôn ra cùng kết quả.
 func TestSchedule_TatDinh(t *testing.T) {
-	a := Schedule(categoriesTreeScenario, 50, 3, 7)
-	b := Schedule(categoriesTreeScenario, 50, 3, 7)
+	a := Schedule(categoriesTreeScenario, 50, 3, 7, nil)
+	b := Schedule(categoriesTreeScenario, 50, 3, 7, nil)
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("Schedule không tất định: hai lần gọi cùng tham số ra kết quả khác nhau")
 	}
@@ -134,7 +141,71 @@ func TestSchedule_KichBanTheoID_KhongVuotNhip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		kiemKhongVuotNhipTheoIPvaPath(t, Schedule(sc, 1000, 200, 1))
-		kiemKhongVuotNhipTheoIPvaPath(t, Schedule(sc, 300, 2, 20))
+		kiemKhongVuotNhip(t, Schedule(sc, 1000, 200, 1, nil), nil)
+		kiemKhongVuotNhip(t, Schedule(sc, 300, 2, 20, nil), nil)
+	}
+}
+
+// kichBanAuthThu: kịch bản tối thiểu có biến thể Auth, dùng chung một path —
+// đủ để khoá luật "biến thể Auth đếm nhịp theo sub, không theo IP".
+var kichBanAuthThu = Scenario{
+	Name: "thu-auth",
+	Variants: []Variant{
+		{Name: "co-token", Method: http.MethodGet, Path: "/api/v1/thu/a", Auth: true},
+	},
+}
+
+// Hai người dùng ảo (hai IP) dùng CHUNG một tài khoản thì chung một bucket
+// phía server: route JWT giới hạn theo (userId, path) (KS1b mảng golden JWT
+// §1.6 ý 6). Lập lịch theo IP sẽ cho mỗi IP 100 request/60s, tức 200 trên
+// cùng (sub, path) — test này đỏ nếu rateKey còn theo IP.
+func TestSchedule_BienTheAuth_DemNhipTheoSub(t *testing.T) {
+	subs := []string{"sub-chung", "sub-chung"}
+	reqs := Schedule(kichBanAuthThu, 300, 1000, 2, subs)
+	kiemKhongVuotNhip(t, reqs, subs)
+
+	// Cùng tham số nhưng mỗi người một sub: 150 request mỗi (sub, path), chỉ
+	// 50 request cuối của mỗi sub phải lùi sang cửa sổ sau.
+	rieng := []string{"sub-0", "sub-1"}
+	reqs = Schedule(kichBanAuthThu, 300, 1000, 2, rieng)
+	kiemKhongVuotNhip(t, reqs, rieng)
+	lui := 0
+	for _, r := range reqs {
+		if r.At >= rateLimitWindow {
+			lui++
+		}
+	}
+	if lui != 100 {
+		t.Errorf("sub riêng: %d request bị lùi quá 60s, muốn 100 (50 mỗi sub)", lui)
+	}
+}
+
+// ScheduledRequest mang chỉ số người dùng ảo (Nguoi) khớp với IP: main.go
+// dùng Nguoi để lấy đúng phiên đăng nhập của người đó.
+func TestSchedule_NguoiKhopIP(t *testing.T) {
+	for i, r := range Schedule(kichBanAuthThu, 50, 10, 7, []string{"a", "b", "c", "d", "e", "f", "g"}) {
+		if r.Nguoi != i%7 || r.IP != ipForIndex(r.Nguoi) {
+			t.Fatalf("request %d: Nguoi=%d IP=%s, muốn Nguoi=%d IP=%s", i, r.Nguoi, r.IP, i%7, ipForIndex(i%7))
+		}
+	}
+}
+
+// Biến thể Auth mà người dùng ảo chưa có sub (subs thiếu hoặc rỗng) thì đếm
+// theo IP: request đó đi không token, server trả 401 và không ZADD, nên đếm
+// theo IP là chặt hơn mức cần, không bao giờ lỏng hơn.
+func TestSchedule_BienTheAuth_ThieuSubThiTheoIP(t *testing.T) {
+	a := Schedule(kichBanAuthThu, 250, 1000, 1, nil)
+	b := Schedule(kichBanAuthThu, 250, 1000, 1, []string{""})
+	if !reflect.DeepEqual(a, b) {
+		t.Fatal("subs nil và subs rỗng phải cho cùng lịch")
+	}
+	lui := 0
+	for _, r := range a {
+		if r.At >= rateLimitWindow {
+			lui++
+		}
+	}
+	if lui != 150 {
+		t.Errorf("%d request bị lùi quá 60s, muốn 150 (một IP, một path, ngưỡng 100)", lui)
 	}
 }

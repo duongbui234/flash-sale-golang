@@ -16,9 +16,11 @@ const (
 )
 
 // ScheduledRequest là một request đã có đủ thời điểm bắn (tương đối kể từ
-// lúc trafficgen bắt đầu chạy) và người dùng ảo (XFF) phụ trách nó.
+// lúc trafficgen bắt đầu chạy) và người dùng ảo phụ trách nó: Nguoi là chỉ số
+// (0-based) của người đó, IP là XFF cố định của họ (= ipForIndex(Nguoi)).
 type ScheduledRequest struct {
 	At      time.Duration
+	Nguoi   int
 	IP      string
 	Variant Variant
 }
@@ -35,17 +37,32 @@ func ipForIndex(idx int) string {
 }
 
 // rateKey là khoá dùng để đếm nhịp trong Schedule — khớp CHÍNH XÁC key rate
-// limit phía server cho traffic ẩn danh (spec §7.3): theo IP (route public
-// nên subject luôn là ClientIP, không có user) và path KHÔNG kèm query.
+// limit phía server (spec §7.3, KS1b mảng golden JWT §1.6 ý 6, đã probe):
+// `rate_limit:<subject>:<path thô>`, path KHÔNG kèm query, HEAD chung key với
+// GET, dấu "/" cuối là key riêng. Subject là userId (= sub của access token)
+// ở route JWT, là IP ở route public — kể cả khi request public có kèm token.
 type rateKey struct {
-	ip   string
-	path string
+	subject string
+	path    string
 }
 
-// Schedule là hàm THUẦN nhận (scenario, n, rps, ips) và trả danh sách request
-// có thời điểm tương đối — không đọc đồng hồ hệ thống hay trạng thái ngoài,
-// nên cùng tham số luôn ra cùng kết quả (HOP-DONG task 18: "hàm thuần...
-// nhờ vậy unit test kiểm được").
+// subjectCua trả subject rate limit của một request: sub của người dùng ảo
+// nếu biến thể mang token (Auth) và người đó có sub, ngược lại là IP. Người
+// dùng ảo chưa có sub thì request đi không token ⇒ 401, server không ZADD;
+// đếm theo IP khi đó chỉ chặt hơn mức cần.
+func subjectCua(v Variant, nguoi int, ip string, subs []string) string {
+	if v.Auth && nguoi < len(subs) && subs[nguoi] != "" {
+		return subs[nguoi]
+	}
+	return ip
+}
+
+// Schedule là hàm THUẦN nhận (scenario, n, rps, ips, subs) và trả danh sách
+// request có thời điểm tương đối — không đọc đồng hồ hệ thống hay trạng thái
+// ngoài, nên cùng tham số luôn ra cùng kết quả (HOP-DONG task 18: "hàm
+// thuần... nhờ vậy unit test kiểm được"). subs[i] là sub (userId) trong access
+// token của người dùng ảo i, do main.go login xong mới truyền vào; nil với
+// kịch bản không có biến thể Auth.
 //
 // Thuật toán:
 //  1. Request thứ i (0-based) được giao tuần tự cho người dùng ảo i%ips và
@@ -54,15 +71,16 @@ type rateKey struct {
 //  2. Thời điểm "mong muốn" (chưa chỉnh) là i/rps giây — dàn đều đúng -rps
 //     yêu cầu.
 //  3. Thời điểm THẬT được chỉnh, chỉ khi cần, bằng scheduleSafe: một
-//     sliding-window log riêng cho từng khoá (IP, path), CÙNG THUẬT TOÁN với
+//     sliding-window log riêng cho từng khoá (subject, path) — xem rateKey;
+//     hai người dùng ảo chung một tài khoản thì chung khoá —, CÙNG THUẬT TOÁN với
 //     internal/platform/ratelimit thật (ZREMRANGEBYSCORE + đếm trước khi
 //     thêm, spec §7.3) — chỉ khác là ở đây một vi phạm được SỬA bằng cách
 //     lùi thời điểm tới ngay sau khi request cũ nhất trong cửa sổ hết hạn,
-//     thay vì bị từ chối (429). Nhờ bước này bất biến "không cặp (IP, path)
-//     nào vượt rateLimitMax trong rateLimitWindow" ĐÚNG LUÔN — kể cả khi
+//     thay vì bị từ chối (429). Nhờ bước này bất biến "không cặp (subject,
+//     path) nào vượt rateLimitMax trong rateLimitWindow" ĐÚNG LUÔN — kể cả khi
 //     người gọi chọn -ips quá nhỏ so với -rps, không chỉ đúng với các bộ
 //     tham số "hợp lý" như ví dụ runbook (spec §10.3).
-func Schedule(scenario Scenario, n, rps, ips int) []ScheduledRequest {
+func Schedule(scenario Scenario, n, rps, ips int, subs []string) []ScheduledRequest {
 	if n <= 0 || len(scenario.Variants) == 0 {
 		return nil
 	}
@@ -80,19 +98,20 @@ func Schedule(scenario Scenario, n, rps, ips int) []ScheduledRequest {
 
 	for i := 0; i < n; i++ {
 		v := scenario.Variants[i%len(scenario.Variants)]
-		ip := ipForIndex(i % ips)
+		nguoi := i % ips
+		ip := ipForIndex(nguoi)
 		want := time.Duration(float64(i) / float64(rps) * float64(time.Second))
 
-		key := rateKey{ip: ip, path: v.PathKey()}
+		key := rateKey{subject: subjectCua(v, nguoi, ip, subs), path: v.PathKey()}
 		at := scheduleSafe(history[key], want)
 		history[key] = append(history[key], at)
 
-		out[i] = ScheduledRequest{At: at, IP: ip, Variant: v}
+		out[i] = ScheduledRequest{At: at, Nguoi: nguoi, IP: ip, Variant: v}
 	}
 	return out
 }
 
-// scheduleSafe trả thời điểm THẬT cho một request mới của một khoá (IP,
+// scheduleSafe trả thời điểm THẬT cho một request mới của một khoá (subject,
 // path), cho trước lịch sử các thời điểm ĐÃ GIAO trước đó của CHÍNH khoá đó
 // (không giảm, xem bất biến bên dưới) và thời điểm mong muốn "want".
 //
