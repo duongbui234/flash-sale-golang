@@ -6,6 +6,50 @@ Cột số liệu chép từ `go run ./test/shadow/report -since <mốc phiên> 
 
 Rollback: revert đúng dòng `routes.yaml`, rồi `kill -HUP <pid shadowproxy>`, rồi thêm một dòng mới ở đây với Mode `go → nest` và lý do.
 
+## Route khai `volatile` (đầu tiên: detail, lát 1b.2)
+
+`diff_volatile` không làm trượt ngưỡng (S12: field hay đổi thì không đọc lại Nest). Vì vậy đây cũng là chỗ một lỗi thật của Go dễ lọt nhất. PR cắt một route có `volatile` trong `routes.yaml` làm thêm bốn việc:
+
+1. Chạy report của phiên đạt ngưỡng kèm `-mau-volatile 10`. Dán **nguyên** mục `### diff_volatile mẫu (n/m dòng)` vào PR, kể cả khi nó chỉ có dòng `(không có dòng diff_volatile nào)`.
+2. **Xem tay từng dòng mẫu trước khi dán**, và ghi trong PR ai đã xem. Mỗi dòng mẫu có dạng `<rule>` `<uri>` `<correlationId>`: `<đường>: nest=<giá trị> go=<giá trị>`. Một dòng đạt khi:
+   - mọi đường nằm trong danh sách `volatile` của rule (bảng `đường volatile | số lần` in đường đã chuẩn hoá `[*]`). Differ đã ép điều này bằng máy; xem tay là để thấy **giá trị**;
+   - giá trị hợp với một lần ghi xen giữa hai lượt đọc. Proxy gọi Nest xong mới mirror, nên leg Go đọc **sau**: `updatedAt`/`viewedAt` của Go không sớm hơn của Nest, tồn kho và số đã bán lệch đúng chiều của một lần đặt, nhả hay bán;
+   - cùng một `uri` không lệch lặp lại với cùng một kiểu sai ở nhiều dòng. Lệch lặp lại là lỗi tất định của Go (đọc sai cột, sai múi giờ, sai làm tròn), không phải dữ liệu đổi. Tra log hai phía theo `correlationId`, **sửa Go** (test đỏ trước), chạy lại phiên với mốc mới. Không thêm đường vào `volatile` để cho qua.
+3. Ghi số `diff_volatile` vào cột cùng tên. Ghi vào "Ghi chú" đường volatile gặp nhiều nhất kèm số lần.
+4. `diff_volatile = 0` là kết quả mạnh nhất, không phải thiếu bằng chứng: mọi field `volatile` cũng khớp **theo giá trị** ở mọi cặp. Vẫn dán mục mẫu rỗng, để PR cho thấy report đã chạy với `-mau-volatile`.
+
+Thêm hay bớt một đường `volatile` là sửa spec (detail: spec SP1 §11.B), không phải việc của PR cắt route. `skus` của detail so **đúng thứ tự** (S6): một `UPDATE catalog.product_skus` xen giữa hai lượt đọc làm đổi thứ tự mảng và ra `diff` thường. Xem tay cặp đó; không khai `unordered` để cho qua.
+
+## Route cần đăng nhập (đầu tiên: detail, lát 1b.2)
+
+Phiên shadow của route JWT đăng nhập thật vào NestJS (spec SP1 §11.2). Trước phiên:
+
+- Nạp env (`set -a && . ./.env && set +a`). trafficgen đọc mật khẩu từ `SEED_USER_PASSWORD`, mặc định `SMOKE_USER_PASSWORD`; thiếu thì exit 2 trước khi gửi request nào. **Không bao giờ đăng nhập bằng `SMOKE_USER`** để bắn traffic hay chụp golden.
+- Sinh lại file `-data` ngay trước phiên: `./scripts/trafficgen-data.sh > <file>`, stderr phải có `detail=300id/300slug`. `catalog.product_view` rỗng thì trafficgen từ chối kịch bản `products-detail`; khi đó chạy `scripts/rebuild-product-view.sh` trước.
+- trafficgen dùng dải `user_049901…user_049920@flashsale.com`. NestJS giữ tối đa 5 phiên mỗi user, nên trafficgen từ chối `-ips` lớn hơn `5 × -account-count`.
+- Sau phiên, kiểm dải tài khoản không còn phiên nào (chỉ đọc; Redis dev không đặt mật khẩu):
+
+  ```bash
+  for id in $(docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' flashsale_postgres \
+      psql -X -q -At -U root -d flashsale -c "SELECT id FROM iam.users WHERE email BETWEEN 'user_049901@flashsale.com' AND 'user_049920@flashsale.com' ORDER BY email"); do
+    docker exec flashsale_redis redis-cli ZCARD "user_sessions:$id"
+  done | sort | uniq -c
+  ```
+
+  Phải ra đúng một dòng `20 0`. Khác đi là trafficgen đã bỏ lại phiên (sống 7 ngày): tìm nguyên nhân trước khi chạy phiên kế.
+
+Tác dụng phụ **đã đo** trên dev (phiên shadow thử mốc `2026-09-20T17:09:08Z`, chụp golden và rebuild cùng ngày; đo bằng SELECT chỉ đọc trên `platform.audit_logs` và `ZCARD user_sessions:<id>`):
+
+| Việc | Login | Dòng `platform.audit_logs` | Phiên còn lại |
+|---|---:|---:|---:|
+| `trafficgen -route products-detail -n 300 -rps 2 -ips 20` | 18 tài khoản, mỗi tài khoản một lần (người dùng ảo 13 `khong-token` và 19 `ff` không cần token) | 36 = 18 `user.login.success` + 18 `user.logout`; `ip_address` là `X-Forwarded-For` riêng của từng người dùng ảo | 0 |
+| `CHI_MUC=products-detail scripts/capture-golden.sh` | 1 (`user_049900`) | 2 | 0 |
+| `scripts/rebuild-product-view.sh` | 1 (admin seed) | 2 | 0 của script; phiên có sẵn của người khác giữ nguyên |
+
+Mỗi login của script sinh **hai** dòng audit, không phải một: `user.login.success` lúc login và `user.logout` lúc logout. Mỗi GET detail có token còn tạo ở Redis một key `rate_limit:<userId>:<path thô>` sống khoảng 61 giây (KS1b, mảng detail §9). Bản mirror sang Go không ghi gì vào Redis hay DB: `authn` chỉ đọc phiên, `ratelimit` return sớm khi có dấu mirror (spec SP1 §4.4). Login, refresh và logout là `POST`, rơi vào rule `*` mode `nest`, nên không bao giờ bị mirror.
+
+## Bảng
+
 | Ngày | Route | Mode | match | diff | diff_volatile | skip | go_error | PR | Ghi chú |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-09-19 | `GET /api/v1/categories/tree` | shadow → go | 300 | 0 | 0 | 0 | 0 | #5 | Phiên shadow MOC `2026-09-19T09:36:29Z` trên HEAD `42235ad` (PR #4): trafficgen 300 request (GET, `/` cuối, `?x=1`, HEAD, Bearer rác, `If-None-Match`), 20 IP; `report -require … -min 200` exit 0. 6 golden NestJS thật khớp trong CI. |
