@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -33,10 +34,51 @@ func docCaNode(t testing.TB) []caNode {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("testdata hỏng: %v", err)
 	}
-	if len(doc.Ca) == 0 {
-		t.Fatal("testdata không có ca nào")
+	// SỐ ca của probe khi chốt hợp đồng 1b.2: 73 + 31 + 40 = 144 (M17). testdata do
+	// Node sinh và CI không chạy lại Node, nên một lần `--ghi` rớt ca (sửa probe,
+	// hay tool ghi file giải mã escape) phải làm test đỏ chứ không âm thầm yếu đi.
+	if len(doc.Ca) < soCaToiThieu {
+		t.Fatalf("testdata có %d ca, hợp đồng 1b.2 đòi ít nhất %d (chạy node scripts/probe/p-jsjson.mjs --ghi)",
+			len(doc.Ca), soCaToiThieu)
 	}
 	return doc.Ca
+}
+
+// soCaToiThieu và caBatBuoc là ràng buộc tối thiểu của testdata.
+const soCaToiThieu = 144
+
+// caBatBuoc: các ca mà hợp đồng 1b.2 dựa vào — không được biến mất khỏi
+// testdata dù số ca tổng vẫn đủ. Thiếu một ca ở đây là mất một luật cụ thể
+// của JSON.stringify(JSON.parse(…)).
+var caBatBuoc = []string{
+	"key-so-nguyen-len-truoc",          // key "10" lên trước key chữ
+	"key-so-nguyen-tang-dan",           // key "2" xếp theo SỐ, không theo byte
+	"key-01-khong-phai-chi-so",         // "01" giữ thứ tự xuất hiện
+	"key-am-khong-phai-chi-so",         // "-1" giữ thứ tự xuất hiện
+	"key-4294967294-la-chi-so",         // 2^32−2 là chỉ số mảng cuối cùng
+	"key-4294967295-khong-phai-chi-so", // 2^32−1 thì không
+	"key-trung-gia-tri-sau-thang",      // key trùng: giá trị sau thắng, vị trí đầu
+	"seed-sp1b-305",                    // đúng jsonb của seed 1b.2 (key "10000")
+	"so-1.0",                           // 1.0 ⇒ 1
+	"so-1e21",                          // ngưỡng sang dạng mũ
+	"so-1e-7",                          // ngưỡng dưới
+	"so-am-0",                          // -0 ⇒ 0
+	"so-tran-duong",                    // tràn double ⇒ null
+	"chuoi-u2028-u2029-escape",         // U+2028/2029 KHÔNG bị escape lại
+	"chuoi-u2028-u2029-tho",
+}
+
+// M17: docCaNode chỉ đếm ca; ca bắt buộc của hợp đồng phải có MẶT theo tên.
+func TestTestdata_DuCaBatBuoc(t *testing.T) {
+	co := map[string]bool{}
+	for _, ca := range docCaNode(t) {
+		co[ca.Ten] = true
+	}
+	for _, ten := range caBatBuoc {
+		if !co[ten] {
+			t.Errorf("testdata thiếu ca bắt buộc %q (chạy node scripts/probe/p-jsjson.mjs --ghi)", ten)
+		}
+	}
 }
 
 // Bảng chính: mọi ca của probe phải ra ĐÚNG BYTE như Node (spec SP1 §11.B
@@ -103,8 +145,13 @@ func TestNormalize_UTF8Hong_Loi(t *testing.T) {
 }
 
 // Lồng quá sâu trả lỗi thay vì tràn stack (Go tăng stack tới 1 GB rồi chết cả
-// tiến trình). V8 ném RangeError ở cùng cỡ độ sâu ⇒ cả hai bên đều 500. Đúng
-// ngưỡng thì vẫn chạy.
+// tiến trình). Đúng ngưỡng thì vẫn chạy.
+//
+// Số đo thật (T2(a) của review cuối, Node v24.15.0): JSON.parse qua được mọi
+// độ sâu đã thử; JSON.stringify mới ném RangeError, từ khoảng 4500 tầng. PG
+// dev nhận jsonb lồng ≥ 6000 tầng. Nên ở dải khoảng 4500…10000 tầng Nest trả
+// 500 còn Go trả 200 — ID-013. Dải đó chỉ tới được bằng SQL tay (ghi qua API
+// thì Prisma cũng phải JSON.stringify), nên không đổi DoSauToiDa ở lát này.
 func TestNormalize_LongQuaSau_Loi(t *testing.T) {
 	vua := strings.Repeat("[", DoSauToiDa) + strings.Repeat("]", DoSauToiDa)
 	if got, err := Normalize([]byte(vua)); err != nil || string(got) != vua {
@@ -117,6 +164,52 @@ func TestNormalize_LongQuaSau_Loi(t *testing.T) {
 	quaObj := strings.Repeat(`{"a":`, DoSauToiDa+1) + "1" + strings.Repeat("}", DoSauToiDa+1)
 	if _, err := Normalize([]byte(quaObj)); err == nil {
 		t.Errorf("object lồng %d tầng: muốn lỗi", DoSauToiDa+1)
+	}
+}
+
+// Trần chi phí (M7). Chi phí của Normalize phải TUYẾN TÍNH theo kích thước
+// đầu vào, kể cả khi MỌI tầng object đều cần xếp lại key (key chỉ số
+// mảng hoặc key trùng). Bản đầu tiên dựng LẠI toàn bộ đoạn output của object
+// mỗi lần xếp, nên object lồng nhau tốn O(độ sâu × kích thước): hai mẫu dưới
+// đây (60 KB) cấp phát 162 MB và 324 MB — 2710× và 5410× đầu vào, hàng trăm ms
+// CPU cho MỘT giá trị. service.Detail gọi Normalize cho sku_attributes của view
+// và cho TỪNG sku, nên một sản phẩm 50 SKU như vậy đủ làm một GET detail tốn
+// hàng giây CPU.
+//
+// Trần 16× là mức rộng rãi cho cách ghi MỖI BYTE ĐÚNG MỘT LẦN: bộ đệm out, bộ
+// đệm ghép cuối và ba mảng ghi chú thành viên đều tuyến tính theo đầu vào.
+// Đo bằng runtime.MemStats.TotalAlloc: cộng dồn, không phụ thuộc GC.
+func TestNormalize_TranCapPhatTheoDoSau(t *testing.T) {
+	for _, ca := range []struct{ ten, vao, ra string }{
+		// Mỗi tầng có key chỉ số đứng SAU key chữ ⇒ tầng nào cũng phải xếp lại.
+		{"hai-key-moi-tang-deu-xep-lai",
+			strings.Repeat(`{"b":0,"1":`, 5000) + "0" + strings.Repeat("}", 5000),
+			strings.Repeat(`{"1":`, 5000) + "0" + strings.Repeat(`,"b":0}`, 5000)},
+		// Mỗi tầng chỉ một key chỉ số ⇒ thứ tự đã đúng, không phải dựng lại gì.
+		{"mot-key-chi-so-moi-tang",
+			strings.Repeat(`{"1":`, 9999) + "0" + strings.Repeat("}", 9999),
+			strings.Repeat(`{"1":`, 9999) + "0" + strings.Repeat("}", 9999)},
+	} {
+		t.Run(ca.ten, func(t *testing.T) {
+			raw := []byte(ca.vao)
+			if got, err := Normalize(raw); err != nil || string(got) != ca.ra {
+				t.Fatalf("Normalize: err=%v, ra %d byte; muốn %d byte đúng văn", err, len(got), len(ca.ra))
+			}
+			var truoc, sau runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&truoc)
+			got, err := Normalize(raw)
+			runtime.ReadMemStats(&sau)
+			runtime.KeepAlive(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			capPhat, tran := sau.TotalAlloc-truoc.TotalAlloc, uint64(16*len(raw))
+			if capPhat > tran {
+				t.Errorf("vào %d byte, cấp phát %d byte (%.1f×); trần %d byte (16×)",
+					len(raw), capPhat, float64(capPhat)/float64(len(raw)), tran)
+			}
+		})
 	}
 }
 
