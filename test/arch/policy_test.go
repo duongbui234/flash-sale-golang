@@ -128,6 +128,9 @@ const (
 	relHealth      = "internal/health"
 	relProxy       = "internal/proxy"
 	relTest        = "test"
+	relTestAuth    = "test/testauth"
+	relCmd         = "cmd"
+	relInternal    = "internal"
 	relShadowProxy = "cmd/shadowproxy"
 
 	// relPlatformPG là wrapper pool Postgres của module. Handler không được
