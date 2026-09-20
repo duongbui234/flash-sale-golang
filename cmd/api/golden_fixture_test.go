@@ -17,6 +17,13 @@
 // proxy.Table.Match (TestGoldenFixture_MoiRuleShadowGoCoGolden) — đưa route
 // sang shadow/go mà chưa chụp golden là đỏ.
 //
+// Golden có `auth` (spec SP1 §11.6): token thật KHÔNG nằm trong golden. Replay
+// tự ký một access token bằng JWT_SECRET của môi trường test và SET tạm
+// session:<sid> trong Redis (taoPhienGolden, test/testauth), rồi dọn key phiên
+// và key rate limit. Chốt mở rộng (chạy cả ở -short): golden kèm fixture trỏ
+// vào route ngoài publicRoutes, status ngoài {400, 401}, bắt buộc khai `auth`
+// (TestGoldenFixture_RouteCanTokenPhaiKhaiAuth).
+//
 // test/contract bỏ qua các golden này TƯỜNG MINH (golden_replay_test.go):
 // GO_UPSTREAM đang chạy đọc DB dev, không phải fixture.
 package main
@@ -24,11 +31,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,11 +47,20 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/internal/proxy"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/testauth"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
 
@@ -349,6 +368,112 @@ func replayQuaServer(t *testing.T, srv *httptest.Server, r golden.Request) (*htt
 	return resp, raw
 }
 
+// phienGolden: danh tính TẠM mà replay dựng cho một golden có `auth`.
+type phienGolden struct {
+	Request golden.Request // bản sao request golden, headers thêm Authorization
+	Sub     string         // userId giả (UUID mới): subject rate limit của route Protected()
+	SID     string         // "go-golden-sid-<hex>": không thể trùng sid thật của Nest (UUID)
+}
+
+// taoPhienGolden dựng thứ mà capture có nhờ login thật, nhưng KHÔNG login (spec
+// SP1 §11.6): SET session:<sid> (EX 5 phút) đúng dạng Nest ghi, ký HS256 {sub,
+// role:"USER", sid, tokenType:"access", iat, exp: now+300} bằng secret của môi
+// trường test, rồi gắn header theo r.Auth ("golden" → "Bearer <tok>",
+// "golden-thua" → "Bearer <tok> thua"). Khi test xong, xoá key phiên và key
+// rate limit rate_limit:<sub>:<path> — route Protected() giới hạn theo userId,
+// nên ipRieng (dọn theo IP) không dọn được key này. path là EscapedPath của
+// request, đúng chuỗi Limiter dùng làm key. Không sửa r.Headers của bên gọi.
+func taoPhienGolden(t *testing.T, secret string, rdb *goredis.Client, r golden.Request, path string) phienGolden {
+	t.Helper()
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	p := phienGolden{Request: r, Sub: uuid.NewString(), SID: "go-golden-sid-" + hex.EncodeToString(b)}
+	now := clock.NowUTC()
+	if err := testauth.SeedSession(context.Background(), rdb, p.SID, p.Sub, "USER", now, 5*time.Minute); err != nil {
+		t.Fatalf("SET phiên tạm cho golden %q: %v", r.ID, err)
+	}
+	t.Cleanup(func() {
+		_ = rdb.Del(context.Background(), appredis.Keys.Session(p.SID), appredis.Keys.RateLimit(p.Sub, path)).Err()
+	})
+	tok, err := testauth.MintAccess(secret, p.Sub, "USER", p.SID, now, 300*time.Second)
+	if err != nil {
+		t.Fatalf("ký token cho golden %q: %v", r.ID, err)
+	}
+	authz, err := r.Authorization(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Request.Headers = maps.Clone(r.Headers)
+	if p.Request.Headers == nil {
+		p.Request.Headers = map[string]string{}
+	}
+	p.Request.Headers["Authorization"] = authz
+	return p
+}
+
+// routeCuaGolden trả "METHOD pattern" — cùng dạng khoá với publicRoutes — của
+// route chi mà request golden rơi vào, "" nếu không route nào khớp. So route
+// đúng như buildMux: trên path THÔ (EscapedPath, bỏ query) đã cắt một "/" cuối
+// (middleware.RoutePath), và HEAD chạy handler GET (chimw.GetHead).
+func routeCuaGolden(routes chi.Routes, r golden.Request) (string, error) {
+	u, err := url.Parse(r.Path)
+	if err != nil {
+		return "", fmt.Errorf("golden %q: path %q không parse được: %v", r.ID, r.Path, err)
+	}
+	p := u.EscapedPath()
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = p[:len(p)-1]
+	}
+	method := r.Method
+	if method == "" || method == http.MethodHead {
+		method = http.MethodGet
+	}
+	pattern := routes.Find(chi.NewRouteContext(), method, p)
+	if pattern == "" {
+		return "", nil
+	}
+	return method + " " + pattern, nil
+}
+
+// goldenThieuAuth trả vi phạm của chốt mở rộng (spec SP1 §11.6): golden kèm
+// fixture, trỏ vào route KHÔNG thuộc public, có status ngoài {400, 401}, mà
+// không khai `auth`.
+//   - 401: chính là ca thiếu hay hỏng token, không được gắn token.
+//   - 400: ruling khi soạn plan 1b.2 — spec ghi "khác 401", nhưng DoD §11.B đòi
+//     golden "%FF → 400 TRƯỚC auth", tức không token; DecodeSegments trả 400
+//     trước mọi guard nên token không đổi được kết quả.
+//   - Không route nào khớp: 404 của router, không qua guard nào.
+//
+// Golden không kèm fixture không bị ràng: chúng không được replay ở đây.
+func goldenThieuAuth(routes chi.Routes, public map[string]string, recs []golden.Record) []string {
+	var bad []string
+	for _, rec := range recs {
+		r := rec.Request
+		if len(r.Fixture) == 0 || r.Auth != "" ||
+			rec.Status == http.StatusBadRequest || rec.Status == http.StatusUnauthorized {
+			continue
+		}
+		key, err := routeCuaGolden(routes, r)
+		if err != nil {
+			bad = append(bad, err.Error())
+			continue
+		}
+		if key == "" {
+			continue
+		}
+		if _, ok := public[key]; ok {
+			continue
+		}
+		bad = append(bad, fmt.Sprintf(
+			"golden %q (%s %s → %d) trỏ vào route %q không thuộc publicRoutes mà không khai `auth` — "+
+				"replay sẽ gửi request không token; thêm `auth: golden` vào mục đó trong test/golden/requests.yaml rồi chụp lại",
+			r.ID, r.Method, r.Path, rec.Status, key))
+	}
+	return bad
+}
+
 func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 	// depsRedisThat trước: Skip khi -short, Fatal khi thiếu env.
 	d, rdb := depsRedisThat(t)
@@ -406,7 +531,13 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			resp, goBody := replayQuaServer(t, srv, rec.Request)
+			// Golden `auth`: token thật không nằm trong golden, replay tự ký và
+			// SET phiên tạm; key phiên + key rate limit (theo sub) tự dọn.
+			guiDi := rec.Request
+			if guiDi.Auth != "" {
+				guiDi = taoPhienGolden(t, d.Cfg.JWTSecret, rdb, guiDi, u.EscapedPath()).Request
+			}
+			resp, goBody := replayQuaServer(t, srv, guiDi)
 
 			muon, muonID := rec, id
 			if l, co := lechCoChuY[id]; co {
@@ -443,5 +574,131 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 			}
 			soSanhHeaderGolden(t, muon, resp.Header)
 		})
+	}
+}
+
+// Chốt mở rộng (spec SP1 §11.6), chạy cả ở -short (chỉ đọc file + dựng mux):
+// golden kèm fixture trỏ vào route KHÔNG thuộc publicRoutes, có status ngoài
+// {400, 401}, bắt buộc khai `auth`. Thiếu thì replay gửi request không token
+// và nhận 401 — so với một golden 200 chụp bằng token thật là đỏ vì sai lý do;
+// tệ hơn, có người "sửa" bằng cách thêm route vào publicRoutes.
+func TestGoldenFixture_RouteCanTokenPhaiKhaiAuth(t *testing.T) {
+	ids, err := golden.IDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []golden.Record
+	for _, id := range ids {
+		rec, err := golden.Load(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, rec)
+	}
+	for _, v := range goldenThieuAuth(buildMux(testDeps()), publicRoutes, recs) {
+		t.Error(v)
+	}
+}
+
+// Luật trên phải có răng — chạy trên mux và golden TỔNG HỢP. Hiện chưa route
+// Protected() nào được mount (detail là route đầu tiên), nên test trên dữ liệu
+// thật đang xanh rỗng.
+func TestGoldenFixture_RouteCanTokenPhaiKhaiAuth_BatDuocGoldenThieuAuth(t *testing.T) {
+	ok := func(http.ResponseWriter, *http.Request) {}
+	mux := chi.NewRouter()
+	mux.Route("/api/v1", func(r chi.Router) {
+		r.Get("/mo/{id}", ok)
+		r.Get("/kin/{id}", ok)
+	})
+	public := map[string]string{"GET /api/v1/mo/{id}": "route @Public() tổng hợp"}
+	rec := func(id, method, path string, status int, auth string, fixture ...string) golden.Record {
+		return golden.Record{Status: status,
+			Request: golden.Request{ID: id, Method: method, Path: path, Auth: auth, Fixture: fixture}}
+	}
+	const fx = "catalog.shops"
+
+	tests := []struct {
+		name string
+		rec  golden.Record
+		want []string
+	}{
+		{"route public 200 không auth", rec("a", "GET", "/api/v1/mo/1", 200, "", fx), nil},
+		{"route kín 200 có auth", rec("a", "GET", "/api/v1/kin/1", 200, golden.AuthGolden, fx), nil},
+		{"route kín 404 có auth thừa", rec("a", "GET", "/api/v1/kin/1", 404, golden.AuthGoldenThua, fx), nil},
+		{"route kín 401 không auth: chính là ca thiếu token", rec("a", "GET", "/api/v1/kin/1", 401, "", fx), nil},
+		{"route kín 400 không auth: decode hỏng trước auth", rec("a", "GET", "/api/v1/kin/%FF", 400, "", fx), nil},
+		{"không route nào khớp: 404 của router, không qua guard", rec("a", "GET", "/api/v1/kin/1/2", 404, "", fx), nil},
+		{"golden không kèm fixture không bị ràng", rec("a", "GET", "/api/v1/kin/1", 200, ""), nil},
+
+		{"route kín 200 thiếu auth", rec("kin-200", "GET", "/api/v1/kin/1", 200, "", fx),
+			[]string{`golden "kin-200" (GET /api/v1/kin/1 → 200)`}},
+		{"route kín 404 thiếu auth", rec("kin-404", "GET", "/api/v1/kin/1", 404, "", fx),
+			[]string{`golden "kin-404"`}},
+		{"route kín 500 thiếu auth", rec("kin-500", "GET", "/api/v1/kin/%00", 500, "", fx),
+			[]string{`golden "kin-500"`}},
+		{"HEAD chạy handler GET", rec("kin-head", "HEAD", "/api/v1/kin/1", 200, "", fx),
+			[]string{`golden "kin-head"`}},
+		{"dấu / cuối và query vẫn là route đó", rec("kin-gach", "GET", "/api/v1/kin/1/?x=1", 200, "", fx),
+			[]string{`golden "kin-gach"`}},
+		{"path không parse được là vi phạm, không bị bỏ qua", rec("hong", "GET", "/api/v1/kin/%zz", 200, "", fx),
+			[]string{`golden "hong": path "/api/v1/kin/%zz"`}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assertViolations(t, goldenThieuAuth(mux, public, []golden.Record{tc.rec}), tc.want)
+		})
+	}
+}
+
+// taoPhienGolden là thứ replay dựa vào cho golden `auth`: token tự ký + phiên
+// tạm phải qua được guards(d).Protected() THẬT (Verifier + Limiter trên Redis
+// thật) với cả hai kiểu header, subject rate limit là sub (không phải IP), và
+// khi test con kết thúc thì key phiên lẫn key rate limit đều đã bị xoá.
+func TestGoldenFixture_AuthGolden_QuaProtectedVaDonKey(t *testing.T) {
+	d, rdb := depsRedisThat(t)
+	ctx := context.Background()
+	const path = "/api/v1/golden-auth-thu/x"
+
+	h := guards(d).Protected()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, _ := authn.UserFrom(r.Context())
+		_ = json.NewEncoder(w).Encode(u)
+	}))
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	for _, auth := range []string{golden.AuthGolden, golden.AuthGoldenThua} {
+		var keys []string
+		t.Run(auth, func(t *testing.T) {
+			goc := golden.Request{ID: "thu", Method: http.MethodGet, Path: path, Auth: auth,
+				Headers: map[string]string{"X-Thu": "1"}}
+			p := taoPhienGolden(t, d.Cfg.JWTSecret, rdb, goc, path)
+			if len(goc.Headers) != 1 {
+				t.Fatalf("taoPhienGolden sửa headers của request gốc: %v", goc.Headers)
+			}
+			if !strings.HasPrefix(p.SID, "go-golden-sid-") {
+				t.Errorf("sid = %q, muốn tiền tố go-golden-sid- (không thể trùng sid UUID của Nest)", p.SID)
+			}
+			resp, body := replayQuaServer(t, srv, p.Request)
+			var u authn.User
+			if err := json.Unmarshal(body, &u); err != nil || resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, body = %s (%v); muốn 200 và user", resp.StatusCode, body, err)
+			}
+			if u.ID != p.Sub || u.SID != p.SID || u.Role != "USER" {
+				t.Errorf("handler thấy user %+v, muốn ID=%s SID=%s Role=USER", u, p.Sub, p.SID)
+			}
+			keys = []string{appredis.Keys.Session(p.SID), appredis.Keys.RateLimit(p.Sub, path)}
+			if n := rdb.Exists(ctx, keys...).Val(); n != 2 {
+				t.Errorf("đang chạy: %d/2 key tồn tại (%v) — subject rate limit phải là sub của token", n, keys)
+			}
+		})
+		if n := rdb.Exists(ctx, keys...).Val(); len(keys) != 2 || n != 0 {
+			t.Errorf("%s: sau test con còn %d key trong %v — t.Cleanup của taoPhienGolden phải xoá cả hai", auth, n, keys)
+		}
+	}
+
+	// Đối chứng: cùng request mà không qua taoPhienGolden thì 401.
+	resp, _ := replayQuaServer(t, srv, golden.Request{ID: "thu", Method: http.MethodGet, Path: path})
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("không token: status = %d, muốn 401", resp.StatusCode)
 	}
 }

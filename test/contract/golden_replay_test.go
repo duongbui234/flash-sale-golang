@@ -104,6 +104,15 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 					"thêm nó vào danh sách KÈM LÝ DO thay vì để test dựng một request sai",
 					id, rec.Request.Special)
 			}
+			// Golden `auth` (spec SP1 §11.6) không mang token: test này không có
+			// JWT_SECRET và Redis của GO_UPSTREAM để tự ký và SET phiên như
+			// cmd/api/golden_fixture_test.go làm. Gửi không token rồi so với một
+			// golden 200 là đỏ vì sai lý do, nên kêu to.
+			if rec.Request.Auth != "" {
+				t.Fatalf("golden %q khai auth %q nhưng không kèm fixture — chỉ cmd/api/golden_fixture_test.go "+
+					"replay được golden cần token (tự ký + phiên tạm); thêm `fixture` cho mục đó, "+
+					"hoặc thêm nó vào notServedYet KÈM LÝ DO", id, rec.Request.Auth)
+			}
 			daReplay++
 			replay(t, client, goUp, rec)
 		})
