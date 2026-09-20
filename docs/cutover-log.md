@@ -31,6 +31,7 @@ Phiên shadow của route JWT đăng nhập thật vào NestJS (spec SP1 §11.2)
 - Nạp env (`set -a && . ./.env && set +a`). trafficgen đọc mật khẩu từ `SEED_USER_PASSWORD`, mặc định `SMOKE_USER_PASSWORD`; thiếu thì exit 2 trước khi gửi request nào. **Không bao giờ đăng nhập bằng `SMOKE_USER`** để bắn traffic hay chụp golden.
 - Sinh lại file `-data` ngay trước phiên: `./scripts/trafficgen-data.sh > <file>`, stderr phải có `detail=300id/300slug`. `catalog.product_view` rỗng thì trafficgen từ chối kịch bản `products-detail`; khi đó chạy `scripts/rebuild-product-view.sh` trước.
 - trafficgen dùng dải `user_049901…user_049920@flashsale.com`. NestJS giữ tối đa 5 phiên mỗi user, nên trafficgen từ chối `-ips` lớn hơn `5 × -account-count`.
+- Cuối lượt trafficgen luôn in `trafficgen: refresh <n> lần, logout <d>/<t>`; `d < t` là lỗi và làm lượt thoát khác 0. Nếu có thêm dòng `trafficgen: cảnh báo khi logout: …` thì **mọi phiên đã đóng** (`d = t`, lượt vẫn thoát 0) nhưng có sự cố dọc đường — ví dụ refresh trả 5xx trước lúc logout. Ghi dòng đó vào PR; phép kiểm `20 0` dưới đây vẫn phải đúng.
 - Sau phiên, kiểm dải tài khoản không còn phiên nào (chỉ đọc; Redis dev không đặt mật khẩu):
 
   ```bash
