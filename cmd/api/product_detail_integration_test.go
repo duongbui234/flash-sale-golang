@@ -90,13 +90,13 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 		`INSERT INTO catalog.product_attributes (id, product_id, name, "position") VALUES ('` + attr + `', '` + sp + `', 'Size', 0)`,
 		`INSERT INTO catalog.attribute_values (id, attribute_id, value, "position") VALUES ('` + val + `', '` + attr + `', 'M', 0)`,
 		`INSERT INTO catalog.product_skus (id, product_id, sku, price, original_price, attributes, status, sold_count)
-			VALUES ('` + sku + `', '` + sp + `', 'RT-1', 199000.0000, 250000.5000, '{"Size": "M", "10": "x", "he_so": 1.0}', 1, 3)`,
+			VALUES ('` + sku + `', '` + sp + `', 'RT-1', 199000.0000, 250000.5000, '{"Size": "M", "10000": "x", "he_so": 1.0}', 1, 3)`,
 		`INSERT INTO catalog.inventories (id, sku_id, total_stock, reserved_stock, created_at, updated_at)
 			VALUES ('` + inv + `', '` + sku + `', 20, 1, '2026-09-19 09:00:00', '2026-09-19 09:00:01.5')`,
 		`INSERT INTO catalog.product_view (id, name, status, deleted, shop_id, shop_name, min_price, max_price, total_stock,
 			sku_count, slug, sku_attributes, created_at, updated_at, viewed_at)
 			VALUES ('` + sp + `', 'Áo <b>&</b> thun', 1, 0, '` + shop + `', 'Shop detail', 199000.0000, 199000.0000, 19, 1,
-			'` + slug + `', '{"Size": ["M"], "10": ["x"]}', '2026-09-19 09:00:00', '2026-09-19 09:00:00', '2026-09-19 09:00:02.6')`,
+			'` + slug + `', '{"Size": ["M"], "10000": ["x"]}', '2026-09-19 09:00:00', '2026-09-19 09:00:00', '2026-09-19 09:00:02.6')`,
 	} {
 		if _, err := pool.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", strings.Join(strings.Fields(q), " "), err)
@@ -146,17 +146,20 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 	}
 
 	// Thân trên dây: json.Marshal của httpx escape <, >, & (ID-009); parse ra
-	// thì bằng Nest. jsonb đã qua jsjson: key "10" lên đầu, 1.0 thành 1.
+	// thì bằng Nest. jsonb đã qua jsjson: PG in key NGẮN trước nên
+	// sku_attributes vào ở dạng `{"Size": …, "10000": …}`; JS đẩy key chỉ số
+	// mảng lên đầu ⇒ "10000" đầu tiên, và 1.0 thành 1. Key "10" thì PG
+	// tự in trước "Size" nên không khoá được việc đi qua jsjson.Normalize.
 	const than200 = `{"success":true,"data":{"id":"` + sp + `","name":"Áo \u003cb\u003e\u0026\u003c/b\u003e thun","status":1,"deleted":0,` +
 		`"shopId":"` + shop + `","shopName":"Shop detail","categoryId":null,"minPrice":"199000","maxPrice":"199000",` +
 		`"totalStock":19,"skuCount":1,"avgRating":null,"reviewCount":0,"isFlashSale":false,"flashSalePrice":null,` +
 		`"flashSaleStock":null,"slug":"` + slug + `","description":null,"thumbnailUrl":null,"soldCount":0,` +
-		`"skuAttributes":{"10":["x"],"Size":["M"]},"categoryPath":[],"createdAt":"2026-09-19T09:00:00.000Z",` +
+		`"skuAttributes":{"10000":["x"],"Size":["M"]},"categoryPath":[],"createdAt":"2026-09-19T09:00:00.000Z",` +
 		`"updatedAt":"2026-09-19T09:00:00.000Z","viewedAt":"2026-09-19T09:00:02.600Z",` +
 		`"attributes":[{"id":"` + attr + `","productId":"` + sp + `","name":"Size","position":0,` +
 		`"values":[{"id":"` + val + `","attributeId":"` + attr + `","value":"M","position":0}]}],` +
 		`"skus":[{"id":"` + sku + `","productId":"` + sp + `","sku":"RT-1","price":"199000","originalPrice":"250000.5",` +
-		`"currencyCode":"VND","attributes":{"10":"x","Size":"M","he_so":1},"status":1,"soldCount":3,` +
+		`"currencyCode":"VND","attributes":{"10000":"x","Size":"M","he_so":1},"status":1,"soldCount":3,` +
 		`"inventory":{"id":"` + inv + `","skuId":"` + sku + `","totalStock":20,"reservedStock":1,"isFlashSale":false,` +
 		`"flashSaleStock":0,"flashSaleReserved":0,"flashSaleSold":0,"createdAt":"2026-09-19T09:00:00.000Z",` +
 		`"updatedAt":"2026-09-19T09:00:01.500Z"}}]},"msg":"Lấy thông tin sản phẩm thành công"}`

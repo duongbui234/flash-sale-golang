@@ -61,12 +61,18 @@ func chenSanPham(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, status, deleted
 
 // chenView chèn dòng catalog.product_view tối thiểu (bảng không có khoá ngoại;
 // search_vector là cột GENERATED nên không chèn).
+//
+// sku_attributes dùng key "10000" chứ không phải "10": jsonb của PG in key
+// NGẮN trước, nên "10" tự nó đã đứng trước "Size" và phép đẩy key chỉ số mảng
+// lên đầu của jsjson không bao giờ được thi hành. Với "10000" (5 byte) PG in
+// `{"Size": …, "10000": …}` còn JS trả `{"10000":…,"Size":…}` — chênh lệch đó
+// là răng của jsjson.Normalize ở tầng store.
 func chenView(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, slug string, status, deleted int32) {
 	t.Helper()
 	chay(t, pool, `INSERT INTO catalog.product_view
 		(id, name, status, deleted, shop_id, shop_name, min_price, slug, sku_attributes, created_at, updated_at, viewed_at)
 		VALUES ($1, 'Sản phẩm detail', $2, $3, $4, 'Shop detail', 199000.0000, $5,
-		 '{"Size": ["M"], "10": ["x"]}', '2026-09-19 09:00:00', '2026-09-19 09:00:00', '2026-09-19 09:00:00.5')`,
+		 '{"Size": ["M"], "10000": ["x"]}', '2026-09-19 09:00:00', '2026-09-19 09:00:00', '2026-09-19 09:00:00.5')`,
 		id, status, deleted, uuid.New(), slug)
 }
 
@@ -245,7 +251,7 @@ func TestStore_Detail_DuLieuThat(t *testing.T) {
 		a1, a2, uuid.New(), uuid.New(), uuid.New(), uuid.New())
 	k1, k2 := uuid.New(), uuid.New()
 	chay(t, pool, `INSERT INTO catalog.product_skus (id, product_id, sku, price, original_price, attributes, status, sold_count) VALUES
-		($1, $3, 'DT-1', 199000.0000, 250000.5000, '{"Size": "M", "10": "x", "he_so": 1.0}', 1, 3),
+		($1, $3, 'DT-1', 199000.0000, 250000.5000, '{"Size": "M", "10000": "x", "he_so": 1.0}', 1, 3),
 		($2, $3, 'DT-2', 0.0000, 10.1000, '{}', 0, 0)`, k1, k2, sp)
 	chay(t, pool, `INSERT INTO catalog.inventories (sku_id, total_stock, reserved_stock, is_flash_sale, flash_sale_stock, created_at, updated_at)
 		VALUES ($1, 20, 1, true, 5, '2026-09-19 09:00:00', '2026-09-19 09:00:01.5')`, k1)
@@ -263,8 +269,11 @@ func TestStore_Detail_DuLieuThat(t *testing.T) {
 			}
 			truoc = got
 		}
+		// PG in `{"Size": ["M"], "10000": ["x"]}` (key ngắn trước); jsjson đẩy key
+		// chỉ số mảng "10000" lên đầu như JS ⇒ so byte thô ở đây khoá cả thứ tự
+		// key, không chỉ khoảng trắng.
 		d, _ := svc.Detail(ctx, sp.String())
-		if d.MinPrice == nil || *d.MinPrice != "199000" || string(d.SkuAttributes) != `{"10":["x"],"Size":["M"]}` {
+		if d.MinPrice == nil || *d.MinPrice != "199000" || string(d.SkuAttributes) != `{"10000":["x"],"Size":["M"]}` {
 			t.Errorf("view: minPrice=%v skuAttributes=%s", d.MinPrice, d.SkuAttributes)
 		}
 		var av []string
@@ -282,7 +291,7 @@ func TestStore_Detail_DuLieuThat(t *testing.T) {
 		for _, k := range d.Skus {
 			switch k.ID {
 			case k1:
-				if k.Price != "199000" || k.OriginalPrice != "250000.5" || string(k.Attributes) != `{"10":"x","Size":"M","he_so":1}` ||
+				if k.Price != "199000" || k.OriginalPrice != "250000.5" || string(k.Attributes) != `{"10000":"x","Size":"M","he_so":1}` ||
 					k.Inventory == nil || k.Inventory.TotalStock != 20 || !k.Inventory.IsFlashSale ||
 					jsonNest(t, k.Inventory.UpdatedAt) != `"2026-09-19T09:00:01.500Z"` {
 					t.Errorf("SKU 1: %s", jsonNest(t, k))
