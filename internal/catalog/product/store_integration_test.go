@@ -8,6 +8,7 @@ package product
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -229,6 +230,186 @@ func TestStore_ThuTuSkus_KhopCauPrismaNguyenVan(t *testing.T) {
 	// trước mọi SKU status 1.
 	if got := thuTu["ep-index"]; len(got) != 6 || strings.Trim(got[:3], "234") != "" {
 		t.Errorf("ep-index: %s — ba SKU đầu phải là các SKU status 0 (2, 3, 4)", got)
+	}
+}
+
+// sqlPrismaQ2 là câu Q2 NGUYÊN VĂN Prisma phát cho `attributes: { orderBy: {
+// position: 'asc' } }` — chụp bằng scripts/probe/p-product-detail-sql.mjs,
+// mục [2]. Tham số là [productId, "0"], adapter gửi dạng text.
+const sqlPrismaQ2 = `SELECT "catalog"."product_attributes"."id", "catalog"."product_attributes"."product_id", ` +
+	`"catalog"."product_attributes"."name", "catalog"."product_attributes"."position" ` +
+	`FROM "catalog"."product_attributes" WHERE "catalog"."product_attributes"."product_id" IN ($1) ` +
+	`ORDER BY "catalog"."product_attributes"."position" ASC OFFSET $2`
+
+// sqlPrismaQ4 dựng câu Q4 NGUYÊN VĂN Prisma phát cho `values: { orderBy: {
+// position: 'asc' } }` với n attribute. Bản chụp (cùng probe, pool giả trả 3
+// attribute) là:
+//
+//	SELECT "catalog"."attribute_values"."id", … FROM "catalog"."attribute_values"
+//	WHERE "catalog"."attribute_values"."attribute_id" IN ($1,$2,$3)
+//	ORDER BY "catalog"."attribute_values"."position" ASC OFFSET $4
+//
+// Chỉ danh sách tham số trong IN đổi theo n (không khoảng trắng sau dấu phẩy),
+// và OFFSET là $n+1 — nên dựng bằng hàm thay vì chép n bản.
+func sqlPrismaQ4(n int) string {
+	ds := make([]string, n)
+	for i := range ds {
+		ds[i] = fmt.Sprintf("$%d", i+1)
+	}
+	return `SELECT "catalog"."attribute_values"."id", "catalog"."attribute_values"."attribute_id", ` +
+		`"catalog"."attribute_values"."value", "catalog"."attribute_values"."position" ` +
+		`FROM "catalog"."attribute_values" WHERE "catalog"."attribute_values"."attribute_id" ` +
+		`IN (` + strings.Join(ds, ",") + `) ` +
+		`ORDER BY "catalog"."attribute_values"."position" ASC OFFSET $` + fmt.Sprint(n+1)
+}
+
+// idsCauPrisma chạy một câu của Prisma trên conn và trả cột đầu (uuid) theo
+// đúng thứ tự hàng trả về.
+func idsCauPrisma(t *testing.T, conn *pgxpool.Conn, sql string, args ...any) []uuid.UUID {
+	t.Helper()
+	rows, err := conn.Query(context.Background(), sql, args...)
+	if err != nil {
+		t.Fatalf("câu Prisma: %v", err)
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		vals, err := rows.Values()
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch id := vals[0].(type) { // tuỳ codec uuid đăng ký trên kết nối
+		case uuid.UUID:
+			ids = append(ids, id)
+		case [16]byte:
+			ids = append(ids, uuid.UUID(id))
+		default:
+			t.Fatalf("cột id có kiểu %T", vals[0])
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+// Tie `position` (spec §14; M18). Nest `addAttribute` gán `position: data.position
+// ?? 0` (product.repository.ts:335) và DB KHÔNG có unique (product_id, position)
+// hay (attribute_id, position) — pg_indexes chỉ có pkey và index một cột — nên
+// thêm attribute/value qua API mà không gửi position là ra trùng position 0.
+// Dev hiện chưa có ca trùng nào, vì vậy golden và phiên shadow không đi qua đây.
+//
+// Q2 và Q4 chỉ `ORDER BY position ASC`: trùng position thì thứ tự do PLAN của
+// PG quyết định, không tất định theo id. Go phải ra y hệt câu NGUYÊN VĂN của
+// Prisma trên cùng DB, cùng kết nối, dưới mọi plan — thêm `, id` "cho tất
+// định" là lệch Nest.
+//
+// Dữ liệu: 4 attribute cùng position 0 và 6 value của cùng một attribute cùng
+// position 0, chèn KHÔNG theo id, rồi UPDATE một dòng mỗi bảng để đổi TID
+// (cột không có index ⇒ HOT update: index giữ TID gốc, heap thì đổi chỗ).
+func TestStore_TieViTri_KhopCauPrismaNguyenVan(t *testing.T) {
+	pool := poolTrang(t)
+	ctx := context.Background()
+	sp := uuid.MustParse("019ea7e7-736c-753f-a134-600cdf4d7387")
+	chenSanPham(t, pool, sp, 1, 0)
+
+	a := func(n int) uuid.UUID {
+		return uuid.MustParse("019ea7e7-a000-7000-8000-00000000000" + string(rune('0'+n)))
+	}
+	v := func(n int) uuid.UUID {
+		return uuid.MustParse("019ea7e7-b000-7000-8000-00000000000" + string(rune('0'+n)))
+	}
+	// Một câu INSERT ⇒ thứ tự heap = thứ tự VALUES: a3, a1, a4, a2 — KHÁC thứ
+	// tự id. Cả bốn cùng position 0.
+	chay(t, pool, `INSERT INTO catalog.product_attributes (id, product_id, name, "position") VALUES
+		($3, $5, 'Màu sắc', 0), ($1, $5, 'Size', 0), ($4, $5, 'Chất liệu', 0), ($2, $5, 'Kiểu dáng', 0)`,
+		a(1), a(2), a(3), a(4), sp)
+	// Sáu value của CÙNG attribute a1, cùng position 0, chèn không theo id.
+	chay(t, pool, `INSERT INTO catalog.attribute_values (id, attribute_id, value, "position") VALUES
+		($5, $7, 'E', 0), ($2, $7, 'B', 0), ($6, $7, 'F', 0), ($1, $7, 'A', 0), ($4, $7, 'D', 0), ($3, $7, 'C', 0)`,
+		v(1), v(2), v(3), v(4), v(5), v(6), a(1))
+	// UPDATE cột không có index ⇒ HOT update: entry index giữ TID gốc, dòng
+	// nhảy xuống cuối heap. Đây là chỗ thứ tự index và thứ tự heap tách nhau.
+	chay(t, pool, `UPDATE catalog.product_attributes SET name = name || ' ' WHERE id = $1`, a(3))
+	chay(t, pool, `UPDATE catalog.attribute_values SET value = value || ' ' WHERE id = $1`, v(5))
+
+	// Một kết nối cho cả test: SET chỉ có hiệu lực trên kết nối đó, và hai câu
+	// được so phải chạy dưới cùng cấu hình planner.
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	svc := newService(viewGia{v: productview.View{ID: sp, Status: 1, CategoryPath: []uuid.UUID{}}, found: true},
+		catalogdb.New(conn))
+
+	thuTuGo := func() (attrs []uuid.UUID, vals []uuid.UUID) {
+		d, err := svc.Detail(ctx, sp.String())
+		if err != nil {
+			t.Fatalf("Detail: %v", err)
+		}
+		for _, at := range d.Attributes {
+			attrs = append(attrs, at.ID)
+			for _, va := range at.Values {
+				vals = append(vals, va.ID)
+			}
+		}
+		return attrs, vals
+	}
+	duoi := func(ids []uuid.UUID) string {
+		var b strings.Builder
+		for _, id := range ids {
+			b.WriteString(id.String()[35:])
+		}
+		return b.String()
+	}
+
+	thuTu := map[string]string{}
+	for _, ca := range []struct {
+		ten string
+		sql []string
+	}{
+		{"mac-dinh", nil},
+		{"sau-ANALYZE", []string{`ANALYZE catalog.product_attributes`, `ANALYZE catalog.attribute_values`}},
+		{"ep-index", []string{`SET enable_seqscan = off`, `SET enable_bitmapscan = off`}},
+	} {
+		for _, q := range ca.sql {
+			chay(t, conn, q)
+		}
+		goAttrs, goVals := thuTuGo()
+		prismaAttrs := idsCauPrisma(t, conn, sqlPrismaQ2, sp.String(), "0")
+		// Q4 nhận id attribute theo ĐÚNG thứ tự Q2 vừa trả, như service làm.
+		args := make([]any, 0, len(prismaAttrs)+1)
+		for _, id := range prismaAttrs {
+			args = append(args, id.String())
+		}
+		args = append(args, "0")
+		prismaVals := idsCauPrisma(t, conn, sqlPrismaQ4(len(prismaAttrs)), args...)
+		// Service gom value theo attribute_id và giữ thứ tự hàng của Q4, nên
+		// dãy value của Go là dãy Q4 đã lọc theo nhóm attribute — ở đây mọi
+		// value thuộc cùng một attribute, nên hai dãy phải bằng nhau.
+		t.Logf("%-12s attrs Go=%s Prisma=%s | values Go=%s Prisma=%s",
+			ca.ten, duoi(goAttrs), duoi(prismaAttrs), duoi(goVals), duoi(prismaVals))
+		if len(goAttrs) != 4 || !reflect.DeepEqual(goAttrs, prismaAttrs) {
+			t.Errorf("%s: thứ tự attributes của Go %s khác câu Prisma %s", ca.ten, duoi(goAttrs), duoi(prismaAttrs))
+		}
+		if len(goVals) != 6 || !reflect.DeepEqual(goVals, prismaVals) {
+			t.Errorf("%s: thứ tự values của Go %s khác câu Prisma %s", ca.ten, duoi(goVals), duoi(prismaVals))
+		}
+		thuTu[ca.ten] = duoi(goAttrs) + "/" + duoi(goVals)
+	}
+	chay(t, conn, `RESET enable_seqscan`)
+	chay(t, conn, `RESET enable_bitmapscan`)
+
+	// Test có răng: ít nhất một plan phải cho thứ tự KHÁC thứ tự id, nếu
+	// không thì một `ORDER BY position, id` lén thêm vào cũng qua phép so.
+	theoID := "1234/123456"
+	khac := false
+	for _, s := range thuTu {
+		khac = khac || s != theoID
+	}
+	if !khac {
+		t.Errorf("mọi plan đều cho thứ tự theo id (%s) — dữ liệu không phân biệt được ORDER BY position, id: %v", theoID, thuTu)
 	}
 }
 
