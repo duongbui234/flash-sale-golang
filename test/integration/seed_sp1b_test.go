@@ -7,13 +7,15 @@ package integration
 // protocol, dừng ở lỗi đầu tiên như `psql -v ON_ERROR_STOP=1`.
 //
 // Bảng id là HỢP ĐỒNG của các task route (breadcrumb, shops/:id, images,
-// descendants): golden, fixture WHERE và trafficgen trỏ thẳng vào các id
-// này, nên test so từng dòng thay vì chỉ đếm.
+// descendants, và detail của lát 1b.2): golden, fixture WHERE và trafficgen
+// trỏ thẳng vào các id này, nên test so từng dòng thay vì chỉ đếm.
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -75,8 +77,11 @@ var bangSeed = []struct{ bang, cot string }{
 	{"catalog.category_closures", "descendant_id"},
 	{"catalog.products", "id"},
 	{"catalog.product_images", "id"},
+	{"catalog.product_attributes", "id"},
+	{"catalog.attribute_values", "id"},
 	{"catalog.product_skus", "id"},
 	{"catalog.inventories", "id"},
+	{"catalog.product_view", "id"},
 }
 
 // demSeed trả "<bảng>=<số dòng seed>/<tổng số dòng>" cho mọi bảng seed.
@@ -96,15 +101,18 @@ var demSauSeed = []string{
 	"catalog.shops=4/4",
 	"catalog.categories=6/6",
 	"catalog.category_closures=13/13",
-	"catalog.products=4/4",
+	"catalog.products=8/8",
 	"catalog.product_images=4/4",
-	"catalog.product_skus=2/2",
-	"catalog.inventories=1/1",
+	"catalog.product_attributes=3/3",
+	"catalog.attribute_values=5/5",
+	"catalog.product_skus=7/7",
+	"catalog.inventories=6/6",
+	"catalog.product_view=3/3",
 }
 
 // Chạy seed HAI lần trên DB trắng: lần 2 không lỗi, không thêm dòng, và không
 // sửa dòng đã có (ON CONFLICT DO NOTHING, spec §11.1 "chỉ thêm dòng"). Rồi
-// kiểm từng ca biên trong bảng id của hợp đồng 1b.1.
+// kiểm từng ca biên trong bảng id của hợp đồng 1b.1 và 1b.2.
 func TestSeedSP1B_ChayHaiLan_DuCaBien(t *testing.T) {
 	conn := testdb.TaoDatabaseCoSchema(t).Conn
 	ctx := context.Background()
@@ -186,17 +194,25 @@ func TestSeedSP1B_ChayHaiLan_DuCaBien(t *testing.T) {
 		})
 
 	// id|shop|category|status|deleted|deleted_at NULL?|slug theo generateProductSlug
-	// (đuôi = 12 hex cuối của id).
+	// (đuôi = 12 hex cuối của id)|description NULL?|avg_rating|review_count.
+	// 205–208 là ca của detail (lát 1b.2): 205 đủ biến thể (category sâu 4 tầng,
+	// description NULL, có rating); 206 không category; 207 đã xoá mà view còn
+	// sống; 208 deleted=2 (không bảng nào có CHECK trên cột deleted).
 	soDong(t, "products", cacDong(t, conn, `
-		SELECT right(id::text, 12) || '|' || right(shop_id::text, 12) || '|' || right(category_id::text, 12)
+		SELECT right(id::text, 12) || '|' || right(shop_id::text, 12) || '|' || coalesce(right(category_id::text, 12), '-')
 		       || '|' || status || '|' || deleted || '|' || (deleted_at IS NULL)
 		       || '|' || (slug LIKE '%-' || right(id::text, 12))
+		       || '|' || (description IS NULL) || '|' || coalesce(avg_rating::text, '-') || '|' || review_count
 		FROM catalog.products WHERE id::text LIKE $1 || '%' ORDER BY id`, tienToSeedSP1B),
 		[]string{
-			"000000000201|000000000104|000000000401|1|1|false|true",
-			"000000000202|000000000104|000000000401|0|0|true|true",
-			"000000000203|000000000104|000000000401|1|0|true|true",
-			"000000000204|000000000104|000000000401|1|0|true|true",
+			"000000000201|000000000104|000000000401|1|1|false|true|false|-|0",
+			"000000000202|000000000104|000000000401|0|0|true|true|false|-|0",
+			"000000000203|000000000104|000000000401|1|0|true|true|false|-|0",
+			"000000000204|000000000104|000000000401|1|0|true|true|false|-|0",
+			"000000000205|000000000104|000000000406|1|0|true|true|true|4.50|2",
+			"000000000206|000000000104|-|1|0|true|true|false|-|0",
+			"000000000207|000000000104|000000000401|1|1|false|true|false|-|0",
+			"000000000208|000000000104|000000000401|1|2|false|true|false|-|0",
 		})
 
 	// id|product|position|is_main|alt NULL?. 203 không ảnh. 201 (đã xoá) và
@@ -218,20 +234,134 @@ func TestSeedSP1B_ChayHaiLan_DuCaBien(t *testing.T) {
 		FROM catalog.product_images WHERE product_id = $1::uuid`, tienToSeedSP1B+"000000000204"),
 		[]string{"2|1"})
 
-	// id|product|status|có inventory?
+	// id|product|name|position: hai attribute của 205, một của 207.
+	soDong(t, "product_attributes", cacDong(t, conn, `
+		SELECT right(id::text, 12) || '|' || right(product_id::text, 12) || '|' || name || '|' || "position"
+		FROM catalog.product_attributes WHERE id::text LIKE $1 || '%' ORDER BY id`, tienToSeedSP1B),
+		[]string{
+			"000000000501|000000000205|Size|0",
+			"000000000502|000000000205|Màu sắc|1",
+			"000000000503|000000000207|Size|0",
+		})
+
+	// id|attribute|value|position: hai value mỗi attribute của 205.
+	soDong(t, "attribute_values", cacDong(t, conn, `
+		SELECT right(id::text, 12) || '|' || right(attribute_id::text, 12) || '|' || value || '|' || "position"
+		FROM catalog.attribute_values WHERE id::text LIKE $1 || '%' ORDER BY id`, tienToSeedSP1B),
+		[]string{
+			"000000000601|000000000501|M|0",
+			"000000000602|000000000501|L|1",
+			"000000000603|000000000502|Đỏ|0",
+			"000000000604|000000000502|Xanh|1",
+			"000000000605|000000000503|M|0",
+		})
+
+	// id|product|status|price|original_price|inventory: id/total/reserved/flash
+	// (is_flash_sale, flash_sale_stock, flash_sale_reserved, flash_sale_sold).
+	// 302 cố ý không có inventory; 304 giá có phần lẻ và inventory flash sale.
 	soDong(t, "product_skus", cacDong(t, conn, `
 		SELECT right(s.id::text, 12) || '|' || right(s.product_id::text, 12) || '|' || s.status
-		       || '|' || EXISTS (SELECT 1 FROM catalog.inventories i WHERE i.sku_id = s.id)
-		FROM catalog.product_skus s WHERE s.id::text LIKE $1 || '%' ORDER BY s.id`, tienToSeedSP1B),
+		       || '|' || s.price || '|' || s.original_price || '|'
+		       || coalesce(right(i.id::text, 12) || '/' || i.total_stock || '/' || i.reserved_stock || '/' || i.is_flash_sale
+		                   || '/' || i.flash_sale_stock || '/' || i.flash_sale_reserved || '/' || i.flash_sale_sold,
+		                   'không inventory')
+		FROM catalog.product_skus s LEFT JOIN catalog.inventories i ON i.sku_id = s.id
+		WHERE s.id::text LIKE $1 || '%' ORDER BY s.id`, tienToSeedSP1B),
 		[]string{
-			"000000000301|000000000203|0|true",
-			"000000000302|000000000203|1|false",
+			"000000000301|000000000203|0|90000.0000|120000.0000|000000003011/100/0/false/0/0/0",
+			"000000000302|000000000203|1|150000.0000|150000.0000|không inventory",
+			"000000000303|000000000205|0|80000.0000|100000.0000|000000003031/50/0/false/0/0/0",
+			"000000000304|000000000205|1|120000.5000|150000.0000|000000003041/40/5/true/10/2/3",
+			"000000000305|000000000205|1|250000.0000|250000.0000|000000003051/7/0/false/0/0/0",
+			"000000000306|000000000206|1|60000.0000|60000.0000|000000003061/20/0/false/0/0/0",
+			"000000000307|000000000207|0|70000.0000|70000.0000|000000003071/5/0/false/0/0/0",
 		})
+
+	// jsonb của SKU 305, đúng chuỗi PG trả: key số nguyên "10000" DÀI hơn "Size"
+	// nên jsonb (sắp theo độ dài rồi byte) để nó đứng SAU "Size", còn
+	// JSON.parse của JS đẩy nó lên đầu — ca mà jsjson.Normalize phải làm đúng.
+	// Số 1.0 giữ nguyên scale trong jsonb, JS in ra 1.
+	soDong(t, "attributes của SKU 305",
+		cacDong(t, conn, `SELECT attributes::text FROM catalog.product_skus WHERE id = $1::uuid`, tienToSeedSP1B+"000000000305"),
+		[]string{`{"Size": "M", "10000": "x", "he_so": 1.0}`})
+
+	// Luật thứ tự skus (KS1b mảng detail §4): Nest đọc product_skus KHÔNG
+	// ORDER BY, thứ tự là của index (product_id, status, TID) hoặc của heap
+	// (seq scan trên DB fixture nhỏ). Trong một sản phẩm seed, SKU status=0
+	// mang id nhỏ hơn mọi SKU status=1 và chèn theo id tăng dần, nên ba thứ tự
+	// trùng nhau: theo id, theo (status, ctid) và theo ctid.
+	const skuTheoSanPham = `
+		SELECT right(product_id::text, 12) || '|' || string_agg(right(id::text, 3) || ':' || status, ',' ORDER BY %s)
+		FROM catalog.product_skus WHERE id::text LIKE $1 || '%%' GROUP BY product_id ORDER BY product_id`
+	thuTuSKU := []string{
+		"000000000203|301:0,302:1",
+		"000000000205|303:0,304:1,305:1",
+		"000000000206|306:1",
+		"000000000207|307:0",
+	}
+	for _, thuTu := range []string{"id", "status, ctid", "ctid"} {
+		soDong(t, "thứ tự SKU theo "+thuTu,
+			cacDong(t, conn, fmt.Sprintf(skuTheoSanPham, thuTu), tienToSeedSP1B), thuTuSKU)
+	}
+	// Và chính câu của detail (WHERE product_id, không ORDER BY) ra thứ tự đó,
+	// dù PG đi seq scan hay bị ép đi index (product_id, status).
+	const skuCua205 = `SELECT right(id::text, 3) FROM catalog.product_skus WHERE product_id = $1::uuid`
+	soDong(t, "SKU của 205, plan mặc định",
+		cacDong(t, conn, skuCua205, tienToSeedSP1B+"000000000205"), []string{"303", "304", "305"})
+	if _, err := conn.Exec(ctx, `SET enable_seqscan = off; SET enable_bitmapscan = off`); err != nil {
+		t.Fatalf("tắt seqscan: %v", err)
+	}
+	plan := strings.Join(cacDong(t, conn,
+		`EXPLAIN SELECT id FROM catalog.product_skus WHERE product_id = '`+tienToSeedSP1B+`000000000205'`), "\n")
+	if !strings.Contains(plan, "Index Scan using product_skus_product_id_status_idx") {
+		t.Errorf("tắt seqscan mà plan không đi index (product_id, status):\n%s", plan)
+	}
+	soDong(t, "SKU của 205, ép index scan",
+		cacDong(t, conn, skuCua205, tienToSeedSP1B+"000000000205"), []string{"303", "304", "305"})
+	if _, err := conn.Exec(ctx, `RESET enable_seqscan; RESET enable_bitmapscan`); err != nil {
+		t.Fatalf("bật lại seqscan: %v", err)
+	}
+
+	// product_view VIẾT TAY, chỉ cho product deleted≠0 (rebuild của Nest lọc
+	// p.deleted = 0 nên không bao giờ dựng; markDeleted chỉ UPDATE dòng đã có).
+	// Mỗi cột = giá trị SQL rebuild của Nest tính trên chính dữ liệu seed của
+	// product đó khi bỏ điều kiện deleted, trừ viewed_at (Nest dùng NOW()) và
+	// cột deleted của 207 (view còn sống dù product đã xoá). 202–206 KHÔNG có
+	// dòng view ở đây: `_rebuild-all` dựng.
+	// id|name|status|deleted|shop|shop_name|category|min|max|total_stock|sku_count|
+	// avg_rating|review_count|is_flash_sale|flash_price|flash_stock|slug|
+	// description|thumbnail_url|sold_count|sku_attributes|category_path|
+	// created_at|updated_at|viewed_at
+	soDong(t, "product_view", cacDong(t, conn, `
+		SELECT right(id::text, 12) || '|' || name || '|' || status || '|' || deleted
+		       || '|' || right(shop_id::text, 12) || '|' || shop_name || '|' || coalesce(right(category_id::text, 12), '-')
+		       || '|' || coalesce(min_price::text, '-') || '|' || coalesce(max_price::text, '-')
+		       || '|' || total_stock || '|' || sku_count || '|' || coalesce(avg_rating::text, '-') || '|' || review_count
+		       || '|' || is_flash_sale || '|' || coalesce(flash_sale_price::text, '-') || '|' || coalesce(flash_sale_stock::text, '-')
+		       || '|' || coalesce(slug, '-') || '|' || coalesce(description, '-') || '|' || coalesce(thumbnail_url, '-')
+		       || '|' || sold_count || '|' || coalesce(sku_attributes::text, '-') || '|' || category_path::text
+		       || '|' || created_at || '|' || updated_at || '|' || viewed_at
+		FROM catalog.product_view WHERE id::text LIKE $1 || '%' ORDER BY id`, tienToSeedSP1B),
+		[]string{
+			"000000000201|Seed 1b sản phẩm đã xoá|1|1|000000000104|Seed 1b Có Logo Store|000000000401|-|-|0|0|-|0|false|-|-" +
+				"|seed-1b-san-pham-da-xoa-000000000201|Sản phẩm seed lát 1b: deleted=1.|https://picsum.photos/seed/5b1b-2011/600/600" +
+				"|0|-|{5b1b0000-0000-7000-8000-000000000401}|2026-09-19 09:00:00.201|2026-09-19 09:30:00.201|2026-09-19 09:30:00.201",
+			"000000000207|Seed 1b sản phẩm đã xoá còn view|1|0|000000000104|Seed 1b Có Logo Store|000000000401|-|-|0|0|-|0|false|-|-" +
+				"|seed-1b-san-pham-da-xoa-con-view-000000000207|Sản phẩm seed lát 1b: product deleted=1, view còn sống.|-" +
+				"|0|-|{5b1b0000-0000-7000-8000-000000000401}|2026-09-19 09:00:00.207|2026-09-19 09:30:00.207|2026-09-19 09:00:00.207",
+			"000000000208|Seed 1b sản phẩm cờ xoá bằng 2|1|2|000000000104|Seed 1b Có Logo Store|000000000401|-|-|0|0|-|0|false|-|-" +
+				"|seed-1b-san-pham-co-xoa-bang-2-000000000208|Sản phẩm seed lát 1b: deleted=2.|-" +
+				"|0|-|{5b1b0000-0000-7000-8000-000000000401}|2026-09-19 09:00:00.208|2026-09-19 09:30:00.208|2026-09-19 09:30:00.208",
+		})
+	// search_vector là cột GENERATED: seed không chèn, PG tự tính.
+	soDong(t, "search_vector của view viết tay",
+		cacDong(t, conn, `SELECT count(*)::text FROM catalog.product_view WHERE search_vector IS NOT NULL`),
+		[]string{"3"})
 }
 
-// Clean xoá hết dòng seed (kể cả product_view mà rebuild-all của Nest ở lát
-// 1b.2 sẽ dựng cho sản phẩm seed), KHÔNG đụng dòng ngoài tiền tố, chạy lại
-// được, và seed lại được sau khi clean.
+// Clean xoá hết dòng seed (kể cả product_view: ba dòng seed viết tay và dòng
+// mà rebuild-all của Nest ở lát 1b.2 dựng cho sản phẩm seed), KHÔNG đụng dòng
+// ngoài tiền tố, chạy lại được, và seed lại được sau khi clean.
 func TestSeedSP1B_Clean_XoaDungTienTo(t *testing.T) {
 	conn := testdb.TaoDatabaseCoSchema(t).Conn
 	ctx := context.Background()
@@ -258,12 +388,13 @@ func TestSeedSP1B_Clean_XoaDungTienTo(t *testing.T) {
 		"catalog.category_closures=0/1",
 		"catalog.products=0/0",
 		"catalog.product_images=0/0",
+		"catalog.product_attributes=0/0",
+		"catalog.attribute_values=0/0",
 		"catalog.product_skus=0/0",
 		"catalog.inventories=0/0",
+		"catalog.product_view=0/0",
 	}
 	soDong(t, "đếm sau clean", demSeed(t, conn), sach)
-	soDong(t, "product_view sau clean",
-		cacDong(t, conn, `SELECT count(*)::text FROM catalog.product_view`), []string{"0"})
 
 	// Clean lần 2 trên DB đã sạch: không lỗi, không đổi gì.
 	chayScriptSeed(t, conn, seedSP1BCleanPath)
@@ -276,9 +407,12 @@ func TestSeedSP1B_Clean_XoaDungTienTo(t *testing.T) {
 		"catalog.shops=4/4",
 		"catalog.categories=6/7",
 		"catalog.category_closures=13/14",
-		"catalog.products=4/4",
+		"catalog.products=8/8",
 		"catalog.product_images=4/4",
-		"catalog.product_skus=2/2",
-		"catalog.inventories=1/1",
+		"catalog.product_attributes=3/3",
+		"catalog.attribute_values=5/5",
+		"catalog.product_skus=7/7",
+		"catalog.inventories=6/6",
+		"catalog.product_view=3/3",
 	})
 }
