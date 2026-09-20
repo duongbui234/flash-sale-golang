@@ -1,6 +1,8 @@
 package golden
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -265,14 +267,22 @@ func TestDocYeuCauChup_AuthSaiBaoLoi(t *testing.T) {
 	}
 }
 
-// Chốt chống rò token, chạy ở -short trên MỌI golden đã commit: request ghi
-// trong golden phải qua cùng luật với requests.yaml (kiemAuth), và không file
-// nào chứa chuỗi dạng JWT ở bất kỳ đâu (header, thân, note).
+// Chốt chống rò token, chạy ở -short trên MỌI file đã commit của test/golden:
+// request ghi trong golden phải qua cùng luật với requests.yaml (kiemAuth), và
+// không file nào chứa chuỗi dạng JWT ở bất kỳ đâu.
+//
+// M0 + T3(f): quét THÔ chạy cả trên requests.yaml và fixtures/*.sql, không
+// chỉ responses/*.json. kiemAuth chỉ nhìn headers.Authorization với regex neo
+// `^Bearer eyJ`, nên "Bearer␠␠eyJ…", "bearer eyJ…", Cookie, body, note hay
+// comment YAML đều lọt; rò chỉ bị bắt SAU khi mục đó được chụp (write_record
+// chép nguyên mục vào `request` của golden). Fixture là dump bảng catalog nên
+// hôm nay chưa chứa token, nhưng sẽ có fixture của iam/sessions ở SP sau.
 func TestGolden_KhongGoldenNaoRoToken(t *testing.T) {
 	ids, err := IDs()
 	if err != nil {
 		t.Fatal(err)
 	}
+	duong := []string{RequestsPath()}
 	for _, id := range ids {
 		rec, err := Load(id)
 		if err != nil {
@@ -281,13 +291,56 @@ func TestGolden_KhongGoldenNaoRoToken(t *testing.T) {
 		if err := kiemAuth(rec.Request); err != nil {
 			t.Errorf("golden %q: %v", id, err)
 		}
-		raw, err := os.ReadFile(filepath.Join(ResponsesDir(), id+".json"))
+		duong = append(duong, filepath.Join(ResponsesDir(), id+".json"))
+	}
+	fx, err := os.ReadDir(FixturesDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, f := range fx {
+		duong = append(duong, filepath.Join(FixturesDir(), f.Name()))
+	}
+	if len(duong) < 2 {
+		t.Fatalf("chỉ quét %d file — danh sách file phải gồm requests.yaml, mọi golden và mọi fixture", len(duong))
+	}
+	for _, d := range duong {
+		raw, err := os.ReadFile(d)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := kiemRoToken(raw); err != nil {
-			t.Errorf("golden %q: %v", id, err)
+			t.Errorf("%s: %v", filepath.Base(d), err)
 		}
+	}
+}
+
+// Ca đỏ tổng hợp của M0: ba dạng rò mà kiemAuth (regex neo trên riêng
+// Authorization) KHÔNG thấy, còn quét thô thì thấy. Dựng JWT lúc chạy để
+// không có chuỗi dạng token nào nằm nguyên trong repo.
+func TestKiemRoToken_BatDuocChoMaKiemAuthKhongThay(t *testing.T) {
+	jwt := "eyJ" + strings.Repeat("h", 33) + ".eyJ" + strings.Repeat("p", 40) + "." + strings.Repeat("s", 43)
+	for _, tc := range []struct{ ten, raw string }{
+		{"requests.yaml: Authorization hai dấu cách",
+			"- id: muc-thu\n  method: GET\n  path: /x\n  headers:\n    Authorization: 'Bearer  " + jwt + "'\n"},
+		{"requests.yaml: Authorization scheme chữ thường",
+			"- id: muc-thu\n  method: GET\n  path: /x\n  headers:\n    Authorization: 'bearer " + jwt + "'\n"},
+		{"requests.yaml: Cookie refreshToken",
+			"- id: muc-thu\n  method: GET\n  path: /x\n  headers:\n    Cookie: 'refreshToken=" + jwt + "'\n"},
+		{"fixtures/*.sql: token trong literal",
+			"INSERT INTO iam.sessions (id, token) VALUES ('1', '" + jwt + "');\n"},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			if err := kiemRoToken([]byte(tc.raw)); err == nil {
+				t.Error("kiemRoToken không thấy chuỗi dạng JWT")
+			}
+			// Chứng minh vì sao cần quét thô: luật cũ (kiemAuth trên mục đã
+			// parse) để lọt đúng các ca này.
+			if reqs, err := docYeuCauChup([]byte(tc.raw)); err == nil && len(reqs) == 1 {
+				if err := kiemAuth(reqs[0]); err != nil {
+					t.Skipf("kiemAuth đã bắt được ca này (%v) — không còn là khoảng trống", err)
+				}
+			}
+		})
 	}
 }
 
