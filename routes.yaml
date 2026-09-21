@@ -66,7 +66,7 @@
 #     kiểu JSON ở các đường này mới ra diff_volatile; PR cắt route phải dán mẫu
 #     `report -mau-volatile` đã xem tay (S12).
 - match: "GET /api/v1/products/{idOrSlug}"
-  mode: shadow
+  mode: go
   volatile: [data.viewedAt, data.updatedAt, data.totalStock, "data.skus[*].soldCount",
     "data.skus[*].inventory.totalStock", "data.skus[*].inventory.reservedStock",
     "data.skus[*].inventory.flashSaleReserved", "data.skus[*].inventory.flashSaleSold",
