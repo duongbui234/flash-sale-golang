@@ -207,16 +207,17 @@ func TestKichBanTheoID_ThieuDuLieuBaoLoi(t *testing.T) {
 	}
 }
 
-// kieuBienTheDetail: 11 kiểu biến thể của kịch bản products-detail (HOP-DONG
-// 1b.2 §5). coToken: biến thể mang access token của người dùng ảo.
+// kieuBienTheDetail: 12 kiểu biến thể của kịch bản products-detail (HOP-DONG
+// 1b.2 §5, cộng "pct00" thêm trước PR cắt route). coToken: biến thể mang access token của người dùng ảo.
 var kieuBienTheDetail = map[string]struct{ coToken bool }{
 	"get": {true}, "slug": {true}, "head": {true}, "gach-cuoi": {true}, "hoa": {true}, "slug-hoa": {true},
-	"seed": {true}, "bearer-thua": {true}, "rac": {true},
+	"seed": {true}, "bearer-thua": {true}, "rac": {true}, "pct00": {true},
 	"khong-token": {false}, "ff": {false},
 }
 
-// products-detail: chu kỳ đầu (20 biến thể) phủ đủ 11 kiểu; id rác đúng 1/20;
-// mỗi chu kỳ có 15 slot chắc chắn 2xx khi view đã rebuild (id/slug thật, có
+// products-detail: chu kỳ đầu (20 biến thể) phủ đủ 12 kiểu; id rác và "%00"
+// (ca duy nhất ra 500 ở route này) mỗi thứ đúng 1/20; mỗi chu kỳ có 14 slot
+// chắc chắn 2xx khi view đã rebuild (id/slug thật, có
 // token) cộng 1 slot seed; path từng kiểu đúng dạng; token không nằm trong
 // Variant; mọi id, slug và id seed đều được dùng.
 func TestKichBanDetail_PhuDuBienThe(t *testing.T) {
@@ -225,7 +226,7 @@ func TestKichBanDetail_PhuDuBienThe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 3 id / 12 slot, 3 slug / 3 slot, 8 id seed / 1 slot ⇒ 8 chu kỳ.
+	// 3 id / 11 slot, 3 slug / 3 slot, 8 id seed / 1 slot ⇒ 8 chu kỳ.
 	if sc.Name != "products-detail" || len(sc.Variants) != 160 {
 		t.Fatalf("Name=%q, %d biến thể; muốn products-detail, 160", sc.Name, len(sc.Variants))
 	}
@@ -288,6 +289,8 @@ func TestKichBanDetail_PhuDuBienThe(t *testing.T) {
 			hopLe = laSeed[v.Path]
 		case "rac":
 			hopLe = seg == "khong-phai-uuid"
+		case "pct00":
+			hopLe = seg == "%00"
 		case "ff":
 			hopLe = seg == "%FF"
 		}
@@ -302,9 +305,14 @@ func TestKichBanDetail_PhuDuBienThe(t *testing.T) {
 	if dem["rac"] != soChuKy {
 		t.Errorf("id rác %d/%d biến thể, muốn đúng 1/20", dem["rac"], len(sc.Variants))
 	}
+	// Mỗi 500 làm NestJS ghi một stack trace vào log: giữ đúng 1/20 như id rác
+	// của bốn route 1b.1.
+	if dem["pct00"] != soChuKy {
+		t.Errorf("%%00 %d/%d biến thể, muốn đúng 1/20", dem["pct00"], len(sc.Variants))
+	}
 	chac2xx := dem["get"] + dem["slug"] + dem["head"] + dem["gach-cuoi"] + dem["hoa"] + dem["bearer-thua"]
-	if chac2xx != 15*soChuKy || dem["seed"] != soChuKy {
-		t.Errorf("%d slot id/slug thật có token và %d slot seed trên %d chu kỳ; muốn 15 và 1 mỗi chu kỳ",
+	if chac2xx != 14*soChuKy || dem["seed"] != soChuKy {
+		t.Errorf("%d slot id/slug thật có token và %d slot seed trên %d chu kỳ; muốn 14 và 1 mỗi chu kỳ",
 			chac2xx, dem["seed"], soChuKy)
 	}
 	for _, id := range d.Detail.IDs {
