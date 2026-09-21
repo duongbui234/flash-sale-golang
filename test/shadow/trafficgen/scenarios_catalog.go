@@ -210,7 +210,7 @@ const (
 	pathDetail    = "/api/v1/products/"
 )
 
-// chuKyDetail: một chu kỳ 20 biến thể của products-detail, phủ đủ 11 kiểu nên
+// chuKyDetail: một chu kỳ 20 biến thể của products-detail, phủ đủ 12 kiểu nên
 // -n ≥ 20 là phủ đủ. Status ghi dưới đây là của NestJS khi view đã rebuild
 // (KS1b mảng detail §3.1):
 //   - get, head   : id thật, có token ⇒ 200; HEAD theo rule GET (P5).
@@ -224,15 +224,22 @@ const (
 //   - khong-token : id thật, KHÔNG token ⇒ 401, server không ZADD.
 //   - rac         : "khong-phai-uuid", có token ⇒ 404: đi nhánh slug, KHÔNG
 //     phải 500 như bốn route 1b.1 — NestJS không ghi stack trace.
+//   - pct00       : "%00", CÓ token ⇒ 500: guard chạy xong, Postgres từ chối
+//     byte NUL trong text (22021). Ca DUY NHẤT ra 500 ở route này, nên là
+//     cách duy nhất để phiên shadow so được đường lỗi 500 của một route
+//     Protected() qua proxy thật (review cuối 1b.2). Mỗi 500 làm NestJS ghi
+//     một stack trace ⇒ giữ đúng 1/20, như id rác của bốn route 1b.1.
 //   - ff          : "%FF", KHÔNG token ⇒ 400 "Failed to decode param", xảy ra
 //     trước mọi guard (§11.4).
 //
-// 15/20 slot là id/slug thật có token, chắc chắn 2xx; slot seed 2xx với 6/8
-// id. 4 slot còn lại không bao giờ 2xx; id rác đúng 1/20. -n 300 cho ≥225
-// request 2xx, trên ngưỡng -min-2xx 150 của DoD (§11.B).
+// 14/20 slot là id/slug thật có token, chắc chắn 2xx; slot seed 2xx với 6/8
+// id. 5 slot còn lại không bao giờ 2xx; id rác và "%00" mỗi thứ đúng 1/20.
+// -n 300 cho ≥210 request 2xx, trên ngưỡng -min-2xx 150 của DoD (§11.B).
+// "pct00" đứng ở slot 16 (thay một "get"): người dùng ảo 16 vẫn cần token,
+// nên với -ips 20 vẫn đúng 18 người login (13 "khong-token", 19 "ff" thì không).
 var chuKyDetail = []string{
 	"get", "slug", "get", "head", "get", "gach-cuoi", "slug", "hoa", "get", "seed",
-	"get", "bearer-thua", "slug", "khong-token", "get", "slug-hoa", "get", "rac", "head", "ff",
+	"get", "bearer-thua", "slug", "khong-token", "get", "slug-hoa", "pct00", "rac", "head", "ff",
 }
 
 // dungKichBanDetail dựng đủ số chu kỳ để mọi id, mọi slug và mọi id seed của
@@ -309,6 +316,8 @@ func dungKichBanDetail(d *DuLieu) (Scenario, error) {
 				v.Auth = false
 			case "rac":
 				v.Path = pathDetail + idRac
+			case "pct00":
+				v.Path = pathDetail + "%00"
 			case "ff":
 				v.Path = pathDetail + "%FF"
 				v.Auth = false
