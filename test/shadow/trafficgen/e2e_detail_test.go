@@ -14,13 +14,15 @@ import (
 // luật của middleware decode toàn cục: segment "%FF" ⇒ 400 TRƯỚC mọi guard
 // (spec SP1 §11.4). Kiểm: request-line đúng dạng từng biến thể (slug, UUID
 // HOA, "/" cuối, %FF, id seed); biến thể nào mang token thì mang, "khong-token"
-// và "ff" thì không; "bearer-thua" đi dạng ba phần; mỗi người dùng ảo login
+// và "ff" thì không; "bearer-thua" đi dạng ba phần; "%00" MANG token (guard
+// chạy trước, 500 là của Postgres) và ra 500; mỗi người dùng ảo login
 // một lần và logout cuối lượt.
 func TestRun_ProductsDetail_QuaNestGia(t *testing.T) {
 	d := docDuLieuMau(t)
 	nest := taoNestGia(900 * time.Second)
 	var mu sync.Mutex
 	ffCoAuthorization, soFF := 0, 0
+	pct00CoToken, soPct00 := 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.RequestURI, "%FF") {
 			mu.Lock()
@@ -31,6 +33,23 @@ func TestRun_ProductsDetail_QuaNestGia(t *testing.T) {
 			mu.Unlock()
 			vietLoi(w, http.StatusBadRequest, "Failed to decode param '%FF'")
 			return
+		}
+		// "%00": NestJS qua guard rồi mới hỏng ở Postgres (22021) ⇒ 500 khi có
+		// token hợp lệ; không token thì vẫn 401 như mọi request khác.
+		if strings.Contains(r.RequestURI, "%00") {
+			nest.mu.Lock()
+			p, _ := nest.phienTheoBearer(r)
+			nest.mu.Unlock()
+			mu.Lock()
+			soPct00++
+			if p != nil {
+				pct00CoToken++
+			}
+			mu.Unlock()
+			if p != nil {
+				vietLoi(w, http.StatusInternalServerError, "Internal server error")
+				return
+			}
 		}
 		nest.ServeHTTP(w, r)
 	}))
@@ -47,10 +66,14 @@ func TestRun_ProductsDetail_QuaNestGia(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
-	// Mỗi chu kỳ: 18 request có token (NestJS giả trả 200), 1 không token
-	// (401), 1 %FF (400).
-	if counts[200] != 144 || counts[401] != 8 || counts[400] != 8 {
-		t.Errorf("counts = %v, muốn 200:144 401:8 400:8", counts)
+	// Mỗi chu kỳ: 17 request có token (NestJS giả trả 200), 1 "%00" có token
+	// (500), 1 không token (401), 1 %FF (400).
+	if counts[200] != 136 || counts[500] != 8 || counts[401] != 8 || counts[400] != 8 {
+		t.Errorf("counts = %v, muốn 200:136 500:8 401:8 400:8", counts)
+	}
+	if soPct00 != 8 || pct00CoToken != 8 {
+		t.Errorf("%%00: %d request, %d mang token hợp lệ; muốn 8 và 8 (guard chạy trước, 500 đến từ Postgres)",
+			soPct00, pct00CoToken)
 	}
 	if soFF != 8 || ffCoAuthorization != 0 {
 		t.Errorf("%%FF: %d request, %d mang Authorization; muốn 8 và 0 (400 xảy ra trước auth, không gửi token)",
