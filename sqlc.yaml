@@ -13,9 +13,15 @@ version: "2"
 # Từ SP1 lát 1a có ListCategoriesForTree (catalogdb): bỏ khối này đi thì
 # catalogdb/models.go đổi uuid.UUID/*uuid.UUID → pgtype.UUID và time.Time →
 # pgtype.Timestamp (đã thử), nên luật pgtype của test/arch/codegen_test.go và
-# catalogdb/kieu_test.go có răng với uuid và timestamp. numeric thì CHƯA có
-# query nào chạm — với numeric, chỉ phần đọc cấu hình bắt được. Vì vậy
-# test/arch/codegen_test.go (kiemOverrideSqlc) vẫn đọc chính file này và ép:
+# catalogdb/kieu_test.go có răng với uuid và timestamp. numeric có răng từ SP1
+# lát 1b.2: GetProductViewByID và GetProductViewBySlug (catalogdb) chạm CÙNG
+# bốn cột NULLABLE (min_price, max_price, avg_rating, flash_sale_price) — hai
+# query cùng đọc một dòng view, chỉ khác predicate — còn ListSkusForDetail
+# chạm hai cột NOT NULL (price, original_price); bỏ hai override numeric đi
+# thì cả sáu field
+# thành pgtype.Numeric và luật pgtype đỏ (đã thử), chưa kể catalog/productview
+# và catalog/product không còn biên dịch. test/arch/codegen_test.go
+# (kiemOverrideSqlc) vẫn đọc chính file này và ép:
 # đúng 6 override dưới đây, và không mục `sql:` nào tự khai `overrides`
 # (override theo column ở đó che được override gốc).
 overrides:

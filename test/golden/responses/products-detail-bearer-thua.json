@@ -1,0 +1,410 @@
+{
+  "body": {
+    "data": {
+      "attributes": [
+        {
+          "id": "019ea7e7-8f6b-76bb-a4d1-9036dfd83129",
+          "name": "Màu sắc",
+          "position": 0,
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "values": [
+            {
+              "attributeId": "019ea7e7-8f6b-76bb-a4d1-9036dfd83129",
+              "id": "019ea7e7-8f6d-72f0-b37c-b26c3b840aa4",
+              "position": 0,
+              "value": "Đỏ"
+            },
+            {
+              "attributeId": "019ea7e7-8f6b-76bb-a4d1-9036dfd83129",
+              "id": "019ea7e7-8f6d-774f-8f11-cfb22eec4a31",
+              "position": 1,
+              "value": "Trắng"
+            },
+            {
+              "attributeId": "019ea7e7-8f6b-76bb-a4d1-9036dfd83129",
+              "id": "019ea7e7-8f6d-7815-a4a1-050828301419",
+              "position": 2,
+              "value": "Vàng"
+            },
+            {
+              "attributeId": "019ea7e7-8f6b-76bb-a4d1-9036dfd83129",
+              "id": "019ea7e7-8f6d-709a-8917-fe1592f473a6",
+              "position": 3,
+              "value": "Xanh"
+            }
+          ]
+        },
+        {
+          "id": "019ea7e7-8f72-7970-9489-fcf01b767710",
+          "name": "Chất liệu",
+          "position": 1,
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "values": [
+            {
+              "attributeId": "019ea7e7-8f72-7970-9489-fcf01b767710",
+              "id": "019ea7e7-8f73-74a8-94e8-4722629664fa",
+              "position": 0,
+              "value": "Silk"
+            },
+            {
+              "attributeId": "019ea7e7-8f72-7970-9489-fcf01b767710",
+              "id": "019ea7e7-8f73-758f-8c77-fe75dd8f915b",
+              "position": 1,
+              "value": "Linen"
+            },
+            {
+              "attributeId": "019ea7e7-8f72-7970-9489-fcf01b767710",
+              "id": "019ea7e7-8f73-7ba9-bfec-3360291b1626",
+              "position": 2,
+              "value": "Polyester"
+            },
+            {
+              "attributeId": "019ea7e7-8f72-7970-9489-fcf01b767710",
+              "id": "019ea7e7-8f73-7c50-830d-ef58ac57effe",
+              "position": 3,
+              "value": "Cotton"
+            }
+          ]
+        },
+        {
+          "id": "019ea7e7-8f78-7ac3-a895-d71f21e427ac",
+          "name": "Size",
+          "position": 2,
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "values": [
+            {
+              "attributeId": "019ea7e7-8f78-7ac3-a895-d71f21e427ac",
+              "id": "019ea7e7-8f79-728e-b47f-050ad3edf130",
+              "position": 0,
+              "value": "S"
+            },
+            {
+              "attributeId": "019ea7e7-8f78-7ac3-a895-d71f21e427ac",
+              "id": "019ea7e7-8f79-77ba-85e1-0c8bfc8420dd",
+              "position": 1,
+              "value": "M"
+            },
+            {
+              "attributeId": "019ea7e7-8f78-7ac3-a895-d71f21e427ac",
+              "id": "019ea7e7-8f79-7e00-a562-adbd2fea1e1a",
+              "position": 2,
+              "value": "L"
+            },
+            {
+              "attributeId": "019ea7e7-8f78-7ac3-a895-d71f21e427ac",
+              "id": "019ea7e7-8f79-7132-835e-9d53fc5b4dc4",
+              "position": 3,
+              "value": "XL"
+            }
+          ]
+        }
+      ],
+      "avgRating": null,
+      "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+      "categoryPath": [
+        "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+        "019ea7e7-7185-77df-8430-365e1d0aa30c",
+        "019ea7e7-7189-7409-b5d9-e696f765568c"
+      ],
+      "createdAt": "2026-06-08T15:43:44.541Z",
+      "deleted": 0,
+      "description": "Experience the indigo brilliance of our Fish, perfect for polished environments",
+      "flashSalePrice": null,
+      "flashSaleStock": null,
+      "id": "019ea7e7-736c-753f-a134-600cdf4d7387",
+      "isFlashSale": false,
+      "maxPrice": "3794545",
+      "minPrice": "78885",
+      "name": "Handmade Bronze Pants",
+      "reviewCount": 0,
+      "shopId": "019ea7e7-6e9e-70ec-8437-bd12bf2da26f",
+      "shopName": "Chi nhánh Trịnh Store",
+      "skuAttributes": {
+        "Chất liệu": [
+          "Linen",
+          "Silk"
+        ],
+        "Màu sắc": [
+          "Đỏ"
+        ],
+        "Size": [
+          "L",
+          "M",
+          "S",
+          "XL"
+        ]
+      },
+      "skuCount": 8,
+      "skus": [
+        {
+          "attributes": {
+            "Chất liệu": "Silk",
+            "Màu sắc": "Đỏ",
+            "Size": "S"
+          },
+          "currencyCode": "VND",
+          "id": "019ea7e9-ff44-7e03-a47f-5bdcf32cd9c4",
+          "inventory": {
+            "createdAt": "2026-06-08T15:46:30.858Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "019ea7e9-ff4c-71d9-a02a-fb6618183a4a",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "019ea7e9-ff44-7e03-a47f-5bdcf32cd9c4",
+            "totalStock": 61,
+            "updatedAt": "2026-09-12T06:58:01.623Z"
+          },
+          "originalPrice": "2376120",
+          "price": "2376120",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "sku": "SKU-2A35BD1A-AFD",
+          "soldCount": 0,
+          "status": 1
+        },
+        {
+          "attributes": {
+            "Chất liệu": "Silk",
+            "Màu sắc": "Đỏ",
+            "Size": "M"
+          },
+          "currencyCode": "VND",
+          "id": "019ea7e9-ff44-75aa-bd85-05ed3356a613",
+          "inventory": {
+            "createdAt": "2026-06-08T15:46:30.858Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "019ea7e9-ff4c-7fa9-b847-17c49e892def",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "019ea7e9-ff44-75aa-bd85-05ed3356a613",
+            "totalStock": 472,
+            "updatedAt": "2026-09-12T06:53:01.108Z"
+          },
+          "originalPrice": "78885",
+          "price": "78885",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "sku": "SKU-6F9EE723-82D",
+          "soldCount": 0,
+          "status": 1
+        },
+        {
+          "attributes": {
+            "Chất liệu": "Silk",
+            "Màu sắc": "Đỏ",
+            "Size": "L"
+          },
+          "currencyCode": "VND",
+          "id": "019ea7e9-ff44-7524-8f1e-98ff3e90d1f5",
+          "inventory": {
+            "createdAt": "2026-06-08T15:46:30.858Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 24,
+            "id": "019ea7e9-ff4c-7006-88e2-ec01141bd3a1",
+            "isFlashSale": true,
+            "reservedStock": 0,
+            "skuId": "019ea7e9-ff44-7524-8f1e-98ff3e90d1f5",
+            "totalStock": 123,
+            "updatedAt": "2026-09-12T07:08:01.166Z"
+          },
+          "originalPrice": "326056",
+          "price": "254324",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "sku": "SKU-6D715BD6-05C",
+          "soldCount": 0,
+          "status": 1
+        },
+        {
+          "attributes": {
+            "Chất liệu": "Silk",
+            "Màu sắc": "Đỏ",
+            "Size": "XL"
+          },
+          "currencyCode": "VND",
+          "id": "019ea7e9-ff44-786d-8e93-7d83056f11b3",
+          "inventory": {
+            "createdAt": "2026-06-08T15:46:30.858Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "019ea7e9-ff4c-73e2-8ba3-dbd976fafc11",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "019ea7e9-ff44-786d-8e93-7d83056f11b3",
+            "totalStock": 381,
+            "updatedAt": "2026-09-12T07:08:01.423Z"
+          },
+          "originalPrice": "3016877",
+          "price": "2624683",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "sku": "SKU-6CE1D2F8-638",
+          "soldCount": 0,
+          "status": 1
+        },
+        {
+          "attributes": {
+            "Chất liệu": "Linen",
+            "Màu sắc": "Đỏ",
+            "Size": "S"
+          },
+          "currencyCode": "VND",
+          "id": "019ea7e9-ff44-7993-8bca-30b084c35e0c",
+          "inventory": {
+            "createdAt": "2026-06-08T15:46:30.858Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "019ea7e9-ff4c-7b4f-a340-5658600bf6a8",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "019ea7e9-ff44-7993-8bca-30b084c35e0c",
+            "totalStock": 309,
+            "updatedAt": "2026-09-12T07:01:02.066Z"
+          },
+          "originalPrice": "4464171",
+          "price": "3794545",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "sku": "SKU-D80777D1-5FD",
+          "soldCount": 0,
+          "status": 1
+        },
+        {
+          "attributes": {
+            "Chất liệu": "Linen",
+            "Màu sắc": "Đỏ",
+            "Size": "M"
+          },
+          "currencyCode": "VND",
+          "id": "019ea7e9-ff44-7ef7-b943-873d413e5ffe",
+          "inventory": {
+            "createdAt": "2026-06-08T15:46:30.858Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "019ea7e9-ff4c-770c-94d5-eff3e2cc649c",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "019ea7e9-ff44-7ef7-b943-873d413e5ffe",
+            "totalStock": 72,
+            "updatedAt": "2026-09-12T07:00:02.075Z"
+          },
+          "originalPrice": "2677785",
+          "price": "2677785",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "sku": "SKU-09C85A86-BB2",
+          "soldCount": 0,
+          "status": 1
+        },
+        {
+          "attributes": {
+            "Chất liệu": "Linen",
+            "Màu sắc": "Đỏ",
+            "Size": "L"
+          },
+          "currencyCode": "VND",
+          "id": "019ea7e9-ff44-7fb2-a55b-9d07c9a7379b",
+          "inventory": {
+            "createdAt": "2026-06-08T15:46:30.858Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "019ea7e9-ff4c-7de2-9836-ea017cfef389",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "019ea7e9-ff44-7fb2-a55b-9d07c9a7379b",
+            "totalStock": 417,
+            "updatedAt": "2026-09-12T07:06:02.537Z"
+          },
+          "originalPrice": "1558337",
+          "price": "1122003",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "sku": "SKU-01D3028B-B28",
+          "soldCount": 0,
+          "status": 1
+        },
+        {
+          "attributes": {
+            "Chất liệu": "Linen",
+            "Màu sắc": "Đỏ",
+            "Size": "XL"
+          },
+          "currencyCode": "VND",
+          "id": "019ea7e9-ff44-7219-8a54-a43816961608",
+          "inventory": {
+            "createdAt": "2026-06-08T15:46:30.858Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "019ea7e9-ff4c-7c13-8844-ad3d92f8036d",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "019ea7e9-ff44-7219-8a54-a43816961608",
+            "totalStock": 92,
+            "updatedAt": "2026-09-12T07:04:01.675Z"
+          },
+          "originalPrice": "601896",
+          "price": "601896",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "sku": "SKU-76FE0FD8-0A9",
+          "soldCount": 0,
+          "status": 1
+        }
+      ],
+      "slug": "handmade-bronze-pants-600cdf4d7387",
+      "soldCount": 0,
+      "status": 1,
+      "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+      "totalStock": 1927,
+      "updatedAt": "2026-06-08T15:43:44.541Z",
+      "viewedAt": "2026-09-20T18:32:48.022Z"
+    },
+    "msg": "Lấy thông tin sản phẩm thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "auth": "golden-thua",
+    "fixture": [
+      "catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'",
+      "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'",
+      "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid",
+      "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"
+    ],
+    "id": "products-detail-bearer-thua",
+    "method": "GET",
+    "note": "Authorization \"Bearer <tok> thua\": Nest tách header bằng split(' ') và chỉ lấy phần tử [1] (jwt-auth.guard.ts:85) ⇒ token hợp lệ, 200 như products-detail. Go: authn.bearerToken (Task 1).\n",
+    "path": "/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

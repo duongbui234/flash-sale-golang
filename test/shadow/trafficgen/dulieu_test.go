@@ -6,7 +6,8 @@ import (
 )
 
 // docDuLieuMau đọc testdata/du-lieu.json: cùng cấu trúc với output của
-// scripts/trafficgen-data.sh, id seed đúng bảng CỐ ĐỊNH của seed 1b.1.
+// scripts/trafficgen-data.sh, id seed đúng bảng CỐ ĐỊNH của seed 1b.1 và của
+// seed detail lát 1b.2 (…0201–…0208); detail.ids/slugs là ba sản phẩm dev thật.
 func docDuLieuMau(t *testing.T) *DuLieu {
 	t.Helper()
 	d, err := DocFileDuLieu("testdata/du-lieu.json")
@@ -29,6 +30,9 @@ func TestDocDuLieu_DocDuNhom(t *testing.T) {
 		{"seed.categories", d.Seed.Categories, 6},
 		{"seed.shops", d.Seed.Shops, 4},
 		{"seed.products", d.Seed.Products, 4},
+		{"detail.ids", d.Detail.IDs, 3},
+		{"detail.slugs", d.Detail.Slugs, 3},
+		{"seed.detail", d.Seed.Detail, 8},
 	} {
 		if len(tc.ids) != tc.muon {
 			t.Errorf("%s: %d id, muốn %d", tc.nhom, len(tc.ids), tc.muon)
@@ -36,6 +40,9 @@ func TestDocDuLieu_DocDuNhom(t *testing.T) {
 	}
 	if d.Seed.Shops[0] != "5b1b0000-0000-7000-8000-000000000101" {
 		t.Errorf("seed.shops[0] = %q", d.Seed.Shops[0])
+	}
+	if d.Detail.Slugs[0] != "handcrafted-bronze-chair-eac04d3d484b" || d.Seed.Detail[7] != "5b1b0000-0000-7000-8000-000000000208" {
+		t.Errorf("detail.slugs[0] = %q, seed.detail[7] = %q", d.Detail.Slugs[0], d.Seed.Detail[7])
 	}
 }
 
@@ -54,6 +61,15 @@ func TestDocDuLieu_BaoLoi(t *testing.T) {
 		{"id seed trong nhóm thật", `{"shops":["5b1b0000-0000-7000-8000-000000000101"]}`, "nhóm id thật"},
 		{"id thật trong nhóm seed", `{"seed":{"shops":["019ea7e7-6e9f-700e-a06f-5d19ad2ae137"]}}`, "thiếu tiền tố seed"},
 		{"thừa dữ liệu sau object", `{"shops":[]} {}`, "sau object JSON"},
+		{"detail: trường lạ", `{"detail":{"id":[]}}`, "id"},
+		{"detail không phải object", `{"detail":[]}`, "cannot unmarshal"},
+		{"detail.ids viết hoa", `{"detail":{"ids":["019EA7E7-739F-752A-A731-EAC04D3D484B"]}}`, "không phải UUID chữ thường"},
+		{"detail.ids là id seed", `{"detail":{"ids":["5b1b0000-0000-7000-8000-000000000205"]}}`, "nhóm id thật"},
+		{"slug rỗng", `{"detail":{"slugs":[""]}}`, "slug rỗng"},
+		{"slug có dạng UUID", `{"detail":{"slugs":["019EA7E7-739f-752a-a731-eac04d3d484b"]}}`, "có dạng UUID"},
+		{"slug không có chữ thường", `{"detail":{"slugs":["123-456"]}}`, "không có chữ thường"},
+		{"seed.detail không phải id seed", `{"seed":{"detail":["019ea7e7-739f-752a-a731-eac04d3d484b"]}}`, "thiếu tiền tố seed"},
+		{"seed.detail là object", `{"seed":{"detail":{"ids":[]}}}`, "cannot unmarshal"},
 		{"không phải JSON", `nope`, "invalid character"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -39,10 +39,9 @@ var notServedYet = map[string]string{
 	"health-ready-elasticsearch-down": "probe Elasticsearch không tới được (503) — replay cần ES sập; khoá ở internal/health",
 	"health-ready-shutting-down":      "probe đang shutdown (503) — replay cần cho server Go đang chạy vào shutdown; khoá ở internal/health",
 
-	"products-list-401-no-token":   "Go chưa mount /api/v1/products (SP1 — module catalog)",
-	"products-detail-401-no-token": "Go chưa mount /api/v1/products/{id} (SP1 — module catalog)",
-	"cart-401-no-token":            "Go chưa mount /api/v1/cart/items (SP1 — module trading)",
-	"authn-401-bad-token":          "Go chưa mount /api/v1/cart (SP1 — module trading)",
+	"products-list-401-no-token": "Go chưa mount /api/v1/products (SP1 — module catalog)",
+	"cart-401-no-token":          "Go chưa mount /api/v1/cart/items (SP1 — module trading)",
+	"authn-401-bad-token":        "Go chưa mount /api/v1/cart (SP1 — module trading)",
 	"authn-401-session-revoked": "Go chưa mount /api/v1/cart (SP1), VÀ bản chụp này là special " +
 		"`login-logout-reuse` — không replay lại được bằng một lệnh gọi HTTP đơn " +
 		"(cần login/logout thật trên NestJS để lấy một token đã bị thu hồi)",
@@ -103,6 +102,15 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 					"request special không replay được bằng một lệnh gọi HTTP đơn; "+
 					"thêm nó vào danh sách KÈM LÝ DO thay vì để test dựng một request sai",
 					id, rec.Request.Special)
+			}
+			// Golden `auth` (spec SP1 §11.6) không mang token: test này không có
+			// JWT_SECRET và Redis của GO_UPSTREAM để tự ký và SET phiên như
+			// cmd/api/golden_fixture_test.go làm. Gửi không token rồi so với một
+			// golden 200 là đỏ vì sai lý do, nên kêu to.
+			if rec.Request.Auth != "" {
+				t.Fatalf("golden %q khai auth %q nhưng không kèm fixture — chỉ cmd/api/golden_fixture_test.go "+
+					"replay được golden cần token (tự ký + phiên tạm); thêm `fixture` cho mục đó, "+
+					"hoặc thêm nó vào notServedYet KÈM LÝ DO", id, rec.Request.Auth)
 			}
 			daReplay++
 			replay(t, client, goUp, rec)

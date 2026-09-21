@@ -1,0 +1,50 @@
+{
+  "body": {
+    "data": null,
+    "msg": "Không tìm thấy sản phẩm",
+    "success": false
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "auth": "golden",
+    "fixture": [
+      "catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'",
+      "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'",
+      "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid",
+      "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"
+    ],
+    "id": "products-detail-seed-view-da-xoa",
+    "method": "GET",
+    "note": "Seed 201: view deleted=1 (trạng thái sau markDeleted) ⇒ 404 \"Không tìm thấy sản phẩm\".\n",
+    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000201"
+  },
+  "status": 404,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

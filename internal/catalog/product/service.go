@@ -1,0 +1,216 @@
+// internal/catalog/product/service.go
+package product
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
+
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/internal/catalogdb"
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
+)
+
+// viewReader là phần của productview.Reader mà service dùng — interface nhỏ
+// không export (ADR-004 §5). catalog.product_view thuộc catalog/productview;
+// product đọc nó qua cạnh allowlist {catalog/product → catalog/productview}
+// (S23), như ProductController của Nest dùng ProductViewRepository.
+type viewReader interface {
+	ByID(ctx context.Context, id string) (productview.View, bool, error)
+	BySlug(ctx context.Context, slug string) (productview.View, bool, error)
+}
+
+// store là phần của catalogdb.Queries mà service dùng. Cả năm method sinh từ
+// db/query/catalog/product.sql (luật (c)); Q5 đọc chéo catalog.inventories qua
+// header `-- cross-read` của file đó.
+type store interface {
+	GetLiveProductID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	ListAttributesForDetail(ctx context.Context, productID uuid.UUID) ([]catalogdb.CatalogProductAttribute, error)
+	ListSkusForDetail(ctx context.Context, productID uuid.UUID) ([]catalogdb.CatalogProductSku, error)
+	ListAttributeValuesForDetail(ctx context.Context, attributeIds []uuid.UUID) ([]catalogdb.CatalogAttributeValue, error)
+	ListInventoriesForDetail(ctx context.Context, skuIds []uuid.UUID) ([]catalogdb.CatalogInventory, error)
+}
+
+type service struct {
+	views viewReader
+	q     store
+}
+
+func newService(views viewReader, q store) *service { return &service{views: views, q: q} }
+
+// loiKhongTimThay là NotFoundException của Nest kèm nguyên văn message: Is
+// cho StatusFor ra 404, UserMessage thay câu chung (mẫu validationErr của
+// httpx/decode.go).
+type loiKhongTimThay string
+
+func (e loiKhongTimThay) Error() string        { return string(e) }
+func (e loiKhongTimThay) Is(target error) bool { return target == httpx.ErrNotFound }
+func (e loiKhongTimThay) UserMessage() string  { return string(e) }
+
+// errKhongTimThaySanPham: NotFoundException của product.controller.ts:105
+// (KS1b mảng detail §3.1, đã probe).
+const errKhongTimThaySanPham = loiKhongTimThay("Không tìm thấy sản phẩm")
+
+// reUUID port NGUYÊN VĂN UUID_REGEX của product.controller.ts:32
+// (/^[0-9a-f]{8}-…-[0-9a-f]{12}$/i): lỏng, không xét version/variant, mọi
+// hoa/thường. `$` của Go (không cờ m) chỉ khớp cuối chuỗi như JS; không ký tự
+// ngoài ASCII nào fold về a-f (KS1b §4 ý 6).
+var reUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// Detail port ProductController.findOne (product.controller.ts:86-114) cùng
+// findAttributesAndSkus (product.repository.ts:188-200):
+//
+//  1. idOrSlug (đã decode một lần bởi DecodePathParams) khớp reUUID ⇒ tra view
+//     theo id, ngược lại theo slug. "{uuid}", 32 hex liền, "abc" đi nhánh slug
+//     ⇒ 404, không phải 500 như các route ép ::uuid thẳng từ param.
+//  2. `!view || view.deleted === 1 || view.status !== 1` ⇒ 404 nguyên văn. So
+//     sánh là "=== 1": view deleted=2, status=1 vẫn 200. KHÁC route images
+//     (deleted = 0) — không dùng chung helper "sản phẩm còn sống".
+//  3. Q1 products (id, deleted = 0). Không có dòng (view còn sống mà product
+//     đã xoá) ⇒ 200 với attributes: [] và skus: [].
+//  4. Q2 attributes, Q3 skus, rồi Q4 values và Q5 inventories cho các id vừa
+//     đọc. Nest chạy nhánh attributes và nhánh skus song song (KS1b bản sửa
+//     C6); ở đây tuần tự, kết quả như nhau. Không transaction, như Nest.
+//  5. Ghép theo ĐÚNG thứ tự hàng PG trả, KHÔNG sort lại: attributes theo Q2,
+//     values gom theo attribute_id giữ thứ tự Q4, skus theo Q3 (cố ý không
+//     ORDER BY — S6), inventory 1-1 theo sku_id, thiếu ⇒ null.
+//
+// Lỗi của view hay của query nào cũng đi lên nguyên (bọc %w) ⇒ 500 như Prisma
+// ném lỗi thô: vd idOrSlug chứa byte NUL ("%00") ⇒ PG 22021.
+func (s *service) Detail(ctx context.Context, idOrSlug string) (*Detail, error) {
+	var (
+		v     productview.View
+		found bool
+		err   error
+	)
+	if reUUID.MatchString(idOrSlug) {
+		v, found, err = s.views.ByID(ctx, idOrSlug)
+	} else {
+		v, found, err = s.views.BySlug(ctx, idOrSlug)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("product detail: view: %w", err)
+	}
+	if !found || v.Deleted == 1 || v.Status != 1 {
+		return nil, errKhongTimThaySanPham
+	}
+
+	d, err := tuView(v)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := s.q.GetLiveProductID(ctx, v.ID); errors.Is(err, pgx.ErrNoRows) {
+		return d, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("product detail: kiểm sản phẩm: %w", err)
+	}
+
+	attrs, err := s.q.ListAttributesForDetail(ctx, v.ID)
+	if err != nil {
+		return nil, fmt.Errorf("product detail: attributes: %w", err)
+	}
+	skus, err := s.q.ListSkusForDetail(ctx, v.ID)
+	if err != nil {
+		return nil, fmt.Errorf("product detail: skus: %w", err)
+	}
+
+	if len(attrs) > 0 {
+		ids := make([]uuid.UUID, 0, len(attrs))
+		viTri := make(map[uuid.UUID]int, len(attrs))
+		for i, a := range attrs {
+			ids = append(ids, a.ID)
+			viTri[a.ID] = i
+			d.Attributes = append(d.Attributes, Attribute{
+				ID: a.ID, ProductID: a.ProductID, Name: a.Name, Position: a.Position, Values: []AttributeValue{},
+			})
+		}
+		vals, err := s.q.ListAttributeValuesForDetail(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("product detail: attribute values: %w", err)
+		}
+		for _, val := range vals {
+			if i, co := viTri[val.AttributeID]; co {
+				d.Attributes[i].Values = append(d.Attributes[i].Values, AttributeValue{
+					ID: val.ID, AttributeID: val.AttributeID, Value: val.Value, Position: val.Position,
+				})
+			}
+		}
+	}
+
+	if len(skus) > 0 {
+		ids := make([]uuid.UUID, 0, len(skus))
+		for _, k := range skus {
+			ids = append(ids, k.ID)
+		}
+		invs, err := s.q.ListInventoriesForDetail(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("product detail: inventories: %w", err)
+		}
+		theoSku := make(map[uuid.UUID]*Inventory, len(invs))
+		for _, r := range invs {
+			theoSku[r.SkuID] = &Inventory{
+				ID: r.ID, SkuID: r.SkuID, TotalStock: r.TotalStock, ReservedStock: r.ReservedStock,
+				IsFlashSale: r.IsFlashSale, FlashSaleStock: r.FlashSaleStock,
+				FlashSaleReserved: r.FlashSaleReserved, FlashSaleSold: r.FlashSaleSold,
+				CreatedAt: httpx.NewTime(r.CreatedAt), UpdatedAt: httpx.NewTime(r.UpdatedAt),
+			}
+		}
+		for _, k := range skus {
+			thuocTinh, err := jsjson.Normalize(k.Attributes)
+			if err != nil {
+				return nil, fmt.Errorf("product detail: attributes của sku %s: %w", k.ID, err)
+			}
+			d.Skus = append(d.Skus, Sku{
+				ID: k.ID, ProductID: k.ProductID, Sku: k.Sku,
+				Price: k.Price.String(), OriginalPrice: k.OriginalPrice.String(), CurrencyCode: k.CurrencyCode,
+				Attributes: thuocTinh, Status: k.Status, SoldCount: k.SoldCount,
+				Inventory: theoSku[k.ID],
+			})
+		}
+	}
+	return d, nil
+}
+
+// tuView dựng 25 key đầu của Detail từ dòng view; Attributes và Skus khởi tạo
+// rỗng non-nil (`variants?.attributes ?? []`).
+func tuView(v productview.View) (*Detail, error) {
+	skuAttributes, err := jsjson.Normalize(v.SkuAttributes)
+	if err != nil {
+		return nil, fmt.Errorf("product detail: sku_attributes của view %s: %w", v.ID, err)
+	}
+	path := v.CategoryPath
+	if path == nil {
+		path = []uuid.UUID{}
+	}
+	return &Detail{
+		ID: v.ID, Name: v.Name, Status: v.Status, Deleted: v.Deleted,
+		ShopID: v.ShopID, ShopName: v.ShopName, CategoryID: v.CategoryID,
+		MinPrice: chuoiDecimal(v.MinPrice), MaxPrice: chuoiDecimal(v.MaxPrice),
+		TotalStock: v.TotalStock, SkuCount: v.SkuCount,
+		AvgRating: chuoiDecimal(v.AvgRating), ReviewCount: v.ReviewCount,
+		IsFlashSale: v.IsFlashSale, FlashSalePrice: chuoiDecimal(v.FlashSalePrice), FlashSaleStock: v.FlashSaleStock,
+		Slug: v.Slug, Description: v.Description, ThumbnailURL: v.ThumbnailURL, SoldCount: v.SoldCount,
+		SkuAttributes: skuAttributes, CategoryPath: path,
+		CreatedAt: httpx.NewTime(v.CreatedAt), UpdatedAt: httpx.NewTime(v.UpdatedAt), ViewedAt: httpx.NewTime(v.ViewedAt),
+		Attributes: []Attribute{}, Skus: []Sku{},
+	}, nil
+}
+
+// chuoiDecimal đổi numeric nullable sang chuỗi như Prisma.Decimal qua
+// JSON.stringify: String() của shopspring cắt số 0 cuối ("199000.0000" →
+// "199000", "4.50" → "4.5", "0.0000" → "0"). NUMERIC(19,4) và (3,2) không bao
+// giờ tới ngưỡng decimal.js chuyển sang dạng mũ (≥1e21, <1e-7). NULL ⇒ nil.
+func chuoiDecimal(d decimal.NullDecimal) *string {
+	if !d.Valid {
+		return nil
+	}
+	s := d.Decimal.String()
+	return &s
+}

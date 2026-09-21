@@ -120,6 +120,33 @@ func TestMiddleware_TuChoiTruocKhiChamRedis(t *testing.T) {
 		}
 	})
 
+	// Nest tách header bằng split(' ') (jwt-auth.guard.ts:85): phần tử [0]
+	// phải đúng "Bearer", token là phần tử [1]; [1] rỗng hay thiếu là "không
+	// có token", KHÔNG phải "token hỏng". Token ở đây HỢP LỆ: bản nào còn
+	// đưa nó đi verify thì hoặc ra msg khác (parse hỏng), hoặc chạm rdb nil
+	// và panic (parse qua) — đều đỏ.
+	for _, tc := range []struct{ name, header string }{
+		{"hai dấu cách", "Bearer  " + sign(t, validClaims())},
+		{"scheme chữ thường", "bearer " + sign(t, validClaims())},
+		{"tab thay dấu cách", "Bearer\t" + sign(t, validClaims())},
+		{"chỉ có scheme", "Bearer"},
+		{"scheme rồi một dấu cách", "Bearer "},
+	} {
+		t.Run("split(' ') của Nest: "+tc.name+" -> 401 Token không tồn tại", func(t *testing.T) {
+			okCalled = false
+			r := httptest.NewRequest(http.MethodGet, "/x", nil)
+			r.Header.Set("Authorization", tc.header)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			if rec.Code != http.StatusUnauthorized || okCalled {
+				t.Fatalf("status=%d okCalled=%v, muốn 401 và không gọi handler", rec.Code, okCalled)
+			}
+			if want := goldenMsg(t, "cart-401-no-token"); bodyMsg(t, rec) != want {
+				t.Errorf("msg = %q, muốn %q", bodyMsg(t, rec), want)
+			}
+		})
+	}
+
 	t.Run("token rác -> 401, không panic vì rdb nil", func(t *testing.T) {
 		okCalled = false
 		r := httptest.NewRequest(http.MethodGet, "/x", nil)

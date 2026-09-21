@@ -1,0 +1,129 @@
+{
+  "body": {
+    "data": {
+      "attributes": [],
+      "avgRating": null,
+      "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+      "categoryPath": [
+        "5b1b0000-0000-7000-8000-000000000401"
+      ],
+      "createdAt": "2026-09-19T09:00:00.203Z",
+      "deleted": 0,
+      "description": "Sản phẩm seed lát 1b: không ảnh.",
+      "flashSalePrice": null,
+      "flashSaleStock": null,
+      "id": "5b1b0000-0000-7000-8000-000000000203",
+      "isFlashSale": false,
+      "maxPrice": "150000",
+      "minPrice": "150000",
+      "name": "Seed 1b sản phẩm không ảnh",
+      "reviewCount": 0,
+      "shopId": "5b1b0000-0000-7000-8000-000000000104",
+      "shopName": "Seed 1b Có Logo Store",
+      "skuAttributes": {
+        "Màu sắc": [
+          "Xanh"
+        ],
+        "Size": [
+          "L"
+        ]
+      },
+      "skuCount": 1,
+      "skus": [
+        {
+          "attributes": {
+            "Màu sắc": "Đỏ",
+            "Size": "M"
+          },
+          "currencyCode": "VND",
+          "id": "5b1b0000-0000-7000-8000-000000000301",
+          "inventory": {
+            "createdAt": "2026-09-19T09:00:00.301Z",
+            "flashSaleReserved": 0,
+            "flashSaleSold": 0,
+            "flashSaleStock": 0,
+            "id": "5b1b0000-0000-7000-8000-000000003011",
+            "isFlashSale": false,
+            "reservedStock": 0,
+            "skuId": "5b1b0000-0000-7000-8000-000000000301",
+            "totalStock": 100,
+            "updatedAt": "2026-09-19T09:00:00.301Z"
+          },
+          "originalPrice": "120000",
+          "price": "90000",
+          "productId": "5b1b0000-0000-7000-8000-000000000203",
+          "sku": "SKU-5B1B-000000000301",
+          "soldCount": 0,
+          "status": 0
+        },
+        {
+          "attributes": {
+            "Màu sắc": "Xanh",
+            "Size": "L"
+          },
+          "currencyCode": "VND",
+          "id": "5b1b0000-0000-7000-8000-000000000302",
+          "inventory": null,
+          "originalPrice": "150000",
+          "price": "150000",
+          "productId": "5b1b0000-0000-7000-8000-000000000203",
+          "sku": "SKU-5B1B-000000000302",
+          "soldCount": 0,
+          "status": 1
+        }
+      ],
+      "slug": "seed-1b-san-pham-khong-anh-000000000203",
+      "soldCount": 0,
+      "status": 1,
+      "thumbnailUrl": null,
+      "totalStock": 0,
+      "updatedAt": "2026-09-19T09:00:00.203Z",
+      "viewedAt": "2026-09-20T18:38:42.322Z"
+    },
+    "msg": "Lấy thông tin sản phẩm thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "auth": "golden",
+    "fixture": [
+      "catalog.product_view WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.products WHERE id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR id::text LIKE '5b1b%'",
+      "catalog.product_attributes WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%'",
+      "catalog.attribute_values WHERE attribute_id IN (SELECT a.id FROM catalog.product_attributes a WHERE a.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR attribute_id::text LIKE '5b1b%'",
+      "catalog.product_skus WHERE product_id = '019ea7e7-736c-753f-a134-600cdf4d7387' OR product_id::text LIKE '5b1b%' ORDER BY status, ctid",
+      "catalog.inventories WHERE sku_id IN (SELECT s.id FROM catalog.product_skus s WHERE s.product_id = '019ea7e7-736c-753f-a134-600cdf4d7387') OR sku_id::text LIKE '5b1b%'"
+    ],
+    "id": "products-detail-seed-inventory-null",
+    "method": "GET",
+    "note": "Seed 203: SKU 301 (status=0, có inventory) đứng trước SKU 302 (status=1, KHÔNG có dòng inventories) ⇒ \"inventory\":null; thumbnailUrl null; attributes [] (không dòng product_attributes nào).\n",
+    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000203"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}
