@@ -264,6 +264,27 @@ var cacCaLuat = []caLuat{
 		sua:  themAllowlist("catalog/review", "catalog/category", "thử"),
 		muon: []string{LuatAllowlist}, chua: "không còn import nào"},
 
+	// Đồ nghề của test không được vào binary: cmd/** và internal/** không
+	// import test/** trong file THƯỜNG (file _test.go thì được).
+	{ten: "test-helper cmd import test/testauth",
+		sua:  them("cmd/api", m("test/testauth")),
+		muon: []string{LuatKhongImportTest}, chua: "test/testauth"},
+	{ten: "test-helper internal import test/golden",
+		sua:  them("internal/catalog/product", m("test/golden")),
+		muon: []string{LuatKhongImportTest}, chua: "internal/catalog/product"},
+	{ten: "test-helper internal platform import test/testdb",
+		sua:  them("internal/platform/pg", m("test/testdb")),
+		muon: []string{LuatKhongImportTest, LuatPlatform}},
+	{ten: "test-helper gian tiep qua package thuong",
+		sua:  ghep(them("internal/catalog/product", m("internal/catalog/stock")), them("internal/catalog/stock", m("test/testauth"))),
+		muon: []string{LuatAllowlist, LuatKhongImportTest}},
+	{ten: "test-helper trong file _test.go thi duoc",
+		sua:  themTrongTest("internal/catalog/product", m("test/testauth")),
+		muon: []string{}},
+	{ten: "test-helper package duoi test/ import test/ thi duoc",
+		sua:  them("test/golden", m("test/testauth")),
+		muon: []string{}},
+
 	// L4 — events là lá: stdlib + uuid + decimal.
 	{ten: "L4 events import platform",
 		sua:  them("internal/events", m("internal/platform/clock")),

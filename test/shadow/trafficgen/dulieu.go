@@ -25,12 +25,29 @@ type NhomID struct {
 	Products   []string `json:"products"`   // products/{id}/images
 }
 
+// NhomDetail: id và slug của CÙNG một tập dòng catalog.product_view còn sống
+// (status=1, deleted=0), cho route detail products/{idOrSlug} (spec SP1 §11.B).
+// Lấy từ view chứ không từ catalog.products: detail tra view, sản phẩm chưa
+// có dòng view thì luôn 404.
+type NhomDetail struct {
+	IDs   []string `json:"ids"`
+	Slugs []string `json:"slugs"`
+}
+
+// NhomSeed: id seed biên. Detail là id seed của route detail (…0201–…0208),
+// có ở catalog.product_view hoặc catalog.products.
+type NhomSeed struct {
+	NhomID
+	Detail []string `json:"detail"`
+}
+
 // DuLieu là nội dung file -data do scripts/trafficgen-data.sh sinh (spec SP1
 // §11.1 "Dữ liệu cho trafficgen"): trafficgen không đọc DB. Nhóm ở cấp ngoài
 // là id THẬT (không thuộc seed); Seed là id seed biên (tiền tố tienToSeed).
 type DuLieu struct {
 	NhomID
-	Seed NhomID `json:"seed"`
+	Detail NhomDetail `json:"detail"`
+	Seed   NhomSeed   `json:"seed"`
 }
 
 // DocFileDuLieu đọc file -data (xem DocDuLieu).
@@ -49,8 +66,10 @@ func DocFileDuLieu(path string) (*DuLieu, error) {
 
 // DocDuLieu đọc JSON của file -data ở chế độ chặt: trường lạ là lỗi (script
 // và trafficgen đã lệch nhau), mỗi id phải là UUID chữ thường, id thật không
-// được mang tiền tố seed và id seed phải mang nó. Nhóm rỗng thì hợp lệ ở đây;
-// kịch bản cần nhóm nào sẽ tự kiểm lúc dựng (timKichBan).
+// được mang tiền tố seed và id seed phải mang nó. Slug phải khác rỗng, không
+// có dạng UUID (NestJS sẽ tra nó theo id) và có ít nhất một chữ thường (biến
+// thể "slug-hoa" là bản viết HOA của nó, phải là một chuỗi khác). Nhóm rỗng
+// thì hợp lệ ở đây; kịch bản cần nhóm nào sẽ tự kiểm lúc dựng (timKichBan).
 func DocDuLieu(r io.Reader) (*DuLieu, error) {
 	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
@@ -72,6 +91,8 @@ func DocDuLieu(r io.Reader) (*DuLieu, error) {
 		{"seed.categories", d.Seed.Categories, true},
 		{"seed.shops", d.Seed.Shops, true},
 		{"seed.products", d.Seed.Products, true},
+		{"detail.ids", d.Detail.IDs, false},
+		{"seed.detail", d.Seed.Detail, true},
 	} {
 		for _, id := range n.ids {
 			switch {
@@ -82,6 +103,16 @@ func DocDuLieu(r io.Reader) (*DuLieu, error) {
 			case !n.seed && strings.HasPrefix(id, tienToSeed):
 				return nil, fmt.Errorf("%s: %q là id seed, không thuộc nhóm id thật", n.ten, id)
 			}
+		}
+	}
+	for _, slug := range d.Detail.Slugs {
+		switch {
+		case slug == "":
+			return nil, errors.New("detail.slugs: slug rỗng")
+		case mauUUID.MatchString(strings.ToLower(slug)):
+			return nil, fmt.Errorf("detail.slugs: %q có dạng UUID, NestJS sẽ tra theo id", slug)
+		case strings.ToUpper(slug) == slug:
+			return nil, fmt.Errorf("detail.slugs: %q không có chữ thường, bản viết HOA trùng chính nó", slug)
 		}
 	}
 	return &d, nil

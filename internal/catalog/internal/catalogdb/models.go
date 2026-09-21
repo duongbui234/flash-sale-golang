@@ -8,7 +8,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
+
+type CatalogAttributeValue struct {
+	ID          uuid.UUID
+	AttributeID uuid.UUID
+	Value       string
+	Position    int32
+}
 
 type CatalogCategory struct {
 	ID        uuid.UUID
@@ -29,6 +37,26 @@ type CatalogCategoryClosure struct {
 	Depth        int32
 }
 
+type CatalogInventory struct {
+	ID                uuid.UUID
+	SkuID             uuid.UUID
+	TotalStock        int32
+	ReservedStock     int32
+	IsFlashSale       bool
+	FlashSaleStock    int32
+	FlashSaleReserved int32
+	FlashSaleSold     int32
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type CatalogProductAttribute struct {
+	ID        uuid.UUID
+	ProductID uuid.UUID
+	Name      string
+	Position  int32
+}
+
 type CatalogProductImage struct {
 	ID        uuid.UUID
 	ProductID uuid.UUID
@@ -38,6 +66,18 @@ type CatalogProductImage struct {
 	IsMain    bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+type CatalogProductSku struct {
+	ID            uuid.UUID
+	ProductID     uuid.UUID
+	Sku           string
+	Price         decimal.Decimal
+	OriginalPrice decimal.Decimal
+	CurrencyCode  string
+	Attributes    []byte
+	Status        int32
+	SoldCount     int32
 }
 
 type CatalogShop struct {

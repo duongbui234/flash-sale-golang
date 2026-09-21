@@ -135,6 +135,20 @@ func TestParseAccessToken_TuChoiHetHan(t *testing.T) {
 	}
 }
 
+// Bảng ca của extractTokenFromHeader (jwt-auth.guard.ts:84-87):
+//
+//	const [type, token] = request.headers.authorization?.split(' ') ?? [];
+//	return type === 'Bearer' ? token : undefined;
+//
+// Các ca gửi được qua dây đã probe trên Nest thật (KS1b mảng detail §3.1,
+// mảng golden JWT §2.1): "" ở đây là 401 "Token không tồn tại" bên Nest,
+// chuỗi khác rỗng là token được đưa đi verify.
+//
+// NGOẠI LỆ hai ca OWS đầu/cuối — " Bearer x" và "Bearer x " — KHÔNG probe
+// được qua dây: parser HTTP của cả Node lẫn Go cắt optional whitespace quanh
+// giá trị header, nên Nest không bao giờ thấy dạng đó. Hai dòng ấy chỉ khoá
+// HÀM THUẦN bearerToken khớp split(' ') của jwt-auth.guard.ts, không phải một
+// hành vi đã quan sát trên Nest (T1(b) của review cuối).
 func TestBearerToken(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -144,7 +158,16 @@ func TestBearerToken(t *testing.T) {
 		{"bearer hợp lệ", "Bearer abc.def.ghi", "abc.def.ghi"},
 		{"thiếu header", "", ""},
 		{"sai scheme", "Basic abc", ""},
+		{"scheme chữ thường", "bearer x", ""},
+		{"scheme chữ HOA", "BEARER x", ""},
+		{"chỉ có scheme", "Bearer", ""},
 		{"thiếu token sau Bearer", "Bearer ", ""},
+		{"hai dấu cách: phần tử [1] rỗng", "Bearer  x", ""},
+		{"tab không phải dấu cách: cả chuỗi là phần tử [0]", "Bearer\tx", ""},
+		{"dấu cách đứng đầu: phần tử [0] rỗng", " Bearer x", ""},
+		{"phần thừa sau token bị bỏ qua", "Bearer x thua", "x"},
+		{"nhiều phần thừa", "Bearer x thua nua", "x"},
+		{"dấu cách cuối sau token", "Bearer x ", "x"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

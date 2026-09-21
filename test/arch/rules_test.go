@@ -116,24 +116,25 @@ type ViPham struct{ Luat, ChoNao, ChiTiet string }
 func (v ViPham) String() string { return fmt.Sprintf("[%s] %s: %s", v.Luat, v.ChoNao, v.ChiTiet) }
 
 const (
-	LuatBoCuc       = "bo-cuc"
-	LuatPlatform    = "L1-platform"
-	LuatAllowlist   = "L3-allowlist"
-	LuatDAG         = "L3-dag"
-	LuatEvents      = "L4-events"
-	LuatHandler     = "L5-handler"
-	LuatHandlerKieu = "L5-kieu"
-	LuatSquirrel    = "L6-squirrel"
-	LuatPlatformDB  = "platformdb"
-	LuatMirror      = "mirror"
-	LuatShadow      = "shadowproxy"
-	LuatPolicy      = "policy"
+	LuatBoCuc           = "bo-cuc"
+	LuatPlatform        = "L1-platform"
+	LuatAllowlist       = "L3-allowlist"
+	LuatDAG             = "L3-dag"
+	LuatEvents          = "L4-events"
+	LuatHandler         = "L5-handler"
+	LuatHandlerKieu     = "L5-kieu"
+	LuatSquirrel        = "L6-squirrel"
+	LuatPlatformDB      = "platformdb"
+	LuatKhongImportTest = "khong-import-test"
+	LuatMirror          = "mirror"
+	LuatShadow          = "shadowproxy"
+	LuatPolicy          = "policy"
 )
 
 var luatBiet = map[string]bool{
 	LuatBoCuc: true, LuatPlatform: true, LuatAllowlist: true, LuatDAG: true, LuatEvents: true,
 	LuatHandler: true, LuatHandlerKieu: true, LuatSquirrel: true, LuatPlatformDB: true, LuatMirror: true,
-	LuatShadow: true, LuatPolicy: true,
+	LuatShadow: true, LuatPolicy: true, LuatKhongImportTest: true,
 }
 
 // KiemTra chạy mọi luật, áp ngoại lệ, trả vi phạm đã sắp xếp.
@@ -150,6 +151,7 @@ func KiemTra(r Repo, p Policy) []ViPham {
 	for _, luat := range []func() []ViPham{
 		c.kiemPolicy, c.luatBoCuc, c.luatPlatform, c.luatCheoModule, c.luatEvents,
 		c.luatHandler, c.luatHandlerKieu, c.luatSquirrel, c.luatPlatformDB, c.luatMirror, c.luatShadowProxy,
+		c.luatKhongImportTest,
 	} {
 		vs = append(vs, luat()...)
 	}
@@ -343,6 +345,40 @@ func (c *chiMuc) luatPlatform() []ViPham {
 				vs = append(vs, ViPham{LuatPlatform, pk.Rel,
 					"phụ thuộc gián tiếp context: " + chuoi(cha, pk.Rel, n) + " (ADR-004 §5 luật 1)"})
 			}
+		}
+	}
+	return vs
+}
+
+// ---- đồ nghề của test không được vào binary ----
+
+// luatKhongImportTest: package dưới cmd/ hay internal/ không được import
+// đường dẫn nào dưới test/ trong file THƯỜNG — chỉ xét Imports, KHÔNG xét
+// TestImports (gồm cả package x_test), vì file _test.go chính là chỗ dùng
+// chúng.
+//
+// Vì sao là luật riêng chứ không chỉ là "hiện trạng sạch": test/testauth ký
+// access token bằng JWT_SECRET và SET phiên vào Redis đúng dạng NestJS ghi —
+// lọt vào binary production là một cửa sau. test/testdb tạo/DROP database,
+// test/golden đọc golden. Trước luật này chỉ platform/** và các context bị
+// cấm (nhánh test của L1/L4), còn cmd/** thì không ai giữ: một import nhầm
+// trong cmd/api/wire.go không làm test nào đỏ (M5).
+func (c *chiMuc) luatKhongImportTest() []ViPham {
+	var vs []ViPham
+	for i := range c.r.Pkgs {
+		pk := &c.r.Pkgs[i]
+		if !duoiMot(pk.Rel, []string{relCmd, relInternal}) {
+			continue
+		}
+		for _, imp := range pk.Imports {
+			rel, ok := c.relCua(imp)
+			if !ok || !duoi(rel, relTest) {
+				continue // stdlib, thư viện ngoài, hoặc không phải test/**
+			}
+			vs = append(vs, ViPham{LuatKhongImportTest, pk.Rel, fmt.Sprintf(
+				"import %q NGOÀI file _test.go — đồ nghề của test không được đi vào binary production "+
+					"(%s ký access token bằng JWT_SECRET và SET phiên vào Redis). Cần dùng thì chuyển "+
+					"lời gọi sang file _test.go.", rel, relTestAuth)})
 		}
 	}
 	return vs

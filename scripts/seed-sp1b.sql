@@ -16,7 +16,10 @@
 --   - Thời gian cố định, mili giây = mã đối tượng (shop 101 → .101), để
 --     golden chụp lại vẫn ra cùng byte và thấy rõ định dạng mili giây.
 --
--- Không dựng product_view: lát 1b.2 rebuild qua Nest (`_rebuild-all`).
+-- product_view: view của product deleted=0 (202–206) KHÔNG viết ở đây, mà do
+-- `_rebuild-all` của Nest dựng (scripts/rebuild-product-view.sh, spec §11.1).
+-- Seed chỉ viết tay dòng view cho product deleted≠0 (201, 207, 208), thứ
+-- rebuild không bao giờ dựng — xem khối cuối file.
 
 BEGIN;
 
@@ -109,6 +112,112 @@ ON CONFLICT DO NOTHING;
 -- Chỉ SKU 301 có dòng tồn kho; SKU 302 cố ý không có.
 INSERT INTO catalog.inventories (id, sku_id, total_stock, reserved_stock, is_flash_sale, flash_sale_stock, flash_sale_reserved, flash_sale_sold, created_at, updated_at) VALUES
   ('5b1b0000-0000-7000-8000-000000003011', '5b1b0000-0000-7000-8000-000000000301', 100, 0, false, 0, 0, 0, '2026-09-19 09:00:00.301', '2026-09-19 09:00:00.301')
+ON CONFLICT DO NOTHING;
+
+-- ══ Lát 1b.2: ca biên của GET /products/{idOrSlug} (detail, spec §11.B) ═══
+-- Chỉ THÊM khối, không sửa dòng nào ở trên. Thứ tự khối theo khoá ngoại:
+-- products → product_attributes → attribute_values → product_skus →
+-- inventories → product_view.
+
+-- ── catalog.products (detail) ─────────────────────────────────────────────
+-- Thuộc shop 104, slug theo generateProductSlug như trên.
+--   205 đủ biến thể: category 406 (sâu 4 tầng, nên category_path 4 phần tử),
+--       description NULL, avg_rating 4.50, review_count 2 (star_distribution
+--       khớp: một lượt 4 sao, một lượt 5 sao);
+--   206 category_id NULL: detail ra categoryId null, categoryPath [];
+--   207 deleted=1 mà view còn sống (khối product_view bên dưới): detail 200
+--       với attributes [] và skus [], dù 207 CÓ attribute và SKU;
+--   208 deleted=2: không bảng nào có CHECK trên cột deleted, và Nest so
+--       `view.deleted === 1`, nên view deleted=2 vẫn ra 200.
+INSERT INTO catalog.products (id, shop_id, category_id, name, slug, description, status, deleted, deleted_at, avg_rating, rating_updated_at, review_count, star_distribution, created_at, updated_at) VALUES
+  ('5b1b0000-0000-7000-8000-000000000205', '5b1b0000-0000-7000-8000-000000000104', '5b1b0000-0000-7000-8000-000000000406', 'Seed 1b sản phẩm đủ biến thể',     'seed-1b-san-pham-du-bien-the-000000000205',     NULL,                                                      1, 0, NULL,                      4.50, '2026-09-19 09:00:00.205', 2, '{"1": 0, "2": 0, "3": 0, "4": 1, "5": 1}', '2026-09-19 09:00:00.205', '2026-09-19 09:00:00.205'),
+  ('5b1b0000-0000-7000-8000-000000000206', '5b1b0000-0000-7000-8000-000000000104', NULL,                                   'Seed 1b sản phẩm không danh mục',  'seed-1b-san-pham-khong-danh-muc-000000000206',  'Sản phẩm seed lát 1b: category_id NULL.',                 1, 0, NULL,                      NULL, NULL,                      0, DEFAULT,                                    '2026-09-19 09:00:00.206', '2026-09-19 09:00:00.206'),
+  ('5b1b0000-0000-7000-8000-000000000207', '5b1b0000-0000-7000-8000-000000000104', '5b1b0000-0000-7000-8000-000000000401', 'Seed 1b sản phẩm đã xoá còn view', 'seed-1b-san-pham-da-xoa-con-view-000000000207', 'Sản phẩm seed lát 1b: product deleted=1, view còn sống.', 1, 1, '2026-09-19 09:30:00.207', NULL, NULL,                      0, DEFAULT,                                    '2026-09-19 09:00:00.207', '2026-09-19 09:30:00.207'),
+  ('5b1b0000-0000-7000-8000-000000000208', '5b1b0000-0000-7000-8000-000000000104', '5b1b0000-0000-7000-8000-000000000401', 'Seed 1b sản phẩm cờ xoá bằng 2',   'seed-1b-san-pham-co-xoa-bang-2-000000000208',   'Sản phẩm seed lát 1b: deleted=2.',                        1, 2, '2026-09-19 09:30:00.208', NULL, NULL,                      0, DEFAULT,                                    '2026-09-19 09:00:00.208', '2026-09-19 09:30:00.208')
+ON CONFLICT DO NOTHING;
+
+-- ── catalog.product_attributes ────────────────────────────────────────────
+-- 501, 502 của 205 (position 0, 1, không tie). 503 của 207: product đã xoá
+-- nên detail KHÔNG được trả nó — attributes [] của 207 là do cờ deleted của
+-- product, không phải do bảng rỗng.
+INSERT INTO catalog.product_attributes (id, product_id, name, "position") VALUES
+  ('5b1b0000-0000-7000-8000-000000000501', '5b1b0000-0000-7000-8000-000000000205', 'Size',    0),
+  ('5b1b0000-0000-7000-8000-000000000502', '5b1b0000-0000-7000-8000-000000000205', 'Màu sắc', 1),
+  ('5b1b0000-0000-7000-8000-000000000503', '5b1b0000-0000-7000-8000-000000000207', 'Size',    0)
+ON CONFLICT DO NOTHING;
+
+-- ── catalog.attribute_values ──────────────────────────────────────────────
+-- Hai value mỗi attribute của 205 (position 0, 1); một value cho 503.
+INSERT INTO catalog.attribute_values (id, attribute_id, value, "position") VALUES
+  ('5b1b0000-0000-7000-8000-000000000601', '5b1b0000-0000-7000-8000-000000000501', 'M',    0),
+  ('5b1b0000-0000-7000-8000-000000000602', '5b1b0000-0000-7000-8000-000000000501', 'L',    1),
+  ('5b1b0000-0000-7000-8000-000000000603', '5b1b0000-0000-7000-8000-000000000502', 'Đỏ',   0),
+  ('5b1b0000-0000-7000-8000-000000000604', '5b1b0000-0000-7000-8000-000000000502', 'Xanh', 1),
+  ('5b1b0000-0000-7000-8000-000000000605', '5b1b0000-0000-7000-8000-000000000503', 'M',    0)
+ON CONFLICT DO NOTHING;
+
+-- ── catalog.product_skus (detail) ─────────────────────────────────────────
+-- LUẬT THỨ TỰ: detail của Nest đọc product_skus KHÔNG ORDER BY, nên thứ tự
+-- `skus` là thứ tự index (product_id, status, TID) ở dev, và thứ tự heap
+-- (seq scan) ở DB fixture nhỏ. Để cả hai tất định và trùng nhau: trong một
+-- sản phẩm, SKU status=0 mang id NHỎ hơn mọi SKU status=1, và mọi SKU chèn
+-- theo id tăng dần trong MỘT câu INSERT. Khi đó thứ tự index, thứ tự heap và
+-- thứ tự khoá chính là một (test/integration/seed_sp1b_test.go khoá luật này).
+-- Thêm SKU seed mới thì giữ luật; không UPDATE dòng SKU seed (đổi TID).
+--   303 status=0, đứng trước; 304 giá có phần lẻ (120000.5), inventory flash
+--   sale; 305 jsonb có key số nguyên và giá trị số: key "10000" DÀI hơn
+--   "Size" nên jsonb xếp nó sau "Size", còn JSON.parse của JS đẩy nó lên đầu,
+--   và 1.0 ra 1 (jsjson.Normalize). Rebuild của Nest đọc jsonb bằng
+--   jsonb_each_text nên nhận cả giá trị số ("1.0");
+--   306 SKU duy nhất của 206; 307 của 207, status=0 như softDelete của Nest
+--   (product.repository.ts: tắt mọi SKU rồi mới đặt deleted=1).
+INSERT INTO catalog.product_skus (id, product_id, sku, price, original_price, currency_code, attributes, status, sold_count) VALUES
+  ('5b1b0000-0000-7000-8000-000000000303', '5b1b0000-0000-7000-8000-000000000205', 'SKU-5B1B-000000000303', 80000,    100000, 'VND', '{"Size": "M", "Màu sắc": "Đỏ"}',            0, 0),
+  ('5b1b0000-0000-7000-8000-000000000304', '5b1b0000-0000-7000-8000-000000000205', 'SKU-5B1B-000000000304', 120000.5, 150000, 'VND', '{"Size": "L", "Màu sắc": "Xanh"}',          1, 3),
+  ('5b1b0000-0000-7000-8000-000000000305', '5b1b0000-0000-7000-8000-000000000205', 'SKU-5B1B-000000000305', 250000,   250000, 'VND', '{"Size": "M", "10000": "x", "he_so": 1.0}', 1, 0),
+  ('5b1b0000-0000-7000-8000-000000000306', '5b1b0000-0000-7000-8000-000000000206', 'SKU-5B1B-000000000306', 60000,    60000,  'VND', '{"Size": "M"}',                             1, 0),
+  ('5b1b0000-0000-7000-8000-000000000307', '5b1b0000-0000-7000-8000-000000000207', 'SKU-5B1B-000000000307', 70000,    70000,  'VND', '{"Size": "M"}',                             0, 0)
+ON CONFLICT DO NOTHING;
+
+-- ── catalog.inventories (detail) ──────────────────────────────────────────
+-- Mã inventory = mã SKU + 1. 3041 là inventory flash sale (cờ ở inventories;
+-- is_flash_sale của VIEW tính từ marketing.flash_sale_items nên vẫn false).
+INSERT INTO catalog.inventories (id, sku_id, total_stock, reserved_stock, is_flash_sale, flash_sale_stock, flash_sale_reserved, flash_sale_sold, created_at, updated_at) VALUES
+  ('5b1b0000-0000-7000-8000-000000003031', '5b1b0000-0000-7000-8000-000000000303', 50, 0, false, 0,  0, 0, '2026-09-19 09:00:00.303', '2026-09-19 09:00:00.303'),
+  ('5b1b0000-0000-7000-8000-000000003041', '5b1b0000-0000-7000-8000-000000000304', 40, 5, true,  10, 2, 3, '2026-09-19 09:00:00.304', '2026-09-19 09:00:00.304'),
+  ('5b1b0000-0000-7000-8000-000000003051', '5b1b0000-0000-7000-8000-000000000305', 7,  0, false, 0,  0, 0, '2026-09-19 09:00:00.305', '2026-09-19 09:00:00.305'),
+  ('5b1b0000-0000-7000-8000-000000003061', '5b1b0000-0000-7000-8000-000000000306', 20, 0, false, 0,  0, 0, '2026-09-19 09:00:00.306', '2026-09-19 09:00:00.306'),
+  ('5b1b0000-0000-7000-8000-000000003071', '5b1b0000-0000-7000-8000-000000000307', 5,  0, false, 0,  0, 0, '2026-09-19 09:00:00.307', '2026-09-19 09:00:00.307')
+ON CONFLICT DO NOTHING;
+
+-- ── catalog.product_view (VIẾT TAY, chỉ cho product deleted≠0) ────────────
+-- Vì sao viết tay: rebuild của Nest lọc `p.deleted = 0` (cả rebuildAll lẫn
+-- buildProductViewSelectSQL), nên KHÔNG BAO GIỜ dựng view cho 201, 207, 208;
+-- còn markDeleted chỉ UPDATE dòng view đã có. Không viết tay thì detail
+-- không có ca "view.deleted === 1" hay "view sống, product đã xoá" nào.
+-- View của product deleted=0 (202–206) KHÔNG viết ở đây: `_rebuild-all` dựng.
+--
+-- Giá trị mỗi cột = đúng thứ buildProductViewSelectSQL của Nest tính trên dữ
+-- liệu seed của product đó khi bỏ điều kiện deleted (shop_name của shop 104,
+-- thumbnail_url = ảnh is_main, min/max/sku_count/sku_attributes chỉ tính SKU
+-- status=1 nên NULL/0, category_path = tổ tiên theo depth giảm dần,
+-- updated_at = products.updated_at). Hai chỗ cố ý khác:
+--   - viewed_at: Nest dùng NOW(); ở đây cố định theo luật mili giây.
+--   - 207.deleted = 0: view CÒN SỐNG dù product đã xoá (vd event
+--     product.deleted chưa tới consumer) → detail 200 với attributes [], skus [].
+-- 201 = trạng thái sau markDeleted (deleted=1) → 404 do `view.deleted === 1`.
+-- 208 deleted=2, status=1 → 200 (`=== 1` nguyên văn, không phải `!== 0`).
+-- Không chèn search_vector (cột GENERATED). Danh sách cột theo đúng thứ tự
+-- INSERT của ProductViewService.rebuild.
+-- PHÉP ĐỐI CHIẾU với SQL rebuild của Nest (buildProductViewSelectSQL) chỉ chạy
+-- BẰNG TAY lúc soạn plan và lúc review, không có test thường trực: test seed
+-- chỉ khoá đúng các giá trị viết dưới đây. Nest đổi buildProductViewSelectSQL
+-- thì phải đối chiếu lại ba dòng này (chạy câu của Nest trên dev, bỏ điều kiện
+-- `p.deleted = 0`, so từng cột) và sửa cả ở đây lẫn ở test seed.
+INSERT INTO catalog.product_view (id, name, status, deleted, shop_id, shop_name, category_id, min_price, max_price, total_stock, sku_count, avg_rating, review_count, is_flash_sale, flash_sale_price, flash_sale_stock, slug, description, sold_count, thumbnail_url, sku_attributes, category_path, created_at, updated_at, viewed_at) VALUES
+  ('5b1b0000-0000-7000-8000-000000000201', 'Seed 1b sản phẩm đã xoá',          1, 1, '5b1b0000-0000-7000-8000-000000000104', 'Seed 1b Có Logo Store', '5b1b0000-0000-7000-8000-000000000401', NULL, NULL, 0, 0, NULL, 0, false, NULL, NULL, 'seed-1b-san-pham-da-xoa-000000000201',          'Sản phẩm seed lát 1b: deleted=1.',                        0, 'https://picsum.photos/seed/5b1b-2011/600/600', NULL, '{5b1b0000-0000-7000-8000-000000000401}', '2026-09-19 09:00:00.201', '2026-09-19 09:30:00.201', '2026-09-19 09:30:00.201'),
+  ('5b1b0000-0000-7000-8000-000000000207', 'Seed 1b sản phẩm đã xoá còn view', 1, 0, '5b1b0000-0000-7000-8000-000000000104', 'Seed 1b Có Logo Store', '5b1b0000-0000-7000-8000-000000000401', NULL, NULL, 0, 0, NULL, 0, false, NULL, NULL, 'seed-1b-san-pham-da-xoa-con-view-000000000207', 'Sản phẩm seed lát 1b: product deleted=1, view còn sống.', 0, NULL,                                           NULL, '{5b1b0000-0000-7000-8000-000000000401}', '2026-09-19 09:00:00.207', '2026-09-19 09:30:00.207', '2026-09-19 09:00:00.207'),
+  ('5b1b0000-0000-7000-8000-000000000208', 'Seed 1b sản phẩm cờ xoá bằng 2',   1, 2, '5b1b0000-0000-7000-8000-000000000104', 'Seed 1b Có Logo Store', '5b1b0000-0000-7000-8000-000000000401', NULL, NULL, 0, 0, NULL, 0, false, NULL, NULL, 'seed-1b-san-pham-co-xoa-bang-2-000000000208',   'Sản phẩm seed lát 1b: deleted=2.',                        0, NULL,                                           NULL, '{5b1b0000-0000-7000-8000-000000000401}', '2026-09-19 09:00:00.208', '2026-09-19 09:30:00.208', '2026-09-19 09:30:00.208')
 ON CONFLICT DO NOTHING;
 
 COMMIT;

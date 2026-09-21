@@ -51,9 +51,12 @@ var dagADR004 = []Canh{
 // ADR-004 §3.7) phải khai ở đây, mức module, kèm lý do. Cạnh chéo context
 // còn phải được dagADR004 cho phép. Cạnh khai mà không còn import nào dùng
 // ⇒ đỏ (allowlist không được mục dần).
-//
-// Hiện rỗng: SP0 chưa có module nghiệp vụ nào.
-var allowlistADR004 = []Canh{}
+var allowlistADR004 = []Canh{
+	{Tu: "catalog/product", Den: "catalog/productview", LyDo: "S23 (spec SP1 §11.B): route detail GET /products/{idOrSlug} " +
+		"lấy 25 key đầu từ catalog.product_view, bảng của catalog/productview — luật (c) cấm product gọi method sinh " +
+		"từ productview.sql, nên product import productview.Reader, đúng như ProductController của Nest import " +
+		"ProductViewRepository (product.controller.ts:15). Một chiều; productview không import product"},
+}
 
 // ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,
 // ChoNao) so bằng chuỗi — KHÔNG phải từng vi phạm. ChoNao là THƯ MỤC package
@@ -92,6 +95,9 @@ var moduleADR004 = []string{
 	"platform/redis",
 	// platform: SP1 lát 1a (spec SP1 §4.3, §7.3, §7.4).
 	"platform/mirror", "platform/ratelimit", "platform/guard",
+	// platform: SP1 lát 1b.2 (spec SP1 §11.B): chuẩn hoá jsonb theo
+	// JSON.parse/JSON.stringify. Không sở hữu bảng, không có file query.
+	"platform/jsjson",
 	// platform: tương lai (ADR-004 §4 cây thư mục và bảng ánh xạ).
 	"platform/pagination", "platform/storage", "platform/audit", "platform/inbox", "platform/authz",
 	"platform/idempotency", "platform/outbox", "platform/jobs",
@@ -122,6 +128,9 @@ const (
 	relHealth      = "internal/health"
 	relProxy       = "internal/proxy"
 	relTest        = "test"
+	relTestAuth    = "test/testauth"
+	relCmd         = "cmd"
+	relInternal    = "internal"
 	relShadowProxy = "cmd/shadowproxy"
 
 	// relPlatformPG là wrapper pool Postgres của module. Handler không được

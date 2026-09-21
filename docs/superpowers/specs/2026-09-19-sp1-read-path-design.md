@@ -98,6 +98,8 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | S21 | `unordered` có `by` và ghép cặp theo `id` (chặt hơn S6); `volatile` chỉ cho lệch lá cùng kiểu; report đếm theo status và có `-min-2xx` | chủ dự án | §11.5 |
 | S22 | Fixture lọc `WHERE`; golden route JWT dùng `auth: golden`, replay tự ký token | chủ dự án | §11.6 |
 | S23 | Detail: `catalog/product` import `catalog/productview` (allowlist); sửa parse Bearer của SP0 cho khớp Nest; jsonb chuẩn hoá theo JS | chủ dự án | §11.B |
+| S24 | Fixture nhận thêm đuôi `ORDER BY <định danh>…` để giữ thứ tự dòng mà Nest đã trả (`skus` của detail); `auth` có thêm giá trị `golden-thua`; chốt golden route cần token miễn cả status 400 | mặc định (thực nghiệm plan 1b.2, 2026-09-20) | §11.6 |
+| S25 | Seed 1b.2: thêm product 205–208 và **ba dòng `product_view` viết tay** cho product `deleted≠0` (ca mà rebuild của Nest không bao giờ tạo ra) | mặc định (thực nghiệm plan 1b.2, 2026-09-20) | §11.1 |
 
 ## 3. Chia lát và thứ tự cắt
 
@@ -554,6 +556,18 @@ Nếu giữ nguyên dữ liệu này, phiên shadow sẽ ra "0 diff" mà không 
   - category có `icon_url`, category `is_active=false`, một nhánh sâu 4 tầng, kèm đủ dòng `category_closures`.
 - Seed category làm đổi output của tree, route đã cắt sang Go. Hai backend đọc chung DB nên không lệch nhau; golden tree có fixture riêng nên CI không vỡ.
 
+**Seed bổ sung cho detail** (1b.2, S25; cùng file, cùng luật chỉ-thêm-dòng):
+- Product `…0205` đủ biến thể: 2 attribute, 4 value, SKU `status=0` đứng trước SKU `status=1`, một SKU có jsonb mang key dạng số nguyên (`"10000"`) và giá trị số `1.0`, giá lẻ, inventory flash sale, `avg_rating` khác NULL, `description` NULL.
+- Product `…0206` có `category_id` NULL.
+- **Ba dòng `product_view` viết tay**, vì rebuild của Nest chỉ dựng view cho product `deleted=0`, còn `markDeleted` là một câu UPDATE:
+  - `…0201` (product `deleted=1`): view `deleted=1` → 404;
+  - `…0207` (product `deleted=1`, có attribute và SKU): view còn sống → 200 với `attributes: []`, `skus: []`;
+  - `…0208` (product `deleted=2`): view `deleted=2, status=1` → 200, vì Nest so `=== 1`.
+
+  Mỗi cột của ba dòng này bằng đúng giá trị SQL rebuild của Nest sẽ tính nếu bỏ điều kiện `deleted`; plan có bước đối chiếu bằng máy với SQL đọc từ repo Nest. View của mọi product `deleted=0` vẫn do `_rebuild-all` dựng.
+- Trong một sản phẩm seed, SKU `status=0` mang id nhỏ hơn mọi SKU `status=1` và được chèn theo id tăng dần. Khi đó thứ tự index `(product_id, status, TID)`, thứ tự heap và thứ tự khoá chính trùng nhau, nên golden của id seed tất định ở cả dev lẫn DB fixture.
+- Hệ quả đã biết: view `…0207` còn sống nên listing `/products`, FE và FTS của Nest sẽ thấy sản phẩm này dù product đã xoá. Lát 1c cần biết khi chụp golden listing.
+
 **Rebuild `product_view`** (1b.2; agent chạy):
 - Agent gọi `POST /api/v1/admin/product-view/_rebuild-all` của Nest bằng tài khoản admin seed, kèm cặp cookie `XSRF-TOKEN` và header `x-xsrf-token` bằng nhau. Nest trả 201 `{rebuilt, failed}` và tạo khoảng 50.000 dòng.
 - Không tự chép SQL rebuild: view phải đúng là view do Nest dựng.
@@ -572,7 +586,7 @@ Nếu giữ nguyên dữ liệu này, phiên shadow sẽ ra "0 diff" mà không 
 - Mọi user seed dùng chung một mật khẩu (KS1b, cùng một hash bcrypt). Mật khẩu đọc từ env `SEED_USER_PASSWORD`, mặc định lấy `SMOKE_USER_PASSWORD`. **Không hard-code.** Tiện thể sửa `capture-golden.sh`, vốn đang hard-code tài khoản smoke.
 - Luồng: `POST /auth/login`, tự refresh trước khi access token hết hạn (900 giây), `POST /auth/logout` cuối phiên.
 - Tác dụng phụ đã biết:
-  - mỗi lần login tạo một phiên Redis 7 ngày và một dòng `platform.audit_logs`;
+  - mỗi lần login tạo một phiên Redis 7 ngày và một dòng `platform.audit_logs` (`user.login.success`); logout xoá phiên và ghi thêm một dòng `user.logout` (đo thật khi soạn plan 1b.2: mỗi vòng login + logout là hai dòng, không còn phiên nào);
   - mỗi user tối đa 5 phiên, phiên cũ nhất bị đá.
 
   Dùng dải tài khoản riêng để không đá phiên của người hay công cụ khác.
@@ -634,12 +648,15 @@ Thứ tự khớp Nest: decode segment (400) → khớp route (404) → JWT (401
 - **Fixture lọc theo `WHERE`.** Mục `fixture` trong `requests.yaml` nhận thêm dạng `"<schema.bảng> WHERE <điều kiện>"`.
   - `dump-fixture.sh` sinh `INSERT` bằng một câu SELECT chỉ đọc: `format('INSERT INTO … SELECT … FROM json_populate_record(NULL::…, %L);', row_to_json(t))`. Câu này bỏ cột GENERATED (`is_generated='NEVER'`) và giữ nguyên mili giây cùng literal số. Kết quả được bọc bằng `ALTER TABLE … DISABLE/ENABLE TRIGGER ALL`.
   - Dạng nguyên bảng vẫn dùng được cho bảng nhỏ (`categories`, `category_closures`, `shops`).
+  - **Đuôi `ORDER BY`** (S24): `"<schema.bảng> WHERE <điều kiện> ORDER BY <định danh>[, <định danh>…]"`, định danh khớp `[a-z_][a-z0-9_]*` (gồm cả `ctid`). Khi có, dòng được sắp theo danh sách đó, khoá chính nối sau làm tie-break. Không khai thì vẫn sắp theo khoá chính, nên fixture của 1b.1 không đổi một byte.
+    - Lý do: detail trả `skus` theo thứ tự Index Scan `(product_id, status, TID)`, không `ORDER BY`, và 49 840/50 000 sản phẩm dev có thứ tự heap khác thứ tự `id`. Golden detail khai `catalog.product_skus WHERE … ORDER BY status, ctid`, để thứ tự chèn trong DB fixture trùng thứ tự Nest đã trả.
+    - Giới hạn: một dòng từng bị HOT update giữ TID gốc trong index nhưng mang `ctid` mới, nên `status, ctid` có thể lệch thứ tự index scan của nguồn. Trước khi chọn một sản phẩm dev làm golden 200, plan kiểm bằng SELECT chỉ đọc rằng hai thứ tự trùng nhau; lệch thì chọn sản phẩm khác.
   - Fixture phải có đủ bảng phụ mà route đọc tới. Ví dụ golden images phải kèm dòng `catalog.products` tương ứng.
   - Lý do: dump nguyên bảng quá lớn để commit — products 46 MB, product_images 33 MB, product_skus 95 MB, inventories 59 MB.
-- **`auth: golden`** (1b.2):
-  - `capture-golden.sh` login **một lần** mỗi lượt bằng `user_049900`, gắn `Authorization: Bearer <tok>` khi chụp, logout cuối lượt. Token **không** được lưu vào golden.
+- **`auth: golden`** (1b.2). Giá trị hợp lệ: `golden` (`Authorization: Bearer <tok>`) và `golden-thua` (`Bearer <tok> thua`, ca `split(' ')` của Nest, S24). Mục có `auth` không được kèm `special` hay tự khai header `Authorization`.
+  - `capture-golden.sh` login **một lần** mỗi lượt bằng `user_049900`, gắn `Authorization: Bearer <tok>` khi chụp, logout cuối lượt (kể cả khi lượt chụp hỏng giữa chừng). Token **không** được lưu vào golden; một chốt ở `-short` quét mọi golden tìm chuỗi dạng JWT.
   - Khi replay, test tự ký HS256 `{sub, role:"USER", sid, tokenType:"access", iat, exp: now+300}` bằng `JWT_SECRET` của môi trường test, `SET session:<sid>` tạm trong Redis, rồi dọn key phiên và key rate limit khi xong.
-- **Chốt mở rộng:** golden kèm fixture có status khác 401 mà trỏ vào route không thuộc `publicRoutes` thì bắt buộc có `auth`; thiếu thì đỏ ở `-short`.
+- **Chốt mở rộng:** golden kèm fixture có status **ngoài {400, 401}** mà trỏ vào route không thuộc `publicRoutes` thì bắt buộc có `auth`; thiếu thì đỏ ở `-short`. Status 400 được miễn (S24) vì DoD §11.B đòi golden `%FF` → 400 **trước auth**, tức không kèm token.
 
 ### 11.A Bốn route của 1b.1
 
@@ -817,8 +834,8 @@ Căn cứ: KS-R18 và KS1b. Consumer của Nest cập nhật view bất đồng 
 | Nest xử lý HEAD, `/x/`, `//x` trên process thật | 1a (tree), 1b | **Đã probe (KS1b):** HEAD 200 thân rỗng; một `/` cuối khớp; segment rỗng → 404 `Cannot GET …`; khoá bằng golden từng route |
 | Trình duyệt có thực sự gửi `If-None-Match` không | 1a | đếm `skip_304` (phải bằng 0 nhờ P4) và golden 304 |
 | chi có backtrack từ `tree` sang `{id}` không | 1b | **Đã xác minh (KS1b):** có backtrack, `/categories/tree/breadcrumb` ra 500 ở cả hai phía; khoá bằng golden |
-| Thời gian rebuild `product_view` (khoảng 50.000 dòng, một request đồng bộ) | 1b.2 | đo khi chạy; client dùng timeout dài |
-| Thứ tự `skus` khi plan của PG đổi (dữ liệu lớn, SKU `status` lẫn lộn); tie `position` của `attribute_values` trong cùng một attribute | 1b.2 | integration test so với SQL nguyên văn của Prisma trên cùng DB |
+| Thời gian rebuild `product_view` (khoảng 50.000 dòng, một request đồng bộ) | 1b.2 | **Đã đo:** `179,6 s` (lượt lúc soạn plan) và `354,4 s` (lượt của PR 1b.2), cả hai `rebuilt=50005 failed=0`. Client dùng timeout dài: `scripts/rebuild-product-view.sh` mặc định `REBUILD_TIMEOUT=1800` |
+| Thứ tự `skus` khi plan của PG đổi (dữ liệu lớn, SKU `status` lẫn lộn); tie `position` của `attribute_values` trong cùng một attribute | 1b.2 | **Đã xác minh:** integration test so với SQL nguyên văn của Prisma trên cùng DB, dưới ba plan (mặc định, sau `ANALYZE`, ép index) — `TestStore_ThuTuSkus_KhopCauPrismaNguyenVan` và `TestStore_TieViTri_KhopCauPrismaNguyenVan` (`internal/catalog/product/store_integration_test.go`) |
 | Topology và collation của PG prod | 1b | ghi vào `cutover-log` khi có môi trường prod. Đã biết: Postgres dev chạy Alpine/musl, CI chạy Debian/glibc, và hai bên xếp `en_US.utf8` khác nhau. Shadow so Nest với Go trên **cùng** một DB nên không bị ảnh hưởng |
 | EXPLAIN partial index qua PgBouncer | 1c | §12 |
 | Tải mirror lên PgBouncer | 1c | đo trước khi shadow `/products` |
