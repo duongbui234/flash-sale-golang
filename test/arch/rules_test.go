@@ -31,6 +31,9 @@ import (
 //	              hay kiểu của các package đó qua BẤT KỲ đường nào — theo
 //	              go/types (File.DungKieu), ADR-004 §8.1.
 //	L6-squirrel   squirrel chỉ được import trong store_dynamic.go.
+//	L6-sql        file không _test.go dưới internal/, cmd/: đối số chữ SQL của
+//	              mọi sink DB là hằng biên dịch — theo go/types (File.SQL),
+//	              spec SP1 §12.2.
 //	platformdb    chỉ platform/** và health import internal/platform/platformdb.
 //	mirror        chỉ mirrorDuocImport import internal/platform/mirror (spec
 //	              SP1 §4.3).
@@ -47,8 +50,7 @@ import (
 //	              luật policy (vi phạm policy không miễn được).
 //
 // Luật 2 (<ctx>db chỉ context đó import) do compiler ép qua internal/. Luật 7
-// (time.Now) do scripts/lint-no-time-now.sh ép. Nửa sau của luật 6 (SQL dựng
-// bằng fmt.Sprintf) CHƯA ép ở đây — xem ghi chú ở luatSquirrel.
+// (time.Now) do scripts/lint-no-time-now.sh ép.
 
 // Pkg là một package của module chính, rút gọn về đúng thứ luật cần.
 type Pkg struct {
@@ -64,8 +66,12 @@ type File struct {
 	Imports []string
 	// DungKieu: chỉ có ở handler*.go (không _test) thuộc package trong
 	// internal/ — mọi chỗ file dùng object hay kiểu của package KHÁC, theo
-	// go/types (deps_test.go, napDungKieu). Luật L5-kieu đọc trường này.
+	// go/types (deps_test.go, napKieu). Luật L5-kieu đọc trường này.
 	DungKieu []DungKieu
+	// SQL: chỉ có ở file không _test.go dưới internal/, cmd/ — mọi lời gọi
+	// sink DB kèm xuất xứ của chữ SQL, theo go/types (sql_test.go,
+	// choSQLCuaPkg). Luật L6-sql đọc trường này.
+	SQL []ChoSQL
 }
 
 // DungKieu: dòng Dong của file dùng object hoặc kiểu thuộc package Pkg,
@@ -78,6 +84,28 @@ type DungKieu struct {
 	Ma   string // biểu thức, vd "h.d.Pool"
 	Pkg  string // import path của package chứa object/kiểu, vd "github.com/jackc/pgx/v5/pgxpool"
 }
+
+// ChoSQL là một lời gọi SINK DB — hàm nhận chữ SQL rồi gửi cho Postgres — ở
+// dòng Dong, kèm XUẤT XỨ của đối số chữ SQL (sql_test.go, choSQLCuaPkg).
+//
+// Sink = hàm hay method của github.com/jackc/pgx… và database/sql có tham số
+// string tên sql/query (Query, QueryRow, Exec, Prepare, Batch.Queue,
+// PgConn.ExecParams…), cộng MỌI method Exec|Query|QueryRow có chữ ký
+// (context.Context, string, ...any) bất kể package — bắt cả DBTX của sqlc và
+// interface bọc viết tay.
+type ChoSQL struct {
+	Dong   int
+	Loai   string // LoaiSink
+	Nhan   string // hàm nhận chữ SQL, vd "pool.QueryRow", "q.db.Query"
+	Ma     string // biểu thức chữ SQL (rút gọn), vd "q", `fmt.Sprintf("… %s", x)`
+	XuatXu string // XuatXuHang | XuatXuKhac
+}
+
+const (
+	LoaiSink   = "sink" // đối số chữ SQL của một sink DB
+	XuatXuHang = "hang" // hằng biên dịch: go/types biết giá trị (Types[e].Value)
+	XuatXuKhac = "khac" // mọi thứ còn lại: biến, tham số, Sprintf, ghép với biến…
+)
 
 // Repo là toàn bộ dữ liệu đầu vào của luật.
 type Repo struct {
@@ -124,6 +152,7 @@ const (
 	LuatHandler         = "L5-handler"
 	LuatHandlerKieu     = "L5-kieu"
 	LuatSquirrel        = "L6-squirrel"
+	LuatSQL             = "L6-sql"
 	LuatPlatformDB      = "platformdb"
 	LuatKhongImportTest = "khong-import-test"
 	LuatMirror          = "mirror"
@@ -133,7 +162,7 @@ const (
 
 var luatBiet = map[string]bool{
 	LuatBoCuc: true, LuatPlatform: true, LuatAllowlist: true, LuatDAG: true, LuatEvents: true,
-	LuatHandler: true, LuatHandlerKieu: true, LuatSquirrel: true, LuatPlatformDB: true, LuatMirror: true,
+	LuatHandler: true, LuatHandlerKieu: true, LuatSquirrel: true, LuatSQL: true, LuatPlatformDB: true, LuatMirror: true,
 	LuatShadow: true, LuatPolicy: true, LuatKhongImportTest: true,
 }
 
@@ -150,7 +179,7 @@ func KiemTra(r Repo, p Policy) []ViPham {
 	var vs []ViPham
 	for _, luat := range []func() []ViPham{
 		c.kiemPolicy, c.luatBoCuc, c.luatPlatform, c.luatCheoModule, c.luatEvents,
-		c.luatHandler, c.luatHandlerKieu, c.luatSquirrel, c.luatPlatformDB, c.luatMirror, c.luatShadowProxy,
+		c.luatHandler, c.luatHandlerKieu, c.luatSquirrel, c.luatSQL, c.luatPlatformDB, c.luatMirror, c.luatShadowProxy,
 		c.luatKhongImportTest,
 	} {
 		vs = append(vs, luat()...)
@@ -531,7 +560,8 @@ func (c *chiMuc) luatHandler() []ViPham {
 //
 // Giới hạn: wrapper viết tay che hết kiểu DB (interface ở module.go với
 // Exec(ctx, sql string) error) thì handler vẫn chạy SQL được mà không chạm
-// kiểu nào ở đây — ép bằng review, như nửa Sprintf của luật 6.
+// kiểu nào ở đây — ép bằng review. L6-sql chỉ đòi chữ SQL đó là hằng, không
+// cấm handler gọi.
 func (c *chiMuc) luatHandlerKieu() []ViPham {
 	var vs []ViPham
 	for _, f := range c.r.Files {
@@ -567,11 +597,8 @@ func (c *chiMuc) luatHandlerKieu() []ViPham {
 
 // ---- L6 ----
 
-// luatSquirrel áp cho MỌI file, kể cả _test.go. Chỉ ép nửa "squirrel" của
-// ADR-004 §5 luật 6. Nửa "SQL dựng bằng fmt.Sprintf" cần phân tích luồng dữ
-// liệu (Sprintf → Exec/Query, spec §7.6), không phải so import — để cho một
-// analyzer riêng; heuristic dò chữ SELECT trong chuỗi format sẽ vừa lọt vừa
-// báo nhầm.
+// luatSquirrel áp cho MỌI file, kể cả _test.go. Ép nửa "squirrel" của ADR-004
+// §5 luật 6; nửa "SQL dựng bằng fmt.Sprintf" là luatSQL.
 func (c *chiMuc) luatSquirrel() []ViPham {
 	var vs []ViPham
 	for _, f := range c.r.Files {
@@ -584,6 +611,37 @@ func (c *chiMuc) luatSquirrel() []ViPham {
 					"import %q — squirrel chỉ được dùng trong %s (ranh giới injection, spec §7.6, ADR-004 §5 luật 6)",
 					imp, fileDynamic)})
 			}
+		}
+	}
+	return vs
+}
+
+// laFileXetSQL: file mà L6-sql xét — file KHÔNG _test.go dưới internal/ hoặc
+// cmd/. File _test.go và cây test/ được miễn: không file nào ở đó vào binary
+// production (luật khong-import-test), và test/testdb dựng CREATE DATABASE
+// bằng Sprintf có chủ đích.
+func laFileXetSQL(rel string) bool {
+	return duoiMot(rel, []string{relInternal, relCmd}) && !strings.HasSuffix(rel, "_test.go")
+}
+
+// luatSQL (spec SP1 §12.2, ADR-004 §5 luật 6): đối số chữ SQL của mọi sink DB
+// phải là hằng biên dịch. Kiểm TẠI SINK, không lần theo luồng Sprintf → Exec:
+// chặt hơn, và không cần SSA. Code sqlc sinh (`const x = …; q.db.Query(ctx,
+// x, …)`) và câu viết tay bằng chuỗi hằng đều qua. Một vi phạm cho mỗi lời gọi.
+func (c *chiMuc) luatSQL() []ViPham {
+	var vs []ViPham
+	for _, f := range c.r.Files {
+		if !laFileXetSQL(f.Rel) {
+			continue
+		}
+		for _, s := range f.SQL {
+			if s.XuatXu == XuatXuHang {
+				continue
+			}
+			vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf(
+				"dòng %d: %s nhận %s — chữ SQL của sink DB phải là hằng biên dịch: giá trị đi bằng tham số bind, "+
+					"định danh động chỉ dựng trong %s qua pg.IdentQuote (spec SP1 §12.2, ADR-004 §5 luật 6)",
+				s.Dong, s.Nhan, s.Ma, fileDynamic)})
 		}
 	}
 	return vs

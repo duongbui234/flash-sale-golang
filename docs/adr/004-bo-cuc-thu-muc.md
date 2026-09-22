@@ -177,7 +177,9 @@ mọi context ──► platform, events       platform ──► events (chỉ 
 5. Handler không chạm DB. `test/arch` ép ở hai mức:
    - **Import:** `handler*.go` không import `database/sql`, hệ pgx của jackc, `internal/platform/pg` hay package sqlc `*db`.
    - **Kiểu** (luật `L5-kieu`, từ SP1 lát 1a): `go/types`, với importer `"gc"` đọc export data của `go list -deps -export`, bắt mọi định danh trong `handler*.go` có object hoặc kiểu thuộc các package đó. Luật này bắt cả khi handler đi qua field của struct khai ở file khác, ví dụ `h.d.Pool.Exec(…)`. Không dùng importer `"source"`, vì riêng `internal/health` đã mất 2 phút 59 giây.
-6. squirrel và SQL dựng bằng `fmt.Sprintf` chỉ được có trong `store_dynamic.go`.
+6. squirrel và SQL dựng bằng `fmt.Sprintf` chỉ được có trong `store_dynamic.go`. `test/arch` ép bằng hai luật:
+   - **Import** (`L6-squirrel`): chỉ file tên `store_dynamic.go` được import squirrel, kể cả file `_test.go`.
+   - **Chữ SQL** (`L6-sql`, từ SP1 lát 1c.1, spec SP1 §12.2): `go/types` tìm mọi **sink DB** — hàm và method của `github.com/jackc/pgx…`, `database/sql` có tham số `string` tên `sql` hoặc `query`, cộng mọi method `Exec|Query|QueryRow(context.Context, string, ...any)` bất kể package (bắt cả `DBTX` của sqlc và interface bọc viết tay). Trong file không `_test.go` dưới `internal/`, `cmd/`, đối số chữ SQL của sink phải là **hằng biên dịch**: giá trị đi bằng tham số bind; định danh động chỉ dựng trong `store_dynamic.go`, qua `pg.IdentQuote`. Kiểm tại sink chứ không lần theo luồng `Sprintf → Exec`, nên mọi cách dựng chuỗi lúc chạy đều đỏ, có `Sprintf` hay không. File `_test.go` và cây `test/` được miễn.
 7. Chỉ `platform/clock` gọi `time.Now()` (đã có `scripts/lint-no-time-now.sh`).
 
 Bốn luật bổ sung, cũng do `test/arch` ép:
@@ -202,7 +204,7 @@ Các luật ở mức package (1, 3, 4, 8, 9 ở trên) cũng phủ cả thư m�
 - **SQL trong code Go không được quét.**
   - Đã đóng ở SP1 lát 1a: luật 5 **mức kiểu** (`L5-kieu`) bắt `h.d.Pool.Exec(…)` đi qua field của struct khai ở file khác.
   - Chuỗi SQL trong MỌI file `.go` — không riêng `store.go`/`store_dynamic.go` — không được quét: luật `ownership` chỉ đọc file `.sql` tĩnh dưới `db/query/`. SQL viết tay hay dựng động trong code Go, hàm/procedure có ghi, `COPY` đều nằm ngoài luật.
-- Nửa sau của luật 6 (SQL dựng bằng `fmt.Sprintf` chỉ nằm trong `store_dynamic.go`) CHƯA do máy ép: muốn đúng phải phân tích luồng dữ liệu `Sprintf → Exec/Query`, so import không đủ. Ép bằng review cho tới khi có analyzer riêng (spec §7.6, SP1).
+- Luật `L6-sql` chỉ thấy lời gọi tĩnh tới sink. SQL đi qua giá trị hàm, reflection, thư viện SQL khác ngoài pgx và `database/sql`, hay method của wrapper viết tay mang tên khác `Exec|Query|QueryRow`, không bị thấy.
 - Phía ĐỌC chéo schema (`readers`) chưa bị ép; chỉ phía ghi.
 - Với `omit_unused_structs`, nửa sqlc của cổng drift chỉ phản ứng khi schema đổi ở bảng/enum mà query đang dùng; bảng mới chưa ai query chỉ bị nửa `db/schema.sql` bắt.
 - Luật `ownership` (c) ép quyền ghi CHÉO CONTEXT (do compiler bảo chứng: package sqlc của mỗi context nằm ở `internal/<ctx>/internal/<ctx>db`, code ngoài context không import được), và TRONG một context, từ SP1 lát 1a, ép theo **method sinh**: module X chỉ được gọi method sqlc sinh từ `db/query/<ctx>/X[_<chủ đề>].sql`. Luật kiểm theo tên trên AST, nên có thể báo nhầm khi một method viết tay trùng tên với method sinh của module khác trong cùng context.
@@ -210,7 +212,7 @@ Các luật ở mức package (1, 3, 4, 8, 9 ở trên) cũng phủ cả thư m�
 - Luật `ownership` (c) không đếm đủ hai dạng ghi: thân `DO $$…$$` là một token chuỗi với bộ tách token, nên câu ghi bên trong không được thấy; `TRUNCATE … CASCADE` chỉ được tính cho các bảng liệt kê, trong khi `CASCADE` xoá cả hàng của bảng khác (có thể của chủ khác) có khoá ngoại trỏ tới.
 - Danh sách module đã đóng từ SP1 lát 1a (`moduleADR004` trong `test/arch/policy_test.go`): gõ nhầm `owner`/`writers`/`readers` sẽ đỏ ngay. Danh sách chưa bị ép khớp với thư mục thật, vì module tương lai được khai trước.
 
-**Ai ép luật nào.** Luật 2 do compiler ép. Luật 7 do `scripts/lint-no-time-now.sh` ép, chạy trong `make lint` (CI job `unit` gọi `make lint`), không phải `test/arch`. Luật 6 chỉ có nửa squirrel được máy ép (`test/arch`); nửa `fmt.Sprintf` chưa được ép (xem khoảng trống ở trên). Các luật 1, 3, 4, 5 (mức import và mức kiểu), 8, 9, 10, 11, luật bố cục và các luật của `db/ownership.yaml` do `test/arch` ép, chạy trong `go test ./... -short`, tức là cả trên CI job `unit`.
+**Ai ép luật nào.** Luật 2 do compiler ép. Luật 7 do `scripts/lint-no-time-now.sh` ép, chạy trong `make lint` (CI job `unit` gọi `make lint`), không phải `test/arch`. Các luật 1, 3, 4, 5 (mức import và mức kiểu), 6 (`L6-squirrel`, `L6-sql`), 8, 9, 10, 11, luật bố cục và các luật của `db/ownership.yaml` do `test/arch` ép, chạy trong `go test ./... -short`, tức là cả trên CI job `unit`.
 
 ## 6. Hệ quả và rủi ro
 
@@ -288,6 +290,6 @@ Các khoảng trống ở §5 không được để trôi qua SP1. Mỗi mục c
 
 1. **Kiểm luật 5 có kiểu** — trước handler đầu tiên. **XONG ở SP1 lát 1a (Task 11):** luật `L5-kieu`, dùng `go/types` với importer `"gc"` trên export data. Importer `"source"` mất 2 phút 59 giây cho riêng `internal/health`.
 2. **Luật (c) theo method sinh mà module gọi** — cùng query thật đầu tiên: module X chỉ được gọi method sqlc sinh từ `db/query/<ctx>/X[_<chủ đề>].sql`, không chỉ suy chủ từ tên file. **XONG ở SP1 lát 1a (Task 12).**
-3. **Analyzer `fmt.Sprintf`-SQL** (nửa sau luật 6, spec §7.6) — trước SQL dựng động đầu tiên. Chưa làm, để SP1 lát 1c.
+3. **Analyzer `fmt.Sprintf`-SQL** (nửa sau luật 6, spec §7.6) — trước SQL dựng động đầu tiên. **Nửa ngoài `store_dynamic.go` XONG ở SP1 lát 1c.1:** luật `L6-sql`. Ca dương thật duy nhất lúc viết luật, `internal/platform/pg/selftest.go`, đổi sang câu hằng có bind; danh sách ngoại lệ vẫn rỗng. Nửa trong `store_dynamic.go` làm cùng squirrel.
 4. **Danh sách module đóng** — trước query thật đầu tiên: luật `ownership` (b) từ chối module không có trong danh sách, để gõ nhầm `owner`/`writers`/`readers` đỏ ngay. **XONG ở SP1 lát 1a (Task 12).**
 5. **Service RabbitMQ trong job CI `integration`** — khi `store_integration_test.go` đầu tiên cần MQ (job hiện chỉ có `postgres` và `redis`). Không kích hoạt trong SP1, vì read path không dùng MQ.

@@ -56,9 +56,10 @@ import (
 //     - `./cmd/shadowproxy`: bao đóng ĐẦY ĐỦ của proxy, gồm package NGOÀI
 //     module (Repo.DepsNgoai) — driver có thể bị một thư viện ngoài kéo vào
 //     (R-12). ~190 package, ~0,05 s.
-//     - `-export` trên đúng các package trong internal/ có handler*.go:
-//     export data cho go/types kiểm có kiểu handler (L5-kieu, ADR-004 §8.1;
-//     vì sao không dùng importer "source": xem napDungKieu).
+//     - `-export` trên mọi package (file không _test.go) dưới internal/ và
+//     cmd/: export data cho go/types — kiểu mà handler dùng (L5-kieu, ADR-004
+//     §8.1) và xuất xứ chữ SQL ở sink DB (L6-sql, spec SP1 §12.2). Vì sao
+//     không dùng importer "source": xem napKieu.
 
 // TestKienTruc_RepoThat chạy mọi luật trên chính repo này.
 func TestKienTruc_RepoThat(t *testing.T) {
@@ -91,6 +92,21 @@ func TestKienTruc_RepoThat(t *testing.T) {
 	if _, co := r.DepsNgoai["net/http"]; !co {
 		t.Errorf("DepsNgoai không có net/http — go list -deps ./%s không nạp, luật shadowproxy mù với thư viện ngoài (R-12)", relShadowProxy)
 	}
+	// L6-sql: go/types phải thật sự thấy sink DB trên repo thật. Lúc viết luật
+	// (SP1 lát 1c.1) có 19: 15 lời gọi q.db.Query/QueryRow do sqlc sinh, 3 ở
+	// internal/platform/pg/selftest.go, 1 ở internal/platform/pg/lock.go. Thấy
+	// ít hơn = loader hỏng, luật xanh vì mù. Con số chỉ được TĂNG khi thêm code.
+	const soSinkToiThieu = 19
+	soSink := 0
+	for _, f := range r.Files {
+		if laFileXetSQL(f.Rel) {
+			soSink += len(f.SQL)
+		}
+	}
+	if soSink < soSinkToiThieu {
+		t.Errorf("go/types chỉ thấy %d sink DB, muốn ≥ %d — luật L6-sql đang mù", soSink, soSinkToiThieu)
+	}
+	t.Logf("L6-sql: go/types thấy %d sink DB", soSink)
 }
 
 // kiemKhongRong chặn kiểu hỏng nguy hiểm nhất của một test kiến trúc: xanh vì
@@ -434,8 +450,9 @@ func napRepo(goc string) (Repo, []string, error) {
 		}
 	}
 
-	// L5-kieu: go/types trên các package có handler*.go.
-	loiKieu, err := napDungKieu(goc, module, r.Files)
+	// L5-kieu, L6-sql: go/types trên mọi package (file không _test.go) dưới
+	// internal/ và cmd/.
+	loiKieu, err := napKieu(goc, module, r.Files)
 	if err != nil {
 		return Repo{}, nil, err
 	}
@@ -482,9 +499,9 @@ func goListDeps(goc string, export bool, dich ...string) ([]goListDep, error) {
 	}
 }
 
-// napDungKieu type-check (go/types) mọi package trong internal/ có
-// handler*.go (không _test, không bị build tag loại) và ghi File.DungKieu cho
-// các file handler đó (files sửa tại chỗ).
+// napKieu type-check (go/types) mọi package có file không _test.go dưới
+// internal/ hoặc cmd/ (bỏ file bị build tag loại), rồi ghi tại chỗ vào files:
+// File.DungKieu cho handler*.go (L5-kieu) và File.SQL cho mọi file (L6-sql).
 //
 // Import của package lấy từ EXPORT DATA mà `go list -export` để trong build
 // cache (importer "gc"), không từ mã nguồn. Importer "source" type-check lại
@@ -493,10 +510,10 @@ func goListDeps(goc string, export bool, dich ...string) ([]goListDep, error) {
 // (go-elasticsearch kéo theo ~1.100 package), 5,2 s cho internal/platform/pg,
 // 3,6 s cho internal/platform/httpx; cách này: ~0,35 s go list + ~0,1 s
 // type-check cho internal/health. Vẫn chỉ stdlib.
-func napDungKieu(goc, module string, files []File) ([]string, error) {
+func napKieu(goc, module string, files []File) ([]string, error) {
 	thuMuc := map[string]bool{}
 	for _, f := range files {
-		if !laFileHandler(f.Rel) || !duoi(f.Rel, "internal") {
+		if !laFileXetSQL(f.Rel) {
 			continue
 		}
 		d := path.Dir(f.Rel)
@@ -555,30 +572,27 @@ func napDungKieu(goc, module string, files []File) ([]string, error) {
 			}
 			asts[path.Join(rel, ten)] = af
 		}
-		dung, err := dungKieuCuaPkg(fset, d.ImportPath, asts, imp)
+		info, err := kiemKieuPkg(fset, d.ImportPath, asts, imp)
 		if err != nil {
 			loi = append(loi, "go/types "+d.ImportPath+": "+err.Error())
 			continue
 		}
-		for f, du := range dung {
+		for f, du := range dungKieuCuaPkg(fset, d.ImportPath, asts, info) {
 			files[chiSo[f]].DungKieu = du
+		}
+		for f, s := range choSQLCuaPkg(fset, asts, info) {
+			files[chiSo[f]].SQL = s
 		}
 	}
 	return loi, nil
 }
 
-// dungKieuCuaPkg type-check một package (files: rel → AST của MỌI file không
-// test của package) và trả DungKieu của từng file handler*.go: mọi object
-// (Info.Uses, Info.Selections) và mọi kiểu (Info.Types, kiểu của object,
-// kiểu receiver của selection) thuộc package KHÁC. Mỗi (dòng, package) giữ
-// một biểu thức: cột nhỏ nhất, rồi ngắn nhất — vd h.d.Pool thay vì
-// h.d.Pool.Exec(ctx, "...").
-func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.File, imp types.Importer) (map[string][]DungKieu, error) {
+// kiemKieuPkg type-check một package (files: rel → AST của MỌI file không test
+// của package) một lần, ghi đủ Info cho cả L5-kieu lẫn L6-sql.
+func kiemKieuPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.File, imp types.Importer) (*types.Info, error) {
 	var asts []*ast.File
-	relCuaTen := map[string]string{}
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
 		asts = append(asts, files[rel])
-		relCuaTen[fset.File(files[rel].Pos()).Name()] = rel
 	}
 	info := &types.Info{
 		Types:      map[ast.Expr]types.TypeAndValue{},
@@ -587,6 +601,19 @@ func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.
 	}
 	if _, err := (&types.Config{Importer: imp}).Check(duongPkg, fset, asts, info); err != nil {
 		return nil, err
+	}
+	return info, nil
+}
+
+// dungKieuCuaPkg trả DungKieu của từng file handler*.go dưới internal/ của một
+// package đã type-check: mọi object (Info.Uses, Info.Selections) và mọi kiểu
+// (Info.Types, kiểu của object, kiểu receiver của selection) thuộc package
+// KHÁC. Mỗi (dòng, package) giữ một biểu thức: cột nhỏ nhất, rồi ngắn nhất —
+// vd h.d.Pool thay vì h.d.Pool.Exec(ctx, "...").
+func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.File, info *types.Info) map[string][]DungKieu {
+	relCuaTen := map[string]string{}
+	for rel, f := range files {
+		relCuaTen[fset.File(f.Pos()).Name()] = rel
 	}
 
 	type khoa struct {
@@ -605,7 +632,7 @@ func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.
 		}
 		p := fset.Position(n.Pos())
 		rel := relCuaTen[p.Filename]
-		if !laFileHandler(rel) {
+		if !laFileHandler(rel) || !duoi(rel, relInternal) {
 			return
 		}
 		k, u := khoa{rel, p.Line, pkg}, ung{p.Column, int(n.End() - n.Pos()), ma}
@@ -655,7 +682,7 @@ func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.
 	for _, d := range ds {
 		out[d.k.rel] = append(out[d.k.rel], DungKieu{Dong: d.k.dong, Ma: d.u.ma, Pkg: d.k.pkg})
 	}
-	return out, nil
+	return out
 }
 
 // pkgCuaKieu gọi gap với package của mọi kiểu có tên xuất hiện trong t, mở
