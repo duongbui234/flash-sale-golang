@@ -32,7 +32,7 @@ func chay() int {
 	rps := flag.Int("rps", 2, "số request mỗi giây")
 	ips := flag.Int("ips", 20, "số người dùng ảo — mỗi người một X-Forwarded-For cố định")
 	data := flag.String("data", "", "file JSON do scripts/trafficgen-data.sh sinh; bắt buộc với kịch bản đọc id "+
-		"(categories-breadcrumb, categories-descendants, shops-id, products-images, products-detail)")
+		"(categories-breadcrumb, categories-descendants, shops-id, products-images, products-detail, products-reviews)")
 	accounts := flag.String("accounts", "user_%06d@flashsale.com", "mẫu email (fmt, đúng một %d) của dải tài khoản seed "+
 		"dành cho kịch bản cần login (products-detail); mật khẩu đọc từ env SEED_USER_PASSWORD, mặc định SMOKE_USER_PASSWORD")
 	accountFrom := flag.Int("account-from", 49901, "số của tài khoản đầu dải")
