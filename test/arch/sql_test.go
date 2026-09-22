@@ -227,6 +227,7 @@ func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
 		if c, ok := p.choSink(n); ok {
 			q.cho = append(q.cho, c)
 		}
+		q.cho = append(q.cho, p.choCopyFrom(n)...)
 		if q.laDong {
 			q.cho = append(q.cho, p.choLoiGoiSquirrel(n)...)
 			if g, ok := p.goiGhi(n); ok {
@@ -857,7 +858,7 @@ func (q *quet) xetThamChieuSquirrel(id *ast.Ident, ngan []ast.Node) {
 	call, duocGoi := cha.(*ast.CallExpr)
 	duocGoi = duocGoi && call.Fun == con
 	u, quaIface := q.p.khopQuaInterface(fn)
-	if _, laSink := viTriSQLCuaHam(fn); (laSink || quaIface && u.sinkIdx >= 0) && !duocGoi {
+	if _, laSink := viTriSQLCuaHam(fn); (laSink || laCopyFrom(fn) || quaIface && (u.sinkIdx >= 0 || u.copyFrom)) && !duocGoi {
 		// Giá trị hàm/method sink (q := s.db.Exec): lời gọi qua nó không lộ chữ SQL.
 		q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiSink, Nhan: tenHamSquirrel(fn) + " (giá trị hàm)",
 			Ma: rutGon(types.ExprString(e.(ast.Expr))) + " (gọi qua giá trị hàm thì luật không thấy chữ SQL)", XuatXu: XuatXuKhac})
@@ -1460,6 +1461,86 @@ func (p *phanTich) choSink(call *ast.CallExpr) (ChoSQL, bool) {
 	return ChoSQL{}, false
 }
 
+// laCopyFrom: fn là CopyFrom(ctx, tableName pgx.Identifier, columnNames
+// []string, rowSrc pgx.CopyFromSource) của pgx — pgx.Conn/Tx, pgxpool.Pool/
+// Conn/Tx. pgx chạy "copy <tableName> ( <columnNames> ) from stdin binary":
+// định danh đã quote (không phải injection), nhưng BẢNG và CỘT là chữ SQL do
+// bên gọi chọn (phá luật góc 3).
+func laCopyFrom(fn *types.Func) bool {
+	sig := fn.Type().(*types.Signature)
+	if fn.Name() != "CopyFrom" || !laPkgSink(fn.Pkg()) || sig.Params().Len() != 4 {
+		return false
+	}
+	n, ok := types.Unalias(sig.Params().At(1).Type()).(*types.Named)
+	return ok && laIdentifierPgx(n) && laSliceChuoi(sig.Params().At(2).Type())
+}
+
+// laIdentifierPgx: pgx.Identifier.
+func laIdentifierPgx(t types.Type) bool {
+	n, ok := types.Unalias(t).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "github.com/jackc/pgx/v5" && n.Obj().Name() == "Identifier"
+}
+
+// viTriCopyFrom: call có gọi CopyFrom của pgx (trực tiếp hay qua interface
+// tự khai khớp) không, và vị trí đối số tên bảng (cột ở ngay sau).
+func (p *phanTich) viTriCopyFrom(call *ast.CallExpr) (int, string, bool) {
+	fn, lech := hamDuocGoi(call, p.info)
+	if fn == nil {
+		return 0, "", false
+	}
+	nhan := rutGon(types.ExprString(call.Fun))
+	if !laCopyFrom(fn) {
+		u, ok := p.khopQuaInterface(fn)
+		if !ok || !u.copyFrom {
+			return 0, "", false
+		}
+		nhan += " (" + nhanQuaInterface(fn, u.fn) + ")"
+	}
+	return 1 + lech, nhan, 2+lech < len(call.Args)
+}
+
+// choCopyFrom: tên bảng và danh sách cột của CopyFrom là chữ SQL của sink:
+// literal toàn hằng (pgx.Identifier{"schema", "bảng"}, []string{"cột", …}) hay
+// nil ⇒ hang, còn lại ⇒ khac.
+func (p *phanTich) choCopyFrom(call *ast.CallExpr) []ChoSQL {
+	i, nhan, ok := p.viTriCopyFrom(call)
+	if !ok {
+		return nil
+	}
+	var out []ChoSQL
+	for k, ten := range []string{" (tên bảng)", " (cột)"} {
+		a := call.Args[i+k]
+		c := ChoSQL{Dong: p.dongGoi(call), Loai: LoaiSink, Nhan: nhan + ten, Ma: rutGon(types.ExprString(a)), XuatXu: XuatXuKhac}
+		if p.laLiteralHang(a) {
+			c.XuatXu = XuatXuHang
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// laLiteralHang: e là nil, hay literal slice chuỗi (kể cả pgx.Identifier) mà
+// mọi phần tử là hằng biên dịch.
+func (p *phanTich) laLiteralHang(e ast.Expr) bool {
+	e = ast.Unparen(e)
+	if tv, ok := p.info.Types[e]; ok && tv.IsNil() {
+		return true
+	}
+	lit, ok := e.(*ast.CompositeLit)
+	if !ok || !laSliceChuoi(p.info.TypeOf(lit)) {
+		return false
+	}
+	for _, el := range lit.Elts {
+		if _, kv := el.(*ast.KeyValueExpr); kv {
+			return false
+		}
+		if tv, ok := p.info.Types[el]; !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+			return false
+		}
+	}
+	return true
+}
+
 // truongSink: field mà pgx gửi NGUYÊN VĂN làm chữ SQL (review cuối 1c.1 M4)
 // — pgx.QueuedQuery.SQL (Batch.QueuedQueries rồi SendBatch), thông điệp giao
 // thức pgproto3.Parse.Query và pgproto3.Query.String (gửi qua
@@ -1697,8 +1778,17 @@ func (p *phanTich) khoaCua(lit *ast.CompositeLit, nhan string) []ChoSQL {
 // goiGhi: lời gọi đặt BẢNG ĐÍCH của câu ghi squirrel — Insert/Update/Delete/
 // Replace (hàm của package hay method của StatementBuilderType), và đổi đích
 // trên builder (review cuối 1c.1 M1): DeleteBuilder.From, InsertBuilder.Into,
-// UpdateBuilder.Table — kể cả trên builder rỗng sq.InsertBuilder{}.
+// UpdateBuilder.Table — kể cả trên builder rỗng sq.InsertBuilder{} —, và
+// CopyFrom của pgx (phá luật góc 3; tên bảng là literal pgx.Identifier gập
+// được, như pgx.Identifier.Sanitize).
 func (p *phanTich) goiGhi(call *ast.CallExpr) (GoiGhi, bool) {
+	if i, _, ok := p.viTriCopyFrom(call); ok {
+		g := GoiGhi{Dong: p.dongGoi(call), Ham: "CopyFrom"}
+		if vs, ok := p.giaTriDinhDanh(call.Args[i]); ok && len(vs) == 1 {
+			g.Bang = vs[0]
+		}
+		return g, true
+	}
 	fn, lech := hamDuocGoi(call, p.info)
 	if fn == nil || !laSquirrel(fn) {
 		return GoiGhi{}, false
@@ -1999,6 +2089,25 @@ func (p *phanTich) gapIdentQuote(call *ast.CallExpr, dang map[types.Object]bool)
 	return gonGiaTri(ra)
 }
 
+// giaTriDinhDanh: mọi giá trị có thể của một định danh nhiều phần (literal
+// pgx.Identifier/[]string hay slice gập được), đã quote và nối như
+// pgx.Identifier.Sanitize.
+func (p *phanTich) giaTriDinhDanh(e ast.Expr) ([]string, bool) {
+	ds, ok := p.gapSlice(e, map[types.Object]bool{})
+	if !ok {
+		return nil, false
+	}
+	var ra []string
+	for _, d := range ds {
+		q := make([]string, len(d))
+		for i, s := range d {
+			q[i] = quoteDinhDanh(s)
+		}
+		ra = append(ra, strings.Join(q, "."))
+	}
+	return gonGiaTri(ra)
+}
+
 // quoteDinhDanh quote một định danh như pgx.Identifier.Sanitize.
 func quoteDinhDanh(s string) string {
 	s = strings.ReplaceAll(s, string(rune(0)), "")
@@ -2120,9 +2229,38 @@ func (p *phanTich) xemLoiGoi(call *ast.CallExpr, them func(ast.Node, ...string),
 		return true
 	}
 	if p.laIdentQuote(fn) && !call.Ellipsis.IsValid() {
-		them(call, p.doanHangIdentQuote(call)...)
+		them(call, p.doanHangDinhDanh(call.Args)...)
 		for _, a := range call.Args {
 			if _, ok := p.giaTriHang(a); !ok {
+				duyet(a)
+			}
+		}
+		return false
+	}
+	if i, _, ok := p.viTriCopyFrom(call); ok {
+		// CopyFrom: tên bảng như pg.IdentQuote (đủ hằng ⇒ một HangSQL, trùng
+		// GoiGhi.Bang; thiếu ⇒ đoạn hằng); tên cột không phải tên bảng.
+		duyet(call.Fun)
+		for j, a := range call.Args {
+			switch {
+			case j == i:
+				if vs, ok := p.giaTriDinhDanh(a); ok {
+					them(a, vs...)
+				} else if lit, ok := ast.Unparen(a).(*ast.CompositeLit); ok {
+					them(a, p.doanHangDinhDanh(lit.Elts)...)
+					for _, el := range lit.Elts {
+						if _, ok := p.giaTriHang(el); !ok {
+							duyet(el)
+						}
+					}
+				} else {
+					duyet(a)
+				}
+			case j == i+1:
+				if !p.laLiteralHang(a) {
+					duyet(a)
+				}
+			default:
 				duyet(a)
 			}
 		}
@@ -2190,10 +2328,11 @@ func (p *phanTich) xemMapLiteral(lit *ast.CompositeLit, duyet func(ast.Expr)) {
 	}
 }
 
-// doanHangIdentQuote: các đoạn đối số hằng liền nhau của pg.IdentQuote(…) có
-// đối số không phải hằng, đã quote như IdentQuote, kèm "." ở phía đoạn còn
-// đối số khác (xem hangChuoi).
-func (p *phanTich) doanHangIdentQuote(call *ast.CallExpr) []string {
+// doanHangDinhDanh: các đoạn phần hằng liền nhau của một định danh nhiều
+// phần có phần không phải hằng — đối số của pg.IdentQuote(…), phần tử của
+// pgx.Identifier{…} —, đã quote như IdentQuote, kèm "." ở phía đoạn còn phần
+// khác (xem hangChuoi).
+func (p *phanTich) doanHangDinhDanh(phan []ast.Expr) []string {
 	var out, doan []string
 	batDau := 0
 	dong := func(i int) {
@@ -2202,14 +2341,14 @@ func (p *phanTich) doanHangIdentQuote(call *ast.CallExpr) []string {
 			if batDau > 0 {
 				s = "." + s
 			}
-			if i < len(call.Args) {
+			if i < len(phan) {
 				s += "."
 			}
 			out = append(out, s)
 		}
 		doan = nil
 	}
-	for i, a := range call.Args {
+	for i, a := range phan {
 		s, ok := p.hangCua(a)
 		if !ok {
 			dong(i)
@@ -2218,7 +2357,7 @@ func (p *phanTich) doanHangIdentQuote(call *ast.CallExpr) []string {
 		}
 		doan = append(doan, quoteDinhDanh(s))
 	}
-	dong(len(call.Args))
+	dong(len(phan))
 	return out
 }
 
@@ -2314,6 +2453,7 @@ type ungVien struct {
 	squirrel bool
 	sinkIdx  int    // vị trí tham số chữ SQL nếu là sink, -1 nếu không
 	cam      string // lý do nếu là method bị cấm hẳn (lyDoCam), "" nếu không
+	copyFrom bool   // CopyFrom của pgx (laCopyFrom)
 }
 
 // chiMucMethod: method theo tên của các package được bảo vệ, cache theo
@@ -2351,11 +2491,11 @@ func chiMucCua(pk *types.Package) map[string][]ungVien {
 					continue
 				}
 				da[fn] = true
-				u := ungVien{fn: fn, squirrel: sq && coThamSoChu(fn), sinkIdx: -1, cam: lyDoCam(fn)}
+				u := ungVien{fn: fn, squirrel: sq && coThamSoChu(fn), sinkIdx: -1, cam: lyDoCam(fn), copyFrom: laCopyFrom(fn)}
 				if i, ok := viTriSQLCuaHam(fn); ok && !sq {
 					u.sinkIdx = i
 				}
-				if u.squirrel || u.sinkIdx >= 0 || u.cam != "" {
+				if u.squirrel || u.sinkIdx >= 0 || u.cam != "" || u.copyFrom {
 					m[fn.Name()] = append(m[fn.Name()], u)
 				}
 			}
@@ -2694,6 +2834,16 @@ type Conn struct{}
 func (c *Conn) Prepare(ctx context.Context, name, sql string) (*StatementDescription, error) { return nil, nil }
 
 func (c *Conn) PgConn() *pgconn.PgConn { return nil }
+
+type Identifier []string
+
+type CopyFromSource interface{ Next() bool }
+
+func CopyFromRows(rows [][]any) CopyFromSource { return nil }
+
+func (c *Conn) CopyFrom(ctx context.Context, tableName Identifier, columnNames []string, rowSrc CopyFromSource) (int64, error) {
+	return 0, nil
+}
 
 type QueryRewriter interface {
 	RewriteQuery(ctx context.Context, conn *Conn, sql string, args []any) (newSQL string, newArgs []any, err error)
@@ -3629,6 +3779,44 @@ func P(ctx context.Context, c *pgx.Conn, pc *pgconn.PgConn, g giaoThuc, body []b
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
 }
 
+// TestVanPham_CopyFrom (phá luật góc 3): CopyFrom của pgx (Conn, Tx, pgxpool)
+// chạy "copy <tableName> ( <columnNames> ) from stdin binary" — định danh đã
+// quote nên không phải injection, nhưng bảng và cột là chữ SQL do bên gọi
+// chọn: như tham số sql của sink, phải là literal toàn hằng
+// (pgx.Identifier{"schema", "bảng"}, []string{"cột", …}, nil), kể cả gọi qua
+// interface tự khai khớp; lấy giá trị method CopyFrom cũng đỏ. Ở
+// store_dynamic.go, CopyFrom còn là GoiGhi (INSERT) của so-huu-dong
+// (TestHangSQL_GopVaDichGhi).
+func TestVanPham_CopyFrom(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/service.go": `package x
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type napDuLieu interface {
+	CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
+}
+
+const schemaSP = "catalog"
+
+func C(ctx context.Context, c *pgx.Conn, n napDuLieu, bang, cot string, rows [][]any) {
+	_, _ = c.CopyFrom(ctx, pgx.Identifier{schemaSP, "products"}, []string{"id", "name"}, pgx.CopyFromRows(rows)) // muốn: sink/hang sink/hang
+	_, _ = c.CopyFrom(ctx, pgx.Identifier{bang}, []string{cot}, pgx.CopyFromRows(rows)) // muốn: sink/khac sink/khac
+	id := pgx.Identifier{"catalog", "products"}
+	_, _ = c.CopyFrom(ctx, id, nil, pgx.CopyFromRows(rows)) // muốn: sink/khac sink/hang
+	_, _ = n.CopyFrom(ctx, pgx.Identifier{"catalog", bang}, []string{"id"}, pgx.CopyFromRows(rows)) // muốn: sink/khac sink/hang
+	f := c.CopyFrom // muốn: sink/khac
+	_ = f
+}
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
 // TestHangSQL_GopVaDichGhi khoá dữ kiện của so-huu-dong (review cuối 1c.1
 // M1, M2; phá luật sau đợt sửa, góc 3): hằng ghép từ nhiều mảnh pg.IdentQuote
 // bằng + được gộp thành một HangSQL; pg.IdentQuote có đối số không phải hằng
@@ -3647,6 +3835,7 @@ import (
 	"context"
 
 	sq "github.com/Masterminds/squirrel"
+	"github.com/jackc/pgx/v5"
 
 	"m/internal/platform/pg"
 )
@@ -3659,7 +3848,7 @@ func schemaKho() string { return "catalog" } // H
 
 func bangKho() string { return "inventories" } // I
 
-func F(ctx context.Context, d db, t, c string, n int) {
+func F(ctx context.Context, d db, cn *pgx.Conn, t, c string, n int) {
 	_ = sq.Select("1").From(pg.IdentQuote("catalog") + "." + pg.IdentQuote("inventories")) // A
 	_ = pg.IdentQuote("catalog", "product_reviews", c) // B
 	_ = pg.IdentQuote("catalog", t) // C
@@ -3689,6 +3878,8 @@ func F(ctx context.Context, d db, t, c string, n int) {
 	_ = d.Query(ctx, "SELECT 2", "catalog") // Z2
 	dich := pg.IdentQuote("catalog", "product_skus") // Z3
 	_ = sq.Delete(dich) // Z4
+	_, _ = cn.CopyFrom(ctx, pgx.Identifier{"catalog", "products"}, []string{"search", "inventories"}, nil) // Z5
+	_, _ = cn.CopyFrom(ctx, pgx.Identifier{"catalog", t}, []string{"id"}, nil) // Z6
 }
 `
 	dong := func(nhan string) string {
@@ -3735,12 +3926,14 @@ func F(ctx context.Context, d db, t, c string, n int) {
 		dong("Z") + " kind",
 		dong("Z2") + " SELECT 2",
 		dong("Z3") + ` "catalog"."product_skus"`, dong("Z4") + ` "catalog"."product_skus"`,
+		dong("Z5") + ` "catalog"."products"`, dong("Z6") + ` "catalog".`,
 	}
 	muonGhi := []string{
 		dong("E") + ` Delete "catalog"."product_reviews"`, dong("E") + ` DeleteBuilder.From "catalog"."product_skus"`,
 		dong("F") + ` InsertBuilder.Into "catalog"."product_skus"`,
 		dong("G") + " Update catalog.products", dong("G") + " UpdateBuilder.Table catalog.inventories",
 		dong("Z4") + ` Delete "catalog"."product_skus"`,
+		dong("Z5") + ` CopyFrom "catalog"."products"`, dong("Z6") + " CopyFrom ",
 	}
 	slices.Sort(muonHang)
 	slices.Sort(muonGhi)
@@ -5618,4 +5811,42 @@ func cauDung(id string) sq.SelectBuilder {
 			kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": nguonReviewDongThat + ca.ma}))
 		})
 	}
+	// Góc 3: CopyFrom(ctx, pgx.Identifier{…}, cols, src) — COPY vào bảng, kể cả
+	// bảng lấy từ request; không phải sink, không phải GoiGhi, hằng tách rời.
+	t.Run("copyFrom", func(t *testing.T) {
+		t.Parallel()
+		dong := thay(t, nguonReviewDongThat, "\t\"github.com/jackc/pgx/v5/pgxpool\"\n",
+			"\t\"github.com/jackc/pgx/v5\"\n\t\"github.com/jackc/pgx/v5/pgxpool\"\n")
+		kichBanTrenDia(t, voi(map[string]string{
+			"internal/catalog/review/store_dynamic.go": dong + `
+// copy-hang: COPY vào bảng của module khác (catalog.products, chủ catalog/product).
+func (s *storeDong) napLai(ctx context.Context, dong [][]any) (int64, error) {
+	return s.db.CopyFrom(ctx, pgx.Identifier{"catalog", "products"}, []string{"id", "name"}, pgx.CopyFromRows(dong)) // ĐỎ(so-huu-dong)
+}
+
+// copy-request: bảng và cột lấy từ request.
+func (s *storeDong) napBang(ctx context.Context, tv truyVan, dong [][]any) (int64, error) {
+	return s.db.CopyFrom(ctx, pgx.Identifier{tv.productID, tv.cursorID}, []string{tv.boLoc.Sort}, pgx.CopyFromRows(dong)) // ĐỎ(L6-sql×2, so-huu-dong)
+}
+
+// Cách viết đúng (xanh): COPY vào bảng của chính module, bảng và cột là hằng.
+func (s *storeDong) napReview(ctx context.Context, dong [][]any) (int64, error) {
+	return s.db.CopyFrom(ctx, pgx.Identifier{schemaReview, tenBangReview}, []string{"id", "rating"}, pgx.CopyFromRows(dong))
+}
+`,
+			// Ngoài store_dynamic.go: bảng ghép từ request cũng đỏ (L6-sql).
+			"internal/catalog/review/nap.go": `package review
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func (s *storeDong) napTheoTen(ctx context.Context, bang string, dong [][]any) (int64, error) {
+	return s.db.CopyFrom(ctx, pgx.Identifier{"catalog", bang}, []string{"id"}, pgx.CopyFromRows(dong)) // ĐỎ(L6-sql)
+}
+`,
+		}))
+	})
 }

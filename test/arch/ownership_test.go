@@ -1341,7 +1341,7 @@ func kiemSoHuuDong(s *schemaDB, f *fileSoHuu, files []File) (loi []string, soFil
 }
 
 var opGhiSquirrel = map[string]string{"Insert": "insert", "Replace": "insert", "Update": "update", "Delete": "delete",
-	"InsertBuilder.Into": "insert", "UpdateBuilder.Table": "update", "DeleteBuilder.From": "delete"}
+	"InsertBuilder.Into": "insert", "UpdateBuilder.Table": "update", "DeleteBuilder.From": "delete", "CopyFrom": "insert"}
 
 func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 	var loi []string
@@ -1358,7 +1358,11 @@ func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 		ts := tachToken(g.Bang)
 		ten, coSchema, sau := docTenBang(ts, 0)
 		if e := kiemMotThaoTac(s, f, mod, thaoTacGhi{op: opGhiSquirrel[g.Ham], bang: ten, coSchema: coSchema}); e != "" {
-			bao(g.Dong, e+" (squirrel "+g.Ham+")")
+			thuVien := "squirrel "
+			if g.Ham == "CopyFrom" {
+				thuVien = "pgx "
+			}
+			bao(g.Dong, e+" ("+thuVien+g.Ham+")")
 		}
 		if s.bang[ten] != nil {
 			cham[s.goc(ten)] = true
