@@ -12,6 +12,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/product"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productimage"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/shop"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 )
@@ -22,6 +23,7 @@ func mountCatalog(r chi.Router, d routerDeps, g guard.Set) {
 	category.New(category.Deps{DB: d.Pool, Guards: g}).Mount(r)
 	shop.New(shop.Deps{DB: d.Pool, Guards: g}).Mount(r)
 	productimage.New(productimage.Deps{DB: d.Pool, Guards: g}).Mount(r)
+	review.New(review.Deps{DB: d.Pool, Guards: g}).Mount(r)
 
 	// catalog/productview chưa có route: chỉ dựng Reader MỘT lần, truyền cho
 	// module cần đọc catalog.product_view (S23; lát 1c và search dùng lại).
