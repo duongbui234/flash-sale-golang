@@ -67,6 +67,14 @@
 # Mục có `etagFrom: <id>` gửi If-None-Match = ETag của mục <id> đã
 # chụp trước trong lượt, và ghi header thật vào request của golden.
 #
+# Mục có `cursorFrom: <id>` (spec SP1 §12.5; trang sau của route danh sách):
+# chuỗi {cursor} trong path (đúng một lần) được thay bằng data.nextCursor của
+# response mục <id>, mục đứng TRƯỚC và chụp trước trong CÙNG lượt; path thật
+# được ghi vào golden. Khai sai (không {cursor}, hai {cursor}, nguồn đứng sau
+# hay bị CHI_MUC lọc mất, kèm special) ⇒ exit 2 trước khi gọi mạng. Nguồn trả
+# nextCursor null (trang cuối) hoặc không phải base64url ⇒ exit 1, mục đó và
+# các mục sau không được chụp.
+#
 # Chạy: NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
 # Chỉ một nhóm mục (id bắt đầu bằng tiền tố):
 #   CHI_MUC=categories-tree NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
@@ -132,6 +140,15 @@ fixture_cho = {}
 # ETag (header thô, trước khi lọc VOLATILE) của từng mục đã chụp trong lượt
 # này — cho mục `etagFrom`.
 etags = {}
+
+# data.nextCursor (giá trị thô: chuỗi, None…) của từng mục đã chụp trong lượt
+# này — cho mục `cursorFrom` (spec SP1 §12.5). CHO_CURSOR cùng giá trị với
+# ChoCursor của test/golden/cursor.go. Cursor của Nest là base64url không
+# padding (shared/utils/cursor.ts), nên chèn nguyên văn vào path được; giá trị
+# khác dạng đó thì dừng thay vì tự percent-encode.
+next_cursors = {}
+CHO_CURSOR = '{cursor}'
+MAU_CURSOR = re.compile(r'^[A-Za-z0-9_-]+$')
 
 # Header đổi theo từng request, HOẶC là chi tiết tầng transport không do
 # tầng ứng dụng quyết định — ghi lại NHƯNG đánh dấu bỏ qua khi so sánh với
@@ -287,6 +304,38 @@ def kiem_muc(r):
     if hdr_authz:
         loi(f"{r['id']}: mục có auth không được tự khai header Authorization")
         sys.exit(2)
+
+
+def kiem_thu_tu(reqs):
+    """Luật cần nhìn cả lượt, kiểm TRƯỚC khi gọi mạng — cùng luật với
+    docYeuCauChup/kiemCursorFrom của test/golden (Go kiểm trên cả requests.yaml,
+    script kiểm trên lượt sau khi lọc CHI_MUC):
+      - id không trùng;
+      - có cursorFrom ⇔ path chứa CHO_CURSOR, đúng một lần; không kèm special;
+      - cursorFrom là id của một mục chụp TRƯỚC trong CHÍNH lượt này (đứng
+        trước trong requests.yaml và cùng nhóm CHI_MUC)."""
+    da_co = set()
+    for r in reqs:
+        if r['id'] in da_co:
+            loi(f"{r['id']}: id khai hơn một lần")
+            sys.exit(2)
+        src = r.get('cursorFrom')
+        n = r['path'].count(CHO_CURSOR)
+        if not src:
+            if n:
+                loi(f"{r['id']}: path có {CHO_CURSOR} nhưng không khai cursorFrom")
+                sys.exit(2)
+        elif r.get('special'):
+            loi(f"{r['id']}: cursorFrom không được kèm special")
+            sys.exit(2)
+        elif n != 1:
+            loi(f"{r['id']}: cursorFrom {src!r}: path phải chứa đúng một {CHO_CURSOR} (có {n})")
+            sys.exit(2)
+        elif src not in da_co:
+            loi(f"{r['id']}: cursorFrom {src!r} không phải mục chụp TRƯỚC trong lượt này — "
+                'mục nguồn phải đứng trước trong requests.yaml và cùng nhóm CHI_MUC')
+            sys.exit(2)
+        da_co.add(r['id'])
 
 
 def header_auth(kieu, token):
@@ -457,6 +506,20 @@ def capture_plain(r):
         headers['If-None-Match'] = etags[src]
         # Ghi header THẬT vào request của golden: replay chỉ cần đọc headers.
         r = {**r, 'headers': headers}
+    src = r.get('cursorFrom')
+    if src:
+        # kiem_thu_tu đã bảo đảm src là mục chụp TRƯỚC trong lượt này.
+        cur = next_cursors.get(src)
+        if not isinstance(cur, str) or not cur:
+            loi(f"{r['id']}: cursorFrom {src!r}: response của mục nguồn không có data.nextCursor "
+                f'dạng chuỗi (nhận {cur!r}) — nguồn là trang cuối hoặc không phải danh sách; KHÔNG chụp mục này')
+            sys.exit(1)
+        if not MAU_CURSOR.match(cur):
+            loi(f"{r['id']}: cursorFrom {src!r}: nextCursor {cur!r} không phải base64url — "
+                'không chèn nguyên văn vào path được; KHÔNG chụp mục này')
+            sys.exit(1)
+        # Ghi path THẬT vào request của golden: replay chỉ cần đọc path.
+        r = {**r, 'path': r['path'].replace(CHO_CURSOR, cur, 1)}
     # Mục `auth`: Authorization CHỈ nằm trong header gửi đi (gui), không bao giờ
     # trong r — thứ được ghi vào golden. Golden giữ `auth`, replay tự ký token.
     gui = dict(headers)
@@ -477,6 +540,8 @@ def capture_plain(r):
     etag = fold_headers(raw_headers).get('etag')
     if etag:
         etags[r['id']] = etag
+    data = doc_data(body_text)
+    next_cursors[r['id']] = data.get('nextCursor') if isinstance(data, dict) else None
     write_record(r['id'], r, status, raw_headers, body_text)
 
 
@@ -596,6 +661,7 @@ for r in reqs:
     if r.get('special') and r['special'] not in SPECIAL_CASES:
         loi(f"{r['id']}: special case không rõ: {r['special']!r}")
         sys.exit(2)
+kiem_thu_tu(reqs)
 can_token = any(r.get('auth') for r in reqs)
 if can_token:
     golden_email = os.environ.get('GOLDEN_USER_EMAIL') or GOLDEN_USER_EMAIL_MAC_DINH
