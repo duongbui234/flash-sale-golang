@@ -1289,36 +1289,49 @@ func TestOwnership_NapYAML_TuChoiSaiDang(t *testing.T) {
 //
 // Luật (c) chỉ đọc file .sql tĩnh. Với SQL động (store_dynamic.go, spec SP1
 // §12.2) máy biết file chạm bảng nào bằng cách quét MỌI hằng chuỗi của file —
-// File.HangSQL do go/types gom (sql_test.go): biểu thức hằng lớn nhất ở chỗ
-// dùng, pg.IdentQuote(…) của toàn hằng và phép + của chúng, các đoạn đối số
-// hằng của pg.IdentQuote có đối số không phải hằng — bằng chính tachToken ở
-// dưới, tìm <schema>.<bảng> (cả dạng "s"."t") có trong db/schema.sql. Văn phạm
-// L6-sql chỉ nhận hàm khai TRONG store_dynamic.go, nên mọi mảnh chữ SQL mà file
-// dùng đều nằm trong tầm quét:
+// File.HangSQL do go/types gom (sql_test.go, hangChuoi): biểu thức GẬP được
+// lớn nhất ở chỗ dùng (hằng, phép +, pg.IdentQuote và pgx.Identifier{…} của
+// toàn hằng, biến cục bộ và hàm không export trong file mà mọi nguồn là hằng —
+// mỗi giá trị có thể một HangSQL), các đoạn hằng của pg.IdentQuote/
+// pgx.Identifier có phần không phải hằng; bỏ hằng ở vị trí bind (giá trị, không
+// phải chữ SQL) — bằng chính tachToken ở dưới, tìm <schema>.<bảng> (cả dạng
+// "s"."t") có trong db/schema.sql. Văn phạm L6-sql chỉ nhận hàm khai TRONG
+// store_dynamic.go, nên mọi mảnh chữ SQL mà file dùng đều nằm trong tầm quét:
 //
 //  1. ĐỌC: module của file (moduleCuaPkgGo) phải là owner hoặc có tên trong
 //     readers của bảng; đọc chéo phải có comment đầu file
 //     `// cross-read: <schema.bảng> (chủ: <owner>)`, đúng chủ. Comment
 //     cross-read cho bảng file không đọc, hay cho bảng của chính module, là
-//     thừa ⇒ đỏ (như cạnh allowlist thừa).
-//  2. GHI: câu ghi trong hằng (timThaoTacGhi) và lời gọi đặt bảng đích của
-//     squirrel — Insert/Update/Delete/Replace, DeleteBuilder.From,
-//     InsertBuilder.Into, UpdateBuilder.Table (File.GoiGhi) — qua đúng
+//     thừa ⇒ đỏ (như cạnh allowlist thừa). Mỗi bảng báo một lần, ở dòng đọc
+//     đầu tiên.
+//  2. GHI: câu ghi trong hằng (timThaoTacGhi; DELETE/INSERT/MERGE đứng cuối
+//     hằng thiếu bảng đích cũng tính) và lời gọi đặt bảng đích — squirrel
+//     Insert/Update/Delete/Replace, DeleteBuilder.From, InsertBuilder.Into,
+//     UpdateBuilder.Table, và CopyFrom của pgx (File.GoiGhi) — qua đúng
 //     kiemMotThaoTac của luật (c). UPDATE của squirrel không đọc được cột ⇒
-//     chỉ owner qua. Bảng chỉ xuất hiện làm đích ghi thì không tính là đọc.
+//     chỉ owner qua. Bảng chỉ xuất hiện làm đích ghi — hằng đích là ĐÚNG một
+//     tên bảng — thì không tính là đọc; hằng đích mang thêm đuôi hay câu thứ
+//     hai thì quét như mọi hằng.
 //  3. Tên bảng không đọc được thì đỏ (tenKhongDocDuoc): định danh U&"…", hằng
-//     kết thúc bằng `<schema>.` hay bắt đầu bằng `.<bảng>` (tên ghép lúc chạy).
-//  4. Chốt không xanh rỗng: file có sink DB phải nhận ra ≥ 1 bảng. File không
+//     kết thúc bằng `<schema>.` hay bằng tên schema, hằng bắt đầu bằng
+//     `.<bảng>` hay chỉ là một tên bảng (mảnh tên ghép lúc chạy mà phép gập
+//     không nối lại được).
+//  4. SQL động chỉ đọc/ghi dữ liệu (timLenhCam): DDL, COPY, quyền, khoá bảng,
+//     bảo trì, thủ tục, khối DO ở đầu hằng, hay câu sau ";" không phải
+//     SELECT/WITH/INSERT/UPDATE/DELETE/MERGE/VALUES/TABLE ⇒ đỏ.
+//  5. Chốt không xanh rỗng: file có sink DB phải nhận ra ≥ 1 bảng. File không
 //     có sink (helper dựng mảnh SQL, như platform/pagination) nhận tên bảng
 //     từ bên gọi; bảng đó được quét ở store_dynamic.go của bên gọi.
 //
-// GIỚI HẠN: tên bảng không kèm schema, hay truyền qua biến/tham số mà KHÔNG để
-// lại mảnh `<schema>.` hay `.<bảng>` nào — vd helper nhận CẢ schema lẫn bảng
-// qua tham số, bang("catalog", "inventories") — không được thấy: viết tên
-// bảng bằng MỘT hằng đủ schema (thiếu schema thì integration test cũng đỏ vì
-// search_path không có catalog). Hằng khai báo (const x = …) chỉ được tính ở
-// chỗ DÙNG. Hằng không phải SQL (thông báo lỗi) mà trông như câu ghi sẽ bị báo
-// nhầm — viết lại câu chữ.
+// GIỚI HẠN: tên bảng truyền qua tham số mà KHÔNG để lại mảnh nào trong file —
+// vd helper nhận CẢ schema lẫn bảng qua tham số, gọi từ file khác —, hay ghép
+// qua đường phép gập không đi (ghi phần tử, append, field, biến quá 16 giá
+// trị) mà mảnh nào cũng không phải tên schema/tên bảng trọn vẹn (tách giữa
+// chữ) thì không được thấy: viết tên bảng bằng MỘT hằng đủ schema (thiếu
+// schema thì integration test cũng đỏ vì search_path không có catalog). Hằng
+// khai báo (const x = …) chỉ được tính ở chỗ DÙNG. Hằng không phải SQL (thông
+// báo lỗi) mà trông như câu ghi hay DDL, hay có tên schema/tên bảng đứng riêng,
+// sẽ bị báo nhầm — viết lại câu chữ.
 
 var reCrossReadGo = regexp.MustCompile(`^(\S+)\s+\(chủ:\s*([^()\s]+)\)$`)
 
