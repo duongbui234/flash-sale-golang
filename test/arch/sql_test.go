@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -474,10 +475,9 @@ func (q *quet) dong(n ast.Node) int { return q.p.fset.Position(n.Pos()).Line }
 // lộ đối số cho luật.
 func (q *quet) xetThamChieuSquirrel(id *ast.Ident, ngan []ast.Node) {
 	fn, ok := q.p.info.Uses[id].(*types.Func)
-	if !ok || !laSquirrel(fn) {
+	if !ok {
 		return
 	}
-	q.soDung++
 	var e ast.Node = id
 	nganE := ngan
 	if cha, _, i := chaCua(id, ngan); cha != nil {
@@ -488,6 +488,19 @@ func (q *quet) xetThamChieuSquirrel(id *ast.Ident, ngan []ast.Node) {
 	cha, con, _ := chaCua(e, nganE)
 	call, duocGoi := cha.(*ast.CallExpr)
 	duocGoi = duocGoi && call.Fun == con
+	u, quaIface := q.p.khopQuaInterface(fn)
+	if _, laSink := viTriSQLCuaHam(fn); (laSink || quaIface && u.sinkIdx >= 0) && !duocGoi {
+		// Giá trị hàm/method sink (q := s.db.Exec): lời gọi qua nó không lộ chữ SQL.
+		q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiSink, Nhan: tenHamSquirrel(fn) + " (giá trị hàm)",
+			Ma: rutGon(types.ExprString(e.(ast.Expr))) + " (gọi qua giá trị hàm thì luật không thấy chữ SQL)", XuatXu: XuatXuKhac})
+	}
+	if !laSquirrel(fn) {
+		if !quaIface || !u.squirrel {
+			return
+		}
+		fn = u.fn
+	}
+	q.soDung++
 	switch {
 	case !q.laDong && duocGoi:
 		q.dung(call, q.p.dongGoi(call), tenHamSquirrel(fn))
@@ -605,6 +618,7 @@ type phanTich struct {
 	traVe     map[*types.Func][]ast.Expr // hàm không export → mọi biểu thức return (nil: return trần)
 	chuBien   map[*types.Var]bool        // điểm bất động: biến là SQLText
 	chuHam    map[*types.Func]bool       // điểm bất động: hàm trả SQLText
+	baoVe     *[]*types.Package          // package được bảo vệ trong bao đóng import (khopQuaInterface)
 }
 
 func moiPhanTich(fset *token.FileSet, module string, files map[string]*ast.File, info *types.Info) *phanTich {
@@ -1015,10 +1029,21 @@ func (p *phanTich) cho(e ast.Expr, loai, nhan string, choToSql bool) ChoSQL {
 		Ma: rutGon(types.ExprString(e)), XuatXu: p.xuatXu(e, choToSql)}
 }
 
-// choSink: ChoSQL của lời gọi sink DB (dòng của lời gọi).
+// choSink: ChoSQL của lời gọi sink DB (dòng của lời gọi), kể cả gọi qua
+// interface tự khai khớp một sink (khopQuaInterface).
 func (p *phanTich) choSink(call *ast.CallExpr) (ChoSQL, bool) {
-	if i, laSink := viTriSQLCuaSink(call, p.info); laSink && i < len(call.Args) {
-		c := p.cho(call.Args[i], LoaiSink, rutGon(types.ExprString(call.Fun)), true)
+	i, laSink := viTriSQLCuaSink(call, p.info)
+	nhan := rutGon(types.ExprString(call.Fun))
+	if !laSink {
+		if fn, lech := hamDuocGoi(call, p.info); fn != nil {
+			if u, ok := p.khopQuaInterface(fn); ok && u.sinkIdx >= 0 {
+				i, laSink = u.sinkIdx+lech, true
+				nhan += " (qua interface, khớp " + tenHamSquirrel(u.fn) + ")"
+			}
+		}
+	}
+	if laSink && i < len(call.Args) {
+		c := p.cho(call.Args[i], LoaiSink, nhan, true)
 		c.Dong = p.dongGoi(call)
 		return c, true
 	}
@@ -1146,10 +1171,17 @@ func (p *phanTich) choTruongSinkDiaChi(u *ast.UnaryExpr) (ChoSQL, bool) {
 // mọi tham số trừ tham số bind (laThamSoBind) và context.
 func (p *phanTich) choLoiGoiSquirrel(call *ast.CallExpr) []ChoSQL {
 	fn, lech := hamDuocGoi(call, p.info)
-	if fn == nil || !laSquirrel(fn) {
+	if fn == nil {
 		return nil
 	}
 	nhan := tenHamSquirrel(fn)
+	if !laSquirrel(fn) {
+		u, ok := p.khopQuaInterface(fn)
+		if !ok || !u.squirrel {
+			return nil
+		}
+		fn, nhan = u.fn, tenHamSquirrel(u.fn)+" (qua interface)"
+	}
 	sig := fn.Type().(*types.Signature)
 	if sig.Recv() != nil && (fn.Name() == "Limit" || fn.Name() == "Offset") && len(call.Args) == 1 {
 		return []ChoSQL{{Dong: p.dongGoi(call), Loai: LoaiLimit, Nhan: nhan,
@@ -1426,13 +1458,25 @@ func viTriSQLCuaSink(call *ast.CallExpr, info *types.Info) (int, bool) {
 	if fn == nil {
 		return 0, false
 	}
+	i, ok := viTriSQLCuaHam(fn)
+	return i + lech, ok
+}
+
+// laPkgSink: package có hàm/method sink theo (a) của viTriSQLCuaSink.
+func laPkgSink(p *types.Package) bool {
+	return p != nil && (strings.HasPrefix(p.Path(), "github.com/jackc/pgx") || duoi(p.Path(), "database/sql"))
+}
+
+// viTriSQLCuaHam: fn có phải sink DB không (viTriSQLCuaSink), và tham số chữ
+// SQL ở vị trí nào (không tính receiver).
+func viTriSQLCuaHam(fn *types.Func) (int, bool) {
 	sig := fn.Type().(*types.Signature)
 	ps := sig.Params()
-	if p := fn.Pkg(); p != nil && (strings.HasPrefix(p.Path(), "github.com/jackc/pgx") || duoi(p.Path(), "database/sql")) {
+	if laPkgSink(fn.Pkg()) {
 		for i := range ps.Len() {
 			v := ps.At(i)
 			if (v.Name() == "sql" || v.Name() == "query") && laChuoi(v.Type()) {
-				return i + lech, true
+				return i, true
 			}
 		}
 	}
@@ -1440,10 +1484,140 @@ func viTriSQLCuaSink(call *ast.CallExpr, info *types.Info) (int, bool) {
 	case "Exec", "Query", "QueryRow":
 		if sig.Recv() != nil && sig.Variadic() && ps.Len() == 3 &&
 			laContext(ps.At(0).Type()) && laChuoi(ps.At(1).Type()) && laSliceAny(ps.At(2).Type()) {
-			return 1 + lech, true
+			return 1, true
 		}
 	}
 	return 0, false
+}
+
+// ungVien: một method của squirrel (có tham số không phải bind) hay một sink
+// của pgx/database/sql, để khớp lời gọi qua interface tự khai.
+type ungVien struct {
+	fn       *types.Func
+	squirrel bool
+	sinkIdx  int // vị trí tham số chữ SQL nếu là sink, -1 nếu không
+}
+
+// chiMucMethod: method theo tên của các package được bảo vệ, cache theo
+// *types.Package (các package trong một lượt napKieu dùng chung importer).
+var chiMucMethod sync.Map // *types.Package → map[string][]ungVien
+
+// pkgBaoVe: package mà method của nó có thể bị gọi qua interface tự khai để
+// lách L6-sql — squirrel (vị trí chữ) và nơi khai sink của pgx/database/sql.
+func pkgBaoVe(duong string) bool {
+	return duoi(duong, importSquirrel) || slices.Contains([]string{"github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/pgxpool",
+		"github.com/jackc/pgx/v5/pgconn", "github.com/jackc/pgx/v5/stdlib", "database/sql"}, duong)
+}
+
+func chiMucCua(pk *types.Package) map[string][]ungVien {
+	if m, ok := chiMucMethod.Load(pk); ok {
+		return m.(map[string][]ungVien)
+	}
+	m := map[string][]ungVien{}
+	sq := duoi(pk.Path(), importSquirrel)
+	for _, ten := range pk.Scope().Names() {
+		tn, ok := pk.Scope().Lookup(ten).(*types.TypeName)
+		if !ok || tn.IsAlias() {
+			continue
+		}
+		kieu := []types.Type{tn.Type()}
+		if !types.IsInterface(tn.Type()) {
+			kieu = append(kieu, types.NewPointer(tn.Type()))
+		}
+		da := map[*types.Func]bool{}
+		for _, t := range kieu {
+			ms := types.NewMethodSet(t)
+			for i := range ms.Len() {
+				fn, ok := ms.At(i).Obj().(*types.Func)
+				if !ok || da[fn] || fn.Pkg() != pk {
+					continue
+				}
+				da[fn] = true
+				u := ungVien{fn: fn, squirrel: sq && coThamSoChu(fn), sinkIdx: -1}
+				if i, ok := viTriSQLCuaHam(fn); ok && !sq {
+					u.sinkIdx = i
+				}
+				if u.squirrel || u.sinkIdx >= 0 {
+					m[fn.Name()] = append(m[fn.Name()], u)
+				}
+			}
+		}
+	}
+	chiMucMethod.Store(pk, m)
+	return m
+}
+
+// coThamSoChu: method của squirrel có ít nhất một tham số không phải bind,
+// context hay đích Scan — vị trí chữ (kể cả Limit/Offset).
+func coThamSoChu(fn *types.Func) bool {
+	sig := fn.Type().(*types.Signature)
+	ps := sig.Params()
+	for i := range ps.Len() {
+		if !laThamSoBind(ps.At(i).Name(), sig.Variadic() && i == ps.Len()-1) && !laContext(ps.At(i).Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+// pkgBaoVeCua: các package được bảo vệ trong bao đóng import của package đang
+// xét (lấy từ Defs), tính một lần mỗi package.
+func (p *phanTich) pkgBaoVeCua() []*types.Package {
+	if p.baoVe != nil {
+		return *p.baoVe
+	}
+	var goc *types.Package
+	for _, o := range p.info.Defs {
+		if o != nil && o.Pkg() != nil {
+			goc = o.Pkg()
+			break
+		}
+	}
+	var ra []*types.Package
+	da := map[*types.Package]bool{}
+	for hang := []*types.Package{goc}; len(hang) > 0; hang = hang[1:] {
+		pk := hang[0]
+		if pk == nil || da[pk] {
+			continue
+		}
+		da[pk] = true
+		if pkgBaoVe(pk.Path()) {
+			ra = append(ra, pk)
+		}
+		hang = append(hang, pk.Imports()...)
+	}
+	p.baoVe = &ra
+	return ra
+}
+
+// khopQuaInterface: fn là method của interface (hay ràng buộc của tham số
+// kiểu) TỰ KHAI — không thuộc squirrel, pgx, database/sql — mà một method của
+// squirrel hay một sink cùng tên, ĐÚNG tham số (kể cả variadic) và kết quả
+// trùng (hay kết quả của fn là tham số kiểu) thoả được: lời gọi qua fn có thể
+// chạy đúng method đó mà go/types không thấy. Trả method được khớp.
+func (p *phanTich) khopQuaInterface(fn *types.Func) (ungVien, bool) {
+	sig := fn.Type().(*types.Signature)
+	if sig.Recv() == nil || !types.IsInterface(sig.Recv().Type()) || laSquirrel(fn) || laPkgSink(fn.Pkg()) {
+		return ungVien{}, false
+	}
+	for _, pk := range p.pkgBaoVeCua() {
+		for _, u := range chiMucCua(pk)[fn.Name()] {
+			g := u.fn.Type().(*types.Signature)
+			if sig.Variadic() != g.Variadic() || !types.Identical(sig.Params(), g.Params()) ||
+				sig.Results().Len() != g.Results().Len() {
+				continue
+			}
+			khop := true
+			for i := range sig.Results().Len() {
+				_, laTP := types.Unalias(sig.Results().At(i).Type()).(*types.TypeParam)
+				khop = khop && (laTP || types.Identical(sig.Results().At(i).Type(), g.Results().At(i).Type()))
+			}
+			if khop {
+				return u, true
+			}
+		}
+	}
+	return ungVien{}, false
 }
 
 // laChuoi: kiểu có kiểu nền là string (kể cả hằng chưa định kiểu).
@@ -1591,12 +1765,22 @@ var nguonGia = []struct{ duong, nguon string }{
 	{"m/internal/platform/pg", "package pg\n\nfunc IdentQuote(parts ...string) string { return \"\" }\n"},
 	{"github.com/jackc/pgx/v5", `package pgx
 
+import "context"
+
 type QueuedQuery struct {
 	SQL       string
 	Arguments []any
 }
 
 type Batch struct{ QueuedQueries []*QueuedQuery }
+
+func (b *Batch) Queue(query string, arguments ...any) *QueuedQuery { return nil }
+
+type StatementDescription struct{ Name, SQL string }
+
+type Conn struct{}
+
+func (c *Conn) Prepare(ctx context.Context, name, sql string) (*StatementDescription, error) { return nil, nil }
 `},
 	{"github.com/jackc/pgx/v5/pgproto3", `package pgproto3
 
@@ -2403,6 +2587,77 @@ func F(t, c string) {
 	if !slices.Equal(ghi, muonGhi) {
 		t.Errorf("GoiGhi:\n  %s\nmuốn:\n  %s", strings.Join(ghi, "\n  "), strings.Join(muonGhi, "\n  "))
 	}
+}
+
+// TestVanPham_GoiQuaInterface: gọi method qua interface hay ràng buộc kiểu TỰ
+// KHAI giấu kiểu thật khỏi go/types — func them[B interface{ Where(interface{},
+// ...interface{}) B }](b B, x string) B { return b.Where(x) } gọi
+// SelectBuilder.Where của squirrel ở file không import squirrel; interface
+// cục bộ Prepare/Queue gọi sink của pgx. Method của interface/ràng buộc (không
+// thuộc squirrel, pgx, database/sql) KHỚP tên và ĐÚNG tham số (kết quả trùng
+// hay là tham số kiểu) một method của squirrel hay một sink ⇒ xét như chính
+// method đó; lấy giá trị method sink cũng vậy (q := s.db.Exec).
+func TestVanPham_GoiQuaInterface(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/service.go": `package x
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type chuanBi interface {
+	Prepare(context.Context, string, string) (*pgx.StatementDescription, error)
+}
+
+type hangDoi interface {
+	Queue(string, ...any) *pgx.QueuedQuery
+}
+
+type khongKhop interface {
+	Queue(string) *pgx.QueuedQuery
+}
+
+func them[B interface{ Where(interface{}, ...interface{}) B }](b B, x string) B {
+	return b.Where(x) // muốn: dung-squirrel/khac
+}
+
+func S(ctx context.Context, c *pgx.Conn, bt *pgx.Batch, k khongKhop, x string) {
+	var p chuanBi = c
+	_, _ = p.Prepare(ctx, "a", x) // muốn: sink/khac
+	var h hangDoi = bt
+	_ = h.Queue(x) // muốn: sink/khac
+	_ = h.Queue("SELECT 1") // muốn: sink/hang
+	_ = k.Queue(x)
+	f := bt.Queue // muốn: sink/khac
+	_ = f
+	b := cauGoc()
+	b = them(b, x)
+	_ = b
+}
+`,
+		"internal/x/store_dynamic.go": `package x
+
+import sq "github.com/Masterminds/squirrel"
+
+type whereer interface {
+	Where(pred interface{}, args ...interface{}) sq.SelectBuilder
+}
+
+func cauGoc() sq.SelectBuilder { return sq.Select("a") } // muốn: squirrel/hang
+
+func D(b sq.SelectBuilder, x string) sq.SelectBuilder {
+	var w whereer = b
+	b = w.Where(x) // muốn: squirrel/khac
+	b = w.Where("a = 1", x) // muốn: squirrel/hang
+	g := w.Where // muốn: squirrel/khac
+	_ = g
+	return b
+}
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
 }
 
 // ---- test trên đĩa ----
@@ -3571,6 +3826,50 @@ func (s *storeDong) chayIHang(ctx context.Context, cau string) error {
 	q := b.Queue("SELECT 2")
 	q.SQL = cau // ĐỎ(L6-sql)
 	return s.db.SendBatch(ctx, b).Close()
+}
+`,
+			// Gọi qua interface/ràng buộc tự khai: generic them[B] gọi
+			// SelectBuilder.Where ở file không import squirrel; mut/A_muta.go (giá
+			// trị method sink) và mut/H_muta.go (Prepare qua interface cục bộ) —
+			// hai khoảng trống từng đăng ký ở ADR-004 §5, nay đóng.
+			"internal/catalog/review/service_qua_interface.go": `package review
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func them[B interface{ Where(interface{}, ...interface{}) B }](b B, x string) B {
+	return b.Where(x) // ĐỎ(L6-sql)
+}
+
+func (s *storeDong) loGeneric(ctx context.Context, x string) error {
+	return s.chay(ctx, them(cauDanhSach(truyVan{}, sortAllowlist["recent"]), "1=1 OR "+x))
+}
+
+func (s *storeDong) xoaTheoTen(ctx context.Context, ten string) error {
+	q := s.db.Exec // ĐỎ(L6-sql)
+	_, err := q(ctx, "DELETE FROM catalog.product_reviews WHERE comment = '"+ten+"'")
+	return err
+}
+
+type chuanBi interface {
+	Prepare(context.Context, string, string) (*pgconn.StatementDescription, error)
+}
+
+func (s *storeDong) chayH(ctx context.Context, cau string) error {
+	c, err := s.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Release()
+	var p chuanBi = c.Conn()
+	if _, err := p.Prepare(ctx, "x", cau); err != nil { // ĐỎ(L6-sql)
+		return err
+	}
+	_, err = c.Exec(ctx, "x")
+	return err
 }
 `,
 			// Đối chứng C0/C5 (xanh): service chỉ truyền builder đi như giá trị mờ.
