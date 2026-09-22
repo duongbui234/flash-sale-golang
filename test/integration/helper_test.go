@@ -2,6 +2,8 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"testing"
 
@@ -70,4 +72,17 @@ func newPool(t *testing.T) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// msgOf đọc `msg` của envelope JSON trong response đã ghi. Thân không phải
+// JSON ⇒ Fatal kèm thân, để lỗi của handler không bị đọc thành msg rỗng.
+func msgOf(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var env struct {
+		Msg string `json:"msg"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("parse envelope lỗi: %v; body=%s", err, rec.Body.String())
+	}
+	return env.Msg
 }
