@@ -713,6 +713,11 @@ func (c *chiMuc) luatSQL() []ViPham {
 		laDong := path.Base(f.Rel) == fileDynamic
 		for _, s := range f.SQL {
 			switch {
+			case s.Loai == LoaiTuCai:
+				vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s tự cài %s — squirrel chèn nguyên văn "+
+					"chữ SQL mà method này trả, kể cả ở vị trí bind (Expr, Set, Values), phần tử And/Or, hay cả câu "+
+					"(PlaceholderFormat); mọi Sqlizer/PlaceholderFormat phải do squirrel dựng, chữ đầu vào xét ở "+
+					"chỗ dựng (ADR-004 §5 luật 6)", s.Dong, s.Ma, s.Nhan)})
 			case s.Loai == LoaiSink && s.XuatXu == XuatXuHang:
 			case s.Loai == LoaiSink && laDong && s.XuatXu == XuatXuToSql:
 			case s.Loai == LoaiSink && laDong:
