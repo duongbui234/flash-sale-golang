@@ -88,17 +88,44 @@ var (
 // phải interface; khai ở cấp package hay trong hàm, kể cả generic) của package
 // mà tập method của T hoặc *T có ToSql/ReplacePlaceholders đúng chữ ký của
 // squirrel.Sqlizer/PlaceholderFormat, với method KHÔNG thuộc squirrel (khai
-// tại chỗ hay thăng cấp từ field nhúng không phải squirrel). Nhúng builder hay
-// interface của squirrel thì method thuộc squirrel: qua. Nhờ luật này, mọi giá
-// trị Sqlizer/PlaceholderFormat trong code production đều do squirrel dựng:
-// đó là tiền đề để L6-sql nhận ToSql() gọi trên interface sq.Sqlizer (sink),
-// nhận kiểu có tên của squirrel ở vị trí chữ, và miễn tham số bind.
-// Giới hạn: kiểu của thư viện ngoài cài Sqlizer không bị xét (go.mod hiện
-// không có thư viện nào như vậy ngoài squirrel).
+// tại chỗ hay thăng cấp từ field nhúng không phải squirrel), hay có
+// RewriteQuery đúng chữ ký của pgx.QueryRewriter mà method KHÔNG thuộc pgx —
+// pgx thay CẢ câu hằng của sink bằng chữ mà RewriteQuery trả khi một
+// QueryRewriter đứng đầu tham số bind của Exec/Query/QueryRow/SendBatch
+// (conn.go:509/789/979). Nhúng builder/interface của squirrel hay
+// pgx.NamedArgs thì method thuộc thư viện: qua. Nhờ luật này, mọi giá trị
+// Sqlizer/PlaceholderFormat trong code production đều do squirrel dựng, mọi
+// QueryRewriter đều của pgx: đó là tiền đề để L6-sql nhận ToSql() gọi trên
+// interface sq.Sqlizer (sink), nhận kiểu có tên của squirrel ở vị trí chữ, và
+// miễn tham số bind (của squirrel lẫn của sink).
+// Giới hạn: kiểu của thư viện ngoài cài các interface đó không bị xét (go.mod
+// hiện không có thư viện nào như vậy ngoài squirrel và pgx).
 func (p *phanTich) kieuTuCai(files map[string]*ast.File) map[string][]ChoSQL {
 	relCua := map[string]string{}
 	for rel, af := range files {
 		relCua[p.fset.File(af.Pos()).Name()] = rel
+	}
+	type methodCam struct {
+		ten, iface string
+		chuKy      *types.Signature
+		cuaThuVien func(fn *types.Func) bool
+	}
+	cam := []methodCam{
+		{"ToSql", "squirrel.Sqlizer", chuKyToSql, laSquirrel},
+		{"ReplacePlaceholders", "squirrel.PlaceholderFormat", chuKyReplacePlaceholders, laSquirrel},
+	}
+	// pgx.QueryRewriter: chữ ký nhắc *pgx.Conn, nên kiểu cài nó ở package có
+	// pgx trong bao đóng import — lấy chữ ký từ chính interface của pgx.
+	for _, pk := range p.pkgBaoVeCua() {
+		if pk.Path() != "github.com/jackc/pgx/v5" {
+			continue
+		}
+		if tn, ok := pk.Scope().Lookup("QueryRewriter").(*types.TypeName); ok {
+			if it, ok := tn.Type().Underlying().(*types.Interface); ok && it.NumMethods() == 1 {
+				cam = append(cam, methodCam{"RewriteQuery", "pgx.QueryRewriter", it.Method(0).Type().(*types.Signature),
+					func(fn *types.Func) bool { return fn.Pkg() == pk }})
+			}
+		}
 	}
 	out := map[string][]ChoSQL{}
 	for id, obj := range p.info.Defs {
@@ -110,21 +137,18 @@ func (p *phanTich) kieuTuCai(files map[string]*ast.File) map[string][]ChoSQL {
 		if !ok || types.IsInterface(named) {
 			continue
 		}
-		for _, m := range []struct {
-			ten, iface string
-			chuKy      *types.Signature
-		}{{"ToSql", "Sqlizer", chuKyToSql}, {"ReplacePlaceholders", "PlaceholderFormat", chuKyReplacePlaceholders}} {
+		for _, m := range cam {
 			for _, t := range []types.Type{named, types.NewPointer(named)} {
 				sel := types.NewMethodSet(t).Lookup(nil, m.ten)
 				if sel == nil {
 					continue
 				}
-				if fn, ok := sel.Obj().(*types.Func); !ok || laSquirrel(fn) || !types.Identical(fn.Type(), m.chuKy) {
+				if fn, ok := sel.Obj().(*types.Func); !ok || m.cuaThuVien(fn) || !types.Identical(fn.Type(), m.chuKy) {
 					continue
 				}
 				pos := p.fset.Position(id.Pos())
 				out[relCua[pos.Filename]] = append(out[relCua[pos.Filename]], ChoSQL{Dong: pos.Line, Loai: LoaiTuCai,
-					Nhan: "squirrel." + m.iface, Ma: "type " + tn.Name() + " (method " + m.ten + ")", XuatXu: XuatXuKhac})
+					Nhan: m.iface, Ma: "type " + tn.Name() + " (method " + m.ten + ")", XuatXu: XuatXuKhac})
 				break
 			}
 		}
@@ -1781,6 +1805,16 @@ type StatementDescription struct{ Name, SQL string }
 type Conn struct{}
 
 func (c *Conn) Prepare(ctx context.Context, name, sql string) (*StatementDescription, error) { return nil, nil }
+
+type QueryRewriter interface {
+	RewriteQuery(ctx context.Context, conn *Conn, sql string, args []any) (newSQL string, newArgs []any, err error)
+}
+
+type NamedArgs map[string]any
+
+func (na NamedArgs) RewriteQuery(ctx context.Context, conn *Conn, sql string, args []any) (newSQL string, newArgs []any, err error) {
+	return sql, args, nil
+}
 `},
 	{"github.com/jackc/pgx/v5/pgproto3", `package pgproto3
 
@@ -2180,10 +2214,12 @@ func dung(ctx context.Context, d db, c string, m map[string]any) {
 // ruling Task 2).
 //   - Kiểu khai trong file xét SQL (package-level, cục bộ, generic, nhúng) mà
 //     tập method có ToSql() (string, []interface{}, error) hay
-//     ReplacePlaceholders(string) (string, error) KHÔNG đến từ squirrel ⇒
-//     tu-cai. squirrel chèn nguyên văn chữ SQL mà các method đó trả, kể cả ở
-//     vị trí bind (Expr, Set, Values), phần tử của And/Or, và toàn câu
-//     (PlaceholderFormat).
+//     ReplacePlaceholders(string) (string, error) KHÔNG đến từ squirrel, hay
+//     RewriteQuery của pgx.QueryRewriter KHÔNG đến từ pgx ⇒ tu-cai. squirrel
+//     chèn nguyên văn chữ SQL mà các method đó trả, kể cả ở vị trí bind
+//     (Expr, Set, Values), phần tử của And/Or, và toàn câu
+//     (PlaceholderFormat); pgx thay cả câu hằng của sink bằng chữ mà
+//     RewriteQuery trả khi QueryRewriter đứng đầu tham số bind.
 //   - Vị trí chữ của squirrel (đối số không phải bind, phần tử And/Or/Concat):
 //     kiểu có tên của squirrel (kể cả không export) và kiểu cơ bản khác string
 //     thì qua; interface khác (any…), struct tự viết… ⇒ khac. Tham số bind
@@ -2247,9 +2283,23 @@ func F(c string, v any, s sq.Sqlizer, f sq.PlaceholderFormat, n int) {
 `,
 		"internal/x/service.go": `package x
 
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
 type tho2 string // muốn: tu-cai/khac
 
 func (t tho2) ToSql() (string, []interface{}, error) { return string(t), nil, nil }
+
+type viet struct{ cau string } // muốn: tu-cai/khac
+
+func (v viet) RewriteQuery(ctx context.Context, conn *pgx.Conn, sql string, args []any) (string, []any, error) {
+	return v.cau, args, nil
+}
+
+type bocTen struct{ pgx.NamedArgs }
 `,
 	}
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
@@ -3869,6 +3919,34 @@ func (s *storeDong) chayH(ctx context.Context, cau string) error {
 		return err
 	}
 	_, err = c.Exec(ctx, "x")
+	return err
+}
+`,
+			// Tự soát: pgx.QueryRewriter tự viết thay cả câu hằng của sink
+			// (conn.go:509/789/979). pgx.NamedArgs của chính pgx thì xanh.
+			"internal/catalog/review/viet_lai.go": `package review
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type vietLai struct{ cau string } // ĐỎ(L6-sql)
+
+func (v vietLai) RewriteQuery(ctx context.Context, conn *pgx.Conn, sql string, args []any) (string, []any, error) {
+	return v.cau, args, nil
+}
+
+func (s *storeDong) chayVietLai(ctx context.Context, x string) error {
+	r, err := s.db.Query(ctx, "SELECT 1", vietLai{x})
+	if err == nil {
+		r.Close()
+	}
+	r, err = s.db.Query(ctx, "SELECT @a", pgx.NamedArgs{"a": x})
+	if err == nil {
+		r.Close()
+	}
 	return err
 }
 `,

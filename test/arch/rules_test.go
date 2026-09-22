@@ -149,10 +149,11 @@ const (
 	// kiểu của squirrel, ghi khoá/phần tử hay append vào map/slice của
 	// squirrel, dùng giá trị map squirrel. Chỉ sinh ngoài store_dynamic.go.
 	LoaiDungSquirrel = "dung-squirrel"
-	// LoaiTuCai: một kiểu khai trong file xét SQL tự cài interface chèn chữ
-	// SQL của squirrel — ToSql() (string, []interface{}, error) của
-	// squirrel.Sqlizer hay ReplacePlaceholders(string) (string, error) của
-	// squirrel.PlaceholderFormat — mà method không đến từ squirrel.
+	// LoaiTuCai: một kiểu khai trong file xét SQL tự cài interface mà thư
+	// viện gọi để lấy CHỮ SQL — ToSql() (string, []interface{}, error) của
+	// squirrel.Sqlizer, ReplacePlaceholders(string) (string, error) của
+	// squirrel.PlaceholderFormat (method không đến từ squirrel), RewriteQuery
+	// của pgx.QueryRewriter (method không đến từ pgx).
 	LoaiTuCai = "tu-cai"
 
 	XuatXuHang  = "hang"  // hằng biên dịch: go/types biết giá trị (Types[e].Value)
@@ -716,8 +717,9 @@ func (c *chiMuc) luatSQL() []ViPham {
 			case s.Loai == LoaiTuCai:
 				vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s tự cài %s — squirrel chèn nguyên văn "+
 					"chữ SQL mà method này trả, kể cả ở vị trí bind (Expr, Set, Values), phần tử And/Or, hay cả câu "+
-					"(PlaceholderFormat); mọi Sqlizer/PlaceholderFormat phải do squirrel dựng, chữ đầu vào xét ở "+
-					"chỗ dựng (ADR-004 §5 luật 6)", s.Dong, s.Ma, s.Nhan)})
+					"(PlaceholderFormat); pgx thay cả câu hằng của sink bằng chữ RewriteQuery trả; mọi Sqlizer/"+
+					"PlaceholderFormat phải do squirrel dựng, mọi QueryRewriter phải của pgx (ADR-004 §5 luật 6)",
+					s.Dong, s.Ma, s.Nhan)})
 			case s.Loai == LoaiSink && s.XuatXu == XuatXuHang:
 			case s.Loai == LoaiSink && laDong && s.XuatXu == XuatXuToSql:
 			case s.Loai == LoaiSink && laDong:
