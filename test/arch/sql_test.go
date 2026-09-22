@@ -163,12 +163,25 @@ func (p *phanTich) kieuTuCai(files map[string]*ast.File) map[string][]ChoSQL {
 				if sel == nil {
 					continue
 				}
-				if fn, ok := sel.Obj().(*types.Func); !ok || m.cuaThuVien(fn) || !types.Identical(fn.Type(), m.chuKy) {
+				fn, ok := sel.Obj().(*types.Func)
+				if !ok || !types.Identical(fn.Type(), m.chuKy) {
 					continue
+				}
+				ma := "type " + tn.Name() + " (method " + m.ten + ")"
+				if m.cuaThuVien(fn) {
+					// ToSql thăng cấp từ map squirrel nhúng (struct{ sq.Eq }):
+					// squirrel in khoá nguyên văn, khoá ghi được qua field nhúng
+					// mà luật không thấy (json.Unmarshal), và squirrel nở Sqlizer
+					// ở vị trí bind — không còn là "Sqlizer do squirrel dựng".
+					if m.ten != "ToSql" || !quaNhungMapSquirrel(named, sel) {
+						continue
+					}
+					ma = "type " + tn.Name() + " (nhúng map squirrel: ToSql in khoá nguyên văn, khoá ghi được qua field " +
+						"nhúng mà luật không thấy)"
 				}
 				pos := p.fset.Position(id.Pos())
 				out[relCua[pos.Filename]] = append(out[relCua[pos.Filename]], ChoSQL{Dong: pos.Line, Loai: LoaiTuCai,
-					Nhan: m.iface, Ma: "type " + tn.Name() + " (method " + m.ten + ")", XuatXu: XuatXuKhac})
+					Nhan: m.iface, Ma: ma, XuatXu: XuatXuKhac})
 				break
 			}
 		}
@@ -177,6 +190,27 @@ func (p *phanTich) kieuTuCai(files map[string]*ast.File) map[string][]ChoSQL {
 		slices.SortFunc(out[rel], func(a, b ChoSQL) int { return a.Dong - b.Dong })
 	}
 	return out
+}
+
+// quaNhungMapSquirrel: method sel (tìm trên T hay *T, T = named) thăng cấp qua
+// một field nhúng có kiểu map squirrel hay con trỏ tới nó.
+func quaNhungMapSquirrel(named *types.Named, sel *types.Selection) bool {
+	idx := sel.Index()
+	var t types.Type = named
+	for _, i := range idx[:len(idx)-1] {
+		if ct, ok := t.Underlying().(*types.Pointer); ok {
+			t = ct.Elem()
+		}
+		st, ok := t.Underlying().(*types.Struct)
+		if !ok || i >= st.NumFields() {
+			return false
+		}
+		t = st.Field(i).Type()
+		if laMapSquirrel(t) || laConTroMapSquirrel(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // duyetCoCha duyệt cây như ast.Inspect, kèm ngan là các tổ tiên của nút (không
@@ -3332,6 +3366,14 @@ type boc struct{ sq.SelectBuilder }
 
 type bocIface struct{ sq.Sqlizer }
 
+// Nhúng map squirrel: ToSql thăng cấp từ squirrel nhưng khoá (chữ SQL in
+// nguyên văn) ghi được qua field nhúng mà luật không thấy (json.Unmarshal).
+type nhungEq struct{ sq.Eq } // muốn: tu-cai/khac
+
+type nhungConTro struct{ *sq.NotEq } // muốn: tu-cai/khac
+
+type nhungSau struct{ nhungEq } // muốn: tu-cai/khac
+
 type khacChuKy struct{}
 
 func (khacChuKy) ToSql() string { return "" }
@@ -5557,6 +5599,17 @@ func locJSON(b sq.SelectBuilder, body []byte) sq.SelectBuilder {
 	p := new(sq.Eq)
 	_ = json.Unmarshal(body, p) // ĐỎ(L6-sql)
 	return b.Where(p)
+}
+
+// Tự soát: struct nhúng sq.Eq — ToSql thăng cấp từ squirrel (không phải kiểu
+// tự cài), khoá do json.Unmarshal ghi qua field nhúng, squirrel nở Sqlizer ở
+// vị trí bind của sq.Expr: khoá in nguyên văn.
+type locNhung struct{ sq.Eq } // ĐỎ(L6-sql)
+
+func locTheoJSON(b sq.SelectBuilder, body []byte) sq.SelectBuilder {
+	var l locNhung
+	_ = json.Unmarshal(body, &l)
+	return b.Where(sq.Expr("?", l))
 }
 
 // Cách viết đúng (xanh).
