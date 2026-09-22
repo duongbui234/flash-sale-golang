@@ -1066,3 +1066,580 @@
     HAI dấu cách: split(' ') cho ["Bearer", "", "x"], token là phần tử [1] = ""
     ⇒ 401 "Token không TỒN TẠI", không phải "không hợp lệ" (jwt-auth.guard.ts:85;
     Go: authn.bearerToken, Task 1).
+
+# ── SP1 lát 1c.1: GET /api/v1/products/{productId}/reviews (spec SP1 §12.A) ──
+# Route public (không auth), đọc DUY NHẤT catalog.product_reviews ⇒ mọi mục
+# kèm CÙNG một fixture: 70 review seed 5b1b… (scripts/seed-sp1b.sql, khối
+# lát 1c; bảng phân bổ id ở comment của khối đó). Nạp với DISABLE TRIGGER
+# ALL nên FK product_id → products không chặn. Cursor biên là base64url
+# JSON.stringify({id, createdAt}) tự dựng; trang sau nối bằng cursorFrom.
+# Rate limit của Nest theo (IP, path) không kèm query: gần hết các mục dưới
+# đây chung MỘT bucket 100/60 s của 127.0.0.1 ⇒ chờ ≥ 61 s sau mọi GET thử
+# khác trên cùng path trước khi chụp; gặp 429 thì script dừng.
+
+- id: products-reviews
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 1, sort mặc định recent (created_at DESC, id DESC), limit mặc định 20.
+    Item 17 key theo toReviewResponse; 7013 có emoji ngoài BMP, CJK, <b> và &
+    (Go escape <, > và & trong chuỗi JSON — ID-009, parse ra bằng nhau). Biên
+    trang 1/2 rơi giữa nhóm 5 review trùng created_at 14:30:00.007 (7039 7031
+    7023 | 7015 7007); nextCursor là cursor của item cuối trang (7023).
+
+- id: products-reviews-trang-2
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor={cursor}'
+  cursorFrom: products-reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 2 nối bằng nextCursor thật của products-reviews: keyset dạng Prisma
+    (subselect theo id, cột cuối id <=) + OFFSET 1 ⇒ bắt đầu từ 7015, trong nhóm
+    trùng created_at. Biên trang 2/3 rơi giữa ba review trùng (helpful_count 3,
+    created_at 11:20:00.038): 7054 7046 | 7038.
+
+- id: products-reviews-trang-3
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor={cursor}'
+  cursorFrom: products-reviews-trang-2
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 3 (hàng 41–60): trang cuối ĐẦY 20 item mà nextCursor null — DB chỉ trả
+    đúng limit dòng, không có dòng thứ limit+1.
+
+- id: products-reviews-helpful
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=helpful&limit=4
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    sort=helpful (helpful_count DESC, created_at DESC, id DESC), limit 4: 7001
+    (12), 7050 (7), 7010 (3), 7054 (3). Biên trang rơi giữa ba review trùng cả
+    (helpful_count 3, created_at 11:20:00.038): 7054 | 7046 7038.
+
+- id: products-reviews-helpful-trang-2
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=helpful&limit=4&cursor={cursor}'
+  cursorFrom: products-reviews-helpful
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 2 của helpful: cursor 7054 bind 6 lần, ba nhánh OR của Prisma; nhánh
+    đầu (helpful =, created_at =, id <=) giữ 7054 7046 7038 rồi OFFSET 1 bỏ
+    7054.
+
+- id: products-reviews-helpful-trang-3
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=helpful&limit=4&cursor={cursor}'
+  cursorFrom: products-reviews-helpful-trang-2
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 3 của helpful: đã sang nhóm helpful_count 0, theo created_at DESC.
+
+- id: products-reviews-highest
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=highest&limit=15
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    sort=highest (rating DESC, created_at DESC, id DESC), limit 15: 15 review 5
+    sao đầu.
+
+- id: products-reviews-highest-trang-2
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=highest&limit=15&cursor={cursor}'
+  cursorFrom: products-reviews-highest
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 2 của highest: 9 review 5 sao còn lại rồi 6 review 4 sao; item cuối
+    7015 nằm giữa ba review 4 sao trùng created_at 14:30:00.007 (7031 7015 |
+    7007).
+
+- id: products-reviews-highest-trang-3
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=highest&limit=15&cursor={cursor}'
+  cursorFrom: products-reviews-highest-trang-2
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 3 của highest bắt đầu từ 7007: nhánh (rating =, created_at =, id <=)
+    rồi OFFSET 1 trong nhóm trùng (rating, created_at).
+
+- id: products-reviews-lowest
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=lowest&limit=13
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    sort=lowest (rating ASC, created_at DESC, id DESC — chỉ cột đầu ASC), limit
+    13.
+
+- id: products-reviews-lowest-trang-2
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=lowest&limit=13&cursor={cursor}'
+  cursorFrom: products-reviews-lowest
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 2 của lowest; item cuối 7031, đầu nhóm ba review 4 sao trùng
+    created_at 14:30:00.007 (7031 | 7015 7007). Nhánh cuối của keyset so rating
+    lớn hơn (ASC).
+
+- id: products-reviews-lowest-trang-3
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=lowest&limit=13&cursor={cursor}'
+  cursorFrom: products-reviews-lowest-trang-2
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 3 của lowest bắt đầu từ 7015, giữa nhóm trùng (rating, created_at).
+
+- id: products-reviews-rating-4
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=4
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    rating=4 ⇒ AND rating = 4: 15 review 4 sao, dưới limit nên nextCursor null.
+
+- id: products-reviews-has-media
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=true&limit=3
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    hasMedia=true ⇒ (video_url IS NOT NULL OR NOT images::jsonb = '[]'): 8
+    review; limit 3 ⇒ ba trang nối bằng cursorFrom (keyset cùng filter).
+
+- id: products-reviews-has-media-trang-2
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=true&limit=3&cursor={cursor}'
+  cursorFrom: products-reviews-has-media
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 2 của hasMedia=true.
+
+- id: products-reviews-has-media-trang-3
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=true&limit=3&cursor={cursor}'
+  cursorFrom: products-reviews-has-media-trang-2
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trang 3 của hasMedia=true: 7033 rồi 7027 — QUIRK giữ nguyên: images của 7027
+    là jsonb null, khác '[]' nên SQL tính là có media, còn item trả images [].
+    Hai item, nextCursor null.
+
+- id: products-reviews-has-media-false
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=false
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Boolean("false") là true ⇒ filter hasMedia VẪN áp: cùng 8 review.
+
+- id: products-reviews-has-media-rong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    hasMedia= ⇒ Boolean("") là false ⇒ KHÔNG lọc (review.service.ts chỉ áp khi
+    truthy): như trang 1.
+
+- id: products-reviews-has-reply
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasReply=true
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    hasReply=true ⇒ AND seller_reply IS NOT NULL: 8 review có phản hồi.
+
+- id: products-reviews-loc-ket-hop
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=4&hasMedia=true&hasReply=true
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Ba filter cùng lúc, WHERE theo thứ tự Prisma: chỉ 7020 (4 sao, 9 ảnh, có
+    phản hồi).
+
+- id: products-reviews-cursor-khong-ton-tai
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzk5OSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTI6MDA6MDAuMDAwWiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor hợp lệ, id …7999 không có trong bảng: subselect mốc ra NULL ⇒ items
+    [], nextCursor null.
+
+- id: products-reviews-cursor-hidden
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzA2MyIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTY6MTU6MDAuMDYzWiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor trỏ 7063 (HIDDEN, created_at giữa hàng 11 và 12): subselect không
+    mang WHERE ngoài nên dòng ẩn vẫn làm mốc, và OFFSET 1 NUỐT một dòng hợp lệ
+    (7026) — port nguyên KS-R8.
+
+- id: products-reviews-cursor-hidden-trung
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzA2NCIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTQ6MzA6MDAuMDA3WiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor trỏ 7064 (HIDDEN, trùng created_at 14:30:00.007 với nhóm 5 review, id
+    lớn nhất nhóm): cả nhóm qua nhánh id <=, OFFSET 1 nuốt 7039.
+
+- id: products-reviews-cursor-removed
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzA2NSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTM6MDU6MDAuMDY1WiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor trỏ 7065 (REMOVED + deleted_at, giữa hàng 30 và 31): vẫn làm mốc,
+    nuốt 7057.
+
+- id: products-reviews-cursor-xoa-mem
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzA2NiIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMDk6NDU6MDAuMDY2WiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor trỏ 7066 (PUBLISHED + deleted_at, giữa hàng 50 và 51): nuốt 7019; còn
+    9 item, nextCursor null.
+
+- id: products-reviews-cursor-product-khac
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzEwMSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTM6NTU6MDAuMTAxWiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor trỏ 7101 (review của product 205, created_at giữa hàng 25 và 26 của
+    209): subselect không lọc product ⇒ vẫn làm mốc, nuốt 7036.
+
+- id: products-reviews-cursor-khong-thoa-loc
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=5&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzAzMSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTQ6MzA6MDAuMDA3WiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Đổi filter nhưng giữ cursor: rating=5 với cursor 7031 (4 sao). Dòng mốc
+    không thoả filter vẫn làm mốc; OFFSET 1 nuốt 7023 (5 sao, cùng created_at,
+    id nhỏ hơn).
+
+- id: products-reviews-cursor-rac
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=zzz
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor rác: decodeCursor trả null ⇒ trang 1, status 200, không 400.
+
+- id: products-reviews-cursor-thieu-created-at
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzAzMSJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    JSON có id nhưng thiếu createdAt: decodeCursor dùng createdAt làm cổng ⇒ bỏ
+    cả cursor, về trang 1 (id KHÔNG được áp).
+
+- id: products-reviews-cursor-created-at-yyyy
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzAzMSIsImNyZWF0ZWRBdCI6IjIwMjYifQ
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    createdAt "2026" là dạng YYYY hợp lệ của Date Time String Format ⇒ cursor
+    được áp (hai bên khớp; các dạng legacy khác của V8 là ID-014). Giá trị
+    createdAt không vào SQL: kết quả như cursor 7031 thật.
+
+- id: products-reviews-cursor-id-hoa
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IjVCMUIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzAzMSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTQ6MzA6MDAuMDA3WiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    id cursor viết HOA: Postgres uuid_in nhận ⇒ cùng kết quả cursor 7031 (Go
+    bind ?::text::uuid, không uuid.Parse).
+
+- id: products-reviews-cursor-long
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6Ij!ViMWIwMDAwLTAwMDAtNz~AwMC04MDAwLTAwMDAwMDAwNzAzMSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTQ6MzA6MDAuMDA3WiJ9=zz
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor 7031 chèn "!", "~" và nối đuôi "=zz": Buffer.from(s, 'base64url') bỏ
+    qua ký tự lạ, dừng ở "=" đầu tiên ⇒ vẫn giải ra cursor 7031 và được áp.
+
+- id: products-reviews-cursor-id-rac
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6ImFiYyIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTQ6MzA6MDAuMDA3WiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Cursor giải được, id "abc": Prisma bind nguyên văn, Postgres 22P02 ⇒ 500
+    "Internal server error".
+
+- id: products-reviews-cursor-id-rong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6IiIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTQ6MzA6MDAuMDA3WiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    id "" (chuỗi rỗng, vẫn là string) ⇒ 22P02 ⇒ 500.
+
+- id: products-reviews-cursor-id-nul
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=eyJpZCI6Ilx1MDAwMCIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTQ6MzA6MDAuMDA3WiJ9
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    id chứa NUL ⇒ Postgres 22021 (invalid byte sequence 0x00) ⇒ 500.
+
+- id: products-reviews-product-205
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000205/reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Product 205: 7101 (4 sao, 2 ảnh, seller_reply, helpful 2) và 7102 (5 sao,
+    video_url, images []); 7103 HIDDEN và 7104 REMOVED bị lọc.
+
+- id: products-reviews-product-khong-ton-tai
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000999/reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    UUID hợp lệ, không có product: route không đọc bảng products, không kiểm tồn
+    tại ⇒ 200 items [], nextCursor null.
+
+- id: products-reviews-uuid-hoa
+  method: GET
+  path: /api/v1/products/5B1B0000-0000-7000-8000-000000000209/reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    productId viết HOA: regex của ParseUUIDPipe không phân biệt hoa thường,
+    Postgres parse ⇒ như trang 1.
+
+- id: products-reviews-path-abc
+  method: GET
+  path: /api/v1/products/abc/reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    productId không khớp regex 8-4-4-4-12 ⇒ 400 của ParseUUIDPipe.
+
+- id: products-reviews-path-hex32
+  method: GET
+  path: /api/v1/products/5b1b0000000070008000000000000209/reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    32 hex liền: Postgres nhận nhưng ParseUUIDPipe KHÔNG ⇒ 400 (Go kiểm regex,
+    không để Postgres quyết).
+
+- id: products-reviews-loi-query-thang-path
+  method: GET
+  path: /api/v1/products/abc/reviews?limit=abc
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Path và query cùng sai: ValidationPipe của query chạy trước ParseUUIDPipe
+    (Promise.all) ⇒ msg của query.
+
+- id: products-reviews-head
+  method: HEAD
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Express chạy handler GET cho HEAD và bỏ thân; Go dùng middleware.GetHead.
+
+- id: products-reviews-gach-cuoi
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews/
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Express strict:false nhận MỘT "/" cuối; Go dùng middleware.RoutePath.
+
+- id: products-reviews-pct-ff
+  method: GET
+  path: /api/v1/products/%FF/reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Decode segment hỏng ⇒ 400 "Failed to decode param" TRƯỚC guard (S20).
+
+- id: products-reviews-param-rong
+  method: GET
+  path: /api/v1/products//reviews
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    productId rỗng: không route nào khớp ⇒ 404 "Cannot GET …" ở cả hai bên.
+
+- id: products-reviews-rating-rong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Number("") = 0 ⇒ Min(1) báo trước IsInt.
+
+- id: products-reviews-rating-abc
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=abc
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    NaN: Max(5) là decorator viết DƯỚI cùng nên báo trước (NaN trượt cả ba
+    check).
+
+- id: products-reviews-rating-6
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=6
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Vượt max.
+
+- id: products-reviews-rating-thuc
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=1.5
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Qua Max và Min, trượt IsInt.
+
+- id: products-reviews-rating-mang
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=1&rating=2
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Key lặp ⇒ mảng, ép từng phần tử và vẫn là mảng ⇒ trượt check đầu (Max).
+
+- id: products-reviews-limit-rong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?limit=
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Number("") = 0.
+
+- id: products-reviews-limit-abc
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?limit=abc
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    NaN ⇒ Max báo trước.
+
+- id: products-reviews-limit-51
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?limit=51
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Vượt max.
+
+- id: products-reviews-limit-thuc
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?limit=1.5
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Trượt IsInt.
+
+- id: products-reviews-limit-mang
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?limit=1&limit=2
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Mảng ⇒ trượt check đầu.
+
+- id: products-reviews-has-media-mang
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=true&hasMedia=true
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Chuỗi nào cũng thành boolean, chỉ mảng trượt IsBoolean.
+
+- id: products-reviews-has-reply-mang
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasReply=1&hasReply=2
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Như hasMedia.
+
+- id: products-reviews-sort-hoa
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=RECENT
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    IsEnum phân biệt hoa thường.
+
+- id: products-reviews-sort-mang
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=recent&sort=recent
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Key lặp ⇒ mảng ⇒ trượt IsEnum.
+
+- id: products-reviews-cursor-mang
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?cursor=a&cursor=b
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Mảng ⇒ trượt IsString.
+
+- id: products-reviews-key-la
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?foo=1
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    forbidNonWhitelisted: lỗi whitelist báo trước mọi field.
+
+- id: products-reviews-thu-tu-loi
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?limit=abc&rating=abc
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Nhiều field cùng lỗi: msg[0] theo thứ tự KHAI BÁO trong DTO (rating trước
+    limit), không theo thứ tự trên query.
+
+- id: products-reviews-cham-phay
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=recent;limit=abc
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    ";" KHÔNG tách cặp: sort = "recent;limit=abc" ⇒ lỗi sort.
+
+- id: products-reviews-pct-hong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?a%zz=1
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    "%" hỏng giữ nguyên ⇒ key "a%zz" (không url.QueryUnescape).
+
+- id: products-reviews-cong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?a+b=1
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    "+" thành dấu cách ⇒ key "a b".
+
+- id: products-reviews-key-rong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?=1
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Key rỗng hợp lệ ⇒ "property  should not exist" (HAI dấu cách).
+
+- id: products-reviews-key-chi-so
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?b=1&7=1&3=1
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Thứ tự Object.keys của JS: key là chỉ số mảng đứng trước và tăng dần ⇒ lỗi
+    whitelist đầu tiên là "3", không phải "b".
+
+- id: products-reviews-to-string
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?toString=1
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Key trùng tên hàm của Object.prototype bị class-transformer bỏ im lặng ⇒
+    200, như trang 1.
+
+- id: products-reviews-constructor-rong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?constructor=
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    "constructor=" (rỗng): stripProtoKeys không xoá (giá trị falsy) nhưng
+    class-transformer bỏ ⇒ 200.
+
+- id: products-reviews-999-dau-va
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&limit=abc
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    999 dấu "&" rồi limit=abc: 1000 đoạn (kể cả đoạn rỗng), đoạn thứ 1000 vẫn
+    được đọc ⇒ 400.
+
+- id: products-reviews-1000-dau-va
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&limit=abc
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    1000 dấu "&": limit=abc là đoạn thứ 1001, vượt maxKeys 1000 nên bị bỏ ⇒ 200,
+    như trang 1.
+
+- id: products-reviews-thang
+  method: GET
+  path: '/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?limit=5#&x=1'
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    "#" cắt query (parseurl): chỉ còn limit=5 ⇒ 5 item. Chụp gửi "#" thô tới
+    Nest; replay qua net/http bỏ phần sau "#" (fragment) — jsquery tự cắt "#"
+    cho request thật đi qua proxy, khoá bằng unit test của jsquery.

@@ -1,0 +1,111 @@
+{
+  "body": {
+    "data": {
+      "items": [
+        {
+          "comment": "Seed 1c: 4 sao (7002).",
+          "createdAt": "2026-09-20T15:40:00.002Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 0,
+          "id": "5b1b0000-0000-7000-8000-000000007002",
+          "images": [],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008002",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "rating": 4,
+          "sellerReply": null,
+          "sellerReplyAt": null,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000006",
+          "videoUrl": "https://seed-1c.flashsale.test/video/5b1b-7002.mp4"
+        },
+        {
+          "comment": "Seed 1c: 5 sao (7023).",
+          "createdAt": "2026-09-20T14:30:00.007Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 0,
+          "id": "5b1b0000-0000-7000-8000-000000007023",
+          "images": [
+            "https://picsum.photos/seed/5b1b-7023-1/600/600"
+          ],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008023",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "rating": 5,
+          "sellerReply": null,
+          "sellerReplyAt": null,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000011",
+          "videoUrl": null
+        },
+        {
+          "comment": "Seed 1c: 3 sao (7044).",
+          "createdAt": "2026-09-20T14:00:00.044Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 0,
+          "id": "5b1b0000-0000-7000-8000-000000007044",
+          "images": [
+            "https://picsum.photos/seed/5b1b-7044-1/600/600",
+            "https://picsum.photos/seed/5b1b-7044-2/600/600",
+            "https://picsum.photos/seed/5b1b-7044-3/600/600"
+          ],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008044",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "rating": 3,
+          "sellerReply": null,
+          "sellerReplyAt": null,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000008",
+          "videoUrl": null
+        }
+      ],
+      "nextCursor": "eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzA0NCIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTQ6MDA6MDAuMDQ0WiJ9"
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "fixture": [
+      "catalog.product_reviews WHERE id::text LIKE '5b1b%'"
+    ],
+    "id": "products-reviews-has-media",
+    "method": "GET",
+    "note": "hasMedia=true ⇒ (video_url IS NOT NULL OR NOT images::jsonb = '[]'): 8 review; limit 3 ⇒ ba trang nối bằng cursorFrom (keyset cùng filter).\n",
+    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=true&limit=3"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

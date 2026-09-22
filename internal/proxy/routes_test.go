@@ -608,7 +608,7 @@ func TestRoutesYAML_ProductImages(t *testing.T) {
 		{"GET", "/api/v1/products/" + uuid + "/images//", ""},
 		{"GET", "/api/v1/Products/" + uuid + "/Images", bienTheHoaVeNest},
 		{"GET", "/api/v1/products/" + uuid, "GET /api/v1/products/{idOrSlug}"},
-		{"GET", "/api/v1/products/" + uuid + "/reviews", "*"},
+		{"GET", "/api/v1/products/" + uuid + "/reviews", "GET /api/v1/products/{productId}/reviews"},
 		{"GET", "/api/v1/products/" + uuid + "/images/x", "*"},
 	} {
 		muonRule(t, tbl, c.method, c.path, c.rule, rule)
@@ -617,6 +617,56 @@ func TestRoutesYAML_ProductImages(t *testing.T) {
 	got := tbl.Match("GET", "/api/v1/products/"+uuid+"/images")
 	if got.Spec == nil || !reflect.DeepEqual(got.Spec.Unordered, map[string][]string{"data": {"position", "createdAt"}}) || len(got.Spec.Volatile) != 0 {
 		t.Errorf("routes.yaml: Spec của rule images = %+v, muốn Unordered {data: [position createdAt]}, không volatile", got.Spec)
+	}
+}
+
+// TestRoutesYAML_ProductReviews: rule GET /api/v1/products/{productId}/reviews
+// trên routes.yaml THẬT (spec §12.A), đứng cạnh rule images.
+//   - Dưới /products/:x/reviews* Nest chỉ có đúng route này
+//     (review.controller.ts:114-119 @Controller({ path: 'products' })
+//     @Get(':productId/reviews') @Public()); POST/PATCH/DELETE của review nằm
+//     dưới /reviews, /seller/reviews, /admin/reviews — khác prefix. Rule 5
+//     segment không va images (segment cuối khác), detail (4 segment) hay
+//     danh sách /products (3).
+//   - Mọi segment đơn vào rule — uuid, "abc", "skus", %FF — vì Nest cũng coi
+//     đó là :productId (400 của ParseUUIDPipe, hay của decode, do route trả).
+//   - Ở shadow/go rule so literal phân biệt hoa thường: /Reviews về "*" (Nest
+//     trả 200, router Go không khớp — ID-003); bất biến là về Nest.
+//   - KHÔNG unordered: mọi ORDER BY kết thúc bằng id (S31). KHÔNG volatile:
+//     dev không có vote trong phiên, và khai helpfulCount sẽ che lỗi đọc nhầm
+//     cột (spec §12.A, S31).
+//
+// Mode của rule reviews KHÔNG bị ghim (muonModeBatBien).
+func TestRoutesYAML_ProductReviews(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	const rule, uuid = "GET /api/v1/products/{productId}/reviews", "5b1b0000-0000-7000-8000-000000000209"
+	for _, c := range []struct{ method, path, rule string }{
+		{"GET", "/api/v1/products/" + uuid + "/reviews", rule},
+		{"GET", "/api/v1/products/" + uuid + "/reviews/", rule},
+		{"HEAD", "/api/v1/products/" + uuid + "/reviews", rule},
+		{"GET", "/api/v1/products/5B1B0000-0000-7000-8000-000000000209/reviews", rule},
+		{"GET", "/api/v1/products/abc/reviews", rule},
+		{"GET", "/api/v1/products/skus/reviews", rule},
+		{"GET", "/api/v1/products/%FF/reviews", rule},
+		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
+		{"GET", "/api/v1/products//reviews", ""},
+		{"GET", "/api/v1/products/" + uuid + "/reviews//", ""},
+		{"GET", "/api/v1/products/" + uuid + "/Reviews", bienTheHoaVeNest},
+		{"GET", "/api/v1/Products/" + uuid + "/reviews", bienTheHoaVeNest},
+		{"GET", "/api/v1/products/" + uuid + "/reviews/x", "*"},
+		{"POST", "/api/v1/products/" + uuid + "/reviews", "*"},
+		{"GET", "/api/v1/reviews/me", "*"},
+		{"GET", "/api/v1/products/" + uuid + "/images", "GET /api/v1/products/{productId}/images"},
+		{"GET", "/api/v1/products/" + uuid, "GET /api/v1/products/{idOrSlug}"},
+	} {
+		muonRule(t, tbl, c.method, c.path, c.rule, rule)
+	}
+
+	if got := tbl.Match("GET", "/api/v1/products/"+uuid+"/reviews"); got.Spec != nil {
+		t.Errorf("routes.yaml: Spec của rule reviews = %+v, muốn nil (không unordered, không volatile — S31)", got.Spec)
 	}
 }
 
@@ -695,7 +745,7 @@ func TestRoutesYAML_ProductsDetail(t *testing.T) {
 		{"GET", "/api/v1/products", "*"},
 		{"GET", "/api/v1/products/", "*"},
 		{"GET", "/api/v1/products/skus/search", "*"},
-		{"GET", "/api/v1/products/" + uuid + "/reviews", "*"},
+		{"GET", "/api/v1/products/" + uuid + "/reviews", "GET /api/v1/products/{productId}/reviews"},
 		{"GET", "/api/v1/products/" + uuid + "/images", "GET /api/v1/products/{productId}/images"},
 		{"PATCH", "/api/v1/products/" + uuid, "*"},
 		{"DELETE", "/api/v1/products/" + uuid, "*"},
