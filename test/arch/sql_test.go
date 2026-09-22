@@ -1561,13 +1561,27 @@ var truongSink = []struct{ pkg, kieu, truong string }{
 	{"github.com/jackc/pgx/v5", "TxOptions", "CommitQuery"},
 }
 
+// truongCam: hook transport của pgconn.Config trao net.Conn (hay bộ ghi của
+// Frontend) cho code tự viết — bọc Write là sửa được byte giao thức, kể cả chữ
+// SQL, sau mọi sink: ghi field (literal, gán, &field) là cam.
+var truongCam = []struct{ pkg, kieu, truong string }{
+	{"github.com/jackc/pgx/v5/pgconn", "Config", "DialFunc"},
+	{"github.com/jackc/pgx/v5/pgconn", "Config", "BuildFrontend"},
+	{"github.com/jackc/pgx/v5/pgconn", "Config", "AfterNetConnect"},
+}
+
 // tenTruongSink: "pgx.QueuedQuery.SQL" nếu v là một field ở truongSink (so
 // bằng object: field của đúng kiểu có tên, đúng package), "" nếu không.
-func tenTruongSink(v *types.Var) string {
+func tenTruongSink(v *types.Var) string { return tenTruongTrong(v, truongSink) }
+
+// tenTruongCam: như tenTruongSink, cho truongCam.
+func tenTruongCam(v *types.Var) string { return tenTruongTrong(v, truongCam) }
+
+func tenTruongTrong(v *types.Var, ds []struct{ pkg, kieu, truong string }) string {
 	if v == nil || !v.IsField() || v.Pkg() == nil {
 		return ""
 	}
-	for _, ts := range truongSink {
+	for _, ts := range ds {
 		if v.Pkg().Path() != ts.pkg || v.Name() != ts.truong {
 			continue
 		}
@@ -1616,9 +1630,18 @@ func (p *phanTich) choTruongSinkLiteral(lit *ast.CompositeLit) []ChoSQL {
 		}
 		if nhan := tenTruongSink(f); nhan != "" {
 			out = append(out, p.cho(el, LoaiSink, nhan, true))
+		} else if nhan := tenTruongCam(f); nhan != "" {
+			out = append(out, p.choTruongCam(el, nhan))
 		}
 	}
 	return out
+}
+
+// choTruongCam: ghi một field ở truongCam.
+func (p *phanTich) choTruongCam(e ast.Expr, nhan string) ChoSQL {
+	return ChoSQL{Dong: p.fset.Position(e.Pos()).Line, Loai: LoaiCam, Nhan: nhan,
+		Ma: rutGon(types.ExprString(e)) + " (hook transport trao net.Conn cho code tự viết: bọc Write sửa được byte " +
+			"giao thức, kể cả chữ SQL, sau mọi sink)", XuatXu: XuatXuKhac}
 }
 
 // choTruongSinkGan: sink ở phép gán vào field (q.SQL = x; +=, gán nhiều giá
@@ -1635,6 +1658,10 @@ func (p *phanTich) choTruongSinkGan(as *ast.AssignStmt) []ChoSQL {
 			continue
 		}
 		v, _ := s.Obj().(*types.Var)
+		if cam := tenTruongCam(v); cam != "" {
+			out = append(out, p.choTruongCam(sel, cam))
+			continue
+		}
 		nhan := tenTruongSink(v)
 		switch {
 		case nhan == "":
@@ -1659,6 +1686,9 @@ func (p *phanTich) choTruongSinkDiaChi(u *ast.UnaryExpr) (ChoSQL, bool) {
 		return ChoSQL{}, false
 	}
 	v, _ := s.Obj().(*types.Var)
+	if cam := tenTruongCam(v); cam != "" {
+		return p.choTruongCam(u, cam), true
+	}
 	nhan := tenTruongSink(v)
 	if nhan == "" {
 		return ChoSQL{}, false
@@ -2804,6 +2834,13 @@ type PgConn struct{}
 
 type HijackedConn struct{}
 
+type Config struct {
+	Host            string
+	DialFunc        func(network, addr string) (net.Conn, error)
+	BuildFrontend   func(c net.Conn) *pgproto3.Frontend
+	AfterNetConnect func(c net.Conn) (net.Conn, error)
+}
+
 func (pgConn *PgConn) Frontend() *pgproto3.Frontend { return nil }
 
 func (pgConn *PgConn) Conn() net.Conn { return nil }
@@ -3719,6 +3756,7 @@ func TestVanPham_CamGhiNgoaiTamLuat(t *testing.T) {
 import (
 	"context"
 	"encoding/json"
+	"net"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -3773,6 +3811,16 @@ func P(ctx context.Context, c *pgx.Conn, pc *pgconn.PgConn, g giaoThuc, body []b
 	_ = ghi(body, qq) // muốn: cam/khac
 	_ = khacHinh{}
 	_ = tuyChon{}
+}
+
+// Hook transport của pgconn.Config trao net.Conn cho code tự viết: bọc Write
+// là sửa được byte giao thức (kể cả chữ SQL) sau mọi sink.
+func K(cfg *pgconn.Config, boc func(net.Conn) net.Conn) {
+	cfg.Host = "db"
+	cfg.AfterNetConnect = func(c net.Conn) (net.Conn, error) { return boc(c), nil } // muốn: cam/khac
+	_ = pgconn.Config{DialFunc: nil} // muốn: cam/khac
+	p := &cfg.BuildFrontend // muốn: cam/khac
+	_ = p
 }
 `,
 	}
@@ -5572,9 +5620,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // b-proto-elided: literal tỉnh lược qua Frontend().
@@ -5668,6 +5719,19 @@ func (s *storeDong) guiThoDoiChung(ctx context.Context, q string) error {
 	f := c.Conn().PgConn().Frontend() // ĐỎ(L6-sql)
 	f.Send(&pgproto3.Query{String: q}) // ĐỎ(L6-sql)
 	return f.Flush()
+}
+
+// Hook transport: AfterNetConnect trao net.Conn cho code tự viết (bọc Write
+// là sửa được chữ SQL sau mọi sink).
+func cauHinhBoc(dsn string, boc func(net.Conn) net.Conn) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ConnConfig.AfterNetConnect = func(ctx context.Context, c *pgconn.Config, conn net.Conn) (net.Conn, error) { // ĐỎ(L6-sql)
+		return boc(conn), nil
+	}
+	return cfg, nil
 }
 
 // Cách viết đúng (xanh): lô câu hằng, giá trị đi bằng bind.
