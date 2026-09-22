@@ -758,7 +758,7 @@ func (p *phanTich) ghiNguon(than *ast.BlockStmt) {
 			if t := p.info.TypeOf(e); t == nil || !laChuaPhanTu(t) {
 				return true
 			}
-			if v := p.gocChuaPhanTu(e); v != nil && !p.khongBiDanh(e, ngan) {
+			if v := p.gocChuaPhanTu(e); v != nil && !p.khongBiDanh(e, v, ngan) {
 				p.nguonBien[v] = append(p.nguonBien[v], nguon{'x', nil})
 			}
 		case *ast.AssignStmt:
@@ -815,19 +815,31 @@ func (p *phanTich) ghiNguon(than *ast.BlockStmt) {
 	})
 }
 
-// khongBiDanh: e (slice/mảng cục bộ, hay phần tử slice/mảng của nó) ở chỗ
+// khongBiDanh: e (slice/mảng cục bộ v, hay phần tử slice/mảng của nó) ở chỗ
 // KHÔNG tạo bí danh cho mảng nền: truy cập phần tử x[i] (ghi thì đã ghi nguồn),
-// len/cap/clear, copy (đích: đã ghi nguồn; nguồn: chỉ đọc), range, return, so
-// sánh, vế trái, x = append(x, …) (kết quả gán lại chính x), trải x... vào
-// append, đối số của hàm/method squirrel hay pg.IdentQuote (chỉ đọc). Mọi chỗ
-// khác — y := x, x[a:b], &x, làm phần tử, append(x, …) gán sang biến khác,
-// truyền cho hàm khác, chuyển kiểu, receiver không phải squirrel — là bí danh.
-func (p *phanTich) khongBiDanh(e ast.Expr, ngan []ast.Node) bool {
+// len/cap/clear, copy (đích: đã ghi nguồn; nguồn: chỉ đọc), range, so sánh, vế
+// trái, return từ CHÍNH hàm khai v (biến chết theo hàm), x = append(x, …) (kết
+// quả gán lại chính x), trải x... vào append, đối số của hàm/method squirrel
+// hay pg.IdentQuote (chỉ đọc). Mọi chỗ khác — y := x, x[a:b], &x, làm phần tử,
+// append(x, …) gán sang biến khác, truyền cho hàm khác, chuyển kiểu, receiver
+// không phải squirrel, return từ hàm lồng (hàm bao ngoài còn dùng v) — là bí
+// danh.
+func (p *phanTich) khongBiDanh(e ast.Expr, v *types.Var, ngan []ast.Node) bool {
 	cha, con, i := chaCua(e, ngan)
 	switch c := cha.(type) {
 	case *ast.IndexExpr:
 		return c.X == con
-	case *ast.RangeStmt, *ast.ReturnStmt, *ast.BinaryExpr:
+	case *ast.ReturnStmt:
+		// hàm chứa câu return: FuncLit gần nhất, hay thân hàm đang duyệt (ngan[0])
+		ham := ngan[0]
+		for k := i - 1; k >= 0; k-- {
+			if f, ok := ngan[k].(*ast.FuncLit); ok {
+				ham = f
+				break
+			}
+		}
+		return ham.Pos() <= v.Pos() && v.Pos() < ham.End()
+	case *ast.RangeStmt, *ast.BinaryExpr:
 		return true
 	case *ast.AssignStmt:
 		return slices.ContainsFunc(c.Lhs, func(l ast.Expr) bool { return l == con })
@@ -2408,8 +2420,8 @@ func H(m map[string]any) {
 //   - ghi qua chỉ số lồng x[i][j] = v hạ biến gốc (M3c);
 //   - slice/mảng cục bộ lộ ra ngoài bí danh — y := x, x[a:b], &x/&x[i],
 //     append(x, …) gán sang biến khác, truyền cho hàm không phải squirrel hay
-//     pg.IdentQuote, làm phần tử — hạ về không phải chữ SQL (minor Task 2);
-//     copy(dst, src) là ghi phần tử của src vào dst.
+//     pg.IdentQuote, làm phần tử, return từ hàm lồng — hạ về không phải chữ
+//     SQL (minor Task 2); copy(dst, src) là ghi phần tử của src vào dst.
 func TestVanPham_BiDanhVaHamKhacFile(t *testing.T) {
 	nguon := map[string]string{
 		"internal/x/store_dynamic.go": `package x
@@ -2513,6 +2525,17 @@ func F(ctx context.Context, d db, c string) {
 	nhom := [][]string{qs}
 	nhom[0][0] = c
 	d.Query(ctx, qs[0]) // muốn: sink/khac
+
+	rs := []string{cot("a")}
+	lay := func() []string { return rs }
+	lay()[0] = c
+	d.Query(ctx, rs[0]) // muốn: sink/khac
+	d.Query(ctx, cotDs()[0]) // muốn: sink/vanpham
+}
+
+func cotDs() []string {
+	ds := []string{cot("a")}
+	return ds
 }
 `,
 		"internal/x/hang.go": `package x
