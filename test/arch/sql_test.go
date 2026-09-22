@@ -393,7 +393,8 @@ func (q *quet) xetChuyenKieuSink(call *ast.CallExpr) {
 	if ct, ok := coSo.Underlying().(*types.Pointer); ok {
 		coSo = ct.Elem()
 	}
-	if nguon := p.info.TypeOf(call.Args[0]); !laKieuSink(coSo) || nguon == nil || types.Identical(nguon, tv.Type) {
+	nguon := p.info.TypeOf(call.Args[0])
+	if !laKieuSink(coSo) || nguon == nil || types.Identical(nguon, tv.Type) || p.info.Types[call.Args[0]].IsNil() {
 		return
 	}
 	q.cho = append(q.cho, ChoSQL{Dong: q.dong(call), Loai: LoaiCam, Nhan: "chuyển kiểu sang " + tenKieu(tv.Type),
@@ -478,14 +479,19 @@ func (p *phanTich) lotSink(e ast.Expr, ngan []ast.Node) string {
 			return "truyền cho " + b
 		}
 		fn, lech := hamDuocGoi(c, p.info)
-		switch {
-		case fn == nil:
+		if fn == nil {
 			return "truyền cho hàm qua giá trị hàm"
-		case fn.Pkg() != nil && strings.HasPrefix(fn.Pkg().Path(), "github.com/jackc/pgx/"):
-			return ""
+		}
+		laPgx := fn.Pkg() != nil && strings.HasPrefix(fn.Pkg().Path(), "github.com/jackc/pgx/")
+		if laPgx && fn.Pkg().Path() == "github.com/jackc/pgx/v5/pgproto3" {
+			return "" // mã hoá/gửi thông điệp; Frontend đã bị cấm hẳn
 		}
 		sig := fn.Type().(*types.Signature)
 		switch {
+		case laPgx:
+			// pgx nhận đúng kiểu (SendBatch(*Batch), BeginTx(TxOptions)) thì
+			// qua; tham số interface (Rows.Scan(dest ...any): pgx GHI vào) thì
+			// xét như mọi hàm, ở dưới.
 		case sig.Recv() != nil && types.IsInterface(sig.Recv().Type()):
 			return "truyền cho method " + fn.Name() + " của interface (không biết thân hàm)"
 		case fn.Pkg() == nil || !duoi(fn.Pkg().Path(), p.module):
@@ -539,47 +545,64 @@ func (p *phanTich) chuaSinkQuaThamChieu(t types.Type) bool {
 	if len(p.kieuSinkCua()) == 0 {
 		return false // package không có pgx trong bao đóng import
 	}
-	da := map[khoaChuaSink]bool{}
-	var xet func(t types.Type, thamChieu bool) bool
-	xet = func(t types.Type, thamChieu bool) bool {
+	// xet trả (kết quả, có cắt vòng trên đường đi không): "false" có cắt vòng
+	// chưa chắc đúng (kiểu đệ quy lẫn nhau), nên không vào bộ nhớ đệm.
+	dangXet := map[khoaChuaSink]bool{} // đường đi hiện tại
+	var xet func(t types.Type, thamChieu bool) (bool, bool)
+	xet = func(t types.Type, thamChieu bool) (bool, bool) {
 		t = types.Unalias(t)
 		if n, ok := t.(*types.Named); ok {
 			if laKieuSink(n) {
-				return thamChieu
+				return thamChieu, false
 			}
 			k := khoaChuaSink{n, thamChieu}
 			if v, co := p.chuaSink[k]; co {
-				return v
+				return v, false
 			}
-			if da[k] {
-				return false
+			if dangXet[k] {
+				return false, true
 			}
-			da[k] = true
-			v := xet(n.Underlying(), thamChieu)
-			p.chuaSink[k] = v
-			return v
+			dangXet[k] = true
+			v, cat := xet(n.Underlying(), thamChieu)
+			delete(dangXet, k)
+			if v || !cat {
+				p.chuaSink[k] = v
+			}
+			return v, cat && !v
 		}
+		var con []types.Type
+		tc := true
 		switch u := t.(type) {
 		case *types.Pointer:
-			return xet(u.Elem(), true)
+			con = []types.Type{u.Elem()}
 		case *types.Slice:
-			return xet(u.Elem(), true)
+			con = []types.Type{u.Elem()}
 		case *types.Map:
-			return xet(u.Key(), true) || xet(u.Elem(), true)
+			con = []types.Type{u.Key(), u.Elem()}
 		case *types.Chan:
-			return xet(u.Elem(), true)
+			con = []types.Type{u.Elem()}
 		case *types.Array:
-			return xet(u.Elem(), thamChieu)
+			con, tc = []types.Type{u.Elem()}, thamChieu
 		case *types.Struct:
 			for f := range u.Fields() {
-				if f.Exported() && xet(f.Type(), thamChieu) {
-					return true
+				if f.Exported() {
+					con = append(con, f.Type())
 				}
 			}
+			tc = thamChieu
 		}
-		return false
+		catBatKy := false
+		for _, c := range con {
+			v, cat := xet(c, tc)
+			if v {
+				return true, false
+			}
+			catBatKy = catBatKy || cat
+		}
+		return false, catBatKy
 	}
-	return xet(t, false)
+	v, _ := xet(t, false)
+	return v
 }
 
 // khoaChuaSink: kiểu có tên, và đã qua con trỏ/slice/map/chan hay chưa.
@@ -2907,6 +2930,10 @@ type QueuedQuery struct {
 
 type Batch struct{ QueuedQueries []*QueuedQuery }
 
+type Rows interface {
+	Scan(dest ...any) error
+}
+
 func (b *Batch) Queue(query string, arguments ...any) *QueuedQuery { return nil }
 
 type StatementDescription struct{ Name, SQL string }
@@ -3833,6 +3860,22 @@ type giaoThuc interface {
 }
 
 func luuLai(q *pgx.QueuedQuery) { _ = q }
+
+// Kiểu đệ quy lẫn nhau chứa kiểu sink: xét *vongQ trước thì (vongP, qua
+// con trỏ) bị cắt vòng giữa chừng — bộ nhớ đệm không được giữ kết quả đó.
+type vongP struct{ Q *vongQ }
+
+type vongQ struct {
+	P vongP
+	S pgx.QueuedQuery
+}
+
+func R(rows pgx.Rows, q *pgx.QueuedQuery, q2 *vongQ, pp *vongP, body []byte) {
+	_ = rows.Scan(q) // muốn: cam/khac
+	_ = json.Unmarshal(body, q2) // muốn: cam/khac
+	_ = json.Unmarshal(body, pp) // muốn: cam/khac
+	_ = (*pgx.QueuedQuery)(nil)
+}
 
 func chung[T any](x T) { _ = x }
 
