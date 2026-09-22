@@ -209,6 +209,86 @@ func TestDumpFixture_LocWhere_NapLaiDungDuLieu(t *testing.T) {
 	}
 }
 
+// Giá trị JSON null của cột json/jsonb KHÁC SQL NULL (lát 1c.1, Task 9): review
+// seed 7027 có images = 'null'::jsonb trên cột NOT NULL, và quirk hasMedia của
+// route reviews dựa đúng vào giá trị đó. row_to_json in cả hai thành null, rồi
+// json_populate_record đọc null thành SQL NULL: fixture nạp vỡ NOT NULL (cột
+// images), hay lặng lẽ đổi JSON null thành SQL NULL (cột profanity_hits cho
+// phép NULL). So hai database bằng dạng text của cột (SQL NULL ⇒ null, JSON
+// null ⇒ "null"), không bằng row_to_json như dongJSON.
+//
+// Dòng không có JSON null giữ NGUYÊN dạng INSERT cũ, để fixture đã commit (hash
+// theo nội dung) không đổi byte khi chụp lại.
+func TestDumpFixture_LocWhere_GiuJsonNull(t *testing.T) {
+	src := testdb.TaoDatabaseCoSchema(t)
+	execSQL(t, src.Conn, "SET session_replication_role = replica")
+	execSQL(t, src.Conn, `INSERT INTO catalog.product_reviews
+  (id, product_id, order_id, order_item_id, user_id, shop_id, rating, images, profanity_hits, created_at, updated_at) VALUES
+  ('00000000-0000-7000-8000-000000000a01', '00000000-0000-7000-8000-0000000000ff', '00000000-0000-7000-8000-000000000b01',
+   '00000000-0000-7000-8000-000000000c01', '00000000-0000-7000-8000-000000000d01', '00000000-0000-7000-8000-000000000e01',
+   4, 'null', NULL, '2026-01-02 03:04:05.001', '2026-01-02 03:04:05.001'),
+  ('00000000-0000-7000-8000-000000000a02', '00000000-0000-7000-8000-0000000000ff', '00000000-0000-7000-8000-000000000b02',
+   '00000000-0000-7000-8000-000000000c02', '00000000-0000-7000-8000-000000000d01', '00000000-0000-7000-8000-000000000e01',
+   5, '[]', 'null', '2026-01-02 03:04:05.002', '2026-01-02 03:04:05.002'),
+  ('00000000-0000-7000-8000-000000000a03', '00000000-0000-7000-8000-0000000000ff', '00000000-0000-7000-8000-000000000b03',
+   '00000000-0000-7000-8000-000000000c03', '00000000-0000-7000-8000-000000000d01', '00000000-0000-7000-8000-000000000e01',
+   3, '["x", null]', '{"hits": null}', '2026-01-02 03:04:05.003', '2026-01-02 03:04:05.003')`)
+
+	f := filepath.Join(t.TempDir(), "fixture.sql")
+	ra, code := chayDumpFixture(t, envDB(t, src.Ten), f, "catalog.product_reviews WHERE true")
+	if code != 0 {
+		t.Fatalf("dump-fixture exit=%d:\n%s", code, ra)
+	}
+	raw, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := string(raw)
+
+	// Dạng dòng INSERT: danh sách cột, rồi danh sách chọn — chỉ khác danh sách
+	// cột ở đúng các cột mang JSON null của dòng đó.
+	const ds = "id, product_id, order_id, order_item_id, user_id, shop_id, rating, comment, images, video_url, " +
+		"status, is_verified, profanity_hits, seller_reply, seller_reply_at, helpful_count, edited_at, edit_count, " +
+		"created_at, updated_at, deleted_at"
+	for _, c := range []struct{ ma, chon string }{
+		{"0a01", strings.Replace(ds, " images,", " 'null'::jsonb,", 1)},
+		{"0a02", strings.Replace(ds, " profanity_hits,", " 'null'::jsonb,", 1)},
+		{"0a03", ds},
+	} {
+		muon := "INSERT INTO catalog.product_reviews (" + ds + ") SELECT " + c.chon +
+			" FROM json_populate_record(NULL::catalog.product_reviews, '"
+		var dong string
+		for _, l := range strings.Split(fixture, "\n") {
+			if strings.Contains(l, "00000000-0000-7000-8000-00000000"+c.ma+`"`) {
+				dong = l
+			}
+		}
+		if !strings.HasPrefix(dong, muon) {
+			t.Errorf("dòng …%s:\n  có:  %.400s\n  muốn bắt đầu bằng: %s", c.ma, dong, muon)
+		}
+	}
+
+	dst := testdb.TaoDatabaseCoSchema(t)
+	if err := testdb.NapSchema(context.Background(), dst.Conn, fixture); err != nil {
+		t.Fatalf("nạp fixture vào DB trắng: %v", err)
+	}
+	const q = `SELECT coalesce(json_agg(json_build_array(id::text, images::text, profanity_hits::text) ORDER BY id)::text, '[]')
+FROM catalog.product_reviews`
+	var nguon, dich string
+	if err := src.Conn.QueryRow(context.Background(), q).Scan(&nguon); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.Conn.QueryRow(context.Background(), q).Scan(&dich); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(nguon, `"null", null]`) || !strings.Contains(nguon, `"[]", "null"]`) {
+		t.Fatalf("nguồn thiếu ca JSON null — test không kiểm được gì: %s", nguon)
+	}
+	if nguon != dich {
+		t.Errorf("nạp lại khác nguồn (dạng text của cột):\n nguồn: %s\n  đích: %s", nguon, dich)
+	}
+}
+
 // thuTuSKU: 4 hex cuối của id các SKU thuộc sản phẩm sp, nối bằng dấu cách,
 // theo thứ tự PG trả cho câu SELECT ghép từ duoi. dat là các tham số planner đặt
 // bằng SET LOCAL trong cùng giao dịch. Chạy bằng SIMPLE protocol: câu không có
