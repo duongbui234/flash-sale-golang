@@ -1349,17 +1349,21 @@ func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 	cham := map[string]bool{} // bảng gốc file chạm, đọc hay ghi
 	doc := map[string]int{}   // bảng gốc file đọc → dòng đầu tiên
 
-	// Ghi qua squirrel: tên bảng là hằng ở đối số đầu.
+	// Ghi qua squirrel: tên bảng là hằng ở đối số đầu. Hằng đó chỉ được bỏ qua
+	// ở lượt quét dưới khi nó là ĐÚNG một tên bảng: hằng mang thêm câu thứ hai
+	// hay đuôi (" WHERE false; DELETE FROM …", " USING catalog.x") được quét như
+	// mọi hằng, không thành chỗ khuất (phá luật góc 3).
 	dichSq := map[string]int{} // giá trị hằng → số lời gọi ghi nhận nó làm tên bảng
 	for _, g := range fi.GoiGhi {
-		ten, coSchema, _ := docTenBang(tachToken(g.Bang), 0)
+		ts := tachToken(g.Bang)
+		ten, coSchema, sau := docTenBang(ts, 0)
 		if e := kiemMotThaoTac(s, f, mod, thaoTacGhi{op: opGhiSquirrel[g.Ham], bang: ten, coSchema: coSchema}); e != "" {
 			bao(g.Dong, e+" (squirrel "+g.Ham+")")
 		}
 		if s.bang[ten] != nil {
 			cham[s.goc(ten)] = true
 		}
-		if g.Bang != "" {
+		if g.Bang != "" && sau == len(ts) {
 			dichSq[g.Bang]++
 		}
 	}
@@ -1544,6 +1548,19 @@ func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
 			[][]string{{product + ":21", "không cấp thao tác delete", "(squirrel DeleteBuilder.From)"}}},
 		{"XANH/squirrel-into-writer", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
 			func(f *File) { f.GoiGhi = []GoiGhi{{21, "InsertBuilder.Into", "catalog.inventories"}} })}, nil},
+		// Hằng đích ghi của squirrel chỉ được bỏ qua khi nó là ĐÚNG một tên bảng
+		// (phá luật góc 3): hằng mang thêm câu thứ hai hay đuôi bất kỳ được quét
+		// như mọi hằng — câu ghi, bảng đọc — không thành chỗ khuất.
+		{"DO/dich-ghi-squirrel-mang-them-cau", []File{voi(fileDong(product,
+			HangSQL{21, "catalog.products WHERE false; DELETE FROM catalog.inventories"}),
+			func(f *File) {
+				f.GoiGhi = []GoiGhi{{21, "Delete", "catalog.products WHERE false; DELETE FROM catalog.inventories"}}
+			})},
+			[][]string{{product + ":21", "module catalog/product DELETE catalog.inventories", "không cấp thao tác delete"}}},
+		{"DO/dich-ghi-squirrel-duoi-doc-bang-khac", []File{voi(fileDong(product,
+			HangSQL{21, "catalog.products USING catalog.inventories i"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "Delete", "catalog.products USING catalog.inventories i"}} })},
+			[][]string{{product + ":21", "module catalog/product đọc catalog.inventories"}}},
 		{"DO/squirrel-into-khong-duoc-cap", []File{voi(fileDong(stock, HangSQL{21, "catalog.products"}),
 			func(f *File) { f.GoiGhi = []GoiGhi{{21, "InsertBuilder.Into", "catalog.products"}} })},
 			[][]string{{stock + ":21", "không cấp thao tác insert", "(squirrel InsertBuilder.Into)"}}},
