@@ -234,6 +234,7 @@ func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
 			}
 		}
 		q.xetGoiKieuSquirrel(n)
+		q.xetChuyenKieuSink(n)
 	case *ast.CompositeLit:
 		q.cho = append(q.cho, p.choTruongSinkLiteral(n)...)
 		q.xetLiteralSquirrel(n)
@@ -244,13 +245,323 @@ func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
 		if c, ok := p.choTruongSinkDiaChi(n); ok {
 			q.cho = append(q.cho, c)
 		}
+	case *ast.StructType:
+		q.xetHinhSink(n)
 	case *ast.Ident:
 		q.xetThamChieuSquirrel(n, ngan)
+		q.xetThamChieuCam(n, ngan)
 	}
 	if e, ok := n.(ast.Expr); ok {
 		q.xetGiaTriMapSquirrel(e, ngan)
+		q.xetLotSink(e, ngan)
 	}
 	return true
+}
+
+// ---- ghi chữ SQL ngoài tầm luật (cam) ----
+
+// Kiểu có field sink (truongSink: pgx.QueuedQuery, pgx.TxOptions,
+// pgproto3.Parse, pgproto3.Query) chỉ an toàn khi mọi chỗ ghi field chữ SQL
+// là literal, phép gán hay &field mà luật thấy (choTruongSink*). Những đường
+// ghi khác bị cấm hẳn (phá luật sau đợt sửa review cuối 1c.1, góc 3):
+//   - giao thức thô của pgconn (lyDoCam): PgConn.Frontend gửi thông điệp tự
+//     dựng — kể cả kiểu tự cài pgproto3.FrontendMessage —, PgConn.Conn trả
+//     net.Conn, PgConn.Hijack trả cả hai; không field sink nào kiểm được;
+//   - Decode/Unmarshal* của kiểu sink: ghi field từ byte (lyDoCam);
+//   - chuyển kiểu sang kiểu sink (hay con trỏ tới nó) từ kiểu khác, và kiểu
+//     struct trùng cấu trúc một kiểu sink (bỏ qua tag): chép field chữ SQL
+//     qua chuyển kiểu hay gán (struct không tên) mà luật không thấy;
+//   - giá trị chứa kiểu sink qua con trỏ/slice/map/chan (field export) lọt ra
+//     chỗ ghi field mà luật không thấy (lotSink).
+
+// laKieuSink: kiểu có tên chứa field sink (truongSink).
+func laKieuSink(t types.Type) bool {
+	n, ok := types.Unalias(t).(*types.Named)
+	if !ok || n.Obj().Pkg() == nil {
+		return false
+	}
+	return slices.ContainsFunc(truongSink, func(ts struct{ pkg, kieu, truong string }) bool {
+		return n.Obj().Pkg().Path() == ts.pkg && n.Obj().Name() == ts.kieu
+	})
+}
+
+// lyDoCam: fn (method của pgx) bị cấm hẳn, và vì sao; "" nếu không.
+func lyDoCam(fn *types.Func) string {
+	sig := fn.Type().(*types.Signature)
+	if sig.Recv() == nil || fn.Pkg() == nil {
+		return ""
+	}
+	r := sig.Recv().Type()
+	if ct, ok := r.(*types.Pointer); ok {
+		r = ct.Elem()
+	}
+	n, ok := types.Unalias(r).(*types.Named)
+	if !ok {
+		return ""
+	}
+	switch {
+	case fn.Pkg().Path() == "github.com/jackc/pgx/v5/pgconn" && n.Obj().Name() == "PgConn" &&
+		slices.Contains([]string{"Frontend", "Conn", "Hijack"}, fn.Name()):
+		return "giao thức thô của pgconn: thông điệp tự dựng (pgproto3, kiểu tự cài FrontendMessage, byte ghi thẳng " +
+			"net.Conn) tới thẳng Postgres, không qua sink nào"
+	case laKieuSink(n) && (fn.Name() == "Decode" || strings.HasPrefix(fn.Name(), "Unmarshal")):
+		return "ghi field chữ SQL của " + tenKieu(n) + " từ byte mà luật không thấy"
+	}
+	return ""
+}
+
+// xetThamChieuCam: id tham chiếu (gọi hay lấy giá trị) một method bị cấm
+// (lyDoCam), trực tiếp hay qua interface/ràng buộc tự khai khớp.
+func (q *quet) xetThamChieuCam(id *ast.Ident, ngan []ast.Node) {
+	fn, ok := q.p.info.Uses[id].(*types.Func)
+	if !ok {
+		return
+	}
+	ly, nhan := lyDoCam(fn), tenHamSquirrel(fn)
+	if ly == "" {
+		u, ok := q.p.khopQuaInterface(fn)
+		if !ok || u.cam == "" {
+			return
+		}
+		ly, nhan = u.cam, nhanQuaInterface(fn, u.fn)
+	}
+	var e ast.Expr = id
+	if cha, _, _ := chaCua(id, ngan); cha != nil {
+		if sel, ok := cha.(*ast.SelectorExpr); ok && sel.Sel == id {
+			e = sel
+		}
+	}
+	q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiCam, Nhan: nhan,
+		Ma: rutGon(types.ExprString(e)) + " (" + ly + ")", XuatXu: XuatXuKhac})
+}
+
+// xetChuyenKieuSink: T(x) hay (*T)(x) với T là kiểu sink và x mang kiểu khác
+// (struct trùng cấu trúc, bỏ qua tag): field chữ SQL chép qua chuyển kiểu.
+func (q *quet) xetChuyenKieuSink(call *ast.CallExpr) {
+	p := q.p
+	tv, ok := p.info.Types[call.Fun]
+	if !ok || !tv.IsType() || len(call.Args) != 1 {
+		return
+	}
+	coSo := tv.Type
+	if ct, ok := coSo.Underlying().(*types.Pointer); ok {
+		coSo = ct.Elem()
+	}
+	if nguon := p.info.TypeOf(call.Args[0]); !laKieuSink(coSo) || nguon == nil || types.Identical(nguon, tv.Type) {
+		return
+	}
+	q.cho = append(q.cho, ChoSQL{Dong: q.dong(call), Loai: LoaiCam, Nhan: "chuyển kiểu sang " + tenKieu(tv.Type),
+		Ma: rutGon(types.ExprString(call)) + " (field chữ SQL chép từ " + tenKieu(p.info.TypeOf(call.Args[0])) +
+			" mà luật không thấy)", XuatXu: XuatXuKhac})
+}
+
+// xetHinhSink: kiểu struct (có tên hay không) trùng cấu trúc một kiểu sink,
+// bỏ qua tag — struct không tên gán thẳng được sang kiểu sink, struct có tên
+// chuyển kiểu được: field chữ SQL chép mà luật không thấy.
+func (q *quet) xetHinhSink(st *ast.StructType) {
+	t := q.p.info.TypeOf(st)
+	if t == nil {
+		return
+	}
+	for _, s := range q.p.kieuSinkCua() {
+		if types.IdenticalIgnoreTags(t, s.Underlying()) {
+			q.cho = append(q.cho, ChoSQL{Dong: q.dong(st), Loai: LoaiCam, Nhan: "kiểu trùng cấu trúc " + tenKieu(s),
+				Ma: rutGon(types.ExprString(st)) + " (gán hay chuyển kiểu sang " + tenKieu(s) +
+					" chép field chữ SQL mà luật không thấy)", XuatXu: XuatXuKhac})
+		}
+	}
+}
+
+// xetLotSink: e mang kiểu chứa kiểu sink qua con trỏ/slice/map/chan (callee
+// ghi được field chữ SQL) ở chỗ mà luật không thấy các lần ghi (lotSink).
+func (q *quet) xetLotSink(e ast.Expr, ngan []ast.Node) {
+	p := q.p
+	if _, ngoac := e.(*ast.ParenExpr); ngoac {
+		return
+	}
+	if id, ok := e.(*ast.Ident); ok && p.info.Defs[id] != nil {
+		return
+	}
+	tv, ok := p.info.Types[e]
+	if !ok || tv.IsType() || tv.IsNil() || !p.chuaSinkQuaThamChieu(tv.Type) {
+		return
+	}
+	if ly := p.lotSink(e, ngan); ly != "" {
+		q.cho = append(q.cho, ChoSQL{Dong: q.dong(e), Loai: LoaiCam, Nhan: "giá trị " + tenKieu(tv.Type),
+			Ma: rutGon(types.ExprString(e)) + " (" + ly + ": field chữ SQL ghi được mà luật không thấy)", XuatXu: XuatXuKhac})
+	}
+}
+
+// lotSink: e (kiểu chứa kiểu sink qua tham chiếu) có lọt ra chỗ ghi mà luật
+// không thấy không — truyền cho hàm ngoài module và ngoài pgx, cho hàm qua
+// giá trị hàm hay method của interface (không biết thân), cho tham số
+// interface hay tham số kiểu; chuyển (ngầm) sang interface hay tham số kiểu;
+// chuyển kiểu sang kiểu khác. Hàm của pgx và hàm của module nhận đúng kiểu
+// (luật thấy mọi lần ghi bên trong) thì không. Trả lý do, "" nếu không lọt.
+func (p *phanTich) lotSink(e ast.Expr, ngan []ast.Node) string {
+	cha, con, i := chaCua(e, ngan)
+	dich := func(t types.Type, nhan string) string {
+		switch {
+		case t == nil:
+		case types.IsInterface(t):
+			return nhan + " vào interface " + tenKieu(t)
+		default:
+			if _, ok := types.Unalias(t).(*types.TypeParam); ok {
+				return nhan + " vào tham số kiểu"
+			}
+		}
+		return ""
+	}
+	switch c := cha.(type) {
+	case *ast.CallExpr:
+		k := slices.IndexFunc(c.Args, func(a ast.Expr) bool { return a == con })
+		if k < 0 {
+			return ""
+		}
+		if tv, ok := p.info.Types[c.Fun]; ok && tv.IsType() {
+			if types.Identical(tv.Type, p.info.TypeOf(e)) {
+				return ""
+			}
+			return "chuyển kiểu sang " + tenKieu(tv.Type)
+		}
+		switch b := p.tenBuiltin(c); b {
+		case "append", "copy", "len", "cap", "clear", "delete":
+			return ""
+		case "":
+		default:
+			return "truyền cho " + b
+		}
+		fn, lech := hamDuocGoi(c, p.info)
+		switch {
+		case fn == nil:
+			return "truyền cho hàm qua giá trị hàm"
+		case fn.Pkg() != nil && strings.HasPrefix(fn.Pkg().Path(), "github.com/jackc/pgx/"):
+			return ""
+		}
+		sig := fn.Type().(*types.Signature)
+		switch {
+		case sig.Recv() != nil && types.IsInterface(sig.Recv().Type()):
+			return "truyền cho method " + fn.Name() + " của interface (không biết thân hàm)"
+		case fn.Pkg() == nil || !duoi(fn.Pkg().Path(), p.module):
+			return "truyền cho " + tenHamSquirrel(fn) + " (hàm ngoài module và ngoài pgx)"
+		}
+		ps := sig.Params()
+		j := k - lech
+		if j < 0 || ps.Len() == 0 {
+			return ""
+		}
+		t := ps.At(min(j, ps.Len()-1)).Type()
+		if sig.Variadic() && j >= ps.Len()-1 && !c.Ellipsis.IsValid() {
+			if s, ok := t.Underlying().(*types.Slice); ok {
+				t = s.Elem()
+			}
+		}
+		return dich(t, "truyền cho "+tenHamSquirrel(fn))
+	case *ast.AssignStmt:
+		if j := slices.IndexFunc(c.Rhs, func(r ast.Expr) bool { return r == con }); j >= 0 && len(c.Lhs) == len(c.Rhs) {
+			return dich(p.info.TypeOf(c.Lhs[j]), "gán")
+		}
+	case *ast.ValueSpec:
+		if j := slices.IndexFunc(c.Values, func(r ast.Expr) bool { return r == con }); j >= 0 && len(c.Names) == len(c.Values) {
+			return dich(p.info.TypeOf(c.Names[j]), "khai báo")
+		}
+	case *ast.ReturnStmt:
+		j := slices.IndexFunc(c.Results, func(r ast.Expr) bool { return r == con })
+		if sig := p.hamBao(ngan[:i]); sig != nil && j >= 0 && j < sig.Results().Len() {
+			return dich(sig.Results().At(j).Type(), "return")
+		}
+	case *ast.CompositeLit:
+		return dich(p.kieuPhanTu(c, con), "phần tử")
+	case *ast.KeyValueExpr:
+		if c.Value == con && i >= 1 {
+			if lit, ok := ngan[i-1].(*ast.CompositeLit); ok {
+				return dich(p.kieuPhanTu(lit, c), "phần tử")
+			}
+		}
+	case *ast.SendStmt:
+		if ch, ok := p.info.TypeOf(c.Chan).Underlying().(*types.Chan); ok && c.Value == con {
+			return dich(ch.Elem(), "gửi qua channel")
+		}
+	}
+	return ""
+}
+
+// chuaSinkQuaThamChieu: giá trị kiểu t cho phép bên nhận GHI field của một
+// kiểu sink — kiểu sink sau ít nhất một con trỏ, slice, map hay chan, đi qua
+// field export (json.Unmarshal và reflect chỉ ghi field export) và mảng.
+func (p *phanTich) chuaSinkQuaThamChieu(t types.Type) bool {
+	if len(p.kieuSinkCua()) == 0 {
+		return false // package không có pgx trong bao đóng import
+	}
+	da := map[khoaChuaSink]bool{}
+	var xet func(t types.Type, thamChieu bool) bool
+	xet = func(t types.Type, thamChieu bool) bool {
+		t = types.Unalias(t)
+		if n, ok := t.(*types.Named); ok {
+			if laKieuSink(n) {
+				return thamChieu
+			}
+			k := khoaChuaSink{n, thamChieu}
+			if v, co := p.chuaSink[k]; co {
+				return v
+			}
+			if da[k] {
+				return false
+			}
+			da[k] = true
+			v := xet(n.Underlying(), thamChieu)
+			p.chuaSink[k] = v
+			return v
+		}
+		switch u := t.(type) {
+		case *types.Pointer:
+			return xet(u.Elem(), true)
+		case *types.Slice:
+			return xet(u.Elem(), true)
+		case *types.Map:
+			return xet(u.Key(), true) || xet(u.Elem(), true)
+		case *types.Chan:
+			return xet(u.Elem(), true)
+		case *types.Array:
+			return xet(u.Elem(), thamChieu)
+		case *types.Struct:
+			for f := range u.Fields() {
+				if f.Exported() && xet(f.Type(), thamChieu) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return xet(t, false)
+}
+
+// khoaChuaSink: kiểu có tên, và đã qua con trỏ/slice/map/chan hay chưa.
+type khoaChuaSink struct {
+	n  *types.Named
+	tc bool
+}
+
+// kieuSinkCua: các kiểu sink có trong bao đóng import của package đang xét.
+func (p *phanTich) kieuSinkCua() []*types.Named {
+	if p.kieuSink != nil {
+		return *p.kieuSink
+	}
+	var ra []*types.Named
+	for _, pk := range p.baoDongImport() {
+		for _, ts := range truongSink {
+			if pk.Path() != ts.pkg {
+				continue
+			}
+			if tn, ok := pk.Scope().Lookup(ts.kieu).(*types.TypeName); ok {
+				if n, ok := tn.Type().(*types.Named); ok && !slices.Contains(ra, n) {
+					ra = append(ra, n)
+				}
+			}
+		}
+	}
+	p.kieuSink = &ra
+	return ra
 }
 
 // dung ghi một chỗ DÙNG squirrel ở file khác store_dynamic.go (LoaiDungSquirrel,
@@ -682,17 +993,21 @@ type nguon struct {
 type phanTich struct {
 	fset      *token.FileSet
 	info      *types.Info
+	module    string                     // đường dẫn module
 	pgPath    string                     // <module>/internal/platform/pg
 	nguonBien map[*types.Var][]nguon     // biến cục bộ → mọi phép gán
 	traVe     map[*types.Func][]ast.Expr // hàm không export → mọi biểu thức return (nil: return trần)
 	chuBien   map[*types.Var]bool        // điểm bất động: biến là SQLText
 	chuHam    map[*types.Func]bool       // điểm bất động: hàm trả SQLText
 	baoVe     *[]*types.Package          // package được bảo vệ trong bao đóng import (khopQuaInterface)
+	baoDong   *[]*types.Package          // bao đóng import của package đang xét (kể cả nó)
+	kieuSink  *[]*types.Named            // kiểu sink trong bao đóng import (kieuSinkCua)
+	chuaSink  map[khoaChuaSink]bool      // cache của chuaSinkQuaThamChieu
 }
 
 func moiPhanTich(fset *token.FileSet, module string, files map[string]*ast.File, info *types.Info) *phanTich {
-	p := &phanTich{fset: fset, info: info, pgPath: module + "/internal/platform/pg",
-		nguonBien: map[*types.Var][]nguon{}, traVe: map[*types.Func][]ast.Expr{}}
+	p := &phanTich{fset: fset, info: info, module: module, pgPath: module + "/internal/platform/pg",
+		nguonBien: map[*types.Var][]nguon{}, traVe: map[*types.Func][]ast.Expr{}, chuaSink: map[khoaChuaSink]bool{}}
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
 		laDong := path.Base(rel) == fileDynamic
 		for _, d := range files[rel].Decls {
@@ -1592,7 +1907,8 @@ func viTriSQLCuaHam(fn *types.Func) (int, bool) {
 type ungVien struct {
 	fn       *types.Func
 	squirrel bool
-	sinkIdx  int // vị trí tham số chữ SQL nếu là sink, -1 nếu không
+	sinkIdx  int    // vị trí tham số chữ SQL nếu là sink, -1 nếu không
+	cam      string // lý do nếu là method bị cấm hẳn (lyDoCam), "" nếu không
 }
 
 // chiMucMethod: method theo tên của các package được bảo vệ, cache theo
@@ -1630,11 +1946,11 @@ func chiMucCua(pk *types.Package) map[string][]ungVien {
 					continue
 				}
 				da[fn] = true
-				u := ungVien{fn: fn, squirrel: sq && coThamSoChu(fn), sinkIdx: -1}
+				u := ungVien{fn: fn, squirrel: sq && coThamSoChu(fn), sinkIdx: -1, cam: lyDoCam(fn)}
 				if i, ok := viTriSQLCuaHam(fn); ok && !sq {
 					u.sinkIdx = i
 				}
-				if u.squirrel || u.sinkIdx >= 0 {
+				if u.squirrel || u.sinkIdx >= 0 || u.cam != "" {
 					m[fn.Name()] = append(m[fn.Name()], u)
 				}
 			}
@@ -1658,10 +1974,26 @@ func coThamSoChu(fn *types.Func) bool {
 }
 
 // pkgBaoVeCua: các package được bảo vệ trong bao đóng import của package đang
-// xét (lấy từ Defs), tính một lần mỗi package.
+// xét, tính một lần mỗi package.
 func (p *phanTich) pkgBaoVeCua() []*types.Package {
 	if p.baoVe != nil {
 		return *p.baoVe
+	}
+	var ra []*types.Package
+	for _, pk := range p.baoDongImport() {
+		if pkgBaoVe(pk.Path()) {
+			ra = append(ra, pk)
+		}
+	}
+	p.baoVe = &ra
+	return ra
+}
+
+// baoDongImport: package đang xét (lấy từ Defs) và mọi package nó import,
+// trực tiếp hay gián tiếp; tính một lần mỗi package.
+func (p *phanTich) baoDongImport() []*types.Package {
+	if p.baoDong != nil {
+		return *p.baoDong
 	}
 	var goc *types.Package
 	for _, o := range p.info.Defs {
@@ -1678,12 +2010,10 @@ func (p *phanTich) pkgBaoVeCua() []*types.Package {
 			continue
 		}
 		da[pk] = true
-		if pkgBaoVe(pk.Path()) {
-			ra = append(ra, pk)
-		}
+		ra = append(ra, pk)
 		hang = append(hang, pk.Imports()...)
 	}
-	p.baoVe = &ra
+	p.baoDong = &ra
 	return ra
 }
 
@@ -1891,9 +2221,57 @@ var nguonGia = []struct{ duong, nguon string }{
 	{"fmt", "package fmt\n\nfunc Sprintf(f string, a ...any) string { return f }\n"},
 	{"maps", "package maps\n\nfunc Copy[M1 ~map[K]V, M2 ~map[K]V, K comparable, V any](dst M1, src M2) {}\n"},
 	{"m/internal/platform/pg", "package pg\n\nfunc IdentQuote(parts ...string) string { return \"\" }\n"},
+	{"net", "package net\n\ntype Conn interface{ Write(b []byte) (int, error) }\n"},
+	{"encoding/json", "package json\n\nfunc Unmarshal(data []byte, v any) error { return nil }\n"},
+	{"github.com/jackc/pgx/v5/pgproto3", `package pgproto3
+
+type FrontendMessage interface{ Frontend() }
+
+type Parse struct {
+	Name          string
+	Query         string
+	ParameterOIDs []uint32
+}
+
+func (*Parse) Frontend() {}
+
+func (dst *Parse) Decode(src []byte) error { return nil }
+
+type Query struct{ String string }
+
+func (*Query) Frontend() {}
+
+func (dst *Query) Decode(src []byte) error { return nil }
+
+type Frontend struct{}
+
+func (f *Frontend) Send(msg FrontendMessage) {}
+`},
+	{"github.com/jackc/pgx/v5/pgconn", `package pgconn
+
+import (
+	"net"
+
+	"github.com/jackc/pgx/v5/pgproto3"
+)
+
+type PgConn struct{}
+
+type HijackedConn struct{}
+
+func (pgConn *PgConn) Frontend() *pgproto3.Frontend { return nil }
+
+func (pgConn *PgConn) Conn() net.Conn { return nil }
+
+func (pgConn *PgConn) Hijack() (*HijackedConn, error) { return nil, nil }
+`},
 	{"github.com/jackc/pgx/v5", `package pgx
 
-import "context"
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
 
 type QueuedQuery struct {
 	SQL       string
@@ -1909,6 +2287,8 @@ type StatementDescription struct{ Name, SQL string }
 type Conn struct{}
 
 func (c *Conn) Prepare(ctx context.Context, name, sql string) (*StatementDescription, error) { return nil, nil }
+
+func (c *Conn) PgConn() *pgconn.PgConn { return nil }
 
 type QueryRewriter interface {
 	RewriteQuery(ctx context.Context, conn *Conn, sql string, args []any) (newSQL string, newArgs []any, err error)
@@ -1935,16 +2315,6 @@ type TxOptions struct {
 	BeginQuery     string
 	CommitQuery    string
 }
-`},
-	{"github.com/jackc/pgx/v5/pgproto3", `package pgproto3
-
-type Parse struct {
-	Name          string
-	Query         string
-	ParameterOIDs []uint32
-}
-
-type Query struct{ String string }
 `},
 	{importSquirrel, `package squirrel
 
@@ -2772,6 +3142,88 @@ func D() {
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
 }
 
+// TestVanPham_CamGhiNgoaiTamLuat (phá luật góc 3): những đường ghi chữ SQL
+// vào field sink hay vào đường dây mà luật không thấy, cấm hẳn (cam):
+//   - giao thức thô của pgconn — PgConn.Frontend (gửi pgproto3 tự dựng, kể cả
+//     kiểu tự cài FrontendMessage), PgConn.Conn (net.Conn), PgConn.Hijack —
+//     gọi hay lấy giá trị, kể cả qua interface tự khai khớp;
+//   - kiểu struct (có tên hay không) trùng cấu trúc một kiểu có field sink
+//     (pgproto3.Query/Parse, pgx.TxOptions): gán hay chuyển kiểu sang kiểu
+//     sink chép field mà luật không thấy; chuyển kiểu sang kiểu sink từ kiểu
+//     khác;
+//   - Decode/Unmarshal* của kiểu sink (ghi field từ byte);
+//   - giá trị chứa kiểu sink qua con trỏ/slice/map (callee ghi được field)
+//     truyền cho hàm ngoài module và ngoài pgx (json.Unmarshal…), hàm qua
+//     interface hay giá trị hàm, tham số interface hay tham số kiểu, hay
+//     chuyển (ngầm) sang interface. Hàm của module nhận đúng kiểu thì luật
+//     thấy mọi chỗ ghi bên trong: qua.
+func TestVanPham_CamGhiNgoaiTamLuat(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/service.go": `package x
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
+)
+
+type cauTho struct{ String string } // muốn: cam/khac
+
+type tuyChon struct { // muốn: cam/khac
+	IsoLevel       pgx.TxIsoLevel
+	AccessMode     pgx.TxAccessMode
+	DeferrableMode pgx.TxDeferrableMode
+	BeginQuery     string
+	CommitQuery    string
+}
+
+type khacHinh struct{ String, Them string }
+
+type giaoThuc interface {
+	Frontend() *pgproto3.Frontend
+}
+
+func luuLai(q *pgx.QueuedQuery) { _ = q }
+
+func chung[T any](x T) { _ = x }
+
+func P(ctx context.Context, c *pgx.Conn, pc *pgconn.PgConn, g giaoThuc, body []byte, q string) {
+	f := pc.Frontend() // muốn: cam/khac
+	_ = c.PgConn().Conn() // muốn: cam/khac
+	_, _ = pc.Hijack() // muốn: cam/khac
+	_ = g.Frontend() // muốn: cam/khac
+	h := pc.Frontend // muốn: cam/khac
+	_ = h
+	m := pgproto3.Query(cauTho{String: q}) // muốn: cam/khac
+	f.Send(&m)
+	_ = pgproto3.Query(pgproto3.Query{String: "SELECT 1"}) // muốn: sink/hang
+	m2 := &pgproto3.Query{}
+	_ = m2.Decode([]byte(q)) // muốn: cam/khac
+	var an struct{ String string } = cauTho{} // muốn: cam/khac
+	_ = an
+	b := &pgx.Batch{}
+	qq := b.Queue("SELECT 1") // muốn: sink/hang
+	_ = json.Unmarshal(body, qq) // muốn: cam/khac
+	_ = json.Unmarshal(body, b) // muốn: cam/khac
+	var o pgx.TxOptions
+	_ = json.Unmarshal(body, &o) // muốn: cam/khac
+	var bk any = qq // muốn: cam/khac
+	_ = bk
+	luuLai(qq)
+	chung(qq) // muốn: cam/khac
+	ghi := json.Unmarshal
+	_ = ghi(body, qq) // muốn: cam/khac
+	_ = khacHinh{}
+	_ = tuyChon{}
+}
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
 // TestHangSQL_GopVaDichGhi khoá dữ kiện của so-huu-dong (review cuối 1c.1
 // M1, M2): hằng ghép từ nhiều mảnh pg.IdentQuote bằng + được gộp thành một
 // HangSQL; pg.IdentQuote có đối số không phải hằng cho các đoạn hằng liền nhau,
@@ -2878,7 +3330,9 @@ func them[B interface{ Where(interface{}, ...interface{}) B }](b B, x string) B 
 func S(ctx context.Context, c *pgx.Conn, bt *pgx.Batch, k khongKhop, x string) {
 	var p chuanBi = c
 	_, _ = p.Prepare(ctx, "a", x) // muốn: sink/khac
-	var h hangDoi = bt
+	// *pgx.Batch vào interface: bên cầm interface (json.Unmarshal…) ghi được
+	// QueuedQueries — cam (TestVanPham_CamGhiNgoaiTamLuat).
+	var h hangDoi = bt // muốn: cam/khac
 	_ = h.Queue(x) // muốn: sink/khac
 	_ = h.Queue("SELECT 1") // muốn: sink/hang
 	_ = k.Queue(x)
@@ -4444,6 +4898,127 @@ func (s *storeDong) chayTx(ctx context.Context, cau string) error {
 // Cách viết đúng (xanh): câu hằng.
 func (s *storeDong) chayLoHang(ctx context.Context) error {
 	b := &pgx.Batch{QueuedQueries: []*pgx.QueuedQuery{{SQL: "SELECT 1"}}}
+	return s.db.SendBatch(ctx, b).Close()
+}
+`,
+		}))
+	})
+	// Góc 3 (gượng ép, nhưng rẻ để vá): chữ SQL vào pgproto3.Query/Parse hay
+	// pgx.QueuedQuery không qua field — chuyển kiểu struct, Decode,
+	// json.Unmarshal — và giao thức thô của pgconn (PgConn.Frontend gửi thông
+	// điệp tự dựng: không field sink nào kiểm được nó).
+	t.Run("ghiNgoaiTamLuat", func(t *testing.T) {
+		t.Parallel()
+		kichBanTrenDia(t, voi(map[string]string{
+			"internal/catalog/review/store_dynamic.go": nguonReviewDongThat,
+			"internal/catalog/review/zz_tho.go": `package review
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
+)
+
+// b-proto-elided: literal tỉnh lược qua Frontend().
+func (s *storeDong) guiThoTinhLuoc(ctx context.Context, q string) error {
+	c, err := s.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Release()
+	f := c.Conn().PgConn().Frontend() // ĐỎ(L6-sql)
+	for _, m := range []*pgproto3.Query{{String: q}} { // ĐỎ(L6-sql)
+		f.Send(m)
+	}
+	for _, m := range map[string]*pgproto3.Parse{"p": {Name: "", Query: q}} { // ĐỎ(L6-sql)
+		f.Send(m)
+	}
+	return f.Flush()
+}
+
+// b-proto-convert: chuyển kiểu từ struct cùng cấu trúc.
+type cauTho struct{ String string } // ĐỎ(L6-sql)
+
+func (s *storeDong) guiThoChuyenKieu(ctx context.Context, q string) error {
+	c, err := s.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Release()
+	m := pgproto3.Query(cauTho{String: q}) // ĐỎ(L6-sql)
+	f := c.Conn().PgConn().Frontend() // ĐỎ(L6-sql)
+	f.Send(&m)
+	return f.Flush()
+}
+
+// b-proto-decode: Decode ghi field String từ byte.
+func (s *storeDong) guiThoDecode(ctx context.Context, q string) error {
+	c, err := s.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Release()
+	m := &pgproto3.Query{}
+	if err := m.Decode(append([]byte(q), 0)); err != nil { // ĐỎ(L6-sql)
+		return err
+	}
+	f := c.Conn().PgConn().Frontend() // ĐỎ(L6-sql)
+	f.Send(m)
+	return f.Flush()
+}
+
+// b-batch-json: json.Unmarshal ghi field SQL (code "replay batch").
+func (s *storeDong) chayLoJSON(ctx context.Context, body []byte) error {
+	b := &pgx.Batch{}
+	q := b.Queue("SELECT 1")
+	if err := json.Unmarshal(body, q); err != nil { // ĐỎ(L6-sql)
+		return err
+	}
+	return s.db.SendBatch(ctx, b).Close()
+}
+
+// Cùng lớp: cả lô, TxOptions, và net.Conn thô của pgconn.
+func (s *storeDong) chayJSONKhac(ctx context.Context, body []byte, r io.Reader) error {
+	b := &pgx.Batch{}
+	if err := json.Unmarshal(body, b); err != nil { // ĐỎ(L6-sql)
+		return err
+	}
+	var o pgx.TxOptions
+	if err := json.Unmarshal(body, &o); err != nil { // ĐỎ(L6-sql)
+		return err
+	}
+	c, err := s.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Release()
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	_, err = c.Conn().PgConn().Conn().Write(raw) // ĐỎ(L6-sql)
+	return err
+}
+
+// t-proto-lit: đối chứng của tác tử — literal có khoá, đỏ từ trước.
+func (s *storeDong) guiThoDoiChung(ctx context.Context, q string) error {
+	c, err := s.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Release()
+	f := c.Conn().PgConn().Frontend() // ĐỎ(L6-sql)
+	f.Send(&pgproto3.Query{String: q}) // ĐỎ(L6-sql)
+	return f.Flush()
+}
+
+// Cách viết đúng (xanh): lô câu hằng, giá trị đi bằng bind.
+func (s *storeDong) chayLoDung(ctx context.Context, ten string) error {
+	b := &pgx.Batch{}
+	b.Queue("SELECT 1 FROM catalog.product_reviews WHERE comment = $1", ten)
 	return s.db.SendBatch(ctx, b).Close()
 }
 `,
