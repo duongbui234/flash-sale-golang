@@ -30,7 +30,17 @@ type Variant struct {
 	// ca split(' ') của NestJS (KS1b mảng detail §3.1).
 	Auth     bool
 	AuthDuoi string
+	// DocThan: đọc thân response để đếm data.items (route danh sách, spec SP1
+	// §12.5). Biến thể của kịch bản cũ để false: không đọc thân, output như cũ.
+	DocThan bool
+	// NoiTrang: biến thể nối trang — gửi kèm nextCursor thật mà CÙNG người
+	// dùng ảo nhận ở lượt trước của CÙNG biến thể (path + Query gốc); chưa có
+	// thì đi như trang 1 và không được đếm (boTrang, trang.go). Luôn đọc thân.
+	NoiTrang bool
 }
+
+// docThan: biến thể có đọc thân response không (NoiTrang cần nextCursor).
+func (v Variant) docThan() bool { return v.DocThan || v.NoiTrang }
 
 // PathKey trả path dùng làm khoá rate limit: KHÔNG kèm query, và dấu "/"
 // cuối tạo path khác — khớp key phía server (spec §7.3:
@@ -45,6 +55,17 @@ func (v Variant) PathKey() string { return v.Path }
 type Scenario struct {
 	Name     string
 	Variants []Variant
+}
+
+// docThan: kịch bản có biến thể nào đọc thân response không. Có thì Run in
+// thêm dòng hai con số của route danh sách (spec SP1 §12.5).
+func (sc Scenario) docThan() bool {
+	for _, v := range sc.Variants {
+		if v.docThan() {
+			return true
+		}
+	}
+	return false
 }
 
 // categoriesTreePath là path của route duy nhất ở mode shadow tại lát 1a

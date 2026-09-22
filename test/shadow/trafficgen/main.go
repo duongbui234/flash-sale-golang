@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -36,6 +37,10 @@ func chay() int {
 		"dành cho kịch bản cần login (products-detail); mật khẩu đọc từ env SEED_USER_PASSWORD, mặc định SMOKE_USER_PASSWORD")
 	accountFrom := flag.Int("account-from", 49901, "số của tài khoản đầu dải")
 	accountCount := flag.Int("account-count", 20, "số tài khoản trong dải; người dùng ảo i dùng tài khoản i % count")
+	minCoItems := flag.Int("min-co-items", 0, "ngưỡng DoD route danh sách (spec §12.5, mức 100): số response 2xx có data.items "+
+		"khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm. Chỉ dùng với kịch bản đọc thân response (products-reviews)")
+	minNoiTrang := flag.Int("min-noi-trang", 0, "ngưỡng DoD route danh sách (spec §12.5, mức 30): số lượt nối trang bằng "+
+		"nextCursor thật mà trang nhận về khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm")
 	flag.Parse()
 
 	var d *DuLieu
@@ -61,8 +66,9 @@ func chay() int {
 	client := &http.Client{Timeout: 30 * time.Second}
 	_, err := Run(ctx, ThamSo{
 		Proxy: *proxy, Route: *route, N: *n, RPS: *rps, IPs: *ips, Data: d,
-		TaiKhoan: TaiKhoan{Mau: *accounts, Tu: *accountFrom, SoLuong: *accountCount, MatKhau: matKhauTuEnv(os.Getenv)},
-		Client:   client, Out: os.Stdout,
+		TaiKhoan:   TaiKhoan{Mau: *accounts, Tu: *accountFrom, SoLuong: *accountCount, MatKhau: matKhauTuEnv(os.Getenv)},
+		MinCoItems: *minCoItems, MinNoiTrang: *minNoiTrang,
+		Client: client, Out: os.Stdout,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "trafficgen:", err)
@@ -81,8 +87,11 @@ type ThamSo struct {
 	IPs      int     // -ips
 	Data     *DuLieu // -data; nil nếu không truyền
 	TaiKhoan TaiKhoan
-	Client   *http.Client // không được có Jar khi kịch bản cần login
-	Out      io.Writer
+	// MinCoItems, MinNoiTrang: -min-co-items, -min-noi-trang (spec §12.5); 0
+	// là không kiểm. Khác 0 thì kịch bản phải đọc thân response.
+	MinCoItems, MinNoiTrang int
+	Client                  *http.Client // không được có Jar khi kịch bản cần login
+	Out                     io.Writer
 }
 
 // nguoiCanToken trả chỉ số (tăng dần) của những người dùng ảo được giao ít
@@ -126,10 +135,24 @@ func nguoiCanToken(sc Scenario, n, ips int) []int {
 // Có request lỗi transport (proxy không nghe, kết nối đứt, hết timeout) thì
 // vẫn in tổng kết nhưng TRẢ LỖI kèm số lỗi và một lỗi mẫu, để main exit ≠ 0:
 // phiên shadow không được "thành công" khi proxy chết (spec §10.3 bước 4).
+//
+// Kịch bản có biến thể đọc thân response (route danh sách, spec §12.5) in thêm
+// một dòng hai con số — response có data.items khác rỗng và lượt nối trang —
+// rồi trả lỗi nếu con số nào dưới ngưỡng p.MinCoItems/p.MinNoiTrang. Kịch bản
+// không đọc thân thì output như cũ.
 func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	sc, err := timKichBan(p.Route, p.Data)
 	if err != nil {
 		return nil, err
+	}
+	docThan := sc.docThan()
+	if p.MinCoItems < 0 || p.MinNoiTrang < 0 {
+		return nil, fmt.Errorf("%w: -min-co-items %d, -min-noi-trang %d: ngưỡng không được âm", errCauHinh,
+			p.MinCoItems, p.MinNoiTrang)
+	}
+	if (p.MinCoItems != 0 || p.MinNoiTrang != 0) && !docThan {
+		return nil, fmt.Errorf("%w: kịch bản %q không đọc thân response; -min-co-items và -min-noi-trang chỉ dùng "+
+			"cho kịch bản route danh sách (products-reviews)", errCauHinh, p.Route)
 	}
 
 	var bp *boPhien
@@ -165,6 +188,7 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 		subs = bp.subs(p.IPs)
 	}
 	reqs := Schedule(sc, p.N, p.RPS, p.IPs, subs)
+	bt := moBoTrang(reqs)
 
 	// huy(lỗi) dừng cả lượt bắn: một phiên đăng nhập hỏng hẳn thì mọi request
 	// Auth sau đó chỉ còn là 401 == 401 vô nghĩa.
@@ -175,14 +199,15 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	counts = make(map[int]int)
 	loiTransport, chuaBan := 0, 0
 	var loiMau error
+	var dem demThan
 
 	var wg sync.WaitGroup
 	start := time.Now()
-	for _, r := range reqs {
+	for i, r := range reqs {
 		wg.Add(1)
-		go func(sr ScheduledRequest) {
+		go func(i int, sr ScheduledRequest) {
 			defer wg.Done()
-			status, err := banDungGio(ctxBan, huy, p, bp, start, sr)
+			kq, err := banDungGio(ctxBan, huy, p, bp, bt, start, i, sr)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -194,9 +219,10 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 					loiMau = err
 				}
 			default:
-				counts[status]++
+				counts[kq.status]++
+				dem.cong(kq)
 			}
-		}(r)
+		}(i, r)
 	}
 	wg.Wait()
 
@@ -209,6 +235,10 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	for _, s := range statuses {
 		fmt.Fprintf(p.Out, "  %d: %d\n", s, counts[s])
 	}
+	if docThan {
+		fmt.Fprintf(p.Out, "trafficgen: có items %d, nối trang %d (gửi nextCursor thật %d lần)\n",
+			dem.coItems, dem.noiTrang, dem.guiCursor)
+	}
 	if ctxBan.Err() != nil {
 		fmt.Fprintf(p.Out, "trafficgen: dừng giữa chừng, %d request chưa bắn\n", chuaBan)
 		return counts, fmt.Errorf("dừng giữa chừng (%d/%d request chưa bắn): %w", chuaBan, p.N, context.Cause(ctxBan))
@@ -217,13 +247,19 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 		return counts, fmt.Errorf("%d/%d request lỗi transport (proxy %s không nghe?), ví dụ: %w",
 			loiTransport, p.N, p.Proxy, loiMau)
 	}
+	if err := dem.kiemNguong(p.MinCoItems, p.MinNoiTrang); err != nil {
+		return counts, err
+	}
 	return counts, nil
 }
 
 // banDungGio chờ tới thời điểm đã lập lịch rồi bắn. Biến thể Auth lấy token
 // NGAY TRƯỚC khi bắn (bearer tự refresh nếu token sắp hết hạn); không lấy
-// được token thì huỷ cả lượt bắn (huy).
-func banDungGio(ctx context.Context, huy context.CancelCauseFunc, p ThamSo, bp *boPhien, start time.Time, sr ScheduledRequest) (int, error) {
+// được token thì huỷ cả lượt bắn (huy). Biến thể nối trang chờ thêm request
+// liền trước cùng khoá (bt) xong, rồi gửi kèm nextCursor mà request đó nhận.
+func banDungGio(ctx context.Context, huy context.CancelCauseFunc, p ThamSo, bp *boPhien, bt *boTrang, start time.Time,
+	i int, sr ScheduledRequest) (ketQua, error) {
+	defer bt.danhDauXong(i)
 	if wait := time.Until(start.Add(sr.At)); wait > 0 {
 		hen := time.NewTimer(wait)
 		defer hen.Stop()
@@ -232,33 +268,48 @@ func banDungGio(ctx context.Context, huy context.CancelCauseFunc, p ThamSo, bp *
 		case <-ctx.Done():
 		}
 	}
+	if err := bt.cho(ctx, i); err != nil {
+		return ketQua{}, err
+	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return ketQua{}, err
 	}
 	authorization := ""
 	if sr.Variant.Auth {
 		tok, err := bp.bearer(ctx, sr.Nguoi)
 		if err != nil {
 			huy(err)
-			return 0, err
+			return ketQua{}, err
 		}
 		authorization = "Bearer " + tok + sr.Variant.AuthDuoi
 	}
-	return banMotRequest(ctx, p.Client, p.Proxy, sr, authorization)
+	kq, err := banMotRequest(ctx, p.Client, p.Proxy, sr, authorization, bt.lay(i))
+	bt.ghi(i, kq.nextCursor)
+	return kq, err
 }
 
 // banMotRequest dựng và gửi đúng MỘT request theo ScheduledRequest: XFF của
 // người dùng ảo phụ trách nó, header riêng của biến thể (If-None-Match, ...),
-// và Authorization nếu biến thể mang token. Trả status code, hoặc lỗi nếu
-// request không gửi được (transport lỗi — không tính vào tổng kết theo status).
-func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr ScheduledRequest, authorization string) (int, error) {
+// Authorization nếu biến thể mang token, và cursor (nextCursor thật của lượt
+// trước, "" nếu không có) nối vào cuối query. Trả status code — cùng số đếm
+// thân response nếu biến thể đọc thân —, hoặc lỗi nếu request không gửi được
+// (transport lỗi — không tính vào tổng kết theo status).
+func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr ScheduledRequest, authorization,
+	cursor string) (ketQua, error) {
 	u := proxyURL + sr.Variant.Path
-	if sr.Variant.Query != "" {
-		u += "?" + sr.Variant.Query
+	query := sr.Variant.Query
+	if cursor != "" {
+		if query != "" {
+			query += "&"
+		}
+		query += "cursor=" + url.QueryEscape(cursor)
+	}
+	if query != "" {
+		u += "?" + query
 	}
 	req, err := http.NewRequestWithContext(ctx, sr.Variant.Method, u, nil)
 	if err != nil {
-		return 0, err
+		return ketQua{}, err
 	}
 	req.Header.Set("X-Forwarded-For", sr.IP)
 	for k, vs := range sr.Variant.Header {
@@ -272,9 +323,13 @@ func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, err
+		return ketQua{}, err
 	}
 	defer resp.Body.Close()
+	kq := ketQua{status: resp.StatusCode, noiTrang: cursor != ""}
+	if sr.Variant.docThan() {
+		kq.coItems, kq.nextCursor = docTrang(resp.StatusCode, resp.Body)
+	}
 	_, _ = io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode, nil
+	return kq, nil
 }
