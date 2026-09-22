@@ -22,8 +22,12 @@ package arch
 //	    UPDATE thì đúng cột. Và module chỉ được gọi method sqlc sinh từ file
 //	    query của chính nó (kiemGoiMethodSinh, ADR-004 §8.2).
 //
-// Phía ĐỌC không ép ở đây. ADR-004 §6: đọc chéo giữ trật tự bằng header
-// `-- cross-read:` và `readers`.
+// Cộng luật so-huu-dong (spec SP1 §12.2) cho SQL ĐỘNG trong store_dynamic.go:
+// cả phía ghi lẫn phía đọc (owner/readers + comment `// cross-read:`), xem
+// kiemSoHuuDong.
+//
+// Phía ĐỌC của file .sql tĩnh không ép ở đây. ADR-004 §6: đọc chéo giữ trật
+// tự bằng header `-- cross-read:` và `readers`.
 //
 // Mỗi luật có hai loại test:
 //   - test "tổng hợp": dữ liệu viết ngay trong file, gồm ca ĐỎ và ca XANH, để
@@ -450,8 +454,8 @@ func kiemThamChieuModule(s *schemaDB, f *fileSoHuu) []string {
 //     module trong context đều import được package `<ctx>db` chung; việc
 //     module X chỉ gọi method sinh từ file query tên X do kiemGoiMethodSinh
 //     ép (bên dưới), theo tên method trên AST.
-//   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay hay dựng động trong MỌI file .go
-//     (không riêng store.go/store_dynamic.go) KHÔNG bị quét (ADR-004 §5).
+//   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay trong file .go KHÔNG bị quét
+//     (ADR-004 §5); SQL động trong store_dynamic.go do luật so-huu-dong quét.
 //   - Thân `DO $$…$$` là MỘT token chuỗi với tachToken, nên câu ghi bên trong
 //     không được đếm; `TRUNCATE … CASCADE` chỉ tính các bảng được liệt kê,
 //     không tính bảng của chủ khác bị CASCADE xoá theo.
@@ -1277,6 +1281,213 @@ func TestOwnership_NapYAML_TuChoiSaiDang(t *testing.T) {
 			} else {
 				t.Logf("lỗi đúng như mong: %v", err)
 			}
+		})
+	}
+}
+
+// ─── Luật so-huu-dong: SQL động chỉ chạm bảng được phép ─────────────────────
+//
+// Luật (c) chỉ đọc file .sql tĩnh. Với SQL động (store_dynamic.go, spec SP1
+// §12.2) máy biết file chạm bảng nào bằng cách quét MỌI hằng chuỗi của file —
+// File.HangSQL do go/types gom (sql_test.go): biểu thức hằng lớn nhất ở chỗ
+// dùng, và pg.IdentQuote(…) của toàn hằng — bằng chính tachToken ở dưới, tìm
+// <schema>.<bảng> (cả dạng "s"."t") có trong db/schema.sql:
+//
+//  1. ĐỌC: module của file (moduleCuaPkgGo) phải là owner hoặc có tên trong
+//     readers của bảng; đọc chéo phải có comment đầu file
+//     `// cross-read: <schema.bảng> (chủ: <owner>)`, đúng chủ. Comment
+//     cross-read cho bảng file không đọc, hay cho bảng của chính module, là
+//     thừa ⇒ đỏ (như cạnh allowlist thừa).
+//  2. GHI: câu ghi trong hằng (timThaoTacGhi) và lời gọi Insert/Update/Delete/
+//     Replace của squirrel (File.GoiGhi) qua đúng kiemMotThaoTac của luật (c).
+//     UPDATE của squirrel không đọc được cột ⇒ chỉ owner qua. Bảng chỉ xuất
+//     hiện làm đích ghi thì không tính là đọc.
+//  3. Chốt không xanh rỗng: file có sink DB phải nhận ra ≥ 1 bảng. File không
+//     có sink (helper dựng mảnh SQL, như platform/pagination) nhận tên bảng
+//     từ bên gọi; bảng đó được quét ở store_dynamic.go của bên gọi.
+//
+// GIỚI HẠN: tên bảng không kèm schema hay ghép lúc chạy (biến, tham số) không
+// được thấy — viết tên bảng bằng hằng đủ schema (thiếu schema thì integration
+// test cũng đỏ vì search_path không có catalog). Hằng khai báo (const x = …)
+// chỉ được tính ở chỗ DÙNG. Hằng không phải SQL (thông báo lỗi) mà trông như
+// câu ghi sẽ bị báo nhầm — viết lại câu chữ.
+
+var reCrossReadGo = regexp.MustCompile(`^(\S+)\s+\(chủ:\s*([^()\s]+)\)$`)
+
+// kiemSoHuuDong trả vi phạm và số file store_dynamic.go (không _test.go, dưới
+// internal/ hay cmd/) đã xét.
+func kiemSoHuuDong(s *schemaDB, f *fileSoHuu, files []File) (loi []string, soFile int) {
+	for _, fi := range files {
+		if path.Base(fi.Rel) != fileDynamic || !laFileXetSQL(fi.Rel) {
+			continue
+		}
+		soFile++
+		mod := moduleCuaPkgGo(path.Dir(fi.Rel))
+		if mod == "" {
+			loi = append(loi, fi.Rel+": không suy được module — "+fileDynamic+" phải nằm trong một module (ADR-004 §5)")
+			continue
+		}
+		loi = append(loi, kiemMotFileDong(s, f, mod, fi)...)
+	}
+	return loi, soFile
+}
+
+var opGhiSquirrel = map[string]string{"Insert": "insert", "Replace": "insert", "Update": "update", "Delete": "delete"}
+
+func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
+	var loi []string
+	bao := func(dong int, msg string) { loi = append(loi, fmt.Sprintf("%s:%d: %s", fi.Rel, dong, msg)) }
+	cham := map[string]bool{} // bảng gốc file chạm, đọc hay ghi
+	doc := map[string]int{}   // bảng gốc file đọc → dòng đầu tiên
+
+	// Ghi qua squirrel: tên bảng là hằng ở đối số đầu.
+	dichSq := map[string]int{} // giá trị hằng → số lời gọi ghi nhận nó làm tên bảng
+	for _, g := range fi.GoiGhi {
+		ten, coSchema, _ := docTenBang(tachToken(g.Bang), 0)
+		if e := kiemMotThaoTac(s, f, mod, thaoTacGhi{op: opGhiSquirrel[g.Ham], bang: ten, coSchema: coSchema}); e != "" {
+			bao(g.Dong, e+" (squirrel "+g.Ham+")")
+		}
+		if s.bang[ten] != nil {
+			cham[s.goc(ten)] = true
+		}
+		if g.Bang != "" {
+			dichSq[g.Bang]++
+		}
+	}
+	for _, h := range fi.HangSQL {
+		if dichSq[h.GiaTri] > 0 { // chính là tên bảng của một lời gọi ghi ở trên
+			dichSq[h.GiaTri]--
+			continue
+		}
+		ts := tachToken(h.GiaTri)
+		lan := map[string]int{} // bảng gốc → số lần xuất hiện trong hằng, trừ lần làm đích ghi
+		for j := range ts {
+			if ten, coSchema, _ := docTenBang(ts, j); coSchema && s.bang[ten] != nil {
+				lan[s.goc(ten)]++
+			}
+		}
+		for _, g := range timThaoTacGhi(h.GiaTri) {
+			if e := kiemMotThaoTac(s, f, mod, g); e != "" {
+				bao(h.Dong+g.dong-1, e)
+			}
+			if s.bang[g.bang] != nil {
+				lan[s.goc(g.bang)]--
+				cham[s.goc(g.bang)] = true
+			}
+		}
+		for bang, n := range lan {
+			cham[bang] = true
+			if _, co := doc[bang]; !co && n > 0 {
+				doc[bang] = h.Dong
+			}
+		}
+	}
+
+	khai := map[string]string{} // bảng → chủ ghi trong comment cross-read
+	for _, c := range fi.CrossRead {
+		m := reCrossReadGo.FindStringSubmatch(c)
+		if m == nil {
+			loi = append(loi, fmt.Sprintf("%s: comment cross-read sai dạng %q — viết `// cross-read: <schema.bảng> (chủ: <module chủ>)`", fi.Rel, c))
+			continue
+		}
+		khai[chuanHoaTen(m[1])] = m[2]
+	}
+	for _, bang := range slices.Sorted(maps.Keys(doc)) {
+		m := f.Tables[bang]
+		chu, coKhai := khai[bang]
+		delete(khai, bang)
+		laReader := slices.Contains(m.Readers, mod)
+		switch {
+		case m.Owner == mod && coKhai:
+			bao(doc[bang], fmt.Sprintf("cross-read %s thừa: %s là chủ bảng", bang, mod))
+		case m.Owner == mod:
+		case laReader && !coKhai:
+			bao(doc[bang], fmt.Sprintf("module %s đọc chéo %s — thêm comment đầu file `// cross-read: %s (chủ: %s)`", mod, bang, bang, m.Owner))
+		case laReader && chu != m.Owner:
+			bao(doc[bang], fmt.Sprintf("cross-read %s ghi chủ %s, db/ownership.yaml ghi %s", bang, chu, m.Owner))
+		case laReader:
+		default:
+			bao(doc[bang], fmt.Sprintf("module %s đọc %s: chủ là %s, và %s không có trong readers (db/ownership.yaml)", mod, bang, m.Owner, mod))
+		}
+	}
+	for _, bang := range slices.Sorted(maps.Keys(khai)) {
+		loi = append(loi, fmt.Sprintf("%s: cross-read %s thừa: file không đọc bảng này", fi.Rel, bang))
+	}
+	if len(cham) == 0 && slices.ContainsFunc(fi.SQL, func(c ChoSQL) bool { return c.Loai == LoaiSink }) {
+		loi = append(loi, fmt.Sprintf("%s: có sink DB nhưng không nhận ra bảng nào trong hằng chuỗi — viết tên bảng bằng hằng đủ schema (<schema>.<bảng>)", fi.Rel))
+	}
+	return loi
+}
+
+func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
+	sink := []ChoSQL{{Dong: 40, Loai: LoaiSink, Nhan: "pool.Query", Ma: "cau", XuatXu: XuatXuToSql}}
+	fileDong := func(rel string, hang ...HangSQL) File { return File{Rel: rel, SQL: sink, HangSQL: hang} }
+	voi := func(fi File, sua func(*File)) File { sua(&fi); return fi }
+	const (
+		product = "internal/catalog/product/store_dynamic.go"
+		cart    = "internal/trading/cart/store_dynamic.go"
+		review  = "internal/catalog/review/store_dynamic.go"
+		stock   = "internal/catalog/stock/store_dynamic.go"
+	)
+	docChu := fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{13, `"catalog"."products"."name"`})
+	docCheo := fileDong(cart, HangSQL{12, "catalog.products"})
+	khaiCrossRead := func(c ...string) func(*File) { return func(f *File) { f.CrossRead = c } }
+	cases := []struct {
+		ten   string
+		files []File
+		muon  [][]string
+	}{
+		{"XANH/chu-doc-bang-cua-minh", []File{docChu}, nil},
+		{"XANH/reader-co-cross-read-dung-chu", []File{voi(docCheo, khaiCrossRead("catalog.products (chủ: catalog/product)"))}, nil},
+		{"XANH/helper-khong-sink-khong-bang", []File{{Rel: "internal/platform/pagination/store_dynamic.go",
+			HangSQL: []HangSQL{{5, " = "}, {6, "(SELECT "}}}}, nil},
+		{"XANH/writer-ghi-dung-cot-khong-tinh-la-doc", []File{fileDong(stock,
+			HangSQL{20, "UPDATE catalog.products SET sold_count = sold_count + $1 WHERE id = $2"})}, nil},
+		{"XANH/squirrel-insert-writer", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "Insert", "catalog.inventories"}} })}, nil},
+		{"XANH/partition-con-tinh-bang-goc", []File{fileDong("internal/search/store_dynamic.go",
+			HangSQL{9, "SELECT id FROM search.search_log_2026_05"})}, nil},
+		{"XANH/khong-phai-store_dynamic-bo-qua", []File{fileDong("internal/catalog/review/store.go", HangSQL{9, "catalog.inventories"})}, nil},
+		{"XANH/file-test-bo-qua", []File{fileDong("internal/catalog/review/store_dynamic_test.go", HangSQL{9, "catalog.inventories"})}, nil},
+		{"DO/reader-thieu-cross-read", []File{docCheo},
+			[][]string{{cart + ":12", "module trading/cart đọc chéo catalog.products", "// cross-read: catalog.products (chủ: catalog/product)"}}},
+		{"DO/cross-read-sai-chu", []File{voi(docCheo, khaiCrossRead("catalog.products (chủ: catalog/stock)"))},
+			[][]string{{cart + ":12", "ghi chủ catalog/stock", "db/ownership.yaml ghi catalog/product"}}},
+		{"DO/cross-read-sai-dang", []File{voi(docCheo, khaiCrossRead("catalog.products"))},
+			[][]string{{cart, "sai dạng"}, {cart + ":12", "đọc chéo catalog.products"}}},
+		{"DO/cross-read-bang-khong-doc", []File{voi(docChu, khaiCrossRead("catalog.inventories (chủ: catalog/stock)"))},
+			[][]string{{product, "cross-read catalog.inventories thừa: file không đọc bảng này"}}},
+		{"DO/cross-read-bang-cua-chinh-minh", []File{voi(docChu, khaiCrossRead("catalog.products (chủ: catalog/product)"))},
+			[][]string{{product + ":12", "cross-read catalog.products thừa: catalog/product là chủ bảng"}}},
+		{"DO/khong-chu-khong-reader", []File{fileDong(review, HangSQL{15, `SELECT 1 FROM "catalog"."inventories"`})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories: chủ là catalog/stock"}}},
+		{"DO/partition-cua-bang-nguoi-khac", []File{fileDong(review, HangSQL{15, "search.search_log_2026_07"})},
+			[][]string{{review + ":15", "đọc search.search_log: chủ là search"}}},
+		{"DO/ghi-trong-hang", []File{fileDong(review, HangSQL{15, "DELETE FROM catalog.products\nWHERE id = $1"})},
+			[][]string{{review + ":15", "module catalog/review DELETE catalog.products"}}},
+		{"DO/ghi-sai-cot", []File{fileDong(stock, HangSQL{20, "\nUPDATE catalog.products SET name = $1"})},
+			[][]string{{stock + ":21", "cột name"}}},
+		{"DO/manh-ghi-khong-doc-duoc-bang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{30, "DELETE FROM "})},
+			[][]string{{product + ":30", "DELETE: không đọc được bảng đích"}}},
+		{"DO/squirrel-delete-khong-duoc-cap", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "Delete", "catalog.inventories"}} })},
+			[][]string{{product + ":21", "không cấp thao tác delete", "(squirrel Delete)"}}},
+		{"DO/squirrel-update-khong-doc-duoc-cot", []File{voi(fileDong(stock, HangSQL{21, "catalog.products"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "Update", "catalog.products"}} })},
+			[][]string{{stock + ":21", "không đọc được cột trong SET"}}},
+		{"DO/squirrel-ten-bang-khong-phai-hang", []File{voi(docChu,
+			func(f *File) { f.GoiGhi = []GoiGhi{{22, "Update", ""}} })},
+			[][]string{{product + ":22", "UPDATE: không đọc được bảng đích"}}},
+		{"DO/co-sink-khong-nhan-ra-bang", []File{fileDong(product, HangSQL{12, "SELECT 1"}, HangSQL{13, "products"})},
+			[][]string{{product, "có sink DB nhưng không nhận ra bảng nào"}}},
+		{"DO/khong-suy-duoc-module", []File{fileDong("internal/catalog/store_dynamic.go", HangSQL{12, "catalog.products"})},
+			[][]string{{"internal/catalog/store_dynamic.go", "không suy được module"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.ten, func(t *testing.T) {
+			s, f := napTongHop(t)
+			loi, _ := kiemSoHuuDong(s, f, c.files)
+			khopLoi(t, loi, c.muon)
 		})
 	}
 }
