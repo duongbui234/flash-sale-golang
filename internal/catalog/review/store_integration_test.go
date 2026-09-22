@@ -7,7 +7,8 @@ package review
 // -short.
 //
 // Mốc so sánh là câu Prisma NGUYÊN VĂN (prisma_test.go, chép bằng script từ
-// probe-sql2.out) chạy trên cùng dữ liệu với đúng tham số node-pg gửi.
+// output của scripts/probe/p-reviews-sql.mjs) chạy trên cùng dữ liệu với đúng
+// tham số node-pg gửi.
 
 import (
 	"context"
@@ -158,7 +159,7 @@ func chayGo(t *testing.T, s *storeDong, b bienThePrisma, pid, cid string) ketQua
 	return k
 }
 
-// Cả 13 mục của probe-sql2.out trên dữ liệu seed: dãy id của Go trùng câu
+// Cả 13 mục của p-reviews-sql.mjs trên dữ liệu seed: dãy id của Go trùng câu
 // Prisma nguyên văn, hoặc cùng SQLSTATE. Mục có cursor chạy với MỌI review seed
 // làm cursor (70 của 209, 4 của 205: HIDDEN, FLAGGED, REMOVED, xoá mềm, product
 // khác) cộng một id không tồn tại, trên product 209 và 205; mục không cursor

@@ -35,7 +35,7 @@ func cauGoCua(t *testing.T, b bienThePrisma) (string, []any) {
 	return sql, args
 }
 
-// Cả 13 mục của probe-sql2.out: câu Go trùng TỪNG KÝ TỰ câu Prisma nguyên văn,
+// Cả 13 mục của p-reviews-sql.mjs: câu Go trùng TỪNG KÝ TỰ câu Prisma nguyên văn,
 // chỉ khác (1) danh sách SELECT bỏ bốn cột mapper không dùng, (2) `::text::uuid`
 // sau tham số productId và id cursor. Tham số trùng giá trị và thứ tự
 // (so dạng chuỗi: node-pg gửi số dưới dạng chuỗi).
