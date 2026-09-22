@@ -981,9 +981,12 @@ func (q *quet) xetGhiPhanTuSquirrel(as *ast.AssignStmt) {
 	}
 }
 
-// nguon là một phép gán vào biến cục bộ: loai 'e' (biểu thức e), 'r' (range
-// trên e), '0' (giá trị rỗng: var x T), 't' (kết quả thứ nhất của ToSql()),
-// 'x' (thứ khác: lời gọi nhiều kết quả, &x, khoá của range…).
+// nguon là một phép gán vào biến cục bộ: loai 'e' (cả giá trị là biểu thức
+// e), '+' (x += e), 'p' (ghi phần tử x[i] = e), 'r' (range trên e, copy từ
+// e), '0' (giá trị rỗng: var x T), 't' (kết quả thứ nhất của ToSql()), 'x'
+// (thứ khác: lời gọi nhiều kết quả, &x, khoá của range…). Văn phạm SQLText
+// xét 'e', '+', 'p', 'r' như nhau (mọi mảnh phải là chữ SQL); phép gập hằng
+// của so-huu-dong (giaTriHang) chỉ gập được 'e' (và 'r' trên slice gập được).
 type nguon struct {
 	loai byte
 	e    ast.Expr
@@ -1003,11 +1006,13 @@ type phanTich struct {
 	baoDong   *[]*types.Package          // bao đóng import của package đang xét (kể cả nó)
 	kieuSink  *[]*types.Named            // kiểu sink trong bao đóng import (kieuSinkCua)
 	chuaSink  map[khoaChuaSink]bool      // cache của chuaSinkQuaThamChieu
+	daGap     map[types.Object]ketQuaGap // cache của phép gập hằng (giaTriHang)
 }
 
 func moiPhanTich(fset *token.FileSet, module string, files map[string]*ast.File, info *types.Info) *phanTich {
 	p := &phanTich{fset: fset, info: info, module: module, pgPath: module + "/internal/platform/pg",
-		nguonBien: map[*types.Var][]nguon{}, traVe: map[*types.Func][]ast.Expr{}, chuaSink: map[khoaChuaSink]bool{}}
+		nguonBien: map[*types.Var][]nguon{}, traVe: map[*types.Func][]ast.Expr{}, chuaSink: map[khoaChuaSink]bool{},
+		daGap: map[types.Object]ketQuaGap{}}
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
 		laDong := path.Base(rel) == fileDynamic
 		for _, d := range files[rel].Decls {
@@ -1130,7 +1135,7 @@ func (p *phanTich) ghiNguon(than *ast.BlockStmt) {
 			case n.Tok == token.DEFINE || n.Tok == token.ASSIGN:
 				p.ghiNhieuKetQua(n.Lhs, n.Rhs[0])
 			case n.Tok == token.ADD_ASSIGN:
-				p.ghi(n.Lhs[0], nguon{'e', n.Rhs[0]})
+				p.ghi(n.Lhs[0], nguon{'+', n.Rhs[0]})
 			default:
 				for _, l := range n.Lhs {
 					p.ghi(l, nguon{'x', nil})
@@ -1287,8 +1292,11 @@ func (p *phanTich) ghi(trai ast.Expr, n nguon) {
 		if v == nil {
 			return
 		}
-		if _, truc := ast.Unparen(l.X).(*ast.Ident); !truc {
+		switch _, truc := ast.Unparen(l.X).(*ast.Ident); {
+		case !truc:
 			n = nguon{'x', nil}
+		case n.loai == 'e':
+			n.loai = 'p'
 		}
 		p.nguonBien[v] = append(p.nguonBien[v], n)
 	}
@@ -1303,7 +1311,7 @@ func (p *phanTich) bienCucBo(id *ast.Ident) *types.Var {
 
 func (p *phanTich) nguonLaChu(n nguon) bool {
 	switch n.loai {
-	case 'e', 'r':
+	case 'e', '+', 'p', 'r':
 		return p.laChu(n.e)
 	case '0':
 		return true
@@ -1710,78 +1718,476 @@ func (p *phanTich) goiGhi(call *ast.CallExpr) (GoiGhi, bool) {
 	return g, true
 }
 
-// hangCua: giá trị hằng chuỗi của e — hằng biên dịch, pg.IdentQuote(…) mà
-// mọi đối số là hằng chuỗi (tính như pgx.Identifier.Sanitize), hay phép + của
-// chúng (pg.IdentQuote("catalog") + "." + pg.IdentQuote("inventories"),
-// review cuối 1c.1 M2).
+// hangCua: giá trị hằng chuỗi DUY NHẤT của e theo phép gập giaTriHang (nhiều
+// giá trị có thể, hay không gập được: ok = false).
 func (p *phanTich) hangCua(e ast.Expr) (string, bool) {
-	if tv, ok := p.info.Types[e]; ok && tv.Value != nil {
-		if tv.Value.Kind() != constant.String {
-			return "", false
-		}
-		return constant.StringVal(tv.Value), true
+	if vs, ok := p.giaTriHang(e); ok && len(vs) == 1 {
+		return vs[0], true
 	}
-	if b, ok := ast.Unparen(e).(*ast.BinaryExpr); ok && b.Op == token.ADD {
-		x, okX := p.hangCua(b.X)
-		y, okY := p.hangCua(b.Y)
-		return x + y, okX && okY
-	}
-	call, ok := ast.Unparen(e).(*ast.CallExpr)
-	if !ok || call.Ellipsis.IsValid() {
-		return "", false
-	}
-	if fn, _ := hamDuocGoi(call, p.info); fn == nil || !p.laIdentQuote(fn) {
-		return "", false
-	}
-	var phan []string
-	for _, a := range call.Args {
-		s, ok := p.hangCua(a)
-		if !ok {
-			return "", false
-		}
-		s = strings.ReplaceAll(s, string(rune(0)), "")
-		phan = append(phan, `"`+strings.ReplaceAll(s, `"`, `""`)+`"`)
-	}
-	return strings.Join(phan, "."), true
+	return "", false
 }
 
-// hangChuoi: mọi hằng chuỗi của file (biểu thức hằng lớn nhất — gồm phép +
-// và pg.IdentQuote của toàn hằng) ở chỗ DÙNG — bỏ đường dẫn import và khối
-// const (giá trị của hằng được tính ở mỗi chỗ dùng nó; tính cả chỗ khai báo
-// thì một tên bảng chỉ dùng làm đích ghi sẽ thành thêm một lần "đọc").
-// pg.IdentQuote có đối số không phải hằng (không trải x...) cho thêm các đoạn
-// đối số hằng liền nhau, có dấu chấm ở phía còn đối số: IdentQuote("catalog",
+// gioiHanGiaTri: số giá trị tối đa phép gập giữ cho một biểu thức (tích của
+// các phép + và đối số); vượt ⇒ coi như không gập được.
+const gioiHanGiaTri = 16
+
+// ketQuaGap: kết quả gập của một biến hay hàm (cache).
+type ketQuaGap struct {
+	chuoi [][]string // biến/hàm chuỗi: mỗi phần tử một giá trị (slice một chuỗi)
+	ok    bool
+}
+
+// giaTriHang (so-huu-dong; phá luật sau đợt sửa review cuối 1c.1, góc 3):
+// mọi giá trị chuỗi mà e có thể mang khi e chỉ ghép từ hằng qua các đường
+// văn phạm SQLText nhận — hằng biên dịch; phép +; pg.IdentQuote(…) (tính như
+// pgx.Identifier.Sanitize), kể cả trải x... với x là slice gập được; biến cục
+// bộ chuỗi mà mọi phép gán CẢ giá trị (=, :=, var, range trên slice gập được)
+// đều gập được — khai báo không giá trị bỏ qua khi có phép gán khác; +=, ghi
+// phần tử, &x, copy thì không; hàm không export khai trong store_dynamic.go
+// mà mọi return đều gập được; x[k] với k hằng. Nhờ vậy tên bảng tách mảnh
+// qua biến (sc, bg := pg.IdentQuote("catalog"), pg.IdentQuote("inventories");
+// From(sc + "." + bg)) vẫn hiện nguyên. ok = false nếu có phần không phải
+// hằng, vòng (x = x + …) hay quá gioiHanGiaTri giá trị.
+func (p *phanTich) giaTriHang(e ast.Expr) ([]string, bool) {
+	return p.gapChuoi(e, map[types.Object]bool{})
+}
+
+func (p *phanTich) gapChuoi(e ast.Expr, dang map[types.Object]bool) ([]string, bool) {
+	e = ast.Unparen(e)
+	if tv, ok := p.info.Types[e]; ok && tv.Value != nil {
+		if tv.Value.Kind() != constant.String {
+			return nil, false
+		}
+		return []string{constant.StringVal(tv.Value)}, true
+	}
+	switch e := e.(type) {
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return nil, false
+		}
+		x, ok := p.gapChuoi(e.X, dang)
+		if !ok {
+			return nil, false
+		}
+		y, ok := p.gapChuoi(e.Y, dang)
+		if !ok {
+			return nil, false
+		}
+		var ra []string
+		for _, a := range x {
+			for _, b := range y {
+				ra = append(ra, a+b)
+			}
+		}
+		return gonGiaTri(ra)
+	case *ast.Ident:
+		if v := p.bienCucBo(e); v != nil && laChuoi(v.Type()) {
+			return p.gapBien(v, dang)
+		}
+	case *ast.CallExpr:
+		fn, _ := hamDuocGoi(e, p.info)
+		switch {
+		case fn == nil:
+		case p.laIdentQuote(fn):
+			return p.gapIdentQuote(e, dang)
+		case p.traVe[fn] != nil && laChuoi(fn.Type().(*types.Signature).Results().At(0).Type()):
+			return p.gapHam(fn, dang)
+		}
+	case *ast.IndexExpr:
+		tv := p.info.Types[e.Index]
+		if tv.Value == nil || tv.Value.Kind() != constant.Int {
+			return nil, false
+		}
+		k, _ := constant.Int64Val(tv.Value)
+		ds, ok := p.gapSlice(e.X, dang)
+		if !ok {
+			return nil, false
+		}
+		var ra []string
+		for _, d := range ds {
+			if k < 0 || k >= int64(len(d)) {
+				return nil, false
+			}
+			ra = append(ra, d[k])
+		}
+		return gonGiaTri(ra)
+	}
+	return nil, false
+}
+
+// gapSlice: mọi giá trị có thể của một []string / [N]string (xem giaTriHang):
+// literal (không khoá chỉ số) mà mọi phần tử gập được, biến cục bộ mà mọi
+// phép gán cả giá trị đều gập được (ghi phần tử, copy, append: không), hàm
+// không export khai trong store_dynamic.go mà mọi return gập được.
+func (p *phanTich) gapSlice(e ast.Expr, dang map[types.Object]bool) ([][]string, bool) {
+	e = ast.Unparen(e)
+	switch e := e.(type) {
+	case *ast.CompositeLit:
+		if t := p.info.TypeOf(e); t == nil || !laSliceChuoi(t) && !laMangChuoi(t) {
+			return nil, false
+		}
+		ra := [][]string{{}}
+		for _, el := range e.Elts {
+			if _, kv := el.(*ast.KeyValueExpr); kv {
+				return nil, false
+			}
+			vs, ok := p.gapChuoi(el, dang)
+			if !ok {
+				return nil, false
+			}
+			var moi [][]string
+			for _, d := range ra {
+				for _, v := range vs {
+					moi = append(moi, append(slices.Clone(d), v))
+				}
+			}
+			if len(moi) > gioiHanGiaTri {
+				return nil, false
+			}
+			ra = moi
+		}
+		return ra, true
+	case *ast.Ident:
+		if v := p.bienCucBo(e); v != nil && (laSliceChuoi(v.Type()) || laMangChuoi(v.Type())) {
+			kq := p.gap(v, dang, func(n nguon) ([][]string, bool) {
+				if n.loai != 'e' {
+					return nil, false
+				}
+				return p.gapSlice(n.e, dang)
+			})
+			return kq.chuoi, kq.ok
+		}
+	case *ast.CallExpr:
+		if fn, _ := hamDuocGoi(e, p.info); fn != nil && p.traVe[fn] != nil &&
+			laSliceChuoi(fn.Type().(*types.Signature).Results().At(0).Type()) {
+			kq := p.gap(fn, dang, nil)
+			return kq.chuoi, kq.ok
+		}
+	}
+	return nil, false
+}
+
+// gapBien: mọi giá trị có thể của biến cục bộ chuỗi v.
+func (p *phanTich) gapBien(v *types.Var, dang map[types.Object]bool) ([]string, bool) {
+	kq := p.gap(v, dang, func(n nguon) ([][]string, bool) {
+		switch n.loai {
+		case 'e':
+			vs, ok := p.gapChuoi(n.e, dang)
+			return motChuoi(vs), ok
+		case 'r': // for _, x := range <slice gập được>
+			ds, ok := p.gapSlice(n.e, dang)
+			var vs []string
+			for _, d := range ds {
+				vs = append(vs, d...)
+			}
+			return motChuoi(vs), ok
+		}
+		return nil, false
+	})
+	return phangChuoi(kq.chuoi), kq.ok
+}
+
+// gapHam: mọi giá trị có thể mà hàm fn (traVe) trả.
+func (p *phanTich) gapHam(fn *types.Func, dang map[types.Object]bool) ([]string, bool) {
+	kq := p.gap(fn, dang, nil)
+	return phangChuoi(kq.chuoi), kq.ok
+}
+
+// gap: gập biến (theo từng nguồn, qua motNguon) hay hàm (theo từng return),
+// có cache và chặn vòng. Biến chuỗi và hàm chuỗi trả mỗi giá trị như một
+// slice một phần tử.
+func (p *phanTich) gap(o types.Object, dang map[types.Object]bool, motNguon func(nguon) ([][]string, bool)) ketQuaGap {
+	if kq, co := p.daGap[o]; co {
+		return kq
+	}
+	if dang[o] {
+		return ketQuaGap{}
+	}
+	dang[o] = true
+	defer delete(dang, o)
+	var ra [][]string
+	ok := true
+	if fn, laHam := o.(*types.Func); laHam {
+		laSlice := laSliceChuoi(fn.Type().(*types.Signature).Results().At(0).Type())
+		for _, e := range p.traVe[fn] {
+			if e == nil {
+				ok = false
+				break
+			}
+			if laSlice {
+				ds, okE := p.gapSlice(e, dang)
+				ok = ok && okE
+				ra = append(ra, ds...)
+			} else {
+				vs, okE := p.gapChuoi(e, dang)
+				ok = ok && okE
+				ra = append(ra, motChuoi(vs)...)
+			}
+			if !ok {
+				break
+			}
+		}
+	} else {
+		coGiaTri := false
+		for _, n := range p.nguonBien[o.(*types.Var)] {
+			if n.loai == '0' {
+				continue // var x T: bỏ qua khi còn phép gán khác (xem dưới)
+			}
+			ds, okN := motNguon(n)
+			if !okN {
+				ok = false
+				break
+			}
+			ra, coGiaTri = append(ra, ds...), true
+		}
+		if ok && !coGiaTri {
+			ra = [][]string{{""}}
+			if laSliceChuoi(o.Type()) || laMangChuoi(o.Type()) {
+				ra = [][]string{{}}
+			}
+		}
+	}
+	ra = slices.CompactFunc(slices.SortedFunc(slices.Values(ra), slices.Compare), slices.Equal)
+	kq := ketQuaGap{chuoi: ra, ok: ok && len(ra) > 0 && len(ra) <= gioiHanGiaTri}
+	if !kq.ok {
+		kq.chuoi = nil
+	}
+	p.daGap[o] = kq
+	return kq
+}
+
+// gapIdentQuote: giá trị của pg.IdentQuote(…) khi mọi đối số (hay slice trải
+// vào) gập được.
+func (p *phanTich) gapIdentQuote(call *ast.CallExpr, dang map[types.Object]bool) ([]string, bool) {
+	var phan [][]string
+	if call.Ellipsis.IsValid() {
+		if len(call.Args) != 1 {
+			return nil, false
+		}
+		ds, ok := p.gapSlice(call.Args[0], dang)
+		if !ok {
+			return nil, false
+		}
+		phan = ds
+	} else {
+		phan = [][]string{{}}
+		for _, a := range call.Args {
+			vs, ok := p.gapChuoi(a, dang)
+			if !ok {
+				return nil, false
+			}
+			var moi [][]string
+			for _, d := range phan {
+				for _, v := range vs {
+					moi = append(moi, append(slices.Clone(d), v))
+				}
+			}
+			if len(moi) > gioiHanGiaTri {
+				return nil, false
+			}
+			phan = moi
+		}
+	}
+	var ra []string
+	for _, d := range phan {
+		q := make([]string, len(d))
+		for i, s := range d {
+			q[i] = quoteDinhDanh(s)
+		}
+		ra = append(ra, strings.Join(q, "."))
+	}
+	return gonGiaTri(ra)
+}
+
+// quoteDinhDanh quote một định danh như pgx.Identifier.Sanitize.
+func quoteDinhDanh(s string) string {
+	s = strings.ReplaceAll(s, string(rune(0)), "")
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
+
+// gonGiaTri: bỏ trùng, sắp xếp; quá gioiHanGiaTri ⇒ không gập được.
+func gonGiaTri(vs []string) ([]string, bool) {
+	vs = slices.Compact(slices.Sorted(slices.Values(vs)))
+	if len(vs) == 0 || len(vs) > gioiHanGiaTri {
+		return nil, false
+	}
+	return vs, true
+}
+
+func motChuoi(vs []string) [][]string {
+	ra := make([][]string, len(vs))
+	for i, v := range vs {
+		ra[i] = []string{v}
+	}
+	return ra
+}
+
+func phangChuoi(ds [][]string) []string {
+	var ra []string
+	for _, d := range ds {
+		ra = append(ra, d...)
+	}
+	return ra
+}
+
+// hangChuoi: mọi hằng chuỗi của file (biểu thức gập được lớn nhất, xem
+// giaTriHang: mỗi giá trị có thể là một HangSQL) ở chỗ DÙNG — bỏ đường dẫn
+// import, khối const (giá trị của hằng được tính ở mỗi chỗ dùng nó; tính cả
+// chỗ khai báo thì một tên bảng chỉ dùng làm đích ghi sẽ thành thêm một lần
+// "đọc"), vế trái của phép gán (trừ chỉ số: khoá map squirrel là chữ SQL) và
+// hằng ở vị trí bind (xemLoiGoi, xemLiteral: giá trị, không phải chữ SQL).
+// pg.IdentQuote không gập được hết (không trải x...) cho các đoạn đối số hằng
+// liền nhau, có dấu chấm ở phía còn đối số: IdentQuote("catalog",
 // "product_reviews", ten) ⇒ `"catalog"."product_reviews".` (bảng đọc được);
 // IdentQuote("catalog", t) ⇒ `"catalog".` — so-huu-dong đỏ vì tên bảng sau
 // schema không phải hằng (review cuối 1c.1 M2, helper nhận tên bảng qua tham
-// số).
+// số); đối số đã vào đoạn thì không lặp lại riêng.
 func (p *phanTich) hangChuoi(af *ast.File) []HangSQL {
 	var out []HangSQL
-	ast.Inspect(af, func(n ast.Node) bool {
+	them := func(n ast.Node, vs ...string) {
+		for _, v := range vs {
+			out = append(out, HangSQL{Dong: p.fset.Position(n.Pos()).Line, GiaTri: v})
+		}
+	}
+	var xem func(n ast.Node) bool
+	duyet := func(e ast.Expr) {
+		if e != nil {
+			ast.Inspect(e, xem)
+		}
+	}
+	xem = func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.ImportSpec:
 			return false
 		case *ast.GenDecl:
 			return n.Tok != token.CONST
+		case *ast.ValueSpec:
+			for _, v := range n.Values {
+				duyet(v)
+			}
+			return false
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok {
+					duyet(ix.Index)
+				}
+			}
+			for _, r := range n.Rhs {
+				duyet(r)
+			}
+			return false
 		}
 		e, ok := n.(ast.Expr)
 		if !ok {
 			return true
 		}
-		if s, ok := p.hangCua(e); ok {
-			out = append(out, HangSQL{Dong: p.fset.Position(e.Pos()).Line, GiaTri: s})
+		if id, ok := e.(*ast.Ident); ok && p.info.Defs[id] != nil {
 			return false
 		}
-		if call, ok := e.(*ast.CallExpr); ok && !call.Ellipsis.IsValid() {
-			if fn, _ := hamDuocGoi(call, p.info); fn != nil && p.laIdentQuote(fn) {
-				for _, s := range p.doanHangIdentQuote(call) {
-					out = append(out, HangSQL{Dong: p.fset.Position(call.Pos()).Line, GiaTri: s})
-				}
-			}
+		if vs, ok := p.giaTriHang(e); ok {
+			them(e, vs...)
+			return false
+		}
+		switch e := e.(type) {
+		case *ast.CallExpr:
+			return p.xemLoiGoi(e, them, duyet)
+		case *ast.CompositeLit:
+			return p.xemLiteral(e, duyet)
 		}
 		return true
-	})
+	}
+	ast.Inspect(af, xem)
 	return out
+}
+
+// xemLoiGoi (hangChuoi): pg.IdentQuote không gập được hết ⇒ đoạn hằng liền
+// nhau, rồi chỉ duyệt đối số không gập được; lời gọi squirrel hay sink ⇒ bỏ
+// hằng ở vị trí bind; chuyển kiểu literal map sang map squirrel ⇒ như literal
+// map squirrel. Trả true nếu hangChuoi tự duyệt tiếp các con.
+func (p *phanTich) xemLoiGoi(call *ast.CallExpr, them func(ast.Node, ...string), duyet func(ast.Expr)) bool {
+	if tv, ok := p.info.Types[call.Fun]; ok && tv.IsType() {
+		if len(call.Args) != 1 || !laMapSquirrel(tv.Type) {
+			return true
+		}
+		if lit, ok := ast.Unparen(call.Args[0]).(*ast.CompositeLit); ok {
+			p.xemMapLiteral(lit, duyet)
+			return false
+		}
+		return true
+	}
+	fn, lech := hamDuocGoi(call, p.info)
+	if fn == nil {
+		return true
+	}
+	if p.laIdentQuote(fn) && !call.Ellipsis.IsValid() {
+		them(call, p.doanHangIdentQuote(call)...)
+		for _, a := range call.Args {
+			if _, ok := p.giaTriHang(a); !ok {
+				duyet(a)
+			}
+		}
+		return false
+	}
+	var laBind func(j int) bool
+	if i, laSink := viTriSQLCuaSink(call, p.info); laSink {
+		laBind = func(j int) bool { return j != i }
+	} else if u, ok := p.khopQuaInterface(fn); ok && u.sinkIdx >= 0 {
+		laBind = func(j int) bool { return j != u.sinkIdx+lech }
+	} else {
+		g := fn
+		if !laSquirrel(fn) {
+			if u, ok := p.khopQuaInterface(fn); ok && u.squirrel {
+				g = u.fn
+			} else {
+				return true
+			}
+		}
+		sig := g.Type().(*types.Signature)
+		ps := sig.Params()
+		laBind = func(j int) bool {
+			k := j - lech
+			if k < 0 || ps.Len() == 0 {
+				return false
+			}
+			tham := ps.At(min(k, ps.Len()-1))
+			return laThamSoBind(tham.Name(), sig.Variadic() && k >= ps.Len()-1)
+		}
+	}
+	duyet(call.Fun)
+	for j, a := range call.Args {
+		if laBind(j) {
+			if _, ok := p.giaTriHang(a); ok {
+				continue // hằng ở vị trí bind: giá trị, không phải chữ SQL
+			}
+		}
+		duyet(a)
+	}
+	return false
+}
+
+// xemLiteral (hangChuoi): literal map squirrel ⇒ bỏ giá trị hằng (bind).
+func (p *phanTich) xemLiteral(lit *ast.CompositeLit, duyet func(ast.Expr)) bool {
+	if !laMapSquirrel(p.kieuLiteral(lit)) {
+		return true
+	}
+	p.xemMapLiteral(lit, duyet)
+	return false
+}
+
+// xemMapLiteral: khoá của literal map (squirrel) là chữ SQL; giá trị hằng là
+// giá trị bind, bỏ qua.
+func (p *phanTich) xemMapLiteral(lit *ast.CompositeLit, duyet func(ast.Expr)) {
+	for _, el := range lit.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			duyet(el)
+			continue
+		}
+		duyet(kv.Key)
+		if _, ok := p.giaTriHang(kv.Value); !ok {
+			duyet(kv.Value)
+		}
+	}
 }
 
 // doanHangIdentQuote: các đoạn đối số hằng liền nhau của pg.IdentQuote(…) có
@@ -1810,8 +2216,7 @@ func (p *phanTich) doanHangIdentQuote(call *ast.CallExpr) []string {
 			batDau = i + 1
 			continue
 		}
-		s = strings.ReplaceAll(s, string(rune(0)), "")
-		doan = append(doan, `"`+strings.ReplaceAll(s, `"`, `""`)+`"`)
+		doan = append(doan, quoteDinhDanh(s))
 	}
 	dong(len(call.Args))
 	return out
@@ -3225,22 +3630,36 @@ func P(ctx context.Context, c *pgx.Conn, pc *pgconn.PgConn, g giaoThuc, body []b
 }
 
 // TestHangSQL_GopVaDichGhi khoá dữ kiện của so-huu-dong (review cuối 1c.1
-// M1, M2): hằng ghép từ nhiều mảnh pg.IdentQuote bằng + được gộp thành một
-// HangSQL; pg.IdentQuote có đối số không phải hằng cho các đoạn hằng liền nhau,
-// có dấu chấm ở phía còn thiếu (`"catalog".` — so-huu-dong đỏ khi thiếu tên
-// bảng sau schema); đích ghi đổi qua DeleteBuilder.From, InsertBuilder.Into,
-// UpdateBuilder.Table là GoiGhi.
+// M1, M2; phá luật sau đợt sửa, góc 3): hằng ghép từ nhiều mảnh pg.IdentQuote
+// bằng + được gộp thành một HangSQL; pg.IdentQuote có đối số không phải hằng
+// cho các đoạn hằng liền nhau, có dấu chấm ở phía còn thiếu (`"catalog".` —
+// so-huu-dong đỏ khi thiếu tên bảng sau schema), và đối số hằng đã vào đoạn
+// thì không lặp lại riêng; biến cục bộ, hàm không export khai trong file và
+// slice trải vào pg.IdentQuote mà mọi nguồn là hằng được GẬP (mọi giá trị
+// có thể, += thì không); hằng ở vị trí bind của squirrel và sink (giá trị,
+// không phải chữ SQL) bị bỏ; đích ghi đổi qua DeleteBuilder.From,
+// InsertBuilder.Into, UpdateBuilder.Table là GoiGhi, tên bảng gập được.
 func TestHangSQL_GopVaDichGhi(t *testing.T) {
 	const rel = "internal/x/store_dynamic.go"
 	nguon := `package x
 
 import (
+	"context"
+
 	sq "github.com/Masterminds/squirrel"
 
 	"m/internal/platform/pg"
 )
 
-func F(t, c string) {
+type db interface {
+	Query(ctx context.Context, sql string, args ...any) error
+}
+
+func schemaKho() string { return "catalog" } // H
+
+func bangKho() string { return "inventories" } // I
+
+func F(ctx context.Context, d db, t, c string, n int) {
 	_ = sq.Select("1").From(pg.IdentQuote("catalog") + "." + pg.IdentQuote("inventories")) // A
 	_ = pg.IdentQuote("catalog", "product_reviews", c) // B
 	_ = pg.IdentQuote("catalog", t) // C
@@ -3248,6 +3667,28 @@ func F(t, c string) {
 	_ = sq.Delete(pg.IdentQuote("catalog", "product_reviews")).From(pg.IdentQuote("catalog", "product_skus")) // E
 	_ = sq.InsertBuilder{}.Into(pg.IdentQuote("catalog", "product_skus")) // F
 	_ = sq.Update("catalog.products").Table("catalog.inventories") // G
+	sc, bg := pg.IdentQuote("catalog"), pg.IdentQuote("inventories") // J
+	_ = sq.Select("1").From(sc + "." + bg) // K
+	phan := []string{"catalog", "inventories"} // L
+	_ = pg.IdentQuote(phan...) // M
+	xoa, tu := "DELETE", " FROM " // N
+	_ = sq.Expr(xoa+tu+sc+"."+bg+" WHERE id = ?", c) // O
+	_ = pg.IdentQuote(schemaKho(), bangKho()) // P
+	a, b := "cata", "log" // Q
+	_ = pg.IdentQuote(a+b, "products") // R
+	huong := " DESC" // S
+	if n > 0 {
+		huong = " ASC" // T
+	}
+	_ = sq.Select("1").OrderBy(pg.IdentQuote(c) + huong) // U
+	s := "SELECT 1" // V
+	s += " FROM catalog.products" // W
+	_ = sq.Expr(s) // X
+	_ = sq.Expr("status = ?", "DELETE") // Y
+	_ = sq.Eq{"kind": "catalog.inventories"} // Z
+	_ = d.Query(ctx, "SELECT 2", "catalog") // Z2
+	dich := pg.IdentQuote("catalog", "product_skus") // Z3
+	_ = sq.Delete(dich) // Z4
 }
 `
 	dong := func(nhan string) string {
@@ -3271,17 +3712,35 @@ func F(t, c string) {
 	slices.Sort(ghi)
 	muonHang := []string{
 		dong("A") + " 1", dong("A") + ` "catalog"."inventories"`,
-		dong("B") + ` "catalog"."product_reviews".`, dong("B") + " catalog", dong("B") + " product_reviews",
-		dong("C") + ` "catalog".`, dong("C") + " catalog",
-		dong("D") + ` ."inventories"`, dong("D") + " inventories",
+		dong("B") + ` "catalog"."product_reviews".`,
+		dong("C") + ` "catalog".`,
+		dong("D") + ` ."inventories"`,
 		dong("E") + ` "catalog"."product_reviews"`, dong("E") + ` "catalog"."product_skus"`,
 		dong("F") + ` "catalog"."product_skus"`,
 		dong("G") + " catalog.inventories", dong("G") + " catalog.products",
+		dong("H") + " catalog", dong("I") + " inventories",
+		dong("J") + ` "catalog"`, dong("J") + ` "inventories"`,
+		dong("K") + " 1", dong("K") + ` "catalog"."inventories"`,
+		dong("L") + " catalog", dong("L") + " inventories",
+		dong("M") + ` "catalog"."inventories"`,
+		dong("N") + " DELETE", dong("N") + "  FROM ",
+		dong("O") + ` DELETE FROM "catalog"."inventories" WHERE id = ?`,
+		dong("P") + ` "catalog"."inventories"`,
+		dong("Q") + " cata", dong("Q") + " log",
+		dong("R") + ` "catalog"."products"`,
+		dong("S") + "  DESC", dong("T") + "  ASC",
+		dong("U") + " 1", dong("U") + "  ASC", dong("U") + "  DESC",
+		dong("V") + " SELECT 1", dong("W") + "  FROM catalog.products",
+		dong("Y") + " status = ?",
+		dong("Z") + " kind",
+		dong("Z2") + " SELECT 2",
+		dong("Z3") + ` "catalog"."product_skus"`, dong("Z4") + ` "catalog"."product_skus"`,
 	}
 	muonGhi := []string{
 		dong("E") + ` Delete "catalog"."product_reviews"`, dong("E") + ` DeleteBuilder.From "catalog"."product_skus"`,
 		dong("F") + ` InsertBuilder.Into "catalog"."product_skus"`,
 		dong("G") + " Update catalog.products", dong("G") + " UpdateBuilder.Table catalog.inventories",
+		dong("Z4") + ` Delete "catalog"."product_skus"`,
 	}
 	slices.Sort(muonHang)
 	slices.Sort(muonGhi)
@@ -4326,13 +4785,14 @@ func (s *storeDong) chayK(ctx context.Context, id string) error {
 
 // Đối chứng C3: cùng hai hàm khai TRONG store_dynamic.go — L6-sql xanh, và
 // so-huu-dong thấy hằng trong return: đọc bảng module không được đọc, xoá bảng
-// module không được ghi.
+// module không được ghi. Chỗ gọi hàm được gập (giá trị return là hằng) nên câu
+// xoá bị báo cả ở chỗ gọi; lần đọc chỉ báo ở dòng đọc đầu tiên.
 func bangKhacDong() string { return ‵"catalog"."categories"‵ } // ĐỎ(so-huu-dong)
 
 func cauGhiKhacDong() string { return "DELETE FROM catalog.products WHERE id = ?" } // ĐỎ(so-huu-dong)
 
 func (s *storeDong) chayKDong(ctx context.Context, id string) error {
-	sql, args, err := sq.Select(cot("id")).From(bangKhacDong()).Suffix(cauGhiKhacDong(), id).PlaceholderFormat(sq.Dollar).ToSql()
+	sql, args, err := sq.Select(cot("id")).From(bangKhacDong()).Suffix(cauGhiKhacDong(), id).PlaceholderFormat(sq.Dollar).ToSql() // ĐỎ(so-huu-dong)
 	if err != nil {
 		return err
 	}
@@ -4440,12 +4900,14 @@ func (s *storeDong) chayM6(ctx context.Context) error {
 }
 
 // M2, helper nhận tên bảng qua tham số (như cot() của review) và tên bảng
-// ghép chuỗi lúc chạy sau "catalog.".
+// ghép chuỗi lúc chạy sau "catalog.". Từ đợt phá luật: tên bảng đứng riêng
+// (hằng "shops", đối số "inventories") cũng đỏ; t là biến cục bộ toàn hằng nên
+// "… catalog." + t được gập thành catalog.shops (đọc chéo thiếu comment).
 func bangCua(t string) string { return pg.IdentQuote(schemaReview, t) } // ĐỎ(so-huu-dong)
 
 func (s *storeDong) chayBangCua(ctx context.Context) error {
-	t := "shops"
-	sql, args, err := sq.Select("1").From(bangCua("inventories")).
+	t := "shops" // ĐỎ(so-huu-dong)
+	sql, args, err := sq.Select("1").From(bangCua("inventories")). // ĐỎ(so-huu-dong)
 		Where(sq.Expr("EXISTS (SELECT 1 FROM catalog." + t + ")")). // ĐỎ(so-huu-dong)
 		PlaceholderFormat(sq.Dollar).ToSql()
 	if err != nil {
@@ -5071,4 +5533,89 @@ func (s *storeDong) xoaDung(ctx context.Context, id string) error {
 }
 `}))
 	})
+	// Góc 3, so-huu-dong: tên bảng ghép từ mảnh pg.IdentQuote/hằng qua biến
+	// cục bộ, slice trải hay hàm không export — không mảnh nào là
+	// <schema>.<bảng>, không mảnh nào kết thúc bằng <schema>. hay bắt đầu bằng
+	// .<bảng>. Nay: mảnh gập được thì gập (thấy đúng bảng, đúng câu ghi); mảnh
+	// là tên schema đứng cuối hay tên bảng đứng riêng thì đỏ. Mỗi đột biến một
+	// module: so-huu-dong báo lần ĐỌC một bảng ở dòng đọc đầu tiên của file.
+	for _, ca := range []struct{ ten, ma string }{
+		{"iq-trai", `
+// iq-trai: đọc bảng tồn kho, tên bảng là slice hằng trải vào IdentQuote.
+func cauTonKho(id string) sq.SelectBuilder {
+	phan := []string{"catalog", "inventories"} // ĐỎ(so-huu-dong×2)
+	return sq.Select("1").From(pg.IdentQuote(phan...)).Where("product_id = ?", id) // ĐỎ(so-huu-dong)
+}
+`},
+		{"iq-bien", `
+func cauTonKho(id string) sq.SelectBuilder {
+	sc, bg := pg.IdentQuote("catalog"), pg.IdentQuote("inventories") // ĐỎ(so-huu-dong×2)
+	return sq.Select("1").From(sc + "." + bg).Where("product_id = ?", id) // ĐỎ(so-huu-dong)
+}
+`},
+		{"iq-xoa-tach", `
+// xoaTonKho: DELETE bảng của module khác; từ khoá và tên bảng tách mảnh.
+func (s *storeDong) xoaTonKho(ctx context.Context, id string) error {
+	sc, bg := pg.IdentQuote("catalog"), pg.IdentQuote("inventories") // ĐỎ(so-huu-dong×2)
+	xoa, tu := "DELETE", " FROM "
+	sql, args, err := sq.Expr(xoa+tu+sc+"."+bg+" WHERE product_id = ?", id).ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, sql, args...)
+	return err
+}
+`},
+		{"doi-chung", `
+// iq-ctl, iq-xoa-ctl: đối chứng của tác tử, đỏ từ trước.
+func cauTonKho(id string) sq.SelectBuilder {
+	return sq.Select("1").From(pg.IdentQuote("catalog", "inventories")).Where("product_id = ?", id) // ĐỎ(so-huu-dong)
+}
+
+func (s *storeDong) xoaTonKho(ctx context.Context, id string) error {
+	sql, args, err := sq.Expr("DELETE FROM "+pg.IdentQuote("catalog", "inventories")+" WHERE product_id = ?", id).ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, sql, args...)
+	return err
+}
+`},
+		{"bien-the", `
+// Tách giữa tên (chữ): gập qua biến cục bộ.
+func cauDanhMuc(id string) sq.SelectBuilder {
+	a, b := "cata", "log"
+	c := "categ"
+	d := c + "ories" // ĐỎ(so-huu-dong)
+	return sq.Select("1").From(pg.IdentQuote(a+b, d)).Where("id = ?", id) // ĐỎ(so-huu-dong)
+}
+
+// Hàm không export trả mảnh: gập ở chỗ gọi.
+func schemaNguoiDung() string { return "iam" } // ĐỎ(so-huu-dong)
+
+func cauNguoiDung(id string) sq.SelectBuilder {
+	return sq.Select("1").From(pg.IdentQuote(schemaNguoiDung(), "users")).Where("id = ?", id) // ĐỎ(so-huu-dong)
+}
+
+// Ghi phần tử: không gập được, mảnh rời đỏ.
+func cauMaGiam(id string) sq.SelectBuilder {
+	phan := []string{"marketing", "campaigns"} // ĐỎ(so-huu-dong×2)
+	phan[1] = "coupons" // ĐỎ(so-huu-dong)
+	return sq.Select("1").From(pg.IdentQuote(phan...)).Where("id = ?", id)
+}
+
+// Cách viết đúng (xanh): bảng của module bằng một hằng đủ schema, kể cả qua
+// biến cục bộ; giá trị bind trùng tên schema/bảng không phải chữ SQL.
+func cauDung(id string) sq.SelectBuilder {
+	bang := pg.IdentQuote(schemaReview, tenBangReview)
+	return sq.Select("1").From(bang).Where(sq.Expr(cot("id")+" = ?::text::uuid", id)).
+		Where(sq.Eq{cot("comment"): "catalog"}).Where("? <> ''", "inventories")
+}
+`},
+	} {
+		t.Run("tenBangTachManh-"+ca.ten, func(t *testing.T) {
+			t.Parallel()
+			kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": nguonReviewDongThat + ca.ma}))
+		})
+	}
 }
