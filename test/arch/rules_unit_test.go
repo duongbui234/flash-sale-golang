@@ -448,8 +448,8 @@ var cacCaLuat = []caLuat{
 	// nhưng luật không tin dữ liệu).
 	{ten: "L6-sql dung squirrel ngoai store_dynamic.go khong import",
 		sua: themSQL("internal/catalog/review/zz_muta.go",
-			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: `cauDanhSach(…).OrderBy(sortTuRequest + " DESC")`, XuatXu: XuatXuKhac}),
-		muon: []string{LuatSQL}, chua: "internal/catalog/review/zz_muta.go: dòng 6: SelectBuilder.OrderBy nhận cauDanhSach(…).OrderBy(sortTuRequest + \" DESC\") — squirrel chỉ được DÙNG trong store_dynamic.go"},
+			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: `….OrderBy(sortTuRequest + " DESC")`, XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/catalog/review/zz_muta.go: dòng 6: SelectBuilder.OrderBy nhận ….OrderBy(sortTuRequest + \" DESC\") — squirrel chỉ được DÙNG trong store_dynamic.go"},
 	{ten: "L6-sql dung squirrel ngoai store_dynamic.go moi cho mot vi pham",
 		sua: themSQL("internal/catalog/review/store_lo.go",
 			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.Where", Ma: "b.Where(x)", XuatXu: XuatXuKhac},
@@ -464,6 +464,26 @@ var cacCaLuat = []caLuat{
 				ChoSQL{Dong: 29, Loai: LoaiSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: "x", XuatXu: XuatXuKhac},
 				ChoSQL{Dong: 33, Loai: LoaiLimit, Nhan: "SelectBuilder.Limit", Ma: "20", XuatXu: XuatXuKhac})),
 		muon: []string{LuatSquirrel, LuatSQL, LuatSQL}},
+	// Kiểu tự viết cài interface chèn chữ SQL của squirrel (Sqlizer,
+	// PlaceholderFormat): đỏ ở MỌI file xét SQL, trong hay ngoài
+	// store_dynamic.go (review cuối 1c.1 C2=C6). squirrel chèn nguyên văn chữ
+	// SQL mà ToSql() trả — kể cả ở vị trí bind (Expr, Set, Values) và phần tử
+	// And/Or — nên mọi Sqlizer phải do chính squirrel dựng.
+	{ten: "L6-sql kieu tu cai Sqlizer o file thuong",
+		sua: themSQL("internal/catalog/review/tho.go",
+			ChoSQL{Dong: 5, Loai: LoaiTuCai, Nhan: "squirrel.Sqlizer", Ma: "type tho (method ToSql)", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/catalog/review/tho.go: dòng 5: type tho (method ToSql) tự cài squirrel.Sqlizer"},
+	{ten: "L6-sql kieu tu cai PlaceholderFormat trong store_dynamic.go",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 9, Loai: LoaiTuCai, Nhan: "squirrel.PlaceholderFormat", Ma: "type dinhDang (method ReplacePlaceholders)", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "type dinhDang (method ReplacePlaceholders) tự cài squirrel.PlaceholderFormat"},
+	{ten: "L6-sql kieu tu cai o cmd",
+		sua: themSQL("cmd/api/x.go",
+			ChoSQL{Dong: 3, Loai: LoaiTuCai, Nhan: "squirrel.Sqlizer", Ma: "type t (method ToSql)", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}},
+	{ten: "hop le: kieu tu cai trong file _test.go",
+		sua: themSQL("internal/catalog/review/tho_test.go",
+			ChoSQL{Dong: 3, Loai: LoaiTuCai, Nhan: "squirrel.Sqlizer", Ma: "type tho (method ToSql)", XuatXu: XuatXuKhac})},
 	// Thư viện bên trong của squirrel: builder.Set/Append ghi thẳng field của
 	// builder (Limit, GroupBys, Options là chuỗi in nguyên văn) — lách mọi vị
 	// trí chữ. Cấm import ở MỌI file, kể cả store_dynamic.go.
