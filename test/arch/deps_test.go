@@ -107,6 +107,45 @@ func TestKienTruc_RepoThat(t *testing.T) {
 		t.Errorf("go/types chỉ thấy %d sink DB, muốn ≥ %d — luật L6-sql đang mù", soSink, soSinkToiThieu)
 	}
 	t.Logf("L6-sql: go/types thấy %d sink DB", soSink)
+	kiemStoreDynamic(t, r)
+	// so-huu-dong (ownership_test.go) chạy trên dữ kiện go/types của CHÍNH lượt
+	// nạp này, cùng db/schema.sql và db/ownership.yaml thật.
+	s, f, _ := napThat(t)
+	loi, _ := kiemSoHuuDong(s, f, r.Files)
+	baoLoi(t, "so-huu-dong", loi)
+}
+
+// soStoreDynamicToiThieu: số file store_dynamic.go (không _test.go, dưới
+// internal/) mà repo thật PHẢI có. Lúc viết luật (Task 2 plan 1c.1) là 0: phần
+// văn phạm của L6-sql và luật so-huu-dong mới chỉ được chứng minh trên đĩa
+// (TestNapRepo_StoreDynamicTrenDia). Task 4 thêm
+// internal/platform/pagination/store_dynamic.go ⇒ bước gộp đặt 1; Task 8 thêm
+// internal/catalog/review/store_dynamic.go ⇒ đặt 2. Con số chỉ được TĂNG.
+const soStoreDynamicToiThieu = 0
+
+// kiemStoreDynamic: chốt không xanh rỗng cho phần store_dynamic.go của L6-sql
+// và so-huu-dong trên repo thật — đủ số file, và go/types thật sự thấy chữ
+// SQL đi vào squirrel (≥ 1 ChoSQL loại squirrel) cùng hằng chuỗi (≥ 1 HangSQL)
+// ở TỪNG file. Thiếu = loader mù ở file đó.
+func kiemStoreDynamic(t *testing.T, r Repo) {
+	t.Helper()
+	so := 0
+	for _, f := range r.Files {
+		if path.Base(f.Rel) != fileDynamic || !laFileXetSQL(f.Rel) {
+			continue
+		}
+		so++
+		if !slices.ContainsFunc(f.SQL, func(s ChoSQL) bool { return s.Loai == LoaiSquirrel }) {
+			t.Errorf("%s: go/types không thấy chữ SQL nào đi vào squirrel — L6-sql mù ở file này", f.Rel)
+		}
+		if len(f.HangSQL) == 0 {
+			t.Errorf("%s: go/types không thấy hằng chuỗi nào — so-huu-dong mù ở file này", f.Rel)
+		}
+	}
+	if so < soStoreDynamicToiThieu {
+		t.Errorf("thấy %d file %s, muốn ≥ %d — lượt quét hay go/types hỏng", so, fileDynamic, soStoreDynamicToiThieu)
+	}
+	t.Logf("L6-sql, so-huu-dong: %d file %s", so, fileDynamic)
 }
 
 // kiemKhongRong chặn kiểu hỏng nguy hiểm nhất của một test kiến trúc: xanh vì
@@ -501,7 +540,8 @@ func goListDeps(goc string, export bool, dich ...string) ([]goListDep, error) {
 
 // napKieu type-check (go/types) mọi package có file không _test.go dưới
 // internal/ hoặc cmd/ (bỏ file bị build tag loại), rồi ghi tại chỗ vào files:
-// File.DungKieu cho handler*.go (L5-kieu) và File.SQL cho mọi file (L6-sql).
+// File.DungKieu cho handler*.go (L5-kieu), File.SQL cho mọi file (L6-sql),
+// File.HangSQL/GoiGhi/CrossRead cho store_dynamic.go (so-huu-dong).
 //
 // Import của package lấy từ EXPORT DATA mà `go list -export` để trong build
 // cache (importer "gc"), không từ mã nguồn. Importer "source" type-check lại
@@ -566,7 +606,8 @@ func napKieu(goc, module string, files []File) ([]string, error) {
 		rel, _ := relTrongModule(module, d.ImportPath)
 		asts := map[string]*ast.File{}
 		for _, ten := range d.GoFiles {
-			af, err := parser.ParseFile(fset, filepath.Join(d.Dir, ten), nil, parser.SkipObjectResolution)
+			// ParseComments: luật so-huu-dong đọc comment `// cross-read:` đầu file.
+			af, err := parser.ParseFile(fset, filepath.Join(d.Dir, ten), nil, parser.ParseComments|parser.SkipObjectResolution)
 			if err != nil {
 				return nil, err
 			}
@@ -580,8 +621,9 @@ func napKieu(goc, module string, files []File) ([]string, error) {
 		for f, du := range dungKieuCuaPkg(fset, d.ImportPath, asts, info) {
 			files[chiSo[f]].DungKieu = du
 		}
-		for f, s := range choSQLCuaPkg(fset, asts, info) {
-			files[chiSo[f]].SQL = s
+		for f, s := range choSQLCuaPkg(fset, module, asts, info) {
+			fi := &files[chiSo[f]]
+			fi.SQL, fi.HangSQL, fi.GoiGhi, fi.CrossRead = s.SQL, s.HangSQL, s.GoiGhi, s.CrossRead
 		}
 	}
 	return loi, nil
@@ -598,6 +640,7 @@ func kiemKieuPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.Fil
 		Types:      map[ast.Expr]types.TypeAndValue{},
 		Uses:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Defs:       map[*ast.Ident]types.Object{},
 	}
 	if _, err := (&types.Config{Importer: imp}).Check(duongPkg, fset, asts, info); err != nil {
 		return nil, err

@@ -32,8 +32,11 @@ import (
 //	              go/types (File.DungKieu), ADR-004 §8.1.
 //	L6-squirrel   squirrel chỉ được import trong store_dynamic.go.
 //	L6-sql        file không _test.go dưới internal/, cmd/: đối số chữ SQL của
-//	              mọi sink DB là hằng biên dịch — theo go/types (File.SQL),
-//	              spec SP1 §12.2.
+//	              mọi sink DB là hằng biên dịch; trong store_dynamic.go thì là
+//	              hằng hoặc kết quả ToSql() của squirrel, và chữ SQL truyền cho
+//	              squirrel theo văn phạm xuất xứ — theo go/types (File.SQL),
+//	              spec SP1 §12.2. Luật so-huu-dong của SQL động ở
+//	              ownership_test.go.
 //	platformdb    chỉ platform/** và health import internal/platform/platformdb.
 //	mirror        chỉ mirrorDuocImport import internal/platform/mirror (spec
 //	              SP1 §4.3).
@@ -69,9 +72,31 @@ type File struct {
 	// go/types (deps_test.go, napKieu). Luật L5-kieu đọc trường này.
 	DungKieu []DungKieu
 	// SQL: chỉ có ở file không _test.go dưới internal/, cmd/ — mọi lời gọi
-	// sink DB kèm xuất xứ của chữ SQL, theo go/types (sql_test.go,
-	// choSQLCuaPkg). Luật L6-sql đọc trường này.
+	// sink DB và mọi chỗ chữ SQL đi vào squirrel, kèm xuất xứ, theo go/types
+	// (sql_test.go, choSQLCuaPkg). Luật L6-sql đọc trường này.
 	SQL []ChoSQL
+	// HangSQL, GoiGhi, CrossRead: chỉ có ở store_dynamic.go (sql_test.go,
+	// choSQLCuaPkg). Luật so-huu-dong (ownership_test.go) đọc các trường này.
+	HangSQL   []HangSQL
+	GoiGhi    []GoiGhi
+	CrossRead []string // phần sau "cross-read:" của từng dòng comment // đứng trước mệnh đề package
+}
+
+// HangSQL là một hằng chuỗi của store_dynamic.go ở dòng Dong: biểu thức hằng
+// lớn nhất (go/types đã fold: const, phép + của hằng), hoặc pg.IdentQuote(…)
+// mà mọi đối số là hằng — GiaTri là chuỗi IdentQuote sẽ trả.
+type HangSQL struct {
+	Dong   int
+	GiaTri string
+}
+
+// GoiGhi là lời gọi hàm dựng câu GHI của squirrel (Insert, Update, Delete,
+// Replace) ở dòng Dong. Bang là giá trị hằng của đối số đầu (tên bảng), ""
+// nếu không phải hằng.
+type GoiGhi struct {
+	Dong int
+	Ham  string
+	Bang string
 }
 
 // DungKieu: dòng Dong của file dùng object hoặc kiểu thuộc package Pkg,
@@ -85,26 +110,40 @@ type DungKieu struct {
 	Pkg  string // import path của package chứa object/kiểu, vd "github.com/jackc/pgx/v5/pgxpool"
 }
 
-// ChoSQL là một lời gọi SINK DB — hàm nhận chữ SQL rồi gửi cho Postgres — ở
-// dòng Dong, kèm XUẤT XỨ của đối số chữ SQL (sql_test.go, choSQLCuaPkg).
+// ChoSQL là một chỗ chữ SQL đi vào DB hay vào squirrel, ở dòng Dong, kèm XUẤT
+// XỨ của chữ đó (sql_test.go, choSQLCuaPkg). Ba loại:
 //
-// Sink = hàm hay method của github.com/jackc/pgx… và database/sql có tham số
-// string tên sql/query (Query, QueryRow, Exec, Prepare, Batch.Queue,
-// PgConn.ExecParams…), cộng MỌI method Exec|Query|QueryRow có chữ ký
-// (context.Context, string, ...any) bất kể package — bắt cả DBTX của sqlc và
-// interface bọc viết tay.
+//   - LoaiSink: đối số chữ SQL của một SINK DB. Sink = hàm hay method của
+//     github.com/jackc/pgx… và database/sql có tham số string tên sql/query
+//     (Query, QueryRow, Exec, Prepare, Batch.Queue, PgConn.ExecParams…), cộng
+//     MỌI method Exec|Query|QueryRow có chữ ký (context.Context, string,
+//     ...any) bất kể package — bắt cả DBTX của sqlc và interface bọc viết tay.
+//   - LoaiSquirrel: "vị trí chữ" của squirrel — mọi đối số kiểu string,
+//     []string (…) hay any mang string truyền cho hàm/method của squirrel, trừ
+//     tham số bind (variadic tên args/values, tham số tên value); cộng khoá
+//     của map squirrel (sq.Eq{…}, sq.Lt{…}…, x[k] = v) và map thường truyền
+//     thẳng cho squirrel.
+//   - LoaiLimit: .Limit()/.Offset() của squirrel — in số vào chữ SQL.
 type ChoSQL struct {
 	Dong   int
-	Loai   string // LoaiSink
-	Nhan   string // hàm nhận chữ SQL, vd "pool.QueryRow", "q.db.Query"
+	Loai   string // LoaiSink | LoaiSquirrel | LoaiLimit
+	Nhan   string // hàm nhận chữ SQL, vd "pool.QueryRow", "SelectBuilder.OrderBy"
 	Ma     string // biểu thức chữ SQL (rút gọn), vd "q", `fmt.Sprintf("… %s", x)`
-	XuatXu string // XuatXuHang | XuatXuKhac
+	XuatXu string // XuatXuHang | XuatXuToSql | XuatXuVanPham | XuatXuKhac
 }
 
 const (
-	LoaiSink   = "sink" // đối số chữ SQL của một sink DB
-	XuatXuHang = "hang" // hằng biên dịch: go/types biết giá trị (Types[e].Value)
-	XuatXuKhac = "khac" // mọi thứ còn lại: biến, tham số, Sprintf, ghép với biến…
+	LoaiSink     = "sink"     // đối số chữ SQL của một sink DB
+	LoaiSquirrel = "squirrel" // chữ SQL truyền cho squirrel
+	LoaiLimit    = "limit"    // .Limit()/.Offset() của squirrel
+
+	XuatXuHang  = "hang"  // hằng biên dịch: go/types biết giá trị (Types[e].Value)
+	XuatXuToSql = "tosql" // biến cục bộ mà mọi phép gán là kết quả thứ nhất của ToSql() của squirrel
+	// XuatXuVanPham: đúng văn phạm xuất xứ (sql_test.go, phanTich.laChu) — hằng,
+	// pg.IdentQuote(…), phép + của chúng, biến cục bộ mà mọi phép gán đều như
+	// vậy, hàm không export cùng package trả chữ như vậy.
+	XuatXuVanPham = "vanpham"
+	XuatXuKhac    = "khac" // mọi thứ còn lại: tham số, field, biến package, Sprintf…
 )
 
 // Repo là toàn bộ dữ liệu đầu vào của luật.
@@ -624,24 +663,49 @@ func laFileXetSQL(rel string) bool {
 	return duoiMot(rel, []string{relInternal, relCmd}) && !strings.HasSuffix(rel, "_test.go")
 }
 
-// luatSQL (spec SP1 §12.2, ADR-004 §5 luật 6): đối số chữ SQL của mọi sink DB
-// phải là hằng biên dịch. Kiểm TẠI SINK, không lần theo luồng Sprintf → Exec:
-// chặt hơn, và không cần SSA. Code sqlc sinh (`const x = …; q.db.Query(ctx,
-// x, …)`) và câu viết tay bằng chuỗi hằng đều qua. Một vi phạm cho mỗi lời gọi.
+// luatSQL (spec SP1 §12.2, ADR-004 §5 luật 6). Kiểm TẠI SINK, không lần theo
+// luồng Sprintf → Exec: chặt hơn, và không cần SSA. Một vi phạm cho mỗi chỗ.
+//
+//   - Ngoài store_dynamic.go: đối số chữ SQL của sink DB là hằng biên dịch.
+//     Code sqlc sinh (`const x = …; q.db.Query(ctx, x, …)`) và câu viết tay
+//     bằng chuỗi hằng đều qua.
+//   - Trong store_dynamic.go: đối số của sink là hằng, hoặc kết quả thứ nhất
+//     của ToSql() của squirrel gán trong cùng hàm; chữ SQL truyền cho squirrel
+//     đúng văn phạm xuất xứ; không .Limit()/.Offset().
+//
+// Chỗ chữ SQL đi vào squirrel ở file khác store_dynamic.go không xét ở đây:
+// L6-squirrel đã báo chính việc import.
 func (c *chiMuc) luatSQL() []ViPham {
 	var vs []ViPham
+	bao := func(f File, s ChoSQL, lyDo string) {
+		vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s nhận %s — %s", s.Dong, s.Nhan, s.Ma, lyDo)})
+	}
 	for _, f := range c.r.Files {
 		if !laFileXetSQL(f.Rel) {
 			continue
 		}
+		laDong := path.Base(f.Rel) == fileDynamic
 		for _, s := range f.SQL {
-			if s.XuatXu == XuatXuHang {
-				continue
+			switch {
+			case s.Loai == LoaiSink && s.XuatXu == XuatXuHang:
+			case s.Loai == LoaiSink && laDong && s.XuatXu == XuatXuToSql:
+			case s.Loai == LoaiSink && laDong:
+				bao(f, s, "trong "+fileDynamic+", đối số chữ SQL của sink DB là hằng, hoặc kết quả thứ nhất của "+
+					"ToSql() của squirrel gán trong cùng hàm (spec SP1 §12.2)")
+			case s.Loai == LoaiSink:
+				bao(f, s, "chữ SQL của sink DB phải là hằng biên dịch: giá trị đi bằng tham số bind, "+
+					"định danh động chỉ dựng trong "+fileDynamic+" qua pg.IdentQuote (spec SP1 §12.2, ADR-004 §5 luật 6)")
+			case !laDong:
+				// chữ SQL vào squirrel ngoài store_dynamic.go: L6-squirrel đã báo import
+			case s.Loai == LoaiLimit:
+				bao(f, s, ".Limit()/.Offset() của squirrel in số vào chữ SQL (mỗi giá trị một câu trong cache mô tả "+
+					"câu lệnh của pgx) — dùng Suffix(\"LIMIT ? OFFSET ?\", n, off) (spec SP1 §12.2)")
+			case s.XuatXu == XuatXuHang, s.XuatXu == XuatXuVanPham:
+			default:
+				bao(f, s, "chữ SQL truyền cho squirrel chỉ ghép từ hằng, pg.IdentQuote(…), phép + của chúng, biến cục "+
+					"bộ mà mọi phép gán đều như vậy, và hàm không export cùng package trả chữ như vậy; giá trị đi "+
+					"bằng tham số bind (spec SP1 §12.2)")
 			}
-			vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf(
-				"dòng %d: %s nhận %s — chữ SQL của sink DB phải là hằng biên dịch: giá trị đi bằng tham số bind, "+
-					"định danh động chỉ dựng trong %s qua pg.IdentQuote (spec SP1 §12.2, ADR-004 §5 luật 6)",
-				s.Dong, s.Nhan, s.Ma, fileDynamic)})
 		}
 	}
 	return vs
