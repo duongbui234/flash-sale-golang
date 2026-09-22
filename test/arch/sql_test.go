@@ -1242,33 +1242,45 @@ func (p *phanTich) khoaCua(lit *ast.CompositeLit, nhan string) []ChoSQL {
 	return out
 }
 
-// goiGhi: lời gọi Insert/Update/Delete/Replace của squirrel (hàm của package
-// hay method của StatementBuilderType).
+// goiGhi: lời gọi đặt BẢNG ĐÍCH của câu ghi squirrel — Insert/Update/Delete/
+// Replace (hàm của package hay method của StatementBuilderType), và đổi đích
+// trên builder (review cuối 1c.1 M1): DeleteBuilder.From, InsertBuilder.Into,
+// UpdateBuilder.Table — kể cả trên builder rỗng sq.InsertBuilder{}.
 func (p *phanTich) goiGhi(call *ast.CallExpr) (GoiGhi, bool) {
 	fn, lech := hamDuocGoi(call, p.info)
 	if fn == nil || !laSquirrel(fn) {
 		return GoiGhi{}, false
 	}
-	switch fn.Name() {
-	case "Insert", "Update", "Delete", "Replace":
+	ham := fn.Name()
+	switch ten := tenHamSquirrel(fn); {
+	case ten == "DeleteBuilder.From", ten == "InsertBuilder.Into", ten == "UpdateBuilder.Table":
+		ham = ten
+	case ham == "Insert", ham == "Update", ham == "Delete", ham == "Replace":
 	default:
 		return GoiGhi{}, false
 	}
-	g := GoiGhi{Dong: p.dongGoi(call), Ham: fn.Name()}
+	g := GoiGhi{Dong: p.dongGoi(call), Ham: ham}
 	if lech < len(call.Args) {
 		g.Bang, _ = p.hangCua(call.Args[lech])
 	}
 	return g, true
 }
 
-// hangCua: giá trị hằng chuỗi của e — hằng biên dịch, hoặc pg.IdentQuote(…)
-// mà mọi đối số là hằng chuỗi (tính như pgx.Identifier.Sanitize).
+// hangCua: giá trị hằng chuỗi của e — hằng biên dịch, pg.IdentQuote(…) mà
+// mọi đối số là hằng chuỗi (tính như pgx.Identifier.Sanitize), hay phép + của
+// chúng (pg.IdentQuote("catalog") + "." + pg.IdentQuote("inventories"),
+// review cuối 1c.1 M2).
 func (p *phanTich) hangCua(e ast.Expr) (string, bool) {
 	if tv, ok := p.info.Types[e]; ok && tv.Value != nil {
 		if tv.Value.Kind() != constant.String {
 			return "", false
 		}
 		return constant.StringVal(tv.Value), true
+	}
+	if b, ok := ast.Unparen(e).(*ast.BinaryExpr); ok && b.Op == token.ADD {
+		x, okX := p.hangCua(b.X)
+		y, okY := p.hangCua(b.Y)
+		return x + y, okX && okY
 	}
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || call.Ellipsis.IsValid() {
@@ -1289,10 +1301,16 @@ func (p *phanTich) hangCua(e ast.Expr) (string, bool) {
 	return strings.Join(phan, "."), true
 }
 
-// hangChuoi: mọi hằng chuỗi của file (biểu thức hằng lớn nhất, và
-// pg.IdentQuote của toàn hằng) ở chỗ DÙNG — bỏ đường dẫn import và khối
+// hangChuoi: mọi hằng chuỗi của file (biểu thức hằng lớn nhất — gồm phép +
+// và pg.IdentQuote của toàn hằng) ở chỗ DÙNG — bỏ đường dẫn import và khối
 // const (giá trị của hằng được tính ở mỗi chỗ dùng nó; tính cả chỗ khai báo
 // thì một tên bảng chỉ dùng làm đích ghi sẽ thành thêm một lần "đọc").
+// pg.IdentQuote có đối số không phải hằng (không trải x...) cho thêm các đoạn
+// đối số hằng liền nhau, có dấu chấm ở phía còn đối số: IdentQuote("catalog",
+// "product_reviews", ten) ⇒ `"catalog"."product_reviews".` (bảng đọc được);
+// IdentQuote("catalog", t) ⇒ `"catalog".` — so-huu-dong đỏ vì tên bảng sau
+// schema không phải hằng (review cuối 1c.1 M2, helper nhận tên bảng qua tham
+// số).
 func (p *phanTich) hangChuoi(af *ast.File) []HangSQL {
 	var out []HangSQL
 	ast.Inspect(af, func(n ast.Node) bool {
@@ -1310,8 +1328,48 @@ func (p *phanTich) hangChuoi(af *ast.File) []HangSQL {
 			out = append(out, HangSQL{Dong: p.fset.Position(e.Pos()).Line, GiaTri: s})
 			return false
 		}
+		if call, ok := e.(*ast.CallExpr); ok && !call.Ellipsis.IsValid() {
+			if fn, _ := hamDuocGoi(call, p.info); fn != nil && p.laIdentQuote(fn) {
+				for _, s := range p.doanHangIdentQuote(call) {
+					out = append(out, HangSQL{Dong: p.fset.Position(call.Pos()).Line, GiaTri: s})
+				}
+			}
+		}
 		return true
 	})
+	return out
+}
+
+// doanHangIdentQuote: các đoạn đối số hằng liền nhau của pg.IdentQuote(…) có
+// đối số không phải hằng, đã quote như IdentQuote, kèm "." ở phía đoạn còn
+// đối số khác (xem hangChuoi).
+func (p *phanTich) doanHangIdentQuote(call *ast.CallExpr) []string {
+	var out, doan []string
+	batDau := 0
+	dong := func(i int) {
+		if len(doan) > 0 {
+			s := strings.Join(doan, ".")
+			if batDau > 0 {
+				s = "." + s
+			}
+			if i < len(call.Args) {
+				s += "."
+			}
+			out = append(out, s)
+		}
+		doan = nil
+	}
+	for i, a := range call.Args {
+		s, ok := p.hangCua(a)
+		if !ok {
+			dong(i)
+			batDau = i + 1
+			continue
+		}
+		s = strings.ReplaceAll(s, string(rune(0)), "")
+		doan = append(doan, `"`+strings.ReplaceAll(s, `"`, `""`)+`"`)
+	}
+	dong(len(call.Args))
 	return out
 }
 
@@ -2278,6 +2336,75 @@ func D() {
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
 }
 
+// TestHangSQL_GopVaDichGhi khoá dữ kiện của so-huu-dong (review cuối 1c.1
+// M1, M2): hằng ghép từ nhiều mảnh pg.IdentQuote bằng + được gộp thành một
+// HangSQL; pg.IdentQuote có đối số không phải hằng cho các đoạn hằng liền nhau,
+// có dấu chấm ở phía còn thiếu (`"catalog".` — so-huu-dong đỏ khi thiếu tên
+// bảng sau schema); đích ghi đổi qua DeleteBuilder.From, InsertBuilder.Into,
+// UpdateBuilder.Table là GoiGhi.
+func TestHangSQL_GopVaDichGhi(t *testing.T) {
+	const rel = "internal/x/store_dynamic.go"
+	nguon := `package x
+
+import (
+	sq "github.com/Masterminds/squirrel"
+
+	"m/internal/platform/pg"
+)
+
+func F(t, c string) {
+	_ = sq.Select("1").From(pg.IdentQuote("catalog") + "." + pg.IdentQuote("inventories")) // A
+	_ = pg.IdentQuote("catalog", "product_reviews", c) // B
+	_ = pg.IdentQuote("catalog", t) // C
+	_ = pg.IdentQuote(t, "inventories") // D
+	_ = sq.Delete(pg.IdentQuote("catalog", "product_reviews")).From(pg.IdentQuote("catalog", "product_skus")) // E
+	_ = sq.InsertBuilder{}.Into(pg.IdentQuote("catalog", "product_skus")) // F
+	_ = sq.Update("catalog.products").Table("catalog.inventories") // G
+}
+`
+	dong := func(nhan string) string {
+		for i, l := range strings.Split(nguon, "\n") {
+			if strings.HasSuffix(l, "// "+nhan) {
+				return strconv.Itoa(i + 1)
+			}
+		}
+		t.Fatalf("không có dòng %s", nhan)
+		return ""
+	}
+	f := factsTrongBoNho(t, map[string]string{rel: nguon})[rel]
+	var hang, ghi []string
+	for _, h := range f.HangSQL {
+		hang = append(hang, strconv.Itoa(h.Dong)+" "+h.GiaTri)
+	}
+	for _, g := range f.GoiGhi {
+		ghi = append(ghi, strconv.Itoa(g.Dong)+" "+g.Ham+" "+g.Bang)
+	}
+	slices.Sort(hang)
+	slices.Sort(ghi)
+	muonHang := []string{
+		dong("A") + " 1", dong("A") + ` "catalog"."inventories"`,
+		dong("B") + ` "catalog"."product_reviews".`, dong("B") + " catalog", dong("B") + " product_reviews",
+		dong("C") + ` "catalog".`, dong("C") + " catalog",
+		dong("D") + ` ."inventories"`, dong("D") + " inventories",
+		dong("E") + ` "catalog"."product_reviews"`, dong("E") + ` "catalog"."product_skus"`,
+		dong("F") + ` "catalog"."product_skus"`,
+		dong("G") + " catalog.inventories", dong("G") + " catalog.products",
+	}
+	muonGhi := []string{
+		dong("E") + ` Delete "catalog"."product_reviews"`, dong("E") + ` DeleteBuilder.From "catalog"."product_skus"`,
+		dong("F") + ` InsertBuilder.Into "catalog"."product_skus"`,
+		dong("G") + " Update catalog.products", dong("G") + " UpdateBuilder.Table catalog.inventories",
+	}
+	slices.Sort(muonHang)
+	slices.Sort(muonGhi)
+	if !slices.Equal(hang, muonHang) {
+		t.Errorf("HangSQL:\n  %s\nmuốn:\n  %s", strings.Join(hang, "\n  "), strings.Join(muonHang, "\n  "))
+	}
+	if !slices.Equal(ghi, muonGhi) {
+		t.Errorf("GoiGhi:\n  %s\nmuốn:\n  %s", strings.Join(ghi, "\n  "), strings.Join(muonGhi, "\n  "))
+	}
+}
+
 // ---- test trên đĩa ----
 
 // modTamCoPgx dựng một module tạm example.com/tmp dùng pgx, go-redis… THẬT:
@@ -2785,6 +2912,7 @@ var reDo = regexp.MustCompile(`// ĐỎ\(([^)]*)\)`)
 // kiemSoHuuDong trên db/schema.sql + db/ownership.yaml THẬT. Dòng mang chú
 // thích `// ĐỎ(<luật>[×n], …)` phải có ĐÚNG n vi phạm của mỗi luật đó; mọi
 // dòng khác không có vi phạm nào. Trả Repo đã nạp và mọi vi phạm (dạng chuỗi).
+// Đặt IN_VI_PHAM=1 để in mọi vi phạm kể cả khi khớp (go test -v).
 func kichBanTrenDia(t *testing.T, files map[string]string) (Repo, []string) {
 	t.Helper()
 	goc, viet := modTamCoPgx(t)
@@ -2872,6 +3000,9 @@ func IdentQuote(parts ...string) string { return pgx.Identifier(parts).Sanitize(
 		}
 	}
 	slices.Sort(tatCa)
+	if os.Getenv("IN_VI_PHAM") != "" {
+		t.Logf("VI PHẠM:\n  %s", strings.Join(tatCa, "\n  "))
+	}
 	if sai {
 		t.Logf("mọi vi phạm:\n  %s", strings.Join(tatCa, "\n  "))
 	}
@@ -3140,6 +3271,8 @@ func TestNapRepo_DotBienReviewerTrenDia(t *testing.T) {
 	dk = append(dk, sq.Eq{cot("rating"): tv.boLoc.Rating})
 `)
 		dong = thay(t, dong, "import (\n\t\"context\"\n", "import (\n\t\"context\"\n\t\"maps\"\n")
+		// M1 cần review đọc chéo catalog.product_skus hợp lệ (review là reader).
+		dong = "// cross-read: catalog.product_skus (chủ: catalog/product)\n" + dong
 		kichBanTrenDia(t, map[string]string{
 			"internal/platform/pagination/store_dynamic.go": nguonPaginationThat,
 			"internal/catalog/review/dto.go":                nguonReviewDto,
@@ -3300,6 +3433,59 @@ func (s *storeDong) chayBiDanh(ctx context.Context, c string) error {
 		OrderBy(xs[0]...). // ĐỎ(L6-sql)
 		OrderBy(zs...). // ĐỎ(L6-sql)
 		OrderBy(us...). // ĐỎ(L6-sql)
+		PlaceholderFormat(sq.Dollar).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Query(ctx, sql, args...)
+	return err
+}
+
+// M1 (mut/J_sd_append.go): đích ghi đổi qua DeleteBuilder.From và
+// InsertBuilder.Into của builder rỗng — ghi vào bảng review chỉ được đọc.
+func xoaKhac() sq.Sqlizer {
+	return sq.Delete(pg.IdentQuote(schemaReview, tenBangReview)).From(pg.IdentQuote("catalog", "product_skus")) // ĐỎ(so-huu-dong)
+}
+
+func chenKhac() sq.Sqlizer {
+	return sq.InsertBuilder{}.Into(pg.IdentQuote("catalog", "product_skus")).Columns(pg.IdentQuote("id")).Values(1) // ĐỎ(so-huu-dong)
+}
+
+var _, _ = xoaKhac, chenKhac
+
+// Đối chứng M1 (xanh): đọc chéo product_skus như review.service.ts:501.
+func cauDaMua() sq.SelectBuilder {
+	return sq.Select(pg.IdentQuote("catalog", "product_skus", "id")).From(pg.IdentQuote("catalog", "product_skus"))
+}
+
+// M2 (mut/L_sd_append.go): tên bảng ghép từ các mảnh pg.IdentQuote hằng.
+func (s *storeDong) chayL(ctx context.Context) error {
+	sql, args, err := sq.Select("1").From(pg.IdentQuote("catalog") + "." + pg.IdentQuote("inventories")).PlaceholderFormat(sq.Dollar).ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Query(ctx, sql, args...)
+	return err
+}
+
+// M2 (mut/M_sd_append.go ca 6): định danh U&"…" mà lexer của so-huu-dong
+// không đọc.
+func (s *storeDong) chayM6(ctx context.Context) error {
+	r, err := s.db.Query(ctx, ‵SELECT 1 FROM U&"catalog".U&"inventories"‵) // ĐỎ(so-huu-dong)
+	if err == nil {
+		r.Close()
+	}
+	return err
+}
+
+// M2, helper nhận tên bảng qua tham số (như cot() của review) và tên bảng
+// ghép chuỗi lúc chạy sau "catalog.".
+func bangCua(t string) string { return pg.IdentQuote(schemaReview, t) } // ĐỎ(so-huu-dong)
+
+func (s *storeDong) chayBangCua(ctx context.Context) error {
+	t := "shops"
+	sql, args, err := sq.Select("1").From(bangCua("inventories")).
+		Where(sq.Expr("EXISTS (SELECT 1 FROM catalog." + t + ")")). // ĐỎ(so-huu-dong)
 		PlaceholderFormat(sq.Dollar).ToSql()
 	if err != nil {
 		return err
