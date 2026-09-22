@@ -1,0 +1,89 @@
+{
+  "body": {
+    "data": {
+      "items": [
+        {
+          "comment": "Seed 1c: 4 sao (7101).",
+          "createdAt": "2026-09-20T13:55:00.101Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 2,
+          "id": "5b1b0000-0000-7000-8000-000000007101",
+          "images": [
+            "https://picsum.photos/seed/5b1b-7101-1/600/600",
+            "https://picsum.photos/seed/5b1b-7101-2/600/600"
+          ],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008101",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "rating": 4,
+          "sellerReply": "Shop cảm ơn bạn (7101).",
+          "sellerReplyAt": "2026-09-21T08:45:00.101Z",
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000009",
+          "videoUrl": null
+        },
+        {
+          "comment": "Seed 1c: 5 sao (7102).",
+          "createdAt": "2026-09-20T11:25:00.102Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 0,
+          "id": "5b1b0000-0000-7000-8000-000000007102",
+          "images": [],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008102",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "rating": 5,
+          "sellerReply": null,
+          "sellerReplyAt": null,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000010",
+          "videoUrl": "https://seed-1c.flashsale.test/video/5b1b-7102.mp4"
+        }
+      ],
+      "nextCursor": null
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "fixture": [
+      "catalog.product_reviews WHERE id::text LIKE '5b1b%'"
+    ],
+    "id": "products-reviews-product-205",
+    "method": "GET",
+    "note": "Product 205: 7101 (4 sao, 2 ảnh, seller_reply, helpful 2) và 7102 (5 sao, video_url, images []); 7103 HIDDEN và 7104 REMOVED bị lọc.\n",
+    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000205/reviews"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

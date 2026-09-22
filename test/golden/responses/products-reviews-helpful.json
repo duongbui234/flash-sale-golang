@@ -1,0 +1,124 @@
+{
+  "body": {
+    "data": {
+      "items": [
+        {
+          "comment": "Seed 1c: 5 sao (7001).",
+          "createdAt": "2026-09-20T11:50:00.001Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 12,
+          "id": "5b1b0000-0000-7000-8000-000000007001",
+          "images": [],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008001",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "rating": 5,
+          "sellerReply": "Shop cảm ơn bạn (7001).",
+          "sellerReplyAt": "2026-09-21T08:05:00.001Z",
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000005",
+          "videoUrl": null
+        },
+        {
+          "comment": "Seed 1c: 5 sao (7050).",
+          "createdAt": "2026-09-20T16:40:00.050Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 7,
+          "id": "5b1b0000-0000-7000-8000-000000007050",
+          "images": [],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008050",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "rating": 5,
+          "sellerReply": null,
+          "sellerReplyAt": null,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000006",
+          "videoUrl": null
+        },
+        {
+          "comment": "Seed 1c: 5 sao (7010).",
+          "createdAt": "2026-09-20T15:50:00.010Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 3,
+          "id": "5b1b0000-0000-7000-8000-000000007010",
+          "images": [],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008010",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "rating": 5,
+          "sellerReply": null,
+          "sellerReplyAt": null,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000006",
+          "videoUrl": null
+        },
+        {
+          "comment": "Seed 1c: 5 sao (7054).",
+          "createdAt": "2026-09-20T11:20:00.038Z",
+          "editCount": 0,
+          "editedAt": null,
+          "helpfulCount": 3,
+          "id": "5b1b0000-0000-7000-8000-000000007054",
+          "images": [],
+          "isVerified": true,
+          "orderItemId": "5b1b0000-0000-7000-8000-000000008054",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "rating": 5,
+          "sellerReply": null,
+          "sellerReplyAt": null,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "status": "PUBLISHED",
+          "userId": "5b1b0000-0000-7000-8000-000000000010",
+          "videoUrl": null
+        }
+      ],
+      "nextCursor": "eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwNzA1NCIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMjBUMTE6MjA6MDAuMDM4WiJ9"
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "fixture": [
+      "catalog.product_reviews WHERE id::text LIKE '5b1b%'"
+    ],
+    "id": "products-reviews-helpful",
+    "method": "GET",
+    "note": "sort=helpful (helpful_count DESC, created_at DESC, id DESC), limit 4: 7001 (12), 7050 (7), 7010 (3), 7054 (3). Biên trang rơi giữa ba review trùng cả (helpful_count 3, created_at 11:20:00.038): 7054 | 7046 7038.\n",
+    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?sort=helpful&limit=4"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}
