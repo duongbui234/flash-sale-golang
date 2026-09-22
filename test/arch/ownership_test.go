@@ -1332,7 +1332,8 @@ func kiemSoHuuDong(s *schemaDB, f *fileSoHuu, files []File) (loi []string, soFil
 	return loi, soFile
 }
 
-var opGhiSquirrel = map[string]string{"Insert": "insert", "Replace": "insert", "Update": "update", "Delete": "delete"}
+var opGhiSquirrel = map[string]string{"Insert": "insert", "Replace": "insert", "Update": "update", "Delete": "delete",
+	"InsertBuilder.Into": "insert", "UpdateBuilder.Table": "update", "DeleteBuilder.From": "delete"}
 
 func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 	var loi []string
@@ -1360,6 +1361,9 @@ func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 			continue
 		}
 		ts := tachToken(h.GiaTri)
+		for _, e := range tenKhongDocDuoc(s, ts) {
+			bao(h.Dong+e.dong-1, e.msg)
+		}
 		lan := map[string]int{} // bảng gốc → số lần xuất hiện trong hằng, trừ lần làm đích ghi
 		for j := range ts {
 			if ten, coSchema, _ := docTenBang(ts, j); coSchema && s.bang[ten] != nil {
@@ -1417,6 +1421,52 @@ func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 		loi = append(loi, fmt.Sprintf("%s: có sink DB nhưng không nhận ra bảng nào trong hằng chuỗi — viết tên bảng bằng hằng đủ schema (<schema>.<bảng>)", fi.Rel))
 	}
 	return loi
+}
+
+// tenKhongDocDuoc: chỗ trong một hằng mà so-huu-dong không đọc được tên bảng
+// (review cuối 1c.1 M2):
+//   - định danh U&"…" (escape unicode): U&"\0063atalog" là catalog;
+//   - hằng KẾT THÚC bằng `<schema>.` — tên bảng sau schema ghép lúc chạy
+//     (pg.IdentQuote("catalog", t), "catalog." + t);
+//   - hằng BẮT ĐẦU bằng `.<bảng>` — schema trước tên bảng ghép lúc chạy.
+//
+// Báo nhầm có thể: u & "x" (toán tử & với định danh trong nháy kép) — viết lại.
+func tenKhongDocDuoc(s *schemaDB, ts []tokenSQL) []struct {
+	dong int
+	msg  string
+} {
+	var out []struct {
+		dong int
+		msg  string
+	}
+	schema, bang := map[string]bool{}, map[string]bool{}
+	for ten := range s.bang {
+		sc, b, _ := strings.Cut(ten, ".")
+		schema[sc], bang[b] = true, true
+	}
+	laTen := func(k int) bool { return k >= 0 && k < len(ts) && (ts[k].loai == 'i' || ts[k].loai == 'q') }
+	for j := range ts {
+		if ts[j].loai == 'i' && strings.EqualFold(ts[j].s, "U") && laDau(ts, j+1, "&") && j+2 < len(ts) && ts[j+2].loai == 'q' {
+			out = append(out, struct {
+				dong int
+				msg  string
+			}{ts[j].dong, `định danh U&"…" (escape unicode): so-huu-dong không đọc được tên — viết tên thường hay dùng pg.IdentQuote`})
+			break // một lỗi cho mỗi hằng
+		}
+	}
+	if n := len(ts); n >= 2 && laDau(ts, n-1, ".") && laTen(n-2) && !laDau(ts, n-3, ".") && schema[chuanToken(ts[n-2])] {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[n-1].dong, fmt.Sprintf("tên bảng ghép lúc chạy sau %s. — so-huu-dong không thấy bảng; viết tên bảng bằng hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[n-2]))})
+	}
+	if len(ts) >= 2 && laDau(ts, 0, ".") && laTen(1) && bang[chuanToken(ts[1])] {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[0].dong, fmt.Sprintf("schema ghép lúc chạy trước .%s — so-huu-dong không thấy bảng; viết tên bảng bằng hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[1]))})
+	}
+	return out
 }
 
 func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
@@ -1478,6 +1528,34 @@ func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
 		{"DO/squirrel-ten-bang-khong-phai-hang", []File{voi(docChu,
 			func(f *File) { f.GoiGhi = []GoiGhi{{22, "Update", ""}} })},
 			[][]string{{product + ":22", "UPDATE: không đọc được bảng đích"}}},
+		// Đích ghi đổi qua DeleteBuilder.From, InsertBuilder.Into,
+		// UpdateBuilder.Table (kể cả builder rỗng sq.InsertBuilder{}) là ghi
+		// (review cuối 1c.1 M1), không phải đọc.
+		{"DO/squirrel-delete-from-khong-duoc-cap", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "DeleteBuilder.From", "catalog.inventories"}} })},
+			[][]string{{product + ":21", "không cấp thao tác delete", "(squirrel DeleteBuilder.From)"}}},
+		{"XANH/squirrel-into-writer", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "InsertBuilder.Into", "catalog.inventories"}} })}, nil},
+		{"DO/squirrel-into-khong-duoc-cap", []File{voi(fileDong(stock, HangSQL{21, "catalog.products"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "InsertBuilder.Into", "catalog.products"}} })},
+			[][]string{{stock + ":21", "không cấp thao tác insert", "(squirrel InsertBuilder.Into)"}}},
+		{"DO/squirrel-table-update-khong-doc-duoc-cot", []File{voi(fileDong(stock, HangSQL{21, "catalog.products"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "UpdateBuilder.Table", "catalog.products"}} })},
+			[][]string{{stock + ":21", "không đọc được cột trong SET", "(squirrel UpdateBuilder.Table)"}}},
+		// Tên bảng so-huu-dong không đọc được (review cuối 1c.1 M2): định danh
+		// U&"…" (escape unicode), tên bảng ghép lúc chạy sau "<schema>." hay
+		// trước ".<bảng>" — pg.IdentQuote(schema, t) cho ra mảnh `"schema".`.
+		{"DO/dinh-danh-unicode", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{15, `SELECT 1 FROM U&"catalog".U&"inventories"`})},
+			[][]string{{product + ":15", `U&"…"`}}},
+		{"DO/ten-bang-ghep-sau-schema", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{16, "SELECT 1 FROM catalog."}, HangSQL{17, `"search".`})},
+			[][]string{{product + ":16", "sau catalog."}, {product + ":17", "sau search."}}},
+		{"DO/ten-schema-ghep-truoc-bang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{18, `."inventories"`})},
+			[][]string{{product + ":18", "trước .inventories"}}},
+		{"XANH/cot-sau-bang-va-dau-cham-le", []File{fileDong(product, HangSQL{12, `"catalog"."products".`},
+			HangSQL{13, "."}, HangSQL{14, ".id"}, HangSQL{15, "x.catalog."})}, nil},
 		{"DO/co-sink-khong-nhan-ra-bang", []File{fileDong(product, HangSQL{12, "SELECT 1"}, HangSQL{13, "products"})},
 			[][]string{{product, "có sink DB nhưng không nhận ra bảng nào"}}},
 		{"DO/khong-suy-duoc-module", []File{fileDong("internal/catalog/store_dynamic.go", HangSQL{12, "catalog.products"})},
