@@ -555,7 +555,8 @@ func TestRebuildProductView_LoginKhongCoXSRF_TuSinh(t *testing.T) {
 }
 
 // Còn product deleted=0 chưa có view sau rebuild: exit 1. Dùng chính seed lát
-// 1b: 5 product deleted=0 (202–206) không có view, 3 dòng view viết tay.
+// 1b và 1c: 6 product deleted=0 (202–206, 209) không có view, 3 dòng view
+// viết tay.
 func TestRebuildProductView_ConProductThieuView_Exit1(t *testing.T) {
 	db := testdb.TaoDatabaseCoSchema(t)
 	chayScriptSeed(t, db.Conn, seedSP1BPath)
@@ -565,5 +566,5 @@ func TestRebuildProductView_ConProductThieuView_Exit1(t *testing.T) {
 	defer srv.Close()
 
 	out, code := chayRebuild(t, append(rbEnvNest(srv.URL), envPG...))
-	rbMuon(t, out, code, 1, "rebuild: 201 rebuilt=5 failed=0", "product_view: 3 dòng", "chưa có view: 5")
+	rbMuon(t, out, code, 1, "rebuild: 201 rebuilt=5 failed=0", "product_view: 3 dòng", "chưa có view: 6")
 }
