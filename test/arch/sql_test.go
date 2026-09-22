@@ -5024,4 +5024,51 @@ func (s *storeDong) chayLoDung(ctx context.Context, ten string) error {
 `,
 		}))
 	})
+	// Góc 3, so-huu-dong: hằng tên bảng đích của squirrel mang thêm câu thứ hai
+	// — luật từng bỏ qua cả hằng (dichSq) nên câu ghi thứ hai không được quét.
+	t.Run("dichGhiMangThemCau", func(t *testing.T) {
+		t.Parallel()
+		kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": nguonReviewDongThat + `
+// dich-ghep-cau: squirrel DELETE bảng của mình; hằng tên bảng mang thêm câu thứ hai.
+func (s *storeDong) xoaTrong(ctx context.Context) error {
+	sql, args, err := sq.Delete(bangReview + " WHERE false; DELETE FROM catalog.inventories").ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, sql, args...)
+	return err
+}
+
+// dich-ghep-cau-update: đọc và ghi catalog.inventories trong hằng đích UPDATE.
+func (s *storeDong) capNhat(ctx context.Context, id string) error {
+	sql, args, err := sq.Update(bangReview+" SET helpful_count = 0 FROM catalog.inventories i WHERE i.id IS NULL; UPDATE catalog.inventories SET quantity = 0; UPDATE "+bangReview). // ĐỎ(so-huu-dong×2)
+		Set("helpful_count", 0).Where("id = ?", id).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, sql, args...)
+	return err
+}
+
+// dich-ghep-cau-ctl: đối chứng của tác tử — câu thứ hai ở Suffix, đỏ từ trước.
+func (s *storeDong) xoaTrongDoiChung(ctx context.Context) error {
+	sql, args, err := sq.Delete(bangReview).Suffix("; DELETE FROM catalog.inventories").ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, sql, args...)
+	return err
+}
+
+// Cách viết đúng (xanh): đích là đúng một bảng của module.
+func (s *storeDong) xoaDung(ctx context.Context, id string) error {
+	sql, args, err := sq.Delete(bangReview).Where(sq.Expr(cot("id")+" = ?::text::uuid", id)).PlaceholderFormat(sq.Dollar).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(ctx, sql, args...)
+	return err
+}
+`}))
+	})
 }
