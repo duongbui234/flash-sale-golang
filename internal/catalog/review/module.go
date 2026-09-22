@@ -31,7 +31,7 @@ func New(d Deps) *Module {
 
 // Mount gắn route bằng ĐƯỜNG DẪN ĐẦY ĐỦ bên dưới /api/v1 (ADR-004 §3 ý 4).
 // Mỗi route bọc đúng một guard (spec §7.4): listByProduct là @Public()
-// (review.controller.ts:113-127, ProductReviewListController) ⇒ Public():
+// (review.controller.ts:114-127, ProductReviewListController) ⇒ Public():
 // DecodePathParams rồi RateLimit theo IP — guard chạy TRƯỚC pipe của Nest, nên
 // request 400 vẫn ghi key rate limit. Các route ghi của review (POST, PATCH,
 // DELETE dưới /reviews, /seller/reviews, /admin/reviews) thuộc SP3.
