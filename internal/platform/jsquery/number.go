@@ -3,6 +3,7 @@ package jsquery
 import (
 	"math"
 	"math/big"
+	"math/bits"
 	"strconv"
 	"strings"
 )
@@ -92,14 +93,36 @@ func ToNumber(s string) float64 {
 	return f
 }
 
+// bitToiDa: số có từ 1025 bit trở lên (≥ 2^1024) đều làm tròn thành +Inf,
+// như JS. Ngưỡng làm tròn thật còn thấp hơn (float64 lớn nhất là
+// 2^1024 − 2^971; từ trung điểm 2^1024 − 2^970 trở lên đã ra Infinity), phần
+// đó big.Float lo.
+const bitToiDa = 1024
+
 // soNguyenCoSo đọc phần sau "0x"/"0o"/"0b": ít nhất một chữ số, mọi ký tự
 // phải là chữ số của cơ số. big.Float làm tròn về float64 theo "gần nhất,
 // hoà thì chẵn", như MV của NonDecimalIntegerLiteral.
+//
+// Chặn số dài (review cuối 1c.1, C4): big.Int.SetString cơ số 8 tốn thời gian
+// bậc hai theo độ dài (1M chữ số ≈ 3–5 s), còn request line của net/http dài
+// tới 1 MiB (Nest chặn từ 16 KiB, ID-016). Cơ số là lũy thừa của 2 nên số bit
+// của giá trị tính ĐÚNG từ các chữ số có nghĩa: bits.Len(chữ số đầu) + (số
+// chữ số còn lại) × log2(cơ số). Bỏ số 0 dẫn đầu rồi, quá bitToiDa ⇒ +Inf
+// ngay; không thì big.Int chỉ còn tối đa 1024 bit. Đường thập phân
+// (strconv.ParseFloat) vốn tuyến tính theo độ dài, không cần chặn.
 func soNguyenCoSo(s string, coSo int) float64 {
 	for i := 0; i < len(s); i++ {
 		if v := giaTriChuSo(s[i]); v < 0 || v >= coSo {
 			return math.NaN()
 		}
+	}
+	s = strings.TrimLeft(s, "0")
+	if s == "" {
+		return 0
+	}
+	bitMoiChuSo := bits.TrailingZeros(uint(coSo)) // 2, 8, 16 ⇒ 1, 3, 4
+	if bits.Len(uint(giaTriChuSo(s[0])))+(len(s)-1)*bitMoiChuSo > bitToiDa {
+		return math.Inf(1)
 	}
 	n, ok := new(big.Int).SetString(s, coSo)
 	if !ok {
