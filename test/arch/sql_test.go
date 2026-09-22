@@ -190,9 +190,15 @@ func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
 		}
 		q.xetGoiKieuSquirrel(n)
 	case *ast.CompositeLit:
+		q.cho = append(q.cho, p.choTruongSinkLiteral(n)...)
 		q.xetLiteralSquirrel(n)
 	case *ast.AssignStmt:
+		q.cho = append(q.cho, p.choTruongSinkGan(n)...)
 		q.xetGhiPhanTuSquirrel(n)
+	case *ast.UnaryExpr:
+		if c, ok := p.choTruongSinkDiaChi(n); ok {
+			q.cho = append(q.cho, c)
+		}
 	case *ast.Ident:
 		q.xetThamChieuSquirrel(n, ngan)
 	}
@@ -1019,6 +1025,122 @@ func (p *phanTich) choSink(call *ast.CallExpr) (ChoSQL, bool) {
 	return ChoSQL{}, false
 }
 
+// truongSink: field mà pgx gửi NGUYÊN VĂN làm chữ SQL (review cuối 1c.1 M4)
+// — pgx.QueuedQuery.SQL (Batch.QueuedQueries rồi SendBatch), thông điệp giao
+// thức pgproto3.Parse.Query và pgproto3.Query.String (gửi qua
+// PgConn.Frontend()) — là sink như tham số sql của Query/Exec: composite
+// literal (có khoá hay theo vị trí), gán vào field, lấy địa chỉ field.
+var truongSink = []struct{ pkg, kieu, truong string }{
+	{"github.com/jackc/pgx/v5", "QueuedQuery", "SQL"},
+	{"github.com/jackc/pgx/v5/pgproto3", "Parse", "Query"},
+	{"github.com/jackc/pgx/v5/pgproto3", "Query", "String"},
+}
+
+// tenTruongSink: "pgx.QueuedQuery.SQL" nếu v là một field ở truongSink (so
+// bằng object: field của đúng kiểu có tên, đúng package), "" nếu không.
+func tenTruongSink(v *types.Var) string {
+	if v == nil || !v.IsField() || v.Pkg() == nil {
+		return ""
+	}
+	for _, ts := range truongSink {
+		if v.Pkg().Path() != ts.pkg || v.Name() != ts.truong {
+			continue
+		}
+		tn, ok := v.Pkg().Scope().Lookup(ts.kieu).(*types.TypeName)
+		if !ok {
+			continue
+		}
+		if st, ok := tn.Type().Underlying().(*types.Struct); ok {
+			for f := range st.Fields() {
+				if f == v {
+					return v.Pkg().Name() + "." + ts.kieu + "." + ts.truong
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// choTruongSinkLiteral: sink ở phần tử của literal struct (T{SQL: x}, T{x, …}).
+func (p *phanTich) choTruongSinkLiteral(lit *ast.CompositeLit) []ChoSQL {
+	t := p.info.TypeOf(lit)
+	if t == nil {
+		return nil
+	}
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return nil
+	}
+	var out []ChoSQL
+	for k, el := range lit.Elts {
+		var f *types.Var
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			id, ok := kv.Key.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			for g := range st.Fields() {
+				if g.Name() == id.Name {
+					f = g
+				}
+			}
+			el = kv.Value
+		} else if k < st.NumFields() {
+			f = st.Field(k)
+		}
+		if nhan := tenTruongSink(f); nhan != "" {
+			out = append(out, p.cho(el, LoaiSink, nhan, true))
+		}
+	}
+	return out
+}
+
+// choTruongSinkGan: sink ở phép gán vào field (q.SQL = x; +=, gán nhiều giá
+// trị thì không kiểm được).
+func (p *phanTich) choTruongSinkGan(as *ast.AssignStmt) []ChoSQL {
+	var out []ChoSQL
+	for i, l := range as.Lhs {
+		sel, ok := ast.Unparen(l).(*ast.SelectorExpr)
+		if !ok {
+			continue
+		}
+		s, ok := p.info.Selections[sel]
+		if !ok || s.Kind() != types.FieldVal {
+			continue
+		}
+		v, _ := s.Obj().(*types.Var)
+		nhan := tenTruongSink(v)
+		switch {
+		case nhan == "":
+		case as.Tok == token.ASSIGN && len(as.Lhs) == len(as.Rhs):
+			out = append(out, p.cho(as.Rhs[i], LoaiSink, nhan, true))
+		default:
+			out = append(out, ChoSQL{Dong: p.fset.Position(sel.Pos()).Line, Loai: LoaiSink, Nhan: nhan,
+				Ma: rutGon(types.ExprString(sel)) + " " + as.Tok.String() + " … (không kiểm được)", XuatXu: XuatXuKhac})
+		}
+	}
+	return out
+}
+
+// choTruongSinkDiaChi: &q.SQL — ghi qua con trỏ không kiểm được.
+func (p *phanTich) choTruongSinkDiaChi(u *ast.UnaryExpr) (ChoSQL, bool) {
+	sel, ok := ast.Unparen(u.X).(*ast.SelectorExpr)
+	if u.Op != token.AND || !ok {
+		return ChoSQL{}, false
+	}
+	s, ok := p.info.Selections[sel]
+	if !ok || s.Kind() != types.FieldVal {
+		return ChoSQL{}, false
+	}
+	v, _ := s.Obj().(*types.Var)
+	nhan := tenTruongSink(v)
+	if nhan == "" {
+		return ChoSQL{}, false
+	}
+	return ChoSQL{Dong: p.fset.Position(u.Pos()).Line, Loai: LoaiSink, Nhan: nhan,
+		Ma: rutGon(types.ExprString(u)) + " (ghi qua con trỏ không kiểm được)", XuatXu: XuatXuKhac}, true
+}
+
 // choLoiGoiSquirrel: mọi vị trí chữ của một lời gọi squirrel (dòng của đối
 // số), hoặc .Limit()/.Offset() — chỉ xét trong store_dynamic.go. Vị trí chữ là
 // mọi tham số trừ tham số bind (laThamSoBind) và context.
@@ -1417,6 +1539,16 @@ type QueuedQuery struct {
 }
 
 type Batch struct{ QueuedQueries []*QueuedQuery }
+`},
+	{"github.com/jackc/pgx/v5/pgproto3", `package pgproto3
+
+type Parse struct {
+	Name          string
+	Query         string
+	ParameterOIDs []uint32
+}
+
+type Query struct{ String string }
 `},
 	{importSquirrel, `package squirrel
 
@@ -2094,6 +2226,53 @@ func F(ctx context.Context, d db, c string) {
 		"internal/x/hang.go": `package x
 
 func hangKhac() string { return "SELECT 1" }
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
+// TestVanPham_TruongSink (review cuối 1c.1 M4): field mà pgx gửi thẳng làm
+// chữ SQL — pgx.QueuedQuery.SQL (Batch.QueuedQueries rồi SendBatch), và
+// thông điệp giao thức pgproto3.Parse.Query, pgproto3.Query.String — là sink
+// như tham số sql của Query/Exec: trong composite literal (có khoá hay theo vị
+// trí), phép gán vào field (=, +=), và lấy địa chỉ field (ghi qua con trỏ
+// không kiểm được).
+func TestVanPham_TruongSink(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/service.go": `package x
+
+import (
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
+)
+
+func B(c string) {
+	b := &pgx.Batch{}
+	b.QueuedQueries = append(b.QueuedQueries, &pgx.QueuedQuery{SQL: c}) // muốn: sink/khac
+	b.QueuedQueries = append(b.QueuedQueries, &pgx.QueuedQuery{SQL: "SELECT 1"}) // muốn: sink/hang
+	q := &pgx.QueuedQuery{}
+	q.SQL = c // muốn: sink/khac
+	q.SQL = "SELECT 2" // muốn: sink/hang
+	q.SQL += "x" // muốn: sink/khac
+	p := &q.SQL // muốn: sink/khac
+	_ = p
+	_ = pgx.QueuedQuery{Arguments: []any{c}}
+	_ = &pgproto3.Parse{Name: "a", Query: c} // muốn: sink/khac
+	_ = pgproto3.Query{c} // muốn: sink/khac
+	_ = pgproto3.Query{String: "SELECT 3"} // muốn: sink/hang
+}
+`,
+		"internal/x/store_dynamic.go": `package x
+
+import (
+	sq "github.com/Masterminds/squirrel"
+	"github.com/jackc/pgx/v5"
+)
+
+func D() {
+	sql, args, _ := sq.Select("a").ToSql() // muốn: squirrel/hang
+	_ = &pgx.QueuedQuery{SQL: sql, Arguments: args} // muốn: sink/tosql
+}
 `,
 	}
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
@@ -3183,6 +3362,30 @@ func (s *storeDong) goiTho(ctx context.Context, cau string) error {
 type thoD string // ĐỎ(L6-sql)
 
 func (t thoD) ToSql() (string, []any, error) { return string(t), nil, nil }
+`,
+			// M4 (mut/I_muta.go): chữ SQL vào pgx.QueuedQuery.SQL — sink không qua
+			// tham số hàm. Đối chứng: câu hằng xanh; gán field SQL sau Queue đỏ.
+			"internal/catalog/review/batch.go": `package review
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func (s *storeDong) chayI(ctx context.Context, cau string) error {
+	b := &pgx.Batch{}
+	b.QueuedQueries = append(b.QueuedQueries, &pgx.QueuedQuery{SQL: cau}) // ĐỎ(L6-sql)
+	return s.db.SendBatch(ctx, b).Close()
+}
+
+func (s *storeDong) chayIHang(ctx context.Context, cau string) error {
+	b := &pgx.Batch{}
+	b.QueuedQueries = append(b.QueuedQueries, &pgx.QueuedQuery{SQL: "SELECT 1"})
+	q := b.Queue("SELECT 2")
+	q.SQL = cau // ĐỎ(L6-sql)
+	return s.db.SendBatch(ctx, b).Close()
+}
 `,
 			// Đối chứng C0/C5 (xanh): service chỉ truyền builder đi như giá trị mờ.
 			"internal/catalog/review/service_mo.go": `package review
