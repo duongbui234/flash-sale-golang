@@ -407,6 +407,16 @@ var cacCaLuat = []caLuat{
 	{ten: "L6-sql store_dynamic.go sink khong phai hang",
 		sua:  themSQL("internal/search/store_dynamic.go", sinkKhac(15)),
 		muon: []string{LuatSQL}},
+	// Mọi package của module ngoài cây test/ đều vào được binary (chỉ test/**
+	// bị luật khong-import-test chặn), nên thư mục mới ngoài internal/, cmd/
+	// cũng bị xét — không thì một package lib/db có sink nhận tham số là cửa
+	// lách cả L6-sql.
+	{ten: "L6-sql thu muc moi ngoai internal cmd cung bi xet",
+		sua:  themSQL("lib/db/chay.go", sinkKhac(10)),
+		muon: []string{LuatSQL}, chua: "lib/db/chay.go: dòng 10"},
+	{ten: "L6-sql file o goc module cung bi xet",
+		sua:  themSQL("main.go", sinkKhac(5)),
+		muon: []string{LuatSQL}},
 	{ten: "hop le: L6-sql mien file _test.go",
 		sua: themSQL("internal/catalog/shop/store_test.go", sinkKhac(9))},
 	{ten: "hop le: L6-sql mien cay test/",

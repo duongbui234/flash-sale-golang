@@ -3973,6 +3973,25 @@ func (s *storeDong) chayVietLai(ctx context.Context, x string) error {
 	return err
 }
 `,
+			// Tự soát: package mới ngoài internal/, cmd/ (production import được)
+			// không được là cửa lách: sink nhận tham số, Sqlizer tự viết.
+			"lib/db/chay.go": `package db
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func Chay(ctx context.Context, pool *pgxpool.Pool, cau string) error {
+	_, err := pool.Exec(ctx, cau) // ĐỎ(L6-sql)
+	return err
+}
+
+type Tho string // ĐỎ(L6-sql)
+
+func (t Tho) ToSql() (string, []any, error) { return string(t), nil, nil }
+`,
 			// Đối chứng C0/C5 (xanh): service chỉ truyền builder đi như giá trị mờ.
 			"internal/catalog/review/service_mo.go": `package review
 
