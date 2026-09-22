@@ -40,9 +40,11 @@ import (
 //	           SQLText (kết quả đặt tên + defer/hàm lồng: không)
 //	         | make([]string, …), []string{SQLText…}, [N]string{SQLText…},
 //	           x[i] với x là SQLText
-//	MapSạch  := literal map squirrel (khoá: ChoSQL riêng) | make(map squirrel)
+//	MapSạch  := literal map squirrel (khoá: ChoSQL riêng; kể cả &T tỉnh lược)
+//	         | make(map squirrel) | new(map squirrel) | &literal map squirrel
 //	         | chuyển kiểu sang map squirrel từ literal map hay MapSạch
-//	         | biến cục bộ mà mọi phép gán đều là MapSạch
+//	         | biến cục bộ (map squirrel hay con trỏ tới nó) mà mọi phép gán
+//	           đều là MapSạch
 //	ĐốiSốSinkDB (store_dynamic.go) := hằng | kết quả thứ nhất của ToSql() của
 //	           squirrel gán trong cùng hàm
 //
@@ -52,18 +54,27 @@ import (
 // số, field, biến package: không phải chữ SQL. Báo nhầm thì viết lại code cho
 // đúng văn phạm — không nguy hiểm; lọt mới nguy hiểm.
 //
-// Bốn bảo đảm giữ cho văn phạm trên là ranh giới kín (review cuối 1c.1):
+// Các bảo đảm giữ cho văn phạm trên là ranh giới kín (review cuối 1c.1 và
+// đợt phá luật sau nó):
 //   - squirrel chỉ được DÙNG trong store_dynamic.go (LoaiDungSquirrel ở file
 //     khác, dù không import); gọi qua interface/ràng buộc tự khai khớp method
 //     của squirrel cũng tính (khopQuaInterface);
 //   - mọi Sqlizer/PlaceholderFormat do squirrel dựng, mọi QueryRewriter là của
-//     pgx (LoaiTuCai): nhờ đó ToSql() trên sq.Sqlizer, kiểu có tên của
-//     squirrel ở vị trí chữ và giá trị bind (squirrel chèn chữ SQL của Sqlizer
-//     nằm ở bind) đều an toàn;
+//     pgx (LoaiTuCai, kể cả kiểu thăng cấp ToSql từ map squirrel nhúng): nhờ
+//     đó ToSql() trên sq.Sqlizer, kiểu có tên của squirrel ở vị trí chữ và
+//     giá trị bind (squirrel chèn chữ SQL của Sqlizer nằm ở bind) đều an toàn;
 //   - vị trí chữ chỉ nhận chữ theo văn phạm, kiểu của squirrel hay kiểu cơ bản
 //     vô hại — không nhận interface khác (choViTriChu);
-//   - map squirrel dùng như giá trị phải sạch, không lọt ra chỗ ghi khoá mà
-//     luật không thấy (xetGiaTriMapSquirrel).
+//   - map squirrel (và con trỏ tới nó) dùng như giá trị phải sạch, không lọt
+//     ra chỗ ghi khoá mà luật không thấy (xetGiaTriMapSquirrel);
+//   - đường mà chữ SQL đi qua không kiểm được thì cấm hẳn (LoaiCam):
+//     sq.ConcatExpr (phần tử []interface{} in nguyên văn); giao thức thô của
+//     pgconn (PgConn.Frontend/Conn/Hijack, hook transport của pgconn.Config);
+//     ghi field sink ngoài literal/phép gán/&field (chuyển kiểu, struct trùng
+//     cấu trúc, Decode/Unmarshal*, giá trị chứa kiểu sink lọt ra hàm ngoài
+//     module và ngoài pgx hay vào interface);
+//   - field chữ của pgx (QueuedQuery.SQL, pgproto3.Parse.Query/Query.String,
+//     TxOptions) và tên bảng/cột của CopyFrom là sink.
 
 // choSQLCuaPkg trả, cho từng file (rel) của một package đã type-check, một File
 // chỉ mang dữ kiện SQL: SQL (L6-sql) và SoDungSquirrel cho mọi file; HangSQL,

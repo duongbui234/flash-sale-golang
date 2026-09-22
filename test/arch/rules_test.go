@@ -92,19 +92,22 @@ type File struct {
 	CrossRead []string // phần sau "cross-read:" của từng dòng comment // đứng trước mệnh đề package
 }
 
-// HangSQL là một hằng chuỗi của store_dynamic.go ở dòng Dong: biểu thức hằng
-// lớn nhất (go/types đã fold: const, phép + của hằng), hoặc pg.IdentQuote(…)
-// mà mọi đối số là hằng, hay phép + của chúng — GiaTri là chuỗi IdentQuote sẽ
-// trả; cộng các đoạn đối số hằng liền nhau của pg.IdentQuote có đối số không
-// phải hằng, kèm "." ở phía còn đối số (`"catalog".`).
+// HangSQL là một hằng chuỗi của store_dynamic.go ở dòng Dong: một giá trị có
+// thể của biểu thức GẬP được lớn nhất (sql_test.go, giaTriHang) — hằng biên
+// dịch, phép +, pg.IdentQuote(…)/pgx.Identifier{…} của toàn hằng (GiaTri là
+// chuỗi đã quote như IdentQuote trả), biến cục bộ và hàm không export khai
+// trong file mà mọi nguồn gập được; cộng các đoạn phần hằng liền nhau của
+// pg.IdentQuote/pgx.Identifier có phần không phải hằng, kèm "." ở phía còn
+// phần khác (`"catalog".`). Hằng ở vị trí bind không tính.
 type HangSQL struct {
 	Dong   int
 	GiaTri string
 }
 
 // GoiGhi là lời gọi đặt bảng đích của câu GHI squirrel (Insert, Update, Delete,
-// Replace; DeleteBuilder.From, InsertBuilder.Into, UpdateBuilder.Table) ở dòng
-// Dong. Bang là giá trị hằng của đối số đầu (tên bảng), "" nếu không phải hằng.
+// Replace; DeleteBuilder.From, InsertBuilder.Into, UpdateBuilder.Table) hay
+// CopyFrom của pgx ở dòng Dong. Bang là giá trị hằng (gập được, duy nhất) của
+// đối số tên bảng, "" nếu không phải.
 type GoiGhi struct {
 	Dong int
 	Ham  string
@@ -131,7 +134,8 @@ type DungKieu struct {
 //     MỌI method Exec|Query|QueryRow có chữ ký (context.Context, string,
 //     ...any) bất kể package — bắt cả DBTX của sqlc và interface bọc viết tay
 //     —, method của interface tự khai khớp tên và tham số một sink, field
-//     pgx.QueuedQuery.SQL / pgproto3.Parse.Query / pgproto3.Query.String, và
+//     pgx.QueuedQuery.SQL / pgproto3.Parse.Query / pgproto3.Query.String /
+//     mọi field chữ của pgx.TxOptions, tên bảng và cột của CopyFrom (pgx), và
 //     giá trị hàm/method sink (không gọi ngay: khac).
 //   - LoaiSquirrel: "vị trí chữ" của squirrel trong store_dynamic.go — mọi
 //     đối số truyền cho hàm/method của squirrel (kể cả qua interface tự khai
@@ -142,9 +146,12 @@ type DungKieu struct {
 //   - LoaiLimit: .Limit()/.Offset() của squirrel — in số vào chữ SQL.
 //   - LoaiDungSquirrel: chỗ dùng squirrel ngoài store_dynamic.go.
 //   - LoaiTuCai: kiểu tự cài Sqlizer/PlaceholderFormat/QueryRewriter.
+//   - LoaiCam: đường mà chữ SQL đi qua không kiểm được, cấm hẳn — sq.ConcatExpr
+//     (trong store_dynamic.go), giao thức thô của pgconn, ghi field sink ngoài
+//     literal/phép gán/&field.
 type ChoSQL struct {
 	Dong   int
-	Loai   string // LoaiSink | LoaiSquirrel | LoaiLimit | LoaiDungSquirrel | LoaiTuCai
+	Loai   string // LoaiSink | LoaiSquirrel | LoaiLimit | LoaiDungSquirrel | LoaiTuCai | LoaiCam
 	Nhan   string // hàm nhận chữ SQL, vd "pool.QueryRow", "SelectBuilder.OrderBy"
 	Ma     string // biểu thức chữ SQL (rút gọn), vd "q", `fmt.Sprintf("… %s", x)`
 	XuatXu string // XuatXuHang | XuatXuToSql | XuatXuVanPham | XuatXuKhac
@@ -166,7 +173,11 @@ const (
 	// của pgx.QueryRewriter (method không đến từ pgx).
 	LoaiTuCai = "tu-cai"
 	// LoaiCam: một đường mà chữ SQL đi qua không kiểm được, nên cấm hẳn ở mọi
-	// file xét SQL (sql_test.go, cam) — Ma ghi lý do.
+	// file xét SQL (sql_test.go) — Ma ghi lý do: sq.ConcatExpr trong
+	// store_dynamic.go; PgConn.Frontend/Conn/Hijack và hook transport của
+	// pgconn.Config; chuyển kiểu sang kiểu có field sink, struct trùng cấu
+	// trúc, Decode/Unmarshal* của nó, giá trị chứa nó lọt ra hàm ngoài module
+	// và ngoài pgx hay vào interface.
 	LoaiCam = "cam"
 
 	XuatXuHang  = "hang"  // hằng biên dịch: go/types biết giá trị (Types[e].Value)
@@ -717,6 +728,7 @@ func laFileXetSQL(rel string) bool {
 //     L6-squirrel không thấy). File khác chỉ được truyền builder/Sqlizer đi
 //     như giá trị mờ. Chỗ chữ vào squirrel (LoaiSquirrel, LoaiLimit) ngoài
 //     store_dynamic.go cũng đỏ, bất kể xuất xứ.
+//   - Mọi file: kiểu tự cài (LoaiTuCai) và đường cấm hẳn (LoaiCam) đỏ.
 func (c *chiMuc) luatSQL() []ViPham {
 	var vs []ViPham
 	bao := func(f File, s ChoSQL, lyDo string) {
