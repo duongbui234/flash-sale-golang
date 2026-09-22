@@ -1478,6 +1478,22 @@ func tenKhongDocDuoc(s *schemaDB, ts []tokenSQL) []struct {
 			msg  string
 		}{ts[0].dong, fmt.Sprintf("schema ghép lúc chạy trước .%s — so-huu-dong không thấy bảng; viết tên bảng bằng hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[1]))})
 	}
+	// Mảnh tên bảng tách rời mà phép gập không nối lại được (phá luật góc 3):
+	// tên schema đứng cuối hằng (không có "." trước) — pg.IdentQuote("catalog"),
+	// phần tử []string{"catalog", …}, "… FROM catalog" —, hay cả hằng chỉ là
+	// một tên bảng.
+	if n := len(ts); n >= 1 && laTen(n-1) && !laDau(ts, n-2, ".") && schema[chuanToken(ts[n-1])] {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[n-1].dong, fmt.Sprintf("tên schema %s đứng cuối hằng: tên bảng ghép lúc chạy — so-huu-dong không thấy bảng; viết tên bảng bằng MỘT hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[n-1]))})
+	}
+	if len(ts) == 1 && laTen(0) && bang[chuanToken(ts[0])] {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[0].dong, fmt.Sprintf("tên bảng %s đứng riêng: schema ghép lúc chạy — so-huu-dong không thấy bảng; viết tên bảng bằng MỘT hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[0]))})
+	}
 	return out
 }
 
@@ -1581,8 +1597,21 @@ func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
 			[][]string{{product + ":18", "trước .inventories"}}},
 		{"XANH/cot-sau-bang-va-dau-cham-le", []File{fileDong(product, HangSQL{12, `"catalog"."products".`},
 			HangSQL{13, "."}, HangSQL{14, ".id"}, HangSQL{15, "x.catalog."})}, nil},
+		// Mảnh tên bảng tách rời (phá luật góc 3): tên schema đứng cuối hằng —
+		// pg.IdentQuote("catalog"), phần tử []string{"catalog", …}, "… FROM
+		// catalog" — hay cả hằng chỉ là một tên bảng thiếu schema: bảng ghép
+		// lúc chạy, so-huu-dong không thấy.
+		{"DO/ten-schema-cuoi-hang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{16, "catalog"}, HangSQL{17, `"catalog"`}, HangSQL{18, "SELECT 1 FROM search"})},
+			[][]string{{product + ":16", "tên schema catalog đứng cuối hằng"}, {product + ":17", "tên schema catalog đứng cuối hằng"},
+				{product + ":18", "tên schema search đứng cuối hằng"}}},
+		{"DO/ten-bang-dung-rieng", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{19, "inventories"}, HangSQL{20, `"search_log"`})},
+			[][]string{{product + ":19", "tên bảng inventories đứng riêng"}, {product + ":20", "tên bảng search_log đứng riêng"}}},
+		{"XANH/manh-giong-schema-bang-nhung-khong-phai", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{13, "x.catalog"}, HangSQL{14, "catalogue"}, HangSQL{15, "inventories i"}, HangSQL{16, `"catalog"."products"."id"`})}, nil},
 		{"DO/co-sink-khong-nhan-ra-bang", []File{fileDong(product, HangSQL{12, "SELECT 1"}, HangSQL{13, "products"})},
-			[][]string{{product, "có sink DB nhưng không nhận ra bảng nào"}}},
+			[][]string{{product + ":13", "tên bảng products đứng riêng"}, {product, "có sink DB nhưng không nhận ra bảng nào"}}},
 		{"DO/khong-suy-duoc-module", []File{fileDong("internal/catalog/store_dynamic.go", HangSQL{12, "catalog.products"})},
 			[][]string{{"internal/catalog/store_dynamic.go", "không suy được module"}}},
 	}
