@@ -50,6 +50,12 @@
 #     (2376120.0000) và jsonb; json_populate_record đọc ngược lại đúng kiểu.
 #   - <cột> chỉ gồm cột is_generated='NEVER': cột GENERATED ALWAYS (vd
 #     product_view.search_vector) không INSERT được, DB trắng tự tính lại.
+#   - JSON null KHÁC SQL NULL (lát 1c.1): row_to_json in cả hai thành null, và
+#     json_populate_record đọc null thành SQL NULL — nạp vỡ NOT NULL, hay lặng
+#     lẽ đổi giá trị. Dòng có cột json/jsonb mang giá trị JSON null (vd images
+#     của review seed 7027) thay cột đó trong danh sách SELECT bằng
+#     'null'::<kiểu>; dòng khác giữ nguyên dạng trên, nên fixture cũ không đổi
+#     byte.
 #   - ORDER BY theo khoá chính: fixture ổn định giữa hai lần chụp. Bảng không
 #     có khoá chính là lỗi (trừ khi mục tự khai ORDER BY).
 #   - Bọc bằng ALTER TABLE ... DISABLE/ENABLE TRIGGER ALL như --disable-triggers:
@@ -225,9 +231,22 @@ SQL
   if [ -n "$pk" ]; then
     sap+="${sap:+, }$pk"
   fi
+  # Cột json/jsonb của bảng: mỗi cột thành một biểu thức trả TÊN cột khi giá
+  # trị của dòng là JSON null (jsonb_typeof = 'null'; SQL NULL cho NULL). Tên
+  # đi qua format(%I, %L) của Postgres, nên chèn thô vào ARRAY[...] được.
+  if ! jn=$(psql_doc -v sch="$sch" -v bang="$bang" <<'SQL'
+SELECT coalesce(string_agg(format('CASE WHEN jsonb_typeof(_dong.%I::jsonb) = %L THEN %L END', column_name, 'null', column_name),
+                           ', ' ORDER BY ordinal_position), '')
+FROM information_schema.columns
+WHERE table_schema = :'sch' AND table_name = :'bang' AND is_generated = 'NEVER' AND data_type IN ('json', 'jsonb');
+SQL
+  ); then
+    echo "LỖI: fixture \"$muc\": không đọc được cột json/jsonb" >&2
+    exit 1
+  fi
 
   printf -- '--\n-- Lọc: %s\n--\n\n' "$muc" >> "$ra"
-  if ! psql_doc -v sch="$sch" -v bang="$bang" -v dk="$dk" -v sap="$sap" >> "$ra" <<'SQL'
+  if ! psql_doc -v sch="$sch" -v bang="$bang" -v dk="$dk" -v sap="$sap" -v jn="$jn" >> "$ra" <<'SQL'
 SELECT format('ALTER TABLE %I.%I DISABLE TRIGGER ALL;', :'sch', :'bang');
 WITH cot AS (
   SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) AS ds
@@ -235,8 +254,16 @@ WITH cot AS (
   WHERE table_schema = :'sch' AND table_name = :'bang' AND is_generated = 'NEVER'
 )
 SELECT format('INSERT INTO %I.%I (%s) SELECT %s FROM json_populate_record(NULL::%I.%I, %L);',
-              :'sch', :'bang', cot.ds, cot.ds, :'sch', :'bang', row_to_json(_dong)::text)
-FROM :"sch".:"bang" AS _dong, cot
+              :'sch', :'bang', cot.ds,
+              CASE WHEN cardinality(_jn._cot_json_null) = 0 THEN cot.ds ELSE (
+                SELECT string_agg(CASE WHEN c.column_name = ANY (_jn._cot_json_null)
+                                       THEN format('%L::%s', 'null', c.data_type)
+                                       ELSE quote_ident(c.column_name) END, ', ' ORDER BY c.ordinal_position)
+                FROM information_schema.columns c
+                WHERE c.table_schema = :'sch' AND c.table_name = :'bang' AND c.is_generated = 'NEVER') END,
+              :'sch', :'bang', row_to_json(_dong)::text)
+FROM :"sch".:"bang" AS _dong, cot,
+     LATERAL (SELECT array_remove(ARRAY[:jn]::text[], NULL) AS _cot_json_null) AS _jn
 WHERE :dk
 ORDER BY :sap;
 SELECT format('ALTER TABLE %I.%I ENABLE TRIGGER ALL;', :'sch', :'bang');
