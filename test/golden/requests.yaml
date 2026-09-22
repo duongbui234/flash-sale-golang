@@ -1243,6 +1243,23 @@
   note: >
     hasReply=true ⇒ AND seller_reply IS NOT NULL: 8 review có phản hồi.
 
+- id: products-reviews-hasreply-false
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasReply=false
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    Boolean("false") là true ⇒ filter hasReply VẪN áp: cùng 8 review như
+    hasReply=true (review cuối 1c.1, M8; tiền tố id riêng để chụp bằng
+    CHI_MUC=products-reviews-hasreply-).
+
+- id: products-reviews-hasreply-rong
+  method: GET
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasReply=
+  fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
+  note: >
+    hasReply= ⇒ Boolean("") là false ⇒ KHÔNG lọc (review.service.ts chỉ áp khi
+    truthy): như trang 1.
+
 - id: products-reviews-loc-ket-hop
   method: GET
   path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?rating=4&hasMedia=true&hasReply=true

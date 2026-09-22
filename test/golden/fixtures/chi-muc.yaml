@@ -123,6 +123,8 @@ products-reviews-has-media-trang-2: 4e2ece63ee7e.sql
 products-reviews-has-media-trang-3: 4e2ece63ee7e.sql
 products-reviews-has-reply: 4e2ece63ee7e.sql
 products-reviews-has-reply-mang: 4e2ece63ee7e.sql
+products-reviews-hasreply-false: 4e2ece63ee7e.sql
+products-reviews-hasreply-rong: 4e2ece63ee7e.sql
 products-reviews-head: 4e2ece63ee7e.sql
 products-reviews-helpful: 4e2ece63ee7e.sql
 products-reviews-helpful-trang-2: 4e2ece63ee7e.sql
