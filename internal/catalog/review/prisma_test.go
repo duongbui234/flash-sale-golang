@@ -1,14 +1,15 @@
 package review
 
-// Tệp này SINH BẰNG SCRIPT từ bằng chứng KS1c
+// Tệp này SINH BẰNG SCRIPT từ output của probe
 //
-//	.superpowers/sdd/ks1c-bang-chung/rv/probe-sql2.out (PROBE-PRISMA, 13 mục)
+//	node scripts/probe/p-reviews-sql.mjs   (PROBE-PRISMA của KS1c, 13 mục)
 //
-// — không gõ tay SQL. Mỗi mục là câu Prisma 7.8.0 + @prisma/adapter-pg 7.8.0
-// phát cho findMany của ReviewService.runCursorQuery (review.service.ts:
-// 432-461) trên pool giả (không nối DB), cùng tham số node-pg nhận: chuỗi giữ
-// là chuỗi, số JS giữ là số. Probe dùng productId probePID và cursor
-// probeCID; test thay hai giá trị đó (kể cả dạng HOA) bằng dữ liệu seed.
+// — không gõ tay SQL (output của probe trùng từng byte bằng chứng KS1c lúc
+// sinh tệp). Mỗi mục là câu Prisma 7.8.0 + @prisma/adapter-pg 7.8.0 phát cho
+// findMany của ReviewService.runCursorQuery (review.service.ts: 432-461) trên
+// pool giả (không nối DB), cùng tham số node-pg nhận: chuỗi giữ là chuỗi, số
+// JS giữ là số. Probe dùng productId probePID và cursor probeCID; test thay
+// hai giá trị đó (kể cả dạng HOA) bằng dữ liệu seed.
 
 import "strings"
 
@@ -17,8 +18,8 @@ const (
 	probeCID = "5b1c0000-0000-7000-8000-000000000001"
 )
 
-// bienThePrisma là một mục của probe-sql2.out, kèm BoLoc và cursor phía Go
-// tương ứng (coCursor = false ⇒ trang 1).
+// bienThePrisma là một mục output của p-reviews-sql.mjs, kèm BoLoc và cursor
+// phía Go tương ứng (coCursor = false ⇒ trang 1).
 type bienThePrisma struct {
 	ten      string
 	sql      string
