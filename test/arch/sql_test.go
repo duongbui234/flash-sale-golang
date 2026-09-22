@@ -5750,7 +5750,7 @@ func cauTonKho(id string) sq.SelectBuilder {
 // xoaTonKho: DELETE bảng của module khác; từ khoá và tên bảng tách mảnh.
 func (s *storeDong) xoaTonKho(ctx context.Context, id string) error {
 	sc, bg := pg.IdentQuote("catalog"), pg.IdentQuote("inventories") // ĐỎ(so-huu-dong×2)
-	xoa, tu := "DELETE", " FROM "
+	xoa, tu := "DELETE", " FROM " // ĐỎ(so-huu-dong)
 	sql, args, err := sq.Expr(xoa+tu+sc+"."+bg+" WHERE product_id = ?", id).ToSql() // ĐỎ(so-huu-dong)
 	if err != nil {
 		return err
@@ -5848,5 +5848,59 @@ func (s *storeDong) napTheoTen(ctx context.Context, bang string, dong [][]any) (
 }
 `,
 		}))
+	})
+	// Góc 3, so-huu-dong: DDL và COPY … FROM trên bảng module chỉ được ĐỌC
+	// từng bị tính là một lần đọc (quetCauLenh chỉ nhận INSERT/UPDATE/DELETE/
+	// TRUNCATE/MERGE). SQL động chỉ đọc/ghi dữ liệu: DDL, COPY, quyền, khoá
+	// bảng, bảo trì, thủ tục ⇒ đỏ.
+	t.Run("ddl", func(t *testing.T) {
+		t.Parallel()
+		dong := "// cross-read: catalog.products (chủ: catalog/product)\n\n" +
+			thay(t, nguonReviewDongThat, "import (\n\t\"context\"\n", "import (\n\t\"context\"\n\t\"io\"\n")
+		kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": dong + `
+// ddl-alter: DDL trên bảng module chỉ được ĐỌC.
+func (s *storeDong) doiCot(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, "ALTER TABLE catalog.products DROP COLUMN avg_rating") // ĐỎ(so-huu-dong)
+	return err
+}
+
+// ddl-drop
+func (s *storeDong) xoaBang(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, "DROP TABLE catalog.products CASCADE") // ĐỎ(so-huu-dong)
+	return err
+}
+
+// copy-sql-reader: COPY dòng vào catalog.products (module chỉ được ĐỌC bảng này).
+func (s *storeDong) napSP(ctx context.Context, r io.Reader) error {
+	c, err := s.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Release()
+	_, err = c.Conn().PgConn().CopyFrom(ctx, r, "COPY catalog.products (id, name) FROM STDIN") // ĐỎ(so-huu-dong)
+	return err
+}
+
+// ddl-ctl, ddl-ctl-khongdoc: đối chứng của tác tử, đỏ từ trước (câu ghi sai
+// cột; bảng không được đọc — nay thêm lỗi DROP).
+func (s *storeDong) doiTen(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, "UPDATE catalog.products SET name = 'x'") // ĐỎ(so-huu-dong)
+	return err
+}
+
+func (s *storeDong) xoaTonKho(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, "DROP TABLE catalog.inventories") // ĐỎ(so-huu-dong×2)
+	return err
+}
+
+// Cách viết đúng (xanh): đọc chéo bảng được đọc, khoá dòng FOR UPDATE.
+func (s *storeDong) docSP(ctx context.Context, id string) error {
+	r, err := s.db.Query(ctx, "SELECT name FROM catalog.products WHERE id = $1 FOR UPDATE", id)
+	if err == nil {
+		r.Close()
+	}
+	return err
+}
+`}))
 	})
 }
