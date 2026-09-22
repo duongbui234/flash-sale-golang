@@ -74,9 +74,11 @@ type File struct {
 	// internal/ — mọi chỗ file dùng object hay kiểu của package KHÁC, theo
 	// go/types (deps_test.go, napKieu). Luật L5-kieu đọc trường này.
 	DungKieu []DungKieu
-	// SQL: chỉ có ở file không _test.go dưới internal/, cmd/ — mọi lời gọi
-	// sink DB và mọi chỗ chữ SQL đi vào squirrel, kèm xuất xứ, theo go/types
-	// (sql_test.go, choSQLCuaPkg). Luật L6-sql đọc trường này.
+	// SQL: chỉ có ở file xét SQL (laFileXetSQL: không _test.go, ngoài cây
+	// test/) — mọi lời gọi sink DB, mọi chỗ chữ SQL đi vào squirrel, mọi chỗ
+	// dùng squirrel ngoài store_dynamic.go, mọi kiểu tự cài interface chèn chữ
+	// SQL, kèm xuất xứ, theo go/types (sql_test.go, choSQLCuaPkg). Luật L6-sql
+	// đọc trường này.
 	SQL []ChoSQL
 	// SoDungSquirrel: số chỗ file tham chiếu hàm/method của squirrel (gọi
 	// hay lấy giá trị hàm), theo go/types — ở MỌI file xét SQL, kể cả
@@ -92,15 +94,17 @@ type File struct {
 
 // HangSQL là một hằng chuỗi của store_dynamic.go ở dòng Dong: biểu thức hằng
 // lớn nhất (go/types đã fold: const, phép + của hằng), hoặc pg.IdentQuote(…)
-// mà mọi đối số là hằng — GiaTri là chuỗi IdentQuote sẽ trả.
+// mà mọi đối số là hằng, hay phép + của chúng — GiaTri là chuỗi IdentQuote sẽ
+// trả; cộng các đoạn đối số hằng liền nhau của pg.IdentQuote có đối số không
+// phải hằng, kèm "." ở phía còn đối số (`"catalog".`).
 type HangSQL struct {
 	Dong   int
 	GiaTri string
 }
 
-// GoiGhi là lời gọi hàm dựng câu GHI của squirrel (Insert, Update, Delete,
-// Replace) ở dòng Dong. Bang là giá trị hằng của đối số đầu (tên bảng), ""
-// nếu không phải hằng.
+// GoiGhi là lời gọi đặt bảng đích của câu GHI squirrel (Insert, Update, Delete,
+// Replace; DeleteBuilder.From, InsertBuilder.Into, UpdateBuilder.Table) ở dòng
+// Dong. Bang là giá trị hằng của đối số đầu (tên bảng), "" nếu không phải hằng.
 type GoiGhi struct {
 	Dong int
 	Ham  string
@@ -119,22 +123,28 @@ type DungKieu struct {
 }
 
 // ChoSQL là một chỗ chữ SQL đi vào DB hay vào squirrel, ở dòng Dong, kèm XUẤT
-// XỨ của chữ đó (sql_test.go, choSQLCuaPkg). Ba loại:
+// XỨ của chữ đó (sql_test.go, choSQLCuaPkg). Các loại:
 //
 //   - LoaiSink: đối số chữ SQL của một SINK DB. Sink = hàm hay method của
 //     github.com/jackc/pgx… và database/sql có tham số string tên sql/query
 //     (Query, QueryRow, Exec, Prepare, Batch.Queue, PgConn.ExecParams…), cộng
 //     MỌI method Exec|Query|QueryRow có chữ ký (context.Context, string,
-//     ...any) bất kể package — bắt cả DBTX của sqlc và interface bọc viết tay.
-//   - LoaiSquirrel: "vị trí chữ" của squirrel — mọi đối số kiểu string,
-//     []string (…) hay any mang string truyền cho hàm/method của squirrel, trừ
-//     tham số bind (variadic tên args/values, tham số tên value); cộng khoá
-//     của map squirrel (sq.Eq{…}, sq.Lt{…}…, x[k] = v) và map thường truyền
-//     thẳng cho squirrel.
+//     ...any) bất kể package — bắt cả DBTX của sqlc và interface bọc viết tay
+//     —, method của interface tự khai khớp tên và tham số một sink, field
+//     pgx.QueuedQuery.SQL / pgproto3.Parse.Query / pgproto3.Query.String, và
+//     giá trị hàm/method sink (không gọi ngay: khac).
+//   - LoaiSquirrel: "vị trí chữ" của squirrel trong store_dynamic.go — mọi
+//     đối số truyền cho hàm/method của squirrel (kể cả qua interface tự khai
+//     khớp), trừ tham số bind theo tên (value; variadic args, values, rest,
+//     dest) và context; phần tử của And/Or/ConcatExpr; khoá của map squirrel
+//     (literal, x[k] = v, literal map trong sq.Eq(…)) và map thường truyền
+//     thẳng; mọi chỗ DÙNG giá trị map squirrel; giá trị hàm của squirrel.
 //   - LoaiLimit: .Limit()/.Offset() của squirrel — in số vào chữ SQL.
+//   - LoaiDungSquirrel: chỗ dùng squirrel ngoài store_dynamic.go.
+//   - LoaiTuCai: kiểu tự cài Sqlizer/PlaceholderFormat/QueryRewriter.
 type ChoSQL struct {
 	Dong   int
-	Loai   string // LoaiSink | LoaiSquirrel | LoaiLimit
+	Loai   string // LoaiSink | LoaiSquirrel | LoaiLimit | LoaiDungSquirrel | LoaiTuCai
 	Nhan   string // hàm nhận chữ SQL, vd "pool.QueryRow", "SelectBuilder.OrderBy"
 	Ma     string // biểu thức chữ SQL (rút gọn), vd "q", `fmt.Sprintf("… %s", x)`
 	XuatXu string // XuatXuHang | XuatXuToSql | XuatXuVanPham | XuatXuKhac
