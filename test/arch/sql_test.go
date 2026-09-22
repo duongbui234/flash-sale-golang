@@ -605,6 +605,7 @@ func moiPhanTich(fset *token.FileSet, module string, files map[string]*ast.File,
 	p := &phanTich{fset: fset, info: info, pgPath: module + "/internal/platform/pg",
 		nguonBien: map[*types.Var][]nguon{}, traVe: map[*types.Func][]ast.Expr{}}
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
+		laDong := path.Base(rel) == fileDynamic
 		for _, d := range files[rel].Decls {
 			fd, ok := d.(*ast.FuncDecl)
 			if !ok || fd.Body == nil {
@@ -612,13 +613,21 @@ func moiPhanTich(fset *token.FileSet, module string, files map[string]*ast.File,
 			}
 			p.ghiNguon(fd.Body)
 			fn, ok := info.Defs[fd.Name].(*types.Func)
-			if !ok || fn.Exported() {
+			// Chỉ hàm khai TRONG store_dynamic.go (review cuối 1c.1 C3): so-huu-dong
+			// quét hằng của chính file đó, nên mọi mảnh chữ SQL mà file dùng phải
+			// nằm trong tầm quét — hàm ở file khác cùng package thì không.
+			if !ok || fn.Exported() || !laDong {
 				continue
 			}
 			sig := fn.Type().(*types.Signature)
 			if sig.TypeParams().Len() == 0 && sig.Results().Len() == 1 &&
 				(laChuoi(sig.Results().At(0).Type()) || laSliceChuoi(sig.Results().At(0).Type())) {
 				p.traVe[fn] = bieuThucTraVe(fd.Body)
+				// Kết quả đặt tên mà thân có defer hay hàm lồng: defer chạy SAU
+				// return và sửa được kết quả (M3a) — không phải chữ SQL.
+				if sig.Results().At(0).Name() != "" && coDeferHayHamLong(fd.Body) {
+					p.traVe[fn] = []ast.Expr{nil}
+				}
 			}
 		}
 	}
@@ -667,11 +676,47 @@ func bieuThucTraVe(than *ast.BlockStmt) []ast.Expr {
 	return es
 }
 
-// ghiNguon ghi mọi phép gán vào biến cục bộ trong thân một hàm (kể cả hàm
-// lồng: cùng một lượt, flow-insensitive).
-func (p *phanTich) ghiNguon(than *ast.BlockStmt) {
+// coDeferHayHamLong: thân hàm có câu defer hay hàm lồng (FuncLit).
+func coDeferHayHamLong(than *ast.BlockStmt) bool {
+	co := false
 	ast.Inspect(than, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.DeferStmt, *ast.FuncLit:
+			co = true
+		}
+		return !co
+	})
+	return co
+}
+
+// ghiNguon ghi mọi phép gán vào biến cục bộ trong thân một hàm (kể cả hàm
+// lồng: cùng một lượt, flow-insensitive), gồm cả ghi PHẦN TỬ của slice/mảng
+// cục bộ (x[i] = …, copy(x, …), ghi qua chỉ số lồng) và mọi chỗ slice/mảng
+// cục bộ lộ ra thành bí danh (khongBiDanh) — ghi qua bí danh luật không lần
+// theo, nên biến gốc hạ về không phải chữ SQL.
+func (p *phanTich) ghiNguon(than *ast.BlockStmt) {
+	duyetCoCha(than, func(n ast.Node, ngan []ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.CallExpr:
+			// copy(dst, src): phần tử của src thành phần tử của dst.
+			if p.tenBuiltin(n) == "copy" && len(n.Args) == 2 {
+				if id, ok := ast.Unparen(n.Args[0]).(*ast.Ident); ok {
+					p.ghi(id, nguon{'r', n.Args[1]})
+				} else if v := p.gocChuaPhanTu(n.Args[0]); v != nil {
+					p.nguonBien[v] = append(p.nguonBien[v], nguon{'x', nil})
+				}
+			}
+		case *ast.Ident, *ast.IndexExpr:
+			e := n.(ast.Expr)
+			if id, ok := e.(*ast.Ident); ok && p.info.Defs[id] != nil {
+				return true // tên đang được khai báo
+			}
+			if t := p.info.TypeOf(e); t == nil || !laChuaPhanTu(t) {
+				return true
+			}
+			if v := p.gocChuaPhanTu(e); v != nil && !p.khongBiDanh(e, ngan) {
+				p.nguonBien[v] = append(p.nguonBien[v], nguon{'x', nil})
+			}
 		case *ast.AssignStmt:
 			switch {
 			case (n.Tok == token.DEFINE || n.Tok == token.ASSIGN) && len(n.Lhs) == len(n.Rhs):
@@ -726,6 +771,76 @@ func (p *phanTich) ghiNguon(than *ast.BlockStmt) {
 	})
 }
 
+// khongBiDanh: e (slice/mảng cục bộ, hay phần tử slice/mảng của nó) ở chỗ
+// KHÔNG tạo bí danh cho mảng nền: truy cập phần tử x[i] (ghi thì đã ghi nguồn),
+// len/cap/clear, copy (đích: đã ghi nguồn; nguồn: chỉ đọc), range, return, so
+// sánh, vế trái, x = append(x, …) (kết quả gán lại chính x), trải x... vào
+// append, đối số của hàm/method squirrel hay pg.IdentQuote (chỉ đọc). Mọi chỗ
+// khác — y := x, x[a:b], &x, làm phần tử, append(x, …) gán sang biến khác,
+// truyền cho hàm khác, chuyển kiểu, receiver không phải squirrel — là bí danh.
+func (p *phanTich) khongBiDanh(e ast.Expr, ngan []ast.Node) bool {
+	cha, con, i := chaCua(e, ngan)
+	switch c := cha.(type) {
+	case *ast.IndexExpr:
+		return c.X == con
+	case *ast.RangeStmt, *ast.ReturnStmt, *ast.BinaryExpr:
+		return true
+	case *ast.AssignStmt:
+		return slices.ContainsFunc(c.Lhs, func(l ast.Expr) bool { return l == con })
+	case *ast.ValueSpec:
+		return slices.ContainsFunc(c.Names, func(n *ast.Ident) bool { return n == con })
+	case *ast.SelectorExpr:
+		fn, ok := p.info.Uses[c.Sel].(*types.Func)
+		return c.X == con && ok && laSquirrel(fn)
+	case *ast.CallExpr:
+		k := slices.IndexFunc(c.Args, func(a ast.Expr) bool { return a == con })
+		if k < 0 {
+			return false
+		}
+		switch p.tenBuiltin(c) {
+		case "len", "cap", "clear", "copy":
+			return true
+		case "append":
+			if k > 0 {
+				return c.Ellipsis.IsValid() && k == len(c.Args)-1
+			}
+			cha2, con2, _ := chaCua(c, ngan[:i])
+			as, ok := cha2.(*ast.AssignStmt)
+			if !ok || len(as.Lhs) != len(as.Rhs) {
+				return false
+			}
+			j := slices.IndexFunc(as.Rhs, func(r ast.Expr) bool { return r == con2 })
+			trai, ok1 := ast.Unparen(as.Lhs[max(j, 0)]).(*ast.Ident)
+			phai, ok2 := ast.Unparen(e).(*ast.Ident)
+			return j >= 0 && ok1 && ok2 && p.info.ObjectOf(trai) == p.info.ObjectOf(phai)
+		case "":
+			fn, _ := hamDuocGoi(c, p.info)
+			return fn != nil && (laSquirrel(fn) || p.laIdentQuote(fn))
+		}
+	}
+	return false
+}
+
+// gocChuaPhanTu: biến cục bộ kiểu slice/mảng ở gốc chuỗi chỉ số/cắt của e
+// (x, x[i], x[i][j], x[a:b]…), nil nếu gốc không phải như vậy.
+func (p *phanTich) gocChuaPhanTu(e ast.Expr) *types.Var {
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.SliceExpr:
+			e = x.X
+		case *ast.Ident:
+			if v := p.bienCucBo(x); v != nil && laChuaPhanTu(v.Type()) {
+				return v
+			}
+			return nil
+		default:
+			return nil
+		}
+	}
+}
+
 // ghiNhieuKetQua: a, b, c := f() — a nhận 't' nếu f là ToSql() của squirrel,
 // mọi biến khác nhận 'x'.
 func (p *phanTich) ghiNhieuKetQua(lhs []ast.Expr, rhs ast.Expr) {
@@ -743,7 +858,8 @@ func (p *phanTich) ghiNhieuKetQua(lhs []ast.Expr, rhs ast.Expr) {
 }
 
 // ghi thêm một nguồn cho biến cục bộ ở vế trái: x = …, hoặc x[i] = … với x là
-// slice cục bộ (nguồn là PHẦN TỬ: slice là chữ SQL khi mọi phần tử là chữ SQL).
+// slice/mảng cục bộ (nguồn là PHẦN TỬ: x là chữ SQL khi mọi phần tử là chữ
+// SQL). Ghi qua chỉ số lồng hay qua x[a:b] (x[i][j] = …) hạ biến gốc (M3c).
 func (p *phanTich) ghi(trai ast.Expr, n nguon) {
 	switch l := ast.Unparen(trai).(type) {
 	case *ast.Ident:
@@ -751,11 +867,14 @@ func (p *phanTich) ghi(trai ast.Expr, n nguon) {
 			p.nguonBien[v] = append(p.nguonBien[v], n)
 		}
 	case *ast.IndexExpr:
-		if id, ok := ast.Unparen(l.X).(*ast.Ident); ok {
-			if v := p.bienCucBo(id); v != nil && laSlice(v.Type()) {
-				p.nguonBien[v] = append(p.nguonBien[v], n)
-			}
+		v := p.gocChuaPhanTu(l.X)
+		if v == nil {
+			return
 		}
+		if _, truc := ast.Unparen(l.X).(*ast.Ident); !truc {
+			n = nguon{'x', nil}
+		}
+		p.nguonBien[v] = append(p.nguonBien[v], n)
 	}
 }
 
@@ -792,12 +911,12 @@ func (p *phanTich) laChu(e ast.Expr) bool {
 		v, ok := p.info.Uses[e].(*types.Var)
 		return ok && p.chuBien[v]
 	case *ast.IndexExpr:
-		return laSlice(p.info.TypeOf(e.X)) && p.laChu(e.X)
+		return laChuaPhanTu(p.info.TypeOf(e.X)) && p.laChu(e.X)
 	case *ast.CompositeLit:
 		if laMapSquirrel(p.info.TypeOf(e)) {
 			return true // khoá: ChoSQL riêng ở từng khoá (xetLiteralSquirrel)
 		}
-		if !laSliceChuoi(p.info.TypeOf(e)) {
+		if !laSliceChuoi(p.info.TypeOf(e)) && !laMangChuoi(p.info.TypeOf(e)) {
 			return false
 		}
 		for _, el := range e.Elts {
@@ -1161,6 +1280,21 @@ func laContext(t types.Type) bool {
 func laSlice(t types.Type) bool {
 	_, ok := t.Underlying().(*types.Slice)
 	return ok
+}
+
+// laChuaPhanTu: slice hay mảng (kiểu nền).
+func laChuaPhanTu(t types.Type) bool {
+	switch t.Underlying().(type) {
+	case *types.Slice, *types.Array:
+		return true
+	}
+	return false
+}
+
+// laMangChuoi: mảng có phần tử kiểu nền string.
+func laMangChuoi(t types.Type) bool {
+	a, ok := t.Underlying().(*types.Array)
+	return ok && laChuoi(a.Elem())
 }
 
 // laSliceChuoi: slice có phần tử kiểu nền string.
@@ -1835,6 +1969,131 @@ func H(m map[string]any) {
 	chayEq(e) // muốn: dung-squirrel/khac
 	_ = len(e)
 }
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
+// TestVanPham_BiDanhVaHamKhacFile khoá các đường lọt của văn phạm xuất xứ mà
+// review cuối 1c.1 chỉ ra (C3, M3, minor Task 2), đo tại sink:
+//   - hàm không export chỉ được nhận khi KHAI TRONG store_dynamic.go (C3):
+//     so-huu-dong quét được mọi hằng của chữ SQL;
+//   - hàm có kết quả đặt tên mà thân có defer hay hàm lồng: defer sửa kết quả
+//     SAU return (M3a) ⇒ không phải chữ SQL;
+//   - mảng như slice: ghi phần tử là một nguồn, a[i] đọc phần tử (M3b);
+//   - ghi qua chỉ số lồng x[i][j] = v hạ biến gốc (M3c);
+//   - slice/mảng cục bộ lộ ra ngoài bí danh — y := x, x[a:b], &x/&x[i],
+//     append(x, …) gán sang biến khác, truyền cho hàm không phải squirrel hay
+//     pg.IdentQuote, làm phần tử — hạ về không phải chữ SQL (minor Task 2);
+//     copy(dst, src) là ghi phần tử của src vào dst.
+func TestVanPham_BiDanhVaHamKhacFile(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/store_dynamic.go": `package x
+
+import (
+	"context"
+
+	"m/internal/platform/pg"
+)
+
+type db interface {
+	Query(ctx context.Context, sql string, args ...any) error
+}
+
+func cot(c string) string { return pg.IdentQuote("t", c) }
+
+func cotLa(c string) (s string) {
+	defer func() { s = c }()
+	return ""
+}
+
+func cotTen(c string) (s string) {
+	return cot(c)
+}
+
+func cotHoan(c string) (s string) {
+	defer ghiLai(&s, c)
+	return cot("a")
+}
+
+func ghiLai(p *string, c string) { *p = c }
+
+func ghiVao(xs []string, c string) { xs[0] = c }
+
+func F(ctx context.Context, d db, c string) {
+	d.Query(ctx, cot("a")) // muốn: sink/vanpham
+	d.Query(ctx, hangKhac()) // muốn: sink/khac
+	d.Query(ctx, cotLa(c)) // muốn: sink/khac
+	d.Query(ctx, cotTen("x")) // muốn: sink/vanpham
+	d.Query(ctx, cotHoan(c)) // muốn: sink/khac
+
+	cols := []string{cot("a")}
+	alias := cols
+	alias[0] = c
+	d.Query(ctx, cols[0]) // muốn: sink/khac
+
+	cols2 := make([]string, 1)
+	copy(cols2, []string{c})
+	d.Query(ctx, cols2[0]) // muốn: sink/khac
+
+	cols3 := make([]string, 1)
+	copy(cols3, []string{cot("b")})
+	d.Query(ctx, cols3[0]) // muốn: sink/vanpham
+
+	var a [1]string
+	a[0] = c
+	for _, v := range a {
+		d.Query(ctx, v) // muốn: sink/khac
+	}
+
+	b2 := [2]string{cot("a"), cot("b")}
+	d.Query(ctx, b2[1]) // muốn: sink/vanpham
+
+	var xs [][]string
+	xs = append(xs, []string{cot("a")})
+	xs[0][0] = c
+	d.Query(ctx, xs[0][0]) // muốn: sink/khac
+
+	var ys [][]string
+	ys = append(ys, []string{cot("a")})
+	d.Query(ctx, ys[0][0]) // muốn: sink/vanpham
+
+	zs := []string{cot("a")}
+	ws := zs[0:1]
+	ws[0] = c
+	d.Query(ctx, zs[0]) // muốn: sink/khac
+
+	us := []string{cot("a")}
+	ghiVao(us, c)
+	d.Query(ctx, us[0]) // muốn: sink/khac
+
+	vs := []string{cot("a")}
+	vs = append(vs, cot("b"))
+	for i := range vs {
+		d.Query(ctx, vs[i]) // muốn: sink/vanpham
+	}
+	d.Query(ctx, pg.IdentQuote(vs...)) // muốn: sink/vanpham
+	d.Query(ctx, vs[len(vs)-1]) // muốn: sink/vanpham
+
+	ts := []string{cot("a")}
+	ts2 := append(ts, c)
+	_ = ts2
+	d.Query(ctx, ts[0]) // muốn: sink/khac
+
+	var p [1]string
+	pp := &p[0]
+	*pp = c
+	d.Query(ctx, p[0]) // muốn: sink/khac
+
+	qs := []string{cot("a")}
+	nhom := [][]string{qs}
+	nhom[0][0] = c
+	d.Query(ctx, qs[0]) // muốn: sink/khac
+}
+`,
+		"internal/x/hang.go": `package x
+
+func hangKhac() string { return "SELECT 1" }
 `,
 	}
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
@@ -2781,6 +3040,95 @@ func cauTheoMap(e sq.Eq, l locMap, m map[string]any) sq.SelectBuilder {
 		Where(eq)
 }
 
+// C3 (mut/K_sd_append.go): chữ SQL do hàm không export ở FILE KHÁC trả
+// (zz_muta.go) — so-huu-dong chỉ quét store_dynamic.go nên không thấy bảng.
+func (s *storeDong) chayK(ctx context.Context, id string) error {
+	sql, args, err := sq.Select(cot("id")).From(bangKhac()).Suffix(cauGhiKhac(), id).PlaceholderFormat(sq.Dollar).ToSql() // ĐỎ(L6-sql×2)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Query(ctx, sql, args...)
+	return err
+}
+
+// Đối chứng C3: cùng hai hàm khai TRONG store_dynamic.go — L6-sql xanh, và
+// so-huu-dong thấy hằng trong return: đọc bảng module không được đọc, xoá bảng
+// module không được ghi.
+func bangKhacDong() string { return ‵"catalog"."categories"‵ } // ĐỎ(so-huu-dong)
+
+func cauGhiKhacDong() string { return "DELETE FROM catalog.products WHERE id = ?" } // ĐỎ(so-huu-dong)
+
+func (s *storeDong) chayKDong(ctx context.Context, id string) error {
+	sql, args, err := sq.Select(cot("id")).From(bangKhacDong()).Suffix(cauGhiKhacDong(), id).PlaceholderFormat(sq.Dollar).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Query(ctx, sql, args...)
+	return err
+}
+
+// M3a (mut/E_sd_append.go): kết quả đặt tên bị defer sửa sau return.
+func cotLa(c string) (s string) {
+	defer func() { s = c }()
+	return ""
+}
+
+func (s *storeDong) chayE(ctx context.Context, sortTuRequest string) error {
+	sql, args, err := sq.Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).
+		OrderBy(cotLa(sortTuRequest)).PlaceholderFormat(sq.Dollar).ToSql() // ĐỎ(L6-sql)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Query(ctx, sql, args...)
+	return err
+}
+
+// M3b (mut/F_sd_append.go): mảng giá trị, ghi phần tử từ request.
+func (s *storeDong) chayF(ctx context.Context, sortTuRequest string) error {
+	var a [1]string
+	a[0] = sortTuRequest
+	b := sq.Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).PlaceholderFormat(sq.Dollar)
+	for _, v := range a {
+		b = b.OrderBy(v) // ĐỎ(L6-sql)
+	}
+	sql, args, err := b.ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Query(ctx, sql, args...)
+	return err
+}
+
+// M3c: ghi qua chỉ số lồng; minor Task 2: bí danh alias := cols và
+// copy(cols2, …); slice con ws := zs[0:1]; truyền slice cho hàm ghi vào nó.
+func ghiVao(xs []string, c string) { xs[0] = c }
+
+func (s *storeDong) chayBiDanh(ctx context.Context, c string) error {
+	var xs [][]string
+	xs = append(xs, []string{cot("id")})
+	xs[0][0] = c
+	cols := []string{cot("id")}
+	alias := cols
+	alias[0] = c
+	cols2 := make([]string, 1)
+	copy(cols2, []string{c})
+	zs := []string{cot("id")}
+	ws := zs[0:1]
+	ws[0] = c
+	us := []string{cot("id")}
+	ghiVao(us, c)
+	sql, args, err := sq.Select(cols...).Columns(cols2...).From(pg.IdentQuote(schemaReview, tenBangReview)). // ĐỎ(L6-sql×2)
+		OrderBy(xs[0]...). // ĐỎ(L6-sql)
+		OrderBy(zs...). // ĐỎ(L6-sql)
+		OrderBy(us...). // ĐỎ(L6-sql)
+		PlaceholderFormat(sq.Dollar).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Query(ctx, sql, args...)
+	return err
+}
+
 // M5 (xanh): tham số bind variadic tên rest của Join/Having.
 func cauJoin(tv truyVan) sq.SelectBuilder {
 	return cauDanhSach(tv, sortAllowlist["recent"]).
@@ -2798,6 +3146,11 @@ func (s *storeDong) muta(ctx context.Context, sortTuRequest string) error {
 	b := cauDanhSach(truyVan{}, sortAllowlist["recent"]).OrderBy(sortTuRequest + " DESC").Where("1=1 OR " + sortTuRequest) // ĐỎ(L6-sql×2)
 	return s.chay(ctx, b)
 }
+
+// C3 (mut1, mut/K_muta.go)
+func bangKhac() string { return ‵"catalog"."inventories"‵ }
+
+func cauGhiKhac() string { return "DELETE FROM catalog.products WHERE id = ?" }
 `,
 			// C5: như C0, thêm From(bảng khác); doiChung là đối chứng của reviewer
 			// (ghép chuỗi vào sink ở file thường) — đỏ từ trước.
