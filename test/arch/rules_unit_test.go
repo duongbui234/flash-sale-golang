@@ -494,6 +494,21 @@ var cacCaLuat = []caLuat{
 	{ten: "hop le: kieu tu cai trong file _test.go",
 		sua: themSQL("internal/catalog/review/tho_test.go",
 			ChoSQL{Dong: 3, Loai: LoaiTuCai, Nhan: "squirrel.Sqlizer", Ma: "type tho (method ToSql)", XuatXu: XuatXuKhac})},
+	// Đường mà chữ SQL đi qua không kiểm được (sq.ConcatExpr, giao thức thô của
+	// pgconn, field sink ghi ngoài tầm luật): cấm hẳn, trong hay ngoài
+	// store_dynamic.go, thông báo mang lý do riêng (không phải lý do của sink
+	// hay của chỗ dùng squirrel).
+	{ten: "L6-sql cam trong store_dynamic.go",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 12, Loai: LoaiCam, Nhan: "squirrel.ConcatExpr", Ma: "sq.ConcatExpr(\"TRUE\") (phần tử in nguyên văn)", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/search/store_dynamic.go: dòng 12: squirrel.ConcatExpr: sq.ConcatExpr(\"TRUE\") (phần tử in nguyên văn) — luật không kiểm được chữ SQL đi qua đường này"},
+	{ten: "L6-sql cam o file thuong",
+		sua: themSQL("internal/catalog/review/zz_mut.go",
+			ChoSQL{Dong: 15, Loai: LoaiCam, Nhan: "PgConn.Frontend", Ma: "c.PgConn().Frontend()", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/catalog/review/zz_mut.go: dòng 15: PgConn.Frontend: c.PgConn().Frontend() — luật không kiểm được chữ SQL đi qua đường này"},
+	{ten: "hop le: cam trong file _test.go",
+		sua: themSQL("internal/catalog/review/zz_mut_test.go",
+			ChoSQL{Dong: 15, Loai: LoaiCam, Nhan: "PgConn.Frontend", Ma: "c.PgConn().Frontend()", XuatXu: XuatXuKhac})},
 	// Thư viện bên trong của squirrel: builder.Set/Append ghi thẳng field của
 	// builder (Limit, GroupBys, Options là chuỗi in nguyên văn) — lách mọi vị
 	// trí chữ. Cấm import ở MỌI file, kể cả store_dynamic.go.

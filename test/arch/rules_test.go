@@ -165,6 +165,9 @@ const (
 	// squirrel.PlaceholderFormat (method không đến từ squirrel), RewriteQuery
 	// của pgx.QueryRewriter (method không đến từ pgx).
 	LoaiTuCai = "tu-cai"
+	// LoaiCam: một đường mà chữ SQL đi qua không kiểm được, nên cấm hẳn ở mọi
+	// file xét SQL (sql_test.go, cam) — Ma ghi lý do.
+	LoaiCam = "cam"
 
 	XuatXuHang  = "hang"  // hằng biên dịch: go/types biết giá trị (Types[e].Value)
 	XuatXuToSql = "tosql" // biến cục bộ mà mọi phép gán là kết quả thứ nhất của ToSql() của squirrel
@@ -732,6 +735,9 @@ func (c *chiMuc) luatSQL() []ViPham {
 					"(PlaceholderFormat); pgx thay cả câu hằng của sink bằng chữ RewriteQuery trả; mọi Sqlizer/"+
 					"PlaceholderFormat phải do squirrel dựng, mọi QueryRewriter phải của pgx (ADR-004 §5 luật 6)",
 					s.Dong, s.Ma, s.Nhan)})
+			case s.Loai == LoaiCam:
+				vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s: %s — luật không kiểm được chữ SQL đi "+
+					"qua đường này, nên cấm hẳn ở mọi file (ADR-004 §5 luật 6)", s.Dong, s.Nhan, s.Ma)})
 			case s.Loai == LoaiSink && s.XuatXu == XuatXuHang:
 			case s.Loai == LoaiSink && laDong && s.XuatXu == XuatXuToSql:
 			case s.Loai == LoaiSink && laDong:
