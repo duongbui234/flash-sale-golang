@@ -33,7 +33,7 @@ import (
 //	L6-squirrel   squirrel chỉ được import trong store_dynamic.go; thư viện
 //	              bên trong của nó (lann/builder, lann/ps) không được import ở
 //	              đâu cả.
-//	L6-sql        file không _test.go dưới internal/, cmd/: đối số chữ SQL của
+//	L6-sql        mọi file không _test.go ngoài cây test/: đối số chữ SQL của
 //	              mọi sink DB là hằng biên dịch; trong store_dynamic.go thì là
 //	              hằng hoặc kết quả ToSql() của squirrel, và chữ SQL truyền cho
 //	              squirrel theo văn phạm xuất xứ; ngoài store_dynamic.go không
@@ -680,12 +680,14 @@ func (c *chiMuc) luatSquirrel() []ViPham {
 	return vs
 }
 
-// laFileXetSQL: file mà L6-sql xét — file KHÔNG _test.go dưới internal/ hoặc
-// cmd/. File _test.go và cây test/ được miễn: không file nào ở đó vào binary
-// production (luật khong-import-test), và test/testdb dựng CREATE DATABASE
-// bằng Sprintf có chủ đích.
+// laFileXetSQL: file mà L6-sql xét — MỌI file KHÔNG _test.go của module ngoài
+// cây test/ (internal/, cmd/, và cả thư mục mới hay gốc module: production
+// import được mọi package trong module trừ test/**). File _test.go và cây
+// test/ được miễn: không file nào ở đó vào binary production (luật
+// khong-import-test), và test/testdb dựng CREATE DATABASE bằng Sprintf có chủ
+// đích.
 func laFileXetSQL(rel string) bool {
-	return duoiMot(rel, []string{relInternal, relCmd}) && !strings.HasSuffix(rel, "_test.go")
+	return !duoi(rel, relTest) && !strings.HasSuffix(rel, "_test.go")
 }
 
 // luatSQL (spec SP1 §12.2, ADR-004 §5 luật 6). Kiểm TẠI SINK, không lần theo
