@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,38 +45,190 @@ import (
 // đúng văn phạm — không nguy hiểm; lọt mới nguy hiểm.
 
 // choSQLCuaPkg trả, cho từng file (rel) của một package đã type-check, một File
-// chỉ mang dữ kiện SQL: SQL (L6-sql) cho mọi file; HangSQL, GoiGhi, CrossRead
-// (so-huu-dong) cho store_dynamic.go.
+// chỉ mang dữ kiện SQL: SQL (L6-sql) và SoDungSquirrel cho mọi file; HangSQL,
+// GoiGhi, CrossRead (so-huu-dong) cho store_dynamic.go.
 func choSQLCuaPkg(fset *token.FileSet, module string, files map[string]*ast.File, info *types.Info) map[string]File {
 	p := moiPhanTich(fset, module, files, info)
 	out := map[string]File{}
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
 		af := files[rel]
-		laDong := path.Base(rel) == fileDynamic
-		var f File
-		ast.Inspect(af, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.CallExpr:
-				f.SQL = append(f.SQL, p.choCuaLoiGoi(n)...)
-				if g, ok := p.goiGhi(n); ok && laDong {
-					f.GoiGhi = append(f.GoiGhi, g)
-				}
-			case *ast.CompositeLit:
-				f.SQL = append(f.SQL, p.khoaMapSquirrel(n)...)
-			case *ast.AssignStmt:
-				f.SQL = append(f.SQL, p.ganKhoaMapSquirrel(n)...)
-			}
-			return true
-		})
-		if laDong {
+		q := &quet{p: p, laDong: path.Base(rel) == fileDynamic, daDung: map[ast.Node]bool{}}
+		duyetCoCha(af, q.xet)
+		f := File{SQL: q.cho, GoiGhi: q.goiGhi, SoDungSquirrel: q.soDung}
+		if q.laDong {
 			f.HangSQL = p.hangChuoi(af)
 			f.CrossRead = crossRead(af)
 		}
-		if len(f.SQL)+len(f.HangSQL)+len(f.GoiGhi)+len(f.CrossRead) > 0 {
+		if len(f.SQL)+len(f.HangSQL)+len(f.GoiGhi)+len(f.CrossRead)+f.SoDungSquirrel > 0 {
 			out[rel] = f
 		}
 	}
 	return out
+}
+
+// duyetCoCha duyệt cây như ast.Inspect, kèm ngan là các tổ tiên của nút (không
+// gồm chính nút, gần nhất ở cuối). xet trả false: không đi vào con.
+func duyetCoCha(goc ast.Node, xet func(n ast.Node, ngan []ast.Node) bool) {
+	var ngan []ast.Node
+	ast.Inspect(goc, func(n ast.Node) bool {
+		if n == nil {
+			ngan = ngan[:len(ngan)-1]
+			return true
+		}
+		if !xet(n, ngan) {
+			return false
+		}
+		ngan = append(ngan, n)
+		return true
+	})
+}
+
+// chaCua: tổ tiên gần nhất không phải ngoặc của e; con là node con trực tiếp
+// của cha chứa e (e cùng các ngoặc bọc nó); i là chỉ số của cha trong ngan
+// (-1 nếu không có).
+func chaCua(e ast.Node, ngan []ast.Node) (cha, con ast.Node, i int) {
+	con = e
+	for i = len(ngan) - 1; i >= 0; i-- {
+		if _, ok := ngan[i].(*ast.ParenExpr); !ok {
+			return ngan[i], con, i
+		}
+		con = ngan[i]
+	}
+	return nil, con, -1
+}
+
+// quet giữ dữ kiện SQL của một file trong lượt duyệt choSQLCuaPkg.
+type quet struct {
+	p      *phanTich
+	laDong bool // file là store_dynamic.go
+	cho    []ChoSQL
+	goiGhi []GoiGhi
+	soDung int
+	daDung map[ast.Node]bool // chỗ dùng squirrel (ngoài store_dynamic.go) đã ghi: một ChoSQL mỗi node
+}
+
+func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
+	p := q.p
+	switch n := n.(type) {
+	case *ast.CallExpr:
+		if c, ok := p.choSink(n); ok {
+			q.cho = append(q.cho, c)
+		}
+		if q.laDong {
+			q.cho = append(q.cho, p.choLoiGoiSquirrel(n)...)
+			if g, ok := p.goiGhi(n); ok {
+				q.goiGhi = append(q.goiGhi, g)
+			}
+		}
+		q.xetGoiKieuSquirrel(n)
+	case *ast.CompositeLit:
+		q.xetLiteralSquirrel(n)
+	case *ast.AssignStmt:
+		q.xetGhiPhanTuSquirrel(n)
+	case *ast.Ident:
+		q.xetThamChieuSquirrel(n, ngan)
+	}
+	return true
+}
+
+// dung ghi một chỗ DÙNG squirrel ở file khác store_dynamic.go (LoaiDungSquirrel,
+// một ChoSQL mỗi node).
+func (q *quet) dung(n ast.Node, dong int, nhan string) {
+	if q.daDung[n] {
+		return
+	}
+	q.daDung[n] = true
+	q.cho = append(q.cho, ChoSQL{Dong: dong, Loai: LoaiDungSquirrel, Nhan: nhan,
+		Ma: rutGon(types.ExprString(n.(ast.Expr))), XuatXu: XuatXuKhac})
+}
+
+func (q *quet) dong(n ast.Node) int { return q.p.fset.Position(n.Pos()).Line }
+
+// xetThamChieuSquirrel: id tham chiếu hàm/method của squirrel (sq.Expr,
+// b.Where — Uses ghi cả Sel của selector). Ngoài store_dynamic.go: mỗi lần gọi
+// hay lấy giá trị là một chỗ dùng. Trong store_dynamic.go: lấy GIÁ TRỊ hàm
+// (không gọi ngay) là chữ SQL không kiểm được — lời gọi qua giá trị hàm không
+// lộ đối số cho luật.
+func (q *quet) xetThamChieuSquirrel(id *ast.Ident, ngan []ast.Node) {
+	fn, ok := q.p.info.Uses[id].(*types.Func)
+	if !ok || !laSquirrel(fn) {
+		return
+	}
+	q.soDung++
+	var e ast.Node = id
+	nganE := ngan
+	if cha, _, i := chaCua(id, ngan); cha != nil {
+		if sel, ok := cha.(*ast.SelectorExpr); ok && sel.Sel == id {
+			e, nganE = sel, ngan[:i]
+		}
+	}
+	cha, con, _ := chaCua(e, nganE)
+	call, duocGoi := cha.(*ast.CallExpr)
+	duocGoi = duocGoi && call.Fun == con
+	switch {
+	case !q.laDong && duocGoi:
+		q.dung(call, q.p.dongGoi(call), tenHamSquirrel(fn))
+	case !q.laDong:
+		q.dung(e, q.dong(id), tenHamSquirrel(fn)+" (giá trị hàm)")
+	case !duocGoi:
+		q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiSquirrel, Nhan: tenHamSquirrel(fn) + " (giá trị hàm)",
+			Ma: rutGon(types.ExprString(e.(ast.Expr))) + " (gọi qua giá trị hàm thì luật không thấy đối số)", XuatXu: XuatXuKhac})
+	}
+}
+
+// xetGoiKieuSquirrel: chuyển kiểu sang kiểu squirrel, make và append với kiểu
+// squirrel. Ngoài store_dynamic.go: chỗ dùng squirrel.
+func (q *quet) xetGoiKieuSquirrel(call *ast.CallExpr) {
+	p := q.p
+	if tv, ok := p.info.Types[call.Fun]; ok && tv.IsType() {
+		if !q.laDong && laKieuSquirrel(tv.Type) {
+			q.dung(call, q.dong(call), "chuyển kiểu sang "+tenKieu(tv.Type))
+		}
+		return
+	}
+	switch p.tenBuiltin(call) {
+	case "make":
+		if t := p.info.TypeOf(call); !q.laDong && laKieuSquirrel(t) {
+			q.dung(call, q.dong(call), "make "+tenKieu(t))
+		}
+	case "append":
+		if len(call.Args) > 0 && !q.laDong && laSliceSquirrel(p.info.TypeOf(call.Args[0])) {
+			q.dung(call, q.dong(call), "append vào "+tenKieu(p.info.TypeOf(call.Args[0])))
+		}
+	}
+}
+
+// xetLiteralSquirrel: literal kiểu của squirrel. Trong store_dynamic.go: khoá
+// của map squirrel là chữ SQL. Ngoài: chỗ dùng squirrel.
+func (q *quet) xetLiteralSquirrel(lit *ast.CompositeLit) {
+	t := q.p.info.TypeOf(lit)
+	switch {
+	case !laKieuSquirrel(t):
+	case !q.laDong:
+		q.dung(lit, q.dong(lit), "literal "+tenKieu(t))
+	case laMapSquirrel(t):
+		q.cho = append(q.cho, q.p.khoaCua(lit, tenKieu(t)+" (khoá)")...)
+	}
+}
+
+// xetGhiPhanTuSquirrel: x[k] = v với x là map hay slice của squirrel. Trong
+// store_dynamic.go: khoá của map squirrel là chữ SQL. Ngoài: chỗ dùng squirrel.
+func (q *quet) xetGhiPhanTuSquirrel(as *ast.AssignStmt) {
+	p := q.p
+	for _, l := range as.Lhs {
+		ix, ok := ast.Unparen(l).(*ast.IndexExpr)
+		if !ok {
+			continue
+		}
+		t := p.info.TypeOf(ix.X)
+		switch {
+		case !laMapSquirrel(t) && !laSliceSquirrel(t):
+		case !q.laDong:
+			q.dung(ix, q.dong(ix), "ghi vào "+tenKieu(t))
+		case laMapSquirrel(t):
+			q.cho = append(q.cho, p.cho(ix.Index, LoaiSquirrel, tenKieu(t)+" (khoá)", false))
+		}
+	}
 }
 
 // nguon là một phép gán vào biến cục bộ: loai 'e' (biểu thức e), 'r' (range
@@ -370,14 +523,19 @@ func (p *phanTich) cho(e ast.Expr, loai, nhan string, choToSql bool) ChoSQL {
 		Ma: rutGon(types.ExprString(e)), XuatXu: p.xuatXu(e, choToSql)}
 }
 
-// choCuaLoiGoi: ChoSQL của một lời gọi — sink DB (dòng của lời gọi), hoặc
-// mọi vị trí chữ của squirrel (dòng của đối số), hoặc .Limit()/.Offset().
-func (p *phanTich) choCuaLoiGoi(call *ast.CallExpr) []ChoSQL {
+// choSink: ChoSQL của lời gọi sink DB (dòng của lời gọi).
+func (p *phanTich) choSink(call *ast.CallExpr) (ChoSQL, bool) {
 	if i, laSink := viTriSQLCuaSink(call, p.info); laSink && i < len(call.Args) {
 		c := p.cho(call.Args[i], LoaiSink, rutGon(types.ExprString(call.Fun)), true)
 		c.Dong = p.dongGoi(call)
-		return []ChoSQL{c}
+		return c, true
 	}
+	return ChoSQL{}, false
+}
+
+// choLoiGoiSquirrel: mọi vị trí chữ của một lời gọi squirrel (dòng của đối
+// số), hoặc .Limit()/.Offset() — chỉ xét trong store_dynamic.go.
+func (p *phanTich) choLoiGoiSquirrel(call *ast.CallExpr) []ChoSQL {
 	fn, lech := hamDuocGoi(call, p.info)
 	if fn == nil || !laSquirrel(fn) {
 		return nil
@@ -427,28 +585,6 @@ func (p *phanTich) khoaCua(lit *ast.CompositeLit, nhan string) []ChoSQL {
 	for _, el := range lit.Elts {
 		if kv, ok := el.(*ast.KeyValueExpr); ok {
 			out = append(out, p.cho(kv.Key, LoaiSquirrel, nhan, false))
-		}
-	}
-	return out
-}
-
-// khoaMapSquirrel: khoá của literal kiểu map của squirrel (sq.Eq{…}, sq.Lt{…}…)
-// ở bất kỳ đâu trong file là chữ SQL.
-func (p *phanTich) khoaMapSquirrel(lit *ast.CompositeLit) []ChoSQL {
-	t := p.info.TypeOf(lit)
-	if !laMapSquirrel(t) {
-		return nil
-	}
-	return p.khoaCua(lit, "squirrel."+types.Unalias(t).(*types.Named).Obj().Name()+" (khoá)")
-}
-
-// ganKhoaMapSquirrel: eq[k] = v với eq là map của squirrel ⇒ k là chữ SQL.
-func (p *phanTich) ganKhoaMapSquirrel(as *ast.AssignStmt) []ChoSQL {
-	var out []ChoSQL
-	for _, l := range as.Lhs {
-		if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok && laMapSquirrel(p.info.TypeOf(ix.X)) {
-			ten := types.Unalias(p.info.TypeOf(ix.X)).(*types.Named).Obj().Name()
-			out = append(out, p.cho(ix.Index, LoaiSquirrel, "squirrel."+ten+" (khoá)", false))
 		}
 	}
 	return out
@@ -638,6 +774,41 @@ func laMapSquirrel(t types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && duoi(n.Obj().Pkg().Path(), importSquirrel) && laMap(n)
 }
 
+// laKieuSquirrel: kiểu có tên của package squirrel — kể cả kiểu không export
+// (dollarFormat của sq.Dollar, concatExpr của sq.ConcatExpr) — hay con trỏ tới
+// nó.
+func laKieuSquirrel(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if con, ok := types.Unalias(t).(*types.Pointer); ok {
+		t = con.Elem()
+	}
+	n, ok := types.Unalias(t).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && duoi(n.Obj().Pkg().Path(), importSquirrel)
+}
+
+// laSliceSquirrel: kiểu có tên của squirrel mà kiểu nền là slice (And, Or:
+// []Sqlizer; concatExpr: []interface{} — phần tử string in nguyên văn).
+func laSliceSquirrel(t types.Type) bool {
+	return t != nil && laKieuSquirrel(t) && laSlice(t)
+}
+
+// tenKieu: kiểu viết với tên package ("squirrel.Eq"), alias đã mở.
+func tenKieu(t types.Type) string {
+	return types.TypeString(types.Unalias(t), func(p *types.Package) string { return p.Name() })
+}
+
+// tenBuiltin: tên hàm dựng sẵn (append, make, copy…) mà call gọi, "" nếu không.
+func (p *phanTich) tenBuiltin(call *ast.CallExpr) string {
+	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+		if b, ok := p.info.Uses[id].(*types.Builtin); ok {
+			return b.Name()
+		}
+	}
+	return ""
+}
+
 // tenHamSquirrel: "SelectBuilder.Where", "squirrel.Expr".
 func tenHamSquirrel(fn *types.Func) string {
 	if r := fn.Type().(*types.Signature).Recv(); r != nil {
@@ -683,38 +854,185 @@ func (m importerGia) Import(duong string) (*types.Package, error) {
 	return nil, os.ErrNotExist
 }
 
-// choSQLTrongBoNho type-check nguon như file internal/x/store_dynamic.go của
-// module m, với context, fmt và m/internal/platform/pg GIẢ (không exec, không
-// module cache), rồi trả ChoSQL của file.
-func choSQLTrongBoNho(t *testing.T, nguon string) []ChoSQL {
+// Package GIẢ cho kiểm kiểu trong bộ nhớ (không exec, không module cache).
+// squirrel giả giữ ĐÚNG đường dẫn, tên tham số và kiểu của squirrel v1.5.4 ở
+// các hàm/method mà test dùng — luật miễn tham số bind theo TÊN (args,
+// values, value, rest, dest) và nhận kiểu của squirrel theo đường dẫn
+// package. Ca với squirrel THẬT: TestNapRepo_*TrenDia.
+var nguonGia = []struct{ duong, nguon string }{
+	{"context", "package context\n\ntype Context interface{ Err() error }\n"},
+	{"fmt", "package fmt\n\nfunc Sprintf(f string, a ...any) string { return f }\n"},
+	{"maps", "package maps\n\nfunc Copy[M1 ~map[K]V, M2 ~map[K]V, K comparable, V any](dst M1, src M2) {}\n"},
+	{"m/internal/platform/pg", "package pg\n\nfunc IdentQuote(parts ...string) string { return \"\" }\n"},
+	{"github.com/jackc/pgx/v5", `package pgx
+
+type QueuedQuery struct {
+	SQL       string
+	Arguments []any
+}
+
+type Batch struct{ QueuedQueries []*QueuedQuery }
+`},
+	{importSquirrel, `package squirrel
+
+type Sqlizer interface {
+	ToSql() (string, []interface{}, error)
+}
+
+type PlaceholderFormat interface {
+	ReplacePlaceholders(sql string) (string, error)
+}
+
+type dollarFormat struct{}
+
+func (dollarFormat) ReplacePlaceholders(sql string) (string, error) { return sql, nil }
+
+var Dollar = dollarFormat{}
+
+type Eq map[string]interface{}
+
+func (eq Eq) ToSql() (string, []interface{}, error) { return "", nil, nil }
+
+type NotEq Eq
+
+func (neq NotEq) ToSql() (string, []interface{}, error) { return "", nil, nil }
+
+type conj []Sqlizer
+
+type And conj
+
+func (a And) ToSql() (string, []interface{}, error) { return "", nil, nil }
+
+type concatExpr []interface{}
+
+func (ce concatExpr) ToSql() (string, []interface{}, error) { return "", nil, nil }
+
+func ConcatExpr(parts ...interface{}) concatExpr { return concatExpr(parts) }
+
+type expr struct {
+	sql  string
+	args []interface{}
+}
+
+func (e expr) ToSql() (string, []interface{}, error) { return e.sql, e.args, nil }
+
+func Expr(sql string, args ...interface{}) Sqlizer { return expr{sql: sql, args: args} }
+
+type SelectBuilder struct{ phan []interface{} }
+
+func Select(columns ...string) SelectBuilder { return SelectBuilder{} }
+
+func (b SelectBuilder) ToSql() (string, []interface{}, error)                  { return "", nil, nil }
+func (b SelectBuilder) From(from string) SelectBuilder                          { return b }
+func (b SelectBuilder) Where(pred interface{}, args ...interface{}) SelectBuilder { return b }
+func (b SelectBuilder) OrderBy(orderBys ...string) SelectBuilder                { return b }
+func (b SelectBuilder) Join(join string, rest ...interface{}) SelectBuilder     { return b }
+func (b SelectBuilder) Having(pred interface{}, rest ...interface{}) SelectBuilder { return b }
+func (b SelectBuilder) Suffix(sql string, args ...interface{}) SelectBuilder    { return b }
+func (b SelectBuilder) Limit(limit uint64) SelectBuilder                        { return b }
+func (b SelectBuilder) PlaceholderFormat(f PlaceholderFormat) SelectBuilder     { return b }
+func (b SelectBuilder) Scan(dest ...interface{}) error                         { return nil }
+
+type InsertBuilder struct{ phan []interface{} }
+
+func Insert(into string) InsertBuilder { return InsertBuilder{} }
+
+func (b InsertBuilder) Into(from string) InsertBuilder                  { return b }
+func (b InsertBuilder) Values(values ...interface{}) InsertBuilder      { return b }
+func (b InsertBuilder) SetMap(clauses map[string]interface{}) InsertBuilder { return b }
+
+type UpdateBuilder struct{ phan []interface{} }
+
+func Update(table string) UpdateBuilder { return UpdateBuilder{} }
+
+func (b UpdateBuilder) Table(table string) UpdateBuilder              { return b }
+func (b UpdateBuilder) Set(column string, value interface{}) UpdateBuilder { return b }
+
+type DeleteBuilder struct{ phan []interface{} }
+
+func Delete(from string) DeleteBuilder { return DeleteBuilder{} }
+
+func (b DeleteBuilder) From(from string) DeleteBuilder { return b }
+`},
+}
+
+// factsTrongBoNho type-check nguon (rel → mã nguồn; mọi file cùng package
+// m/internal/x) với các package giả ở nguonGia, rồi trả dữ kiện của từng file
+// như napKieu ghi cho luật (choSQLCuaPkg).
+func factsTrongBoNho(t *testing.T, nguon map[string]string) map[string]File {
 	t.Helper()
 	fset := token.NewFileSet()
 	gia := importerGia{}
-	kiem := func(duong, ten, src string, info *types.Info) (*types.Package, *ast.File) {
+	kiem := func(duong string, files map[string]string, info *types.Info) map[string]*ast.File {
 		t.Helper()
-		f, err := parser.ParseFile(fset, ten, src, parser.ParseComments)
+		asts := map[string]*ast.File{}
+		var ds []*ast.File
+		for _, ten := range slices.Sorted(maps.Keys(files)) {
+			f, err := parser.ParseFile(fset, ten, files[ten], parser.ParseComments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			asts[ten] = f
+			ds = append(ds, f)
+		}
+		p, err := (&types.Config{Importer: gia}).Check(duong, fset, ds, info)
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := (&types.Config{Importer: gia}).Check(duong, fset, []*ast.File{f}, info)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return p, f
+		gia[duong] = p
+		return asts
 	}
-	gia["context"], _ = kiem("context", "context.go", "package context\n\ntype Context interface{ Err() error }\n", nil)
-	gia["fmt"], _ = kiem("fmt", "fmt.go", "package fmt\n\nfunc Sprintf(f string, a ...any) string { return f }\n", nil)
-	gia["m/internal/platform/pg"], _ = kiem("m/internal/platform/pg", "ident.go",
-		"package pg\n\nfunc IdentQuote(parts ...string) string { return \"\" }\n", nil)
+	for _, g := range nguonGia {
+		kiem(g.duong, map[string]string{path.Base(g.duong) + ".go": g.nguon}, nil)
+	}
 	info := &types.Info{
 		Types:      map[ast.Expr]types.TypeAndValue{},
 		Uses:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 		Defs:       map[*ast.Ident]types.Object{},
 	}
+	return choSQLCuaPkg(fset, "m", kiem("m/internal/x", nguon, info), info)
+}
+
+// choSQLTrongBoNho: ChoSQL của nguon type-check như file
+// internal/x/store_dynamic.go của module m (factsTrongBoNho).
+func choSQLTrongBoNho(t *testing.T, nguon string) []ChoSQL {
+	t.Helper()
 	const rel = "internal/x/store_dynamic.go"
-	_, f := kiem("m/internal/x", rel, nguon, info)
-	return choSQLCuaPkg(fset, "m", map[string]*ast.File{rel: f}, info)[rel].SQL
+	return factsTrongBoNho(t, map[string]string{rel: nguon})[rel].SQL
+}
+
+// kiemMuon so ChoSQL của từng file với chú thích `// muốn: <loai>/<xuatxu> …`
+// ở cuối dòng: đúng tập (có lặp) ChoSQL của dòng đó; dòng không chú thích
+// không được có ChoSQL nào.
+func kiemMuon(t *testing.T, nguon map[string]string, facts map[string]File) {
+	t.Helper()
+	for _, rel := range slices.Sorted(maps.Keys(nguon)) {
+		muon, co, chiTiet := map[int][]string{}, map[int][]string{}, map[int][]string{}
+		for i, dong := range strings.Split(nguon[rel], "\n") {
+			if _, sau, ok := strings.Cut(dong, "// muốn: "); ok {
+				muon[i+1] = strings.Fields(sau)
+				slices.Sort(muon[i+1])
+			}
+		}
+		for _, c := range facts[rel].SQL {
+			co[c.Dong] = append(co[c.Dong], c.Loai+"/"+c.XuatXu)
+			chiTiet[c.Dong] = append(chiTiet[c.Dong], c.Loai+"/"+c.XuatXu+" "+c.Nhan+" nhận "+c.Ma)
+		}
+		dongs := slices.Collect(maps.Keys(muon))
+		for d := range co {
+			slices.Sort(co[d])
+			if _, da := muon[d]; !da {
+				dongs = append(dongs, d)
+			}
+		}
+		slices.Sort(dongs)
+		for _, d := range dongs {
+			if !slices.Equal(co[d], muon[d]) {
+				t.Errorf("%s:%d: ChoSQL %v, muốn %v\n    %s", rel, d, co[d], muon[d], strings.Join(chiTiet[d], "\n    "))
+			}
+		}
+	}
 }
 
 // TestVanPham_XuatXuTungBieuThuc khoá văn phạm xuất xứ từng dạng biểu thức:
@@ -851,6 +1169,90 @@ func F(ctx context.Context, d db, c string, l loc, n int) {
 	}
 	if len(got) != len(muon) {
 		t.Errorf("thấy %d sink, muốn %d", len(got), len(muon))
+	}
+}
+
+// TestVanPham_DungSquirrelNgoaiStoreDynamic (ADR-004 §5 luật 6): ngoài
+// store_dynamic.go, MỌI chỗ dùng squirrel là một ChoSQL dung-squirrel — kể cả
+// khi file không import squirrel (kiểu tự suy qua :=, alias khai ở
+// store_dynamic.go). Truyền builder/Sqlizer đi như giá trị mờ thì không. Trong
+// store_dynamic.go, lấy GIÁ TRỊ hàm/method của squirrel (không gọi ngay) là
+// chữ SQL không kiểm được: lời gọi qua giá trị hàm không lộ đối số.
+func TestVanPham_DungSquirrelNgoaiStoreDynamic(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/store_dynamic.go": `package x
+
+import (
+	"context"
+
+	sq "github.com/Masterminds/squirrel"
+
+	"m/internal/platform/pg"
+)
+
+type db interface {
+	Query(ctx context.Context, sql string, args ...any) error
+}
+
+// Alias: file khác dùng được kiểu squirrel mà không import squirrel.
+type (
+	eqT  = sq.Eq
+	andT = sq.And
+)
+
+func cot(c string) string { return pg.IdentQuote("t", c) }
+
+func cauGoc() sq.SelectBuilder { return sq.Select(cot("id")) } // muốn: squirrel/vanpham
+
+func chay(ctx context.Context, d db, b sq.SelectBuilder) {
+	sql, args, _ := b.ToSql()
+	_ = d.Query(ctx, sql, args...) // muốn: sink/tosql
+}
+
+func chayQ(ctx context.Context, d db, q sq.Sqlizer) {
+	sql, args, _ := q.ToSql()
+	_ = d.Query(ctx, sql, args...) // muốn: sink/tosql
+}
+
+func whereCua(b sq.SelectBuilder) func(interface{}, ...interface{}) sq.SelectBuilder {
+	return b.Where // muốn: squirrel/khac
+}
+`,
+		"internal/x/service.go": `package x
+
+import "context"
+
+func dung(ctx context.Context, d db, c string, m map[string]any) {
+	b := cauGoc()
+	b = b.Where(c).OrderBy(c) // muốn: dung-squirrel/khac dung-squirrel/khac
+	w := b.Suffix // muốn: dung-squirrel/khac
+	_ = w
+	_, _, _ = b.ToSql() // muốn: dung-squirrel/khac
+	chay(ctx, d, b)
+	b = whereCua(b)(c)
+	e := eqT{c: 1} // muốn: dung-squirrel/khac
+	e[c] = 2 // muốn: dung-squirrel/khac
+	e2 := eqT(m) // muốn: dung-squirrel/khac
+	_ = e2
+	e3 := make(eqT) // muốn: dung-squirrel/khac
+	_ = e3
+	dk := andT{} // muốn: dung-squirrel/khac
+	dk = append(dk, nil) // muốn: dung-squirrel/khac
+	dk[0] = nil // muốn: dung-squirrel/khac
+	chayQ(ctx, d, dk)
+	_ = d.Query(ctx, "SELECT 1") // muốn: sink/hang
+}
+`,
+	}
+	facts := factsTrongBoNho(t, nguon)
+	kiemMuon(t, nguon, facts)
+	// Bộ đếm của chốt "không xanh rỗng" thấy mọi tham chiếu hàm/method của
+	// squirrel, ở cả hai file.
+	if got := facts["internal/x/store_dynamic.go"].SoDungSquirrel; got != 4 {
+		t.Errorf("SoDungSquirrel của store_dynamic.go = %d, muốn 4 (Select, ToSql, ToSql, Where)", got)
+	}
+	if got := facts["internal/x/service.go"].SoDungSquirrel; got != 4 {
+		t.Errorf("SoDungSquirrel của service.go = %d, muốn 4 (Where, OrderBy, Suffix, ToSql)", got)
 	}
 }
 
@@ -1343,4 +1745,400 @@ func Dem(ctx context.Context, pool *pgxpool.Pool) error {
 	if _, vs, loiDong := nap(); len(vs)+len(loiDong) != 0 {
 		t.Errorf("đã gỡ vi phạm mà vẫn đỏ:\n%s  %s", lietKe(vs), strings.Join(loiDong, "\n  "))
 	}
+}
+
+// ---- đột biến của reviewer, trên đĩa ----
+
+// reDo: chú thích kỳ vọng ở cuối dòng mã nguồn của kichBanTrenDia, vd
+// `// ĐỎ(L6-sql×2, so-huu-dong)`.
+var reDo = regexp.MustCompile(`// ĐỎ\(([^)]*)\)`)
+
+// kichBanTrenDia dựng module tạm với pgx, squirrel và google/uuid THẬT
+// (modTamCoPgx) cùng pg.IdentQuote thật, ghi files (ký tự "‵" thay cho dấu
+// backtick), rồi chạy KiemTra (policy ADR-004, không ngoại lệ) và
+// kiemSoHuuDong trên db/schema.sql + db/ownership.yaml THẬT. Dòng mang chú
+// thích `// ĐỎ(<luật>[×n], …)` phải có ĐÚNG n vi phạm của mỗi luật đó; mọi
+// dòng khác không có vi phạm nào. Trả Repo đã nạp và mọi vi phạm (dạng chuỗi).
+func kichBanTrenDia(t *testing.T, files map[string]string) (Repo, []string) {
+	t.Helper()
+	goc, viet := modTamCoPgx(t)
+	viet("internal/platform/pg/ident.go", `package pg
+
+import "github.com/jackc/pgx/v5"
+
+func IdentQuote(parts ...string) string { return pgx.Identifier(parts).Sanitize() }
+`)
+	nguon := map[string]string{}
+	for rel, src := range files {
+		nguon[rel] = strings.ReplaceAll(src, "‵", "`")
+		viet(rel, nguon[rel])
+	}
+	r, loiNap, err := napRepo(goc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loiNap) > 0 {
+		t.Fatalf("fixture phải là Go hợp lệ, loader báo: %v", loiNap)
+	}
+	s, f, _ := napThat(t)
+	loiDong, _ := kiemSoHuuDong(s, f, r.Files)
+
+	co, tatCa := map[string][]string{}, []string{}
+	ghi := func(rel string, dong int, luat, chiTiet string) {
+		k := rel + ":" + strconv.Itoa(dong)
+		co[k] = append(co[k], luat)
+		tatCa = append(tatCa, k+" ["+luat+"] "+chiTiet)
+	}
+	for _, v := range KiemTra(r, Policy{Contexts: contextADR004, DAG: dagADR004}) {
+		dong := 0
+		if so, _, ok := strings.Cut(strings.TrimPrefix(v.ChiTiet, "dòng "), ":"); ok && strings.HasPrefix(v.ChiTiet, "dòng ") {
+			dong, _ = strconv.Atoi(so)
+		} else if imp, _, ok := strings.Cut(strings.TrimPrefix(v.ChiTiet, "import "), " "); ok && strings.HasPrefix(v.ChiTiet, "import ") {
+			for i, l := range strings.Split(nguon[v.ChoNao], "\n") {
+				if strings.Contains(l, imp) {
+					dong = i + 1
+				}
+			}
+		}
+		ghi(v.ChoNao, dong, v.Luat, v.ChiTiet)
+	}
+	for _, l := range loiDong {
+		rel, sau, _ := strings.Cut(l, ":")
+		dong := 0
+		if so, _, ok := strings.Cut(sau, ":"); ok {
+			dong, _ = strconv.Atoi(so)
+		}
+		ghi(rel, dong, "so-huu-dong", l)
+	}
+
+	muon := map[string][]string{}
+	for rel, src := range nguon {
+		for i, l := range strings.Split(src, "\n") {
+			m := reDo.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
+			for _, phan := range strings.Split(m[1], ",") {
+				luat, so, coSo := strings.Cut(strings.TrimSpace(phan), "×")
+				n := 1
+				if coSo {
+					n, _ = strconv.Atoi(so)
+				}
+				k := rel + ":" + strconv.Itoa(i+1)
+				muon[k] = append(muon[k], slices.Repeat([]string{luat}, n)...)
+			}
+		}
+	}
+	khoa := slices.Collect(maps.Keys(muon))
+	for k := range co {
+		slices.Sort(co[k])
+		if _, da := muon[k]; !da {
+			khoa = append(khoa, k)
+		}
+	}
+	slices.Sort(khoa)
+	sai := false
+	for _, k := range khoa {
+		slices.Sort(muon[k])
+		if !slices.Equal(co[k], muon[k]) {
+			sai = true
+			t.Errorf("%s: vi phạm %v, muốn %v", k, co[k], muon[k])
+		}
+	}
+	slices.Sort(tatCa)
+	if sai {
+		t.Logf("mọi vi phạm:\n  %s", strings.Join(tatCa, "\n  "))
+	}
+	return r, tatCa
+}
+
+// Mã nguồn dùng chung của các kịch bản đột biến: bản thu gọn của
+// internal/platform/pagination/store_dynamic.go và
+// internal/catalog/review/store_dynamic.go THẬT (lúc review cuối 1c.1,
+// 8aac3be), chỗ reviewer đã chạy đột biến. Bản thật phải xanh; mỗi đột biến
+// là một file hay một khối nối thêm, giữ nguyên văn như reviewer viết.
+const (
+	nguonPaginationThat = `package pagination
+
+import (
+	"strings"
+
+	sq "github.com/Masterminds/squirrel"
+
+	"example.com/tmp/internal/platform/pg"
+)
+
+type CotSapXep struct {
+	Cot  string
+	Giam bool
+}
+
+func KeysetPrisma(bang string, thuTu []CotSapXep, cursorID string) sq.Sqlizer {
+	kiemDauVao(bang, thuTu)
+	cuoi := len(thuTu) - 1
+	hoac := make(sq.Or, 0, len(thuTu))
+	for k := cuoi; k >= 0; k-- {
+		va := make(sq.And, 0, k+1)
+		for i := 0; i < k; i++ {
+			va = append(va, soVoiMoc(bang, thuTu[i], soBang, cursorID))
+		}
+		phep := soQua
+		if k == cuoi {
+			phep = soQuaHoacBang
+		}
+		va = append(va, soVoiMoc(bang, thuTu[k], phep, cursorID))
+		hoac = append(hoac, va)
+	}
+	return hoac
+}
+
+type phepSo int
+
+const (
+	soBang phepSo = iota
+	soQua
+	soQuaHoacBang
+)
+
+func toanTu(c CotSapXep, p phepSo) string {
+	switch {
+	case p == soBang:
+		return " = "
+	case p == soQua && c.Giam:
+		return " < "
+	case p == soQua:
+		return " > "
+	case c.Giam:
+		return " <= "
+	default:
+		return " >= "
+	}
+}
+
+func soVoiMoc(bang string, c CotSapXep, p phepSo, cursorID string) sq.Sqlizer {
+	cot := cotDu(bang, c.Cot)
+	return sq.Expr(cot+toanTu(c, p)+"(SELECT "+cot+" FROM "+bangDu(bang)+" WHERE ("+cotDu(bang, "id")+
+		") = (?::text::uuid))", cursorID)
+}
+
+func bangDu(bang string) string {
+	return pg.IdentQuote(strings.Split(bang, ".")...)
+}
+
+func cotDu(bang, cot string) string {
+	return pg.IdentQuote(append(strings.Split(bang, "."), cot)...)
+}
+
+func kiemDauVao(bang string, thuTu []CotSapXep) {
+	if phan := strings.Split(bang, "."); len(phan) != 2 || phan[0] == "" || phan[1] == "" {
+		panic("pagination.KeysetPrisma: bang phải có dạng schema.bảng")
+	}
+	if len(thuTu) == 0 || thuTu[len(thuTu)-1].Cot != "id" {
+		panic("pagination.KeysetPrisma: thuTu phải kết thúc bằng cột id")
+	}
+}
+`
+	nguonReviewDto = `package review
+
+type BoLoc struct {
+	Rating   int
+	HasMedia bool
+	HasReply bool
+	Sort     string
+	Cursor   string
+	Limit    int
+}
+`
+	nguonReviewDongThat = `package review
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"example.com/tmp/internal/platform/pagination"
+	"example.com/tmp/internal/platform/pg"
+)
+
+const (
+	schemaReview  = "catalog"
+	tenBangReview = "product_reviews"
+	bangReview    = schemaReview + "." + tenBangReview
+)
+
+var sortAllowlist = map[string][]pagination.CotSapXep{
+	"recent":  {{Cot: "created_at", Giam: true}, {Cot: "id", Giam: true}},
+	"helpful": {{Cot: "helpful_count", Giam: true}, {Cot: "created_at", Giam: true}, {Cot: "id", Giam: true}},
+	"highest": {{Cot: "rating", Giam: true}, {Cot: "created_at", Giam: true}, {Cot: "id", Giam: true}},
+	"lowest":  {{Cot: "rating", Giam: false}, {Cot: "created_at", Giam: true}, {Cot: "id", Giam: true}},
+}
+
+type truyVan struct {
+	productID string
+	boLoc     BoLoc
+	coCursor  bool
+	cursorID  string
+	lay       int64
+}
+
+type dongReview struct {
+	ID        uuid.UUID
+	Rating    int32
+	Comment   *string
+	CreatedAt time.Time
+}
+
+type storeDong struct{ db *pgxpool.Pool }
+
+func newStoreDong(db *pgxpool.Pool) *storeDong { return &storeDong{db: db} }
+
+func (s *storeDong) danhSach(ctx context.Context, tv truyVan) ([]dongReview, error) {
+	thuTu, co := sortAllowlist[tv.boLoc.Sort]
+	if !co {
+		return nil, fmt.Errorf("sort %q ngoài sortAllowlist", tv.boLoc.Sort)
+	}
+	sql, args, err := cauDanhSach(tv, thuTu).ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("dựng SQL: %w", err)
+	}
+	rows, err := s.db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ra []dongReview
+	for rows.Next() {
+		var d dongReview
+		if err := rows.Scan(&d.ID, &d.Rating, &d.Comment, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		ra = append(ra, d)
+	}
+	return ra, rows.Err()
+}
+
+func cauDanhSach(tv truyVan, thuTu []pagination.CotSapXep) sq.SelectBuilder {
+	dk := sq.And{
+		sq.Expr(cot("product_id")+" = ?::text::uuid", tv.productID),
+		sq.Expr(cot("status")+‵ = CAST(?::text AS "catalog"."ReviewStatus")‵, "PUBLISHED"),
+		sq.Expr(cot("deleted_at") + " IS NULL"),
+	}
+	if tv.boLoc.Rating != 0 {
+		dk = append(dk, sq.Expr(cot("rating")+" = ?", tv.boLoc.Rating))
+	}
+	if tv.boLoc.HasMedia {
+		dk = append(dk, sq.Expr("("+cot("video_url")+" IS NOT NULL OR (NOT "+cot("images")+"::jsonb = ?))", "[]"))
+	}
+	if tv.boLoc.HasReply {
+		dk = append(dk, sq.Expr(cot("seller_reply")+" IS NOT NULL"))
+	}
+	//CHEN-DK
+	var boQua int64
+	if tv.coCursor {
+		dk = append(dk, pagination.KeysetPrisma(bangReview, thuTu, tv.cursorID))
+		boQua = 1
+	}
+	return sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
+		Select(cotChon()...).
+		From(pg.IdentQuote(schemaReview, tenBangReview)).
+		Where(dk).
+		OrderBy(orderBy(thuTu)...).
+		Suffix("LIMIT ? OFFSET ?", tv.lay, boQua)
+}
+
+func cotChon() []string {
+	return []string{
+		cot("id"), cot("rating"), cot("comment"), cot("status") + "::text", cot("created_at"),
+	}
+}
+
+func orderBy(thuTu []pagination.CotSapXep) []string {
+	ra := make([]string, 0, len(thuTu))
+	for _, c := range thuTu {
+		ra = append(ra, cot(c.Cot)+huong(c.Giam))
+	}
+	return ra
+}
+
+func huong(giam bool) string {
+	if giam {
+		return " DESC"
+	}
+	return " ASC"
+}
+
+func cot(ten string) string {
+	return pg.IdentQuote(schemaReview, tenBangReview, ten)
+}
+`
+)
+
+// TestNapRepo_DotBienReviewerTrenDia tái hiện trên squirrel và pgx THẬT từng
+// đột biến mà review cuối lát 1c.1 đã chạy trên bản sao 8aac3be (nguyên văn,
+// .superpowers/sdd/2026-09-22-sp1c1-reviews/final-findings.md) — lúc đó
+// test/arch XANH, nay mỗi đột biến ĐỎ đúng dòng, đúng luật — cùng ca đối
+// chứng phải xanh: bản thu gọn của hai store_dynamic.go thật và cách viết
+// đúng tương ứng với từng đột biến.
+func TestNapRepo_DotBienReviewerTrenDia(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"internal/platform/pagination/store_dynamic.go": nguonPaginationThat,
+		"internal/catalog/review/dto.go":                nguonReviewDto,
+		// C0 (muta2), C5: store_dynamic.go chỉ thêm một hàm chạy builder nhận
+		// vào — đúng văn phạm (sink nhận kết quả ToSql gán trong cùng hàm).
+		"internal/catalog/review/store_dynamic.go": nguonReviewDongThat + `
+func (s *storeDong) chay(ctx context.Context, b sq.SelectBuilder) error {
+	sql, args, err := b.ToSql()
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	rows.Close()
+	return nil
+}
+`,
+		// C0: file khác, không import squirrel, thêm OrderBy/Where từ request
+		// vào builder dựng sẵn.
+		"internal/catalog/review/zz_muta.go": `package review
+
+import "context"
+
+func (s *storeDong) muta(ctx context.Context, sortTuRequest string) error {
+	b := cauDanhSach(truyVan{}, sortAllowlist["recent"]).OrderBy(sortTuRequest + " DESC").Where("1=1 OR " + sortTuRequest) // ĐỎ(L6-sql×2)
+	return s.chay(ctx, b)
+}
+`,
+		// C5: như C0, thêm From(bảng khác); doiChung là đối chứng của reviewer
+		// (ghép chuỗi vào sink ở file thường) — đỏ từ trước.
+		"internal/catalog/review/store_lo.go": `package review
+
+import "context"
+
+func (s *storeDong) lo(ctx context.Context, tv truyVan, x string) error {
+	return s.chay(ctx, cauDanhSach(tv, sortAllowlist["recent"]).Where("rating = "+x).OrderBy(x).From("catalog.products")) // ĐỎ(L6-sql×3)
+}
+
+func (s *storeDong) doiChung(ctx context.Context, x string) {
+	r, _ := s.db.Query(ctx, "SELECT "+x) // ĐỎ(L6-sql)
+	r.Close()
+}
+`,
+		// Đối chứng C0/C5 (xanh): service chỉ truyền builder đi như giá trị mờ.
+		"internal/catalog/review/service_mo.go": `package review
+
+import "context"
+
+func (s *storeDong) moCau(ctx context.Context, tv truyVan) error {
+	return s.chay(ctx, cauDanhSach(tv, sortAllowlist["recent"]))
+}
+`,
+	}
+	kichBanTrenDia(t, files)
 }

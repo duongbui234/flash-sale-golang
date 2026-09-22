@@ -136,8 +136,11 @@ const soStoreDynamicToiThieu = 2
 
 // kiemStoreDynamic: chốt không xanh rỗng cho phần store_dynamic.go của L6-sql
 // và so-huu-dong trên repo thật — đủ số file, và go/types thật sự thấy chữ
-// SQL đi vào squirrel (≥ 1 ChoSQL loại squirrel) cùng hằng chuỗi (≥ 1 HangSQL)
-// ở TỪNG file. Thiếu = loader mù ở file đó.
+// SQL đi vào squirrel (≥ 1 ChoSQL loại squirrel), hằng chuỗi (≥ 1 HangSQL) và
+// tham chiếu hàm/method của squirrel (SoDungSquirrel ≥ 1: chính bộ dò sinh
+// LoaiDungSquirrel ở file khác — repo thật không có chỗ dùng squirrel nào ngoài
+// store_dynamic.go, nên chỉ file này chứng minh được bộ dò không mù) ở TỪNG
+// file. Thiếu = loader mù ở file đó.
 func kiemStoreDynamic(t *testing.T, r Repo) {
 	t.Helper()
 	so := 0
@@ -151,6 +154,10 @@ func kiemStoreDynamic(t *testing.T, r Repo) {
 		}
 		if len(f.HangSQL) == 0 {
 			t.Errorf("%s: go/types không thấy hằng chuỗi nào — so-huu-dong mù ở file này", f.Rel)
+		}
+		if f.SoDungSquirrel == 0 {
+			t.Errorf("%s: go/types không thấy tham chiếu hàm/method squirrel nào — bộ dò chỗ dùng squirrel "+
+				"ngoài %s đang mù", f.Rel, fileDynamic)
 		}
 	}
 	if so < soStoreDynamicToiThieu {
@@ -635,6 +642,7 @@ func napKieu(goc, module string, files []File) ([]string, error) {
 		for f, s := range choSQLCuaPkg(fset, module, asts, info) {
 			fi := &files[chiSo[f]]
 			fi.SQL, fi.HangSQL, fi.GoiGhi, fi.CrossRead = s.SQL, s.HangSQL, s.GoiGhi, s.CrossRead
+			fi.SoDungSquirrel = s.SoDungSquirrel
 		}
 	}
 	return loi, nil

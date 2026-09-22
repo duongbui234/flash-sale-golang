@@ -153,6 +153,12 @@ const (
 	importSquirrel = "github.com/Masterminds/squirrel"
 )
 
+// importNoiBoSquirrel: thư viện bên trong của squirrel v1.5.4 (builder của
+// SelectBuilder… là builder.Builder trên map bất biến của ps). Không file
+// nào được import: builder.Set(b, "Limit", s) ghi thẳng chữ SQL vào builder —
+// ADR-004 §5 luật 6.
+var importNoiBoSquirrel = []string{"github.com/lann/builder", "github.com/lann/ps"}
+
 // platformDBDuocImport: các cây thư mục được import relPlatformDB.
 var platformDBDuocImport = []string{relPlatform, relHealth}
 
