@@ -86,16 +86,17 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 				t.Skipf("CHƯA KIỂM %s (%s %s): %s", id, rec.Request.Method, rec.Request.Path, reason)
 			}
 			// Golden kèm fixture (spec SP1 §10.1) KHÔNG phải "chưa kiểm": nó
-			// được replay ở cmd/api/golden_fixture_test.go trên DB trắng +
-			// fixtures/<id>.sql — đúng dữ liệu lúc chụp. Ở đây GO_UPSTREAM đọc
-			// DB dev, nên so sẽ lệch vì dữ liệu chứ không vì Go. Không phải bộ
-			// lọc âm thầm: điều kiện là trường request.fixture do chính golden
-			// ghi, mỗi golden in lý do riêng, và test bên cmd/api đỏ nếu một
-			// golden kèm fixture thiếu file hay thiếu mục trong requests.yaml.
+			// được replay ở cmd/api/golden_fixture_test.go trên DB trắng + file
+			// fixture mà fixtures/chi-muc.yaml ghi cho nó (spec SP1 §12.5) — đúng
+			// dữ liệu lúc chụp. Ở đây GO_UPSTREAM đọc DB dev, nên so sẽ lệch vì
+			// dữ liệu chứ không vì Go. Không phải bộ lọc âm thầm: điều kiện là
+			// trường request.fixture do chính golden ghi, mỗi golden in lý do
+			// riêng, và test bên cmd/api đỏ nếu một golden kèm fixture thiếu
+			// file, thiếu mục trong chỉ mục hay thiếu mục trong requests.yaml.
 			if len(rec.Request.Fixture) > 0 {
 				t.Skipf("KIỂM Ở cmd/api/golden_fixture_test.go — %s (%s %s) kèm fixture %v: "+
-					"dữ liệu lúc chụp chỉ tái lập được trên DB trắng + fixtures/%s.sql",
-					id, rec.Request.Method, rec.Request.Path, rec.Request.Fixture, id)
+					"dữ liệu lúc chụp chỉ tái lập được trên DB trắng + fixture của nó (test/golden/fixtures/chi-muc.yaml)",
+					id, rec.Request.Method, rec.Request.Path, rec.Request.Fixture)
 			}
 			if rec.Request.Special != "" {
 				t.Fatalf("golden %q là special %q nhưng không có trong notServedYet — "+

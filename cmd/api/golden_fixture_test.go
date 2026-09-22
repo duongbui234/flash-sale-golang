@@ -3,10 +3,13 @@
 // Golden kèm fixture (spec SP1 §10.1): route đọc DB chỉ so được với golden
 // NestJS khi Go đọc ĐÚNG dữ liệu lúc chụp. capture-golden.sh dump data các
 // bảng trong `fixture` của mục requests.yaml CÙNG LƯỢT chụp, vào
-// test/golden/fixtures/<id>.sql. Test ở đây dựng DB trắng từ db/schema.sql +
-// fixture đó, dựng router THẬT (buildRouter) với pool và Redis thật, replay
-// đúng request đã chụp qua một server thật (httptest.NewServer — net/http bỏ
-// thân của HEAD như server thật), rồi so:
+// test/golden/fixtures/<sha256 rút gọn>.sql, và ghi id → file vào
+// test/golden/fixtures/chi-muc.yaml (spec SP1 §12.5). Test ở đây dựng DB trắng
+// từ db/schema.sql + fixture đó — MỘT DB cho mỗi file fixture, dùng chung cho
+// mọi golden trỏ tới file đó, ở chế độ chỉ đọc — dựng router THẬT
+// (buildRouter) với pool và Redis thật, replay đúng request đã chụp qua một
+// server thật (httptest.NewServer — net/http bỏ thân của HEAD như server
+// thật), rồi so:
 //   - status + body bằng CHÍNH proxy.JSONDiffer mà shadowproxy dùng (có cấu
 //     trúc, lá tuyệt đối, số so theo literal) — "khớp" ở đây và "match" trong
 //     phiên shadow là một định nghĩa;
@@ -34,10 +37,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
@@ -166,15 +168,12 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 		}
 	}
 
-	files, err := os.ReadDir(golden.FixturesDir())
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		id := strings.TrimSuffix(f.Name(), ".sql")
-		if !slices.Contains(coFixture, id) {
-			t.Errorf("fixtures/%s không thuộc golden nào kèm fixture — xoá hoặc chụp lại", f.Name())
-		}
+	// Thư mục fixture (spec SP1 §12.5): file theo hash nội dung, chỉ mục
+	// chi-muc.yaml khớp tập golden kèm fixture, không file mồ côi. Luật nằm ở
+	// golden.KiemThuMucFixture (test/golden cũng chạy nó); gọi lại ở đây để
+	// test này vẫn nói trọn "requests.yaml, golden và fixture khớp nhau".
+	for _, v := range golden.KiemThuMucFixture(golden.FixturesDir(), coFixture) {
+		t.Error(v)
 	}
 
 	for id, l := range lechCoChuY {
@@ -523,92 +522,145 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("nạp %s: %v", routesYAML, err)
 	}
-	ctx := context.Background()
-
-	for _, id := range ids {
-		t.Run(id, func(t *testing.T) {
-			rec, err := golden.Load(id)
-			if err != nil {
-				t.Fatal(err)
+	// MỘT DB cho mỗi file fixture (spec SP1 §12.5): dựng DB trắng + nạp
+	// db/schema.sql chiếm gần hết thời gian của test này, trong khi 106 golden
+	// chỉ dùng 5 file fixture. Phiên Redis tạm và key rate limit vẫn riêng từng
+	// golden (replayGoldenFixture).
+	nhom, err := nhomTheoFixture(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fx := range slices.Sorted(maps.Keys(nhom)) {
+		t.Run(strings.TrimSuffix(fx, ".sql"), func(t *testing.T) {
+			pool := poolFixtureChiDoc(t, fx)
+			for _, id := range nhom[fx] {
+				t.Run(id, func(t *testing.T) { replayGoldenFixture(t, d, rdb, tbl, pool, id) })
 			}
-			if rec.Request.Special != "" {
-				t.Fatalf("golden %q là special %q — không replay được bằng một request", id, rec.Request.Special)
-			}
-
-			db := testdb.TaoDatabaseCoSchema(t)
-			fixture, err := golden.FixtureSQL(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := testdb.NapSchema(ctx, db.Conn, fixture); err != nil {
-				t.Fatalf("nạp fixtures/%s.sql: %v", id, err)
-			}
-			pool, err := pg.New(ctx, &config.Config{DatabaseURL: db.URL})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(pool.Close)
-
-			u, err := url.Parse(rec.Request.Path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// IP riêng cho subject rate limit: không đụng bucket của NestJS
-			// thật hay test song song; key được xoá khi test xong.
-			ip := ipRieng(t, rdb, u.EscapedPath())
-			dd := d
-			dd.Pool = pool
-			h := buildRouter(dd)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				r.RemoteAddr = ip + ":40000"
-				h.ServeHTTP(w, r)
-			}))
-			defer srv.Close()
-
-			// Golden `auth`: token thật không nằm trong golden, replay tự ký và
-			// SET phiên tạm; key phiên + key rate limit (theo sub) tự dọn.
-			guiDi := rec.Request
-			if guiDi.Auth != "" {
-				guiDi = taoPhienGolden(t, d.Cfg.JWTSecret, rdb, guiDi, u.EscapedPath()).Request
-			}
-			resp, goBody := replayQuaServer(t, srv, guiDi)
-
-			muon, muonID := rec, id
-			if l, co := lechCoChuY[id]; co {
-				if rec.Status != l.nestStatus {
-					t.Fatalf("golden %q: NestJS trả %d, lechCoChuY (%s) ghi %d — Nest đổi hành vi? xem lại sai khác đã đăng ký",
-						id, rec.Status, l.ma, l.nestStatus)
-				}
-				t.Logf("%s: NestJS %d; Go cố ý trả như golden %q", l.ma, rec.Status, l.giong)
-				if muon, err = golden.Load(l.giong); err != nil {
-					t.Fatal(err)
-				}
-				muonID = l.giong
-			}
-			nestBody, err := golden.BodyNest(muonID)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			// Golden chỉ áp unordered của rule khớp, KHÔNG áp volatile: dữ
-			// liệu fixture đóng băng nên mọi lệch vẫn phải là match (spec
-			// §11.5).
-			spec := tbl.Match(rec.Request.Method, u.EscapedPath()).Spec.ChiUnordered()
-			var out bytes.Buffer
-			req, _ := http.NewRequest(rec.Request.Method, rec.Request.Path, nil)
-			proxy.NewDiffer(&out, nil).Compare(proxy.Rule{Match: "golden:" + id, Spec: spec}, req,
-				&proxy.Captured{Status: muon.Status, Body: nestBody},
-				&proxy.Captured{Status: resp.StatusCode, Header: resp.Header, Body: goBody})
-			var kq proxy.Result
-			if err := json.Unmarshal(out.Bytes(), &kq); err != nil {
-				t.Fatalf("đọc kết quả differ %q: %v", out.String(), err)
-			}
-			if kq.Outcome != proxy.OutcomeMatch {
-				t.Errorf("differ: outcome=%s diffs=%q\n  Go body = %s", kq.Outcome, kq.Diffs, goBody)
-			}
-			soSanhHeaderGolden(t, muon, resp.Header)
 		})
 	}
+}
+
+// nhomTheoFixture: file fixture → id các golden trỏ tới nó theo chỉ mục
+// fixtures/chi-muc.yaml, giữ thứ tự của ids.
+func nhomTheoFixture(ids []string) (map[string][]string, error) {
+	chiMuc, err := golden.ChiMucFixture()
+	if err != nil {
+		return nil, err
+	}
+	nhom := map[string][]string{}
+	for _, id := range ids {
+		f, ok := chiMuc[id]
+		if !ok {
+			return nil, fmt.Errorf("golden %q kèm fixture nhưng fixtures/%s không có mục cho nó", id, golden.TenChiMucFixture)
+		}
+		nhom[f] = append(nhom[f], id)
+	}
+	return nhom, nil
+}
+
+// poolFixtureChiDoc dựng DB trắng từ db/schema.sql + fixtures/<fx>, rồi mở pool
+// bằng pg.New như binary thật. Mọi golden của nhóm dùng CHUNG DB này, nên nó ở
+// chế độ CHỈ ĐỌC: golden đều là GET/HEAD, và route nào lỡ ghi thì Postgres từ
+// chối (SQLSTATE 25006) ⇒ Go trả 500 ⇒ golden đó đỏ — thay vì golden sau trong
+// nhóm lặng lẽ đọc dữ liệu mà golden trước đã sửa. DB và pool dọn khi t xong.
+func poolFixtureChiDoc(t *testing.T, fx string) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	db := testdb.TaoDatabaseCoSchema(t)
+	fixture, err := golden.DocFixture(fx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testdb.NapSchema(ctx, db.Conn, fixture); err != nil {
+		t.Fatalf("nạp fixtures/%s: %v", fx, err)
+	}
+	// ALTER DATABASE … SET chỉ áp cho phiên mở SAU lệnh này: db.Conn (vừa nạp
+	// fixture) không bị ảnh hưởng, mọi connection của pool thì có.
+	if _, err := db.Conn.Exec(ctx, "ALTER DATABASE "+db.Ten+" SET default_transaction_read_only = on"); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pg.New(ctx, &config.Config{DatabaseURL: db.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var chiDoc string
+	if err := pool.QueryRow(ctx, "SHOW default_transaction_read_only").Scan(&chiDoc); err != nil || chiDoc != "on" {
+		t.Fatalf("pool của fixtures/%s: default_transaction_read_only = %q (%v), muốn on", fx, chiDoc, err)
+	}
+	return pool
+}
+
+// replayGoldenFixture replay golden id qua router THẬT dựng trên pool (DB của
+// file fixture mà golden trỏ tới), rồi so như mô tả đầu file.
+func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *proxy.Table, pool *pgxpool.Pool, id string) {
+	t.Helper()
+	rec, err := golden.Load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Request.Special != "" {
+		t.Fatalf("golden %q là special %q — không replay được bằng một request", id, rec.Request.Special)
+	}
+
+	u, err := url.Parse(rec.Request.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// IP riêng cho subject rate limit: không đụng bucket của NestJS
+	// thật hay test song song; key được xoá khi test xong.
+	ip := ipRieng(t, rdb, u.EscapedPath())
+	dd := d
+	dd.Pool = pool
+	h := buildRouter(dd)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = ip + ":40000"
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	// Golden `auth`: token thật không nằm trong golden, replay tự ký và
+	// SET phiên tạm; key phiên + key rate limit (theo sub) tự dọn.
+	guiDi := rec.Request
+	if guiDi.Auth != "" {
+		guiDi = taoPhienGolden(t, d.Cfg.JWTSecret, rdb, guiDi, u.EscapedPath()).Request
+	}
+	resp, goBody := replayQuaServer(t, srv, guiDi)
+
+	muon, muonID := rec, id
+	if l, co := lechCoChuY[id]; co {
+		if rec.Status != l.nestStatus {
+			t.Fatalf("golden %q: NestJS trả %d, lechCoChuY (%s) ghi %d — Nest đổi hành vi? xem lại sai khác đã đăng ký",
+				id, rec.Status, l.ma, l.nestStatus)
+		}
+		t.Logf("%s: NestJS %d; Go cố ý trả như golden %q", l.ma, rec.Status, l.giong)
+		if muon, err = golden.Load(l.giong); err != nil {
+			t.Fatal(err)
+		}
+		muonID = l.giong
+	}
+	nestBody, err := golden.BodyNest(muonID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Golden chỉ áp unordered của rule khớp, KHÔNG áp volatile: dữ
+	// liệu fixture đóng băng nên mọi lệch vẫn phải là match (spec
+	// §11.5).
+	spec := tbl.Match(rec.Request.Method, u.EscapedPath()).Spec.ChiUnordered()
+	var out bytes.Buffer
+	req, _ := http.NewRequest(rec.Request.Method, rec.Request.Path, nil)
+	proxy.NewDiffer(&out, nil).Compare(proxy.Rule{Match: "golden:" + id, Spec: spec}, req,
+		&proxy.Captured{Status: muon.Status, Body: nestBody},
+		&proxy.Captured{Status: resp.StatusCode, Header: resp.Header, Body: goBody})
+	var kq proxy.Result
+	if err := json.Unmarshal(out.Bytes(), &kq); err != nil {
+		t.Fatalf("đọc kết quả differ %q: %v", out.String(), err)
+	}
+	if kq.Outcome != proxy.OutcomeMatch {
+		t.Errorf("differ: outcome=%s diffs=%q\n  Go body = %s", kq.Outcome, kq.Diffs, goBody)
+	}
+	soSanhHeaderGolden(t, muon, resp.Header)
 }
 
 // Chốt mở rộng (spec SP1 §11.6), chạy cả ở -short (chỉ đọc file + dựng mux):

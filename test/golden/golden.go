@@ -50,8 +50,9 @@ type Request struct {
 	// <điều kiện> ORDER BY <định danh>[, <định danh>…]" (sắp theo danh sách
 	// đó, vd "status, ctid", rồi KHOÁ CHÍNH NỐI SAU làm tie-break — xem mục
 	// "Dạng ORDER BY" của scripts/dump-fixture.sh) — luật ở kiemFixture. Khác rỗng ⇒
-	// capture-golden.sh đã dump đúng dữ liệu này CÙNG LƯỢT chụp, vào
-	// fixtures/<id>.sql; golden chỉ so được trên DB trắng + fixture đó
+	// capture-golden.sh đã dump đúng dữ liệu này CÙNG LƯỢT chụp, vào file
+	// fixtures/<sha256 rút gọn>.sql mà fixtures/chi-muc.yaml ghi cho id này
+	// (fixture.go); golden chỉ so được trên DB trắng + fixture đó
 	// (cmd/api/golden_fixture_test.go), không trên DB của một Go đang chạy.
 	Fixture []string `json:"fixture" yaml:"fixture"`
 	// EtagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
@@ -171,18 +172,6 @@ func Msg(id string) (string, error) {
 // FixturesDir trả đường dẫn tuyệt đối tới test/golden/fixtures.
 func FixturesDir() string {
 	return filepath.Join(filepath.Dir(ResponsesDir()), "fixtures")
-}
-
-// FixtureSQL đọc fixtures/<id>.sql: data do scripts/dump-fixture.sh sinh
-// CÙNG LƯỢT chụp golden <id> (pg_dump --data-only --column-inserts cho bảng
-// nguyên, INSERT … json_populate_record cho phần tử WHERE), nạp được bằng pgx
-// Exec (simple protocol, nhiều câu lệnh).
-func FixtureSQL(id string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(FixturesDir(), id+".sql"))
-	if err != nil {
-		return "", fmt.Errorf("đọc fixture của golden %q: %w (chạy ./scripts/capture-golden.sh?)", id, err)
-	}
-	return string(raw), nil
 }
 
 // BodyNest trả thân response NestJS của golden <id> dưới dạng byte để đưa cho

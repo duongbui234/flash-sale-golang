@@ -22,9 +22,12 @@
 #            cho bảng lớn; một dòng, không có ";", nên viết trong nháy kép).
 #            Mỗi bảng một lần; kèm đủ bảng phụ route đọc tới (vd images cần
 #            cả dòng catalog.products). capture-golden.sh dump dữ liệu đó
-#            CÙNG LƯỢT chụp vào test/golden/fixtures/<id>.sql
-#            (scripts/dump-fixture.sh); cmd/api/golden_fixture_test.go replay
-#            golden trên DB trắng + fixture đó, và đỏ nếu mục khai fixture mà
+#            CÙNG LƯỢT chụp (scripts/dump-fixture.sh) vào
+#            test/golden/fixtures/<12 ký tự hex đầu của sha256 nội dung>.sql
+#            và ghi id → file vào test/golden/fixtures/chi-muc.yaml (spec SP1
+#            §12.5): các mục dump ra cùng byte dùng chung một file.
+#            cmd/api/golden_fixture_test.go replay golden trên DB trắng +
+#            fixture đó (một DB cho mỗi file), và đỏ nếu mục khai fixture mà
 #            chưa có golden. Phần tử sai dạng làm `make test` đỏ.
 #            Dạng thứ ba (lát 1b.2): "<schema.bảng> WHERE <điều kiện> ORDER BY
 #            <định danh>[, <định danh>…]" sắp dòng theo danh sách đó, rồi
