@@ -98,6 +98,9 @@ var moduleADR004 = []string{
 	// platform: SP1 lát 1b.2 (spec SP1 §11.B): chuẩn hoá jsonb theo
 	// JSON.parse/JSON.stringify. Không sở hữu bảng, không có file query.
 	"platform/jsjson",
+	// platform: SP1 lát 1c.1 (spec SP1 §12.4): query string và DTO query theo
+	// querystring + ValidationPipe của Nest. Không sở hữu bảng, không có file query.
+	"platform/jsquery",
 	// platform: tương lai (ADR-004 §4 cây thư mục và bảng ánh xạ).
 	"platform/pagination", "platform/storage", "platform/audit", "platform/inbox", "platform/authz",
 	"platform/idempotency", "platform/outbox", "platform/jobs",

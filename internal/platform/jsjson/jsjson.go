@@ -430,6 +430,16 @@ func chiSoMang(key []byte) uint32 {
 	return uint32(n)
 }
 
+// ChiSoMang cho biết key có phải "chỉ số mảng" của ECMAScript không (luật
+// của chiSoMang), kèm giá trị của nó. Đây là luật thứ tự của Object.keys: key
+// chỉ số mảng lên trước, tăng dần theo số; key còn lại giữ thứ tự chèn.
+// Normalize dùng nó cho object của jsonb; internal/platform/jsquery dùng cho
+// key của query string (spec SP1 §12.4).
+func ChiSoMang(key string) (uint32, bool) {
+	n := chiSoMang([]byte(key))
+	return n, n != khongPhaiChiSo
+}
+
 // so đọc một số theo văn phạm JSON, đổi sang float64 (làm tròn đúng như V8)
 // rồi in theo Number.prototype.toString.
 func (p *boDoc) so() error {
