@@ -21,8 +21,8 @@ import (
 // Phần go/types của luật L6-sql (spec SP1 §12.2, ADR-004 §5 luật 6; phần luật
 // thuần ở rules_test.go, luatSQL) và dữ kiện cho luật so-huu-dong
 // (ownership_test.go). Chỉ stdlib go/ast + go/types, không golang.org/x/tools:
-// chạy trên Info mà napKieu (deps_test.go) đã type-check cho mọi package dưới
-// internal/ và cmd/.
+// chạy trên Info mà napKieu (deps_test.go) đã type-check cho mọi package có
+// file xét SQL (laFileXetSQL: mọi file không _test.go ngoài cây test/).
 //
 // Kiểm TẠI SINK và tại chỗ chữ SQL đi vào squirrel, theo XUẤT XỨ của chữ đó,
 // không lần theo luồng Sprintf → Exec (cần SSA): chặt hơn, mọi đường dựng
@@ -31,11 +31,18 @@ import (
 //	SQLText := hằng biên dịch
 //	         | pg.IdentQuote(…)                 (so bằng object: <module>/internal/platform/pg)
 //	         | SQLText + SQLText
-//	         | biến cục bộ mà MỌI phép gán trong hàm (=, :=, +=, var, x[i] =,
-//	           append, range trên SQLText) đều là SQLText
-//	         | lời gọi hàm/method không export cùng package, một kết quả kiểu
-//	           string hay []string, mà mọi biểu thức return đều là SQLText
-//	         | make([]string, …), []string{SQLText…}, x[i] với x là SQLText
+//	         | biến cục bộ mà MỌI phép gán trong hàm (=, :=, +=, var, ghi phần
+//	           tử x[i] = … của slice/mảng, copy(x, …), append, range trên
+//	           SQLText) đều là SQLText, và slice/mảng đó không lộ ra bí danh
+//	           (khongBiDanh)
+//	         | lời gọi hàm/method không export KHAI TRONG store_dynamic.go, một
+//	           kết quả kiểu string hay []string, mà mọi biểu thức return đều là
+//	           SQLText (kết quả đặt tên + defer/hàm lồng: không)
+//	         | make([]string, …), []string{SQLText…}, [N]string{SQLText…},
+//	           x[i] với x là SQLText
+//	MapSạch  := literal map squirrel (khoá: ChoSQL riêng) | make(map squirrel)
+//	         | chuyển kiểu sang map squirrel từ literal map hay MapSạch
+//	         | biến cục bộ mà mọi phép gán đều là MapSạch
 //	ĐốiSốSinkDB (store_dynamic.go) := hằng | kết quả thứ nhất của ToSql() của
 //	           squirrel gán trong cùng hàm
 //
@@ -44,6 +51,19 @@ import (
 // chữ SQL. Lấy địa chỉ &x, gán từ lời gọi nhiều kết quả, khoá của range, tham
 // số, field, biến package: không phải chữ SQL. Báo nhầm thì viết lại code cho
 // đúng văn phạm — không nguy hiểm; lọt mới nguy hiểm.
+//
+// Bốn bảo đảm giữ cho văn phạm trên là ranh giới kín (review cuối 1c.1):
+//   - squirrel chỉ được DÙNG trong store_dynamic.go (LoaiDungSquirrel ở file
+//     khác, dù không import); gọi qua interface/ràng buộc tự khai khớp method
+//     của squirrel cũng tính (khopQuaInterface);
+//   - mọi Sqlizer/PlaceholderFormat do squirrel dựng, mọi QueryRewriter là của
+//     pgx (LoaiTuCai): nhờ đó ToSql() trên sq.Sqlizer, kiểu có tên của
+//     squirrel ở vị trí chữ và giá trị bind (squirrel chèn chữ SQL của Sqlizer
+//     nằm ở bind) đều an toàn;
+//   - vị trí chữ chỉ nhận chữ theo văn phạm, kiểu của squirrel hay kiểu cơ bản
+//     vô hại — không nhận interface khác (choViTriChu);
+//   - map squirrel dùng như giá trị phải sạch, không lọt ra chỗ ghi khoá mà
+//     luật không thấy (xetGiaTriMapSquirrel).
 
 // choSQLCuaPkg trả, cho từng file (rel) của một package đã type-check, một File
 // chỉ mang dữ kiện SQL: SQL (L6-sql) và SoDungSquirrel cho mọi file; HangSQL,
