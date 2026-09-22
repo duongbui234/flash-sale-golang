@@ -101,7 +101,7 @@ Dòng cắt một route danh sách ghi vào "Ghi chú" hai con số `có items` 
 Reviews không khai `volatile` (S31), nên một lần ghi review xen giữa lượt đọc của Nest và lượt đọc của Go sẽ ra `diff` cứng. Vì vậy, chạy phiên khi dev không có tải ghi vào review. Mọi lần ghi review qua Nest (tạo, sửa, kiểm duyệt, vote hay bỏ vote) đều đổi `updated_at` nhờ `@updatedAt` của Prisma. Sau phiên, kiểm không có dòng nào ghi sau mốc (chỉ đọc):
 
 ```bash
-MOC=<mốc của phiên, vd 2026-09-22T17:03:34Z>
+MOC=<mốc của phiên, vd 2026-09-22T18:57:53Z>
 docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' flashsale_postgres \
   psql -X -q -At -U root -d flashsale -v ON_ERROR_STOP=1 -v moc="$MOC" <<'SQL'
 BEGIN READ ONLY;

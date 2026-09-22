@@ -39,7 +39,7 @@ func (loiPathUUID) Error() string        { return jsquery.MsgPathUUID }
 func (loiPathUUID) Is(target error) bool { return target == httpx.ErrBadRequest }
 func (loiPathUUID) UserMessage() string  { return jsquery.MsgPathUUID }
 
-// list: GET /api/v1/products/{productId}/reviews (review.controller.ts:113-127,
+// list: GET /api/v1/products/{productId}/reviews (review.controller.ts:114-127,
 // @Public(), không @ResponseMessage). Thứ tự của Nest (KS1c mảng reviews §1,
 // C3): guard (Public() ở module.go: DecodePathParams rồi RateLimit theo IP)
 // chạy trước handler; trong handler, ValidationPipe của query chạy TRƯỚC
