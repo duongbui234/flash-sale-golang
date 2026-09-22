@@ -1380,6 +1380,9 @@ func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 		for _, e := range tenKhongDocDuoc(s, ts) {
 			bao(h.Dong+e.dong-1, e.msg)
 		}
+		for _, e := range timLenhCam(ts) {
+			bao(h.Dong+e.dong-1, e.msg)
+		}
 		lan := map[string]int{} // bảng gốc → số lần xuất hiện trong hằng, trừ lần làm đích ghi
 		for j := range ts {
 			if ten, coSchema, _ := docTenBang(ts, j); coSchema && s.bang[ten] != nil {
@@ -1612,6 +1615,31 @@ func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
 		{"DO/ten-bang-dung-rieng", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
 			HangSQL{19, "inventories"}, HangSQL{20, `"search_log"`})},
 			[][]string{{product + ":19", "tên bảng inventories đứng riêng"}, {product + ":20", "tên bảng search_log đứng riêng"}}},
+		// SQL động chỉ đọc/ghi dữ liệu (phá luật góc 3): DDL, COPY, quyền, khoá
+		// bảng, bảo trì, thủ tục, khối DO ở đầu hằng hay đầu câu sau ";" ⇒ đỏ —
+		// trước đây ALTER/DROP/COPY … FROM trên bảng module chỉ được ĐỌC bị tính
+		// là một lần đọc. Sau ";" chỉ nhận câu SELECT/WITH/INSERT/UPDATE/DELETE/
+		// MERGE/VALUES/TABLE.
+		{"DO/ddl-tien-ich-trong-hang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{20, "ALTER TABLE catalog.products DROP COLUMN name"}, HangSQL{21, "DROP TABLE catalog.products CASCADE"},
+			HangSQL{22, "COPY catalog.products (id) FROM STDIN"}, HangSQL{23, "SELECT 1; SET ROLE admin"},
+			HangSQL{24, " DROP COLUMN name"}, HangSQL{25, "DO $$ BEGIN DELETE FROM catalog.products; END $$"},
+			HangSQL{26, "COMMENT ON TABLE catalog.products IS 'x'"}, HangSQL{27, "LOCK TABLE catalog.products"},
+			HangSQL{28, "CALL catalog.lam_moi()"}, HangSQL{29, "/* x */ TRUNCATE catalog.products; VACUUM catalog.products"})},
+			[][]string{{product + ":20", "ALTER"}, {product + ":21", "DROP"}, {product + ":22", "COPY"}, {product + ":23", "SET"},
+				{product + ":24", "DROP"}, {product + ":25", "DO"}, {product + ":26", "COMMENT"}, {product + ":27", "LOCK"},
+				{product + ":28", "CALL"}, {product + ":29", "VACUUM"}}},
+		{"XANH/dml-va-manh-trong-hang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{13, "comment"}, HangSQL{14, "SELECT id FROM catalog.products FOR UPDATE"}, HangSQL{15, "SELECT 1;"},
+			HangSQL{16, "WITH x AS (SELECT 1) SELECT * FROM x; SELECT 2"}, HangSQL{17, "CASE WHEN a THEN 1 END"},
+			HangSQL{18, "INSERT INTO catalog.products (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET name = $2"},
+			HangSQL{19, " SET name = ?"}, HangSQL{20, "x ON DELETE"})}, nil},
+		// Từ khoá ghi đứng cuối hằng, thiếu bảng đích (DELETE, INSERT, MERGE
+		// không kèm FROM/INTO): bảng đích ghép lúc chạy.
+		{"DO/tu-khoa-ghi-cuoi-hang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{30, "DELETE"}, HangSQL{31, "WITH x AS (INSERT"}, HangSQL{32, "MERGE"})},
+			[][]string{{product + ":30", "DELETE: không đọc được bảng đích"}, {product + ":31", "INSERT: không đọc được bảng đích"},
+				{product + ":32", "MERGE: không đọc được bảng đích"}}},
 		{"XANH/manh-giong-schema-bang-nhung-khong-phai", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
 			HangSQL{13, "x.catalog"}, HangSQL{14, "catalogue"}, HangSQL{15, "inventories i"}, HangSQL{16, `"catalog"."products"."id"`})}, nil},
 		{"DO/co-sink-khong-nhan-ra-bang", []File{fileDong(product, HangSQL{12, "SELECT 1"}, HangSQL{13, "products"})},
@@ -1844,6 +1872,70 @@ func docCotSet(ts []tokenSQL, k int) []string {
 	return cot
 }
 
+// lenhCam: từ khoá mở câu lệnh không đọc/ghi dữ liệu — DDL, COPY, quyền, khoá
+// bảng, bảo trì, thủ tục — mà hằng của store_dynamic.go không được mở đầu
+// bằng (ở đầu hằng; sau ";" thì chỉ cauDuocPhep). "" : luôn cấm; khác "": chỉ
+// cấm khi token ngay sau khớp (COMMENT ON, REFRESH MATERIALIZED, SECURITY
+// LABEL, IMPORT FOREIGN; DO và LOAD xét riêng).
+var lenhCam = map[string]string{"ALTER": "", "DROP": "", "CREATE": "", "GRANT": "", "REVOKE": "", "COPY": "",
+	"LOCK": "", "CALL": "", "VACUUM": "", "ANALYZE": "", "REINDEX": "", "CLUSTER": "", "CHECKPOINT": "",
+	"REASSIGN": "", "COMMENT": "ON", "REFRESH": "MATERIALIZED", "SECURITY": "LABEL", "IMPORT": "FOREIGN"}
+
+// cauDuocPhep: câu sau ";" trong cùng hằng chỉ được mở bằng các từ này.
+var cauDuocPhep = map[string]bool{"SELECT": true, "WITH": true, "INSERT": true, "UPDATE": true, "DELETE": true,
+	"MERGE": true, "VALUES": true, "TABLE": true}
+
+// timLenhCam (so-huu-dong, phá luật sau đợt sửa review cuối 1c.1, góc 3): SQL
+// động chỉ đọc/ghi dữ liệu. Hằng mở đầu (sau comment, khoảng trắng) bằng một
+// lệnh lenhCam — kể cả mảnh giữa câu như " DROP COLUMN x" —, khối DO $$…$$,
+// LOAD '…', hay có câu sau ";" không mở bằng cauDuocPhep (SET ROLE, LISTEN,
+// COMMIT…) ⇒ đỏ. Trước đây ALTER/DROP/COPY … FROM trên bảng module chỉ được
+// ĐỌC bị tính là một lần đọc. Từ khoá giữa hằng không xét: DDL chỉ đứng đầu
+// câu, và mảnh đầu câu là đầu một hằng (hay ngay sau ";").
+func timLenhCam(ts []tokenSQL) []struct {
+	dong int
+	msg  string
+} {
+	var out []struct {
+		dong int
+		msg  string
+	}
+	bao := func(j int, kw, ly string) {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[j].dong, fmt.Sprintf("%s: %s — SQL động chỉ đọc/ghi dữ liệu (SELECT/INSERT/UPDATE/DELETE/MERGE); DDL, COPY, "+
+			"quyền, khoá bảng, bảo trì, thủ tục đi bằng migration hay code riêng", kw, ly)})
+	}
+	for batDau, i := 0, 0; i <= len(ts); i++ {
+		if i < len(ts) && !laDau(ts, i, ";") {
+			continue
+		}
+		j := batDau
+		batDau = i + 1
+		if j >= i {
+			continue // câu rỗng: ";" cuối hay ";;"
+		}
+		kw := kwAt(ts, j)
+		sau, laCam := lenhCam[kw]
+		switch {
+		case laCam && (sau == "" || kwAt(ts, j+1) == sau):
+			bao(j, kw, "câu "+kw+" trong hằng của "+fileDynamic)
+		case kw == "DO" && (laDau(ts, j+1, "$$") || laDau(ts, j+1, "''") || kwAt(ts, j+1) == "LANGUAGE"):
+			bao(j, kw, "khối DO chạy mã tuỳ ý trong hằng của "+fileDynamic)
+		case kw == "LOAD" && laDau(ts, j+1, "''"):
+			bao(j, kw, "LOAD nạp thư viện vào server")
+		case j > 0 && !cauDuocPhep[kw] && !laDau(ts, j, "("):
+			ten := kw
+			if ten == "" {
+				ten = ts[j].s
+			}
+			bao(j, ten, "câu sau \";\" trong cùng hằng không phải câu đọc/ghi dữ liệu")
+		}
+	}
+	return out
+}
+
 // Từ đứng ngay trước UPDATE/DELETE mà không phải câu ghi:
 // SELECT ... FOR [NO KEY] UPDATE, ON CONFLICT DO UPDATE (xử lý riêng),
 // ON UPDATE/DELETE, trigger BEFORE/AFTER/INSTEAD OF, OR, và nhánh THEN của
@@ -1873,11 +1965,14 @@ func quetCauLenh(ts []tokenSQL) []thaoTacGhi {
 	}
 	for i := range ts {
 		truoc := kwAt(ts, i-1)
+		cuoi := i == len(ts)-1 && !khongPhaiGhi[truoc] // từ khoá ghi đứng cuối: bảng đích ghép lúc chạy
 		switch kwAt(ts, i) {
 		case "INSERT":
 			if kwAt(ts, i+1) == "INTO" && truoc != "THEN" {
 				them("insert", i+2, ts[i].dong)
 				insertCuoi = len(kq) - 1
+			} else if cuoi {
+				them("insert", i+1, ts[i].dong)
 			}
 		case "UPDATE":
 			if truoc == "DO" && insertCuoi >= 0 { // INSERT ... ON CONFLICT ... DO UPDATE SET
@@ -1907,6 +2002,8 @@ func quetCauLenh(ts []tokenSQL) []thaoTacGhi {
 					j++
 				}
 				them("delete", j, ts[i].dong)
+			} else if cuoi {
+				them("delete", i+1, ts[i].dong)
 			}
 		case "TRUNCATE":
 			j := i + 1
@@ -1929,6 +2026,8 @@ func quetCauLenh(ts []tokenSQL) []thaoTacGhi {
 		case "MERGE":
 			if kwAt(ts, i+1) == "INTO" {
 				them("merge", i+2, ts[i].dong)
+			} else if cuoi {
+				them("merge", i+1, ts[i].dong)
 			}
 		}
 	}
