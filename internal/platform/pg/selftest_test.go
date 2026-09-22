@@ -13,6 +13,10 @@ func TestQuoteQualified(t *testing.T) {
 		{"catalog.LedgerChangeType", `"catalog"."LedgerChangeType"`},
 		{"iam.Role", `"iam"."Role"`},
 		{"NoSchema", `"NoSchema"`},
+		// Chỉ tách tại dấu chấm ĐẦU TIÊN; nháy kép bên trong được nhân đôi
+		// (bản SP0 tự nối chuỗi nên không nhân đôi — đúng chỉ vì input là hằng).
+		{"a.b.c", `"a"."b.c"`},
+		{`catalog.Review"Status`, `"catalog"."Review""Status"`},
 	}
 	for _, tt := range tests {
 		if got := quoteQualified(tt.name); got != tt.want {

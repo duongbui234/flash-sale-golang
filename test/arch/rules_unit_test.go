@@ -14,7 +14,7 @@ import (
 // (DAG, allowlist, sqlc riêng vùng, x_test tự import, helper test/**, health
 // sau khi tách: handler.go chỉ còn HTTP, phần chạm DB ở checks.go/module.go;
 // cờ mirror và đúng bốn package được đọc nó; bao đóng ngoài module của
-// shadowproxy).
+// shadowproxy; sink DB mà chữ SQL là hằng, như code sqlc sinh).
 // Ca "hop le" chạy nó nguyên vẹn và phải ra 0 vi phạm, nên mọi
 // ca khác chỉ cần thêm MỘT đột biến và so ĐÚNG tập luật bị vi phạm — vừa bắt
 // luật bỏ sót, vừa bắt luật báo lan sang luật khác.
@@ -104,7 +104,11 @@ func coBan() Repo {
 			"github.com/jackc/pgx/v5"}},
 		{Rel: "internal/search/store_dynamic.go", Imports: []string{importSquirrel, "github.com/jackc/pgx/v5"}},
 		{Rel: "internal/search/handler.go", Imports: []string{"net/http"}},
-		{Rel: "internal/platform/pg/pg.go", Imports: []string{"github.com/jackc/pgx/v5/pgxpool"}},
+		{Rel: "internal/platform/pg/pg.go", Imports: []string{"github.com/jackc/pgx/v5/pgxpool"},
+			SQL: []ChoSQL{{Dong: 23, Loai: LoaiSink, Nhan: "pool.QueryRow", Ma: "`SELECT 1`", XuatXu: XuatXuHang}}},
+		// Code sqlc sinh: const getPublicShop = `…`; q.db.QueryRow(ctx, getPublicShop, id).
+		{Rel: "internal/catalog/internal/catalogdb/shop.sql.go", Imports: []string{"context"},
+			SQL: []ChoSQL{{Dong: 30, Loai: LoaiSink, Nhan: "q.db.QueryRow", Ma: "getPublicShop", XuatXu: XuatXuHang}}},
 		{Rel: "cmd/api/main.go", Imports: []string{m("internal/health")}},
 	}
 	return r
@@ -183,6 +187,25 @@ func themDungKieu(rel string, ds ...DungKieu) dotBien {
 		}
 		r.Files = append(r.Files, File{Rel: rel, DungKieu: ds})
 	}
+}
+
+// themSQL thêm chỗ đưa chữ SQL vào DB (kết quả go/types) vào file rel.
+func themSQL(rel string, ds ...ChoSQL) dotBien {
+	return func(r *Repo, _ *Policy) {
+		for i := range r.Files {
+			if r.Files[i].Rel == rel {
+				r.Files[i].SQL = append(r.Files[i].SQL, ds...)
+				return
+			}
+		}
+		r.Files = append(r.Files, File{Rel: rel, SQL: ds})
+	}
+}
+
+// sinkKhac: một sink DB mà chữ SQL KHÔNG phải hằng — dạng Sprintf của
+// internal/platform/pg/selftest.go trước lát 1c.1.
+func sinkKhac(dong int) ChoSQL {
+	return ChoSQL{Dong: dong, Loai: LoaiSink, Nhan: "pool.QueryRow", Ma: "q", XuatXu: XuatXuKhac}
 }
 
 // themDepNgoai thêm import cho một package ngoài module trong DepsNgoai.
@@ -364,6 +387,36 @@ var cacCaLuat = []caLuat{
 	{ten: "L6 squirrel trong store_dynamic_test.go",
 		sua:  themFile("internal/search/store_dynamic_test.go", importSquirrel),
 		muon: []string{LuatSquirrel}},
+
+	// L6-sql — file không _test.go dưới internal/, cmd/: chữ SQL của sink DB
+	// là hằng biên dịch (spec SP1 §12.2). Ca sink thật (Sprintf, ghép chuỗi,
+	// interface bọc, batch.Queue…) chạy trên mã nguồn ở sql_test.go.
+	{ten: "L6-sql Sprintf vao Query",
+		sua: themSQL("internal/catalog/shop/service.go",
+			ChoSQL{Dong: 12, Loai: LoaiSink, Nhan: "s.pool.Query", Ma: `fmt.Sprintf("SELECT %s", x)`, XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: `internal/catalog/shop/service.go: dòng 12: s.pool.Query nhận fmt.Sprintf("SELECT %s", x)`},
+	{ten: "L6-sql selftest.go truoc lat 1c.1",
+		sua:  themSQL("internal/platform/pg/selftest.go", sinkKhac(48)),
+		muon: []string{LuatSQL}, chua: "internal/platform/pg/selftest.go: dòng 48: pool.QueryRow nhận q"},
+	{ten: "L6-sql moi sink mot vi pham",
+		sua:  themSQL("internal/catalog/shop/store.go", sinkKhac(20), sinkKhac(31)),
+		muon: []string{LuatSQL, LuatSQL}},
+	{ten: "L6-sql cmd cung bi xet",
+		sua:  themSQL("cmd/api/wire.go", sinkKhac(40)),
+		muon: []string{LuatSQL}},
+	{ten: "L6-sql store_dynamic.go sink khong phai hang",
+		sua:  themSQL("internal/search/store_dynamic.go", sinkKhac(15)),
+		muon: []string{LuatSQL}},
+	{ten: "hop le: L6-sql mien file _test.go",
+		sua: themSQL("internal/catalog/shop/store_test.go", sinkKhac(9))},
+	{ten: "hop le: L6-sql mien cay test/",
+		sua: themSQL("test/testdb/testdb.go", sinkKhac(70))},
+	// Ngoại lệ L6-sql miễn theo FILE (ngoaiLeADR004), như L5-handler.
+	{ten: "hop le: ngoai le L6-sql khop file",
+		sua: ghep(themSQL("internal/platform/pg/selftest.go", sinkKhac(48), sinkKhac(52)),
+			func(_ *Repo, p *Policy) {
+				p.NgoaiLe = append(p.NgoaiLe, NgoaiLe{LuatSQL, "internal/platform/pg/selftest.go", "thử"})
+			})},
 
 	// platformdb — chỉ platform/** và health.
 	{ten: "platformdb bi context import",

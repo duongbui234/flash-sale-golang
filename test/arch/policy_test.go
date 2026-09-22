@@ -62,10 +62,10 @@ var allowlistADR004 = []Canh{
 // ChoNao) so bằng chuỗi — KHÔNG phải từng vi phạm. ChoNao là THƯ MỤC package
 // với L1-platform, L3-allowlist, L3-dag, L4-events, platformdb, mirror
 // (shadowproxy luôn là cmd/shadowproxy); là FILE với L5-handler, L5-kieu,
-// L6-squirrel và bo-cuc (trừ lỗi "thư mục chưa khai": internal/<ctx>). Vì
-// vậy một ngoại lệ miễn MỌI vi phạm của luật đó ở package/file ấy, kể cả vi
-// phạm thêm vào sau. Luật policy không miễn được. Ngoại lệ không còn khớp vi
-// phạm nào ⇒ đỏ.
+// L6-squirrel, L6-sql và bo-cuc (trừ lỗi "thư mục chưa khai":
+// internal/<ctx>). Vì vậy một ngoại lệ miễn MỌI vi phạm của luật đó ở
+// package/file ấy, kể cả vi phạm thêm vào sau. Luật policy không miễn được.
+// Ngoại lệ không còn khớp vi phạm nào ⇒ đỏ.
 //
 // Rỗng có chủ đích: internal/health (code SP0 duy nhất từng vi phạm luật
 // handler) đã được tách — phần chạm DB nằm ở checks.go/module.go, handler.go
