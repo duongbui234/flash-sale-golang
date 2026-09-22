@@ -37,6 +37,12 @@
 #   etagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
 #            được gửi làm If-None-Match (header thật được ghi vào request
 #            của golden, nên replay không cần trường này).
+#   cursorFrom: id của mục chụp TRƯỚC trong cùng lượt (spec SP1 §12.5; trang
+#            sau của route danh sách). path chứa đúng một chuỗi {cursor};
+#            capture-golden.sh thay nó bằng data.nextCursor của response mục
+#            đó và ghi path THẬT (cùng cursorFrom) vào golden, nên replay chỉ
+#            đọc path. Mục nguồn phải đứng trước và cùng nhóm CHI_MUC; nguồn
+#            trả nextCursor null (trang cuối) thì lượt chụp dừng.
 #   auth:    mục cần access token (spec SP1 §11.6). Token KHÔNG BAO GIỜ nằm
 #            trong file này hay trong golden: capture-golden.sh login một lần
 #            mỗi lượt (GOLDEN_USER_EMAIL, mặc định user_049900@flashsale.com;

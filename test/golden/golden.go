@@ -59,6 +59,11 @@ type Request struct {
 	// được gửi làm If-None-Match. capture-golden.sh ghi header thật vào
 	// Headers, nên replay không cần đọc trường này.
 	EtagFrom string `json:"etagFrom" yaml:"etagFrom"`
+	// CursorFrom: id của mục chụp TRƯỚC trong cùng lượt (spec SP1 §12.5).
+	// capture-golden.sh thay chuỗi ChoCursor ("{cursor}") trong Path bằng
+	// data.nextCursor của response mục đó, và ghi path THẬT vào golden — nên
+	// replay chỉ đọc Path. Luật ở kiemCursorFrom (cursor.go).
+	CursorFrom string `json:"cursorFrom" yaml:"cursorFrom"`
 	// Auth != "": request cần access token. Token KHÔNG BAO GIỜ nằm trong golden:
 	// capture gắn Authorization lúc gửi, replay tự ký (spec SP1 §11.6).
 	//   "golden"      → Authorization: Bearer <tok>
@@ -220,8 +225,10 @@ func YeuCauChup() ([]Request, error) {
 // docYeuCauChup đọc nội dung requests.yaml ở chế độ STRICT (KnownFields):
 // gõ sai tên trường (vd `fixtures:` thay vì `fixture:`) là lỗi, không phải
 // một trường bị bỏ qua im lặng làm mục đó thành "không kèm fixture". File
-// không có mục nào cũng là lỗi; phần tử `fixture` sai dạng (kiemFixture) và
-// trường `auth` sai luật (kiemAuth) cũng vậy.
+// không có mục nào cũng là lỗi; phần tử `fixture` sai dạng (kiemFixture),
+// trường `auth` sai luật (kiemAuth), `cursorFrom` sai luật (kiemCursorFrom) và
+// id khai hơn một lần (golden, chỉ mục fixture và cursorFrom đều tra theo id)
+// cũng vậy.
 func docYeuCauChup(raw []byte) ([]Request, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -233,13 +240,21 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 	if len(reqs) == 0 {
 		return nil, errors.New("không có mục nào")
 	}
+	truoc := map[string]bool{}
 	for _, r := range reqs {
+		if truoc[r.ID] {
+			return nil, fmt.Errorf("mục %q khai hơn một lần", r.ID)
+		}
 		if err := kiemFixture(r.Fixture); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
 		if err := kiemAuth(r); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
+		if err := kiemCursorFrom(r, truoc); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
+		}
+		truoc[r.ID] = true
 	}
 	return reqs, nil
 }

@@ -109,11 +109,12 @@ var headerDoEtagFrom = []string{"If-None-Match"}
 // lẽ bớt đi một ca.
 //
 // M10: mọi mục của requests.yaml có golden còn phải khớp CẢ auth, method,
-// path và headers (trừ header do etagFrom sinh) — không chỉ fixture. Replay
-// đọc request từ golden JSON, nên hai nguồn lệch nhau vẫn xanh: lỡ xoá `auth:`
-// khỏi requests.yaml thì lượt chụp sau gửi request KHÔNG token, golden 200 bị
-// ghi đè bằng 401, và chốt RouteCanTokenPhaiKhaiAuth (miễn 401) lẫn replay
-// (Go cũng 401) đều không thấy gì. Ca 200 mất trong im lặng.
+// path (mục cursorFrom: path đã thay {cursor} bằng nextCursor của golden
+// nguồn), cursorFrom và headers (trừ header do etagFrom sinh) — không chỉ
+// fixture. Replay đọc request từ golden JSON, nên hai nguồn lệch nhau vẫn
+// xanh: lỡ xoá `auth:` khỏi requests.yaml thì lượt chụp sau gửi request KHÔNG
+// token, golden 200 bị ghi đè bằng 401, và chốt RouteCanTokenPhaiKhaiAuth (miễn
+// 401) lẫn replay (Go cũng 401) đều không thấy gì. Ca 200 mất trong im lặng.
 func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 	reqs, err := golden.YeuCauChup()
 	if err != nil {
@@ -140,10 +141,18 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 		if !slices.Equal(g.Fixture, r.Fixture) {
 			t.Errorf("golden %q ghi fixture %v, requests.yaml khai %v — chụp lại", r.ID, g.Fixture, r.Fixture)
 		}
+		// Mục có cursorFrom (spec SP1 §12.5): golden ghi path ĐÃ GỬI, tức path
+		// của requests.yaml với {cursor} thay bằng nextCursor của golden nguồn.
+		pathGui, err := golden.PathDaGui(r)
+		if err != nil {
+			t.Errorf("golden %q: %v — chụp lại cả mục nguồn", r.ID, err)
+			continue
+		}
 		for _, c := range []struct{ ten, cuaGolden, cuaYAML string }{
 			{"auth", g.Auth, r.Auth},
 			{"method", g.Method, r.Method},
-			{"path", g.Path, r.Path},
+			{"path", g.Path, pathGui},
+			{"cursorFrom", g.CursorFrom, r.CursorFrom},
 		} {
 			if c.cuaGolden != c.cuaYAML {
 				t.Errorf("golden %q ghi %s %q, requests.yaml khai %q — chụp lại", r.ID, c.ten, c.cuaGolden, c.cuaYAML)

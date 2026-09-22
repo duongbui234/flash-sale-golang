@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -51,7 +52,7 @@ type nestGia struct {
 	thieuToken bool          // login 201 nhưng thân không có data.accessToken
 
 	mu      sync.Mutex
-	suKien  []string      // "login <email>", "logout", "<METHOD> <path> [<Authorization>]"
+	suKien  []string      // "login <email>", "logout", "<METHOD> <path[?query]> [<Authorization>]"
 	logouts []http.Header // header của từng lần logout
 }
 
@@ -106,9 +107,21 @@ func taoNestGia(t *testing.T) *nestGia {
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		authz := r.Header.Get("Authorization")
-		ghi(strings.TrimSpace(r.Method + " " + r.URL.Path + " " + authz))
+		ghi(strings.TrimSpace(r.Method + " " + r.URL.RequestURI() + " " + authz))
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		switch r.URL.Path {
+		case "/api/v1/thu/trang": // danh sách 3 trang, nối bằng query cursor
+			var next any // trang cuối (cursor p3) hay cursor lạ ⇒ null
+			switch r.URL.Query().Get("cursor") {
+			case "":
+				next = cursorGia("p2")
+			case cursorGia("p2"):
+				next = cursorGia("p3")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true,
+				"data": map[string]any{"items": []int{1}, "nextCursor": next}, "msg": "ok"})
+		case "/api/v1/thu/cursor-la": // nextCursor không phải base64url
+			_, _ = io.WriteString(w, `{"success":true,"data":{"items":[1],"nextCursor":"a+b/c="},"msg":"ok"}`)
 		case "/api/v1/thu/429":
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = io.WriteString(w, `{"success":false,"data":null,"msg":"Quá nhiều request."}`)
@@ -127,6 +140,12 @@ func taoNestGia(t *testing.T) *nestGia {
 	n.srv = httptest.NewServer(mux)
 	t.Cleanup(n.srv.Close)
 	return n
+}
+
+// cursorGia: cursor đúng dạng Nest (base64url không padding của JSON {id,
+// createdAt}) — bắt đầu bằng "eyJ" như một JWT nhưng không có dấu chấm.
+func cursorGia(id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(`{"id":"` + id + `","createdAt":"2026-09-01T00:00:00.000Z"}`))
 }
 
 func (n *nestGia) cacSuKien() []string {
@@ -841,4 +860,163 @@ func TestCaptureGolden_ChiMucHong_Exit2TruocKhiGoiMang(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Trường `cursorFrom` (spec SP1 §12.5): capture thay {cursor} trong path bằng
+// data.nextCursor mà NestJS vừa trả cho mục nguồn, gửi đúng path đó, và ghi path
+// THẬT cùng cursorFrom vào golden.
+func TestCaptureGolden_CursorFrom(t *testing.T) {
+	canPythonYAML(t)
+	c2, c3 := cursorGia("p2"), cursorGia("p3")
+
+	t.Run("nối ba trang: path thật vào golden, cursor lấy đúng từ mục nguồn", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		out, code, dir := chayCapture(t, n, `
+- id: trang-1
+  method: GET
+  path: /api/v1/thu/trang?limit=2
+- id: trang-2
+  method: GET
+  path: /api/v1/thu/trang?limit=2&cursor={cursor}
+  cursorFrom: trang-1
+- id: trang-3
+  method: GET
+  path: /api/v1/thu/trang?cursor={cursor}&limit=2
+  cursorFrom: trang-2
+`)
+		if code != 0 {
+			t.Fatalf("exit=%d:\n%s", code, out)
+		}
+		muon := []string{
+			"GET /api/v1/thu/trang?limit=2",
+			"GET /api/v1/thu/trang?limit=2&cursor=" + c2,
+			"GET /api/v1/thu/trang?cursor=" + c3 + "&limit=2",
+		}
+		if got := n.cacSuKien(); !slices.Equal(got, muon) {
+			t.Errorf("NestJS giả nhận %q, muốn %q", got, muon)
+		}
+		for _, tc := range []struct{ id, path, tu string }{
+			{"trang-1", muon[0][4:], ""},
+			{"trang-2", muon[1][4:], "trang-1"},
+			{"trang-3", muon[2][4:], "trang-2"},
+		} {
+			rec := docGoldenTam(t, dir, tc.id)
+			if rec.Request.Path != tc.path || rec.Request.CursorFrom != tc.tu {
+				t.Errorf("golden %q: path %q, cursorFrom %q; muốn %q, %q", tc.id, rec.Request.Path, rec.Request.CursorFrom, tc.path, tc.tu)
+			}
+		}
+		// Cùng điều kiện mà chốt -short của test/golden kiểm trên golden đã commit.
+		cur, err := docGoldenTam(t, dir, "trang-1").NextCursor()
+		if err != nil || cur != c2 || strings.Count(docGoldenTam(t, dir, "trang-2").Request.Path, cur) != 1 {
+			t.Errorf("nextCursor của golden nguồn = %q (%v); path trang-2 phải chứa đúng một lần", cur, err)
+		}
+	})
+
+	t.Run("nguồn trả nextCursor null: exit 1, không chụp mục đó và mục sau, vẫn logout", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		out, code, dir := chayCapture(t, n, `
+- id: kin
+  method: GET
+  path: /api/v1/thu/kin
+  auth: golden
+- id: trang-cuoi
+  method: GET
+  path: /api/v1/thu/trang?cursor=`+c3+`
+- id: sau-trang-cuoi
+  method: GET
+  path: /api/v1/thu/trang?cursor={cursor}
+  cursorFrom: trang-cuoi
+- id: sau
+  method: GET
+  path: /api/v1/thu/sau
+`, "SEED_USER_PASSWORD="+n.matKhau)
+		if code != 1 || !strings.Contains(out, "sau-trang-cuoi: cursorFrom 'trang-cuoi'") || !strings.Contains(out, "nextCursor") ||
+			strings.Contains(out, "Traceback") {
+			t.Fatalf("exit=%d, muốn 1 và báo nguồn không có nextCursor (không traceback):\n%s", code, out)
+		}
+		muon := []string{
+			"login user_049900@flashsale.com",
+			"GET /api/v1/thu/kin Bearer " + n.token,
+			"GET /api/v1/thu/trang?cursor=" + c3,
+			"logout",
+		}
+		if got := n.cacSuKien(); !slices.Equal(got, muon) {
+			t.Errorf("NestJS giả nhận %q; muốn login → kin → trang-cuoi → logout", got)
+		}
+		khongCoGolden(t, dir, "sau-trang-cuoi", "sau")
+		khongRo(t, n, out, dir)
+	})
+
+	t.Run("nextCursor không phải base64url: exit 1, không chụp mục sau", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		out, code, dir := chayCapture(t, n, `
+- id: la
+  method: GET
+  path: /api/v1/thu/cursor-la
+- id: sau-la
+  method: GET
+  path: /api/v1/thu/trang?cursor={cursor}
+  cursorFrom: la
+`)
+		if code != 1 || !strings.Contains(out, "không phải base64url") || strings.Contains(out, "Traceback") {
+			t.Fatalf("exit=%d, muốn 1 và báo nextCursor không phải base64url (không traceback):\n%s", code, out)
+		}
+		if got, muon := n.cacSuKien(), []string{"GET /api/v1/thu/cursor-la"}; !slices.Equal(got, muon) {
+			t.Errorf("NestJS giả nhận %q, muốn %q", got, muon)
+		}
+		khongCoGolden(t, dir, "sau-la")
+	})
+
+	const nguon = "- id: nguon\n  method: GET\n  path: /api/v1/thu/trang\n"
+	for _, tc := range []struct{ name, yaml, loi string }{
+		{"trỏ tới mục đứng sau",
+			"- id: sai\n  method: GET\n  path: /api/v1/thu/trang?cursor={cursor}\n  cursorFrom: nguon\n" + nguon,
+			"không phải mục chụp TRƯỚC trong lượt này"},
+		{"trỏ tới chính nó",
+			nguon + "- id: sai\n  method: GET\n  path: /api/v1/thu/trang?cursor={cursor}\n  cursorFrom: sai\n",
+			"không phải mục chụp TRƯỚC trong lượt này"},
+		{"path không có {cursor}",
+			nguon + "- id: sai\n  method: GET\n  path: /api/v1/thu/trang?cursor=abc\n  cursorFrom: nguon\n",
+			"phải chứa đúng một {cursor} (có 0)"},
+		{"path có hai {cursor}",
+			nguon + "- id: sai\n  method: GET\n  path: /api/v1/thu/trang?cursor={cursor}&c={cursor}\n  cursorFrom: nguon\n",
+			"phải chứa đúng một {cursor} (có 2)"},
+		{"{cursor} mà không khai cursorFrom",
+			nguon + "- id: sai\n  method: GET\n  path: /api/v1/thu/trang?cursor={cursor}\n",
+			"không khai cursorFrom"},
+		{"kèm special",
+			nguon + "- id: sai\n  method: GET\n  path: /api/v1/thu/trang?cursor={cursor}\n  cursorFrom: nguon\n  special: login-logout-reuse\n",
+			"không được kèm special"},
+		{"id trùng",
+			nguon + "- id: sai\n  method: GET\n  path: /api/v1/thu/a\n- id: sai\n  method: GET\n  path: /api/v1/thu/b\n",
+			"id khai hơn một lần"},
+	} {
+		t.Run("khai sai: "+tc.name+" → exit 2 trước khi gọi mạng", func(t *testing.T) {
+			t.Parallel()
+			n := taoNestGia(t)
+			out, code, _ := chayCapture(t, n, tc.yaml)
+			if code != 2 || !strings.Contains(out, "sai: ") || !strings.Contains(out, tc.loi) {
+				t.Fatalf("exit=%d, muốn 2 và chứa %q:\n%s", code, tc.loi, out)
+			}
+			if got := n.cacSuKien(); len(got) != 0 {
+				t.Errorf("khai sai mà vẫn gọi mạng: %q", got)
+			}
+		})
+	}
+
+	t.Run("CHI_MUC lọc mất mục nguồn → exit 2 trước khi gọi mạng", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		out, code, _ := chayCapture(t, n, nguon+"- id: dich\n  method: GET\n  path: /api/v1/thu/trang?cursor={cursor}\n  cursorFrom: nguon\n",
+			"CHI_MUC=dich")
+		if code != 2 || !strings.Contains(out, "dich: cursorFrom 'nguon' không phải mục chụp TRƯỚC trong lượt này") {
+			t.Fatalf("exit=%d, muốn 2 và báo nguồn không nằm trong lượt:\n%s", code, out)
+		}
+		if got := n.cacSuKien(); len(got) != 0 {
+			t.Errorf("nguồn bị lọc mà vẫn gọi mạng: %q", got)
+		}
+	})
 }
