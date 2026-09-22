@@ -441,13 +441,37 @@ var cacCaLuat = []caLuat{
 		sua: themSQL("internal/search/store_dynamic.go",
 			ChoSQL{Dong: 33, Loai: LoaiLimit, Nhan: "SelectBuilder.Limit", Ma: "20", XuatXu: XuatXuKhac}),
 		muon: []string{LuatSQL}, chua: `dùng Suffix("LIMIT ? OFFSET ?", n, off)`},
-	// squirrel ngoài store_dynamic.go: chỉ L6-squirrel báo (import), L6-sql
-	// không báo lặp từng chỗ.
-	{ten: "L6-sql chu squirrel ngoai store_dynamic.go chi L6-squirrel bao",
+	// squirrel ngoài store_dynamic.go: mọi chỗ DÙNG đều đỏ (L6-sql), không cần
+	// import — gọi method trên builder tự suy kiểu qua := (C0/C5 review cuối
+	// 1c.1). Chỗ chữ vào squirrel (LoaiSquirrel/LoaiLimit) ngoài
+	// store_dynamic.go cũng đỏ bất kể xuất xứ (bộ nạp không sinh chúng ở đó,
+	// nhưng luật không tin dữ liệu).
+	{ten: "L6-sql dung squirrel ngoai store_dynamic.go khong import",
+		sua: themSQL("internal/catalog/review/zz_muta.go",
+			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: `cauDanhSach(…).OrderBy(sortTuRequest + " DESC")`, XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/catalog/review/zz_muta.go: dòng 6: SelectBuilder.OrderBy nhận cauDanhSach(…).OrderBy(sortTuRequest + \" DESC\") — squirrel chỉ được DÙNG trong store_dynamic.go"},
+	{ten: "L6-sql dung squirrel ngoai store_dynamic.go moi cho mot vi pham",
+		sua: themSQL("internal/catalog/review/store_lo.go",
+			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.Where", Ma: "b.Where(x)", XuatXu: XuatXuKhac},
+			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.From", Ma: `b.From("catalog.products")`, XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL, LuatSQL}},
+	{ten: "hop le: L6-sql dung squirrel trong store_dynamic.go",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 20, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.Where", Ma: "b.Where(dk)", XuatXu: XuatXuKhac})},
+	{ten: "L6-sql chu squirrel ngoai store_dynamic.go van do du da co L6-squirrel",
 		sua: ghep(themFile("internal/catalog/shop/store.go", importSquirrel),
 			themSQL("internal/catalog/shop/store.go",
 				ChoSQL{Dong: 29, Loai: LoaiSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: "x", XuatXu: XuatXuKhac},
 				ChoSQL{Dong: 33, Loai: LoaiLimit, Nhan: "SelectBuilder.Limit", Ma: "20", XuatXu: XuatXuKhac})),
+		muon: []string{LuatSquirrel, LuatSQL, LuatSQL}},
+	// Thư viện bên trong của squirrel: builder.Set/Append ghi thẳng field của
+	// builder (Limit, GroupBys, Options là chuỗi in nguyên văn) — lách mọi vị
+	// trí chữ. Cấm import ở MỌI file, kể cả store_dynamic.go.
+	{ten: "L6-squirrel lann/builder trong store_dynamic.go",
+		sua:  themFile("internal/search/store_dynamic.go", "github.com/lann/builder"),
+		muon: []string{LuatSquirrel}, chua: `internal/search/store_dynamic.go: import "github.com/lann/builder"`},
+	{ten: "L6-squirrel lann/ps trong file thuong",
+		sua:  themFile("internal/catalog/shop/store.go", "github.com/lann/ps"),
 		muon: []string{LuatSquirrel}},
 	// Ngoại lệ L6-sql miễn theo FILE (ngoaiLeADR004), như L5-handler.
 	{ten: "hop le: ngoai le L6-sql khop file",

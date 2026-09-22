@@ -30,12 +30,15 @@ import (
 //	L5-kieu       handler*.go (trừ _test.go) trong internal/ không dùng object
 //	              hay kiểu của các package đó qua BẤT KỲ đường nào — theo
 //	              go/types (File.DungKieu), ADR-004 §8.1.
-//	L6-squirrel   squirrel chỉ được import trong store_dynamic.go.
+//	L6-squirrel   squirrel chỉ được import trong store_dynamic.go; thư viện
+//	              bên trong của nó (lann/builder, lann/ps) không được import ở
+//	              đâu cả.
 //	L6-sql        file không _test.go dưới internal/, cmd/: đối số chữ SQL của
 //	              mọi sink DB là hằng biên dịch; trong store_dynamic.go thì là
 //	              hằng hoặc kết quả ToSql() của squirrel, và chữ SQL truyền cho
-//	              squirrel theo văn phạm xuất xứ — theo go/types (File.SQL),
-//	              spec SP1 §12.2. Luật so-huu-dong của SQL động ở
+//	              squirrel theo văn phạm xuất xứ; ngoài store_dynamic.go không
+//	              được DÙNG squirrel, dù không import — theo go/types
+//	              (File.SQL), spec SP1 §12.2. Luật so-huu-dong của SQL động ở
 //	              ownership_test.go.
 //	platformdb    chỉ platform/** và health import internal/platform/platformdb.
 //	mirror        chỉ mirrorDuocImport import internal/platform/mirror (spec
@@ -75,6 +78,11 @@ type File struct {
 	// sink DB và mọi chỗ chữ SQL đi vào squirrel, kèm xuất xứ, theo go/types
 	// (sql_test.go, choSQLCuaPkg). Luật L6-sql đọc trường này.
 	SQL []ChoSQL
+	// SoDungSquirrel: số chỗ file tham chiếu hàm/method của squirrel (gọi
+	// hay lấy giá trị hàm), theo go/types — ở MỌI file xét SQL, kể cả
+	// store_dynamic.go. Chỉ để chốt "không xanh rỗng": chính bộ dò này sinh
+	// ChoSQL LoaiDungSquirrel ở file khác store_dynamic.go.
+	SoDungSquirrel int
 	// HangSQL, GoiGhi, CrossRead: chỉ có ở store_dynamic.go (sql_test.go,
 	// choSQLCuaPkg). Luật so-huu-dong (ownership_test.go) đọc các trường này.
 	HangSQL   []HangSQL
@@ -136,6 +144,16 @@ const (
 	LoaiSink     = "sink"     // đối số chữ SQL của một sink DB
 	LoaiSquirrel = "squirrel" // chữ SQL truyền cho squirrel
 	LoaiLimit    = "limit"    // .Limit()/.Offset() của squirrel
+	// LoaiDungSquirrel: một chỗ DÙNG squirrel ở file khác store_dynamic.go —
+	// gọi hay lấy giá trị hàm/method của squirrel, literal/chuyển kiểu/make
+	// kiểu của squirrel, ghi khoá/phần tử hay append vào map/slice của
+	// squirrel, dùng giá trị map squirrel. Chỉ sinh ngoài store_dynamic.go.
+	LoaiDungSquirrel = "dung-squirrel"
+	// LoaiTuCai: một kiểu khai trong file xét SQL tự cài interface chèn chữ
+	// SQL của squirrel — ToSql() (string, []interface{}, error) của
+	// squirrel.Sqlizer hay ReplacePlaceholders(string) (string, error) của
+	// squirrel.PlaceholderFormat — mà method không đến từ squirrel.
+	LoaiTuCai = "tu-cai"
 
 	XuatXuHang  = "hang"  // hằng biên dịch: go/types biết giá trị (Types[e].Value)
 	XuatXuToSql = "tosql" // biến cục bộ mà mọi phép gán là kết quả thứ nhất của ToSql() của squirrel
@@ -636,16 +654,22 @@ func (c *chiMuc) luatHandlerKieu() []ViPham {
 
 // ---- L6 ----
 
-// luatSquirrel áp cho MỌI file, kể cả _test.go. Ép nửa "squirrel" của ADR-004
-// §5 luật 6; nửa "SQL dựng bằng fmt.Sprintf" là luatSQL.
+// luatSquirrel áp cho MỌI file, kể cả _test.go. Ép nửa "import" của ADR-004
+// §5 luật 6: squirrel chỉ được import trong store_dynamic.go; thư viện bên
+// trong của squirrel (importNoiBoSquirrel) không được import ở đâu cả. Chỗ
+// DÙNG squirrel mà không import (kiểu tự suy qua :=) và nửa "SQL dựng lúc
+// chạy" là luatSQL.
 func (c *chiMuc) luatSquirrel() []ViPham {
 	var vs []ViPham
 	for _, f := range c.r.Files {
-		if path.Base(f.Rel) == fileDynamic {
-			continue
-		}
 		for _, imp := range f.Imports {
-			if duoi(imp, importSquirrel) {
+			switch {
+			case duoiMot(imp, importNoiBoSquirrel):
+				vs = append(vs, ViPham{LuatSquirrel, f.Rel, fmt.Sprintf(
+					"import %q — thư viện bên trong của squirrel: builder.Set/Append ghi thẳng field của builder "+
+						"(Limit, GroupBys, Options in nguyên văn vào chữ SQL), lách mọi vị trí chữ mà L6-sql xét; "+
+						"không file nào được import, kể cả %s (ADR-004 §5 luật 6)", imp, fileDynamic)})
+			case duoi(imp, importSquirrel) && path.Base(f.Rel) != fileDynamic:
 				vs = append(vs, ViPham{LuatSquirrel, f.Rel, fmt.Sprintf(
 					"import %q — squirrel chỉ được dùng trong %s (ranh giới injection, spec §7.6, ADR-004 §5 luật 6)",
 					imp, fileDynamic)})
@@ -672,9 +696,11 @@ func laFileXetSQL(rel string) bool {
 //   - Trong store_dynamic.go: đối số của sink là hằng, hoặc kết quả thứ nhất
 //     của ToSql() của squirrel gán trong cùng hàm; chữ SQL truyền cho squirrel
 //     đúng văn phạm xuất xứ; không .Limit()/.Offset().
-//
-// Chỗ chữ SQL đi vào squirrel ở file khác store_dynamic.go không xét ở đây:
-// L6-squirrel đã báo chính việc import.
+//   - Ngoài store_dynamic.go: mọi chỗ DÙNG squirrel đỏ (LoaiDungSquirrel —
+//     gọi method trên builder tự suy kiểu qua := không cần import, nên
+//     L6-squirrel không thấy). File khác chỉ được truyền builder/Sqlizer đi
+//     như giá trị mờ. Chỗ chữ vào squirrel (LoaiSquirrel, LoaiLimit) ngoài
+//     store_dynamic.go cũng đỏ, bất kể xuất xứ.
 func (c *chiMuc) luatSQL() []ViPham {
 	var vs []ViPham
 	bao := func(f File, s ChoSQL, lyDo string) {
@@ -696,7 +722,11 @@ func (c *chiMuc) luatSQL() []ViPham {
 				bao(f, s, "chữ SQL của sink DB phải là hằng biên dịch: giá trị đi bằng tham số bind, "+
 					"định danh động chỉ dựng trong "+fileDynamic+" qua pg.IdentQuote (spec SP1 §12.2, ADR-004 §5 luật 6)")
 			case !laDong:
-				// chữ SQL vào squirrel ngoài store_dynamic.go: L6-squirrel đã báo import
+				bao(f, s, "squirrel chỉ được DÙNG trong "+fileDynamic+" (gọi hàm/method, literal, chuyển kiểu, ghi "+
+					"khoá/phần tử, dùng map squirrel) — kể cả khi file không import squirrel; file khác chỉ được "+
+					"truyền builder/Sqlizer đi như giá trị mờ (ADR-004 §5 luật 6)")
+			case s.Loai == LoaiDungSquirrel:
+				// trong store_dynamic.go: dùng squirrel đúng chỗ
 			case s.Loai == LoaiLimit:
 				bao(f, s, ".Limit()/.Offset() của squirrel in số vào chữ SQL (mỗi giá trị một câu trong cache mô tả "+
 					"câu lệnh của pgx) — dùng Suffix(\"LIMIT ? OFFSET ?\", n, off) (spec SP1 §12.2)")
