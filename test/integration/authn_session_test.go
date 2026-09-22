@@ -135,17 +135,6 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 		return rec
 	}
 
-	msgOf := func(t *testing.T, rec *httptest.ResponseRecorder) string {
-		t.Helper()
-		var env struct {
-			Msg string `json:"msg"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
-			t.Fatalf("parse envelope lỗi: %v; body=%s", err, rec.Body.String())
-		}
-		return env.Msg
-	}
-
 	t.Run("session missing -> 401 khớp bằng chứng sống (golden authn-401-session-revoked)", func(t *testing.T) {
 		sid := sidPrefix + "-missing"
 		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
@@ -316,15 +305,9 @@ func TestAuthnMiddleware_BearerTheoSplitCuaNest(t *testing.T) {
 			if rec.Code != http.StatusUnauthorized || user != nil {
 				t.Fatalf("status = %d, user = %+v; muốn 401 và không gọi handler", rec.Code, user)
 			}
-			var env struct {
-				Msg string `json:"msg"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
-				t.Fatalf("parse envelope lỗi: %v; body=%s", err, rec.Body.String())
-			}
 			// Chuỗi đọc từ golden cart-401-no-token (Nest, không Authorization).
-			if want := goldenMsg(t, "cart-401-no-token"); env.Msg != want {
-				t.Errorf("msg = %q, muốn %q", env.Msg, want)
+			if want := goldenMsg(t, "cart-401-no-token"); msgOf(t, rec) != want {
+				t.Errorf("msg = %q, muốn %q", msgOf(t, rec), want)
 			}
 		})
 	}
