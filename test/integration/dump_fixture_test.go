@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -110,6 +111,16 @@ func TestDumpFixture_TuChoiMucSaiDang(t *testing.T) {
 			ra, code := chayDumpFixture(t, env, append([]string{out}, tc.muc...)...)
 			if code != 2 || !strings.Contains(ra, tc.loi) {
 				t.Errorf("exit=%d output=%q; muốn exit 2 và chứa %q", code, ra, tc.loi)
+			}
+		})
+	}
+	// DUMP_TIMEOUT đi vào PGOPTIONS và cờ pg_dump: chỉ nhận số + đơn vị (vắng
+	// hay rỗng thì mặc định 60s).
+	for _, han := range []string{"60", "1 s", "1s -c default_transaction_read_only=off", "-1s"} {
+		t.Run("DUMP_TIMEOUT="+han, func(t *testing.T) {
+			ra, code := chayDumpFixture(t, append(env, "DUMP_TIMEOUT="+han), out, "catalog.shops")
+			if code != 2 || !strings.Contains(ra, "DUMP_TIMEOUT") {
+				t.Errorf("exit=%d output=%q; muốn exit 2 và nhắc DUMP_TIMEOUT", code, ra)
 			}
 		})
 	}
@@ -458,6 +469,54 @@ func TestDumpFixture_LoiTuPostgres(t *testing.T) {
 	ra, code := chayDumpFixture(t, env, f, "public.khong_khoa WHERE true ORDER BY x, ctid")
 	if code != 0 || !strings.Contains(ra, "1 dòng INSERT") {
 		t.Errorf("bảng không khoá chính kèm ORDER BY: exit=%d output=%q; muốn exit 0 và 1 dòng INSERT", code, ra)
+	}
+}
+
+// DB dev không đặt timeout nào (global constraints của lát 1c.1; review cuối
+// M6): bảng bị giữ khoá ACCESS EXCLUSIVE thì script phải báo lỗi sau
+// DUMP_TIMEOUT, không treo cả lượt capture. Cả hai đường: pg_dump (mục nguyên
+// bảng, --lock-wait-timeout) và psql_doc (mục WHERE, statement_timeout).
+func TestDumpFixture_HetHan_KhongTreo(t *testing.T) {
+	src := testdb.TaoDatabaseCoSchema(t)
+	ctx := context.Background()
+	tx, err := src.Conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	if _, err := tx.Exec(ctx, "LOCK TABLE catalog.categories IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	env := append(envDB(t, src.Ten), "DUMP_TIMEOUT=1s")
+	f := filepath.Join(t.TempDir(), "f.sql")
+	for _, tc := range []struct {
+		name string
+		muc  string
+	}{
+		{"pg_dump nguyên bảng", "catalog.categories"},
+		{"psql_doc mục WHERE", "catalog.categories WHERE true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctxHan, huy := context.WithTimeout(ctx, 30*time.Second)
+			defer huy()
+			cmd := exec.CommandContext(ctxHan, dumpFixtureSh, f, tc.muc)
+			cmd.Env = append(os.Environ(), env...)
+			// Hết hạn thì kill bash, nhưng docker exec con còn giữ pipe:
+			// WaitDelay để CombinedOutput không chờ theo.
+			cmd.WaitDelay = 2 * time.Second
+			bd := time.Now()
+			out, err := cmd.CombinedOutput()
+			var ee *exec.ExitError
+			if ctxHan.Err() != nil || !errors.As(err, &ee) || ee.ExitCode() != 1 {
+				t.Fatalf("sau %v: err=%v output=%q; muốn exit 1 trước 30 s (treo chờ khoá?)", time.Since(bd), err, out)
+			}
+			if !strings.Contains(string(out), "canceling statement due to statement timeout") {
+				t.Errorf("output=%q; muốn lỗi statement timeout của Postgres", out)
+			}
+		})
+	}
+	if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("lỗi mà vẫn ghi file ra (%v)", err)
 	}
 }
 

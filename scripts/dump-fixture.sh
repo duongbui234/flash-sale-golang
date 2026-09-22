@@ -28,7 +28,14 @@
 #
 # CHỈ ĐỌC, trên container ĐANG CHẠY (docker exec). Không khởi động hay dừng
 # container nào. Biến môi trường: PG_CONTAINER (mặc định flashsale_postgres),
-# PG_USER (root), PG_DB (flashsale).
+# PG_USER (root), PG_DB (flashsale), DUMP_TIMEOUT (60s).
+#
+# Hạn chờ (DUMP_TIMEOUT, dạng <số><ms|s|min>): DB dev không đặt timeout nào,
+# nên một khoá ACCESS EXCLUSIVE đang giữ bảng sẽ làm lượt capture treo vô
+# hạn giữa dump và chụp. psql_doc chạy với statement_timeout = DUMP_TIMEOUT;
+# pg_dump thì tự `SET statement_timeout = 0` khi nối, nên hạn đi qua
+# --lock-wait-timeout (chờ khoá bảng — chỗ treo được; đã giữ khoá ACCESS
+# SHARE rồi thì đọc dữ liệu không bị ai chặn).
 #
 # Dạng nguyên bảng — cờ pg_dump và lý do:
 #   --data-only --column-inserts : SQL thuần (INSERT kèm tên cột), pgx Exec
@@ -106,6 +113,12 @@ shift
 PG_CONTAINER=${PG_CONTAINER:-flashsale_postgres}
 PG_USER=${PG_USER:-root}
 PG_DB=${PG_DB:-flashsale}
+DUMP_TIMEOUT=${DUMP_TIMEOUT:-60s}
+# Giá trị đi thẳng vào PGOPTIONS và cờ pg_dump: chỉ nhận số + đơn vị.
+if ! [[ $DUMP_TIMEOUT =~ ^[1-9][0-9]*(ms|s|min)$ ]]; then
+  echo "LỖI: DUMP_TIMEOUT=\"$DUMP_TIMEOUT\" sai dạng (muốn <số><ms|s|min>, vd 60s)" >&2
+  exit 2
+fi
 
 # Cùng ba biểu thức với mauFixture, mauSapFixture, mauSapSaiFixture trong
 # test/golden/golden.go (tachFixture) — xem giải thích ở đó.
@@ -175,7 +188,7 @@ if [ "${#NGUYEN[@]}" -gt 0 ]; then
   TFLAGS=()
   for t in "${NGUYEN[@]}"; do TFLAGS+=(-t "$t"); done
   if ! docker exec "$PG_CONTAINER" pg_dump -U "$PG_USER" -d "$PG_DB" \
-    --data-only --column-inserts --disable-triggers --strict-names "${TFLAGS[@]}" \
+    --lock-wait-timeout="$DUMP_TIMEOUT" --data-only --column-inserts --disable-triggers --strict-names "${TFLAGS[@]}" \
     > "$tho" 2> "$loi"; then
     cat "$loi" >&2
     echo "LỖI: pg_dump fixture thất bại (${NGUYEN[*]})" >&2
@@ -190,9 +203,10 @@ if [ "${#NGUYEN[@]}" -gt 0 ]; then
 fi
 
 # psql_doc: psql trong container, không đọc psqlrc, dừng ở lỗi đầu tiên, mọi
-# giao dịch chỉ đọc. SQL đọc từ stdin; -v truyền tham số (psql tự quote).
+# giao dịch chỉ đọc và mọi câu có hạn DUMP_TIMEOUT. SQL đọc từ stdin; -v
+# truyền tham số (psql tự quote).
 psql_doc() {
-  docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' "$PG_CONTAINER" \
+  docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=$DUMP_TIMEOUT" "$PG_CONTAINER" \
     psql -X -q -At -v ON_ERROR_STOP=1 -U "$PG_USER" -d "$PG_DB" "$@"
 }
 
