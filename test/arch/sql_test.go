@@ -196,6 +196,9 @@ func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
 	case *ast.Ident:
 		q.xetThamChieuSquirrel(n, ngan)
 	}
+	if e, ok := n.(ast.Expr); ok {
+		q.xetGiaTriMapSquirrel(e, ngan)
+	}
 	return true
 }
 
@@ -208,6 +211,225 @@ func (q *quet) dung(n ast.Node, dong int, nhan string) {
 	q.daDung[n] = true
 	q.cho = append(q.cho, ChoSQL{Dong: dong, Loai: LoaiDungSquirrel, Nhan: nhan,
 		Ma: rutGon(q.p.maNgan(n.(ast.Expr))), XuatXu: XuatXuKhac})
+}
+
+// xetGiaTriMapSquirrel: e có kiểu map của squirrel (review cuối 1c.1 C1).
+// squirrel in khoá của Eq/Lt/… nguyên văn vào chữ SQL, và map là kiểu tham
+// chiếu: ai cầm map đều ghi thêm khoá được. Nên ở mọi chỗ DÙNG giá trị map
+// squirrel như giá trị (nguCanhMap), giá trị phải SẠCH theo văn phạm (laChu):
+// literal, make, chuyển kiểu từ literal map, biến cục bộ mà mọi phép gán đều
+// sạch — khoá thì xét ở từng chỗ ghi (literal, x[k] = v). Tham số, field, biến
+// package, kết quả hàm, sq.Eq(m) với m không phải literal: không kiểm được
+// khoá ⇒ khac. Map squirrel lọt ra chỗ ghi khoá mà luật không thấy (hàm ngoài
+// squirrel — maps.Copy, hàm có tham số map thường —, kiểu map thường, tham số
+// kiểu) ⇒ khac, sạch hay không. Ngoài store_dynamic.go: mọi chỗ dùng là
+// dung-squirrel.
+func (q *quet) xetGiaTriMapSquirrel(e ast.Expr, ngan []ast.Node) {
+	p := q.p
+	if _, ngoac := e.(*ast.ParenExpr); ngoac {
+		return
+	}
+	if id, ok := e.(*ast.Ident); ok && p.info.Defs[id] != nil {
+		return // tên đang được khai báo, không phải chỗ dùng
+	}
+	tv, ok := p.info.Types[e]
+	if !ok || tv.IsType() || !laMapSquirrel(tv.Type) {
+		return
+	}
+	loai, nhan := p.nguCanhMap(e, ngan)
+	switch {
+	case loai == mapTrungTinh, loai == mapGanCucBo:
+	case !q.laDong:
+		q.dung(e, q.dong(e), "giá trị "+tenKieu(tv.Type)+" ("+nhan+")")
+	case loai == mapLot:
+		q.cho = append(q.cho, ChoSQL{Dong: q.dong(e), Loai: LoaiSquirrel, Nhan: nhan,
+			Ma: rutGon(types.ExprString(e)) + " (map squirrel lọt ra chỗ ghi thêm khoá mà luật không thấy)", XuatXu: XuatXuKhac})
+	default:
+		c := p.cho(e, LoaiSquirrel, nhan, false)
+		if c.XuatXu == XuatXuKhac {
+			c.Ma += " (map squirrel không phải literal, make, chuyển kiểu từ literal hay biến cục bộ sạch: không kiểm được khoá)"
+		}
+		q.cho = append(q.cho, c)
+	}
+}
+
+// nguCanhMap: một biểu thức kiểu map squirrel đang được dùng thế nào.
+type nguCanhMap int
+
+const (
+	mapTrungTinh nguCanhMap = iota // không dùng như giá trị: x[k], len/delete/clear, range, vế trái, so với nil, gán vào _
+	mapGanCucBo                    // vế phải gán vào biến cục bộ kiểu map squirrel: độ sạch đi theo biến (điểm bất động)
+	mapDung                        // dùng như giá trị: phải sạch
+	mapLot                         // lọt ra chỗ ghi thêm khoá mà luật không thấy
+)
+
+func (p *phanTich) nguCanhMap(e ast.Expr, ngan []ast.Node) (nguCanhMap, string) {
+	cha, con, i := chaCua(e, ngan)
+	switch c := cha.(type) {
+	case *ast.IndexExpr:
+		if c.X == con {
+			return mapTrungTinh, ""
+		}
+	case *ast.SelectorExpr:
+		if c.Sel == con {
+			return mapTrungTinh, ""
+		}
+		return mapDung, "receiver ." + c.Sel.Name
+	case *ast.RangeStmt, *ast.BinaryExpr, *ast.SwitchStmt, *ast.CaseClause, *ast.ExprStmt, *ast.Field:
+		return mapTrungTinh, ""
+	case *ast.AssignStmt:
+		if slices.ContainsFunc(c.Lhs, func(l ast.Expr) bool { return l == con }) {
+			return mapTrungTinh, ""
+		}
+		if j := slices.IndexFunc(c.Rhs, func(r ast.Expr) bool { return r == con }); j >= 0 && len(c.Lhs) == len(c.Rhs) {
+			return p.dichGan(c.Lhs[j])
+		}
+		return mapDung, "gán"
+	case *ast.ValueSpec:
+		if slices.ContainsFunc(c.Names, func(n *ast.Ident) bool { return n == con }) {
+			return mapTrungTinh, ""
+		}
+		if j := slices.IndexFunc(c.Values, func(r ast.Expr) bool { return r == con }); j >= 0 && len(c.Names) == len(c.Values) {
+			return p.dichGan(c.Names[j])
+		}
+		return mapDung, "khai báo"
+	case *ast.ReturnStmt:
+		j := slices.IndexFunc(c.Results, func(r ast.Expr) bool { return r == con })
+		if sig := p.hamBao(ngan[:i]); sig != nil && j >= 0 && j < sig.Results().Len() {
+			return theoKieuDich(sig.Results().At(j).Type(), "return")
+		}
+		return mapDung, "return"
+	case *ast.CompositeLit:
+		return theoKieuDich(p.kieuPhanTu(c, con), "phần tử của "+rutGon(types.ExprString(c.Type)))
+	case *ast.KeyValueExpr:
+		if c.Key == con || i < 1 {
+			return mapTrungTinh, ""
+		}
+		if lit, ok := ngan[i-1].(*ast.CompositeLit); ok {
+			return theoKieuDich(p.kieuPhanTu(lit, c), "phần tử của "+rutGon(types.ExprString(lit.Type)))
+		}
+		return mapDung, "phần tử"
+	case *ast.SendStmt:
+		if ch, ok := p.info.TypeOf(c.Chan).Underlying().(*types.Chan); ok {
+			return theoKieuDich(ch.Elem(), "gửi qua channel")
+		}
+		return mapDung, "gửi qua channel"
+	case *ast.UnaryExpr:
+		return mapDung, c.Op.String()
+	case *ast.CallExpr:
+		if c.Fun == con {
+			return mapTrungTinh, ""
+		}
+		if tv, ok := p.info.Types[c.Fun]; ok && tv.IsType() {
+			switch {
+			case laMapSquirrel(tv.Type):
+				return mapTrungTinh, "" // biểu thức chuyển kiểu mang độ sạch của toán hạng
+			case types.IsInterface(tv.Type):
+				return mapDung, "chuyển kiểu sang " + tenKieu(tv.Type)
+			}
+			return mapLot, "chuyển kiểu sang " + tenKieu(tv.Type)
+		}
+		switch b := p.tenBuiltin(c); b {
+		case "len", "delete", "clear":
+			return mapTrungTinh, ""
+		case "append":
+			if s, ok := p.info.TypeOf(c).Underlying().(*types.Slice); ok {
+				return theoKieuDich(s.Elem(), "append")
+			}
+			return mapDung, "append"
+		case "":
+		default:
+			return mapDung, b
+		}
+		if fn, _ := hamDuocGoi(c, p.info); fn != nil && laSquirrel(fn) {
+			return mapDung, tenHamSquirrel(fn)
+		}
+		return mapLot, rutGon(types.ExprString(c.Fun)) + " (hàm ngoài squirrel)"
+	}
+	return mapDung, "dùng"
+}
+
+// dichGan: ngữ cảnh của giá trị map squirrel gán vào l.
+func (p *phanTich) dichGan(l ast.Expr) (nguCanhMap, string) {
+	if id, ok := ast.Unparen(l).(*ast.Ident); ok {
+		if id.Name == "_" {
+			return mapTrungTinh, ""
+		}
+		if v, ok := p.info.ObjectOf(id).(*types.Var); ok {
+			if v.Kind() == types.LocalVar && laMapSquirrel(v.Type()) {
+				return mapGanCucBo, ""
+			}
+			return theoKieuDich(v.Type(), "gán vào "+id.Name)
+		}
+	}
+	return theoKieuDich(p.info.TypeOf(l), "gán vào "+rutGon(types.ExprString(l)))
+}
+
+// theoKieuDich: giá trị map squirrel chuyển (ngầm) sang kiểu t — map thường
+// hay tham số kiểu thì lọt (ghi khoá qua đó luật không thấy), còn lại là dùng.
+func theoKieuDich(t types.Type, nhan string) (nguCanhMap, string) {
+	if t != nil {
+		if _, ok := types.Unalias(t).(*types.TypeParam); ok {
+			return mapLot, nhan + " (tham số kiểu)"
+		}
+		if laMap(t) && !laMapSquirrel(t) {
+			return mapLot, nhan + " (kiểu map thường " + tenKieu(t) + ")"
+		}
+	}
+	return mapDung, nhan
+}
+
+// hamBao: chữ ký của hàm (FuncDecl hay FuncLit) gần nhất bao ngoài.
+func (p *phanTich) hamBao(ngan []ast.Node) *types.Signature {
+	for i := len(ngan) - 1; i >= 0; i-- {
+		switch f := ngan[i].(type) {
+		case *ast.FuncLit:
+			sig, _ := p.info.TypeOf(f).(*types.Signature)
+			return sig
+		case *ast.FuncDecl:
+			if fn, ok := p.info.Defs[f.Name].(*types.Func); ok {
+				return fn.Type().(*types.Signature)
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+// kieuPhanTu: kiểu mà phần tử con (biểu thức, hay KeyValueExpr) của literal
+// lit mang: phần tử slice/mảng, giá trị map, field struct.
+func (p *phanTich) kieuPhanTu(lit *ast.CompositeLit, con ast.Node) types.Type {
+	t := p.info.TypeOf(lit)
+	if t == nil {
+		return nil
+	}
+	u := t.Underlying()
+	if con, ok := u.(*types.Pointer); ok {
+		u = con.Elem().Underlying()
+	}
+	switch u := u.(type) {
+	case *types.Slice:
+		return u.Elem()
+	case *types.Array:
+		return u.Elem()
+	case *types.Map:
+		return u.Elem()
+	case *types.Struct:
+		if kv, ok := con.(*ast.KeyValueExpr); ok {
+			if id, ok := kv.Key.(*ast.Ident); ok {
+				for f := range u.Fields() {
+					if f.Name() == id.Name {
+						return f.Type()
+					}
+				}
+			}
+			return nil
+		}
+		if k := slices.IndexFunc(lit.Elts, func(e ast.Expr) bool { return e == con }); k >= 0 && k < u.NumFields() {
+			return u.Field(k).Type()
+		}
+	}
+	return nil
 }
 
 // maNgan: biểu thức cho thông báo; lời gọi method trong chuỗi builder chỉ giữ
@@ -276,8 +498,14 @@ func (q *quet) xetThamChieuSquirrel(id *ast.Ident, ngan []ast.Node) {
 func (q *quet) xetGoiKieuSquirrel(call *ast.CallExpr) {
 	p := q.p
 	if tv, ok := p.info.Types[call.Fun]; ok && tv.IsType() {
-		if !q.laDong && laKieuSquirrel(tv.Type) {
+		switch {
+		case !q.laDong && laKieuSquirrel(tv.Type):
 			q.dung(call, q.dong(call), "chuyển kiểu sang "+tenKieu(tv.Type))
+		case q.laDong && laMapSquirrel(tv.Type) && len(call.Args) == 1:
+			// sq.Eq(map[string]any{k: v}): khoá của literal là chữ SQL
+			if lit, ok := ast.Unparen(call.Args[0]).(*ast.CompositeLit); ok && !laMapSquirrel(p.info.TypeOf(lit)) {
+				q.cho = append(q.cho, p.khoaCua(lit, tenKieu(tv.Type)+" (khoá)")...)
+			}
 		}
 		return
 	}
@@ -566,6 +794,9 @@ func (p *phanTich) laChu(e ast.Expr) bool {
 	case *ast.IndexExpr:
 		return laSlice(p.info.TypeOf(e.X)) && p.laChu(e.X)
 	case *ast.CompositeLit:
+		if laMapSquirrel(p.info.TypeOf(e)) {
+			return true // khoá: ChoSQL riêng ở từng khoá (xetLiteralSquirrel)
+		}
 		if !laSliceChuoi(p.info.TypeOf(e)) {
 			return false
 		}
@@ -585,13 +816,26 @@ func (p *phanTich) laChu(e ast.Expr) bool {
 }
 
 func (p *phanTich) laGoiChu(call *ast.CallExpr) bool {
+	if tv, ok := p.info.Types[call.Fun]; ok && tv.IsType() {
+		// Chuyển kiểu sang map squirrel: sạch khi toán hạng là literal map (khoá
+		// là ChoSQL riêng) hay map squirrel sạch. sq.Eq(m) với m là map thường
+		// không phải literal: không kiểm được khoá (review cuối 1c.1 C1).
+		if !laMapSquirrel(tv.Type) || len(call.Args) != 1 {
+			return false
+		}
+		a := ast.Unparen(call.Args[0])
+		if lit, ok := a.(*ast.CompositeLit); ok && laMap(p.info.TypeOf(lit)) {
+			return true
+		}
+		return laMapSquirrel(p.info.TypeOf(a)) && p.laChu(a)
+	}
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 		if b, ok := p.info.Uses[id].(*types.Builtin); ok {
 			switch b.Name() {
 			case "append":
 				return !slices.ContainsFunc(call.Args, func(a ast.Expr) bool { return !p.laChu(a) })
 			case "make":
-				return laSliceChuoi(p.info.TypeOf(call))
+				return laSliceChuoi(p.info.TypeOf(call)) || laMapSquirrel(p.info.TypeOf(call))
 			}
 			return false
 		}
@@ -1503,6 +1747,99 @@ func (t tho2) ToSql() (string, []interface{}, error) { return string(t), nil, ni
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
 }
 
+// TestVanPham_MapSquirrel (review cuối 1c.1 C1): squirrel in KHOÁ của map
+// squirrel (Eq, NotEq, Lt…) nguyên văn vào chữ SQL, và map là kiểu tham chiếu
+// — ai cầm map đều ghi thêm khoá được. Giá trị map squirrel DÙNG ở đâu (đối số,
+// phần tử, return, receiver ToSql, gán sang interface/field…) cũng phải SẠCH:
+// literal, make, chuyển kiểu từ literal map, hay biến cục bộ mà mọi phép gán
+// đều sạch — khoá thì xét ở từng chỗ ghi. Map squirrel lọt ra chỗ ghi khoá mà
+// luật không thấy (hàm ngoài squirrel như maps.Copy, kiểu map thường) ⇒ khac.
+// Ngoài store_dynamic.go, mọi chỗ dùng giá trị map squirrel là dung-squirrel.
+func TestVanPham_MapSquirrel(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/store_dynamic.go": `package x
+
+import (
+	"maps"
+
+	sq "github.com/Masterminds/squirrel"
+
+	"m/internal/platform/pg"
+)
+
+type giu struct{ eq sq.Eq }
+
+var eqGoc = sq.Eq{"a": 1} // muốn: squirrel/vanpham squirrel/hang
+
+func cot(c string) string { return pg.IdentQuote("t", c) }
+
+func taoEq() sq.Eq {
+	return sq.Eq{cot("k"): 1} // muốn: squirrel/vanpham squirrel/vanpham
+}
+
+func chayEq(e sq.Eq) { _ = e }
+
+func G(c string, e sq.Eq, g giu, m map[string]any) {
+	b := sq.Select(cot("id")) // muốn: squirrel/vanpham
+	b = b.Where(sq.Eq{cot("a"): c}) // muốn: squirrel/vanpham squirrel/vanpham
+	b = b.Where(sq.Eq{c: 1}) // muốn: squirrel/vanpham squirrel/khac
+	b = b.Where(e) // muốn: squirrel/khac
+	b = b.Where(g.eq) // muốn: squirrel/khac
+	b = b.Where(eqGoc) // muốn: squirrel/khac
+	b = b.Where(taoEq()) // muốn: squirrel/khac
+	b = b.Where(sq.Eq(m)) // muốn: squirrel/khac
+	b = b.Where(sq.Eq(map[string]any{cot("b"): 1, c: 2})) // muốn: squirrel/vanpham squirrel/vanpham squirrel/khac
+	b = b.Where(sq.NotEq(sq.Eq{cot("c"): 1})) // muốn: squirrel/vanpham squirrel/vanpham
+	e2 := make(sq.Eq)
+	e2[cot("d")] = 1 // muốn: squirrel/vanpham
+	e2[c] = 2 // muốn: squirrel/khac
+	b = b.Where(e2) // muốn: squirrel/vanpham
+	e3 := sq.Eq{}
+	maps.Copy(e3, m) // muốn: squirrel/khac
+	b = b.Where(e3) // muốn: squirrel/vanpham
+	var e4 sq.Eq = m
+	b = b.Where(e4) // muốn: squirrel/khac
+	e5 := e
+	b = b.Where(e5) // muốn: squirrel/khac
+	var pm map[string]any = e2 // muốn: squirrel/khac
+	_ = pm
+	pm2 := map[string]any(e2) // muốn: squirrel/khac
+	_ = pm2
+	var s sq.Sqlizer = e // muốn: squirrel/khac
+	b = b.Where(s)
+	dk := sq.And{e2, e} // muốn: squirrel/vanpham squirrel/khac
+	dk = append(dk, sq.Eq(m)) // muốn: squirrel/khac
+	b = b.Where(dk).Where(sq.Expr("?", e)) // muốn: squirrel/hang squirrel/khac
+	_, _, _ = e.ToSql() // muốn: squirrel/khac
+	_, _, _ = e2.ToSql() // muốn: squirrel/vanpham
+	g.eq = e2 // muốn: squirrel/vanpham
+	_ = len(e) + len(e2)
+	for k := range e {
+		_ = k
+	}
+	delete(e2, "x")
+	if e == nil {
+		return
+	}
+	_ = b
+}
+`,
+		"internal/x/service.go": `package x
+
+import "maps"
+
+func H(m map[string]any) {
+	e := taoEq()
+	maps.Copy(e, m) // muốn: dung-squirrel/khac
+	e[m["x"].(string)] = 1 // muốn: dung-squirrel/khac
+	chayEq(e) // muốn: dung-squirrel/khac
+	_ = len(e)
+}
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
 // ---- test trên đĩa ----
 
 // modTamCoPgx dựng một module tạm example.com/tmp dùng pgx, go-redis… THẬT:
@@ -1899,10 +2236,12 @@ func Xoa() sq.Sqlizer {
 	if got, want := choSQLCuaRepo(r), []string{
 		"internal/catalog/product/store_dynamic.go:32 squirrel hang SelectBuilder.From",
 		"internal/catalog/product/store_dynamic.go:32 squirrel vanpham StatementBuilderType.Select",
+		"internal/catalog/product/store_dynamic.go:33 squirrel vanpham SelectBuilder.Where",
 		"internal/catalog/product/store_dynamic.go:33 squirrel vanpham squirrel.Eq (khoá)",
 		"internal/catalog/product/store_dynamic.go:34 squirrel vanpham squirrel.Expr",
 		"internal/catalog/product/store_dynamic.go:35 squirrel khac squirrel.Expr",
 		"internal/catalog/product/store_dynamic.go:36 squirrel khac squirrel.Eq (khoá)",
+		"internal/catalog/product/store_dynamic.go:36 squirrel vanpham SelectBuilder.Where",
 		"internal/catalog/product/store_dynamic.go:37 squirrel khac SelectBuilder.Where",
 		"internal/catalog/product/store_dynamic.go:38 squirrel khac SelectBuilder.OrderBy",
 		"internal/catalog/product/store_dynamic.go:39 squirrel vanpham SelectBuilder.OrderBy",
@@ -1912,9 +2251,11 @@ func Xoa() sq.Sqlizer {
 		"internal/catalog/product/store_dynamic.go:49 sink khac pool.Query",
 		"internal/trading/cart/store_dynamic.go:13 squirrel hang squirrel.Select",
 		"internal/trading/cart/store_dynamic.go:14 squirrel vanpham SelectBuilder.From",
+		"internal/trading/cart/store_dynamic.go:15 squirrel vanpham SelectBuilder.Where",
 		"internal/trading/cart/store_dynamic.go:15 squirrel vanpham squirrel.Eq (khoá)",
 		"internal/trading/cart/store_dynamic.go:20 sink tosql pool.Query",
 		"internal/trading/cart/store_dynamic.go:27 squirrel hang squirrel.Delete",
+		"internal/trading/cart/store_dynamic.go:27 squirrel vanpham DeleteBuilder.Where",
 		"internal/trading/cart/store_dynamic.go:27 squirrel vanpham squirrel.Eq (khoá)",
 	}; !slices.Equal(got, want) {
 		t.Fatalf("chữ SQL go/types thấy:\n  %s\nmuốn:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
@@ -2349,6 +2690,18 @@ func TestNapRepo_DotBienReviewerTrenDia(t *testing.T) {
 		// văn chữ SQL của nó (expr.go:62). Chỗ dùng xanh: chính kiểu thoD đỏ.
 		dong = thay(t, dong, `sq.Expr(cot("product_id")+" = ?::text::uuid", tv.productID),`,
 			`sq.Expr(cot("product_id")+" = ?", thoD(tv.productID)),`)
+		// C1 (mut): map thường gán khoá từ request rồi chuyển kiểu sq.Eq(mm).
+		// Đối chứng của reviewer, đỏ từ trước: literal có khoá từ request
+		// (mut2_696041), map thường truyền thẳng Where (sk2-AGRp). Dòng cuối xanh.
+		dong = thay(t, dong, "\t\tdk = append(dk, sq.Expr(cot(\"seller_reply\")+\" IS NOT NULL\"))\n\t}\n",
+			"\t\tdk = append(dk, sq.Expr(cot(\"seller_reply\")+\" IS NOT NULL\"))\n\t}\n"+`	mm := map[string]any{}
+	mm[tv.productID] = 1
+	dk = append(dk, sq.Eq(mm)) // ĐỎ(L6-sql) C1
+	dk = append(dk, sq.Eq{tv.productID: 1}) // ĐỎ(L6-sql) đối chứng mut2_696041
+	_ = sq.Select("a").Where(mm) // ĐỎ(L6-sql) đối chứng sk2-AGRp
+	dk = append(dk, sq.Eq{cot("rating"): tv.boLoc.Rating})
+`)
+		dong = thay(t, dong, "import (\n\t\"context\"\n", "import (\n\t\"context\"\n\t\"maps\"\n")
 		kichBanTrenDia(t, map[string]string{
 			"internal/platform/pagination/store_dynamic.go": nguonPaginationThat,
 			"internal/catalog/review/dto.go":                nguonReviewDto,
@@ -2400,6 +2753,32 @@ func loc(b sq.SelectBuilder, pred any) sq.SelectBuilder {
 
 func (s *storeDong) locTheo(ctx context.Context, x string) error {
 	return s.chay(ctx, loc(cauDanhSach(truyVan{}, sortAllowlist["recent"]), "rating = "+x))
+}
+
+// C1 (mut/G_sd_append.go): như trên, chuyển kiểu ngay trong Where.
+func (s *storeDong) chayG(ctx context.Context, cotTuRequest string) error {
+	m := map[string]any{}
+	m[cotTuRequest] = 1
+	sql, args, err := sq.Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).
+		Where(sq.Eq(m)).PlaceholderFormat(sq.Dollar).ToSql() // ĐỎ(L6-sql)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Query(ctx, sql, args...)
+	return err
+}
+
+// C1, các đường finding nêu: map squirrel nhận qua tham số, qua field, và
+// maps.Copy vào map squirrel.
+type locMap struct{ eq sq.Eq }
+
+func cauTheoMap(e sq.Eq, l locMap, m map[string]any) sq.SelectBuilder {
+	eq := sq.Eq{cot("rating"): 5}
+	maps.Copy(eq, m) // ĐỎ(L6-sql)
+	return sq.Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).
+		Where(e). // ĐỎ(L6-sql)
+		Where(l.eq). // ĐỎ(L6-sql)
+		Where(eq)
 }
 
 // M5 (xanh): tham số bind variadic tên rest của Join/Having.
