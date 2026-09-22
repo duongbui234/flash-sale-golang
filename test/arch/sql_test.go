@@ -555,6 +555,16 @@ func (q *quet) xetThamChieuSquirrel(id *ast.Ident, ngan []ast.Node) {
 		q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiSquirrel, Nhan: nhan + " (giá trị hàm)",
 			Ma: rutGon(types.ExprString(e.(ast.Expr))) + " (gọi qua giá trị hàm thì luật không thấy đối số)", XuatXu: XuatXuKhac})
 	}
+	if q.laDong && laSquirrel(fn) && fn.Name() == "ConcatExpr" && fn.Type().(*types.Signature).Recv() == nil {
+		ma := e.(ast.Expr)
+		if duocGoi {
+			ma = call
+		}
+		q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiCam, Nhan: "squirrel.ConcatExpr",
+			Ma: rutGon(types.ExprString(ma)) + " (concatExpr là []interface{} mà squirrel in NGUYÊN VĂN phần tử " +
+				"string; kiểu nền trùng []interface{} nên phần tử ghi được qua gán lại, chuyển kiểu, &x[i], copy, " +
+				"slices.Insert, hàm nhận []any mà luật không thấy — dùng sq.Expr với chữ theo văn phạm)", XuatXu: XuatXuKhac})
+	}
 }
 
 // xetGoiKieuSquirrel: chuyển kiểu sang kiểu squirrel, make và append với kiểu
@@ -2315,7 +2325,7 @@ func F(c string, v any, s sq.Sqlizer, f sq.PlaceholderFormat, n int) {
 	dk = append(dk, s, tho(c), b) // muốn: squirrel/khac
 	dk[0] = bocIface{s} // muốn: squirrel/khac
 	dk = append(dk, dk...)
-	ce := sq.ConcatExpr(cot("z"), s) // muốn: squirrel/vanpham
+	ce := sq.ConcatExpr(cot("z"), s) // muốn: squirrel/vanpham cam/khac
 	ce = append(ce, c, cot("w"), v) // muốn: squirrel/khac squirrel/vanpham squirrel/khac
 	ce[0] = c // muốn: squirrel/khac
 	b = b.Where(ce).Where(dk)
@@ -2340,6 +2350,31 @@ func (v viet) RewriteQuery(ctx context.Context, conn *pgx.Conn, sql string, args
 }
 
 type bocTen struct{ pgx.NamedArgs }
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
+// TestVanPham_CamConcatExpr (phá luật sau đợt sửa review cuối 1c.1, góc 2):
+// concatExpr của sq.ConcatExpr là []interface{} mà squirrel in NGUYÊN VĂN phần
+// tử string. Kiểu nền trùng []interface{}, nên phần tử ghi được qua những
+// đường luật không thấy: gán lại từ literal thường, chuyển kiểu hay gán ngầm
+// sang []interface{}, &ce[i], copy, slices.Insert/Replace, hàm nhận []any. Vì
+// vậy sq.ConcatExpr bị cấm hẳn trong store_dynamic.go, gọi hay lấy giá trị
+// (cam). Ngoài store_dynamic.go nó đã là chỗ dùng squirrel.
+func TestVanPham_CamConcatExpr(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/store_dynamic.go": `package x
+
+import sq "github.com/Masterminds/squirrel"
+
+var noi = sq.ConcatExpr // muốn: cam/khac squirrel/khac
+
+func F(c string) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // muốn: cam/khac squirrel/hang
+	loc = []interface{}{c}
+	return sq.Select("1").Where(loc) // muốn: squirrel/hang
+}
 `,
 	}
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
@@ -4051,5 +4086,115 @@ type tho struct{ s string } // ĐỎ(L6-sql)
 func (t tho) ToSql() (string, []interface{}, error) { return t.s, nil, nil }
 `,
 		})
+	})
+}
+
+// TestNapRepo_DotBienPhaLuatTrenDia tái hiện trên squirrel và pgx THẬT từng
+// đường lọt mà ba tác tử phá luật tìm ra sau đợt sửa review cuối 1c.1 (trên
+// bản sao 223994d; mã đột biến nguyên văn, chỉ đổi tên hàm cho khỏi trùng khi
+// gộp nhiều đột biến vào một file) — lúc đó test/arch XANH, nay mỗi dòng mang
+// `// ĐỎ(…)` đỏ đúng luật, đúng số vi phạm, mọi dòng khác xanh (kể cả đối chứng
+// mà tác tử đã chạy đỏ, và cách viết đúng). Mỗi nhóm một module tạm.
+func TestNapRepo_DotBienPhaLuatTrenDia(t *testing.T) {
+	t.Parallel()
+	coSan := map[string]string{
+		"internal/platform/pagination/store_dynamic.go": nguonPaginationThat,
+		"internal/catalog/review/dto.go":                nguonReviewDto,
+	}
+	voi := func(them map[string]string) map[string]string {
+		ra := maps.Clone(coSan)
+		maps.Copy(ra, them)
+		return ra
+	}
+	// Góc 2: concatExpr là []interface{}, squirrel in nguyên văn phần tử string;
+	// kiểu nền trùng []interface{} nên phần tử ghi được qua gán lại từ literal
+	// thường, chuyển kiểu, gán ngầm, &loc[0], copy, slices.Insert/Replace, hàm
+	// nhận []interface{} — luật không thấy ⇒ cấm hẳn sq.ConcatExpr.
+	t.Run("concatExpr", func(t *testing.T) {
+		t.Parallel()
+		dong := thay(t, nguonReviewDongThat, "import (\n\t\"context\"\n", "import (\n\t\"context\"\n\t\"slices\"\n")
+		kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": dong + `
+// b1: gán lại từ literal []interface{} (kiểu nền trùng concatExpr).
+func (s *storeDong) danhSachLoc(ctx context.Context, tv truyVan) (int, error) {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	loc = []interface{}{tv.productID}
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
+		Select("1").From(pg.IdentQuote(schemaReview, tenBangReview)).Where(loc).ToSql()
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.db.Query(ctx, sql, args...)
+	if err != nil {
+		return 0, err
+	}
+	rows.Close()
+	return 0, nil
+}
+
+// b1c: đối chứng của tác tử (append) — phần tử đỏ từ trước.
+func locAppend(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	loc = append(loc, tv.productID) // ĐỎ(L6-sql)
+	return b.Where(loc)
+}
+
+// b2: copy.
+func locCopy(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	copy(loc, []interface{}{tv.productID})
+	return b.Where(loc)
+}
+
+// b3: chuyển kiểu []interface{}(loc) dùng chung mảng nền.
+func locChuyenKieu(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	tho := []interface{}(loc)
+	tho[0] = tv.productID
+	return b.Where(loc)
+}
+
+// b4: con trỏ phần tử.
+func locConTro(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	p := &loc[0]
+	*p = tv.productID
+	return b.Where(loc)
+}
+
+// b5, b7: hàm generic của slices.
+func locInsert(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	loc = slices.Insert(loc, 0, any(tv.productID))
+	return b.Where(loc)
+}
+
+func locReplace(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	loc = slices.Replace(loc, 0, 1, any(tv.productID))
+	return b.Where(loc)
+}
+
+// b6: hàm tự viết nhận []interface{}.
+func locHam(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	ghiPhan(loc, tv.productID)
+	return b.Where(loc)
+}
+
+func ghiPhan(xs []interface{}, s string) { xs[0] = s }
+
+// b8: gán ngầm var tho []interface{} = loc.
+func locGanNgam(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
+	var tho []interface{} = loc
+	tho[0] = tv.productID
+	return b.Where(loc)
+}
+
+// Cách viết đúng (xanh): chữ SQL theo văn phạm, giá trị đi bằng bind.
+func locDung(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
+	return b.Where(sq.Expr(cot("product_id")+" = ?::text::uuid", tv.productID))
+}
+`}))
 	})
 }
