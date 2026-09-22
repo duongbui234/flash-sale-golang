@@ -538,20 +538,21 @@ func (q *quet) xetThamChieuSquirrel(id *ast.Ident, ngan []ast.Node) {
 		q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiSink, Nhan: tenHamSquirrel(fn) + " (giá trị hàm)",
 			Ma: rutGon(types.ExprString(e.(ast.Expr))) + " (gọi qua giá trị hàm thì luật không thấy chữ SQL)", XuatXu: XuatXuKhac})
 	}
+	nhan := tenHamSquirrel(fn)
 	if !laSquirrel(fn) {
 		if !quaIface || !u.squirrel {
 			return
 		}
-		fn = u.fn
+		nhan = nhanQuaInterface(fn, u.fn)
 	}
 	q.soDung++
 	switch {
 	case !q.laDong && duocGoi:
-		q.dung(call, q.p.dongGoi(call), tenHamSquirrel(fn))
+		q.dung(call, q.p.dongGoi(call), nhan)
 	case !q.laDong:
-		q.dung(e, q.dong(id), tenHamSquirrel(fn)+" (giá trị hàm)")
+		q.dung(e, q.dong(id), nhan+" (giá trị hàm)")
 	case !duocGoi:
-		q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiSquirrel, Nhan: tenHamSquirrel(fn) + " (giá trị hàm)",
+		q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiSquirrel, Nhan: nhan + " (giá trị hàm)",
 			Ma: rutGon(types.ExprString(e.(ast.Expr))) + " (gọi qua giá trị hàm thì luật không thấy đối số)", XuatXu: XuatXuKhac})
 	}
 }
@@ -1094,7 +1095,7 @@ func (p *phanTich) choSink(call *ast.CallExpr) (ChoSQL, bool) {
 		if fn, lech := hamDuocGoi(call, p.info); fn != nil {
 			if u, ok := p.khopQuaInterface(fn); ok && u.sinkIdx >= 0 {
 				i, laSink = u.sinkIdx+lech, true
-				nhan += " (qua interface, khớp " + tenHamSquirrel(u.fn) + ")"
+				nhan += " (" + nhanQuaInterface(fn, u.fn) + ")"
 			}
 		}
 	}
@@ -1236,7 +1237,7 @@ func (p *phanTich) choLoiGoiSquirrel(call *ast.CallExpr) []ChoSQL {
 		if !ok || !u.squirrel {
 			return nil
 		}
-		fn, nhan = u.fn, tenHamSquirrel(u.fn)+" (qua interface)"
+		fn, nhan = u.fn, nhanQuaInterface(fn, u.fn)
 	}
 	sig := fn.Type().(*types.Signature)
 	if sig.Recv() != nil && (fn.Name() == "Limit" || fn.Name() == "Offset") && len(call.Args) == 1 {
@@ -1644,6 +1645,13 @@ func (p *phanTich) pkgBaoVeCua() []*types.Package {
 	}
 	p.baoVe = &ra
 	return ra
+}
+
+// nhanQuaInterface: nhãn của lời gọi qua interface/ràng buộc tự khai fn đã
+// khớp method g (một trong các method cùng tên và tham số thoả được — với kết
+// quả là tham số kiểu, mọi builder có method đó đều khớp).
+func nhanQuaInterface(fn, g *types.Func) string {
+	return fn.Name() + " qua interface/ràng buộc kiểu tự khai, khớp " + tenHamSquirrel(g)
 }
 
 // khopQuaInterface: fn là method của interface (hay ràng buộc của tham số
