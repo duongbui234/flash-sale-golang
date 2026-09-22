@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
 
 // scripts/capture-golden.sh với mục `auth` (spec SP1 §11.2, §11.6). Test ở đây
@@ -670,5 +672,173 @@ func TestCaptureGolden_AuthRong_NhuKhongKhai(t *testing.T) {
 	}
 	if rec := docGoldenTam(t, dir, "rong"); rec.Request.Auth != "" {
 		t.Errorf("golden rong: auth = %q, muốn rỗng", rec.Request.Auth)
+	}
+}
+
+// anhThuMuc: tên file → nội dung của mọi file trong dir (không đệ quy).
+func anhThuMuc(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]string{}
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m[e.Name()] = string(raw)
+	}
+	return m
+}
+
+// Fixture theo hash nội dung (spec SP1 §12.5): chạy CHÍNH capture-golden.sh với
+// NestJS giả, và scripts/dump-fixture.sh THẬT trên một database tổng hợp (như
+// dump_fixture_test.go: docker exec vào container của DIRECT_URL). Khoá:
+//   - hai mục dump ra cùng byte dùng chung MỘT file, tên = sha256 nội dung; chỉ
+//     mục ghi đúng ánh xạ; golden không mang tên file; thư mục qua được CHÍNH
+//     chốt của Go (golden.KiemThuMucFixture);
+//   - chụp lại mà dữ liệu không đổi: fixtures/ không đổi một byte;
+//   - dữ liệu đổi rồi chụp lại một mục: file mới, file cũ không còn mục nào trỏ
+//     tới bị xoá, file của mục khác giữ nguyên;
+//   - mục bỏ `fixture` rồi chụp lại: mục chỉ mục của nó bị bỏ, file không còn
+//     ai trỏ tới bị xoá.
+func TestCaptureGolden_FixtureTheoHash(t *testing.T) {
+	canPythonYAML(t)
+	src := testdb.TaoDatabaseCoSchema(t)
+	execSQL(t, src.Conn, `INSERT INTO catalog.categories (id, name, slug, updated_at) VALUES
+  ('00000000-0000-7000-8000-00000000000a', 'A', 'a', '2026-01-01'),
+  ('00000000-0000-7000-8000-00000000000b', 'B', 'b', '2026-01-01')`)
+	n := taoNestGia(t)
+	const muc = `
+- id: a-1
+  method: GET
+  path: /api/v1/thu/a-1
+  fixture: ["catalog.categories WHERE slug = 'a'"]
+- id: a-2
+  method: GET
+  path: /api/v1/thu/a-2
+  fixture: ["catalog.categories WHERE slug = 'a'"]
+- id: b
+  method: GET
+  path: /api/v1/thu/b
+  fixture: ["catalog.categories WHERE slug = 'b'"]
+- id: mo
+  method: GET
+  path: /api/v1/thu/mo
+`
+	dir := taoGoldenDirTam(t, muc)
+	fx := filepath.Join(dir, "fixtures")
+	chup := func(env ...string) {
+		t.Helper()
+		out, err := lenhCapture(t, n, dir, append(envDB(t, src.Ten), env...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("capture-golden.sh: %v\n%s", err, out)
+		}
+	}
+	chiMuc := func() map[string]string {
+		t.Helper()
+		m, err := golden.DocChiMuc(fx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	// Lượt đầu.
+	chup()
+	m := chiMuc()
+	fa, fb := m["a-1"], m["b"]
+	if len(m) != 3 || m["a-2"] != fa || fa == fb {
+		t.Fatalf("chỉ mục = %v; muốn a-1 và a-2 chung một file, b file riêng, mo không có mục", m)
+	}
+	if v := golden.KiemThuMucFixture(fx, []string{"a-1", "a-2", "b"}); len(v) != 0 {
+		t.Errorf("thư mục capture vừa ghi không qua chốt của Go: %q", v)
+	}
+	truoc := anhThuMuc(t, fx)
+	if len(truoc) != 3 {
+		t.Errorf("fixtures/ có %d file, muốn 3 (2 fixture + chỉ mục): %v", len(truoc), slices.Sorted(maps.Keys(truoc)))
+	}
+	if !strings.Contains(truoc[fa], "-- Lọc: catalog.categories WHERE slug = 'a'") ||
+		!strings.Contains(truoc[fb], "-- Lọc: catalog.categories WHERE slug = 'b'") {
+		t.Error("nội dung fixture không phải bản dump của đúng mục")
+	}
+	for _, id := range []string{"a-1", "a-2", "b"} {
+		raw, err := os.ReadFile(filepath.Join(dir, "responses", id+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), strings.TrimSuffix(m[id], ".sql")) {
+			t.Errorf("golden %q mang tên file fixture — ánh xạ chỉ được nằm ở chỉ mục", id)
+		}
+	}
+
+	// Chụp lại, dữ liệu không đổi: không đổi một byte.
+	chup()
+	if sau := anhThuMuc(t, fx); !maps.Equal(sau, truoc) {
+		t.Errorf("chụp lại trên cùng dữ liệu mà fixtures/ đổi: trước %v, sau %v",
+			slices.Sorted(maps.Keys(truoc)), slices.Sorted(maps.Keys(sau)))
+	}
+
+	// Dữ liệu của b đổi, chụp lại riêng b.
+	execSQL(t, src.Conn, "UPDATE catalog.categories SET name = 'B mới' WHERE slug = 'b'")
+	chup("CHI_MUC=b")
+	m = chiMuc()
+	if m["b"] == fb || m["a-1"] != fa || m["a-2"] != fa || len(m) != 3 {
+		t.Errorf("chỉ mục sau khi chụp lại b = %v; muốn b trỏ file mới, a-1/a-2 giữ %s", m, fa)
+	}
+	if _, err := os.Stat(filepath.Join(fx, fb)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("fixtures/%s không còn mục nào trỏ tới mà chưa bị xoá (%v)", fb, err)
+	}
+	if v := golden.KiemThuMucFixture(fx, []string{"a-1", "a-2", "b"}); len(v) != 0 {
+		t.Errorf("sau khi chụp lại b: %q", v)
+	}
+
+	// a-1 và a-2 bỏ `fixture`, chụp lại cả hai: hai mục rời chỉ mục, file của a bị xoá.
+	boFixture := strings.ReplaceAll(muc, "  fixture: [\"catalog.categories WHERE slug = 'a'\"]\n", "")
+	if err := os.WriteFile(filepath.Join(dir, "requests.yaml"), []byte(boFixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chup("CHI_MUC=a-")
+	if m = chiMuc(); len(m) != 1 || m["b"] == "" {
+		t.Errorf("chỉ mục = %v; muốn chỉ còn b", m)
+	}
+	if _, err := os.Stat(filepath.Join(fx, fa)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("fixtures/%s không còn mục nào trỏ tới mà chưa bị xoá (%v)", fa, err)
+	}
+	if v := golden.KiemThuMucFixture(fx, []string{"b"}); len(v) != 0 {
+		t.Errorf("sau khi a-1, a-2 bỏ fixture: %q", v)
+	}
+}
+
+// Chỉ mục hỏng thì dừng (exit 2) TRƯỚC khi gọi mạng hay dump: ghi đè một chỉ mục
+// không đọc được là xoá ánh xạ fixture của mọi golden ngoài lượt.
+func TestCaptureGolden_ChiMucHong_Exit2TruocKhiGoiMang(t *testing.T) {
+	canPythonYAML(t)
+	for _, tc := range []struct{ name, chiMuc string }{
+		{"không phải YAML", "a: [\n"},
+		{"không phải map", "- a\n"},
+		{"tên file sai dạng", "a: a.sql\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			n := taoNestGia(t)
+			dir := taoGoldenDirTam(t, "- id: mo\n  method: GET\n  path: /api/v1/thu/mo\n")
+			if err := os.MkdirAll(filepath.Join(dir, "fixtures"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "fixtures", golden.TenChiMucFixture), []byte(tc.chiMuc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := lenhCapture(t, n, dir).CombinedOutput()
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != 2 || !strings.Contains(string(out), "chi-muc.yaml hỏng") {
+				t.Fatalf("err=%v, muốn exit 2 và báo chỉ mục hỏng:\n%s", err, out)
+			}
+			if got := n.cacSuKien(); len(got) != 0 {
+				t.Errorf("chỉ mục hỏng mà vẫn gọi mạng: %q", got)
+			}
+		})
 	}
 }

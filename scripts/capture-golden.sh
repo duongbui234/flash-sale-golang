@@ -53,10 +53,18 @@
 # phần tử "<schema.bảng>", "<schema.bảng> WHERE <điều kiện>" hoặc "<schema.bảng>
 # WHERE <điều kiện> ORDER BY <định danh>[, <định danh>…]") được dump
 # data bằng scripts/dump-fixture.sh (docker exec pg_dump / psql, CHỈ ĐỌC, trên
-# container flashsale_postgres đang chạy) vào test/golden/fixtures/<id>.sql
-# NGAY TRƯỚC khi chụp, trong cùng lượt — nên fixture là đúng dữ liệu NestJS
-# vừa đọc. cmd/api/golden_fixture_test.go replay golden đó trên DB trắng +
-# fixture. Mục có `etagFrom: <id>` gửi If-None-Match = ETag của mục <id> đã
+# container flashsale_postgres đang chạy) NGAY TRƯỚC khi chụp, trong cùng lượt
+# — nên fixture là đúng dữ liệu NestJS vừa đọc. cmd/api/golden_fixture_test.go
+# replay golden đó trên DB trắng + fixture.
+#
+# Fixture lưu theo HASH NỘI DUNG (spec SP1 §12.5): file
+# test/golden/fixtures/<12 ký tự hex đầu của sha256>.sql, ánh xạ id golden →
+# file ở test/golden/fixtures/chi-muc.yaml. Hai lần dump trùng từng byte dùng
+# chung một file; lần dump lệch thành file mới (drift lộ ra trong git diff).
+# File và mục chỉ mục chỉ được ghi khi golden của mục đó được ghi; file không
+# còn mục nào trỏ tới bị xoá. File golden không mang tên file fixture.
+#
+# Mục có `etagFrom: <id>` gửi If-None-Match = ETag của mục <id> đã
 # chụp trước trong lượt, và ghi header thật vào request của golden.
 #
 # Chạy: NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
@@ -78,6 +86,7 @@ mkdir -p "$GOLDEN_DIR/responses"
 # chết còn python mồ côi chạy tiếp tới hết lượt, ghi đè golden (M1); cùng lý do
 # với scripts/rebuild-product-view.sh.
 exec python3 - "$NEST" "$GOLDEN_DIR" <<'PY'
+import hashlib
 import http.client
 import json
 import os
@@ -86,6 +95,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -101,6 +111,23 @@ PORT = parsed.port or (443 if parsed.scheme == 'https' else 80)
 REQS_FILE = golden_dir / 'requests.yaml'
 reqs = yaml.safe_load(REQS_FILE.read_text(encoding='utf-8'))
 FIXTURE_DIR = golden_dir / 'fixtures'
+
+# Fixture theo hash nội dung (spec SP1 §12.5). Cùng tên file chỉ mục và cùng
+# biểu thức với TenChiMucFixture / mauFileFixture của test/golden/fixture.go.
+CHI_MUC_FILE = FIXTURE_DIR / 'chi-muc.yaml'
+MAU_FILE_FIXTURE = re.compile(r'^[0-9a-f]{12}\.sql$')
+DAU_CHI_MUC = '''\
+# test/golden/fixtures/chi-muc.yaml — scripts/capture-golden.sh GHI, KHÔNG sửa tay.
+#
+# id golden → file fixture (spec SP1 §12.5). Tên file là 12 ký tự hex đầu của
+# sha256 nội dung: hai lần dump trùng từng byte dùng chung một file, lần dump
+# lệch thành file mới. make test (test/golden/fixture.go) kiểm: file được tham
+# chiếu tồn tại, hash khớp nội dung, không file mồ côi, và golden kèm fixture
+# ⇔ có mục ở đây.
+'''
+# Fixture đã dump cho mục đang chụp, chờ golden của mục được ghi:
+# id → (tên file, nội dung).
+fixture_cho = {}
 
 # ETag (header thô, trước khi lọc VOLATILE) của từng mục đã chụp trong lượt
 # này — cho mục `etagFrom`.
@@ -331,17 +358,92 @@ def write_record(req_id, request_meta, status, raw_headers, body_text):
     if any(v in text for v in CAM_GHI):
         loi(f'{req_id}: golden sắp ghi có chứa token/cookie của phiên — KHÔNG ghi')
         sys.exit(1)
-    (out_dir / f'{req_id}.json').write_text(text, encoding='utf-8')
-    print(f"{req_id:28s} -> {status}")
+    # Golden và ánh xạ fixture của nó ghi như MỘT bước: chặn SIGTERM/SIGHUP/
+    # SIGINT trong lúc ghi (tín hiệu tới giữa chừng được giao ngay sau đó), để
+    # không bao giờ có golden mới đi với ánh xạ fixture cũ, hay ngược lại.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP, signal.SIGINT})
+    try:
+        (out_dir / f'{req_id}.json').write_text(text, encoding='utf-8')
+        ten = chot_fixture(req_id)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    print(f"{req_id:28s} -> {status}" + (f'  fixture {ten}' if ten else ''))
+
+
+def doc_chi_muc():
+    """Chỉ mục fixture hiện có (id → tên file); {} khi chưa có. Hỏng thì exit 2
+    trước khi gọi mạng: ghi đè một chỉ mục không đọc được là xoá ánh xạ của mọi
+    golden ngoài lượt này."""
+    if not CHI_MUC_FILE.exists():
+        return {}
+    try:
+        m = yaml.safe_load(CHI_MUC_FILE.read_text(encoding='utf-8'))
+    except yaml.YAMLError as e:
+        loi(f'{CHI_MUC_FILE} hỏng: {e}')
+        sys.exit(2)
+    if m is None:
+        m = {}
+    if not isinstance(m, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and MAU_FILE_FIXTURE.match(v) for k, v in m.items()
+    ):
+        loi(f'{CHI_MUC_FILE} hỏng: muốn map <id golden>: <12 ký tự hex>.sql')
+        sys.exit(2)
+    return m
+
+
+def ghi_chi_muc(m):
+    """Ghi chỉ mục: phần đầu cố định + map sắp theo id (tất định), thay file
+    nguyên khối (os.replace)."""
+    text = DAU_CHI_MUC + yaml.safe_dump(m, sort_keys=True, allow_unicode=True, default_flow_style=False, width=1000)
+    tam = FIXTURE_DIR / '.chi-muc.yaml.tam'
+    tam.write_text(text, encoding='utf-8')
+    os.replace(tam, CHI_MUC_FILE)
+
+
+def chot_fixture(req_id):
+    """Golden req_id vừa ghi xong: đặt fixture đã dump cho mục đó (nếu có) vào
+    fixtures/<hash>.sql, cập nhật chỉ mục, rồi xoá file hash không còn mục nào
+    trỏ tới. Mục không kèm fixture thì bỏ ánh xạ cũ của nó (nếu có). Trả tên
+    file fixture, hoặc None."""
+    moi = dict(chi_muc_fx)
+    fx = fixture_cho.pop(req_id, None)
+    if fx:
+        ten, raw = fx
+        dich = FIXTURE_DIR / ten
+        if not dich.exists():
+            FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
+            tam = FIXTURE_DIR / f'.{ten}.tam'
+            tam.write_bytes(raw)
+            os.replace(tam, dich)
+        elif dich.read_bytes() != raw:
+            loi(f'{dich} đã có nhưng nội dung khác bản vừa dump cùng hash — file bị sửa tay; xoá nó rồi chụp lại')
+            sys.exit(1)
+        moi[req_id] = ten
+    else:
+        moi.pop(req_id, None)
+    if moi != chi_muc_fx:
+        ghi_chi_muc(moi)
+        chi_muc_fx.clear()
+        chi_muc_fx.update(moi)
+        dung = set(chi_muc_fx.values())
+        for f in FIXTURE_DIR.glob('*.sql'):
+            if MAU_FILE_FIXTURE.match(f.name) and f.name not in dung:
+                f.unlink()
+    return fx[0] if fx else None
 
 
 def dump_fixture(r):
     """Mục có `fixture`: dump data NGAY TRƯỚC khi chụp, cùng lượt (spec SP1
-    §10.1, §11.6). Mỗi phần tử (kể cả dạng "<schema.bảng> WHERE <điều kiện>",
-    có dấu cách) đi thành MỘT tham số của dump-fixture.sh. Lỗi dump thì dừng —
-    golden mà không có fixture khớp là golden không replay được."""
-    out = FIXTURE_DIR / f"{r['id']}.sql"
-    subprocess.run(['scripts/dump-fixture.sh', str(out), *r['fixture']], check=True)
+    §10.1, §11.6), vào một file tạm; trả (tên file theo hash nội dung, nội
+    dung). File chỉ vào fixtures/ khi golden của mục được ghi (chot_fixture).
+    Mỗi phần tử (kể cả dạng "<schema.bảng> WHERE <điều kiện>", có dấu cách) đi
+    thành MỘT tham số của dump-fixture.sh. Lỗi dump thì dừng — golden mà không
+    có fixture khớp là golden không replay được."""
+    with tempfile.TemporaryDirectory(prefix='capture-golden-') as tam:
+        out = Path(tam) / 'fixture.sql'
+        subprocess.run(['scripts/dump-fixture.sh', str(out), *r['fixture']], check=True)
+        raw = out.read_bytes()
+    return hashlib.sha256(raw).hexdigest()[:12] + '.sql', raw
 
 
 def capture_plain(r):
@@ -501,6 +603,8 @@ if can_token:
 if any(r.get('special') == 'login-logout-reuse' for r in reqs):
     bien_env('SMOKE_USER_EMAIL')
     bien_env('SMOKE_USER_PASSWORD')
+# Chỉ mục fixture (id → tên file) — khác biến chi_muc ở trên (tiền tố CHI_MUC).
+chi_muc_fx = doc_chi_muc()
 
 # SIGTERM/SIGHUP thành SystemExit để khối finally bên dưới vẫn logout (Ctrl-C
 # vốn đã là KeyboardInterrupt).
@@ -524,7 +628,7 @@ try:
         time.sleep(0.3)
 
         if r.get('fixture'):
-            dump_fixture(r)
+            fixture_cho[r['id']] = dump_fixture(r)
 
         special = r.get('special')
         if special:
