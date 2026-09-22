@@ -96,11 +96,19 @@ func TestKienTruc_RepoThat(t *testing.T) {
 	// (SP1 lát 1c.1) có 19: 15 lời gọi q.db.Query/QueryRow do sqlc sinh, 3 ở
 	// internal/platform/pg/selftest.go, 1 ở internal/platform/pg/lock.go. Thấy
 	// ít hơn = loader hỏng, luật xanh vì mù. Con số chỉ được TĂNG khi thêm code.
+	// Chỉ đếm LoaiSink: chỗ chữ SQL đi vào squirrel (LoaiSquirrel) và
+	// .Limit()/.Offset() (LoaiLimit) cũng nằm trong f.SQL, nhưng phần
+	// store_dynamic.go có chốt riêng theo từng file (kiemStoreDynamic).
 	const soSinkToiThieu = 19
 	soSink := 0
 	for _, f := range r.Files {
-		if laFileXetSQL(f.Rel) {
-			soSink += len(f.SQL)
+		if !laFileXetSQL(f.Rel) {
+			continue
+		}
+		for _, s := range f.SQL {
+			if s.Loai == LoaiSink {
+				soSink++
+			}
 		}
 	}
 	if soSink < soSinkToiThieu {
@@ -119,9 +127,10 @@ func TestKienTruc_RepoThat(t *testing.T) {
 // internal/) mà repo thật PHẢI có. Lúc viết luật (Task 2 plan 1c.1) là 0: phần
 // văn phạm của L6-sql và luật so-huu-dong mới chỉ được chứng minh trên đĩa
 // (TestNapRepo_StoreDynamicTrenDia). Task 4 thêm
-// internal/platform/pagination/store_dynamic.go ⇒ bước gộp đặt 1; Task 8 thêm
+// internal/platform/pagination/store_dynamic.go (không sink DB, không tên
+// bảng: bảng do bên gọi truyền vào) ⇒ 1; Task 8 thêm
 // internal/catalog/review/store_dynamic.go ⇒ đặt 2. Con số chỉ được TĂNG.
-const soStoreDynamicToiThieu = 0
+const soStoreDynamicToiThieu = 1
 
 // kiemStoreDynamic: chốt không xanh rỗng cho phần store_dynamic.go của L6-sql
 // và so-huu-dong trên repo thật — đủ số file, và go/types thật sự thấy chữ
