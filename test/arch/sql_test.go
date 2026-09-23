@@ -59,10 +59,13 @@ import (
 //   - squirrel chỉ được DÙNG trong store_dynamic.go (LoaiDungSquirrel ở file
 //     khác, dù không import); gọi qua interface/ràng buộc tự khai khớp method
 //     của squirrel cũng tính (khopQuaInterface);
-//   - mọi Sqlizer/PlaceholderFormat do squirrel dựng, mọi QueryRewriter là của
-//     pgx (LoaiTuCai, kể cả kiểu thăng cấp ToSql từ map squirrel nhúng): nhờ
-//     đó ToSql() trên sq.Sqlizer, kiểu có tên của squirrel ở vị trí chữ và
-//     giá trị bind (squirrel chèn chữ SQL của Sqlizer nằm ở bind) đều an toàn;
+//   - mọi Sqlizer/PlaceholderFormat là giá trị KIỂU CỦA SQUIRREL dùng trực
+//     tiếp, dựng ở store_dynamic.go nơi mọi chữ SQL đi vào (vị trí chữ, khoá
+//     map) được kiểm; mọi QueryRewriter là của pgx: không kiểu tự cài
+//     (LoaiTuCai), không struct nhúng kiểu squirrel, không tham số kiểu generic
+//     mang kiểu squirrel (LoaiCam, lượt vá hẹp sau re-review). Nhờ đó ToSql()
+//     trên sq.Sqlizer, kiểu có tên của squirrel ở vị trí chữ và giá trị bind
+//     (squirrel chèn chữ SQL của Sqlizer nằm ở bind) đều an toàn;
 //   - vị trí chữ chỉ nhận chữ theo văn phạm, kiểu của squirrel hay kiểu cơ bản
 //     vô hại — không nhận interface khác (choViTriChu);
 //   - map squirrel (và con trỏ tới nó) dùng như giá trị phải sạch, không lọt
@@ -72,27 +75,33 @@ import (
 //     pgconn (PgConn.Frontend/Conn/Hijack, hook transport của pgconn.Config);
 //     ghi field sink ngoài literal/phép gán/&field (chuyển kiểu, struct trùng
 //     cấu trúc, Decode/Unmarshal*, giá trị chứa kiểu sink lọt ra hàm ngoài
-//     module và ngoài pgx hay vào interface);
+//     module và ngoài pgx hay vào interface); struct nhúng kiểu squirrel
+//     (xetNhungSquirrel, xetNhungNgoai); khởi tạo generic với đối số kiểu chứa
+//     kiểu squirrel và tham số kiểu có ràng buộc nhắc kiểu squirrel
+//     (xetKhoiTaoGeneric, xetThamSoKieu) — thân generic dùng T như chính kiểu
+//     squirrel (T(m), t[k] = v) mà luật, xét theo kiểu tĩnh T, không thấy;
 //   - field chữ của pgx (QueuedQuery.SQL, pgproto3.Parse.Query/Query.String,
 //     TxOptions) và tên bảng/cột của CopyFrom là sink.
 
 // choSQLCuaPkg trả, cho từng file (rel) của một package đã type-check, một File
-// chỉ mang dữ kiện SQL: SQL (L6-sql) và SoDungSquirrel cho mọi file; HangSQL,
-// GoiGhi, CrossRead (so-huu-dong) cho store_dynamic.go.
+// chỉ mang dữ kiện SQL: SQL (L6-sql), SoDungSquirrel và SoKhoiTaoGeneric cho
+// mọi file; HangSQL, GoiGhi, CrossRead (so-huu-dong) cho store_dynamic.go.
 func choSQLCuaPkg(fset *token.FileSet, module string, files map[string]*ast.File, info *types.Info) map[string]File {
 	p := moiPhanTich(fset, module, files, info)
 	tuCai := p.kieuTuCai(files)
 	out := map[string]File{}
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
 		af := files[rel]
-		q := &quet{p: p, laDong: path.Base(rel) == fileDynamic, daDung: map[ast.Node]bool{}}
+		q := &quet{p: p, laDong: path.Base(rel) == fileDynamic, daDung: map[ast.Node]bool{},
+			daNhung: map[*types.Struct]bool{}}
 		duyetCoCha(af, q.xet)
-		f := File{SQL: append(tuCai[rel], q.cho...), GoiGhi: q.goiGhi, SoDungSquirrel: q.soDung}
+		f := File{SQL: append(tuCai[rel], q.cho...), GoiGhi: q.goiGhi, SoDungSquirrel: q.soDung,
+			SoKhoiTaoGeneric: q.soKhoiTao}
 		if q.laDong {
 			f.HangSQL = p.hangChuoi(af)
 			f.CrossRead = crossRead(af)
 		}
-		if len(f.SQL)+len(f.HangSQL)+len(f.GoiGhi)+len(f.CrossRead)+f.SoDungSquirrel > 0 {
+		if len(f.SQL)+len(f.HangSQL)+len(f.GoiGhi)+len(f.CrossRead)+f.SoDungSquirrel+f.SoKhoiTaoGeneric > 0 {
 			out[rel] = f
 		}
 	}
@@ -123,12 +132,15 @@ var (
 // RewriteQuery đúng chữ ký của pgx.QueryRewriter mà method KHÔNG thuộc pgx —
 // pgx thay CẢ câu hằng của sink bằng chữ mà RewriteQuery trả khi một
 // QueryRewriter đứng đầu tham số bind của Exec/Query/QueryRow/SendBatch
-// (conn.go:509/789/979). Nhúng builder/interface của squirrel hay
-// pgx.NamedArgs thì method thuộc thư viện: qua. Nhờ luật này, mọi giá trị
-// Sqlizer/PlaceholderFormat trong code production đều do squirrel dựng, mọi
-// QueryRewriter đều của pgx: đó là tiền đề để L6-sql nhận ToSql() gọi trên
-// interface sq.Sqlizer (sink), nhận kiểu có tên của squirrel ở vị trí chữ, và
-// miễn tham số bind (của squirrel lẫn của sink).
+// (conn.go:509/789/979). pgx.NamedArgs nhúng thì method thuộc pgx: qua. Nhúng
+// kiểu của squirrel thì method thuộc squirrel — không phải tự cài, nhưng bọc
+// giá trị squirrel bằng nhúng là cam (xetNhungSquirrel). Cùng hai luật cam đó
+// (nhúng, generic mang kiểu squirrel), luật này giữ tiền đề: mọi giá trị
+// Sqlizer/PlaceholderFormat trong code production là giá trị kiểu của squirrel
+// dùng trực tiếp, dựng ở store_dynamic.go nơi chữ SQL đi vào được kiểm; mọi
+// QueryRewriter đều của pgx — nên L6-sql nhận ToSql() gọi trên interface
+// sq.Sqlizer (sink), nhận kiểu có tên của squirrel ở vị trí chữ, và miễn tham
+// số bind (của squirrel lẫn của sink).
 // Giới hạn: kiểu của thư viện ngoài cài các interface đó không bị xét (go.mod
 // hiện không có thư viện nào như vậy ngoài squirrel và pgx).
 func (p *phanTich) kieuTuCai(files map[string]*ast.File) map[string][]ChoSQL {
@@ -178,21 +190,12 @@ func (p *phanTich) kieuTuCai(files map[string]*ast.File) map[string][]ChoSQL {
 				if !ok || !types.Identical(fn.Type(), m.chuKy) {
 					continue
 				}
-				ma := "type " + tn.Name() + " (method " + m.ten + ")"
 				if m.cuaThuVien(fn) {
-					// ToSql thăng cấp từ map squirrel nhúng (struct{ sq.Eq }):
-					// squirrel in khoá nguyên văn, khoá ghi được qua field nhúng
-					// mà luật không thấy (json.Unmarshal), và squirrel nở Sqlizer
-					// ở vị trí bind — không còn là "Sqlizer do squirrel dựng".
-					if m.ten != "ToSql" || !quaNhungMapSquirrel(named, sel) {
-						continue
-					}
-					ma = "type " + tn.Name() + " (nhúng map squirrel: ToSql in khoá nguyên văn, khoá ghi được qua field " +
-						"nhúng mà luật không thấy)"
+					continue // thăng cấp từ thư viện; nhúng kiểu squirrel: xetNhungSquirrel
 				}
 				pos := p.fset.Position(id.Pos())
 				out[relCua[pos.Filename]] = append(out[relCua[pos.Filename]], ChoSQL{Dong: pos.Line, Loai: LoaiTuCai,
-					Nhan: m.iface, Ma: ma, XuatXu: XuatXuKhac})
+					Nhan: m.iface, Ma: "type " + tn.Name() + " (method " + m.ten + ")", XuatXu: XuatXuKhac})
 				break
 			}
 		}
@@ -201,27 +204,6 @@ func (p *phanTich) kieuTuCai(files map[string]*ast.File) map[string][]ChoSQL {
 		slices.SortFunc(out[rel], func(a, b ChoSQL) int { return a.Dong - b.Dong })
 	}
 	return out
-}
-
-// quaNhungMapSquirrel: method sel (tìm trên T hay *T, T = named) thăng cấp qua
-// một field nhúng có kiểu map squirrel hay con trỏ tới nó.
-func quaNhungMapSquirrel(named *types.Named, sel *types.Selection) bool {
-	idx := sel.Index()
-	var t types.Type = named
-	for _, i := range idx[:len(idx)-1] {
-		if ct, ok := t.Underlying().(*types.Pointer); ok {
-			t = ct.Elem()
-		}
-		st, ok := t.Underlying().(*types.Struct)
-		if !ok || i >= st.NumFields() {
-			return false
-		}
-		t = st.Field(i).Type()
-		if laMapSquirrel(t) || laConTroMapSquirrel(t) {
-			return true
-		}
-	}
-	return false
 }
 
 // duyetCoCha duyệt cây như ast.Inspect, kèm ngan là các tổ tiên của nút (không
@@ -257,12 +239,14 @@ func chaCua(e ast.Node, ngan []ast.Node) (cha, con ast.Node, i int) {
 
 // quet giữ dữ kiện SQL của một file trong lượt duyệt choSQLCuaPkg.
 type quet struct {
-	p      *phanTich
-	laDong bool // file là store_dynamic.go
-	cho    []ChoSQL
-	goiGhi []GoiGhi
-	soDung int
-	daDung map[ast.Node]bool // chỗ dùng squirrel (ngoài store_dynamic.go) đã ghi: một ChoSQL mỗi node
+	p         *phanTich
+	laDong    bool // file là store_dynamic.go
+	cho       []ChoSQL
+	goiGhi    []GoiGhi
+	soDung    int
+	soKhoiTao int                    // số Info.Instances trong file (chốt không xanh rỗng)
+	daDung    map[ast.Node]bool      // chỗ dùng squirrel (ngoài store_dynamic.go) đã ghi: một ChoSQL mỗi node
+	daNhung   map[*types.Struct]bool // struct khai ngoài phần được xét đã báo (xetNhungNgoai): một lần mỗi file
 }
 
 func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
@@ -293,15 +277,381 @@ func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
 		}
 	case *ast.StructType:
 		q.xetHinhSink(n)
+		q.xetNhungSquirrel(n)
 	case *ast.Ident:
 		q.xetThamChieuSquirrel(n, ngan)
 		q.xetThamChieuCam(n, ngan)
+		q.xetKhoiTaoGeneric(n)
+	case *ast.FuncType:
+		q.xetThamSoKieu(n.TypeParams)
+	case *ast.TypeSpec:
+		q.xetThamSoKieu(n.TypeParams)
 	}
 	if e, ok := n.(ast.Expr); ok {
 		q.xetGiaTriMapSquirrel(e, ngan)
 		q.xetLotSink(e, ngan)
+		q.xetNhungNgoai(e)
 	}
 	return true
+}
+
+// ---- squirrel chỉ dùng trực tiếp: không nhúng, không qua generic ----
+//
+// Lượt vá hẹp sau re-review (residual-findings R1–R3): luật xét chữ SQL theo
+// KIỂU TĨNH, nên giá trị squirrel "đội lốt" kiểu khác thì lọt:
+//   - struct nhúng kiểu squirrel (struct{ sq.Eq }) là Sqlizer mà squirrel
+//     không dựng — khoá ghi được qua field nhúng ngoài tầm luật
+//     (json.Unmarshal), rồi squirrel in khoá nguyên văn, ở vị trí chữ lẫn vị
+//     trí bind (N3, N3b; N3c qua alias ở file khác);
+//   - thân hàm/kiểu generic thao tác tham số kiểu như chính kiểu squirrel mà
+//     nó được khởi tạo — T(m) từ map thường, t[k] = v, trả về Sqlizer (R1, R3).
+// Nên cả hai đều cam, ở mọi file xét SQL.
+
+// lyDoNhung: phần giải thích chung của vi phạm nhúng kiểu squirrel.
+const lyDoNhung = " (squirrel chỉ được dùng trực tiếp, không bọc bằng nhúng: struct nhúng kiểu squirrel mang " +
+	"method của squirrel — là Sqlizer mà squirrel không dựng; khoá của map squirrel nhúng ghi được qua field " +
+	"nhúng mà luật không thấy, vd json.Unmarshal, rồi squirrel in nguyên văn, kể cả ở vị trí bind)"
+
+// xetNhungSquirrel: kiểu struct viết trong file (có tên hay ẩn danh, ở bất kỳ
+// đâu: khai biến, field, tham số, kết quả, literal, chuyển kiểu, đối số kiểu)
+// nhúng kiểu squirrel — trực tiếp hay lồng qua kiểu struct của phần được xét
+// (nhungSquirrel) ⇒ cam.
+func (q *quet) xetNhungSquirrel(st *ast.StructType) {
+	t, ok := q.p.info.TypeOf(st).(*types.Struct)
+	if !ok {
+		return
+	}
+	sqt, qua := q.p.nhungSquirrel(t)
+	if sqt == nil {
+		return
+	}
+	nhan := "nhúng " + tenKieu(sqt)
+	if qua != "" {
+		nhan += " (qua " + qua + ")"
+	}
+	q.cho = append(q.cho, ChoSQL{Dong: q.dong(st), Loai: LoaiCam, Nhan: nhan,
+		Ma: rutGon(types.ExprString(st)) + lyDoNhung, XuatXu: XuatXuKhac})
+}
+
+// nhungSquirrel: kiểu squirrel mà struct st NHÚNG — trực tiếp (field nhúng có
+// kiểu, sau alias và con trỏ, của package squirrel) hay lồng qua field nhúng
+// có kiểu struct khai trong phần được xét (kiểu trung gian cũng đỏ ở chỗ khai;
+// kiểu khai ngoài phần được xét thì xetNhungNgoai bắt) — cùng tên các kiểu
+// trung gian; nil nếu không.
+func (p *phanTich) nhungSquirrel(st *types.Struct) (types.Type, string) {
+	da := map[*types.Struct]bool{}
+	var tim func(st *types.Struct) (types.Type, []string)
+	tim = func(st *types.Struct) (types.Type, []string) {
+		if da[st] {
+			return nil, nil
+		}
+		da[st] = true
+		for f := range st.Fields() {
+			if !f.Embedded() {
+				continue
+			}
+			t := types.Unalias(f.Type())
+			if ct, ok := t.(*types.Pointer); ok {
+				t = types.Unalias(ct.Elem())
+			}
+			if laKieuSquirrel(t) {
+				return t, nil
+			}
+			n, ok := t.(*types.Named)
+			if !ok || !p.laPkgXet(n.Obj().Pkg()) {
+				continue
+			}
+			if s, ok := n.Underlying().(*types.Struct); ok {
+				if kq, qua := tim(s); kq != nil {
+					return kq, append([]string{n.Obj().Name()}, qua...)
+				}
+			}
+		}
+		return nil, nil
+	}
+	kq, qua := tim(st)
+	return kq, strings.Join(qua, " → ")
+}
+
+// xetNhungNgoai: kiểu struct khai NGOÀI phần được xét — package ngoài module
+// hay dưới cây test/, không file nào của nó bị L6-sql xét — mà nhúng kiểu
+// squirrel, có mặt trong kiểu của e (Info.Types, Defs, Uses, Instances; qua
+// con trỏ, slice, mảng, map, chan, field, chữ ký hàm, interface, đối số kiểu,
+// kiểu nền của kiểu có tên khai ngoài) ⇒ cam, một lần mỗi struct mỗi file, ở
+// chỗ đầu tiên. Struct viết trong file được xét thì xetNhungSquirrel báo ở
+// chỗ viết.
+func (q *quet) xetNhungNgoai(e ast.Expr) {
+	p := q.p
+	var ds []types.Type
+	if tv, ok := p.info.Types[e]; ok {
+		ds = append(ds, tv.Type)
+	}
+	if id, ok := e.(*ast.Ident); ok {
+		for _, o := range []types.Object{p.info.Defs[id], p.info.Uses[id]} {
+			if o != nil {
+				ds = append(ds, o.Type())
+			}
+		}
+		if in, ok := p.info.Instances[id]; ok {
+			ds = append(append(ds, in.Type), slices.Collect(in.TypeArgs.Types())...)
+		}
+	}
+	for _, t := range ds {
+		st, ok := p.duyetNhungNgoai().tim(t).(*types.Struct)
+		if !ok || q.daNhung[st] {
+			continue
+		}
+		q.daNhung[st] = true
+		var f *types.Var
+		for g := range st.Fields() {
+			if g.Embedded() && laKieuSquirrel(g.Type()) {
+				f = g
+				break
+			}
+		}
+		sqt := types.Unalias(f.Type())
+		if ct, ok := sqt.(*types.Pointer); ok {
+			sqt = types.Unalias(ct.Elem())
+		}
+		noi := "?"
+		if f.Pkg() != nil {
+			noi = f.Pkg().Path()
+		}
+		q.cho = append(q.cho, ChoSQL{Dong: q.dong(e), Loai: LoaiCam,
+			Nhan: "nhúng " + tenKieu(sqt) + " (kiểu khai ở " + noi + ", ngoài phần luật xét)",
+			Ma:   rutGon(types.ExprString(e)) + " mang " + rutGon(tenKieu(st)) + lyDoNhung, XuatXu: XuatXuKhac})
+	}
+}
+
+// xetKhoiTaoGeneric: lời khởi tạo hàm hay kiểu generic ở id (Info.Instances —
+// tường minh hay suy kiểu, generic khai ở file hay package khác) mà đối số
+// kiểu là hay CHỨA kiểu squirrel (qua con trỏ, slice, mảng, map, chan, field,
+// chữ ký hàm, method/phần nhúng của interface, số hạng union, đối số kiểu; alias
+// đã mở) ⇒ cam, ở mọi file.
+func (q *quet) xetKhoiTaoGeneric(id *ast.Ident) {
+	in, ok := q.p.info.Instances[id]
+	if !ok {
+		return
+	}
+	q.soKhoiTao++
+	var ds []string
+	var trung types.Type
+	for ta := range in.TypeArgs.Types() {
+		ds = append(ds, tenKieu(ta))
+		if trung == nil {
+			trung = q.p.duyetGeneric().tim(ta)
+		}
+	}
+	if trung == nil {
+		return
+	}
+	q.cho = append(q.cho, ChoSQL{Dong: q.dong(id), Loai: LoaiCam, Nhan: "khởi tạo generic với kiểu " + tenKieu(trung),
+		Ma: rutGon(id.Name+"["+strings.Join(ds, ", ")+"]") + " (thân hàm/kiểu generic dùng tham số kiểu như kiểu " +
+			"squirrel — chuyển kiểu T(m) từ map thường, ghi khoá t[k] = v, trả về Sqlizer — mà luật, xét theo kiểu " +
+			"tĩnh T, không thấy)", XuatXu: XuatXuKhac})
+}
+
+// xetThamSoKieu: tham số kiểu khai ở fl (hàm hay kiểu generic) mà ràng buộc
+// NHẮC kiểu squirrel — nhúng sq.Sqlizer, ~sq.Eq, union, method, interface có
+// tên nhắc squirrel ⇒ cam: khởi tạo bằng kiểu squirrel thì thân hàm dùng T
+// như kiểu squirrel mà luật không thấy.
+func (q *quet) xetThamSoKieu(fl *ast.FieldList) {
+	if fl == nil {
+		return
+	}
+	for _, f := range fl.List {
+		for _, ten := range f.Names {
+			tn, ok := q.p.info.Defs[ten].(*types.TypeName)
+			if !ok {
+				continue
+			}
+			tp, ok := tn.Type().(*types.TypeParam)
+			if !ok {
+				continue
+			}
+			trung := q.p.duyetRangBuoc().tim(tp.Constraint())
+			if trung == nil {
+				continue
+			}
+			q.cho = append(q.cho, ChoSQL{Dong: q.dong(ten), Loai: LoaiCam,
+				Nhan: "tham số kiểu " + ten.Name + " (ràng buộc nhắc " + tenKieu(trung) + ")",
+				Ma: rutGon(types.ExprString(f.Type)) + " (khởi tạo bằng kiểu squirrel thì thân hàm/kiểu dùng " + ten.Name +
+					" như kiểu squirrel — T(m), t[k] = v — mà luật, xét theo kiểu tĩnh, không thấy)", XuatXu: XuatXuKhac})
+		}
+	}
+}
+
+// laPkgXet: package mà file của nó được L6-sql xét — trong module, ngoài cây
+// test/ (laFileXetSQL; file _test.go không cung cấp kiểu cho code production).
+func (p *phanTich) laPkgXet(pk *types.Package) bool {
+	return pk != nil && duoi(pk.Path(), p.module) && !duoi(pk.Path(), p.module+"/"+relTest)
+}
+
+// coSquirrel: bao đóng import của pk có squirrel — chỉ kiểu của package như
+// vậy mới nhắc được kiểu squirrel (kể cả qua alias của package khác).
+func (p *phanTich) coSquirrel(pk *types.Package) bool {
+	if pk == nil {
+		return false
+	}
+	if v, co := p.coSq[pk]; co {
+		return v
+	}
+	p.coSq[pk] = false // đồ thị import không có vòng; chặn cho chắc
+	v := duoi(pk.Path(), importSquirrel) || slices.ContainsFunc(pk.Imports(), p.coSquirrel)
+	p.coSq[pk] = v
+	return v
+}
+
+// laNamedSquirrel: kiểu có tên (alias đã mở) của package squirrel.
+func laNamedSquirrel(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	return ok && n.Obj().Pkg() != nil && duoi(n.Obj().Pkg().Path(), importSquirrel)
+}
+
+// duyetGeneric: tìm kiểu squirrel trong đối số kiểu — không mở kiểu nền của
+// kiểu có tên (thân generic chỉ thao tác được T qua ràng buộc: mọi đường cấu
+// trúc tới kiểu squirrel đều cần một đối số kiểu khác mang thẳng kiểu đó).
+func (p *phanTich) duyetGeneric() *duyetKieu {
+	if p.dkGeneric == nil {
+		p.dkGeneric = moiDuyetKieu(laNamedSquirrel, func(*types.Named) bool { return false })
+	}
+	return p.dkGeneric
+}
+
+// duyetRangBuoc: tìm kiểu squirrel trong ràng buộc của tham số kiểu — mở
+// interface có tên (ràng buộc ghép từ interface khác) của package có squirrel
+// trong bao đóng import.
+func (p *phanTich) duyetRangBuoc() *duyetKieu {
+	if p.dkRangBuoc == nil {
+		p.dkRangBuoc = moiDuyetKieu(laNamedSquirrel, func(n *types.Named) bool {
+			_, iface := n.Underlying().(*types.Interface)
+			return iface && p.coSquirrel(n.Obj().Pkg())
+		})
+	}
+	return p.dkRangBuoc
+}
+
+// duyetNhungNgoai: tìm struct khai ngoài phần được xét nhúng kiểu squirrel —
+// mở kiểu nền của kiểu có tên khai ngoài phần được xét (không phải squirrel)
+// mà package có squirrel trong bao đóng import.
+func (p *phanTich) duyetNhungNgoai() *duyetKieu {
+	if p.dkNhungNgoai == nil {
+		p.dkNhungNgoai = moiDuyetKieu(func(t types.Type) bool {
+			st, ok := t.(*types.Struct)
+			if !ok {
+				return false
+			}
+			for f := range st.Fields() {
+				if f.Embedded() && laKieuSquirrel(f.Type()) && !p.laPkgXet(f.Pkg()) &&
+					(f.Pkg() == nil || !duoi(f.Pkg().Path(), importSquirrel)) {
+					return true
+				}
+			}
+			return false
+		}, func(n *types.Named) bool {
+			pk := n.Obj().Pkg()
+			return pk != nil && !duoi(pk.Path(), importSquirrel) && !p.laPkgXet(pk) && p.coSquirrel(pk)
+		})
+	}
+	return p.dkNhungNgoai
+}
+
+// duyetKieu tìm trong đồ thị kiểu một nút thoả thay: từ t đi qua alias (đã
+// mở), con trỏ, slice, mảng, map, chan, field của struct, chữ ký hàm, method
+// và phần nhúng của interface, số hạng union, đối số kiểu của kiểu có tên — và
+// kiểu nền của kiểu có tên khi mo cho phép. Tham số kiểu không mở. Kết quả nhớ
+// theo nút; "không thấy" có cắt vòng giữa chừng (kiểu đệ quy) thì không nhớ,
+// như chuaSinkQuaThamChieu.
+type duyetKieu struct {
+	thay func(t types.Type) bool
+	mo   func(n *types.Named) bool
+	nho  map[types.Type]types.Type // nút → nút thoả thay tìm được (nil: không có)
+	dang map[types.Type]bool       // đường đi hiện tại
+}
+
+func moiDuyetKieu(thay func(types.Type) bool, mo func(*types.Named) bool) *duyetKieu {
+	return &duyetKieu{thay: thay, mo: mo, nho: map[types.Type]types.Type{}, dang: map[types.Type]bool{}}
+}
+
+// tim: nút thoả thay đầu tiên trong t, nil nếu không có.
+func (d *duyetKieu) tim(t types.Type) types.Type {
+	kq, _ := d.di(t)
+	return kq
+}
+
+func (d *duyetKieu) di(t types.Type) (types.Type, bool) {
+	if t == nil {
+		return nil, false
+	}
+	t = types.Unalias(t)
+	if kq, co := d.nho[t]; co {
+		return kq, false
+	}
+	if d.dang[t] {
+		return nil, true
+	}
+	if d.thay(t) {
+		d.nho[t] = t
+		return t, false
+	}
+	var con []types.Type
+	switch u := t.(type) {
+	case *types.Named:
+		con = slices.Collect(u.TypeArgs().Types())
+		if d.mo(u) {
+			con = append(con, u.Underlying())
+		}
+	case *types.Pointer:
+		con = []types.Type{u.Elem()}
+	case *types.Slice:
+		con = []types.Type{u.Elem()}
+	case *types.Array:
+		con = []types.Type{u.Elem()}
+	case *types.Chan:
+		con = []types.Type{u.Elem()}
+	case *types.Map:
+		con = []types.Type{u.Key(), u.Elem()}
+	case *types.Struct:
+		for f := range u.Fields() {
+			con = append(con, f.Type())
+		}
+	case *types.Signature:
+		for v := range u.Params().Variables() {
+			con = append(con, v.Type())
+		}
+		for v := range u.Results().Variables() {
+			con = append(con, v.Type())
+		}
+	case *types.Tuple:
+		for v := range u.Variables() {
+			con = append(con, v.Type())
+		}
+	case *types.Interface:
+		con = slices.Collect(u.EmbeddedTypes())
+		for m := range u.ExplicitMethods() {
+			con = append(con, m.Type())
+		}
+	case *types.Union:
+		for tm := range u.Terms() {
+			con = append(con, tm.Type())
+		}
+	}
+	d.dang[t] = true
+	cat := false
+	for _, c := range con {
+		kq, c2 := d.di(c)
+		if kq != nil {
+			delete(d.dang, t)
+			d.nho[t] = kq
+			return kq, false
+		}
+		cat = cat || c2
+	}
+	delete(d.dang, t)
+	if !cat {
+		d.nho[t] = nil
+	}
+	return nil, cat
 }
 
 // ---- ghi chữ SQL ngoài tầm luật (cam) ----
@@ -1076,12 +1426,16 @@ type phanTich struct {
 	kieuSink  *[]*types.Named            // kiểu sink trong bao đóng import (kieuSinkCua)
 	chuaSink  map[khoaChuaSink]bool      // cache của chuaSinkQuaThamChieu
 	daGap     map[types.Object]ketQuaGap // cache của phép gập hằng (giaTriHang)
+	coSq      map[*types.Package]bool    // cache của coSquirrel
+	// Bộ duyệt kiểu (lười): đối số kiểu (duyetGeneric), ràng buộc
+	// (duyetRangBuoc), struct nhúng squirrel khai ngoài (duyetNhungNgoai).
+	dkGeneric, dkRangBuoc, dkNhungNgoai *duyetKieu
 }
 
 func moiPhanTich(fset *token.FileSet, module string, files map[string]*ast.File, info *types.Info) *phanTich {
 	p := &phanTich{fset: fset, info: info, module: module, pgPath: module + "/internal/platform/pg",
 		nguonBien: map[*types.Var][]nguon{}, traVe: map[*types.Func][]ast.Expr{}, chuaSink: map[khoaChuaSink]bool{},
-		daGap: map[types.Object]ketQuaGap{}}
+		daGap: map[types.Object]ketQuaGap{}, coSq: map[*types.Package]bool{}}
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
 		laDong := path.Base(rel) == fileDynamic
 		for _, d := range files[rel].Decls {
@@ -1807,9 +2161,10 @@ func (p *phanTich) choLoiGoiSquirrel(call *ast.CallExpr) []ChoSQL {
 // variadic args (Where, Expr, Suffix…), values (InsertBuilder.Values), rest
 // (Join, LeftJoin, RightJoin, InnerJoin, CrossJoin, Having), dest (Scan).
 // Giá trị bind là Sqlizer thì squirrel chèn nguyên văn chữ SQL của nó
-// (expr.go:62, update.go:85, insert.go:128) — an toàn chỉ vì mọi Sqlizer đều
-// do squirrel dựng: kiểu tự cài bị LoaiTuCai chặn, map squirrel ở vị trí bind
-// cũng phải sạch (chỗ dùng giá trị map squirrel).
+// (expr.go:62, update.go:85, insert.go:128) — an toàn chỉ vì mọi Sqlizer là
+// giá trị kiểu của squirrel dùng trực tiếp: kiểu tự cài bị LoaiTuCai chặn,
+// struct nhúng kiểu squirrel và generic mang kiểu squirrel bị cam, map
+// squirrel ở vị trí bind cũng phải sạch (chỗ dùng giá trị map squirrel).
 func laThamSoBind(ten string, duoiVariadic bool) bool {
 	return ten == "value" || duoiVariadic && (ten == "args" || ten == "values" || ten == "rest" || ten == "dest")
 }
@@ -1826,7 +2181,8 @@ func laThamSoBind(ten string, duoiVariadic bool) bool {
 //     hay con trỏ tới nó ⇒ qua: giá trị đó do squirrel dựng (chỗ dùng squirrel
 //     ngoài store_dynamic.go đỏ, kiểu tự cài Sqlizer/PlaceholderFormat đỏ),
 //     chữ đầu vào đã được xét ở chỗ dựng. Riêng interface sq.Sqlizer cũng qua
-//     nhờ đúng hai luật đó (ruling Task 2);
+//     nhờ các luật đó cùng hai luật cam: không struct nhúng kiểu squirrel,
+//     không generic mang kiểu squirrel (ruling Task 2, lượt vá hẹp);
 //   - kiểu cơ bản khác string (số, bool, nil): squirrel không in ra chữ SQL
 //     (part.ToSql: lỗi "expected string or Sqlizer") ⇒ qua;
 //   - còn lại (any/interface{}, interface tự khai, struct tự viết, kiểu có tên
@@ -3061,6 +3417,17 @@ func Delete(from string) DeleteBuilder { return DeleteBuilder{} }
 
 func (b DeleteBuilder) From(from string) DeleteBuilder { return b }
 `},
+	// Package dưới cây test/ của module: L6-sql không xét file của nó
+	// (laFileXetSQL), nên kiểu struct nhúng squirrel khai ở đây chỉ bị bắt ở
+	// chỗ file được xét dùng tới (xetNhungNgoai).
+	{"m/test/hotro", `package hotro
+
+import sq "github.com/Masterminds/squirrel"
+
+type Loc struct{ sq.Eq }
+
+func Tao() struct{ sq.Eq } { return struct{ sq.Eq }{} }
+`},
 }
 
 // factsTrongBoNho type-check nguon (rel → mã nguồn; mọi file cùng package
@@ -3097,6 +3464,7 @@ func factsTrongBoNho(t *testing.T, nguon map[string]string) map[string]File {
 		Uses:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 		Defs:       map[*ast.Ident]types.Object{},
+		Instances:  map[*ast.Ident]types.Instance{},
 	}
 	return choSQLCuaPkg(fset, "m", kiem("m/internal/x", nguon, info), info)
 }
@@ -3364,8 +3732,9 @@ func dung(ctx context.Context, d db, c string, m map[string]any) {
 }
 
 // TestVanPham_KieuTuCaiVaViTriChu khoá hai nửa của cùng một bảo đảm: mọi
-// Sqlizer và PlaceholderFormat đều do squirrel dựng (review cuối 1c.1: C2=C6,
-// ruling Task 2).
+// Sqlizer và PlaceholderFormat là giá trị kiểu của squirrel, dùng trực tiếp
+// (review cuối 1c.1: C2=C6, ruling Task 2; nhúng và generic:
+// TestVanPham_NhungKieuSquirrel, TestVanPham_GenericKieuSquirrel).
 //   - Kiểu khai trong file xét SQL (package-level, cục bộ, generic, nhúng) mà
 //     tập method có ToSql() (string, []interface{}, error) hay
 //     ReplacePlaceholders(string) (string, error) KHÔNG đến từ squirrel, hay
@@ -3400,17 +3769,18 @@ type chung[T any] struct{ x T } // muốn: tu-cai/khac
 
 func (c *chung[T]) ToSql() (string, []interface{}, error) { return "", nil, nil }
 
-type boc struct{ sq.SelectBuilder }
+// Nhúng kiểu của squirrel (builder, interface, map, con trỏ, lồng qua kiểu
+// của package): method đến từ squirrel nên không phải tự cài — nhưng bọc giá
+// trị squirrel bằng nhúng là cam (TestVanPham_NhungKieuSquirrel).
+type boc struct{ sq.SelectBuilder } // muốn: cam/khac
 
-type bocIface struct{ sq.Sqlizer }
+type bocIface struct{ sq.Sqlizer } // muốn: cam/khac
 
-// Nhúng map squirrel: ToSql thăng cấp từ squirrel nhưng khoá (chữ SQL in
-// nguyên văn) ghi được qua field nhúng mà luật không thấy (json.Unmarshal).
-type nhungEq struct{ sq.Eq } // muốn: tu-cai/khac
+type nhungEq struct{ sq.Eq } // muốn: cam/khac
 
-type nhungConTro struct{ *sq.NotEq } // muốn: tu-cai/khac
+type nhungConTro struct{ *sq.NotEq } // muốn: cam/khac
 
-type nhungSau struct{ nhungEq } // muốn: tu-cai/khac
+type nhungSau struct{ nhungEq } // muốn: cam/khac
 
 type khacChuKy struct{}
 
@@ -3465,6 +3835,226 @@ type bocTen struct{ pgx.NamedArgs }
 `,
 	}
 	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
+// TestVanPham_NhungKieuSquirrel (lượt vá hẹp sau re-review, R2 = N3/N3b/N3c):
+// squirrel chỉ được dùng TRỰC TIẾP, không bọc bằng nhúng. Mọi kiểu struct —
+// có tên hay ẩn danh, ở bất kỳ đâu: khai biến, field, tham số, literal, đối
+// số kiểu — có field NHÚNG mà kiểu, sau alias và con trỏ, là kiểu của
+// squirrel (hay, lồng, là kiểu struct của phần được xét có field nhúng như
+// vậy) ⇒ cam, ở mọi file. struct{ sq.Eq } là Sqlizer mà khoá ghi được qua
+// field nhúng ngoài tầm luật (json.Unmarshal), rồi squirrel in khoá nguyên văn
+// — ở vị trí chữ (Where(q)) lẫn vị trí bind (sq.Expr("…?", loc)). Kiểu struct
+// khai NGOÀI phần được xét (cây test/, thư viện ngoài) mà nhúng squirrel: đỏ ở
+// chỗ đầu tiên file dùng tới nó. Nhúng kiểu khác (kiểu của module,
+// pgx.NamedArgs) thì xanh.
+func TestVanPham_NhungKieuSquirrel(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/store_dynamic.go": `package x
+
+import (
+	"context"
+	"encoding/json"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/jackc/pgx/v5"
+)
+
+// Alias khai ở store_dynamic.go: file khác nhúng được kiểu squirrel mà không
+// import squirrel (N3c).
+type LocEq = sq.Eq
+
+type bocBuilder struct{ sq.SelectBuilder } // muốn: cam/khac
+
+type bocIface struct{ sq.Sqlizer } // muốn: cam/khac
+
+type nhungConTro struct{ *sq.NotEq } // muốn: cam/khac
+
+type nhungAlias struct{ LocEq } // muốn: cam/khac
+
+type longTen struct{ nhungAlias } // muốn: cam/khac
+
+type thuong struct{ Ten string }
+
+type nhungThuong struct {
+	thuong
+	pgx.NamedArgs
+}
+
+func chayLoc(ctx context.Context, q sq.Sqlizer) {
+	_ = ctx
+	_ = sq.Select("1").Where(q) // muốn: squirrel/hang
+}
+
+// N3 (vị trí chữ) và N3b (vị trí bind): struct ẩn danh nhúng sq.Eq.
+func N3(body []byte) sq.SelectBuilder {
+	var loc struct{ sq.Eq } // muốn: cam/khac
+	_ = json.Unmarshal(body, &loc)
+	var q sq.Sqlizer = loc
+	return sq.Select("1").Where(q).Where(sq.Expr("TRUE AND ?", loc)) // muốn: squirrel/hang squirrel/hang
+}
+
+// Ở mọi chỗ viết kiểu: tham số (struct lồng trong field), map, literal.
+func Moi(xs []struct{ X struct{ sq.And } }) { // muốn: cam/khac
+	_ = xs
+	_ = map[string]struct{ *sq.NotEq }{} // muốn: cam/khac
+	_ = []any{struct{ sq.Sqlizer }{}} // muốn: cam/khac
+	_ = nhungThuong{}
+}
+`,
+		"internal/x/service.go": `package x
+
+import (
+	"context"
+	"encoding/json"
+
+	"m/test/hotro"
+)
+
+type hopLe struct{ nhungThuong }
+
+// N3c: file không import squirrel nhúng qua alias LocEq.
+func N3c(ctx context.Context, body []byte) {
+	var loc struct{ LocEq } // muốn: cam/khac
+	_ = json.Unmarshal(body, &loc)
+	chayLoc(ctx, loc)
+	var l longTen
+	chayLoc(ctx, l)
+	_ = hopLe{}
+}
+
+type bocLai struct{ bocBuilder } // muốn: cam/khac
+
+// Kiểu khai ngoài phần được xét (cây test/): đỏ ở chỗ đầu tiên file dùng.
+func Ngoai() {
+	var l hotro.Loc // muốn: cam/khac
+	_ = l
+	x := hotro.Tao() // muốn: cam/khac
+	_ = x
+	_ = hotro.Loc{}
+}
+`,
+		// Nhúng một kiểu ngoài mà kiểu đó nhúng squirrel (một lần mỗi file).
+		"internal/x/boc.go": `package x
+
+import "m/test/hotro"
+
+type bocNgoai struct{ hotro.Loc } // muốn: cam/khac
+
+var _ = bocNgoai{}
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
+// TestVanPham_GenericKieuSquirrel (lượt vá hẹp sau re-review, R1 + R3 = N2):
+// thân hàm/kiểu generic thao tác tham số kiểu T như chính kiểu squirrel mà nó
+// được khởi tạo — T(m) từ map thường, t[k] = v, trả về Sqlizer — trong khi
+// luật chỉ thấy kiểu tĩnh T. Nên:
+//   - mọi lời khởi tạo generic (Info.Instances; tường minh hay suy kiểu; generic
+//     khai ở file hay package khác) có đối số kiểu là hay CHỨA — qua con trỏ,
+//     slice, mảng, map, chan, field, chữ ký hàm, method interface, đối số kiểu —
+//     kiểu squirrel ⇒ cam, ở mọi file (kể cả alias: doi[eqAlias] ở file ngoài);
+//   - mọi tham số kiểu khai trong file có ràng buộc NHẮC kiểu squirrel (nhúng
+//     sq.Sqlizer, ~sq.Eq, union, method, interface có tên nhắc squirrel) ⇒ cam.
+//
+// Generic với kiểu thường thì xanh.
+func TestVanPham_GenericKieuSquirrel(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/store_dynamic.go": `package x
+
+import (
+	"context"
+	"maps"
+
+	sq "github.com/Masterminds/squirrel"
+)
+
+type sqlz = sq.Sqlizer
+
+type eqAlias = sq.Eq
+
+// R1: T(m) qua tham số kiểu mà ràng buộc nhúng sq.Sqlizer.
+func thanh[T interface { // muốn: cam/khac
+	~map[string]interface{}
+	sq.Sqlizer
+}](m map[string]interface{}) sq.Sqlizer {
+	return T(m)
+}
+
+// R1, biến thể: ràng buộc không nhắc squirrel — chỉ chỗ khởi tạo đỏ.
+func thanhAny[T ~map[string]interface{}](m map[string]interface{}) sq.Sqlizer {
+	return any(T(m)).(sq.Sqlizer)
+}
+
+// R3: ghi khoá qua tham số kiểu.
+func locTheo[T interface{ ~map[string]any; sq.Sqlizer }](khoa string) sq.Sqlizer { t := T{}; t[khoa] = 1; return t } // muốn: cam/khac
+
+func uni[T ~[]int | sq.Eq](t T) T { return t } // muốn: cam/khac
+
+type whereer interface {
+	Where(pred interface{}, args ...interface{}) sq.SelectBuilder
+}
+
+func quaTen[T whereer](t T) T { return t } // muốn: cam/khac
+
+type hop[T interface{ sq.Sqlizer }] struct{ v T } // muốn: cam/khac
+
+func dau[T any](xs []T) T { return xs[0] }
+
+type cap2[K comparable, V any] struct {
+	k K
+	v V
+}
+
+func chayZ(ctx context.Context, z sqlz) {
+	_ = ctx
+	_ = sq.Select("1").Where(z) // muốn: squirrel/hang
+}
+
+func G(x string, m map[string]any) sq.SelectBuilder {
+	mm := map[string]interface{}{x: 1}
+	b := sq.Select("1") // muốn: squirrel/hang
+	b = b.Where(thanh[sq.NotEq](mm)) // muốn: cam/khac
+	b = b.Where(thanhAny[sq.Eq](mm)) // muốn: cam/khac
+	b = b.Where(thanhAny[eqAlias](mm)) // muốn: cam/khac
+	b = b.Where(locTheo[sq.Eq](x)) // muốn: cam/khac
+	_ = dau([]*sq.Eq{}) // muốn: cam/khac
+	_ = dau([][]sq.Sqlizer{}) // muốn: cam/khac
+	_ = dau([]map[string]sq.And{}) // muốn: cam/khac
+	_ = dau([]func(sq.Eq){}) // muốn: cam/khac
+	_ = dau([]chan sq.Sqlizer{}) // muốn: cam/khac
+	_ = dau([]struct{ E sq.Eq }{}) // muốn: cam/khac
+	_ = dau([]interface{ M() sq.Sqlizer }{}) // muốn: cam/khac
+	_ = dau([]cap2[string, sq.Sqlizer]{}) // muốn: cam/khac cam/khac
+	var h hop[sqlz] // muốn: cam/khac
+	_ = h
+	_ = dau([]string{x})
+	_ = dau([]cap2[string, int]{})
+	e := sq.Eq{}
+	maps.Copy(e, m) // muốn: squirrel/khac cam/khac
+	return b
+}
+`,
+		"internal/x/service.go": `package x
+
+import "context"
+
+func doi[T ~map[string]interface{}](m map[string]interface{}) any { return T(m) }
+
+// R1, biến thể file ngoài: alias của store_dynamic.go làm đối số kiểu.
+func Ngoai(ctx context.Context, x string) {
+	chayZ(ctx, doi[eqAlias](map[string]interface{}{x: 1}).(sqlz)) // muốn: cam/khac
+	_ = doi[map[string]interface{}](nil)
+}
+`,
+	}
+	facts := factsTrongBoNho(t, nguon)
+	kiemMuon(t, nguon, facts)
+	// Chốt "không xanh rỗng" của luật khởi tạo generic đếm mọi Info.Instances.
+	if got := facts["internal/x/service.go"].SoKhoiTaoGeneric; got != 2 {
+		t.Errorf("SoKhoiTaoGeneric của service.go = %d, muốn 2 (doi[eqAlias], doi[map…])", got)
+	}
 }
 
 // TestVanPham_CamConcatExpr (phá luật sau đợt sửa review cuối 1c.1, góc 2):
@@ -3544,7 +4134,7 @@ func G(c string, e sq.Eq, g giu, m map[string]any) {
 	e2[c] = 2 // muốn: squirrel/khac
 	b = b.Where(e2) // muốn: squirrel/vanpham
 	e3 := sq.Eq{}
-	maps.Copy(e3, m) // muốn: squirrel/khac
+	maps.Copy(e3, m) // muốn: squirrel/khac cam/khac
 	b = b.Where(e3) // muốn: squirrel/vanpham
 	var e4 sq.Eq = m
 	b = b.Where(e4) // muốn: squirrel/khac
@@ -3596,7 +4186,7 @@ import "maps"
 
 func H(m map[string]any) {
 	e := taoEq()
-	maps.Copy(e, m) // muốn: dung-squirrel/khac
+	maps.Copy(e, m) // muốn: dung-squirrel/khac cam/khac
 	e[m["x"].(string)] = 1 // muốn: dung-squirrel/khac
 	chayEq(e) // muốn: dung-squirrel/khac
 	_ = len(e)
@@ -4135,7 +4725,7 @@ func S(ctx context.Context, c *pgx.Conn, bt *pgx.Batch, k khongKhop, x string) {
 	f := bt.Queue // muốn: sink/khac
 	_ = f
 	b := cauGoc()
-	b = them(b, x)
+	b = them(b, x) // muốn: cam/khac
 	_ = b
 }
 `,
@@ -5102,7 +5692,7 @@ type locMap struct{ eq sq.Eq }
 
 func cauTheoMap(e sq.Eq, l locMap, m map[string]any) sq.SelectBuilder {
 	eq := sq.Eq{cot("rating"): 5}
-	maps.Copy(eq, m) // ĐỎ(L6-sql)
+	maps.Copy(eq, m) // ĐỎ(L6-sql×2) map squirrel lọt ra hàm ngoài; khởi tạo generic maps.Copy[squirrel.Eq, …]
 	return sq.Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).
 		Where(e). // ĐỎ(L6-sql)
 		Where(l.eq). // ĐỎ(L6-sql)
@@ -5350,7 +5940,7 @@ func them[B interface{ Where(interface{}, ...interface{}) B }](b B, x string) B 
 }
 
 func (s *storeDong) loGeneric(ctx context.Context, x string) error {
-	return s.chay(ctx, them(cauDanhSach(truyVan{}, sortAllowlist["recent"]), "1=1 OR "+x))
+	return s.chay(ctx, them(cauDanhSach(truyVan{}, sortAllowlist["recent"]), "1=1 OR "+x)) // ĐỎ(L6-sql) khởi tạo them[squirrel.SelectBuilder]
 }
 
 func (s *storeDong) xoaTheoTen(ctx context.Context, ten string) error {
@@ -5533,13 +6123,13 @@ func locConTro(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
 // b5, b7: hàm generic của slices.
 func locInsert(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
 	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
-	loc = slices.Insert(loc, 0, any(tv.productID))
+	loc = slices.Insert(loc, 0, any(tv.productID)) // ĐỎ(L6-sql) khởi tạo slices.Insert[squirrel.concatExpr, …]
 	return b.Where(loc)
 }
 
 func locReplace(b sq.SelectBuilder, tv truyVan) sq.SelectBuilder {
 	loc := sq.ConcatExpr("TRUE") // ĐỎ(L6-sql)
-	loc = slices.Replace(loc, 0, 1, any(tv.productID))
+	loc = slices.Replace(loc, 0, 1, any(tv.productID)) // ĐỎ(L6-sql) khởi tạo slices.Replace[squirrel.concatExpr, …]
 	return b.Where(loc)
 }
 
@@ -6078,13 +6668,13 @@ func (s *storeDong) docSP(ctx context.Context, id string) error {
 
 // TestNapRepo_PhanLotReReviewTrenDia tái hiện trên squirrel và pgx THẬT từng
 // phần lọt mà hai re-review tìm ra sau đợt sửa cuối 1c.1 (trên bản sao 7d4e55d,
-// .superpowers/sdd/2026-09-22-sp1c1-reviews/residual-findings.md; mã đột biến
-// nguyên văn, chỉ đổi tên hàm cho khỏi trùng khi gộp) — lúc đó test/arch XANH,
-// nay mỗi dòng mang `// ĐỎ(…)` đỏ đúng luật, đúng số vi phạm —, cùng các lệch
-// từ vựng khác mà lượt vá hẹp tìm thấy khi rà tachToken theo scan.l của
-// Postgres 16, và đối chứng phải xanh (\f/\v/\r ở chỗ vô hại). Ở đây: R4–R6
-// (so-huu-dong). Mỗi nhóm một module tạm: so-huu-dong báo lần ĐỌC một bảng ở
-// dòng đọc đầu tiên của file.
+// .superpowers/sdd/2026-09-22-sp1c1-reviews/residual-findings.md R1–R6; mã
+// đột biến nguyên văn, chỉ đổi tên hàm cho khỏi trùng khi gộp) — lúc đó
+// test/arch XANH, nay mỗi dòng mang `// ĐỎ(…)` đỏ đúng luật, đúng số vi phạm —,
+// cùng các lệch từ vựng khác mà lượt vá hẹp tìm thấy khi rà tachToken theo
+// scan.l của Postgres 16, và đối chứng phải xanh (nhúng kiểu không phải
+// squirrel, generic với kiểu thường, \f/\v/\r ở chỗ vô hại). Mỗi nhóm một
+// module tạm: so-huu-dong báo lần ĐỌC một bảng ở dòng đọc đầu tiên của file.
 func TestNapRepo_PhanLotReReviewTrenDia(t *testing.T) {
 	t.Parallel()
 	coSan := map[string]string{
@@ -6096,6 +6686,185 @@ func TestNapRepo_PhanLotReReviewTrenDia(t *testing.T) {
 		maps.Copy(ra, them)
 		return ra
 	}
+	// R1, R2 (N3, N3b, N3c), R3: Sqlizer mà squirrel không dựng trực tiếp —
+	// struct nhúng kiểu squirrel, tham số kiểu khởi tạo bằng kiểu squirrel.
+	t.Run("nhungVaGeneric", func(t *testing.T) {
+		t.Parallel()
+		dong := thay(t, nguonReviewDongThat, "import (\n\t\"context\"\n", "import (\n\t\"context\"\n\t\"encoding/json\"\n")
+		kichBanTrenDia(t, voi(map[string]string{
+			"internal/catalog/review/store_dynamic.go": dong + `
+// R2 / N3: struct ẩn danh nhúng sq.Eq, khoá từ json.Unmarshal; Sqlizer vào
+// Where. squirrel v1.5.4 in khoá nguyên văn: {"Eq":{"1=1) OR (SELECT
+// pg_sleep(5)) IS NULL OR (1":1}} ⇒ WHERE 1=1) OR (SELECT pg_sleep(5)) ….
+func (s *storeDong) n3(ctx context.Context, tv truyVan) error {
+	var loc struct{ sq.Eq } // ĐỎ(L6-sql)
+	json.Unmarshal([]byte(tv.productID), &loc)
+	var q sq.Sqlizer = loc
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(q).ToSql()
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// Đối chứng của reviewer, đỏ từ trước: sq.Expr(tv.productID) cùng chỗ.
+func (s *storeDong) n3DoiChung(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(sq.Expr(tv.productID)).ToSql() // ĐỎ(L6-sql)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// N3b: cùng struct ở vị trí bind — squirrel nở Sqlizer ở bind (WHERE TRUE AND
+// 1=1) OR (SELECT pg_sleep(5)) …).
+func (s *storeDong) n3b(ctx context.Context, tv truyVan) error {
+	var loc struct{ sq.Eq } // ĐỎ(L6-sql)
+	json.Unmarshal([]byte(tv.productID), &loc)
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(sq.Expr("TRUE AND ?", loc)).ToSql()
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// N3c: alias khai ở đây; zz_loc.go (không import squirrel) nhúng qua alias.
+type LocEq = sq.Eq
+
+func (s *storeDong) chayLoc(ctx context.Context, q sq.Sqlizer) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(q).ToSql()
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// R1: T(m) qua tham số kiểu khởi tạo bằng sq.Lt, trả interface — squirrel
+// v1.5.4 ra ‵… WHERE 1=1) OR (true < $1‵.
+func thanh[T interface{ ~map[string]interface{}; sq.Sqlizer }](m map[string]interface{}) sq.Sqlizer { return T(m) } // ĐỎ(L6-sql)
+
+func (s *storeDong) r1(ctx context.Context, x string) error {
+	m := map[string]interface{}{x: 1}
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(thanh[sq.Lt](m)).ToSql() // ĐỎ(L6-sql)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// R1, biến thể any(T(m)).(sq.Sqlizer) với sq.Eq: ràng buộc không nhắc
+// squirrel, chỉ chỗ khởi tạo đỏ.
+func thanhAny[T ~map[string]interface{}](m map[string]interface{}) sq.Sqlizer { return any(T(m)).(sq.Sqlizer) }
+
+func (s *storeDong) r1Any(ctx context.Context, x string) error {
+	m := map[string]interface{}{x: 1}
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(thanhAny[sq.Eq](m)).ToSql() // ĐỎ(L6-sql)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// R1, đối chứng của reviewer, đỏ từ trước: trả thẳng T — map squirrel không
+// sạch ở Where; nay thêm vi phạm ở chỗ khởi tạo.
+func thanhT[T ~map[string]interface{}](m map[string]interface{}) T { return T(m) }
+
+func (s *storeDong) r1T(ctx context.Context, x string) error {
+	m := map[string]interface{}{x: 1}
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(thanhT[sq.Eq](m)).ToSql() // ĐỎ(L6-sql×2)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// R1, biến thể file ngoài: alias ở đây, doi[eqAlias] ở zz_ngoai.go.
+type sqlz = sq.Sqlizer
+type eqAlias = sq.Eq
+
+func (s *storeDong) chayZ(ctx context.Context, z sqlz) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(z).ToSql()
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// R3 / N2: ghi khoá qua tham số kiểu khởi tạo bằng sq.Eq, trả sq.Sqlizer —
+// locTheo[sq.Eq]("1=1 OR id") ra ‵WHERE 1=1 OR id = ?‵.
+func locTheo[T interface{ ~map[string]any; sq.Sqlizer }](khoa string) sq.Sqlizer { t := T{}; t[khoa] = 1; return t } // ĐỎ(L6-sql)
+
+func (s *storeDong) r3(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(locTheo[sq.Eq](tv.productID)).ToSql() // ĐỎ(L6-sql)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// Đối chứng (xanh): nhúng kiểu không phải của squirrel (kiểu của module, của
+// thư viện ngoài), generic với kiểu thường.
+type dongMoc struct {
+	dongReview
+	time.Time
+}
+
+func dau[T any](xs []T) T { return xs[0] }
+
+func (s *storeDong) xanh(ctx context.Context, tv truyVan) error {
+	var d struct{ dongMoc }
+	d.ID = uuid.UUID{}
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).
+		Where(sq.Expr(cot("product_id")+" = ?::text::uuid", dau([]string{tv.productID}))).ToSql()
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+`,
+			"internal/catalog/review/zz_loc.go": `package review
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// N3c: file không import squirrel nhúng sq.Eq qua alias LocEq.
+func (s *storeDong) nhanLoc(ctx context.Context, body []byte) error {
+	var loc struct{ LocEq } // ĐỎ(L6-sql)
+	json.Unmarshal(body, &loc)
+	return s.chayLoc(ctx, loc)
+}
+`,
+			"internal/catalog/review/zz_ngoai.go": `package review
+
+import "context"
+
+func doi[T ~map[string]interface{}](m map[string]interface{}) any { return T(m) }
+
+// R1, biến thể file ngoài: alias của store_dynamic.go làm đối số kiểu.
+func (s *storeDong) ngoai(ctx context.Context, x string) error {
+	return s.chayZ(ctx, doi[eqAlias](map[string]interface{}{x: 1}).(sqlz)) // ĐỎ(L6-sql)
+}
+
+// Đối chứng (xanh): cùng generic, đối số kiểu thường.
+func (s *storeDong) ngoaiXanh() map[string]interface{} {
+	m, _ := doi[map[string]interface{}](nil).(map[string]interface{})
+	return m
+}
+`,
+		}))
+	})
 	// R4: \f giữa schema và dấu chấm — Postgres coi \f là khoảng trắng.
 	t.Run("lexerF", func(t *testing.T) {
 		t.Parallel()
