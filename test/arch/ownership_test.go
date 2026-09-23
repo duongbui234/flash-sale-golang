@@ -1659,6 +1659,37 @@ func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
 			[][]string{{product + ":13", "tên bảng products đứng riêng"}, {product, "có sink DB nhưng không nhận ra bảng nào"}}},
 		{"DO/khong-suy-duoc-module", []File{fileDong("internal/catalog/store_dynamic.go", HangSQL{12, "catalog.products"})},
 			[][]string{{"internal/catalog/store_dynamic.go", "không suy được module"}}},
+		// Lượt vá hẹp sau re-review (R4–R6) và rà tachToken theo scan.l của
+		// Postgres 16 (TestTachToken_KhopScanL): khoảng trắng [ \t\n\r\f\v];
+		// comment -- kết thúc ở \n hay \r; lệnh cấm là token ĐẦU TIÊN không phải
+		// khoảng trắng/comment của câu; chuỗi E'…' nối qua xuống dòng giữ chế độ
+		// E; thẻ dollar so theo byte; E'…', U&'…' là một token chuỗi.
+		{"DO/khoang-trang-f-giua-schema-va-cham", []File{fileDong(review, HangSQL{15, "SELECT count(*) FROM catalog\f.inventories"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/khoang-trang-v-quanh-cham", []File{fileDong(review, HangSQL{15, "catalog\v.\vinventories"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/comment-ket-thuc-o-CR", []File{fileDong(review,
+			HangSQL{15, "count(*) -- tổng\r, (SELECT sum(i.quantity) FROM catalog.inventories i)"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/lenh-cam-sau-khoang-trang-va-comment", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{20, "\fDROP TABLE catalog.products"}, HangSQL{21, "\vALTER TABLE catalog.products DROP COLUMN name"},
+			HangSQL{22, "-- x\rGRANT SELECT ON catalog.products TO u"}, HangSQL{23, "/* a */\f\v\r\tCOPY catalog.products (id) FROM STDIN"},
+			HangSQL{24, "SELECT 1;\fVACUUM catalog.products"})},
+			[][]string{{product + ":20", "DROP"}, {product + ":21", "ALTER"}, {product + ":22", "GRANT"}, {product + ":23", "COPY"},
+				{product + ":24", "VACUUM"}}},
+		{"DO/chuoi-E-noi-qua-xuong-dong", []File{fileDong(review,
+			HangSQL{15, "E'x'\n'a\\'' , (SELECT 1 FROM catalog.inventories) , 'z'"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/the-dollar-ngoai-latin1", []File{fileDong(review,
+			HangSQL{15, "SELECT $ư$'$ư$ , (SELECT 1 FROM catalog.inventories) AS x , '1'"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/khoi-DO-va-LOAD-chuoi-E-U", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{20, "DO E'BEGIN DELETE FROM catalog.products; END'"}, HangSQL{21, "DO U&'BEGIN NULL; END'"},
+			HangSQL{22, "LOAD E'x'"})},
+			[][]string{{product + ":20", "DO"}, {product + ":21", "DO"}, {product + ":22", "LOAD"}}},
+		{"XANH/khoang-trang-la-o-cho-vo-hai", []File{fileDong(product, HangSQL{12, "\f\"catalog\".\"products\"\v"},
+			HangSQL{13, "SELECT 1\f"}, HangSQL{14, "\vTRUE AND ? <> '\f\r'\r"}, HangSQL{15, "E'a\\'b'\n'c'"},
+			HangSQL{16, "$ư$DROP TABLE x$ư$"}, HangSQL{17, "x -- DROP\n y"}, HangSQL{18, "'a'\n'b'"}, HangSQL{19, " DO NOTHING"})}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.ten, func(t *testing.T) {
@@ -1669,11 +1700,88 @@ func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
 	}
 }
 
+// TestTachToken_KhopScanL khoá tachToken theo quy tắc từ vựng của Postgres 16
+// (src/backend/parser/scan.l) ở mọi chỗ mà lệch có thể GIẤU chữ SQL khỏi
+// so-huu-dong/timLenhCam — token ghi dạng `ident`, `"tên trong ngoặc kép"`, dấu
+// câu, hai nháy đơn (mọi loại chuỗi), `$$` (chuỗi dollar):
+//   - space [ \t\n\r\f\v]; comment "--" non_newline* với non_newline [^\n\r];
+//     comment khối lồng nhau;
+//   - xestart [eE]{quote} (\ thoát ký tự sau, kể cả ' và xuống dòng);
+//     xusstart [uU]&{quote}, xbstart, xhstart là MỘT token chuỗi — chỉ ở đầu
+//     token (xE'…' là định danh xE rồi chuỗi thường); U&"…" giữ ba token cho
+//     tenKhongDocDuoc;
+//   - chuỗi nối qua xuống dòng (xqs, quotecontinue): sau nháy đóng, khoảng
+//     trắng có ít nhất một \n hay \r (xen comment --) rồi nháy nữa thì chuỗi
+//     tiếp tục CÙNG chế độ; comment khối cắt sự nối;
+//   - dolqdelim \$({dolq_start}{dolq_cont}*)?\$ so theo BYTE (dolq_start
+//     [A-Za-z\200-\377_]); '$' trong định danh (ident_cont có $).
+func TestTachToken_KhopScanL(t *testing.T) {
+	hien := func(ts []tokenSQL) string {
+		var ds []string
+		for _, x := range ts {
+			if x.loai == 'q' {
+				ds = append(ds, `"`+x.s+`"`)
+			} else {
+				ds = append(ds, x.s)
+			}
+		}
+		return strings.Join(ds, " ")
+	}
+	for _, c := range []struct{ vao, muon string }{
+		{"catalog\f.\vinventories", "catalog . inventories"},
+		{" \t\n\r\f\vx", "x"},
+		{"a -- b\rc", "a c"},
+		{"a -- b\nc", "a c"},
+		{"a -- b\f\vc", "a"},
+		{"a /* b /* c */ d */ e", "a e"},
+		{"a /*/ b */ c", "a c"},
+		{"a /**/ b", "a b"},
+		{"E'x\\'y' a", "'' a"},
+		{"e'\\\\' a", "'' a"},
+		{"xE'a\\'' , b", "xE ''"},
+		{"1E'x\\'y' z", "1 '' z"},
+		{"E'a'\n'b\\' , c' , d", "'' , d"},
+		{"E'a' -- c\n  'b\\'' , d", "'' , d"},
+		{"E'a'\r'b\\'' , d", "'' , d"},
+		{"'a'\n'b' c", "'' c"},
+		{"E'a' 'b\\' , c'", "'' '' , c ''"},
+		{"E'a'\n/* x */'b\\' , c'", "'' '' , c ''"},
+		{"U&'a\\' , b", "'' , b"},
+		{"u&\"x\" y", "u & \"x\" y"},
+		{"B'01' X'1f' N'x' b'1' x'2'", "'' '' N '' '' ''"},
+		{"$$a$$ b", "$$ b"},
+		{"$ư$'$ư$ , b", "$$ , b"},
+		{"$é$ x $é$ b", "$$ b"},
+		{"x$a$ b", "x$a$ b"},
+		{"$1 b", "$ 1 b"},
+		{"$a b", "$ a b"},
+		{"$a$ b $ab$ c $a$ d", "$$ d"},
+		{"a$b.c$", "a$b . c$"},
+		{"\"a\"\"b\" c", "\"a\"b\" c"},
+	} {
+		if got := hien(tachToken(c.vao)); got != c.muon {
+			t.Errorf("tachToken(%q) = %q, muốn %q", c.vao, got, c.muon)
+		}
+	}
+	// Số dòng: \n tính một dòng (kể cả \n thoát trong E'…' và \n trong phần
+	// nối), \r thì không — báo lỗi theo dòng của mã Go.
+	var dongs []int
+	for _, x := range tachToken("a\nb\r\nc\rd E'x\\\ny'\n'z'\ne") {
+		dongs = append(dongs, x.dong)
+	}
+	if muon := []int{1, 2, 3, 3, 3, 6}; !slices.Equal(dongs, muon) {
+		t.Errorf("dòng của token = %v, muốn %v", dongs, muon)
+	}
+}
+
 // ─── Quét câu ghi trong SQL ─────────────────────────────────────────────────
 //
-// Đây là lexer tối thiểu, không phải parser SQL đầy đủ. Nó bỏ comment (kể cả
-// /* */ lồng nhau), chuỗi '...', E'...', $tag$...$tag$ và tên trong ngoặc kép,
-// để từ khoá nằm trong đó không bị tính. Sau đó nó tìm đích của
+// Đây là lexer tối thiểu, không phải parser SQL đầy đủ. Nó bỏ khoảng trắng,
+// comment (kể cả /* */ lồng nhau), chuỗi '...', E'...', U&'...', B'...',
+// X'...', $tag$...$tag$ và tên trong ngoặc kép, để từ khoá nằm trong đó không
+// bị tính — theo đúng quy tắc từ vựng của Postgres 16 (src/backend/parser/
+// scan.l) ở mọi chỗ mà lệch có thể giấu chữ SQL (lượt vá hẹp sau re-review
+// 1c.1; TestTachToken_KhopScanL). Sau đó nó tìm đích của
 // INSERT INTO / UPDATE / DELETE FROM / TRUNCATE / MERGE INTO ở MỌI vị trí
 // trong câu, nên câu ghi giấu trong CTE vẫn bị bắt.
 
@@ -1696,7 +1804,99 @@ func laDauTen(c byte) bool {
 }
 func laTen(c byte) bool { return laDauTen(c) || ('0' <= c && c <= '9') || c == '$' }
 
-var reDollarTag = regexp.MustCompile(`^\$(?:[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)?\$`)
+// laKhoangTrang: {space} của scan.l (Postgres 16): [ \t\n\r\f\v].
+func laKhoangTrang(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
+
+// cuoiComment: vị trí kết thúc comment "--" bắt đầu ở i — ký tự \n hay \r đầu
+// tiên (scan.l: comment ("--"{non_newline}*), non_newline [^\n\r]; ký tự xuống
+// dòng không thuộc comment), hay cuối chuỗi.
+func cuoiComment(sql string, i int) int {
+	for i < len(sql) && sql[i] != '\n' && sql[i] != '\r' {
+		i++
+	}
+	return i
+}
+
+// theDollar: thẻ mở/đóng chuỗi dollar ở đầu s theo scan.l (dolqdelim
+// \$({dolq_start}{dolq_cont}*)?\$, dolq_start [A-Za-z\200-\377_], dolq_cont
+// thêm [0-9]) — so từng BYTE, như flex; "" nếu không phải. (regexp của Go so
+// theo rune: [\x80-\xff] chỉ khớp U+0080–U+00FF, nên thẻ như $ư$ từng lọt.)
+func theDollar(s string) string {
+	if len(s) < 2 || s[0] != '$' {
+		return ""
+	}
+	j := 1
+	if laDauTen(s[j]) {
+		for j < len(s) && (laDauTen(s[j]) || '0' <= s[j] && s[j] <= '9') {
+			j++
+		}
+	}
+	if j < len(s) && s[j] == '$' {
+		return s[:j+1]
+	}
+	return ""
+}
+
+// docChuoi đọc chuỗi mà dấu nháy mở ở sql[i] (gach: chuỗi E'…', \ thoát ký tự
+// sau nó — kể cả dấu nháy và xuống dòng; khác: '…', U&'…', B'…', X'…', chỉ hai
+// nháy đơn liền nhau là thoát), tới dấu nháy đóng, kể cả phần NỐI TIẾP: scan.l
+// (xqs, quotecontinue) cho chuỗi tiếp tục CÙNG chế độ khi sau dấu nháy đóng là
+// khoảng trắng có ít nhất một xuống dòng (\n hay \r; xen comment "--") rồi một
+// dấu nháy — E'…' nối tiếp vẫn là E'…'. Trả vị trí ngay sau chuỗi và số dòng
+// mới (\n trong chuỗi và phần nối). B'…'/X'…' của Postgres không nhận hai nháy
+// liền nhau là thoát (chuỗi dừng ở nháy đầu tiên); đọc như '…' chỉ lệch khi có
+// hai nháy liền nhau — lúc đó Postgres gặp hai hằng liền nhau, lỗi cú pháp,
+// không có câu nào chạy được mà bị giấu.
+func docChuoi(sql string, i int, gach bool, dong int) (int, int) {
+	n := len(sql)
+	for i++; i < n; i++ {
+		switch c := sql[i]; {
+		case c == '\n':
+			dong++
+		case gach && c == '\\':
+			i++
+			if i < n && sql[i] == '\n' {
+				dong++
+			}
+		case c == '\'':
+			if i+1 < n && sql[i+1] == '\'' {
+				i++
+				continue
+			}
+			k, d, noi := noiTiep(sql, i+1, dong)
+			if !noi {
+				return i + 1, dong
+			}
+			i, dong = k, d
+		}
+	}
+	return n, dong
+}
+
+// noiTiep: từ j (ngay sau dấu nháy đóng), phần khoảng trắng (space của scan.l)
+// và comment "--" có ít nhất một xuống dòng rồi tới dấu nháy không — nếu có,
+// trả vị trí dấu nháy đó và số dòng sau phần đã bỏ.
+func noiTiep(sql string, j, dong int) (int, int, bool) {
+	coXuongDong := false
+	for j < len(sql) {
+		switch {
+		case laKhoangTrang(sql[j]):
+			if sql[j] == '\n' {
+				dong++
+			}
+			coXuongDong = coXuongDong || sql[j] == '\n' || sql[j] == '\r'
+			j++
+			continue
+		case strings.HasPrefix(sql[j:], "--"):
+			j = cuoiComment(sql, j)
+			continue
+		}
+		break
+	}
+	return j, dong, coXuongDong && j < len(sql) && sql[j] == '\''
+}
 
 func tachToken(sql string) []tokenSQL {
 	var ts []tokenSQL
@@ -1704,15 +1904,13 @@ func tachToken(sql string) []tokenSQL {
 	for i := 0; i < n; {
 		c := sql[i]
 		switch {
-		case c == '\n':
-			dong++
-			i++
-		case c == ' ' || c == '\t' || c == '\r':
+		case laKhoangTrang(c):
+			if c == '\n' {
+				dong++
+			}
 			i++
 		case c == '-' && i+1 < n && sql[i+1] == '-':
-			for i < n && sql[i] != '\n' {
-				i++
-			}
+			i = cuoiComment(sql, i)
 		case c == '/' && i+1 < n && sql[i+1] == '*':
 			sau := 1
 			for i += 2; i < n && sau > 0; {
@@ -1730,27 +1928,23 @@ func tachToken(sql string) []tokenSQL {
 					i++
 				}
 			}
-		case c == '\'':
-			// E'...' cho phép thoát bằng \; chuỗi thường thoát bằng ''.
-			gach := i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e') && (i < 2 || !laTen(sql[i-2]))
+		// Tiền tố chuỗi chỉ ở ĐẦU token (định danh đọc liền một mạch ở dưới,
+		// nên xE'…' là định danh xE rồi chuỗi thường — như flex chọn khớp dài
+		// nhất): xestart [eE]{quote}, xusstart [uU]&{quote}, xbstart, xhstart —
+		// mỗi loại là MỘT token chuỗi (DO E'…' là khối DO). U&"…" giữ ba token
+		// U & "…" cho tenKhongDocDuoc; N'…' là NCHAR rồi chuỗi thường.
+		case (c == 'E' || c == 'e') && i+1 < n && sql[i+1] == '\'':
 			batDau := dong
-			for i++; i < n; i++ {
-				if sql[i] == '\n' {
-					dong++
-				}
-				if gach && sql[i] == '\\' {
-					i++
-					continue
-				}
-				if sql[i] == '\'' {
-					if i+1 < n && sql[i+1] == '\'' {
-						i++
-						continue
-					}
-					break
-				}
-			}
-			i++
+			i, dong = docChuoi(sql, i+1, true, dong)
+			ts = append(ts, tokenSQL{"''", 'p', batDau})
+		case (c == 'U' || c == 'u') && i+2 < n && sql[i+1] == '&' && sql[i+2] == '\'',
+			(c == 'B' || c == 'b' || c == 'X' || c == 'x') && i+1 < n && sql[i+1] == '\'':
+			batDau := dong
+			i, dong = docChuoi(sql, strings.IndexByte(sql[i:], '\'')+i, false, dong)
+			ts = append(ts, tokenSQL{"''", 'p', batDau})
+		case c == '\'':
+			batDau := dong
+			i, dong = docChuoi(sql, i, false, dong)
 			ts = append(ts, tokenSQL{"''", 'p', batDau})
 		case c == '"':
 			var b strings.Builder
@@ -1771,8 +1965,8 @@ func tachToken(sql string) []tokenSQL {
 			}
 			i++
 			ts = append(ts, tokenSQL{b.String(), 'q', batDau})
-		case c == '$' && reDollarTag.MatchString(sql[i:]):
-			tag := reDollarTag.FindString(sql[i:])
+		case c == '$' && theDollar(sql[i:]) != "":
+			tag := theDollar(sql[i:])
 			than := sql[i+len(tag):]
 			ket := strings.Index(than, tag)
 			if ket < 0 {
