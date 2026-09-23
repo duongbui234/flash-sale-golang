@@ -335,9 +335,9 @@ func (q *quet) xetNhungSquirrel(st *ast.StructType) {
 
 // nhungSquirrel: kiểu squirrel mà struct st NHÚNG — trực tiếp (field nhúng có
 // kiểu, sau alias và con trỏ, của package squirrel) hay lồng qua field nhúng
-// có kiểu struct khai trong phần được xét (kiểu trung gian cũng đỏ ở chỗ khai;
-// kiểu khai ngoài phần được xét thì xetNhungNgoai bắt) — cùng tên các kiểu
-// trung gian; nil nếu không.
+// có kiểu struct khai trong phần được xét — kiểu có tên, hay alias tới struct
+// ẩn danh (kiểu trung gian cũng đỏ ở chỗ khai; kiểu khai ngoài phần được xét
+// thì xetNhungNgoai bắt) — cùng tên các field nhúng trung gian; nil nếu không.
 func (p *phanTich) nhungSquirrel(st *types.Struct) (types.Type, string) {
 	da := map[*types.Struct]bool{}
 	var tim func(st *types.Struct) (types.Type, []string)
@@ -357,14 +357,22 @@ func (p *phanTich) nhungSquirrel(st *types.Struct) (types.Type, string) {
 			if laKieuSquirrel(t) {
 				return t, nil
 			}
-			n, ok := t.(*types.Named)
-			if !ok || !p.laPkgXet(n.Obj().Pkg()) {
+			var s *types.Struct
+			switch u := t.(type) {
+			case *types.Named:
+				if p.laPkgXet(u.Obj().Pkg()) {
+					s, _ = u.Underlying().(*types.Struct)
+				}
+			case *types.Struct: // alias tới struct ẩn danh: khai ở đâu thì field của nó thuộc package đó
+				if u.NumFields() > 0 && p.laPkgXet(u.Field(0).Pkg()) {
+					s = u
+				}
+			}
+			if s == nil {
 				continue
 			}
-			if s, ok := n.Underlying().(*types.Struct); ok {
-				if kq, qua := tim(s); kq != nil {
-					return kq, append([]string{n.Obj().Name()}, qua...)
-				}
+			if kq, qua := tim(s); kq != nil {
+				return kq, append([]string{f.Name()}, qua...)
 			}
 		}
 		return nil, nil
@@ -3873,6 +3881,11 @@ type nhungConTro struct{ *sq.NotEq } // muốn: cam/khac
 type nhungAlias struct{ LocEq } // muốn: cam/khac
 
 type longTen struct{ nhungAlias } // muốn: cam/khac
+
+// Lồng qua alias tới struct ẩn danh.
+type anDanh = struct{ sq.Eq } // muốn: cam/khac
+
+type quaAnDanh struct{ anDanh } // muốn: cam/khac
 
 type thuong struct{ Ten string }
 
