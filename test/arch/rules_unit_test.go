@@ -478,7 +478,8 @@ var cacCaLuat = []caLuat{
 	// PlaceholderFormat): đỏ ở MỌI file xét SQL, trong hay ngoài
 	// store_dynamic.go (review cuối 1c.1 C2=C6). squirrel chèn nguyên văn chữ
 	// SQL mà ToSql() trả — kể cả ở vị trí bind (Expr, Set, Values) và phần tử
-	// And/Or — nên mọi Sqlizer phải do chính squirrel dựng.
+	// And/Or — nên mọi Sqlizer phải là giá trị kiểu của squirrel dùng trực tiếp
+	// (không tự cài; không nhúng, không generic: loại cam).
 	{ten: "L6-sql kieu tu cai Sqlizer o file thuong",
 		sua: themSQL("internal/catalog/review/tho.go",
 			ChoSQL{Dong: 5, Loai: LoaiTuCai, Nhan: "squirrel.Sqlizer", Ma: "type tho (method ToSql)", XuatXu: XuatXuKhac}),

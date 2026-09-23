@@ -85,6 +85,11 @@ type File struct {
 	// store_dynamic.go. Chỉ để chốt "không xanh rỗng": chính bộ dò này sinh
 	// ChoSQL LoaiDungSquirrel ở file khác store_dynamic.go.
 	SoDungSquirrel int
+	// SoKhoiTaoGeneric: số lời khởi tạo hàm/kiểu generic (go/types
+	// Info.Instances) mà L6-sql thấy trong file — chỉ để chốt "không xanh
+	// rỗng": luật cấm khởi tạo generic với kiểu squirrel (sql_test.go,
+	// xetKhoiTaoGeneric) mù nếu Info.Instances không được ghi.
+	SoKhoiTaoGeneric int
 	// HangSQL, GoiGhi, CrossRead: chỉ có ở store_dynamic.go (sql_test.go,
 	// choSQLCuaPkg). Luật so-huu-dong (ownership_test.go) đọc các trường này.
 	HangSQL   []HangSQL
@@ -148,7 +153,8 @@ type DungKieu struct {
 //   - LoaiTuCai: kiểu tự cài Sqlizer/PlaceholderFormat/QueryRewriter.
 //   - LoaiCam: đường mà chữ SQL đi qua không kiểm được, cấm hẳn — sq.ConcatExpr
 //     (trong store_dynamic.go), giao thức thô của pgconn, ghi field sink ngoài
-//     literal/phép gán/&field.
+//     literal/phép gán/&field, struct nhúng kiểu squirrel, khởi tạo generic với
+//     kiểu squirrel và tham số kiểu có ràng buộc nhắc kiểu squirrel.
 type ChoSQL struct {
 	Dong   int
 	Loai   string // LoaiSink | LoaiSquirrel | LoaiLimit | LoaiDungSquirrel | LoaiTuCai | LoaiCam
@@ -177,7 +183,9 @@ const (
 	// store_dynamic.go; PgConn.Frontend/Conn/Hijack và hook transport của
 	// pgconn.Config; chuyển kiểu sang kiểu có field sink, struct trùng cấu
 	// trúc, Decode/Unmarshal* của nó, giá trị chứa nó lọt ra hàm ngoài module
-	// và ngoài pgx hay vào interface.
+	// và ngoài pgx hay vào interface; struct nhúng kiểu squirrel; khởi tạo
+	// generic có đối số kiểu chứa kiểu squirrel, tham số kiểu có ràng buộc
+	// nhắc kiểu squirrel (squirrel chỉ được dùng trực tiếp).
 	LoaiCam = "cam"
 
 	XuatXuHang  = "hang"  // hằng biên dịch: go/types biết giá trị (Types[e].Value)
@@ -745,7 +753,8 @@ func (c *chiMuc) luatSQL() []ViPham {
 				vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s tự cài %s — squirrel chèn nguyên văn "+
 					"chữ SQL mà method này trả, kể cả ở vị trí bind (Expr, Set, Values), phần tử And/Or, hay cả câu "+
 					"(PlaceholderFormat); pgx thay cả câu hằng của sink bằng chữ RewriteQuery trả; mọi Sqlizer/"+
-					"PlaceholderFormat phải do squirrel dựng, mọi QueryRewriter phải của pgx (ADR-004 §5 luật 6)",
+					"PlaceholderFormat phải là giá trị kiểu của squirrel dùng trực tiếp, mọi QueryRewriter phải của "+
+					"pgx (ADR-004 §5 luật 6)",
 					s.Dong, s.Ma, s.Nhan)})
 			case s.Loai == LoaiCam:
 				vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s: %s — luật không kiểm được chữ SQL đi "+

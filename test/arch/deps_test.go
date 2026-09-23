@@ -116,6 +116,22 @@ func TestKienTruc_RepoThat(t *testing.T) {
 		t.Errorf("go/types chỉ thấy %d sink DB, muốn ≥ %d — luật L6-sql đang mù", soSink, soSinkToiThieu)
 	}
 	t.Logf("L6-sql: go/types thấy %d sink DB", soSink)
+	// L6-sql, luật khởi tạo generic với kiểu squirrel (lượt vá hẹp sau
+	// re-review 1c.1): Info.Instances phải thật sự được ghi. Code production
+	// (không _test.go, ngoài test/) có 17 lời khởi tạo generic lúc viết luật
+	// (slices.SortFunc/Contains/Clone…, cmp.Compare, atomic.Pointer); thấy ít
+	// hơn sàn = Info.Instances không được ghi, luật mù.
+	soKhoiTao := 0
+	for _, f := range r.Files {
+		if laFileXetSQL(f.Rel) {
+			soKhoiTao += f.SoKhoiTaoGeneric
+		}
+	}
+	if soKhoiTao < soKhoiTaoGenericToiThieu {
+		t.Errorf("go/types chỉ thấy %d lời khởi tạo generic, muốn ≥ %d — Info.Instances không được ghi, luật "+
+			"khởi tạo generic với kiểu squirrel đang mù", soKhoiTao, soKhoiTaoGenericToiThieu)
+	}
+	t.Logf("L6-sql: go/types thấy %d lời khởi tạo generic", soKhoiTao)
 	kiemStoreDynamic(t, r)
 	// so-huu-dong (ownership_test.go) chạy trên dữ kiện go/types của CHÍNH lượt
 	// nạp này, cùng db/schema.sql và db/ownership.yaml thật.
@@ -133,6 +149,12 @@ func TestKienTruc_RepoThat(t *testing.T) {
 // internal/catalog/review/store_dynamic.go (1 sink DB, bảng
 // catalog.product_reviews mà module là chủ) ⇒ 2. Con số chỉ được TĂNG.
 const soStoreDynamicToiThieu = 2
+
+// soKhoiTaoGenericToiThieu: sàn số lời khởi tạo generic (Info.Instances) mà
+// go/types phải thấy trong code production của repo thật (TestKienTruc_RepoThat).
+// Lúc viết luật (lượt vá hẹp sau re-review 1c.1) có 17; sàn thấp hơn để gỡ vài
+// lời gọi slices.* không làm đỏ, nhưng 0 (Info.Instances không được ghi) thì đỏ.
+const soKhoiTaoGenericToiThieu = 10
 
 // kiemStoreDynamic: chốt không xanh rỗng cho phần store_dynamic.go của L6-sql
 // và so-huu-dong trên repo thật — đủ số file, và go/types thật sự thấy chữ
@@ -642,7 +664,7 @@ func napKieu(goc, module string, files []File) ([]string, error) {
 		for f, s := range choSQLCuaPkg(fset, module, asts, info) {
 			fi := &files[chiSo[f]]
 			fi.SQL, fi.HangSQL, fi.GoiGhi, fi.CrossRead = s.SQL, s.HangSQL, s.GoiGhi, s.CrossRead
-			fi.SoDungSquirrel = s.SoDungSquirrel
+			fi.SoDungSquirrel, fi.SoKhoiTaoGeneric = s.SoDungSquirrel, s.SoKhoiTaoGeneric
 		}
 	}
 	return loi, nil
@@ -660,6 +682,9 @@ func kiemKieuPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.Fil
 		Uses:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 		Defs:       map[*ast.Ident]types.Object{},
+		// L6-sql: khởi tạo generic với kiểu squirrel (sql_test.go,
+		// xetKhoiTaoGeneric; chốt soKhoiTaoGenericToiThieu).
+		Instances: map[*ast.Ident]types.Instance{},
 	}
 	if _, err := (&types.Config{Importer: imp}).Check(duongPkg, fset, asts, info); err != nil {
 		return nil, err
