@@ -22,8 +22,12 @@ package arch
 //	    UPDATE thì đúng cột. Và module chỉ được gọi method sqlc sinh từ file
 //	    query của chính nó (kiemGoiMethodSinh, ADR-004 §8.2).
 //
-// Phía ĐỌC không ép ở đây. ADR-004 §6: đọc chéo giữ trật tự bằng header
-// `-- cross-read:` và `readers`.
+// Cộng luật so-huu-dong (spec SP1 §12.2) cho SQL ĐỘNG trong store_dynamic.go:
+// cả phía ghi lẫn phía đọc (owner/readers + comment `// cross-read:`), xem
+// kiemSoHuuDong.
+//
+// Phía ĐỌC của file .sql tĩnh không ép ở đây. ADR-004 §6: đọc chéo giữ trật
+// tự bằng header `-- cross-read:` và `readers`.
 //
 // Mỗi luật có hai loại test:
 //   - test "tổng hợp": dữ liệu viết ngay trong file, gồm ca ĐỎ và ca XANH, để
@@ -450,8 +454,8 @@ func kiemThamChieuModule(s *schemaDB, f *fileSoHuu) []string {
 //     module trong context đều import được package `<ctx>db` chung; việc
 //     module X chỉ gọi method sinh từ file query tên X do kiemGoiMethodSinh
 //     ép (bên dưới), theo tên method trên AST.
-//   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay hay dựng động trong MỌI file .go
-//     (không riêng store.go/store_dynamic.go) KHÔNG bị quét (ADR-004 §5).
+//   - CHỈ ĐỌC db/query/**/*.sql: SQL viết tay trong file .go KHÔNG bị quét
+//     (ADR-004 §5); SQL động trong store_dynamic.go do luật so-huu-dong quét.
 //   - Thân `DO $$…$$` là MỘT token chuỗi với tachToken, nên câu ghi bên trong
 //     không được đếm; `TRUNCATE … CASCADE` chỉ tính các bảng được liệt kê,
 //     không tính bảng của chủ khác bị CASCADE xoá theo.
@@ -1281,11 +1285,503 @@ func TestOwnership_NapYAML_TuChoiSaiDang(t *testing.T) {
 	}
 }
 
+// ─── Luật so-huu-dong: SQL động chỉ chạm bảng được phép ─────────────────────
+//
+// Luật (c) chỉ đọc file .sql tĩnh. Với SQL động (store_dynamic.go, spec SP1
+// §12.2) máy biết file chạm bảng nào bằng cách quét MỌI hằng chuỗi của file —
+// File.HangSQL do go/types gom (sql_test.go, hangChuoi): biểu thức GẬP được
+// lớn nhất ở chỗ dùng (hằng, phép +, pg.IdentQuote và pgx.Identifier{…} của
+// toàn hằng, biến cục bộ và hàm không export trong file mà mọi nguồn là hằng —
+// mỗi giá trị có thể một HangSQL), các đoạn hằng của pg.IdentQuote/
+// pgx.Identifier có phần không phải hằng; bỏ hằng ở vị trí bind (giá trị, không
+// phải chữ SQL) — bằng chính tachToken ở dưới, tìm <schema>.<bảng> (cả dạng
+// "s"."t") có trong db/schema.sql. Văn phạm L6-sql chỉ nhận hàm khai TRONG
+// store_dynamic.go, nên mọi mảnh chữ SQL mà file dùng đều nằm trong tầm quét:
+//
+//  1. ĐỌC: module của file (moduleCuaPkgGo) phải là owner hoặc có tên trong
+//     readers của bảng; đọc chéo phải có comment đầu file
+//     `// cross-read: <schema.bảng> (chủ: <owner>)`, đúng chủ. Comment
+//     cross-read cho bảng file không đọc, hay cho bảng của chính module, là
+//     thừa ⇒ đỏ (như cạnh allowlist thừa). Mỗi bảng báo một lần, ở dòng đọc
+//     đầu tiên.
+//  2. GHI: câu ghi trong hằng (timThaoTacGhi; DELETE/INSERT/MERGE đứng cuối
+//     hằng thiếu bảng đích cũng tính) và lời gọi đặt bảng đích — squirrel
+//     Insert/Update/Delete/Replace, DeleteBuilder.From, InsertBuilder.Into,
+//     UpdateBuilder.Table, và CopyFrom của pgx (File.GoiGhi) — qua đúng
+//     kiemMotThaoTac của luật (c). UPDATE của squirrel không đọc được cột ⇒
+//     chỉ owner qua. Bảng chỉ xuất hiện làm đích ghi — hằng đích là ĐÚNG một
+//     tên bảng — thì không tính là đọc; hằng đích mang thêm đuôi hay câu thứ
+//     hai thì quét như mọi hằng.
+//  3. Tên bảng không đọc được thì đỏ (tenKhongDocDuoc): định danh U&"…", hằng
+//     kết thúc bằng `<schema>.` hay bằng tên schema, hằng bắt đầu bằng
+//     `.<bảng>` hay chỉ là một tên bảng (mảnh tên ghép lúc chạy mà phép gập
+//     không nối lại được).
+//  4. SQL động chỉ đọc/ghi dữ liệu (timLenhCam): DDL, COPY, quyền, khoá bảng,
+//     bảo trì, thủ tục, khối DO ở đầu hằng, hay câu sau ";" không phải
+//     SELECT/WITH/INSERT/UPDATE/DELETE/MERGE/VALUES/TABLE ⇒ đỏ.
+//  5. Chốt không xanh rỗng: file có sink DB phải nhận ra ≥ 1 bảng. File không
+//     có sink (helper dựng mảnh SQL, như platform/pagination) nhận tên bảng
+//     từ bên gọi; bảng đó được quét ở store_dynamic.go của bên gọi.
+//
+// GIỚI HẠN: tên bảng truyền qua tham số mà KHÔNG để lại mảnh nào trong file —
+// vd helper nhận CẢ schema lẫn bảng qua tham số, gọi từ file khác —, hay ghép
+// qua đường phép gập không đi (ghi phần tử, append, field, biến quá 16 giá
+// trị) mà mảnh nào cũng không phải tên schema/tên bảng trọn vẹn (tách giữa
+// chữ) thì không được thấy: viết tên bảng bằng MỘT hằng đủ schema (thiếu
+// schema thì integration test cũng đỏ vì search_path không có catalog). Hằng
+// khai báo (const x = …) chỉ được tính ở chỗ DÙNG. Hằng không phải SQL (thông
+// báo lỗi) mà trông như câu ghi hay DDL, hay có tên schema/tên bảng đứng riêng,
+// sẽ bị báo nhầm — viết lại câu chữ.
+
+var reCrossReadGo = regexp.MustCompile(`^(\S+)\s+\(chủ:\s*([^()\s]+)\)$`)
+
+// kiemSoHuuDong trả vi phạm và số file store_dynamic.go (không _test.go, dưới
+// internal/ hay cmd/) đã xét.
+func kiemSoHuuDong(s *schemaDB, f *fileSoHuu, files []File) (loi []string, soFile int) {
+	for _, fi := range files {
+		if path.Base(fi.Rel) != fileDynamic || !laFileXetSQL(fi.Rel) {
+			continue
+		}
+		soFile++
+		mod := moduleCuaPkgGo(path.Dir(fi.Rel))
+		if mod == "" {
+			loi = append(loi, fi.Rel+": không suy được module — "+fileDynamic+" phải nằm trong một module (ADR-004 §5)")
+			continue
+		}
+		loi = append(loi, kiemMotFileDong(s, f, mod, fi)...)
+	}
+	return loi, soFile
+}
+
+var opGhiSquirrel = map[string]string{"Insert": "insert", "Replace": "insert", "Update": "update", "Delete": "delete",
+	"InsertBuilder.Into": "insert", "UpdateBuilder.Table": "update", "DeleteBuilder.From": "delete", "CopyFrom": "insert"}
+
+func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
+	var loi []string
+	bao := func(dong int, msg string) { loi = append(loi, fmt.Sprintf("%s:%d: %s", fi.Rel, dong, msg)) }
+	cham := map[string]bool{} // bảng gốc file chạm, đọc hay ghi
+	doc := map[string]int{}   // bảng gốc file đọc → dòng đầu tiên
+
+	// Ghi qua squirrel: tên bảng là hằng ở đối số đầu. Hằng đó chỉ được bỏ qua
+	// ở lượt quét dưới khi nó là ĐÚNG một tên bảng: hằng mang thêm câu thứ hai
+	// hay đuôi (" WHERE false; DELETE FROM …", " USING catalog.x") được quét như
+	// mọi hằng, không thành chỗ khuất (phá luật góc 3).
+	dichSq := map[string]int{} // giá trị hằng → số lời gọi ghi nhận nó làm tên bảng
+	for _, g := range fi.GoiGhi {
+		ts := tachToken(g.Bang)
+		ten, coSchema, sau := docTenBang(ts, 0)
+		if e := kiemMotThaoTac(s, f, mod, thaoTacGhi{op: opGhiSquirrel[g.Ham], bang: ten, coSchema: coSchema}); e != "" {
+			thuVien := "squirrel "
+			if g.Ham == "CopyFrom" {
+				thuVien = "pgx "
+			}
+			bao(g.Dong, e+" ("+thuVien+g.Ham+")")
+		}
+		if s.bang[ten] != nil {
+			cham[s.goc(ten)] = true
+		}
+		if g.Bang != "" && sau == len(ts) {
+			dichSq[g.Bang]++
+		}
+	}
+	for _, h := range fi.HangSQL {
+		if dichSq[h.GiaTri] > 0 { // chính là tên bảng của một lời gọi ghi ở trên
+			dichSq[h.GiaTri]--
+			continue
+		}
+		ts := tachToken(h.GiaTri)
+		for _, e := range tenKhongDocDuoc(s, ts) {
+			bao(h.Dong+e.dong-1, e.msg)
+		}
+		for _, e := range timLenhCam(ts) {
+			bao(h.Dong+e.dong-1, e.msg)
+		}
+		lan := map[string]int{} // bảng gốc → số lần xuất hiện trong hằng, trừ lần làm đích ghi
+		for j := range ts {
+			if ten, coSchema, _ := docTenBang(ts, j); coSchema && s.bang[ten] != nil {
+				lan[s.goc(ten)]++
+			}
+		}
+		for _, g := range timThaoTacGhi(h.GiaTri) {
+			if e := kiemMotThaoTac(s, f, mod, g); e != "" {
+				bao(h.Dong+g.dong-1, e)
+			}
+			if s.bang[g.bang] != nil {
+				lan[s.goc(g.bang)]--
+				cham[s.goc(g.bang)] = true
+			}
+		}
+		for bang, n := range lan {
+			cham[bang] = true
+			if _, co := doc[bang]; !co && n > 0 {
+				doc[bang] = h.Dong
+			}
+		}
+	}
+
+	khai := map[string]string{} // bảng → chủ ghi trong comment cross-read
+	for _, c := range fi.CrossRead {
+		m := reCrossReadGo.FindStringSubmatch(c)
+		if m == nil {
+			loi = append(loi, fmt.Sprintf("%s: comment cross-read sai dạng %q — viết `// cross-read: <schema.bảng> (chủ: <module chủ>)`", fi.Rel, c))
+			continue
+		}
+		khai[chuanHoaTen(m[1])] = m[2]
+	}
+	for _, bang := range slices.Sorted(maps.Keys(doc)) {
+		m := f.Tables[bang]
+		chu, coKhai := khai[bang]
+		delete(khai, bang)
+		laReader := slices.Contains(m.Readers, mod)
+		switch {
+		case m.Owner == mod && coKhai:
+			bao(doc[bang], fmt.Sprintf("cross-read %s thừa: %s là chủ bảng", bang, mod))
+		case m.Owner == mod:
+		case laReader && !coKhai:
+			bao(doc[bang], fmt.Sprintf("module %s đọc chéo %s — thêm comment đầu file `// cross-read: %s (chủ: %s)`", mod, bang, bang, m.Owner))
+		case laReader && chu != m.Owner:
+			bao(doc[bang], fmt.Sprintf("cross-read %s ghi chủ %s, db/ownership.yaml ghi %s", bang, chu, m.Owner))
+		case laReader:
+		default:
+			bao(doc[bang], fmt.Sprintf("module %s đọc %s: chủ là %s, và %s không có trong readers (db/ownership.yaml)", mod, bang, m.Owner, mod))
+		}
+	}
+	for _, bang := range slices.Sorted(maps.Keys(khai)) {
+		loi = append(loi, fmt.Sprintf("%s: cross-read %s thừa: file không đọc bảng này", fi.Rel, bang))
+	}
+	if len(cham) == 0 && slices.ContainsFunc(fi.SQL, func(c ChoSQL) bool { return c.Loai == LoaiSink }) {
+		loi = append(loi, fmt.Sprintf("%s: có sink DB nhưng không nhận ra bảng nào trong hằng chuỗi — viết tên bảng bằng hằng đủ schema (<schema>.<bảng>)", fi.Rel))
+	}
+	return loi
+}
+
+// tenKhongDocDuoc: chỗ trong một hằng mà so-huu-dong không đọc được tên bảng
+// (review cuối 1c.1 M2):
+//   - định danh U&"…" (escape unicode): U&"\0063atalog" là catalog;
+//   - hằng KẾT THÚC bằng `<schema>.` — tên bảng sau schema ghép lúc chạy
+//     (pg.IdentQuote("catalog", t), "catalog." + t);
+//   - hằng BẮT ĐẦU bằng `.<bảng>` — schema trước tên bảng ghép lúc chạy.
+//
+// Báo nhầm có thể: u & "x" (toán tử & với định danh trong nháy kép) — viết lại.
+func tenKhongDocDuoc(s *schemaDB, ts []tokenSQL) []struct {
+	dong int
+	msg  string
+} {
+	var out []struct {
+		dong int
+		msg  string
+	}
+	schema, bang := map[string]bool{}, map[string]bool{}
+	for ten := range s.bang {
+		sc, b, _ := strings.Cut(ten, ".")
+		schema[sc], bang[b] = true, true
+	}
+	laTen := func(k int) bool { return k >= 0 && k < len(ts) && (ts[k].loai == 'i' || ts[k].loai == 'q') }
+	for j := range ts {
+		if ts[j].loai == 'i' && strings.EqualFold(ts[j].s, "U") && laDau(ts, j+1, "&") && j+2 < len(ts) && ts[j+2].loai == 'q' {
+			out = append(out, struct {
+				dong int
+				msg  string
+			}{ts[j].dong, `định danh U&"…" (escape unicode): so-huu-dong không đọc được tên — viết tên thường hay dùng pg.IdentQuote`})
+			break // một lỗi cho mỗi hằng
+		}
+	}
+	if n := len(ts); n >= 2 && laDau(ts, n-1, ".") && laTen(n-2) && !laDau(ts, n-3, ".") && schema[chuanToken(ts[n-2])] {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[n-1].dong, fmt.Sprintf("tên bảng ghép lúc chạy sau %s. — so-huu-dong không thấy bảng; viết tên bảng bằng hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[n-2]))})
+	}
+	if len(ts) >= 2 && laDau(ts, 0, ".") && laTen(1) && bang[chuanToken(ts[1])] {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[0].dong, fmt.Sprintf("schema ghép lúc chạy trước .%s — so-huu-dong không thấy bảng; viết tên bảng bằng hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[1]))})
+	}
+	// Mảnh tên bảng tách rời mà phép gập không nối lại được (phá luật góc 3):
+	// tên schema đứng cuối hằng (không có "." trước) — pg.IdentQuote("catalog"),
+	// phần tử []string{"catalog", …}, "… FROM catalog" —, hay cả hằng chỉ là
+	// một tên bảng.
+	if n := len(ts); n >= 1 && laTen(n-1) && !laDau(ts, n-2, ".") && schema[chuanToken(ts[n-1])] {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[n-1].dong, fmt.Sprintf("tên schema %s đứng cuối hằng: tên bảng ghép lúc chạy — so-huu-dong không thấy bảng; viết tên bảng bằng MỘT hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[n-1]))})
+	}
+	if len(ts) == 1 && laTen(0) && bang[chuanToken(ts[0])] {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[0].dong, fmt.Sprintf("tên bảng %s đứng riêng: schema ghép lúc chạy — so-huu-dong không thấy bảng; viết tên bảng bằng MỘT hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[0]))})
+	}
+	return out
+}
+
+func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
+	sink := []ChoSQL{{Dong: 40, Loai: LoaiSink, Nhan: "pool.Query", Ma: "cau", XuatXu: XuatXuToSql}}
+	fileDong := func(rel string, hang ...HangSQL) File { return File{Rel: rel, SQL: sink, HangSQL: hang} }
+	voi := func(fi File, sua func(*File)) File { sua(&fi); return fi }
+	const (
+		product = "internal/catalog/product/store_dynamic.go"
+		cart    = "internal/trading/cart/store_dynamic.go"
+		review  = "internal/catalog/review/store_dynamic.go"
+		stock   = "internal/catalog/stock/store_dynamic.go"
+	)
+	docChu := fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{13, `"catalog"."products"."name"`})
+	docCheo := fileDong(cart, HangSQL{12, "catalog.products"})
+	khaiCrossRead := func(c ...string) func(*File) { return func(f *File) { f.CrossRead = c } }
+	cases := []struct {
+		ten   string
+		files []File
+		muon  [][]string
+	}{
+		{"XANH/chu-doc-bang-cua-minh", []File{docChu}, nil},
+		{"XANH/reader-co-cross-read-dung-chu", []File{voi(docCheo, khaiCrossRead("catalog.products (chủ: catalog/product)"))}, nil},
+		{"XANH/helper-khong-sink-khong-bang", []File{{Rel: "internal/platform/pagination/store_dynamic.go",
+			HangSQL: []HangSQL{{5, " = "}, {6, "(SELECT "}}}}, nil},
+		{"XANH/writer-ghi-dung-cot-khong-tinh-la-doc", []File{fileDong(stock,
+			HangSQL{20, "UPDATE catalog.products SET sold_count = sold_count + $1 WHERE id = $2"})}, nil},
+		{"XANH/squirrel-insert-writer", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "Insert", "catalog.inventories"}} })}, nil},
+		{"XANH/partition-con-tinh-bang-goc", []File{fileDong("internal/search/store_dynamic.go",
+			HangSQL{9, "SELECT id FROM search.search_log_2026_05"})}, nil},
+		{"XANH/khong-phai-store_dynamic-bo-qua", []File{fileDong("internal/catalog/review/store.go", HangSQL{9, "catalog.inventories"})}, nil},
+		{"XANH/file-test-bo-qua", []File{fileDong("internal/catalog/review/store_dynamic_test.go", HangSQL{9, "catalog.inventories"})}, nil},
+		{"DO/reader-thieu-cross-read", []File{docCheo},
+			[][]string{{cart + ":12", "module trading/cart đọc chéo catalog.products", "// cross-read: catalog.products (chủ: catalog/product)"}}},
+		{"DO/cross-read-sai-chu", []File{voi(docCheo, khaiCrossRead("catalog.products (chủ: catalog/stock)"))},
+			[][]string{{cart + ":12", "ghi chủ catalog/stock", "db/ownership.yaml ghi catalog/product"}}},
+		{"DO/cross-read-sai-dang", []File{voi(docCheo, khaiCrossRead("catalog.products"))},
+			[][]string{{cart, "sai dạng"}, {cart + ":12", "đọc chéo catalog.products"}}},
+		{"DO/cross-read-bang-khong-doc", []File{voi(docChu, khaiCrossRead("catalog.inventories (chủ: catalog/stock)"))},
+			[][]string{{product, "cross-read catalog.inventories thừa: file không đọc bảng này"}}},
+		{"DO/cross-read-bang-cua-chinh-minh", []File{voi(docChu, khaiCrossRead("catalog.products (chủ: catalog/product)"))},
+			[][]string{{product + ":12", "cross-read catalog.products thừa: catalog/product là chủ bảng"}}},
+		{"DO/khong-chu-khong-reader", []File{fileDong(review, HangSQL{15, `SELECT 1 FROM "catalog"."inventories"`})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories: chủ là catalog/stock"}}},
+		{"DO/partition-cua-bang-nguoi-khac", []File{fileDong(review, HangSQL{15, "search.search_log_2026_07"})},
+			[][]string{{review + ":15", "đọc search.search_log: chủ là search"}}},
+		{"DO/ghi-trong-hang", []File{fileDong(review, HangSQL{15, "DELETE FROM catalog.products\nWHERE id = $1"})},
+			[][]string{{review + ":15", "module catalog/review DELETE catalog.products"}}},
+		{"DO/ghi-sai-cot", []File{fileDong(stock, HangSQL{20, "\nUPDATE catalog.products SET name = $1"})},
+			[][]string{{stock + ":21", "cột name"}}},
+		{"DO/manh-ghi-khong-doc-duoc-bang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{30, "DELETE FROM "})},
+			[][]string{{product + ":30", "DELETE: không đọc được bảng đích"}}},
+		{"DO/squirrel-delete-khong-duoc-cap", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "Delete", "catalog.inventories"}} })},
+			[][]string{{product + ":21", "không cấp thao tác delete", "(squirrel Delete)"}}},
+		{"DO/squirrel-update-khong-doc-duoc-cot", []File{voi(fileDong(stock, HangSQL{21, "catalog.products"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "Update", "catalog.products"}} })},
+			[][]string{{stock + ":21", "không đọc được cột trong SET"}}},
+		{"DO/squirrel-ten-bang-khong-phai-hang", []File{voi(docChu,
+			func(f *File) { f.GoiGhi = []GoiGhi{{22, "Update", ""}} })},
+			[][]string{{product + ":22", "UPDATE: không đọc được bảng đích"}}},
+		// Đích ghi đổi qua DeleteBuilder.From, InsertBuilder.Into,
+		// UpdateBuilder.Table (kể cả builder rỗng sq.InsertBuilder{}) là ghi
+		// (review cuối 1c.1 M1), không phải đọc.
+		{"DO/squirrel-delete-from-khong-duoc-cap", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "DeleteBuilder.From", "catalog.inventories"}} })},
+			[][]string{{product + ":21", "không cấp thao tác delete", "(squirrel DeleteBuilder.From)"}}},
+		{"XANH/squirrel-into-writer", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}, HangSQL{21, "catalog.inventories"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "InsertBuilder.Into", "catalog.inventories"}} })}, nil},
+		// Hằng đích ghi của squirrel chỉ được bỏ qua khi nó là ĐÚNG một tên bảng
+		// (phá luật góc 3): hằng mang thêm câu thứ hai hay đuôi bất kỳ được quét
+		// như mọi hằng — câu ghi, bảng đọc — không thành chỗ khuất.
+		{"DO/dich-ghi-squirrel-mang-them-cau", []File{voi(fileDong(product,
+			HangSQL{21, "catalog.products WHERE false; DELETE FROM catalog.inventories"}),
+			func(f *File) {
+				f.GoiGhi = []GoiGhi{{21, "Delete", "catalog.products WHERE false; DELETE FROM catalog.inventories"}}
+			})},
+			[][]string{{product + ":21", "module catalog/product DELETE catalog.inventories", "không cấp thao tác delete"}}},
+		{"DO/dich-ghi-squirrel-duoi-doc-bang-khac", []File{voi(fileDong(product,
+			HangSQL{21, "catalog.products USING catalog.inventories i"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "Delete", "catalog.products USING catalog.inventories i"}} })},
+			[][]string{{product + ":21", "module catalog/product đọc catalog.inventories"}}},
+		{"DO/squirrel-into-khong-duoc-cap", []File{voi(fileDong(stock, HangSQL{21, "catalog.products"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "InsertBuilder.Into", "catalog.products"}} })},
+			[][]string{{stock + ":21", "không cấp thao tác insert", "(squirrel InsertBuilder.Into)"}}},
+		{"DO/squirrel-table-update-khong-doc-duoc-cot", []File{voi(fileDong(stock, HangSQL{21, "catalog.products"}),
+			func(f *File) { f.GoiGhi = []GoiGhi{{21, "UpdateBuilder.Table", "catalog.products"}} })},
+			[][]string{{stock + ":21", "không đọc được cột trong SET", "(squirrel UpdateBuilder.Table)"}}},
+		// Tên bảng so-huu-dong không đọc được (review cuối 1c.1 M2): định danh
+		// U&"…" (escape unicode), tên bảng ghép lúc chạy sau "<schema>." hay
+		// trước ".<bảng>" — pg.IdentQuote(schema, t) cho ra mảnh `"schema".`.
+		{"DO/dinh-danh-unicode", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{15, `SELECT 1 FROM U&"catalog".U&"inventories"`})},
+			[][]string{{product + ":15", `U&"…"`}}},
+		{"DO/ten-bang-ghep-sau-schema", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{16, "SELECT 1 FROM catalog."}, HangSQL{17, `"search".`})},
+			[][]string{{product + ":16", "sau catalog."}, {product + ":17", "sau search."}}},
+		{"DO/ten-schema-ghep-truoc-bang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{18, `."inventories"`})},
+			[][]string{{product + ":18", "trước .inventories"}}},
+		{"XANH/cot-sau-bang-va-dau-cham-le", []File{fileDong(product, HangSQL{12, `"catalog"."products".`},
+			HangSQL{13, "."}, HangSQL{14, ".id"}, HangSQL{15, "x.catalog."})}, nil},
+		// Mảnh tên bảng tách rời (phá luật góc 3): tên schema đứng cuối hằng —
+		// pg.IdentQuote("catalog"), phần tử []string{"catalog", …}, "… FROM
+		// catalog" — hay cả hằng chỉ là một tên bảng thiếu schema: bảng ghép
+		// lúc chạy, so-huu-dong không thấy.
+		{"DO/ten-schema-cuoi-hang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{16, "catalog"}, HangSQL{17, `"catalog"`}, HangSQL{18, "SELECT 1 FROM search"})},
+			[][]string{{product + ":16", "tên schema catalog đứng cuối hằng"}, {product + ":17", "tên schema catalog đứng cuối hằng"},
+				{product + ":18", "tên schema search đứng cuối hằng"}}},
+		{"DO/ten-bang-dung-rieng", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{19, "inventories"}, HangSQL{20, `"search_log"`})},
+			[][]string{{product + ":19", "tên bảng inventories đứng riêng"}, {product + ":20", "tên bảng search_log đứng riêng"}}},
+		// SQL động chỉ đọc/ghi dữ liệu (phá luật góc 3): DDL, COPY, quyền, khoá
+		// bảng, bảo trì, thủ tục, khối DO ở đầu hằng hay đầu câu sau ";" ⇒ đỏ —
+		// trước đây ALTER/DROP/COPY … FROM trên bảng module chỉ được ĐỌC bị tính
+		// là một lần đọc. Sau ";" chỉ nhận câu SELECT/WITH/INSERT/UPDATE/DELETE/
+		// MERGE/VALUES/TABLE.
+		{"DO/ddl-tien-ich-trong-hang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{20, "ALTER TABLE catalog.products DROP COLUMN name"}, HangSQL{21, "DROP TABLE catalog.products CASCADE"},
+			HangSQL{22, "COPY catalog.products (id) FROM STDIN"}, HangSQL{23, "SELECT 1; SET ROLE admin"},
+			HangSQL{24, " DROP COLUMN name"}, HangSQL{25, "DO $$ BEGIN DELETE FROM catalog.products; END $$"},
+			HangSQL{26, "COMMENT ON TABLE catalog.products IS 'x'"}, HangSQL{27, "LOCK TABLE catalog.products"},
+			HangSQL{28, "CALL catalog.lam_moi()"}, HangSQL{29, "/* x */ TRUNCATE catalog.products; VACUUM catalog.products"})},
+			[][]string{{product + ":20", "ALTER"}, {product + ":21", "DROP"}, {product + ":22", "COPY"}, {product + ":23", "SET"},
+				{product + ":24", "DROP"}, {product + ":25", "DO"}, {product + ":26", "COMMENT"}, {product + ":27", "LOCK"},
+				{product + ":28", "CALL"}, {product + ":29", "VACUUM"}}},
+		{"XANH/dml-va-manh-trong-hang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{13, "comment"}, HangSQL{14, "SELECT id FROM catalog.products FOR UPDATE"}, HangSQL{15, "SELECT 1;"},
+			HangSQL{16, "WITH x AS (SELECT 1) SELECT * FROM x; SELECT 2"}, HangSQL{17, "CASE WHEN a THEN 1 END"},
+			HangSQL{18, "INSERT INTO catalog.products (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET name = $2"},
+			HangSQL{19, " SET name = ?"}, HangSQL{20, "x ON DELETE"})}, nil},
+		// Từ khoá ghi đứng cuối hằng, thiếu bảng đích (DELETE, INSERT, MERGE
+		// không kèm FROM/INTO): bảng đích ghép lúc chạy.
+		{"DO/tu-khoa-ghi-cuoi-hang", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{30, "DELETE"}, HangSQL{31, "WITH x AS (INSERT"}, HangSQL{32, "MERGE"})},
+			[][]string{{product + ":30", "DELETE: không đọc được bảng đích"}, {product + ":31", "INSERT: không đọc được bảng đích"},
+				{product + ":32", "MERGE: không đọc được bảng đích"}}},
+		{"XANH/manh-giong-schema-bang-nhung-khong-phai", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{13, "x.catalog"}, HangSQL{14, "catalogue"}, HangSQL{15, "inventories i"}, HangSQL{16, `"catalog"."products"."id"`})}, nil},
+		{"DO/co-sink-khong-nhan-ra-bang", []File{fileDong(product, HangSQL{12, "SELECT 1"}, HangSQL{13, "products"})},
+			[][]string{{product + ":13", "tên bảng products đứng riêng"}, {product, "có sink DB nhưng không nhận ra bảng nào"}}},
+		{"DO/khong-suy-duoc-module", []File{fileDong("internal/catalog/store_dynamic.go", HangSQL{12, "catalog.products"})},
+			[][]string{{"internal/catalog/store_dynamic.go", "không suy được module"}}},
+		// Lượt vá hẹp sau re-review (R4–R6) và rà tachToken theo scan.l của
+		// Postgres 16 (TestTachToken_KhopScanL): khoảng trắng [ \t\n\r\f\v];
+		// comment -- kết thúc ở \n hay \r; lệnh cấm là token ĐẦU TIÊN không phải
+		// khoảng trắng/comment của câu; chuỗi E'…' nối qua xuống dòng giữ chế độ
+		// E; thẻ dollar so theo byte; E'…', U&'…' là một token chuỗi.
+		{"DO/khoang-trang-f-giua-schema-va-cham", []File{fileDong(review, HangSQL{15, "SELECT count(*) FROM catalog\f.inventories"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/khoang-trang-v-quanh-cham", []File{fileDong(review, HangSQL{15, "catalog\v.\vinventories"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/comment-ket-thuc-o-CR", []File{fileDong(review,
+			HangSQL{15, "count(*) -- tổng\r, (SELECT sum(i.quantity) FROM catalog.inventories i)"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/lenh-cam-sau-khoang-trang-va-comment", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{20, "\fDROP TABLE catalog.products"}, HangSQL{21, "\vALTER TABLE catalog.products DROP COLUMN name"},
+			HangSQL{22, "-- x\rGRANT SELECT ON catalog.products TO u"}, HangSQL{23, "/* a */\f\v\r\tCOPY catalog.products (id) FROM STDIN"},
+			HangSQL{24, "SELECT 1;\fVACUUM catalog.products"})},
+			[][]string{{product + ":20", "DROP"}, {product + ":21", "ALTER"}, {product + ":22", "GRANT"}, {product + ":23", "COPY"},
+				{product + ":24", "VACUUM"}}},
+		{"DO/chuoi-E-noi-qua-xuong-dong", []File{fileDong(review,
+			HangSQL{15, "E'x'\n'a\\'' , (SELECT 1 FROM catalog.inventories) , 'z'"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/the-dollar-ngoai-latin1", []File{fileDong(review,
+			HangSQL{15, "SELECT $ư$'$ư$ , (SELECT 1 FROM catalog.inventories) AS x , '1'"})},
+			[][]string{{review + ":15", "module catalog/review đọc catalog.inventories"}}},
+		{"DO/khoi-DO-va-LOAD-chuoi-E-U", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{20, "DO E'BEGIN DELETE FROM catalog.products; END'"}, HangSQL{21, "DO U&'BEGIN NULL; END'"},
+			HangSQL{22, "LOAD E'x'"})},
+			[][]string{{product + ":20", "DO"}, {product + ":21", "DO"}, {product + ":22", "LOAD"}}},
+		{"XANH/khoang-trang-la-o-cho-vo-hai", []File{fileDong(product, HangSQL{12, "\f\"catalog\".\"products\"\v"},
+			HangSQL{13, "SELECT 1\f"}, HangSQL{14, "\vTRUE AND ? <> '\f\r'\r"}, HangSQL{15, "E'a\\'b'\n'c'"},
+			HangSQL{16, "$ư$DROP TABLE x$ư$"}, HangSQL{17, "x -- DROP\n y"}, HangSQL{18, "'a'\n'b'"}, HangSQL{19, " DO NOTHING"})}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.ten, func(t *testing.T) {
+			s, f := napTongHop(t)
+			loi, _ := kiemSoHuuDong(s, f, c.files)
+			khopLoi(t, loi, c.muon)
+		})
+	}
+}
+
+// TestTachToken_KhopScanL khoá tachToken theo quy tắc từ vựng của Postgres 16
+// (src/backend/parser/scan.l) ở mọi chỗ mà lệch có thể GIẤU chữ SQL khỏi
+// so-huu-dong/timLenhCam — token ghi dạng `ident`, `"tên trong ngoặc kép"`, dấu
+// câu, hai nháy đơn (mọi loại chuỗi), `$$` (chuỗi dollar):
+//   - space [ \t\n\r\f\v]; comment "--" non_newline* với non_newline [^\n\r];
+//     comment khối lồng nhau;
+//   - xestart [eE]{quote} (\ thoát ký tự sau, kể cả ' và xuống dòng);
+//     xusstart [uU]&{quote}, xbstart, xhstart là MỘT token chuỗi — chỉ ở đầu
+//     token (xE'…' là định danh xE rồi chuỗi thường); U&"…" giữ ba token cho
+//     tenKhongDocDuoc;
+//   - chuỗi nối qua xuống dòng (xqs, quotecontinue): sau nháy đóng, khoảng
+//     trắng có ít nhất một \n hay \r (xen comment --) rồi nháy nữa thì chuỗi
+//     tiếp tục CÙNG chế độ; comment khối cắt sự nối;
+//   - dolqdelim \$({dolq_start}{dolq_cont}*)?\$ so theo BYTE (dolq_start
+//     [A-Za-z\200-\377_]); '$' trong định danh (ident_cont có $).
+func TestTachToken_KhopScanL(t *testing.T) {
+	hien := func(ts []tokenSQL) string {
+		var ds []string
+		for _, x := range ts {
+			if x.loai == 'q' {
+				ds = append(ds, `"`+x.s+`"`)
+			} else {
+				ds = append(ds, x.s)
+			}
+		}
+		return strings.Join(ds, " ")
+	}
+	for _, c := range []struct{ vao, muon string }{
+		{"catalog\f.\vinventories", "catalog . inventories"},
+		{" \t\n\r\f\vx", "x"},
+		{"a -- b\rc", "a c"},
+		{"a -- b\nc", "a c"},
+		{"a -- b\f\vc", "a"},
+		{"a /* b /* c */ d */ e", "a e"},
+		{"a /*/ b */ c", "a c"},
+		{"a /**/ b", "a b"},
+		{"E'x\\'y' a", "'' a"},
+		{"e'\\\\' a", "'' a"},
+		{"xE'a\\'' , b", "xE ''"},
+		{"1E'x\\'y' z", "1 '' z"},
+		{"E'a'\n'b\\' , c' , d", "'' , d"},
+		{"E'a' -- c\n  'b\\'' , d", "'' , d"},
+		{"E'a'\r'b\\'' , d", "'' , d"},
+		{"'a'\n'b' c", "'' c"},
+		{"E'a' 'b\\' , c'", "'' '' , c ''"},
+		{"E'a'\n/* x */'b\\' , c'", "'' '' , c ''"},
+		{"U&'a\\' , b", "'' , b"},
+		{"u&\"x\" y", "u & \"x\" y"},
+		{"B'01' X'1f' N'x' b'1' x'2'", "'' '' N '' '' ''"},
+		{"$$a$$ b", "$$ b"},
+		{"$ư$'$ư$ , b", "$$ , b"},
+		{"$é$ x $é$ b", "$$ b"},
+		{"x$a$ b", "x$a$ b"},
+		{"$1 b", "$ 1 b"},
+		{"$a b", "$ a b"},
+		{"$a$ b $ab$ c $a$ d", "$$ d"},
+		{"a$b.c$", "a$b . c$"},
+		{"\"a\"\"b\" c", "\"a\"b\" c"},
+	} {
+		if got := hien(tachToken(c.vao)); got != c.muon {
+			t.Errorf("tachToken(%q) = %q, muốn %q", c.vao, got, c.muon)
+		}
+	}
+	// Số dòng: \n tính một dòng (kể cả \n thoát trong E'…' và \n trong phần
+	// nối), \r thì không — báo lỗi theo dòng của mã Go.
+	var dongs []int
+	for _, x := range tachToken("a\nb\r\nc\rd E'x\\\ny'\n'z'\ne") {
+		dongs = append(dongs, x.dong)
+	}
+	if muon := []int{1, 2, 3, 3, 3, 6}; !slices.Equal(dongs, muon) {
+		t.Errorf("dòng của token = %v, muốn %v", dongs, muon)
+	}
+}
+
 // ─── Quét câu ghi trong SQL ─────────────────────────────────────────────────
 //
-// Đây là lexer tối thiểu, không phải parser SQL đầy đủ. Nó bỏ comment (kể cả
-// /* */ lồng nhau), chuỗi '...', E'...', $tag$...$tag$ và tên trong ngoặc kép,
-// để từ khoá nằm trong đó không bị tính. Sau đó nó tìm đích của
+// Đây là lexer tối thiểu, không phải parser SQL đầy đủ. Nó bỏ khoảng trắng,
+// comment (kể cả /* */ lồng nhau), chuỗi '...', E'...', U&'...', B'...',
+// X'...', $tag$...$tag$ và tên trong ngoặc kép, để từ khoá nằm trong đó không
+// bị tính — theo đúng quy tắc từ vựng của Postgres 16 (src/backend/parser/
+// scan.l) ở mọi chỗ mà lệch có thể giấu chữ SQL (lượt vá hẹp sau re-review
+// 1c.1; TestTachToken_KhopScanL). Sau đó nó tìm đích của
 // INSERT INTO / UPDATE / DELETE FROM / TRUNCATE / MERGE INTO ở MỌI vị trí
 // trong câu, nên câu ghi giấu trong CTE vẫn bị bắt.
 
@@ -1308,7 +1804,99 @@ func laDauTen(c byte) bool {
 }
 func laTen(c byte) bool { return laDauTen(c) || ('0' <= c && c <= '9') || c == '$' }
 
-var reDollarTag = regexp.MustCompile(`^\$(?:[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)?\$`)
+// laKhoangTrang: {space} của scan.l (Postgres 16): [ \t\n\r\f\v].
+func laKhoangTrang(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
+
+// cuoiComment: vị trí kết thúc comment "--" bắt đầu ở i — ký tự \n hay \r đầu
+// tiên (scan.l: comment ("--"{non_newline}*), non_newline [^\n\r]; ký tự xuống
+// dòng không thuộc comment), hay cuối chuỗi.
+func cuoiComment(sql string, i int) int {
+	for i < len(sql) && sql[i] != '\n' && sql[i] != '\r' {
+		i++
+	}
+	return i
+}
+
+// theDollar: thẻ mở/đóng chuỗi dollar ở đầu s theo scan.l (dolqdelim
+// \$({dolq_start}{dolq_cont}*)?\$, dolq_start [A-Za-z\200-\377_], dolq_cont
+// thêm [0-9]) — so từng BYTE, như flex; "" nếu không phải. (regexp của Go so
+// theo rune: [\x80-\xff] chỉ khớp U+0080–U+00FF, nên thẻ như $ư$ từng lọt.)
+func theDollar(s string) string {
+	if len(s) < 2 || s[0] != '$' {
+		return ""
+	}
+	j := 1
+	if laDauTen(s[j]) {
+		for j < len(s) && (laDauTen(s[j]) || '0' <= s[j] && s[j] <= '9') {
+			j++
+		}
+	}
+	if j < len(s) && s[j] == '$' {
+		return s[:j+1]
+	}
+	return ""
+}
+
+// docChuoi đọc chuỗi mà dấu nháy mở ở sql[i] (gach: chuỗi E'…', \ thoát ký tự
+// sau nó — kể cả dấu nháy và xuống dòng; khác: '…', U&'…', B'…', X'…', chỉ hai
+// nháy đơn liền nhau là thoát), tới dấu nháy đóng, kể cả phần NỐI TIẾP: scan.l
+// (xqs, quotecontinue) cho chuỗi tiếp tục CÙNG chế độ khi sau dấu nháy đóng là
+// khoảng trắng có ít nhất một xuống dòng (\n hay \r; xen comment "--") rồi một
+// dấu nháy — E'…' nối tiếp vẫn là E'…'. Trả vị trí ngay sau chuỗi và số dòng
+// mới (\n trong chuỗi và phần nối). B'…'/X'…' của Postgres không nhận hai nháy
+// liền nhau là thoát (chuỗi dừng ở nháy đầu tiên); đọc như '…' chỉ lệch khi có
+// hai nháy liền nhau — lúc đó Postgres gặp hai hằng liền nhau, lỗi cú pháp,
+// không có câu nào chạy được mà bị giấu.
+func docChuoi(sql string, i int, gach bool, dong int) (int, int) {
+	n := len(sql)
+	for i++; i < n; i++ {
+		switch c := sql[i]; {
+		case c == '\n':
+			dong++
+		case gach && c == '\\':
+			i++
+			if i < n && sql[i] == '\n' {
+				dong++
+			}
+		case c == '\'':
+			if i+1 < n && sql[i+1] == '\'' {
+				i++
+				continue
+			}
+			k, d, noi := noiTiep(sql, i+1, dong)
+			if !noi {
+				return i + 1, dong
+			}
+			i, dong = k, d
+		}
+	}
+	return n, dong
+}
+
+// noiTiep: từ j (ngay sau dấu nháy đóng), phần khoảng trắng (space của scan.l)
+// và comment "--" có ít nhất một xuống dòng rồi tới dấu nháy không — nếu có,
+// trả vị trí dấu nháy đó và số dòng sau phần đã bỏ.
+func noiTiep(sql string, j, dong int) (int, int, bool) {
+	coXuongDong := false
+	for j < len(sql) {
+		switch {
+		case laKhoangTrang(sql[j]):
+			if sql[j] == '\n' {
+				dong++
+			}
+			coXuongDong = coXuongDong || sql[j] == '\n' || sql[j] == '\r'
+			j++
+			continue
+		case strings.HasPrefix(sql[j:], "--"):
+			j = cuoiComment(sql, j)
+			continue
+		}
+		break
+	}
+	return j, dong, coXuongDong && j < len(sql) && sql[j] == '\''
+}
 
 func tachToken(sql string) []tokenSQL {
 	var ts []tokenSQL
@@ -1316,15 +1904,13 @@ func tachToken(sql string) []tokenSQL {
 	for i := 0; i < n; {
 		c := sql[i]
 		switch {
-		case c == '\n':
-			dong++
-			i++
-		case c == ' ' || c == '\t' || c == '\r':
+		case laKhoangTrang(c):
+			if c == '\n' {
+				dong++
+			}
 			i++
 		case c == '-' && i+1 < n && sql[i+1] == '-':
-			for i < n && sql[i] != '\n' {
-				i++
-			}
+			i = cuoiComment(sql, i)
 		case c == '/' && i+1 < n && sql[i+1] == '*':
 			sau := 1
 			for i += 2; i < n && sau > 0; {
@@ -1342,27 +1928,23 @@ func tachToken(sql string) []tokenSQL {
 					i++
 				}
 			}
-		case c == '\'':
-			// E'...' cho phép thoát bằng \; chuỗi thường thoát bằng ''.
-			gach := i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e') && (i < 2 || !laTen(sql[i-2]))
+		// Tiền tố chuỗi chỉ ở ĐẦU token (định danh đọc liền một mạch ở dưới,
+		// nên xE'…' là định danh xE rồi chuỗi thường — như flex chọn khớp dài
+		// nhất): xestart [eE]{quote}, xusstart [uU]&{quote}, xbstart, xhstart —
+		// mỗi loại là MỘT token chuỗi (DO E'…' là khối DO). U&"…" giữ ba token
+		// U & "…" cho tenKhongDocDuoc; N'…' là NCHAR rồi chuỗi thường.
+		case (c == 'E' || c == 'e') && i+1 < n && sql[i+1] == '\'':
 			batDau := dong
-			for i++; i < n; i++ {
-				if sql[i] == '\n' {
-					dong++
-				}
-				if gach && sql[i] == '\\' {
-					i++
-					continue
-				}
-				if sql[i] == '\'' {
-					if i+1 < n && sql[i+1] == '\'' {
-						i++
-						continue
-					}
-					break
-				}
-			}
-			i++
+			i, dong = docChuoi(sql, i+1, true, dong)
+			ts = append(ts, tokenSQL{"''", 'p', batDau})
+		case (c == 'U' || c == 'u') && i+2 < n && sql[i+1] == '&' && sql[i+2] == '\'',
+			(c == 'B' || c == 'b' || c == 'X' || c == 'x') && i+1 < n && sql[i+1] == '\'':
+			batDau := dong
+			i, dong = docChuoi(sql, strings.IndexByte(sql[i:], '\'')+i, false, dong)
+			ts = append(ts, tokenSQL{"''", 'p', batDau})
+		case c == '\'':
+			batDau := dong
+			i, dong = docChuoi(sql, i, false, dong)
 			ts = append(ts, tokenSQL{"''", 'p', batDau})
 		case c == '"':
 			var b strings.Builder
@@ -1383,8 +1965,8 @@ func tachToken(sql string) []tokenSQL {
 			}
 			i++
 			ts = append(ts, tokenSQL{b.String(), 'q', batDau})
-		case c == '$' && reDollarTag.MatchString(sql[i:]):
-			tag := reDollarTag.FindString(sql[i:])
+		case c == '$' && theDollar(sql[i:]) != "":
+			tag := theDollar(sql[i:])
 			than := sql[i+len(tag):]
 			ket := strings.Index(than, tag)
 			if ket < 0 {
@@ -1497,6 +2079,70 @@ func docCotSet(ts []tokenSQL, k int) []string {
 	return cot
 }
 
+// lenhCam: từ khoá mở câu lệnh không đọc/ghi dữ liệu — DDL, COPY, quyền, khoá
+// bảng, bảo trì, thủ tục — mà hằng của store_dynamic.go không được mở đầu
+// bằng (ở đầu hằng; sau ";" thì chỉ cauDuocPhep). "" : luôn cấm; khác "": chỉ
+// cấm khi token ngay sau khớp (COMMENT ON, REFRESH MATERIALIZED, SECURITY
+// LABEL, IMPORT FOREIGN; DO và LOAD xét riêng).
+var lenhCam = map[string]string{"ALTER": "", "DROP": "", "CREATE": "", "GRANT": "", "REVOKE": "", "COPY": "",
+	"LOCK": "", "CALL": "", "VACUUM": "", "ANALYZE": "", "REINDEX": "", "CLUSTER": "", "CHECKPOINT": "",
+	"REASSIGN": "", "COMMENT": "ON", "REFRESH": "MATERIALIZED", "SECURITY": "LABEL", "IMPORT": "FOREIGN"}
+
+// cauDuocPhep: câu sau ";" trong cùng hằng chỉ được mở bằng các từ này.
+var cauDuocPhep = map[string]bool{"SELECT": true, "WITH": true, "INSERT": true, "UPDATE": true, "DELETE": true,
+	"MERGE": true, "VALUES": true, "TABLE": true}
+
+// timLenhCam (so-huu-dong, phá luật sau đợt sửa review cuối 1c.1, góc 3): SQL
+// động chỉ đọc/ghi dữ liệu. Hằng mở đầu (sau comment, khoảng trắng) bằng một
+// lệnh lenhCam — kể cả mảnh giữa câu như " DROP COLUMN x" —, khối DO $$…$$,
+// LOAD '…', hay có câu sau ";" không mở bằng cauDuocPhep (SET ROLE, LISTEN,
+// COMMIT…) ⇒ đỏ. Trước đây ALTER/DROP/COPY … FROM trên bảng module chỉ được
+// ĐỌC bị tính là một lần đọc. Từ khoá giữa hằng không xét: DDL chỉ đứng đầu
+// câu, và mảnh đầu câu là đầu một hằng (hay ngay sau ";").
+func timLenhCam(ts []tokenSQL) []struct {
+	dong int
+	msg  string
+} {
+	var out []struct {
+		dong int
+		msg  string
+	}
+	bao := func(j int, kw, ly string) {
+		out = append(out, struct {
+			dong int
+			msg  string
+		}{ts[j].dong, fmt.Sprintf("%s: %s — SQL động chỉ đọc/ghi dữ liệu (SELECT/INSERT/UPDATE/DELETE/MERGE); DDL, COPY, "+
+			"quyền, khoá bảng, bảo trì, thủ tục đi bằng migration hay code riêng", kw, ly)})
+	}
+	for batDau, i := 0, 0; i <= len(ts); i++ {
+		if i < len(ts) && !laDau(ts, i, ";") {
+			continue
+		}
+		j := batDau
+		batDau = i + 1
+		if j >= i {
+			continue // câu rỗng: ";" cuối hay ";;"
+		}
+		kw := kwAt(ts, j)
+		sau, laCam := lenhCam[kw]
+		switch {
+		case laCam && (sau == "" || kwAt(ts, j+1) == sau):
+			bao(j, kw, "câu "+kw+" trong hằng của "+fileDynamic)
+		case kw == "DO" && (laDau(ts, j+1, "$$") || laDau(ts, j+1, "''") || kwAt(ts, j+1) == "LANGUAGE"):
+			bao(j, kw, "khối DO chạy mã tuỳ ý trong hằng của "+fileDynamic)
+		case kw == "LOAD" && laDau(ts, j+1, "''"):
+			bao(j, kw, "LOAD nạp thư viện vào server")
+		case j > 0 && !cauDuocPhep[kw] && !laDau(ts, j, "("):
+			ten := kw
+			if ten == "" {
+				ten = ts[j].s
+			}
+			bao(j, ten, "câu sau \";\" trong cùng hằng không phải câu đọc/ghi dữ liệu")
+		}
+	}
+	return out
+}
+
 // Từ đứng ngay trước UPDATE/DELETE mà không phải câu ghi:
 // SELECT ... FOR [NO KEY] UPDATE, ON CONFLICT DO UPDATE (xử lý riêng),
 // ON UPDATE/DELETE, trigger BEFORE/AFTER/INSTEAD OF, OR, và nhánh THEN của
@@ -1526,11 +2172,14 @@ func quetCauLenh(ts []tokenSQL) []thaoTacGhi {
 	}
 	for i := range ts {
 		truoc := kwAt(ts, i-1)
+		cuoi := i == len(ts)-1 && !khongPhaiGhi[truoc] // từ khoá ghi đứng cuối: bảng đích ghép lúc chạy
 		switch kwAt(ts, i) {
 		case "INSERT":
 			if kwAt(ts, i+1) == "INTO" && truoc != "THEN" {
 				them("insert", i+2, ts[i].dong)
 				insertCuoi = len(kq) - 1
+			} else if cuoi {
+				them("insert", i+1, ts[i].dong)
 			}
 		case "UPDATE":
 			if truoc == "DO" && insertCuoi >= 0 { // INSERT ... ON CONFLICT ... DO UPDATE SET
@@ -1560,6 +2209,8 @@ func quetCauLenh(ts []tokenSQL) []thaoTacGhi {
 					j++
 				}
 				them("delete", j, ts[i].dong)
+			} else if cuoi {
+				them("delete", i+1, ts[i].dong)
 			}
 		case "TRUNCATE":
 			j := i + 1
@@ -1582,6 +2233,8 @@ func quetCauLenh(ts []tokenSQL) []thaoTacGhi {
 		case "MERGE":
 			if kwAt(ts, i+1) == "INTO" {
 				them("merge", i+2, ts[i].dong)
+			} else if cuoi {
+				them("merge", i+1, ts[i].dong)
 			}
 		}
 	}

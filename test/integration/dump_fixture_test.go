@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -113,6 +114,16 @@ func TestDumpFixture_TuChoiMucSaiDang(t *testing.T) {
 			}
 		})
 	}
+	// DUMP_TIMEOUT đi vào PGOPTIONS và cờ pg_dump: chỉ nhận số + đơn vị (vắng
+	// hay rỗng thì mặc định 60s).
+	for _, han := range []string{"60", "1 s", "1s -c default_transaction_read_only=off", "-1s"} {
+		t.Run("DUMP_TIMEOUT="+han, func(t *testing.T) {
+			ra, code := chayDumpFixture(t, append(env, "DUMP_TIMEOUT="+han), out, "catalog.shops")
+			if code != 2 || !strings.Contains(ra, "DUMP_TIMEOUT") {
+				t.Errorf("exit=%d output=%q; muốn exit 2 và nhắc DUMP_TIMEOUT", code, ra)
+			}
+		})
+	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("mục sai dạng mà vẫn ghi file ra (%v)", err)
 	}
@@ -206,6 +217,86 @@ func TestDumpFixture_LocWhere_NapLaiDungDuLieu(t *testing.T) {
 	}
 	if tatTrigger != 0 {
 		t.Errorf("sau khi nạp còn %d trigger bị tắt — thiếu ENABLE TRIGGER ALL", tatTrigger)
+	}
+}
+
+// Giá trị JSON null của cột json/jsonb KHÁC SQL NULL (lát 1c.1, Task 9): review
+// seed 7027 có images = 'null'::jsonb trên cột NOT NULL, và quirk hasMedia của
+// route reviews dựa đúng vào giá trị đó. row_to_json in cả hai thành null, rồi
+// json_populate_record đọc null thành SQL NULL: fixture nạp vỡ NOT NULL (cột
+// images), hay lặng lẽ đổi JSON null thành SQL NULL (cột profanity_hits cho
+// phép NULL). So hai database bằng dạng text của cột (SQL NULL ⇒ null, JSON
+// null ⇒ "null"), không bằng row_to_json như dongJSON.
+//
+// Dòng không có JSON null giữ NGUYÊN dạng INSERT cũ, để fixture đã commit (hash
+// theo nội dung) không đổi byte khi chụp lại.
+func TestDumpFixture_LocWhere_GiuJsonNull(t *testing.T) {
+	src := testdb.TaoDatabaseCoSchema(t)
+	execSQL(t, src.Conn, "SET session_replication_role = replica")
+	execSQL(t, src.Conn, `INSERT INTO catalog.product_reviews
+  (id, product_id, order_id, order_item_id, user_id, shop_id, rating, images, profanity_hits, created_at, updated_at) VALUES
+  ('00000000-0000-7000-8000-000000000a01', '00000000-0000-7000-8000-0000000000ff', '00000000-0000-7000-8000-000000000b01',
+   '00000000-0000-7000-8000-000000000c01', '00000000-0000-7000-8000-000000000d01', '00000000-0000-7000-8000-000000000e01',
+   4, 'null', NULL, '2026-01-02 03:04:05.001', '2026-01-02 03:04:05.001'),
+  ('00000000-0000-7000-8000-000000000a02', '00000000-0000-7000-8000-0000000000ff', '00000000-0000-7000-8000-000000000b02',
+   '00000000-0000-7000-8000-000000000c02', '00000000-0000-7000-8000-000000000d01', '00000000-0000-7000-8000-000000000e01',
+   5, '[]', 'null', '2026-01-02 03:04:05.002', '2026-01-02 03:04:05.002'),
+  ('00000000-0000-7000-8000-000000000a03', '00000000-0000-7000-8000-0000000000ff', '00000000-0000-7000-8000-000000000b03',
+   '00000000-0000-7000-8000-000000000c03', '00000000-0000-7000-8000-000000000d01', '00000000-0000-7000-8000-000000000e01',
+   3, '["x", null]', '{"hits": null}', '2026-01-02 03:04:05.003', '2026-01-02 03:04:05.003')`)
+
+	f := filepath.Join(t.TempDir(), "fixture.sql")
+	ra, code := chayDumpFixture(t, envDB(t, src.Ten), f, "catalog.product_reviews WHERE true")
+	if code != 0 {
+		t.Fatalf("dump-fixture exit=%d:\n%s", code, ra)
+	}
+	raw, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := string(raw)
+
+	// Dạng dòng INSERT: danh sách cột, rồi danh sách chọn — chỉ khác danh sách
+	// cột ở đúng các cột mang JSON null của dòng đó.
+	const ds = "id, product_id, order_id, order_item_id, user_id, shop_id, rating, comment, images, video_url, " +
+		"status, is_verified, profanity_hits, seller_reply, seller_reply_at, helpful_count, edited_at, edit_count, " +
+		"created_at, updated_at, deleted_at"
+	for _, c := range []struct{ ma, chon string }{
+		{"0a01", strings.Replace(ds, " images,", " 'null'::jsonb,", 1)},
+		{"0a02", strings.Replace(ds, " profanity_hits,", " 'null'::jsonb,", 1)},
+		{"0a03", ds},
+	} {
+		muon := "INSERT INTO catalog.product_reviews (" + ds + ") SELECT " + c.chon +
+			" FROM json_populate_record(NULL::catalog.product_reviews, '"
+		var dong string
+		for _, l := range strings.Split(fixture, "\n") {
+			if strings.Contains(l, "00000000-0000-7000-8000-00000000"+c.ma+`"`) {
+				dong = l
+			}
+		}
+		if !strings.HasPrefix(dong, muon) {
+			t.Errorf("dòng …%s:\n  có:  %.400s\n  muốn bắt đầu bằng: %s", c.ma, dong, muon)
+		}
+	}
+
+	dst := testdb.TaoDatabaseCoSchema(t)
+	if err := testdb.NapSchema(context.Background(), dst.Conn, fixture); err != nil {
+		t.Fatalf("nạp fixture vào DB trắng: %v", err)
+	}
+	const q = `SELECT coalesce(json_agg(json_build_array(id::text, images::text, profanity_hits::text) ORDER BY id)::text, '[]')
+FROM catalog.product_reviews`
+	var nguon, dich string
+	if err := src.Conn.QueryRow(context.Background(), q).Scan(&nguon); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.Conn.QueryRow(context.Background(), q).Scan(&dich); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(nguon, `"null", null]`) || !strings.Contains(nguon, `"[]", "null"]`) {
+		t.Fatalf("nguồn thiếu ca JSON null — test không kiểm được gì: %s", nguon)
+	}
+	if nguon != dich {
+		t.Errorf("nạp lại khác nguồn (dạng text của cột):\n nguồn: %s\n  đích: %s", nguon, dich)
 	}
 }
 
@@ -378,6 +469,54 @@ func TestDumpFixture_LoiTuPostgres(t *testing.T) {
 	ra, code := chayDumpFixture(t, env, f, "public.khong_khoa WHERE true ORDER BY x, ctid")
 	if code != 0 || !strings.Contains(ra, "1 dòng INSERT") {
 		t.Errorf("bảng không khoá chính kèm ORDER BY: exit=%d output=%q; muốn exit 0 và 1 dòng INSERT", code, ra)
+	}
+}
+
+// DB dev không đặt timeout nào (global constraints của lát 1c.1; review cuối
+// M6): bảng bị giữ khoá ACCESS EXCLUSIVE thì script phải báo lỗi sau
+// DUMP_TIMEOUT, không treo cả lượt capture. Cả hai đường: pg_dump (mục nguyên
+// bảng, --lock-wait-timeout) và psql_doc (mục WHERE, statement_timeout).
+func TestDumpFixture_HetHan_KhongTreo(t *testing.T) {
+	src := testdb.TaoDatabaseCoSchema(t)
+	ctx := context.Background()
+	tx, err := src.Conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	if _, err := tx.Exec(ctx, "LOCK TABLE catalog.categories IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	env := append(envDB(t, src.Ten), "DUMP_TIMEOUT=1s")
+	f := filepath.Join(t.TempDir(), "f.sql")
+	for _, tc := range []struct {
+		name string
+		muc  string
+	}{
+		{"pg_dump nguyên bảng", "catalog.categories"},
+		{"psql_doc mục WHERE", "catalog.categories WHERE true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctxHan, huy := context.WithTimeout(ctx, 30*time.Second)
+			defer huy()
+			cmd := exec.CommandContext(ctxHan, dumpFixtureSh, f, tc.muc)
+			cmd.Env = append(os.Environ(), env...)
+			// Hết hạn thì kill bash, nhưng docker exec con còn giữ pipe:
+			// WaitDelay để CombinedOutput không chờ theo.
+			cmd.WaitDelay = 2 * time.Second
+			bd := time.Now()
+			out, err := cmd.CombinedOutput()
+			var ee *exec.ExitError
+			if ctxHan.Err() != nil || !errors.As(err, &ee) || ee.ExitCode() != 1 {
+				t.Fatalf("sau %v: err=%v output=%q; muốn exit 1 trước 30 s (treo chờ khoá?)", time.Since(bd), err, out)
+			}
+			if !strings.Contains(string(out), "canceling statement due to statement timeout") {
+				t.Errorf("output=%q; muốn lỗi statement timeout của Postgres", out)
+			}
+		})
+	}
+	if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("lỗi mà vẫn ghi file ra (%v)", err)
 	}
 }
 

@@ -30,7 +30,17 @@ type Variant struct {
 	// ca split(' ') của NestJS (KS1b mảng detail §3.1).
 	Auth     bool
 	AuthDuoi string
+	// DocThan: đọc thân response để đếm data.items (route danh sách, spec SP1
+	// §12.5). Biến thể của kịch bản cũ để false: không đọc thân, output như cũ.
+	DocThan bool
+	// NoiTrang: biến thể nối trang — gửi kèm nextCursor thật mà CÙNG người
+	// dùng ảo nhận ở lượt trước của CÙNG biến thể (path + Query gốc); chưa có
+	// thì đi như trang 1 và không được đếm (boTrang, trang.go). Luôn đọc thân.
+	NoiTrang bool
 }
+
+// docThan: biến thể có đọc thân response không (NoiTrang cần nextCursor).
+func (v Variant) docThan() bool { return v.DocThan || v.NoiTrang }
 
 // PathKey trả path dùng làm khoá rate limit: KHÔNG kèm query, và dấu "/"
 // cuối tạo path khác — khớp key phía server (spec §7.3:
@@ -45,6 +55,17 @@ func (v Variant) PathKey() string { return v.Path }
 type Scenario struct {
 	Name     string
 	Variants []Variant
+}
+
+// docThan: kịch bản có biến thể nào đọc thân response không. Có thì Run in
+// thêm dòng hai con số của route danh sách (spec SP1 §12.5).
+func (sc Scenario) docThan() bool {
+	for _, v := range sc.Variants {
+		if v.docThan() {
+			return true
+		}
+	}
+	return false
 }
 
 // categoriesTreePath là path của route duy nhất ở mode shadow tại lát 1a
@@ -80,7 +101,8 @@ var categoriesTreeScenario = Scenario{
 
 // catalog liệt kê các kịch bản TĨNH (không cần -data) có thể truyền qua
 // -route. Kịch bản đọc id nằm ở kichBanTheoIDs, kịch bản detail (cần login) ở
-// dungKichBanDetail; timKichBan tra cả ba.
+// dungKichBanDetail, kịch bản reviews ở dungKichBanReviews; timKichBan tra cả
+// bốn.
 var catalog = map[string]Scenario{
 	"categories-tree": categoriesTreeScenario,
 }
@@ -120,20 +142,24 @@ var chuKyBienThe = []string{
 const idRac = "khong-phai-uuid"
 
 // timKichBan trả kịch bản theo tên -route: kịch bản tĩnh (catalog) không cần
-// dữ liệu; kịch bản theo id (kichBanTheoIDs) và kịch bản detail dựng từ d.
+// dữ liệu; kịch bản theo id (kichBanTheoIDs), kịch bản detail và kịch bản
+// reviews (scenarios_reviews.go) dựng từ d.
 func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 	if sc, ok := catalog[ten]; ok {
 		return sc, nil
 	}
 	kb, ok := kichBanTheoIDs[ten]
-	if !ok && ten != kichBanDetail {
+	if !ok && ten != kichBanDetail && ten != kichBanReviews {
 		return Scenario{}, fmt.Errorf("không có kịch bản %q trong catalog (xem scenarios_catalog.go)", ten)
 	}
 	if d == nil {
 		return Scenario{}, fmt.Errorf("kịch bản %q đọc id từ file -data: sinh bằng scripts/trafficgen-data.sh rồi truyền -data <file>", ten)
 	}
-	if ten == kichBanDetail {
+	switch ten {
+	case kichBanDetail:
 		return dungKichBanDetail(d)
+	case kichBanReviews:
+		return dungKichBanReviews(d)
 	}
 	return dungKichBanTheoID(ten, kb, d.NhomID, d.Seed.NhomID)
 }

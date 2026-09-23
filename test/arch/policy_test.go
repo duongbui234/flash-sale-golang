@@ -62,10 +62,10 @@ var allowlistADR004 = []Canh{
 // ChoNao) so bằng chuỗi — KHÔNG phải từng vi phạm. ChoNao là THƯ MỤC package
 // với L1-platform, L3-allowlist, L3-dag, L4-events, platformdb, mirror
 // (shadowproxy luôn là cmd/shadowproxy); là FILE với L5-handler, L5-kieu,
-// L6-squirrel và bo-cuc (trừ lỗi "thư mục chưa khai": internal/<ctx>). Vì
-// vậy một ngoại lệ miễn MỌI vi phạm của luật đó ở package/file ấy, kể cả vi
-// phạm thêm vào sau. Luật policy không miễn được. Ngoại lệ không còn khớp vi
-// phạm nào ⇒ đỏ.
+// L6-squirrel, L6-sql và bo-cuc (trừ lỗi "thư mục chưa khai":
+// internal/<ctx>). Vì vậy một ngoại lệ miễn MỌI vi phạm của luật đó ở
+// package/file ấy, kể cả vi phạm thêm vào sau. Luật policy không miễn được.
+// Ngoại lệ không còn khớp vi phạm nào ⇒ đỏ.
 //
 // Rỗng có chủ đích: internal/health (code SP0 duy nhất từng vi phạm luật
 // handler) đã được tách — phần chạm DB nằm ở checks.go/module.go, handler.go
@@ -98,6 +98,9 @@ var moduleADR004 = []string{
 	// platform: SP1 lát 1b.2 (spec SP1 §11.B): chuẩn hoá jsonb theo
 	// JSON.parse/JSON.stringify. Không sở hữu bảng, không có file query.
 	"platform/jsjson",
+	// platform: SP1 lát 1c.1 (spec SP1 §12.4): query string và DTO query theo
+	// querystring + ValidationPipe của Nest. Không sở hữu bảng, không có file query.
+	"platform/jsquery",
 	// platform: tương lai (ADR-004 §4 cây thư mục và bảng ánh xạ).
 	"platform/pagination", "platform/storage", "platform/audit", "platform/inbox", "platform/authz",
 	"platform/idempotency", "platform/outbox", "platform/jobs",
@@ -149,6 +152,12 @@ const (
 	fileDynamic    = "store_dynamic.go"
 	importSquirrel = "github.com/Masterminds/squirrel"
 )
+
+// importNoiBoSquirrel: thư viện bên trong của squirrel v1.5.4 (builder của
+// SelectBuilder… là builder.Builder trên map bất biến của ps). Không file
+// nào được import: builder.Set(b, "Limit", s) ghi thẳng chữ SQL vào builder —
+// ADR-004 §5 luật 6.
+var importNoiBoSquirrel = []string{"github.com/lann/builder", "github.com/lann/ps"}
 
 // platformDBDuocImport: các cây thư mục được import relPlatformDB.
 var platformDBDuocImport = []string{relPlatform, relHealth}

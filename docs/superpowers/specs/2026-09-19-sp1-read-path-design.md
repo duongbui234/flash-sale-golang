@@ -40,8 +40,8 @@ Mọi route có prefix `/api/v1`.
 | 4 | `GET /products/:productId/images` | public | 1b | sqlc |
 | 5 | `GET /categories/:id/descendants` | public | 1b | sqlc, 2 query |
 | 6 | `GET /products/:idOrSlug` | JWT, không kiểm permission | 1b | sqlc, tra view + 5 query ghép map |
-| 7 | `GET /products/:productId/reviews` | public | 1c | `store_dynamic` (§7.1 điều kiện 1) |
-| 8 | `GET /products` | JWT | 1c | `store_dynamic` (§7.1 điều kiện 1, 2, 4) |
+| 7 | `GET /products/:productId/reviews` | public | 1c.1 | `store_dynamic` (§7.1 điều kiện 1) |
+| 8 | `GET /products` | JWT | 1c.2 | `store_dynamic` (§7.1 điều kiện 1, 2, 4) |
 | 9 | `GET /search/suggest` | public + TokenBucket | 1d | ES |
 | 10 | `GET /search/popular` | public + TokenBucket | 1d | sqlc aggregate + cache Redis |
 | 11 | `GET /search` | public + TokenBucket | 1d | ES + FTS (`store_dynamic`) + INSERT log |
@@ -88,7 +88,7 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | S11 | Override sqlc `timestamp` → `time.Time` / `*time.Time`; luật 10 nâng lên 6 override | chủ dự án | §9.3 |
 | S12 | Field hay đổi → outcome `diff_volatile`, **không** đọc lại Nest | chủ dự án | §11 |
 | S13 | HEAD dùng rule GET ở proxy, và `middleware.GetHead` ở Go | mặc định | KS-R6 |
-| S14 | Cursor popular/price quét toàn bảng: port nguyên; tối ưu keyset sau cutover, kèm property test | mặc định | KS-R8 |
+| S14 | Cursor popular/price quét toàn bảng: port nguyên; tối ưu keyset sau cutover, kèm property test. **Đã sửa bởi S27** | mặc định | KS-R8 |
 | S15 | Phụ thuộc hỏng: mô phỏng Nest (RateLimit fail-open, TokenBucket 500, `/popular` lỗi DB thì `[]`); ngoại lệ JWT khi Redis lỗi (R-35 của SP0) | mặc định | KS-R16 |
 | S16 | Lát 1b tách thành 1b.1 (4 route public + nền chung + seed) và 1b.2 (detail) | chủ dự án | §11.0 |
 | S17 | Dữ liệu dev: seed SQL idempotent, chỉ thêm dòng, id có tiền tố `5b1b…`, dọn được; rebuild `product_view` bằng chính Nest; agent chạy cả hai | chủ dự án | §11.1 |
@@ -100,6 +100,12 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | S23 | Detail: `catalog/product` import `catalog/productview` (allowlist); sửa parse Bearer của SP0 cho khớp Nest; jsonb chuẩn hoá theo JS | chủ dự án | §11.B |
 | S24 | Fixture nhận thêm đuôi `ORDER BY <định danh>…` để giữ thứ tự dòng mà Nest đã trả (`skus` của detail); `auth` có thêm giá trị `golden-thua`; chốt golden route cần token miễn cả status 400 | mặc định (thực nghiệm plan 1b.2, 2026-09-20) | §11.6 |
 | S25 | Seed 1b.2: thêm product 205–208 và **ba dòng `product_view` viết tay** cho product `deleted≠0` (ca mà rebuild của Nest không bao giờ tạo ra) | mặc định (thực nghiệm plan 1b.2, 2026-09-20) | §11.1 |
+| S26 | Seed 1c: product `…0209` với điểm tổng hợp khớp đúng 62 review được tính, 4 review cho `…0205` giữ 4.50/2, `review_votes` bằng `helpful_count`; view của 209 dựng bằng rebuild một sản phẩm của Nest; không seed flash sale | chủ dự án (2026-09-21) | §12.1 |
+| S27 | **Sửa S14:** trang ≥2 của popular/price_* dùng một câu `CTE MATERIALIZED` + `row_number()` với WHERE/ORDER BY của Prisma; bắt buộc integration test so với câu Prisma nguyên văn, test EXPLAIN và timeout | chủ dự án (2026-09-21) | §12.B |
+| S28 | Lát 1c tách 1c.1 (nền + seed + reviews) và 1c.2 (listing); DoD của route danh sách thêm ngưỡng do trafficgen đếm: ≥100 response có `items` khác rỗng, ≥30 lượt nối trang bằng `nextCursor` thật | chủ dự án (2026-09-21) | §12.0, §12.5 |
+| S29 | Cursor: decode base64 lỏng như Node; `createdAt` hợp lệ khi đúng Date Time String Format của ECMA-262; dạng legacy của V8 là sai khác ID-014 | chủ dự án (2026-09-21) | §12.3 |
+| S30 | Truy vấn động chạy dưới context 8 giây; hết hạn trả 500 (ID-015) | chủ dự án (2026-09-21) | §12.2 |
+| S31 | Reviews và listing so **đúng thứ tự**, không `unordered`: mọi ORDER BY kết thúc bằng `id` nên thứ tự toàn phần (thay phần "popular" của S6). Reviews không khai `volatile`; listing khai đúng 3 đường như detail | chủ dự án (2026-09-21) | §12.A, §12.B |
 
 ## 3. Chia lát và thứ tự cắt
 
@@ -113,7 +119,8 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | **1a** | tree | Proxy P1–P6, differ ghi mọi cặp + báo cáo, dấu mirror, `ClientIP`, `ratelimit`, `guard`, `StripSlashes`, `GetHead`, probe health, máy ép ADR-004 §8.1/§8.2/§8.4 + R-12, golden kèm fixture, trafficgen ẩn danh, `intentional-diffs.md`, `cutover-log.md` |
 | **1b.1** | breadcrumb → `shops/:id` → images → descendants | Table trên `EscapedPath` + `EqualFold` cho rule nest, rule `/shops/me`, decode segment + `RoutePath` + `DecodePathParams`, `httpx.Fail`, differ `unordered`/`volatile`, fixture `WHERE`, seed dữ liệu biên (§11) |
 | **1b.2** | detail | rebuild `product_view`, `auth: golden`, trafficgen có login, cấu hình `volatile` của detail (máy đã có từ 1b.1), sửa parse Bearer, jsonb theo JS (§11.B) |
-| **1c** | reviews → `/products` | gói `jsquery`, ma trận `msg[0]`, `store_dynamic` + squirrel + allowlist sort, analyzer `Sprintf` (ADR-004 §8.3), port cursor Prisma, EXPLAIN partial index |
+| **1c.1** | reviews | squirrel + `IdentQuote`, luật `L6-sql` và `so-huu-dong` (ADR-004 §8.3), timeout truy vấn động, `platform/pagination`, `platform/jsquery` + ma trận `msg[0]`, gộp fixture trùng + `cursorFrom`, trafficgen đọc thân response, seed review (§12) |
+| **1c.2** | `/products` | `ViewDTO`, CTE cho trang ≥2 của popular/price, EXPLAIN partial index, đo tải PgBouncer, thiết kế `sample` (§12.B) |
 | **1d** | suggest → popular → search | client ES, breaker, TokenBucket, bỏ `search_log` khi mirror, cache v2, P6 `MaskDeep` |
 
 Mỗi route cắt riêng, theo spec gốc §6.6. Lát sau có thể bắt đầu khi PR của lát trước đã merge, **không** phải chờ mọi route của lát trước cắt xong.
@@ -646,7 +653,7 @@ Thứ tự khớp Nest: decode segment (400) → khớp route (404) → JWT (401
 ### 11.6 Golden (1b.1 và 1b.2)
 
 - **Fixture lọc theo `WHERE`.** Mục `fixture` trong `requests.yaml` nhận thêm dạng `"<schema.bảng> WHERE <điều kiện>"`.
-  - `dump-fixture.sh` sinh `INSERT` bằng một câu SELECT chỉ đọc: `format('INSERT INTO … SELECT … FROM json_populate_record(NULL::…, %L);', row_to_json(t))`. Câu này bỏ cột GENERATED (`is_generated='NEVER'`) và giữ nguyên mili giây cùng literal số. Kết quả được bọc bằng `ALTER TABLE … DISABLE/ENABLE TRIGGER ALL`.
+  - `dump-fixture.sh` sinh `INSERT` bằng một câu SELECT chỉ đọc: `format('INSERT INTO … SELECT … FROM json_populate_record(NULL::…, %L);', row_to_json(t))`. Câu này bỏ cột GENERATED (`is_generated='NEVER'`) và giữ nguyên mili giây cùng literal số. Kết quả được bọc bằng `ALTER TABLE … DISABLE/ENABLE TRIGGER ALL`. Từ 1c.1, cột `jsonb` mang JSON `null` (ví dụ `images` của review) được giữ đúng là JSON `null`: `json_populate_record` vốn biến nó thành SQL NULL và vỡ ràng buộc `NOT NULL`.
   - Dạng nguyên bảng vẫn dùng được cho bảng nhỏ (`categories`, `category_closures`, `shops`).
   - **Đuôi `ORDER BY`** (S24): `"<schema.bảng> WHERE <điều kiện> ORDER BY <định danh>[, <định danh>…]"`, định danh khớp `[a-z_][a-z0-9_]*` (gồm cả `ctid`). Khi có, dòng được sắp theo danh sách đó, khoá chính nối sau làm tie-break. Không khai thì vẫn sắp theo khoá chính, nên fixture của 1b.1 không đổi một byte.
     - Lý do: detail trả `skus` theo thứ tự Index Scan `(product_id, status, TID)`, không `ORDER BY`, và 49 840/50 000 sản phẩm dev có thứ tự heap khác thứ tự `id`. Golden detail khai `catalog.product_skus WHERE … ORDER BY status, ctid`, để thứ tự chèn trong DB fixture trùng thứ tự Nest đã trả.
@@ -772,33 +779,187 @@ Căn cứ: KS-R18 và KS1b. Consumer của Nest cập nhật view bất đồng 
 - **Timeout Redis** (liveness phụ thuộc Redis): hoãn tới PR cắt `/health/*`, hoặc trước khi probe k8s trỏ vào Go. Đổi bây giờ sẽ làm lệch phép đo của ID-008.
 - Các mục khác của lát 1a hoãn sang 1b đều đã có chỗ trong 11.3–11.5.
 
-## 12. Lát 1c: `store_dynamic` (phạm vi và quyết định)
+## 12. Lát 1c: route dùng `store_dynamic`
 
-**Route**, theo thứ tự cắt: reviews → `/products`.
+Mục này bổ sung ngày 2026-09-21, sau khảo sát KS1c (`docs/superpowers/research/2026-09-21-sp1c-khao-sat.md`; khẳng định bị bác thì bản sửa trong bảng phản biện là đúng). Quyết định S26–S31. Nó thay nội dung "phạm vi và quyết định" trước đó của §12.
 
-**Nền mới:**
-- **`internal/platform/jsquery`:** decode query theo ngữ nghĩa Express `simple` (`node:querystring`), và ép kiểu như class-transformer (KS-R9):
-  - Key lặp thành mảng, và mọi field DTO gặp mảng thì 400.
-  - `a[b]` giữ nguyên thành một key.
-  - `;` giữ nguyên.
-  - `%` hỏng được giữ nguyên.
-  - `Number()`: `''` thành 0, `'0x10'` thành 16, `'1e1'` thành 10, `' 5'` thành 5, `Infinity`.
-  - `Boolean()`: `'false'` và `'0'` thành `true`, `''` thành `false`.
-  - Lọc `prototype`/`constructor`/`__proto__` (`stripProtoKeys`).
-- **Ma trận `msg[0]`**, chụp golden cho từng route. Thứ tự: lỗi whitelist trước; field lớp con trước field kế thừa; trong một field, decorator viết dưới báo trước. **Lỗi query thắng lỗi `ParseUUIDPipe` của path.**
-- **`store_dynamic.go`**, theo spec gốc §7.6: squirrel chỉ ở file này, `sortAllowlist` cho mỗi endpoint, `identQuote()`, và **analyzer `Sprintf`-SQL** trong `test/arch` (ADR-004 §8.3), xong trước SQL dựng động đầu tiên.
-- **Port nguyên cursor của Prisma** (KS-R8):
-  - recent: keyset qua subselect với `LIMIT n+1 OFFSET 1`.
-  - popular/price: điều kiện tập cha có xét NULL, không LIMIT, rồi `findIndex`/slice trong bộ nhớ.
-  - reviews: keyset trên giá trị **hiện tại** của dòng cursor, cột cuối dùng `<=`, kèm `OFFSET 1`.
-  - Không có mệnh đề `NULLS`.
-  - Đủ 5 ca biên trong khảo sát, mỗi ca một golden.
-- **EXPLAIN** các biến thể dùng partial `idx_pv_flash` qua `QueryExecModeCacheDescribe` + PgBouncer (spec gốc §7.1 điều kiện 2).
+### 12.0 Chia lát và thứ tự cắt (S28)
 
-**Quyết định đã chốt:**
-- Quét toàn bảng ở trang ≥2 của popular/price được port nguyên (S14).
-- Đo tải mirror lên PgBouncer **trước** khi shadow `/products`. Nếu không chịu nổi, thêm trường `sample: <0..1>` cho rule trong `routes.yaml` (proxy mirror theo tỉ lệ), và ngưỡng ≥200 tính trên số đã mirror.
-- `/products` liệt kê **25 cột tường minh**, không lấy `search_vector`. Decimal là chuỗi đã cắt số 0 cuối (shopspring `.String()`). jsonb (`skuAttributes`, `images` của review) được decode rồi encode lại theo ngữ nghĩa JS. `helpfulCount` là số.
+| Lát | Route | Nền mới đi kèm | Plan / PR |
+|---|---|---|---|
+| **1c.1** | `GET /products/:productId/reviews` (public) | squirrel + `pg.IdentQuote`, luật `L6-sql` và `so-huu-dong`, timeout truy vấn động, `platform/pagination`, `platform/jsquery`, gộp fixture trùng + `cursorFrom`, trafficgen đọc thân response, seed review | một plan, một PR |
+| **1c.2** | `GET /products` (listing, JWT) | `ViewDTO` dùng chung với detail, CTE cho trang ≥2 của popular/price (S27), đo tải PgBouncer, thiết kế `sample` | một plan, một PR, sau khi 1c.1 merge |
+
+- Mỗi route vẫn cắt riêng bằng một PR một dòng, như tree (§10.4).
+- Plan 1c.2 viết theo §12.B và KS1c; trước khi viết, nếu 1c.1 dạy thêm điều gì thì sửa §12.B và xin duyệt lại phần sửa.
+
+### 12.1 Dữ liệu dev (S26)
+
+**Hiện trạng** (KS1c, mảng dữ liệu):
+- `catalog.product_reviews`, `review_votes`, `review_reports` đều 0 dòng và **chưa từng có dòng nào** (`n_tup_ins = 0`). Seed của Nest không tạo review.
+- Tạo review qua API của Nest không khả thi: `assertReviewable` đòi đơn `COMPLETED` đã giao trong 30 ngày, dev có 0 đơn như vậy; API cũng không tạo được các ca biên cần có.
+- Dev có 0 dòng `is_flash_sale = true`; `avg_rating` khác NULL chỉ ở `…0205` (4.50, 2 đánh giá, đang lệch với 0 review).
+
+**Seed bổ sung** (1c.1; cùng luật S17: chỉ thêm dòng, idempotent, tiền tố `5b1b0000-0000-7000-8000-`, dọn được). Thêm khối "Lát 1c" vào **chính** `scripts/seed-sp1b.sql` và `scripts/seed-sp1b-clean.sql`:
+- Clean xoá `catalog.review_votes` rồi `catalog.product_reviews` theo tiền tố **trước** `catalog.products`, vì FK `product_reviews → products` là `ON DELETE RESTRICT`.
+- **Product `…0209`** ("nhiều đánh giá") thuộc shop `…0104`, `status = 1, deleted = 0`, kèm 1 SKU, inventory và một ảnh main. Điểm tổng hợp **ghi sẵn đúng bằng** giá trị aggregator của Nest sẽ tính cho các review được tính điểm (`PUBLISHED` + `FLAGGED`): `avg_rating = 3.68`, `review_count = 62`, `star_distribution = {"1":7,"2":7,"3":9,"4":15,"5":24}`.
+- **Review trên 209:**
+  - 60 `PUBLISHED`: 5★×24, 4★×15, 3★×9, 2★×6, 1★×6. Với `limit` mặc định 20 là đúng 3 trang, trang cuối đầy (nên `nextCursor = null` trên một trang đầy);
+  - 2 `FLAGGED` (1★, 2★): được tính điểm, không hiện ở route public;
+  - 2 `HIDDEN`, 1 `REMOVED` có `deleted_at`, 1 `PUBLISHED` có `deleted_at`: bị loại khỏi cả danh sách lẫn điểm; dùng làm cursor cho ca "nuốt dòng".
+- **Review trên `…0205`:** 4★ `PUBLISHED` (có `seller_reply` + 2 ảnh), 5★ `PUBLISHED` (có `video_url`, `images = []`), 1 `HIDDEN`, 1 `REMOVED` có `deleted_at` ⇒ điểm vẫn đúng 4.50 / 2 như dòng hiện có, không sửa dòng nào.
+- **Ca biên** trong các review `PUBLISHED`: 5 review trùng `created_at` tới mili giây; 3 review trùng `(helpful_count, created_at)`; `helpful_count` 0, 3, 7, 12; `images` là `[]`, 1 ảnh, 9 ảnh, jsonb `null` (quirk `hasMedia`, xem §12.A); có và không có `seller_reply`; `edited_at` + `edit_count > 0`; `is_verified = false`; `comment` NULL và có ký tự unicode; thời gian cố định với mili giây theo luật mã của file seed.
+- **`review_votes`:** số dòng của mỗi review đúng bằng `helpful_count` của nó. Nest đếm lại `helpful_count` từ bảng này mỗi lần vote, nên thiếu dòng thì một cú bấm "hữu ích" trên FE sẽ đặt lại số seed và đổi thứ tự sort `helpful`.
+- `user_id`: 8 user seed mới `…0005–…0012`, không login được (như user seed 1–4). `order_id`, `order_item_id` là id giả (FK mềm; `order_item_id` unique).
+- **View của 209** dựng bằng endpoint rebuild **một sản phẩm** của Nest (`POST /api/v1/admin/product-view/:id/rebuild`) qua cờ mới `--id <uuid>` của `scripts/rebuild-product-view.sh`: login admin một lần, logout cuối lượt, như `_rebuild-all` (S17).
+- **Tác động lên dev:** listing có thêm 1 sản phẩm (ở sort `popular` nó đứng cuối vì NULL đứng đầu khi `DESC`); FE thấy review ở 205 và 209; hàng đợi kiểm duyệt admin có 2 review `FLAGGED`; Elasticsearch không biết 209 (rebuild không phát outbox) cho tới lát 1d.
+- **Không seed flash sale** (1c.2): seed một campaign `ACTIVE` sẽ hiện trên FE và có thể bị cron của Nest đụng tới; viết tay dòng view `is_flash_sale = true` thì lần `_rebuild-all` sau ghi đè. Nhánh này khoá bằng integration test + EXPLAIN (§12.B); giới hạn ghi vào `cutover-log`.
+
+**Tài khoản:** route reviews public nên trafficgen và golden của 1c.1 không login. Lượt login duy nhất của 1c.1 là admin khi rebuild view 209. 1c.2 dùng lại S18 (`user_049900` cho golden, `user_049901…049920` cho trafficgen).
+
+### 12.2 Nền SQL động (1c.1, S30)
+
+- **squirrel `v1.5.4`**, dependency mới duy nhất của lát (đã có trong spec gốc §7.6). Chỉ file `store_dynamic.go` được import (luật `L6-squirrel` đã có) và DÙNG squirrel (luật `L6-sql`, kể cả không import). `.Limit()`/`.Offset()` của squirrel in literal ⇒ **cấm**; `LIMIT`/`OFFSET` đi bằng `Suffix("LIMIT ? OFFSET ?", …)` để là bind. Lý do: pgx cache mô tả câu lệnh theo nguyên văn SQL (LRU 512 mục mỗi connection); literal làm listing sinh 16 096 câu khác nhau thay vì ≤ 256.
+- **`pg.IdentQuote(parts ...string) string`** (`internal/platform/pg/ident.go`, bọc `pgx.Identifier.Sanitize`) là cách quote định danh duy nhất. `internal/platform/pg/selftest.go` đang dựng SQL bằng `fmt.Sprintf` ⇒ đổi sang câu hằng có bind; danh sách ngoại lệ của `test/arch` vẫn rỗng.
+- **Luật `L6-sql`** (`test/arch`, `go/ast` + `go/types`, không thêm tool). "Sink DB" = hàm của `github.com/jackc/pgx…` và `database/sql` nhận SQL, cộng mọi method `Exec|Query|QueryRow(ctx, string, ...any)` (bắt cả `DBTX` của sqlc và interface bọc viết tay), method của interface/ràng buộc kiểu tự khai trùng tên và tham số một sink, field `pgx.QueuedQuery.SQL` (và `pgproto3.Parse.Query`, `pgproto3.Query.String`, mọi field chữ của `pgx.TxOptions`; kể cả literal `&T` tỉnh lược), tên bảng và cột của `CopyFrom` (phải là literal toàn hằng), và giá trị hàm/method sink (đỏ). Luật xét MỌI file không `_test.go` ngoài cây `test/` (không chỉ `internal/`, `cmd/`).
+  - Ngoài `store_dynamic.go`: đối số SQL của sink phải là **hằng biên dịch**; mọi chỗ DÙNG squirrel — gọi hay lấy giá trị hàm/method (kể cả `ToSql`, kể cả qua interface/ràng buộc tự khai), literal/chuyển kiểu/`make` kiểu squirrel, ghi khoá/phần tử, dùng giá trị map squirrel — đều đỏ, dù file không import squirrel (kiểu tự suy qua `:=`); file khác chỉ truyền builder/`Sqlizer` đi như giá trị mờ.
+  - Không kiểu nào được tự cài `squirrel.Sqlizer` (`ToSql`), `squirrel.PlaceholderFormat` (`ReplacePlaceholders`) hay `pgx.QueryRewriter` (`RewriteQuery`) — squirrel chèn nguyên văn chữ SQL của mọi `Sqlizer` kể cả ở vị trí bind, pgx thay cả câu hằng bằng chữ của `QueryRewriter`. squirrel chỉ được dùng TRỰC TIẾP (loại `cam`): struct — có tên hay ẩn danh, ở bất kỳ đâu — nhúng kiểu squirrel (kể cả qua alias, lồng), khởi tạo generic có đối số kiểu chứa kiểu squirrel, tham số kiểu có ràng buộc nhắc kiểu squirrel ⇒ đỏ ở mọi file. Nhờ đó mọi `Sqlizer` là giá trị kiểu của squirrel dựng ở `store_dynamic.go`, nơi mọi chữ SQL đi vào được kiểm. `github.com/lann/builder`, `github.com/lann/ps` (bên trong squirrel) không được import ở đâu.
+  - Đường mà chữ SQL đi qua không kiểm được thì cấm hẳn (loại `cam`): `sq.ConcatExpr` (phần tử `[]interface{}` in nguyên văn); giao thức thô của pgconn (`PgConn.Frontend/Conn/Hijack`, hook transport `DialFunc/BuildFrontend/AfterNetConnect`); ghi field sink ngoài literal/gán/`&field` (chuyển kiểu, struct trùng cấu trúc, `Decode`, giá trị chứa kiểu sink lọt ra hàm ngoài module và ngoài pgx như `json.Unmarshal`, hay vào interface).
+  - Trong `store_dynamic.go`: phần chữ SQL chỉ được ghép từ hằng, `pg.IdentQuote(…)`, phép `+` của chúng, biến cục bộ mà mọi phép gán (kể cả ghi phần tử, `copy`) đều là chữ SQL và không lộ ra bí danh, và hàm không export KHAI TRONG `store_dynamic.go` trả chữ SQL (không có kết quả đặt tên kèm `defer`/hàm lồng); đối số của sink là hằng hoặc kết quả `ToSql()` trong cùng hàm. Vị trí chữ của squirrel (mọi đối số trừ tham số bind `args`/`values`/`value`/`rest`/`dest` và `context`; phần tử `And`/`Or`) nhận chữ SQL, kiểu có tên của squirrel (kể cả không export) hay kiểu cơ bản khác `string` — `any`/interface/struct tự viết thì đỏ. Key của map `sq.Eq{…}`… cũng phải là chữ SQL, và giá trị map squirrel (hay con trỏ tới nó) dùng ở đâu cũng phải sạch (literal, `make`, `new`, `&literal`, chuyển kiểu từ literal, biến cục bộ sạch; không lọt ra hàm ngoài squirrel, map thường hay interface).
+  - Ca phải đỏ gồm `selftest.go` thật **trước khi sửa**, `Sprintf` vào `Query`, ghép chuỗi vào `Exec`, qua interface bọc, `OrderBy(input + " DESC")`, `sq.Expr(fmt.Sprintf(…))`, key `sq.Eq` từ request, `LIMIT` ghép chuỗi, `batch.Queue(biến)`, mọi đột biến của review cuối 1c.1, mọi đường lọt của ba tác tử phá luật sau đó và của hai re-review sau đợt sửa (tái hiện trên squirrel/pgx thật ở `TestNapRepo_DotBienReviewerTrenDia`, `TestNapRepo_DotBienPhaLuatTrenDia`, `TestNapRepo_PhanLotReReviewTrenDia`). Ca phải xanh gồm code sqlc sinh, hằng ghép, `IdentQuote`, `Suffix` có bind, bind tuỳ ý, `fmt.Errorf` cho log, `_test.go` và `test/**`, `conn.LoadType`, go-redis `pipe.Exec`. Có chốt "không xanh rỗng": repo thật phải thấy ít nhất số sink đếm được lúc viết luật (con số chốt trong test, tăng khi thêm code), và mỗi `store_dynamic.go` thật phải cho thấy chữ vào squirrel, hằng chuỗi và tham chiếu squirrel.
+- **Luật `so-huu-dong`:** quét mọi hằng chuỗi trong `store_dynamic.go` — biểu thức gập được lớn nhất (hằng, phép `+`, `pg.IdentQuote`/`pgx.Identifier` của toàn hằng, biến cục bộ và hàm không export trong file mà mọi nguồn là hằng), đoạn phần hằng của `pg.IdentQuote`/`pgx.Identifier`; bỏ hằng ở vị trí bind —, tìm `schema.bảng` có trong `db/schema.sql` — tách token theo `scan.l` của Postgres 16 ở mọi chỗ lệch có thể giấu chữ SQL (khoảng trắng `[ \t\n\r\f\v]`, comment `--` kết thúc ở `\n`/`\r`, `E'…'`/`U&'…'` là một token chuỗi và nối qua xuống dòng giữ chế độ, thẻ dollar theo byte). Module của file phải là **owner** hoặc có tên trong **`readers`** của bảng (`db/ownership.yaml`); đọc chéo phải có comment đầu file `// cross-read: …`. Hằng có từ khoá ghi (kể cả `DELETE`/`INSERT`/`MERGE` cuối hằng thiếu bảng đích) hoặc lời gọi đặt bảng đích `sq.Insert/Update/Delete/Replace`, `DeleteBuilder.From`, `InsertBuilder.Into`, `UpdateBuilder.Table`, `CopyFrom` của pgx ⇒ module phải là owner/writer (1c kỳ vọng 0); hằng đích mang đuôi hay câu thứ hai được quét như mọi hằng. DDL, `COPY`, quyền, khoá bảng, bảo trì, thủ tục, khối `DO` trong hằng, hay câu sau `;` không phải đọc/ghi dữ liệu ⇒ đỏ. Tên bảng không đọc được (`U&"…"`, hằng kết thúc bằng `<schema>.` hay tên schema, bắt đầu bằng `.<bảng>` hay chỉ là một tên bảng) ⇒ đỏ. Mỗi `store_dynamic.go` **có sink DB** phải nhận ra ≥ 1 bảng. `platform/pagination/store_dynamic.go` chỉ dựng mảnh keyset với tên bảng là tham số, không chạy SQL, nên được miễn; bảng được quét ở `store_dynamic.go` của bên gọi (thực nghiệm plan 1c.1).
+- **Timeout (S30):** mọi truy vấn động chạy dưới context hạn **8 giây** do handler đặt; hết hạn ⇒ pgx gửi CancelRequest, Go trả 500 và log nguyên nhân qua `httpx.Fail`. Hằng `pg.TimeoutTruyVanDong` đi vào handler qua `module.go`, vì luật L5-handler cấm `handler*.go` import `internal/platform/pg`. Lý do: Postgres và PgBouncer dev không đặt timeout nào (`statement_timeout = 0`, `query_timeout = 0`), và khảo sát đã gặp một câu chạy quá 3 phút. Nest không có timeout ⇒ đăng ký **ID-015**.
+
+### 12.3 `internal/platform/pagination` (1c.1, S29)
+
+- **`cursor.go`** port `shared/utils/cursor.ts`:
+  - Encode: base64url **không padding** của `JSON.stringify({id, createdAt})`, `createdAt` dạng `httpx.Time`, đúng thứ tự key.
+  - Decode lỏng như `Buffer.from(s, 'base64url')` của Node: nhận cả hai bảng chữ cái, bỏ qua ký tự lạ, dừng ở `=` đầu tiên, bỏ ký tự lẻ cuối.
+  - Hợp lệ khi JSON là object có `id` là chuỗi và `createdAt` là chuỗi **đúng Date Time String Format của ECMA-262** (dạng V8 thử trước tiên: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, kèm `THH:mm`, `:ss`, `.sss`, `Z` hoặc `±HH:mm`; năm mở rộng `±YYYYYY`). Còn lại ⇒ không có cursor ⇒ trang 1, status 200. Chuỗi rỗng ⇒ trang 1.
+  - `createdAt` không đi vào SQL; chỉ `id` được dùng.
+  - Dạng "legacy" mà V8 còn nhận ngoài định dạng trên (`"1"`, `"Jan 1 2026"`, `"Sat, 01 Jan 2026"`, `"abc 1"`…): Nest dùng cursor, Go về trang 1 ⇒ đăng ký **ID-014**. (`"2026"` là dạng `YYYY` hợp lệ của ECMA-262 nên hai bên khớp.) Go nhận đúng nhánh ES5 của V8, kể cả ba mở rộng của V8 (phần lẻ 1+ chữ số, `±hhmm`, `t`/`z` thường). Dạng giờ địa phương (có giờ, không múi) sát biên `TimeClip` (±8,64e15 ms, cách biên dưới 1 ngày) phụ thuộc offset LMT của tzdata nên Go về trang 1; ca này cũng thuộc ID-014. Cursor do server phát luôn là ISO nên không bị ảnh hưởng.
+- **`KeysetPrisma(bang, thuTu, cursorID)`** (trong `store_dynamic.go` của package): dựng mệnh đề keyset đúng dạng Prisma trong **một câu lệnh có subselect** `(SELECT <cột> FROM <bảng> WHERE id = $n)` cho từng cột sort, cột cuối `id <=`, kèm `LIMIT n+1 OFFSET 1`. Subselect **không** mang điều kiện WHERE ngoài (port nguyên KS-R8: dòng cursor bị lọc vẫn làm mốc và `OFFSET 1` nuốt một dòng hợp lệ). Id cursor bind `$n::text::uuid` để Postgres tự từ chối (22P02 ⇒ 500 như Nest) và vẫn nhận các dạng Postgres nhận (`{uuid}`, 32 hex liền, chữ hoa); không `uuid.Parse`.
+- Integration test so dãy id của Go với câu Prisma nguyên văn (chụp bằng PROBE-PRISMA) trên cùng DB, cho mọi sort × các loại cursor.
+
+### 12.4 `internal/platform/jsquery` (1c.1)
+
+**Parser** (`Parse(rawQuery) Query`, không bao giờ lỗi), port `querystring.parse` của Node mà Express 5 dùng ở chế độ `simple` (`main.ts` không đặt `query parser`):
+- cắt tại `#` đầu tiên (Go `net/http` giữ `#…` trong `RawQuery`);
+- tách theo `&`, chỉ đọc **1000 đoạn đầu, kể cả đoạn rỗng** (`maxKeys`); bỏ đoạn rỗng; cắt tại `=` đầu tiên (thiếu `=` ⇒ giá trị `''`); `;` và `?` là ký tự thường;
+- mỗi thành phần: `+` ⇒ dấu cách; không có `%XX` hợp lệ nào ⇒ giữ nguyên; có ⇒ `decodeURIComponent`, thất bại thì chỉ đổi các `%XX` hợp lệ và giải UTF-8 với U+FFFD theo luật "maximal subpart" của WHATWG (`strings.ToValidUTF8` của Go cho số lượng khác);
+- key trùng (so sau decode) ⇒ mảng theo thứ tự xuất hiện;
+- thứ tự key theo `Object.keys` của JS: key là chỉ số mảng (`0`…`4294967294`, dạng chính tắc) đứng trước và tăng dần, còn lại theo thứ tự chèn (dùng lại luật `chiSoMang` của `jsjson`).
+- Cấm dùng `url.ParseQuery`, `r.URL.Query()`, `r.FormValue`, `url.QueryUnescape` cho các route này (lệch ở `;`, `%` hỏng, thứ tự, `#`).
+
+**Ép kiểu:** `ToNumber` theo `StringToNumber` của ECMAScript (khoảng trắng JS, rỗng ⇒ 0, `0x`/`0o`/`0b` không dấu, `Infinity`, không nhận `_`, `010` = 10, số nguyên lớn làm tròn đúng); `ToBoolean(s) = s != ""`. Mảng được ép từng phần tử và vẫn là mảng ⇒ mọi validator trượt.
+
+**`Schema` tái hiện `msg[0]`** (ValidationPipe toàn cục `{whitelist, forbidNonWhitelisted, transform}`, không `stopAtFirstError`, envelope lấy phần tử đầu):
+1. key không thuộc schema ⇒ `property <key> should not exist`, theo thứ tự `Object.keys`; **13 key bị bỏ im lặng** (⇒ 200): `__proto__`, `prototype`, `constructor` (chỉ khi giá trị khác rỗng; `constructor=` rỗng cũng bị class-transformer bỏ) và 10 tên hàm của `Object.prototype` (`toString`, `valueOf`, `hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `toLocaleString`, `__defineGetter__`, `__defineSetter__`, `__lookupGetter__`, `__lookupSetter__`);
+2. rồi từng field theo thứ tự khai báo, **field lớp con trước field kế thừa**; vắng ⇒ bỏ qua (handler đặt mặc định); `@Transform('' → undefined)` ⇒ bỏ qua;
+3. trong một field, **decorator viết dưới báo trước** (bỏ `@Type`, `@IsOptional`, `@Transform`); mảng trượt check đầu.
+
+Check dựng sẵn: `IsInt`, `Min`, `Max`, `IsPositive`, `IsBoolean`, `IsString`, `IsEnum`, `IsUUIDAll` (validator.js 13.15.35: version `[1-8]` + variant `[89ab]`, hoặc nil, hoặc max, không phân biệt hoa thường). Helper riêng cho **path**: regex lỏng của `ParseUUIDPipe` (`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i`), message `Validation failed (uuid is expected)`. Schema của từng route đặt trong `dto.go` của module; `jsquery` không biết route.
+
+**Kiểm chứng:** script sinh corpus chạy chính code của Nest (`scripts/probe/`, cần repo Nest đã build khi **sinh**, không cần khi chạy test) và một corpus rút gọn khoảng 2–3 nghìn vector JSONL trong `internal/platform/jsquery/testdata/`; unit test so `(status, msg[0], giá trị số theo bit)`. Prototype trong KS1c khớp 14 724/14 724 vector.
+
+**Byte ≥ 0x80 thô trong query** (client không percent-encode): Node trả `400 Bad Request` thân rỗng ở tầng HTTP parser; proxy chép `RawQuery` nguyên văn nên Go xử lý bình thường. Không viết code; **mở rộng ID-010** sang query.
+
+### 12.5 Golden, trafficgen và DoD (1c.1, S28)
+
+- **Gộp fixture trùng** (việc hoãn M12 của 1b.2), làm **trước** khi thêm golden mới: fixture lưu theo hash nội dung (`test/golden/fixtures/<12 hex đầu sha256>.sql`); ánh xạ id golden → file fixture nằm ở chỉ mục `test/golden/fixtures/chi-muc.yaml` do `capture-golden.sh` ghi, nên không byte nào của `responses/*.json` đổi; replay dựng DB **một lần cho mỗi fixture** (DB đặt chế độ chỉ đọc) rồi chạy mọi golden dùng nó. Hiện 106 golden, 2,6 MB fixture, phần lớn trùng; mỗi golden tốn khoảng 0,9 giây dựng DB. Chốt ở `-short`: file được tham chiếu phải tồn tại, không file mồ côi, hash khớp nội dung.
+- **Trường `cursorFrom: <id>`** trong `requests.yaml` (song song `etagFrom`): lúc chụp, `{cursor}` trong path được thay bằng `nextCursor` của mục chụp trước; path thật được ghi vào golden; test `-short` kiểm cursor trong path bằng `nextCursor` của golden nguồn. Chốt chống rò token không bắt nhầm cursor (cursor không có dấu chấm).
+- **trafficgen đọc thân response** (response của Nest, do proxy trả) cho các kịch bản có `data.items`: đếm response có `items` khác rỗng và lượt nối trang. Biến thể **nối trang** dùng `nextCursor` thật mà cùng người dùng ảo vừa nhận cho cùng khoá (path, sort, filter). trafficgen exit 1 khi thiếu ngưỡng.
+- **DoD của mỗi route danh sách** (reviews, listing): ≥200 match, 0 diff, 0 go_error, ≥150 match có status Nest 2xx (như §11.A) **và** ≥100 response có `data.items` khác rỗng **và** ≥30 lượt nối trang bằng `nextCursor` do server phát mà trang đó khác rỗng. Vì DoD đã đòi 0 diff, số trafficgen đếm chính là số cặp match có nội dung.
+
+### 12.A Route reviews của 1c.1
+
+**Module:** `internal/catalog/review` (mới; owner `product_reviews`, `review_votes`, `review_reports` theo `ownership.yaml`; đã có trong danh sách module đóng). Route không đọc `products` ⇒ không cross-read, không cạnh allowlist. `Mount`: `r.With(guards.Public()).Get("/products/{productId}/reviews", …)`.
+
+**Luồng** (KS1c mảng reviews; khớp thứ tự Nest: guard trước pipe, pipe query và pipe path chạy song song, lỗi query thắng):
+1. decode segment toàn cục (S20): `%FF` ⇒ 400 `Failed to decode param '%FF'`;
+2. `guard.Public()`: rate limit mặc định 100/60 s theo IP, key là path không kèm query;
+3. `jsquery` + schema ⇒ 400 `msg[0]`;
+4. regex UUID lỏng của path ⇒ 400 `Validation failed (uuid is expected)` (UUID viết hoa ⇒ hợp lệ);
+5. service. **Không kiểm product tồn tại:** product không có ⇒ 200 `{items: [], nextCursor: null}`.
+
+**Query** (DTO `review/dto/review-filter.dto.ts`, thứ tự khai báo `rating, hasMedia, hasReply, sort, cursor, limit`):
+
+| Field | Ép kiểu | Check theo thứ tự báo lỗi | Mặc định |
+|---|---|---|---|
+| `rating` | `Number` | `Max(5)` `rating must not be greater than 5` → `Min(1)` `rating must not be less than 1` → `IsInt` `rating must be an integer number` | — |
+| `hasMedia` | `Boolean` | `IsBoolean` `hasMedia must be a boolean value` | — |
+| `hasReply` | `Boolean` | `IsBoolean` `hasReply must be a boolean value` | — |
+| `sort` | — | `IsEnum` `sort must be one of the following values: recent, helpful, highest, lowest` | `recent` |
+| `cursor` | — | `IsString` `cursor must be a string` | — |
+| `limit` | `Number` | `Max(50)` `limit must not be greater than 50` → `Min(1)` `limit must not be less than 1` → `IsInt` `limit must be an integer number` | 20 |
+
+Filter chỉ áp khi giá trị truthy: `hasMedia=`/`hasReply=` (ra `false`) ⇒ không lọc; `hasMedia=false` ra `true` ⇒ lọc; `rating` hợp lệ luôn khác 0 nên có mặt là lọc.
+
+**SQL** (`store_dynamic.go`, cùng dạng Prisma; SQL nguyên văn trong KS1c):
+- SELECT 17 cột mapper dùng, `status::text`.
+- WHERE `product_id = $::text::uuid AND status = CAST($ AS "catalog"."ReviewStatus") AND deleted_at IS NULL` (bind `PUBLISHED`), rồi theo thứ tự: `rating = $`; `hasMedia` ⇒ `(video_url IS NOT NULL OR NOT images::jsonb = $)` với bind `"[]"` (**quirk giữ nguyên:** jsonb `null` được tính là có media, trong khi item trả `images: []`); `hasReply` ⇒ `seller_reply IS NOT NULL`; rồi keyset (§12.3) khi có cursor.
+- `sortAllowlist`: `recent` = `created_at DESC, id DESC`; `helpful` = `helpful_count DESC, created_at DESC, id DESC`; `highest` = `rating DESC, created_at DESC, id DESC`; `lowest` = `rating ASC, created_at DESC, id DESC`. Không `NULLS`. Mọi thứ tự kết thúc bằng `id` ⇒ toàn phần (S31).
+- `LIMIT limit+1 OFFSET 0|1`.
+
+**Response:** `{"success":true,"data":{"items":[…],"nextCursor":…},"msg":"Thao tác thành công"}`.
+- Item: 17 key theo thứ tự `id, productId, orderItemId, userId, shopId, rating, comment, images, videoUrl, status, isVerified, sellerReply, sellerReplyAt, helpfulCount, editedAt, editCount, createdAt`. Số là JSON number; thời gian `httpx.Time`; `images` qua `jsjson.Normalize`, jsonb `null` ⇒ `[]`; `null` giữ key.
+- `nextCursor` = cursor của **item cuối trang**, chỉ khi DB trả `limit+1` dòng; ngược lại `null`.
+- Cursor có `id` bị Postgres từ chối (`""`, `"abc"`, có khoảng trắng) ⇒ 500 `Internal server error`; `id` chứa NUL ⇒ 500 (22021).
+
+**Proxy:** rule `GET /api/v1/products/{productId}/reviews`, mode `shadow`, đặt cạnh rule images; không `unordered`, **không `volatile`** (S31: dev không có vote trong phiên; khai `helpfulCount` sẽ che lỗi đọc nhầm cột). `/Reviews` (hoa) rơi xuống `*` ⇒ Nest (ID-003).
+
+**Golden** (public, không `auth`; một fixture dùng chung: review seed `5b1b…`; thực nghiệm plan ra 72 mục): 4 sort × 3 trang (`cursorFrom`); `limit` nhỏ để biên trang rơi giữa nhóm trùng; filter `rating`/`hasMedia`/`hasReply` (true, `false`, rỗng); 5 ca cursor (không tồn tại ⇒ `[]`; trỏ dòng `HIDDEN`/đã xoá/product khác ⇒ nuốt một dòng; rác ⇒ trang 1; id rác ⇒ 500; id rỗng ⇒ 500); product không tồn tại; path không phải UUID; lỗi query thắng lỗi path; mỗi ô của ma trận `msg[0]`; quirk parser (`;`, `%zz`, `+`, key rỗng, key chỉ số mảng, `toString`, `constructor=`, 1000 và 1001 đoạn, `#`); HEAD; `/` cuối; `%FF`.
+
+**trafficgen:** kịch bản `products-reviews` (không login). File `-data` thêm nhóm `reviews`: product có review (209, 205), product thật không có review, id review seed dùng làm cursor biên. Biến thể: trang 1 của 4 sort; nối trang; filter; cursor biên tự dựng; product rỗng; `%FF`; vài ca 400; HEAD; `/` cuối. Trải request trên nhiều product và IP vì bucket là (IP, path).
+
+**Trình tự và DoD:** seed + rebuild view 209 (§12.1) → golden chụp thật → phiên shadow đạt DoD §12.5.
+
+### 12.B Route listing của 1c.2
+
+**Đặt code:** route trong `catalog/product` (`guard.Protected()`, subject rate limit là userId), SQL động ở `catalog/productview/store_dynamic.go` (`Reader.FindAllCursor`, S23), qua cạnh allowlist `catalog/product → catalog/productview` đã có. Item listing = 25 key của view ⇒ tách struct `ViewDTO` nhúng vào `Detail` (encoding/json trải field nhúng theo thứ tự khai báo); test DTO của detail phải vẫn xanh từng byte. Rule proxy `GET /api/v1/products` (3 segment; không đụng detail hay `skus/search`).
+
+**Query** (`ListProductsDto extends CursorPaginationDto`), thứ tự báo lỗi `categoryId → shopId → isFlashSale → minPrice → maxPrice → sort → cursor → limit`:
+- `categoryId`, `shopId`: `'' → undefined` (bỏ filter), `IsUUIDAll` với message `categoryId phải là UUID hợp lệ` / `shopId phải là UUID hợp lệ`;
+- `isFlashSale`: `Boolean()` và **vẫn lọc khi `false`** (`isFlashSale=` ⇒ `false`; `isFlashSale=false` ⇒ `true`); mảng ⇒ `isFlashSale must be a boolean value`;
+- `minPrice`, `maxPrice`: `Number()`, `IsPositive` (`minPrice must be a positive number`); `Infinity`/`1e400` ⇒ 200;
+- `sort`: `recent | popular | price_asc | price_desc`, mặc định `recent`;
+- `cursor`: `Cursor phải là chuỗi`; `limit`: `Max(100)` `Số records tối đa là 100` → `Min(1)` `Số records tối thiểu là 1` → `IsInt` `Số records phải là số nguyên`, mặc định 20.
+- Guard chạy trước pipe ⇒ không token + query sai ⇒ 401.
+
+**SQL:** 25 cột tường minh (không `search_vector`). WHERE theo thứ tự cố định `deleted = 0 AND status = 1`, rồi `category_id = $` (so bằng, không lấy cây con), `shop_id = $`, `is_flash_sale = true|false` (**literal**, tập đóng, để partial `idx_pv_flash` dùng được bất kể chế độ plan), `min_price >= $` (minPrice), `min_price <= $` (maxPrice **cũng so `min_price`**). Decimal bind **dạng text** là biểu diễn ngắn nhất của số JS (`strconv.FormatFloat(f, 'f', -1, 64)`; `+Inf` ⇒ `'Infinity'`, Postgres numeric nhận) — không qua shopspring.
+- ORDER BY: `recent` = `created_at DESC, id DESC`; `popular` = `avg_rating DESC, review_count DESC, id DESC`; `price_asc` = `min_price ASC, id DESC`; `price_desc` = `min_price DESC, id DESC`. Không `NULLS`; thứ tự toàn phần (S31).
+- Trang 1 mọi sort: `LIMIT limit+1`.
+- `recent` có cursor: `KeysetPrisma` (§12.3).
+- **`popular`/`price_*` có cursor (S27, sửa S14):** Prisma phát câu **không LIMIT** (điều kiện tập cha có xét NULL, SQL nguyên văn trong KS1c) rồi `findIndex(id === cursor.id)` và cắt trong bộ nhớ. Go phát **một câu**:
+  ```sql
+  WITH o AS MATERIALIZED (
+    SELECT pv.id, row_number() OVER (ORDER BY <ORDER BY của Prisma>) AS rn
+    FROM catalog.product_view pv WHERE (<WHERE của Prisma, kể cả khối cursor>))
+  SELECT <25 cột> FROM o JOIN catalog.product_view pv ON pv.id = o.id
+  WHERE o.rn >  (SELECT rn FROM o WHERE o.id::text = $cursor)
+    AND o.rn <= (SELECT rn FROM o WHERE o.id::text = $cursor) + $take
+  ORDER BY o.rn
+  ```
+  - Tương đương: ORDER BY kết thúc bằng `id` nên `rn` là vị trí trong danh sách Prisma dựng; `o.id::text = $cursor` là so chuỗi chữ thường như `===` (cursor viết HOA hay `{uuid}` ⇒ không khớp ⇒ `[]`, đúng Prisma); một statement ⇒ một snapshot như câu của Prisma. KS1c đo 67–72 ms, 0,1 MB cấp phát (port nguyên: 221 MB cấp phát, 47 MB heap sống, ~0,3 s mỗi request); 168 ca so với câu thay thế 0 khác biệt, khớp 21 id của Prisma thật.
+  - **Bắt buộc kèm:** integration test so dãy id của Go với câu Prisma **nguyên văn** trên cùng DB (mọi sort × cursor thường, NULL, cuối, không tồn tại, bị lọc, viết HOA, `{uuid}`; nhiều `take`); test EXPLAIN khoá dạng `MATERIALIZED` + subquery vô hướng (biến thể không `MATERIALIZED` từng chạy quá 3 phút); timeout §12.2.
+- Response `{"items":[…],"nextCursor":…,"hasMore":…}` (`hasMore = nextCursor !== null`), msg `Lấy danh sách sản phẩm thành công`. Cursor lấy từ item cuối ở mọi sort.
+
+**Differ:** không `unordered`; `volatile` đúng 3 đường `data.items[*].viewedAt`, `data.items[*].updatedAt`, `data.items[*].totalStock` (S31). `minPrice`, `avgRating`, `reviewCount` là khoá sort: đổi giữa hai lượt đọc làm đổi thứ tự và vẫn ra diff cứng, nên không khai (xem tay như `skus`).
+
+**Golden** (`auth: golden`): fixture `catalog.product_view WHERE shop_id = '5b1b…0104'` (dòng hiện, dòng bị lọc 201/202/208, giá NULL, rating 4.50 của 205 và 3.68 của 209 — nhánh popular có giá trị khác NULL); 4 sort × trang 1, 2, cuối (`cursorFrom`); 8 ca biên cursor; ma trận `msg[0]`; 401; HEAD; `/` cuối; `isFlashSale=` / `false`; `maxPrice` so `min_price`. Nhánh flash sale có dữ liệu: integration test trên DB test (dòng flash tự chèn) + EXPLAIN chính câu `ToSql()` của Go qua `pg.New` có `idx_pv_flash`.
+
+**Đo tải trước khi shadow** (spec gốc §7.1 điều kiện 2), ba bước: nền (chỉ Nest) → shadow → bậc thang 2/5/10 rps chỉ request nặng, mỗi bậc 60 giây; đo `SHOW POOLS` của PgBouncer, `pg_stat_database.temp_bytes`, p95 Nest, RSS Go. **Ngưỡng bật `sample`:** `cl_waiting > 0` hoặc `maxwait ≥ 1 s`; đỉnh `sv_active ≥ 10/20`; p95 Nest ≥ 1,2× nền; RSS Go ≥ 512 MB; Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài. Nhờ S27, lượt mirror phía Go chỉ tốn khoảng 70 ms Postgres và không có file tạm.
+
+**Trường `sample` (thiết kế, chỉ cài khi chạm ngưỡng):** `sample: <0..1>` của rule, parse strict, `0 < s ≤ 1`; proxy quyết định trước khi đọc body và trước khi gỡ `If-None-Match` (request không được chọn đi như mode nest); nguồn ngẫu nhiên tiêm được để test; differ ghi dòng `skip_sample`; report thêm outcome/cột; ngưỡng `-min` tính trên số đã mirror.
+
+**trafficgen:** kịch bản listing login 18–20 tài khoản (S18), khoảng 48 biến thể chọn theo cặp (không nhân đủ mọi tổ hợp), có nối cursor thật; biến thể nặng (popular/price có cursor) ≤ khoảng 8 %, `-rps` ≤ 5.
+
+**DoD:** như §12.5, cộng số đo tải ghi vào `cutover-log`.
+
+### 12.6 Hoãn và việc mang theo
+
+- Từ ledger 1b.2: helper `msgOf` cấp package (T1a) và sentinel error của `jsjson` (T2b) làm ở 1c.1 (reviews là consumer thứ hai của `jsjson`, và 1c.1 thêm ma trận `msg[0]`); tách `service.Detail` (T7b) làm cùng `ViewDTO` ở 1c.2; `loiLogout` và đếm lỗi transport của trafficgen (T5b, T5c) làm ở 1c.2; capture tự kiểm HOT-update (M13) vẫn hoãn.
+- `volatile` thêm field "cùng lần ghi" của detail (T8b): giữ nguyên danh sách §11.B.
 
 ## 13. Lát 1d: search (phạm vi và quyết định)
 
@@ -837,8 +998,9 @@ Căn cứ: KS-R18 và KS1b. Consumer của Nest cập nhật view bất đồng 
 | Thời gian rebuild `product_view` (khoảng 50.000 dòng, một request đồng bộ) | 1b.2 | **Đã đo:** `179,6 s` (lượt lúc soạn plan) và `354,4 s` (lượt của PR 1b.2), cả hai `rebuilt=50005 failed=0`. Client dùng timeout dài: `scripts/rebuild-product-view.sh` mặc định `REBUILD_TIMEOUT=1800` |
 | Thứ tự `skus` khi plan của PG đổi (dữ liệu lớn, SKU `status` lẫn lộn); tie `position` của `attribute_values` trong cùng một attribute | 1b.2 | **Đã xác minh:** integration test so với SQL nguyên văn của Prisma trên cùng DB, dưới ba plan (mặc định, sau `ANALYZE`, ép index) — `TestStore_ThuTuSkus_KhopCauPrismaNguyenVan` và `TestStore_TieViTri_KhopCauPrismaNguyenVan` (`internal/catalog/product/store_integration_test.go`) |
 | Topology và collation của PG prod | 1b | ghi vào `cutover-log` khi có môi trường prod. Đã biết: Postgres dev chạy Alpine/musl, CI chạy Debian/glibc, và hai bên xếp `en_US.utf8` khác nhau. Shadow so Nest với Go trên **cùng** một DB nên không bị ảnh hưởng |
-| EXPLAIN partial index qua PgBouncer | 1c | §12 |
-| Tải mirror lên PgBouncer | 1c | đo trước khi shadow `/products` |
+| EXPLAIN partial index qua PgBouncer | 1c.2 | **Đã probe (KS1c):** bind và literal cho cùng plan qua cổng 5432 và 6432; khoá bằng test EXPLAIN chính câu `ToSql()` của Go (§12.B) |
+| Tải mirror lên PgBouncer | 1c.2 | đo ba bước trước khi shadow `/products`, ngưỡng bật `sample` ở §12.B |
+| Review có dữ liệu thật: shape item, `nextCursor` khác null qua HTTP | 1c.1 | seed §12.1 rồi chụp golden; KS1c mới thấy shape qua PROBE-PRISMA |
 | Unicode của V8 và Go (`toLowerCase`, `\s`) | 1d | golden với chuỗi đặc biệt |
 | Half-open của opossum, định dạng bucket ES | 1d | probe riêng trong addendum |
 

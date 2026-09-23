@@ -146,6 +146,19 @@ func TestSchedule_KichBanTheoID_KhongVuotNhip(t *testing.T) {
 	}
 }
 
+// products-reviews: route public, bucket (IP, path) — mọi biến thể query trên
+// cùng một product chung một bucket (KS1c mảng reviews C9). 5 biến thể nối
+// trang cùng dồn vào path của …0209, nên thử cả tham số khắc nghiệt (1 IP)
+// lẫn tham số runbook.
+func TestSchedule_KichBanReviews_KhongVuotNhip(t *testing.T) {
+	sc, err := timKichBan("products-reviews", docDuLieuMau(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kiemKhongVuotNhip(t, Schedule(sc, 1000, 200, 1, nil), nil)
+	kiemKhongVuotNhip(t, Schedule(sc, 300, 2, 20, nil), nil)
+}
+
 // kichBanAuthThu: kịch bản tối thiểu có biến thể Auth, dùng chung một path —
 // đủ để khoá luật "biến thể Auth đếm nhịp theo sub, không theo IP".
 var kichBanAuthThu = Scenario{

@@ -36,6 +36,19 @@
   unordered:
     - path: data
       by: [position, createdAt]
+# SP1 lát 1c.1 (spec §12.A): reviews, route danh sách đầu tiên (SQL động,
+# cursor). Đứng cạnh rule images: cùng 5 segment, segment cuối khác nên không
+# nuốt nhau; không va detail (4 segment). Dưới /products/:x/reviews* Nest chỉ
+# có @Get(':productId/reviews') @Public() (review.controller.ts:114-119); các
+# route ghi của review nằm dưới /reviews, /seller/reviews, /admin/reviews.
+#   - KHÔNG unordered: bốn ORDER BY đều kết thúc bằng id ⇒ thứ tự toàn phần
+#     (S31).
+#   - KHÔNG volatile (S31): dev không có vote trong phiên; khai helpfulCount sẽ
+#     che một lỗi đọc nhầm cột. Một vote xen giữa hai lượt đọc ⇒ diff thường,
+#     xem tay.
+#   - /Reviews (hoa) rơi xuống "*" ⇒ Nest (ID-003).
+- match: "GET /api/v1/products/{productId}/reviews"
+  mode: shadow
 # descendants: Q1 ORDER BY depth KHÔNG tie-break (giữ nguyên Prisma) ⇒ thứ tự
 # các node cùng depth là quicksort của PG trên thứ tự vật lý của closure. Cùng
 # SQL trên cùng DB thì Go ra y hệt Nest (KS1b C3); unordered là lưới an toàn

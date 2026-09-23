@@ -50,14 +50,20 @@ type Request struct {
 	// <điều kiện> ORDER BY <định danh>[, <định danh>…]" (sắp theo danh sách
 	// đó, vd "status, ctid", rồi KHOÁ CHÍNH NỐI SAU làm tie-break — xem mục
 	// "Dạng ORDER BY" của scripts/dump-fixture.sh) — luật ở kiemFixture. Khác rỗng ⇒
-	// capture-golden.sh đã dump đúng dữ liệu này CÙNG LƯỢT chụp, vào
-	// fixtures/<id>.sql; golden chỉ so được trên DB trắng + fixture đó
+	// capture-golden.sh đã dump đúng dữ liệu này CÙNG LƯỢT chụp, vào file
+	// fixtures/<sha256 rút gọn>.sql mà fixtures/chi-muc.yaml ghi cho id này
+	// (fixture.go); golden chỉ so được trên DB trắng + fixture đó
 	// (cmd/api/golden_fixture_test.go), không trên DB của một Go đang chạy.
 	Fixture []string `json:"fixture" yaml:"fixture"`
 	// EtagFrom: id của mục chụp TRƯỚC trong cùng lượt; ETag của response đó
 	// được gửi làm If-None-Match. capture-golden.sh ghi header thật vào
 	// Headers, nên replay không cần đọc trường này.
 	EtagFrom string `json:"etagFrom" yaml:"etagFrom"`
+	// CursorFrom: id của mục chụp TRƯỚC trong cùng lượt (spec SP1 §12.5).
+	// capture-golden.sh thay chuỗi ChoCursor ("{cursor}") trong Path bằng
+	// data.nextCursor của response mục đó, và ghi path THẬT vào golden — nên
+	// replay chỉ đọc Path. Luật ở kiemCursorFrom (cursor.go).
+	CursorFrom string `json:"cursorFrom" yaml:"cursorFrom"`
 	// Auth != "": request cần access token. Token KHÔNG BAO GIỜ nằm trong golden:
 	// capture gắn Authorization lúc gửi, replay tự ký (spec SP1 §11.6).
 	//   "golden"      → Authorization: Bearer <tok>
@@ -173,18 +179,6 @@ func FixturesDir() string {
 	return filepath.Join(filepath.Dir(ResponsesDir()), "fixtures")
 }
 
-// FixtureSQL đọc fixtures/<id>.sql: data do scripts/dump-fixture.sh sinh
-// CÙNG LƯỢT chụp golden <id> (pg_dump --data-only --column-inserts cho bảng
-// nguyên, INSERT … json_populate_record cho phần tử WHERE), nạp được bằng pgx
-// Exec (simple protocol, nhiều câu lệnh).
-func FixtureSQL(id string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(FixturesDir(), id+".sql"))
-	if err != nil {
-		return "", fmt.Errorf("đọc fixture của golden %q: %w (chạy ./scripts/capture-golden.sh?)", id, err)
-	}
-	return string(raw), nil
-}
-
 // BodyNest trả thân response NestJS của golden <id> dưới dạng byte để đưa cho
 // differ: bodyRaw nguyên văn nếu thân không phải JSON (vd HEAD: chuỗi rỗng),
 // còn không thì JSON của trường body GIỮ ĐÚNG literal số như trong file
@@ -231,8 +225,10 @@ func YeuCauChup() ([]Request, error) {
 // docYeuCauChup đọc nội dung requests.yaml ở chế độ STRICT (KnownFields):
 // gõ sai tên trường (vd `fixtures:` thay vì `fixture:`) là lỗi, không phải
 // một trường bị bỏ qua im lặng làm mục đó thành "không kèm fixture". File
-// không có mục nào cũng là lỗi; phần tử `fixture` sai dạng (kiemFixture) và
-// trường `auth` sai luật (kiemAuth) cũng vậy.
+// không có mục nào cũng là lỗi; phần tử `fixture` sai dạng (kiemFixture),
+// trường `auth` sai luật (kiemAuth), `cursorFrom` sai luật (kiemCursorFrom) và
+// id khai hơn một lần (golden, chỉ mục fixture và cursorFrom đều tra theo id)
+// cũng vậy.
 func docYeuCauChup(raw []byte) ([]Request, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -244,13 +240,21 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 	if len(reqs) == 0 {
 		return nil, errors.New("không có mục nào")
 	}
+	truoc := map[string]bool{}
 	for _, r := range reqs {
+		if truoc[r.ID] {
+			return nil, fmt.Errorf("mục %q khai hơn một lần", r.ID)
+		}
 		if err := kiemFixture(r.Fixture); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
 		if err := kiemAuth(r); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
+		if err := kiemCursorFrom(r, truoc); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
+		}
+		truoc[r.ID] = true
 	}
 	return reqs, nil
 }

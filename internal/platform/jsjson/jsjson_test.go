@@ -3,6 +3,8 @@ package jsjson
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"runtime"
@@ -158,12 +160,17 @@ func TestNormalize_LongQuaSau_Loi(t *testing.T) {
 		t.Errorf("lồng đúng %d tầng: err=%v, ra %d byte; muốn nguyên văn", DoSauToiDa, err, len(got))
 	}
 	qua := "[" + vua + "]"
-	if _, err := Normalize([]byte(qua)); err == nil {
-		t.Errorf("lồng %d tầng: muốn lỗi", DoSauToiDa+1)
+	if _, err := Normalize([]byte(qua)); !errors.Is(err, ErrLongQuaSau) {
+		t.Errorf("lồng %d tầng: err=%v, muốn lỗi ErrLongQuaSau", DoSauToiDa+1, err)
 	}
 	quaObj := strings.Repeat(`{"a":`, DoSauToiDa+1) + "1" + strings.Repeat("}", DoSauToiDa+1)
-	if _, err := Normalize([]byte(quaObj)); err == nil {
-		t.Errorf("object lồng %d tầng: muốn lỗi", DoSauToiDa+1)
+	_, err := Normalize([]byte(quaObj))
+	if !errors.Is(err, ErrLongQuaSau) {
+		t.Errorf("object lồng %d tầng: err=%v, muốn lỗi ErrLongQuaSau", DoSauToiDa+1, err)
+	}
+	// Chữ lỗi giữ nguyên dạng cũ (log của route dựa vào nó): sentinel + vị trí byte.
+	if want := fmt.Sprintf("jsjson: lồng quá sâu tại byte %d", 5*DoSauToiDa); err == nil || err.Error() != want {
+		t.Errorf("object lồng %d tầng: err=%v, muốn %q", DoSauToiDa+1, err, want)
 	}
 }
 
@@ -293,7 +300,7 @@ func FuzzNormalize(f *testing.F) {
 		got, err := Normalize(raw)
 		hopLe := utf8.Valid(raw) && json.Valid(raw)
 		if err != nil {
-			if hopLe && !strings.Contains(err.Error(), "lồng quá") {
+			if hopLe && !errors.Is(err, ErrLongQuaSau) {
 				t.Fatalf("Normalize(%q) lỗi %v, nhưng encoding/json coi là hợp lệ", raw, err)
 			}
 			return

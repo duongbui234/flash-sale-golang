@@ -70,11 +70,12 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/health":       "health/health.controller.ts:81 @Public() legacy()",
 	"GET /api/v1/metrics":      "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
 
-	"GET /api/v1/categories/tree":             "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
-	"GET /api/v1/categories/{id}/breadcrumb":  "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
-	"GET /api/v1/shops/{id}":                  "modules/shop/shop.controller.ts:107-113 @Get(':id') @Public() getPublicShop()",
-	"GET /api/v1/products/{productId}/images": "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
-	"GET /api/v1/categories/{id}/descendants": "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
+	"GET /api/v1/categories/tree":              "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
+	"GET /api/v1/categories/{id}/breadcrumb":   "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
+	"GET /api/v1/shops/{id}":                   "modules/shop/shop.controller.ts:107-113 @Get(':id') @Public() getPublicShop()",
+	"GET /api/v1/products/{productId}/images":  "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
+	"GET /api/v1/categories/{id}/descendants":  "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
+	"GET /api/v1/products/{productId}/reviews": "modules/review/controllers/review.controller.ts:114-127 @Controller({ path: 'products' }) @Get(':productId/reviews') @Public() listByProduct()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -1134,6 +1135,76 @@ func TestRouter_ProductDetail_KhopRouteVaParam(t *testing.T) {
 			}
 			if strings.Contains(log.String(), "rate limit") {
 				t.Errorf("Limiter đã chạy trước khi request bị từ chối:\n%s", log.String())
+			}
+		})
+	}
+}
+
+// Route products/{productId}/reviews trên router THẬT, không hạ tầng (spec
+// SP1 §12.A; KS1c mảng reviews §1, §4 — status và msg đã probe trên Nest
+// :8100). Thứ tự của Nest: decode segment (400) → khớp route (404) →
+// RateLimit của @Public() (theo IP) → ValidationPipe của query (400) →
+// ParseUUIDPipe của path (400) → handler.
+//   - {productId} cùng vị trí với {productId} của images và {idOrSlug} của
+//     detail mà không đụng nhau. Segment cuối phải đúng "reviews": "/Reviews"
+//     không khớp route Go (qua proxy về Nest theo rule `*`, ID-003);
+//     "/reviews/x" ⇒ 404 như Nest.
+//   - "%FF" ⇒ 400 của DecodeSegments và param rỗng ⇒ 404 của
+//     DecodePathParams, cả hai TRƯỚC Limiter.
+//   - 400 của query và của path đi SAU Limiter (guard trước pipe: request 400
+//     vẫn ghi key rate limit như Nest). Redis ở đây đã đóng: Limiter chạm
+//     Redis là log "rate limit: Redis lỗi". Lỗi query thắng lỗi path; "/" cuối
+//     và HEAD đi cùng route. Không ca nào chạm DB (testDeps có pool nil).
+func TestRouter_ProductReviews_KhopRouteVaParam(t *testing.T) {
+	const sp = "/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387"
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/products/abc/reviews":  "/api/v1/products/{productId}/reviews",
+		"/api/v1/products/skus/reviews": "/api/v1/products/{productId}/reviews",
+		sp + "/reviews":                 "/api/v1/products/{productId}/reviews",
+		sp + "/images":                  "/api/v1/products/{productId}/images",
+		sp:                              "/api/v1/products/{idOrSlug}",
+		sp + "/Reviews":                 "",
+		sp + "/reviews/x":               "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	const msgUUID = "Validation failed (uuid is expected)"
+	var log bytes.Buffer
+	d := testDeps()
+	d.Redis = redisDaDong(t)
+	d.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+	h := buildRouter(d)
+	for _, tc := range []struct {
+		method, path string
+		code         int
+		msg          string
+		coZADD       bool
+	}{
+		{http.MethodGet, "/api/v1/products/%FF/reviews", http.StatusBadRequest, "Failed to decode param '%FF'", false},
+		{http.MethodGet, "/api/v1/products//reviews", http.StatusNotFound, "Cannot GET /api/v1/products//reviews", false},
+		{http.MethodGet, sp + "/reviews/x", http.StatusNotFound, "Cannot GET " + sp + "/reviews/x", false},
+		{http.MethodGet, "/api/v1/products/abc/reviews", http.StatusBadRequest, msgUUID, true},
+		{http.MethodGet, "/api/v1/products/019ea7e7736c753fa134600cdf4d7387/reviews", http.StatusBadRequest, msgUUID, true},
+		{http.MethodGet, "/api/v1/products/abc/reviews/", http.StatusBadRequest, msgUUID, true},
+		{http.MethodHead, "/api/v1/products/abc/reviews", http.StatusBadRequest, msgUUID, true},
+		{http.MethodGet, "/api/v1/products/abc/reviews?limit=abc", http.StatusBadRequest, "limit must not be greater than 50", true},
+		{http.MethodGet, "/api/v1/products/abc/reviews?foo=1", http.StatusBadRequest, "property foo should not exist", true},
+		{http.MethodGet, "/api/v1/products/019EA7E7-736C-753F-A134-600CDF4D7387/reviews?sort=RECENT", http.StatusBadRequest,
+			"sort must be one of the following values: recent, helpful, highest, lowest", true},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			log.Reset()
+			rec := goiRouter(h, tc.method, tc.path)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
+			}
+			if zadd := strings.Contains(log.String(), "rate limit"); zadd != tc.coZADD {
+				t.Errorf("Limiter chạy = %v, muốn %v\n%s", zadd, tc.coZADD, log.String())
 			}
 		})
 	}
