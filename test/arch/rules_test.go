@@ -30,7 +30,16 @@ import (
 //	L5-kieu       handler*.go (trừ _test.go) trong internal/ không dùng object
 //	              hay kiểu của các package đó qua BẤT KỲ đường nào — theo
 //	              go/types (File.DungKieu), ADR-004 §8.1.
-//	L6-squirrel   squirrel chỉ được import trong store_dynamic.go.
+//	L6-squirrel   squirrel chỉ được import trong store_dynamic.go; thư viện
+//	              bên trong của nó (lann/builder, lann/ps) không được import ở
+//	              đâu cả.
+//	L6-sql        mọi file không _test.go ngoài cây test/: đối số chữ SQL của
+//	              mọi sink DB là hằng biên dịch; trong store_dynamic.go thì là
+//	              hằng hoặc kết quả ToSql() của squirrel, và chữ SQL truyền cho
+//	              squirrel theo văn phạm xuất xứ; ngoài store_dynamic.go không
+//	              được DÙNG squirrel, dù không import — theo go/types
+//	              (File.SQL), spec SP1 §12.2. Luật so-huu-dong của SQL động ở
+//	              ownership_test.go.
 //	platformdb    chỉ platform/** và health import internal/platform/platformdb.
 //	mirror        chỉ mirrorDuocImport import internal/platform/mirror (spec
 //	              SP1 §4.3).
@@ -47,8 +56,7 @@ import (
 //	              luật policy (vi phạm policy không miễn được).
 //
 // Luật 2 (<ctx>db chỉ context đó import) do compiler ép qua internal/. Luật 7
-// (time.Now) do scripts/lint-no-time-now.sh ép. Nửa sau của luật 6 (SQL dựng
-// bằng fmt.Sprintf) CHƯA ép ở đây — xem ghi chú ở luatSquirrel.
+// (time.Now) do scripts/lint-no-time-now.sh ép.
 
 // Pkg là một package của module chính, rút gọn về đúng thứ luật cần.
 type Pkg struct {
@@ -64,8 +72,51 @@ type File struct {
 	Imports []string
 	// DungKieu: chỉ có ở handler*.go (không _test) thuộc package trong
 	// internal/ — mọi chỗ file dùng object hay kiểu của package KHÁC, theo
-	// go/types (deps_test.go, napDungKieu). Luật L5-kieu đọc trường này.
+	// go/types (deps_test.go, napKieu). Luật L5-kieu đọc trường này.
 	DungKieu []DungKieu
+	// SQL: chỉ có ở file xét SQL (laFileXetSQL: không _test.go, ngoài cây
+	// test/) — mọi lời gọi sink DB, mọi chỗ chữ SQL đi vào squirrel, mọi chỗ
+	// dùng squirrel ngoài store_dynamic.go, mọi kiểu tự cài interface chèn chữ
+	// SQL, kèm xuất xứ, theo go/types (sql_test.go, choSQLCuaPkg). Luật L6-sql
+	// đọc trường này.
+	SQL []ChoSQL
+	// SoDungSquirrel: số chỗ file tham chiếu hàm/method của squirrel (gọi
+	// hay lấy giá trị hàm), theo go/types — ở MỌI file xét SQL, kể cả
+	// store_dynamic.go. Chỉ để chốt "không xanh rỗng": chính bộ dò này sinh
+	// ChoSQL LoaiDungSquirrel ở file khác store_dynamic.go.
+	SoDungSquirrel int
+	// SoKhoiTaoGeneric: số lời khởi tạo hàm/kiểu generic (go/types
+	// Info.Instances) mà L6-sql thấy trong file — chỉ để chốt "không xanh
+	// rỗng": luật cấm khởi tạo generic với kiểu squirrel (sql_test.go,
+	// xetKhoiTaoGeneric) mù nếu Info.Instances không được ghi.
+	SoKhoiTaoGeneric int
+	// HangSQL, GoiGhi, CrossRead: chỉ có ở store_dynamic.go (sql_test.go,
+	// choSQLCuaPkg). Luật so-huu-dong (ownership_test.go) đọc các trường này.
+	HangSQL   []HangSQL
+	GoiGhi    []GoiGhi
+	CrossRead []string // phần sau "cross-read:" của từng dòng comment // đứng trước mệnh đề package
+}
+
+// HangSQL là một hằng chuỗi của store_dynamic.go ở dòng Dong: một giá trị có
+// thể của biểu thức GẬP được lớn nhất (sql_test.go, giaTriHang) — hằng biên
+// dịch, phép +, pg.IdentQuote(…)/pgx.Identifier{…} của toàn hằng (GiaTri là
+// chuỗi đã quote như IdentQuote trả), biến cục bộ và hàm không export khai
+// trong file mà mọi nguồn gập được; cộng các đoạn phần hằng liền nhau của
+// pg.IdentQuote/pgx.Identifier có phần không phải hằng, kèm "." ở phía còn
+// phần khác (`"catalog".`). Hằng ở vị trí bind không tính.
+type HangSQL struct {
+	Dong   int
+	GiaTri string
+}
+
+// GoiGhi là lời gọi đặt bảng đích của câu GHI squirrel (Insert, Update, Delete,
+// Replace; DeleteBuilder.From, InsertBuilder.Into, UpdateBuilder.Table) hay
+// CopyFrom của pgx ở dòng Dong. Bang là giá trị hằng (gập được, duy nhất) của
+// đối số tên bảng, "" nếu không phải.
+type GoiGhi struct {
+	Dong int
+	Ham  string
+	Bang string
 }
 
 // DungKieu: dòng Dong của file dùng object hoặc kiểu thuộc package Pkg,
@@ -78,6 +129,73 @@ type DungKieu struct {
 	Ma   string // biểu thức, vd "h.d.Pool"
 	Pkg  string // import path của package chứa object/kiểu, vd "github.com/jackc/pgx/v5/pgxpool"
 }
+
+// ChoSQL là một chỗ chữ SQL đi vào DB hay vào squirrel, ở dòng Dong, kèm XUẤT
+// XỨ của chữ đó (sql_test.go, choSQLCuaPkg). Các loại:
+//
+//   - LoaiSink: đối số chữ SQL của một SINK DB. Sink = hàm hay method của
+//     github.com/jackc/pgx… và database/sql có tham số string tên sql/query
+//     (Query, QueryRow, Exec, Prepare, Batch.Queue, PgConn.ExecParams…), cộng
+//     MỌI method Exec|Query|QueryRow có chữ ký (context.Context, string,
+//     ...any) bất kể package — bắt cả DBTX của sqlc và interface bọc viết tay
+//     —, method của interface tự khai khớp tên và tham số một sink, field
+//     pgx.QueuedQuery.SQL / pgproto3.Parse.Query / pgproto3.Query.String /
+//     mọi field chữ của pgx.TxOptions, tên bảng và cột của CopyFrom (pgx), và
+//     giá trị hàm/method sink (không gọi ngay: khac).
+//   - LoaiSquirrel: "vị trí chữ" của squirrel trong store_dynamic.go — mọi
+//     đối số truyền cho hàm/method của squirrel (kể cả qua interface tự khai
+//     khớp), trừ tham số bind theo tên (value; variadic args, values, rest,
+//     dest) và context; phần tử của And/Or/ConcatExpr; khoá của map squirrel
+//     (literal, x[k] = v, literal map trong sq.Eq(…)) và map thường truyền
+//     thẳng; mọi chỗ DÙNG giá trị map squirrel; giá trị hàm của squirrel.
+//   - LoaiLimit: .Limit()/.Offset() của squirrel — in số vào chữ SQL.
+//   - LoaiDungSquirrel: chỗ dùng squirrel ngoài store_dynamic.go.
+//   - LoaiTuCai: kiểu tự cài Sqlizer/PlaceholderFormat/QueryRewriter.
+//   - LoaiCam: đường mà chữ SQL đi qua không kiểm được, cấm hẳn — sq.ConcatExpr
+//     (trong store_dynamic.go), giao thức thô của pgconn, ghi field sink ngoài
+//     literal/phép gán/&field, struct nhúng kiểu squirrel, khởi tạo generic với
+//     kiểu squirrel và tham số kiểu có ràng buộc nhắc kiểu squirrel.
+type ChoSQL struct {
+	Dong   int
+	Loai   string // LoaiSink | LoaiSquirrel | LoaiLimit | LoaiDungSquirrel | LoaiTuCai | LoaiCam
+	Nhan   string // hàm nhận chữ SQL, vd "pool.QueryRow", "SelectBuilder.OrderBy"
+	Ma     string // biểu thức chữ SQL (rút gọn), vd "q", `fmt.Sprintf("… %s", x)`
+	XuatXu string // XuatXuHang | XuatXuToSql | XuatXuVanPham | XuatXuKhac
+}
+
+const (
+	LoaiSink     = "sink"     // đối số chữ SQL của một sink DB
+	LoaiSquirrel = "squirrel" // chữ SQL truyền cho squirrel
+	LoaiLimit    = "limit"    // .Limit()/.Offset() của squirrel
+	// LoaiDungSquirrel: một chỗ DÙNG squirrel ở file khác store_dynamic.go —
+	// gọi hay lấy giá trị hàm/method của squirrel, literal/chuyển kiểu/make
+	// kiểu của squirrel, ghi khoá/phần tử hay append vào map/slice của
+	// squirrel, dùng giá trị map squirrel. Chỉ sinh ngoài store_dynamic.go.
+	LoaiDungSquirrel = "dung-squirrel"
+	// LoaiTuCai: một kiểu khai trong file xét SQL tự cài interface mà thư
+	// viện gọi để lấy CHỮ SQL — ToSql() (string, []interface{}, error) của
+	// squirrel.Sqlizer, ReplacePlaceholders(string) (string, error) của
+	// squirrel.PlaceholderFormat (method không đến từ squirrel), RewriteQuery
+	// của pgx.QueryRewriter (method không đến từ pgx).
+	LoaiTuCai = "tu-cai"
+	// LoaiCam: một đường mà chữ SQL đi qua không kiểm được, nên cấm hẳn ở mọi
+	// file xét SQL (sql_test.go) — Ma ghi lý do: sq.ConcatExpr trong
+	// store_dynamic.go; PgConn.Frontend/Conn/Hijack và hook transport của
+	// pgconn.Config; chuyển kiểu sang kiểu có field sink, struct trùng cấu
+	// trúc, Decode/Unmarshal* của nó, giá trị chứa nó lọt ra hàm ngoài module
+	// và ngoài pgx hay vào interface; struct nhúng kiểu squirrel; khởi tạo
+	// generic có đối số kiểu chứa kiểu squirrel, tham số kiểu có ràng buộc
+	// nhắc kiểu squirrel (squirrel chỉ được dùng trực tiếp).
+	LoaiCam = "cam"
+
+	XuatXuHang  = "hang"  // hằng biên dịch: go/types biết giá trị (Types[e].Value)
+	XuatXuToSql = "tosql" // biến cục bộ mà mọi phép gán là kết quả thứ nhất của ToSql() của squirrel
+	// XuatXuVanPham: đúng văn phạm xuất xứ (sql_test.go, phanTich.laChu) — hằng,
+	// pg.IdentQuote(…), phép + của chúng, biến cục bộ mà mọi phép gán đều như
+	// vậy, hàm không export cùng package trả chữ như vậy.
+	XuatXuVanPham = "vanpham"
+	XuatXuKhac    = "khac" // mọi thứ còn lại: tham số, field, biến package, Sprintf…
+)
 
 // Repo là toàn bộ dữ liệu đầu vào của luật.
 type Repo struct {
@@ -124,6 +242,7 @@ const (
 	LuatHandler         = "L5-handler"
 	LuatHandlerKieu     = "L5-kieu"
 	LuatSquirrel        = "L6-squirrel"
+	LuatSQL             = "L6-sql"
 	LuatPlatformDB      = "platformdb"
 	LuatKhongImportTest = "khong-import-test"
 	LuatMirror          = "mirror"
@@ -133,7 +252,7 @@ const (
 
 var luatBiet = map[string]bool{
 	LuatBoCuc: true, LuatPlatform: true, LuatAllowlist: true, LuatDAG: true, LuatEvents: true,
-	LuatHandler: true, LuatHandlerKieu: true, LuatSquirrel: true, LuatPlatformDB: true, LuatMirror: true,
+	LuatHandler: true, LuatHandlerKieu: true, LuatSquirrel: true, LuatSQL: true, LuatPlatformDB: true, LuatMirror: true,
 	LuatShadow: true, LuatPolicy: true, LuatKhongImportTest: true,
 }
 
@@ -150,7 +269,7 @@ func KiemTra(r Repo, p Policy) []ViPham {
 	var vs []ViPham
 	for _, luat := range []func() []ViPham{
 		c.kiemPolicy, c.luatBoCuc, c.luatPlatform, c.luatCheoModule, c.luatEvents,
-		c.luatHandler, c.luatHandlerKieu, c.luatSquirrel, c.luatPlatformDB, c.luatMirror, c.luatShadowProxy,
+		c.luatHandler, c.luatHandlerKieu, c.luatSquirrel, c.luatSQL, c.luatPlatformDB, c.luatMirror, c.luatShadowProxy,
 		c.luatKhongImportTest,
 	} {
 		vs = append(vs, luat()...)
@@ -531,7 +650,8 @@ func (c *chiMuc) luatHandler() []ViPham {
 //
 // Giới hạn: wrapper viết tay che hết kiểu DB (interface ở module.go với
 // Exec(ctx, sql string) error) thì handler vẫn chạy SQL được mà không chạm
-// kiểu nào ở đây — ép bằng review, như nửa Sprintf của luật 6.
+// kiểu nào ở đây — ép bằng review. L6-sql chỉ đòi chữ SQL đó là hằng, không
+// cấm handler gọi.
 func (c *chiMuc) luatHandlerKieu() []ViPham {
 	var vs []ViPham
 	for _, f := range c.r.Files {
@@ -567,22 +687,100 @@ func (c *chiMuc) luatHandlerKieu() []ViPham {
 
 // ---- L6 ----
 
-// luatSquirrel áp cho MỌI file, kể cả _test.go. Chỉ ép nửa "squirrel" của
-// ADR-004 §5 luật 6. Nửa "SQL dựng bằng fmt.Sprintf" cần phân tích luồng dữ
-// liệu (Sprintf → Exec/Query, spec §7.6), không phải so import — để cho một
-// analyzer riêng; heuristic dò chữ SELECT trong chuỗi format sẽ vừa lọt vừa
-// báo nhầm.
+// luatSquirrel áp cho MỌI file, kể cả _test.go. Ép nửa "import" của ADR-004
+// §5 luật 6: squirrel chỉ được import trong store_dynamic.go; thư viện bên
+// trong của squirrel (importNoiBoSquirrel) không được import ở đâu cả. Chỗ
+// DÙNG squirrel mà không import (kiểu tự suy qua :=) và nửa "SQL dựng lúc
+// chạy" là luatSQL.
 func (c *chiMuc) luatSquirrel() []ViPham {
 	var vs []ViPham
 	for _, f := range c.r.Files {
-		if path.Base(f.Rel) == fileDynamic {
-			continue
-		}
 		for _, imp := range f.Imports {
-			if duoi(imp, importSquirrel) {
+			switch {
+			case duoiMot(imp, importNoiBoSquirrel):
+				vs = append(vs, ViPham{LuatSquirrel, f.Rel, fmt.Sprintf(
+					"import %q — thư viện bên trong của squirrel: builder.Set/Append ghi thẳng field của builder "+
+						"(Limit, GroupBys, Options in nguyên văn vào chữ SQL), lách mọi vị trí chữ mà L6-sql xét; "+
+						"không file nào được import, kể cả %s (ADR-004 §5 luật 6)", imp, fileDynamic)})
+			case duoi(imp, importSquirrel) && path.Base(f.Rel) != fileDynamic:
 				vs = append(vs, ViPham{LuatSquirrel, f.Rel, fmt.Sprintf(
 					"import %q — squirrel chỉ được dùng trong %s (ranh giới injection, spec §7.6, ADR-004 §5 luật 6)",
 					imp, fileDynamic)})
+			}
+		}
+	}
+	return vs
+}
+
+// laFileXetSQL: file mà L6-sql xét — MỌI file KHÔNG _test.go của module ngoài
+// cây test/ (internal/, cmd/, và cả thư mục mới hay gốc module: production
+// import được mọi package trong module trừ test/**). File _test.go và cây
+// test/ được miễn: không file nào ở đó vào binary production (luật
+// khong-import-test), và test/testdb dựng CREATE DATABASE bằng Sprintf có chủ
+// đích.
+func laFileXetSQL(rel string) bool {
+	return !duoi(rel, relTest) && !strings.HasSuffix(rel, "_test.go")
+}
+
+// luatSQL (spec SP1 §12.2, ADR-004 §5 luật 6). Kiểm TẠI SINK, không lần theo
+// luồng Sprintf → Exec: chặt hơn, và không cần SSA. Một vi phạm cho mỗi chỗ.
+//
+//   - Ngoài store_dynamic.go: đối số chữ SQL của sink DB là hằng biên dịch.
+//     Code sqlc sinh (`const x = …; q.db.Query(ctx, x, …)`) và câu viết tay
+//     bằng chuỗi hằng đều qua.
+//   - Trong store_dynamic.go: đối số của sink là hằng, hoặc kết quả thứ nhất
+//     của ToSql() của squirrel gán trong cùng hàm; chữ SQL truyền cho squirrel
+//     đúng văn phạm xuất xứ; không .Limit()/.Offset().
+//   - Ngoài store_dynamic.go: mọi chỗ DÙNG squirrel đỏ (LoaiDungSquirrel —
+//     gọi method trên builder tự suy kiểu qua := không cần import, nên
+//     L6-squirrel không thấy). File khác chỉ được truyền builder/Sqlizer đi
+//     như giá trị mờ. Chỗ chữ vào squirrel (LoaiSquirrel, LoaiLimit) ngoài
+//     store_dynamic.go cũng đỏ, bất kể xuất xứ.
+//   - Mọi file: kiểu tự cài (LoaiTuCai) và đường cấm hẳn (LoaiCam) đỏ.
+func (c *chiMuc) luatSQL() []ViPham {
+	var vs []ViPham
+	bao := func(f File, s ChoSQL, lyDo string) {
+		vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s nhận %s — %s", s.Dong, s.Nhan, s.Ma, lyDo)})
+	}
+	for _, f := range c.r.Files {
+		if !laFileXetSQL(f.Rel) {
+			continue
+		}
+		laDong := path.Base(f.Rel) == fileDynamic
+		for _, s := range f.SQL {
+			switch {
+			case s.Loai == LoaiTuCai:
+				vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s tự cài %s — squirrel chèn nguyên văn "+
+					"chữ SQL mà method này trả, kể cả ở vị trí bind (Expr, Set, Values), phần tử And/Or, hay cả câu "+
+					"(PlaceholderFormat); pgx thay cả câu hằng của sink bằng chữ RewriteQuery trả; mọi Sqlizer/"+
+					"PlaceholderFormat phải là giá trị kiểu của squirrel dùng trực tiếp, mọi QueryRewriter phải của "+
+					"pgx (ADR-004 §5 luật 6)",
+					s.Dong, s.Ma, s.Nhan)})
+			case s.Loai == LoaiCam:
+				vs = append(vs, ViPham{LuatSQL, f.Rel, fmt.Sprintf("dòng %d: %s: %s — luật không kiểm được chữ SQL đi "+
+					"qua đường này, nên cấm hẳn ở mọi file (ADR-004 §5 luật 6)", s.Dong, s.Nhan, s.Ma)})
+			case s.Loai == LoaiSink && s.XuatXu == XuatXuHang:
+			case s.Loai == LoaiSink && laDong && s.XuatXu == XuatXuToSql:
+			case s.Loai == LoaiSink && laDong:
+				bao(f, s, "trong "+fileDynamic+", đối số chữ SQL của sink DB là hằng, hoặc kết quả thứ nhất của "+
+					"ToSql() của squirrel gán trong cùng hàm (spec SP1 §12.2)")
+			case s.Loai == LoaiSink:
+				bao(f, s, "chữ SQL của sink DB phải là hằng biên dịch: giá trị đi bằng tham số bind, "+
+					"định danh động chỉ dựng trong "+fileDynamic+" qua pg.IdentQuote (spec SP1 §12.2, ADR-004 §5 luật 6)")
+			case !laDong:
+				bao(f, s, "squirrel chỉ được DÙNG trong "+fileDynamic+" (gọi hàm/method, literal, chuyển kiểu, ghi "+
+					"khoá/phần tử, dùng map squirrel) — kể cả khi file không import squirrel; file khác chỉ được "+
+					"truyền builder/Sqlizer đi như giá trị mờ (ADR-004 §5 luật 6)")
+			case s.Loai == LoaiDungSquirrel:
+				// trong store_dynamic.go: dùng squirrel đúng chỗ
+			case s.Loai == LoaiLimit:
+				bao(f, s, ".Limit()/.Offset() của squirrel in số vào chữ SQL (mỗi giá trị một câu trong cache mô tả "+
+					"câu lệnh của pgx) — dùng Suffix(\"LIMIT ? OFFSET ?\", n, off) (spec SP1 §12.2)")
+			case s.XuatXu == XuatXuHang, s.XuatXu == XuatXuVanPham:
+			default:
+				bao(f, s, "chữ SQL truyền cho squirrel chỉ ghép từ hằng, pg.IdentQuote(…), phép + của chúng, biến cục "+
+					"bộ mà mọi phép gán đều như vậy, và hàm không export cùng package trả chữ như vậy; giá trị đi "+
+					"bằng tham số bind (spec SP1 §12.2)")
 			}
 		}
 	}

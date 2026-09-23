@@ -56,9 +56,10 @@ import (
 //     - `./cmd/shadowproxy`: bao đóng ĐẦY ĐỦ của proxy, gồm package NGOÀI
 //     module (Repo.DepsNgoai) — driver có thể bị một thư viện ngoài kéo vào
 //     (R-12). ~190 package, ~0,05 s.
-//     - `-export` trên đúng các package trong internal/ có handler*.go:
-//     export data cho go/types kiểm có kiểu handler (L5-kieu, ADR-004 §8.1;
-//     vì sao không dùng importer "source": xem napDungKieu).
+//     - `-export` trên mọi package (file không _test.go) dưới internal/ và
+//     cmd/: export data cho go/types — kiểu mà handler dùng (L5-kieu, ADR-004
+//     §8.1) và xuất xứ chữ SQL ở sink DB (L6-sql, spec SP1 §12.2). Vì sao
+//     không dùng importer "source": xem napKieu.
 
 // TestKienTruc_RepoThat chạy mọi luật trên chính repo này.
 func TestKienTruc_RepoThat(t *testing.T) {
@@ -91,6 +92,100 @@ func TestKienTruc_RepoThat(t *testing.T) {
 	if _, co := r.DepsNgoai["net/http"]; !co {
 		t.Errorf("DepsNgoai không có net/http — go list -deps ./%s không nạp, luật shadowproxy mù với thư viện ngoài (R-12)", relShadowProxy)
 	}
+	// L6-sql: go/types phải thật sự thấy sink DB trên repo thật. Lúc viết luật
+	// (SP1 lát 1c.1) có 19: 15 lời gọi q.db.Query/QueryRow do sqlc sinh, 3 ở
+	// internal/platform/pg/selftest.go, 1 ở internal/platform/pg/lock.go; Task 8
+	// thêm 1 ở internal/catalog/review/store_dynamic.go (s.db.Query) ⇒ 20. Thấy
+	// ít hơn = loader hỏng, luật xanh vì mù. Con số chỉ được TĂNG khi thêm code.
+	// Chỉ đếm LoaiSink: chỗ chữ SQL đi vào squirrel (LoaiSquirrel) và
+	// .Limit()/.Offset() (LoaiLimit) cũng nằm trong f.SQL, nhưng phần
+	// store_dynamic.go có chốt riêng theo từng file (kiemStoreDynamic).
+	const soSinkToiThieu = 20
+	soSink := 0
+	for _, f := range r.Files {
+		if !laFileXetSQL(f.Rel) {
+			continue
+		}
+		for _, s := range f.SQL {
+			if s.Loai == LoaiSink {
+				soSink++
+			}
+		}
+	}
+	if soSink < soSinkToiThieu {
+		t.Errorf("go/types chỉ thấy %d sink DB, muốn ≥ %d — luật L6-sql đang mù", soSink, soSinkToiThieu)
+	}
+	t.Logf("L6-sql: go/types thấy %d sink DB", soSink)
+	// L6-sql, luật khởi tạo generic với kiểu squirrel (lượt vá hẹp sau
+	// re-review 1c.1): Info.Instances phải thật sự được ghi. Code production
+	// (không _test.go, ngoài test/) có 17 lời khởi tạo generic lúc viết luật
+	// (slices.SortFunc/Contains/Clone…, cmp.Compare, atomic.Pointer); thấy ít
+	// hơn sàn = Info.Instances không được ghi, luật mù.
+	soKhoiTao := 0
+	for _, f := range r.Files {
+		if laFileXetSQL(f.Rel) {
+			soKhoiTao += f.SoKhoiTaoGeneric
+		}
+	}
+	if soKhoiTao < soKhoiTaoGenericToiThieu {
+		t.Errorf("go/types chỉ thấy %d lời khởi tạo generic, muốn ≥ %d — Info.Instances không được ghi, luật "+
+			"khởi tạo generic với kiểu squirrel đang mù", soKhoiTao, soKhoiTaoGenericToiThieu)
+	}
+	t.Logf("L6-sql: go/types thấy %d lời khởi tạo generic", soKhoiTao)
+	kiemStoreDynamic(t, r)
+	// so-huu-dong (ownership_test.go) chạy trên dữ kiện go/types của CHÍNH lượt
+	// nạp này, cùng db/schema.sql và db/ownership.yaml thật.
+	s, f, _ := napThat(t)
+	loi, _ := kiemSoHuuDong(s, f, r.Files)
+	baoLoi(t, "so-huu-dong", loi)
+}
+
+// soStoreDynamicToiThieu: số file store_dynamic.go (không _test.go, dưới
+// internal/) mà repo thật PHẢI có. Lúc viết luật (Task 2 plan 1c.1) là 0: phần
+// văn phạm của L6-sql và luật so-huu-dong mới chỉ được chứng minh trên đĩa
+// (TestNapRepo_StoreDynamicTrenDia). Task 4 thêm
+// internal/platform/pagination/store_dynamic.go (không sink DB, không tên
+// bảng: bảng do bên gọi truyền vào) ⇒ 1; Task 8 thêm
+// internal/catalog/review/store_dynamic.go (1 sink DB, bảng
+// catalog.product_reviews mà module là chủ) ⇒ 2. Con số chỉ được TĂNG.
+const soStoreDynamicToiThieu = 2
+
+// soKhoiTaoGenericToiThieu: sàn số lời khởi tạo generic (Info.Instances) mà
+// go/types phải thấy trong code production của repo thật (TestKienTruc_RepoThat).
+// Lúc viết luật (lượt vá hẹp sau re-review 1c.1) có 17; sàn thấp hơn để gỡ vài
+// lời gọi slices.* không làm đỏ, nhưng 0 (Info.Instances không được ghi) thì đỏ.
+const soKhoiTaoGenericToiThieu = 10
+
+// kiemStoreDynamic: chốt không xanh rỗng cho phần store_dynamic.go của L6-sql
+// và so-huu-dong trên repo thật — đủ số file, và go/types thật sự thấy chữ
+// SQL đi vào squirrel (≥ 1 ChoSQL loại squirrel), hằng chuỗi (≥ 1 HangSQL) và
+// tham chiếu hàm/method của squirrel (SoDungSquirrel ≥ 1: chính bộ dò sinh
+// LoaiDungSquirrel ở file khác — repo thật không có chỗ dùng squirrel nào ngoài
+// store_dynamic.go, nên chỉ file này chứng minh được bộ dò không mù) ở TỪNG
+// file. Thiếu = loader mù ở file đó.
+func kiemStoreDynamic(t *testing.T, r Repo) {
+	t.Helper()
+	so := 0
+	for _, f := range r.Files {
+		if path.Base(f.Rel) != fileDynamic || !laFileXetSQL(f.Rel) {
+			continue
+		}
+		so++
+		if !slices.ContainsFunc(f.SQL, func(s ChoSQL) bool { return s.Loai == LoaiSquirrel }) {
+			t.Errorf("%s: go/types không thấy chữ SQL nào đi vào squirrel — L6-sql mù ở file này", f.Rel)
+		}
+		if len(f.HangSQL) == 0 {
+			t.Errorf("%s: go/types không thấy hằng chuỗi nào — so-huu-dong mù ở file này", f.Rel)
+		}
+		if f.SoDungSquirrel == 0 {
+			t.Errorf("%s: go/types không thấy tham chiếu hàm/method squirrel nào — bộ dò chỗ dùng squirrel "+
+				"ngoài %s đang mù", f.Rel, fileDynamic)
+		}
+	}
+	if so < soStoreDynamicToiThieu {
+		t.Errorf("thấy %d file %s, muốn ≥ %d — lượt quét hay go/types hỏng", so, fileDynamic, soStoreDynamicToiThieu)
+	}
+	t.Logf("L6-sql, so-huu-dong: %d file %s", so, fileDynamic)
 }
 
 // kiemKhongRong chặn kiểu hỏng nguy hiểm nhất của một test kiến trúc: xanh vì
@@ -434,8 +529,9 @@ func napRepo(goc string) (Repo, []string, error) {
 		}
 	}
 
-	// L5-kieu: go/types trên các package có handler*.go.
-	loiKieu, err := napDungKieu(goc, module, r.Files)
+	// L5-kieu, L6-sql: go/types trên mọi package (file không _test.go) dưới
+	// internal/ và cmd/.
+	loiKieu, err := napKieu(goc, module, r.Files)
 	if err != nil {
 		return Repo{}, nil, err
 	}
@@ -482,9 +578,10 @@ func goListDeps(goc string, export bool, dich ...string) ([]goListDep, error) {
 	}
 }
 
-// napDungKieu type-check (go/types) mọi package trong internal/ có
-// handler*.go (không _test, không bị build tag loại) và ghi File.DungKieu cho
-// các file handler đó (files sửa tại chỗ).
+// napKieu type-check (go/types) mọi package có file không _test.go dưới
+// internal/ hoặc cmd/ (bỏ file bị build tag loại), rồi ghi tại chỗ vào files:
+// File.DungKieu cho handler*.go (L5-kieu), File.SQL cho mọi file (L6-sql),
+// File.HangSQL/GoiGhi/CrossRead cho store_dynamic.go (so-huu-dong).
 //
 // Import của package lấy từ EXPORT DATA mà `go list -export` để trong build
 // cache (importer "gc"), không từ mã nguồn. Importer "source" type-check lại
@@ -493,10 +590,10 @@ func goListDeps(goc string, export bool, dich ...string) ([]goListDep, error) {
 // (go-elasticsearch kéo theo ~1.100 package), 5,2 s cho internal/platform/pg,
 // 3,6 s cho internal/platform/httpx; cách này: ~0,35 s go list + ~0,1 s
 // type-check cho internal/health. Vẫn chỉ stdlib.
-func napDungKieu(goc, module string, files []File) ([]string, error) {
+func napKieu(goc, module string, files []File) ([]string, error) {
 	thuMuc := map[string]bool{}
 	for _, f := range files {
-		if !laFileHandler(f.Rel) || !duoi(f.Rel, "internal") {
+		if !laFileXetSQL(f.Rel) {
 			continue
 		}
 		d := path.Dir(f.Rel)
@@ -549,44 +646,61 @@ func napDungKieu(goc, module string, files []File) ([]string, error) {
 		rel, _ := relTrongModule(module, d.ImportPath)
 		asts := map[string]*ast.File{}
 		for _, ten := range d.GoFiles {
-			af, err := parser.ParseFile(fset, filepath.Join(d.Dir, ten), nil, parser.SkipObjectResolution)
+			// ParseComments: luật so-huu-dong đọc comment `// cross-read:` đầu file.
+			af, err := parser.ParseFile(fset, filepath.Join(d.Dir, ten), nil, parser.ParseComments|parser.SkipObjectResolution)
 			if err != nil {
 				return nil, err
 			}
 			asts[path.Join(rel, ten)] = af
 		}
-		dung, err := dungKieuCuaPkg(fset, d.ImportPath, asts, imp)
+		info, err := kiemKieuPkg(fset, d.ImportPath, asts, imp)
 		if err != nil {
 			loi = append(loi, "go/types "+d.ImportPath+": "+err.Error())
 			continue
 		}
-		for f, du := range dung {
+		for f, du := range dungKieuCuaPkg(fset, d.ImportPath, asts, info) {
 			files[chiSo[f]].DungKieu = du
+		}
+		for f, s := range choSQLCuaPkg(fset, module, asts, info) {
+			fi := &files[chiSo[f]]
+			fi.SQL, fi.HangSQL, fi.GoiGhi, fi.CrossRead = s.SQL, s.HangSQL, s.GoiGhi, s.CrossRead
+			fi.SoDungSquirrel, fi.SoKhoiTaoGeneric = s.SoDungSquirrel, s.SoKhoiTaoGeneric
 		}
 	}
 	return loi, nil
 }
 
-// dungKieuCuaPkg type-check một package (files: rel → AST của MỌI file không
-// test của package) và trả DungKieu của từng file handler*.go: mọi object
-// (Info.Uses, Info.Selections) và mọi kiểu (Info.Types, kiểu của object,
-// kiểu receiver của selection) thuộc package KHÁC. Mỗi (dòng, package) giữ
-// một biểu thức: cột nhỏ nhất, rồi ngắn nhất — vd h.d.Pool thay vì
-// h.d.Pool.Exec(ctx, "...").
-func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.File, imp types.Importer) (map[string][]DungKieu, error) {
+// kiemKieuPkg type-check một package (files: rel → AST của MỌI file không test
+// của package) một lần, ghi đủ Info cho cả L5-kieu lẫn L6-sql.
+func kiemKieuPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.File, imp types.Importer) (*types.Info, error) {
 	var asts []*ast.File
-	relCuaTen := map[string]string{}
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
 		asts = append(asts, files[rel])
-		relCuaTen[fset.File(files[rel].Pos()).Name()] = rel
 	}
 	info := &types.Info{
 		Types:      map[ast.Expr]types.TypeAndValue{},
 		Uses:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Defs:       map[*ast.Ident]types.Object{},
+		// L6-sql: khởi tạo generic với kiểu squirrel (sql_test.go,
+		// xetKhoiTaoGeneric; chốt soKhoiTaoGenericToiThieu).
+		Instances: map[*ast.Ident]types.Instance{},
 	}
 	if _, err := (&types.Config{Importer: imp}).Check(duongPkg, fset, asts, info); err != nil {
 		return nil, err
+	}
+	return info, nil
+}
+
+// dungKieuCuaPkg trả DungKieu của từng file handler*.go dưới internal/ của một
+// package đã type-check: mọi object (Info.Uses, Info.Selections) và mọi kiểu
+// (Info.Types, kiểu của object, kiểu receiver của selection) thuộc package
+// KHÁC. Mỗi (dòng, package) giữ một biểu thức: cột nhỏ nhất, rồi ngắn nhất —
+// vd h.d.Pool thay vì h.d.Pool.Exec(ctx, "...").
+func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.File, info *types.Info) map[string][]DungKieu {
+	relCuaTen := map[string]string{}
+	for rel, f := range files {
+		relCuaTen[fset.File(f.Pos()).Name()] = rel
 	}
 
 	type khoa struct {
@@ -605,7 +719,7 @@ func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.
 		}
 		p := fset.Position(n.Pos())
 		rel := relCuaTen[p.Filename]
-		if !laFileHandler(rel) {
+		if !laFileHandler(rel) || !duoi(rel, relInternal) {
 			return
 		}
 		k, u := khoa{rel, p.Line, pkg}, ung{p.Column, int(n.End() - n.Pos()), ma}
@@ -655,7 +769,7 @@ func dungKieuCuaPkg(fset *token.FileSet, duongPkg string, files map[string]*ast.
 	for _, d := range ds {
 		out[d.k.rel] = append(out[d.k.rel], DungKieu{Dong: d.k.dong, Ma: d.u.ma, Pkg: d.k.pkg})
 	}
-	return out, nil
+	return out
 }
 
 // pkgCuaKieu gọi gap với package của mọi kiểu có tên xuất hiện trong t, mở

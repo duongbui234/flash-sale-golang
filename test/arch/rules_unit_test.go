@@ -14,7 +14,7 @@ import (
 // (DAG, allowlist, sqlc riêng vùng, x_test tự import, helper test/**, health
 // sau khi tách: handler.go chỉ còn HTTP, phần chạm DB ở checks.go/module.go;
 // cờ mirror và đúng bốn package được đọc nó; bao đóng ngoài module của
-// shadowproxy).
+// shadowproxy; sink DB mà chữ SQL là hằng, như code sqlc sinh).
 // Ca "hop le" chạy nó nguyên vẹn và phải ra 0 vi phạm, nên mọi
 // ca khác chỉ cần thêm MỘT đột biến và so ĐÚNG tập luật bị vi phạm — vừa bắt
 // luật bỏ sót, vừa bắt luật báo lan sang luật khác.
@@ -104,7 +104,11 @@ func coBan() Repo {
 			"github.com/jackc/pgx/v5"}},
 		{Rel: "internal/search/store_dynamic.go", Imports: []string{importSquirrel, "github.com/jackc/pgx/v5"}},
 		{Rel: "internal/search/handler.go", Imports: []string{"net/http"}},
-		{Rel: "internal/platform/pg/pg.go", Imports: []string{"github.com/jackc/pgx/v5/pgxpool"}},
+		{Rel: "internal/platform/pg/pg.go", Imports: []string{"github.com/jackc/pgx/v5/pgxpool"},
+			SQL: []ChoSQL{{Dong: 23, Loai: LoaiSink, Nhan: "pool.QueryRow", Ma: "`SELECT 1`", XuatXu: XuatXuHang}}},
+		// Code sqlc sinh: const getPublicShop = `…`; q.db.QueryRow(ctx, getPublicShop, id).
+		{Rel: "internal/catalog/internal/catalogdb/shop.sql.go", Imports: []string{"context"},
+			SQL: []ChoSQL{{Dong: 30, Loai: LoaiSink, Nhan: "q.db.QueryRow", Ma: "getPublicShop", XuatXu: XuatXuHang}}},
 		{Rel: "cmd/api/main.go", Imports: []string{m("internal/health")}},
 	}
 	return r
@@ -183,6 +187,25 @@ func themDungKieu(rel string, ds ...DungKieu) dotBien {
 		}
 		r.Files = append(r.Files, File{Rel: rel, DungKieu: ds})
 	}
+}
+
+// themSQL thêm chỗ đưa chữ SQL vào DB (kết quả go/types) vào file rel.
+func themSQL(rel string, ds ...ChoSQL) dotBien {
+	return func(r *Repo, _ *Policy) {
+		for i := range r.Files {
+			if r.Files[i].Rel == rel {
+				r.Files[i].SQL = append(r.Files[i].SQL, ds...)
+				return
+			}
+		}
+		r.Files = append(r.Files, File{Rel: rel, SQL: ds})
+	}
+}
+
+// sinkKhac: một sink DB mà chữ SQL KHÔNG phải hằng — dạng Sprintf của
+// internal/platform/pg/selftest.go trước lát 1c.1.
+func sinkKhac(dong int) ChoSQL {
+	return ChoSQL{Dong: dong, Loai: LoaiSink, Nhan: "pool.QueryRow", Ma: "q", XuatXu: XuatXuKhac}
 }
 
 // themDepNgoai thêm import cho một package ngoài module trong DepsNgoai.
@@ -364,6 +387,144 @@ var cacCaLuat = []caLuat{
 	{ten: "L6 squirrel trong store_dynamic_test.go",
 		sua:  themFile("internal/search/store_dynamic_test.go", importSquirrel),
 		muon: []string{LuatSquirrel}},
+
+	// L6-sql — file không _test.go dưới internal/, cmd/: chữ SQL của sink DB
+	// là hằng biên dịch (spec SP1 §12.2). Ca sink thật (Sprintf, ghép chuỗi,
+	// interface bọc, batch.Queue…) chạy trên mã nguồn ở sql_test.go.
+	{ten: "L6-sql Sprintf vao Query",
+		sua: themSQL("internal/catalog/shop/service.go",
+			ChoSQL{Dong: 12, Loai: LoaiSink, Nhan: "s.pool.Query", Ma: `fmt.Sprintf("SELECT %s", x)`, XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: `internal/catalog/shop/service.go: dòng 12: s.pool.Query nhận fmt.Sprintf("SELECT %s", x)`},
+	{ten: "L6-sql selftest.go truoc lat 1c.1",
+		sua:  themSQL("internal/platform/pg/selftest.go", sinkKhac(48)),
+		muon: []string{LuatSQL}, chua: "internal/platform/pg/selftest.go: dòng 48: pool.QueryRow nhận q"},
+	{ten: "L6-sql moi sink mot vi pham",
+		sua:  themSQL("internal/catalog/shop/store.go", sinkKhac(20), sinkKhac(31)),
+		muon: []string{LuatSQL, LuatSQL}},
+	{ten: "L6-sql cmd cung bi xet",
+		sua:  themSQL("cmd/api/wire.go", sinkKhac(40)),
+		muon: []string{LuatSQL}},
+	{ten: "L6-sql store_dynamic.go sink khong phai hang",
+		sua:  themSQL("internal/search/store_dynamic.go", sinkKhac(15)),
+		muon: []string{LuatSQL}},
+	// Mọi package của module ngoài cây test/ đều vào được binary (chỉ test/**
+	// bị luật khong-import-test chặn), nên thư mục mới ngoài internal/, cmd/
+	// cũng bị xét — không thì một package lib/db có sink nhận tham số là cửa
+	// lách cả L6-sql.
+	{ten: "L6-sql thu muc moi ngoai internal cmd cung bi xet",
+		sua:  themSQL("lib/db/chay.go", sinkKhac(10)),
+		muon: []string{LuatSQL}, chua: "lib/db/chay.go: dòng 10"},
+	{ten: "L6-sql file o goc module cung bi xet",
+		sua:  themSQL("main.go", sinkKhac(5)),
+		muon: []string{LuatSQL}},
+	{ten: "hop le: L6-sql mien file _test.go",
+		sua: themSQL("internal/catalog/shop/store_test.go", sinkKhac(9))},
+	{ten: "hop le: L6-sql mien cay test/",
+		sua: themSQL("test/testdb/testdb.go", sinkKhac(70))},
+	// L6-sql nửa trong store_dynamic.go: sink nhận hằng hoặc kết quả ToSql();
+	// chữ SQL truyền cho squirrel đúng văn phạm xuất xứ; không .Limit()/.Offset().
+	// Ca go/types thật ở sql_test.go (TestNapRepo_StoreDynamicTrenDia).
+	{ten: "hop le: L6-sql store_dynamic.go sink nhan ket qua ToSql",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 40, Loai: LoaiSink, Nhan: "s.pool.Query", Ma: "sql", XuatXu: XuatXuToSql})},
+	{ten: "hop le: L6-sql store_dynamic.go chu squirrel hang va van pham",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 30, Loai: LoaiSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: `cot(c) + " DESC"`, XuatXu: XuatXuVanPham},
+			ChoSQL{Dong: 31, Loai: LoaiSquirrel, Nhan: "SelectBuilder.Suffix", Ma: `"LIMIT ? OFFSET ?"`, XuatXu: XuatXuHang})},
+	{ten: "L6-sql ket qua ToSql ngoai store_dynamic.go",
+		sua: themSQL("internal/catalog/shop/store.go",
+			ChoSQL{Dong: 22, Loai: LoaiSink, Nhan: "s.pool.Query", Ma: "sql", XuatXu: XuatXuToSql}),
+		muon: []string{LuatSQL}, chua: "phải là hằng biên dịch"},
+	{ten: "L6-sql store_dynamic.go sink nhan chu van pham",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 41, Loai: LoaiSink, Nhan: "s.pool.Query", Ma: `"SELECT " + pg.IdentQuote(c)`, XuatXu: XuatXuVanPham}),
+		muon: []string{LuatSQL}, chua: "kết quả thứ nhất của ToSql() của squirrel gán trong cùng hàm"},
+	{ten: "L6-sql store_dynamic.go OrderBy input",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 29, Loai: LoaiSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: `opts.Sort + " DESC"`, XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: `dòng 29: SelectBuilder.OrderBy nhận opts.Sort + " DESC" — chữ SQL truyền cho squirrel`},
+	{ten: "L6-sql store_dynamic.go khoa sq.Eq tu request",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 27, Loai: LoaiSquirrel, Nhan: "squirrel.Eq (khoá)", Ma: "r.URL.Query().Get(\"cot\")", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}},
+	{ten: "L6-sql store_dynamic.go Limit",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 33, Loai: LoaiLimit, Nhan: "SelectBuilder.Limit", Ma: "20", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: `dùng Suffix("LIMIT ? OFFSET ?", n, off)`},
+	// squirrel ngoài store_dynamic.go: mọi chỗ DÙNG đều đỏ (L6-sql), không cần
+	// import — gọi method trên builder tự suy kiểu qua := (C0/C5 review cuối
+	// 1c.1). Chỗ chữ vào squirrel (LoaiSquirrel/LoaiLimit) ngoài
+	// store_dynamic.go cũng đỏ bất kể xuất xứ (bộ nạp không sinh chúng ở đó,
+	// nhưng luật không tin dữ liệu).
+	{ten: "L6-sql dung squirrel ngoai store_dynamic.go khong import",
+		sua: themSQL("internal/catalog/review/zz_muta.go",
+			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: `….OrderBy(sortTuRequest + " DESC")`, XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/catalog/review/zz_muta.go: dòng 6: SelectBuilder.OrderBy nhận ….OrderBy(sortTuRequest + \" DESC\") — squirrel chỉ được DÙNG trong store_dynamic.go"},
+	{ten: "L6-sql dung squirrel ngoai store_dynamic.go moi cho mot vi pham",
+		sua: themSQL("internal/catalog/review/store_lo.go",
+			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.Where", Ma: "b.Where(x)", XuatXu: XuatXuKhac},
+			ChoSQL{Dong: 6, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.From", Ma: `b.From("catalog.products")`, XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL, LuatSQL}},
+	{ten: "hop le: L6-sql dung squirrel trong store_dynamic.go",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 20, Loai: LoaiDungSquirrel, Nhan: "SelectBuilder.Where", Ma: "b.Where(dk)", XuatXu: XuatXuKhac})},
+	{ten: "L6-sql chu squirrel ngoai store_dynamic.go van do du da co L6-squirrel",
+		sua: ghep(themFile("internal/catalog/shop/store.go", importSquirrel),
+			themSQL("internal/catalog/shop/store.go",
+				ChoSQL{Dong: 29, Loai: LoaiSquirrel, Nhan: "SelectBuilder.OrderBy", Ma: "x", XuatXu: XuatXuKhac},
+				ChoSQL{Dong: 33, Loai: LoaiLimit, Nhan: "SelectBuilder.Limit", Ma: "20", XuatXu: XuatXuKhac})),
+		muon: []string{LuatSquirrel, LuatSQL, LuatSQL}},
+	// Kiểu tự viết cài interface chèn chữ SQL của squirrel (Sqlizer,
+	// PlaceholderFormat): đỏ ở MỌI file xét SQL, trong hay ngoài
+	// store_dynamic.go (review cuối 1c.1 C2=C6). squirrel chèn nguyên văn chữ
+	// SQL mà ToSql() trả — kể cả ở vị trí bind (Expr, Set, Values) và phần tử
+	// And/Or — nên mọi Sqlizer phải là giá trị kiểu của squirrel dùng trực tiếp
+	// (không tự cài; không nhúng, không generic: loại cam).
+	{ten: "L6-sql kieu tu cai Sqlizer o file thuong",
+		sua: themSQL("internal/catalog/review/tho.go",
+			ChoSQL{Dong: 5, Loai: LoaiTuCai, Nhan: "squirrel.Sqlizer", Ma: "type tho (method ToSql)", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/catalog/review/tho.go: dòng 5: type tho (method ToSql) tự cài squirrel.Sqlizer"},
+	{ten: "L6-sql kieu tu cai PlaceholderFormat trong store_dynamic.go",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 9, Loai: LoaiTuCai, Nhan: "squirrel.PlaceholderFormat", Ma: "type dinhDang (method ReplacePlaceholders)", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "type dinhDang (method ReplacePlaceholders) tự cài squirrel.PlaceholderFormat"},
+	{ten: "L6-sql kieu tu cai o cmd",
+		sua: themSQL("cmd/api/x.go",
+			ChoSQL{Dong: 3, Loai: LoaiTuCai, Nhan: "squirrel.Sqlizer", Ma: "type t (method ToSql)", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}},
+	{ten: "hop le: kieu tu cai trong file _test.go",
+		sua: themSQL("internal/catalog/review/tho_test.go",
+			ChoSQL{Dong: 3, Loai: LoaiTuCai, Nhan: "squirrel.Sqlizer", Ma: "type tho (method ToSql)", XuatXu: XuatXuKhac})},
+	// Đường mà chữ SQL đi qua không kiểm được (sq.ConcatExpr, giao thức thô của
+	// pgconn, field sink ghi ngoài tầm luật): cấm hẳn, trong hay ngoài
+	// store_dynamic.go, thông báo mang lý do riêng (không phải lý do của sink
+	// hay của chỗ dùng squirrel).
+	{ten: "L6-sql cam trong store_dynamic.go",
+		sua: themSQL("internal/search/store_dynamic.go",
+			ChoSQL{Dong: 12, Loai: LoaiCam, Nhan: "squirrel.ConcatExpr", Ma: "sq.ConcatExpr(\"TRUE\") (phần tử in nguyên văn)", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/search/store_dynamic.go: dòng 12: squirrel.ConcatExpr: sq.ConcatExpr(\"TRUE\") (phần tử in nguyên văn) — luật không kiểm được chữ SQL đi qua đường này"},
+	{ten: "L6-sql cam o file thuong",
+		sua: themSQL("internal/catalog/review/zz_mut.go",
+			ChoSQL{Dong: 15, Loai: LoaiCam, Nhan: "PgConn.Frontend", Ma: "c.PgConn().Frontend()", XuatXu: XuatXuKhac}),
+		muon: []string{LuatSQL}, chua: "internal/catalog/review/zz_mut.go: dòng 15: PgConn.Frontend: c.PgConn().Frontend() — luật không kiểm được chữ SQL đi qua đường này"},
+	{ten: "hop le: cam trong file _test.go",
+		sua: themSQL("internal/catalog/review/zz_mut_test.go",
+			ChoSQL{Dong: 15, Loai: LoaiCam, Nhan: "PgConn.Frontend", Ma: "c.PgConn().Frontend()", XuatXu: XuatXuKhac})},
+	// Thư viện bên trong của squirrel: builder.Set/Append ghi thẳng field của
+	// builder (Limit, GroupBys, Options là chuỗi in nguyên văn) — lách mọi vị
+	// trí chữ. Cấm import ở MỌI file, kể cả store_dynamic.go.
+	{ten: "L6-squirrel lann/builder trong store_dynamic.go",
+		sua:  themFile("internal/search/store_dynamic.go", "github.com/lann/builder"),
+		muon: []string{LuatSquirrel}, chua: `internal/search/store_dynamic.go: import "github.com/lann/builder"`},
+	{ten: "L6-squirrel lann/ps trong file thuong",
+		sua:  themFile("internal/catalog/shop/store.go", "github.com/lann/ps"),
+		muon: []string{LuatSquirrel}},
+	// Ngoại lệ L6-sql miễn theo FILE (ngoaiLeADR004), như L5-handler.
+	{ten: "hop le: ngoai le L6-sql khop file",
+		sua: ghep(themSQL("internal/platform/pg/selftest.go", sinkKhac(48), sinkKhac(52)),
+			func(_ *Repo, p *Policy) {
+				p.NgoaiLe = append(p.NgoaiLe, NgoaiLe{LuatSQL, "internal/platform/pg/selftest.go", "thử"})
+			})},
 
 	// platformdb — chỉ platform/** và health.
 	{ten: "platformdb bi context import",

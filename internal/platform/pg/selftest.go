@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,27 +42,40 @@ func SelfTest(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("self-test timestamp: giờ = %d, muốn 10", ts.Hour())
 	}
 
-	// 3. Mỗi enum đã đăng ký phải decode được.
+	// 3. Mỗi enum đã đăng ký phải có trên server và có ít nhất một nhãn.
 	for _, name := range EnumTypes {
-		var v string
-		q := fmt.Sprintf(`SELECT (enum_range(NULL::%s))[1]::text`, quoteQualified(name))
-		if err := pool.QueryRow(ctx, q).Scan(&v); err != nil {
+		if err := kiemEnum(ctx, pool, name); err != nil {
 			return fmt.Errorf("self-test enum %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
-// quoteQualified đổi `catalog.LedgerChangeType` → `"catalog"."LedgerChangeType"`.
-// Nếu name không có dấu chấm (không có tiền tố schema), quote cả chuỗi làm một
-// identifier — nhánh này không được EnumTypes/SelfTest dùng tới (mọi enum ở
-// đây đều schema-qualified) nhưng vẫn được giữ để hàm đúng với input tổng quát
-// và được test trực tiếp trong selftest_test.go (TestQuoteQualified).
+// cauEnumDau lấy nhãn đầu tiên (theo thứ tự khai báo) của một kiểu enum. Câu
+// HẰNG; tên kiểu đi bằng tham số bind và được Postgres phân giải qua
+// $1::text::regtype, cùng cách pgx.Conn.LoadType tra tên ở pool.go. Kiểu không
+// có ⇒ lỗi 42704 "type … does not exist"; enum không có nhãn ⇒ pgx.ErrNoRows.
+//
+// Bản SP0 dựng câu bằng fmt.Sprintf(`SELECT (enum_range(NULL::%s))[1]::text`,
+// …): tên kiểu nằm TRONG chữ SQL. Luật L6-sql (test/arch, spec SP1 §12.2) đòi
+// đối số chữ SQL của mọi sink DB ngoài store_dynamic.go là hằng biên dịch;
+// danh sách ngoại lệ của test/arch vẫn rỗng.
+const cauEnumDau = `SELECT enumlabel FROM pg_catalog.pg_enum
+WHERE enumtypid = $1::text::regtype ORDER BY enumsortorder LIMIT 1`
+
+// kiemEnum: enum name (dạng "schema.Tên" như EnumTypes) có trên server và có
+// ít nhất một nhãn.
+func kiemEnum(ctx context.Context, pool *pgxpool.Pool, name string) error {
+	var nhan string
+	return pool.QueryRow(ctx, cauEnumDau, quoteQualified(name)).Scan(&nhan)
+}
+
+// quoteQualified đổi `catalog.LedgerChangeType` → `"catalog"."LedgerChangeType"`
+// bằng IdentQuote (cách quote định danh duy nhất, ident.go): tách tại dấu chấm
+// ĐẦU TIÊN thành schema và tên; không có dấu chấm thì quote cả chuỗi làm một
+// định danh. Nhánh không dấu chấm không được EnumTypes dùng tới (mọi enum ở đây
+// đều có schema) nhưng vẫn giữ để hàm đúng với input tổng quát; cả hai nhánh có
+// test trong selftest_test.go (TestQuoteQualified).
 func quoteQualified(name string) string {
-	for i := 0; i < len(name); i++ {
-		if name[i] == '.' {
-			return `"` + name[:i] + `"."` + name[i+1:] + `"`
-		}
-	}
-	return `"` + name + `"`
+	return IdentQuote(strings.SplitN(name, ".", 2)...)
 }

@@ -1,0 +1,392 @@
+#!/usr/bin/env node
+// scripts/probe/p-jsquery.mjs
+//
+// SP1 lát 1c.1, Task 3 (spec §12.4; KS1c mảng "Decode query, ép kiểu và
+// thông điệp validation"): với một query string thô, code THẬT của NestJS
+// cho ra gì? internal/platform/jsquery phải ra y hệt; test của nó đọc corpus
+// probe này ghi, không chép tay giá trị kỳ vọng.
+//
+// Oracle chạy OFFLINE đúng chuỗi xử lý của Nest, không gọi mạng, không nối DB:
+//   - parseurl của Express cắt query tại '#' đầu tiên (KS1c §1 điểm 4);
+//   - node:querystring.parse: Express 5.2.1 đặt 'query parser' = 'simple'
+//     (express/lib/application.js:97, lib/utils.js:172), main.ts không đổi;
+//   - ValidationPipe({whitelist, forbidNonWhitelisted, transform}) của
+//     @nestjs/common, đúng tuỳ chọn ở backend/src/main.ts;
+//   - DTO đã build trong backend/dist: ReviewFilterDto (route reviews) và
+//     ListProductsDto (route /products);
+//   - ParseUUIDPipe({version: undefined}) của productId
+//     (review.controller.ts, listByProduct);
+//   - envelope lấy message[0] (common/filters/http-exception.filter.ts).
+// KS1c đã đối chiếu oracle này với Nest thật: 150/150 mẫu khớp.
+//
+// Sáu loại vector (trường `loai`):
+//   parse    — qs.parse: [{key, vals}] theo Object.keys (vals dài hơn 1 khi key lặp);
+//   reviews  — ReviewFilterDto: status + msg0 (400) hoặc dto (200);
+//   products — ListProductsDto: như trên;
+//   so       — Number(chuỗi), tức @Type(() => Number), so theo bit;
+//   path     — ParseUUIDPipe trên productId ĐÃ decode;
+//   check    — từng hàm kiểm của class-validator (ten) trên một giá trị (vao)
+//              đã ép kiểu: dat = hàm trả true. Khoá từng Check riêng lẻ, kể
+//              cả nhánh mà hai DTO không chạm tới (IsInt gặp Infinity).
+// Số ghi theo bit: "n:<16 hex big-endian>", NaN ghi "n:NaN". Chuỗi ghi
+// "s:<chuỗi>", boolean ghi "b:true" / "b:false", mảng ghi "a:". dto chỉ có
+// field khác undefined, kể cả giá trị mặc định của lớp (sort, limit).
+//
+// Tất định: bộ sinh ngẫu nhiên LCG có hạt cố định; file không ghi phiên bản
+// Node hay đường dẫn máy, nên sha256 chỉ đổi khi code Nest (DTO,
+// class-validator, class-transformer) hoặc chính probe đổi.
+//
+// Chạy (từ gốc repo Go; cần backend đã build và đã cài node_modules):
+//   node scripts/probe/p-jsquery.mjs          # chỉ in thống kê
+//   node scripts/probe/p-jsquery.mjs --ghi    # in + ghi testdata/corpus.jsonl
+//   node scripts/probe/p-jsquery.mjs --ngau-nhien 6000 --ra <file.jsonl>
+//     # corpus lớn để thử tay:
+//     # JSQUERY_CORPUS=<file.jsonl> go test ./internal/platform/jsquery/ -run Corpus
+// Biến môi trường: NEST_BACKEND (mặc định /home/ddevtk/code/flash-sale/backend).
+'use strict';
+
+import fs from 'node:fs';
+import path from 'node:path';
+import qs from 'node:querystring';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const NEST_BACKEND = process.env.NEST_BACKEND ?? '/home/ddevtk/code/flash-sale/backend';
+const REPO_GO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const TESTDATA = path.join(REPO_GO, 'internal', 'platform', 'jsquery', 'testdata', 'corpus.jsonl');
+
+const thamSo = process.argv.slice(2);
+const GHI = thamSo.includes('--ghi');
+const giaTriCo = (ten, macDinh) => {
+  const i = thamSo.indexOf(ten);
+  return i >= 0 && i + 1 < thamSo.length ? thamSo[i + 1] : macDinh;
+};
+const SO_NGAU_NHIEN = Number(giaTriCo('--ngau-nhien', '300'));
+const RA = giaTriCo('--ra', GHI ? TESTDATA : null);
+
+const req = createRequire(path.join(NEST_BACKEND, 'package.json'));
+req('reflect-metadata');
+const { ValidationPipe, ParseUUIDPipe } = req('@nestjs/common');
+const cv = req('class-validator');
+const dist = (p) => req(path.join(NEST_BACKEND, 'dist', p));
+const { ReviewFilterDto } = dist('modules/review/dto/review-filter.dto.js');
+const { ListProductsDto } = dist('modules/product/dto/list-products.dto.js');
+
+// Đúng tuỳ chọn của app.useGlobalPipes trong backend/src/main.ts.
+const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+const pipeUUID = new ParseUUIDPipe({ version: undefined });
+
+const DTO = {
+  reviews: { lop: ReviewFilterDto, field: ['rating', 'hasMedia', 'hasReply', 'sort', 'cursor', 'limit'] },
+  products: {
+    lop: ListProductsDto,
+    field: ['categoryId', 'shopId', 'isFlashSale', 'minPrice', 'maxPrice', 'sort', 'cursor', 'limit'],
+  },
+};
+
+// parseurl: gặp '#' thì rơi về url.parse cũ, phần sau '#' là hash.
+const catThang = (raw) => (raw.includes('#') ? raw.slice(0, raw.indexOf('#')) : raw);
+
+const bitSo = (n) => {
+  if (Number.isNaN(n)) return 'n:NaN';
+  const b = Buffer.alloc(8);
+  b.writeDoubleBE(n);
+  return 'n:' + b.toString('hex');
+};
+const nhan = (v) => {
+  switch (typeof v) {
+    case 'number':
+      return bitSo(v);
+    case 'boolean':
+      return 'b:' + v;
+    case 'string':
+      return 's:' + v;
+  }
+  if (Array.isArray(v)) return 'a:';
+  throw new Error('giá trị ngoài dự kiến: ' + JSON.stringify(v));
+};
+
+async function chayDTO(loai, raw) {
+  const { lop, field } = DTO[loai];
+  const q = qs.parse(catThang(raw));
+  try {
+    const out = await pipe.transform(q, { type: 'query', metatype: lop, data: undefined });
+    const dto = {};
+    for (const k of field) {
+      if (Array.isArray(out[k])) throw new Error(`DTO ${loai} trả mảng ở ${k} (raw ${JSON.stringify(raw)})`);
+      if (out[k] !== undefined) dto[k] = nhan(out[k]);
+    }
+    const thua = Object.keys(out).filter((k) => !field.includes(k));
+    if (thua.length > 0) throw new Error(`DTO ${loai} còn key ngoài field: ${thua} (raw ${JSON.stringify(raw)})`);
+    return { status: 200, dto };
+  } catch (e) {
+    if (typeof e.getResponse !== 'function') throw e;
+    const r = e.getResponse();
+    return { status: e.getStatus(), msg0: Array.isArray(r.message) ? r.message[0] : r.message };
+  }
+}
+
+function chayParse(raw) {
+  const o = qs.parse(catThang(raw));
+  return Object.keys(o).map((k) => ({ key: k, vals: [].concat(o[k]) }));
+}
+
+async function chayPath(s) {
+  try {
+    await pipeUUID.transform(s, { type: 'param', metatype: String, data: 'productId' });
+    return { status: 200 };
+  } catch (e) {
+    const r = e.getResponse();
+    return { status: e.getStatus(), msg0: Array.isArray(r.message) ? r.message[0] : r.message };
+  }
+}
+
+// ── Giá trị dùng chung (dạng percent-encode như trên dây) ──
+const numVals = ['', '0', '1', '5', '6', '20', '50', '51', '100', '101', '-1', '-0', '1.5', '2.0', '5.', '.5', '.5e1',
+  '5.e1', '0x10', '0X1f', '0x', '0xg', '0b11', '0B2', '0o17', '0O8', '010', '1e1', '1E1', '1e', 'e1', '1e+1', '1e-1',
+  '1e400', '-1e400', '1e-400', 'Infinity', '-Infinity', '%2BInfinity', 'infinity', 'INFINITY', 'Inf', 'inf', 'NaN',
+  'nan', '1_0', '0x1_0', '%2B5', '+5', '5+', '%2B0x10', '-0x10', '--5', '%2B-5', '5n', '1,5', '1%202', '%205', '5%20',
+  '%09%0A5%0D', '%0B5%0C', '%C2%A05', '%EF%BB%BF5', '%E2%80%A85', '%E2%80%A95', '%E1%9A%805', '%E2%80%805',
+  '%E2%80%8A5', '%E2%80%AF5', '%E2%81%9F5', '%E3%80%805', '%E1%A0%8E5', '%C2%855', '%E2%80%8B5', '%20', '%C2%A0',
+  '0x1p2', '0x.8', '1.2.3', '.', '%2B', '-', '%2B.5', '-.5', '00012', '0.0000001', '4.9999999999999999',
+  '50.00000000000000001', '9007199254740993', '0x20000000000001', '0x20000000000003', '0xfffffffffffffbff',
+  '0xfffffffffffffc00', '0b' + '1'.repeat(60), '1' + '0'.repeat(400), '0.' + '0'.repeat(400) + '1', '%D9%A3',
+  '%EF%BC%95', 'null', 'true', 'abc', '%00', '5%00', '1e1000', '2.5e-324', '3e-324', '1.7976931348623159e308',
+  '1.7976931348623157e308', '0e0', '-0.0', '0.1e1', '12345678901234567890', '1e21', '0x0', '0b0', '0o0', '0b', '0o',
+  '0B1', '0O7', '0x1F', '0XaB', '0.30000000000000004', '123456789.123456789', '1e-7', '5e-324'];
+const strVals = ['', 'recent', 'helpful', 'highest', 'lowest', 'popular', 'price_asc', 'price_desc', 'RECENT',
+  'recent%20', '%72ecent', 'abc', 'true', 'false', '0', '1', '%20', 'null', '019ea7e7-7176-728b-b5a1-b1c3f825bf7a',
+  '019EA7E7-7176-728B-B5A1-B1C3F825BF7A', '00000000-0000-0000-0000-000000000000',
+  'FFFFFFFF-ffff-ffff-ffff-ffffffffffff', '00000000-0000-0000-0000-000000000001',
+  '019ea7e7-7176-928b-b5a1-b1c3f825bf7a', '019ea7e7-7176-828b-b5a1-b1c3f825bf7a',
+  '019ea7e7-7176-128b-85a1-b1c3f825bf7a', '019ea7e7-7176-028b-b5a1-b1c3f825bf7a',
+  '019ea7e7-7176-728b-c5a1-b1c3f825bf7a', '019ea7e7-7176-728b-75a1-b1c3f825bf7a',
+  '%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D', '019ea7e77176728bb5a1b1c3f825bf7a',
+  '019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A', '%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a',
+  'urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a', '5b1b0000-0000-7000-8000-000000000209', '%zz', '%', '%4',
+  'a%41%zz', '%FF', '%E0%A4', '%F0%9F%98%80', 'a+b', 'a%2Bb', 'x=y', 'x;y', 'eyJpZCI6IngifQ', 'abc%23def'];
+const boolVals = ['', 'true', 'false', '0', '1', 'abc', '%20', 'null', 'FALSE', '%00'];
+const kieuField = {
+  rating: numVals, limit: numVals, minPrice: numVals, maxPrice: numVals,
+  hasMedia: boolVals, hasReply: boolVals, isFlashSale: boolVals,
+  sort: strVals, cursor: strVals, categoryId: strVals, shopId: strVals,
+};
+const oddKeys = ['zzz', 'aaa', 'page', '3', '7', '10', '07', '-1', '4294967294', '4294967295', '1.5', '', 'a[b]',
+  'limit[]', 'x;y', 'a%zz', '%41', 'a+b', '%E0%A4', '%FF%FF', '__proto__', 'constructor', 'prototype', 'toString',
+  'valueOf', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', '__defineGetter__',
+  '__defineSetter__', '__lookupGetter__', '__lookupSetter__', 'tostring', 'Limit', 'LIMIT', '%6Cimit', 'so%72t',
+  'rating%20', '%20limit', 'a%00b', '?x', 'length', 'name', 'then', 'hasmedia'];
+
+// ── Ca có tên (KS1c §1, §4): các test Go đòi chúng có mặt ──
+const lap = (s, n) => s.repeat(n);
+const caCoTen = [
+  // parser (KS1c §1), chạy trên DTO reviews như lúc probe Nest thật
+  ['reviews', 'key-lap-thanh-mang', 'sort=recent&sort=recent'],
+  ['reviews', 'key-lap-sau-decode', 'sort=recent&%73ort=recent'],
+  ['reviews', 'ngoac-khong-phai-cu-phap', 'a[b]=1'],
+  ['reviews', 'ngoac-escape', 'a%5Bb%5D=1'],
+  ['reviews', 'ngoac-rong-lap', 'a[]=1&a[]=2'],
+  ['reviews', 'cham-phay-khong-tach', 'sort=recent;limit=abc'],
+  ['reviews', 'cham-phay-trong-key', 'x;y=1'],
+  ['reviews', 'phan-tram-hong-a-zz', 'a%zz=1'],
+  ['reviews', 'phan-tram-hong-cuoi', 'a%=1'],
+  ['reviews', 'phan-tram-hong-mot-hex', 'a%2=1'],
+  ['reviews', 'phan-tram-hong-dau', '%4=1'],
+  ['reviews', 'hop-le-roi-hong', '%41%zz=1'],
+  ['reviews', 'hong-roi-hop-le', '%zz%41=1'],
+  ['reviews', 'hop-le-roi-thieu', '%41%4=1'],
+  ['reviews', 'utf8-cat-cuoi', 'a%E0%A4%A=1'],
+  ['reviews', 'utf8-emoji', '%F0%9F%98%80=1'],
+  ['reviews', 'nul-trong-key', 'a%00b=1'],
+  ['reviews', 'cong-la-dau-cach', 'a+b=1'],
+  ['reviews', 'cong-escape', 'a%2Bb=1'],
+  ['reviews', 'dau-cach-escape', 'a%20b=1'],
+  ['reviews', 'rating-cong-cuoi', 'rating=1+'],
+  ['reviews', 'rating-cong-escape', 'rating=1%2B'],
+  ['reviews', 'key-rong', '=1'],
+  ['reviews', 'chi-dau-bang', '='],
+  ['reviews', 'key-rong-giua', '&=&'],
+  ['reviews', 'toan-and', '&&&'],
+  ['reviews', 'query-rong', ''],
+  ['reviews', 'sort-thieu-bang', 'sort'],
+  ['reviews', 'cursor-thieu-bang', 'cursor'],
+  ['reviews', 'rating-thieu-bang', 'rating'],
+  ['reviews', 'limit-thieu-bang', 'limit'],
+  ['reviews', 'hasmedia-thieu-bang', 'hasMedia'],
+  ['reviews', 'hai-dau-bang', 'x=1=2'],
+  ['reviews', 'sort-hai-dau-bang', 'sort=recent=x'],
+  ['reviews', 'sort-bang-bang', 'sort==recent'],
+  ['reviews', 'hoi-hoi', '??limit=abc'],
+  ['reviews', 'hoi-trong-value', 'limit=5?x=1'],
+  ['reviews', 'thang-cat-query', 'limit=5#&x=1'],
+  ['reviews', 'thang-escape', 'limit=5%23&x=1'],
+  ['reviews', '999-doan-rong', lap('&', 999) + 'limit=abc'],
+  ['reviews', '1000-doan-rong', lap('&', 1000) + 'limit=abc'],
+  ['reviews', '999-proto', lap('__proto__=1&', 999) + 'limit=abc'],
+  ['reviews', '1000-proto', lap('__proto__=1&', 1000) + 'limit=abc'],
+  ['reviews', '1000-tostring', lap('toString=1&', 1000) + 'zzz=1'],
+  ['reviews', '999-tostring', lap('toString=1&', 999) + 'zzz=1'],
+  ['reviews', 'chi-so-mang-len-truoc', 'b=1&7=1&3=1'],
+  ['reviews', 'chi-so-mang-theo-so', 'zzz=1&10=1&9=1'],
+  ['reviews', 'chi-so-mang-bien', 'b=1&4294967295=1&4294967294=1'],
+  ['reviews', 'utf8-hai-subpart', '%E0%A4%E0%A4=1'],
+  ['reviews', 'utf8-thieu-byte', '%F0%9F%98=1'],
+  ['reviews', 'utf8-surrogate', '%ED%A0%80=1'],
+  ['reviews', 'utf8-overlong', '%C0%80=1'],
+  ['reviews', 'utf8-ff-ff', '%FF%FF=1'],
+  ['reviews', 'proto-ngoac', '__proto__[x]=1'],
+  ['reviews', 'proto', '__proto__=1'],
+  ['reviews', 'prototype', 'prototype=1'],
+  ['reviews', 'constructor', 'constructor=1'],
+  ['reviews', 'constructor-rong', 'constructor='],
+  ['reviews', 'constructor-rong-lap', 'constructor=&constructor='],
+  ['reviews', 'tostring-lap', 'toString=1&toString=2'],
+  ['reviews', 'proto-lap', '__proto__=1&__proto__=2'],
+  // tổ hợp lỗi (KS1c §4.1)
+  ['reviews', 'limit-rating-sai', 'limit=abc&rating=abc'],
+  ['reviews', 'rating-limit-sai', 'rating=abc&limit=abc'],
+  ['reviews', 'limit-sort-sai', 'limit=abc&sort=x'],
+  ['reviews', 'cursor-hasreply-mang', 'cursor=a&cursor=b&hasReply=1&hasReply=1'],
+  ['reviews', 'nam-loi', 'limit=abc&cursor=a&cursor=b&sort=x&hasReply=1&hasReply=1&hasMedia=1&hasMedia=1'],
+  ['reviews', 'rating-sai-key-la', 'rating=abc&zzz=1'],
+  ['reviews', 'hai-key-la', 'zzz=1&aaa=1&rating=abc'],
+  ['reviews', 'tostring-limit-sai', 'toString=1&limit=abc'],
+  ['reviews', 'hasmedia-false-la-true', 'hasMedia=false'],
+  ['reviews', 'hasmedia-rong-la-false', 'hasMedia='],
+  ['reviews', 'hop-le-du-field', 'rating=5&hasMedia=1&hasReply=1&sort=helpful&cursor=abc&limit=50'],
+  // /products (KS1c §4.2)
+  ['products', 'category-sai-key-la', 'categoryId=abc&zzz=1'],
+  ['products', 'limit-category-sai', 'limit=abc&categoryId=abc'],
+  ['products', 'cursor-mang-sort-sai', 'cursor=a&cursor=b&sort=x'],
+  ['products', 'limit-sai-cursor-mang', 'limit=abc&cursor=a&cursor=b'],
+  ['products', 'max-min-sai', 'maxPrice=abc&minPrice=abc'],
+  ['products', 'chi-so-mang-products', 'b=1&2=1&1=1'],
+  ['products', 'category-rong-lap', 'categoryId=&categoryId='],
+  ['products', 'category-dau-cach', 'categoryId=%20'],
+  ['products', 'category-rong-bo-qua', 'categoryId='],
+  ['products', 'category-thieu-bang', 'categoryId'],
+  ['products', 'category-ver0', 'categoryId=00000000-0000-0000-0000-000000000001'],
+  ['products', 'category-v7-hoa', 'categoryId=019EA7E7-7176-728B-B5A1-B1C3F825BF7A'],
+  ['products', 'flash-rong-false', 'isFlashSale='],
+  ['products', 'flash-thieu-bang', 'isFlashSale'],
+  ['products', 'flash-false-la-true', 'isFlashSale=false'],
+  ['products', 'min-infinity', 'minPrice=Infinity'],
+  ['products', 'max-1e400', 'maxPrice=1e400'],
+  ['products', 'min-lon-max-nho', 'minPrice=500000&maxPrice=100'],
+  ['products', 'tam-loi', 'limit=abc&cursor=a&cursor=b&sort=x&maxPrice=abc&minPrice=abc&isFlashSale=1&isFlashSale=1&shopId=x&categoryId=x'],
+  ['products', 'bay-loi', 'limit=abc&cursor=a&cursor=b&sort=x&maxPrice=abc&minPrice=abc&isFlashSale=1&isFlashSale=1&shopId=x'],
+  ['products', 'tostring-products', 'toString=1&valueOf=2&limit=5'],
+];
+
+// ── Path productId (đã decode) ──
+const pathVals = ['019ea7e7-7176-728b-b5a1-b1c3f825bf7a', '019EA7E7-7176-728B-B5A1-B1C3F825BF7A',
+  '00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-ffff-ffff-ffffffffffff',
+  '00000000-0000-0000-0000-000000000001', '019ea7e7-7176-928b-c5a1-b1c3f825bf7a',
+  '019ea7e7-7176-028b-05a1-b1c3f825bf7a', '5b1b0000-0000-7000-8000-000000000209', 'not-a-uuid', '', ' ',
+  '%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D', '019ea7e77176728bb5a1b1c3f825bf7a',
+  '019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A', '%0A019ea7e7-7176-728b-b5a1-b1c3f825bf7a',
+  '%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a', '019ea7e7-7176-728b-b5a1-b1c3f825bf7a%20',
+  'g19ea7e7-7176-728b-b5a1-b1c3f825bf7a', '019ea7e7-7176-728b-b5a1-b1c3f825bf7', '019ea7e7-7176-728b-b5a1-b1c3f825bf7aa',
+  '019ea7e7_7176_728b_b5a1_b1c3f825bf7a', '019ea7e7-7176-728b-b5a1b1c3-f825bf7a',
+  'urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a', '019ea7e7-7176-728b-b5a1-b1c3f825bf7%C3%A9',
+  '019ea7e7-7176-728b-b5a1-b1c3f825bf7%EF%BC%A1', '019ea7e7-7176-728b-b5a1-b1c3f825bf7%00', 'abc', '1', '-1',
+  'toString', '__proto__', 'reviews', '0'.repeat(36), 'F'.repeat(8) + '-' + 'F'.repeat(4) + '-' + 'F'.repeat(4) + '-'
+  + 'F'.repeat(4) + '-' + 'F'.repeat(12)];
+
+// ── Bộ sinh ngẫu nhiên (cùng luật với corpus 14 724 vector của KS1c) ──
+let hat = 20260921;
+const rnd = () => {
+  hat = (hat * 1103515245 + 12345) & 0x7fffffff;
+  return hat / 0x7fffffff;
+};
+const chon = (a) => a[Math.floor(rnd() * a.length)];
+function sinhQuery(loai) {
+  const n = 1 + Math.floor(rnd() * 5);
+  const doan = [];
+  for (let i = 0; i < n; i++) {
+    const k = rnd() < 0.72 ? chon(DTO[loai].field) : chon(oddKeys);
+    const v = rnd() < 0.5 ? chon(numVals) : chon(strVals);
+    const dang = rnd();
+    if (dang < 0.06) doan.push(k);
+    else if (dang < 0.09) doan.push('');
+    else if (dang < 0.11) doan.push(k + '=' + v + '=' + v);
+    else doan.push(k + '=' + v);
+  }
+  let q = doan.join('&');
+  if (rnd() < 0.03) q += '#frag&limit=abc';
+  return q;
+}
+
+const dong = [];
+const dem = {};
+const them = (rec) => {
+  dong.push(JSON.stringify(rec));
+  dem[rec.loai] = (dem[rec.loai] ?? 0) + 1;
+};
+
+// 1. parse: mọi ca có tên + query ngẫu nhiên của cả hai DTO.
+const rawParse = caCoTen.map(([, ten, raw]) => [ten, raw]);
+for (let i = 0; i < SO_NGAU_NHIEN; i++) rawParse.push([undefined, sinhQuery(i % 2 === 0 ? 'reviews' : 'products')]);
+for (const [ten, raw] of rawParse) them({ loai: 'parse', ...(ten ? { ten } : {}), vao: raw, ra: chayParse(raw) });
+
+// 2. DTO: ca có tên; mỗi field × giá trị theo kiểu của nó; key lạ; ngẫu nhiên.
+const caDTO = caCoTen.map(([loai, ten, raw]) => [loai, ten, raw]);
+for (const loai of ['reviews', 'products']) {
+  for (const k of DTO[loai].field) {
+    for (const v of kieuField[k]) caDTO.push([loai, undefined, k + '=' + v]);
+    caDTO.push([loai, undefined, k]);
+    caDTO.push([loai, undefined, k + '=1&' + k + '=1']);
+    caDTO.push([loai, undefined, k + '=&' + k + '=']);
+  }
+  for (const k of oddKeys) {
+    caDTO.push([loai, undefined, k + '=1']);
+    caDTO.push([loai, undefined, k + '=']);
+    caDTO.push([loai, undefined, k + '=1&limit=abc']);
+    caDTO.push([loai, undefined, 'b=1&' + k + '=1']);
+  }
+  for (let i = 0; i < SO_NGAU_NHIEN; i++) caDTO.push([loai, undefined, sinhQuery(loai)]);
+}
+for (const [loai, ten, raw] of caDTO) {
+  them({ loai, ...(ten ? { ten } : {}), vao: raw, ...(await chayDTO(loai, raw)) });
+}
+
+// 3. so: Number() trên chuỗi ĐÃ decode (đúng thứ @Type nhận được).
+for (const v of numVals.concat(boolVals, ['abc', 'recent'])) {
+  const s = qs.parse('x=' + v).x;
+  them({ loai: 'so', vao: s, so: bitSo(Number(s)) });
+}
+
+// 4. path: Express decode segment bằng decodeURIComponent trước khi tới pipe.
+for (const v of pathVals) them({ loai: 'path', vao: decodeURIComponent(v), ...(await chayPath(decodeURIComponent(v))) });
+
+// 5. check: đúng hàm mà decorator gọi (class-validator/cjs/decorator/…), với
+// tham số của hai DTO: Min(1), Max(5), IsEnum(ReviewSort một phần), IsUUID('all').
+const hamKiem = {
+  isInt: (v) => cv.isInt(v),
+  min1: (v) => cv.min(v, 1),
+  max5: (v) => cv.max(v, 5),
+  isPositive: (v) => cv.isPositive(v),
+  isBoolean: (v) => cv.isBoolean(v),
+  isString: (v) => cv.isString(v),
+  isEnum: (v) => cv.isEnum(v, { RECENT: 'recent', HELPFUL: 'helpful' }),
+  isUUIDAll: (v) => cv.isUUID(v, 'all'),
+};
+const giaTriKiem = [0, -0, 1, 0.5, 1.5, 5, 5.5, 6, -1, 1e21, 2 ** 53 + 2, Number.MAX_VALUE, Number.MIN_VALUE,
+  Infinity, -Infinity, NaN, true, false, [], ['1'], '', ' ', 'abc', '5', 'true', 'recent', 'helpful', 'RECENT',
+  'recent '];
+for (const [ten, ham] of Object.entries(hamKiem)) {
+  const ds = ten === 'isUUIDAll' ? giaTriKiem.concat(pathVals.map((v) => decodeURIComponent(v))) : giaTriKiem;
+  for (const v of ds) them({ loai: 'check', ten, vao: nhan(v), dat: ham(v) });
+}
+
+console.log(`vector: ${dong.length} (${Object.entries(dem).map(([k, n]) => `${k}=${n}`).join(', ')})`);
+for (const loai of ['reviews', 'products']) {
+  const ds = dong.map((d) => JSON.parse(d)).filter((d) => d.loai === loai);
+  const s200 = ds.filter((d) => d.status === 200).length;
+  console.log(`${loai}: 200=${s200} 400=${ds.length - s200} msg0 khác nhau=${new Set(ds.map((d) => d.msg0).filter(Boolean)).size}`);
+}
+if (RA) {
+  fs.mkdirSync(path.dirname(RA), { recursive: true });
+  fs.writeFileSync(RA, dong.join('\n') + '\n');
+  console.log(`đã ghi ${RA.startsWith(REPO_GO + path.sep) ? path.relative(REPO_GO, RA) : RA}`);
+}

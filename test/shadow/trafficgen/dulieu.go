@@ -38,7 +38,24 @@ type NhomDetail struct {
 // có ở catalog.product_view hoặc catalog.products.
 type NhomSeed struct {
 	NhomID
-	Detail []string `json:"detail"`
+	Detail  []string        `json:"detail"`
+	Reviews NhomSeedReviews `json:"reviews"`
+}
+
+// NhomReviews: product THẬT (không thuộc seed) không có review nào, cho route
+// reviews (spec SP1 §12.A): trang luôn rỗng, 200.
+type NhomReviews struct {
+	Products []string `json:"products"`
+}
+
+// NhomSeedReviews: id seed của route reviews (seed lát 1c, spec SP1 §12.1).
+// Products: product seed có review hiện (PUBLISHED, chưa xoá), product NHIỀU
+// review hiện nhất đứng đầu (…0209 rồi …0205). Cursors: id review seed dùng
+// làm cursor biên — …7063 (HIDDEN), …7065 (REMOVED, đã xoá), …7066
+// (PUBLISHED, đã xoá) của …0209, và …7101 (review của …0205, tức product khác).
+type NhomSeedReviews struct {
+	Products []string `json:"products"`
+	Cursors  []string `json:"cursors"`
 }
 
 // DuLieu là nội dung file -data do scripts/trafficgen-data.sh sinh (spec SP1
@@ -46,8 +63,9 @@ type NhomSeed struct {
 // là id THẬT (không thuộc seed); Seed là id seed biên (tiền tố tienToSeed).
 type DuLieu struct {
 	NhomID
-	Detail NhomDetail `json:"detail"`
-	Seed   NhomSeed   `json:"seed"`
+	Detail  NhomDetail  `json:"detail"`
+	Reviews NhomReviews `json:"reviews"`
+	Seed    NhomSeed    `json:"seed"`
 }
 
 // DocFileDuLieu đọc file -data (xem DocDuLieu).
@@ -93,6 +111,9 @@ func DocDuLieu(r io.Reader) (*DuLieu, error) {
 		{"seed.products", d.Seed.Products, true},
 		{"detail.ids", d.Detail.IDs, false},
 		{"seed.detail", d.Seed.Detail, true},
+		{"reviews.products", d.Reviews.Products, false},
+		{"seed.reviews.products", d.Seed.Reviews.Products, true},
+		{"seed.reviews.cursors", d.Seed.Reviews.Cursors, true},
 	} {
 		for _, id := range n.ids {
 			switch {

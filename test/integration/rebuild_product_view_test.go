@@ -1,11 +1,12 @@
 package integration
 
-// scripts/rebuild-product-view.sh (spec SP1 §11.1, S17): dựng lại
-// catalog.product_view bằng chính NestJS — login admin, POST
-// /admin/product-view/_rebuild-all kèm cặp CSRF, logout, rồi đếm view bằng
-// psql chỉ đọc. Test ở đây chạy CHÍNH script đó với một NestJS GIẢ
-// (httptest): lượt chạy thật trên dev chỉ có ở giai đoạn rebuild của lát
-// 1b.2, nên luồng, header, mã thoát và việc KHÔNG rò bí mật phải được khoá
+// scripts/rebuild-product-view.sh (spec SP1 §11.1, §12.1; S17, S26): dựng
+// lại catalog.product_view bằng chính NestJS — login admin, POST
+// /admin/product-view/_rebuild-all (hoặc /admin/product-view/:id/rebuild với
+// --id) kèm cặp CSRF, logout, rồi kiểm view bằng psql chỉ đọc. Test ở đây
+// chạy CHÍNH script đó với một NestJS GIẢ (httptest): lượt chạy thật trên dev
+// chỉ có ở giai đoạn rebuild của từng lát (1b.2: _rebuild-all; 1c.1: --id của
+// 209), nên luồng, header, mã thoát và việc KHÔNG rò bí mật phải được khoá
 // trước bằng máy. NestJS giả kiểm header như guard thật của Nest: Bearer đúng
 // token, cookie XSRF-TOKEN bằng header x-xsrf-token và khác rỗng.
 //
@@ -26,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -59,17 +61,36 @@ const (
 	rbRefresh = "POST /api/v1/auth/refresh"
 	rbLogout  = "POST /api/v1/auth/logout"
 	rbRebuild = "POST /api/v1/admin/product-view/_rebuild-all"
+
+	rbTienToView = "/api/v1/admin/product-view/"
+	// rbID209: product nhiều đánh giá của seed lát 1c (spec §12.1), thứ --id
+	// dựng view thật ở giai đoạn 3.
+	rbID209 = "5b1b0000-0000-7000-8000-000000000209"
 )
 
-// rbNestGia: NestJS giả cho 4 endpoint script gọi. Trường cấu hình đặt TRƯỚC
+// rbRebuildMot: "<METHOD> <path>" của rebuild MỘT sản phẩm (--id).
+func rbRebuildMot(id string) string { return "POST " + rbTienToView + id + "/rebuild" }
+
+// rbIDRebuildMot: id của POST /api/v1/admin/product-view/:id/rebuild (đúng
+// một segment, như route của Nest).
+func rbIDRebuildMot(r *http.Request) (string, bool) {
+	con, ok := strings.CutPrefix(r.URL.Path, rbTienToView)
+	if !ok || r.Method != http.MethodPost {
+		return "", false
+	}
+	id, ok := strings.CutSuffix(con, "/rebuild")
+	return id, ok && id != "" && !strings.Contains(id, "/")
+}
+
+// rbNestGia: NestJS giả cho 5 endpoint script gọi. Trường cấu hình đặt TRƯỚC
 // khi chạy script; goi và thanRebuild đọc SAU khi script thoát.
 type rbNestGia struct {
 	mu          sync.Mutex
 	goi         []string // "<METHOD> <path>" theo thứ tự nhận
-	thanRebuild []string // thân thô của từng request _rebuild-all
+	thanRebuild []string // thân thô của từng request rebuild (_rebuild-all hay :id/rebuild)
 
 	rebuildStatus   int           // 0 ⇒ 201
-	rebuildBody     string        // "" ⇒ rebuilt=5, failed=0
+	rebuildBody     string        // "" ⇒ rebuilt=5, failed=0 (hay ok, productId với --id)
 	rebuildCho      time.Duration // ngủ trước khi trả (ca quá REBUILD_TIMEOUT)
 	token1HetHan    bool          // logout bằng token lần 1 ra 401 (rebuild lâu hơn 900 s)
 	khongXSRF       bool          // login không trả cookie XSRF-TOKEN
@@ -127,26 +148,7 @@ func (n *rbNestGia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		datCookie(rbRefresh2, rbXSRF2)
 		rbTraJSON(w, 201, `{"success":true,"data":{"accessToken":"`+rbToken2+`","permissions":[]},"msg":"Làm mới token thành công"}`)
 	case rbRebuild:
-		n.mu.Lock()
-		n.thanRebuild = append(n.thanRebuild, string(than))
-		n.mu.Unlock()
-		switch {
-		case bearer != rbToken1:
-			rbTraJSON(w, 401, `{"success":false,"data":null,"msg":"Token không hợp lệ"}`)
-			return
-		case !rbCSRFHopLe(r):
-			rbTraJSON(w, 403, `{"success":false,"data":null,"msg":"CSRF token invalid or missing"}`)
-			return
-		}
-		time.Sleep(n.rebuildCho)
-		status, body := n.rebuildStatus, n.rebuildBody
-		if status == 0 {
-			status = 201
-		}
-		if body == "" {
-			body = `{"success":true,"data":{"rebuilt":5,"failed":0},"msg":"Thao tác thành công"}`
-		}
-		rbTraJSON(w, status, body)
+		n.traRebuild(w, r, bearer, string(than), `{"success":true,"data":{"rebuilt":5,"failed":0},"msg":"Thao tác thành công"}`)
 	case rbLogout:
 		if n.logoutDutKetNoi {
 			// Không trả gì: đóng phắt kết nối TCP ⇒ phía python là một OSError
@@ -168,8 +170,40 @@ func (n *rbNestGia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rbTraJSON(w, 201, `{"success":true,"data":null,"msg":"Đăng xuất thành công"}`)
 		}
 	default:
+		if id, ok := rbIDRebuildMot(r); ok {
+			// rebuildOne của Nest: 201 {ok: true, productId: <id của path>},
+			// kể cả khi product không tồn tại hay deleted≠0.
+			n.traRebuild(w, r, bearer, string(than), `{"success":true,"data":{"ok":true,"productId":"`+id+`"},"msg":"Thao tác thành công"}`)
+			return
+		}
 		rbTraJSON(w, 404, `{"success":false,"data":null,"msg":"Cannot `+r.Method+` `+r.URL.Path+`"}`)
 	}
+}
+
+// traRebuild: phần chung của hai endpoint rebuild — ghi thân, kiểm Bearer và
+// CSRF như guard của Nest, chờ rebuildCho, rồi trả rebuildStatus/rebuildBody
+// (mặc định 201 và macDinh).
+func (n *rbNestGia) traRebuild(w http.ResponseWriter, r *http.Request, bearer, than, macDinh string) {
+	n.mu.Lock()
+	n.thanRebuild = append(n.thanRebuild, than)
+	n.mu.Unlock()
+	switch {
+	case bearer != rbToken1:
+		rbTraJSON(w, 401, `{"success":false,"data":null,"msg":"Token không hợp lệ"}`)
+		return
+	case !rbCSRFHopLe(r):
+		rbTraJSON(w, 403, `{"success":false,"data":null,"msg":"CSRF token invalid or missing"}`)
+		return
+	}
+	time.Sleep(n.rebuildCho)
+	status, body := n.rebuildStatus, n.rebuildBody
+	if status == 0 {
+		status = 201
+	}
+	if body == "" {
+		body = macDinh
+	}
+	rbTraJSON(w, status, body)
 }
 
 // rbBienCuaScript: biến script đọc. Test gỡ hết khỏi môi trường thừa hưởng
@@ -271,6 +305,14 @@ func TestRebuildProductView_TuChoiCauHinhSai(t *testing.T) {
 		{"REBUILD_TIMEOUT không phải số", append([]string{"REBUILD_TIMEOUT=lau"}, du...), []string{"--dry-run"}, "REBUILD_TIMEOUT"},
 		{"REBUILD_TIMEOUT bằng 0", append([]string{"REBUILD_TIMEOUT=0"}, du...), []string{"--dry-run"}, "REBUILD_TIMEOUT"},
 		{"REBUILD_BATCH âm", append([]string{"REBUILD_BATCH=-5"}, du...), []string{"--dry-run"}, "REBUILD_BATCH"},
+		// --id: uuid dạng 8-4-4-4-12 hex như ParseUUIDPipe của Nest; kiểm
+		// trước khi login, để không tốn một phiên admin cho một 400.
+		{"--id thiếu uuid", du, []string{"--dry-run", "--id"}, "--id cần một uuid"},
+		{"--id không phải uuid", du, []string{"--dry-run", "--id", "abc"}, "không phải uuid"},
+		{"--id 32 hex liền", du, []string{"--dry-run", "--id", "5b1b0000000070008000000000000209"}, "không phải uuid"},
+		{"--id rỗng", du, []string{"--dry-run", "--id", ""}, "không phải uuid"},
+		{"--id hai lần", du, []string{"--id", rbID209, "--id", rbID209}, "--id chỉ được một lần"},
+		{"--id cùng REBUILD_BATCH", append([]string{"REBUILD_BATCH=500"}, du...), []string{"--dry-run", "--id", rbID209}, "REBUILD_BATCH"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, code := chayRebuild(t, tc.env, tc.args...)
@@ -314,6 +356,16 @@ func TestRebuildProductView_DryRun(t *testing.T) {
 
 	out, code = chayRebuild(t, rbEnvNest(congDong(t)), "--dry-run")
 	rbMuon(t, out, code, 1, "không nghe", "KHÔNG tự khởi động")
+
+	// --id: dòng tóm tắt nói id thay cho batch; vẫn không một request nào.
+	out, code = chayRebuild(t, rbEnvNest(srv.URL), "--id", rbID209, "--dry-run")
+	rbMuon(t, out, code, 0, "nest="+srv.URL, "timeout=1800s", "id="+rbID209, "dry-run", "KHÔNG login")
+	if strings.Contains(out, "batch=") {
+		t.Errorf("--id mà dòng tóm tắt vẫn nói batch:\n%s", out)
+	}
+	if goi := n.cacGoi(); len(goi) != 0 {
+		t.Errorf("dry-run mà vẫn gọi NestJS: %q", goi)
+	}
 }
 
 // NestJS không nghe: dừng trước khi login, exit 1.
@@ -555,7 +607,8 @@ func TestRebuildProductView_LoginKhongCoXSRF_TuSinh(t *testing.T) {
 }
 
 // Còn product deleted=0 chưa có view sau rebuild: exit 1. Dùng chính seed lát
-// 1b: 5 product deleted=0 (202–206) không có view, 3 dòng view viết tay.
+// 1b và 1c: 6 product deleted=0 (202–206, 209) không có view, 3 dòng view
+// viết tay.
 func TestRebuildProductView_ConProductThieuView_Exit1(t *testing.T) {
 	db := testdb.TaoDatabaseCoSchema(t)
 	chayScriptSeed(t, db.Conn, seedSP1BPath)
@@ -565,5 +618,95 @@ func TestRebuildProductView_ConProductThieuView_Exit1(t *testing.T) {
 	defer srv.Close()
 
 	out, code := chayRebuild(t, append(rbEnvNest(srv.URL), envPG...))
-	rbMuon(t, out, code, 1, "rebuild: 201 rebuilt=5 failed=0", "product_view: 3 dòng", "chưa có view: 5")
+	rbMuon(t, out, code, 1, "rebuild: 201 rebuilt=5 failed=0", "product_view: 3 dòng", "chưa có view: 6")
+}
+
+// rbDBSeed: DB trắng đã nạp seed lát 1b + 1c; them là SQL chạy thêm (vd chèn
+// dòng view mà rebuild của Nest sẽ dựng — NestJS giả không ghi DB).
+func rbDBSeed(t *testing.T, them string) []string {
+	t.Helper()
+	db := testdb.TaoDatabaseCoSchema(t)
+	chayScriptSeed(t, db.Conn, seedSP1BPath)
+	if them != "" {
+		execSQL(t, db.Conn, them)
+	}
+	return rbEnvPG(t, db.Ten)
+}
+
+// --id (spec §12.1): login → POST /admin/product-view/<id>/rebuild, KHÔNG
+// thân → logout → kiểm bằng psql chỉ đọc rằng product còn deleted=0 và đã có
+// dòng view; in avg_rating, review_count của dòng đó. Không đếm toàn bảng
+// như _rebuild-all.
+func TestRebuildProductView_MotSanPham_LuongDayDu(t *testing.T) {
+	envPG := rbDBSeed(t, `
+		INSERT INTO catalog.product_view (id, name, status, shop_id, shop_name, avg_rating, review_count, created_at, updated_at)
+		SELECT id, name, status, shop_id, 'Seed 1b Có Logo Store', avg_rating, review_count, created_at, updated_at
+		FROM catalog.products WHERE id = '`+rbID209+`'`)
+	n := &rbNestGia{}
+	srv := httptest.NewServer(n)
+	defer srv.Close()
+
+	out, code := chayRebuild(t, append(rbEnvNest(srv.URL), envPG...), "--id", rbID209)
+	rbMuon(t, out, code, 0, "id="+rbID209, "login: 201", "rebuild: 201 productId="+rbID209, "logout: 201",
+		"product_view "+rbID209+": có dòng; avg_rating=3.68 review_count=62")
+	soDong(t, "các request", n.cacGoi(), []string{rbLogin, rbRebuildMot(rbID209), rbLogout})
+	soDong(t, "thân rebuild một sản phẩm", n.thanRebuild, []string{""})
+	if strings.Contains(out, "chưa có view:") {
+		t.Errorf("--id mà vẫn đếm product thiếu view toàn bảng:\n%s", out)
+	}
+}
+
+// --id: Nest trả 201 {ok: true} CẢ KHI product không tồn tại hay deleted≠0
+// (câu UPSERT của rebuild lọc p.deleted = 0 nên không ghi gì), nên script tự
+// kiểm và exit 1: 209 vẫn chưa có view; 201 đã xoá (dòng view viết tay của
+// seed không cứu được); product không tồn tại. Vẫn logout.
+func TestRebuildProductView_MotSanPham_KhongDungDuocView_Exit1(t *testing.T) {
+	envPG := rbDBSeed(t, "")
+	for _, tc := range []struct{ ten, id, loi string }{
+		{"209 chưa có view", rbID209, "chưa có dòng catalog.product_view cho " + rbID209},
+		{"201 đã xoá, có view viết tay", tienToSeedSP1B + "000000000201", "không tồn tại hoặc deleted≠0"},
+		{"product không tồn tại", tienToSeedSP1B + "0000000009ff", "không tồn tại hoặc deleted≠0"},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			n := &rbNestGia{}
+			srv := httptest.NewServer(n)
+			defer srv.Close()
+
+			out, code := chayRebuild(t, append(rbEnvNest(srv.URL), envPG...), "--id", tc.id)
+			rbMuon(t, out, code, 1, "rebuild: 201 productId="+tc.id, "logout: 201", "LỖI", tc.loi)
+			soDong(t, "các request", n.cacGoi(), []string{rbLogin, rbRebuildMot(tc.id), rbLogout})
+		})
+	}
+}
+
+// --id: Nest từ chối (403) hay trả 201 mà thân không đúng {ok: true,
+// productId: <id>}: exit 1, VẪN logout, không tới bước kiểm DB (PG_CONTAINER
+// trỏ vào container không tồn tại, nên đụng DB là có dòng "không kiểm được").
+func TestRebuildProductView_MotSanPham_NestTraSai_VanLogout(t *testing.T) {
+	for _, tc := range []struct {
+		ten    string
+		status int
+		body   string
+		chua   string
+	}{
+		{"403", 403, `{"success":false,"data":null,"msg":"Permission denied: USER lacks 'product-view:rebuild'"}`,
+			"Permission denied: USER lacks 'product-view:rebuild'"},
+		{"ok false", 201, `{"success":true,"data":{"ok":false,"productId":"` + rbID209 + `"},"msg":"Thao tác thành công"}`,
+			"không trả 201 {ok: true, productId}"},
+		{"productId khác", 201, `{"success":true,"data":{"ok":true,"productId":"` + tienToSeedSP1B + `000000000205"},"msg":"Thao tác thành công"}`,
+			"không trả 201 {ok: true, productId}"},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			n := &rbNestGia{rebuildStatus: tc.status, rebuildBody: tc.body}
+			srv := httptest.NewServer(n)
+			defer srv.Close()
+
+			out, code := chayRebuild(t, rbEnvNest(srv.URL), "--id", rbID209)
+			rbMuon(t, out, code, 1, "rebuild: "+strconv.Itoa(tc.status), tc.chua, "logout: 201")
+			if strings.Contains(out, "không kiểm được") || strings.Contains(out, "product_view ") {
+				t.Errorf("Nest trả sai mà script vẫn kiểm DB:\n%s", out)
+			}
+			soDong(t, "các request", n.cacGoi(), []string{rbLogin, rbRebuildMot(rbID209), rbLogout})
+		})
+	}
 }

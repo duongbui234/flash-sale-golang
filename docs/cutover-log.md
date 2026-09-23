@@ -6,6 +6,8 @@ Cột số liệu chép từ `go run ./test/shadow/report -since <mốc phiên> 
 
 Route có khai `volatile` trong `routes.yaml` thì report của phiên phải chạy **kèm `-mau-volatile 10`**, và PR làm thêm ba việc nữa — xem mục "Route khai `volatile`" ngay dưới.
 
+Route danh sách (trả `data.items` và `data.nextCursor`, từ lát 1c) thì phiên còn phải đạt hai ngưỡng do trafficgen kiểm, và dòng của route ghi thêm hai con số đó vào "Ghi chú" — xem mục "Route danh sách".
+
 Rollback: revert đúng dòng `routes.yaml`, rồi `kill -HUP <pid shadowproxy>`, rồi thêm một dòng mới ở đây với Mode `go → nest` và lý do.
 
 ## Route khai `volatile` (đầu tiên: detail, lát 1b.2)
@@ -52,6 +54,73 @@ Tác dụng phụ **đã đo** trên dev (phiên shadow của PR 1b.2, mốc `20
 | `scripts/rebuild-product-view.sh` | 1 (admin seed) | 2 | 0 của script; phiên có sẵn của người khác giữ nguyên |
 
 Mỗi login của script sinh **hai** dòng audit, không phải một: `user.login.success` lúc login và `user.logout` lúc logout. Mỗi GET detail có token còn tạo ở Redis một key `rate_limit:<userId>:<path thô>` sống khoảng 61 giây (KS1b, mảng detail §9). Bản mirror sang Go không ghi gì vào Redis hay DB: `authn` chỉ đọc phiên, `ratelimit` return sớm khi có dấu mirror (spec SP1 §4.4). Login, refresh và logout là `POST`, rơi vào rule `*` mode `nest`, nên không bao giờ bị mirror.
+
+## Route danh sách (đầu tiên: reviews, lát 1c.1)
+
+Một phiên chỉ có trang rỗng, hoặc chỉ có trang 1, vẫn qua được `report`: trang rỗng khớp trang rỗng, và trang 1 không đi qua keyset. Vì vậy DoD của route danh sách (spec SP1 §12.5) cộng thêm hai ngưỡng, ngoài bốn ngưỡng của `report` (match ≥ 200, diff = 0, go_error = 0, `match_2xx` ≥ 150):
+
+- **≥ 100 response có `data.items` khác rỗng.** Cờ `-min-co-items 100`.
+- **≥ 30 lượt nối trang**: request gửi `nextCursor` do server phát ở lượt trước, **và** trang nhận về khác rỗng. Cờ `-min-noi-trang 30`.
+
+Hai ngưỡng do **trafficgen** kiểm, không phải `report`: `results.jsonl` không ghi thân response. Lệnh của phiên reviews:
+
+```bash
+./scripts/trafficgen-data.sh > <file>
+go run ./test/shadow/trafficgen -proxy http://localhost:8000 -data <file> -route products-reviews \
+  -n 300 -rps 2 -ips 20 -min-co-items 100 -min-noi-trang 30
+go run ./test/shadow/report -since <mốc> -require "GET /api/v1/products/{productId}/reviews" -min 200 -min-2xx 150
+```
+
+Cờ:
+
+- `-min-co-items`, `-min-noi-trang` mặc định 0, nghĩa là không kiểm. Số âm là lỗi cấu hình. Dùng hai cờ với kịch bản không đọc thân response (mọi kịch bản trước lát 1c) cũng là lỗi cấu hình. Gặp lỗi cấu hình, trafficgen exit 2 trước khi gửi request nào.
+- Kịch bản `products-reviews` không login. Nó cần seed lát 1c trên dev (spec SP1 §12.1). Dòng tóm tắt mà `trafficgen-data.sh` in ra stderr phải có `reviews=20` và `reviews=2product/4cursor`. Thiếu nhóm nào thì trafficgen từ chối kịch bản.
+
+Kịch bản danh sách in thêm một dòng sau bảng status:
+
+```
+trafficgen: có items <a>, nối trang <b> (gửi nextCursor thật <c> lần)
+```
+
+- `a` là số response 2xx có `data.items` là mảng khác rỗng. HEAD, trang rỗng và response lỗi không tính.
+- `b` là số request đã gửi `nextCursor` thật **mà** trang nhận về khác rỗng. `c` đếm mọi request đã gửi `nextCursor` thật, nên `b ≤ c`. Nếu `b < c`, có trang nối ra rỗng.
+- Lượt đầu của mỗi chuỗi đi như trang 1 và không được tính. `nextCursor` chỉ nối trong cùng một người dùng ảo và cùng khoá (path + query gốc: sort, filter, limit). Trang cuối (`nextCursor: null`) làm lượt kế tiếp quay về trang 1.
+- Ở mode `shadow`, client chỉ thấy response của NestJS, nên `a` và `b` là số của NestJS. Response của Go được differ so ở từng cặp. DoD đã đòi `diff = 0`, nên `a` và `b` cũng là số cặp match có nội dung.
+- Nếu một con số dưới ngưỡng, trafficgen vẫn in tổng kết, rồi in `trafficgen: dưới ngưỡng DoD của route danh sách (spec SP1 §12.5): …` kèm con số thiếu, và exit 1. Khi đó phiên **không đạt**, kể cả khi `report` exit 0. Có lỗi transport thì trafficgen exit 1 trước khi xét ngưỡng.
+
+Số **đã đo** ở phiên shadow của lát 1c.1 trên nhánh `sp1c1`: mốc `2026-09-22T18:57:53Z`, HEAD `be7bfae`. Phiên shadow thử lúc soạn plan (mốc `2026-09-22T17:03:34Z`, HEAD `3613c84`) cho cùng các số này. Dev có seed lát 1c: 70 review seed, trong đó 60 review hiện trên `…0209`.
+
+| Việc | Status (NestJS) | có items | nối trang | `report` |
+|---|---|---:|---:|---|
+| `trafficgen -route products-reviews -n 300 -rps 2 -ips 20` qua proxy | `200: 255`, `400: 30`, `500: 15` | 207 | 59 (gửi 59) | 300 match, 0 diff, 0 go_error, `match_2xx` 255 |
+
+Với seed lát 1c, các số này tất định. Người dùng ảo `k` luôn nhận slot `k` của chu kỳ 20 biến thể. Một mô phỏng độc lập của kịch bản ra đúng các số này trước khi chạy. Nếu số của bạn khác, dữ liệu review trên dev đã đổi (seed chưa nạp, hoặc có review hay vote mới). Kiểm dữ liệu trước khi đọc kết quả.
+
+Dòng cắt một route danh sách ghi vào "Ghi chú" hai con số `có items` và `nối trang` của trafficgen, cùng với `match_2xx`.
+
+Reviews không khai `volatile` (S31), nên một lần ghi review xen giữa lượt đọc của Nest và lượt đọc của Go sẽ ra `diff` cứng. Vì vậy, chạy phiên khi dev không có tải ghi vào review. Mọi lần ghi review qua Nest (tạo, sửa, kiểm duyệt, vote hay bỏ vote) đều đổi `updated_at` nhờ `@updatedAt` của Prisma. Sau phiên, kiểm không có dòng nào ghi sau mốc (chỉ đọc):
+
+```bash
+MOC=<mốc của phiên, vd 2026-09-22T18:57:53Z>
+docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' flashsale_postgres \
+  psql -X -q -At -U root -d flashsale -v ON_ERROR_STOP=1 -v moc="$MOC" <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT 'review|' || count(*) || '|max-updated=' || max(updated_at)
+  || '|ghi-sau-moc=' || count(*) FILTER (WHERE updated_at >= (:'moc'::timestamptz AT TIME ZONE 'UTC'))
+FROM catalog.product_reviews;
+SELECT 'vote|' || count(*) || '|ghi-sau-moc='
+  || count(*) FILTER (WHERE created_at >= (:'moc'::timestamptz AT TIME ZONE 'UTC'))
+FROM catalog.review_votes;
+COMMIT;
+SQL
+```
+
+Hai dòng phải có `ghi-sau-moc=0`. Nếu khác 0 mà phiên có `diff`, xem tay từng cặp theo `correlationId` trước khi kết luận Go sai. Không khai `volatile` hay `unordered` để cho phiên qua.
+
+Tác dụng phụ trên dev: không login, không ghi DB. Biến thể `cursor-id-rac` chiếm 1/20 số request. Mỗi lượt của nó để lại một stack trace 500 trong log NestJS (15 cái ở phiên 300 request), và leg Go log một dòng ERROR `22P02` tương ứng. Key `rate_limit:<ip>:<path>` của các IP ảo sống khoảng 61 giây. Bản mirror sang Go không ghi Redis (spec SP1 §4.4).
+
+Lát 1c.2 (listing) dùng cùng hai ngưỡng. Mục này sẽ thêm số đo tải của listing (spec SP1 §12.B).
 
 ## Bảng
 

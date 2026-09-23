@@ -43,6 +43,11 @@ import (
 // chỉ vào được bằng SQL tay: ghi qua API thì Prisma cũng phải JSON.stringify.
 const DoSauToiDa = 10000
 
+// ErrLongQuaSau là lỗi của Normalize khi raw lồng sâu hơn DoSauToiDa. Lỗi trả
+// về bọc nó (%w) kèm vị trí byte: bên gọi và test kiểm bằng errors.Is, không
+// so chuỗi lỗi.
+var ErrLongQuaSau = errors.New("jsjson: lồng quá sâu")
+
 // chiSoMangToiDa là chỉ số mảng lớn nhất của ECMAScript: 2^32 − 2. Key
 // "4294967295" KHÔNG phải chỉ số mảng, giữ thứ tự xuất hiện (đã probe).
 const chiSoMangToiDa = 1<<32 - 2
@@ -181,7 +186,7 @@ func (p *boDoc) literal(s string) error {
 
 func (p *boDoc) mang(sau int) error {
 	if sau >= DoSauToiDa {
-		return p.loi("lồng quá sâu")
+		return fmt.Errorf("%w tại byte %d", ErrLongQuaSau, p.pos)
 	}
 	p.pos++ // '['
 	p.out = append(p.out, '[')
@@ -239,7 +244,7 @@ type xepLai struct {
 // OrdinaryOwnPropertyKeys, mỗi byte đúng một lần.
 func (p *boDoc) object(sau int) error {
 	if sau >= DoSauToiDa {
-		return p.loi("lồng quá sâu")
+		return fmt.Errorf("%w tại byte %d", ErrLongQuaSau, p.pos)
 	}
 	p.pos++ // '{'
 	p.out = append(p.out, '{')
@@ -428,6 +433,16 @@ func chiSoMang(key []byte) uint32 {
 		return khongPhaiChiSo
 	}
 	return uint32(n)
+}
+
+// ChiSoMang cho biết key có phải "chỉ số mảng" của ECMAScript không (luật
+// của chiSoMang), kèm giá trị của nó. Đây là luật thứ tự của Object.keys: key
+// chỉ số mảng lên trước, tăng dần theo số; key còn lại giữ thứ tự chèn.
+// Normalize dùng nó cho object của jsonb; internal/platform/jsquery dùng cho
+// key của query string (spec SP1 §12.4).
+func ChiSoMang(key string) (uint32, bool) {
+	n := chiSoMang([]byte(key))
+	return n, n != khongPhaiChiSo
 }
 
 // so đọc một số theo văn phạm JSON, đổi sang float64 (làm tròn đúng như V8)
