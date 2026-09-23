@@ -6075,3 +6075,109 @@ func (s *storeDong) docSP(ctx context.Context, id string) error {
 `}))
 	})
 }
+
+// TestNapRepo_PhanLotReReviewTrenDia tái hiện trên squirrel và pgx THẬT từng
+// phần lọt mà hai re-review tìm ra sau đợt sửa cuối 1c.1 (trên bản sao 7d4e55d,
+// .superpowers/sdd/2026-09-22-sp1c1-reviews/residual-findings.md; mã đột biến
+// nguyên văn, chỉ đổi tên hàm cho khỏi trùng khi gộp) — lúc đó test/arch XANH,
+// nay mỗi dòng mang `// ĐỎ(…)` đỏ đúng luật, đúng số vi phạm —, cùng các lệch
+// từ vựng khác mà lượt vá hẹp tìm thấy khi rà tachToken theo scan.l của
+// Postgres 16, và đối chứng phải xanh (\f/\v/\r ở chỗ vô hại). Ở đây: R4–R6
+// (so-huu-dong). Mỗi nhóm một module tạm: so-huu-dong báo lần ĐỌC một bảng ở
+// dòng đọc đầu tiên của file.
+func TestNapRepo_PhanLotReReviewTrenDia(t *testing.T) {
+	t.Parallel()
+	coSan := map[string]string{
+		"internal/platform/pagination/store_dynamic.go": nguonPaginationThat,
+		"internal/catalog/review/dto.go":                nguonReviewDto,
+	}
+	voi := func(them map[string]string) map[string]string {
+		ra := maps.Clone(coSan)
+		maps.Copy(ra, them)
+		return ra
+	}
+	// R4: \f giữa schema và dấu chấm — Postgres coi \f là khoảng trắng.
+	t.Run("lexerF", func(t *testing.T) {
+		t.Parallel()
+		kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": nguonReviewDongThat + `
+// R4 / S1: scan.l: space [ \t\n\r\f\v] — tachToken từng coi \f là dấu câu.
+func (s *storeDong) r4(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select("count(*)").From("catalog\f.inventories").Where(sq.Expr("TRUE AND ? <> ''", tv.productID)).ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// Đối chứng (xanh): \f, \v, \r ở chỗ vô hại — quanh từ khoá, trong chuỗi,
+// quanh tên bảng của chính module.
+func (s *storeDong) voHai(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select("count(*)\f").From("\v"+bangReview+"\r").
+		Where(sq.Expr("\fTRUE AND ? <> '\v\r'\r", tv.productID)).ToSql()
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+`}))
+	})
+	// R5, R6 và các lệch từ vựng khác khi rà tachToken theo scan.l.
+	t.Run("lexerCR", func(t *testing.T) {
+		t.Parallel()
+		kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": nguonReviewDongThat + `
+// R5 / S2: comment -- kết thúc ở \r (scan.l: non_newline [^\n\r]).
+func (s *storeDong) r5(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select("count(*) -- tổng\r, (SELECT sum(i.quantity) FROM catalog.inventories i)").From(pg.IdentQuote(schemaReview, tenBangReview)).Where(sq.Expr("TRUE AND ? <> ''", tv.productID)).ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// R6 / S3: \f đứng đầu hằng DDL.
+func (s *storeDong) r6(ctx context.Context) error {
+	sql, args, err := sq.Expr("\fDROP TABLE catalog.product_reviews").ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	s.db.Exec(ctx, sql, args...)
+	return nil
+}
+
+// Rà scan.l: chuỗi E'…' nối qua xuống dòng giữ chế độ E (xqs → xe) — \' không
+// đóng chuỗi; tachToken từng mở chuỗi thường mới nên giấu phần SQL sau đó.
+func (s *storeDong) eNoiDong(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id"), "E'x'\n'a\\'' , (SELECT 1 FROM catalog.categories) , 'z'").From(pg.IdentQuote(schemaReview, tenBangReview)).Where(sq.Expr("TRUE AND ? <> ''", tv.productID)).ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// Rà scan.l: thẻ dollar so theo BYTE (dolq_start [A-Za-z\200-\377_]) — "ư"
+// ngoài Latin-1 mà regexp của tachToken từng so theo rune.
+func (s *storeDong) theDollar(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id"), "$ư$'$ư$ AS x, (SELECT 1 FROM catalog.category_closures) AS y").From(pg.IdentQuote(schemaReview, tenBangReview)).Where(sq.Expr("TRUE AND ? <> ''", tv.productID)).ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	s.db.Query(ctx, sql, args...)
+	return nil
+}
+
+// Rà scan.l: E'…' (và U&'…') là MỘT token chuỗi — DO E'…' là khối DO.
+func (s *storeDong) doChuoiE(ctx context.Context) error {
+	sql, args, err := sq.Expr("DO E'BEGIN DELETE FROM catalog.products; END'").ToSql() // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	s.db.Exec(ctx, sql, args...)
+	return nil
+}
+`}))
+	})
+}
