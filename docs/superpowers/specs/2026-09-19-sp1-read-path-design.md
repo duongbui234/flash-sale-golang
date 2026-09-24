@@ -106,6 +106,7 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | S29 | Cursor: decode base64 lỏng như Node; `createdAt` hợp lệ khi đúng Date Time String Format của ECMA-262; dạng legacy của V8 là sai khác ID-014 | chủ dự án (2026-09-21) | §12.3 |
 | S30 | Truy vấn động chạy dưới context 8 giây; hết hạn trả 500 (ID-015) | chủ dự án (2026-09-21) | §12.2 |
 | S31 | Reviews và listing so **đúng thứ tự**, không `unordered`: mọi ORDER BY kết thúc bằng `id` nên thứ tự toàn phần (thay phần "popular" của S6). Reviews không khai `volatile`; listing khai đúng 3 đường như detail | chủ dự án (2026-09-21) | §12.A, §12.B |
+| S32 | Trước `store_dynamic.go` thứ ba (listing): vá khoảng trống (e) của ADR-004 §5 (map squirrel bị ghi khoá qua vật chứa), `so-huu-dong` đòi schema cho câu ĐỌC (trừ tên CTE khai trong cùng file), sửa lệch lexer (f), nâng hai chốt "không xanh rỗng" | chủ dự án (2026-09-24, sau review cuối 1c.1) | §12.B |
 
 ## 3. Chia lát và thứ tự cắt
 
@@ -915,6 +916,13 @@ Filter chỉ áp khi giá trị truthy: `hasMedia=`/`hasReply=` (ra `false`) ⇒
 **Trình tự và DoD:** seed + rebuild view 209 (§12.1) → golden chụp thật → phiên shadow đạt DoD §12.5.
 
 ### 12.B Route listing của 1c.2
+
+**Nền kèm theo, làm TRƯỚC `store_dynamic.go` thứ ba (S32, sửa sau 1c.1 theo §12.0; ADR-004 §5 khoảng trống (e), (i), (f) và §8 mục 3):**
+- **Map squirrel qua vật chứa:** biểu thức có kiểu CHỨA map squirrel (phần tử slice, mảng hay map; field struct; qua con trỏ) bị xét như chính map squirrel ở mọi chỗ lọt: đối số của hàm ngoài squirrel, chuyển sang interface, đối số kiểu, `&x`. Các ca mà tác tử phá luật đã tái hiện (`json.Unmarshal(b, &ds)` với `ds := []sq.Eq{m}`, `[1]sq.Eq{m}`, `struct{ E sq.Eq }{E: m}`, rồi dùng `m`) phải đỏ.
+- **Câu ĐỌC phải có schema:** `so-huu-dong` đòi `<schema>.<bảng>` ở mọi tên bảng sau `FROM`/`JOIN`, như câu ghi. Tên không schema chỉ hợp lệ khi là tên CTE mà một hằng của cùng `store_dynamic.go` khai bằng `WITH <tên> AS` (CTE `o` của listing). `SET`/`RESET` ở đầu hằng và `RuntimeParams` của pgx vẫn là khoảng trống ghi trong ADR.
+- **Lexer:** nối chuỗi qua xuống dòng chỉ nhận `[ \t\f]` trước dấu xuống dòng, như `quotecontinue` của `scan.l` (khoảng trống (f)).
+- **Chốt "không xanh rỗng":** `soStoreDynamicToiThieu` từ 2 lên 3; `soSinkToiThieu` nâng bằng số sink thật sau khi có listing (chỉ tăng).
+- CTE của listing dựng hoàn toàn từ hằng trong `catalog/productview/store_dynamic.go`, qua `L6-sql` và `so-huu-dong` mà không có ngoại lệ nào.
 
 **Đặt code:** route trong `catalog/product` (`guard.Protected()`, subject rate limit là userId), SQL động ở `catalog/productview/store_dynamic.go` (`Reader.FindAllCursor`, S23), qua cạnh allowlist `catalog/product → catalog/productview` đã có. Item listing = 25 key của view ⇒ tách struct `ViewDTO` nhúng vào `Detail` (encoding/json trải field nhúng theo thứ tự khai báo); test DTO của detail phải vẫn xanh từng byte. Rule proxy `GET /api/v1/products` (3 segment; không đụng detail hay `skus/search`).
 
