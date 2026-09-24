@@ -48,7 +48,7 @@
 #     xem tay.
 #   - /Reviews (hoa) rơi xuống "*" ⇒ Nest (ID-003).
 - match: "GET /api/v1/products/{productId}/reviews"
-  mode: shadow
+  mode: go
 # descendants: Q1 ORDER BY depth KHÔNG tie-break (giữ nguyên Prisma) ⇒ thứ tự
 # các node cùng depth là quicksort của PG trên thứ tự vật lý của closure. Cùng
 # SQL trên cùng DB thì Go ra y hệt Nest (KS1b C3); unordered là lưới an toàn
