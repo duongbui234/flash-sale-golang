@@ -77,9 +77,10 @@ var reUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 //  4. Q2 attributes, Q3 skus, rồi Q4 values và Q5 inventories cho các id vừa
 //     đọc. Nest chạy nhánh attributes và nhánh skus song song (KS1b bản sửa
 //     C6); ở đây tuần tự, kết quả như nhau. Không transaction, như Nest.
-//  5. Ghép theo ĐÚNG thứ tự hàng PG trả, KHÔNG sort lại: attributes theo Q2,
-//     values gom theo attribute_id giữ thứ tự Q4, skus theo Q3 (cố ý không
-//     ORDER BY — S6), inventory 1-1 theo sku_id, thiếu ⇒ null.
+//  5. Ghép theo ĐÚNG thứ tự hàng PG trả, KHÔNG sort lại (ghepAttributes,
+//     ghepSkus): attributes theo Q2, values gom theo attribute_id giữ thứ tự
+//     Q4, skus theo Q3 (cố ý không ORDER BY — S6), inventory 1-1 theo
+//     sku_id, thiếu ⇒ null.
 //
 // Lỗi của view hay của query nào cũng đi lên nguyên (bọc %w) ⇒ 500 như Prisma
 // ném lỗi thô: vd idOrSlug chứa byte NUL ("%00") ⇒ PG 22021.
@@ -123,61 +124,86 @@ func (s *service) Detail(ctx context.Context, idOrSlug string) (*Detail, error) 
 		return nil, fmt.Errorf("product detail: skus: %w", err)
 	}
 
-	if len(attrs) > 0 {
-		ids := make([]uuid.UUID, 0, len(attrs))
-		viTri := make(map[uuid.UUID]int, len(attrs))
-		for i, a := range attrs {
-			ids = append(ids, a.ID)
-			viTri[a.ID] = i
-			d.Attributes = append(d.Attributes, Attribute{
-				ID: a.ID, ProductID: a.ProductID, Name: a.Name, Position: a.Position, Values: []AttributeValue{},
-			})
-		}
-		vals, err := s.q.ListAttributeValuesForDetail(ctx, ids)
-		if err != nil {
-			return nil, fmt.Errorf("product detail: attribute values: %w", err)
-		}
-		for _, val := range vals {
-			if i, co := viTri[val.AttributeID]; co {
-				d.Attributes[i].Values = append(d.Attributes[i].Values, AttributeValue{
-					ID: val.ID, AttributeID: val.AttributeID, Value: val.Value, Position: val.Position,
-				})
-			}
-		}
+	if d.Attributes, err = s.ghepAttributes(ctx, attrs); err != nil {
+		return nil, err
 	}
-
-	if len(skus) > 0 {
-		ids := make([]uuid.UUID, 0, len(skus))
-		for _, k := range skus {
-			ids = append(ids, k.ID)
-		}
-		invs, err := s.q.ListInventoriesForDetail(ctx, ids)
-		if err != nil {
-			return nil, fmt.Errorf("product detail: inventories: %w", err)
-		}
-		theoSku := make(map[uuid.UUID]*Inventory, len(invs))
-		for _, r := range invs {
-			theoSku[r.SkuID] = &Inventory{
-				ID: r.ID, SkuID: r.SkuID, TotalStock: r.TotalStock, ReservedStock: r.ReservedStock,
-				IsFlashSale: r.IsFlashSale, FlashSaleStock: r.FlashSaleStock,
-				FlashSaleReserved: r.FlashSaleReserved, FlashSaleSold: r.FlashSaleSold,
-				CreatedAt: httpx.NewTime(r.CreatedAt), UpdatedAt: httpx.NewTime(r.UpdatedAt),
-			}
-		}
-		for _, k := range skus {
-			thuocTinh, err := jsjson.Normalize(k.Attributes)
-			if err != nil {
-				return nil, fmt.Errorf("product detail: attributes của sku %s: %w", k.ID, err)
-			}
-			d.Skus = append(d.Skus, Sku{
-				ID: k.ID, ProductID: k.ProductID, Sku: k.Sku,
-				Price: k.Price.String(), OriginalPrice: k.OriginalPrice.String(), CurrencyCode: k.CurrencyCode,
-				Attributes: thuocTinh, Status: k.Status, SoldCount: k.SoldCount,
-				Inventory: theoSku[k.ID],
-			})
-		}
+	if d.Skus, err = s.ghepSkus(ctx, skus); err != nil {
+		return nil, err
 	}
 	return d, nil
+}
+
+// ghepAttributes là nửa attributes của bước 4–5 trong Detail: Q4 đọc values
+// cho id attribute theo thứ tự hàng Q2, rồi gom values theo attribute_id, giữ
+// thứ tự hàng Q4; attribute không có value nào vẫn có values: []. attrs rỗng
+// ⇒ [] và không phát Q4.
+func (s *service) ghepAttributes(ctx context.Context, attrs []catalogdb.CatalogProductAttribute) ([]Attribute, error) {
+	out := make([]Attribute, 0, len(attrs))
+	if len(attrs) == 0 {
+		return out, nil
+	}
+	ids := make([]uuid.UUID, 0, len(attrs))
+	viTri := make(map[uuid.UUID]int, len(attrs))
+	for i, a := range attrs {
+		ids = append(ids, a.ID)
+		viTri[a.ID] = i
+		out = append(out, Attribute{
+			ID: a.ID, ProductID: a.ProductID, Name: a.Name, Position: a.Position, Values: []AttributeValue{},
+		})
+	}
+	vals, err := s.q.ListAttributeValuesForDetail(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("product detail: attribute values: %w", err)
+	}
+	for _, val := range vals {
+		if i, co := viTri[val.AttributeID]; co {
+			out[i].Values = append(out[i].Values, AttributeValue{
+				ID: val.ID, AttributeID: val.AttributeID, Value: val.Value, Position: val.Position,
+			})
+		}
+	}
+	return out, nil
+}
+
+// ghepSkus là nửa skus của bước 4–5 trong Detail: Q5 đọc inventory cho id SKU
+// theo thứ tự hàng Q3, ghép 1-1 theo sku_id (thiếu ⇒ null), attributes của
+// từng SKU qua jsjson.Normalize; giữ thứ tự hàng Q3. skus rỗng ⇒ [] và không
+// phát Q5.
+func (s *service) ghepSkus(ctx context.Context, skus []catalogdb.CatalogProductSku) ([]Sku, error) {
+	out := make([]Sku, 0, len(skus))
+	if len(skus) == 0 {
+		return out, nil
+	}
+	ids := make([]uuid.UUID, 0, len(skus))
+	for _, k := range skus {
+		ids = append(ids, k.ID)
+	}
+	invs, err := s.q.ListInventoriesForDetail(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("product detail: inventories: %w", err)
+	}
+	theoSku := make(map[uuid.UUID]*Inventory, len(invs))
+	for _, r := range invs {
+		theoSku[r.SkuID] = &Inventory{
+			ID: r.ID, SkuID: r.SkuID, TotalStock: r.TotalStock, ReservedStock: r.ReservedStock,
+			IsFlashSale: r.IsFlashSale, FlashSaleStock: r.FlashSaleStock,
+			FlashSaleReserved: r.FlashSaleReserved, FlashSaleSold: r.FlashSaleSold,
+			CreatedAt: httpx.NewTime(r.CreatedAt), UpdatedAt: httpx.NewTime(r.UpdatedAt),
+		}
+	}
+	for _, k := range skus {
+		thuocTinh, err := jsjson.Normalize(k.Attributes)
+		if err != nil {
+			return nil, fmt.Errorf("product detail: attributes của sku %s: %w", k.ID, err)
+		}
+		out = append(out, Sku{
+			ID: k.ID, ProductID: k.ProductID, Sku: k.Sku,
+			Price: k.Price.String(), OriginalPrice: k.OriginalPrice.String(), CurrencyCode: k.CurrencyCode,
+			Attributes: thuocTinh, Status: k.Status, SoldCount: k.SoldCount,
+			Inventory: theoSku[k.ID],
+		})
+	}
+	return out, nil
 }
 
 // tuViewDTO dựng 25 key của ViewDTO từ dòng view — item của listing và 25 key
