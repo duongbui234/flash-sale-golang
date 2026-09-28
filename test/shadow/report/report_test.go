@@ -65,7 +65,8 @@ func noiDong(lines ...[]string) string {
 }
 
 // TestReport_Tally_DemTheoRuleVaOutcome: mỗi dòng cộng vào đúng rule và
-// đúng cột outcome; tổng là số dòng của rule; dòng trống bị bỏ qua.
+// đúng cột outcome, kể cả skip_sample (spec §12.B); tổng là số dòng của rule;
+// dòng trống bị bỏ qua.
 func TestReport_Tally_DemTheoRuleVaOutcome(t *testing.T) {
 	ts := "2026-09-20T03:04:05.123Z"
 	in := noiDong(
@@ -76,6 +77,7 @@ func TestReport_Tally_DemTheoRuleVaOutcome(t *testing.T) {
 		lap(1, dong(t, ts, ruleTree, proxy.OutcomeSkip304)),
 		lap(1, dong(t, ts, ruleTree, proxy.OutcomeGoError)),
 		lap(2, dong(t, ts, ruleTree, proxy.OutcomeSkipNestError)),
+		lap(3, dongStatus(t, ruleTree, proxy.OutcomeSkipSample, 0)),
 		[]string{""},
 		lap(2, dong(t, ts, ruleShop, proxy.OutcomeMatch)),
 	)
@@ -84,8 +86,8 @@ func TestReport_Tally_DemTheoRuleVaOutcome(t *testing.T) {
 		t.Fatalf("tally: %v", err)
 	}
 	want := map[string]*dem{
-		ruleTree: {Tong: 11, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, SkipNestError: 2, GoError: 1,
-			Match2xx: 3, Nest2xx: 11},
+		ruleTree: {Tong: 14, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, SkipNestError: 2, SkipSample: 3,
+			GoError: 1, Match2xx: 3, Nest2xx: 11},
 		ruleShop: {Tong: 2, Match: 2, Match2xx: 2, Nest2xx: 2},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -96,7 +98,8 @@ func TestReport_Tally_DemTheoRuleVaOutcome(t *testing.T) {
 // TestReport_Tally_NhomStatusNest (spec §11.5): đếm theo nhóm status của
 // Nest (2xx, 3xx, 4xx, 5xx) trên MỌI dòng của rule, và riêng số match có
 // status Nest 2xx — cổng -min-2xx dùng số này để một phiên toàn 404 không
-// "đạt" được.
+// "đạt" được. Dòng skip_sample có nestStatus 0 (proxy không chờ response) nên
+// không vào nhóm nào.
 func TestReport_Tally_NhomStatusNest(t *testing.T) {
 	in := noiDong([]string{
 		dongStatus(t, ruleShop, proxy.OutcomeMatch, 200),
@@ -106,12 +109,13 @@ func TestReport_Tally_NhomStatusNest(t *testing.T) {
 		dongStatus(t, ruleShop, proxy.OutcomeSkip429, 429),
 		dongStatus(t, ruleShop, proxy.OutcomeMatch, 500),
 		dongStatus(t, ruleShop, proxy.OutcomeSkipNestError, 502),
+		dongStatus(t, ruleShop, proxy.OutcomeSkipSample, 0),
 	})
 	got, err := tally(strings.NewReader(in), time.Time{})
 	if err != nil {
 		t.Fatalf("tally: %v", err)
 	}
-	want := dem{Tong: 7, Match: 3, Diff: 1, Skip304: 1, Skip429: 1, SkipNestError: 1,
+	want := dem{Tong: 8, Match: 3, Diff: 1, Skip304: 1, Skip429: 1, SkipNestError: 1, SkipSample: 1,
 		Match2xx: 1, Nest2xx: 2, Nest3xx: 1, Nest4xx: 2, Nest5xx: 2}
 	if got[ruleShop] == nil || *got[ruleShop] != want {
 		t.Errorf("tally: nhận %+v, muốn %+v", got[ruleShop], want)
@@ -189,18 +193,19 @@ func TestReport_Tally_DongQuaDai(t *testing.T) {
 
 // TestReport_Render_BangMarkdown: bảng Markdown theo rule (sắp theo chữ),
 // tám cột outcome của spec §6.3 (skip_nest_error đứng cạnh các cột skip),
-// rồi match_2xx và bốn cột nhóm status Nest (spec §11.5).
+// cột skip_sample (spec §12.B) ngay sau skip_nest_error, rồi match_2xx và bốn
+// cột nhóm status Nest (spec §11.5).
 func TestReport_Render_BangMarkdown(t *testing.T) {
 	var buf bytes.Buffer
 	render(&buf, map[string]*dem{
-		ruleTree: {Tong: 11, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, SkipNestError: 2, GoError: 1,
-			Match2xx: 2, Nest2xx: 6, Nest3xx: 1, Nest4xx: 2, Nest5xx: 2},
+		ruleTree: {Tong: 15, Match: 3, Diff: 1, DiffVolatile: 1, Skip429: 2, Skip304: 1, SkipNestError: 2, SkipSample: 4,
+			GoError: 1, Match2xx: 2, Nest2xx: 6, Nest3xx: 1, Nest4xx: 2, Nest5xx: 2},
 		ruleShop: {Tong: 2, Match: 2, Match2xx: 2, Nest2xx: 2},
 	})
-	want := "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | skip_nest_error | go_error | match_2xx | nest_2xx | nest_3xx | nest_4xx | nest_5xx |\n" +
-		"|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n" +
-		"| GET /api/v1/categories/tree | 11 | 3 | 1 | 1 | 2 | 1 | 2 | 1 | 2 | 6 | 1 | 2 | 2 |\n" +
-		"| GET /api/v1/shops/{id} | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 0 |\n"
+	want := "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | skip_nest_error | skip_sample | go_error | match_2xx | nest_2xx | nest_3xx | nest_4xx | nest_5xx |\n" +
+		"|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n" +
+		"| GET /api/v1/categories/tree | 15 | 3 | 1 | 1 | 2 | 1 | 2 | 4 | 1 | 2 | 6 | 1 | 2 | 2 |\n" +
+		"| GET /api/v1/shops/{id} | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 0 |\n"
 	if buf.String() != want {
 		t.Errorf("render:\n nhận\n%s muốn\n%s", buf.String(), want)
 	}
@@ -209,7 +214,8 @@ func TestReport_Render_BangMarkdown(t *testing.T) {
 // TestReport_Check: rule trong -require không đạt khi match < min, hoặc
 // diff + go_error > 0. diff_volatile và skip (kể cả skip_nest_error: lỗi phía
 // Nest, không có mirror) không làm trượt; rule không bắt buộc có diff cũng
-// không; rule bắt buộc vắng mặt là match 0.
+// không; rule bắt buộc vắng mặt là match 0. -min so với số match, tức chỉ tính
+// cặp ĐÃ mirror: dòng skip_sample không bù được match thiếu (spec §12.B).
 func TestReport_Check(t *testing.T) {
 	tests := []struct {
 		ten     string
@@ -221,6 +227,10 @@ func TestReport_Check(t *testing.T) {
 			[]string{ruleTree}, nil},
 		{"skip_nest_error không làm trượt", map[string]*dem{ruleTree: {Tong: 205, Match: 200, SkipNestError: 5}},
 			[]string{ruleTree}, nil},
+		{"skip_sample không làm trượt", map[string]*dem{ruleTree: {Tong: 500, Match: 200, SkipSample: 300}},
+			[]string{ruleTree}, nil},
+		{"skip_sample không tính vào -min", map[string]*dem{ruleTree: {Tong: 450, Match: 199, SkipSample: 251}},
+			[]string{ruleTree}, []string{`rule "GET /api/v1/categories/tree": match 199 < 200`}},
 		{"thiếu match", map[string]*dem{ruleTree: {Tong: 199, Match: 199}},
 			[]string{ruleTree}, []string{`rule "GET /api/v1/categories/tree": match 199 < 200`}},
 		{"có diff", map[string]*dem{ruleTree: {Tong: 201, Match: 200, Diff: 1}},
@@ -331,7 +341,7 @@ func TestReport_Run(t *testing.T) {
 		{"-require lặp, rule vắng mặt", []string{"-in", in, "-require", ruleTree, "-require", ruleShop, "-min", "1"},
 			1, "| GET /api/v1/shops/{id} | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", `rule "GET /api/v1/shops/{id}": match 0 < 1`},
 		{"-min-2xx đạt", []string{"-in", in, "-since", "2026-09-20T00:00:00Z", "-require", ruleTree, "-min", "3", "-min-2xx", "3"},
-			0, "| GET /api/v1/categories/tree | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |", ""},
+			0, "| GET /api/v1/categories/tree | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 3 | 0 | 0 | 0 |", ""},
 		{"-min-2xx không đạt", []string{"-in", in, "-since", "2026-09-20T00:00:00Z", "-require", ruleTree, "-min", "3", "-min-2xx", "4"},
 			1, "", "match có nest 2xx = 3 < 4"},
 		{"-mau-volatile", []string{"-in", in, "-mau-volatile", "5"}, 0, "(không có dòng diff_volatile nào)", ""},
@@ -354,5 +364,40 @@ func TestReport_Run(t *testing.T) {
 				t.Errorf("stderr thiếu %q:\n%s", tc.stderrChua, stderr.String())
 			}
 		})
+	}
+}
+
+// TestReport_Run_SkipSample (spec §12.B): phiên có rule khai sample. Bảng có
+// cột skip_sample, tổng gồm cả dòng skip_sample, và -min so với số match (cặp
+// đã mirror), không với tổng: 3 match + 2 skip_sample đạt -min 3 nhưng không
+// đạt -min 4.
+func TestReport_Run_SkipSample(t *testing.T) {
+	in := filepath.Join(t.TempDir(), "results.jsonl")
+	body := noiDong(
+		lap(3, dong(t, "2026-09-20T03:04:05.123Z", ruleTree, proxy.OutcomeMatch)),
+		lap(2, dongStatus(t, ruleTree, proxy.OutcomeSkipSample, 0)),
+	)
+	if err := os.WriteFile(in, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const hang = "| GET /api/v1/categories/tree | 5 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 3 | 3 | 0 | 0 | 0 |"
+	for _, tc := range []struct {
+		min        string
+		wantExit   int
+		stderrChua string
+	}{
+		{"3", 0, ""},
+		{"4", 1, `rule "GET /api/v1/categories/tree": match 3 < 4`},
+	} {
+		var stdout, stderr bytes.Buffer
+		if got := run([]string{"-in", in, "-require", ruleTree, "-min", tc.min}, &stdout, &stderr); got != tc.wantExit {
+			t.Errorf("-min %s: exit %d, muốn %d\nstderr:\n%s", tc.min, got, tc.wantExit, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), hang) {
+			t.Errorf("-min %s: stdout thiếu %q:\n%s", tc.min, hang, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), tc.stderrChua) {
+			t.Errorf("-min %s: stderr thiếu %q:\n%s", tc.min, tc.stderrChua, stderr.String())
+		}
 	}
 }

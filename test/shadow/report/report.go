@@ -13,13 +13,16 @@ import (
 )
 
 // dem là số cặp của MỘT rule, theo từng outcome (spec §6.2). Tong là số dòng
-// của rule, bằng tổng tám cột outcome.
+// của rule, bằng tổng chín cột outcome. SkipSample đếm request mà trường
+// sample của rule không chọn (spec §12.B): chúng không được mirror nên không
+// bao giờ là match.
 //
 // Nest2xx..Nest5xx đếm MỌI dòng của rule theo nhóm status Nest (spec §11.5);
-// Match2xx là số match mà Nest trả 2xx — một phiên toàn 404 cũng "match" được,
-// nên cổng -min-2xx đòi riêng số này.
+// dòng skip_sample có nestStatus 0 nên không vào nhóm nào. Match2xx là số
+// match mà Nest trả 2xx — một phiên toàn 404 cũng "match" được, nên cổng
+// -min-2xx đòi riêng số này.
 type dem struct {
-	Tong, Match, Diff, DiffVolatile, Skip429, Skip304, SkipNestError, GoError int
+	Tong, Match, Diff, DiffVolatile, Skip429, Skip304, SkipNestError, SkipSample, GoError int
 
 	Match2xx, Nest2xx, Nest3xx, Nest4xx, Nest5xx int
 }
@@ -109,6 +112,8 @@ func tallyDayDu(r io.Reader, since time.Time, soMau int) (map[string]*dem, *mauV
 			d.Skip304++
 		case proxy.OutcomeSkipNestError:
 			d.SkipNestError++
+		case proxy.OutcomeSkipSample:
+			d.SkipSample++
 		case proxy.OutcomeGoError:
 			d.GoError++
 		default:
@@ -139,20 +144,21 @@ func tallyDayDu(r io.Reader, since time.Time, soMau int) (map[string]*dem, *mauV
 // render in bảng Markdown, mỗi rule một hàng, sắp theo thứ tự chữ của rule.
 // Bảng này là bằng chứng dán vào PR cắt route (spec §10.4). skip_nest_error
 // (leg Nest lỗi, không có mirror) hiện riêng để người đọc thấy phiên có bao
-// nhiêu request Nest lỗi, nhưng KHÔNG tính vào ngưỡng (xem check). Sau tám
-// cột outcome là match_2xx và số dòng theo nhóm status Nest (spec §11.5).
+// nhiêu request Nest lỗi, nhưng KHÔNG tính vào ngưỡng (xem check). skip_sample
+// (spec §12.B) cũng vậy: số request mà trường sample không chọn. Sau chín cột
+// outcome là match_2xx và số dòng theo nhóm status Nest (spec §11.5).
 func render(w io.Writer, d map[string]*dem) {
 	rules := make([]string, 0, len(d))
 	for r := range d {
 		rules = append(rules, r)
 	}
 	sort.Strings(rules)
-	fmt.Fprintln(w, "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | skip_nest_error | go_error | match_2xx | nest_2xx | nest_3xx | nest_4xx | nest_5xx |")
-	fmt.Fprintln(w, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+	fmt.Fprintln(w, "| rule | tổng | match | diff | diff_volatile | skip_429 | skip_304 | skip_nest_error | skip_sample | go_error | match_2xx | nest_2xx | nest_3xx | nest_4xx | nest_5xx |")
+	fmt.Fprintln(w, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
 	for _, r := range rules {
 		c := d[r]
-		fmt.Fprintf(w, "| %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n",
-			r, c.Tong, c.Match, c.Diff, c.DiffVolatile, c.Skip429, c.Skip304, c.SkipNestError, c.GoError,
+		fmt.Fprintf(w, "| %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n",
+			r, c.Tong, c.Match, c.Diff, c.DiffVolatile, c.Skip429, c.Skip304, c.SkipNestError, c.SkipSample, c.GoError,
 			c.Match2xx, c.Nest2xx, c.Nest3xx, c.Nest4xx, c.Nest5xx)
 	}
 }
@@ -195,6 +201,9 @@ func renderMau(w io.Writer, m *mauVolatile) {
 // diff + go_error > 0 (go_error tính như một diff, spec §6.2). diff_volatile
 // và skip_* (kể cả skip_nest_error: lỗi phía Nest thì không có mirror, không
 // có gì để đổ cho Go) không làm trượt. Rule vắng mặt trong d coi như toàn số 0.
+// min và min2xx so với số match, tức chỉ tính cặp ĐÃ mirror (spec §12.B): rule
+// khai sample thì phiên phải đủ dài để số cặp được mirror đạt ngưỡng, dòng
+// skip_sample không bù vào.
 func check(d map[string]*dem, require []string, min, min2xx int) []string {
 	var out []string
 	for _, r := range require {
