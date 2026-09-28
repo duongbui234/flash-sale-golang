@@ -7,9 +7,11 @@ import (
 
 // docDuLieuMau đọc testdata/du-lieu.json: cùng cấu trúc với output của
 // scripts/trafficgen-data.sh, id seed đúng bảng CỐ ĐỊNH của seed 1b.1, của
-// seed detail lát 1b.2 (…0201–…0208) và của seed review lát 1c (product
-// …0209, …0205; review …7063, …7065, …7066, …7101); detail.ids/slugs và
-// reviews.products là ba sản phẩm dev thật.
+// seed detail lát 1b.2 (…0201–…0208), của seed review lát 1c (product …0209,
+// …0205; review …7063, …7065, …7066, …7101) và của listing (shop …0104 cùng
+// chín dòng view …0201–…0209 của nó); detail.ids/slugs và reviews.products là
+// ba sản phẩm dev thật; listing là ba category và ba shop dev thật có sản
+// phẩm hiện.
 func docDuLieuMau(t *testing.T) *DuLieu {
 	t.Helper()
 	d, err := DocFileDuLieu("testdata/du-lieu.json")
@@ -38,6 +40,10 @@ func TestDocDuLieu_DocDuNhom(t *testing.T) {
 		{"reviews.products", d.Reviews.Products, 3},
 		{"seed.reviews.products", d.Seed.Reviews.Products, 2},
 		{"seed.reviews.cursors", d.Seed.Reviews.Cursors, 4},
+		{"listing.categories", d.Listing.Categories, 3},
+		{"listing.shops", d.Listing.Shops, 3},
+		{"seed.listing.shops", d.Seed.Listing.Shops, 1},
+		{"seed.listing.cursors", d.Seed.Listing.Cursors, 9},
 	} {
 		if len(tc.ids) != tc.muon {
 			t.Errorf("%s: %d id, muốn %d", tc.nhom, len(tc.ids), tc.muon)
@@ -55,6 +61,10 @@ func TestDocDuLieu_DocDuNhom(t *testing.T) {
 		d.Seed.Reviews.Cursors[3] != "5b1b0000-0000-7000-8000-000000007101" {
 		t.Errorf("seed.reviews.products[0] = %q, seed.reviews.cursors[3] = %q",
 			d.Seed.Reviews.Products[0], d.Seed.Reviews.Cursors[3])
+	}
+	if d.Seed.Listing.Shops[0] != "5b1b0000-0000-7000-8000-000000000104" ||
+		d.Seed.Listing.Cursors[7] != "5b1b0000-0000-7000-8000-000000000208" {
+		t.Errorf("seed.listing.shops[0] = %q, seed.listing.cursors[7] = %q", d.Seed.Listing.Shops[0], d.Seed.Listing.Cursors[7])
 	}
 }
 
@@ -87,6 +97,14 @@ func TestDocDuLieu_BaoLoi(t *testing.T) {
 		{"seed.reviews.products là id thật", `{"seed":{"reviews":{"products":["019ea7e7-739f-752a-a731-eac04d3d484b"]}}}`, "thiếu tiền tố seed"},
 		{"seed.reviews.cursors viết hoa", `{"seed":{"reviews":{"cursors":["5B1B0000-0000-7000-8000-000000007063"]}}}`, "không phải UUID chữ thường"},
 		{"seed.reviews không phải object", `{"seed":{"reviews":[]}}`, "cannot unmarshal"},
+		{"listing.shops là id seed", `{"listing":{"shops":["5b1b0000-0000-7000-8000-000000000104"]}}`, "nhóm id thật"},
+		{"listing.categories viết hoa", `{"listing":{"categories":["019EA7E7-7176-728B-B5A1-B1C3F825BF7A"]}}`,
+			"không phải UUID chữ thường"},
+		{"listing: cursor biên chỉ có ở seed", `{"listing":{"cursors":[]}}`, "cursors"},
+		{"seed.listing.shops là id thật", `{"seed":{"listing":{"shops":["019ea7e7-6ea5-75ad-80ce-8fbb4cd5d9bf"]}}}`,
+			"thiếu tiền tố seed"},
+		{"seed.listing.cursors không phải uuid", `{"seed":{"listing":{"cursors":["abc"]}}}`, "không phải UUID chữ thường"},
+		{"seed.listing không phải object", `{"seed":{"listing":[]}}`, "cannot unmarshal"},
 		{"không phải JSON", `nope`, "invalid character"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
