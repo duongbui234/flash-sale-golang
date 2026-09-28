@@ -742,8 +742,8 @@ func TestRoutesYAML_ProductsDetail(t *testing.T) {
 		{"GET", "/api/v1/products//", ""},
 		{"GET", "/api/v1/products/" + uuid + "//", ""},
 		{"GET", "/api/v1/Products/" + uuid, bienTheHoaVeNest},
-		{"GET", "/api/v1/products", "*"},
-		{"GET", "/api/v1/products/", "*"},
+		{"GET", "/api/v1/products", "GET /api/v1/products"},
+		{"GET", "/api/v1/products/", "GET /api/v1/products"},
 		{"GET", "/api/v1/products/skus/search", "*"},
 		{"GET", "/api/v1/products/" + uuid + "/reviews", "GET /api/v1/products/{productId}/reviews"},
 		{"GET", "/api/v1/products/" + uuid + "/images", "GET /api/v1/products/{productId}/images"},
@@ -767,5 +767,58 @@ func TestRoutesYAML_ProductsDetail(t *testing.T) {
 	got := tbl.Match("GET", "/api/v1/products/"+uuid)
 	if got.Spec == nil || len(got.Spec.Unordered) != 0 || !reflect.DeepEqual(got.Spec.Volatile, muonVolatile) {
 		t.Errorf("routes.yaml: Spec của rule detail = %+v, muốn không unordered và volatile đúng 9 đường của spec §11.B: %v", got.Spec, muonVolatile)
+	}
+}
+
+// TestRoutesYAML_ProductsList: rule GET /api/v1/products trên routes.yaml
+// THẬT (spec §12.B), đứng sau rule detail, trước "*".
+//   - Nest: @Controller('products') @Get() (product.controller.ts:38,57), không
+//     @Public ⇒ JwtAuthGuard toàn cục. Rule 3 segment không va detail (4
+//     segment), reviews, images hay skus/search (5); POST /products (tạo sản
+//     phẩm) cùng hình dạng nhưng khác method ⇒ về "*".
+//   - "/" cuối vào rule (Express strict:false; Go RoutePath); "//" có segment
+//     rỗng nên không khớp rule nào (Nest 404). Query không tham gia khớp rule.
+//   - Ở shadow/go rule so literal phân biệt hoa thường: /PRODUCTS về "*" (Nest
+//     khớp route, router Go không — ID-003); bất biến là về Nest.
+//   - KHÔNG unordered: bốn ORDER BY kết thúc bằng id (S31). volatile đúng 3
+//     đường của spec §12.B: consumer của Nest cập nhật product_view bất đồng
+//     bộ. minPrice, avgRating, reviewCount là khoá sort — đổi giữa hai lượt
+//     đọc là đổi thứ tự, volatile không che được nên không khai.
+//
+// Mode của rule listing KHÔNG bị ghim (muonModeBatBien).
+func TestRoutesYAML_ProductsList(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	const rule, uuid = "GET /api/v1/products", "019ea7e7-736c-753f-a134-600cdf4d7387"
+	for _, c := range []struct{ method, path, rule string }{
+		{"GET", "/api/v1/products", rule},
+		{"GET", "/api/v1/products/", rule},
+		{"HEAD", "/api/v1/products", rule},
+		{"HEAD", "/api/v1/products/", rule},
+		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
+		{"GET", "/api/v1/products//", ""},
+		{"GET", "/api/v1/PRODUCTS", bienTheHoaVeNest},
+		{"GET", "/api/v1/Products/", bienTheHoaVeNest},
+		{"POST", "/api/v1/products", "*"},
+		{"GET", "/api/v1/product", "*"},
+		{"GET", "/api/v1/products/" + uuid, "GET /api/v1/products/{idOrSlug}"},
+		{"GET", "/api/v1/products/skus", "GET /api/v1/products/{idOrSlug}"},
+		{"GET", "/api/v1/products/skus/search", "*"},
+		{"GET", "/api/v1/products/" + uuid + "/reviews", "GET /api/v1/products/{productId}/reviews"},
+		{"GET", "/api/v1/products/" + uuid + "/images", "GET /api/v1/products/{productId}/images"},
+	} {
+		muonRule(t, tbl, c.method, c.path, c.rule, rule)
+	}
+
+	muonVolatile := map[string]bool{
+		"data.items[*].viewedAt":   true,
+		"data.items[*].updatedAt":  true,
+		"data.items[*].totalStock": true,
+	}
+	got := tbl.Match("GET", "/api/v1/products")
+	if got.Spec == nil || len(got.Spec.Unordered) != 0 || !reflect.DeepEqual(got.Spec.Volatile, muonVolatile) {
+		t.Errorf("routes.yaml: Spec của rule listing = %+v, muốn không unordered và volatile đúng 3 đường của spec §12.B: %v", got.Spec, muonVolatile)
 	}
 }

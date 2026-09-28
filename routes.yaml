@@ -84,5 +84,18 @@
     "data.skus[*].inventory.totalStock", "data.skus[*].inventory.reservedStock",
     "data.skus[*].inventory.flashSaleReserved", "data.skus[*].inventory.flashSaleSold",
     "data.skus[*].inventory.updatedAt"]
+# SP1 lát 1c.2 (spec §12.B): listing, route JWT có query và cursor. Rule 3
+# segment: không va detail (4 segment), reviews, images hay skus/search (5);
+# "/" cuối vào rule, "//" không khớp rule nào (Nest 404). Nest:
+# @Controller('products') @Get() (product.controller.ts:38,57), không @Public
+# ⇒ JwtAuthGuard toàn cục; POST /products (tạo sản phẩm) khác method ⇒ "*".
+#   - KHÔNG unordered: bốn ORDER BY kết thúc bằng id ⇒ thứ tự toàn phần (S31).
+#   - volatile (S31): consumer của Nest cập nhật product_view bất đồng bộ
+#     (viewedAt, updatedAt, totalStock). minPrice, avgRating, reviewCount là
+#     khoá sort: đổi giữa hai lượt đọc làm đổi thứ tự ⇒ diff cứng, xem tay.
+#   - /PRODUCTS (hoa) rơi xuống "*" ⇒ Nest (ID-003).
+- match: "GET /api/v1/products"
+  mode: shadow
+  volatile: ["data.items[*].viewedAt", "data.items[*].updatedAt", "data.items[*].totalStock"]
 - match: "*"
   mode: nest
