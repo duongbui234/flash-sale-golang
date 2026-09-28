@@ -264,11 +264,12 @@ Ignore list (`docs/ignore-list.md`) vẫn **rỗng**.
 
 ### 6.3 Báo cáo
 
-`test/shadow/report` (package `main`) đọc `results.jsonl` và in bảng Markdown theo rule, gồm các cột: tổng, match, diff, diff_volatile, skip_429, skip_304, skip_nest_error, go_error. Cột skip_nest_error hiện riêng để thấy phiên có bao nhiêu request Nest lỗi, nhưng **không** tính vào ngưỡng.
+`test/shadow/report` (package `main`) đọc `results.jsonl` và in bảng Markdown theo rule, gồm các cột: tổng; tám cột outcome match, diff, diff_volatile, skip_429, skip_304, skip_nest_error, skip_sample (§12.B), go_error; rồi match_2xx (số `match` có status Nest 2xx, §11.A) và nest_2xx, nest_3xx, nest_4xx, nest_5xx (số dòng theo nhóm status Nest, §11.5). Cột skip_nest_error hiện riêng để thấy phiên có bao nhiêu request Nest lỗi, nhưng **không** tính vào ngưỡng; skip_sample cũng vậy.
 
 Cờ dòng lệnh:
 - `-since <RFC3339>`: chỉ đếm một phiên.
 - `-require "<rule>" -min 200`: exit 1 nếu `match < 200`, hoặc `diff + go_error > 0`.
+- Từ 1b.1: `-min-2xx N` và `-mau-volatile N` (§11.5).
 
 Bảng này là bằng chứng dán vào PR cắt route (§10.4).
 

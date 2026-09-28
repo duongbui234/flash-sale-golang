@@ -138,7 +138,7 @@ go run ./test/shadow/report -since <mốc> -require "GET /api/v1/products" -min 
 
 - Dòng tóm tắt của `trafficgen-data.sh` phải có `listing=<n>category/<m>shop` (category và shop thật có sản phẩm hiện) và, ở phần seed, `listing=1shop/9cursor` (shop seed `…0104` và 9 id của nó làm cursor biên). Thiếu nhóm nào thì trafficgen từ chối kịch bản.
 - Kịch bản `products-list` có chu kỳ 20 slot và 48 mẫu biến thể chọn theo cặp: trang 1 theo ma trận (lọc, sort, limit), 5 chuỗi nối trang, 9 mẫu lọc lẻ, HEAD, `/` cuối, cursor biên trên shop seed, 4 ca 400, không token hoặc token hỏng kèm query sai (401), cursor có id rác (500), và 1/20 request nặng (`popular`/`price_*` có cursor trên tập không lọc shop). Người dùng ảo `11` chỉ nhận slot không token, nên 19 tài khoản đăng nhập.
-- `-rps` lớn hơn 5 là lỗi cấu hình (exit 2): mỗi request nặng làm NestJS kéo cả tập đã lọc về Node. `-ips` nhỏ hơn 1 cũng là lỗi cấu hình. Cờ `-chi-nang` chỉ bắn request nặng và bỏ trần `-rps`; cờ này để đo tải, không dùng cho phiên cắt.
+- `-rps` lớn hơn 5 là lỗi cấu hình (exit 2): mỗi request nặng làm NestJS kéo cả tập đã lọc về Node. `-ips` nhỏ hơn 1 cũng là lỗi cấu hình. Cờ `-chi-nang` chỉ bắn request nặng và thay trần 5 bằng trần 10, bậc cao nhất của thang đo tải: `-rps` lớn hơn 10 cũng là lỗi cấu hình (exit 2, trước khi login), vì 5 rps request nặng đã làm NestJS dev bão hoà (đoạn "Lượt đo khi thực thi nhánh `sp1c2`" dưới đây). Cờ này để đo tải, không dùng cho phiên cắt.
 - Từ lát 1c.2, mọi kịch bản in thêm dòng `trafficgen: độ trễ 2xx p50 … ms, p95 … ms, p99 … ms (<n> response)`: độ trễ phía client của các response 2xx.
 - `test/shadow/results.jsonl` giữ dòng của mọi lượt trước trên cùng worktree (đo tải, thử `sample`), nên report luôn chạy với `-since` là mốc của chính phiên.
 
@@ -216,7 +216,7 @@ Hai lưu ý khi đọc số:
 **Quyết định (b) của chủ dự án (2026-09-29): giữ code trường `sample`, không bật cho rule nào.** Theo nguyên văn §12.B, bậc 5 rps (3b) chạm ngưỡng "đỉnh `sv_active` ≥ 10/20", nên trường `sample` đã được cài đúng thiết kế §12.B (plan 1c.2 Task 7b; outcome `skip_sample` ở spec SP1 §6.2) và đã test đủ. Nhưng `routes.yaml` không có rule nào khai `sample`, kể cả listing. Lý do:
 
 - chỉ bậc 5 rps toàn request nặng (3b) chạm ngưỡng: đỉnh `sv_active` 20/20, p95 phía client 12 045,2 ms (phía NestJS 9 990 ms);
-- leg Go chỉ giữ tối đa 3/20 kết nối, `durationMs` p95 107 ms;
+- leg Go chỉ giữ tối đa 3/20 kết nối, `durationMs` p95 107 ms (lượt đo khi thực thi nhánh `sp1c2`, bậc nặng 5 rps: Go chạy đồng thời tối đa 5 request, tối đa 1 ở các mẫu chạm ngưỡng, p95 207 ms, lớn nhất 364 ms);
 - pool `PrismaPg` của NestJS (`max: 30`) lớn hơn `default_pool_size` 20 của PgBouncer, nên NestJS tự bão hoà: heap gần trần V8, bậc 10 rps không chạy được;
 - lượt đối chứng 4c, bậc 5 rps nặng không sample, cũng dưới mọi ngưỡng: đỉnh `sv_active` 3, p95 1 064,6 ms.
 
@@ -237,6 +237,7 @@ Giá trị là số trong `(0, 1]`; khai sai (0, lớn hơn 1, chuỗi, rỗng) 
 - `-min 200` và `-min-2xx 150` đếm trên `match`, tức **chỉ cặp đã mirror**. Số cặp là ngẫu nhiên: kỳ vọng `n·s`, độ lệch chuẩn `√(n·s·(1−s))`. Vì vậy `-n` của phiên phải tăng cho kỳ vọng vượt xa 200. PR bật `sample` tính lại `-n` và ghi vào đây.
 - `có items` và `nối trang` của trafficgen đếm trên **mọi** response của NestJS, kể cả request không được so. Câu "`a` và `b` cũng là số cặp match có nội dung" ở trên chỉ đúng khi rule không khai `sample`. Trên cặp đã so, số lượt nối trang đếm được từ uri trong `results.jsonl` (dòng `skip_sample` vẫn ghi uri), còn số cặp có items thì không, vì `results.jsonl` không ghi thân. Vì vậy, bật `sample` cho một route danh sách kéo theo việc quy ước lại hai ngưỡng của §12.5, và việc đó cần chủ dự án duyệt.
 - Dòng cắt ghi `skip_sample` vào "Ghi chú", không cộng vào cột "skip".
+- Dòng `skip_sample` của request không được chọn được ghi **đồng bộ** vào file results (`test/shadow/results.jsonl`), ngay trên đường request của client: proxy gọi `BoQuaSample`, hàm này ghi dưới mutex của differ (chung khoá với các dòng `Compare` của lượt mirror), rồi mới chuyển request cho NestJS. File results chậm hay nghẽn (đĩa chậm, đĩa đầy) thì mọi request không được chọn của rule có `sample` chậm theo, trước cả khi tới NestJS. Rule không khai `sample` không đi đường này.
 
 Dòng cắt listing ghi vào "Ghi chú": `có items`, `nối trang` và `match_2xx`. PR dán nguyên mục `### diff_volatile mẫu` như mục "Route khai `volatile`".
 
