@@ -2,12 +2,13 @@
 // (db/ownership.yaml), tương ứng ProductViewModule của NestJS
 // (modules/product-view).
 //
-// Lát 1b.2 chỉ có phần ĐỌC một dòng theo id hoặc slug, cho route detail của
-// catalog/product (spec SP1 §11.B, S23): product import package này qua cạnh
-// allowlist {catalog/product → catalog/productview}, như ProductController của
-// Nest import ProductViewRepository. Module chưa có route HTTP nên chưa có
-// module.go/Mount: route admin rebuild và consumer dựng view thuộc SP sau;
-// listing (SQL động trên view) thuộc lát 1c.
+// Module chỉ có phần ĐỌC, cho các route của catalog/product: product import
+// package này qua cạnh allowlist {catalog/product → catalog/productview}, như
+// ProductController của Nest import ProductViewRepository. Lát 1b.2 thêm đọc
+// một dòng theo id hoặc slug cho route detail (spec SP1 §11.B, S23); lát 1c.2
+// thêm FindAllCursor cho route listing (SQL động, store_dynamic.go, spec
+// §12.B). Module chưa có route HTTP nên chưa có module.go/Mount: route admin
+// rebuild và consumer dựng view thuộc SP sau.
 //
 // store.go bọc sqlc (ADR-004 §5). Luật (c) của test/arch cấm module khác gọi
 // method sinh từ productview.sql, nên họ đọc view qua Reader và nhận View —
@@ -73,11 +74,14 @@ type truyVan interface {
 
 // Reader đọc catalog.product_view. Dựng một lần ở cmd/api/wire_catalog.go rồi
 // truyền cho module cần đọc view.
-type Reader struct{ q truyVan }
+type Reader struct {
+	q  truyVan
+	db *pgxpool.Pool // SQL động của FindAllCursor (store_dynamic.go)
+}
 
 // NewReader dựng Reader trên pool. cmd/api không import được catalogdb (luật
 // internal/ của compiler) nên chỉ truyền pool; Reader tự dựng Queries.
-func NewReader(db *pgxpool.Pool) *Reader { return &Reader{q: catalogdb.New(db)} }
+func NewReader(db *pgxpool.Pool) *Reader { return &Reader{q: catalogdb.New(db), db: db} }
 
 // ByID port ProductViewRepository.findById (product-view.repository.ts:68-70).
 // id là chuỗi ĐÃ khớp regex UUID của product.controller.ts:32-35 (mọi
