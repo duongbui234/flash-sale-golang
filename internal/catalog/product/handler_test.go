@@ -278,3 +278,38 @@ func TestHandlerList_HetHan500(t *testing.T) {
 		t.Errorf("slot AccessLog = %v, muốn context.DeadlineExceeded", err)
 	}
 }
+
+// Hạn của truy vấn động sinh từ r.Context() (spec §12.2, S30), không từ
+// context.Background(): client huỷ request (đóng kết nối, proxy huỷ lượt
+// mirror) thì service thấy ngay context đã huỷ và câu SQL bị huỷ theo, thay vì
+// chạy hết 8 giây; giá trị gắn vào context của request cũng đi theo. Đổi
+// handler sang context.WithTimeout(context.Background(), h.han) thì test này
+// đỏ (TestHandlerList_DatHanTruyVan vẫn xanh).
+func TestHandlerList_HanSinhTuContextRequest(t *testing.T) {
+	type khoaThu struct{}
+	// Err() đọc NGAY lúc service được gọi: sau khi list trả về, defer cancel()
+	// của handler huỷ context nào cũng vậy.
+	var nhan context.Context
+	var loiLucGoi error
+	svc := serviceGia{trang: &TrangSanPham{Items: []ViewDTO{}}, chay: func(ctx context.Context) error {
+		nhan, loiLucGoi = ctx, ctx.Err()
+		return nil
+	}}
+	ctx, huy := context.WithCancel(context.WithValue(context.Background(), khoaThu{}, "cua-request"))
+	huy()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/products", nil)
+	req = req.WithContext(httpx.WithErrSlot(ctx))
+	newHandler(svc, 8*time.Second).list(httptest.NewRecorder(), req)
+	if nhan == nil {
+		t.Fatal("service không được gọi")
+	}
+	if v, _ := nhan.Value(khoaThu{}).(string); v != "cua-request" {
+		t.Errorf("context của service không mang giá trị của request (%q): không sinh từ r.Context()", v)
+	}
+	if !errors.Is(loiLucGoi, context.Canceled) {
+		t.Errorf("context của service lúc gọi: Err() = %v, muốn context.Canceled (request đã huỷ)", loiLucGoi)
+	}
+	if _, co := nhan.Deadline(); !co {
+		t.Error("context của service không có hạn")
+	}
+}

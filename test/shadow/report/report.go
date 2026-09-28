@@ -13,7 +13,7 @@ import (
 )
 
 // dem là số cặp của MỘT rule, theo từng outcome (spec §6.2). Tong là số dòng
-// của rule, bằng tổng chín cột outcome. SkipSample đếm request mà trường
+// của rule, bằng tổng tám cột outcome. SkipSample đếm request mà trường
 // sample của rule không chọn (spec §12.B): chúng không được mirror nên không
 // bao giờ là match.
 //
@@ -145,7 +145,7 @@ func tallyDayDu(r io.Reader, since time.Time, soMau int) (map[string]*dem, *mauV
 // Bảng này là bằng chứng dán vào PR cắt route (spec §10.4). skip_nest_error
 // (leg Nest lỗi, không có mirror) hiện riêng để người đọc thấy phiên có bao
 // nhiêu request Nest lỗi, nhưng KHÔNG tính vào ngưỡng (xem check). skip_sample
-// (spec §12.B) cũng vậy: số request mà trường sample không chọn. Sau chín cột
+// (spec §12.B) cũng vậy: số request mà trường sample không chọn. Sau tám cột
 // outcome là match_2xx và số dòng theo nhóm status Nest (spec §11.5).
 func render(w io.Writer, d map[string]*dem) {
 	rules := make([]string, 0, len(d))

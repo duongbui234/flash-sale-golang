@@ -37,7 +37,7 @@ func (f *fakeDiffer) cho(t *testing.T) diffCall {
 	case c := <-f.calls:
 		return c
 	case <-time.After(2 * time.Second):
-		t.Fatal("Differ.Compare không được gọi trong 2s")
+		t.Fatal("Differ không được gọi (Compare hay BoQuaSample) trong 2s")
 		return diffCall{}
 	}
 }
