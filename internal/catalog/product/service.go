@@ -15,15 +15,18 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pagination"
 )
 
 // viewReader là phần của productview.Reader mà service dùng — interface nhỏ
 // không export (ADR-004 §5). catalog.product_view thuộc catalog/productview;
 // product đọc nó qua cạnh allowlist {catalog/product → catalog/productview}
-// (S23), như ProductController của Nest dùng ProductViewRepository.
+// (S23), như ProductController của Nest dùng ProductViewRepository: ByID,
+// BySlug cho detail, FindAllCursor (SQL động) cho listing.
 type viewReader interface {
 	ByID(ctx context.Context, id string) (productview.View, bool, error)
 	BySlug(ctx context.Context, slug string) (productview.View, bool, error)
+	FindAllCursor(ctx context.Context, b productview.BoLocDanhSach) ([]productview.View, error)
 }
 
 // store là phần của catalogdb.Queries mà service dùng. Cả năm method sinh từ
@@ -133,6 +136,60 @@ func (s *service) Detail(ctx context.Context, idOrSlug string) (*Detail, error) 
 	return d, nil
 }
 
+// List port ProductController.findAll (product.controller.ts:57-74) cùng phần
+// ngoài DB của ProductViewRepository.findAllCursor
+// (product-view.repository.ts:22-66):
+//
+//  1. `opts.cursor ? decodeCursor(opts.cursor) : null`: pagination.Decode;
+//     không giải được (kể cả chuỗi rỗng) ⇒ trang 1, không bao giờ 400. Chỉ id
+//     của cursor được dùng, NGUYÊN VĂN: cursor không mang sort, nên cursor
+//     phát ở sort này dùng cho sort khác vẫn là mỏ neo theo id (KS1c C6); id
+//     chữ HOA, {uuid} hay rác để FindAllCursor và Postgres quyết định.
+//  2. MỘT lần FindAllCursor với Take = limit + 1. Bộ lọc đi nguyên:
+//     categoryId, shopId giữ chữ HOA; isFlashSale false vẫn lọc;
+//     minPrice/maxPrice có thể là +Inf.
+//  3. Có hơn limit dòng ⇒ cắt còn limit, nextCursor = cursor(id, createdAt)
+//     của ITEM CUỐI trang, ở mọi sort; ngược lại null (kể cả trang vừa khít
+//     limit). hasMore = nextCursor != null.
+//  4. Mỗi dòng thành item bằng tuViewDTO (25 key, như detail).
+//
+// Lỗi nào cũng đi lên nguyên (bọc "product list: %w") ⇒ 500, như Prisma ném
+// lỗi thô: id cursor bị uuid_in từ chối (22P02), hết hạn context do handler
+// đặt (pg.TimeoutTruyVanDong).
+func (s *service) List(ctx context.Context, b BoLoc) (*TrangSanPham, error) {
+	bl := productview.BoLocDanhSach{
+		CategoryID: b.CategoryID, ShopID: b.ShopID, IsFlashSale: b.IsFlashSale,
+		MinPrice: b.MinPrice, MaxPrice: b.MaxPrice,
+		SapXep: productview.SapXep(b.Sort), Take: b.Limit + 1,
+	}
+	if c, ok := pagination.Decode(b.Cursor); ok {
+		bl.CursorID = &c.ID
+	}
+	rows, err := s.views.FindAllCursor(ctx, bl)
+	if err != nil {
+		return nil, fmt.Errorf("product list: %w", err)
+	}
+	coTrangSau := len(rows) > b.Limit
+	if coTrangSau {
+		rows = rows[:b.Limit]
+	}
+	trang := &TrangSanPham{Items: make([]ViewDTO, 0, len(rows))}
+	for _, v := range rows {
+		item, err := tuViewDTO(v)
+		if err != nil {
+			return nil, fmt.Errorf("product list: %w", err)
+		}
+		trang.Items = append(trang.Items, item)
+	}
+	if coTrangSau && len(rows) > 0 {
+		cuoi := rows[len(rows)-1]
+		c := pagination.Encode(cuoi.ID.String(), cuoi.CreatedAt)
+		trang.NextCursor = &c
+	}
+	trang.HasMore = trang.NextCursor != nil
+	return trang, nil
+}
+
 // ghepAttributes là nửa attributes của bước 4–5 trong Detail: Q4 đọc values
 // cho id attribute theo thứ tự hàng Q2, rồi gom values theo attribute_id, giữ
 // thứ tự hàng Q4; attribute không có value nào vẫn có values: []. attrs rỗng
@@ -209,7 +266,8 @@ func (s *service) ghepSkus(ctx context.Context, skus []catalogdb.CatalogProductS
 // tuViewDTO dựng 25 key của ViewDTO từ dòng view — item của listing và 25 key
 // đầu của Detail: sku_attributes qua jsjson.Normalize, decimal ⇒ chuỗi qua
 // chuoiDecimal, category_path nil ⇒ [] (không null). Lỗi không mang tiền tố
-// route: bên gọi tự bọc (Detail bọc "product detail: ").
+// route: bên gọi tự bọc (Detail bọc "product detail: ", List bọc "product
+// list: ").
 func tuViewDTO(v productview.View) (ViewDTO, error) {
 	skuAttributes, err := jsjson.Normalize(v.SkuAttributes)
 	if err != nil {
