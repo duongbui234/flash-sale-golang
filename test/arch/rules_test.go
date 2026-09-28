@@ -90,9 +90,16 @@ type File struct {
 	// rỗng": luật cấm khởi tạo generic với kiểu squirrel (sql_test.go,
 	// xetKhoiTaoGeneric) mù nếu Info.Instances không được ghi.
 	SoKhoiTaoGeneric int
-	// HangSQL, GoiGhi, CrossRead: chỉ có ở store_dynamic.go (sql_test.go,
-	// choSQLCuaPkg). Luật so-huu-dong (ownership_test.go) đọc các trường này.
-	HangSQL   []HangSQL
+	// HangSQL, ViTriBang, GoiGhi, CrossRead: chỉ có ở store_dynamic.go
+	// (sql_test.go, choSQLCuaPkg). Luật so-huu-dong (ownership_test.go) đọc
+	// các trường này.
+	HangSQL []HangSQL
+	// ViTriBang: hằng mà squirrel in NGAY SAU "FROM " hay "JOIN " — mảnh gập
+	// được ở đầu đối số from/join của SelectBuilder.From, UpdateBuilder.From,
+	// SelectBuilder.Join/LeftJoin/RightJoin/InnerJoin/CrossJoin (sql_test.go,
+	// viTriBang). Mỗi mục cũng là một HangSQL (cùng Dong, cùng GiaTri); token
+	// đầu của nó là tên bảng ĐỌC, phải ghi schema (S32).
+	ViTriBang []HangSQL
 	GoiGhi    []GoiGhi
 	CrossRead []string // phần sau "cross-read:" của từng dòng comment // đứng trước mệnh đề package
 }
