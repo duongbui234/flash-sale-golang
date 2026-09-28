@@ -55,6 +55,13 @@ func (v Variant) PathKey() string { return v.Path }
 type Scenario struct {
 	Name     string
 	Variants []Variant
+	// RPSToiDa: trần -rps của kịch bản; 0 là không trần. Run từ chối -rps lớn
+	// hơn (lỗi cấu hình) trước khi gửi request nào.
+	RPSToiDa int
+	// ChiNang: lịch chỉ gồm request nặng, thay Variants khi chạy với cờ
+	// -chi-nang (đo tải, spec SP1 §12.B); khi đó không áp RPSToiDa. nil nếu
+	// kịch bản không có request nặng.
+	ChiNang []Variant
 }
 
 // docThan: kịch bản có biến thể nào đọc thân response không. Có thì Run in
