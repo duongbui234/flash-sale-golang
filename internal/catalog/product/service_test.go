@@ -529,3 +529,68 @@ func TestTuViewDTO_SkuAttributesHong_Loi(t *testing.T) {
 		t.Errorf("Detail: err = %v, muốn tiền tố %q", err, "product detail: "+dau)
 	}
 }
+
+// T7b: ghepAttributes và ghepSkus là hai nửa ghép của Detail (Q4 và Q5), tách
+// ra không đổi hành vi. Đầu vào rỗng ⇒ mảng rỗng non-nil (key vẫn là []) và
+// KHÔNG phát query nào (Prisma phát `IN (NULL)`, kết quả như nhau — KS1b §2.2).
+func TestGhep_DauVaoRong_MangRongKhongGoiStore(t *testing.T) {
+	var goi []string
+	st := storeDu()
+	st.goi = &goi
+	s := newService(viewGia{}, st)
+	attrs, err := s.ghepAttributes(context.Background(), nil)
+	if err != nil || attrs == nil || len(attrs) != 0 {
+		t.Errorf("ghepAttributes(nil) = %#v, %v; muốn slice rỗng non-nil", attrs, err)
+	}
+	skus, err := s.ghepSkus(context.Background(), nil)
+	if err != nil || skus == nil || len(skus) != 0 {
+		t.Errorf("ghepSkus(nil) = %#v, %v; muốn slice rỗng non-nil", skus, err)
+	}
+	if len(goi) != 0 {
+		t.Errorf("store bị gọi %v, muốn không query nào", goi)
+	}
+}
+
+// Mỗi nửa phát ĐÚNG query của nó (Q4 hoặc Q5, id theo thứ tự hàng đầu vào) và
+// giữ nguyên chữ lỗi mà Detail log trước khi tách (bọc %w).
+func TestGhep_MoiNuaMotQuery_ChuLoiGiuNguyen(t *testing.T) {
+	loi := errors.New("hỏng")
+	for _, tc := range []struct {
+		ten, q, chuLoi string
+		chay           func(*service) error
+	}{
+		{"attributes", "Q4", "product detail: attribute values: hỏng", func(s *service) error {
+			_, err := s.ghepAttributes(context.Background(), storeDu().attrs)
+			return err
+		}},
+		{"skus", "Q5", "product detail: inventories: hỏng", func(s *service) error {
+			_, err := s.ghepSkus(context.Background(), storeDu().skus)
+			return err
+		}},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			var goi []string
+			st := storeDu()
+			st.goi = &goi
+			if err := tc.chay(newService(viewGia{}, st)); err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if !reflect.DeepEqual(goi, []string{tc.q}) {
+				t.Errorf("store bị gọi %v, muốn đúng [%s]", goi, tc.q)
+			}
+			st.errO = map[string]error{tc.q: loi}
+			err := tc.chay(newService(viewGia{}, st))
+			if !errors.Is(err, loi) || err.Error() != tc.chuLoi {
+				t.Errorf("err = %v, muốn %q bọc %v", err, tc.chuLoi, loi)
+			}
+		})
+	}
+	t.Run("sku.attributes-hong", func(t *testing.T) {
+		st := storeDu()
+		st.skus[1].Attributes = []byte(`[1,]`)
+		_, err := newService(viewGia{}, st).ghepSkus(context.Background(), st.skus)
+		if dau := "product detail: attributes của sku 5b1b0000-0000-7000-8000-000000000305: "; err == nil || !strings.HasPrefix(err.Error(), dau) {
+			t.Errorf("err = %v, muốn tiền tố %q", err, dau)
+		}
+	})
+}
