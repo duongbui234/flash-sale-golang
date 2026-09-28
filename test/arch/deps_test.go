@@ -156,21 +156,30 @@ const soStoreDynamicToiThieu = 2
 // lời gọi slices.* không làm đỏ, nhưng 0 (Info.Instances không được ghi) thì đỏ.
 const soKhoiTaoGenericToiThieu = 10
 
+// soViTriBangToiThieu: sàn số hằng mà squirrel in ngay sau "FROM "/"JOIN "
+// (File.ViTriBang) trên repo thật. Lúc viết luật tên bảng đọc phải có schema
+// (S32, lát 1c.2) có 1: From(pg.IdentQuote(schemaReview, tenBangReview)) của
+// internal/catalog/review/store_dynamic.go. 0 = bộ gom viTriBang mù, luật
+// không xét tên bảng trong From/Join của squirrel. Con số chỉ được TĂNG.
+const soViTriBangToiThieu = 1
+
 // kiemStoreDynamic: chốt không xanh rỗng cho phần store_dynamic.go của L6-sql
 // và so-huu-dong trên repo thật — đủ số file, và go/types thật sự thấy chữ
 // SQL đi vào squirrel (≥ 1 ChoSQL loại squirrel), hằng chuỗi (≥ 1 HangSQL) và
 // tham chiếu hàm/method của squirrel (SoDungSquirrel ≥ 1: chính bộ dò sinh
 // LoaiDungSquirrel ở file khác — repo thật không có chỗ dùng squirrel nào ngoài
 // store_dynamic.go, nên chỉ file này chứng minh được bộ dò không mù) ở TỪNG
-// file. Thiếu = loader mù ở file đó.
+// file. Thiếu = loader mù ở file đó. Cộng chung cả repo: ≥ soViTriBangToiThieu
+// hằng ở vị trí FROM/JOIN của squirrel.
 func kiemStoreDynamic(t *testing.T, r Repo) {
 	t.Helper()
-	so := 0
+	so, soViTri := 0, 0
 	for _, f := range r.Files {
 		if path.Base(f.Rel) != fileDynamic || !laFileXetSQL(f.Rel) {
 			continue
 		}
 		so++
+		soViTri += len(f.ViTriBang)
 		if !slices.ContainsFunc(f.SQL, func(s ChoSQL) bool { return s.Loai == LoaiSquirrel }) {
 			t.Errorf("%s: go/types không thấy chữ SQL nào đi vào squirrel — L6-sql mù ở file này", f.Rel)
 		}
@@ -185,7 +194,11 @@ func kiemStoreDynamic(t *testing.T, r Repo) {
 	if so < soStoreDynamicToiThieu {
 		t.Errorf("thấy %d file %s, muốn ≥ %d — lượt quét hay go/types hỏng", so, fileDynamic, soStoreDynamicToiThieu)
 	}
-	t.Logf("L6-sql, so-huu-dong: %d file %s", so, fileDynamic)
+	if soViTri < soViTriBangToiThieu {
+		t.Errorf("go/types thấy %d hằng ở vị trí FROM/JOIN của squirrel, muốn ≥ %d — luật tên bảng đọc phải có "+
+			"schema (so-huu-dong) mù với From/Join", soViTri, soViTriBangToiThieu)
+	}
+	t.Logf("L6-sql, so-huu-dong: %d file %s, %d hằng ở vị trí FROM/JOIN của squirrel", so, fileDynamic, soViTri)
 }
 
 // kiemKhongRong chặn kiểu hỏng nguy hiểm nhất của một test kiến trúc: xanh vì
@@ -581,7 +594,7 @@ func goListDeps(goc string, export bool, dich ...string) ([]goListDep, error) {
 // napKieu type-check (go/types) mọi package có file không _test.go dưới
 // internal/ hoặc cmd/ (bỏ file bị build tag loại), rồi ghi tại chỗ vào files:
 // File.DungKieu cho handler*.go (L5-kieu), File.SQL cho mọi file (L6-sql),
-// File.HangSQL/GoiGhi/CrossRead cho store_dynamic.go (so-huu-dong).
+// File.HangSQL/ViTriBang/GoiGhi/CrossRead cho store_dynamic.go (so-huu-dong).
 //
 // Import của package lấy từ EXPORT DATA mà `go list -export` để trong build
 // cache (importer "gc"), không từ mã nguồn. Importer "source" type-check lại
@@ -663,7 +676,7 @@ func napKieu(goc, module string, files []File) ([]string, error) {
 		}
 		for f, s := range choSQLCuaPkg(fset, module, asts, info) {
 			fi := &files[chiSo[f]]
-			fi.SQL, fi.HangSQL, fi.GoiGhi, fi.CrossRead = s.SQL, s.HangSQL, s.GoiGhi, s.CrossRead
+			fi.SQL, fi.HangSQL, fi.ViTriBang, fi.GoiGhi, fi.CrossRead = s.SQL, s.HangSQL, s.ViTriBang, s.GoiGhi, s.CrossRead
 			fi.SoDungSquirrel, fi.SoKhoiTaoGeneric = s.SoDungSquirrel, s.SoKhoiTaoGeneric
 		}
 	}
