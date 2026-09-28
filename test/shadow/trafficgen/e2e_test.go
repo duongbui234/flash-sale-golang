@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -166,5 +168,61 @@ func TestRun_LoiTransport_TraLoi(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "6 lỗi transport") {
 		t.Errorf("out thiếu tổng kết lỗi transport:\n%s", out.String())
+	}
+}
+
+// T5(a) mở rộng: -ips < 1 là lỗi cấu hình với MỌI kịch bản, không chỉ kịch
+// bản cần login (kiem đã chặn ca đó). Trước đây kịch bản public âm thầm dùng
+// một IP.
+func TestRun_IPsNhoHon1_KichBanPublic_TuChoi(t *testing.T) {
+	var mu sync.Mutex
+	soYeuCau := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		soYeuCau++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	for _, ips := range []int{0, -1} {
+		t.Run(fmt.Sprint(ips), func(t *testing.T) {
+			var out strings.Builder
+			_, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "categories-tree", N: 3, RPS: 1000, IPs: ips,
+				Client: srv.Client(), Out: &out})
+			if !errors.Is(err, errCauHinh) || maThoat(err) != 2 || !strings.Contains(err.Error(), "-ips") {
+				t.Errorf("err = %v, muốn errCauHinh nêu -ips (exit 2)", err)
+			}
+		})
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if soYeuCau != 0 {
+		t.Errorf("đã gửi %d request dù -ips < 1", soYeuCau)
+	}
+}
+
+// T5(c): request ĐÃ gửi mà lỗi transport phải đếm là lỗi transport, kể cả khi
+// lượt bắn vừa bị huỷ (Ctrl-C) trước lúc goroutine của nó ghi sổ. Server huỷ
+// context của Run rồi cắt kết nối của chính request đó: trước đây request này
+// bị đếm là "chưa bắn".
+func TestRun_LoiTransportSauKhiHuy_KhongDemLaChuaBan(t *testing.T) {
+	ctx, huy := context.WithCancel(context.Background())
+	defer huy()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		huy()
+		panic(http.ErrAbortHandler) // cắt kết nối, không ghi response
+	}))
+	t.Cleanup(srv.Close)
+
+	var out strings.Builder
+	_, err := Run(ctx, ThamSo{Proxy: srv.URL, Route: "categories-tree", N: 1, RPS: 1000, IPs: 1,
+		Client: srv.Client(), Out: &out})
+	if err == nil || !strings.Contains(err.Error(), "dừng giữa chừng (0/1 request chưa bắn)") {
+		t.Errorf("err = %v, muốn \"dừng giữa chừng (0/1 request chưa bắn)\"", err)
+	}
+	for _, muon := range []string{"1 request, 1 lỗi transport", "0 request chưa bắn"} {
+		if !strings.Contains(out.String(), muon) {
+			t.Errorf("out thiếu %q:\n%s", muon, out.String())
+		}
 	}
 }

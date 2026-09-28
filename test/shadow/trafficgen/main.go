@@ -135,6 +135,8 @@ func nguoiCanToken(sc Scenario, n, ips int) []int {
 // Có request lỗi transport (proxy không nghe, kết nối đứt, hết timeout) thì
 // vẫn in tổng kết nhưng TRẢ LỖI kèm số lỗi và một lỗi mẫu, để main exit ≠ 0:
 // phiên shadow không được "thành công" khi proxy chết (spec §10.3 bước 4).
+// Request đã gửi đi thì lỗi của nó luôn là lỗi transport, kể cả khi lượt bắn
+// vừa bị huỷ; "chưa bắn" chỉ đếm request chưa gửi (errChuaBan).
 //
 // Kịch bản có biến thể đọc thân response (route danh sách, spec §12.5) in thêm
 // một dòng hai con số — response có data.items khác rỗng và lượt nối trang —
@@ -144,6 +146,11 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	sc, err := timKichBan(p.Route, p.Data)
 	if err != nil {
 		return nil, err
+	}
+	// T5(a): kiem chặn -ips < 1 trước khi login; kịch bản public không login
+	// nên chặn ở đây, cho mọi kịch bản.
+	if p.IPs < 1 {
+		return nil, fmt.Errorf("%w: -ips = %d, cần ít nhất 1 người dùng ảo", errCauHinh, p.IPs)
 	}
 	docThan := sc.docThan()
 	if p.MinCoItems < 0 || p.MinNoiTrang < 0 {
@@ -171,9 +178,9 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 			switch {
 			case loiLogout == nil:
 			case dong < tong:
-				if err == nil {
-					err = fmt.Errorf("logout không hết, phiên còn lại trong Redis tới khi hết TTL: %w", loiLogout)
-				}
+				// Lượt đã hỏng thì vẫn giữ lỗi logout (T5(b)): người chạy phải
+				// biết còn phiên nằm lại Redis.
+				err = errors.Join(err, fmt.Errorf("logout không hết, phiên còn lại trong Redis tới khi hết TTL: %w", loiLogout))
 			default:
 				// Đóng hết phiên rồi, lỗi còn lại chỉ là sự cố dọc đường (vd
 				// refresh 5xx trước khi logout): báo chứ không làm hỏng lượt.
@@ -211,7 +218,7 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
-			case ctxBan.Err() != nil && err != nil:
+			case errors.Is(err, errChuaBan):
 				chuaBan++
 			case err != nil:
 				loiTransport++
@@ -253,10 +260,16 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	return counts, nil
 }
 
+// errChuaBan đánh dấu lỗi của request CHƯA được gửi đi: lượt bắn bị huỷ
+// trước giờ bắn, hoặc không lấy được token. Request đã gửi mà lỗi thì là lỗi
+// transport, kể cả khi lượt bắn bị huỷ ngay sau đó (T5(c)).
+var errChuaBan = errors.New("chưa bắn")
+
 // banDungGio chờ tới thời điểm đã lập lịch rồi bắn. Biến thể Auth lấy token
 // NGAY TRƯỚC khi bắn (bearer tự refresh nếu token sắp hết hạn); không lấy
 // được token thì huỷ cả lượt bắn (huy). Biến thể nối trang chờ thêm request
 // liền trước cùng khoá (bt) xong, rồi gửi kèm nextCursor mà request đó nhận.
+// Mọi lỗi trước khi gửi đều bọc errChuaBan.
 func banDungGio(ctx context.Context, huy context.CancelCauseFunc, p ThamSo, bp *boPhien, bt *boTrang, start time.Time,
 	i int, sr ScheduledRequest) (ketQua, error) {
 	defer bt.danhDauXong(i)
@@ -269,17 +282,17 @@ func banDungGio(ctx context.Context, huy context.CancelCauseFunc, p ThamSo, bp *
 		}
 	}
 	if err := bt.cho(ctx, i); err != nil {
-		return ketQua{}, err
+		return ketQua{}, fmt.Errorf("%w: %w", errChuaBan, err)
 	}
 	if err := ctx.Err(); err != nil {
-		return ketQua{}, err
+		return ketQua{}, fmt.Errorf("%w: %w", errChuaBan, err)
 	}
 	authorization := ""
 	if sr.Variant.Auth {
 		tok, err := bp.bearer(ctx, sr.Nguoi)
 		if err != nil {
 			huy(err)
-			return ketQua{}, err
+			return ketQua{}, fmt.Errorf("%w: %w", errChuaBan, err)
 		}
 		authorization = "Bearer " + tok + sr.Variant.AuthDuoi
 	}
