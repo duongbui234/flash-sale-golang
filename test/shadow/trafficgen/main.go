@@ -41,6 +41,8 @@ func chay() int {
 		"khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm. Chỉ dùng với kịch bản đọc thân response (products-reviews)")
 	minNoiTrang := flag.Int("min-noi-trang", 0, "ngưỡng DoD route danh sách (spec §12.5, mức 30): số lượt nối trang bằng "+
 		"nextCursor thật mà trang nhận về khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm")
+	chiNang := flag.Bool("chi-nang", false, "đo tải (spec §12.B): chỉ bắn request nặng của kịch bản (products-list: "+
+		"popular/price_* có cursor trên tập không lọc shop) và bỏ trần -rps của kịch bản")
 	flag.Parse()
 
 	var d *DuLieu
@@ -67,7 +69,7 @@ func chay() int {
 	_, err := Run(ctx, ThamSo{
 		Proxy: *proxy, Route: *route, N: *n, RPS: *rps, IPs: *ips, Data: d,
 		TaiKhoan:   TaiKhoan{Mau: *accounts, Tu: *accountFrom, SoLuong: *accountCount, MatKhau: matKhauTuEnv(os.Getenv)},
-		MinCoItems: *minCoItems, MinNoiTrang: *minNoiTrang,
+		MinCoItems: *minCoItems, MinNoiTrang: *minNoiTrang, ChiNang: *chiNang,
 		Client: client, Out: os.Stdout,
 	})
 	if err != nil {
@@ -90,8 +92,11 @@ type ThamSo struct {
 	// MinCoItems, MinNoiTrang: -min-co-items, -min-noi-trang (spec §12.5); 0
 	// là không kiểm. Khác 0 thì kịch bản phải đọc thân response.
 	MinCoItems, MinNoiTrang int
-	Client                  *http.Client // không được có Jar khi kịch bản cần login
-	Out                     io.Writer
+	// ChiNang: -chi-nang — bắn Scenario.ChiNang thay cho Variants, không áp
+	// trần -rps của kịch bản.
+	ChiNang bool
+	Client  *http.Client // không được có Jar khi kịch bản cần login
+	Out     io.Writer
 }
 
 // nguoiCanToken trả chỉ số (tăng dần) của những người dùng ảo được giao ít
@@ -141,7 +146,11 @@ func nguoiCanToken(sc Scenario, n, ips int) []int {
 // Kịch bản có biến thể đọc thân response (route danh sách, spec §12.5) in thêm
 // một dòng hai con số — response có data.items khác rỗng và lượt nối trang —
 // rồi trả lỗi nếu con số nào dưới ngưỡng p.MinCoItems/p.MinNoiTrang. Kịch bản
-// không đọc thân thì output như cũ.
+// không đọc thân thì không có dòng đó. Mọi kịch bản in thêm p50/p95/p99 độ
+// trễ của các response 2xx (dotai.go).
+//
+// p.ChiNang thay lịch bằng Scenario.ChiNang (chỉ request nặng); ngoài chế độ
+// đó, -rps vượt Scenario.RPSToiDa là lỗi cấu hình.
 func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	sc, err := timKichBan(p.Route, p.Data)
 	if err != nil {
@@ -151,6 +160,19 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	// nên chặn ở đây, cho mọi kịch bản.
 	if p.IPs < 1 {
 		return nil, fmt.Errorf("%w: -ips = %d, cần ít nhất 1 người dùng ảo", errCauHinh, p.IPs)
+	}
+	tenKichBan := fmt.Sprintf("%q", p.Route)
+	if p.ChiNang {
+		if len(sc.ChiNang) == 0 {
+			return nil, fmt.Errorf("%w: kịch bản %q không có request nặng, không chạy được với -chi-nang", errCauHinh,
+				p.Route)
+		}
+		sc.Variants, sc.RPSToiDa = sc.ChiNang, 0
+		tenKichBan += " (-chi-nang: chỉ request nặng)"
+	}
+	if sc.RPSToiDa > 0 && p.RPS > sc.RPSToiDa {
+		return nil, fmt.Errorf("%w: -rps %d vượt trần %d của kịch bản %q (spec SP1 §12.B); đo tải request nặng thì "+
+			"chạy với -chi-nang", errCauHinh, p.RPS, sc.RPSToiDa, p.Route)
 	}
 	docThan := sc.docThan()
 	if p.MinCoItems < 0 || p.MinNoiTrang < 0 {
@@ -207,6 +229,7 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	loiTransport, chuaBan := 0, 0
 	var loiMau error
 	var dem demThan
+	var tre demTre
 
 	var wg sync.WaitGroup
 	start := time.Now()
@@ -228,12 +251,13 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 			default:
 				counts[kq.status]++
 				dem.cong(kq)
+				tre.them(kq)
 			}
 		}(i, r)
 	}
 	wg.Wait()
 
-	fmt.Fprintf(p.Out, "trafficgen: kịch bản %q, %d request, %d lỗi transport\n", p.Route, p.N, loiTransport)
+	fmt.Fprintf(p.Out, "trafficgen: kịch bản %s, %d request, %d lỗi transport\n", tenKichBan, p.N, loiTransport)
 	statuses := make([]int, 0, len(counts))
 	for s := range counts {
 		statuses = append(statuses, s)
@@ -245,6 +269,9 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	if docThan {
 		fmt.Fprintf(p.Out, "trafficgen: có items %d, nối trang %d (gửi nextCursor thật %d lần)\n",
 			dem.coItems, dem.noiTrang, dem.guiCursor)
+	}
+	if dong := tre.dong(); dong != "" {
+		fmt.Fprintln(p.Out, dong)
 	}
 	if ctxBan.Err() != nil {
 		fmt.Fprintf(p.Out, "trafficgen: dừng giữa chừng, %d request chưa bắn\n", chuaBan)
@@ -305,8 +332,9 @@ func banDungGio(ctx context.Context, huy context.CancelCauseFunc, p ThamSo, bp *
 // người dùng ảo phụ trách nó, header riêng của biến thể (If-None-Match, ...),
 // Authorization nếu biến thể mang token, và cursor (nextCursor thật của lượt
 // trước, "" nếu không có) nối vào cuối query. Trả status code — cùng số đếm
-// thân response nếu biến thể đọc thân —, hoặc lỗi nếu request không gửi được
-// (transport lỗi — không tính vào tổng kết theo status).
+// thân response nếu biến thể đọc thân, và độ trễ tới lúc đọc hết thân —, hoặc
+// lỗi nếu request không gửi được (transport lỗi — không tính vào tổng kết theo
+// status).
 func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr ScheduledRequest, authorization,
 	cursor string) (ketQua, error) {
 	u := proxyURL + sr.Variant.Path
@@ -334,6 +362,7 @@ func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr
 		req.Header.Set("Authorization", authorization)
 	}
 
+	batDau := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return ketQua{}, err
@@ -344,5 +373,6 @@ func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr
 		kq.coItems, kq.nextCursor = docTrang(resp.StatusCode, resp.Body)
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
+	kq.tre = time.Since(batDau)
 	return kq, nil
 }

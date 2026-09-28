@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Đọc thân response và nối trang cho kịch bản route danh sách (spec SP1 §12.5).
@@ -30,6 +31,8 @@ type ketQua struct {
 	// nextCursor: data.nextCursor của response 2xx; "" nếu null, thiếu hoặc
 	// thân không đọc được.
 	nextCursor string
+	// tre: từ lúc gửi request tới lúc đọc hết thân response (demTre, dotai.go).
+	tre time.Duration
 }
 
 // docTrang đọc thân response dạng {success, data: {items, nextCursor}, msg}.
