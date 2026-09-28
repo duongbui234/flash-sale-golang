@@ -124,7 +124,7 @@ func gia(s string) decimal.NullDecimal {
 // SkuAttributes viết theo ĐÚNG THỨ TỰ jsonb của PG in ra (key ngắn trước, rồi
 // theo byte): "Size" (4 byte) đứng TRƯỚC "10000" (5 byte). JS thì đẩy key chỉ
 // số mảng lên đầu, nên "10000" phải lên trước — đó là phép biến đổi duy nhất
-// khoá được việc tuView gọi jsjson.Normalize cho view.SkuAttributes. Key "10"
+// khoá được việc tuViewDTO gọi jsjson.Normalize cho view.SkuAttributes. Key "10"
 // vô nghĩa ở đây: PG đã tự in nó trước "Size" nên đột biến "chỉ json.Compact"
 // sống sót (seed 1b.2 dùng "10000" vì vậy).
 func viewSong() productview.View {
@@ -362,7 +362,7 @@ func TestDetail_KhongAttributeKhongSku_KhongGoiQ4Q5(t *testing.T) {
 // null; SKU tắt có mặt.
 //
 // Hai kỳ vọng "10000" lên đầu (skuAttributes của view và attributes của SKU
-// …305) là răng duy nhất của việc tuView/Detail gọi jsjson.Normalize: thay
+// …305) là răng duy nhất của việc tuViewDTO/Detail gọi jsjson.Normalize: thay
 // Normalize bằng hàm chỉ json.Compact thì test này đỏ ở cả hai chỗ.
 func TestDetail_JSONDungByteNest(t *testing.T) {
 	d, err := newService(viewGia{v: viewSong(), found: true}, storeDu()).Detail(context.Background(), "x")
@@ -467,4 +467,65 @@ func TestDetail_LoiDiLen500(t *testing.T) {
 		_, err := newService(viewGia{v: viewSong(), found: true}, st).Detail(context.Background(), "x")
 		kiem(t, err, false)
 	})
+}
+
+// tuViewDTO dựng item của listing và 25 key đầu của Detail (spec SP1 §12.B):
+// BYTE như Nest với cùng dòng view của TestDetail_JSONDungByteNest, và JSON của
+// Detail bắt đầu bằng ĐÚNG các byte đó (bỏ "}" cuối) rồi mới tới attributes.
+func TestTuViewDTO_25KeyDungByteNest(t *testing.T) {
+	vd, err := tuViewDTO(viewSong())
+	if err != nil {
+		t.Fatalf("tuViewDTO: %v", err)
+	}
+	const p = "5b1b0000-0000-7000-8000-000000000"
+	want := `{"id":"` + p + `205","name":"Áo <b>&</b> thun","status":1,"deleted":0,` +
+		`"shopId":"` + p + `104","shopName":"Seed Store","categoryId":"` + p + `406",` +
+		`"minPrice":"199000","maxPrice":"1500.5","totalStock":30,"skuCount":2,"avgRating":"4.5","reviewCount":2,` +
+		`"isFlashSale":true,"flashSalePrice":"0","flashSaleStock":5,` +
+		`"slug":"ao-thun-000000000205","description":null,"thumbnailUrl":"https://cdn.example/t.png","soldCount":7,` +
+		`"skuAttributes":{"10000":["x"],"Size":["M","S"],"he_so":["1.0"]},` +
+		`"categoryPath":["` + p + `401","` + p + `402"],` +
+		`"createdAt":"2026-09-19T09:00:00.205Z","updatedAt":"2026-09-19T09:00:01.000Z","viewedAt":"2026-09-19T09:00:02.600Z"}`
+	if got := jsonNest(t, vd); got != want {
+		t.Errorf("ViewDTO:\n  Go   = %s\n  muốn = %s", got, want)
+	}
+
+	d, err := newService(viewGia{v: viewSong(), found: true}, storeDu()).Detail(context.Background(), "x")
+	if err != nil {
+		t.Fatalf("Detail: %v", err)
+	}
+	if got, dau := jsonNest(t, d), strings.TrimSuffix(want, "}")+`,"attributes":[{`; !strings.HasPrefix(got, dau) {
+		t.Errorf("JSON của Detail không bắt đầu bằng 25 key của ViewDTO:\n  Go   = %s\n  muốn = %s…", got, dau)
+	}
+}
+
+// category_path nil (không xảy ra với cột NOT NULL, nhưng không để phụ thuộc
+// codec) ⇒ [] chứ không null; sku_attributes NULL ⇒ null, key vẫn có mặt. Các
+// cột nullable khác đã có TestDetail_ViewCotNull_KeyVanCoMat khoá qua Detail.
+func TestTuViewDTO_CategoryPathNil_MangRong(t *testing.T) {
+	v := viewSong()
+	v.SkuAttributes, v.CategoryPath = nil, nil
+	vd, err := tuViewDTO(v)
+	if err != nil {
+		t.Fatalf("tuViewDTO: %v", err)
+	}
+	if got, muon := jsonNest(t, vd), `"skuAttributes":null,"categoryPath":[],`; !strings.Contains(got, muon) {
+		t.Errorf("ViewDTO = %s\n  thiếu %s", got, muon)
+	}
+}
+
+// jsonb hỏng ⇒ lỗi không mang tiền tố route (listing và detail tự bọc); Detail
+// bọc thành ĐÚNG chữ lỗi trước khi tách ViewDTO: "product detail:
+// sku_attributes của view <id>: …" (log của route không đổi).
+func TestTuViewDTO_SkuAttributesHong_Loi(t *testing.T) {
+	v := viewSong()
+	v.SkuAttributes = []byte(`{"a":`)
+	const dau = "sku_attributes của view 5b1b0000-0000-7000-8000-000000000205: "
+	if _, err := tuViewDTO(v); err == nil || !strings.HasPrefix(err.Error(), dau) {
+		t.Errorf("tuViewDTO: err = %v, muốn tiền tố %q", err, dau)
+	}
+	_, err := newService(viewGia{v: v, found: true}, storeDu()).Detail(context.Background(), "x")
+	if err == nil || !strings.HasPrefix(err.Error(), "product detail: "+dau) {
+		t.Errorf("Detail: err = %v, muốn tiền tố %q", err, "product detail: "+dau)
+	}
 }
