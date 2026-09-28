@@ -120,6 +120,70 @@ func TestParseRules_MauKhongBaoGioKhop(t *testing.T) {
 	}
 }
 
+// TestParseRules_Sample (spec §12.B): trường sample của rule đọc strict — chỉ
+// nhận số YAML (!!int, !!float) trong (0, 1]. Không khai thì Rule.Sample = 0,
+// nghĩa là mirror mọi request. Khai sai thì cả file bị từ chối, như mode sai:
+// một sample gõ sai mà lặng lẽ thành "mirror hết" sẽ đổi tải mirror lên
+// PgBouncer, còn thành "mirror rất ít" thì phiên shadow rỗng mà không ai hay.
+// Chuỗi (kể cả "0.5" có ngoặc), rỗng, ~, bool, NaN, vô cực, danh sách, map
+// đều sai.
+func TestParseRules_Sample(t *testing.T) {
+	rule := func(dong string) string {
+		return "- match: \"GET /api/v1/products\"\n  mode: shadow\n" + dong + "- match: \"*\"\n  mode: nest\n"
+	}
+	for _, tc := range []struct {
+		dong string
+		muon float64
+	}{
+		{"", 0},
+		{"  sample: 0.4\n", 0.4},
+		{"  sample: 1\n", 1},
+		{"  sample: 1.0\n", 1},
+		{"  sample: .25\n", 0.25},
+		{"  sample: 1e-3\n", 0.001},
+	} {
+		tbl, err := LoadRoutes(writeTemp(t, rule(tc.dong)))
+		if err != nil {
+			t.Errorf("%q: LoadRoutes lỗi %v, muốn nạp được", tc.dong, err)
+			continue
+		}
+		if got := tbl.Match("GET", "/api/v1/products").Sample; got != tc.muon {
+			t.Errorf("%q: Rule.Sample = %v, muốn %v", tc.dong, got, tc.muon)
+		}
+	}
+	const khongPhaiSo, ngoaiKhoang = "phải là một số", "nằm ngoài (0, 1]"
+	for _, tc := range []struct{ dong, loi string }{
+		{"  sample: 0\n", ngoaiKhoang},
+		{"  sample: 0.0\n", ngoaiKhoang},
+		{"  sample: -0.1\n", ngoaiKhoang},
+		{"  sample: 1.5\n", ngoaiKhoang},
+		{"  sample: 1.0000001\n", ngoaiKhoang},
+		{"  sample: .nan\n", ngoaiKhoang},
+		{"  sample: .inf\n", ngoaiKhoang},
+		{"  sample:\n", ngoaiKhoang},
+		{"  sample: ~\n", ngoaiKhoang},
+		{"  sample: \"0.5\"\n", khongPhaiSo},
+		{"  sample: '0.5'\n", khongPhaiSo},
+		{"  sample: 50%\n", khongPhaiSo},
+		{"  sample: abc\n", khongPhaiSo},
+		{"  sample: true\n", khongPhaiSo},
+		{"  sample: 1e400\n", khongPhaiSo},
+		{"  sample: [0.5]\n", khongPhaiSo},
+		{"  sample: {s: 0.5}\n", khongPhaiSo},
+	} {
+		tbl, err := LoadRoutes(writeTemp(t, rule(tc.dong)))
+		if err == nil || tbl != nil {
+			t.Errorf("%q: LoadRoutes = (%v, %v), muốn lỗi và không có bảng", tc.dong, tbl, err)
+			continue
+		}
+		for _, chua := range []string{"sample", `rule "GET /api/v1/products"`, tc.loi} {
+			if !strings.Contains(err.Error(), chua) {
+				t.Errorf("%q: lỗi phải chứa %q; nhận: %v", tc.dong, chua, err)
+			}
+		}
+	}
+}
+
 // TestTable_WildcardKhongPhaiCuoiCung: đây là judgement call của task-19 —
 // wildcard "*" đặt sớm sẽ che khuất MỌI rule cụ thể xếp sau nó (Mode() trả
 // rule đầu tiên khớp). Thay vì chỉ ghi chú bằng comment và tin người viết

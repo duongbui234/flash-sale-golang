@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -49,8 +50,14 @@ var conditionalHeaders = []string{"If-None-Match", "If-Modified-Since"}
 // goResp là nil khi và chỉ khi nest.Err khác nil: leg Nest lỗi thì proxy
 // không mirror (không có response Nest để so), chỉ báo để differ ghi một dòng
 // skip_nest_error.
+//
+// BoQuaSample báo một request GET/HEAD của rule shadow mà trường sample KHÔNG
+// chọn (spec §12.B): proxy chuyển nó cho Nest như mode nest, không mirror và
+// không chờ response, nên không có cặp nào để so. Differ ghi một dòng
+// skip_sample để report đếm được số request đã bỏ qua.
 type Differ interface {
 	Compare(rule Rule, req *http.Request, nest, goResp *Captured)
+	BoQuaSample(rule Rule, req *http.Request)
 }
 
 // Captured là bản chụp một response upstream (status/header/body) để đưa
@@ -115,6 +122,12 @@ type Proxy struct {
 
 	mirrorTimeout time.Duration
 
+	// ngauNhien là nguồn ngẫu nhiên của trường sample (spec §12.B): trả một số
+	// trong [0, 1), request được mirror khi số đó nhỏ hơn sample của rule. New
+	// đặt rand.Float64 của math/rand/v2 (an toàn khi nhiều goroutine gọi cùng
+	// lúc); test trong package thay bằng hàm tất định.
+	ngauNhien func() float64
+
 	// wg đếm các goroutine mirror còn đang chạy nền. Shutdown dùng nó để
 	// cho mirror một cơ hội chạy xong thay vì bị giết ngang khi tiến trình
 	// thoát — xem doc comment của Shutdown.
@@ -160,6 +173,7 @@ func New(table *Table, nestURL, goURL, mirrorSecret string, diff Differ, logger 
 		diff:          diff,
 		logger:        logger,
 		mirrorTimeout: defaultMirrorTimeout,
+		ngauNhien:     rand.Float64,
 	}, nil
 }
 
@@ -323,6 +337,20 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 		return
 	}
 
+	// Trường sample (spec §12.B): rule khai sample s < 1 thì chỉ mirror khoảng
+	// s phần request. Quyết định ở ĐÂY, trước khi đọc body, trước khi gỡ header
+	// điều kiện và sinh correlation id: request không được chọn đi đúng như
+	// mode nest (Nest vẫn trả 304 được cho trình duyệt), Go không thấy gì, và
+	// differ ghi một dòng skip_sample. Chốt GET/HEAD ở trên vẫn đứng trước:
+	// mutation không bao giờ tới chỗ rút số.
+	if !p.duocChon(rule) {
+		if p.diff != nil {
+			p.diff.BoQuaSample(rule, r)
+		}
+		p.nest.ServeHTTP(w, r)
+		return
+	}
+
 	// Quyết định mirror-hay-không TRƯỚC KHI đụng vào r.Body — dựa trên
 	// Content-Length đã khai báo, không phải bằng cách đọc rồi Close() rồi
 	// cố ghép lại phần còn thiếu (đó chính là bug đã bị review bắt được:
@@ -441,6 +469,16 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 				goResp)
 		}
 	}()
+}
+
+// duocChon cho biết trường sample có chọn request này để mirror không. Rule
+// không khai sample (0) hay khai 1 thì luôn chọn và KHÔNG rút số; còn lại rút
+// đúng một số u ∈ [0, 1) và chọn khi u < sample.
+func (p *Proxy) duocChon(rule Rule) bool {
+	if rule.Sample == 0 || rule.Sample >= 1 {
+		return true
+	}
+	return p.ngauNhien() < rule.Sample
 }
 
 // loiNestDutGiuaThan là lý do của dòng skip_nest_error khi leg Nest đứt giữa

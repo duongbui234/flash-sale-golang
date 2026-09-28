@@ -34,12 +34,17 @@ type rule struct {
 	Mode      Mode            `yaml:"mode"`
 	Unordered []unorderedYAML `yaml:"unordered"`
 	Volatile  []string        `yaml:"volatile"`
+	// SampleYAML giữ nguyên node YAML của `sample:` để docSample đọc strict:
+	// decode thẳng vào float64 (hay *float64) thì `sample:` rỗng không phân
+	// biệt được với rule không khai sample.
+	SampleYAML yaml.Node `yaml:"sample"`
 
 	method  string
 	path    string // nguyên văn phần sau method, giữ cho Rules()
 	segs    []string
 	wildAll bool
 	spec    *CompareSpec
+	sample  float64
 }
 
 // Rule là bản chụp CHỈ-ĐỌC của một rule đã parse + validate. Dành cho code
@@ -55,6 +60,9 @@ type Rule struct {
 	Path   string // rỗng khi Match == "*"
 	Mode   Mode
 	Spec   *CompareSpec // nil khi rule không khai unordered/volatile; chỉ đọc
+	// Sample là tỉ lệ request được mirror khi rule ở mode shadow (spec §12.B),
+	// trong (0, 1]; 0 là rule không khai sample, tức mirror mọi request.
+	Sample float64
 }
 
 // Rules trả BẢN SAO các rule của bảng hiện hành, đúng thứ tự file (nil nếu
@@ -74,7 +82,7 @@ func (t *Table) Rules() []Rule {
 
 // snapshot chụp rule nội bộ thành Rule công khai (bản sao, chỉ-đọc).
 func (r *rule) snapshot() Rule {
-	return Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode, Spec: r.spec}
+	return Rule{Match: r.Match, Method: r.method, Path: r.path, Mode: r.Mode, Spec: r.spec, Sample: r.sample}
 }
 
 // Table nắm giữ bảng route hiện hành. Reload thay toàn bộ bảng bằng một
@@ -144,6 +152,9 @@ func parseRules(raw []byte) ([]rule, error) {
 			return nil, fmt.Errorf("rule %q: %w", r.Match, err)
 		}
 		r.spec = spec
+		if r.sample, err = docSample(&r.SampleYAML); err != nil {
+			return nil, fmt.Errorf("rule %q: %w", r.Match, err)
+		}
 		if r.Match == "*" {
 			// P9 (spec §1.2, §11.3): allowlist TỪNG route — "*" ở mode
 			// shadow/go đẩy MỌI path sang Go. Chặn ngay khi parse nên cả
@@ -198,6 +209,33 @@ func parseRules(raw []byte) ([]rule, error) {
 
 // methodHopLe: method HTTP của rule, token chữ hoa như request net/http mang.
 var methodHopLe = regexp.MustCompile(`^[A-Z]+$`)
+
+// docSample đọc trường `sample: <0..1>` của một rule (spec §12.B): tỉ lệ
+// request được mirror khi rule ở mode shadow. Không khai thì trả 0 (mirror mọi
+// request). Đọc strict, hai bước:
+//   - node phải decode được thành số: yaml.v3 từ chối chuỗi (kể cả "0.5" có
+//     ngoặc), bool, danh sách, map, và số tràn float64 như 1e400 (YAML coi là
+//     chuỗi);
+//   - 0 < s ≤ 1: loại 0, số âm, số > 1, NaN, vô cực, và `sample:` rỗng hay ~
+//     (decode ra 0).
+//
+// Lý do: sample gõ sai mà bị lặng lẽ hiểu thành "mirror hết" thì tải mirror
+// lên PgBouncer đổi mà không ai hay. Sample khai ở rule mode nest/go được nhận
+// nhưng không có tác dụng, như volatile, để rollback go → shadow chỉ là sửa một
+// dòng mode.
+func docSample(n *yaml.Node) (float64, error) {
+	if n.Kind == 0 {
+		return 0, nil
+	}
+	var s float64
+	if err := n.Decode(&s); err != nil {
+		return 0, fmt.Errorf("sample (dòng %d) phải là một số trong (0, 1]: %w", n.Line, err)
+	}
+	if !(s > 0 && s <= 1) {
+		return 0, fmt.Errorf("sample %q (dòng %d) nằm ngoài (0, 1]", n.Value, n.Line)
+	}
+	return s, nil
+}
 
 // Mode trả chế độ của rule ĐẦU TIÊN khớp (xem Match).
 func (t *Table) Mode(method, path string) Mode {
