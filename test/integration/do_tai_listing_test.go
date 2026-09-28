@@ -10,11 +10,13 @@ package integration
 //   - tom-tat: chỉ tính mẫu trong khoảng mốc của lệnh; đỉnh, trung bình, độ
 //     tăng của cột luỹ kế, tốc độ file tạm, chuỗi "kéo dài"; từng ngưỡng ở hai
 //     phía của biên; số mẫu NA của từng nguồn, ngưỡng chưa chạm mà nguồn có
-//     mẫu NA là "không đo đủ" chứ không phải "không"; exit 0/3/2;
+//     mẫu NA là "không đo đủ" chứ không phải "không"; khoảng lệnh thiếu mẫu
+//     (dưới 90 % số giây) cũng vậy; exit 0/3/2;
 //   - do: đọc SHOW POOLS/SHOW STATS theo TÊN cột, cộng các dòng của database
 //     PG_DB, bỏ dòng của console admin; mật khẩu chỉ đi qua biến môi trường;
 //     SELECT chạy trong giao dịch READ ONLY có SET LOCAL statement_timeout;
-//     không đọc được nguồn số đo thì không chạy lệnh.
+//     không đọc được nguồn số đo thì không chạy lệnh; một lần đọc treo quá 5
+//     giây thì mẫu đó NA, vòng lấy mẫu không treo theo.
 //
 // Chỉ cần bash, python3 và coreutils: `docker` là script giả đặt đầu PATH, nên
 // test chạy cả ở -short và không chạm container thật.
@@ -221,9 +223,16 @@ func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 			}
 		}
 	}
+	// thieuGiay: nhãn "không đo đủ" của ngưỡng đo bằng mẫu khi khoảng lệnh
+	// thiếu mẫu (n mẫu cho s giây).
+	thieuGiay := func(n int, s string) string {
+		return fmt.Sprintf("không đo đủ: thiếu giây (%d mẫu/%s s)", n, s)
+	}
 	for _, tc := range []struct {
 		name   string
 		sua    func(d [][]string)
+		bo     []int // chỉ số mẫu bị bỏ khỏi .tsv (giây vòng lấy mẫu lỡ), sau sua
+		kt     int64 // mốc kết thúc của lệnh; 0 là dtT0+5000
 		p95    string
 		khongN bool // không truyền bước nền
 		env    []string
@@ -328,6 +337,40 @@ func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 			dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 1, CPU 0, RSS 0",
 				n5 + "không đo đủ: 1 mẫu NA (dài nhất 0 mẫu liên tiếp > 2 core, 0 khoảng liên tiếp > 200 MB/s; " +
 					"kéo dài = ≥ 5)"}},
+		// Vòng lấy mẫu lỡ giây 2–3 (một lần đọc chậm mà không lỗi: không mẫu
+		// NA nào): 3 mẫu cho 4,0 s, dưới 90 %. Mọi ngưỡng đo bằng mẫu chưa chạm
+		// là "không đo đủ" — đỉnh có thể rơi đúng giây bị lỡ. p95 đo bởi
+		// trafficgen, không bởi vòng lấy mẫu, nên vẫn kết luận được.
+		{name: "thieu-giay-giua-khoang", bo: []int{2, 3}, exit: 2, dong: []string{
+			"thiếu mẫu: 3 mẫu cho 4.0 s lệnh chạy, dưới 90 % số giây (3.6): vòng lấy mẫu bị treo hay chậm, " +
+				"giây thiếu mẫu có thể là giây đỉnh",
+			na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 0, RSS 0",
+			n1 + thieuGiay(3, "4.0") + " (cl_waiting đỉnh 0, maxwait đỉnh 0.000000 s)",
+			n2 + thieuGiay(3, "4.0") + " (đỉnh 2)",
+			n3 + "không (p95 100.0 ms / 100.0 ms của bước nen = 1.000×)",
+			n4 + thieuGiay(3, "4.0") + " (đỉnh 102.400 MB)",
+			n5 + thieuGiay(3, "4.0") + " (dài nhất 0 mẫu liên tiếp > 2 core, 0 khoảng liên tiếp > 200 MB/s; " +
+				"kéo dài = ≥ 5)",
+			"kết luận: chưa kết luận được — thiếu số đo cho: cl_waiting > 0 hoặc maxwait ≥ 1 s; đỉnh sv_active ≥ " +
+				"10/20; RSS Go ≥ 512 MB; Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài"}},
+		// Lỡ một giây trong 4,0 s: 4 mẫu, đủ 90 %.
+		{name: "lo-mot-giay-van-du", bo: []int{3}, exit: 0, dong: []string{
+			n2 + "không (đỉnh 2)", "kết luận: không chạm ngưỡng nào"}},
+		// Biên 90 %: 5 mẫu (giây 1–5) cho 5,5 s là đủ (cần 4,95), cho 5,6 s
+		// là thiếu (cần 5,04). Mẫu 6 bỏ để khoảng dài hơn không thêm mẫu.
+		{name: "bien-90-phan-tram-du", bo: []int{6}, kt: dtT0 + 6500, exit: 0, dong: []string{
+			n2 + "không (đỉnh 2)", "kết luận: không chạm ngưỡng nào"}},
+		{name: "bien-90-phan-tram-thieu", bo: []int{6}, kt: dtT0 + 6600, exit: 2, dong: []string{
+			n2 + thieuGiay(5, "5.6") + " (đỉnh 2)"}},
+		// Thiếu giây mà ngưỡng khác đã chạm trên các mẫu có: vẫn CHẠM, exit 3.
+		{name: "thieu-giay-nguong-khac-cham", sua: func(d [][]string) { dtDat(d, dtSvActive, "10", 4) },
+			bo: []int{2, 3}, exit: 3, dong: []string{n2 + "CHẠM (đỉnh 10)",
+				n1 + thieuGiay(3, "4.0") + " (cl_waiting đỉnh 0, maxwait đỉnh 0.000000 s)",
+				"kết luận: CHẠM 1 ngưỡng — đỉnh sv_active ≥ 10/20"}},
+		// Vừa mẫu NA vừa thiếu giây: nhãn nêu cả hai.
+		{name: "thieu-giay-va-NA", sua: func(d [][]string) { dtDat(d, dtRSS, "NA", 5) }, bo: []int{2, 3}, exit: 2,
+			dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 0, RSS 1",
+				n4 + "không đo đủ: 1 mẫu NA, thiếu giây (3 mẫu/4.0 s) (đỉnh 102.400 MB)"}},
 		// NA ngoài khoảng lệnh không tính.
 		{name: "NA-ngoai-khoang-lenh", sua: func(d [][]string) {
 			dtNA(d, dtCotPools, 0, 6)
@@ -343,11 +386,21 @@ func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 			if tc.sua != nil {
 				tc.sua(d)
 			}
+			var giu [][]string
+			for i, m := range d {
+				if !slices.Contains(tc.bo, i) {
+					giu = append(giu, m)
+				}
+			}
+			kt := tc.kt
+			if kt == 0 {
+				kt = dtT0 + 5000
+			}
 			p95 := tc.p95
 			if p95 == "" {
 				p95 = "100.0"
 			}
-			dtGhiBuoc(t, dir, "buoc", d, dtT0+1000, dtT0+5000, dtOut(p95))
+			dtGhiBuoc(t, dir, "buoc", giu, dtT0+1000, kt, dtOut(p95))
 			dtGhiBuoc(t, dir, "nen", d[:1], dtT0, dtT0, dtOut("100.0"))
 			args := []string{"tom-tat", dir, "buoc", "nen"}
 			if tc.khongN {
@@ -403,7 +456,9 @@ func TestDoTaiListing_TomTat_TuChoi(t *testing.T) {
 // "co" vào $FAKE_DIR/pw khi PGPASSWORD trong môi trường đúng bằng $FAKE_PW,
 // ghi SQL nhận qua stdin vào $FAKE_DIR/sql. SHOW POOLS/SHOW STATS trả
 // $FAKE_DIR/pools; pg_stat_database trả temp_bytes = n·10⁶, temp_files = n
-// (n tăng mỗi lần gọi); docker stats trả 150.25%.
+// (n tăng mỗi lần gọi); docker stats trả 150.25%. Lần đọc SHOW POOLS thứ
+// $FAKE_TREO_POOLS và lần đọc pg_stat_database thứ $FAKE_TREO_PG (nếu đặt)
+// treo 25 giây rồi mới trả như thường.
 const dtDockerGia = `#!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_DIR/argv"
 if [ "${PGPASSWORD:-}" = "$FAKE_PW" ]; then echo co >>"$FAKE_DIR/pw"; fi
@@ -411,11 +466,15 @@ case "$*" in
   stats*) echo '150.25%' ;;
   exec*fake_pgbouncer*)
     if [ -n "${FAKE_LOI_POOLS:-}" ]; then exit 1; fi
+    np=$(( $(cat "$FAKE_DIR/np" 2>/dev/null || echo 0) + 1 ))
+    echo "$np" >"$FAKE_DIR/np"
+    if [ "$np" = "${FAKE_TREO_POOLS:-}" ]; then sleep 25; fi
     cat "$FAKE_DIR/pools" ;;
   exec*fake_postgres*)
     cat >>"$FAKE_DIR/sql"
     n=$(( $(cat "$FAKE_DIR/n" 2>/dev/null || echo 0) + 1 ))
     echo "$n" >"$FAKE_DIR/n"
+    if [ "$n" = "${FAKE_TREO_PG:-}" ]; then sleep 25; fi
     echo "$((n * 1000000))|$n" ;;
   *) exit 1 ;;
 esac
@@ -586,6 +645,51 @@ func TestDoTaiListing_Do_LayMauQuaDockerGia(t *testing.T) {
 	}
 	if code != 3 {
 		t.Errorf("tom-tat exit=%d, muốn 3:\n%s", code, tt)
+	}
+}
+
+// Một lần đọc nguồn số đo bị treo (docker exec chậm lúc tải đỉnh) không được
+// làm treo vòng lấy mẫu: pools() và tam_bytes() có hạn 5 giây, quá hạn thì mẫu
+// đó ra NA ở mọi cột của nguồn — tom-tat thấy mẫu NA thay vì một lỗ im lặng
+// (và lỗ còn lại, nếu có, bị bắt bởi kiểm "thiếu mẫu"). docker giả treo 25
+// giây ở lần đọc thứ hai của mỗi nguồn (lần đầu là lượt thử trước khi chạy
+// lệnh), tức ở mẫu đầu tiên.
+func TestDoTaiListing_Do_NguonTreo_RaNA(t *testing.T) {
+	t.Parallel()
+	g := taoDtGia(t, "FAKE_TREO_POOLS=2", "FAKE_TREO_PG=2")
+	batDau := time.Now()
+	out, code := chayDoTai(t, g.env, "do", g.out, "thu", "-", "--", "true")
+	troi := time.Since(batDau)
+	if code != 0 {
+		t.Fatalf("exit=%d, muốn 0 (exit của lệnh); output:\n%s", code, out)
+	}
+	if troi >= 20*time.Second {
+		t.Errorf("script chạy %v: vòng lấy mẫu chờ hết lần đọc treo 25 s thay vì cắt ở 5 s", troi)
+	}
+	tsv, err := os.ReadFile(filepath.Join(g.out, "thu.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dong := strings.Split(strings.TrimSuffix(string(tsv), "\n"), "\n")
+	if dong[0] != dtCot || len(dong) < 2 {
+		t.Fatalf("thu.tsv phải có dòng cột và ≥ 1 mẫu:\n%s", tsv)
+	}
+	for i, d := range dong[1:] {
+		f := strings.Split(d, "\t")
+		if len(f) != 12 {
+			t.Fatalf("mẫu %q: %d cột, muốn 12", d, len(f))
+		}
+		// Mẫu đầu: cả hai lần đọc treo ⇒ 7 cột SHOW POOLS/STATS và 2 cột
+		// pg_stat_database đều NA. Mẫu sau (nếu có) đọc lại bình thường.
+		muonNA := i == 0
+		if got := strings.Join(f[1:10], " "); (got == "NA NA NA NA NA NA NA NA NA") != muonNA ||
+			(!muonNA && strings.Contains(got, "NA")) {
+			t.Errorf("mẫu %d: SHOW POOLS/STATS + temp_bytes = %q, muốn NA ở cả 9 cột: %v", i+1, got, muonNA)
+		}
+		// CPU chạy nền, không bị lần đọc treo cuốn theo.
+		if f[10] != "150.25" {
+			t.Errorf("mẫu %d: pg_cpu_pct = %q, muốn 150.25", i+1, f[10])
+		}
 	}
 }
 

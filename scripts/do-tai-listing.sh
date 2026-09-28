@@ -17,9 +17,12 @@
 #     <lệnh>; số của trafficgen (status, p50/p95/p99); rồi so với ngưỡng bật
 #     `sample` nguyên văn spec §12.B. p95 so với p95 của <bước-nền>. In số mẫu
 #     NA của từng nguồn trong khoảng đó; ngưỡng chưa chạm mà nguồn của nó có
-#     mẫu NA là "không đo đủ", không phải "không". Exit 0: không chạm ngưỡng
-#     nào; 3: chạm ít nhất một ngưỡng; 2: sai tham số, thiếu file, hoặc thiếu
-#     số đo để kết luận (kể cả "không đo đủ").
+#     mẫu NA là "không đo đủ", không phải "không". Khoảng lệnh T giây có ít
+#     hơn 90 % × T mẫu (vòng lấy mẫu lỡ giây: một lần đọc chậm mà không lỗi
+#     không để lại mẫu NA nào) thì mọi ngưỡng đo bằng mẫu chưa chạm cũng là
+#     "không đo đủ"; p95 do trafficgen đo nên không bị ảnh hưởng. Exit 0:
+#     không chạm ngưỡng nào; 3: chạm ít nhất một ngưỡng; 2: sai tham số, thiếu
+#     file, hoặc thiếu số đo để kết luận (kể cả "không đo đủ").
 #
 # Cột của .tsv:
 #   t_ms        epoch, mili giây;
@@ -35,7 +38,9 @@
 #               (100 = một core): CPU trung bình của khoảng một giây mà
 #               docker stats tự đo, bắt đầu ngay sau t_ms;
 #   rss_kb      VmRSS của pid Go api; "-" khi bước không có pid.
-# Không đọc được thì "NA".
+# Không đọc được thì "NA". Mỗi lần đọc SHOW POOLS/SHOW STATS hay
+# pg_stat_database có hạn 5 giây (DOC_HAN): quá hạn thì mẫu đó NA ở mọi cột
+# của nguồn, và vòng lấy mẫu không treo theo docker exec.
 #
 # CHỈ ĐỌC. SHOW POOLS/SHOW STATS trên console admin của PgBouncer: user và mật
 # khẩu lấy từ DATABASE_URL (URL của PgBouncer), mật khẩu đi vào container qua
@@ -57,6 +62,11 @@ PG_CONTAINER=${PG_CONTAINER:-flashsale_postgres}
 PG_USER=${PG_USER:-root}
 PG_DB=${PG_DB:-flashsale}
 DO_TAI_DEM=${DO_TAI_DEM:-3}
+# DOC_HAN: hạn (giây) của một lần đọc pools/tam_bytes. Vòng lấy mẫu gọi hai
+# hàm này nối tiếp nhau (cpu chạy nền), nên một lần docker exec treo không có
+# hạn sẽ làm lỡ mọi giây sau nó mà không để lại mẫu NA nào. -k 1: docker CLI
+# không thoát khi nhận TERM thì KILL sau 1 giây.
+DOC_HAN=5
 
 COT=$'t_ms\tcl_active\tcl_waiting\tsv_active\tsv_idle\tmaxwait_us\txact\twait_us\ttemp_bytes\ttemp_files\tpg_cpu_pct\trss_kb'
 
@@ -79,10 +89,11 @@ loi() {
 
 # pools: một dòng "cl_active cl_waiting sv_active sv_idle maxwait_us xact
 # wait_us" (cách nhau bằng tab). Cột tìm theo TÊN ở dòng tiêu đề của từng bảng,
-# không theo vị trí: thứ tự cột đổi giữa các bản PgBouncer.
+# không theo vị trí: thứ tự cột đổi giữa các bản PgBouncer. Quá DOC_HAN giây
+# thì NA.
 pools() {
   local ra
-  if ra=$(docker exec -e PGPASSWORD "$PGBOUNCER_CONTAINER" psql -X -q -A -F '|' -P footer=off \
+  if ra=$(timeout -k 1 "$DOC_HAN" docker exec -e PGPASSWORD "$PGBOUNCER_CONTAINER" psql -X -q -A -F '|' -P footer=off \
       -h 127.0.0.1 -p "$PGBOUNCER_PORT" -U "$PGB_USER" -d pgbouncer -c 'SHOW POOLS' -c 'SHOW STATS' 2>/dev/null); then
     awk -F'|' -v db="$PG_DB" '
       $1 == "database" {
@@ -109,10 +120,11 @@ pools() {
   fi
 }
 
-# tam_bytes: "temp_bytes temp_files" (tab) của PG_DB, hoặc NA.
+# tam_bytes: "temp_bytes temp_files" (tab) của PG_DB, hoặc NA (kể cả khi quá
+# DOC_HAN giây).
 tam_bytes() {
   local ra
-  if ra=$(docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' "$PG_CONTAINER" \
+  if ra=$(timeout -k 1 "$DOC_HAN" docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' "$PG_CONTAINER" \
       psql -X -q -At -F '|' -v ON_ERROR_STOP=1 -U "$PG_USER" -d "$PG_DB" 2>/dev/null <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '2s';
@@ -328,6 +340,14 @@ bd, bd_ms, kt, kt_ms, ma = moc(buoc)
 w = [i for i, m in enumerate(mau) if bd_ms <= m["t_ms"] <= kt_ms]
 if not w:
     loi(f"{buoc}.tsv: không có mẫu nào trong khoảng lệnh chạy {bd} → {kt}")
+# Thiếu mẫu: vòng lấy mẫu chạy mỗi giây một mẫu, nhưng một lần đọc chậm (dưới
+# DOC_HAN, nên không NA) làm lỡ các giây sau nó mà không để lại dấu vết nào.
+# Khoảng lệnh T giây có ít hơn 90 % × T mẫu thì coi như không đo đủ. Biên 90 %:
+# bốn bước đo thật của lát 1c.2 (2026-09-28) có 99,4–100,3 % (62 mẫu cho 62,4 s
+# … 127 mẫu cho 127,7 s), còn một mẫu mà cả hai lần đọc chậm gần hết hạn (gần
+# 5 + 5 giây) trong bước 60 giây đã lỡ khoảng 9 giây, 15 %. So bằng số nguyên:
+# len(w) < 0,9 × (kt_ms − bd_ms) / 1000.
+THIEU_GIAY = len(w) * 10_000 < (kt_ms - bd_ms) * 9
 
 
 def gia_tri(k):
@@ -395,6 +415,9 @@ def mau_na(*nguon):
 na_pool, na_tam, na_cpu, na_rss = mau_na("pools"), mau_na("tam"), mau_na("cpu"), mau_na("rss")
 print(f"mẫu NA trong khoảng lệnh: SHOW POOLS/STATS {na_pool}, temp_bytes {na_tam}, CPU {na_cpu}, "
       + ("RSS không đo (bước không có pid Go)" if khong_pid else f"RSS {na_rss}"))
+if THIEU_GIAY:
+    print(f"thiếu mẫu: {len(w)} mẫu cho {(kt_ms - bd_ms) / 1000:.1f} s lệnh chạy, dưới 90 % số giây "
+          f"({(kt_ms - bd_ms) * 9 / 10_000:.1f}): vòng lấy mẫu bị treo hay chậm, giây thiếu mẫu có thể là giây đỉnh")
 
 out = doc(buoc, "out")
 tg = re.search(r"^trafficgen: kịch bản .*, (\d+) request, (\d+) lỗi transport$", out, re.M)
@@ -440,15 +463,22 @@ else:
 # Ngưỡng bật sample, nguyên văn spec §12.B. Trạng thái: True = CHẠM, False =
 # không, "na" = không áp dụng, None = không đo được (không mẫu nào), "thieu" =
 # chưa chạm trên các mẫu đo được nhưng nguồn của ngưỡng có mẫu NA trong khoảng
-# lệnh: đỉnh có thể rơi đúng vào mẫu NA (nguồn hay hỏng nhất lúc tải đỉnh), nên
-# không được kết luận "không". Đã chạm trên các mẫu đo được thì vẫn là CHẠM.
+# lệnh, hoặc ngưỡng đo bằng mẫu (mau) mà khoảng lệnh thiếu mẫu (THIEU_GIAY):
+# đỉnh có thể rơi đúng vào mẫu NA hay giây bị lỡ (nguồn hay hỏng hay chậm nhất
+# lúc tải đỉnh), nên không được kết luận "không". Đã chạm trên các mẫu đo được
+# thì vẫn là CHẠM.
 kq = []
 
 
-def xet(nhan, tt, ct, na=0):
-    if tt is False and na:
+def xet(nhan, tt, ct, na=0, mau=True):
+    ly_do = []
+    if na:
+        ly_do.append(f"{na} mẫu NA")
+    if mau and THIEU_GIAY:
+        ly_do.append(f"thiếu giây ({len(w)} mẫu/{(kt_ms - bd_ms) / 1000:.1f} s)")
+    if tt is False and ly_do:
         tt = "thieu"
-    kq.append((nhan, tt, ct, na))
+    kq.append((nhan, tt, ct, ", ".join(ly_do)))
 
 
 if co_pool:
@@ -459,16 +489,18 @@ else:
     xet("cl_waiting > 0 hoặc maxwait ≥ 1 s", None, "không có mẫu SHOW POOLS")
     xet("đỉnh sv_active ≥ 10/20", None, "không có mẫu SHOW POOLS")
 
+# p95 lấy từ dòng độ trễ của trafficgen (mọi response 2xx), không từ vòng lấy
+# mẫu: thiếu mẫu không làm nó thiếu số đo.
 if nen is None:
-    xet("p95 Nest ≥ 1,2× nền", "na", "không có bước nền để so")
+    xet("p95 Nest ≥ 1,2× nền", "na", "không có bước nền để so", mau=False)
 else:
     tre_nen = RE_TRE.search(doc(nen, "out"))
     if not tre or not tre_nen:
-        xet("p95 Nest ≥ 1,2× nền", None, "thiếu dòng độ trễ 2xx của trafficgen")
+        xet("p95 Nest ≥ 1,2× nền", None, "thiếu dòng độ trễ 2xx của trafficgen", mau=False)
     else:
         a, b = phan_muoi(tre[2]), phan_muoi(tre_nen[2])
         xet("p95 Nest ≥ 1,2× nền", a * 10 >= b * 12,
-            f"p95 {tre[2]} ms / {tre_nen[2]} ms của bước {nen} = {a / b if b else float('inf'):.3f}×")
+            f"p95 {tre[2]} ms / {tre_nen[2]} ms của bước {nen} = {a / b if b else float('inf'):.3f}×", mau=False)
 
 if khong_pid:
     xet("RSS Go ≥ 512 MB", "na", "bước không có Go api")
@@ -488,8 +520,8 @@ else:
 
 print("ngưỡng bật sample (spec §12.B):")
 ten = {True: "CHẠM", False: "không", "na": "không áp dụng", None: "KHÔNG ĐO ĐƯỢC"}
-for nhan, tt, ct, na in kq:
-    nhan_tt = f"không đo đủ: {na} mẫu NA" if tt == "thieu" else ten[tt]
+for nhan, tt, ct, ly_do in kq:
+    nhan_tt = f"không đo đủ: {ly_do}" if tt == "thieu" else ten[tt]
     print(f"  {nhan}: {nhan_tt} ({ct})")
 cham = [n for n, tt, _, _ in kq if tt is True]
 thieu = [n for n, tt, _, _ in kq if tt is None or tt == "thieu"]
