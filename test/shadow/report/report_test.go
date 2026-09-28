@@ -192,9 +192,9 @@ func TestReport_Tally_DongQuaDai(t *testing.T) {
 }
 
 // TestReport_Render_BangMarkdown: bảng Markdown theo rule (sắp theo chữ),
-// tám cột outcome của spec §6.3 (skip_nest_error đứng cạnh các cột skip),
-// cột skip_sample (spec §12.B) ngay sau skip_nest_error, rồi match_2xx và bốn
-// cột nhóm status Nest (spec §11.5).
+// cột tổng rồi tám cột outcome của spec §6.3 (skip_nest_error đứng cạnh các
+// cột skip, skip_sample — spec §12.B — ngay sau nó), rồi match_2xx và bốn cột
+// nhóm status Nest (spec §11.5).
 func TestReport_Render_BangMarkdown(t *testing.T) {
 	var buf bytes.Buffer
 	render(&buf, map[string]*dem{
