@@ -15,7 +15,7 @@ const (
 	pathListing    = "/api/v1/products"
 	// rpsToiDaListing: trần -rps của kịch bản (spec §12.B). Mỗi request nặng
 	// làm NestJS kéo cả ~50 000 dòng về Node (~300 ms, KS1c mảng listing §5);
-	// đo tải nhiều hơn thì dùng -chi-nang.
+	// đo tải nhiều hơn thì dùng -chi-nang (trần riêng 10 rps, main.go).
 	rpsToiDaListing = 5
 	// idKhongCo: UUID hợp lệ không phải id sản phẩm nào: subselect keyset ra
 	// NULL ⇒ 200 {items: [], nextCursor: null}.
