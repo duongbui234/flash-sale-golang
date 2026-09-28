@@ -11,6 +11,15 @@
 #
 # Allowlist TỪNG route (spec SP1 §1.2): cấm "*" ở mode shadow/go. HEAD tự đi
 # theo rule GET (P5).
+#
+# `sample: <s>` (spec SP1 §12.B, chỉ có tác dụng ở mode shadow): số trong
+# (0, 1], tỉ lệ request GET/HEAD được mirror sang Go. Request không được chọn đi
+# như mode nest (giữ If-None-Match, Go không thấy gì) và report đếm nó ở cột
+# skip_sample; -min của report vẫn đếm cặp đã mirror. Không khai = mirror mọi
+# request. Khai sai (0, > 1, chuỗi, rỗng…) thì cả file bị từ chối.
+# Hiện KHÔNG rule nào khai sample. Listing (1c.2) chạm ngưỡng bật sample ở bậc
+# thang đo tải nên code đã cài, nhưng số đo không cho thấy mirror là nguyên
+# nhân; chủ dự án chọn không bật (quyết định (b), ghi ở docs/cutover-log.md).
 - match: "GET /api/v1/categories/tree"
   mode: go
 # SP1 lát 1b.1 (spec §11.A), thứ tự cắt: breadcrumb → shops/{id} → images →
