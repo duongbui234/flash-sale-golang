@@ -1210,6 +1210,81 @@ func TestRouter_ProductReviews_KhopRouteVaParam(t *testing.T) {
 	}
 }
 
+// Route GET /api/v1/products (listing, JWT) trên router THẬT, không hạ tầng
+// (spec SP1 §12.B; KS1c mảng listing §6, đã probe trên Nest :8100). Guard toàn
+// cục JwtAuthGuard → RateLimitGuard chạy TRƯỚC ValidationPipe, nên thiếu
+// token hay token hỏng thì query sai vẫn là 401 (không phải 400), và Limiter
+// chưa chạy (Redis ở đây đã đóng: Limiter chạm Redis là log "rate limit:
+// Redis lỗi").
+//   - "/api/v1/products" là route một segment dưới products: không đụng
+//     {idOrSlug} (một segment sau /products), images/reviews (hai segment) hay
+//     skus/search (chưa có ở Go ⇒ 404). "/PRODUCTS" không khớp route Go (qua
+//     proxy về Nest theo rule `*`, ID-003).
+//   - "/" cuối và HEAD đi cùng route; "//" ⇒ 404 như Nest (`Cannot GET
+//     /api/v1/products//`).
+func TestRouter_ProductList_KhopRouteVaParam(t *testing.T) {
+	const sp = "/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387"
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/products":             "/api/v1/products",
+		"/api/v1/products/abc":         "/api/v1/products/{idOrSlug}",
+		"/api/v1/products/skus":        "/api/v1/products/{idOrSlug}",
+		sp:                             "/api/v1/products/{idOrSlug}",
+		sp + "/images":                 "/api/v1/products/{productId}/images",
+		sp + "/reviews":                "/api/v1/products/{productId}/reviews",
+		"/api/v1/products/skus/search": "",
+		"/api/v1/PRODUCTS":             "",
+		"/api/v1/product":              "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	var log bytes.Buffer
+	d := testDeps()
+	d.Cfg.JWTSecret = "test-secret"
+	d.Redis = redisDaDong(t)
+	d.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+	h := buildRouter(d)
+	for _, tc := range []struct {
+		method, path, auth string
+		code               int
+		msg                string
+	}{
+		{http.MethodGet, "/api/v1/products", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products/", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodHead, "/api/v1/products", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodHead, "/api/v1/products/?limit=abc", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products?limit=abc", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products?categoryId=abc&zzz=1", "", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products/?sort=x", "Bearer", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products?limit=0", "bearer x.y.z", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products?minPrice=0", "Basic abc", http.StatusUnauthorized, "Token không tồn tại"},
+		{http.MethodGet, "/api/v1/products?limit=abc&zzz=1", "Bearer rac", http.StatusUnauthorized, "Token không hợp lệ"},
+		{http.MethodGet, "/api/v1/products?categoryId=abc", "Bearer abc.def.ghi", http.StatusUnauthorized, "Token không hợp lệ"},
+		{http.MethodGet, "/api/v1/products//", "", http.StatusNotFound, "Cannot GET /api/v1/products//"},
+		{http.MethodGet, "/api/v1/products//?limit=1", "", http.StatusNotFound, "Cannot GET /api/v1/products//?limit=1"},
+	} {
+		t.Run(tc.method+" "+tc.path+" "+tc.auth, func(t *testing.T) {
+			log.Reset()
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
+			}
+			if strings.Contains(log.String(), "rate limit") {
+				t.Errorf("Limiter đã chạy trước khi request bị từ chối:\n%s", log.String())
+			}
+		})
+	}
+}
+
 // redisDaDong: client trỏ vào cổng vừa đóng — Redis lỗi thật, không cần hạ
 // tầng. Limiter fail-open với ZCARD = 0.
 func redisDaDong(t *testing.T) *goredis.Client {
