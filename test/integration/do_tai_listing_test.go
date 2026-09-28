@@ -9,7 +9,8 @@ package integration
 // được khoá ở đây bằng máy:
 //   - tom-tat: chỉ tính mẫu trong khoảng mốc của lệnh; đỉnh, trung bình, độ
 //     tăng của cột luỹ kế, tốc độ file tạm, chuỗi "kéo dài"; từng ngưỡng ở hai
-//     phía của biên; exit 0/3/2;
+//     phía của biên; số mẫu NA của từng nguồn, ngưỡng chưa chạm mà nguồn có
+//     mẫu NA là "không đo đủ" chứ không phải "không"; exit 0/3/2;
 //   - do: đọc SHOW POOLS/SHOW STATS theo TÊN cột, cộng các dòng của database
 //     PG_DB, bỏ dòng của console admin; mật khẩu chỉ đi qua biến môi trường;
 //     SELECT chạy trong giao dịch READ ONLY có SET LOCAL statement_timeout;
@@ -137,6 +138,7 @@ func TestDoTaiListing_TomTat_SoVaNguong(t *testing.T) {
 
 	out, code := chayDoTai(t, dtEnv(), "tom-tat", dir, "shadow", "nen")
 	muon := "bước shadow: 5 mẫu trong lúc lệnh chạy 2026-09-25T03:00:01Z → 2026-09-25T03:00:05Z (4.0 s), lệnh exit 0\n" +
+		"mẫu NA trong khoảng lệnh: SHOW POOLS/STATS 0, temp_bytes 0, CPU 0, RSS 0\n" +
 		"trafficgen: 300 request, 0 lỗi transport; status 200: 255, 400: 15, 401: 15, 500: 15; " +
 		"2xx p50 12.5 ms, p95 115.0 ms, p99 480.2 ms (255 response)\n" +
 		"pgbouncer: cl_active đỉnh 12, TB 8.0; cl_waiting đỉnh 0, TB 0.00; maxwait đỉnh 0.000000 s; " +
@@ -184,8 +186,25 @@ func dtDat(d [][]string, c int, v string, idx ...int) {
 	}
 }
 
+// Cột của từng nguồn số đo: một lần đọc hỏng thì mọi cột của nguồn đó ra NA
+// (pools() của script in NA cho cả 7 cột SHOW POOLS/SHOW STATS, tam_bytes() cho
+// cả 2 cột pg_stat_database).
+var (
+	dtCotPools = []int{1, 2, 3, 4, 5, 6, 7}
+	dtCotTam   = []int{dtTemp, dtTemp + 1}
+)
+
+// dtNA đặt NA cho mọi cột trong cot ở các mẫu idx.
+func dtNA(d [][]string, cot []int, idx ...int) {
+	for _, c := range cot {
+		dtDat(d, c, "NA", idx...)
+	}
+}
+
 // Mỗi ngưỡng ở hai phía của biên; chỉ mẫu trong khoảng lệnh được tính; thiếu
 // số đo thì không kết luận (exit 2) trừ khi đã chạm một ngưỡng khác (exit 3).
+// Nguồn có mẫu NA trong khoảng lệnh: ngưỡng chưa chạm trên các mẫu đo được là
+// "không đo đủ" (đỉnh có thể rơi đúng vào mẫu NA), không phải "không".
 func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 	const (
 		n1 = "  cl_waiting > 0 hoặc maxwait ≥ 1 s: "
@@ -193,6 +212,7 @@ func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 		n3 = "  p95 Nest ≥ 1,2× nền: "
 		n4 = "  RSS Go ≥ 512 MB: "
 		n5 = "  Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài: "
+		na = "mẫu NA trong khoảng lệnh: "
 	)
 	tam := func(buoc int64) func(d [][]string) {
 		return func(d [][]string) {
@@ -210,7 +230,8 @@ func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 		exit   int
 		dong   []string
 	}{
-		{name: "binh-thuong", exit: 0, dong: []string{n1 + "không (cl_waiting đỉnh 0, maxwait đỉnh 0.000000 s)",
+		{name: "binh-thuong", exit: 0, dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 0, RSS 0",
+			n1 + "không (cl_waiting đỉnh 0, maxwait đỉnh 0.000000 s)",
 			n2 + "không (đỉnh 2)", n3 + "không (p95 100.0 ms / 100.0 ms của bước nen = 1.000×)",
 			n4 + "không (đỉnh 102.400 MB)", "kết luận: không chạm ngưỡng nào"}},
 		{name: "cl-waiting-1", sua: func(d [][]string) { dtDat(d, dtClWaiting, "1", 3) }, exit: 3,
@@ -238,7 +259,8 @@ func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 			dong: []string{n4 + "CHẠM (đỉnh 512.000 MB)"}},
 		{name: "khong-pid-go", sua: func(d [][]string) { dtDat(d, dtRSS, "-", 0, 1, 2, 3, 4, 5, 6) }, exit: 0,
 			dong: []string{"go api: không đo RSS (bước không có pid Go)",
-				n4 + "không áp dụng (bước không có Go api)"}},
+				na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 0, RSS không đo (bước không có pid Go)",
+				n4 + "không áp dụng (bước không có Go api)", "kết luận: không chạm ngưỡng nào"}},
 		{name: "cpu-5-mau-tren-2-core", sua: func(d [][]string) { dtDat(d, dtCPU, "200.01", 1, 2, 3, 4, 5) }, exit: 3,
 			dong: []string{n5 + "CHẠM (dài nhất 5 mẫu liên tiếp > 2 core, 0 khoảng liên tiếp > 200 MB/s; " +
 				"kéo dài = ≥ 5)"}},
@@ -251,8 +273,10 @@ func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 		{name: "cpu-NA-ngat-chuoi", sua: func(d [][]string) {
 			dtDat(d, dtCPU, "300.00", 1, 2, 4, 5)
 			dtDat(d, dtCPU, "NA", 3)
-		}, exit: 0, dong: []string{n5 + "không (dài nhất 2 mẫu liên tiếp > 2 core, 0 khoảng liên tiếp > 200 MB/s; " +
-			"kéo dài = ≥ 5)"}},
+		}, exit: 2, dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 1, RSS 0",
+			n5 + "không đo đủ: 1 mẫu NA (dài nhất 2 mẫu liên tiếp > 2 core, 0 khoảng liên tiếp > 200 MB/s; " +
+				"kéo dài = ≥ 5)",
+			"kết luận: chưa kết luận được — thiếu số đo cho: Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài"}},
 		{name: "cpu-3-mau-keo-dai-3", sua: func(d [][]string) { dtDat(d, dtCPU, "210.00", 2, 3, 4) },
 			env: []string{"DO_TAI_KEO_DAI=3"}, exit: 3,
 			dong: []string{n5 + "CHẠM (dài nhất 3 mẫu liên tiếp > 2 core, 0 khoảng liên tiếp > 200 MB/s; " +
@@ -264,12 +288,54 @@ func TestDoTaiListing_TomTat_BienNguong(t *testing.T) {
 			dong: []string{n5 + "không (dài nhất 0 mẫu liên tiếp > 2 core, 0 khoảng liên tiếp > 200 MB/s; " +
 				"kéo dài = ≥ 5)"}},
 		{name: "khong-co-mau-cpu", sua: func(d [][]string) { dtDat(d, dtCPU, "NA", 0, 1, 2, 3, 4, 5, 6) }, exit: 2,
-			dong: []string{n5 + "KHÔNG ĐO ĐƯỢC (thiếu mẫu CPU hoặc temp_bytes)",
+			dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 5, RSS 0",
+				n5 + "KHÔNG ĐO ĐƯỢC (thiếu mẫu CPU hoặc temp_bytes)",
 				"kết luận: chưa kết luận được — thiếu số đo cho: Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài"}},
 		{name: "cham-thang-thieu-so", sua: func(d [][]string) {
 			dtDat(d, dtCPU, "NA", 0, 1, 2, 3, 4, 5, 6)
 			dtDat(d, dtClWaiting, "3", 5)
-		}, exit: 3, dong: []string{"kết luận: CHẠM 1 ngưỡng — cl_waiting > 0 hoặc maxwait ≥ 1 s"}},
+		}, exit: 3, dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 5, RSS 0",
+			"kết luận: CHẠM 1 ngưỡng — cl_waiting > 0 hoặc maxwait ≥ 1 s"}},
+		// Dạng repro của review: SHOW POOLS hỏng đúng ở hai mẫu đỉnh, các mẫu
+		// đọc được cao nhất là 9 — trước đây ra "không (đỉnh 9)", exit 0.
+		{name: "pools-NA-dung-mau-dinh", sua: func(d [][]string) {
+			dtNA(d, dtCotPools, 2, 4)
+			dtDat(d, dtSvActive, "9", 3)
+		}, exit: 2, dong: []string{na + "SHOW POOLS/STATS 2, temp_bytes 0, CPU 0, RSS 0",
+			n1 + "không đo đủ: 2 mẫu NA (cl_waiting đỉnh 0, maxwait đỉnh 0.000000 s)",
+			n2 + "không đo đủ: 2 mẫu NA (đỉnh 9)",
+			"kết luận: chưa kết luận được — thiếu số đo cho: cl_waiting > 0 hoặc maxwait ≥ 1 s; đỉnh sv_active ≥ 10/20"}},
+		// Đã chạm trên các mẫu đọc được thì vẫn CHẠM dù nguồn có mẫu NA.
+		{name: "pools-NA-van-cham", sua: func(d [][]string) {
+			dtNA(d, dtCotPools, 2)
+			dtDat(d, dtSvActive, "10", 4)
+		}, exit: 3, dong: []string{na + "SHOW POOLS/STATS 1, temp_bytes 0, CPU 0, RSS 0",
+			n1 + "không đo đủ: 1 mẫu NA (cl_waiting đỉnh 0, maxwait đỉnh 0.000000 s)", n2 + "CHẠM (đỉnh 10)",
+			"kết luận: CHẠM 1 ngưỡng — đỉnh sv_active ≥ 10/20"}},
+		// Go api chết giữa bước (VmRSS NA ở các mẫu cuối), không ngưỡng nào chạm.
+		{name: "rss-NA-mau-cuoi", sua: func(d [][]string) { dtDat(d, dtRSS, "NA", 4, 5) }, exit: 2,
+			dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 0, RSS 2",
+				n4 + "không đo đủ: 2 mẫu NA (đỉnh 102.400 MB)",
+				"kết luận: chưa kết luận được — thiếu số đo cho: RSS Go ≥ 512 MB"}},
+		// Nguồn có NA trong khi ngưỡng khác chạm: exit 3, số mẫu NA vẫn in.
+		{name: "rss-NA-nguong-khac-cham", sua: func(d [][]string) {
+			dtDat(d, dtRSS, "NA", 4, 5)
+			dtDat(d, dtSvActive, "12", 3)
+		}, exit: 3, dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 0, RSS 2",
+			n4 + "không đo đủ: 2 mẫu NA (đỉnh 102.400 MB)", n2 + "CHẠM (đỉnh 12)",
+			"kết luận: CHẠM 1 ngưỡng — đỉnh sv_active ≥ 10/20"}},
+		{name: "temp-NA-mot-mau", sua: func(d [][]string) { dtNA(d, dtCotTam, 3) }, exit: 2,
+			dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 1, CPU 0, RSS 0",
+				n5 + "không đo đủ: 1 mẫu NA (dài nhất 0 mẫu liên tiếp > 2 core, 0 khoảng liên tiếp > 200 MB/s; " +
+					"kéo dài = ≥ 5)"}},
+		// NA ngoài khoảng lệnh không tính.
+		{name: "NA-ngoai-khoang-lenh", sua: func(d [][]string) {
+			dtNA(d, dtCotPools, 0, 6)
+			dtDat(d, dtCPU, "NA", 0, 6)
+			dtDat(d, dtRSS, "NA", 0, 6)
+		}, exit: 0, dong: []string{na + "SHOW POOLS/STATS 0, temp_bytes 0, CPU 0, RSS 0",
+			n1 + "không (cl_waiting đỉnh 0, maxwait đỉnh 0.000000 s)", n2 + "không (đỉnh 2)",
+			n4 + "không (đỉnh 102.400 MB)", "kết luận: không chạm ngưỡng nào"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

@@ -15,9 +15,11 @@
 #   scripts/do-tai-listing.sh tom-tat <thư-mục> <bước> [<bước-nền>]
 #     In đỉnh và trung bình từng chỉ số, chỉ tính các mẫu trong khoảng mốc của
 #     <lệnh>; số của trafficgen (status, p50/p95/p99); rồi so với ngưỡng bật
-#     `sample` nguyên văn spec §12.B. p95 so với p95 của <bước-nền>. Exit 0:
-#     không chạm ngưỡng nào; 3: chạm ít nhất một ngưỡng; 2: sai tham số, thiếu
-#     file, hoặc thiếu số đo để kết luận.
+#     `sample` nguyên văn spec §12.B. p95 so với p95 của <bước-nền>. In số mẫu
+#     NA của từng nguồn trong khoảng đó; ngưỡng chưa chạm mà nguồn của nó có
+#     mẫu NA là "không đo đủ", không phải "không". Exit 0: không chạm ngưỡng
+#     nào; 3: chạm ít nhất một ngưỡng; 2: sai tham số, thiếu file, hoặc thiếu
+#     số đo để kết luận (kể cả "không đo đủ").
 #
 # Cột của .tsv:
 #   t_ms        epoch, mili giây;
@@ -375,6 +377,25 @@ def so(x, dang):
 
 print(f"bước {buoc}: {len(w)} mẫu trong lúc lệnh chạy {bd} → {kt} ({(kt_ms - bd_ms) / 1000:.1f} s), lệnh exit {ma}")
 
+# Cột của từng nguồn số đo: một lần đọc hỏng thì cả nguồn ra NA ở mẫu đó.
+NGUON = {
+    "pools": ["cl_active", "cl_waiting", "sv_active", "sv_idle", "maxwait_us", "xact", "wait_us"],
+    "tam": ["temp_bytes", "temp_files"],
+    "cpu": ["pg_cpu_pct"],
+    "rss": ["rss_kb"],
+}
+
+
+def mau_na(*nguon):
+    # Số mẫu trong khoảng lệnh mà một cột bất kỳ của các nguồn này là NA.
+    cot = [k for n in nguon for k in NGUON[n]]
+    return sum(1 for i in w if any(mau[i][k] is None for k in cot))
+
+
+na_pool, na_tam, na_cpu, na_rss = mau_na("pools"), mau_na("tam"), mau_na("cpu"), mau_na("rss")
+print(f"mẫu NA trong khoảng lệnh: SHOW POOLS/STATS {na_pool}, temp_bytes {na_tam}, CPU {na_cpu}, "
+      + ("RSS không đo (bước không có pid Go)" if khong_pid else f"RSS {na_rss}"))
+
 out = doc(buoc, "out")
 tg = re.search(r"^trafficgen: kịch bản .*, (\d+) request, (\d+) lỗi transport$", out, re.M)
 st = re.findall(r"^  (\d{3}): (\d+)$", out, re.M)
@@ -417,49 +438,61 @@ else:
           f"TB {so(None if tb('rss_kb') is None else tb('rss_kb') * 1024 / MB, '.1f')} MB")
 
 # Ngưỡng bật sample, nguyên văn spec §12.B. Trạng thái: True = CHẠM, False =
-# không, "na" = không áp dụng, None = không đo được.
+# không, "na" = không áp dụng, None = không đo được (không mẫu nào), "thieu" =
+# chưa chạm trên các mẫu đo được nhưng nguồn của ngưỡng có mẫu NA trong khoảng
+# lệnh: đỉnh có thể rơi đúng vào mẫu NA (nguồn hay hỏng nhất lúc tải đỉnh), nên
+# không được kết luận "không". Đã chạm trên các mẫu đo được thì vẫn là CHẠM.
 kq = []
+
+
+def xet(nhan, tt, ct, na=0):
+    if tt is False and na:
+        tt = "thieu"
+    kq.append((nhan, tt, ct, na))
+
+
 if co_pool:
-    kq.append(("cl_waiting > 0 hoặc maxwait ≥ 1 s", cw > 0 or mw >= 1_000_000,
-               f"cl_waiting đỉnh {cw:.0f}, maxwait đỉnh {mw / 1e6:.6f} s"))
-    kq.append(("đỉnh sv_active ≥ 10/20", sa >= 10, f"đỉnh {sa:.0f}"))
+    xet("cl_waiting > 0 hoặc maxwait ≥ 1 s", cw > 0 or mw >= 1_000_000,
+        f"cl_waiting đỉnh {cw:.0f}, maxwait đỉnh {mw / 1e6:.6f} s", na_pool)
+    xet("đỉnh sv_active ≥ 10/20", sa >= 10, f"đỉnh {sa:.0f}", na_pool)
 else:
-    kq.append(("cl_waiting > 0 hoặc maxwait ≥ 1 s", None, "không có mẫu SHOW POOLS"))
-    kq.append(("đỉnh sv_active ≥ 10/20", None, "không có mẫu SHOW POOLS"))
+    xet("cl_waiting > 0 hoặc maxwait ≥ 1 s", None, "không có mẫu SHOW POOLS")
+    xet("đỉnh sv_active ≥ 10/20", None, "không có mẫu SHOW POOLS")
 
 if nen is None:
-    kq.append(("p95 Nest ≥ 1,2× nền", "na", "không có bước nền để so"))
+    xet("p95 Nest ≥ 1,2× nền", "na", "không có bước nền để so")
 else:
     tre_nen = RE_TRE.search(doc(nen, "out"))
     if not tre or not tre_nen:
-        kq.append(("p95 Nest ≥ 1,2× nền", None, "thiếu dòng độ trễ 2xx của trafficgen"))
+        xet("p95 Nest ≥ 1,2× nền", None, "thiếu dòng độ trễ 2xx của trafficgen")
     else:
         a, b = phan_muoi(tre[2]), phan_muoi(tre_nen[2])
-        kq.append(("p95 Nest ≥ 1,2× nền", a * 10 >= b * 12,
-                   f"p95 {tre[2]} ms / {tre_nen[2]} ms của bước {nen} = {a / b if b else float('inf'):.3f}×"))
+        xet("p95 Nest ≥ 1,2× nền", a * 10 >= b * 12,
+            f"p95 {tre[2]} ms / {tre_nen[2]} ms của bước {nen} = {a / b if b else float('inf'):.3f}×")
 
 if khong_pid:
-    kq.append(("RSS Go ≥ 512 MB", "na", "bước không có Go api"))
+    xet("RSS Go ≥ 512 MB", "na", "bước không có Go api")
 elif rss_d is None:
-    kq.append(("RSS Go ≥ 512 MB", None, "không đọc được VmRSS"))
+    xet("RSS Go ≥ 512 MB", None, "không đọc được VmRSS")
 else:
-    kq.append(("RSS Go ≥ 512 MB", rss_d * 1024 >= 512 * MB, f"đỉnh {rss_d * 1024 / MB:.3f} MB"))
+    xet("RSS Go ≥ 512 MB", rss_d * 1024 >= 512 * MB, f"đỉnh {rss_d * 1024 / MB:.3f} MB", na_rss)
 
 if cpu_d is None or tam_d is None:
-    kq.append(("Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài", None, "thiếu mẫu CPU hoặc temp_bytes"))
+    xet("Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài", None, "thiếu mẫu CPU hoặc temp_bytes")
 else:
     k_cpu = dai_nhat([mau[i]["pg_cpu_pct"] for i in w], lambda x: x > 200)
     k_tam = dai_nhat(toc_tam, lambda x: x > 200 * MB)
-    kq.append(("Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài", k_cpu >= KEO_DAI or k_tam >= KEO_DAI,
-               f"dài nhất {k_cpu} mẫu liên tiếp > 2 core, {k_tam} khoảng liên tiếp > 200 MB/s; "
-               f"kéo dài = ≥ {KEO_DAI}"))
+    xet("Postgres > 2 core hoặc file tạm > 200 MB/s kéo dài", k_cpu >= KEO_DAI or k_tam >= KEO_DAI,
+        f"dài nhất {k_cpu} mẫu liên tiếp > 2 core, {k_tam} khoảng liên tiếp > 200 MB/s; "
+        f"kéo dài = ≥ {KEO_DAI}", mau_na("cpu", "tam"))
 
 print("ngưỡng bật sample (spec §12.B):")
 ten = {True: "CHẠM", False: "không", "na": "không áp dụng", None: "KHÔNG ĐO ĐƯỢC"}
-for nhan, tt, ct in kq:
-    print(f"  {nhan}: {ten[tt]} ({ct})")
-cham = [n for n, tt, _ in kq if tt is True]
-thieu = [n for n, tt, _ in kq if tt is None]
+for nhan, tt, ct, na in kq:
+    nhan_tt = f"không đo đủ: {na} mẫu NA" if tt == "thieu" else ten[tt]
+    print(f"  {nhan}: {nhan_tt} ({ct})")
+cham = [n for n, tt, _, _ in kq if tt is True]
+thieu = [n for n, tt, _, _ in kq if tt is None or tt == "thieu"]
 if cham:
     print(f"kết luận: CHẠM {len(cham)} ngưỡng — {'; '.join(cham)}")
     sys.exit(3)
