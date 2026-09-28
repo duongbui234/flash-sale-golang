@@ -59,8 +59,8 @@ type Scenario struct {
 	// hơn (lỗi cấu hình) trước khi gửi request nào.
 	RPSToiDa int
 	// ChiNang: lịch chỉ gồm request nặng, thay Variants khi chạy với cờ
-	// -chi-nang (đo tải, spec SP1 §12.B); khi đó không áp RPSToiDa. nil nếu
-	// kịch bản không có request nặng.
+	// -chi-nang (đo tải, spec SP1 §12.B); khi đó trần -rps là rpsToiDaChiNang
+	// (main.go) thay cho RPSToiDa. nil nếu kịch bản không có request nặng.
 	ChiNang []Variant
 }
 

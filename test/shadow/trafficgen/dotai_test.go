@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -166,8 +167,9 @@ func TestRun_TranRPS(t *testing.T) {
 	}
 }
 
-// -chi-nang: chỉ bắn danh sách ChiNang của kịch bản, bỏ trần -rps (đo tải bậc
-// thang 2/5/10 rps, spec SP1 §12.B), và ghi rõ chế độ ở dòng tổng kết. Kịch
+// -chi-nang: chỉ bắn danh sách ChiNang của kịch bản, thay trần -rps của kịch
+// bản bằng trần 10 của -chi-nang (đúng trần thì chạy: bậc cao nhất của thang
+// đo tải 2/5/10 rps, spec SP1 §12.B), và ghi rõ chế độ ở dòng tổng kết. Kịch
 // bản không có request nặng thì -chi-nang là lỗi cấu hình.
 func TestRun_ChiNang(t *testing.T) {
 	dangKyKichBanThu(t, kichBanTranThu)
@@ -198,5 +200,27 @@ func TestRun_ChiNang(t *testing.T) {
 	}
 	if n := len(thay()) - truoc; n != 0 {
 		t.Errorf("đã gửi %d request dù -chi-nang sai kịch bản", n)
+	}
+}
+
+// -chi-nang có trần -rps riêng là 10, bậc cao nhất của thang đo tải 2/5/10 rps
+// (spec SP1 §12.B): 5 rps request nặng đã làm NestJS dev bão hoà (hết hạn lấy
+// kết nối pool, cron nền lỗi, heap sát trần), nên gõ nhầm -rps 100 không được
+// bắn. -rps lớn hơn 10 là lỗi cấu hình (exit 2) trước khi gửi request nào;
+// đúng 10 thì chạy (TestRun_ChiNang).
+func TestRun_ChiNang_TranRPS(t *testing.T) {
+	dangKyKichBanThu(t, kichBanTranThu)
+	srv, thay := moServerDem(t)
+	var out strings.Builder
+	for _, rps := range []int{11, 100} {
+		_, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "thu-tran", N: 4, RPS: rps, IPs: 2,
+			ChiNang: true, Client: srv.Client(), Out: &out})
+		muon := fmt.Sprintf("-rps %d vượt trần 10 của -chi-nang", rps)
+		if !errors.Is(err, errCauHinh) || maThoat(err) != 2 || !strings.Contains(err.Error(), muon) {
+			t.Errorf("-chi-nang -rps %d: err = %v, muốn errCauHinh chứa %q", rps, err, muon)
+		}
+	}
+	if n := len(thay()); n != 0 {
+		t.Fatalf("đã gửi %d request dù -rps vượt trần của -chi-nang", n)
 	}
 }

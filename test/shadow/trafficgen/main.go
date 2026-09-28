@@ -44,8 +44,9 @@ func chay() int {
 		"products-list)")
 	minNoiTrang := flag.Int("min-noi-trang", 0, "ngưỡng DoD route danh sách (spec §12.5, mức 30): số lượt nối trang bằng "+
 		"nextCursor thật mà trang nhận về khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm")
-	chiNang := flag.Bool("chi-nang", false, "đo tải (spec §12.B): chỉ bắn request nặng của kịch bản (products-list: "+
-		"popular/price_* có cursor trên tập không lọc shop) và bỏ trần -rps của kịch bản")
+	chiNang := flag.Bool("chi-nang", false, fmt.Sprintf("đo tải (spec §12.B): chỉ bắn request nặng của kịch bản "+
+		"(products-list: popular/price_* có cursor trên tập không lọc shop); trần -rps của kịch bản thay bằng "+
+		"trần %d, bậc cao nhất của thang đo tải 2/5/10 rps (-rps lớn hơn là lỗi cấu hình)", rpsToiDaChiNang))
 	flag.Parse()
 
 	var d *DuLieu
@@ -82,6 +83,14 @@ func chay() int {
 	return 0
 }
 
+// rpsToiDaChiNang: trần -rps của chế độ -chi-nang, bậc cao nhất của thang đo
+// tải 2/5/10 rps (spec SP1 §12.B). Chế độ này thay trần của kịch bản
+// (products-list: 5) chứ không bỏ trần: 5 rps request nặng đã làm NestJS dev
+// bão hoà (hết hạn lấy kết nối pool, cron nền lỗi, heap sát trần —
+// docs/cutover-log.md), nên gõ nhầm -rps 100 phải là lỗi cấu hình chứ không
+// phải một lượt bắn.
+const rpsToiDaChiNang = 10
+
 // ThamSo là tham số của một lượt Run: các cờ của main, cộng Client và Out để
 // test tiêm vào.
 type ThamSo struct {
@@ -95,8 +104,8 @@ type ThamSo struct {
 	// MinCoItems, MinNoiTrang: -min-co-items, -min-noi-trang (spec §12.5); 0
 	// là không kiểm. Khác 0 thì kịch bản phải đọc thân response.
 	MinCoItems, MinNoiTrang int
-	// ChiNang: -chi-nang — bắn Scenario.ChiNang thay cho Variants, không áp
-	// trần -rps của kịch bản.
+	// ChiNang: -chi-nang — bắn Scenario.ChiNang thay cho Variants; trần -rps
+	// là rpsToiDaChiNang thay cho trần của kịch bản.
 	ChiNang bool
 	Client  *http.Client // không được có Jar khi kịch bản cần login
 	Out     io.Writer
@@ -152,8 +161,9 @@ func nguoiCanToken(sc Scenario, n, ips int) []int {
 // không đọc thân thì không có dòng đó. Mọi kịch bản in thêm p50/p95/p99 độ
 // trễ của các response 2xx (dotai.go).
 //
-// p.ChiNang thay lịch bằng Scenario.ChiNang (chỉ request nặng); ngoài chế độ
-// đó, -rps vượt Scenario.RPSToiDa là lỗi cấu hình.
+// p.ChiNang thay lịch bằng Scenario.ChiNang (chỉ request nặng) và trần -rps
+// bằng rpsToiDaChiNang; ngoài chế độ đó, trần là Scenario.RPSToiDa. -rps vượt
+// trần là lỗi cấu hình, báo trước khi login.
 func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	sc, err := timKichBan(p.Route, p.Data)
 	if err != nil {
@@ -170,12 +180,17 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 			return nil, fmt.Errorf("%w: kịch bản %q không có request nặng, không chạy được với -chi-nang", errCauHinh,
 				p.Route)
 		}
+		if p.RPS > rpsToiDaChiNang {
+			return nil, fmt.Errorf("%w: -rps %d vượt trần %d của -chi-nang (bậc cao nhất của thang đo tải 2/5/10 rps, "+
+				"spec SP1 §12.B)", errCauHinh, p.RPS, rpsToiDaChiNang)
+		}
+		// Trần của -chi-nang vừa kiểm ở trên; trần của kịch bản không áp.
 		sc.Variants, sc.RPSToiDa = sc.ChiNang, 0
 		tenKichBan += " (-chi-nang: chỉ request nặng)"
 	}
 	if sc.RPSToiDa > 0 && p.RPS > sc.RPSToiDa {
 		return nil, fmt.Errorf("%w: -rps %d vượt trần %d của kịch bản %q (spec SP1 §12.B); đo tải request nặng thì "+
-			"chạy với -chi-nang", errCauHinh, p.RPS, sc.RPSToiDa, p.Route)
+			"chạy với -chi-nang (trần %d)", errCauHinh, p.RPS, sc.RPSToiDa, p.Route, rpsToiDaChiNang)
 	}
 	docThan := sc.docThan()
 	if p.MinCoItems < 0 || p.MinNoiTrang < 0 {

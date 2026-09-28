@@ -90,8 +90,10 @@ func moNestListing(t *testing.T, d *DuLieu, sc Scenario) (*nestGia, *nestTrangGi
 }
 
 // Kịch bản products-list bắn thật qua NestJS giả, -rps rất cao (bản sao của
-// kịch bản bỏ trần -rps 5, đăng ký dưới tên khác; trần do TestRun_ProductsList_
-// RPSVuotTran_TuChoi khoá). 7 người dùng ảo trên chu kỳ 20 (nguyên tố cùng
+// kịch bản bỏ trần -rps 5, đăng ký dưới tên khác; trần do
+// TestRun_ProductsList_TuChoiTruocKhiLogin/-rps 6 và TestRun_TranRPS khoá, trần
+// của -chi-nang do TestRun_ProductsList_TuChoiTruocKhiLogin/-chi-nang -rps 11
+// và TestRun_ChiNang_TranRPS). 7 người dùng ảo trên chu kỳ 20 (nguyên tố cùng
 // nhau): mỗi (người, slot) gặp nhau đúng 2 lần trong 280 request, nên mỗi
 // người nối trang trên cả 5 khoá: trang 1 (không đếm) rồi trang 2 ⇒ 35 lượt
 // nối trang. Kiểm: status theo chu kỳ (17 slot 2xx, một 400, một 401, một
@@ -185,7 +187,8 @@ func TestRun_ProductsList_QuaNestGia(t *testing.T) {
 }
 
 // -chi-nang với products-list: chỉ request nặng (popular/price_* có cursor,
-// không lọc shop), -rps 50 được (không trần), mọi request mang token hợp lệ.
+// không lọc shop), -rps 10 được (vượt trần 5 của kịch bản, đúng trần 10 của
+// -chi-nang), mọi request mang token hợp lệ.
 func TestRun_ProductsList_ChiNang_QuaNestGia(t *testing.T) {
 	d := docDuLieuMau(t)
 	sc, err := timKichBan("products-list", d)
@@ -195,7 +198,7 @@ func TestRun_ProductsList_ChiNang_QuaNestGia(t *testing.T) {
 	auth, _, srv := moNestListing(t, d, sc)
 
 	var out strings.Builder
-	counts, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "products-list", N: 30, RPS: 50, IPs: 3,
+	counts, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "products-list", N: 30, RPS: 10, IPs: 3,
 		ChiNang: true, Data: d, TaiKhoan: taiKhoanThu(3), Client: srv.Client(), Out: &out})
 	auth.khoaDeKiem(t)
 	if err != nil {
@@ -220,26 +223,29 @@ func TestRun_ProductsList_ChiNang_QuaNestGia(t *testing.T) {
 	}
 }
 
-// products-list từ chối -rps > 5 (spec §12.B) và -data thiếu seed.listing
-// trước khi login hay bắn request nào.
+// products-list từ chối -rps > 5 (spec §12.B), -chi-nang với -rps > 10 (bậc
+// cao nhất của thang đo tải) và -data thiếu seed.listing trước khi login hay
+// bắn request nào.
 func TestRun_ProductsList_TuChoiTruocKhiLogin(t *testing.T) {
 	d := docDuLieuMau(t)
 	khongSeed := *d
 	khongSeed.Seed.Listing = NhomSeedListing{}
 	for _, tc := range []struct {
-		ten string
-		d   *DuLieu
-		rps int
-		loi string
+		ten     string
+		d       *DuLieu
+		rps     int
+		chiNang bool
+		loi     string
 	}{
-		{"-rps 6", d, 6, "-rps 6 vượt trần 5"},
-		{"thiếu seed.listing", &khongSeed, 5, "seed-sp1b.sql"},
+		{"-rps 6", d, 6, false, "-rps 6 vượt trần 5"},
+		{"-chi-nang -rps 11", d, 11, true, "-rps 11 vượt trần 10 của -chi-nang"},
+		{"thiếu seed.listing", &khongSeed, 5, false, "seed-sp1b.sql"},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
 			nest, srv := moNestGia(t, 900*time.Second)
 			var out strings.Builder
 			_, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "products-list", N: 20, RPS: tc.rps, IPs: 2,
-				Data: tc.d, TaiKhoan: taiKhoanThu(2), Client: srv.Client(), Out: &out})
+				ChiNang: tc.chiNang, Data: tc.d, TaiKhoan: taiKhoanThu(2), Client: srv.Client(), Out: &out})
 			nest.khoaDeKiem(t)
 			if err == nil || !strings.Contains(err.Error(), tc.loi) {
 				t.Fatalf("err = %v, muốn chứa %q", err, tc.loi)
