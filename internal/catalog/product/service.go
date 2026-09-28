@@ -101,10 +101,12 @@ func (s *service) Detail(ctx context.Context, idOrSlug string) (*Detail, error) 
 		return nil, errKhongTimThaySanPham
 	}
 
-	d, err := tuView(v)
+	vd, err := tuViewDTO(v)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("product detail: %w", err)
 	}
+	// Attributes và Skus khởi tạo rỗng non-nil (`variants?.attributes ?? []`).
+	d := &Detail{ViewDTO: vd, Attributes: []Attribute{}, Skus: []Sku{}}
 
 	if _, err := s.q.GetLiveProductID(ctx, v.ID); errors.Is(err, pgx.ErrNoRows) {
 		return d, nil
@@ -178,18 +180,20 @@ func (s *service) Detail(ctx context.Context, idOrSlug string) (*Detail, error) 
 	return d, nil
 }
 
-// tuView dựng 25 key đầu của Detail từ dòng view; Attributes và Skus khởi tạo
-// rỗng non-nil (`variants?.attributes ?? []`).
-func tuView(v productview.View) (*Detail, error) {
+// tuViewDTO dựng 25 key của ViewDTO từ dòng view — item của listing và 25 key
+// đầu của Detail: sku_attributes qua jsjson.Normalize, decimal ⇒ chuỗi qua
+// chuoiDecimal, category_path nil ⇒ [] (không null). Lỗi không mang tiền tố
+// route: bên gọi tự bọc (Detail bọc "product detail: ").
+func tuViewDTO(v productview.View) (ViewDTO, error) {
 	skuAttributes, err := jsjson.Normalize(v.SkuAttributes)
 	if err != nil {
-		return nil, fmt.Errorf("product detail: sku_attributes của view %s: %w", v.ID, err)
+		return ViewDTO{}, fmt.Errorf("sku_attributes của view %s: %w", v.ID, err)
 	}
 	path := v.CategoryPath
 	if path == nil {
 		path = []uuid.UUID{}
 	}
-	return &Detail{
+	return ViewDTO{
 		ID: v.ID, Name: v.Name, Status: v.Status, Deleted: v.Deleted,
 		ShopID: v.ShopID, ShopName: v.ShopName, CategoryID: v.CategoryID,
 		MinPrice: chuoiDecimal(v.MinPrice), MaxPrice: chuoiDecimal(v.MaxPrice),
@@ -199,7 +203,6 @@ func tuView(v productview.View) (*Detail, error) {
 		Slug: v.Slug, Description: v.Description, ThumbnailURL: v.ThumbnailURL, SoldCount: v.SoldCount,
 		SkuAttributes: skuAttributes, CategoryPath: path,
 		CreatedAt: httpx.NewTime(v.CreatedAt), UpdatedAt: httpx.NewTime(v.UpdatedAt), ViewedAt: httpx.NewTime(v.ViewedAt),
-		Attributes: []Attribute{}, Skus: []Sku{},
 	}, nil
 }
 

@@ -47,10 +47,12 @@ func goiDetail(svc detailService, idOrSlug string) (*httptest.ResponseRecorder, 
 func TestHandlerDetail_200Envelope(t *testing.T) {
 	t0 := httpx.NewTime(time.Date(2026, 9, 19, 9, 0, 0, 0, time.UTC))
 	d := &Detail{
-		ID: uuid.MustParse("5b1b0000-0000-7000-8000-000000000204"), Name: "A&B", Status: 1,
-		ShopID: uuid.MustParse("5b1b0000-0000-7000-8000-000000000104"), ShopName: "Seed Store",
-		SkuAttributes: []byte(`{"10":["<x>"]}`), CategoryPath: []uuid.UUID{},
-		CreatedAt: t0, UpdatedAt: t0, ViewedAt: t0,
+		ViewDTO: ViewDTO{
+			ID: uuid.MustParse("5b1b0000-0000-7000-8000-000000000204"), Name: "A&B", Status: 1,
+			ShopID: uuid.MustParse("5b1b0000-0000-7000-8000-000000000104"), ShopName: "Seed Store",
+			SkuAttributes: []byte(`{"10":["<x>"]}`), CategoryPath: []uuid.UUID{},
+			CreatedAt: t0, UpdatedAt: t0, ViewedAt: t0,
+		},
 		Attributes: []Attribute{}, Skus: []Sku{},
 	}
 	var nhan string

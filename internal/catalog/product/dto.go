@@ -9,11 +9,11 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
 
-// Detail là data của GET /api/v1/products/{idOrSlug} (spec SP1 §11.B): handler
-// của Nest trả `{...view, attributes, skus}` (product.controller.ts:109-113),
-// nên có ĐÚNG 27 key: 25 key của view theo thứ tự model Prisma
-// (product-view.prisma; KS1b mảng detail §3.2, đã probe Object.keys), rồi
-// attributes, skus. Không thêm key nào khác (không có starDistribution).
+// ViewDTO là 25 key của một dòng catalog.product_view, theo ĐÚNG thứ tự model
+// Prisma (product-view.prisma; KS1b mảng detail §3.2, đã probe Object.keys):
+// item của GET /api/v1/products (listing, spec SP1 §12.B; KS1c mảng listing
+// §3, probe HTTP) và 25 key đầu của Detail. Một struct cho cả hai route, để
+// item listing và detail không lệch nhau được.
 //
 //   - KHÔNG field nào omitempty: Prisma trả null cho cột NULL, key vẫn có mặt.
 //   - Decimal (minPrice, maxPrice, avgRating, flashSalePrice): Prisma.Decimal
@@ -23,10 +23,10 @@ import (
 //     biến toàn cục decimal.MarshalJSONWithoutQuotes.
 //   - SkuAttributes: jsonb đã qua jsjson.Normalize (thứ tự key và số như
 //     JSON.parse/JSON.stringify); cột NULL ⇒ null.
-//   - CategoryPath, Attributes, Skus: luôn non-nil ⇒ [] chứ không null.
+//   - CategoryPath: luôn non-nil ⇒ [] chứ không null.
 //   - Thời gian: httpx.Time — TIMESTAMP(3) hiểu là UTC, in
 //     "YYYY-MM-DDTHH:mm:ss.SSSZ" như Date.toISOString().
-type Detail struct {
+type ViewDTO struct {
 	ID             uuid.UUID       `json:"id"`
 	Name           string          `json:"name"`
 	Status         int32           `json:"status"`
@@ -52,8 +52,20 @@ type Detail struct {
 	CreatedAt      httpx.Time      `json:"createdAt"`
 	UpdatedAt      httpx.Time      `json:"updatedAt"`
 	ViewedAt       httpx.Time      `json:"viewedAt"`
-	Attributes     []Attribute     `json:"attributes"`
-	Skus           []Sku           `json:"skus"`
+}
+
+// Detail là data của GET /api/v1/products/{idOrSlug} (spec SP1 §11.B): handler
+// của Nest trả `{...view, attributes, skus}` (product.controller.ts:109-113),
+// nên có ĐÚNG 27 key: 25 key của ViewDTO, rồi attributes, skus. Không thêm key
+// nào khác (không có starDistribution).
+//
+// ViewDTO nhúng KHÔNG tag: encoding/json trải field của struct nhúng tại chỗ,
+// theo thứ tự khai báo, nên byte của detail như trước khi tách ViewDTO.
+// Attributes, Skus luôn non-nil ⇒ [] chứ không null.
+type Detail struct {
+	ViewDTO
+	Attributes []Attribute `json:"attributes"`
+	Skus       []Sku       `json:"skus"`
 }
 
 // Attribute là một phần tử của attributes: 4 cột của model ProductAttribute
