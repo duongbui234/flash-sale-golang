@@ -158,6 +158,7 @@ func buildMux(d routerDeps) *chi.Mux {
 
 		// Module domain: mỗi context một wire_<ctx>.go, nhận chung bộ guard.
 		mountCatalog(r, d, g)
+		mountSearch(r, d, g)
 	})
 	return r
 }

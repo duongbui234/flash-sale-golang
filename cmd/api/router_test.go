@@ -76,6 +76,8 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/products/{productId}/images":  "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
 	"GET /api/v1/categories/{id}/descendants":  "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
 	"GET /api/v1/products/{productId}/reviews": "modules/review/controllers/review.controller.ts:114-127 @Controller({ path: 'products' }) @Get(':productId/reviews') @Public() listByProduct()",
+
+	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -1282,6 +1284,87 @@ func TestRouter_ProductList_KhopRouteVaParam(t *testing.T) {
 				t.Errorf("Limiter đã chạy trước khi request bị từ chối:\n%s", log.String())
 			}
 		})
+	}
+}
+
+// Route search/suggest trên router THẬT, không hạ tầng (spec SP1 §13.A
+// "Luồng", "HEAD, / cuối, biến thể"; KS1d Sg §1, §2 — status và msg đã probe
+// trên Nest :8100). Thứ tự của Nest: decode segment (400) → khớp route (404) →
+// RateLimit và TokenBucket của @Public() (theo IP) → ValidationPipe (400) →
+// service.
+//   - "/search/suggest" (4 segment) không va "/search" (3, lát 1d.2); "/"
+//     cuối cùng route; "/Search/Suggest" không khớp route Go (qua proxy về
+//     Nest theo rule `*`, ID-003); "//" ⇒ 404 như Nest.
+//   - Route @Public() cấp lớp: không token hay Bearer rác đều không 401.
+//   - testDeps không có Redis: Limiter và TokenBucket cho qua, không header
+//     X-RateLimit-*; ES nil, nên chỉ ca 400 (không tới service) được gọi.
+func TestRouter_SearchSuggest_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/search/suggest":   "/api/v1/search/suggest",
+		"/api/v1/search":           "",
+		"/api/v1/search/popular":   "",
+		"/api/v1/Search/Suggest":   "",
+		"/api/v1/search/suggest/x": "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	const matches = `q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression`
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		method, path, auth string
+		code               int
+		msg                string
+	}{
+		{http.MethodGet, "/api/v1/search/suggest", "", http.StatusBadRequest, matches},
+		{http.MethodGet, "/api/v1/search/suggest/", "", http.StatusBadRequest, matches},
+		{http.MethodGet, "/api/v1/search/suggest?q=a", "", http.StatusBadRequest, "q must be longer than or equal to 2 characters"},
+		{http.MethodGet, "/api/v1/search/suggest/?q=a", "Bearer rac", http.StatusBadRequest, "q must be longer than or equal to 2 characters"},
+		{http.MethodGet, "/api/v1/search/suggest?q=ab&limit=5", "Bearer rac.rac.rac", http.StatusBadRequest, "property limit should not exist"},
+		{http.MethodGet, "/api/v1/search/suggest?q=die%CC%82%CC%A3n", "", http.StatusBadRequest, matches},
+		{http.MethodGet, "/api/v1/search/suggest?q=" + strings.Repeat("%F0%9D%90%80", 51), "", http.StatusBadRequest, "q must be shorter than or equal to 50 characters"},
+		{http.MethodGet, "/api/v1/search/%FF?q=ab", "", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{http.MethodGet, "/api/v1/search/suggest//", "", http.StatusNotFound, "Cannot GET /api/v1/search/suggest//"},
+		{http.MethodGet, "/api/v1/search//suggest?q=ab", "", http.StatusNotFound, "Cannot GET /api/v1/search//suggest?q=ab"},
+		{http.MethodGet, "/api/v1/Search/Suggest?q=ab", "", http.StatusNotFound, "Cannot GET /api/v1/Search/Suggest?q=ab"},
+		{http.MethodPost, "/api/v1/search/suggest?q=ab", "", http.StatusNotFound, "Cannot POST /api/v1/search/suggest?q=ab"},
+	} {
+		t.Run(tc.method+" "+tc.path+" "+tc.auth, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
+			}
+			if v := rec.Header().Get("X-RateLimit-Limit"); v != "" {
+				t.Errorf("X-RateLimit-Limit = %q khi không có Redis", v)
+			}
+		})
+	}
+
+	// HEAD chạy handler GET: 400 thân rỗng qua server thật (net/http bỏ thân
+	// của HEAD như Node).
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	req, err := http.NewRequest(http.MethodHead, srv.URL+"/api/v1/search/suggest?q=a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || len(body) != 0 || resp.Header.Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Errorf("HEAD ?q=a = %d, thân %q, Content-Type %q; muốn 400 thân rỗng, JSON", resp.StatusCode, body, resp.Header.Get("Content-Type"))
 	}
 }
 

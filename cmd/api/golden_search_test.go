@@ -8,11 +8,11 @@
 //     gzip, kiểm `POST /products/_search` không query, so body Go gửi với body
 //     Nest đã ghi BẰNG JSON (thứ tự mảng có nghĩa — filter, sort, functions —,
 //     thứ tự key thì không, số so theo giá trị), trả response đã ghi kèm
-//     `X-Elastic-Product: Elasticsearch`, và đếm lượt gọi: đúng 1, hoặc 3 khi
-//     status đã ghi là 502/503/504 (MaxRetries mặc định 2, §13.2) — golden
-//     5xx thì không quá số đó (nhánh chạy song song lỗi trước, như v1 là
-//     `null`, làm route trả 500 khi lượt ES chưa tới). Lệch thì golden đỏ kèm
-//     diff.
+//     `X-Elastic-Product: Elasticsearch`, và đếm lượt gọi: đúng 1, hoặc
+//     1 + ELASTICSEARCH_MAX_RETRIES khi status đã ghi là 502/503/504 (§13.2;
+//     mặc định 2 ⇒ 3 lượt) — golden 5xx thì không quá số đó (nhánh chạy song
+//     song lỗi trước, như v1 là `null`, có thể làm route trả 500 khi lượt ES
+//     chưa tới). Lệch thì golden đỏ kèm diff.
 //   - `es: chet`, hoặc golden search không khai `es`: client ES trỏ vào cổng
 //     đóng cố định diaChiESChet — route gọi ES thì nhận lỗi kết nối như Nest ở
 //     app offline, và golden 400 mà Go lỡ gọi ES thì đỏ.
@@ -76,25 +76,27 @@ type esGia struct {
 	// itLuotDuoc: golden có status 5xx — số lượt được phép ÍT hơn
 	// soLuotESMuon (route trả lỗi trước khi lượt ES tới), không được nhiều hơn.
 	itLuotDuoc bool
+	// thuLai: ELASTICSEARCH_MAX_RETRIES của client ES mà route dùng.
+	thuLai int
 
 	mu   sync.Mutex
 	luot int
 	loi  []string
 }
 
-// moESGia dựng ES giả cho v. Bên gọi phải dong(); taoESGia làm việc đó và báo
-// viPham khi test xong.
-func moESGia(v golden.VCR, itLuotDuoc bool) *esGia {
-	e := &esGia{vcr: v, itLuotDuoc: itLuotDuoc}
+// moESGia dựng ES giả cho v, phục vụ client ES có thuLai lượt thử lại. Bên
+// gọi phải dong(); taoESGia làm việc đó và báo viPham khi test xong.
+func moESGia(v golden.VCR, itLuotDuoc bool, thuLai int) *esGia {
+	e := &esGia{vcr: v, itLuotDuoc: itLuotDuoc, thuLai: thuLai}
 	e.srv = httptest.NewServer(http.HandlerFunc(e.phucVu))
 	return e
 }
 
 // taoESGia: moESGia, đóng và báo mọi vi phạm (t.Error) khi test xong — không
 // thể quên bước kiểm.
-func taoESGia(t *testing.T, v golden.VCR, itLuotDuoc bool) *esGia {
+func taoESGia(t *testing.T, v golden.VCR, itLuotDuoc bool, thuLai int) *esGia {
 	t.Helper()
-	e := moESGia(v, itLuotDuoc)
+	e := moESGia(v, itLuotDuoc, thuLai)
 	t.Cleanup(func() {
 		e.dong()
 		for _, l := range e.viPham() {
@@ -165,7 +167,7 @@ func (e *esGia) viPham() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := slices.Clone(e.loi)
-	muon := soLuotESMuon(e.vcr.Response.Status)
+	muon := soLuotESMuon(e.vcr.Response.Status, e.thuLai)
 	if e.luot > muon || (e.luot < muon && !e.itLuotDuoc) {
 		out = append(out, fmt.Sprintf("ES giả nhận %d lượt, muốn %d (response đã ghi có status %d)",
 			e.luot, muon, e.vcr.Response.Status))
@@ -174,12 +176,13 @@ func (e *esGia) viPham() []string {
 }
 
 // soLuotESMuon: số lượt client ES của Go gửi cho một response có status này
-// (spec SP1 §13.2): 502/503/504 được thử lại MaxRetries = 2 lần (mặc định của
-// ELASTICSEARCH_MAX_RETRIES), mọi status khác chỉ một lượt.
-func soLuotESMuon(status int) int {
+// (spec SP1 §13.2): 502/503/504 được thử lại thuLai lần (ELASTICSEARCH_MAX_RETRIES
+// của config; 0 hay âm ⇒ es.New tắt thử lại), mọi status khác chỉ một lượt.
+// App Nest offline đọc cùng biến env nên golden chụp và replay cùng số lượt.
+func soLuotESMuon(status, thuLai int) int {
 	switch status {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return 3
+		return 1 + max(0, thuLai)
 	}
 	return 1
 }
@@ -404,7 +407,7 @@ func chuanBiGoldenSearch(t *testing.T, d routerDeps, rec golden.Record, docVCR f
 		if err != nil {
 			t.Fatal(err)
 		}
-		url = taoESGia(t, v, rec.Status >= 500).URL()
+		url = taoESGia(t, v, rec.Status >= 500, d.Cfg.ElasticsearchMaxRetries).URL()
 	}
 	d.ES = clientESToi(t, d.Cfg, url)
 	return d
