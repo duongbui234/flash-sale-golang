@@ -75,6 +75,34 @@
 # nextCursor null (trang cuối) hoặc không phải base64url ⇒ exit 1, mục đó và
 # các mục sau không được chụp.
 #
+# Mục search (spec SP1 §13.2 "Golden VCR và app Nest offline", S34, S40), ba
+# trường mới (luật ở kiem_truong_search, cùng luật với test/golden):
+#   - `es: vcr` — route gọi Elasticsearch; CI không có ES nên golden đi kèm
+#     test/golden/es/<id>.json = {path, request: {index, body}, response:
+#     {status, body}}. Cùng lượt chụp: (1) scripts/probe/p-search-es-body.mjs
+#     cho body ES nguyên văn Nest sẽ gửi và key cache Nest đọc; (2) POST body đó
+#     lên <index>/_search của ES_URL (ES dev, CHỈ ĐỌC), bỏ `took`; (3) key cache
+#     của Nest còn (EXISTS, CHỈ ĐỌC) thì chờ nó hết hạn, để Nest thật sự gọi
+#     ES; (4) chụp HTTP; (5) POST lại, response phải trùng (2) — index đứng yên
+#     — không thì dừng, không ghi gì.
+#   - `redis: {search:popular:v1:top20: <giá trị>}` — trạng thái key popular v1.
+#     Mục Nest sống của suggest/popular: script GET v1 (CHỈ ĐỌC) ngay trước và
+#     sau request; hai lần phải như nhau (vắng, "" và "[]" coi như nhau: Nest
+#     GET /popular SET lại "[]" khi v1 vắng), không thì dừng. Giá trị trước
+#     request được ghi vào `redis` của golden (vắng thì không ghi); mục khai
+#     `redis` thì giá trị thật phải trùng.
+#   - `probe: search-offline` — response chụp từ app Nest offline
+#     (scripts/probe/p-search-offline.mjs), không từ Nest sống; `es: chet`
+#     (cổng ES đóng) chỉ đi cùng probe. Mục probe chụp SAU mọi mục khác của
+#     lượt, sau MỘT lần `--kiem` (độ trung thực so với golden sống của cùng
+#     route); golden ghi thêm "nguon": "probe:p-search-offline".
+# Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
+# REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi
+# http://localhost:9200). LENH_ES_BODY, LENH_OFFLINE thay lệnh chạy hai probe
+# (test/integration/capture_golden_search_test.go dùng bản giả);
+# CHO_CACHE_NEST_TOI_DA (giây, mặc định 310) là mức chờ tối đa cho một key
+# cache của Nest.
+#
 # Chạy: NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
 # Chỉ một nhóm mục (id bắt đầu bằng tiền tố):
 #   CHI_MUC=categories-tree NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
@@ -100,7 +128,9 @@ import json
 import os
 import re
 import secrets
+import shlex
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -149,6 +179,21 @@ etags = {}
 next_cursors = {}
 CHO_CURSOR = '{cursor}'
 MAU_CURSOR = re.compile(r'^[A-Za-z0-9_-]+$')
+
+# Mục search (spec SP1 §13.2). Cùng giá trị với ESVCR/ESChet,
+# ProbeSearchOffline và KhoaRedisDuocKhai của test/golden/golden.go
+# (TestHangSearch_KhopCaptureGoldenSh so văn bản ba dòng này).
+ES_HOP_LE = ('vcr', 'chet')
+PROBE_HOP_LE = ('search-offline',)
+KHOA_V1 = 'search:popular:v1:top20'
+ES_DIR = golden_dir / 'es'
+# Route đọc key popular v1 (S33): suggest và popular. So đúng chữ, như router
+# Go (golden.laPathSearch); biến thể viết hoa rơi về Nest (ID-003).
+MAU_PATH_V1 = re.compile(r'^/api/v1/search/(suggest|popular)(?![A-Za-z0-9_-])')
+ES_URL = os.environ.get('ES_URL') or os.environ.get('ELASTICSEARCH_NODE') or 'http://localhost:9200'
+LENH_ES_BODY = shlex.split(os.environ.get('LENH_ES_BODY') or 'node scripts/probe/p-search-es-body.mjs')
+LENH_OFFLINE = shlex.split(os.environ.get('LENH_OFFLINE') or 'node scripts/probe/p-search-offline.mjs')
+CHO_CACHE_NEST_TOI_DA = float(os.environ.get('CHO_CACHE_NEST_TOI_DA') or '310')
 
 # Header đổi theo từng request, HOẶC là chi tiết tầng transport không do
 # tầng ứng dụng quyết định — ghi lại NHƯNG đánh dấu bỏ qua khi so sánh với
@@ -281,11 +326,50 @@ GOLDEN_USER_EMAIL_MAC_DINH = 'user_049900@flashsale.com'
 MAU_JWT = re.compile(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}')
 
 
+def kiem_truong_search(r):
+    """Luật của `es`, `redis`, `probe` (spec SP1 §13.2) — cùng luật với
+    kiemTruongSearch của test/golden/golden.go, thêm một luật của riêng lượt
+    chụp: mục probe phải thuộc route mà `--kiem` của app offline kiểm được."""
+    es, probe, redis = r.get('es'), r.get('probe'), r.get('redis')
+    if es and es not in ES_HOP_LE:
+        loi(f"{r['id']}: es {es!r} không hợp lệ (muốn một trong {ES_HOP_LE})")
+        sys.exit(2)
+    if probe and probe not in PROBE_HOP_LE:
+        loi(f"{r['id']}: probe {probe!r} không hợp lệ (muốn một trong {PROBE_HOP_LE})")
+        sys.exit(2)
+    if es == 'chet' and not probe:
+        loi(f"{r['id']}: es 'chet' chỉ đi cùng probe — không làm sập ES dùng chung để chụp Nest sống")
+        sys.exit(2)
+    if es and r.get('special'):
+        loi(f"{r['id']}: es {es!r} không được kèm special")
+        sys.exit(2)
+    if probe:
+        for ten in ('special', 'auth', 'etagFrom', 'cursorFrom'):
+            if r.get(ten):
+                loi(f"{r['id']}: probe {probe!r} không được kèm {ten}")
+                sys.exit(2)
+        if not MAU_PATH_V1.match(r['path']):
+            loi(f"{r['id']}: probe {probe!r} chỉ chụp được route suggest và popular (path {r['path']!r})")
+            sys.exit(2)
+    if redis is not None:
+        if not isinstance(redis, dict) or not redis:
+            loi(f"{r['id']}: redis phải là map khác rỗng {{key: giá trị}}")
+            sys.exit(2)
+        for k, v in redis.items():
+            if k != KHOA_V1:
+                loi(f"{r['id']}: redis: key {k!r} không được khai — chỉ nhận {KHOA_V1!r}")
+                sys.exit(2)
+            if not isinstance(v, str):
+                loi(f"{r['id']}: redis: giá trị của {k!r} phải là chuỗi (nguyên văn giá trị Redis)")
+                sys.exit(2)
+
+
 def kiem_muc(r):
     if MAU_JWT.search(json.dumps(r, ensure_ascii=False, sort_keys=True, default=str)):
         loi(f"{r['id']}: mục chứa chuỗi dạng JWT — token thật không được vào git "
             '(mục cần token thì khai `auth: golden`)')
         sys.exit(2)
+    kiem_truong_search(r)
     hdr_authz = [v for k, v in (r.get('headers') or {}).items() if k.lower() == 'authorization']
     auth = r.get('auth')
     # `auth: ''` xử như KHÔNG khai — cùng luật kiemAuth của Go (Auth ∈ {"",
@@ -385,7 +469,10 @@ def guard_against_rate_limit(req_id, status, body_text):
         sys.exit(1)
 
 
-def write_record(req_id, request_meta, status, raw_headers, body_text):
+def write_record(req_id, request_meta, status, raw_headers, body_text, vcr=None, nguon=None):
+    """Ghi golden; vcr (mục `es: vcr`) ghi cùng bước vào es/<id>.json, mục
+    không có vcr thì bỏ es/<id>.json cũ (chot_vcr); nguon (mục probe) thành
+    trường "nguon" của golden."""
     headers = fold_headers(raw_headers)
     try:
         parsed_body = json.loads(body_text)
@@ -400,6 +487,8 @@ def write_record(req_id, request_meta, status, raw_headers, body_text):
         'body': parsed_body,
         'bodyRaw': None if parsed_body is not None else body_text,
     }
+    if nguon:
+        rec['nguon'] = nguon
     text = json.dumps(rec, indent=2, ensure_ascii=False, sort_keys=True) + '\n'
     # Lưới cuối chống rò token (spec SP1 §11.6): header Authorization chỉ gắn
     # lúc gửi nên không nằm trong request_meta; còn lại là response tự vọng
@@ -407,16 +496,34 @@ def write_record(req_id, request_meta, status, raw_headers, body_text):
     if any(v in text for v in CAM_GHI):
         loi(f'{req_id}: golden sắp ghi có chứa token/cookie của phiên — KHÔNG ghi')
         sys.exit(1)
-    # Golden và ánh xạ fixture của nó ghi như MỘT bước: chặn SIGTERM/SIGHUP/
-    # SIGINT trong lúc ghi (tín hiệu tới giữa chừng được giao ngay sau đó), để
-    # không bao giờ có golden mới đi với ánh xạ fixture cũ, hay ngược lại.
+    # Golden, ánh xạ fixture và VCR của nó ghi như MỘT bước: chặn SIGTERM/
+    # SIGHUP/SIGINT trong lúc ghi (tín hiệu tới giữa chừng được giao ngay sau
+    # đó), để không bao giờ có golden mới đi với ánh xạ fixture hay VCR cũ, hay
+    # ngược lại.
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGHUP, signal.SIGINT})
     try:
         (out_dir / f'{req_id}.json').write_text(text, encoding='utf-8')
         ten = chot_fixture(req_id)
+        chot_vcr(req_id, vcr)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-    print(f"{req_id:28s} -> {status}" + (f'  fixture {ten}' if ten else ''))
+    print(f"{req_id:28s} -> {status}" + (f'  fixture {ten}' if ten else '')
+          + (f'  es/{req_id}.json' if vcr else '') + (f'  ({nguon})' if nguon else ''))
+
+
+def chot_vcr(req_id, vcr):
+    """VCR của mục vừa ghi golden (spec SP1 §13.2): ghi es/<id>.json (thay nguyên
+    khối), hoặc — mục không phải `es: vcr` — xoá file cũ nếu có, để thư mục es/
+    không có file mồ côi (golden.KiemThuMucES)."""
+    dich = ES_DIR / f'{req_id}.json'
+    if vcr is None:
+        if dich.exists():
+            dich.unlink()
+        return
+    ES_DIR.mkdir(parents=True, exist_ok=True)
+    tam = ES_DIR / f'.{req_id}.json.tam'
+    tam.write_text(json.dumps(vcr, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    os.replace(tam, dich)
 
 
 def doc_chi_muc():
@@ -495,7 +602,9 @@ def dump_fixture(r):
     return hashlib.sha256(raw).hexdigest()[:12] + '.sql', raw
 
 
-def capture_plain(r):
+def chuan_bi_muc(r):
+    """etagFrom, cursorFrom: trả (mục sẽ ghi vào golden — header và path THẬT —,
+    header gửi đi)."""
     headers = dict(r.get('headers') or {})
     src = r.get('etagFrom')
     if src:
@@ -520,6 +629,12 @@ def capture_plain(r):
             sys.exit(1)
         # Ghi path THẬT vào request của golden: replay chỉ cần đọc path.
         r = {**r, 'path': r['path'].replace(CHO_CURSOR, cur, 1)}
+    return r, headers
+
+
+def goi_nest(r, headers):
+    """Gửi mục r (đã qua chuan_bi_muc) tới NestJS; trả (status, raw_headers,
+    body_text) và ghi ETag, nextCursor của mục cho các mục sau."""
     # Mục `auth`: Authorization CHỈ nằm trong header gửi đi (gui), không bao giờ
     # trong r — thứ được ghi vào golden. Golden giữ `auth`, replay tự ký token.
     gui = dict(headers)
@@ -542,7 +657,225 @@ def capture_plain(r):
         etags[r['id']] = etag
     data = doc_data(body_text)
     next_cursors[r['id']] = data.get('nextCursor') if isinstance(data, dict) else None
-    write_record(r['id'], r, status, raw_headers, body_text)
+    return status, raw_headers, body_text
+
+
+def capture_plain(r):
+    r, headers = chuan_bi_muc(r)
+    write_record(r['id'], r, *goi_nest(r, headers))
+
+
+# ── Mục search (spec SP1 §13.2) ──────────────────────────────────────────────
+
+class RedisChiDoc:
+    """Client RESP tối giản, CHỈ ĐỌC, cho Redis dev dùng chung với NestJS: chỉ
+    gửi được GET, EXISTS, PTTL (và AUTH, SELECT lúc nối). Nối lười ở lần đọc
+    đầu — lượt chụp không có mục search không bao giờ nối Redis."""
+    DUOC_GUI = ('AUTH', 'SELECT', 'GET', 'EXISTS', 'PTTL')
+
+    def __init__(self):
+        self.sock = None
+        self.buf = b''
+
+    def _gui(self, *lenh):
+        if lenh[0] not in self.DUOC_GUI:
+            raise RuntimeError(f'RedisChiDoc không gửi lệnh {lenh[0]}')
+        goi = b'*%d\r\n' % len(lenh)
+        for a in lenh:
+            b = str(a).encode('utf-8')
+            goi += b'$%d\r\n%s\r\n' % (len(b), b)
+        self.sock.sendall(goi)
+        return self._doc()
+
+    def _dong(self):
+        while b'\r\n' not in self.buf:
+            c = self.sock.recv(65536)
+            if not c:
+                raise ConnectionError('Redis đóng kết nối')
+            self.buf += c
+        d, self.buf = self.buf.split(b'\r\n', 1)
+        return d
+
+    def _doc(self):
+        d = self._dong()
+        loai, than = d[:1], d[1:]
+        if loai == b'+':
+            return than.decode()
+        if loai == b'-':
+            raise RuntimeError('Redis: ' + than.decode(errors='replace'))
+        if loai == b':':
+            return int(than)
+        if loai == b'$':
+            n = int(than)
+            if n < 0:
+                return None
+            while len(self.buf) < n + 2:
+                c = self.sock.recv(65536)
+                if not c:
+                    raise ConnectionError('Redis đóng kết nối')
+                self.buf += c
+            v, self.buf = self.buf[:n], self.buf[n + 2:]
+            return v.decode('utf-8')
+        raise RuntimeError(f'Redis trả loại {loai!r} không đọc được')
+
+    def lenh(self, *lenh):
+        if self.sock is None:
+            host = os.environ.get('REDIS_HOST') or 'localhost'
+            port = int(os.environ.get('REDIS_PORT') or '6379')
+            self.sock = socket.create_connection((host, port), timeout=10)
+            if os.environ.get('REDIS_PASSWORD'):
+                self._gui('AUTH', os.environ['REDIS_PASSWORD'])
+            db = int(os.environ.get('REDIS_DB') or '0')
+            if db:
+                self._gui('SELECT', db)
+        return self._gui(*lenh)
+
+
+redis_doc = RedisChiDoc()
+
+
+def chay_es_body(r, path):
+    """Bước 1 của §13.2: body ES nguyên văn Nest gửi cho path, và key cache mà
+    Nest đọc (p-search-es-body.mjs, dist THẬT, ES giả)."""
+    kq = subprocess.run([*LENH_ES_BODY, path], capture_output=True, text=True)
+    if kq.returncode != 0:
+        loi(f"{r['id']}: {shlex.join(LENH_ES_BODY)} exit {kq.returncode}: {kq.stderr.strip()}")
+        sys.exit(1)
+    eb = json.loads(kq.stdout.strip().splitlines()[-1])
+    if eb.get('status') != 200:
+        loi(f"{r['id']}: es: vcr nhưng Nest không gọi ES cho path này ({eb.get('status')} {eb.get('msg')}) — "
+            'bỏ `es` khỏi mục (golden search không khai es vẫn được replay, với ES chết)')
+        sys.exit(1)
+    return eb
+
+
+def es_search(r, eb):
+    """POST body Nest gửi lên <index>/_search của ES_URL — lệnh đọc; bỏ `took`
+    (thời gian, đổi mỗi lần). Trả (status, body JSON)."""
+    if not re.fullmatch(r'[a-z0-9_.-]+', eb['index']):
+        loi(f"{r['id']}: index ES lạ {eb['index']!r}")
+        sys.exit(1)
+    u = urllib.parse.urlsplit(ES_URL)
+    conn = http.client.HTTPConnection(u.hostname, u.port or 9200, timeout=30)
+    try:
+        conn.request('POST', f"/{eb['index']}/_search", body=eb['bodyRaw'].encode('utf-8'),
+                     headers={'Content-Type': 'application/json'})
+        resp = conn.getresponse()
+        text = resp.read().decode('utf-8')
+    finally:
+        conn.close()
+    v = json.loads(text)
+    if isinstance(v, dict):
+        v.pop('took', None)
+    return resp.status, v
+
+
+def cho_cache_nest(r, keys):
+    """Bước 3 của §13.2: key cache của Nest còn thì Nest trả từ cache, không gọi
+    ES — chờ nó hết hạn (EXISTS, PTTL: chỉ đọc)."""
+    for k in keys:
+        while redis_doc.lenh('EXISTS', k):
+            pttl = redis_doc.lenh('PTTL', k)
+            if pttl == -1 or pttl > CHO_CACHE_NEST_TOI_DA * 1000:
+                loi(f"{r['id']}: key cache Nest {k!r} còn {pttl} ms (-1 = không hạn) — quá mức chờ "
+                    f'{CHO_CACHE_NEST_TOI_DA:g} s; KHÔNG chụp')
+                sys.exit(1)
+            if pttl > 0:
+                print(f"{r['id']}: chờ {pttl / 1000:.1f} s cho key cache Nest {k!r} hết hạn", flush=True)
+                time.sleep(pttl / 1000 + 0.2)
+
+
+def rong_v1(v):
+    """v1 vắng, "" hay "[]": Nest xử như nhau (getCachedPopular trả [];
+    GET /popular làm mới rồi SET lại "[]" khi cửa sổ không có dòng)."""
+    return v in (None, '', '[]')
+
+
+def kiem_khai_v1(r, truoc):
+    """Mục khai `redis`: giá trị v1 thật ngay trước request phải trùng — không
+    thì dừng trước khi gọi Nest."""
+    khai = r.get('redis')
+    if khai is not None and khai.get(KHOA_V1) != truoc:
+        loi(f"{r['id']}: requests.yaml khai {KHOA_V1} = {khai.get(KHOA_V1)!r} nhưng Redis dev đang là {truoc!r} — KHÔNG chụp")
+        sys.exit(1)
+
+
+def ghi_v1(r, truoc, sau):
+    """Trạng thái v1 quanh request của mục Nest sống (spec SP1 §13.2): phải đứng
+    yên; trả mục sẽ ghi vào golden với `redis` = giá trị trước request (vắng thì
+    bỏ trường)."""
+    if truoc != sau and not (rong_v1(truoc) and rong_v1(sau)):
+        loi(f"{r['id']}: {KHOA_V1} đổi trong lúc chụp ({truoc!r} → {sau!r}) — KHÔNG chụp; chờ v1 đứng yên")
+        sys.exit(1)
+    r = {k: v for k, v in r.items() if k != 'redis'}
+    if truoc is not None:
+        r['redis'] = {KHOA_V1: truoc}
+    return r
+
+
+def vcr_cua(path, eb, es_kq):
+    return {'path': path, 'request': {'index': eb['index'], 'body': eb['body']},
+            'response': {'status': es_kq[0], 'body': es_kq[1]}}
+
+
+def chup_search_song(r):
+    """Mục search chụp từ Nest sống: `es: vcr` (VCR, bước 1–6 của §13.2) và/hoặc
+    route đọc v1 (trạng thái v1 quanh request)."""
+    r, headers = chuan_bi_muc(r)
+    eb = es_1 = None
+    if r.get('es') == 'vcr':
+        eb = chay_es_body(r, r['path'])
+        es_1 = es_search(r, eb)
+        cho_cache_nest(r, eb['cacheKeys'])
+    doc_v1 = bool(MAU_PATH_V1.match(r['path']))
+    truoc = redis_doc.lenh('GET', KHOA_V1) if doc_v1 else None
+    if doc_v1:
+        kiem_khai_v1(r, truoc)
+    status, raw_headers, body_text = goi_nest(r, headers)
+    if doc_v1:
+        r = ghi_v1(r, truoc, redis_doc.lenh('GET', KHOA_V1))
+    vcr = None
+    if eb is not None:
+        es_2 = es_search(r, eb)
+        if es_2 != es_1:
+            loi(f"{r['id']}: ES trả khác nhau trước và sau khi chụp (index không đứng yên) — KHÔNG ghi")
+            sys.exit(1)
+        vcr = vcr_cua(r['path'], eb, es_1)
+    write_record(r['id'], r, status, raw_headers, body_text, vcr=vcr)
+
+
+def kiem_offline(cac_route):
+    """Độ trung thực của app Nest offline (spec SP1 §13.2), MỘT lần trước mục
+    probe đầu tiên: --kiem trên golden sống của các route đó trong GOLDEN_DIR."""
+    lenh = [*LENH_OFFLINE, '--kiem', '--route', ','.join(cac_route)]
+    kq = subprocess.run(lenh, capture_output=True, text=True, env={**os.environ, 'GOLDEN_DIR': str(golden_dir)})
+    print(kq.stdout, end='')
+    if kq.returncode != 0:
+        loi(f'{shlex.join(lenh)} exit {kq.returncode}: app offline chưa trung thực — KHÔNG ghi golden probe nào. '
+            f'{kq.stderr.strip()}')
+        sys.exit(1)
+
+
+def chup_probe(r):
+    """Mục `probe: search-offline`: response từ app Nest offline, với VCR vừa lấy
+    từ ES dev (`es: vcr`) hoặc ES chết (`es: chet`) và Redis giả nạp `redis`."""
+    eb = es_1 = vcr = None
+    if r.get('es') == 'vcr':
+        eb = chay_es_body(r, r['path'])
+        es_1 = es_search(r, eb)
+        vcr = vcr_cua(r['path'], eb, es_1)
+    with tempfile.TemporaryDirectory(prefix='capture-golden-') as tam:
+        f = Path(tam) / 'chup.json'
+        f.write_text(json.dumps({'muc': r, 'vcr': vcr}, ensure_ascii=False), encoding='utf-8')
+        kq = subprocess.run([*LENH_OFFLINE, '--chup', str(f)], capture_output=True, text=True)
+    if kq.returncode != 0:
+        loi(f"{r['id']}: {shlex.join(LENH_OFFLINE)} --chup exit {kq.returncode}: {kq.stderr.strip()}")
+        sys.exit(1)
+    out = json.loads(kq.stdout.strip().splitlines()[-1])
+    if eb is not None and es_search(r, eb) != es_1:
+        loi(f"{r['id']}: ES trả khác nhau trước và sau khi chụp (index không đứng yên) — KHÔNG ghi")
+        sys.exit(1)
+    write_record(r['id'], r, out['status'], out['headers'], out['body'], vcr=vcr, nguon='probe:p-' + r['probe'])
 
 
 def dang_nhap(email, mat_khau):
@@ -685,7 +1018,12 @@ try:
         phien_golden = dang_nhap(golden_email, golden_mat_khau)
         print(f'đã login {golden_email} cho các mục `auth` của lượt này')
 
-    for r in reqs:
+    # Mục probe (spec SP1 §13.2) chụp SAU mọi mục khác: `--kiem` so app offline
+    # với golden sống của cùng route, kể cả golden vừa chụp trong lượt này.
+    muc_probe = [r for r in reqs if r.get('probe')]
+    for r in [x for x in reqs if not x.get('probe')] + muc_probe:
+        if muc_probe and r is muc_probe[0]:
+            kiem_offline(sorted({MAU_PATH_V1.match(x['path']).group(1) for x in muc_probe}))
         # Nhịp nhẹ giữa các request — /auth/login bị throttle 2 tầng (xem
         # guard_against_rate_limit). Một lượt ĐẦY ĐỦ gọi /auth/login 5 lần (3
         # mục validation-*, 1 special, 1 login của các mục `auth`) = đúng
@@ -699,6 +1037,10 @@ try:
         special = r.get('special')
         if special:
             SPECIAL_CASES[special](r)
+        elif r.get('probe'):
+            chup_probe(r)
+        elif r.get('es') == 'vcr' or MAU_PATH_V1.match(r['path']):
+            chup_search_song(r)
         else:
             capture_plain(r)
         captured += 1
