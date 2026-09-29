@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -217,6 +218,18 @@ func TestDiaChiESChet_TuChoiNgay(t *testing.T) {
 		esc.Raw().Search.WithBody(strings.NewReader(bodyGoThu)))
 	if err == nil || !strings.Contains(err.Error(), "connection refused") || errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("client ES trỏ cổng chết: err = %v, muốn connection refused", err)
+	}
+}
+
+// Golden `es: chet` chỉ đúng khi app Nest offline (lúc chụp) và replay Go dùng
+// CÙNG một cổng chết: so văn bản hằng của scripts/probe/p-search-offline.mjs.
+func TestDiaChiESChet_KhopAppOffline(t *testing.T) {
+	raw, err := os.ReadFile("../../scripts/probe/p-search-offline.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if muon := "const DIA_CHI_ES_CHET = '" + diaChiESChet + "';"; !slices.Contains(strings.Split(string(raw), "\n"), muon) {
+		t.Errorf("scripts/probe/p-search-offline.mjs không có dòng %q — cổng ES chết hai bên đã lệch", muon)
 	}
 }
 
