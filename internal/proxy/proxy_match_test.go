@@ -7,14 +7,17 @@ import (
 	"time"
 )
 
-// diffCall là một lần proxy gọi Differ.Compare.
+// diffCall là một lần proxy gọi Differ: Compare, hoặc BoQuaSample
+// (boQuaSample = true, nest và goResp nil).
 type diffCall struct {
 	rule         Rule
 	req          *http.Request
 	nest, goResp *Captured
+	boQuaSample  bool
 }
 
-// fakeDiffer ghi lại mọi lời gọi Compare vào channel để test đọc ra.
+// fakeDiffer ghi lại mọi lời gọi Compare và BoQuaSample vào channel để test
+// đọc ra.
 type fakeDiffer struct{ calls chan diffCall }
 
 func newFakeDiffer() *fakeDiffer { return &fakeDiffer{calls: make(chan diffCall, 16)} }
@@ -23,14 +26,18 @@ func (f *fakeDiffer) Compare(rule Rule, req *http.Request, nest, goResp *Capture
 	f.calls <- diffCall{rule: rule, req: req, nest: nest, goResp: goResp}
 }
 
-// cho đợi một lời gọi Compare, tối đa 2s.
+func (f *fakeDiffer) BoQuaSample(rule Rule, req *http.Request) {
+	f.calls <- diffCall{rule: rule, req: req, boQuaSample: true}
+}
+
+// cho đợi một lời gọi Differ (Compare hay BoQuaSample), tối đa 2s.
 func (f *fakeDiffer) cho(t *testing.T) diffCall {
 	t.Helper()
 	select {
 	case c := <-f.calls:
 		return c
 	case <-time.After(2 * time.Second):
-		t.Fatal("Differ.Compare không được gọi trong 2s")
+		t.Fatal("Differ không được gọi (Compare hay BoQuaSample) trong 2s")
 		return diffCall{}
 	}
 }

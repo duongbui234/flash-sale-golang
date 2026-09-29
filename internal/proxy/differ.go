@@ -18,15 +18,16 @@ import (
 
 // Result là MỘT dòng của test/shadow/results.jsonl: kết quả so một cặp
 // response Nest/Go (spec §6.1). Differ ghi mọi cặp, kể cả cặp khớp, để báo
-// cáo (test/shadow/report) đếm được số cặp đã so theo từng rule.
+// cáo (test/shadow/report) đếm được số cặp đã so theo từng rule; request mà
+// trường sample không chọn cũng có một dòng, outcome skip_sample (§12.B).
 type Result struct {
 	TS            string   `json:"ts"`            // UTC, dạng 2006-01-02T15:04:05.000Z (lấy từ platform/clock)
 	Rule          string   `json:"rule"`          // mẫu rule routes.yaml đã khớp (Rule.Match)
 	Method        string   `json:"method"`        // method của request
 	URI           string   `json:"uri"`           // path + query như request gửi tới
 	CorrelationID string   `json:"correlationId"` // X-Correlation-ID dùng chung cho Nest và bản mirror (P3)
-	NestStatus    int      `json:"nestStatus"`    // status Nest trả (cũng là status client nhận)
-	GoStatus      int      `json:"goStatus"`      // status Go trả; 0 khi outcome là go_error hay skip_nest_error (không có response Go)
+	NestStatus    int      `json:"nestStatus"`    // status Nest trả (cũng là status client nhận); 0 khi outcome là skip_sample (proxy không chờ response)
+	GoStatus      int      `json:"goStatus"`      // status Go trả; 0 khi outcome là go_error, skip_nest_error hay skip_sample (không có response Go)
 	Outcome       string   `json:"outcome"`       // một trong các hằng Outcome* (spec §6.2)
 	Diffs         []string `json:"diffs"`         // các đường lệch; với go_error/skip_nest_error là thông điệp lỗi; luôn là mảng, không null
 }
@@ -44,6 +45,10 @@ const (
 	// response Nest để so nên proxy KHÔNG mirror; report không tính dòng này
 	// vào ngưỡng (spec §6.2, §6.3).
 	OutcomeSkipNestError = "skip_nest_error"
+	// OutcomeSkipSample: trường sample của rule không chọn request này (spec
+	// §12.B). Request đi như mode nest, không có bản mirror nên không có cặp
+	// để so; report hiện riêng, không tính vào ngưỡng.
+	OutcomeSkipSample = "skip_sample"
 )
 
 // tsLayout: mili giây và hậu tố "Z", cùng dạng Date.prototype.toISOString()
@@ -157,14 +162,35 @@ func (d *JSONDiffer) Compare(rule Rule, req *http.Request, nest, goResp *Capture
 		GoStatus:      goResp.Status,
 	}
 	res.Outcome, res.Diffs = d.phanLoai(rule.Spec, nest, goResp)
+	d.ghi(res)
+}
 
+// BoQuaSample cài Differ: ghi MỘT dòng outcome skip_sample cho request mà
+// trường sample của rule không chọn (spec §12.B). Proxy gọi hàm này trước khi
+// chuyển request cho Nest và không chờ response, nên nestStatus và goStatus là
+// 0. correlationId là header client gửi (có thể rỗng): nhánh này không sinh id,
+// như mode nest.
+func (d *JSONDiffer) BoQuaSample(rule Rule, req *http.Request) {
+	d.ghi(Result{
+		TS:            d.now().UTC().Format(tsLayout),
+		Rule:          rule.Match,
+		Method:        req.Method,
+		URI:           req.URL.RequestURI(),
+		CorrelationID: req.Header.Get(correlationHeader),
+		Outcome:       OutcomeSkipSample,
+		Diffs:         []string{},
+	})
+}
+
+// ghi viết một dòng Result (JSON Lines) ra out, dưới khoá.
+func (d *JSONDiffer) ghi(res Result) {
 	line, err := json.Marshal(res)
 	if err != nil {
 		// Không thể xảy ra với Result (chỉ string/int/[]string), nhưng nếu
 		// có thì ghi một dòng lỗi thay vì im lặng nuốt: báo cáo sẽ từ chối
 		// dòng này (không có outcome hợp lệ) và báo to.
 		line = []byte(fmt.Sprintf(`{"rule":%q,"method":%q,"uri":%q,"error":"marshal result: %s"}`,
-			rule.Match, req.Method, req.URL.RequestURI(), err))
+			res.Rule, res.Method, res.URI, err))
 	}
 
 	d.mu.Lock()

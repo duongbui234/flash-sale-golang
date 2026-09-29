@@ -55,6 +55,13 @@ func (v Variant) PathKey() string { return v.Path }
 type Scenario struct {
 	Name     string
 	Variants []Variant
+	// RPSToiDa: trần -rps của kịch bản; 0 là không trần. Run từ chối -rps lớn
+	// hơn (lỗi cấu hình) trước khi gửi request nào.
+	RPSToiDa int
+	// ChiNang: lịch chỉ gồm request nặng, thay Variants khi chạy với cờ
+	// -chi-nang (đo tải, spec SP1 §12.B); khi đó trần -rps là rpsToiDaChiNang
+	// (main.go) thay cho RPSToiDa. nil nếu kịch bản không có request nặng.
+	ChiNang []Variant
 }
 
 // docThan: kịch bản có biến thể nào đọc thân response không. Có thì Run in
@@ -101,8 +108,8 @@ var categoriesTreeScenario = Scenario{
 
 // catalog liệt kê các kịch bản TĨNH (không cần -data) có thể truyền qua
 // -route. Kịch bản đọc id nằm ở kichBanTheoIDs, kịch bản detail (cần login) ở
-// dungKichBanDetail, kịch bản reviews ở dungKichBanReviews; timKichBan tra cả
-// bốn.
+// dungKichBanDetail, kịch bản reviews ở dungKichBanReviews, kịch bản listing
+// (cần login) ở dungKichBanListing; timKichBan tra cả năm.
 var catalog = map[string]Scenario{
 	"categories-tree": categoriesTreeScenario,
 }
@@ -142,14 +149,15 @@ var chuKyBienThe = []string{
 const idRac = "khong-phai-uuid"
 
 // timKichBan trả kịch bản theo tên -route: kịch bản tĩnh (catalog) không cần
-// dữ liệu; kịch bản theo id (kichBanTheoIDs), kịch bản detail và kịch bản
-// reviews (scenarios_reviews.go) dựng từ d.
+// dữ liệu; kịch bản theo id (kichBanTheoIDs), kịch bản detail, kịch bản
+// reviews (scenarios_reviews.go) và kịch bản listing (scenarios_listing.go)
+// dựng từ d.
 func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 	if sc, ok := catalog[ten]; ok {
 		return sc, nil
 	}
 	kb, ok := kichBanTheoIDs[ten]
-	if !ok && ten != kichBanDetail && ten != kichBanReviews {
+	if !ok && ten != kichBanDetail && ten != kichBanReviews && ten != kichBanListing {
 		return Scenario{}, fmt.Errorf("không có kịch bản %q trong catalog (xem scenarios_catalog.go)", ten)
 	}
 	if d == nil {
@@ -160,6 +168,8 @@ func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 		return dungKichBanDetail(d)
 	case kichBanReviews:
 		return dungKichBanReviews(d)
+	case kichBanListing:
+		return dungKichBanListing(d)
 	}
 	return dungKichBanTheoID(ten, kb, d.NhomID, d.Seed.NhomID)
 }

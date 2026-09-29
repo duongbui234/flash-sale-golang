@@ -1,0 +1,45 @@
+{
+  "body": {
+    "data": null,
+    "msg": "Internal server error",
+    "success": false
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "auth": "golden",
+    "fixture": [
+      "catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"
+    ],
+    "id": "products-list-db-cursor-id-rac-popular",
+    "method": "GET",
+    "note": "id \"abc\" với popular: khối cursor ép ::uuid trong WHERE ⇒ cũng 500.\n",
+    "path": "/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&cursor=eyJpZCI6ImFiYyIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA2WiJ9"
+  },
+  "status": 500,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

@@ -8,6 +8,8 @@ Route có khai `volatile` trong `routes.yaml` thì report của phiên phải ch
 
 Route danh sách (trả `data.items` và `data.nextCursor`, từ lát 1c) thì phiên còn phải đạt hai ngưỡng do trafficgen kiểm, và dòng của route ghi thêm hai con số đó vào "Ghi chú" — xem mục "Route danh sách".
 
+Từ lát 1c.2, bảng của report có thêm cột `skip_sample`, đứng ngay sau `skip_nest_error`. Đó là request mà trường `sample` của rule không chọn (spec SP1 §12.B, §6.2 luật S): proxy chuyển nó cho Nest như mode `nest` và không mirror. Hiện không rule nào trong `routes.yaml` khai `sample` (quyết định (b) ở phần listing của mục "Route danh sách"), nên cột này luôn là 0. `skip_sample` **không** cộng vào cột "skip" của bảng dưới và không tính vào ngưỡng: `-min` và `-min-2xx` đếm trên `match`, tức trên cặp đã so. Rule nào bật `sample` thì phiên phải bắn nhiều request hơn, và dòng cắt ghi `skip_sample` vào "Ghi chú" — xem đoạn "Bật `sample` về sau" ở phần listing.
+
 Rollback: revert đúng dòng `routes.yaml`, rồi `kill -HUP <pid shadowproxy>`, rồi thêm một dòng mới ở đây với Mode `go → nest` và lý do.
 
 ## Route khai `volatile` (đầu tiên: detail, lát 1b.2)
@@ -85,7 +87,7 @@ trafficgen: có items <a>, nối trang <b> (gửi nextCursor thật <c> lần)
 - `a` là số response 2xx có `data.items` là mảng khác rỗng. HEAD, trang rỗng và response lỗi không tính.
 - `b` là số request đã gửi `nextCursor` thật **mà** trang nhận về khác rỗng. `c` đếm mọi request đã gửi `nextCursor` thật, nên `b ≤ c`. Nếu `b < c`, có trang nối ra rỗng.
 - Lượt đầu của mỗi chuỗi đi như trang 1 và không được tính. `nextCursor` chỉ nối trong cùng một người dùng ảo và cùng khoá (path + query gốc: sort, filter, limit). Trang cuối (`nextCursor: null`) làm lượt kế tiếp quay về trang 1.
-- Ở mode `shadow`, client chỉ thấy response của NestJS, nên `a` và `b` là số của NestJS. Response của Go được differ so ở từng cặp. DoD đã đòi `diff = 0`, nên `a` và `b` cũng là số cặp match có nội dung.
+- Ở mode `shadow`, client chỉ thấy response của NestJS, nên `a` và `b` là số của NestJS. Response của Go được differ so ở từng cặp. DoD đã đòi `diff = 0`, nên `a` và `b` cũng là số cặp match có nội dung. Điều này chỉ đúng khi rule không khai `sample` (hiện không rule nào khai): xem đoạn "Bật `sample` về sau" ở phần listing cuối mục.
 - Nếu một con số dưới ngưỡng, trafficgen vẫn in tổng kết, rồi in `trafficgen: dưới ngưỡng DoD của route danh sách (spec SP1 §12.5): …` kèm con số thiếu, và exit 1. Khi đó phiên **không đạt**, kể cả khi `report` exit 0. Có lỗi transport thì trafficgen exit 1 trước khi xét ngưỡng.
 
 Số **đã đo** ở phiên shadow của lát 1c.1 trên nhánh `sp1c1`: mốc `2026-09-22T18:57:53Z`, HEAD `be7bfae`. Phiên shadow thử lúc soạn plan (mốc `2026-09-22T17:03:34Z`, HEAD `3613c84`) cho cùng các số này. Dev có seed lát 1c: 70 review seed, trong đó 60 review hiện trên `…0209`.
@@ -120,7 +122,126 @@ Hai dòng phải có `ghi-sau-moc=0`. Nếu khác 0 mà phiên có `diff`, xem t
 
 Tác dụng phụ trên dev: không login, không ghi DB. Biến thể `cursor-id-rac` chiếm 1/20 số request. Mỗi lượt của nó để lại một stack trace 500 trong log NestJS (15 cái ở phiên 300 request), và leg Go log một dòng ERROR `22P02` tương ứng. Key `rate_limit:<ip>:<path>` của các IP ảo sống khoảng 61 giây. Bản mirror sang Go không ghi Redis (spec SP1 §4.4).
 
-Lát 1c.2 (listing) dùng cùng hai ngưỡng. Mục này sẽ thêm số đo tải của listing (spec SP1 §12.B).
+Lát 1c.2 (listing) dùng cùng hai ngưỡng, cộng các điểm riêng ở phần dưới.
+
+### Listing `GET /api/v1/products` (lát 1c.2)
+
+Listing là route danh sách thứ hai và là route JWT. Phiên của nó theo cả ba mục: "Route cần đăng nhập" (nạp env, kiểm dải tài khoản `20 0` sau phiên), "Route khai `volatile`" (report kèm `-mau-volatile 10`, xem tay mục mẫu) và mục này. Rule listing trong `routes.yaml` không khai `sample` (quyết định (b), xem phần đo tải dưới đây), nên proxy mirror mọi request và phiên có cùng cỡ với phiên reviews. Lệnh:
+
+```bash
+set -a && . ./.env && set +a
+./scripts/trafficgen-data.sh > <file>
+go run ./test/shadow/trafficgen -proxy http://localhost:8000 -data <file> -route products-list \
+  -n 300 -rps 5 -ips 20 -min-co-items 100 -min-noi-trang 30
+go run ./test/shadow/report -since <mốc> -require "GET /api/v1/products" -min 200 -min-2xx 150 -mau-volatile 10
+```
+
+- Dòng tóm tắt của `trafficgen-data.sh` phải có `listing=<n>category/<m>shop` (category và shop thật có sản phẩm hiện) và, ở phần seed, `listing=1shop/9cursor` (shop seed `…0104` và 9 id của nó làm cursor biên). Thiếu nhóm nào thì trafficgen từ chối kịch bản.
+- Kịch bản `products-list` có chu kỳ 20 slot và 48 mẫu biến thể chọn theo cặp: trang 1 theo ma trận (lọc, sort, limit), 5 chuỗi nối trang, 9 mẫu lọc lẻ, HEAD, `/` cuối, cursor biên trên shop seed, 4 ca 400, không token hoặc token hỏng kèm query sai (401), cursor có id rác (500), và 1/20 request nặng (`popular`/`price_*` có cursor trên tập không lọc shop). Người dùng ảo `11` chỉ nhận slot không token, nên 19 tài khoản đăng nhập.
+- `-rps` lớn hơn 5 là lỗi cấu hình (exit 2): mỗi request nặng làm NestJS kéo cả tập đã lọc về Node. `-ips` nhỏ hơn 1 cũng là lỗi cấu hình. Cờ `-chi-nang` chỉ bắn request nặng và thay trần 5 bằng trần 10, bậc cao nhất của thang đo tải: `-rps` lớn hơn 10 cũng là lỗi cấu hình (exit 2, trước khi login), vì 5 rps request nặng đã làm NestJS dev bão hoà (đoạn "Lượt đo khi thực thi nhánh `sp1c2`" dưới đây). Cờ này để đo tải, không dùng cho phiên cắt.
+- Từ lát 1c.2, mọi kịch bản in thêm dòng `trafficgen: độ trễ 2xx p50 … ms, p95 … ms, p99 … ms (<n> response)`: độ trễ phía client của các response 2xx.
+- `test/shadow/results.jsonl` giữ dòng của mọi lượt trước trên cùng worktree (đo tải, thử `sample`), nên report luôn chạy với `-since` là mốc của chính phiên.
+
+Số **đã đo** ở phiên shadow thử của lát 1c.2 trên nhánh `sp1c2`: mốc `2026-09-28T22:06:16Z`, HEAD `209446f`, NestJS thật ở `:8100`. Phiên shadow thử lúc soạn plan (mốc `2026-09-28T18:38:22Z`, cây gộp của plan 1c.2 ở `18d0e0b`) cho cùng các số tất định này. Dev có 50 009 dòng `catalog.product_view`, trong đó 50 006 dòng hiện và 0 dòng flash sale.
+
+| Việc | Status (NestJS) | có items | nối trang | `report` |
+|---|---|---:|---:|---|
+| `trafficgen -route products-list -n 300 -rps 5 -ips 20` qua proxy, 19 tài khoản | `200: 255`, `400: 15`, `401: 15`, `500: 15` | 205 | 62 (gửi 62) | 300 dòng: 300 match, 0 diff, 0 `diff_volatile`, 0 `skip_sample`, 0 go_error, `match_2xx` 255 |
+
+- Status và hai con số của trafficgen trùng từng số với một mô phỏng độc lập của kịch bản (không dùng code Go), và với bước shadow của lần đo tải (cùng lệnh, bảng dưới). Người dùng ảo `k` luôn nhận slot `k` của chu kỳ. Nếu số của bạn khác, dữ liệu dev đã đổi: kiểm dữ liệu trước khi đọc kết quả.
+- Không rule nào khai `sample`, nên `skip_sample` = 0 và mọi request đều được so. Vì vậy `có items` và `nối trang` của trafficgen cũng là số cặp match có nội dung, như ở reviews.
+- Mục `### diff_volatile mẫu (0/0 dòng)` rỗng: không đường `volatile` nào lệch.
+- Leg Go: 300 dòng `mirror=true`, `durationMs` p95 63 ms, lớn nhất 178 ms (phiên lúc soạn plan: p95 85 ms, lớn nhất 280 ms), xa hạn 8 giây của ID-015. Có 15 dòng ERROR, đều là `22P02` của các cặp `cursor-id-rac`.
+
+`minPrice`, `avgRating`, `reviewCount` là khoá sort và không nằm trong `volatile` (S31): một lần ghi view xen giữa hai lượt đọc làm đổi thứ tự và ra `diff` cứng. Vì vậy, chạy phiên khi dev không có tải ghi vào catalog. Mọi lần NestJS ghi `catalog.product_view` (rebuild, cập nhật rating, cập nhật tồn kho, đánh dấu xoá) đều đặt `viewed_at` bằng giờ ghi (`product-view.service.ts`). Sau phiên, kiểm không có dòng nào ghi sau mốc (chỉ đọc):
+
+```bash
+MOC=<mốc của phiên, vd 2026-09-28T18:38:22Z>
+docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' flashsale_postgres \
+  psql -X -q -At -U root -d flashsale -v ON_ERROR_STOP=1 -v moc="$MOC" <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT 'view|' || count(*) || '|hien=' || count(*) FILTER (WHERE status = 1 AND deleted = 0)
+  || '|flash=' || count(*) FILTER (WHERE is_flash_sale)
+  || '|max-updated=' || max(updated_at) || '|max-viewed=' || max(viewed_at)
+  || '|ghi-sau-moc=' || count(*) FILTER (WHERE updated_at >= (:'moc'::timestamptz AT TIME ZONE 'UTC')
+                                           OR viewed_at >= (:'moc'::timestamptz AT TIME ZONE 'UTC'))
+FROM catalog.product_view;
+COMMIT;
+SQL
+```
+
+Dòng in ra phải có `ghi-sau-moc=0`. Cả hai phiên thử ở trên đều ra `view|50009|hien=50006|flash=0|max-updated=2026-09-21 11:30:00.065|max-viewed=2026-09-22 18:28:11.55|ghi-sau-moc=0`. Nếu khác 0 mà phiên có `diff`, xem tay từng cặp theo `correlationId` trước khi kết luận Go sai. Không khai thêm `volatile` hay `unordered` để cho phiên qua.
+
+**Flash sale.** Dev có 0 dòng `is_flash_sale = true`, nên phiên chỉ so được chiều rỗng. `isFlashSale=false` (JS `Boolean("false")` là `true`, tức lọc dòng flash sale) luôn ra `[]` ở cả hai phía. `isFlashSale=` (lọc `false`) ra như không lọc. Trang flash sale có nội dung được khoá ngoài phiên, bằng integration test trên DB test có dòng flash sale tự chèn:
+
+- `TestFindAllCursor_KhopPrismaNguyenVan_51BienThe` so dãy id của Go với câu Prisma nguyên văn, với bộ giá trị flash `true` và `false`;
+- `TestFindAllCursor_Explain_FlashDungIdxPvFlash` khoá việc chính câu `ToSql()` của Go, chạy qua `pg.New`, dùng `idx_pv_flash` ở mọi sort, trang 1 lẫn có cursor, dưới custom plan và generic plan;
+- `TestFindAllCursor_Explain_CTEVatChatHoaVaSubqueryVoHuong` khoá `idx_pv_flash` bên trong CTE `o`.
+
+Golden `isFlashSale=false` khoá chiều lọc `true` ra `[]`. Golden `isFlashSale=` không phân biệt được lọc `false` với không lọc, vì fixture shop seed không có dòng flash sale. Khi dev có dòng flash sale thật, chạy lại phiên listing để có cặp flash sale khác rỗng.
+
+**Đo tải trước shadow** (spec SP1 §12.B; spec gốc §7.1 điều kiện 2). Bảng và các gạch đầu dòng ngay dưới nó là **số của các lượt đo lúc soạn plan 1c.2** (Task 7 và 7b), đo ngày 2026-09-25, NestJS thật ở `:8100`: đó là bằng chứng mà quyết định (b) dựa vào. Lượt đo khi thực thi trên nhánh `sp1c2` ghi riêng ở đoạn "Lượt đo khi thực thi nhánh `sp1c2`" sau bảng. `scripts/do-tai-listing.sh do` lấy mẫu mỗi giây trong lúc trafficgen chạy: `SHOW POOLS`/`SHOW STATS` của PgBouncer, `pg_stat_database.temp_bytes`, CPU của container Postgres, RSS của Go api. `scripts/do-tai-listing.sh tom-tat` so số đo với ngưỡng bật `sample` nguyên văn §12.B. Lượt 1–3 là ba bước của Task 7: nền (chỉ NestJS), shadow (cùng traffic với phiên thật), rồi bậc thang chỉ request nặng (`-chi-nang`), mỗi bậc 60 giây. Lượt 4 là Task 7b, chạy khoảng 40 phút sau trên cùng tiến trình NestJS: thử trường `sample` đầu cuối với `sample: 0.4` qua một file routes tạm (4a, 4b), rồi một lượt đối chứng không sample, đúng cấu hình của 3b và của `routes.yaml` (4c). p50/p95/p99 là độ trễ 2xx phía client, do trafficgen đo. CPU tính theo core. "chờ server" là tổng `total_wait_time` của `SHOW STATS`. "mirror" là `match` / `skip_sample` của report.
+
+| Lượt | trafficgen | sample | status | p50 / p95 / p99 (ms) | cl_waiting đỉnh; maxwait đỉnh | sv_active đỉnh (TB) | chờ server | CPU Postgres đỉnh / TB | file tạm (tổng; đỉnh) | RSS Go đỉnh | mirror | Ngưỡng §12.B |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1. nền, thẳng `:8100` | `-n 300 -rps 5 -ips 20` | — | 200: 255, 400: 15, 401: 15, 500: 15 | 5.8 / 166.6 / 359.9 | 0; 0.000000 s | 2 (0.1) | 0.0 ms | 0.28 / 0.08 core | +240.7 MB; 25.6 MB/s | 26.3 MB (Go rảnh) | — | không chạm |
+| 2. shadow, `:8000` | `-n 300 -rps 5 -ips 20` | không | 200: 255, 400: 15, 401: 15, 500: 15 | 6.1 / 158.2 / 357.0 (0.950× nền) | 0; 0.000000 s | 1 (0.0) | 0.3 ms | 0.32 / 0.10 core | +215.4 MB; 25.7 MB/s | 32.4 MB | 300 / 0 | không chạm |
+| 3a. nặng 2 rps | `-chi-nang -n 120 -rps 2 -ips 20` | không | 200: 120 | 251.7 / 431.2 / 459.8 | 0; 0.000000 s | 2 (0.8) | 0.1 ms | 0.79 / 0.48 core | +1812.8 MB; 72.9 MB/s | 32.5 MB | 120 / 0 | không chạm |
+| 3b. nặng 5 rps | `-chi-nang -n 300 -rps 5 -ips 20` | không | 200: 300 | 3661.7 / 12045.2 / 14196.1 | 0; 0.000000 s | **20** (7.6) | 333.8 ms | 2.13 / 1.20 core | +4664.0 MB; 158.0 MB/s | 33.2 MB | 300 / 0 | **CHẠM**: đỉnh sv_active ≥ 10/20 |
+| 3c. nặng 10 rps | không chạy (xem dưới) | | | | | | | | | | | |
+| 4a. nặng 2 rps | `-chi-nang -n 120 -rps 2 -ips 20` | 0.4 (file tạm) | 200: 120 | 244.2 / 396.7 / 425.4 | 0; 0.000000 s | 1 (0.7) | 0.2 ms | 0.72 / 0.42 core | +1850.4 MB; 72.9 MB/s | 30.2 MB | 44 / 76 | không chạm |
+| 4b. nặng 5 rps | `-chi-nang -n 300 -rps 5 -ips 20` | 0.4 (file tạm) | 200: 300 | 468.5 / 805.8 / 860.3 | 0; 0.000000 s | 2 (0.8) | 6.3 ms | 1.43 / 1.07 core | +4624.2 MB; 129.4 MB/s | 31.2 MB | 123 / 177 | không chạm |
+| 4c. đối chứng, nặng 5 rps | `-chi-nang -n 300 -rps 5 -ips 20` | không | 200: 300 | 494.2 / 1064.6 / 1359.8 | 0; 0.000000 s | 3 (0.9) | 9.9 ms | 1.53 / 1.21 core | +4659.6 MB; 164.8 MB/s | 32.1 MB | 300 / 0 | không chạm |
+
+- **Thời gian phía NestJS** của request nặng (trường `duration` trong log của NestJS, p50 / p95): lượt 1 là 265 / 399 ms, lượt 2 là 253 / 407 ms, 3a là 246 / 425 ms, 3b là 2 689 / 9 990 ms, 4a là 240 / 392 ms, 4b là 328 / 599 ms, 4c là 364 / 819 ms.
+- **Leg Go** (log của Go api; mỗi request listing chạy đúng một câu SQL): `durationMs` p95 31 ms ở lượt 2, 85 ms ở 3a, 107 ms ở 3b (lớn nhất 142 ms). Ở mọi lượt, Go chạy đồng thời tối đa 3 request, tức giữ tối đa 3 kết nối server của PgBouncer.
+- **Ai lấp đầy pool ở 3b.** Lúc `sv_active` = 20, NestJS giữ ít nhất 17 kết nối server. Pool của NestJS là `max: 30` (adapter `PrismaPg`, `backend/src/core/database/prisma.service.ts`), lớn hơn `default_pool_size` 20 của PgBouncer. Tham số `connection_limit=10` trong `DATABASE_URL` của NestJS không giới hạn được pool này. Ở 3b, NestJS bão hoà: tiến trình Node đơn luồng là nút thắt, còn Postgres chưa bão hoà (CPU trung bình 1,20 core).
+- **File tạm là của NestJS:** với `popular`/`price_*` có cursor, Prisma phát câu không `LIMIT` rồi cắt trong bộ nhớ. Leg Go không thêm file tạm nào (S27): lượt 1 không có Go mà vẫn tạo 240,7 MB.
+- **Lần chạm của 3b không lặp lại.** Lượt đối chứng 4c đúng cấu hình của 3b nhưng chỉ có đỉnh `sv_active` 3, vì NestJS không bão hoà (p50 phía NestJS 364 ms, so với 2 689 ms ở 3b).
+- **Bậc 10 rps không chạy.** RSS đỉnh của tiến trình NestJS kể từ lúc khởi động (`VmHWM`) là 3 786 236 kB, gần heap V8 mặc định 4 288 MiB. Nhân đôi tốc độ có thể làm NestJS hết heap, mà lúc đo không được dừng hay khởi động lại NestJS. Muốn có bậc này thì cho NestJS thêm heap trước, rồi chạy bậc thang của plan 1c.2 (Task 7 Step 9) với `-n 600 -rps 10`, bước `nang-10rps`.
+- **Lượt 4a, 4b chỉ để thử trường `sample`.** Proxy đọc một bản sao `routes.yaml` có thêm `sample: 0.4` qua `ROUTES_FILE`; `routes.yaml` của repo không đổi. Proxy mirror 44/120 và 123/300 request, phần còn lại ghi `skip_sample`, 0 diff, và `-min` của report chỉ đếm cặp đã mirror. Vì lượt đối chứng 4c cũng dưới mọi ngưỡng, số của 4a, 4b không chứng minh được rằng nhờ `sample` mà bậc thang dưới ngưỡng.
+
+**Lượt đo khi thực thi nhánh `sp1c2`** (ngày 2026-09-28, cùng lệnh, NestJS thật ở `:8100`):
+
+- Task 7, HEAD `ae7c398`: nền (`21:12:24Z`–`21:13:27Z`), shadow (`21:13:43Z`–`21:14:45Z`; report 300 match, 0 diff, `match_2xx` 255) và nặng 2 rps (`21:15:03Z`–`21:16:06Z`) không chạm ngưỡng nào. Bậc nặng 5 rps (`21:16:48Z`–`21:18:56Z`) chạm lại đúng ngưỡng của 3b, `đỉnh sv_active ≥ 10/20` (đỉnh 14), nên thang dừng ở đó và bậc 10 rps không chạy. Ở cả 17 mẫu có `sv_active` ≥ 10, leg Go chạy tối đa 1 request; trong cả bậc, Go chạy đồng thời tối đa 5 request, `durationMs` p95 207 ms, lớn nhất 364 ms.
+- Ở bậc 5 rps đó, NestJS quá tải nặng hơn lúc soạn plan (phía NestJS p50 11 386 ms): 160 request lỗi transport (hết timeout 30 giây của trafficgen; proxy ghi `skip_nest_error`), và 10 cặp NestJS trả 500 (hết hạn lấy kết nối từ pool của chính nó) trong khi Go trả 200, nên report của hai bậc thang có 10 `diff` và 0 `go_error`. Log NestJS có 17 lỗi 500 hết hạn lấy kết nối pool, 6 dòng `Outbox publish tick failed` (`P2028`) và 1 dòng `Order expiry batch failed`. RSS của NestJS lên khoảng 3,73 GB (`VmHWM` 3 734 280 kB), so với trần heap V8 4 288 MB.
+- Task 7b, HEAD `209446f`: chỉ chạy lượt `sample: 0.4` qua file routes tạm ở nặng 2 rps (`21:55:18Z`–`21:56:21Z`): 120 × `200`, mirror 50 / 70 `skip_sample`, 0 diff, không chạm ngưỡng nào, đỉnh `sv_active` 2. Hai lượt 5 rps (có `sample` như 4b, đối chứng không `sample` như 4c) không chạy: 5 rps request nặng đã làm NestJS bão hoà cả lúc soạn plan lẫn ở Task 7 trên nhánh này, với các lỗi và RSS nói trên, còn quyết định (b) đã có. Vì vậy 4b, 4c chỉ có số lúc soạn plan.
+
+Hai lưu ý khi đọc số:
+
+- **p95 của bậc thang ghi "không áp dụng"** theo plan: bậc thang chỉ bắn request nặng, và hợp đồng không có lượt nặng-không-mirror nào làm nền cho nó. Nếu so nguyên chữ với bước nền thì bậc 2 rps đã là 1 051,1 / 443,0 ms ≈ 2,37× ở lần thực thi (lúc soạn plan, 3a so với 1: 431,2 / 166,6 ms ≈ 2,59×), tức vượt 1,2×. Tỉ số này so hai kịch bản khác nhau (toàn request nặng với 1/20 request nặng) chứ không đo tác động của mirror: ở bước nền của lần thực thi, chưa có Go, request nặng phía NestJS đã có p50 671 ms.
+- **`cl_waiting` lấy mẫu mỗi giây có thể lỡ các lần chờ ngắn.** Ở bậc 5 rps của lần thực thi, `SHOW STATS` ghi tổng 957,4 ms client chờ server, trong khi mọi mẫu `cl_waiting` đều là 0 (lúc soạn plan, 3b: 333,8 ms, cũng với `cl_waiting` 0). Vì vậy "không" ở ngưỡng `cl_waiting > 0` chỉ nói rằng không mẫu nào bắt được lần chờ; tổng `total_wait_time` cho thấy client đã có chờ.
+
+**Quyết định (b) của chủ dự án (2026-09-29): giữ code trường `sample`, không bật cho rule nào.** Theo nguyên văn §12.B, bậc 5 rps (3b) chạm ngưỡng "đỉnh `sv_active` ≥ 10/20", nên trường `sample` đã được cài đúng thiết kế §12.B (plan 1c.2 Task 7b; outcome `skip_sample` ở spec SP1 §6.2) và đã test đủ. Nhưng `routes.yaml` không có rule nào khai `sample`, kể cả listing. Lý do:
+
+- chỉ bậc 5 rps toàn request nặng (3b) chạm ngưỡng: đỉnh `sv_active` 20/20, p95 phía client 12 045,2 ms (phía NestJS 9 990 ms);
+- leg Go chỉ giữ tối đa 3/20 kết nối, `durationMs` p95 107 ms (lượt đo khi thực thi nhánh `sp1c2`, bậc nặng 5 rps: Go chạy đồng thời tối đa 5 request, tối đa 1 ở các mẫu chạm ngưỡng, p95 207 ms, lớn nhất 364 ms);
+- pool `PrismaPg` của NestJS (`max: 30`) lớn hơn `default_pool_size` 20 của PgBouncer, nên NestJS tự bão hoà: heap gần trần V8, bậc 10 rps không chạy được;
+- lượt đối chứng 4c, bậc 5 rps nặng không sample, cũng dưới mọi ngưỡng: đỉnh `sv_active` 3, p95 1 064,6 ms.
+
+Ngưỡng bị chạm đúng chữ của spec, nên code đã cài. Nhưng số đo không cho thấy mirror là nguyên nhân, nên không bật. DoD §12.5 giữ nguyên: phiên thử `-n 300`, report `-min 200 -min-2xx 150`, trafficgen `-min-co-items 100 -min-noi-trang 30`.
+
+**Bật `sample` về sau.** Trường `sample` là van dự phòng. Bật cho một rule là PR một dòng `routes.yaml`, ở rule mode `shadow`; không test nào ghim giá trị này. Ví dụ, mirror khoảng một nửa request của listing:
+
+```yaml
+- match: "GET /api/v1/products"
+  mode: shadow
+  sample: 0.5
+  volatile: ["data.items[*].viewedAt", "data.items[*].updatedAt", "data.items[*].totalStock"]
+```
+
+Giá trị là số trong `(0, 1]`; khai sai (0, lớn hơn 1, chuỗi, rỗng) thì cả file bị từ chối, và `Reload` giữ bảng cũ. Hệ quả lên DoD khi rule có `sample: s`:
+
+- Proxy chỉ mirror khoảng `s` phần request. Phần còn lại đi như mode `nest`, và report ghi `skip_sample`.
+- `-min 200` và `-min-2xx 150` đếm trên `match`, tức **chỉ cặp đã mirror**. Số cặp là ngẫu nhiên: kỳ vọng `n·s`, độ lệch chuẩn `√(n·s·(1−s))`. Vì vậy `-n` của phiên phải tăng cho kỳ vọng vượt xa 200. PR bật `sample` tính lại `-n` và ghi vào đây.
+- `có items` và `nối trang` của trafficgen đếm trên **mọi** response của NestJS, kể cả request không được so. Câu "`a` và `b` cũng là số cặp match có nội dung" ở trên chỉ đúng khi rule không khai `sample`. Trên cặp đã so, số lượt nối trang đếm được từ uri trong `results.jsonl` (dòng `skip_sample` vẫn ghi uri), còn số cặp có items thì không, vì `results.jsonl` không ghi thân. Vì vậy, bật `sample` cho một route danh sách kéo theo việc quy ước lại hai ngưỡng của §12.5, và việc đó cần chủ dự án duyệt.
+- Dòng cắt ghi `skip_sample` vào "Ghi chú", không cộng vào cột "skip".
+- Dòng `skip_sample` của request không được chọn được ghi **đồng bộ** vào file results (`test/shadow/results.jsonl`), ngay trên đường request của client: proxy gọi `BoQuaSample`, hàm này ghi dưới mutex của differ (chung khoá với các dòng `Compare` của lượt mirror), rồi mới chuyển request cho NestJS. File results chậm hay nghẽn (đĩa chậm, đĩa đầy) thì mọi request không được chọn của rule có `sample` chậm theo, trước cả khi tới NestJS. Rule không khai `sample` không đi đường này.
+
+Dòng cắt listing ghi vào "Ghi chú": `có items`, `nối trang` và `match_2xx`. PR dán nguyên mục `### diff_volatile mẫu` như mục "Route khai `volatile`".
+
+Tác dụng phụ trên dev của một phiên: 19 lượt login và logout, tức 38 dòng `platform.audit_logs` (19 `user.login.success` + 19 `user.logout`). Biến thể `cursor-id-rac` chiếm 1/20 số request: mỗi lượt để lại một stack trace 500 trong log NestJS (15 cái ở phiên 300 request), và leg Go log một dòng ERROR `22P02` tương ứng. NestJS không ghi dòng log nào cho 401 do guard chặn. Request có token hợp lệ tăng key `rate_limit:<userId>:<path>`; key sống khoảng 61 giây. Bản mirror sang Go không ghi Redis hay DB (spec SP1 §4.4).
 
 ## Bảng
 

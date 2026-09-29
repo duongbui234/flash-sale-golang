@@ -1,8 +1,10 @@
 // Command report đọc test/shadow/results.jsonl (shadowproxy ghi, mỗi cặp
 // Nest/Go một dòng) và in bảng Markdown theo rule: tổng, match, diff,
-// diff_volatile, skip_429, skip_304, skip_nest_error, go_error — spec §6.3 —
-// rồi match_2xx và số dòng theo nhóm status Nest (spec §11.5).
-// skip_nest_error (leg Nest lỗi, không mirror) hiện riêng, không tính vào ngưỡng.
+// diff_volatile, skip_429, skip_304, skip_nest_error, skip_sample, go_error —
+// spec §6.3, §12.B — rồi match_2xx và số dòng theo nhóm status Nest (spec
+// §11.5). skip_nest_error (leg Nest lỗi, không mirror) và skip_sample (trường
+// sample của rule không chọn request, không mirror) hiện riêng, không tính vào
+// ngưỡng: -min và -min-2xx so với số match, tức số cặp đã mirror.
 //
 //	go run ./test/shadow/report -since 2026-09-20T03:00:00Z \
 //	    -require "GET /api/v1/shops/{id}" -min 200 -min-2xx 150 -mau-volatile 10

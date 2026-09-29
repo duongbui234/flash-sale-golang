@@ -223,6 +223,26 @@ func TestSchedule_BienTheAuth_ThieuSubThiTheoIP(t *testing.T) {
 	}
 }
 
+// products-list: route JWT, bucket (userId, path) — mọi biến thể query dồn
+// vào hai path (có và không "/" cuối); slot khong-token đếm theo IP. Tham số
+// khắc nghiệt (2 người chung MỘT tài khoản), tham số runbook (-rps 5, 20 tài
+// khoản) và bậc cao nhất của đo tải (-chi-nang -rps 10) đều không vượt nhịp.
+func TestSchedule_KichBanListing_KhongVuotNhip(t *testing.T) {
+	sc, err := timKichBan("products-list", docDuLieuMau(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chung := []string{"sub-chung", "sub-chung"}
+	kiemKhongVuotNhip(t, Schedule(sc, 5000, 500, 2, chung), chung)
+
+	rieng := make([]string, 20)
+	for i := range rieng {
+		rieng[i] = "sub-" + ipForIndex(i)
+	}
+	kiemKhongVuotNhip(t, Schedule(sc, 300, 5, 20, rieng), rieng)
+	kiemKhongVuotNhip(t, Schedule(Scenario{Variants: sc.ChiNang}, 600, 10, 20, rieng), rieng)
+}
+
 // products-detail: route JWT giới hạn theo (userId, path). Tham số khắc nghiệt
 // (2 người dùng ảo chung MỘT tài khoản, rps cao, file -data chỉ 3 id nên path
 // lặp dày) và tham số runbook (20 người, 20 tài khoản) đều không vượt nhịp

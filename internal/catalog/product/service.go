@@ -15,15 +15,18 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pagination"
 )
 
 // viewReader là phần của productview.Reader mà service dùng — interface nhỏ
 // không export (ADR-004 §5). catalog.product_view thuộc catalog/productview;
 // product đọc nó qua cạnh allowlist {catalog/product → catalog/productview}
-// (S23), như ProductController của Nest dùng ProductViewRepository.
+// (S23), như ProductController của Nest dùng ProductViewRepository: ByID,
+// BySlug cho detail, FindAllCursor (SQL động) cho listing.
 type viewReader interface {
 	ByID(ctx context.Context, id string) (productview.View, bool, error)
 	BySlug(ctx context.Context, slug string) (productview.View, bool, error)
+	FindAllCursor(ctx context.Context, b productview.BoLocDanhSach) ([]productview.View, error)
 }
 
 // store là phần của catalogdb.Queries mà service dùng. Cả năm method sinh từ
@@ -77,9 +80,10 @@ var reUUID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 //  4. Q2 attributes, Q3 skus, rồi Q4 values và Q5 inventories cho các id vừa
 //     đọc. Nest chạy nhánh attributes và nhánh skus song song (KS1b bản sửa
 //     C6); ở đây tuần tự, kết quả như nhau. Không transaction, như Nest.
-//  5. Ghép theo ĐÚNG thứ tự hàng PG trả, KHÔNG sort lại: attributes theo Q2,
-//     values gom theo attribute_id giữ thứ tự Q4, skus theo Q3 (cố ý không
-//     ORDER BY — S6), inventory 1-1 theo sku_id, thiếu ⇒ null.
+//  5. Ghép theo ĐÚNG thứ tự hàng PG trả, KHÔNG sort lại (ghepAttributes,
+//     ghepSkus): attributes theo Q2, values gom theo attribute_id giữ thứ tự
+//     Q4, skus theo Q3 (cố ý không ORDER BY — S6), inventory 1-1 theo
+//     sku_id, thiếu ⇒ null.
 //
 // Lỗi của view hay của query nào cũng đi lên nguyên (bọc %w) ⇒ 500 như Prisma
 // ném lỗi thô: vd idOrSlug chứa byte NUL ("%00") ⇒ PG 22021.
@@ -101,10 +105,12 @@ func (s *service) Detail(ctx context.Context, idOrSlug string) (*Detail, error) 
 		return nil, errKhongTimThaySanPham
 	}
 
-	d, err := tuView(v)
+	vd, err := tuViewDTO(v)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("product detail: %w", err)
 	}
+	// Attributes và Skus khởi tạo rỗng non-nil (`variants?.attributes ?? []`).
+	d := &Detail{ViewDTO: vd, Attributes: []Attribute{}, Skus: []Sku{}}
 
 	if _, err := s.q.GetLiveProductID(ctx, v.ID); errors.Is(err, pgx.ErrNoRows) {
 		return d, nil
@@ -121,75 +127,157 @@ func (s *service) Detail(ctx context.Context, idOrSlug string) (*Detail, error) 
 		return nil, fmt.Errorf("product detail: skus: %w", err)
 	}
 
-	if len(attrs) > 0 {
-		ids := make([]uuid.UUID, 0, len(attrs))
-		viTri := make(map[uuid.UUID]int, len(attrs))
-		for i, a := range attrs {
-			ids = append(ids, a.ID)
-			viTri[a.ID] = i
-			d.Attributes = append(d.Attributes, Attribute{
-				ID: a.ID, ProductID: a.ProductID, Name: a.Name, Position: a.Position, Values: []AttributeValue{},
-			})
-		}
-		vals, err := s.q.ListAttributeValuesForDetail(ctx, ids)
-		if err != nil {
-			return nil, fmt.Errorf("product detail: attribute values: %w", err)
-		}
-		for _, val := range vals {
-			if i, co := viTri[val.AttributeID]; co {
-				d.Attributes[i].Values = append(d.Attributes[i].Values, AttributeValue{
-					ID: val.ID, AttributeID: val.AttributeID, Value: val.Value, Position: val.Position,
-				})
-			}
-		}
+	if d.Attributes, err = s.ghepAttributes(ctx, attrs); err != nil {
+		return nil, err
 	}
-
-	if len(skus) > 0 {
-		ids := make([]uuid.UUID, 0, len(skus))
-		for _, k := range skus {
-			ids = append(ids, k.ID)
-		}
-		invs, err := s.q.ListInventoriesForDetail(ctx, ids)
-		if err != nil {
-			return nil, fmt.Errorf("product detail: inventories: %w", err)
-		}
-		theoSku := make(map[uuid.UUID]*Inventory, len(invs))
-		for _, r := range invs {
-			theoSku[r.SkuID] = &Inventory{
-				ID: r.ID, SkuID: r.SkuID, TotalStock: r.TotalStock, ReservedStock: r.ReservedStock,
-				IsFlashSale: r.IsFlashSale, FlashSaleStock: r.FlashSaleStock,
-				FlashSaleReserved: r.FlashSaleReserved, FlashSaleSold: r.FlashSaleSold,
-				CreatedAt: httpx.NewTime(r.CreatedAt), UpdatedAt: httpx.NewTime(r.UpdatedAt),
-			}
-		}
-		for _, k := range skus {
-			thuocTinh, err := jsjson.Normalize(k.Attributes)
-			if err != nil {
-				return nil, fmt.Errorf("product detail: attributes của sku %s: %w", k.ID, err)
-			}
-			d.Skus = append(d.Skus, Sku{
-				ID: k.ID, ProductID: k.ProductID, Sku: k.Sku,
-				Price: k.Price.String(), OriginalPrice: k.OriginalPrice.String(), CurrencyCode: k.CurrencyCode,
-				Attributes: thuocTinh, Status: k.Status, SoldCount: k.SoldCount,
-				Inventory: theoSku[k.ID],
-			})
-		}
+	if d.Skus, err = s.ghepSkus(ctx, skus); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
 
-// tuView dựng 25 key đầu của Detail từ dòng view; Attributes và Skus khởi tạo
-// rỗng non-nil (`variants?.attributes ?? []`).
-func tuView(v productview.View) (*Detail, error) {
+// List port ProductController.findAll (product.controller.ts:57-74) cùng phần
+// ngoài DB của ProductViewRepository.findAllCursor
+// (product-view.repository.ts:22-66):
+//
+//  1. `opts.cursor ? decodeCursor(opts.cursor) : null`: pagination.Decode;
+//     không giải được (kể cả chuỗi rỗng) ⇒ trang 1, không bao giờ 400. Chỉ id
+//     của cursor được dùng, NGUYÊN VĂN: cursor không mang sort, nên cursor
+//     phát ở sort này dùng cho sort khác vẫn là mỏ neo theo id (KS1c C6); id
+//     chữ HOA, {uuid} hay rác để FindAllCursor và Postgres quyết định.
+//  2. MỘT lần FindAllCursor với Take = limit + 1. Bộ lọc đi nguyên:
+//     categoryId, shopId giữ chữ HOA; isFlashSale false vẫn lọc;
+//     minPrice/maxPrice có thể là +Inf.
+//  3. Có hơn limit dòng ⇒ cắt còn limit, nextCursor = cursor(id, createdAt)
+//     của ITEM CUỐI trang, ở mọi sort; ngược lại null (kể cả trang vừa khít
+//     limit). hasMore = nextCursor != null.
+//  4. Mỗi dòng thành item bằng tuViewDTO (25 key, như detail).
+//
+// Lỗi nào cũng đi lên nguyên (bọc "product list: %w") ⇒ 500, như Prisma ném
+// lỗi thô: id cursor bị uuid_in từ chối (22P02), hết hạn context do handler
+// đặt (pg.TimeoutTruyVanDong).
+func (s *service) List(ctx context.Context, b BoLoc) (*TrangSanPham, error) {
+	bl := productview.BoLocDanhSach{
+		CategoryID: b.CategoryID, ShopID: b.ShopID, IsFlashSale: b.IsFlashSale,
+		MinPrice: b.MinPrice, MaxPrice: b.MaxPrice,
+		SapXep: productview.SapXep(b.Sort), Take: b.Limit + 1,
+	}
+	if c, ok := pagination.Decode(b.Cursor); ok {
+		bl.CursorID = &c.ID
+	}
+	rows, err := s.views.FindAllCursor(ctx, bl)
+	if err != nil {
+		return nil, fmt.Errorf("product list: %w", err)
+	}
+	coTrangSau := len(rows) > b.Limit
+	if coTrangSau {
+		rows = rows[:b.Limit]
+	}
+	trang := &TrangSanPham{Items: make([]ViewDTO, 0, len(rows))}
+	for _, v := range rows {
+		item, err := tuViewDTO(v)
+		if err != nil {
+			return nil, fmt.Errorf("product list: %w", err)
+		}
+		trang.Items = append(trang.Items, item)
+	}
+	if coTrangSau && len(rows) > 0 {
+		cuoi := rows[len(rows)-1]
+		c := pagination.Encode(cuoi.ID.String(), cuoi.CreatedAt)
+		trang.NextCursor = &c
+	}
+	trang.HasMore = trang.NextCursor != nil
+	return trang, nil
+}
+
+// ghepAttributes là nửa attributes của bước 4–5 trong Detail: Q4 đọc values
+// cho id attribute theo thứ tự hàng Q2, rồi gom values theo attribute_id, giữ
+// thứ tự hàng Q4; attribute không có value nào vẫn có values: []. attrs rỗng
+// ⇒ [] và không phát Q4.
+func (s *service) ghepAttributes(ctx context.Context, attrs []catalogdb.CatalogProductAttribute) ([]Attribute, error) {
+	out := make([]Attribute, 0, len(attrs))
+	if len(attrs) == 0 {
+		return out, nil
+	}
+	ids := make([]uuid.UUID, 0, len(attrs))
+	viTri := make(map[uuid.UUID]int, len(attrs))
+	for i, a := range attrs {
+		ids = append(ids, a.ID)
+		viTri[a.ID] = i
+		out = append(out, Attribute{
+			ID: a.ID, ProductID: a.ProductID, Name: a.Name, Position: a.Position, Values: []AttributeValue{},
+		})
+	}
+	vals, err := s.q.ListAttributeValuesForDetail(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("product detail: attribute values: %w", err)
+	}
+	for _, val := range vals {
+		if i, co := viTri[val.AttributeID]; co {
+			out[i].Values = append(out[i].Values, AttributeValue{
+				ID: val.ID, AttributeID: val.AttributeID, Value: val.Value, Position: val.Position,
+			})
+		}
+	}
+	return out, nil
+}
+
+// ghepSkus là nửa skus của bước 4–5 trong Detail: Q5 đọc inventory cho id SKU
+// theo thứ tự hàng Q3, ghép 1-1 theo sku_id (thiếu ⇒ null), attributes của
+// từng SKU qua jsjson.Normalize; giữ thứ tự hàng Q3. skus rỗng ⇒ [] và không
+// phát Q5.
+func (s *service) ghepSkus(ctx context.Context, skus []catalogdb.CatalogProductSku) ([]Sku, error) {
+	out := make([]Sku, 0, len(skus))
+	if len(skus) == 0 {
+		return out, nil
+	}
+	ids := make([]uuid.UUID, 0, len(skus))
+	for _, k := range skus {
+		ids = append(ids, k.ID)
+	}
+	invs, err := s.q.ListInventoriesForDetail(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("product detail: inventories: %w", err)
+	}
+	theoSku := make(map[uuid.UUID]*Inventory, len(invs))
+	for _, r := range invs {
+		theoSku[r.SkuID] = &Inventory{
+			ID: r.ID, SkuID: r.SkuID, TotalStock: r.TotalStock, ReservedStock: r.ReservedStock,
+			IsFlashSale: r.IsFlashSale, FlashSaleStock: r.FlashSaleStock,
+			FlashSaleReserved: r.FlashSaleReserved, FlashSaleSold: r.FlashSaleSold,
+			CreatedAt: httpx.NewTime(r.CreatedAt), UpdatedAt: httpx.NewTime(r.UpdatedAt),
+		}
+	}
+	for _, k := range skus {
+		thuocTinh, err := jsjson.Normalize(k.Attributes)
+		if err != nil {
+			return nil, fmt.Errorf("product detail: attributes của sku %s: %w", k.ID, err)
+		}
+		out = append(out, Sku{
+			ID: k.ID, ProductID: k.ProductID, Sku: k.Sku,
+			Price: k.Price.String(), OriginalPrice: k.OriginalPrice.String(), CurrencyCode: k.CurrencyCode,
+			Attributes: thuocTinh, Status: k.Status, SoldCount: k.SoldCount,
+			Inventory: theoSku[k.ID],
+		})
+	}
+	return out, nil
+}
+
+// tuViewDTO dựng 25 key của ViewDTO từ dòng view — item của listing và 25 key
+// đầu của Detail: sku_attributes qua jsjson.Normalize, decimal ⇒ chuỗi qua
+// chuoiDecimal, category_path nil ⇒ [] (không null). Lỗi không mang tiền tố
+// route: bên gọi tự bọc (Detail bọc "product detail: ", List bọc "product
+// list: ").
+func tuViewDTO(v productview.View) (ViewDTO, error) {
 	skuAttributes, err := jsjson.Normalize(v.SkuAttributes)
 	if err != nil {
-		return nil, fmt.Errorf("product detail: sku_attributes của view %s: %w", v.ID, err)
+		return ViewDTO{}, fmt.Errorf("sku_attributes của view %s: %w", v.ID, err)
 	}
 	path := v.CategoryPath
 	if path == nil {
 		path = []uuid.UUID{}
 	}
-	return &Detail{
+	return ViewDTO{
 		ID: v.ID, Name: v.Name, Status: v.Status, Deleted: v.Deleted,
 		ShopID: v.ShopID, ShopName: v.ShopName, CategoryID: v.CategoryID,
 		MinPrice: chuoiDecimal(v.MinPrice), MaxPrice: chuoiDecimal(v.MaxPrice),
@@ -199,7 +287,6 @@ func tuView(v productview.View) (*Detail, error) {
 		Slug: v.Slug, Description: v.Description, ThumbnailURL: v.ThumbnailURL, SoldCount: v.SoldCount,
 		SkuAttributes: skuAttributes, CategoryPath: path,
 		CreatedAt: httpx.NewTime(v.CreatedAt), UpdatedAt: httpx.NewTime(v.UpdatedAt), ViewedAt: httpx.NewTime(v.ViewedAt),
-		Attributes: []Attribute{}, Skus: []Sku{},
 	}, nil
 }
 

@@ -40,6 +40,7 @@ type NhomSeed struct {
 	NhomID
 	Detail  []string        `json:"detail"`
 	Reviews NhomSeedReviews `json:"reviews"`
+	Listing NhomSeedListing `json:"listing"`
 }
 
 // NhomReviews: product THẬT (không thuộc seed) không có review nào, cho route
@@ -58,6 +59,24 @@ type NhomSeedReviews struct {
 	Cursors  []string `json:"cursors"`
 }
 
+// NhomListing: id THẬT cho route listing GET /api/v1/products (spec SP1
+// §12.B). Categories: category có sản phẩm hiện (status=1, deleted=0) trong
+// catalog.product_view. Shops: vài shop có nhiều sản phẩm hiện nhất, nhiều
+// nhất đứng đầu (kịch bản nối trang trên shop đầu và shop thứ hai).
+type NhomListing struct {
+	Categories []string `json:"categories"`
+	Shops      []string `json:"shops"`
+}
+
+// NhomSeedListing: id seed của route listing. Shops: shop seed có sản phẩm
+// hiện trong view (…0104). Cursors: MỌI id seed có dòng view thuộc các shop
+// đó, kể cả dòng bị lọc (…0201 deleted=1, …0202 status=0, …0208 deleted=2),
+// dùng làm cursor biên.
+type NhomSeedListing struct {
+	Shops   []string `json:"shops"`
+	Cursors []string `json:"cursors"`
+}
+
 // DuLieu là nội dung file -data do scripts/trafficgen-data.sh sinh (spec SP1
 // §11.1 "Dữ liệu cho trafficgen"): trafficgen không đọc DB. Nhóm ở cấp ngoài
 // là id THẬT (không thuộc seed); Seed là id seed biên (tiền tố tienToSeed).
@@ -65,6 +84,7 @@ type DuLieu struct {
 	NhomID
 	Detail  NhomDetail  `json:"detail"`
 	Reviews NhomReviews `json:"reviews"`
+	Listing NhomListing `json:"listing"`
 	Seed    NhomSeed    `json:"seed"`
 }
 
@@ -114,6 +134,10 @@ func DocDuLieu(r io.Reader) (*DuLieu, error) {
 		{"reviews.products", d.Reviews.Products, false},
 		{"seed.reviews.products", d.Seed.Reviews.Products, true},
 		{"seed.reviews.cursors", d.Seed.Reviews.Cursors, true},
+		{"listing.categories", d.Listing.Categories, false},
+		{"listing.shops", d.Listing.Shops, false},
+		{"seed.listing.shops", d.Seed.Listing.Shops, true},
+		{"seed.listing.cursors", d.Seed.Listing.Cursors, true},
 	} {
 		for _, id := range n.ids {
 			switch {

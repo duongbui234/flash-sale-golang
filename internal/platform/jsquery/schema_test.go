@@ -35,7 +35,10 @@ var schemaReviews = Schema{Fields: []Field{
 // schemaProducts là ListProductsDto extends CursorPaginationDto
 // (backend/src/modules/product/dto/list-products.dto.ts,
 // shared/dto/cursor-pagination.dto.ts): field của lớp con trước, field kế
-// thừa (cursor, limit) sau. Bản dùng thật thuộc lát 1c.2.
+// thừa (cursor, limit) sau. Bản dùng thật là schemaBoLoc ở dto.go của
+// catalog/product (lát 1c.2); bản này để kiểm jsquery trên corpus của Nest.
+// Test của route (TestDocBoLoc_KhopCorpusNest) chạy bản thật trên cùng corpus,
+// nên hai bản không lệch nhau được.
 var schemaProducts = Schema{Fields: []Field{
 	{Name: "categoryId", EmptyToUndefined: true, Checks: []Check{IsUUIDAll("categoryId phải là UUID hợp lệ")}},
 	{Name: "shopId", EmptyToUndefined: true, Checks: []Check{IsUUIDAll("shopId phải là UUID hợp lệ")}},
