@@ -12,29 +12,37 @@
 //     (express/lib/application.js:97, lib/utils.js:172), main.ts không đổi;
 //   - ValidationPipe({whitelist, forbidNonWhitelisted, transform}) của
 //     @nestjs/common, đúng tuỳ chọn ở backend/src/main.ts;
-//   - DTO đã build trong backend/dist: ReviewFilterDto (route reviews) và
-//     ListProductsDto (route /products);
+//   - DTO đã build trong backend/dist: ReviewFilterDto (route reviews),
+//     ListProductsDto (route /products) và SearchSuggestDto (route
+//     /search/suggest, lát 1d.1: `q` bắt buộc, Matches/MaxLength/MinLength);
 //   - ParseUUIDPipe({version: undefined}) của productId
 //     (review.controller.ts, listByProduct);
 //   - envelope lấy message[0] (common/filters/http-exception.filter.ts).
 // KS1c đã đối chiếu oracle này với Nest thật: 150/150 mẫu khớp.
 //
-// Sáu loại vector (trường `loai`):
+// Tám loại vector (trường `loai`):
 //   parse    — qs.parse: [{key, vals}] theo Object.keys (vals dài hơn 1 khi key lặp);
 //   reviews  — ReviewFilterDto: status + msg0 (400) hoặc dto (200);
 //   products — ListProductsDto: như trên;
+//   suggest  — SearchSuggestDto: như trên (lát 1d.1; spec §13.A ma trận DTO,
+//              khoảng trắng JS, chữ Unicode 16/17, độ dài theo code point);
 //   so       — Number(chuỗi), tức @Type(() => Number), so theo bit;
 //   path     — ParseUUIDPipe trên productId ĐÃ decode;
 //   check    — từng hàm kiểm của class-validator (ten) trên một giá trị (vao)
 //              đã ép kiểu: dat = hàm trả true. Khoá từng Check riêng lẻ, kể
-//              cả nhánh mà hai DTO không chạm tới (IsInt gặp Infinity).
+//              cả nhánh mà các DTO không chạm tới (IsInt gặp Infinity,
+//              MaxLength(64) gặp 'a' + 70 × U+FE0F);
+//   dodai    — độ dài mà validator.isLength đo trên chuỗi vao (dodai = k duy
+//              nhất mà length(vao, k, k) của class-validator trả true).
 // Số ghi theo bit: "n:<16 hex big-endian>", NaN ghi "n:NaN". Chuỗi ghi
 // "s:<chuỗi>", boolean ghi "b:true" / "b:false", mảng ghi "a:". dto chỉ có
 // field khác undefined, kể cả giá trị mặc định của lớp (sort, limit).
 //
 // Tất định: bộ sinh ngẫu nhiên LCG có hạt cố định; file không ghi phiên bản
 // Node hay đường dẫn máy, nên sha256 chỉ đổi khi code Nest (DTO,
-// class-validator, class-transformer) hoặc chính probe đổi.
+// class-validator, class-transformer) hoặc chính probe đổi. Vector của lát
+// 1d.1 (suggest, dodai, bốn hàm kiểm mới) đứng SAU mọi vector cũ và dùng LCG
+// riêng, nên phần đầu của file giữ nguyên từng byte.
 //
 // Chạy (từ gốc repo Go; cần backend đã build và đã cài node_modules):
 //   node scripts/probe/p-jsquery.mjs          # chỉ in thống kê
@@ -71,6 +79,7 @@ const cv = req('class-validator');
 const dist = (p) => req(path.join(NEST_BACKEND, 'dist', p));
 const { ReviewFilterDto } = dist('modules/review/dto/review-filter.dto.js');
 const { ListProductsDto } = dist('modules/product/dto/list-products.dto.js');
+const { SearchSuggestDto } = dist('modules/search/dto/search-suggest.dto.js');
 
 // Đúng tuỳ chọn của app.useGlobalPipes trong backend/src/main.ts.
 const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
@@ -82,6 +91,7 @@ const DTO = {
     lop: ListProductsDto,
     field: ['categoryId', 'shopId', 'isFlashSale', 'minPrice', 'maxPrice', 'sort', 'cursor', 'limit'],
   },
+  suggest: { lop: SearchSuggestDto, field: ['q'] },
 };
 
 // parseurl: gặp '#' thì rơi về url.parse cũ, phần sau '#' là hash.
@@ -379,8 +389,151 @@ for (const [ten, ham] of Object.entries(hamKiem)) {
   for (const v of ds) them({ loai: 'check', ten, vao: nhan(v), dat: ham(v) });
 }
 
+// ── Lát 1d.1 (spec §13.2 "jsquery", §13.A DTO): mọi vector dưới đây đứng SAU
+// vector cũ và dùng LCG riêng, để phần đầu file giữ nguyên từng byte. ──
+const cp = (...xs) => String.fromCodePoint(...xs);
+const e = (...xs) => encodeURIComponent(cp(...xs));
+const CHU_A_DAM = e(0x1d400); // U+1D400: một code point, hai đơn vị UTF-16
+const KHOANG_TRANG_JS = [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
+  0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff];
+const GIA_KHOANG_TRANG = [0x85, 0x180e, 0x200b, 0x200c, 0x200d, 0x2060, 0xad, 0x1c];
+// Chữ/số mà V8 (Unicode 17) nhận còn Go 1.25 (Unicode 15.0) từ chối, cùng mốc
+// Unicode 15.0/15.1 (CJK Ext H, Ext I): KS1d Sg §7.
+const CHU_MOI = [0x88f, 0x1c89, 0x1c8a, 0xa7cb, 0xa7cf, 0x105c0, 0x105f3, 0x10d40, 0x10d65, 0x10d70, 0x13460, 0x143fa,
+  0x323b0, 0x2ebf0, 0x31350];
+const NHOM_KHAC = [0x300, 0x301, 0x903, 0x20dd, 0x660, 0x2160, 0xbd, 0xb2, 0x2b0, 0x4e00, 0x1c5, 0x1f600, 0xfffd, 0xe000,
+  0x378, 0xfe0f, 0xfe0e, 0x10d66];
+
+// 6. suggest: ca có tên (ma trận spec §13.A, KS1d Sg §2), giá trị q có hệ
+// thống, key lạ, rồi ngẫu nhiên.
+const caSuggest = [
+  ['vang-q', ''],
+  ['q-rong', 'q='],
+  ['q-lap', 'q=ab&q=cd'],
+  ['q-lap-rong', 'q=ab&q='],
+  ['q-rong-lap', 'q=&q=ab'],
+  ['cong-ma-hoa', 'q=a%2Bb'],
+  ['cham-than', 'q=ab!'],
+  ['nul', 'q=ab%00'],
+  ['ff-trong-query', 'q=ab%FF'],
+  ['phan-tram-hong', 'q=%ZZab'],
+  ['fe0f', 'q=ab%EF%B8%8F'],
+  ['nfd-viet', 'q=die%CC%82%CC%A3n'],
+  ['u180e', 'q=' + e(0x180e) + 'ab'],
+  ['u200b', 'q=' + e(0x200b) + 'ab'],
+  ['u0085', 'q=' + e(0x85) + 'ab'],
+  ['mot-ky-tu', 'q=a'],
+  ['d-gach', 'q=%C4%91'],
+  ['mot-ngoai-bmp', 'q=' + CHU_A_DAM],
+  ['mot-cach', 'q=%20'],
+  ['51-a', 'q=' + 'a'.repeat(51)],
+  ['51-ngoai-bmp', 'q=' + CHU_A_DAM.repeat(51)],
+  ['50-a-cham-than', 'q=' + 'a'.repeat(50) + '!'],
+  ['limit-thua', 'q=ab&limit=5'],
+  ['limit-khong-q', 'limit=5'],
+  ['q-ngoac', 'q%5B%5D=ab'],
+  ['q-hoa', 'Q=ab'],
+  ['zzz-truoc-q-sai', 'zzz=1&q=a'],
+  ['26-ngoai-bmp', 'q=' + CHU_A_DAM.repeat(26)],
+  ['25-ngoai-bmp', 'q=' + CHU_A_DAM.repeat(25)],
+  ['50-a', 'q=' + 'a'.repeat(50)],
+  ['a-49-ngoai-bmp', 'q=a' + CHU_A_DAM.repeat(49)],
+  ['a-50-ngoai-bmp', 'q=a' + CHU_A_DAM.repeat(50)],
+  ['prototype', 'prototype=1&q=ab'],
+  ['constructor', 'constructor=1&q=ab'],
+  ['cong-la-cach', 'q=a+b'],
+  ['and-thua', '&q=ab&'],
+  ['thang', 'q=ab#&zzz=1'],
+  ['hai-cach', 'q=%20%20'],
+  ['tab-lf', 'q=%09%0A'],
+  ['cach-bao-quanh', 'q=%20%20handcrafted%20%20'],
+  ['nbsp-2', 'q=%C2%A0%C2%A0'],
+  ['vt', 'q=%0Bab'],
+  ['em-space', 'q=' + e(0x2003) + 'x'],
+  ['u3000', 'q=' + e(0x3000) + 'ab'],
+  ['bom', 'q=' + e(0xfeff) + 'ab'],
+  ['u2028', 'q=' + e(0x2028) + 'ab'],
+  ['u2029', 'q=' + e(0x2029) + 'ab'],
+  ['garay', 'q=' + e(0x10d50, 0x10d51)],
+  ['garay-10d40', 'q=' + e(0x10d40, 0x10d41)],
+  ['garay-10d65', 'q=a' + e(0x10d65)],
+  ['cjk-ext-j', 'q=' + e(0x323b0, 0x323b1)],
+  ['sigma', 'q=%CE%A3%CE%91%CE%A3'],
+  ['lm-sigma', 'q=' + e(0x2b0, 0x3a3)],
+  ['viet-nfc', 'q=s%E1%BA%A3n%20ph%E1%BA%A9m'],
+  ['i-cham-tren', 'q=' + e(0x130) + 'stanbul'],
+];
+const qVals = ['', 'a', 'ab', 'AB', 'abc', 'a-b', 'a_b', 'a.b', 'a,b', '-', '--', '_.', ',,', 'a!b', 'a%40b', 'a%2Fb',
+  "a'b", 'a%22b', 'a%3Cb%3E', '12', '1', '1.5', 'a%25b', '%25', '%', '%zz', 'a%ZZ', '+', '++', 'a+b', 'a%2Bb', '%00',
+  'ab%00', '%FF%FF', 'ab%E0%A4', 'a%23b',
+  ...KHOANG_TRANG_JS.flatMap((c) => [e(c) + 'ab', e(c, c)]),
+  ...GIA_KHOANG_TRANG.flatMap((c) => [e(c) + 'ab', 'ab' + e(c)]),
+  ...CHU_MOI.map((c) => e(c, c)),
+  ...NHOM_KHAC.map((c) => 'a' + e(c)),
+  'a'.repeat(49), 'a'.repeat(50), 'a'.repeat(51), CHU_A_DAM.repeat(2), CHU_A_DAM.repeat(50), CHU_A_DAM.repeat(51),
+  'a%20'.repeat(25), 'a%20'.repeat(26), '%20'.repeat(50), '%20'.repeat(51), 'a' + '%EF%B8%8F'.repeat(70)];
+const caSuggestHeThong = [];
+for (const v of qVals) {
+  caSuggestHeThong.push('q=' + v, 'q=' + v + '&q=' + v);
+}
+for (const k of oddKeys) {
+  caSuggestHeThong.push(k + '=1', k + '=1&q=ab', 'q=ab&' + k + '=1', k + '=1&q=a');
+}
+let hatSuggest = 20260929;
+const rndSuggest = () => {
+  hatSuggest = (hatSuggest * 1103515245 + 12345) & 0x7fffffff;
+  return hatSuggest / 0x7fffffff;
+};
+const keySuggest = ['q', 'q', 'q', 'q', 'Q', 'limit', 'zzz', 'prototype', 'toString', 'q[]', ''];
+for (let i = 0; i < SO_NGAU_NHIEN; i++) {
+  const n = 1 + Math.floor(rndSuggest() * 3);
+  const doan = [];
+  for (let j = 0; j < n; j++) {
+    const k = keySuggest[Math.floor(rndSuggest() * keySuggest.length)];
+    const v = qVals[Math.floor(rndSuggest() * qVals.length)];
+    doan.push(rndSuggest() < 0.08 ? k : k + '=' + v);
+  }
+  caSuggestHeThong.push(doan.join('&'));
+}
+for (const [ten, raw] of caSuggest) them({ loai: 'suggest', ten, vao: raw, ...(await chayDTO('suggest', raw)) });
+for (const raw of caSuggestHeThong) them({ loai: 'suggest', vao: raw, ...(await chayDTO('suggest', raw)) });
+
+// 7. dodai: độ dài của validator.isLength, lấy qua length(v, k, k) của
+// class-validator (typeof string && isLength(v, {min: k, max: k})).
+const VS16 = cp(0xfe0f);
+const VS15 = cp(0xfe0e);
+const chuoiDoDai = ['', 'a', 'ab', cp(0x1d400), cp(0x1d400).repeat(26), cp(0x1d400).repeat(51), 'a' + VS16,
+  'a' + VS16 + VS16, 'a' + VS16.repeat(63), 'a' + VS16.repeat(64), 'a' + VS16.repeat(70), VS16, VS16 + VS16, VS15,
+  'a' + VS15, VS15 + VS16, 'a' + VS15 + VS16, cp(0x1d400) + VS16, VS16 + 'a', 'ab' + VS16 + 'c' + VS15,
+  cp(0x2764) + VS16, cp(0x1f44d, 0x1f3fd), cp(0x1f1fb, 0x1f1f3), cp(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467),
+  'die' + cp(0x302, 0x323) + 'n', 's' + cp(0x1ea3) + 'n ph' + cp(0x1ea9) + 'm', cp(0x10d50, 0x10d51),
+  cp(0x323b0) + VS16, 'a'.repeat(50), 'a'.repeat(51), cp(0x130), cp(0xfeff) + 'ab', ' '.repeat(3)];
+for (const s of chuoiDoDai) {
+  let k = 0;
+  while (k <= s.length && !cv.length(s, k, k)) k++;
+  if (k > s.length) throw new Error('không tìm được độ dài isLength của ' + JSON.stringify(s));
+  them({ loai: 'dodai', vao: s, dodai: k });
+}
+
+// 8. check: bốn hàm kiểm của DTO suggest (và search, lát 1d.2) — MinLength(2),
+// MaxLength(50), MaxLength(64) (category/shopId của SearchQueryDto), Matches
+// với đúng regex SAFE_QUERY_REGEX lấy từ metadata của SearchSuggestDto.
+const mdSuggest = cv.getMetadataStorage().getTargetValidationMetadatas(SearchSuggestDto, '', true, false);
+const reAnToan = mdSuggest.map((m) => m.constraints?.[0]).find((c) => c instanceof RegExp);
+if (!reAnToan) throw new Error('không thấy regex của @Matches trong SearchSuggestDto');
+const hamKiemChuoi = {
+  minLength2: (v) => cv.minLength(v, 2),
+  maxLength50: (v) => cv.maxLength(v, 50),
+  maxLength64: (v) => cv.maxLength(v, 64),
+  matchesSafe: (v) => cv.matches(v, reAnToan),
+};
+const giaTriKiemChuoi = giaTriKiem.concat(chuoiDoDai, qVals.map((v) => qs.parse('x=' + v).x));
+for (const [ten, ham] of Object.entries(hamKiemChuoi)) {
+  for (const v of giaTriKiemChuoi) them({ loai: 'check', ten, vao: nhan(v), dat: ham(v) });
+}
+
 console.log(`vector: ${dong.length} (${Object.entries(dem).map(([k, n]) => `${k}=${n}`).join(', ')})`);
-for (const loai of ['reviews', 'products']) {
+for (const loai of ['reviews', 'products', 'suggest']) {
   const ds = dong.map((d) => JSON.parse(d)).filter((d) => d.loai === loai);
   const s200 = ds.filter((d) => d.status === 200).length;
   console.log(`${loai}: 200=${s200} 400=${ds.length - s200} msg0 khác nhau=${new Set(ds.map((d) => d.msg0).filter(Boolean)).size}`);
