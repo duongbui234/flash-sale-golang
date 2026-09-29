@@ -50,6 +50,9 @@ type nestGia struct {
 	cho        time.Duration // ngủ trước khi trả /api/v1/thu/cham (ca bị ngắt giữa lượt)
 	khongXSRF  bool          // login 201 nhưng không có cookie XSRF-TOKEN
 	thieuToken bool          // login 201 nhưng thân không có data.accessToken
+	// khiNhan (nếu có) chạy khi route mặc định nhận request, trước khi trả —
+	// ca Nest ghi Redis trong lúc xử lý (capture_golden_search_test.go).
+	khiNhan func(*http.Request)
 
 	mu      sync.Mutex
 	suKien  []string      // "login <email>", "logout", "<METHOD> <path[?query]> [<Authorization>]"
@@ -108,6 +111,9 @@ func taoNestGia(t *testing.T) *nestGia {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		authz := r.Header.Get("Authorization")
 		ghi(strings.TrimSpace(r.Method + " " + r.URL.RequestURI() + " " + authz))
+		if n.khiNhan != nil {
+			n.khiNhan(r)
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		switch r.URL.Path {
 		case "/api/v1/thu/trang": // danh sách 3 trang, nối bằng query cursor

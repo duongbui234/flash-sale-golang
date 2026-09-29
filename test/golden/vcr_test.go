@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -288,6 +289,30 @@ func TestKiemNguon(t *testing.T) {
 		rec := Record{Request: Request{ID: "g", Probe: tc.probe}, Nguon: tc.nguon}
 		if err := kiemNguon(rec); (err != nil) != tc.loi {
 			t.Errorf("%s: kiemNguon = %v, muốn lỗi=%v", tc.ten, err, tc.loi)
+		}
+	}
+}
+
+// Hằng của trường search (spec SP1 §13.2) có hai bản: ở đây và ở
+// scripts/capture-golden.sh (kiem_truong_search, KHOA_V1). Test so đúng văn bản
+// ba dòng của script, để sửa một bên mà quên bên kia là đỏ.
+func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
+	sh := filepath.Join(filepath.Dir(RequestsPath()), "..", "..", "scripts", "capture-golden.sh")
+	raw, err := os.ReadFile(sh)
+	if err != nil {
+		t.Fatalf("đọc %s: %v", sh, err)
+	}
+	if len(KhoaRedisDuocKhai) != 1 {
+		t.Fatalf("KhoaRedisDuocKhai có %d key — capture-golden.sh chỉ biết một (KHOA_V1)", len(KhoaRedisDuocKhai))
+	}
+	dong := strings.Split(string(raw), "\n")
+	for _, muon := range []string{
+		"ES_HOP_LE = ('" + ESVCR + "', '" + ESChet + "')",
+		"PROBE_HOP_LE = ('" + ProbeSearchOffline + "',)",
+		"KHOA_V1 = '" + KhoaRedisDuocKhai[0] + "'",
+	} {
+		if !slices.Contains(dong, muon) {
+			t.Errorf("scripts/capture-golden.sh không có dòng %q — hằng hai bên đã lệch", muon)
 		}
 	}
 }
