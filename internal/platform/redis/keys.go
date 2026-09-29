@@ -23,3 +23,18 @@ func (keyBuilder) LoginAttemptsEmail(email string) string {
 	return "login_attempts:email:" + email
 }
 func (keyBuilder) LoginAttemptsIP(ip string) string { return "login_attempts:ip:" + ip }
+
+// SearchPopularV1 là key danh sách popular CHUNG với NestJS
+// (search-popular.service.ts:33): Go đọc/ghi đúng key này, không v2 (S33).
+func (keyBuilder) SearchPopularV1() string { return "search:popular:v1:top20" }
+
+// SearchV2SuggestResult / SearchV2SuggestQueries: cache suggest của Go, theo
+// namespace v2 (S4, S51) — Nest dùng search:suggest:result:<lc> và
+// search:suggest:queries:<lc> (search-suggest.service.ts:41,78). lc là q đã
+// hạ chữ theo JS (jsquery.ToLowerJS), giữ nguyên mọi ký tự khác.
+func (keyBuilder) SearchV2SuggestResult(lc string) string  { return "search:v2:suggest:result:" + lc }
+func (keyBuilder) SearchV2SuggestQueries(lc string) string { return "search:v2:suggest:queries:" + lc }
+
+// Lock là khoá chống stampede của cache search: "lock:" + key
+// (search-cache.service.ts:71).
+func (keyBuilder) Lock(key string) string { return "lock:" + key }
