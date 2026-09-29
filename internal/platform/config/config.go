@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -40,6 +42,20 @@ type Config struct {
 	// NestJS (config/env.validation.ts:39-40).
 	RateLimitMax      int
 	RateLimitWindowMS int
+
+	// Throttler* là cấu hình TokenBucket (spec SP1 §13.2): cùng tên env và
+	// cùng mặc định với NestJS (throttler/throttler.config.ts:25-38). Số là
+	// float64 vì Joi của Nest nhận số lẻ cho cả CAP (chỉ có min(1)). Tier
+	// auth của search chưa route nào dùng (route search là @Public, §13.6).
+	ThrottlerFailOpen       bool
+	ThrottlerSearchAnonRate float64
+	ThrottlerSearchAnonCap  float64
+	ThrottlerSearchAuthRate float64
+	ThrottlerSearchAuthCap  float64
+	ThrottlerSuggestRate    float64
+	ThrottlerSuggestCap     float64
+	ThrottlerPopularRate    float64
+	ThrottlerPopularCap     float64
 }
 
 // MinShadowMirrorSecretLen là độ dài tối thiểu (byte) của SHADOW_MIRROR_SECRET,
@@ -81,6 +97,43 @@ func loadFrom(env map[string]string) (*Config, error) {
 		}
 		return n
 	}
+	// soJoi đọc số THROTTLER_* như Nest: Joi.number().min(min) của
+	// env.validation.ts:95-102 kiểm lúc boot, rồi num() của
+	// throttler.config.ts:15 đọc. Khác num ở trên: chuỗi RỖNG là có mặt
+	// (Joi báo "must be a number"), không phải vắng.
+	soJoi := func(key string, def, min float64) float64 {
+		v, co := env[key]
+		if !co {
+			return def
+		}
+		f, ok := docSoJoi(v)
+		if !ok {
+			missing = append(missing, key+" (không phải số)")
+			return def
+		}
+		if f < min {
+			missing = append(missing, fmt.Sprintf("%s (nhỏ hơn %s)", key, strconv.FormatFloat(min, 'f', -1, 64)))
+			return def
+		}
+		return f
+	}
+	// boolJoi đọc THROTTLER_FAIL_OPEN như Nest: Joi.boolean() chỉ nhận
+	// "true"/"false" (cắt khoảng trắng hai đầu, không phân biệt hoa thường),
+	// mọi giá trị khác — kể cả "1", "0", "" — làm Nest không boot. Qua Joi
+	// rồi, bool() của throttler.config.ts:16-20 chỉ coi ĐÚNG chuỗi "true" là
+	// bật ('1' không bao giờ tới được đó), nên "TRUE" hay " true" là TẮT.
+	boolJoi := func(key string, def bool) bool {
+		v, co := env[key]
+		if !co {
+			return def
+		}
+		switch haChuASCII(strings.Trim(v, khoangTrangASCII)) {
+		case "true", "false":
+			return v == "true"
+		}
+		missing = append(missing, key+" (không phải true/false)")
+		return def
+	}
 
 	c := &Config{
 		Env:         or(str("NODE_ENV", false), "development"),
@@ -108,6 +161,16 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ShadowMirrorSecret: str("SHADOW_MIRROR_SECRET", true),
 		RateLimitMax:       num("RATE_LIMIT_MAX", 100, false),
 		RateLimitWindowMS:  num("RATE_LIMIT_WINDOW_MS", 60000, false),
+
+		ThrottlerFailOpen:       boolJoi("THROTTLER_FAIL_OPEN", true),
+		ThrottlerSearchAnonRate: soJoi("THROTTLER_SEARCH_ANON_RATE", 1, 0.01),
+		ThrottlerSearchAnonCap:  soJoi("THROTTLER_SEARCH_ANON_CAP", 60, 1),
+		ThrottlerSearchAuthRate: soJoi("THROTTLER_SEARCH_AUTH_RATE", 2, 0.01),
+		ThrottlerSearchAuthCap:  soJoi("THROTTLER_SEARCH_AUTH_CAP", 120, 1),
+		ThrottlerSuggestRate:    soJoi("THROTTLER_SUGGEST_RATE", 5, 0.01),
+		ThrottlerSuggestCap:     soJoi("THROTTLER_SUGGEST_CAP", 300, 1),
+		ThrottlerPopularRate:    soJoi("THROTTLER_POPULAR_RATE", 0.5, 0.01),
+		ThrottlerPopularCap:     soJoi("THROTTLER_POPULAR_CAP", 30, 1),
 	}
 
 	// Có mà ngắn quá cũng không boot. Chỉ nêu độ dài tối thiểu, KHÔNG in giá
@@ -127,4 +190,48 @@ func or(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// khoangTrangASCII: khoảng trắng mà soJoi/boolJoi cắt ở hai đầu. Joi cắt
+// bằng String.prototype.trim (cả khoảng trắng Unicode); env có NBSP hay
+// U+3000 ở đầu số thì Nest boot còn Go không — không đáng port.
+const khoangTrangASCII = " \t\n\v\f\r"
+
+// soJoiRx là internals.numberRx của Joi 18.2.1 (lib/types/number.js:10),
+// áp lên chuỗi đã cắt khoảng trắng: thập phân có dấu, phần mũ tuỳ chọn;
+// không nhận hex, "Infinity", dấu "_".
+var soJoiRx = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$`)
+
+// maxSafeInteger = Number.MAX_SAFE_INTEGER: Joi báo "must be a safe number"
+// khi vượt.
+const maxSafeInteger = 1<<53 - 1
+
+// docSoJoi trả giá trị Number(v) của Nest khi v qua được Joi.number(), ok =
+// false khi Joi từ chối. Trong khoảng này Number(v) = parseFloat(v.trim()) =
+// strconv.ParseFloat. Không port phép kiểm "unsafe" theo số chữ số có nghĩa
+// của Joi (vd "0.1234567890123456789": Nest không boot, Go nhận 0.12345…):
+// không giá trị cấu hình hợp lý nào chạm tới.
+func docSoJoi(v string) (float64, bool) {
+	s := strings.Trim(v, khoangTrangASCII)
+	if !soJoiRx.MatchString(s) {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsInf(f, 0) || math.Abs(f) > maxSafeInteger {
+		return 0, false
+	}
+	return f, true
+}
+
+// haChuASCII hạ A–Z thành a–z. Đủ để so với "true"/"false" như Joi (JS
+// toLowerCase): không ký tự ngoài ASCII nào hạ chữ thành một trong các chữ
+// cái của hai từ đó.
+func haChuASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
