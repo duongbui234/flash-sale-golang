@@ -1,0 +1,338 @@
+// cmd/api/golden_search_kiem_test.go
+//
+// Test của hạ tầng replay golden search (golden_search_test.go, spec SP1
+// §13.2). Lát 1d.1 Task 6 chưa có route search nào (Task 8 mount suggest), nên
+// hạ tầng được khoá ở đây bằng client ES THẬT (go-elasticsearch) và Redis THẬT,
+// không qua golden nào.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	elastic "github.com/elastic/go-elasticsearch/v8"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/test/golden"
+)
+
+func TestSoJSON(t *testing.T) {
+	for _, tc := range []struct {
+		ten       string
+		nest, goJ string
+		lech      []string // chuỗi con, mỗi lệch một chuỗi, đúng thứ tự
+	}{
+		{"thứ tự key không có nghĩa", `{"query":{"a":1,"b":2},"size":5}`, `{"size":5,"query":{"b":2,"a":1}}`, nil},
+		{"số so theo giá trị", `{"size":5,"gte":1e21,"x":120000.5}`, `{"size":5.0,"gte":1000000000000000000000,"x":1.200005e5}`, nil},
+		{"thứ tự mảng có nghĩa", `{"filter":[{"term":{"isDeleted":false}},{"term":{"status":"ACTIVE"}}]}`,
+			`{"filter":[{"term":{"status":"ACTIVE"}},{"term":{"isDeleted":false}}]}`,
+			[]string{"$.filter[0].term.isDeleted: Go thiếu key", "$.filter[0].term.status: Go thừa key",
+				"$.filter[1].term.isDeleted: Go thừa key", "$.filter[1].term.status: Go thiếu key"}},
+		{"mảng khác độ dài", `{"_source":["productId","name"]}`, `{"_source":["productId"]}`, []string{"$._source: mảng Nest 2 phần tử, Go 1"}},
+		{"object thành mảng (must là object ở Nest)", `{"must":{"match":{}}}`, `{"must":[{"match":{}}]}`, []string{"$.must: Nest là object, Go là mảng"}},
+		{"số khác giá trị", `{"size":5}`, `{"size":6}`, []string{"$.size: Nest = 5, Go = 6"}},
+		{"số thành chuỗi", `{"size":5}`, `{"size":"5"}`, []string{"$.size: Nest là số 5, Go là chuỗi"}},
+		{"bool khác", `{"isDeleted":false}`, `{"isDeleted":true}`, []string{"$.isDeleted: Nest = false, Go = true"}},
+		{"null khác vắng", `{"a":null}`, `{}`, []string{"$.a: Go thiếu key (Nest = null)"}},
+		{"chuỗi Unicode so đúng từng rune", `{"query":"ΣΑΣ"}`, `{"query":"σας"}`, []string{`$.query: Nest = "ΣΑΣ", Go = "σας"`}},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			a, err := docJSONSo([]byte(tc.nest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := docJSONSo([]byte(tc.goJ))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := soJSON("$", a, b)
+			if len(got) != len(tc.lech) {
+				t.Fatalf("lệch = %q, muốn %d lệch %q", got, len(tc.lech), tc.lech)
+			}
+			for i := range tc.lech {
+				if !strings.Contains(got[i], tc.lech[i]) {
+					t.Errorf("lệch [%d] = %q, muốn chứa %q", i, got[i], tc.lech[i])
+				}
+			}
+		})
+	}
+	if _, err := docJSONSo([]byte(`{"a":1} {"b":2}`)); err == nil {
+		t.Error("docJSONSo nhận hai giá trị JSON liền nhau")
+	}
+}
+
+// vcrThu: cặp VCR tổng hợp đúng dạng suggest (spec SP1 §13.A).
+func vcrThu(status int, response string) golden.VCR {
+	return golden.VCR{
+		Path: "/api/v1/search/suggest?q=bronze",
+		Request: golden.VCRRequest{Index: "products", Body: json.RawMessage(
+			`{"query":{"bool":{"must":{"match":{"name.autocomplete":{"query":"bronze","operator":"and"}}},` +
+				`"filter":[{"term":{"isDeleted":false}},{"term":{"status":"ACTIVE"}}]}},"size":5,` +
+				`"_source":["productId","name","slug","thumbnailUrl","minPrice"]}`)},
+		Response: golden.VCRResponse{Status: status, Body: json.RawMessage(response)},
+	}
+}
+
+// Cùng body, key đảo thứ tự: bằng nhau theo JSON.
+const bodyGoThu = `{"size":5,"_source":["productId","name","slug","thumbnailUrl","minPrice"],` +
+	`"query":{"bool":{"filter":[{"term":{"isDeleted":false}},{"term":{"status":"ACTIVE"}}],` +
+	`"must":{"match":{"name.autocomplete":{"operator":"and","query":"bronze"}}}}}}`
+
+const responseThu = `{"timed_out":false,"hits":{"total":{"value":1,"relation":"eq"},"hits":[` +
+	`{"_id":"a","_score":16.169092,"_source":{"productId":"p1","name":"Bronze","minPrice":120000.5}}]}}`
+
+// ES giả + client go-elasticsearch THẬT (có và không gzip, như
+// CompressRequestBody của Nest): client qua được product check nhờ header
+// X-Elastic-Product, nhận đúng status và byte body đã ghi, và ES giả không có
+// vi phạm khi body bằng JSON với body Nest.
+func TestESGia_PhatLaiVCRChoClientThat(t *testing.T) {
+	for _, gzip := range []bool{false, true} {
+		t.Run(map[bool]string{false: "khong-gzip", true: "gzip"}[gzip], func(t *testing.T) {
+			e := moESGia(vcrThu(200, responseThu), false)
+			defer e.dong()
+			raw, err := elastic.NewClient(elastic.Config{Addresses: []string{e.URL()}, CompressRequestBody: gzip})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := raw.Search(raw.Search.WithIndex("products"), raw.Search.WithBody(strings.NewReader(bodyGoThu)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			than, _ := io.ReadAll(res.Body)
+			if res.StatusCode != 200 || string(than) != responseThu {
+				t.Errorf("client nhận %d %s, muốn 200 %s", res.StatusCode, than, responseThu)
+			}
+			if v := e.viPham(); len(v) != 0 {
+				t.Errorf("vi phạm = %q, muốn không có", v)
+			}
+		})
+	}
+	// Client của platform/es (es.New như binary) cũng qua được ES giả.
+	e := moESGia(vcrThu(200, responseThu), false)
+	defer e.dong()
+	esc := clientESToi(t, &config.Config{}, e.URL())
+	res, err := esc.Raw().Search(esc.Raw().Search.WithIndex("products"), esc.Raw().Search.WithBody(strings.NewReader(bodyGoThu)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if v := e.viPham(); res.StatusCode != 200 || len(v) != 0 {
+		t.Errorf("es.New: status %d, vi phạm %q", res.StatusCode, v)
+	}
+}
+
+// ES giả phải bắt được mọi lệch: body, method, path, query, số lượt.
+func TestESGia_BatDuocLech(t *testing.T) {
+	gui := func(t *testing.T, e *esGia, method, path, body string) {
+		t.Helper()
+		req, err := http.NewRequest(method, e.URL()+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.Header.Get("X-Elastic-Product") != "Elasticsearch" || res.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("header ES giả = %v", res.Header)
+		}
+	}
+	for _, tc := range []struct {
+		ten    string
+		status int
+		itLuot bool        // golden 5xx: được ít lượt hơn
+		goi    [][3]string // method, path, body
+		viPham []string
+	}{
+		{"đúng một lượt", 200, false, [][3]string{{"POST", "/products/_search", bodyGoThu}}, nil},
+		{"body đảo thứ tự filter", 200, false,
+			[][3]string{{"POST", "/products/_search", strings.Replace(bodyGoThu,
+				`{"term":{"isDeleted":false}},{"term":{"status":"ACTIVE"}}`, `{"term":{"status":"ACTIVE"}},{"term":{"isDeleted":false}}`, 1)}},
+			[]string{"lượt 1: body Go gửi lệch body Nest đã ghi"}},
+		{"q khác", 200, false, [][3]string{{"POST", "/products/_search", strings.Replace(bodyGoThu, `"bronze"`, `"Bronze"`, 1)}},
+			[]string{`$.query.bool.must.match.name.autocomplete.query: Nest = "bronze", Go = "Bronze"`}},
+		{"body không phải JSON", 200, false, [][3]string{{"POST", "/products/_search", "{"}}, []string{"body Go gửi không phải JSON"}},
+		{"sai index", 200, false, [][3]string{{"POST", "/products_v1_202609290942/_search", bodyGoThu}},
+			[]string{"nhận POST /products_v1_202609290942/_search, muốn POST /products/_search không query"}},
+		{"có query param", 200, false, [][3]string{{"POST", "/products/_search?typed_keys=true", bodyGoThu}}, []string{"muốn POST /products/_search không query"}},
+		{"GET thay POST", 200, false, [][3]string{{"GET", "/products/_search", bodyGoThu}}, []string{"nhận GET /products/_search"}},
+		{"gọi hai lần với response 200", 200, false,
+			[][3]string{{"POST", "/products/_search", bodyGoThu}, {"POST", "/products/_search", bodyGoThu}},
+			[]string{"ES giả nhận 2 lượt, muốn 1"}},
+		{"không gọi lần nào", 200, false, nil, []string{"ES giả nhận 0 lượt, muốn 1"}},
+		{"503 phải được thử lại đủ 3 lượt", 503, false, [][3]string{{"POST", "/products/_search", bodyGoThu}},
+			[]string{"ES giả nhận 1 lượt, muốn 3 (response đã ghi có status 503)"}},
+		{"503 ba lượt", 503, false, slices.Repeat([][3]string{{"POST", "/products/_search", bodyGoThu}}, 3), nil},
+		{"400 chỉ một lượt", 400, false, [][3]string{{"POST", "/products/_search", bodyGoThu}}, nil},
+		{"golden 5xx: 0 lượt được (route lỗi trước lượt ES)", 200, true, nil, nil},
+		{"golden 5xx: vẫn không được nhiều lượt hơn", 200, true,
+			[][3]string{{"POST", "/products/_search", bodyGoThu}, {"POST", "/products/_search", bodyGoThu}},
+			[]string{"ES giả nhận 2 lượt, muốn 1"}},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			e := moESGia(vcrThu(tc.status, `{"error":{"type":"x"},"status":1}`), tc.itLuot)
+			defer e.dong()
+			for _, g := range tc.goi {
+				gui(t, e, g[0], g[1], g[2])
+			}
+			got := e.viPham()
+			if len(got) != len(tc.viPham) {
+				t.Fatalf("vi phạm = %q, muốn %d vi phạm %q", got, len(tc.viPham), tc.viPham)
+			}
+			for i := range tc.viPham {
+				if !strings.Contains(got[i], tc.viPham[i]) {
+					t.Errorf("vi phạm [%d] = %q, muốn chứa %q", i, got[i], tc.viPham[i])
+				}
+			}
+		})
+	}
+}
+
+// `es: chet` (spec SP1 §13.2): cổng cố định từ chối kết nối ngay, và client ES
+// của Go nhận lỗi kết nối (không treo).
+func TestDiaChiESChet_TuChoiNgay(t *testing.T) {
+	c, err := net.DialTimeout("tcp", strings.TrimPrefix(diaChiESChet, "http://"), 2*time.Second)
+	if err == nil {
+		c.Close()
+		t.Fatalf("có tiến trình đang nghe %s — golden `es: chet` không còn tất định; dừng tiến trình đó", diaChiESChet)
+	}
+	if !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("dial %s: %v, muốn connection refused ngay", diaChiESChet, err)
+	}
+	esc := clientESToi(t, &config.Config{}, diaChiESChet)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = esc.Raw().Search(esc.Raw().Search.WithContext(ctx), esc.Raw().Search.WithIndex("products"),
+		esc.Raw().Search.WithBody(strings.NewReader(bodyGoThu)))
+	if err == nil || !strings.Contains(err.Error(), "connection refused") || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("client ES trỏ cổng chết: err = %v, muốn connection refused", err)
+	}
+}
+
+// chuanBiGoldenSearch trên Redis THẬT: Redis của router là DB riêng, đã dọn
+// `search:*`, `lock:search:*`, `tb:*` rồi SET `redis`, dưới khoá; ES theo `es`.
+// Khi golden xong: dọn lại, nhả khoá; key khác mẫu và DB 0 không bị đụng.
+func TestChuanBiGoldenSearch_RedisRiengVaES(t *testing.T) {
+	d, rdb0 := depsRedisThat(t)
+	ctx := context.Background()
+	rdb := redisGoldenSearch(t, d.Cfg)
+	const v1 = "search:popular:v1:top20"
+	giaTriV1 := `[{"query":"Soft Bronze","searchCount":5}]`
+	rac := []string{"search:v2:suggest:result:ab", "lock:search:v2:suggest:result:ab", "tb:suggest:10.1.2.3"}
+	const khac = "golden-search-thu:khac"
+	for _, k := range append(slices.Clone(rac), khac) {
+		if err := rdb.Set(ctx, k, "rac", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = rdb.Del(context.Background(), khac).Err() })
+
+	docVCR := func(id string) (golden.VCR, error) {
+		if id != "thu-vcr" {
+			return golden.VCR{}, errors.New("không có VCR " + id)
+		}
+		return vcrThu(200, responseThu), nil
+	}
+	t.Run("vcr", func(t *testing.T) {
+		r := golden.Request{ID: "thu-vcr", Method: http.MethodGet, Path: "/api/v1/search/suggest?q=bronze",
+			ES: golden.ESVCR, Redis: map[string]string{v1: giaTriV1}}
+		dd := chuanBiGoldenSearch(t, d, golden.Record{Request: r, Status: 200}, docVCR)
+		if dd.Redis.Options().DB != dbRedisGoldenSearch || dd.Redis.Options().DB == d.Cfg.RedisDB || d.Redis != rdb0 {
+			t.Fatalf("Redis của router ở DB %d (muốn %d, khác DB %d của NestJS); deps gốc bị sửa: %v",
+				dd.Redis.Options().DB, dbRedisGoldenSearch, d.Cfg.RedisDB, d.Redis != rdb0)
+		}
+		if got, err := dd.Redis.Get(ctx, v1).Result(); err != nil || got != giaTriV1 {
+			t.Errorf("GET %s = %q (%v), muốn %q", v1, got, err, giaTriV1)
+		}
+		if n := dd.Redis.Exists(ctx, rac...).Val(); n != 0 {
+			t.Errorf("còn %d/%d key rác của golden trước", n, len(rac))
+		}
+		if n := dd.Redis.Exists(ctx, khac).Val(); n != 1 {
+			t.Errorf("key ngoài mẫu dọn bị xoá")
+		}
+		if dd.Redis.Get(ctx, khoaReplaySearch).Val() == "" {
+			t.Errorf("không giữ khoá %s trong lúc replay", khoaReplaySearch)
+		}
+		res, err := dd.ES.Raw().Search(dd.ES.Raw().Search.WithIndex("products"), dd.ES.Raw().Search.WithBody(strings.NewReader(bodyGoThu)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		than, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || string(than) != responseThu {
+			t.Errorf("ES của router trả %d %s, muốn VCR", res.StatusCode, than)
+		}
+	})
+	if n := rdb.Exists(ctx, v1, khoaReplaySearch).Val(); n != 0 {
+		t.Errorf("sau golden còn %d key (v1, khoá) — phải dọn và nhả", n)
+	}
+	if n := rdb.Exists(ctx, khac).Val(); n != 1 {
+		t.Errorf("key ngoài mẫu dọn bị xoá sau golden")
+	}
+
+	for _, r := range []golden.Request{
+		{ID: "thu-chet", Method: http.MethodGet, Path: "/api/v1/search/suggest?q=ab", ES: golden.ESChet, Probe: golden.ProbeSearchOffline},
+		{ID: "thu-400", Method: http.MethodGet, Path: "/api/v1/search/suggest?q=a"},
+	} {
+		t.Run(r.ID, func(t *testing.T) {
+			dd := chuanBiGoldenSearch(t, d, golden.Record{Request: r, Status: 500}, docVCR)
+			if n := dd.Redis.Exists(ctx, v1).Val(); n != 0 {
+				t.Errorf("golden không khai redis mà %s tồn tại", v1)
+			}
+			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			_, err := dd.ES.Raw().Search(dd.ES.Raw().Search.WithContext(cctx), dd.ES.Raw().Search.WithIndex("products"),
+				dd.ES.Raw().Search.WithBody(strings.NewReader(bodyGoThu)))
+			if err == nil || !strings.Contains(err.Error(), "connection refused") {
+				t.Errorf("golden %s: ES của router err = %v, muốn connection refused (%s)", r.ID, err, diaChiESChet)
+			}
+		})
+	}
+}
+
+// Khoá liên tiến trình: người thứ hai chờ tới khi người thứ nhất nhả.
+func TestGiuKhoaGoldenSearch_NguoiSauCho(t *testing.T) {
+	d, _ := depsRedisThat(t)
+	rdb := redisGoldenSearch(t, d.Cfg)
+	ctx := context.Background()
+	nha := make(chan struct{})
+	daGiu := make(chan struct{})
+	go func() {
+		t.Run("nguoi-dau", func(t *testing.T) {
+			giuKhoaGoldenSearch(t, rdb)
+			close(daGiu)
+			<-nha
+		})
+	}()
+	<-daGiu
+	xong := make(chan time.Duration)
+	go func() {
+		bd := time.Now()
+		t.Run("nguoi-sau", func(t *testing.T) { giuKhoaGoldenSearch(t, rdb) })
+		xong <- time.Since(bd)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case <-xong:
+		t.Fatal("người sau giữ được khoá khi người đầu chưa nhả")
+	default:
+	}
+	close(nha)
+	if cho := <-xong; cho < 300*time.Millisecond {
+		t.Errorf("người sau chờ %v, muốn ≥ 300 ms", cho)
+	}
+	if n := rdb.Exists(ctx, khoaReplaySearch).Val(); n != 0 {
+		t.Errorf("khoá còn sau khi cả hai xong")
+	}
+}

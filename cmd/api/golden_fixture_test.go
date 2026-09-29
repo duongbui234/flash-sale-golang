@@ -27,8 +27,16 @@
 // vào route ngoài publicRoutes, status ngoài {400, 401}, bắt buộc khai `auth`
 // (TestGoldenFixture_RouteCanTokenPhaiKhaiAuth).
 //
+// Golden search (spec SP1 §13.2, S34): golden có `es`, và golden của route
+// search không special dù không kèm fixture (golden.Request.ReplayOCmdAPI),
+// cũng được replay ở đây — golden không fixture trên DB trắng (chỉ
+// db/schema.sql). Client ES và Redis của router dựng theo `es`/`redis` của
+// golden (chuanBiGoldenSearch, golden_search_test.go). Chốt -short: thư mục
+// test/golden/es khớp các mục `es: vcr` (golden.KiemThuMucES).
+//
 // test/contract bỏ qua các golden này TƯỜNG MINH (golden_replay_test.go):
-// GO_UPSTREAM đang chạy đọc DB dev, không phải fixture.
+// GO_UPSTREAM đang chạy đọc DB dev, ES dev và Redis dev, không phải fixture,
+// VCR hay trạng thái Redis lúc chụp.
 package main
 
 import (
@@ -98,6 +106,27 @@ func goldenCoFixture(t *testing.T) []string {
 	return out
 }
 
+// goldenReplay: id các golden replay ở đây (golden.Request.ReplayOCmdAPI: có
+// fixture, có es, hoặc golden search không special), đã sắp xếp.
+func goldenReplay(t *testing.T) []string {
+	t.Helper()
+	ids, err := golden.IDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, id := range ids {
+		rec, err := golden.Load(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Request.ReplayOCmdAPI() {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // headerDoEtagFrom là các header mà capture-golden.sh TỰ sinh từ `etagFrom`
 // (ETag của mục chụp trước trong cùng lượt) và ghi vào request của golden.
 // requests.yaml không khai chúng, nên phép so hai nguồn phải bỏ qua.
@@ -131,9 +160,9 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 	for _, r := range reqs {
 		rec, err := golden.Load(r.ID)
 		if err != nil {
-			if len(r.Fixture) > 0 {
-				t.Errorf("requests.yaml khai %q kèm fixture %v nhưng chưa có golden (%v) — chạy scripts/capture-golden.sh",
-					r.ID, r.Fixture, err)
+			if r.ReplayOCmdAPI() {
+				t.Errorf("requests.yaml khai %q (fixture %v, es %q) nhưng chưa có golden (%v) — chạy scripts/capture-golden.sh",
+					r.ID, r.Fixture, r.ES, err)
 			}
 			continue
 		}
@@ -153,6 +182,8 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 			{"method", g.Method, r.Method},
 			{"path", g.Path, pathGui},
 			{"cursorFrom", g.CursorFrom, r.CursorFrom},
+			{"es", g.ES, r.ES},
+			{"probe", g.Probe, r.Probe},
 		} {
 			if c.cuaGolden != c.cuaYAML {
 				t.Errorf("golden %q ghi %s %q, requests.yaml khai %q — chụp lại", r.ID, c.ten, c.cuaGolden, c.cuaYAML)
@@ -166,6 +197,13 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 		if !maps.Equal(hGolden, r.Headers) {
 			t.Errorf("golden %q ghi headers %v (đã bỏ %v), requests.yaml khai %v — chụp lại",
 				r.ID, hGolden, headerDoEtagFrom, r.Headers)
+		}
+		// `redis` (spec SP1 §13.2): mục khai redis, và mọi mục probe, thì golden
+		// ghi đúng giá trị khai (capture đòi giá trị thật trùng; app offline nạp
+		// đúng giá trị đó). Mục Nest sống không khai thì golden ghi giá trị capture
+		// đọc được lúc chụp — luật key ở golden.kiemTruongSearch.
+		if (len(r.Redis) > 0 || r.Probe != "") && !maps.Equal(g.Redis, r.Redis) {
+			t.Errorf("golden %q ghi redis %v, requests.yaml khai %v — chụp lại", r.ID, g.Redis, r.Redis)
 		}
 	}
 	for _, id := range coFixture {
@@ -184,6 +222,11 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 	for _, v := range golden.KiemThuMucFixture(golden.FixturesDir(), coFixture) {
 		t.Error(v)
 	}
+	// Thư mục VCR (spec SP1 §13.2): mục `es: vcr` có es/<id>.json với path
+	// trùng path đã gửi, không file mồ côi.
+	for _, v := range golden.KiemThuMucES(golden.ESDir(), reqs, golden.PathDaGui) {
+		t.Error(v)
+	}
 
 	for id, l := range lechCoChuY {
 		for _, can := range []string{id, l.giong} {
@@ -198,14 +241,17 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 // routes.yaml phải có ít nhất một golden kèm fixture mà request của nó khớp
 // rule đó. Không có thì route đó nhận traffic thật (go) hay bị so trong phiên
 // shadow mà CI chưa từng so Go với NestJS trên đúng dữ liệu lúc chụp —
-// TestGoldenFixture_ReplayRouterThat chỉ replay những gì có golden.
+// TestGoldenFixture_ReplayRouterThat chỉ replay những gì có golden. Từ lát 1d
+// (spec SP1 §13.2), `es` cũng là nguồn dữ liệu: suggest không đọc bảng PG nào,
+// golden `es` của nó replay trên DB trắng, nên "kèm fixture" ở đây là mọi golden
+// mà golden.Request.ReplayOCmdAPI nhận.
 func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 	tbl, err := proxy.LoadRoutes(routesYAML)
 	if err != nil {
 		t.Fatalf("nạp %s: %v", routesYAML, err)
 	}
 	var reqs []golden.Request
-	for _, id := range goldenCoFixture(t) {
+	for _, id := range goldenReplay(t) {
 		rec, err := golden.Load(id)
 		if err != nil {
 			t.Fatal(err)
@@ -519,7 +565,7 @@ func goldenThieuAuth(routes chi.Routes, public map[string]string, recs []golden.
 func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 	// depsRedisThat trước: Skip khi -short, Fatal khi thiếu env.
 	d, rdb := depsRedisThat(t)
-	ids := goldenCoFixture(t)
+	ids := goldenReplay(t)
 	if len(ids) == 0 {
 		// Fatal, không Skip: SKIP ở job integration trông như xanh trong khi
 		// không golden nào được replay (vd lỡ xoá cả thư mục golden kèm fixture).
@@ -534,13 +580,18 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 	// MỘT DB cho mỗi file fixture (spec SP1 §12.5): dựng DB trắng + nạp
 	// db/schema.sql chiếm gần hết thời gian của test này, trong khi 106 golden
 	// chỉ dùng 5 file fixture. Phiên Redis tạm và key rate limit vẫn riêng từng
-	// golden (replayGoldenFixture).
+	// golden (replayGoldenFixture). Golden không kèm fixture (golden search,
+	// spec SP1 §13.2) chung một nhóm "" — DB trắng chỉ có schema.
 	nhom, err := nhomTheoFixture(ids)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, fx := range slices.Sorted(maps.Keys(nhom)) {
-		t.Run(strings.TrimSuffix(fx, ".sql"), func(t *testing.T) {
+		ten := strings.TrimSuffix(fx, ".sql")
+		if fx == "" {
+			ten = "db-trang"
+		}
+		t.Run(ten, func(t *testing.T) {
 			pool := poolFixtureChiDoc(t, fx)
 			for _, id := range nhom[fx] {
 				t.Run(id, func(t *testing.T) { replayGoldenFixture(t, d, rdb, tbl, pool, id) })
@@ -550,7 +601,8 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 }
 
 // nhomTheoFixture: file fixture → id các golden trỏ tới nó theo chỉ mục
-// fixtures/chi-muc.yaml, giữ thứ tự của ids.
+// fixtures/chi-muc.yaml, giữ thứ tự của ids. Golden không kèm fixture (golden
+// search, spec SP1 §13.2) vào nhóm "" (DB trắng).
 func nhomTheoFixture(ids []string) (map[string][]string, error) {
 	chiMuc, err := golden.ChiMucFixture()
 	if err != nil {
@@ -558,6 +610,14 @@ func nhomTheoFixture(ids []string) (map[string][]string, error) {
 	}
 	nhom := map[string][]string{}
 	for _, id := range ids {
+		rec, err := golden.Load(id)
+		if err != nil {
+			return nil, err
+		}
+		if len(rec.Request.Fixture) == 0 {
+			nhom[""] = append(nhom[""], id)
+			continue
+		}
 		f, ok := chiMuc[id]
 		if !ok {
 			return nil, fmt.Errorf("golden %q kèm fixture nhưng fixtures/%s không có mục cho nó", id, golden.TenChiMucFixture)
@@ -567,21 +627,24 @@ func nhomTheoFixture(ids []string) (map[string][]string, error) {
 	return nhom, nil
 }
 
-// poolFixtureChiDoc dựng DB trắng từ db/schema.sql + fixtures/<fx>, rồi mở pool
-// bằng pg.New như binary thật. Mọi golden của nhóm dùng CHUNG DB này, nên nó ở
-// chế độ CHỈ ĐỌC: golden đều là GET/HEAD, và route nào lỡ ghi thì Postgres từ
-// chối (SQLSTATE 25006) ⇒ Go trả 500 ⇒ golden đó đỏ — thay vì golden sau trong
-// nhóm lặng lẽ đọc dữ liệu mà golden trước đã sửa. DB và pool dọn khi t xong.
+// poolFixtureChiDoc dựng DB trắng từ db/schema.sql + fixtures/<fx> (fx "" ⇒
+// chỉ schema), rồi mở pool bằng pg.New như binary thật. Mọi golden của nhóm
+// dùng CHUNG DB này, nên nó ở chế độ CHỈ ĐỌC: golden đều là GET/HEAD, và route
+// nào lỡ ghi thì Postgres từ chối (SQLSTATE 25006) ⇒ Go trả 500 ⇒ golden đó đỏ
+// — thay vì golden sau trong nhóm lặng lẽ đọc dữ liệu mà golden trước đã sửa.
+// DB và pool dọn khi t xong.
 func poolFixtureChiDoc(t *testing.T, fx string) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
 	db := testdb.TaoDatabaseCoSchema(t)
-	fixture, err := golden.DocFixture(fx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testdb.NapSchema(ctx, db.Conn, fixture); err != nil {
-		t.Fatalf("nạp fixtures/%s: %v", fx, err)
+	if fx != "" {
+		fixture, err := golden.DocFixture(fx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := testdb.NapSchema(ctx, db.Conn, fixture); err != nil {
+			t.Fatalf("nạp fixtures/%s: %v", fx, err)
+		}
 	}
 	// ALTER DATABASE … SET chỉ áp cho phiên mở SAU lệnh này: db.Conn (vừa nạp
 	// fixture) không bị ảnh hưởng, mọi connection của pool thì có.
@@ -616,11 +679,17 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 	if err != nil {
 		t.Fatal(err)
 	}
+	dd := d
+	dd.Pool = pool
+	// Golden search (spec SP1 §13.2): Redis riêng đã dọn + SET `redis`, ES giả
+	// phát lại VCR hoặc ES chết — golden_search_test.go.
+	if rec.Request.LaGoldenSearch() {
+		dd = chuanBiGoldenSearch(t, dd, rec, golden.DocVCR)
+		rdb = dd.Redis
+	}
 	// IP riêng cho subject rate limit: không đụng bucket của NestJS
 	// thật hay test song song; key được xoá khi test xong.
 	ip := ipRieng(t, rdb, u.EscapedPath())
-	dd := d
-	dd.Pool = pool
 	h := buildRouter(dd)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = ip + ":40000"
