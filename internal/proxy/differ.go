@@ -27,7 +27,7 @@ type Result struct {
 	URI           string   `json:"uri"`           // path + query như request gửi tới
 	CorrelationID string   `json:"correlationId"` // X-Correlation-ID dùng chung cho Nest và bản mirror (P3)
 	NestStatus    int      `json:"nestStatus"`    // status Nest trả (cũng là status client nhận); 0 khi outcome là skip_sample (proxy không chờ response)
-	GoStatus      int      `json:"goStatus"`      // status Go trả; 0 khi outcome là go_error, skip_nest_error hay skip_sample (không có response Go)
+	GoStatus      int      `json:"goStatus"`      // status Go trả; 0 khi không có response Go: go_error, skip_nest_error, skip_sample, và skip_429 khi Nest trả 429 (proxy không mirror, S42)
 	Outcome       string   `json:"outcome"`       // một trong các hằng Outcome* (spec §6.2)
 	Diffs         []string `json:"diffs"`         // các đường lệch; với go_error/skip_nest_error là thông điệp lỗi; luôn là mảng, không null
 }
@@ -145,9 +145,9 @@ func NewDiffer(out io.Writer, ignore []string) *JSONDiffer {
 // Compare cài Differ. Ghi ĐÚNG MỘT dòng Result (JSON Lines) ra out cho MỖI
 // cặp, kể cả cặp khớp: một file kết quả không có dòng nào nghĩa là "chưa so
 // cặp nào", không phải "đã so và khớp". rule là rule routes.yaml đã khớp
-// (xem Differ); dòng kết quả ghi mẫu rule.Match. goResp nil khi leg Nest lỗi
-// (nest.Err khác nil): proxy không mirror, dòng ghi ra là skip_nest_error
-// với goStatus 0.
+// (xem Differ); dòng kết quả ghi mẫu rule.Match. goResp nil khi proxy không
+// mirror: leg Nest lỗi (nest.Err khác nil) thì dòng ghi ra là skip_nest_error,
+// Nest trả 429 thì skip_429 (S42); cả hai có goStatus 0.
 func (d *JSONDiffer) Compare(rule Rule, req *http.Request, nest, goResp *Captured) {
 	if goResp == nil {
 		goResp = &Captured{}
@@ -210,7 +210,8 @@ func (d *JSONDiffer) ghi(res Result) {
 //     hoặc hết mirrorTimeout) → go_error; diffs mang thông điệp lỗi. Chỉ xảy
 //     ra khi leg Nest thành công.
 //  2. Nest hoặc Go trả 429 → skip_429: request mirror không qua rate limit
-//     (S3), nên cặp này không so được.
+//     (S3), nên cặp này không so được. Nest trả 429 thì proxy không mirror
+//     (S42): goResp nil, goStatus 0.
 //  3. Nest trả 304 → skip_304: lưới an toàn, vì proxy đã gỡ header điều kiện
 //     (P4).
 //  4. Không có diff → match.
