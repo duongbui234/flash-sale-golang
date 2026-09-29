@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -117,6 +119,24 @@ func TestReport_Tally_NhomStatusNest(t *testing.T) {
 	}
 	want := dem{Tong: 8, Match: 3, Diff: 1, Skip304: 1, Skip429: 1, SkipNestError: 1, SkipSample: 1,
 		Match2xx: 1, Nest2xx: 2, Nest3xx: 1, Nest4xx: 2, Nest5xx: 2}
+	if got[ruleShop] == nil || *got[ruleShop] != want {
+		t.Errorf("tally: nhận %+v, muốn %+v", got[ruleShop], want)
+	}
+}
+
+// TestReport_Tally_Skip429KhongMirror (S42): Nest trả 429 thì proxy không
+// mirror, và dòng JSONDiffer THẬT ghi ra có goStatus 0. Report vẫn đếm dòng
+// đó ở cột skip_429 và nhóm nest_4xx, không tính vào match.
+func TestReport_Tally_Skip429KhongMirror(t *testing.T) {
+	var buf bytes.Buffer
+	proxy.NewDiffer(&buf, nil).Compare(proxy.Rule{Match: ruleShop},
+		httptest.NewRequest(http.MethodGet, "/api/v1/shops/x", nil),
+		&proxy.Captured{Status: http.StatusTooManyRequests, Header: http.Header{}, Body: []byte(`{}`)}, nil)
+	got, err := tally(&buf, time.Time{})
+	if err != nil {
+		t.Fatalf("tally: %v", err)
+	}
+	want := dem{Tong: 1, Skip429: 1, Nest4xx: 1}
 	if got[ruleShop] == nil || *got[ruleShop] != want {
 		t.Errorf("tally: nhận %+v, muốn %+v", got[ruleShop], want)
 	}

@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -95,8 +96,10 @@ func goServer(t *testing.T, h http.Handler) string {
 // proxy → hai upstream → JSONDiffer, mỗi dòng của bảng phân loại một ca.
 // go_error gồm bốn nguồn: Go chết (từ chối kết nối), Go không trả header
 // trong mirrorTimeout, Go trả header rồi treo giữa thân, và Go đứt kết nối
-// giữa thân (spec §11.5). Ở mọi ca client vẫn nhận nguyên response của Nest,
-// và dòng kết quả mang rule mẫu cùng correlation id proxy sinh.
+// giữa thân (spec §11.5). Nest trả 429 thì proxy không mirror nên goStatus
+// là 0 (S42); Go trả 429 vẫn là skip_429 như luật 2 của §6.2. Ở mọi ca client
+// vẫn nhận nguyên response của Nest, và dòng kết quả mang rule mẫu cùng
+// correlation id proxy sinh.
 func TestProxy_KetQua_TungDongBangOutcome(t *testing.T) {
 	goChet := httptest.NewServer(http.NotFoundHandler())
 	goChetURL := goChet.URL
@@ -117,8 +120,8 @@ func TestProxy_KetQua_TungDongBangOutcome(t *testing.T) {
 			func(t *testing.T) string { return goServer(t, treoToiKhiHuy(true)) }, OutcomeGoError, 0},
 		{"go_error Go đứt giữa thân", traVe(200, `{"a":1}`),
 			func(t *testing.T) string { return goServer(t, catGiuaThan(`{"data":[`)) }, OutcomeGoError, 0},
-		{"skip_429 Nest", traVe(429, `{"msg":"chậm lại"}`),
-			func(t *testing.T) string { return goServer(t, traVe(200, `{"a":1}`)) }, OutcomeSkip429, 200},
+		{"skip_429 Nest (không mirror, S42)", traVe(429, `{"msg":"chậm lại"}`),
+			func(t *testing.T) string { return goServer(t, traVe(200, `{"a":1}`)) }, OutcomeSkip429, 0},
 		{"skip_429 Go", traVe(200, `{"a":1}`),
 			func(t *testing.T) string { return goServer(t, traVe(429, `{}`)) }, OutcomeSkip429, 429},
 		{"skip_304 Nest", traVe(304, ``),
@@ -250,6 +253,82 @@ func TestProxy_NestLoi_KhongMirror_GhiSkipNestError(t *testing.T) {
 			}
 			if r.Rule != "GET /api/v1/products" || !reqUUID.MatchString(r.CorrelationID) {
 				t.Errorf("rule=%q correlationId=%q", r.Rule, r.CorrelationID)
+			}
+		})
+	}
+}
+
+// TestProxy_Nest429_KhongMirror (S42, spec §13.2): Nest trả 429 (RateLimit
+// hay TokenBucket của Nest từ chối) thì proxy KHÔNG gửi bản mirror. Bản mirror
+// bỏ qua RateLimit và TokenBucket (S3), nên Go sẽ chạy đủ handler — ES, FTS,
+// breaker — cho một request mà Nest đã từ chối. Go nhận 0 request; differ ghi
+// đúng một dòng skip_429 với goStatus 0 và diffs []; client nhận nguyên 429 của
+// Nest (status, header, thân). HEAD đi rule của GET (P5) nên cũng vậy. Status
+// khác của Nest (404, 500) vẫn mirror như cũ: chỉ 429 bị bỏ.
+func TestProxy_Nest429_KhongMirror(t *testing.T) {
+	const than = `{"success":false,"data":null,"msg":"Rate limit exceeded for 'suggest'. Retry after 1s."}`
+	tests := []struct {
+		ten        string
+		method     string
+		nestStatus int
+		mirror     bool
+	}{
+		{"GET 429", http.MethodGet, http.StatusTooManyRequests, false},
+		{"HEAD 429", http.MethodHead, http.StatusTooManyRequests, false},
+		{"GET 404 vẫn mirror", http.MethodGet, http.StatusNotFound, true},
+		{"GET 500 vẫn mirror", http.MethodGet, http.StatusInternalServerError, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ten, func(t *testing.T) {
+			nest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-RateLimit-Limit", "300")
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(tc.nestStatus)
+				_, _ = w.Write([]byte(than))
+			}))
+			t.Cleanup(nest.Close)
+			goUp := newRecordingUpstream(`{"a":1}`)
+			var buf bytes.Buffer
+			p, err := New(tableWithMode(t, `- match: "GET /api/v1/search/suggest"
+  mode: shadow
+`), nest.URL, goServer(t, goUp.handler()), testMirrorSecret, newTestDiffer(&buf, nil), silentLogger())
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			req := httptest.NewRequest(tc.method, "/api/v1/search/suggest?q=ao", nil)
+			req.Header.Set(correlationHeader, "req-429")
+			rec := httptest.NewRecorder()
+			p.ServeHTTP(rec, req)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			p.Shutdown(ctx)
+
+			muonGo := 0
+			if tc.mirror {
+				muonGo = 1
+			}
+			if n := goUp.hitCount(); n != muonGo {
+				t.Errorf("Go nhận %d request, muốn %d", n, muonGo)
+			}
+			if rec.Code != tc.nestStatus || rec.Header().Get("Retry-After") != "1" || rec.Header().Get("X-RateLimit-Limit") != "300" {
+				t.Errorf("client nhận %d, Retry-After %q, X-RateLimit-Limit %q; muốn nguyên response của Nest",
+					rec.Code, rec.Header().Get("Retry-After"), rec.Header().Get("X-RateLimit-Limit"))
+			}
+			if tc.method == http.MethodGet && rec.Body.String() != than {
+				t.Errorf("client nhận thân %q, muốn thân của Nest", rec.Body.String())
+			}
+			if !tc.mirror {
+				want := fmt.Sprintf(`{"ts":"2026-09-20T03:04:05.123Z","rule":"GET /api/v1/search/suggest","method":%q,`+
+					`"uri":"/api/v1/search/suggest?q=ao","correlationId":"req-429","nestStatus":429,"goStatus":0,`+
+					`"outcome":"skip_429","diffs":[]}`+"\n", tc.method)
+				if buf.String() != want {
+					t.Errorf("dòng kết quả:\n nhận %s muốn %s", buf.String(), want)
+				}
+				return
+			}
+			kq := docKetQua(t, &buf)
+			if len(kq) != 1 || kq[0].NestStatus != tc.nestStatus || kq[0].GoStatus != http.StatusOK {
+				t.Errorf("kết quả %+v, muốn đúng 1 dòng nestStatus %d, goStatus 200", kq, tc.nestStatus)
 			}
 		})
 	}
