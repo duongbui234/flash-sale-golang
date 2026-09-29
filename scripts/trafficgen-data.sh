@@ -4,7 +4,7 @@
 # In ra stdout file JSON cho cờ -data của test/shadow/trafficgen (spec SP1
 # §11.1 "Dữ liệu cho trafficgen"). trafficgen không đọc DB: runbook chạy
 # script này trước phiên shadow của các route lát 1b.1, route detail lát 1b.2,
-# route reviews lát 1c.1 và route listing lát 1c.2:
+# route reviews lát 1c.1, route listing lát 1c.2 và route suggest lát 1d.1:
 #   ./scripts/trafficgen-data.sh > /tmp/du-lieu.json
 #   go run ./test/shadow/trafficgen -data /tmp/du-lieu.json -route shops-id ...
 #
@@ -17,7 +17,7 @@
 # Cấu trúc (test/shadow/trafficgen/dulieu.go đọc chặt, trường lạ là lỗi):
 #   {"categories": [...], "shops": [...], "products": [...],
 #    "detail": {"ids": [...], "slugs": [...]}, "reviews": {"products": [...]},
-#    "listing": {"categories": [...], "shops": [...]},
+#    "listing": {"categories": [...], "shops": [...]}, "search": {"prefixes": [...]},
 #    "seed": {"categories": [...], "shops": [...], "products": [...], "detail": [...],
 #             "reviews": {"products": [...], "cursors": [...]},
 #             "listing": {"shops": [...], "cursors": [...]}}}
@@ -37,6 +37,12 @@
 #     theo id; "shops" = 3 shop thật có nhiều sản phẩm hiện nhất (kịch bản nối
 #     trang trên chúng). View chưa rebuild thì nhóm rỗng: cảnh báo, và
 #     trafficgen từ chối kịch bản products-list.
+#   - "search" (route GET /search/suggest, spec §13.1, §13.A): "prefixes" =
+#     mọi tiền tố 2–5 ký tự (chữ thường ASCII) của từ đầu tên sản phẩm thật
+#     còn hiện (status=1, deleted=0) trong catalog.product_view — từ vựng faker
+#     Handcrafted/Elegant/Soft… —, không trùng, xếp theo md5 (trải đều trên
+#     các từ, cùng DB thì cùng file). View chưa rebuild thì nhóm rỗng: cảnh
+#     báo, và trafficgen từ chối kịch bản search-suggest.
 #   - "seed": id seed biên của scripts/seed-sp1b.sql (tiền tố
 #     5b1b0000-0000-7000-8000-). Seed chưa chạy thì các nhóm này rỗng: script
 #     vẫn in JSON nhưng cảnh báo ra stderr, và trafficgen từ chối kịch bản
@@ -92,6 +98,13 @@ SELECT json_build_object(
               FROM (SELECT shop_id, count(*) AS n FROM catalog.product_view
                     WHERE status = 1 AND deleted = 0 AND shop_id::text NOT LIKE :'seed'
                     GROUP BY shop_id ORDER BY n DESC, shop_id LIMIT 3) s)),
+  'search', json_build_object(
+    'prefixes', (SELECT coalesce(json_agg(p ORDER BY md5(p)), '[]')
+                 FROM (SELECT DISTINCT lower(left(split_part(name, ' ', 1), n)) AS p
+                       FROM catalog.product_view CROSS JOIN generate_series(2, 5) AS n
+                       WHERE status = 1 AND deleted = 0 AND id::text NOT LIKE :'seed'
+                         AND char_length(split_part(name, ' ', 1)) >= n) t
+                 WHERE p ~ '^[a-z0-9]+$')),
   'seed', json_build_object(
     'categories', (SELECT coalesce(json_agg(id ORDER BY id), '[]')
                    FROM catalog.categories WHERE id::text LIKE :'seed'),
@@ -139,6 +152,7 @@ print('trafficgen-data: ' + ' '.join(f'{k}={len(d[k])}' for k in nhom)
       + f' detail={len(d["detail"]["ids"])}id/{len(d["detail"]["slugs"])}slug'
       + f' reviews={len(d["reviews"]["products"])}'
       + f' listing={len(d["listing"]["categories"])}category/{len(d["listing"]["shops"])}shop'
+      + f' search={len(d["search"]["prefixes"])}prefix'
       + ' | seed: ' + ' '.join(f'{k}={len(d["seed"][k])}' for k in nhom_seed)
       + f' reviews={len(d["seed"]["reviews"]["products"])}product/{len(d["seed"]["reviews"]["cursors"])}cursor'
       + f' listing={len(d["seed"]["listing"]["shops"])}shop/{len(d["seed"]["listing"]["cursors"])}cursor')
@@ -157,6 +171,9 @@ if not d['reviews']['products']:
 if not d['listing']['categories'] or not d['listing']['shops']:
     print('CẢNH BÁO: catalog.product_view chưa có category/shop thật nào có sản phẩm hiện — chạy '
           'scripts/rebuild-product-view.sh (spec §11.1); trafficgen từ chối kịch bản products-list.')
+if not d['search']['prefixes']:
+    print('CẢNH BÁO: catalog.product_view chưa có tên sản phẩm thật nào còn hiện (search.prefixes rỗng) — chạy '
+          'scripts/rebuild-product-view.sh (spec §11.1); trafficgen từ chối kịch bản search-suggest.')
 if not d['seed']['listing']['shops'] or not d['seed']['listing']['cursors']:
     print('CẢNH BÁO: catalog.product_view chưa có dòng seed hiện nào (shop …0104) — chạy scripts/seed-sp1b.sql '
           'rồi scripts/rebuild-product-view.sh (spec §11.1, §12.1); trafficgen từ chối kịch bản products-list.')

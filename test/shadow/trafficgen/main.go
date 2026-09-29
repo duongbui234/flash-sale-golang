@@ -33,7 +33,7 @@ func chay() int {
 	ips := flag.Int("ips", 20, "số người dùng ảo — mỗi người một X-Forwarded-For cố định")
 	data := flag.String("data", "", "file JSON do scripts/trafficgen-data.sh sinh; bắt buộc với kịch bản đọc id "+
 		"(categories-breadcrumb, categories-descendants, shops-id, products-images, products-detail, products-reviews, "+
-		"products-list)")
+		"products-list, search-suggest)")
 	accounts := flag.String("accounts", "user_%06d@flashsale.com", "mẫu email (fmt, đúng một %d) của dải tài khoản seed "+
 		"dành cho kịch bản cần login (products-detail, products-list); mật khẩu đọc từ env SEED_USER_PASSWORD, mặc định "+
 		"SMOKE_USER_PASSWORD")
@@ -44,6 +44,8 @@ func chay() int {
 		"products-list)")
 	minNoiTrang := flag.Int("min-noi-trang", 0, "ngưỡng DoD route danh sách (spec §12.5, mức 30): số lượt nối trang bằng "+
 		"nextCursor thật mà trang nhận về khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm")
+	minCoProducts := flag.Int("min-co-products", 0, "ngưỡng DoD route suggest (spec §13.A, mức 100): số response 2xx "+
+		"có data.products khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm. Chỉ dùng với kịch bản search-suggest")
 	chiNang := flag.Bool("chi-nang", false, fmt.Sprintf("đo tải (spec §12.B): chỉ bắn request nặng của kịch bản "+
 		"(products-list: popular/price_* có cursor trên tập không lọc shop); trần -rps của kịch bản thay bằng "+
 		"trần %d, bậc cao nhất của thang đo tải 2/5/10 rps (-rps lớn hơn là lỗi cấu hình)", rpsToiDaChiNang))
@@ -73,7 +75,7 @@ func chay() int {
 	_, err := Run(ctx, ThamSo{
 		Proxy: *proxy, Route: *route, N: *n, RPS: *rps, IPs: *ips, Data: d,
 		TaiKhoan:   TaiKhoan{Mau: *accounts, Tu: *accountFrom, SoLuong: *accountCount, MatKhau: matKhauTuEnv(os.Getenv)},
-		MinCoItems: *minCoItems, MinNoiTrang: *minNoiTrang, ChiNang: *chiNang,
+		MinCoItems: *minCoItems, MinNoiTrang: *minNoiTrang, MinCoProducts: *minCoProducts, ChiNang: *chiNang,
 		Client: client, Out: os.Stdout,
 	})
 	if err != nil {
@@ -104,6 +106,9 @@ type ThamSo struct {
 	// MinCoItems, MinNoiTrang: -min-co-items, -min-noi-trang (spec §12.5); 0
 	// là không kiểm. Khác 0 thì kịch bản phải đọc thân response.
 	MinCoItems, MinNoiTrang int
+	// MinCoProducts: -min-co-products (spec §13.A); 0 là không kiểm. Khác 0 thì
+	// kịch bản phải đếm data.products (Variant.DocSanPham).
+	MinCoProducts int
 	// ChiNang: -chi-nang — bắn Scenario.ChiNang thay cho Variants; trần -rps
 	// là rpsToiDaChiNang thay cho trần của kịch bản.
 	ChiNang bool
@@ -158,8 +163,10 @@ func nguoiCanToken(sc Scenario, n, ips int) []int {
 // Kịch bản có biến thể đọc thân response (route danh sách, spec §12.5) in thêm
 // một dòng hai con số — response có data.items khác rỗng và lượt nối trang —
 // rồi trả lỗi nếu con số nào dưới ngưỡng p.MinCoItems/p.MinNoiTrang. Kịch bản
-// không đọc thân thì không có dòng đó. Mọi kịch bản in thêm p50/p95/p99 độ
-// trễ của các response 2xx (dotai.go).
+// không đọc thân thì không có dòng đó. Kịch bản đếm data.products (route
+// suggest, spec §13.A) in dòng "có products" và xét ngưỡng p.MinCoProducts theo
+// cùng cách. Mọi kịch bản in thêm p50/p95/p99 độ trễ của các response 2xx
+// (dotai.go).
 //
 // p.ChiNang thay lịch bằng Scenario.ChiNang (chỉ request nặng) và trần -rps
 // bằng rpsToiDaChiNang; ngoài chế độ đó, trần là Scenario.RPSToiDa. -rps vượt
@@ -200,6 +207,14 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	if (p.MinCoItems != 0 || p.MinNoiTrang != 0) && !docThan {
 		return nil, fmt.Errorf("%w: kịch bản %q không đọc thân response; -min-co-items và -min-noi-trang chỉ dùng "+
 			"cho kịch bản route danh sách (products-reviews, products-list)", errCauHinh, p.Route)
+	}
+	docSanPham := sc.docSanPham()
+	if p.MinCoProducts < 0 {
+		return nil, fmt.Errorf("%w: -min-co-products %d: ngưỡng không được âm", errCauHinh, p.MinCoProducts)
+	}
+	if p.MinCoProducts != 0 && !docSanPham {
+		return nil, fmt.Errorf("%w: kịch bản %q không đếm data.products; -min-co-products chỉ dùng cho kịch bản "+
+			"search-suggest", errCauHinh, p.Route)
 	}
 
 	var bp *boPhien
@@ -288,6 +303,9 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 		fmt.Fprintf(p.Out, "trafficgen: có items %d, nối trang %d (gửi nextCursor thật %d lần)\n",
 			dem.coItems, dem.noiTrang, dem.guiCursor)
 	}
+	if docSanPham {
+		fmt.Fprintf(p.Out, "trafficgen: có products %d\n", dem.coSanPham)
+	}
 	if dong := tre.dong(); dong != "" {
 		fmt.Fprintln(p.Out, dong)
 	}
@@ -300,6 +318,9 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 			loiTransport, p.N, p.Proxy, loiMau)
 	}
 	if err := dem.kiemNguong(p.MinCoItems, p.MinNoiTrang); err != nil {
+		return counts, err
+	}
+	if err := dem.kiemNguongSanPham(p.MinCoProducts); err != nil {
 		return counts, err
 	}
 	return counts, nil
@@ -350,7 +371,8 @@ func banDungGio(ctx context.Context, huy context.CancelCauseFunc, p ThamSo, bp *
 // người dùng ảo phụ trách nó, header riêng của biến thể (If-None-Match, ...),
 // Authorization nếu biến thể mang token, và cursor (nextCursor thật của lượt
 // trước, "" nếu không có) nối vào cuối query. Trả status code — cùng số đếm
-// thân response nếu biến thể đọc thân, và độ trễ tới lúc đọc hết thân —, hoặc
+// thân response nếu biến thể đọc thân (data.items/nextCursor, hay
+// data.products), và độ trễ tới lúc đọc hết thân —, hoặc
 // lỗi nếu request không gửi được (transport lỗi — không tính vào tổng kết theo
 // status).
 func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr ScheduledRequest, authorization,
@@ -387,8 +409,11 @@ func banMotRequest(ctx context.Context, client *http.Client, proxyURL string, sr
 	}
 	defer resp.Body.Close()
 	kq := ketQua{status: resp.StatusCode, noiTrang: cursor != ""}
-	if sr.Variant.docThan() {
+	switch {
+	case sr.Variant.docThan():
 		kq.coItems, kq.nextCursor = docTrang(resp.StatusCode, resp.Body)
+	case sr.Variant.DocSanPham:
+		kq.coSanPham = docSanPham(resp.StatusCode, resp.Body)
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	kq.tre = time.Since(batDau)

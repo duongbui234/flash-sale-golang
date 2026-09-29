@@ -77,6 +77,18 @@ type NhomSeedListing struct {
 	Cursors []string `json:"cursors"`
 }
 
+// NhomSearch: dữ liệu THẬT cho các kịch bản search (spec SP1 §13.1 "Dữ liệu
+// cho trafficgen"). Prefixes: tiền tố 2–5 chữ (chữ thường ASCII) của từ đầu
+// tên sản phẩm thật còn hiện trong catalog.product_view — từ vựng faker
+// Handcrafted, Elegant, Soft… —, cho slot "tien-to" của search-suggest.
+type NhomSearch struct {
+	Prefixes []string `json:"prefixes"`
+}
+
+// mauTienTo: một phần tử của search.prefixes. Chỉ chữ thường ASCII và số, dài
+// 2–5: qua được regex, MinLength(2) và MaxLength(50) của DTO suggest.
+var mauTienTo = regexp.MustCompile(`^[a-z0-9]{2,5}$`)
+
 // DuLieu là nội dung file -data do scripts/trafficgen-data.sh sinh (spec SP1
 // §11.1 "Dữ liệu cho trafficgen"): trafficgen không đọc DB. Nhóm ở cấp ngoài
 // là id THẬT (không thuộc seed); Seed là id seed biên (tiền tố tienToSeed).
@@ -85,6 +97,7 @@ type DuLieu struct {
 	Detail  NhomDetail  `json:"detail"`
 	Reviews NhomReviews `json:"reviews"`
 	Listing NhomListing `json:"listing"`
+	Search  NhomSearch  `json:"search"`
 	Seed    NhomSeed    `json:"seed"`
 }
 
@@ -106,8 +119,9 @@ func DocFileDuLieu(path string) (*DuLieu, error) {
 // và trafficgen đã lệch nhau), mỗi id phải là UUID chữ thường, id thật không
 // được mang tiền tố seed và id seed phải mang nó. Slug phải khác rỗng, không
 // có dạng UUID (NestJS sẽ tra nó theo id) và có ít nhất một chữ thường (biến
-// thể "slug-hoa" là bản viết HOA của nó, phải là một chuỗi khác). Nhóm rỗng
-// thì hợp lệ ở đây; kịch bản cần nhóm nào sẽ tự kiểm lúc dựng (timKichBan).
+// thể "slug-hoa" là bản viết HOA của nó, phải là một chuỗi khác). Tiền tố của
+// search.prefixes phải khớp mauTienTo. Nhóm rỗng thì hợp lệ ở đây; kịch bản
+// cần nhóm nào sẽ tự kiểm lúc dựng (timKichBan).
 func DocDuLieu(r io.Reader) (*DuLieu, error) {
 	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
@@ -158,6 +172,11 @@ func DocDuLieu(r io.Reader) (*DuLieu, error) {
 			return nil, fmt.Errorf("detail.slugs: %q có dạng UUID, NestJS sẽ tra theo id", slug)
 		case strings.ToUpper(slug) == slug:
 			return nil, fmt.Errorf("detail.slugs: %q không có chữ thường, bản viết HOA trùng chính nó", slug)
+		}
+	}
+	for _, p := range d.Search.Prefixes {
+		if !mauTienTo.MatchString(p) {
+			return nil, fmt.Errorf("search.prefixes: %q không phải tiền tố 2–5 chữ thường ASCII", p)
 		}
 	}
 	return &d, nil
