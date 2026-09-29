@@ -78,7 +78,7 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | S1 | Phạm vi = public + `/products` + `/products/:idOrSlug`; `skus/search` sang SP5; route RBAC sang SP3/SP4 | chủ dự án | khảo sát §6 Q1 |
 | S2 | `/search` **không INSERT** `search_log` khi request là mirror; bật lại khi cắt | chủ dự án | KS-R2 |
 | S3 | **Bỏ hẳn** RateLimit và TokenBucket cho request mirror; differ loại cặp 429 | chủ dự án | KS-R1 |
-| S4 | Cache search: khi shadow, Go bỏ qua cache (không đọc, không ghi, không lock); sau khi cắt, dùng namespace key **v2** | chủ dự án | KS-R3 |
+| S4 | Cache search: khi shadow, Go bỏ qua cache (không đọc, không ghi, không lock); sau khi cắt, dùng namespace key **v2** (ngoại lệ cho key popular v1: S33) | chủ dự án | KS-R3 |
 | S5 | Khi shadow, proxy gỡ `If-None-Match`/`If-Modified-Since`; Go không phát ETag (sai khác đăng ký); differ loại cặp 304 làm lưới an toàn | chủ dự án | KS-R5 |
 | S6 | Thứ tự không xác định: phát SQL **cùng dạng Prisma**; differ so **multiset** cho descendants, popular, images; `skus` của detail so **đúng thứ tự** | chủ dự án | KS-R13 |
 | S7 | Traffic tổng hợp từ script trong repo Go **được tính** vào ngưỡng ≥200 | chủ dự án | KS-R11 |
@@ -107,6 +107,27 @@ Mỗi route kéo theo HEAD của nó, vì HEAD dùng rule của GET (§5, P5).
 | S30 | Truy vấn động chạy dưới context 8 giây; hết hạn trả 500 (ID-015) | chủ dự án (2026-09-21) | §12.2 |
 | S31 | Reviews và listing so **đúng thứ tự**, không `unordered`: mọi ORDER BY kết thúc bằng `id` nên thứ tự toàn phần (thay phần "popular" của S6). Reviews không khai `volatile`; listing khai đúng 3 đường như detail | chủ dự án (2026-09-21) | §12.A, §12.B |
 | S32 | Trước `store_dynamic.go` thứ ba (listing): vá khoảng trống (e) của ADR-004 §5 (map squirrel bị ghi khoá qua vật chứa), `so-huu-dong` đòi schema cho câu ĐỌC (trừ tên CTE khai trong cùng file), sửa lệch lexer (f), nâng hai chốt "không xanh rỗng" | chủ dự án (2026-09-24, sau review cuối 1c.1) | §12.B |
+| S33 | **Sửa S4, ngoại lệ một key:** `search:popular:v1:top20` là dữ liệu vào dùng chung. Go-suggest chỉ GET key này ở mọi mode. Go-popular khi mirror đọc v1 chỉ-đọc; vắng, `[]` hay hỏng thì tự tính aggregate và **không** ghi. Sau cắt, Go-popular đọc/ghi v1 đúng như Nest (`EX 3600`, `[{query,searchCount}]`, rỗng là `[]`, không bao giờ `null`). Giữ thứ tự cắt suggest → popular → search | chủ dự án (QĐ1, 2026-09-29); nhánh mirror của popular: mặc định (controller) | KS1d Sg §8.6, Pp §8, Hd §6; §13.A, §13.A2 |
+| S34 | ES trong CI là golden VCR: lúc chụp ghi cặp (body Nest gửi, response ES dev); replay dùng ES giả `httptest`, so body Go với body Nest bằng JSON và trả response đã ghi. `es: chet` cho nhánh ES sập. Test ES thật chỉ chạy local, skip báo to | chủ dự án (QĐ2) | KS1d Hd §4.2, Nn §5; §13.2 |
+| S35 | Không can thiệp DB dev cho `search_log` (không partition, không seed). Nhánh có dữ liệu của popular và suggest chứng minh bằng integration test (câu Go so câu Nest nguyên văn) và golden từ app Nest offline. Popular miễn ngưỡng items và nối trang của S28; suggest đo ngưỡng trên `data.products` | chủ dự án (QĐ3) | KS1d Pp Q3, Hd C1 sửa; §13.1 |
+| S36 | Lệch nhánh ES/FTS giữa Nest và Go vẫn là `diff`, không thêm outcome; xem tay theo `correlationId`; trafficgen không sinh ca làm ES lỗi | chủ dự án (QĐ4) | KS1d Hd Q4, Nn §1.6; §13.B |
+| S37 | Lớp `\s` và `\p{L}\p{N}` của `q` là bảng sinh từ V8 (Node 24.15, ICU 78.2, Unicode 17) bằng script trong `scripts/probe`, kèm corpus Node. Hạ chữ cũng bằng bảng sinh từ V8 (map hạ chữ + tập `Cased`/`Case_Ignorable` + luật Final_Sigma) ⇒ khớp V8 tuyệt đối, không cần mã sai khác | chủ dự án (QĐ5); mở rộng sang hạ chữ: controller theo uỷ quyền của chủ dự án (2026-09-29) | KS1d Sg §7, C5 sửa; §13.2 |
+| S38 | Lỗi Nest được port nguyên và ghi vào sổ mới `docs/nest-bugs.md` (mã `NB-nnn`), sửa sau cutover. Ngoại lệ: hành vi chỉ xảy ra khi có người ghi rác vào key Redis (JSON sai shape) thì không port, đăng ký ID-019 | chủ dự án (QĐ6); nơi đặt sổ: mặc định (controller) | spec gốc §7.8 Rổ 2; §13.2 |
+| S39 | Chia 2 lát: 1d.1 = nền + suggest + popular; 1d.2 = search. **P6 dời sang 1d.1** (S43) | chủ dự án (QĐ7); chỗ đặt P6: controller | KS1d Hd §7, Nn §4.3; §13.0 |
+| S40 | Golden nhánh FTS, suggest-500, `suggestions` và popular khác rỗng chụp bằng app Nest offline (mẫu `p-health-down.mjs`): ES cổng chết hoặc ES giả phát lại VCR, Prisma thật chỉ đọc, Redis giả, `SearchLogService` giả. Golden ghi nguồn probe; probe tự kiểm độ trung thực với golden sống | chủ dự án (QĐ8) | KS1d Sr Q1, Nn Q2, Sg Q4; §13.2 |
+| S41 | Breaker `es-search` port máy trạng thái opossum 8.5.0 (R1–R9), tự viết ở `platform/breaker`. Hết 1500 ms thì Go huỷ request ES qua context (ID-017) | mặc định (controller) | KS1d Nn §1, Q4 |
+| S42 | **Sửa S3, phần proxy:** proxy không gửi bản mirror khi Nest trả 429, vẫn ghi `skip_429` với `goStatus: 0`. Làm ở 1d.1, áp mọi rule | mặc định (controller) | KS1d Nn §1.6, Q5 |
+| S43 | `q` ghi thô trong log như Nest. P6: `maskAttr` chuẩn hoá `KindAny` bằng JSON round-trip rồi `MaskDeep`; `MaskDeep` che giá trị không phải chuỗi dưới khoá PII như `maskPiiDeep`. Xong ở 1d.1, trước khi mount route search đầu tiên | mặc định (controller) | KS1d Nn §4, Q6; spec gốc §8 P6 |
+| S44 | TokenBucket ở `platform/ratelimit` (1d.1). Breaker ở `platform/breaker` (1d.2), thêm vào danh sách platform đóng. Client ES là go-elasticsearch v8.19.7 đã có, cấu hình như Nest (MaxRetries 2, 0 ⇒ `DisableRetry`, 3000 ms mỗi lượt, retry 502/503/504, không backoff, gzip); một client dùng chung cho search, suggest và health | mặc định (controller) | KS1d Nn §3, Q7 |
+| S45 | FTS ở `internal/search/store_dynamic.go`, đọc chéo `catalog.product_view` (`readers: [search]` đã có), qua `L6-sql` và `so-huu-dong`, hạn 8 s (S30) | mặc định (controller) | KS1d Sr Q8 |
+| S46 | `search_log`: `created_at = clock.Now().UTC()` cắt về mili giây; INSERT bằng sqlc, fire-and-forget (goroutine, `WithoutCancel`, hạn 5 s), lỗi nuốt và log warn; bỏ khi mirror (S2) | mặc định (controller) | KS1d Sr §6, Q9, Pp P8 |
+| S47 | Shadow suggest (và search) chỉ chạy ở dev, 0 replica. Môi trường có replica cần kế hoạch riêng (§14) | mặc định (controller) | KS1d Sg Q6 |
+| S48 | Rủi ro DoS (input ẩn danh làm mở breaker dùng chung) được port nguyên, ghi NB-010 và §14. trafficgen và golden sống không bao giờ sinh các input đó | mặc định (controller) | KS1d Nn §1.4, Sr C1 sửa, Q6 |
+| S49 | Cron partition của `search_log` ở lại Nest; port ở SP4 trước khi tắt Nest (§14) | mặc định (controller) | KS1d Pp §9, Q7 |
+| S50 | **Sửa S31, khôi phục phần popular của S6:** `GET /search/popular` khai `unordered: [{path: data.items, by: [searchCount]}]`, kèm integration test so câu Go với câu Nest dưới 2 plan | mặc định (controller) | KS1d Pp Q5, P11 |
+| S51 | Cache `/search`: mirror bỏ qua (S4). Sau cắt dùng `search:v2:result:<h>` (60 s) và `lock:search:v2:result:<h>`, `<h>` cùng thuật toán `hashKey` của Nest; không bao giờ ghi `null`; kết quả degraded không cache. Suggest dùng `search:v2:suggest:result:<lc>` và `search:v2:suggest:queries:<lc>` (300 s) | mặc định (controller) | S4; KS1d Hd §8 |
+| S52 | Fail-open của TokenBucket so **chuỗi con đúng chữ** như Nest, không map ngữ nghĩa lỗi go-redis | mặc định (addendum; KS1d mâu thuẫn giữa các mảng) | KS1d Nn §2.6, TB-5; bác Sg §8.3, Hd §8 |
+| S53 | Service của ba route chạy dưới `context.WithoutCancel(r.Context())`: client ngắt không làm đổi tác dụng phụ (failure của breaker, cache, `search_log`), như Node không theo dõi client ngắt | mặc định (addendum) | §13.B |
 
 ## 3. Chia lát và thứ tự cắt
 
@@ -971,31 +992,778 @@ Filter chỉ áp khi giá trị truthy: `hasMedia=`/`hasReply=` (ra `false`) ⇒
 - Từ ledger 1b.2: helper `msgOf` cấp package (T1a) và sentinel error của `jsjson` (T2b) làm ở 1c.1 (reviews là consumer thứ hai của `jsjson`, và 1c.1 thêm ma trận `msg[0]`); tách `service.Detail` (T7b) làm cùng `ViewDTO` ở 1c.2; `loiLogout` và đếm lỗi transport của trafficgen (T5b, T5c) làm ở 1c.2; capture tự kiểm HOT-update (M13) vẫn hoãn.
 - `volatile` thêm field "cùng lần ghi" của detail (T8b): giữ nguyên danh sách §11.B.
 
-## 13. Lát 1d: search (phạm vi và quyết định)
+## 13. Lát 1d: search
 
-**Route**, theo thứ tự cắt: suggest → popular → search.
+Mục này bổ sung ngày 2026-09-29, sau khảo sát KS1d (`docs/superpowers/research/2026-09-29-sp1d-khao-sat.md`; khẳng định bị bác thì bản sửa trong bảng phản biện là đúng) và 8 quyết định của chủ dự án cùng ngày (`.superpowers/sdd/ks1d/quyet-dinh-chu-du-an.md`, gọi tắt QĐ1–QĐ8). Quyết định S33–S53. Nó thay nội dung "phạm vi và quyết định" trước đó của §13; điều cũ không đổi được giữ nguyên trong các mục dưới.
 
-**Nền mới:**
-- **Client ES** cấu hình như Nest: MaxRetries 2, RequestTimeout 3000 (`elasticsearch-client.provider.ts:14-21`). Chỉ đọc alias `products`.
-- **Breaker port đúng tham số opossum:** timeout 1500, ngưỡng lỗi 50%, volume 5, cửa sổ 10s, reset 30s, không `errorFilter` (KS-R17). Breaker chạy theo từng process, nên Nest và Go có thể lệch nhau về `degraded`/`backend`. Cách phân loại các diff này được chốt trong addendum 1d.
-- **TokenBucket:** dùng lại **nguyên file** `token-bucket.lua`, load theo SHA. Fail-open chỉ khi lỗi chứa `ECONNREFUSED`, `Connection is closed` hoặc `READONLY`; lỗi khác trả 500. Bỏ qua khi mirror.
-- **`search_log`:**
-  - bỏ INSERT khi mirror (S2);
-  - `user_id` và `session_id` luôn NULL;
-  - INSERT kiểu fire-and-forget, lỗi thì nuốt và log. Nest nuốt lỗi y như vậy; DB dev hiện thiếu partition tháng 9.
-- **Cache:** shadow thì bỏ qua (S4); sau khi cắt, dùng namespace v2 (ví dụ `search:v2:result:<h>`), **không bao giờ** ghi `null`.
-- **P6:** mở rộng `MaskDeep` sang struct, hoặc cấm log giá trị có cấu trúc. Làm **trước** log đầu tiên có `q`.
+**Quy ước trích dẫn.**
+- `KS1d <mảng> <mục>`, mảng: **Sg** (suggest), **Pp** (popular), **Sr** (search), **Nn** (nền hạ tầng: breaker, TokenBucket, client ES, P6, CI), **Hd** (hợp đồng chung, shadow, golden, trafficgen). Mã khẳng định như `Sg C5`, `Nn TB-2`; "sửa" = bản sửa phản biện.
+- Đường dẫn Nest tính từ `backend/src/modules/search/`, trừ khi ghi `throttler/…`, `resilience/…` (tính từ `backend/src/`).
 
-**Hợp đồng đặc thù:**
-- Tiền trong `/search` là **JSON number**.
-- `nameHighlight` và các field chép từ `_source` có thể **khuyết key**.
-- `totalEstimate` bị chặn trên ở 1000.
-- Nhánh FTS có shape riêng (khảo sát §3).
-- Golden cho mapping ES/FTS chụp trên dữ liệu đóng băng.
+### 13.0 Chia lát và thứ tự cắt (S39)
 
-**Xung đột đã biết, giải trong addendum 1d:** khảo sát xếp suggest trước popular vì Go-suggest sẽ đọc key popular do Nest ghi. Với namespace v2 (S4), Go-suggest không còn đọc key đó nữa, nên thứ tự và nguồn danh sách popular cho suggest phải thiết kế lại.
+| Lát | Route, theo thứ tự cắt | Nền mới đi kèm | Plan / PR |
+|---|---|---|---|
+| **1d.1** | `GET /search/suggest` → `GET /search/popular` | TokenBucket (Lua theo SHA), client ES cấu hình như Nest, helper cache + lock, lớp ký tự và hạ chữ theo JS, `jsquery` (field bắt buộc, `MinLength`/`MaxLength`/`Matches`), **P6**, proxy không mirror khi Nest 429, golden VCR + app Nest offline, trafficgen có TokenBucket, module `search` + sqlc `searchdb`, `docs/nest-bugs.md` | một plan, một PR (ước 11–13 task, KS1d Hd §7) |
+| **1d.2** | `GET /search` | breaker `platform/breaker`, body ES + map + facets + cursor, FTS `store_dynamic.go`, `search_log`, cache v2 của `/search` | một plan, một PR, sau khi 1d.1 merge (ước 10–11 task) |
 
-**Điều kiện vào:** chủ dự án bật container Elasticsearch dev. Chạy seed → rebuild `product_view` → reindex.
+- **P6 nằm ở 1d.1**, không ở 1d.2 như QĐ7 liệt kê. Lý do: AccessLog của Go đã ghi `url` gồm `q` từ lát 1a, nên P6 phải xong **trước khi mount route search đầu tiên** (KS1d Nn §4.3, rủi ro P6). Xem quyết định 1 của controller ở cuối mục.
+- Thứ tự cắt suggest → popular → search (QĐ1). Mỗi route cắt bằng **một PR một dòng** `routes.yaml` kèm dòng mới trong `docs/cutover-log.md` (§10.4).
+- Nhờ key popular v1 dùng chung (S33), rollback **bất kỳ** route nào cũng không làm hai backend lệch nguồn danh sách popular (KS1d Pp §8). Rollback nhiều route thì theo thứ tự ngược.
+- Lát 1d.2 bắt đầu khi PR 1d.1 đã merge, không chờ cắt. Trước khi viết plan 1d.2, nếu 1d.1 dạy thêm điều gì thì sửa §13.B và xin duyệt lại phần sửa.
+
+**Điều kiện vào 1d.1:**
+1. PR 1c.2 đã merge (#16). Listing còn ở `shadow` không chặn 1d.
+2. ES dev bật (chủ dự án bật `fs-elasticsearch`) và **đã reindex 2026-09-29** qua Nest (`POST /api/v1/admin/search/reindex {"fullBackfill": true}`, admin seed login một lần rồi logout): alias `products` → `products_v1_202609290942`, 50 007 doc, 0 lỗi. **Không** rebuild `product_view`, để giữ ba dòng viết tay S25 (KS1d, phần chuẩn bị).
+3. `dist` của Nest khớp `src` (build 2026-09-29 01:37), vì mọi probe offline nạp `dist`.
+4. Mọi probe, lượt chụp golden và phiên shadow chỉ **đọc** ES (`_search`, `_count`, `_stats`, `_mapping`, `_settings`). Không reindex, không đổi alias, không sửa sản phẩm qua Nest trong phiên.
+
+### 13.1 Dữ liệu dev (S35)
+
+**Elasticsearch** (KS1d phần chuẩn bị; Sr §3, §4; Hd §3.1, C4, C5):
+- ES 8.19.15 có plugin `analysis-icu`. Index 1 shard, **0 replica**, `_count` 50 007 (docs.count 360 964 kể cả doc nested). Mapping `dynamic: strict`; `minPrice`/`maxPrice` là **long**, `avgRating` float, `reviewCount`/`soldCount` integer.
+- Seed: 7 doc thuộc shop `5b1b0000-0000-7000-8000-000000000104` (`…0203`–`…0207`, `…0209`, cộng `…0202` INACTIVE bị filter loại). `…0201`, `…0208` (view `deleted≠0`) không có trong index.
+- `function_score` bằng 0 với mọi doc có `soldCount = 0` và `avgRating = 0`: index ghi `avgRating: 0` cho view NULL (`domain/search-document.ts:110`), nên `missing: 3.5` không bao giờ áp. Hệ quả: sort `relevance` trên dev **là `productId ASC`**, trừ `…0205` (38.461403) và `…0209` (NB-007).
+- Tất định: cùng body gửi 5 lần cho cùng response (bỏ `took`); `index_total 50007`, `merges 0`, `segments 7` ở đầu và cuối khảo sát. Top-5 của suggest có tie lớn (`handcrafted`: 1 866 hit cùng `_score` 31.887; `bronze`: 6 doc cùng 16.169), nên phụ thuộc thứ tự doc của Lucene.
+- Thời gian: ES 10–35 ms; `/search` miss trung vị 15,7 ms, p90 28,8 ms; hit 4,2 ms (Sr §9).
+
+**`search.search_log`** (Pp §3.3, P3; Hd C1 sửa):
+- 0 dòng, `n_tup_ins = 0`. Chỉ có partition `2026_05` và `2026_06`, **không có DEFAULT**. Khoá partition `created_at timestamp(6)`. Postgres dev: `TimeZone = UTC`, `log_min_error_statement = error`.
+- Mọi INSERT của Nest lỗi `no partition of relation "search_log" found for row` và bị nuốt (`services/search-log.service.ts:48-50`). Mỗi lần để lại một cặp ERROR + STATEMENT trong log Postgres.
+- Hệ quả tới hết 2026-09-30 UTC: `/search/popular` luôn trả `{"items":[]}`, `suggestions` luôn `[]`. Key `search:popular:v1:top20` là `"[]"` (Nest SET lại ở mỗi GET `/popular` 200) hoặc vắng.
+
+**Mốc cron partition** (Pp P4 sửa; `services/search-log-partition.service.ts:25-52`):
+- Cron `0 1 1 * *` Asia/Ho_Chi_Minh. Lần chạy danh nghĩa **2026-09-30T18:00Z**: CREATE `search_log_2026_10` [2026-10-01, 2026-11-01), DROP `2026_05` và `2026_06`.
+- Timer chạy trên đồng hồ monotonic của libuv, **không đếm thời gian máy suspend**. Lượt chạy trễ đúng bằng tổng thời gian suspend kể từ lần (re)start Nest gần nhất: ước khoảng 2026-09-30T18:23:53Z nếu không suspend thêm.
+  - Trễ qua **2026-10-01T00:00Z** thì cron tạo `2026_11`, tháng 10 vẫn thiếu, INSERT lỗi suốt tháng 10.
+  - Nest restart thì timer đặt lại đúng giờ. Máy tắt thì cron không chạy.
+  - Cron này chưa từng chạy trên dev (log từ 2026-05-16).
+- Nếu có `2026_10`: từ 2026-10-01T00:00Z, INSERT của `/search` thành công (`created_at` do app sinh, UTC). Popular có item ngay, vì cache `"[]"` bị coi là miss. `suggestions` có item sau khi v1 được làm mới và cache suggest 300 s hết hạn. Dữ liệu này do traffic của mọi agent và FE sinh ra, không kiểm soát được.
+- Plan 1d.1 kiểm `pg_inherits` của `search.search_log` lúc bắt đầu. Mỗi lượt chụp golden và mỗi phiên kiểm lại.
+
+**Hệ quả của QĐ3:**
+- Agent không tạo partition, không seed `search_log`, không SET tay key Redis nào. Lát 1d **không ghi DB dev**: không seed, reindex đã làm.
+- Nhánh có dữ liệu của popular và `suggestions` được chứng minh bằng integration test (câu Go so với câu Nest nguyên văn trên DB test tự tạo partition) và golden từ app Nest offline (§13.A, §13.A2).
+- Popular **miễn** ngưỡng "≥100 response có items" và "≥30 lượt nối trang" của S28. Suggest đo ngưỡng trên `data.products` (§13.A).
+- Golden sống của popular và suggest chỉ tái lập được khi biết trạng thái v1 lúc chụp; cách chụp ở §13.2 (trường `redis`) và §13.A2.
+
+**Dữ liệu cho trafficgen.** `scripts/trafficgen-data.sh` (psql chỉ đọc) thêm nhóm `search` vào file `-data`: tiền tố 2–5 ký tự và từ đầu của tên sản phẩm thật (từ vựng faker `Handcrafted/Elegant/Ergonomic/Soft/Bronze…`), category tổ tiên của seed (`…0403`), shop seed `…0104`, và các `q` seed (`seed`, `sản phẩm`, `1b`). Route search công khai nên **không login**.
+
+### 13.2 Nền 1d.1
+
+**TokenBucket** (`internal/platform/ratelimit/tokenbucket.go`, S44):
+- **Lua:** `//go:embed token_bucket.lua`, chép từng byte `throttler/token-bucket.lua`. Test khoá sha1 `aaf85aa75566f0f94d53665f884e56bb96504181`, trùng SHA mà Nest đã `SCRIPT LOAD` (`SCRIPT EXISTS` = 1 trên Redis dev; Nn TB-4). Gọi `EVALSHA`; gặp `NOSCRIPT` thì nạp lại rồi gọi lại. `goredis.Script.Run` cho kết quả tương đương (`throttler/token-bucket-redis.store.ts:42-55`).
+- **Key:** `redis.Keys.TokenBucket(name, subject)` = `tb:<name>:<subject>`. Subject là `authn.UserFrom` nếu có, không thì `httpx.ClientIP(r)`. Route public không qua authn nên luôn là IP, kể cả khi có `Bearer rác` (`throttler/token-bucket.guard.ts:38-39`; Nn TB-2 sửa). Key **không chứa path**: HEAD, `/` cuối và biến thể hoa thường dùng chung một bucket.
+- **ARGV:** `capacity`, `rate` in như `String(number)` của JS (`"60"`, `"1"`, `"0.5"`, `"5"`); `cost` = `"1"`; `now` là mili giây lấy từ `platform/clock` (`store.ts:38`).
+- **Tham số** (route public nên dùng tier `anon`, `throttler/throttler.config.ts:25-38`):
+
+  | Tên | capacity | rate (token/s) | PEXPIRE |
+  |---|---|---|---|
+  | `search` | 60 | 1 | 120 000 ms |
+  | `suggest` | 300 | 5 | 120 000 ms |
+  | `popular` | 30 | 0,5 | 120 000 ms |
+
+- **Header**, gắn **trước** khi gọi handler (`token-bucket.guard.ts:85-93`). Có trên 200, 400 validation, 429 TokenBucket và 500 của handler. Không có trên 400 decode, 404 và 429 của RateLimit.
+  - `X-RateLimit-Limit` = capacity.
+  - `X-RateLimit-Remaining` = `max(0, remaining)`.
+  - `X-RateLimit-Reset` = `ceil((now₂ + resetMs)/1000)`, với `now₂` đọc clock **lần hai**, sau Lua.
+  - `Retry-After` = `ceil(resetMs/1000)`, **chỉ khi** `resetMs > 0` và `remaining = 0`.
+  - Ghi thẳng vào map header để giữ đúng chữ `X-RateLimit-*` (Go canonical hoá thành `X-Ratelimit-*`; HTTP không phân biệt, nhưng giữ đúng chữ thì rẻ).
+- **Từ chối:** 429 `Rate limit exceeded for '<name>'. Retry after <ceil(resetMs/1000)>s.` (`throttler/throttler.exceptions.ts:11`), kèm log warn `throttler_deny {name, key, remaining: 0, reset_ms}`. search và suggest luôn `1s.`; popular `1s.` hoặc `2s.` (Nn §2.5).
+- **Redis lỗi (S52):** chỉ khi `THROTTLER_FAIL_OPEN` bật (mặc định) **và** chuỗi lỗi chứa **đúng chữ** `ECONNREFUSED`, `Connection is closed` hoặc `READONLY` thì log warn `throttler_fail_open` rồi cho qua, không gắn header. Mọi lỗi khác ra 500 (`store.ts:58-63`).
+  - Go so chuỗi con như Nest, **không** map ngữ nghĩa. go-redis báo `connect: connection refused` (chữ thường) nên ra 500, khớp Nest: ioredis có offline queue, Redis sập thì ném `MaxRetriesPerRequestError`, ra 500 (Nn §2.6, TB-5).
+  - Sg §8.3 và Hd §8 đề xuất map ngữ nghĩa. Bác, vì như vậy Go trả 200 đúng lúc Nest trả 500. Độ trễ khác (Nest vài chục giây, Go khoảng 1 giây) ⇒ mở rộng ID-008.
+- **Mirror:** `mirror.Is` thì gọi thẳng `next`: không chạm Redis, không gắn header (S3).
+- **Guard:** `guard.Set` thêm field `TB *ratelimit.TokenBucket` và method `PublicTB(name)` = `DecodePathParams → RateLimit → TokenBucket → handler`, đúng ADR-001 (Nn TB-3). Validation chạy trong handler, nên 400 vẫn tiêu token và có header.
+- **Env** cùng tên và cùng mặc định với Nest, parse như `num()`/`bool()` (`throttler.config.ts:15-20`): `THROTTLER_FAIL_OPEN` (chỉ `true` hoặc `1` là bật), `THROTTLER_SEARCH_ANON_RATE/CAP`, `THROTTLER_SEARCH_AUTH_RATE/CAP` (chưa dùng), `THROTTLER_SUGGEST_RATE/CAP`, `THROTTLER_POPULAR_RATE/CAP`.
+- **Không có XFF:** Nest ghi `tb:<name>:::ffff:127.0.0.1` (hoặc `::1` khi peer IPv6), Go ghi `127.0.0.1` ⇒ mở rộng ID-005.
+- **Test:** sha của Lua; bảng ARGV; header ở 200, 400, 429 và 500 của handler; thông điệp `1s.`/`2s.`; mirror không chạm Redis; fail-open với 3 chuỗi, 500 với `connection refused`; integration trên Redis thật (điền sẵn hash `tokens=0`). `ipRieng` (`cmd/api/ratelimit_integration_test.go:56-71`) dọn thêm `tb:*` (Nn §5.4).
+
+**Client ES** (`internal/platform/es`, S44):
+- Dùng go-elasticsearch **v8.19.7 đã có** trong `go.mod`, không thêm dependency. Một client duy nhất cho health, suggest và search, như provider của Nest (`infrastructure/elasticsearch-client.provider.ts:12-26`). Hiện `es.New` chỉ đặt `Addresses`, nên đang mặc định 3 lượt thử và không có timeout.
+- Cấu hình (Nn §3.2; Sg §3; Sr C1 sửa):
+  - `MaxRetries` = `ELASTICSEARCH_MAX_RETRIES` (mặc định 2, tối thiểu 0). **0 phải map sang `DisableRetry: true`**, vì go-elasticsearch hiểu 0 là mặc định 3 (`elastictransport.go:257-263`).
+  - `RetryOnStatus: [502, 503, 504]`; `RetryOnError` **không** retry `context.Canceled`/`DeadlineExceeded` (mặc định `nil` retry mọi lỗi); `RetryBackoff: nil` (Nest không chờ giữa các lượt).
+  - Mỗi lượt có timeout `ELASTICSEARCH_REQUEST_TIMEOUT_MS` (mặc định 3000, tối thiểu 500), đặt bằng `http.Transport.ResponseHeaderTimeout` trên bản clone của `DefaultTransport`. Nest hiệu dụng khoảng 4 s ⇒ ID-018.
+  - `CompressRequestBody: true` (Nest `compression: true`), không sniff.
+- API: `(*es.Client).Search(ctx, index string, body []byte) ([]byte, error)`. `res.IsError()` thì trả `*es.ResponseError{Status, Body}`; lỗi transport và lỗi product check giữ nguyên.
+- Alias hằng `products` (`constants/search-events.ts:1`), đặt ở `internal/search`.
+- **Test bảng lượt thử** bằng `httptest` (mẫu `goes/main.go` của KS1d Sg): 400, 404, 429, 500 → 1 lượt; 502, 503, 504 → 3 lượt; đứt kết nối hay từ chối kết nối → 3 lượt; thiếu `X-Elastic-Product` → lỗi; chậm 3,5 s → 3 lượt, khoảng 9 s; ctx huỷ → không retry; `MaxRetries=0` → 1 lượt.
+- `cmd/shadowproxy` vẫn cấm `platform/es` (ADR-004 luật 9).
+
+**Cache và lock** (`internal/search/cache.go`; port `services/search-cache.service.ts:60-109`):
+- `layHoacTinh(ctx, key, ttl, tinh)`, trong đó `tinh` trả `(giá trị, khongCache bool, err)`:
+  1. `GET key`. Chuỗi khác rỗng mà parse được thì trả luôn. Parse lỗi (hoặc sai shape) thì log warn `Corrupt cache value at <key>, treating as miss` và coi như miss.
+  2. `SET lock:<key> <uuid ngẫu nhiên> EX 5 NX`.
+  3. Không lấy được lock: lặp 3 lần {chờ 250 ms, `GET key`, có thì trả}, rồi tự tính **không** lock.
+  4. Tính. `khongCache` (kết quả degraded) thì trả mà không SET. Ngược lại `SET key <JSON> EX ttl`.
+  5. Chỉ khi đã lấy lock: nhả bằng Lua compare-and-delete đúng văn bản của Nest (`search-cache.service.ts:30-36`). Nhả lỗi thì log warn rồi nuốt.
+- Lỗi Redis ở `GET`, `SET` lock, poll hay `SET` giá trị thì ném tiếp ⇒ 500, như Nest.
+- **Không bao giờ ghi `null`:** giá trị luôn là object hoặc mảng khác `nil`. Có test.
+- Thời gian chờ đi qua một sleeper tiêm được (test không ngủ thật). Không gọi `time.Now()` (luật 7).
+- Mọi key dựng ở `platform/redis.Keys`: `SearchPopularV1()`, `SearchV2SuggestResult(lc)`, `SearchV2SuggestQueries(lc)`, `SearchV2Result(h)` (1d.2), `Lock(key)`.
+- **Khi mirror** (S4): service không gọi helper này; tính thẳng.
+
+**Chuỗi theo JS** (S37; KS1d Sg §7, C4, C5 sửa; Sr §0.6–0.7):
+- `scripts/probe/p-js-unicode.mjs` chạy bằng Node **v24.15.0** (ICU 78.2, Unicode 17.0). Nó quét mọi code point (trừ surrogate) với `/^\s$/u` và `/^[\p{L}\p{N}]$/u`, rồi sinh:
+  - `internal/platform/jsquery/unicode_v8.go`: hai `*unicode.RangeTable`, header ghi phiên bản Node/ICU/Unicode và dòng "Code sinh — KHÔNG sửa tay";
+  - corpus `internal/platform/jsquery/testdata/unicode-v8.jsonl`: biên của từng dải, các chuỗi đặc biệt, và kết quả `toLowerCase`, `trim`, `split(/\s+/)` của V8.
+- `\s` của JS gồm 25 code point: `\t \n \v \f \r`, U+0020, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF. `\s` của Go regexp thiếu 20 trong số đó.
+- `\p{L}\p{N}` của V8 nhận thêm 9 661 code point (51 dải) mà Go 1.25 (Unicode 15.0) từ chối, ví dụ Garay U+10D40–U+10D65. Không có code point nào Go nhận mà V8 từ chối.
+- Hàm trong `internal/platform/jsquery/chuoi_js.go`:
+  - `KhoangTrangJS(r)`, `ChuHoacSoJS(r)`;
+  - `QueryAnToan(s)` = `/^[\p{L}\p{N}\s\-_.,]+$/u`, không rỗng;
+  - `TrimJS(s)`, `TachTuJS(s)` = `s.trim().split(/\s+/).filter(Boolean)`;
+  - `DoDaiIsLength(s)` = độ dài UTF-16 − số cặp surrogate − số lần khớp `/[^️︎][️︎]/g` (validator 13.15.35 `isLength.js:23-25`; đo được: 26 × `𝐀` qua `MaxLength(50)`, `'a'` + 70 × U+FE0F trượt `MaxLength(64)`);
+  - `ToLowerJS(s)`: hạ chữ bằng **bảng sinh từ V8** cùng script: map hạ chữ từng code point (kể cả ánh xạ nhiều code point như `İ` → `i̇`), hai tập `Cased` và `Case_Ignorable`, và luật Final_Sigma như ICU/V8 (Σ → ς khi đứng cuối từ, bỏ qua ký tự Case_Ignorable khi tìm chữ đứng trước). Không dùng `cases.Lower` hay `strings.ToLower`. Corpus Node khoá mọi code point và các chuỗi ngữ cảnh sigma.
+- **Cấm** `strings.ToLower`, `\s`/`\p{L}` của `regexp` cho `q`. `strings.ToLower` lệch ở `İ` và không có sigma cuối.
+- Nhờ bảng sinh từ V8, `ToLowerJS` khớp V8 ở **mọi** code point, kể cả 55 chữ Unicode 16/17 và 463 ca sigma sau ký tự vừa `Cased` vừa `Case_Ignorable` (`ʰΣ` → `ʰσ`) mà `cases.Lower` lệch (KS1d Sg C5 sửa). Test khoá `ΣΑΣ`→`σας`, `ΑΣ`→`ας`, `İstanbul`→`i̇stanbul`, `ǅa`→`ǆa`, `ʰΣ`→`ʰσ`. Không cần mã sai khác cho hạ chữ.
+
+**`jsquery`:**
+- `Field.BatBuoc`: field vắng vẫn chạy check trên `undefined`, nên lỗi là check đầu tiên (Sr §2: `q` không có `@IsOptional`).
+- Check mới: `MinLength(n, msg)` và `MaxLength(n, msg)` đếm bằng `DoDaiIsLength`; `Matches(pred, msg)`. Cả ba chỉ nhận chuỗi; mảng và giá trị không phải chuỗi đều trượt.
+- Corpus `msg[0]` của hai DTO search sinh bằng chính ValidationPipe của Nest (mở rộng `scripts/probe/p-jsquery.mjs`; KS1d Sr `vmatrix.tsv` có 70 ca), chạy trong `-short`.
+
+**P6** (S43; KS1d Nn §4, P6-1):
+- `maskAttr`: `KindAny` không phải `map[string]any`, `[]any` hay `error` thì chuẩn hoá bằng **JSON round-trip** (`json.Marshal` rồi `Unmarshal` vào `any`) rồi mới `MaskDeep`. Marshal lỗi thì thay bằng `"[không serialize được <kiểu>]"`.
+- `MaskDeep` ngang `maskPiiDeep` của Nest:
+  - khoá PII với giá trị số hay bool: format theo JS rồi che (`phone: 912345678` → `91****5678`);
+  - khoá PII với map hay slice: thay cả khối bằng `********` (`address`);
+  - attr cấp ngoài `KindInt64`/`KindFloat64`/`KindBool` dưới khoá PII cũng che.
+- Ca đỏ và ca xanh: đúng các dòng của bảng Nn §4.1 (struct, `*struct`, `map[string]string`, map lồng map có kiểu, số dưới `phone`, `[]string` dưới `token`, Stringer dưới `password`, khối `address`); `slog.String("q", …)` và `query` giữ nguyên.
+- **`q` ghi thô** trong mọi log, như Nest (`LoggingInterceptor` ghi `url`; log `search.*` có `query`). Log `query` luôn bằng `slog.String`.
+- Làm xong **trước** task mount route suggest.
+
+**Proxy: không mirror khi Nest trả 429** (S42; KS1d Nn §1.6, Q5):
+- Trong `serveShadow`, sau `copyTo(w, nestRec)` và sau nhánh `skip_nest_error`: `nestRec.Code == 429` thì **không** clone bản mirror. Differ ghi `skip_429` với `goStatus: 0`, `diffs: []`, và report vẫn đếm ở cột `skip_429`.
+- Áp cho mọi rule. Lý do: Go (bỏ TokenBucket và RateLimit khi mirror) khỏi phải chạy ES, FTS hay breaker cho request mà Nest đã từ chối. Luồng vào breaker của Go vì vậy gần Nest hơn.
+- Test: Go upstream nhận 0 request; dòng kết quả đúng như trên; luật 2 của §6.2 vẫn phân loại cặp 429 phía Go như cũ.
+
+**Golden VCR và app Nest offline** (S34, S40; KS1d Hd §4, Nn §5):
+- **Trường mới** trong `test/golden/requests.yaml` (đọc strict, sai tên thì đỏ):
+  - `es: vcr | chet`:
+    - `vcr` thì replay dùng ES giả phát lại cặp đã ghi;
+    - `chet` thì client ES trỏ vào cổng đóng cố định (nhánh ES sập).
+  - `redis: {<key>: <giá trị>}`: SET trước khi replay, DEL sau. Chỉ nhận key `search:popular:v1:top20` (trạng thái v1 lúc chụp).
+  - `probe: search-offline`: response chụp từ app Nest offline, không từ Nest sống. File golden ghi `"nguon": "probe:p-search-offline"`.
+- **Chụp mục `es: vcr`** (`scripts/capture-golden.sh`, cùng lượt):
+  1. `scripts/probe/p-search-es-body.mjs` chạy ValidationPipe thật và `SearchService`/`SearchSuggestService` của `dist` với ES client giả, để lấy **body ES nguyên văn Nest sẽ gửi** cho `path` (đã chạy được: 48/48 khớp HTTP thật, KS1d Sr).
+  2. POST body đó lên `products/_search` của ES dev (chỉ đọc), ghi response (bỏ `took`).
+  3. Với mục chụp từ Nest sống: kiểm `EXISTS` key cache của Nest (`search:suggest:result:<lc>`, `search:suggest:queries:<lc>`, `search:result:<h>`, do probe tính bằng `hashKey` của `dist`). Còn key thì chờ hết TTL, để Nest thật sự gọi ES.
+  4. Chụp HTTP như hiện nay, hoặc từ app offline khi có `probe`.
+  5. POST lại body lên ES. Response phải trùng bước 2 (index đứng yên), không thì dừng lượt chụp.
+  6. Ghi `test/golden/es/<id>.json` = `{"path", "request": {"index", "body"}, "response": {"status", "body"}}`.
+- **Trạng thái v1 lúc chụp** (suggest, popular): capture `GET search:popular:v1:top20` trước và sau khi chụp. Khác nhau thì dừng. Giá trị vắng thì không ghi `redis`; có giá trị thì ghi vào trường `redis` của mục.
+- **Replay** (`cmd/api/golden_fixture_test.go`), router thật:
+  - Trước mỗi golden search: DEL `search:*`, `lock:search:*`, `tb:*`, rồi SET `redis` nếu có. Breaker mới cho mỗi golden (1d.2).
+  - ES giả (`httptest`) giải gzip, kiểm `POST /products/_search`, so body Go gửi với `request.body` **bằng JSON**: thứ tự mảng có nghĩa (`filter`, `sort`, `functions`), thứ tự key thì không. Lệch thì đỏ kèm diff.
+  - ES giả trả `response` đã ghi, kèm `X-Elastic-Product: Elasticsearch` và `Content-Type: application/json`. Đếm đúng 1 lượt gọi (hoặc 3 với 502/503/504).
+  - Golden replay chỉ áp `unordered`, không áp `volatile` (như §11.5).
+- **Chốt `-short`:**
+  - mục `es: vcr` phải có `test/golden/es/<id>.json` với `path` trùng; không có file mồ côi;
+  - `es: chet` chỉ đi cùng `probe`;
+  - `TestGoldenFixture_MoiRuleShadowGoCoGolden` nhận `es` như nguồn dữ liệu (suggest không đọc bảng PG nào): mục có `es` mà không `fixture` replay trên DB trắng.
+- **App Nest offline** `scripts/probe/p-search-offline.mjs`, theo mẫu `p-health-down.mjs` (QĐ8):
+  - Class thật từ `dist`: `SearchController`, ValidationPipe, `HttpExceptionFilter`, `TransformInterceptor`, `TokenBucketGuard` với store là bản JS của Lua, middleware correlation, helmet và CORS như `main.ts`.
+  - `SearchService`, `SearchSuggestService`, `SearchPopularService`, `SearchFallbackService`, `SearchCacheService` đều thật.
+  - ES: cổng chết (`chet`) hoặc ES giả phát lại cặp VCR. Prisma thật trên DB dev với `default_transaction_read_only=on`. Redis giả (Map), nạp sẵn từ `redis`. `SearchLogService` giả (không INSERT).
+  - Không cron, không consumer.
+  - **Kiểm độ trung thực** trước khi ghi: với ít nhất 3 golden sống của mỗi route, app offline với cùng VCR/`redis` phải ra đúng status, header không volatile và byte body của golden sống. Hỏng thì exit 1 và không ghi.
+- **Test ES thật, chỉ chạy local** (QĐ2): `internal/search/es_that_integration_test.go`. Với mỗi `test/golden/es/*.json`, gửi **cả** body Nest đã ghi **lẫn** body Go dựng từ `path` lên ES đang chạy. Hai response (bỏ `took`) phải bằng nhau, nên bền với việc index đổi. Không nối được ES thì `t.Skip` với thông điệp to, như job `schema-drift`. CI luôn skip.
+- **CI:** job `integration` đặt `ELASTICSEARCH_NODE` sang một cổng chết cố định (hiện là `http://localhost:9200` trống), để mọi nhánh "ES sập" tất định. Không thêm service ES vào CI (QĐ2).
+
+**trafficgen** (KS1d Hd §5):
+- **Mô phỏng TokenBucket** theo `(tên, ip)` bằng đúng thuật toán Lua (token thực, nạp theo thời gian, trần capacity), chừa ≥ 2 token dự phòng, chạy **song song** với mô phỏng RateLimit `(ip, path)` đang có (`scheduler.go:83`).
+- Tên bucket theo route: `/search` → `search`, `/search/suggest` → `suggest`, `/search/popular` → `popular`.
+- Mọi biến thể qua được guard đều tiêu token: GET, HEAD, `/` cuối, viết hoa (đi Nest), 400 validation, Bearer rác. `%FF` ở path (400 decode) và 404 thì không.
+- Nhịp đề xuất: `-ips 20`; `-rps 3` cho suggest, `-rps 2` cho popular và search. Tức ≤ 0,15 request/s mỗi IP, dưới mọi rate.
+- **Không bao giờ** sinh input làm ES lỗi (S36, S48): `limit > 10000`, giá ≥ 2^63, cursor tự dựng giải ra mảng. Cursor chỉ lấy từ `nextCursor` thật, dùng lại với **đúng** query (q, sort, limit, filter) đã sinh ra nó. Unit test giải mọi cursor mà kịch bản sinh ra.
+- Bộ đọc thân: `data.products` cho suggest (mới); `data.items`/`data.nextCursor` cho search, dùng lại `docTrang` (`trang.go`).
+- Unit test: kịch bản phủ đủ biến thể; bộ lập lịch không vượt RateLimit và TokenBucket (so với bản mô phỏng Lua trên một bảng ca).
+
+**Bố cục** (ADR-004 L2+; `search` là context một module, `contextADR004["search"] = false`):
+
+| File | Nội dung | Lát |
+|---|---|---|
+| `internal/search/module.go` | `Deps{Pool, Redis, ES, Guards, Log}`; `Mount(r)` bằng đường dẫn đầy đủ, mỗi route `Guards.PublicTB(<tên>)` | 1d.1 (+search 1d.2) |
+| `internal/search/handler_suggest.go`, `handler_popular.go`, `handler.go` | chỉ HTTP: `jsquery` + schema, gọi service dưới `context.WithoutCancel` (S53), `httpx.WriteOK`/`httpx.Fail` | 1d.1 / 1d.2 |
+| `internal/search/dto.go` | schema hai DTO, struct response đúng thứ tự key | 1d.1 / 1d.2 |
+| `internal/search/service_suggest.go`, `service_popular.go`, `service.go` | luồng §13.A, §13.A2, §13.B; nơi duy nhất đọc `mirror.Is` | 1d.1 / 1d.2 |
+| `internal/search/cache.go` | helper cache + lock | 1d.1 |
+| `internal/search/es_suggest.go`, `es_search.go` | dựng body, map hit | 1d.1 / 1d.2 |
+| `internal/search/cursor.go` | cursor `search_after` | 1d.2 |
+| `internal/search/store.go` | bọc sqlc: `ListPopularQueries` (1d.1), `InsertSearchLog` (1d.2) | 1d.1 / 1d.2 |
+| `internal/search/store_dynamic.go` | FTS, header `// cross-read: catalog.product_view (chủ: catalog/productview)` | 1d.2 |
+| `internal/search/internal/searchdb/` | code sqlc sinh; mục `searchdb` trong `sqlc.yaml` thêm **cùng commit** với query đầu tiên | 1d.1 |
+| `db/query/search/search_popular.sql`, `db/query/search/search_log.sql` | query tĩnh | 1d.1 / 1d.2 |
+| `cmd/api/wire_search.go` | `mountSearch(r, d, g)` | 1d.1 |
+| `internal/platform/ratelimit/tokenbucket.go`, `token_bucket.lua` | TokenBucket | 1d.1 |
+| `internal/platform/breaker/` | breaker | 1d.2 |
+| `internal/platform/jsquery/chuoi_js.go`, `unicode_v8.go` (sinh) | chuỗi theo JS | 1d.1 |
+| `internal/platform/pagination/cursor.go` | xuất `GiaiBase64URLNode`, `GiaiUTF8Node` (hiện là `giaiBase64`, `giaiUTF8`) | 1d.2 |
+| `test/arch/policy_test.go` | `mirrorDuocImport` thêm `"internal/search"` (1d.1); `moduleADR004` thêm `"platform/breaker"` (1d.2); chốt "không xanh rỗng" (1d.2) | 1d.1 / 1d.2 |
+| `cmd/api/router_test.go` | `publicRoutes` thêm 3 pattern, bằng chứng `@Public()` cấp lớp (`controllers/search.controller.ts:39`) | 1d.1 / 1d.2 |
+| `docs/nest-bugs.md` | sổ lỗi Nest | 1d.1 |
+
+- `db/ownership.yaml` không đổi: `search.search_log` có chủ `search`; `catalog.product_view` đã có `readers: [search]`.
+- Không cạnh import mới: FTS đọc chéo bằng SQL, không import `catalog/productview`, dù DAG có cạnh `search → catalog/productview`.
+- `pg.SelfTest` thêm kiểm `current_setting('TimeZone') = 'UTC'`. Cửa sổ 7 ngày của popular so `timestamp` với `timestamptz`, nên TimeZone khác UTC làm cửa sổ lệch theo offset mà không báo lỗi (KS1d Pp §3.2, NB-019).
+
+**Runbook phiên shadow (chung ba route):**
+1. Trước phiên:
+   - ghi `GET products/_stats/indexing,merge`;
+   - không agent hay FE nào khác bắn `/search*` lên Nest trong phiên và 300 s trước phiên (cache Nest: search 60 s, suggest 300 s);
+   - suggest: v1 không đổi (GET và TTL, đọc hai lần cách 300 s);
+   - search: `cb_calls_total{name="es-search",outcome="fail"}` của Nest không tăng trong 30 s trước, và không có log `cb_state`.
+2. Go api và proxy như §10.3. `ELASTICSEARCH_NODE` của Go trỏ ES dev.
+3. Chạy trafficgen `-route search-suggest|search-popular|search`.
+4. Chạy `report -require <rule> -min 200 -min-2xx 150`.
+5. Sau phiên:
+   - `_stats` phải bằng trước phiên, không thì bỏ phiên;
+   - `SCAN search:v2:*` = 0 (mirror không ghi cache);
+   - search: kiểm S2 (§13.B).
+6. Có `diff` hay `go_error` thì xem tay theo `correlationId`, kể cả log `search.fallback_triggered` hai phía. Sửa Go; không sửa golden hay ignore list.
+
+**Sổ lỗi Nest** (S38; QĐ6):
+- File mới **`docs/nest-bugs.md`**, không phải một cột trong `docs/intentional-diffs.md`. Lý do:
+  - `intentional-diffs` ghi chỗ Go **khác** Nest, với luật "không có dòng thì sai khác là lỗi của Go".
+  - Sổ lỗi ghi chỗ Go **cố ý giống** Nest dù Nest sai, với luật ngược lại: "Go không được tự sửa hàng có trong sổ; sửa là một PR đổi hợp đồng sau cutover".
+  - Trộn hai loại sẽ làm hỏng luật của file kia. Sổ riêng cũng chính là backlog "Rổ 2" mà spec gốc §7.8 đòi ghi.
+- **Cột:** `Mã` (`NB-<nnn>`, không dùng lại) · `Phạm vi` · `Hành vi Nest` · `Go` (`port nguyên` / `không port → ID-xxx` / `chỉ log`) · `Hậu quả` · `Bằng chứng` · `Test Go khoá` · `Đề xuất sửa (sau cutover)` · `Trạng thái`.
+- **Task đầu của 1d.1** chép các lỗi đã port ở 1a–1c vào sổ (NB-001–NB-006), rồi thêm các lỗi của 1d:
+
+| Mã | Phạm vi | Hành vi Nest | Go | Bằng chứng |
+|---|---|---|---|---|
+| NB-001 | listing, search | `Boolean('false') === true`: `isFlashSale=false` lọc hàng flash sale; FE gửi đúng dạng này (`frontend/src/modules/search/services/searchService.ts:31`) | port | §1.3, §12.B; KS1d Sr §2 |
+| NB-002 | reviews, listing, search | cursor hỏng hay không giải được thì im lặng về trang 1 | port | §12.3; `services/search.service.ts:293-300` |
+| NB-003 | reviews, listing | `OFFSET 1` nuốt một dòng khi cursor trỏ dòng bị lọc | port | KS-R8, §12.3 |
+| NB-004 | `GET /shops/:id` | lộ `ownerId` | port | §1.3, §11.A |
+| NB-005 | reviews | `hasMedia`: jsonb `null` tính là có media, item lại trả `images: []` | port | §12.A |
+| NB-006 | listing, search (ES và FTS) | `maxPrice` so với `min_price` | port | §12.B; `domain/filter-builder.ts:22-27`; `search-fallback.service.ts:55-57` |
+| NB-007 | search | relevance suy biến thành `productId ASC` khi `soldCount = avgRating = 0` (`score_mode: sum`, `boost_mode: multiply`; index ghi `avgRating 0` thay NULL nên `missing: 3.5` không áp) | port | KS1d Sr §0.1, Hd C5; `domain/ranking-strategy.ts:11-32`; `domain/search-document.ts:110` |
+| NB-008 | search (FTS) | tsquery không unaccent, `search_vector` thì có ⇒ truy vấn có dấu ra 0 kết quả khi degraded (`sản phẩm`: ES 53, FTS 0) | port | KS1d Sr §0.3, C6; `search-fallback.service.ts:131-140` |
+| NB-009 | search | ES và FTS lệch ngữ nghĩa: category (ES gồm danh mục con, FTS so chính xác); giá NULL (ES là 0, FTS loại dòng); giá lẻ (ES cắt về long: `maxPrice=120000` vẫn ra `…0205` giá 120000.5); trường tìm (name+description, name+shop_name); `shopId`/`category` không phải UUID (ES 200 rỗng, FTS 500) | port | KS1d Sr §5, C8 |
+| NB-010 | search | `limit`, `minPrice`, `maxPrice` không có `@Max`; cursor là mảng JSON tuỳ ý ⇒ client ẩn danh làm ES trả 4xx/5xx, mỗi lần tính một failure; 5 request trong 10 s mở breaker 30 s cho **mọi** người dùng (DoS) | port (S48) | KS1d Nn §1.4, BR-5; Sr C1 sửa; `dto/search-query.dto.ts:26-67` |
+| NB-011 | search | `didYouMean` so text gợi ý của **một** token với **cả** `q` đã hạ chữ, và chỉ xét khi `items < 3` nên phụ thuộc `limit` | port | `services/search.service.ts:246-258`; KS1d Sr §4 |
+| NB-012 | search | `nameHighlight` là HTML không escape: `<mark>` bọc tên thô, tên chứa `<…>` đi nguyên văn (nguy cơ XSS nếu FE render HTML) | port | KS1d Sr §4 |
+| NB-013 | search | `search_log` ghi cả HEAD và 304 như một lượt tìm | port | KS1d Hd §1.3; `search.service.ts:121-134` |
+| NB-014 | search | `search_log.user_id`/`session_id` luôn NULL (route `@Public` không gán `req.user`) | port | `controllers/search.controller.ts:50-54`; KS1d Sr §6 |
+| NB-015 | search (vận hành) | cron partition chỉ tạo tháng kế tiếp khoảng 6 giờ trước khi cần, lỡ một lần là mất cả tháng (07–09 đã lỡ); timer trễ theo suspend, trễ qua 00:00Z thì tạo nhầm tháng; INSERT lỗi bị nuốt ⇒ popular rỗng dần | chưa port (S49) | KS1d Pp P4 sửa |
+| NB-016 | popular | cache `[]` bị coi như miss ⇒ mỗi request chạy aggregate rồi SET, không lock (stampede) | port | `services/search-popular.service.ts:94-100`; KS1d Pp Q6 (i) |
+| NB-017 | popular | `SET` lỗi thì trả `[]` dù DB có dòng (do GET lần hai) | port | KS1d Pp §4, Q6 (ii) |
+| NB-018 | popular | `ORDER BY COUNT(*) DESC` không tie-break ⇒ tập 20 phần tử ở biên phụ thuộc plan | port (S50) | KS1d Pp P2 |
+| NB-019 | popular | cửa sổ `NOW() - 7 days` so với cột `timestamp` không múi giờ ⇒ phụ thuộc `TimeZone` của phiên | port + `SelfTest` | KS1d Pp §3.2 |
+| NB-020 | popular, search | `query` nhóm nguyên văn: `iphone`, `Iphone`, ` iphone` là ba nhóm; `q` không trim nên cache cũng tách | port | KS1d Pp §3.2 |
+| NB-021 | suggest | danh sách popular chỉ được làm mới bởi `/popular` (FE chỉ gọi ở trang rỗng) hay cron 02:00 ICT (sống 1 giờ); suggest không tự làm mới ⇒ `suggestions` rỗng phần lớn thời gian | port | `services/search-suggest.service.ts:93-94`; KS1d Sg §5 |
+| NB-022 | suggest | không breaker, không fallback: ES treo ⇒ 500 sau khoảng 12 s | port | KS1d Sg C1, Nn BR-6 |
+| NB-023 | suggest | top-5 không tie-break (thứ tự doc Lucene) ⇒ đổi theo reindex, merge hay replica | port | KS1d Sg C11, Hd C8 |
+| NB-024 | suggest, search | regex `q` từ chối tiếng Việt NFD (dấu tổ hợp là `\p{M}`); thiếu `q` báo `Query contains unsupported characters` | port | KS1d Sg §2, Sr §2 |
+| NB-025 | TokenBucket | fail-open dựa vào chuỗi lỗi của ioredis; với offline queue, Redis sập ra `MaxRetriesPerRequestError` ⇒ 500 sau vài chục giây; fail-open gần như chỉ xảy ra với `READONLY` | port (S52) | KS1d Nn §2.6; `throttler/token-bucket-redis.store.ts:58-63` |
+| NB-026 | suggest | RateLimit 100/60 s/path chặt hơn TokenBucket 300 + 5/s ⇒ TokenBucket của suggest thực tế không bao giờ chặn; header `X-RateLimit-*` báo TokenBucket, không báo RateLimit | port | KS1d Hd §1.2 |
+| NB-027 | suggest, popular | key cache là JSON `null`: suggest ra `data: null` hoặc `suggestions: null` (và cache tiếp 300 s); popular và v1 ra 500 | port (quyết định 3 của controller) | KS1d Sg §6, Pp §4 |
+| NB-028 | popular, suggest | key v1 là JSON hợp lệ sai shape: `/popular` trả nguyên văn, suggest 500 | không port → ID-019 | KS1d Pp Q6 (iv) |
+| NB-029 | search | timeout 1500 ms của breaker không huỷ request ES (chạy nền tới 3 lượt) | không port → ID-017 | KS1d Nn BR-3 |
+| NB-030 | breaker | log `cb_state` ghi `from: CLOSED` cả khi mở lại từ HALF_OPEN | chỉ log (Go ghi đúng) | `resilience/circuit-breaker.service.ts:68-72` |
+
+### 13.A Route suggest (1d.1)
+
+**Module:** `internal/search`, `r.With(g.PublicTB("suggest")).Get("/api/v1/search/suggest", h.suggest)`.
+
+**Luồng** (khớp thứ tự Nest; KS1d Sg §1):
+1. Decode segment toàn cục: `%FF` ⇒ 400 `Failed to decode param '%FF'`, không TokenBucket, không `X-Correlation-ID`.
+2. Khớp route.
+3. RateLimit 100/60 s, key `rate_limit:<ip>:<path thô>`: `/suggest` và `/suggest/` là hai key.
+4. TokenBucket `suggest`.
+5. `jsquery.Parse` + schema ⇒ 400 `msg[0]`.
+6. Service.
+7. `httpx.WriteOK(data, "Thao tác thành công")` (không có `@ResponseMessage`).
+
+**DTO** (`dto/search-suggest.dto.ts:3-10`; KS1d Sg §2, C3):
+- Chỉ có `q`, **bắt buộc**; không có `limit` hay `size`.
+- Thứ tự báo lỗi:
+  1. whitelist trước: `property <key> should not exist`, theo thứ tự `Object.keys`; 13 key bị bỏ im lặng (`jsquery`);
+  2. rồi `Matches` → `MaxLength(50)` → `MinLength(2)` → `IsString`. `IsString` không bao giờ là `msg[0]`.
+- Thông điệp nguyên văn:
+  - `q must match /^[\p{L}\p{N}\s\-_.,]+$/u regular expression` (trong JSON, dấu `\` được escape đôi);
+  - `q must be shorter than or equal to 50 characters`;
+  - `q must be longer than or equal to 2 characters`.
+- Độ dài đếm bằng `DoDaiIsLength`. Không trim, không NFC. `q` đi nguyên văn vào ES; key cache dùng `ToLowerJS(q)`.
+- Ma trận (probe HTTP, KS1d Sg §2):
+
+  | Query | Status | Kết quả |
+  |---|---|---|
+  | vắng `q`, `q=`, `q=ab&q=cd`, `q=ab&q=`, `q=a%2Bb`, `!`, `%00`, `%FF` trong query, `%ZZab`, `ab` + U+FE0F, NFD `die%CC%82%CC%A3n`, U+180E + `ab`, U+200B + `ab` | 400 | Matches |
+  | `q=a`, `q=%C4%91`, `q=𝐀` | 400 | MinLength |
+  | 51 × `a`, 51 × `𝐀` | 400 | MaxLength |
+  | 50 × `a` + `!` | 400 | Matches (đứng trước MaxLength) |
+  | `q=ab&limit=5`, `limit=5` | 400 | `property limit should not exist` |
+  | `q%5B%5D=ab`, `Q=ab` | 400 | `property q[] should not exist`, `property Q should not exist` |
+  | 26 × `𝐀`, 50 × `a`, `prototype=1&q=ab`, `q=a+b` (thành `a b`), `?&q=ab&`, `%20%20`, `%09%0A`, NBSP × 2, `\v` + `ab`, U+3000 + `ab`, BOM + `ab`, U+2028 + `ab`, Garay `𐵐𐵑` | 200 | |
+
+**Service** (`services/search-suggest.service.ts:37-104`):
+- `lc = ToLowerJS(q)`.
+- **Không mirror:** `layHoacTinh("search:v2:suggest:result:<lc>", 300 s, tinh)`.
+- **Mirror** (S4): gọi thẳng `tinh`, không cache, không lock.
+- `tinh` chạy **song song** hai nhánh (`Promise.all`); nhánh nào lỗi thì cả request 500:
+  - `sanPham(q)`: gọi ES (body dưới), map hit.
+  - `goiY(q)`:
+    1. Không mirror: `GET search:v2:suggest:queries:<lc>`. Chuỗi khác rỗng mà parse được thì trả; parse lỗi thì log warn rồi đi tiếp.
+    2. `GET search:popular:v1:top20`, ở **mọi mode**, chỉ đọc (S33). Vắng, chuỗi rỗng hay parse lỗi (warn `Corrupt popular cache at search:popular:v1:top20, treating as empty`) ⇒ `[]`. JSON `null` ⇒ 500 (NB-027). Sai shape ⇒ `[]` (ID-019).
+    3. Danh sách rỗng ⇒ trả `[]` và **không** SET key queries.
+    4. Lọc `ToLowerJS(p.query)` bắt đầu bằng `lc`, lấy 5 phần tử đầu, lấy `query` giữ nguyên chữ hoa/thường gốc.
+    5. Không mirror: `SET search:v2:suggest:queries:<lc> <JSON> EX 300`, **kể cả khi kết quả là `[]`**.
+- Suggest không INSERT `search_log`, không qua breaker, không fallback (KS1d Sg C1, C13).
+
+**Body ES**, `POST /products/_search`, gzip, không query param. Thứ tự key như sau (KS1d Sg §3, C2):
+```json
+{"query":{"bool":{"must":{"match":{"name.autocomplete":{"query":"<q nguyên văn>","operator":"and"}}},"filter":[{"term":{"isDeleted":false}},{"term":{"status":"ACTIVE"}}]}},"size":5,"_source":["productId","name","slug","thumbnailUrl","minPrice"]}
+```
+`must` là **object**, không phải mảng. Body dựng bằng struct theo đúng thứ tự, encoder `SetEscapeHTML(false)`. Unit test so **byte** với body chụp từ Nest (`p-search-es-body.mjs`).
+
+**Response** (`search-suggest.service.ts:63-73`; KS1d Sg §4, C10):
+```
+{"success":true,"data":{"products":[…],"suggestions":[…]},"msg":"Thao tác thành công"}
+```
+- `products` có tối đa 5 phần tử, giữ thứ tự hit. Key theo thứ tự `productId, name, slug, thumbnailUrl, minPrice`:
+  - `productId`, `name`, `minPrice` chép từ `_source`: vắng thì **mất key**, `null` thì giữ `null`;
+  - `slug` = `_source.slug ?? _source.productId`: `null` hay vắng đều lấy `productId`, và `productId` vắng thì mất key;
+  - `thumbnailUrl` = `?? ''`.
+- `_source` giải thành `map[string]json.RawMessage`, mỗi giá trị qua `jsjson.Normalize` (số in theo `Number.prototype.toString`: `120000.5`, `0`, `1e+21`). Không dùng `omitempty` trên số.
+- `suggestions` là `string[]` tối đa 5, luôn khác `nil`.
+- Hit thiếu `_source` (hay `_source: null`) ⇒ 500 (Nest ném TypeError).
+- Giá trị cache v2 là đúng phần `data`, ghi lại nguyên byte. Trong ví dụ của KS1d, cache của Nest trùng từng byte với `data` (976/976 B cho `sản phẩm`).
+
+**Cache và TTL:**
+
+| Key | Lệnh | TTL | Khi nào |
+|---|---|---|---|
+| `search:v2:suggest:result:<lc>` | GET, SET | 300 s | mỗi lần tính thành công, không mirror |
+| `lock:search:v2:suggest:result:<lc>` | SET NX, Lua nhả | 5 s | cache miss, không mirror |
+| `search:v2:suggest:queries:<lc>` | GET, SET | 300 s | popular khác rỗng, không mirror |
+| `search:popular:v1:top20` | chỉ GET | của popular | mọi mode |
+
+**Lỗi:**
+- 400 như ma trận trên.
+- 429 TokenBucket: `Rate limit exceeded for 'suggest'. Retry after 1s.`. Thực tế RateLimit chặn trước (NB-026): `Quá nhiều request. Vui lòng thử lại sau 60 giây.`, không có `X-RateLimit-*`.
+- 500 `Internal server error`:
+  - ES lỗi mọi kiểu, sau lượt thử theo §13.2 (NB-022);
+  - hit thiếu `_source`;
+  - Redis lỗi ở GET, SET hay lock;
+  - v1 là JSON `null`.
+- Header TokenBucket có trên 200, 400, 429 và 500.
+
+**HEAD, `/` cuối, biến thể:**
+- HEAD chạy handler GET (ghi cache, tiêu token), trả thân rỗng.
+- `/suggest/` ra 200 như GET. `/Search/Suggest` rơi về Nest (ID-003). `//` ra 404. `Bearer rác` ra 200.
+
+**Proxy:**
+```yaml
+- match: "GET /api/v1/search/suggest"   # 4 segment; không va /search (3)
+  mode: shadow
+```
+Không `volatile`, không `unordered`:
+- thứ tự và tập top-5 tất định trên dev (1 shard, 0 replica);
+- lệch **tập** thì `unordered` cũng không cứu được (KS1d Hd D3, D4, C8).
+
+Nguồn diff dù Go đúng: index đổi trong 300 s mà Nest còn giữ cache, hoặc v1 đổi. Runbook §13.2 loại trừ cả hai.
+
+**Golden:**
+- VCR, chụp từ Nest sống:
+  - 200: `bronze`, `Bronze`, `elegant+metal+key`, `handcrafted`, `se`, `sản`, `sản phẩm`, `1b`, `zzqx` (products rỗng), `%20%20`, `a%C2%A0b`, `%CE%A3%CE%91%CE%A3`, `a%F0%90%B5%90` (Garay);
+  - 400: mỗi dòng của ma trận;
+  - HEAD 200, HEAD 400, `/` cuối, Bearer rác.
+- Không cần ES: `%FF` ở path (400), `//` (404), If-None-Match (Nest 304, Go 200, ID-001).
+- Probe `search-offline` (QĐ8):
+  - `es: chet` ⇒ 500;
+  - `suggestions` khác rỗng: `redis` v1 = `[{"query":"Soft Bronze","searchCount":5},{"query":"ΣΑΣ","searchCount":3},{"query":"ʰΣΑ","searchCount":2}]`, VCR cho `q=so` (`["Soft Bronze"]`), `q=ΣΑΣ` (`["ΣΑΣ"]`), `q=Bronze` (`[]`), `q=IPh` kiểu hoa/thường;
+  - `v1 = null` ⇒ 500.
+- Ca `ʰΣ` khớp V8 nhờ bảng hạ chữ sinh từ V8 (S37); khoá bằng unit test và corpus, có thể làm golden.
+
+**Integration** (Redis thật):
+- chuỗi lệnh GET/SET NX/poll/Lua của `layHoacTinh`;
+- mirror không tạo key `search:v2:*` hay `lock:*` nào, và chỉ GET v1;
+- queries không được SET khi popular rỗng;
+- nil ⇒ `[]`.
+
+**trafficgen** `search-suggest` (chu kỳ 20; khoảng 65 % 2xx, khoảng 45 % có `products` khác rỗng; KS1d Hd §5):
+- có kết quả: tiền tố 2 ký tự (`so`, `el`, `se`); từ trọn vẹn (`bronze`, `soft+bronze`); `Bronze`; dấu Việt (`sản`, `đủ+biến`); 2 tiền tố lấy từ `-data`;
+- rỗng: `zzqxv`, `%20%20`, `a%C2%A0b`, `%CE%A3%CE%91%CE%A3`;
+- khác: HEAD, `/suggest/?q=…`, Bearer rác;
+- 400 (lần lượt): vắng `q`, `q=a`, 51 ký tự, `q=a&q=b`, `x=1`, `q=so;x`; `%FF` ở path.
+
+**DoD:**
+1. Golden-fixture (VCR) xanh trong CI. Test ES thật chạy local xanh, dán kết quả vào PR.
+2. Phiên shadow: **≥200 match, 0 diff, 0 go_error, ≥150 match có status Nest 2xx**, và **≥100 response có `data.products` khác rỗng** (ngưỡng S28 đổi sang `products`; không có ngưỡng nối trang vì route không có cursor).
+   - `suggestions` luôn `[]` trên dev nên không có ngưỡng; nhánh này được chứng minh bằng integration test và golden offline (S35).
+3. `_stats` ES bằng nhau trước và sau phiên; `SCAN search:v2:*` = 0; v1 không đổi trong phiên.
+4. PR một dòng cắt route kèm dòng `cutover-log` (ghi `_stats` và trạng thái v1).
+
+### 13.A2 Route popular (1d.1)
+
+**Module:** `internal/search`, `r.With(g.PublicTB("popular")).Get("/api/v1/search/popular", h.popular)`.
+
+**Không có DTO** (`controllers/search.controller.ts:64-69`; KS1d Pp P1 sửa):
+- Handler bỏ qua `r.URL.RawQuery`, không gọi `jsquery`. Mọi query mà HTTP parser nhận đều ra 200 cùng thân: `limit`, `window`, `foo`, `__proto__[x]`, `%zz`, `a[b][c]`, key rỗng, 2 000 tham số.
+- Ngoại lệ ở tầng Node, trước Express:
+  - byte ≥ 0x80 thô trong query ⇒ Nest 400 thân rỗng, Go 200 (mở rộng ID-010);
+  - request-line cộng header > 16 KiB ⇒ 431 (ID-016);
+  - GET có thân mà body-parser từ chối ⇒ 400 hoặc 500 (ID-020).
+
+**Luồng:** decode segment ⇒ khớp route ⇒ RateLimit ⇒ TokenBucket `popular` ⇒ service ⇒ `httpx.WriteOK({"items": …}, "Thao tác thành công")`.
+
+**Service** (`services/search-popular.service.ts:43-100`; KS1d Pp §4, §7; S33):
+- **Không mirror** (sau cắt, port 1:1 `getPopular`):
+  1. `docV1()` = `GET search:popular:v1:top20`. Lỗi Redis ⇒ 500. Vắng hay `""` ⇒ `[]`. Parse lỗi ⇒ warn `Corrupt popular cache at search:popular:v1:top20, treating as empty`, rồi `[]`. JSON `null` ⇒ 500 (NB-027). Sai shape (không phải mảng `{query: string, searchCount: number}`) ⇒ coi như parse lỗi (ID-019).
+  2. Danh sách dài > 0 ⇒ trả luôn, không đọc DB.
+  3. Ngược lại `lamMoi()`: chạy aggregate rồi `SET search:popular:v1:top20 <JSON> EX 3600`. Mọi lỗi, của DB hay của SET, đều bị nuốt: log error `search.popular.refresh_failed {errorType, error}`, không ném.
+  4. Chạy `docV1()` **lần hai** rồi trả kết quả. Vì vậy SET lỗi thì trả `[]` dù DB có dòng (NB-017).
+- **Mirror** (S33): `docV1()` chỉ đọc; danh sách khác rỗng thì trả. Vắng, `[]` hay hỏng thì chạy aggregate và trả thẳng các dòng (nil ⇒ `[]`), **không** SET, không đọc lần hai. DB lỗi ⇒ `[]` (S15). Redis lỗi ⇒ 500.
+  - Vì proxy chỉ gửi mirror **sau** khi Nest trả lời, lúc đó v1 đã chứa giá trị Nest vừa ghi. Nhờ vậy hai bên đọc cùng danh sách; nguồn diff D6 của KS1d Hd §3.2 biến mất.
+- Giá trị Go ghi vào v1: `[{"query":…,"searchCount":…}]` theo đúng thứ tự key, **rỗng là `[]`, không bao giờ `null`** (KS1d Pp P9: sqlc trả nil slice khi 0 dòng). Có test.
+- Không lock, không `singleflight` (NB-016, giữ 1:1). Không đặt timeout: câu tĩnh, ngoài S30.
+- Cron 02:00 ICT (`:42`) ở lại Nest; port ở SP4 (§14).
+
+**SQL** (sqlc, `db/query/search/search_popular.sql`, `-- name: ListPopularQueries :many`; nguyên văn `search-popular.service.ts:49-57`):
+```sql
+SELECT query, COUNT(*)::int AS "searchCount"
+FROM search.search_log
+WHERE created_at > NOW() - INTERVAL '7 days'
+  AND result_count > 0
+GROUP BY query
+ORDER BY COUNT(*) DESC
+LIMIT 20
+```
+- `NOW()` là đồng hồ Postgres, không truyền thời gian từ Go.
+- Không tie-break (NB-018).
+- Sinh ra `ListPopularQueriesRow{Query string; SearchCount int32}`.
+
+**Response:**
+- `{"success":true,"data":{"items":[…]},"msg":"Thao tác thành công"}`. Thân rỗng dài 67 B. Nest có ETag `W/"43-WwfzUPnfULvDm2D/Js5tGudjmJI"`, Go không phát (ID-001).
+- Item có key `query` (chuỗi) rồi `searchCount` (số nguyên JSON), tối đa 20 item.
+
+**Lỗi:**
+- 429 TokenBucket (request thứ 31 liên tiếp): `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}` (88 B), `Retry-After: 2`. Request thứ 30 có `Remaining: 0` nhưng không có `Retry-After`.
+- HEAD 429 trả thân rỗng.
+- 429 RateLimit như route khác.
+- DB lỗi ⇒ 200 `{items: []}`. Redis GET lỗi hay v1 `null` ⇒ 500.
+
+**HEAD, `/` cuối, biến thể:**
+- HEAD chạy handler: tiêu token; không mirror thì chạy SQL và SET.
+- `/popular/` ra 200, với key RateLimit riêng. `/Popular` về Nest (ID-003).
+- `popular//`, `search//popular`, `popular%00` ra 404 `Cannot GET …`.
+
+**Proxy** (S50):
+```yaml
+- match: "GET /api/v1/search/popular"
+  mode: shadow
+  unordered:
+    - path: data.items
+      by: [searchCount]
+```
+- Item không có `id` nên differ không ghép cặp theo `id`: lệch phần tử trong một nhóm cùng `searchCount` là `diff`. Plan thêm test differ cho ca này.
+- `unordered` chỉ gỡ đảo thứ tự trong nhóm, không gỡ lệch tập ở biên LIMIT 20 (KS1d Pp Q5).
+
+**Integration test** (DB test tự tạo partition cho tháng hiện tại, DDL trong `_test.go` được miễn `L6-sql`; `db/schema.sql` chỉ có 05/06):
+- Chèn dòng với `created_at` tương đối theo `now()`: 1 giờ, 6 ngày 23 giờ, 7 ngày 1 giờ (bị loại); `result_count = 0` (bị loại); `iphone`/`Iphone`/` iphone`; hơn 20 query có tie ở biên.
+- So kết quả Go với **câu Nest nguyên văn** trên cùng DB, dưới **2 plan**: mặc định và `SET enable_hashagg = off`. Hai câu phải ra cùng dãy dưới mỗi plan.
+- Kiểm `TimeZone`.
+
+**Unit test:**
+- Service: các ca A–L của `probe-popular.out` (KS1d Pp §7) với store và Redis giả. Kỳ vọng lấy nguyên từ probe: chuỗi GET/SET/GET; `[]` ⇒ làm mới mỗi lần; SET lỗi ⇒ `[]`; DB lỗi ⇒ `[]` không SET; GET lỗi ⇒ 500; `null` ⇒ 500. Thêm ca mirror: không SET.
+- Handler: byte rỗng; byte có dữ liệu theo `app-offline.out` ca 1 và 8.
+
+**Golden:**
+- Chụp từ Nest sống:
+  - 200 rỗng, HEAD, `/` cuối, `?x=1`, `q=a&q=b&a[b]=1;c=2`, Bearer rác;
+  - `/%FF` 400, `popular%00` 404, `popular//` 404;
+  - 429 (`special: tb-het`: lúc chụp bắn 31 GET từ một XFF riêng, giữ lần thứ 31; replay `HSET tb:popular:<ip> tokens 0 updated <now>` rồi GET, ra `Retry after 2s.`);
+  - HEAD 429;
+  - If-None-Match (Nest 304, Go 200, ID-001).
+- Fixture: `"search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"`.
+- `capture-golden.sh` chỉ chụp khi:
+  - (a) v1 khác rỗng và đứng yên trong lượt chụp (ghi vào `redis`, Nest trả nguyên văn, Go đọc cùng giá trị); hoặc
+  - (b) v1 vắng hay `"[]"` **và** cửa sổ có 0 dòng.
+  Còn lại thì dừng.
+- Sau 2026-10-01, nếu không chụp được theo (a) hay (b): golden 200 rỗng chụp bằng app offline, với `$queryRaw` của Prisma trả `[]`, nguồn probe.
+- Nhánh có dữ liệu: probe `search-offline` với `redis` v1 = 3 dòng có `"áo \"thun\""` và cặp hoa/thường (theo `app-offline.out` ca 1), cùng một ca 20 dòng.
+
+**trafficgen** `search-popular` (chu kỳ 10): thường × 5, HEAD, `/` cuối, `?x=1`, Bearer rác, `/%FF` (400). `-rps 2 -ips 20`.
+
+**DoD:**
+1. Golden-fixture xanh.
+2. Integration test dưới 2 plan xanh.
+3. Phiên shadow **≥200 match, 0 diff, 0 go_error, ≥150 match 2xx**. Miễn ngưỡng items và nối trang (QĐ3).
+4. PR một dòng cắt route kèm `cutover-log`.
+5. Khi cắt, người ghi v1 đổi sang Go. PR ghi lại giá trị và TTL của v1 trước và sau lúc đổi.
+
+### 13.B Route search (1d.2)
+
+**Module:** `internal/search`, `r.With(g.PublicTB("search")).Get("/api/v1/search", h.search)`.
+
+**Luồng** (`services/search.service.ts:70-162`; KS1d Sr §1):
+1. Decode segment toàn cục.
+2. Khớp route.
+3. RateLimit, key `rate_limit:<ip>:/api/v1/search`.
+4. TokenBucket `search` (60 + 1/s).
+5. `jsquery` + schema ⇒ 400.
+6. Service, chạy dưới `context.WithoutCancel` (S53):
+   1. DTO lấy mặc định `sort = relevance`, `limit = 24`.
+   2. **Không mirror:** `layHoacTinh("search:v2:result:<h>", 60 s, tinh)`. **Mirror:** gọi thẳng `tinh`.
+   3. `tinh` = `breaker.Do(ES)`. Lỗi bất kỳ ⇒ log warn `search.fallback_triggered {query, error, reason}` rồi chạy FTS. Kết quả FTS có `khongCache = true`.
+   4. FTS cũng lỗi ⇒ 500 `Internal server error`: không log `search.executed`, không INSERT `search_log`.
+   5. Log `search.zero_result {query}` khi 0 item; log `search.executed {query, resultCount, backend (cache khi hit), degraded, cacheHit}`.
+   6. INSERT `search_log` (bỏ khi mirror).
+7. `httpx.WriteOK(data, "Thao tác thành công")`.
+
+**Lý do S53:** nếu service dùng `r.Context()`, client ngắt (FE rời trang) sẽ huỷ lời gọi ES. Go sẽ tính một **failure** cho breaker mà Nest không tính, và mất dòng `search_log` mà Nest vẫn ghi. Hạn của lời gọi đến từ breaker (1,5 s), S30 (8 s cho FTS) và client ES.
+
+**DTO** (`dto/search-query.dto.ts:13-67`; KS1d Sr §2, `vmatrix.tsv`). Whitelist báo trước. Sau đó theo thứ tự field; trong một field, decorator viết dưới báo trước.
+
+| Field | Ép kiểu | Check, theo thứ tự báo lỗi | Mặc định |
+|---|---|---|---|
+| `q` (**bắt buộc**) | — | `Matches` `Query contains unsupported characters` → `MaxLength(100)` `q must be shorter than or equal to 100 characters` → `IsString` `q must be a string` | — |
+| `category` | — | `MaxLength(64)` `category must be shorter than or equal to 64 characters` → `IsString` `category must be a string` | — |
+| `minPrice` | `Number` | `Min(0)` `minPrice must not be less than 0` → `IsInt` `minPrice must be an integer number` | — |
+| `maxPrice` | `Number` | `Min(0)` `maxPrice must not be less than 0` → `IsInt` `maxPrice must be an integer number` | — |
+| `rating` | `Number` | `Min(1)` `rating must not be less than 1` → `IsInt` `rating must be an integer number` | — |
+| `shopId` | — | `MaxLength(64)` `shopId must be shorter than or equal to 64 characters` → `IsString` `shopId must be a string` | — |
+| `isFlashSale` | `Boolean` | `IsBoolean` `isFlashSale must be a boolean value` | — |
+| `sort` | — | `IsEnum` `sort must be one of the following values: relevance, sold, price_asc, price_desc, newest, rating` | `relevance` |
+| `cursor` | — | `MaxLength(500)` `cursor must be shorter than or equal to 500 characters` → `IsString` `cursor must be a string` | — |
+| `limit` | `Number` | `Min(1)` `limit must not be less than 1` → `IsInt` `limit must be an integer number` | `24` |
+
+- **Không có `@Max`** ở `limit`, `minPrice`, `maxPrice`, `rating` (NB-010). `category` và `shopId` không kiểm UUID.
+- Không có `page`, không có `shop`.
+- Ca đáng chú ý:
+  - `minPrice=` ⇒ 0, và filter `gte: 0` **có** áp;
+  - `minPrice=1e3` ⇒ 1000; `0x10` ⇒ 16; `%205` ⇒ 5; `Infinity` ⇒ `IsInt`;
+  - `rating=` ⇒ 400; `rating=6` ⇒ 200; `limit=10001` ⇒ 200 (ES 400 ⇒ FTS); `limit=1e2` ⇒ 100;
+  - `isFlashSale=false` và `=0` ⇒ `true` (NB-001); `isFlashSale=` ⇒ `false`;
+  - `category=`, `cursor=` ⇒ `''`, không lọc, không `search_after`;
+  - `q=+` ⇒ `" "` (hợp lệ); `q=%E3%80%80` ⇒ 200; NFD ⇒ 400;
+  - `__proto__`, `constructor`, `toString` bị bỏ im lặng.
+
+**Body ES** (`search.service.ts:165-213`; `domain/filter-builder.ts:9-34`; `domain/ranking-strategy.ts`; KS1d Sr §3). Body gốc (`q=soap`), thứ tự key: `query, size, track_total_hits, sort, aggs, highlight, suggest`, rồi `search_after` ở **cuối**, chỉ khi có:
+```json
+{"query":{"function_score":{"query":{"bool":{"must":[{"multi_match":{"query":"soap","fields":["name^3","description"],"fuzziness":"AUTO","operator":"and","minimum_should_match":"75%"}}],"filter":[{"term":{"isDeleted":false}},{"term":{"status":"ACTIVE"}}]}},"functions":[{"field_value_factor":{"field":"soldCount","factor":0.1,"modifier":"log1p","missing":0}},{"field_value_factor":{"field":"avgRating","factor":0.5,"modifier":"none","missing":3.5}},{"filter":{"term":{"isFlashSale":true}},"weight":1.3}],"score_mode":"sum","boost_mode":"multiply"}},"size":24,"track_total_hits":1000,"sort":[{"_score":"desc"},{"productId":"asc"}],"aggs":{"categories":{"terms":{"field":"categoryPath","size":20}},"price_ranges":{"range":{"field":"minPrice","ranges":[{"to":1000000},{"from":1000000,"to":5000000},{"from":5000000,"to":20000000},{"from":20000000}]}},"ratings":{"range":{"field":"avgRating","ranges":[{"from":4},{"from":3,"to":4},{"from":1,"to":3}]}}},"highlight":{"fields":{"name":{}},"pre_tags":["<mark>"],"post_tags":["</mark>"]},"suggest":{"did_you_mean":{"text":"soap","term":{"field":"name","suggest_mode":"popular","max_edits":2}}}}
+```
+- `q` đi **nguyên văn**, không trim, vào `multi_match.query` và `suggest…text`.
+- Filter nối **sau** hai filter cứng, theo thứ tự:
+
+  | Tham số | Thêm vào `bool.filter` |
+  |---|---|
+  | `category` khác rỗng | `{"term":{"categoryPath":"<X>"}}` |
+  | `shopId` khác rỗng | `{"term":{"shopId":"<X>"}}` |
+  | `isFlashSale` có mặt | `{"term":{"isFlashSale":<bool>}}` |
+  | `minPrice` và/hoặc `maxPrice` | `{"range":{"minPrice":{"gte":a,"lte":b}}}`, chỉ vế có mặt |
+  | `rating` | `{"range":{"avgRating":{"gte":r}}}` |
+
+- `sort` theo giá trị của tham số `sort`:
+  - `relevance`: `[{"_score":"desc"},{"productId":"asc"}]`;
+  - `sold`: `[{"soldCount":"desc"},{"_score":"desc"},{"productId":"asc"}]`;
+  - `price_asc`/`price_desc`: `[{"minPrice":"asc"|"desc"},{"productId":"asc"}]`;
+  - `newest`: `[{"createdAt":"desc"},{"productId":"asc"}]`;
+  - `rating`: `[{"avgRating":"desc"},{"reviewCount":"desc"},{"productId":"asc"}]`.
+- `size` = `limit`. Số in kiểu JS (`1e+21`); encoder `SetEscapeHTML(false)`.
+- Unit test so **byte** với 48 body của corpus Nest, sinh lại bằng `p-search-es-body.mjs` vào `internal/search/testdata/`. Corpus trong scratchpad KS1d nằm ở `/tmp`, đã mất khi reboot.
+
+**Map response ES** (`search.service.ts:215-268`; KS1d Sr §4, C2, C10, C14):
+- `data` theo thứ tự `items, totalEstimate, nextCursor, facets, didYouMean, degraded: false, backend: "elasticsearch"`, **không** có `degradedReason`.
+- Item theo thứ tự `productId, shopId, name, nameHighlight?, slug, thumbnailUrl, minPrice, maxPrice, avgRating, reviewCount, soldCount, isFlashSale`:
+  - `nameHighlight` = `highlight.name[0]`; không có thì **mất key** (khớp qua `description`: `q=experience` ra 0/24);
+  - `slug` = `?? productId`; `thumbnailUrl` = `?? ''`; `soldCount` = `?? 0`;
+  - các field còn lại chép từ `_source`: vắng thì mất key, `null` thì giữ `null`;
+  - số qua `jsjson.Normalize`; tiền là **JSON number** (`120000.5`, `99000`).
+- `totalEstimate` = `hits.total.value` (bỏ qua `relation`), hoặc `hits.total` nếu là số, `?? 0`. Tối đa 1000. Trang 2 vẫn là tổng của cả truy vấn.
+- `facets`:
+  - `categories`: `[{categoryId: key, count: doc_count}]`, giữ thứ tự của ES;
+  - `priceRanges`: `[{from?, to?, count}]`, bucket đầu **mất key `from`**, bucket cuối mất `to`;
+  - `ratings`: `[{from: from ?? 0, count}]`, không có `to`; ES tự sắp `from` tăng dần `[1, 3, 4]`;
+  - không có agg thì mảng rỗng;
+  - số của ES (`1000000.0`, `2.0E7`) in lại kiểu JS (`1000000`, `20000000`), **không** chép nguyên `RawMessage`.
+- `didYouMean`: chỉ xét khi `len(items) < 3`. Lấy entry đầu của `suggest.did_you_mean` có `options`. Nếu `options[0].text !== ToLowerJS(q)` thì lấy text đó; không thì xét entry kế. Mặc định `null` (NB-011).
+- `nextCursor` = base64url **không padding** của `JSON.stringify(lastHit.sort)`: `sort` của ES đi qua `jsjson.Normalize` (`38.461403`, `3.68`, epoch ms). Chỉ có khi `len(hits) == limit` và `sort` có mặt; trang vừa đủ vẫn có cursor.
+- Lỗi xảy ra trong lúc map (thiếu `_source`, JSON hỏng) là **failure** của breaker ⇒ FTS, vì Nest bọc toàn bộ `searchViaElasticsearch` trong breaker (KS1d Nn §1.1).
+- ID-009: `<mark>` bị `json.Marshal` escape. So có cấu trúc vẫn khớp.
+
+**Cursor** (`search.service.ts:210-213, 289-300`; `internal/search/cursor.go`):
+- **Giải** khi `cursor` khác rỗng:
+  1. base64 lỏng như `Buffer.from(s, 'base64url')` và thay UTF-8 hỏng như Node (`pagination.GiaiBase64URLNode`, `GiaiUTF8Node`);
+  2. `jsjson.Normalize`, tương đương `JSON.stringify(JSON.parse(…))`: `1e400` thành `null`, `12345678901234567890` thành `12345678901234567000`, `1.0` thành `1`;
+  3. gốc phải là mảng. Không phải mảng hay lỗi ⇒ không có `search_after` (NB-002).
+- Mảng bất kỳ đi vào `search_after` nguyên như vậy (NB-010). ES 400 hay 500 sẽ dẫn tới FTS.
+- **Mã hoá** như trên.
+
+**Breaker** (`internal/platform/breaker`, S41; opossum 8.5.0, `resilience/resilience.config.ts:19-25,49-52`; KS1d Nn §1.1–1.2, BR-1, BR-2):
+- Cấu hình `es-search`:
+  - timeout 1500 ms (hằng);
+  - `errorThresholdPercentage` 50, so **nghiêm** `>`;
+  - `volumeThreshold` 5;
+  - cửa sổ 10 000 ms gồm 10 bucket × 1000 ms;
+  - `resetTimeout` 30 000 ms;
+  - không `errorFilter`, `capacity` vô hạn, không warm-up, không cache/coalesce, không `abortController` (phía Nest).
+- Breaker được tạo **lười** ở lần `Do` đầu tiên; pha bucket neo vào lúc tạo.
+- Máy trạng thái (port 1:1):
+
+  | # | Luật |
+  |---|---|
+  | R1 | `fires++` ngay lúc gọi, **kể cả khi OPEN** |
+  | R2 | Trạng thái khác CLOSED và không `pendingClose` ⇒ từ chối ngay `Breaker is open` (EOPENBREAKER), `rejects++`, **không** chạy action, **không** tính failure |
+  | R3 | Hết 1500 ms ⇒ từ chối `Timed out after 1500ms` (ETIMEDOUT), `timeouts++` **và** `failures++`; kết quả về muộn bị bỏ. Go **huỷ** ctx của lời gọi ES (ID-017); client ES không retry lỗi context |
+  | R4 | Lỗi bất kỳ ⇒ `failures++` rồi mới xét mở, và **chỉ xét lúc có failure**: HALF_OPEN ⇒ mở ngay; tổng `fires < 5` ⇒ không mở; `failures/fires·100 > 50` ⇒ mở. Lời gọi làm breaker mở vẫn nhận lỗi gốc, nên vẫn chạy FTS |
+  | R5 | Mở: state OPEN, `pendingClose = false`, ghi `openedAt`. Sau 30 s **tự** sang HALF_OPEN (`pendingClose = true`), không cần request. Go xét lười ở lời gọi kế tiếp; nhìn từ phía request thì tương đương |
+  | R6 | HALF_OPEN cho **đúng 1 lượt thử**: `pendingClose = false` ngay khi lượt thử bắt đầu, lời gọi đồng thời nhận `Breaker is open`. Thử thành công ⇒ CLOSED; lỗi hay timeout ⇒ OPEN lại với hẹn 30 s **mới**, bỏ qua volume |
+  | R7 | Cửa sổ lăn: chỉ số bucket = `(now − createdAt) / 1000`; stats là tổng 10 bucket gần nhất; mỗi `fire` và `failure` rơi vào bucket **tại thời điểm của chính nó**. Một sự kiện sống 9–10 s tuỳ pha |
+  | R8 | Stats **không reset** khi mở hay đóng. Sau khi đóng, reject và lượt thử vẫn ở mẫu số (cần khoảng 12 lỗi liên tiếp để mở lại) |
+  | R9 | Thành công ⇒ `successes++`; nếu là lượt thử HALF_OPEN ⇒ đóng |
+
+- Thời gian lấy từ `platform/clock`, đồng hồ giả trong test.
+- **Oracle** là `breaker-probe.out.txt` (ca S0–S11), chép `breaker-probe.js` vào `scripts/probe/p-breaker.mjs`.
+- Không dùng `sony/gobreaker` hay `hystrix-go`: chúng reset số đếm khi đổi trạng thái hoặc đếm theo generation, nên không tái tạo được R1, R7, R8 (KS1d Nn §1.5).
+- Log: warn `cb_state {name, from, to}` với `from` đúng (NB-030); `search.fallback_triggered` có thêm `reason ∈ {error, timeout, open}` để truy vết.
+
+**Khi nào chạy FTS** (KS1d Sr C1 sửa): mọi lỗi mà `breaker.Do` trả về:
+- ES trả HTTP ≥ 400: 4xx và 500 gửi 1 lượt; 502, 503, 504 gửi 3 lượt;
+- lỗi kết nối, sau 3 lượt;
+- ES chậm: timeout 1500 ms của breaker luôn đến trước timeout 3000 ms của client;
+- breaker OPEN;
+- lỗi khi map (TypeError, 200 không phải JSON, thiếu `X-Elastic-Product`).
+
+Input do client tự gây ra được lỗi ES liệt kê ở NB-010; trafficgen không sinh chúng (S48).
+
+**FTS** (`internal/search/store_dynamic.go`, S45; `services/search-fallback.service.ts:31-159`; KS1d Sr §5, C6):
+- `toTsQuery(q)` = `TachTuJS(q)`, mỗi token bỏ mọi ký tự không thuộc `ChuHoacSoJS` (V8, không phải `\p{L}\p{N}` của Go), bỏ token rỗng, gắn `:*`, nối bằng ` & `.
+  - `rustic-granite, x.y` ⇒ `rusticgranite:* & xy:*`; `sản phẩm` ⇒ `sản:* & phẩm:*`.
+  - Rỗng (`...`, `"  "`) ⇒ `emptyResult()`, **không chạy SQL**, nên không thể ra 500.
+- SQL cùng dạng Prisma, dựng bằng squirrel:
+  ```sql
+  SELECT "id", "shop_id", "name", "slug", "thumbnail_url", "sold_count", "min_price", "max_price", "avg_rating", "review_count", "is_flash_sale"
+  FROM "catalog"."product_view"
+  WHERE "deleted" = 0 AND "status" = 1 AND "search_vector" @@ to_tsquery('simple', $1)
+    [AND "category_id" = $n::uuid] [AND "shop_id" = $n::uuid] [AND "is_flash_sale" = $n]
+    [AND "min_price" >= $n] [AND "min_price" <= $n] [AND "avg_rating" >= $n]
+  ORDER BY ts_rank("search_vector", to_tsquery('simple', $k)) DESC, "id" ASC
+  LIMIT $m
+  ```
+  - `From(pg.IdentQuote("catalog", "product_view"))`.
+  - tsquery bind **hai lần**.
+  - `category`/`shopId`: bind text rồi `::uuid`, nên chuỗi không phải UUID gây 22P02 ⇒ 500 (NB-009).
+  - `isFlashSale`: bind bool.
+  - Giá và `rating`: bind text là dạng in ngắn nhất của số JS, như §12.B (Prisma gửi `String(number)`, Postgres suy kiểu `numeric`).
+  - `maxPrice` so `min_price` (NB-006).
+  - `LIMIT` = `min(limit, 24)`, đi bằng `Suffix("LIMIT ?", …)`.
+- Hạn 8 s (S30, mở rộng ID-015).
+- Header `// cross-read: catalog.product_view (chủ: catalog/productview)`. Phải qua `L6-sql` và `so-huu-dong`. Chốt "không xanh rỗng": `soStoreDynamicToiThieu` 3 → 4; `soSinkToiThieu` và `soViTriBangToiThieu` nâng bằng số thật.
+- **Shape:** `data` theo thứ tự `items, totalEstimate (= len(items)), nextCursor: null, facets: null, didYouMean: null, degraded: true, degradedReason: "search_engine_unavailable", backend: "postgres-fts"`.
+  - Item có 11 key `productId, shopId, name, slug (?? id), thumbnailUrl (?? ''), minPrice, maxPrice, avgRating, reviewCount, soldCount, isFlashSale`, **không bao giờ** có `nameHighlight`.
+  - Numeric chuyển như `Number(Decimal.toString())`: `strconv.ParseFloat(d.String(), 64)`; NULL hay không hữu hạn ⇒ 0 (`120000.5000` ⇒ `120000.5`, `4.50` ⇒ `4.5`).
+- **Integration test:** so dãy id của Go với SQL Prisma nguyên văn (chụp bằng PROBE-PRISMA, `scripts/probe/p-search-fts-sql.mjs`) trên cùng DB, cho các tổ hợp filter. Thêm 22P02 cho `shopId=abc`, dòng giá NULL bị loại (`seed` + `minPrice=0`: 4 dòng, ES 6), `…0205` bị loại khi `maxPrice=120000`, tsquery có dấu ra 0 dòng, và timeout.
+
+**`search_log`** (S46; `services/search-log.service.ts:31-51`; KS1d Sr §6, C5; Pp P8):
+- sqlc `db/query/search/search_log.sql`, `-- name: InsertSearchLog :exec`: `INSERT INTO search.search_log (user_id, session_id, query, filters_hash, result_count, source, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`. Không cần `RETURNING`: không quan sát được.
+- Giá trị:
+  - `user_id`, `session_id` = NULL (NB-014);
+  - `query` = `q` nguyên văn. `q.slice(0,200)` không bao giờ cắt, vì `MaxLength(100)` theo code point ≤ 200 đơn vị UTF-16; test khoá 100 × `𝐀`;
+  - `result_count` = `len(items)`, không phải `totalEstimate`;
+  - `source` = `'search-bar'`;
+  - `created_at` = `clock.Now().UTC()` cắt về mili giây, 1:1 với Prisma (partition theo đồng hồ app).
+- `filters_hash` = 32 hex đầu của `sha256(JSON.stringify({category, minPrice, maxPrice, rating, sort}))`:
+  - key vắng bị bỏ; `category=''` vẫn có mặt (`"category":""`);
+  - số in kiểu JS, chuỗi escape kiểu JS (không escape HTML hay U+2028; dùng bộ ghi chuỗi của `pagination`);
+  - `shopId`, `isFlashSale`, `cursor`, `limit` không vào hash;
+  - vector test: `{"sort":"relevance"}` ⇒ `10825ba9b057c6bd95bbc5cec97e6aa1`.
+- **Khi nào ghi:** mọi 200 đi qua service, gồm cache hit, FTS, `emptyResult` và HEAD (NB-013). Không ghi với 400, 429 hay 500. **Bỏ khi mirror** (S2).
+- **Cách ghi:** goroutine với `context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)`. Lỗi thì log warn `Failed to write search_log: <msg>` rồi nuốt. Goroutine được đếm bằng WaitGroup và chờ ở pha drain của `lifecycle` khi shutdown. Hạn 5 s là phần mở rộng của ID-015.
+- **Kiểm S2 trong phiên** (KS1d Hd C1 sửa 3):
+  - Nếu chưa có partition cho tháng hiện tại: số lỗi `no partition of relation "search_log"` mới trong `docker logs flashsale_postgres` phải **bằng** số response 2xx của Nest trên `/search`. Gấp đôi nghĩa là Go-mirror đã INSERT.
+  - Nếu đã có partition: số dòng tăng thêm phải bằng số đó (không agent nào khác bắn `/search`).
+
+**Cache v2** (S51; `search-cache.service.ts:52-58`; KS1d Sr C4, Hd §2.3):
+- Không mirror: `search:v2:result:<h>` TTL 60 s, lock `lock:search:v2:result:<h>`.
+- `<h>` = 32 hex đầu của `sha256` chuỗi `k=JSON.stringify(v ?? '')`, sắp theo tên và nối bằng `&`, trên **đủ 10 field** `category, cursor, isFlashSale, limit, maxPrice, minPrice, q, rating, shopId, sort` (mặc định `sort`/`limit` đã điền; `''`, vắng và `null` là như nhau). Vector: `q=bronze&limit=3` ⇒ `9bea9796bbaf0939920ab201a8bb6402`.
+- Degraded (FTS) không SET, nhưng vẫn GET, lấy lock và nhả lock như Nest.
+- Hit trả đúng byte `data` đã lưu. `backend` vẫn là `"elasticsearch"`; chỉ log ghi `cache`.
+- Không bao giờ ghi `null`. Mirror: không đọc, không ghi, không lock (S4).
+
+**Differ và proxy** (S36):
+```yaml
+- match: "GET /api/v1/search"   # 3 segment; /api/v1/search/foo rơi về "*" (Nest 404)
+  mode: shadow
+```
+- Không `volatile`: response không có trường thời gian. Không `unordered`: mọi sort kết thúc bằng `productId asc`, nên thứ tự toàn phần.
+- Hai bên cùng ES hay cùng FTS thì tất định (KS1d Sr §11).
+- Hai bên **khác nhánh** (breaker riêng từng process, timeout quanh 1,5 s): vẫn là `diff`, không có outcome mới (QĐ4). Xem tay theo `correlationId` (log `search.fallback_triggered`, `cb_state` của hai phía).
+  - Phiên có diff loại này thì không đạt. Ghi nguyên nhân vào PR, rồi chạy lại phiên khi ES ổn định.
+  - Go-mirror bỏ cache nên gọi breaker ở **mọi** request, trong khi Nest chỉ gọi khi miss (KS1d Hd D1). Khi không có input làm ES lỗi, điều này vô hại.
+
+**Lỗi Nest port nguyên** (sổ §13.2): NB-001, 002, 006–014, 020, 024.
+
+**Golden** (KS1d Hd §4.3, Sr §12):
+- VCR, chụp từ Nest sống:
+  - 6 sort × trang 1;
+  - chuỗi `cursorFrom` cho `relevance`, `rating` (float `3.68`), `newest` (epoch ms), `price_asc`;
+  - `q=Seed 1b&limit=5` (trang vừa đủ, trang sau `items: []`);
+  - `limit=2` (có `didYouMean`); `đủ biến thể` (`"bike"`);
+  - `isFlashSale=false`, `isFlashSale=`;
+  - `category` tổ tiên `…0403` (khớp `categoryPath`), `shopId` seed, `minPrice`/`maxPrice`/`rating`, `maxPrice=120000`;
+  - `cursor=rac`, cursor là object, zero-hit, `q=experience` (0 highlight), `q=soap` (12/24 highlight), `%E3%80%80` (facet rỗng), `␣␣soap␣␣`;
+  - ma trận 400 (các dòng của bảng DTO và mọi ca "lỗi whitelist thắng");
+  - HEAD, `/` cuối, Bearer rác.
+- Không cần ES: `%FF` ở path; If-None-Match (ID-001).
+- Probe `search-offline` (QĐ8), fixture `catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'` (`search_vector` là cột GENERATED, tự dựng lại khi nạp):
+  - `es: chet`:
+    - `q=seed` (6 dòng, `ts_rank` bằng nhau nên xếp theo id);
+    - `q=seed&minPrice=0` (4 dòng);
+    - `q=seed&maxPrice=120000`;
+    - `q=seed&category=<lá>`;
+    - `q=sản phẩm` (0 dòng, NB-008);
+    - `q=...` (`emptyResult`);
+    - `q=seed&limit=100` (trần 24);
+    - `q=seed&shopId=abc` (500);
+    - `q=seed&isFlashSale=false`;
+  - `es: vcr` với response 400 ghi bằng cách gọi **thẳng** ES dev (không qua breaker của Nest): `limit=10001` và cursor `WzFd` (`[1]`), để khoá nhánh ResponseError ⇒ FTS.
+- Tuyệt đối không bắn `limit>10000` hay cursor bịa vào Nest sống (S48).
+
+**trafficgen** `search` (chu kỳ 20; `docTrang` dùng lại nguyên; KS1d Hd §5 bỏ nhóm "Lỗi ES ⇒ FTS"):
+- trang 1 relevance với `q` từ từ vựng;
+- 5 chuỗi nối trang: `limit=7` relevance; `sort=price_asc&limit=9`; `sort=newest&limit=11`; `sort=rating&limit=13`; `sort=sold&limit=5`;
+- các sort còn lại lần lượt;
+- lọc: category tổ tiên, `shopId`, min/max, `rating=4`;
+- `brnze&limit=2`, `isFlashSale=false`, `isFlashSale=`, `seed`, `sản+phẩm`, `cursor=rac`, zero-hit, `limit=100`;
+- HEAD, `/` cuối, Bearer rác;
+- 400 lần lượt: vắng `q`, `q` lặp, `x=1`, `limit=abc`, `sort=x`, `q[a]`; `%FF` ở path.
+
+`-rps 2 -ips 20`.
+
+**Trình tự và DoD:**
+1. Breaker xanh trên bảng S0–S11. Body khớp byte 48/48. Integration FTS và `search_log` xanh. Golden-fixture xanh.
+2. Phiên shadow như §12.5: **≥200 match, 0 diff, 0 go_error, ≥150 match 2xx, ≥100 response có `data.items` khác rỗng, ≥30 lượt nối trang bằng `nextCursor` thật**.
+   - Không có ngưỡng FTS (QĐ4: trafficgen không làm ES lỗi); nhánh FTS được khoá bằng golden probe và integration test.
+3. `_stats` ES đứng yên; `SCAN search:v2:*` = 0; kiểm S2 như trên.
+4. PR một dòng cắt route kèm `cutover-log`. Sau cắt, Go INSERT `search_log`; partition vẫn do cron của Nest tạo (S49).
+
+### 13.6 Hoãn và việc mang theo
+
+- **Cron của `search`** ở lại Nest tới SP4 (§14):
+  - partition hằng tháng (`search-log-partition.service.ts:25`);
+  - làm mới popular 02:00 ICT (`search-popular.service.ts:42`).
+  Tắt Nest trước khi port thì INSERT của Go lỗi từ tháng kế tiếp, và `suggestions` gần như luôn rỗng.
+- **Sửa lỗi trong `docs/nest-bugs.md`** sau cutover (Rổ 2), ưu tiên NB-010 (DoS), NB-012 (HTML không escape) và NB-015 (partition).
+- **Shadow ở môi trường có replica** (S47, §14): chưa thiết kế.
+- **`sample` cho `/search`** nếu đo tải ES ở prod thấy cần. Máy đã có từ 1c.2.
+- **Chưa chụp sống:** 429 TokenBucket của `/search` (cần 61 request) và suggest (cần 301). Khoá bằng unit test theo mẫu golden 429 của popular (KS1d Hd §4.2 ý 7; Sr §10).
+- **Không làm:** outcome `skip_backend`, cờ `-max-skip-backend-pct`, header chẩn đoán trên bản mirror (QĐ4); `singleflight` cho popular (NB-016).
+- **Tier `auth` của TokenBucket** (search 120 + 2/s) chưa dùng. TokenBucket của login và checkout (SP2, SP4) dùng lại `platform/ratelimit`.
+- **Timeout Redis** (§11.7) vẫn hoãn.
+- **ID-020** áp cả cho các route đã cắt ở 1a–1c; đăng ký hồi tố (quyết định 4 của controller).
+
+### 13.7 Quyết định của controller theo uỷ quyền của chủ dự án (2026-09-29)
+
+Chủ dự án giao controller tự soát thiết kế và chạy tới hết plan ("không cần gửi tôi"). Bốn điểm bản nháp nêu được chốt như sau:
+1. **P6 ở 1d.1** (S39, S43): AccessLog của Go đã ghi `q` từ lát 1a (KS1d Nn §4.3).
+2. **Hạ chữ sinh từ V8** (S37): cùng script sinh map hạ chữ, tập `Cased`/`Case_Ignorable` và cài luật Final_Sigma ⇒ lệch 0; bỏ mã sai khác hạ chữ. Đúng tinh thần QĐ5 là "khớp tuyệt đối".
+3. **Nhánh `null` trong key Redis được port** (NB-027), theo QĐ6; chỉ JSON sai shape khác thuộc ngoại lệ (ID-019).
+4. **ID-020 (GET có thân) đăng ký hồi tố**, không mô phỏng body-parser.
 
 ## 14. Chưa xác minh, và lát sẽ xử lý
 
@@ -1011,8 +1779,18 @@ Filter chỉ áp khi giá trị truthy: `hasMedia=`/`hasReply=` (ra `false`) ⇒
 | EXPLAIN partial index qua PgBouncer | 1c.2 | **Đã probe (KS1c):** bind và literal cho cùng plan qua cổng 5432 và 6432; khoá bằng test EXPLAIN chính câu `ToSql()` của Go (§12.B) |
 | Tải mirror lên PgBouncer | 1c.2 | đo ba bước trước khi shadow `/products`, ngưỡng bật `sample` ở §12.B |
 | Review có dữ liệu thật: shape item, `nextCursor` khác null qua HTTP | 1c.1 | seed §12.1 rồi chụp golden; KS1c mới thấy shape qua PROBE-PRISMA |
-| Unicode của V8 và Go (`toLowerCase`, `\s`) | 1d | golden với chuỗi đặc biệt |
-| Half-open của opossum, định dạng bucket ES | 1d | probe riêng trong addendum |
+| Unicode của V8 và Go (`toLowerCase`, `\s`) | 1d | **Đã khảo sát (KS1d Sg §7, C5 sửa):** S37 — lớp ký tự và hạ chữ đều sinh từ V8 |
+| Half-open của opossum, định dạng bucket ES | 1d | **Đã probe (KS1d):** máy trạng thái R1–R9 (Nn §1.2, `breaker-probe.out.txt`); facets ở Sr §4. Khoá bằng test bảng S0–S11 và golden VCR |
+| Cron partition `search_log` (`search-log-partition.service.ts:25-52`) khi tắt Nest. `L6-sql` cấm DDL trong `store_dynamic.go`, trái spec gốc §7.1 điều kiện 3 | SP4 | Chọn nơi đặt: job `platform/jobs` với DDL hằng kèm ngoại lệ có lý do, hoặc hàm PL/pgSQL qua migration. Port trước khi tắt Nest; tới lúc đó Nest giữ cron (S49, NB-015) |
+| Cron làm mới popular 02:00 ICT (`search-popular.service.ts:42`) | SP4 | Port vào `platform/jobs` trước khi tắt Nest. Không có nó, v1 chỉ được `/popular` làm mới (NB-021) |
+| Shadow suggest/search ở môi trường có replica (prod `replicas=1`, không đặt `preference`) | trước shadow prod | Tie-order top-5 và score có thể lệch giữa primary và replica (KS1d Sg Q6, R4; Sr §4). Phía Nest không đổi được `preference`. Chọn: `replicas=0` trong phiên, hoặc cắt dựa vào golden + phiên dev (S47) |
+| DoS breaker bằng input ẩn danh | sau cutover (Rổ 2) | NB-010. Sửa bằng `@Max`, kiểm cursor, hoặc `errorFilter` bỏ qua 4xx do input: đều là đổi hợp đồng. Trong lúc chờ, chặn ở ingress nếu cần (S48) |
+| Cron partition trên dev có chạy đúng quanh 2026-09-30T18:00Z không (trễ theo suspend; qua 00:00Z thì tạo `2026_11`) | 1d.1 | Kiểm `pg_inherits` trước mỗi lượt chụp và mỗi phiên. Có `2026_10` thì popular/suggestions có dữ liệu, và S2 kiểm bằng số dòng thay vì log lỗi PG |
+| TimeZone phiên của pool Go và PgBouncer prod (cửa sổ 7 ngày của popular) | 1d.1 (dev), prod | `pg.SelfTest` kiểm `TimeZone = UTC`; ghi TimeZone prod vào `cutover-log` (NB-019) |
+| Tải mirror lên ES prod (Go bỏ cache nên ES nhận mọi request mirror) | trước shadow prod | Đo như 1c.2; bật `sample` nếu cần |
+| Độ trễ ES prod gần 1,5 s (breaker) và 3–4 s (ID-018) | prod | Theo dõi p99; xem lại ID-018 |
+| Nâng Node/ICU (Unicode) | khi nâng | Sinh lại `unicode_v8.go` (lớp ký tự + bảng hạ chữ) bằng `scripts/probe/p-js-unicode.mjs`, chạy corpus |
+| Test ES thật không có trong CI | 1d | Mỗi PR của lát dán kết quả `make test-int` chạy local có ES; skip phải báo to |
 
 ## 15. Sửa spec gốc (cùng commit với spec này)
 
