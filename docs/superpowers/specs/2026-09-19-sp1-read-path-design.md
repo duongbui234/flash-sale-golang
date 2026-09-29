@@ -1075,7 +1075,7 @@ Mục này bổ sung ngày 2026-09-29, sau khảo sát KS1d (`docs/superpowers/r
   - Sg §8.3 và Hd §8 đề xuất map ngữ nghĩa. Bác, vì như vậy Go trả 200 đúng lúc Nest trả 500. Độ trễ khác (Nest vài chục giây, Go khoảng 1 giây) ⇒ mở rộng ID-008.
 - **Mirror:** `mirror.Is` thì gọi thẳng `next`: không chạm Redis, không gắn header (S3).
 - **Guard:** `guard.Set` thêm field `TB *ratelimit.TokenBucket` và method `PublicTB(name)` = `DecodePathParams → RateLimit → TokenBucket → handler`, đúng ADR-001 (Nn TB-3). Validation chạy trong handler, nên 400 vẫn tiêu token và có header.
-- **Env** cùng tên và cùng mặc định với Nest, parse như `num()`/`bool()` (`throttler.config.ts:15-20`): `THROTTLER_FAIL_OPEN` (chỉ `true` hoặc `1` là bật), `THROTTLER_SEARCH_ANON_RATE/CAP`, `THROTTLER_SEARCH_AUTH_RATE/CAP` (chưa dùng), `THROTTLER_SUGGEST_RATE/CAP`, `THROTTLER_POPULAR_RATE/CAP`.
+- **Env** cùng tên và cùng mặc định với Nest, parse như `num()`/`bool()` (`throttler.config.ts:15-20`): `THROTTLER_FAIL_OPEN` (Joi của Nest là `Joi.boolean()`: `1` làm Nest không boot — `env.validation.ts:94`; `bool()` chỉ bật với đúng chữ `true` — plan 1d.1 Task 4), `THROTTLER_SEARCH_ANON_RATE/CAP`, `THROTTLER_SEARCH_AUTH_RATE/CAP` (chưa dùng), `THROTTLER_SUGGEST_RATE/CAP`, `THROTTLER_POPULAR_RATE/CAP`.
 - **Không có XFF:** Nest ghi `tb:<name>:::ffff:127.0.0.1` (hoặc `::1` khi peer IPv6), Go ghi `127.0.0.1` ⇒ mở rộng ID-005.
 - **Test:** sha của Lua; bảng ARGV; header ở 200, 400, 429 và 500 của handler; thông điệp `1s.`/`2s.`; mirror không chạm Redis; fail-open với 3 chuỗi, 500 với `connection refused`; integration trên Redis thật (điền sẵn hash `tokens=0`). `ipRieng` (`cmd/api/ratelimit_integration_test.go:56-71`) dọn thêm `tb:*` (Nn §5.4).
 
@@ -1083,7 +1083,7 @@ Mục này bổ sung ngày 2026-09-29, sau khảo sát KS1d (`docs/superpowers/r
 - Dùng go-elasticsearch **v8.19.7 đã có** trong `go.mod`, không thêm dependency. Một client duy nhất cho health, suggest và search, như provider của Nest (`infrastructure/elasticsearch-client.provider.ts:12-26`). Hiện `es.New` chỉ đặt `Addresses`, nên đang mặc định 3 lượt thử và không có timeout.
 - Cấu hình (Nn §3.2; Sg §3; Sr C1 sửa):
   - `MaxRetries` = `ELASTICSEARCH_MAX_RETRIES` (mặc định 2, tối thiểu 0). **0 phải map sang `DisableRetry: true`**, vì go-elasticsearch hiểu 0 là mặc định 3 (`elastictransport.go:257-263`).
-  - `RetryOnStatus: [502, 503, 504]`; `RetryOnError` **không** retry `context.Canceled`/`DeadlineExceeded` (mặc định `nil` retry mọi lỗi); `RetryBackoff: nil` (Nest không chờ giữa các lượt).
+  - `RetryOnStatus: [502, 503, 504]`; `RetryOnError` **không** retry khi **ctx của request** đã huỷ hay hết hạn (mặc định `nil` retry mọi lỗi). Xét `ctx.Err()` của request, **không** xét lỗi bằng `errors.Is`: lỗi `ResponseHeaderTimeout` của net/http khớp `context.DeadlineExceeded` (`net/http/transport.go:2720`, Go 1.25.0), xét lỗi thì timeout mỗi lượt mất retry (plan 1d.1 Task 5); `RetryBackoff: nil` (Nest không chờ giữa các lượt).
   - Mỗi lượt có timeout `ELASTICSEARCH_REQUEST_TIMEOUT_MS` (mặc định 3000, tối thiểu 500), đặt bằng `http.Transport.ResponseHeaderTimeout` trên bản clone của `DefaultTransport`. Nest hiệu dụng khoảng 4 s ⇒ ID-018.
   - `CompressRequestBody: true` (Nest `compression: true`), không sniff.
 - API: `(*es.Client).Search(ctx, index string, body []byte) ([]byte, error)`. `res.IsError()` thì trả `*es.ResponseError{Status, Body}`; lỗi transport và lỗi product check giữ nguyên.
@@ -1110,7 +1110,7 @@ Mục này bổ sung ngày 2026-09-29, sau khảo sát KS1d (`docs/superpowers/r
   - corpus `internal/platform/jsquery/testdata/unicode-v8.jsonl`: biên của từng dải, các chuỗi đặc biệt, và kết quả `toLowerCase`, `trim`, `split(/\s+/)` của V8.
 - `\s` của JS gồm 25 code point: `\t \n \v \f \r`, U+0020, U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF. `\s` của Go regexp thiếu 20 trong số đó.
 - `\p{L}\p{N}` của V8 nhận thêm 9 661 code point (51 dải) mà Go 1.25 (Unicode 15.0) từ chối, ví dụ Garay U+10D40–U+10D65. Không có code point nào Go nhận mà V8 từ chối.
-- Hàm trong `internal/platform/jsquery/chuoi_js.go`:
+- Hàm trong `internal/platform/jsquery/chuoijs.go` (không đặt `chuoi_js.go`: hậu tố `_js.go` là ràng buộc build `GOOS=js`):
   - `KhoangTrangJS(r)`, `ChuHoacSoJS(r)`;
   - `QueryAnToan(s)` = `/^[\p{L}\p{N}\s\-_.,]+$/u`, không rỗng;
   - `TrimJS(s)`, `TachTuJS(s)` = `s.trim().split(/\s+/).filter(Boolean)`;
@@ -1155,7 +1155,7 @@ Mục này bổ sung ngày 2026-09-29, sau khảo sát KS1d (`docs/superpowers/r
   6. Ghi `test/golden/es/<id>.json` = `{"path", "request": {"index", "body"}, "response": {"status", "body"}}`.
 - **Trạng thái v1 lúc chụp** (suggest, popular): capture `GET search:popular:v1:top20` trước và sau khi chụp. Khác nhau thì dừng. Giá trị vắng thì không ghi `redis`; có giá trị thì ghi vào trường `redis` của mục.
 - **Replay** (`cmd/api/golden_fixture_test.go`), router thật:
-  - Trước mỗi golden search: DEL `search:*`, `lock:search:*`, `tb:*`, rồi SET `redis` nếu có. Breaker mới cho mỗi golden (1d.2).
+  - Trước mỗi golden search: DEL `search:*`, `lock:search:*`, `tb:*`, rồi SET `redis` nếu có — trên **Redis DB 15 riêng** của replay, dưới khoá liên tiến trình, không trên DB 0 dùng chung với Nest (DEL trên DB 0 xoá cache, key v1 và bucket của Nest dev; plan 1d.1 Task 6). Breaker mới cho mỗi golden (1d.2).
   - ES giả (`httptest`) giải gzip, kiểm `POST /products/_search`, so body Go gửi với `request.body` **bằng JSON**: thứ tự mảng có nghĩa (`filter`, `sort`, `functions`), thứ tự key thì không. Lệch thì đỏ kèm diff.
   - ES giả trả `response` đã ghi, kèm `X-Elastic-Product: Elasticsearch` và `Content-Type: application/json`. Đếm đúng 1 lượt gọi (hoặc 3 với 502/503/504).
   - Golden replay chỉ áp `unordered`, không áp `volatile` (như §11.5).
@@ -1199,7 +1199,7 @@ Mục này bổ sung ngày 2026-09-29, sau khảo sát KS1d (`docs/superpowers/r
 | `cmd/api/wire_search.go` | `mountSearch(r, d, g)` | 1d.1 |
 | `internal/platform/ratelimit/tokenbucket.go`, `token_bucket.lua` | TokenBucket | 1d.1 |
 | `internal/platform/breaker/` | breaker | 1d.2 |
-| `internal/platform/jsquery/chuoi_js.go`, `unicode_v8.go` (sinh) | chuỗi theo JS | 1d.1 |
+| `internal/platform/jsquery/chuoijs.go`, `unicode_v8.go` (sinh) | chuỗi theo JS | 1d.1 |
 | `internal/platform/pagination/cursor.go` | xuất `GiaiBase64URLNode`, `GiaiUTF8Node` (hiện là `giaiBase64`, `giaiUTF8`) | 1d.2 |
 | `test/arch/policy_test.go` | `mirrorDuocImport` thêm `"internal/search"` (1d.1); `moduleADR004` thêm `"platform/breaker"` (1d.2); chốt "không xanh rỗng" (1d.2) | 1d.1 / 1d.2 |
 | `cmd/api/router_test.go` | `publicRoutes` thêm 3 pattern, bằng chứng `@Public()` cấp lớp (`controllers/search.controller.ts:39`) | 1d.1 / 1d.2 |
@@ -1207,7 +1207,7 @@ Mục này bổ sung ngày 2026-09-29, sau khảo sát KS1d (`docs/superpowers/r
 
 - `db/ownership.yaml` không đổi: `search.search_log` có chủ `search`; `catalog.product_view` đã có `readers: [search]`.
 - Không cạnh import mới: FTS đọc chéo bằng SQL, không import `catalog/productview`, dù DAG có cạnh `search → catalog/productview`.
-- `pg.SelfTest` thêm kiểm `current_setting('TimeZone') = 'UTC'`. Cửa sổ 7 ngày của popular so `timestamp` với `timestamptz`, nên TimeZone khác UTC làm cửa sổ lệch theo offset mà không báo lỗi (KS1d Pp §3.2, NB-019).
+- `pg.SelfTest` thêm kiểm `current_setting('TimeZone')` là `'UTC'` hoặc `'Etc/UTC'` (image Postgres của CI báo `Etc/UTC`; plan 1d.1 Task 9). Cửa sổ 7 ngày của popular so `timestamp` với `timestamptz`, nên TimeZone khác UTC làm cửa sổ lệch theo offset mà không báo lỗi (KS1d Pp §3.2, NB-019).
 
 **Runbook phiên shadow (chung ba route):**
 1. Trước phiên:
@@ -1786,7 +1786,7 @@ Chủ dự án giao controller tự soát thiết kế và chạy tới hết pl
 | Shadow suggest/search ở môi trường có replica (prod `replicas=1`, không đặt `preference`) | trước shadow prod | Tie-order top-5 và score có thể lệch giữa primary và replica (KS1d Sg Q6, R4; Sr §4). Phía Nest không đổi được `preference`. Chọn: `replicas=0` trong phiên, hoặc cắt dựa vào golden + phiên dev (S47) |
 | DoS breaker bằng input ẩn danh | sau cutover (Rổ 2) | NB-010. Sửa bằng `@Max`, kiểm cursor, hoặc `errorFilter` bỏ qua 4xx do input: đều là đổi hợp đồng. Trong lúc chờ, chặn ở ingress nếu cần (S48) |
 | Cron partition trên dev có chạy đúng quanh 2026-09-30T18:00Z không (trễ theo suspend; qua 00:00Z thì tạo `2026_11`) | 1d.1 | Kiểm `pg_inherits` trước mỗi lượt chụp và mỗi phiên. Có `2026_10` thì popular/suggestions có dữ liệu, và S2 kiểm bằng số dòng thay vì log lỗi PG |
-| TimeZone phiên của pool Go và PgBouncer prod (cửa sổ 7 ngày của popular) | 1d.1 (dev), prod | `pg.SelfTest` kiểm `TimeZone = UTC`; ghi TimeZone prod vào `cutover-log` (NB-019) |
+| TimeZone phiên của pool Go và PgBouncer prod (cửa sổ 7 ngày của popular) | 1d.1 (dev), prod | `pg.SelfTest` kiểm `TimeZone` là `UTC` hoặc `Etc/UTC`; ghi TimeZone prod vào `cutover-log` (NB-019) |
 | Tải mirror lên ES prod (Go bỏ cache nên ES nhận mọi request mirror) | trước shadow prod | Đo như 1c.2; bật `sample` nếu cần |
 | Độ trễ ES prod gần 1,5 s (breaker) và 3–4 s (ID-018) | prod | Theo dõi p99; xem lại ID-018 |
 | Nâng Node/ICU (Unicode) | khi nâng | Sinh lại `unicode_v8.go` (lớp ký tự + bảng hạ chữ) bằng `scripts/probe/p-js-unicode.mjs`, chạy corpus |
