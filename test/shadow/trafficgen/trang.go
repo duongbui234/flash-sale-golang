@@ -31,6 +31,9 @@ type ketQua struct {
 	// nextCursor: data.nextCursor của response 2xx; "" nếu null, thiếu hoặc
 	// thân không đọc được.
 	nextCursor string
+	// coSanPham: biến thể DocSanPham, status 2xx và data.products là mảng
+	// khác rỗng (route suggest, docSanPham).
+	coSanPham bool
 	// tre: từ lúc gửi request tới lúc đọc hết thân response (demTre, dotai.go).
 	tre time.Duration
 }
@@ -57,6 +60,27 @@ func docTrang(status int, r io.Reader) (coItems bool, nextCursor string) {
 		nextCursor = *body.Data.NextCursor
 	}
 	return len(body.Data.Items) > 0, nextCursor
+}
+
+// docSanPham đọc thân response của GET /search/suggest, dạng {success, data:
+// {products, suggestions}, msg}: true khi status 2xx và data.products là mảng
+// khác rỗng — con số DoD "response có data.products khác rỗng" của suggest
+// (spec SP1 §13.A). Thân không phải JSON, data không phải object, products
+// không phải mảng, hay status ngoài 2xx đều cho false.
+func docSanPham(status int, r io.Reader) bool {
+	raw, err := io.ReadAll(io.LimitReader(r, tranThanTrang))
+	if err != nil || status < 200 || status > 299 {
+		return false
+	}
+	var body struct {
+		Data *struct {
+			Products []json.RawMessage `json:"products"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &body) != nil || body.Data == nil {
+		return false
+	}
+	return len(body.Data.Products) > 0
 }
 
 // createdAtCursor: createdAt của cursor do trafficgen tự dựng. Server chỉ bind
@@ -176,16 +200,21 @@ func (bt *boTrang) danhDauXong(i int) {
 }
 
 // demThan: hai con số DoD của route danh sách (spec §12.5), cộng số lần gửi
-// nextCursor thật để người đọc thấy tỉ lệ.
+// nextCursor thật để người đọc thấy tỉ lệ, và con số DoD của route suggest
+// (spec §13.A).
 type demThan struct {
 	coItems   int // response 2xx có data.items khác rỗng
 	noiTrang  int // request gửi nextCursor thật VÀ trang nhận về khác rỗng
 	guiCursor int // request gửi nextCursor thật
+	coSanPham int // response 2xx có data.products khác rỗng
 }
 
 func (d *demThan) cong(kq ketQua) {
 	if kq.coItems {
 		d.coItems++
+	}
+	if kq.coSanPham {
+		d.coSanPham++
 	}
 	if kq.noiTrang {
 		d.guiCursor++
@@ -207,6 +236,17 @@ func (d demThan) kiemNguong(minCoItems, minNoiTrang int) error {
 	}
 	if len(thieu) > 0 {
 		return fmt.Errorf("dưới ngưỡng DoD của route danh sách (spec SP1 §12.5): %s", strings.Join(thieu, "; "))
+	}
+	return nil
+}
+
+// kiemNguongSanPham trả lỗi (main exit 1) khi số response có data.products
+// khác rỗng dưới ngưỡng -min-co-products (spec SP1 §13.A, mức 100). Ngưỡng 0
+// là không kiểm.
+func (d demThan) kiemNguongSanPham(minCoProducts int) error {
+	if d.coSanPham < minCoProducts {
+		return fmt.Errorf("dưới ngưỡng DoD của route suggest (spec SP1 §13.A): có products %d < -min-co-products %d",
+			d.coSanPham, minCoProducts)
 	}
 	return nil
 }

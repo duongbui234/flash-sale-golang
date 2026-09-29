@@ -11,7 +11,8 @@ import (
 // …0205; review …7063, …7065, …7066, …7101) và của listing (shop …0104 cùng
 // chín dòng view …0201–…0209 của nó); detail.ids/slugs và reviews.products là
 // ba sản phẩm dev thật; listing là ba category và ba shop dev thật có sản
-// phẩm hiện.
+// phẩm hiện; search.prefixes là sáu tiền tố đầu (theo md5) của output thật
+// ngày 2026-09-29.
 func docDuLieuMau(t *testing.T) *DuLieu {
 	t.Helper()
 	d, err := DocFileDuLieu("testdata/du-lieu.json")
@@ -44,6 +45,7 @@ func TestDocDuLieu_DocDuNhom(t *testing.T) {
 		{"listing.shops", d.Listing.Shops, 3},
 		{"seed.listing.shops", d.Seed.Listing.Shops, 1},
 		{"seed.listing.cursors", d.Seed.Listing.Cursors, 9},
+		{"search.prefixes", d.Search.Prefixes, 6},
 	} {
 		if len(tc.ids) != tc.muon {
 			t.Errorf("%s: %d id, muốn %d", tc.nhom, len(tc.ids), tc.muon)
@@ -65,6 +67,9 @@ func TestDocDuLieu_DocDuNhom(t *testing.T) {
 	if d.Seed.Listing.Shops[0] != "5b1b0000-0000-7000-8000-000000000104" ||
 		d.Seed.Listing.Cursors[7] != "5b1b0000-0000-7000-8000-000000000208" {
 		t.Errorf("seed.listing.shops[0] = %q, seed.listing.cursors[7] = %q", d.Seed.Listing.Shops[0], d.Seed.Listing.Cursors[7])
+	}
+	if d.Search.Prefixes[0] != "awe" || d.Search.Prefixes[5] != "elec" {
+		t.Errorf("search.prefixes = %q", d.Search.Prefixes)
 	}
 }
 
@@ -105,6 +110,14 @@ func TestDocDuLieu_BaoLoi(t *testing.T) {
 			"thiếu tiền tố seed"},
 		{"seed.listing.cursors không phải uuid", `{"seed":{"listing":{"cursors":["abc"]}}}`, "không phải UUID chữ thường"},
 		{"seed.listing không phải object", `{"seed":{"listing":[]}}`, "cannot unmarshal"},
+		{"search: trường lạ", `{"search":{"tienTo":[]}}`, "tienTo"},
+		{"search không phải object", `{"search":[]}`, "cannot unmarshal"},
+		{"search.prefixes viết hoa", `{"search":{"prefixes":["Ha"]}}`, "không phải tiền tố"},
+		{"search.prefixes một ký tự", `{"search":{"prefixes":["h"]}}`, "không phải tiền tố"},
+		{"search.prefixes sáu ký tự", `{"search":{"prefixes":["handcr"]}}`, "không phải tiền tố"},
+		{"search.prefixes có dấu", `{"search":{"prefixes":["sản"]}}`, "không phải tiền tố"},
+		{"search.prefixes có khoảng trắng", `{"search":{"prefixes":["so f"]}}`, "không phải tiền tố"},
+		{"search.prefixes rỗng", `{"search":{"prefixes":[""]}}`, "không phải tiền tố"},
 		{"không phải JSON", `nope`, "invalid character"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

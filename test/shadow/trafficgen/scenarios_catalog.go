@@ -37,6 +37,10 @@ type Variant struct {
 	// dùng ảo nhận ở lượt trước của CÙNG biến thể (path + Query gốc); chưa có
 	// thì đi như trang 1 và không được đếm (boTrang, trang.go). Luôn đọc thân.
 	NoiTrang bool
+	// DocSanPham: đọc thân response để đếm data.products (route suggest, spec
+	// SP1 §13.A; docSanPham, trang.go). Không đặt cùng DocThan hay NoiTrang:
+	// thân chỉ đọc được một lần.
+	DocSanPham bool
 }
 
 // docThan: biến thể có đọc thân response không (NoiTrang cần nextCursor).
@@ -75,6 +79,17 @@ func (sc Scenario) docThan() bool {
 	return false
 }
 
+// docSanPham: kịch bản có biến thể nào đếm data.products không. Có thì Run in
+// thêm dòng "có products" của route suggest (spec SP1 §13.A).
+func (sc Scenario) docSanPham() bool {
+	for _, v := range sc.Variants {
+		if v.DocSanPham {
+			return true
+		}
+	}
+	return false
+}
+
 // categoriesTreePath là path của route duy nhất ở mode shadow tại lát 1a
 // (routes.yaml, spec §9.5).
 const categoriesTreePath = "/api/v1/categories/tree"
@@ -107,11 +122,14 @@ var categoriesTreeScenario = Scenario{
 }
 
 // catalog liệt kê các kịch bản TĨNH (không cần -data) có thể truyền qua
-// -route. Kịch bản đọc id nằm ở kichBanTheoIDs, kịch bản detail (cần login) ở
+// -route: categories-tree và search-popular (scenarios_search.go). Kịch bản
+// đọc id nằm ở kichBanTheoIDs, kịch bản detail (cần login) ở
 // dungKichBanDetail, kịch bản reviews ở dungKichBanReviews, kịch bản listing
-// (cần login) ở dungKichBanListing; timKichBan tra cả năm.
+// (cần login) ở dungKichBanListing, kịch bản search-suggest ở
+// dungKichBanSuggest; timKichBan tra cả sáu.
 var catalog = map[string]Scenario{
 	"categories-tree": categoriesTreeScenario,
+	kichBanPopular:    kichBanPopularScenario,
 }
 
 // kichBanTheoID: kịch bản của một route có đúng một tham số id (spec SP1
@@ -150,14 +168,14 @@ const idRac = "khong-phai-uuid"
 
 // timKichBan trả kịch bản theo tên -route: kịch bản tĩnh (catalog) không cần
 // dữ liệu; kịch bản theo id (kichBanTheoIDs), kịch bản detail, kịch bản
-// reviews (scenarios_reviews.go) và kịch bản listing (scenarios_listing.go)
-// dựng từ d.
+// reviews (scenarios_reviews.go), kịch bản listing (scenarios_listing.go) và
+// kịch bản search-suggest (scenarios_search.go) dựng từ d.
 func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 	if sc, ok := catalog[ten]; ok {
 		return sc, nil
 	}
 	kb, ok := kichBanTheoIDs[ten]
-	if !ok && ten != kichBanDetail && ten != kichBanReviews && ten != kichBanListing {
+	if !ok && ten != kichBanDetail && ten != kichBanReviews && ten != kichBanListing && ten != kichBanSuggest {
 		return Scenario{}, fmt.Errorf("không có kịch bản %q trong catalog (xem scenarios_catalog.go)", ten)
 	}
 	if d == nil {
@@ -170,6 +188,8 @@ func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 		return dungKichBanReviews(d)
 	case kichBanListing:
 		return dungKichBanListing(d)
+	case kichBanSuggest:
+		return dungKichBanSuggest(d)
 	}
 	return dungKichBanTheoID(ten, kb, d.NhomID, d.Seed.NhomID)
 }
