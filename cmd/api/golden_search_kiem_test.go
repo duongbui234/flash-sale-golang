@@ -1,9 +1,9 @@
 // cmd/api/golden_search_kiem_test.go
 //
 // Test của hạ tầng replay golden search (golden_search_test.go, spec SP1
-// §13.2). Lát 1d.1 Task 6 chưa có route search nào (Task 8 mount suggest), nên
-// hạ tầng được khoá ở đây bằng client ES THẬT (go-elasticsearch) và Redis THẬT,
-// không qua golden nào.
+// §13.2), bằng client ES THẬT (go-elasticsearch) và Redis THẬT, không qua
+// golden nào. Route suggest (lát 1d.1 Task 8) đi qua đúng hạ tầng này ở
+// search_suggest_integration_test.go.
 package main
 
 import (
@@ -22,6 +22,7 @@ import (
 	elastic "github.com/elastic/go-elasticsearch/v8"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
@@ -97,7 +98,7 @@ const responseThu = `{"timed_out":false,"hits":{"total":{"value":1,"relation":"e
 func TestESGia_PhatLaiVCRChoClientThat(t *testing.T) {
 	for _, gzip := range []bool{false, true} {
 		t.Run(map[bool]string{false: "khong-gzip", true: "gzip"}[gzip], func(t *testing.T) {
-			e := moESGia(vcrThu(200, responseThu), false)
+			e := moESGia(vcrThu(200, responseThu), false, 2)
 			defer e.dong()
 			raw, err := elastic.NewClient(elastic.Config{Addresses: []string{e.URL()}, CompressRequestBody: gzip})
 			if err != nil {
@@ -118,7 +119,7 @@ func TestESGia_PhatLaiVCRChoClientThat(t *testing.T) {
 		})
 	}
 	// Client của platform/es (es.New như binary) cũng qua được ES giả.
-	e := moESGia(vcrThu(200, responseThu), false)
+	e := moESGia(vcrThu(200, responseThu), false, 2)
 	defer e.dong()
 	esc := clientESToi(t, &config.Config{}, e.URL())
 	res, err := esc.Raw().Search(esc.Raw().Search.WithIndex("products"), esc.Raw().Search.WithBody(strings.NewReader(bodyGoThu)))
@@ -153,36 +154,42 @@ func TestESGia_BatDuocLech(t *testing.T) {
 		ten    string
 		status int
 		itLuot bool        // golden 5xx: được ít lượt hơn
+		thuLai int         // ELASTICSEARCH_MAX_RETRIES của client
 		goi    [][3]string // method, path, body
 		viPham []string
 	}{
-		{"đúng một lượt", 200, false, [][3]string{{"POST", "/products/_search", bodyGoThu}}, nil},
-		{"body đảo thứ tự filter", 200, false,
+		{"đúng một lượt", 200, false, 2, [][3]string{{"POST", "/products/_search", bodyGoThu}}, nil},
+		{"body đảo thứ tự filter", 200, false, 2,
 			[][3]string{{"POST", "/products/_search", strings.Replace(bodyGoThu,
 				`{"term":{"isDeleted":false}},{"term":{"status":"ACTIVE"}}`, `{"term":{"status":"ACTIVE"}},{"term":{"isDeleted":false}}`, 1)}},
 			[]string{"lượt 1: body Go gửi lệch body Nest đã ghi"}},
-		{"q khác", 200, false, [][3]string{{"POST", "/products/_search", strings.Replace(bodyGoThu, `"bronze"`, `"Bronze"`, 1)}},
+		{"q khác", 200, false, 2, [][3]string{{"POST", "/products/_search", strings.Replace(bodyGoThu, `"bronze"`, `"Bronze"`, 1)}},
 			[]string{`$.query.bool.must.match.name.autocomplete.query: Nest = "bronze", Go = "Bronze"`}},
-		{"body không phải JSON", 200, false, [][3]string{{"POST", "/products/_search", "{"}}, []string{"body Go gửi không phải JSON"}},
-		{"sai index", 200, false, [][3]string{{"POST", "/products_v1_202609290942/_search", bodyGoThu}},
+		{"body không phải JSON", 200, false, 2, [][3]string{{"POST", "/products/_search", "{"}}, []string{"body Go gửi không phải JSON"}},
+		{"sai index", 200, false, 2, [][3]string{{"POST", "/products_v1_202609290942/_search", bodyGoThu}},
 			[]string{"nhận POST /products_v1_202609290942/_search, muốn POST /products/_search không query"}},
-		{"có query param", 200, false, [][3]string{{"POST", "/products/_search?typed_keys=true", bodyGoThu}}, []string{"muốn POST /products/_search không query"}},
-		{"GET thay POST", 200, false, [][3]string{{"GET", "/products/_search", bodyGoThu}}, []string{"nhận GET /products/_search"}},
-		{"gọi hai lần với response 200", 200, false,
+		{"có query param", 200, false, 2, [][3]string{{"POST", "/products/_search?typed_keys=true", bodyGoThu}}, []string{"muốn POST /products/_search không query"}},
+		{"GET thay POST", 200, false, 2, [][3]string{{"GET", "/products/_search", bodyGoThu}}, []string{"nhận GET /products/_search"}},
+		{"gọi hai lần với response 200", 200, false, 2,
 			[][3]string{{"POST", "/products/_search", bodyGoThu}, {"POST", "/products/_search", bodyGoThu}},
 			[]string{"ES giả nhận 2 lượt, muốn 1"}},
-		{"không gọi lần nào", 200, false, nil, []string{"ES giả nhận 0 lượt, muốn 1"}},
-		{"503 phải được thử lại đủ 3 lượt", 503, false, [][3]string{{"POST", "/products/_search", bodyGoThu}},
+		{"không gọi lần nào", 200, false, 2, nil, []string{"ES giả nhận 0 lượt, muốn 1"}},
+		{"503 phải được thử lại đủ 3 lượt", 503, false, 2, [][3]string{{"POST", "/products/_search", bodyGoThu}},
 			[]string{"ES giả nhận 1 lượt, muốn 3 (response đã ghi có status 503)"}},
-		{"503 ba lượt", 503, false, slices.Repeat([][3]string{{"POST", "/products/_search", bodyGoThu}}, 3), nil},
-		{"400 chỉ một lượt", 400, false, [][3]string{{"POST", "/products/_search", bodyGoThu}}, nil},
-		{"golden 5xx: 0 lượt được (route lỗi trước lượt ES)", 200, true, nil, nil},
-		{"golden 5xx: vẫn không được nhiều lượt hơn", 200, true,
+		{"503 ba lượt", 503, false, 2, slices.Repeat([][3]string{{"POST", "/products/_search", bodyGoThu}}, 3), nil},
+		{"400 chỉ một lượt", 400, false, 2, [][3]string{{"POST", "/products/_search", bodyGoThu}}, nil},
+		{"MAX_RETRIES 1: 503 hai lượt", 503, false, 1, slices.Repeat([][3]string{{"POST", "/products/_search", bodyGoThu}}, 2), nil},
+		{"MAX_RETRIES 1: 503 ba lượt là thừa", 503, false, 1, slices.Repeat([][3]string{{"POST", "/products/_search", bodyGoThu}}, 3),
+			[]string{"ES giả nhận 3 lượt, muốn 2 (response đã ghi có status 503)"}},
+		{"MAX_RETRIES 0: 503 một lượt", 503, false, 0, [][3]string{{"POST", "/products/_search", bodyGoThu}}, nil},
+		{"MAX_RETRIES 0: 400 vẫn một lượt", 400, false, 0, nil, []string{"ES giả nhận 0 lượt, muốn 1"}},
+		{"golden 5xx: 0 lượt được (route lỗi trước lượt ES)", 200, true, 2, nil, nil},
+		{"golden 5xx: vẫn không được nhiều lượt hơn", 200, true, 2,
 			[][3]string{{"POST", "/products/_search", bodyGoThu}, {"POST", "/products/_search", bodyGoThu}},
 			[]string{"ES giả nhận 2 lượt, muốn 1"}},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
-			e := moESGia(vcrThu(tc.status, `{"error":{"type":"x"},"status":1}`), tc.itLuot)
+			e := moESGia(vcrThu(tc.status, `{"error":{"type":"x"},"status":1}`), tc.itLuot, tc.thuLai)
 			defer e.dong()
 			for _, g := range tc.goi {
 				gui(t, e, g[0], g[1], g[2])
@@ -197,6 +204,15 @@ func TestESGia_BatDuocLech(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// golden.KhoaRedisDuocKhai (trường `redis` của requests.yaml, capture-golden.sh
+// KHOA_V1) là ĐÚNG key popular v1 mà route search đọc (redis.Keys, S33): lệch
+// thì golden SET một key mà Go không bao giờ đọc.
+func TestKhoaRedisDuocKhai_TrungKeyV1CuaRoute(t *testing.T) {
+	if len(golden.KhoaRedisDuocKhai) != 1 || golden.KhoaRedisDuocKhai[0] != appredis.Keys.SearchPopularV1() {
+		t.Errorf("golden.KhoaRedisDuocKhai = %q, muốn [%q]", golden.KhoaRedisDuocKhai, appredis.Keys.SearchPopularV1())
 	}
 }
 

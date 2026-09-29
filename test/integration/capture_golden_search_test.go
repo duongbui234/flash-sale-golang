@@ -548,7 +548,7 @@ func TestCaptureGolden_MucSearch(t *testing.T) {
 				t.Fatalf("exit=%d, muốn 2 và chứa %q:\n%s", code, tc.loi, out)
 			}
 			if len(m.n.cacSuKien())+len(m.es.cacLuot())+len(m.redis.cacLenh())+len(m.nhatKyStub(t)) != 0 {
-				t.Errorf("khai sai mà vẫn gọi mạng hay probe")
+				t.Errorf("khai sai mà vẫn gọi mạng hay probe: nest=%q es=%q redis=%q stub=%q", m.n.cacSuKien(), m.es.cacLuot(), m.redis.cacLenh(), m.nhatKyStub(t))
 			}
 		})
 	}
