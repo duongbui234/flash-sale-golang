@@ -44,26 +44,33 @@ func (h correlationHandler) WithAttrs(a []slog.Attr) slog.Handler {
 	return correlationHandler{h.Handler.WithAttrs(masked)}
 }
 
-// maskAttr áp PII masking cho MỘT attribute, đệ quy vào slog.Group.
+// maskAttr áp PII masking cho MỘT attribute, ngang maskPiiDeep của NestJS
+// chạy trên info của Winston: mỗi attr là một khoá cấp ngoài của info.
 //
 // Resolve() trước: một giá trị LogValuer (vd. một struct tự khai LogValue())
 // chưa resolve thì Kind() là KindLogValuer và ta sẽ không thấy chuỗi bên
 // trong — che hụt. Resolve xong mới phân loại.
 //
-//   - KindString  → MaskValue(key, s): chọn ĐỊNH DẠNG che theo TÊN TRƯỜNG
-//     (xem pii.go), nên một secret chứa '@' không bị che kiểu email và lộ
-//     phần domain.
-//   - KindGroup   → đệ quy từng attr con; tên trường có ý nghĩa PII nằm ở
-//     attr con, không phải ở tên nhóm.
+//   - Khoá PII, MỌI Kind → maskGiaTriPII (P6 — S43; xem pii.go): chuỗi che
+//     theo ĐỊNH DẠNG của TÊN TRƯỜNG, nên một secret chứa '@' không bị che
+//     kiểu email và lộ phần domain; số và bool in như String() của JS rồi
+//     che (slog.Int("phone", 912345678) → "91****5678"); group, map, slice,
+//     struct, error… thay cả khối bằng "********", như Nest với object dưới
+//     khoá PII.
+//   - KindGroup   → đệ quy từng attr con.
 //   - KindAny     → MaskDeep: map/slice lồng nhau (vd. cả body request log
-//     ra một khối) là đường rò rỉ rộng nhất.
-//   - còn lại (int/bool/time/duration...) → giữ nguyên: không phải chuỗi thì
-//     không có gì để che theo định dạng, và che số sẽ phá log vận hành.
+//     ra một khối) là đường rò rỉ rộng nhất; struct và map/slice có kiểu
+//     được chuẩn hoá bằng JSON round-trip trước. Riêng error giữ nguyên:
+//     JSONHandler in nó bằng err.Error(), còn round-trip sẽ biến nó thành {}.
+//   - còn lại (chuỗi, số, bool, time, duration dưới khoá thường) → giữ
+//     nguyên: che số ngoài khoá PII sẽ phá log vận hành. q và query không
+//     phải khoá PII nên ghi thô, như Nest (S43).
 func maskAttr(a slog.Attr) slog.Attr {
 	v := a.Value.Resolve()
+	if piiFields[a.Key] {
+		return slog.Any(a.Key, maskGiaTriPII(a.Key, v.Any()))
+	}
 	switch v.Kind() {
-	case slog.KindString:
-		return slog.String(a.Key, MaskValue(a.Key, v.String()))
 	case slog.KindGroup:
 		subs := v.Group()
 		out := make([]any, 0, len(subs))
@@ -72,6 +79,9 @@ func maskAttr(a slog.Attr) slog.Attr {
 		}
 		return slog.Group(a.Key, out...)
 	case slog.KindAny:
+		if _, laLoi := v.Any().(error); laLoi {
+			return slog.Attr{Key: a.Key, Value: v}
+		}
 		return slog.Any(a.Key, MaskDeep(v.Any()))
 	default:
 		return slog.Attr{Key: a.Key, Value: v}

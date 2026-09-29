@@ -1,6 +1,11 @@
 package log
 
-import "testing"
+import (
+	"encoding/json"
+	"math"
+	"reflect"
+	"testing"
+)
 
 // Khớp maskValue của NestJS (src/common/pii/pii.masker.ts).
 // Format is selected by FIELD NAME, not value content, to prevent information leakage.
@@ -76,5 +81,114 @@ func TestMaskDeep_KhongSuaInput(t *testing.T) {
 	}
 	if out["nested"].(map[string]any)["phone"] != "09****5678" {
 		t.Errorf("output nested.phone = %v", out["nested"].(map[string]any)["phone"])
+	}
+}
+
+// matKhau có kiểu nền string và String(): fmt.Stringer hay bị log thẳng.
+type matKhau string
+
+func (m matKhau) String() string { return string(m) }
+
+// TestMaskDeep_GiaTriKhongPhaiChuoiDuoiKhoaPII (P6, S43): giá trị dưới khoá
+// PII bị che theo maskValue của NestJS, không chỉ khi là chuỗi:
+//   - số, bool: String(value) của JS rồi che theo định dạng của tên trường;
+//   - null: "" (maskValue trả chuỗi rỗng cho null);
+//   - object, mảng, giá trị không marshal được: "********" cả khối.
+//
+// Cột want lấy từ maskPiiDeep THẬT của Nest (dist/common/pii/pii.masker.js,
+// Node v24.15.0) chạy trên giá trị JS tương ứng: kiểu Go không có trong JS
+// thì lấy giá trị JSON của nó ([]string là mảng, Stringer là chuỗi), chan
+// ứng với một function. Số của Go được coi là double như JS: int64 2^53+1
+// ra như 2^53, json.Number "1e400" ra như Infinity.
+func TestMaskDeep_GiaTriKhongPhaiChuoiDuoiKhoaPII(t *testing.T) {
+	tests := []struct {
+		ten, khoa string
+		giaTri    any
+		want      any
+	}{
+		{"int", "phone", 912345678, "91****5678"},
+		{"int64", "phone", int64(84912345678), "84****5678"},
+		{"int64 2^53+1", "phone", int64(1<<53 + 1), "90****0992"},
+		{"số âm", "phone", -12345678, "-1****5678"},
+		{"float lẻ", "phone", 912345678.5, "91****78.5"},
+		{"float 1e21", "phone", 1e21, "1e****e+21"},
+		{"float 1.5e-7", "phone", 1.5e-7, "1.****5e-7"},
+		{"float 1e-6", "phone", 1e-6, "0.****0001"},
+		{"float 1e-7 dưới idNumber", "idNumber", 1e-7, "1e****1e-7"},
+		{"float 0.1+0.2", "phone", 0.30000000000000004, "0.****0004"},
+		{"float 1.2345678901234568e20", "phone", 123456789012345680000.0, "12****0000"},
+		{"float nhỏ nhất", "phone", 5e-324, "5e****-324"},
+		{"float lớn nhất", "phone", math.MaxFloat64, "1.****+308"},
+		{"NaN", "phone", math.NaN(), "********"},
+		{"+Inf", "phone", math.Inf(1), "In****nity"},
+		{"-Inf", "phone", math.Inf(-1), "-I****nity"},
+		{"json.Number", "phone", json.Number("912345678"), "91****5678"},
+		{"json.Number tràn", "phone", json.Number("1e400"), "In****nity"},
+		{"uint64 dưới cmnd", "cmnd", uint64(1234567890123), "12****0123"},
+		{"bool true", "phone", true, "tr****true"},
+		{"bool false", "phone", false, "fa****alse"},
+		{"số dưới secret", "secret", 12345, "********"},
+		{"số dưới email", "email", 12345, "********"},
+		{"nil", "phone", nil, ""},
+		{"[]any", "token", []any{"abc"}, "********"},
+		{"[]string", "token", []string{"abc"}, "********"},
+		{"map", "address", map[string]any{"street": "12 LTK"}, "********"},
+		{"map rỗng", "password", map[string]any{}, "********"},
+		{"Stringer", "password", matKhau("hunter2"), "********"},
+		{"không marshal được", "token", make(chan int), "********"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ten, func(t *testing.T) {
+			out := MaskDeep(map[string]any{tc.khoa: tc.giaTri}).(map[string]any)
+			if got := out[tc.khoa]; got != tc.want {
+				t.Errorf("MaskDeep({%q: %#v})[%q] = %#v, muốn %#v", tc.khoa, tc.giaTri, tc.khoa, got, tc.want)
+			}
+		})
+	}
+}
+
+type nguoiDung struct {
+	ID    string
+	Email string `json:"email"`
+	Phone string `json:"phone"`
+}
+
+// TestMaskDeep_ChuanHoaJSON (P6, S43): giá trị không phải kiểu mà
+// JSON.parse sinh ra (struct, *struct, map hay slice có kiểu) được chuẩn hoá
+// bằng JSON round-trip, nên khoá PII bên trong không lọt. Khoá là tên JSON
+// (theo tag), phân biệt hoa thường như PII_FIELD_NAMES.has của Nest. Số giữ
+// nguyên chữ số (json.Number), kể cả int64 vượt 2^53. Giá trị không marshal
+// được thì thay bằng một chuỗi nêu kiểu.
+func TestMaskDeep_ChuanHoaJSON(t *testing.T) {
+	tests := []struct {
+		ten    string
+		giaTri any
+		want   any
+	}{
+		{"struct", nguoiDung{ID: "u1", Email: "foo@bar.com", Phone: "0912345678"},
+			map[string]any{"ID": "u1", "email": "fo***@bar.com", "phone": "09****5678"}},
+		{"*struct", &nguoiDung{ID: "u1", Email: "foo@bar.com", Phone: "0912345678"},
+			map[string]any{"ID": "u1", "email": "fo***@bar.com", "phone": "09****5678"}},
+		{"map[string]string", map[string]string{"email": "foo@bar.com", "password": "p@ss"},
+			map[string]any{"email": "fo***@bar.com", "password": "********"}},
+		{"map[string]any lồng map[string]string", map[string]any{"inner": map[string]string{"token": "abc"}},
+			map[string]any{"inner": map[string]any{"token": "********"}}},
+		{"[]any lồng struct", []any{nguoiDung{ID: "u2", Email: "ab@c.d", Phone: "0987654321"}},
+			[]any{map[string]any{"ID": "u2", "email": "ab***@c.d", "phone": "09****4321"}}},
+		{"số giữ chữ số", map[string]int64{"n": 1<<60 + 1},
+			map[string]any{"n": json.Number("1152921504606846977")}},
+		{"không marshal được", map[string]any{"c": make(chan int)},
+			map[string]any{"c": "[không serialize được chan int]"}},
+		{"struct không marshal được", struct{ C chan int }{},
+			"[không serialize được struct { C chan int }]"},
+		{"nil", nil, nil},
+		{"chuỗi thường", "nguyen van a 0912345678", "nguyen van a 0912345678"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ten, func(t *testing.T) {
+			if got := MaskDeep(tc.giaTri); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("MaskDeep(%#v) = %#v, muốn %#v", tc.giaTri, got, tc.want)
+			}
+		})
 	}
 }
