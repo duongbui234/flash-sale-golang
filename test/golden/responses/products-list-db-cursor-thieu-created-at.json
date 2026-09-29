@@ -1,0 +1,254 @@
+{
+  "body": {
+    "data": {
+      "hasMore": false,
+      "items": [
+        {
+          "avgRating": "3.68",
+          "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+          "categoryPath": [
+            "5b1b0000-0000-7000-8000-000000000401"
+          ],
+          "createdAt": "2026-09-19T09:00:00.209Z",
+          "deleted": 0,
+          "description": "Sản phẩm seed lát 1c: 60 đánh giá hiện, 62 đánh giá được tính điểm.",
+          "flashSalePrice": null,
+          "flashSaleStock": null,
+          "id": "5b1b0000-0000-7000-8000-000000000209",
+          "isFlashSale": false,
+          "maxPrice": "99000",
+          "minPrice": "99000",
+          "name": "Seed 1c nhiều đánh giá",
+          "reviewCount": 62,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "shopName": "Seed 1b Có Logo Store",
+          "skuAttributes": {
+            "Size": [
+              "M"
+            ]
+          },
+          "skuCount": 1,
+          "slug": "seed-1c-nhieu-danh-gia-000000000209",
+          "soldCount": 0,
+          "status": 1,
+          "thumbnailUrl": "https://picsum.photos/seed/5b1b-2091/600/600",
+          "totalStock": 100,
+          "updatedAt": "2026-09-21T11:30:00.065Z",
+          "viewedAt": "2026-09-22T18:28:11.550Z"
+        },
+        {
+          "avgRating": null,
+          "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+          "categoryPath": [
+            "5b1b0000-0000-7000-8000-000000000401"
+          ],
+          "createdAt": "2026-09-19T09:00:00.207Z",
+          "deleted": 0,
+          "description": "Sản phẩm seed lát 1b: product deleted=1, view còn sống.",
+          "flashSalePrice": null,
+          "flashSaleStock": null,
+          "id": "5b1b0000-0000-7000-8000-000000000207",
+          "isFlashSale": false,
+          "maxPrice": null,
+          "minPrice": null,
+          "name": "Seed 1b sản phẩm đã xoá còn view",
+          "reviewCount": 0,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "shopName": "Seed 1b Có Logo Store",
+          "skuAttributes": null,
+          "skuCount": 0,
+          "slug": "seed-1b-san-pham-da-xoa-con-view-000000000207",
+          "soldCount": 0,
+          "status": 1,
+          "thumbnailUrl": null,
+          "totalStock": 0,
+          "updatedAt": "2026-09-19T09:30:00.207Z",
+          "viewedAt": "2026-09-19T09:00:00.207Z"
+        },
+        {
+          "avgRating": null,
+          "categoryId": null,
+          "categoryPath": [],
+          "createdAt": "2026-09-19T09:00:00.206Z",
+          "deleted": 0,
+          "description": "Sản phẩm seed lát 1b: category_id NULL.",
+          "flashSalePrice": null,
+          "flashSaleStock": null,
+          "id": "5b1b0000-0000-7000-8000-000000000206",
+          "isFlashSale": false,
+          "maxPrice": "60000",
+          "minPrice": "60000",
+          "name": "Seed 1b sản phẩm không danh mục",
+          "reviewCount": 0,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "shopName": "Seed 1b Có Logo Store",
+          "skuAttributes": {
+            "Size": [
+              "M"
+            ]
+          },
+          "skuCount": 1,
+          "slug": "seed-1b-san-pham-khong-danh-muc-000000000206",
+          "soldCount": 0,
+          "status": 1,
+          "thumbnailUrl": null,
+          "totalStock": 20,
+          "updatedAt": "2026-09-19T09:00:00.206Z",
+          "viewedAt": "2026-09-20T18:38:42.341Z"
+        },
+        {
+          "avgRating": "4.5",
+          "categoryId": "5b1b0000-0000-7000-8000-000000000406",
+          "categoryPath": [
+            "5b1b0000-0000-7000-8000-000000000403",
+            "5b1b0000-0000-7000-8000-000000000404",
+            "5b1b0000-0000-7000-8000-000000000405",
+            "5b1b0000-0000-7000-8000-000000000406"
+          ],
+          "createdAt": "2026-09-19T09:00:00.205Z",
+          "deleted": 0,
+          "description": null,
+          "flashSalePrice": null,
+          "flashSaleStock": null,
+          "id": "5b1b0000-0000-7000-8000-000000000205",
+          "isFlashSale": false,
+          "maxPrice": "250000",
+          "minPrice": "120000.5",
+          "name": "Seed 1b sản phẩm đủ biến thể",
+          "reviewCount": 2,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "shopName": "Seed 1b Có Logo Store",
+          "skuAttributes": {
+            "10000": [
+              "x"
+            ],
+            "Màu sắc": [
+              "Xanh"
+            ],
+            "Size": [
+              "L",
+              "M"
+            ],
+            "he_so": [
+              "1.0"
+            ]
+          },
+          "skuCount": 2,
+          "slug": "seed-1b-san-pham-du-bien-the-000000000205",
+          "soldCount": 0,
+          "status": 1,
+          "thumbnailUrl": null,
+          "totalStock": 42,
+          "updatedAt": "2026-09-19T09:00:00.205Z",
+          "viewedAt": "2026-09-20T18:38:42.334Z"
+        },
+        {
+          "avgRating": null,
+          "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+          "categoryPath": [
+            "5b1b0000-0000-7000-8000-000000000401"
+          ],
+          "createdAt": "2026-09-19T09:00:00.204Z",
+          "deleted": 0,
+          "description": "Sản phẩm seed lát 1b: hai ảnh trùng thứ tự sort.",
+          "flashSalePrice": null,
+          "flashSaleStock": null,
+          "id": "5b1b0000-0000-7000-8000-000000000204",
+          "isFlashSale": false,
+          "maxPrice": null,
+          "minPrice": null,
+          "name": "Seed 1b sản phẩm ảnh trùng thứ tự",
+          "reviewCount": 0,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "shopName": "Seed 1b Có Logo Store",
+          "skuAttributes": null,
+          "skuCount": 0,
+          "slug": "seed-1b-san-pham-anh-trung-thu-tu-000000000204",
+          "soldCount": 0,
+          "status": 1,
+          "thumbnailUrl": "https://picsum.photos/seed/5b1b-2041/600/600",
+          "totalStock": 0,
+          "updatedAt": "2026-09-19T09:00:00.204Z",
+          "viewedAt": "2026-09-20T18:38:42.328Z"
+        },
+        {
+          "avgRating": null,
+          "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+          "categoryPath": [
+            "5b1b0000-0000-7000-8000-000000000401"
+          ],
+          "createdAt": "2026-09-19T09:00:00.203Z",
+          "deleted": 0,
+          "description": "Sản phẩm seed lát 1b: không ảnh.",
+          "flashSalePrice": null,
+          "flashSaleStock": null,
+          "id": "5b1b0000-0000-7000-8000-000000000203",
+          "isFlashSale": false,
+          "maxPrice": "150000",
+          "minPrice": "150000",
+          "name": "Seed 1b sản phẩm không ảnh",
+          "reviewCount": 0,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "shopName": "Seed 1b Có Logo Store",
+          "skuAttributes": {
+            "Màu sắc": [
+              "Xanh"
+            ],
+            "Size": [
+              "L"
+            ]
+          },
+          "skuCount": 1,
+          "slug": "seed-1b-san-pham-khong-anh-000000000203",
+          "soldCount": 0,
+          "status": 1,
+          "thumbnailUrl": null,
+          "totalStock": 0,
+          "updatedAt": "2026-09-19T09:00:00.203Z",
+          "viewedAt": "2026-09-20T18:38:42.322Z"
+        }
+      ],
+      "nextCursor": null
+    },
+    "msg": "Lấy danh sách sản phẩm thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "auth": "golden",
+    "fixture": [
+      "catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"
+    ],
+    "id": "products-list-db-cursor-thieu-created-at",
+    "method": "GET",
+    "note": "JSON có id nhưng thiếu createdAt ⇒ decodeCursor null ⇒ trang 1.\n",
+    "path": "/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwNiJ9"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id"
+  ]
+}

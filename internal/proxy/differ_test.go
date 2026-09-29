@@ -181,6 +181,31 @@ func TestDiffer_GoError_GoStatusBang0(t *testing.T) {
 	}
 }
 
+// TestDiffer_BoQuaSample_DongDayDu (spec §12.B): request mà trường sample
+// không chọn vẫn có đúng MỘT dòng kết quả, để report đếm được bao nhiêu request
+// đã bỏ qua. Dòng có outcome skip_sample, nestStatus và goStatus 0 (proxy không
+// chờ response của Nest ở nhánh này) và diffs []. correlationId là header
+// client gửi, rỗng nếu client không gửi: nhánh này không sinh id, như mode nest.
+func TestDiffer_BoQuaSample_DongDayDu(t *testing.T) {
+	var buf bytes.Buffer
+	d := newTestDiffer(&buf, nil)
+	rule := Rule{Match: "GET /api/v1/products", Method: "GET", Path: "/api/v1/products", Mode: ModeShadow, Sample: 0.4}
+	d.BoQuaSample(rule, httptest.NewRequest("GET", "/api/v1/products?limit=5", nil))
+	coID := httptest.NewRequest("HEAD", "/api/v1/products/", nil)
+	coID.Header.Set("X-Correlation-ID", "client-abc")
+	d.BoQuaSample(rule, coID)
+
+	want := `{"ts":"2026-09-20T03:04:05.123Z","rule":"GET /api/v1/products","method":"GET",` +
+		`"uri":"/api/v1/products?limit=5","correlationId":"","nestStatus":0,"goStatus":0,` +
+		`"outcome":"skip_sample","diffs":[]}` + "\n" +
+		`{"ts":"2026-09-20T03:04:05.123Z","rule":"GET /api/v1/products","method":"HEAD",` +
+		`"uri":"/api/v1/products/","correlationId":"client-abc","nestStatus":0,"goStatus":0,` +
+		`"outcome":"skip_sample","diffs":[]}` + "\n"
+	if buf.String() != want {
+		t.Errorf("dòng kết quả:\n nhận %s muốn %s", buf.String(), want)
+	}
+}
+
 // TestDiffer_SkipNestError_GoStatusBang0: lỗi phía Nest thì không có bản
 // mirror (goResp nil); dòng kết quả mang status client nhận (502) và
 // goStatus 0 — không có response Go nào để đổ lỗi.

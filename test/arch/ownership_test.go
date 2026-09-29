@@ -36,6 +36,7 @@ package arch
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -1322,16 +1323,24 @@ func TestOwnership_NapYAML_TuChoiSaiDang(t *testing.T) {
 //  5. Chốt không xanh rỗng: file có sink DB phải nhận ra ≥ 1 bảng. File không
 //     có sink (helper dựng mảnh SQL, như platform/pagination) nhận tên bảng
 //     từ bên gọi; bảng đó được quét ở store_dynamic.go của bên gọi.
+//  6. Câu ĐỌC cũng phải ghi <schema>.<bảng> (S32, lát 1c.2; tenDocThieuSchema):
+//     tên sau FROM (cả danh sách sau dấu phẩy), mọi dạng JOIN, USING của
+//     DELETE/MERGE, câu TABLE — kể cả hằng mà squirrel in ngay sau FROM/JOIN
+//     (From, Join, LeftJoin…: File.ViTriBang) — thiếu schema thì bảng thật do
+//     search_path quyết định, luật không gán được chủ ⇒ đỏ; trừ tên CTE mà một
+//     hằng của CHÍNH file khai (tenCTE: WITH <tên> AS [NOT] [MATERIALIZED] (,
+//     hay , <tên> AS (), hàm (tên theo sau là "(") và subquery (FROM (…)).
+//     Hằng đã đỏ vì 3 hay 4 thì không xét thêm luật này.
 //
 // GIỚI HẠN: tên bảng truyền qua tham số mà KHÔNG để lại mảnh nào trong file —
 // vd helper nhận CẢ schema lẫn bảng qua tham số, gọi từ file khác —, hay ghép
 // qua đường phép gập không đi (ghi phần tử, append, field, biến quá 16 giá
 // trị) mà mảnh nào cũng không phải tên schema/tên bảng trọn vẹn (tách giữa
-// chữ) thì không được thấy: viết tên bảng bằng MỘT hằng đủ schema (thiếu
-// schema thì integration test cũng đỏ vì search_path không có catalog). Hằng
-// khai báo (const x = …) chỉ được tính ở chỗ DÙNG. Hằng không phải SQL (thông
-// báo lỗi) mà trông như câu ghi hay DDL, hay có tên schema/tên bảng đứng riêng,
-// sẽ bị báo nhầm — viết lại câu chữ.
+// chữ) thì không được thấy: viết tên bảng bằng MỘT hằng đủ schema. Tên CTE
+// khai ở một hằng được nhận ở MỌI hằng của file, kể cả câu không có WITH đó.
+// Hằng khai báo (const x = …) chỉ được tính ở chỗ DÙNG. Hằng không phải SQL
+// (thông báo lỗi) mà trông như câu ghi hay DDL, hay có tên schema/tên bảng
+// đứng riêng, hay "FROM x" không schema, sẽ bị báo nhầm — viết lại câu chữ.
 
 var reCrossReadGo = regexp.MustCompile(`^(\S+)\s+\(chủ:\s*([^()\s]+)\)$`)
 
@@ -1362,6 +1371,26 @@ func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 	cham := map[string]bool{} // bảng gốc file chạm, đọc hay ghi
 	doc := map[string]int{}   // bảng gốc file đọc → dòng đầu tiên
 
+	// Câu ĐỌC phải có schema (S32): tên không schema sau FROM/JOIN… chỉ hợp lệ
+	// khi là tên CTE mà một hằng của CHÍNH file này khai; hằng ở vị trí mà
+	// squirrel in ngay sau FROM/JOIN (File.ViTriBang) mở đầu bằng tên bảng.
+	cte := map[string]bool{}
+	for _, h := range fi.HangSQL {
+		ten, _ := tenCTE(tachToken(h.GiaTri))
+		for _, t := range ten {
+			cte[t] = true
+		}
+	}
+	dauBang := map[HangSQL]int{}
+	for _, h := range fi.ViTriBang {
+		dauBang[h]++
+	}
+	docThieuSchema := func(h HangSQL, ts []tokenSQL, batDau bool) {
+		for _, e := range tenDocThieuSchema(ts, cte, batDau) {
+			bao(h.Dong+e.dong-1, e.msg)
+		}
+	}
+
 	// Ghi qua squirrel: tên bảng là hằng ở đối số đầu. Hằng đó chỉ được bỏ qua
 	// ở lượt quét dưới khi nó là ĐÚNG một tên bảng: hằng mang thêm câu thứ hai
 	// hay đuôi (" WHERE false; DELETE FROM …", " USING catalog.x") được quét như
@@ -1390,11 +1419,16 @@ func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 			continue
 		}
 		ts := tachToken(h.GiaTri)
-		for _, e := range tenKhongDocDuoc(s, ts) {
+		khongDoc, cam := tenKhongDocDuoc(s, ts), timLenhCam(ts)
+		for _, e := range append(khongDoc, cam...) {
 			bao(h.Dong+e.dong-1, e.msg)
 		}
-		for _, e := range timLenhCam(ts) {
-			bao(h.Dong+e.dong-1, e.msg)
+		batDau := dauBang[h] > 0
+		if batDau {
+			dauBang[h]--
+		}
+		if len(khongDoc)+len(cam) == 0 { // hằng đã đỏ thì không xét thêm
+			docThieuSchema(h, ts, batDau)
 		}
 		lan := map[string]int{} // bảng gốc → số lần xuất hiện trong hằng, trừ lần làm đích ghi
 		for j := range ts {
@@ -1416,6 +1450,14 @@ func kiemMotFileDong(s *schemaDB, f *fileSoHuu, mod string, fi File) []string {
 			if _, co := doc[bang]; !co && n > 0 {
 				doc[bang] = h.Dong
 			}
+		}
+	}
+	// ViTriBang không trùng HangSQL nào (dữ kiện lệch) vẫn được xét, không bỏ qua.
+	for _, h := range slices.SortedFunc(maps.Keys(dauBang), func(a, b HangSQL) int {
+		return cmp.Or(a.Dong-b.Dong, strings.Compare(a.GiaTri, b.GiaTri))
+	}) {
+		for range dauBang[h] {
+			docThieuSchema(h, tachToken(h.GiaTri), true)
 		}
 	}
 
@@ -1513,6 +1555,239 @@ func tenKhongDocDuoc(s *schemaDB, ts []tokenSQL) []struct {
 			dong int
 			msg  string
 		}{ts[0].dong, fmt.Sprintf("tên bảng %s đứng riêng: schema ghép lúc chạy — so-huu-dong không thấy bảng; viết tên bảng bằng MỘT hằng đủ schema (<schema>.<bảng>)", chuanToken(ts[0]))})
+	}
+	return out
+}
+
+// tenCTE (so-huu-dong, S32): tên CTE mà hằng ts khai — `WITH [RECURSIVE]
+// <tên> [(<cột>, …)] AS [NOT] [MATERIALIZED] (`, và cho CTE thứ hai trở đi
+// `, <tên> [(<cột>, …)] AS [NOT] [MATERIALIZED] (` — trừ dấu phẩy của mệnh
+// đề WINDOW cùng mức ngoặc (`WINDOW w AS (…), w2 AS (…)`: w2 là tên cửa sổ,
+// không phải bảng). Tên chuẩn hoá như chuanToken (không ngoặc kép ⇒ chữ
+// thường) để so với tên sau FROM/JOIN. viTriMo: vị trí (chỉ số trong ts) của
+// "(" mở THÂN CTE đó — fix round 2 (review Task 1): tenDocThieuSchema dùng nó
+// để biết ")" nào thật sự đóng một thân CTE (chỗ DELETE đứng ngay sau đó mới
+// là mở đầu câu), khác với ")" đóng subquery hay lời gọi hàm bất kỳ
+// (`(SELECT 1) delete FROM …`, `count(*) delete FROM …`).
+func tenCTE(ts []tokenSQL) ([]string, map[int]bool) {
+	var out []string
+	viTriMo := map[int]bool{}
+	khai := func(k int) {
+		if k >= len(ts) || ts[k].loai != 'i' && ts[k].loai != 'q' {
+			return
+		}
+		q := k + 1
+		if laDau(ts, q, "(") { // danh sách cột
+			for q++; q < len(ts) && !laDau(ts, q, ")"); q++ {
+			}
+			q++
+		}
+		if kwAt(ts, q) != "AS" {
+			return
+		}
+		if q++; kwAt(ts, q) == "NOT" {
+			q++
+		}
+		if kwAt(ts, q) == "MATERIALIZED" {
+			q++
+		}
+		if laDau(ts, q, "(") {
+			out = append(out, chuanToken(ts[k]))
+			viTriMo[q] = true
+		}
+	}
+	menhDe := []string{""} // mệnh đề WITH/WINDOW gần nhất ở từng mức ngoặc
+	for j := range ts {
+		cuoi := len(menhDe) - 1
+		switch {
+		case laDau(ts, j, "("):
+			menhDe = append(menhDe, "")
+		case laDau(ts, j, ")"):
+			if cuoi > 0 {
+				menhDe = menhDe[:cuoi]
+			} else {
+				menhDe[0] = ""
+			}
+		case laDau(ts, j, ";"):
+			menhDe = []string{""}
+		case kwAt(ts, j) == "WITH":
+			menhDe[cuoi] = "WITH"
+			k := j + 1
+			if kwAt(ts, k) == "RECURSIVE" {
+				k++
+			}
+			khai(k)
+		case kwAt(ts, j) == "WINDOW":
+			menhDe[cuoi] = "WINDOW"
+		case laDau(ts, j, ",") && menhDe[cuoi] != "WINDOW":
+			khai(j + 1)
+		}
+	}
+	return out, viTriMo
+}
+
+// hamCoFrom: hàm mà cú pháp có FROM trong ngoặc — EXTRACT(f FROM x),
+// SUBSTRING(s FROM a FOR b), TRIM(… FROM s), OVERLAY(s PLACING t FROM a): sau
+// FROM là biểu thức, không phải bảng.
+var hamCoFrom = map[string]bool{"EXTRACT": true, "SUBSTRING": true, "TRIM": true, "OVERLAY": true}
+
+// ketThucFrom: từ khoá kết thúc danh sách FROM (hay USING của DELETE/MERGE)
+// ở cùng mức ngoặc — sau đó dấu phẩy không còn ngăn các bảng (SET a = 1,
+// b = 2 sau ON CONFLICT … DO UPDATE hay MERGE … WHEN … THEN UPDATE). Chỉ từ
+// khoá DÀNH RIÊNG của Postgres: từ không dành riêng (SET, CONFLICT, VALUES…)
+// làm được alias trần của bảng (`FROM catalog.a set, inventories`), nên không
+// được cắt danh sách. WHEN không nằm trong map này (fix round 1, phần (b)):
+// nó chỉ kết thúc danh sách FROM khi KHÔNG lồng trong CASE…END — CASE WHEN …
+// END trong điều kiện JOIN…ON (không mở ngoặc mới) từng bị WHEN cắt danh
+// sách FROM giữa chừng, giấu bảng đứng sau dấu phẩy; xử lý riêng ở vòng quét
+// chính của tenDocThieuSchema cùng biến đếm caseDepth.
+var ketThucFrom = map[string]bool{"WHERE": true, "GROUP": true, "HAVING": true, "WINDOW": true, "ORDER": true,
+	"LIMIT": true, "OFFSET": true, "FETCH": true, "FOR": true, "UNION": true, "INTERSECT": true, "EXCEPT": true,
+	"RETURNING": true, "DO": true, "SELECT": true}
+
+// laMoDauCau (fix round 1, phần (a); ")" sửa lại ở fix round 2): vị trí k
+// trong ts có phải đầu một câu — đầu hằng, ngay sau ";", "(", hay một ")" mà
+// dongCTE xác nhận là đóng THÂN MỘT CTE (`WITH d AS [NOT] [MATERIALIZED]
+// (…)`, dạng `WITH d AS (DELETE … RETURNING …) DELETE FROM …` / `… SELECT
+// …`). Dùng để nhận DELETE FROM là câu ghi mở đầu, không phải một danh xưng
+// cột trùng chữ DELETE: Postgres nhận DISTINCT, DELETE làm ColLabel ở BẤT KỲ
+// đâu (AS distinct, AS delete, hay delete trần không cần AS) — "FROM" đứng
+// ngay sau các token đó không tự nhiên là IS [NOT] DISTINCT FROM hay DELETE
+// FROM, phải xét đúng ngữ cảnh. Round 2: KHÔNG phải mọi ")" là mở đầu câu —
+// ")" đóng subquery hay lời gọi hàm bất kỳ trong SELECT list
+// (`(SELECT 1) delete FROM …`, `count(*) delete FROM …`) từng bị nhận nhầm,
+// giấu bảng đọc sau FROM; chỉ ")" đóng thân CTE mới hợp lệ, vì chỉ sau đó cú
+// pháp WITH mới cho một câu DML/SELECT chính bắt đầu.
+func laMoDauCau(ts []tokenSQL, k int, dongCTE map[int]bool) bool {
+	return k == 0 || laDau(ts, k-1, ";") || laDau(ts, k-1, "(") || laDau(ts, k-1, ")") && dongCTE[k-1]
+}
+
+// moDauCauCon: từ mở đầu câu con trong ngoặc — FROM (SELECT …) là subquery,
+// không phải ngoặc bọc phép JOIN.
+var moDauCauCon = map[string]bool{"SELECT": true, "WITH": true, "VALUES": true, "TABLE": true}
+
+// tenDocThieuSchema (so-huu-dong, S32; khoảng trống (i) của ADR-004 §5): tên
+// bảng ĐỌC không ghi schema trong hằng ts — bảng thật của nó do search_path
+// quyết định, nên luật không gán được chủ. Chỗ đặt tên bảng đọc: sau FROM và
+// sau từng dấu phẩy của danh sách FROM cùng mức ngoặc; sau mọi dạng JOIN (đều
+// kết thúc bằng từ khoá JOIN); sau USING <tên> của DELETE/MERGE; sau TABLE
+// (câu TABLE x); phần tử đầu trong ngoặc bọc phép JOIN — bỏ qua LATERAL,
+// ONLY. batDau: token đầu của hằng là một chỗ như vậy (squirrel in "FROM "
+// hay "JOIN " ngay trước hằng: File.ViTriBang). Hợp lệ: có schema (`a.b`,
+// `"a"."b"`; `a.` là mảnh ghép, tenKhongDocDuoc xét); tên CTE trong cte;
+// theo sau là "(" (hàm: unnest(…), ROWS FROM (…)); chính là "(" (subquery).
+// Không phải chỗ đọc: FROM của IS [NOT] DISTINCT FROM, của EXTRACT/
+// SUBSTRING/TRIM/OVERLAY(… FROM …), của DELETE FROM (đích ghi: luật ghi đòi
+// schema); USING (…) của JOIN, USING <toán tử> của ORDER BY; TRUNCATE TABLE.
+// Fix round 1 (review Task 1): (a) IS [NOT] DISTINCT FROM và DELETE FROM chỉ
+// được nhận ĐÚNG NGỮ CẢNH — DISTINCT phải có IS (hay IS NOT) ngay trước
+// (laMoDauCau không liên quan); DELETE phải đứng ở vị trí MỞ ĐẦU CÂU
+// (laMoDauCau: đầu hằng, ngay sau ";", "(" hay ")") — trước đó so khớp CHỮ
+// "DISTINCT"/"DELETE" bất kể ngữ cảnh nên `SELECT 1 AS distinct FROM x`,
+// `SELECT 1 AS delete FROM x`, `SELECT 1 delete FROM x` (delete/distinct làm
+// ColLabel) lọt qua, không báo bảng x thiếu schema. (b) WHEN chỉ kết thúc
+// danh sách FROM khi KHÔNG lồng trong CASE…END (caseDepth) — CASE WHEN … END
+// trong điều kiện JOIN…ON từng bị WHEN cắt danh sách FROM giữa chừng.
+// Fix round 2 (review Task 1): laMoDauCau round 1 coi MỌI ")" là mở đầu câu,
+// nên `SELECT count(*) delete FROM x`, `SELECT (SELECT 1) delete FROM x`
+// (")" đóng lời gọi hàm/subquery trong SELECT list, không liên quan DELETE)
+// cũng lọt qua. moCTE (từ tenCTE trên CHÍNH ts) đánh dấu "(" nào mở thân một
+// CTE; mucNgoac.cte theo dõi mức ngoặc đó; dongCTE ghi lại ")" nào ĐÓNG đúng
+// thân CTE ấy — chỉ ")" trong dongCTE mới là mở đầu câu cho DELETE.
+func tenDocThieuSchema(ts []tokenSQL, cte map[string]bool, batDau bool) []struct {
+	dong int
+	msg  string
+} {
+	var out []struct {
+		dong int
+		msg  string
+	}
+	type mucNgoac struct {
+		ham  string // từ khoá ngay trước "(" của mức này
+		vung bool   // đang trong danh sách FROM/USING: dấu phẩy mở một chỗ tên bảng
+		cte  bool   // mức này là thân một CTE — "(" mở nó có trong moCTE (fix round 2)
+	}
+	_, moCTE := tenCTE(ts)    // vị trí "(" mở thân CTE trong CHÍNH ts (fix round 2)
+	dongCTE := map[int]bool{} // vị trí ")" đóng đúng thân CTE đó (fix round 2)
+	ngan := []mucNgoac{{vung: batDau}}
+	choBang := map[int]bool{0: batDau} // token mở một chỗ tên bảng đọc
+	ngoacJoin := map[int]bool{}        // "(" bọc phép JOIN: mức trong là danh sách FROM
+	caseDepth := 0                     // số CASE chưa gặp END tương ứng (fix round 1, phần (b))
+	laTenTok := func(k int) bool { return k < len(ts) && (ts[k].loai == 'i' || ts[k].loai == 'q') }
+	xet := func(k int) {
+		for kwAt(ts, k) == "LATERAL" || kwAt(ts, k) == "ONLY" {
+			k++
+		}
+		switch {
+		case laDau(ts, k, "("):
+			if !moDauCauCon[kwAt(ts, k+1)] {
+				ngoacJoin[k], choBang[k+1] = true, true
+			}
+		case !laTenTok(k):
+		case kwAt(ts, k) == "ROWS" && kwAt(ts, k+1) == "FROM":
+		case laDau(ts, k+1, "."), laDau(ts, k+1, "("), cte[chuanToken(ts[k])]:
+		default:
+			ten := chuanToken(ts[k])
+			out = append(out, struct {
+				dong int
+				msg  string
+			}{ts[k].dong, fmt.Sprintf("đọc %s không ghi schema: bảng thật do search_path quyết định, so-huu-dong "+
+				"không gán được chủ — viết <schema>.<bảng>, hay khai %s là CTE trong một hằng của file "+
+				"(WITH %s AS (…))", ten, ten, ten)})
+		}
+	}
+	for j := range ts {
+		if choBang[j] {
+			xet(j)
+		}
+		cuoi := len(ngan) - 1
+		switch kw := kwAt(ts, j); {
+		case laDau(ts, j, "("), laDau(ts, j, "["):
+			ngan = append(ngan, mucNgoac{ham: kwAt(ts, j-1), vung: ngoacJoin[j], cte: moCTE[j]})
+		case laDau(ts, j, ")"), laDau(ts, j, "]"):
+			if ngan[cuoi].cte {
+				dongCTE[j] = true
+			}
+			if cuoi > 0 {
+				ngan = ngan[:cuoi]
+			} else {
+				ngan[0].vung = false
+			}
+		case laDau(ts, j, ";"):
+			ngan, caseDepth = []mucNgoac{{}}, 0
+		case laDau(ts, j, ","):
+			if ngan[cuoi].vung {
+				choBang[j+1] = true
+			}
+		case kw == "FROM":
+			// (a) IS [NOT] DISTINCT FROM: DISTINCT phải có IS (hay IS NOT) ngay
+			// trước, không chỉ trùng chữ (ColLabel). DELETE FROM: DELETE phải ở
+			// vị trí mở đầu câu, không chỉ trùng chữ (ColLabel không cần AS).
+			truoc1, truoc2, truoc3 := kwAt(ts, j-1), kwAt(ts, j-2), kwAt(ts, j-3)
+			laDistinctFrom := truoc1 == "DISTINCT" && (truoc2 == "IS" || truoc2 == "NOT" && truoc3 == "IS")
+			laDeleteFrom := truoc1 == "DELETE" && laMoDauCau(ts, j-1, dongCTE)
+			if !laDistinctFrom && !laDeleteFrom && !hamCoFrom[ngan[cuoi].ham] {
+				ngan[cuoi].vung, choBang[j+1] = true, true
+			}
+		case kw == "JOIN", kw == "USING" && laTenTok(j+1):
+			ngan[cuoi].vung, choBang[j+1] = true, true
+		case kw == "TABLE" && kwAt(ts, j-1) != "TRUNCATE":
+			choBang[j+1] = true
+		case kw == "CASE":
+			caseDepth++
+		case kw == "END":
+			if caseDepth > 0 {
+				caseDepth--
+			}
+		case kw == "WHEN":
+			// (b) WHEN chỉ kết thúc danh sách FROM ngoài CASE…END (MERGE … WHEN
+			// MATCHED … vẫn cắt như cũ, caseDepth == 0 ở đó).
+			if caseDepth == 0 {
+				ngan[cuoi].vung = false
+			}
+		case ketThucFrom[kw]:
+			ngan[cuoi].vung = false
+		}
 	}
 	return out
 }
@@ -1690,6 +1965,139 @@ func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
 		{"XANH/khoang-trang-la-o-cho-vo-hai", []File{fileDong(product, HangSQL{12, "\f\"catalog\".\"products\"\v"},
 			HangSQL{13, "SELECT 1\f"}, HangSQL{14, "\vTRUE AND ? <> '\f\r'\r"}, HangSQL{15, "E'a\\'b'\n'c'"},
 			HangSQL{16, "$ư$DROP TABLE x$ư$"}, HangSQL{17, "x -- DROP\n y"}, HangSQL{18, "'a'\n'b'"}, HangSQL{19, " DO NOTHING"})}, nil},
+		// S32 (lát 1c.2; khoảng trống (i) của ADR-004 §5): câu ĐỌC cũng phải ghi
+		// <schema>.<bảng> — sau FROM (cả danh sách sau dấu phẩy), mọi dạng JOIN,
+		// USING của DELETE/MERGE, câu TABLE, phần tử đầu trong ngoặc bọc JOIN;
+		// LATERAL/ONLY bỏ qua. TRUNCATE TABLE, DELETE FROM là ghi: luật ghi báo,
+		// một lần.
+		// Alias trần là từ khoá không dành riêng (set) không cắt danh sách FROM.
+		{"DO/doc-khong-schema", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{20, "SELECT 1 FROM inventories i"},
+			HangSQL{21, "SELECT 1 FROM catalog.products p LEFT OUTER JOIN products q ON q.id = p.id"},
+			HangSQL{22, `SELECT 1 FROM catalog.products p, inventories i, "catalog"."products" r`},
+			HangSQL{23, "DELETE FROM catalog.products USING inventories i WHERE i.id = id"},
+			HangSQL{24, "TABLE ONLY products"},
+			HangSQL{25, "SELECT 1 FROM (inventories i JOIN ONLY catalog.products p ON true)"},
+			HangSQL{26, "SELECT 1 FROM catalog.products WHERE id IN (SELECT id FROM\n  x)"},
+			HangSQL{28, "TRUNCATE TABLE products"},
+			HangSQL{29, "SELECT 1 FROM catalog.products set, inventories i"},
+			HangSQL{30, "DELETE FROM products WHERE id = $1"},
+			// Fix round 1 (review Task 1, phần (a)): DELETE FROM vẫn được nhận
+			// đúng ở vị trí MỞ ĐẦU CÂU sau ";" và sau "(" (không chỉ ở đầu hằng
+			// như dòng 30) — laMoDauCau lỏng quá sẽ để lọt thêm một violation
+			// "đọc products không ghi schema" thừa, cạnh thông báo ghi thiếu
+			// schema đã có từ trước (luật ghi, không đổi).
+			HangSQL{31, "SELECT 1; DELETE FROM products WHERE id = $1"},
+			HangSQL{32, "WITH tmp_del AS (DELETE FROM products WHERE id = $1) SELECT 1"})},
+			[][]string{{product + ":20", "đọc inventories không ghi schema", "search_path"}, {product + ":21", "đọc products"},
+				{product + ":22", "đọc inventories"}, {product + ":23", "đọc inventories"}, {product + ":24", "đọc products"},
+				{product + ":25", "đọc inventories"}, {product + ":27", "đọc x"},
+				{product + ":28", "DELETE products: phải ghi đủ <schema>.<bảng>"}, {product + ":29", "đọc inventories"},
+				{product + ":30", "DELETE products: phải ghi đủ <schema>.<bảng>"},
+				{product + ":31", "DELETE products: phải ghi đủ <schema>.<bảng>"},
+				{product + ":32", "DELETE products: phải ghi đủ <schema>.<bảng>"}}},
+		// Hợp lệ: tên CTE mà một hằng của CÙNG file khai (WITH [RECURSIVE] <tên>
+		// [(cột)] AS [NOT] [MATERIALIZED] (, hay , <tên> AS (), kể cả ở hằng
+		// khác; hàm (tên theo sau là "("); subquery FROM (…); FROM của EXTRACT/
+		// SUBSTRING/TRIM, IS [NOT] DISTINCT FROM; USING (cột) của JOIN; danh sách
+		// SET sau ON CONFLICT DO UPDATE hay MERGE … THEN UPDATE; mảnh " FROM ";
+		// mảnh bắt đầu giữa ngoặc: ")" đóng danh sách FROM bên trong.
+		{"XANH/doc-cte-ham-subquery", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{20, "WITH o AS MATERIALIZED (SELECT id FROM catalog.products) SELECT * FROM o JOIN catalog.products p " +
+				"ON p.id = o.id WHERE o.id > (SELECT id FROM o LIMIT 1)"},
+			HangSQL{21, `WITH RECURSIVE a(x) AS NOT MATERIALIZED (SELECT 1), "B" AS (SELECT 2) SELECT * FROM a, "B"`},
+			HangSQL{22, "SELECT * FROM unnest($1::text[]) u, LATERAL generate_series(1, 2) g, ROWS FROM (unnest($2)) r"},
+			HangSQL{23, "SELECT 1 FROM (SELECT 1) x, (VALUES (1), (2)) v(n) JOIN catalog.products p USING (id)"},
+			HangSQL{24, "SELECT EXTRACT(EPOCH FROM updated_at), substring(name from 1 for 2), TRIM(BOTH ' ' FROM name) " +
+				"FROM catalog.products WHERE name IS NOT DISTINCT FROM id ORDER BY name USING <, id"},
+			HangSQL{25, "INSERT INTO catalog.products (id) SELECT id FROM catalog.products ON CONFLICT (id) DO UPDATE " +
+				"SET name = $1, updated_at = $2"},
+			HangSQL{26, "MERGE INTO catalog.products t USING catalog.products s ON t.id = s.id WHEN MATCHED THEN " +
+				"UPDATE SET name = s.name, updated_at = s.updated_at"},
+			HangSQL{27, " FROM "}, HangSQL{28, "(SELECT "}, HangSQL{29, "WITH q AS NOT MATERIALIZED ("},
+			HangSQL{30, ") SELECT 1 FROM q"}, HangSQL{31, "TRUNCATE TABLE catalog.products"},
+			HangSQL{32, "SELECT max(id) FROM catalog.products), name)"})}, nil},
+		{"DO/cte-khai-o-file-khac", []File{
+			fileDong(product, HangSQL{12, "WITH o AS (SELECT id FROM catalog.products) SELECT * FROM o"}),
+			fileDong(stock, HangSQL{12, `SELECT 1 FROM "catalog"."inventories" i JOIN o ON o.id = i.id`})},
+			[][]string{{stock + ":12", "đọc o không ghi schema"}}},
+		{"DO/ten-cua-so-khong-phai-cte", []File{fileDong(product,
+			HangSQL{12, "SELECT 1 FROM catalog.products WINDOW w AS (ORDER BY id), w2 AS (ORDER BY name)"},
+			HangSQL{13, "SELECT 1 FROM w2"})},
+			[][]string{{product + ":13", "đọc w2 không ghi schema"}}},
+		// Hằng mà squirrel in ngay sau "FROM "/"JOIN " (File.ViTriBang, cùng dòng
+		// và giá trị với một HangSQL): token đầu, và phần tử sau dấu phẩy, là tên
+		// bảng đọc. "inventories i" ở chỗ khác (không phải ViTriBang) thì không.
+		// Mỗi hằng quét MỘT lần: FROM bên trong hằng ở vị trí bảng báo một lỗi.
+		{"DO/vi-tri-from-join-squirrel", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products" p`},
+			HangSQL{13, "inventories i"}, HangSQL{14, "catalog.products q ON q.id = p.id, inventories j"},
+			HangSQL{15, "o"}, HangSQL{16, "(SELECT 1 FROM catalog.products) s"}, HangSQL{17, "inventories i"},
+			HangSQL{18, "catalog.products r WHERE r.id IN (SELECT id FROM x)"}),
+			func(f *File) {
+				f.ViTriBang = []HangSQL{{12, `"catalog"."products" p`}, {13, "inventories i"},
+					{14, "catalog.products q ON q.id = p.id, inventories j"}, {15, "o"}, {16, "(SELECT 1 FROM catalog.products) s"},
+					{18, "catalog.products r WHERE r.id IN (SELECT id FROM x)"}}
+			})},
+			[][]string{{product + ":13", "đọc inventories"}, {product + ":14", "đọc inventories"}, {product + ":15", "đọc o"},
+				{product + ":18", "đọc x"}}},
+		{"XANH/vi-tri-from-cte-cung-file", []File{voi(fileDong(product,
+			HangSQL{12, "WITH o AS MATERIALIZED (SELECT id FROM catalog.products)"}, HangSQL{13, "o"}, HangSQL{14, "o"},
+			HangSQL{15, "catalog.products p ON p.id = o.id"}),
+			func(f *File) { f.ViTriBang = []HangSQL{{13, "o"}, {15, "catalog.products p ON p.id = o.id"}} })}, nil},
+		{"DO/vi-tri-bang-khong-trung-hang", []File{voi(fileDong(product, HangSQL{12, `"catalog"."products"`}),
+			func(f *File) { f.ViTriBang = []HangSQL{{20, "inventories"}} })},
+			[][]string{{product + ":20", "đọc inventories"}}},
+		// Fix round 1 (review Task 1, phần (a)): Postgres nhận DISTINCT, DELETE
+		// làm ColLabel ở bất kỳ đâu (AS distinct, AS delete, hay delete trần
+		// không cần AS) — FROM đứng ngay sau chữ đó không tự nhiên là IS [NOT]
+		// DISTINCT FROM hay DELETE FROM mở đầu câu; so khớp CHỮ không xét ngữ
+		// cảnh từng để lọt cả bốn câu dưới, không báo inventories thiếu schema.
+		// Dòng 41, 42 còn tự kích thêm MỘT lỗi ghi độc lập ("DELETE inventories:
+		// phải ghi đủ …"): quetCauLenh (luật ghi, có từ trước Task 1) cũng so
+		// khớp CHỮ "delete" + "FROM" bất kể ngữ cảnh — cùng lớp lỗi nhưng ở luật
+		// ghi, KHÔNG thuộc phạm vi fix round 1 này (không sửa quetCauLenh); giữ
+		// nguyên, chỉ khẳng định lỗi ĐỌC thiếu schema (chủ đề của fix này) nay
+		// có mặt cạnh nó.
+		{"DO/gia-distinct-delete-lam-collabel", []File{fileDong(product,
+			HangSQL{40, "SELECT 1 AS distinct FROM inventories i"},
+			HangSQL{41, "SELECT 1 AS delete FROM inventories i"},
+			HangSQL{42, "SELECT 1 delete FROM inventories i"},
+			HangSQL{43, "SELECT 1 FROM catalog.products a JOIN catalog.products b ON CASE WHEN true THEN true END, inventories i"})},
+			[][]string{{product + ":40", "đọc inventories không ghi schema"},
+				{product + ":41", "đọc inventories không ghi schema"}, {product + ":41", "DELETE inventories: phải ghi đủ"},
+				{product + ":42", "đọc inventories không ghi schema"}, {product + ":42", "DELETE inventories: phải ghi đủ"},
+				{product + ":43", "đọc inventories không ghi schema"}}},
+		// Giữ nguyên hành vi (fix round 1, phần (a)): IS DISTINCT FROM/IS NOT
+		// DISTINCT FROM thật (có IS ngay trước DISTINCT) không phải vị trí bảng,
+		// dùng "inventories" (không schema) làm vế phải để lộ ngay nếu luật xét
+		// nhầm — không phải trùng chữ "distinct" vô hại như case trên.
+		{"XANH/is-distinct-from-khong-phai-vi-tri-bang", []File{fileDong(product,
+			HangSQL{44, "SELECT 1 FROM catalog.products WHERE name IS DISTINCT FROM inventories"},
+			HangSQL{45, "SELECT 1 FROM catalog.products WHERE name IS NOT DISTINCT FROM inventories"})}, nil},
+		// Giữ nguyên hành vi (fix round 1, phần (b)): MERGE … WHEN MATCHED …
+		// ngoài CASE (caseDepth == 0) vẫn cắt danh sách FROM/USING như cũ — "y"
+		// ngay sau dấu phẩy của SET không bị coi là vị trí bảng.
+		{"XANH/merge-when-ngoai-case-van-cat-danh-sach", []File{fileDong(product,
+			HangSQL{53, "MERGE INTO catalog.products t USING catalog.products s ON t.id = s.id WHEN MATCHED THEN " +
+				"UPDATE SET x = 1, y = 2"})}, nil},
+		// Fix round 2 (review Task 1): laMoDauCau round 1 coi MỌI ")" là mở đầu
+		// câu cho DELETE — ")" đóng lời gọi hàm hay subquery bất kỳ trong SELECT
+		// list (không liên quan CTE) cũng lọt, giấu bảng đọc sau FROM. delete vẫn
+		// tự kích thêm cảnh báo độc lập của quetCauLenh (như round 1, ngoài phạm
+		// vi fix này — xem case gia-distinct-delete-lam-collabel).
+		{"DO/delete-sau-ngoac-khong-phai-cte-fix-round-2", []File{fileDong(product, HangSQL{12, `"catalog"."products"`},
+			HangSQL{60, "SELECT count(*) delete FROM inventories i"},
+			HangSQL{61, "SELECT (SELECT 1) delete FROM inventories i"})},
+			[][]string{{product + ":60", "đọc inventories không ghi schema"}, {product + ":60", "DELETE inventories: phải ghi đủ"},
+				{product + ":61", "đọc inventories không ghi schema"}, {product + ":61", "DELETE inventories: phải ghi đủ"}}},
+		// Giữ nguyên hành vi (fix round 2): ")" đóng ĐÚNG thân CTE vẫn là mở đầu
+		// câu cho DELETE — WITH d AS (DELETE … RETURNING …) DELETE FROM … và
+		// WITH d AS MATERIALIZED (SELECT …) DELETE FROM … không bị báo đọc thừa
+		// (bảng có schema nên luật ghi cũng không báo gì — cả hai câu DELETE hợp
+		// lệ, catalog/product là chủ catalog.products).
+		{"XANH/delete-sau-ngoac-dong-cte-van-la-mo-dau-cau", []File{fileDong(product,
+			HangSQL{62, "WITH d AS (DELETE FROM catalog.products RETURNING id) DELETE FROM catalog.products WHERE id = $1"},
+			HangSQL{63, "WITH d AS MATERIALIZED (SELECT 1) DELETE FROM catalog.products WHERE id = $1"})}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.ten, func(t *testing.T) {
@@ -1712,7 +2120,9 @@ func TestOwnership_TongHop_SoHuuDong(t *testing.T) {
 //     tenKhongDocDuoc;
 //   - chuỗi nối qua xuống dòng (xqs, quotecontinue): sau nháy đóng, khoảng
 //     trắng có ít nhất một \n hay \r (xen comment --) rồi nháy nữa thì chuỗi
-//     tiếp tục CÙNG chế độ; comment khối cắt sự nối;
+//     tiếp tục CÙNG chế độ; trước xuống dòng đầu tiên chỉ [ \t\f] và comment
+//     (horiz_whitespace: \v ở đó cắt sự nối — khoảng trống (f), S32), sau nó
+//     mọi space; comment khối cắt sự nối;
 //   - dolqdelim \$({dolq_start}{dolq_cont}*)?\$ so theo BYTE (dolq_start
 //     [A-Za-z\200-\377_]); '$' trong định danh (ident_cont có $).
 func TestTachToken_KhopScanL(t *testing.T) {
@@ -1744,6 +2154,11 @@ func TestTachToken_KhopScanL(t *testing.T) {
 		{"E'a' -- c\n  'b\\'' , d", "'' , d"},
 		{"E'a'\r'b\\'' , d", "'' , d"},
 		{"'a'\n'b' c", "'' c"},
+		{"E'x'\v\n'a\\' , b", "'' '' , b"},
+		{"'a'\v\n'b' c", "'' '' c"},
+		{"E'a'\n\v'b\\' , c", "''"},
+		{"'a' \t\f\n'b' c", "'' c"},
+		{"'a' -- x\v\n'b' c", "'' c"},
 		{"E'a' 'b\\' , c'", "'' '' , c ''"},
 		{"E'a'\n/* x */'b\\' , c'", "'' '' , c ''"},
 		{"U&'a\\' , b", "'' , b"},
@@ -1843,12 +2258,13 @@ func theDollar(s string) string {
 // sau nó — kể cả dấu nháy và xuống dòng; khác: '…', U&'…', B'…', X'…', chỉ hai
 // nháy đơn liền nhau là thoát), tới dấu nháy đóng, kể cả phần NỐI TIẾP: scan.l
 // (xqs, quotecontinue) cho chuỗi tiếp tục CÙNG chế độ khi sau dấu nháy đóng là
-// khoảng trắng có ít nhất một xuống dòng (\n hay \r; xen comment "--") rồi một
-// dấu nháy — E'…' nối tiếp vẫn là E'…'. Trả vị trí ngay sau chuỗi và số dòng
-// mới (\n trong chuỗi và phần nối). B'…'/X'…' của Postgres không nhận hai nháy
-// liền nhau là thoát (chuỗi dừng ở nháy đầu tiên); đọc như '…' chỉ lệch khi có
-// hai nháy liền nhau — lúc đó Postgres gặp hai hằng liền nhau, lỗi cú pháp,
-// không có câu nào chạy được mà bị giấu.
+// khoảng trắng có ít nhất một xuống dòng (\n hay \r; trước nó chỉ [ \t\f] và
+// comment "--", xem noiTiep) rồi một dấu nháy — E'…' nối tiếp vẫn là E'…'.
+// Trả vị trí ngay sau chuỗi và số dòng mới (\n trong chuỗi và phần nối).
+// B'…'/X'…' của Postgres không nhận hai nháy liền nhau là thoát (chuỗi dừng ở
+// nháy đầu tiên); đọc như '…' chỉ lệch khi có hai nháy liền nhau — lúc đó
+// Postgres gặp hai hằng liền nhau, lỗi cú pháp, không có câu nào chạy được mà
+// bị giấu.
 func docChuoi(sql string, i int, gach bool, dong int) (int, int) {
 	n := len(sql)
 	for i++; i < n; i++ {
@@ -1875,18 +2291,25 @@ func docChuoi(sql string, i int, gach bool, dong int) (int, int) {
 	return n, dong
 }
 
-// noiTiep: từ j (ngay sau dấu nháy đóng), phần khoảng trắng (space của scan.l)
-// và comment "--" có ít nhất một xuống dòng rồi tới dấu nháy không — nếu có,
-// trả vị trí dấu nháy đó và số dòng sau phần đã bỏ.
+// noiTiep: từ j (ngay sau dấu nháy đóng), phần khoảng trắng và comment "--"
+// có ít nhất một xuống dòng rồi tới dấu nháy không — nếu có, trả vị trí dấu
+// nháy đó và số dòng sau phần đã bỏ. Đúng quotecontinue của scan.l
+// ({horiz_whitespace}*{newline}{special_whitespace}*{quote}): TRƯỚC xuống dòng
+// đầu tiên chỉ nhận [ \t\f] (horiz_space) và comment; \v ở đó làm chuỗi kết
+// thúc (quotecontinuefail) — sau xuống dòng thì mọi space [ \t\n\r\f\v]
+// (khoảng trống (f) của ADR-004 §5, re-review sau lượt vá hẹp 1c.1).
 func noiTiep(sql string, j, dong int) (int, int, bool) {
 	coXuongDong := false
 	for j < len(sql) {
-		switch {
-		case laKhoangTrang(sql[j]):
-			if sql[j] == '\n' {
+		switch c := sql[j]; {
+		case c == '\n' || c == '\r':
+			if c == '\n' {
 				dong++
 			}
-			coXuongDong = coXuongDong || sql[j] == '\n' || sql[j] == '\r'
+			coXuongDong = true
+			j++
+			continue
+		case c == ' ' || c == '\t' || c == '\f' || coXuongDong && c == '\v':
 			j++
 			continue
 		case strings.HasPrefix(sql[j:], "--"):

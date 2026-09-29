@@ -1660,3 +1660,887 @@
     "#" cắt query (parseurl): chỉ còn limit=5 ⇒ 5 item. Chụp gửi "#" thô tới
     Nest; replay qua net/http bỏ phần sau "#" (fragment) — jsquery tự cắt "#"
     cho request thật đi qua proxy, khoá bằng unit test của jsquery.
+
+# ── SP1 lát 1c.2: GET /api/v1/products (listing, JWT; spec SP1 §12.B) ──
+# Route đọc DUY NHẤT catalog.product_view ⇒ mọi mục kèm CÙNG một fixture: 9
+# dòng view của shop seed …0104 (6 hiện; 201, 202, 208 bị lọc; giá NULL; rating
+# 4.50 của 205 và 3.68 của 209). Mọi request tới DB lọc shopId=…0104: dữ liệu
+# ngoài shop seed đổi theo dev, còn fixture thì không. Cursor biên là base64url
+# JSON.stringify({id, createdAt}) tự dựng; trang sau nối bằng cursorFrom.
+# Hai nhóm, chụp bằng hai lượt CHI_MUC riêng:
+#   products-list-db-*   request tới câu SQL (200; 500 khi Postgres từ chối id
+#                        cursor) — auth: golden, trừ một mục golden-thua;
+#   products-list-chan-* bị chặn trước câu SQL: 400 của pipe (auth: golden —
+#                        không token thì guard trả 401 trước), 401 của guard
+#                        (header tĩnh, không token thật), 404 của router.
+# Rate limit của Nest theo (userId, req.path) — query không vào key, "/" cuối
+# là key riêng — 100/60 s; 401 và 404 không ghi key. Nhóm db có 56 request có
+# token trên /api/v1/products, nhóm chan 34: chờ ≥ 61 s giữa hai lượt.
+
+- id: products-list-db-recent
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang 1, sort mặc định recent (created_at DESC, id DESC), limit 2, lọc shop
+    seed …0104: 6 dòng hiện (201 deleted=1, 202 status=0, 208 deleted=2 bị lọc).
+    0209 0207; nextCursor là cursor của item cuối (0207), hasMore true.
+
+- id: products-list-db-recent-trang-2
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-recent
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang 2 nối bằng nextCursor thật: keyset dạng Prisma (3 subselect theo id) +
+    OFFSET 1 ⇒ 0206 0205.
+
+- id: products-list-db-recent-trang-3
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-recent-trang-2
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang cuối ĐẦY: 0204 0203, DB chỉ trả đúng limit dòng ⇒ nextCursor null,
+    hasMore false.
+
+- id: products-list-db-popular
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&limit=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    sort=popular, limit 2. avg_rating DESC, review_count DESC, id DESC; không
+    NULLS nên rating NULL đứng ĐẦU: 0207 0206, rồi 0204 0203, rồi 0205 (4.50)
+    0209 (3.68).
+
+- id: products-list-db-popular-trang-2
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-popular
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang 2: cursor 0206 nằm trong nhóm rating NULL ⇒ nhánh cursor của Prisma
+    không LIMIT + findIndex/slice (Go: CTE MATERIALIZED): 0204 0203.
+
+- id: products-list-db-popular-trang-3
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-popular-trang-2
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang cuối: hai dòng có rating khác NULL (0205 4.50, 0209 3.68); nextCursor
+    null.
+
+- id: products-list-db-price-asc
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_asc&limit=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    sort=price_asc, limit 2. min_price ASC, id DESC; NULL đứng CUỐI: 0206 0209,
+    rồi 0205 0203, rồi 0207 0204.
+
+- id: products-list-db-price-asc-trang-2
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_asc&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-price-asc
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang 2 (nhánh in-memory): 0205 (120000.5) 0203 (150000).
+
+- id: products-list-db-price-asc-trang-3
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_asc&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-price-asc-trang-2
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang cuối: cursor 0203 có giá ⇒ sang nhóm giá NULL: 0207 0204; nextCursor
+    null.
+
+- id: products-list-db-price-desc
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_desc&limit=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    sort=price_desc, limit 2. min_price DESC, id DESC; NULL đứng ĐẦU: 0207 0204,
+    rồi 0203 0205, rồi 0209 0206.
+
+- id: products-list-db-price-desc-trang-2
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_desc&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-price-desc
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang 2: cursor 0204 (giá NULL) sang nhóm có giá — nhánh NULL của khối
+    cursor: 0203 0205.
+
+- id: products-list-db-price-desc-trang-3
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_desc&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-price-desc-trang-2
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang cuối: 0209 0206; nextCursor null.
+
+- id: products-list-db-mac-dinh
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Chỉ shopId: sort recent, limit 20 mặc định ⇒ cả 6 dòng, nextCursor null,
+    hasMore false.
+
+- id: products-list-db-cursor-recent-sang-price-asc
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_asc&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-recent
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor do trang 1 của recent phát (0207) dùng cho price_asc: cursor chỉ là
+    mỏ neo theo id ⇒ dòng đứng sau 0207 trong thứ tự price_asc: 0204; nextCursor
+    null (Review Focus 1).
+
+- id: products-list-db-cursor-popular-sang-recent
+  method: GET
+  path: '/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-popular
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor do trang 1 của popular phát (0206) dùng cho recent: keyset theo
+    created_at của 0206 ⇒ 0205 0204, nextCursor 0204.
+
+- id: products-list-db-cursor-khong-ton-tai
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDI5OSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjk5WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor hợp lệ, id …0299 không có trong bảng: subselect mốc ra NULL ⇒ items
+    [], nextCursor null.
+
+- id: products-list-db-cursor-khong-ton-tai-popular
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDI5OSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjk5WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Như trên với popular: findIndex = -1 ⇒ [].
+
+- id: products-list-db-cursor-bi-loc
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwOCIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA4WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor trỏ 0208 (deleted=2, bị WHERE lọc): subselect không mang WHERE ngoài
+    nên 0208 vẫn làm mốc, và OFFSET 1 NUỐT một dòng hợp lệ (0207) ⇒ 0206 0205
+    0204 0203 — port nguyên KS-R8 (Review Focus 2).
+
+- id: products-list-db-cursor-bi-loc-popular
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwOCIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA4WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cùng cursor 0208 với popular: dòng cursor không có trong danh sách Prisma ⇒
+    findIndex = -1 ⇒ [].
+
+- id: products-list-db-cursor-bi-loc-price-asc
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_asc&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwMiIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjAyWiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor trỏ 0202 (status=0, giá NULL) với price_asc ⇒ [].
+
+- id: products-list-db-cursor-id-hoa
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6IjVCMUIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwNiIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA2WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    id cursor viết HOA: Postgres ép ::uuid nhận ⇒ recent chạy như cursor 0206:
+    0205 0204 0203.
+
+- id: products-list-db-cursor-id-hoa-popular
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&cursor=eyJpZCI6IjVCMUIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwNiIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA2WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    id HOA với popular: findIndex so chuỗi === với id chữ thường ⇒ không khớp ⇒
+    [] (Go: o.id::text = $c).
+
+- id: products-list-db-cursor-ngoac-nhon
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6Ins1YjFiMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAyMDZ9IiwiY3JlYXRlZEF0IjoiMjAyNi0wOS0xOVQwOTowMDowMC4yMDZaIn0
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    id cursor dạng {uuid}: uuid_in nhận ⇒ recent chạy như cursor 0206.
+
+- id: products-list-db-cursor-ngoac-nhon-price-desc
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=price_desc&cursor=eyJpZCI6Ins1YjFiMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAyMDR9IiwiY3JlYXRlZEF0IjoiMjAyNi0wOS0xOVQwOTowMDowMC4yMDRaIn0
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    {uuid} của 0204 với price_desc: 0204 đứng thứ hai (sau nó còn 4 dòng), nhưng
+    chuỗi "{…}" không === id nào ⇒ [].
+
+- id: products-list-db-cursor-rac
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=abc
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor không giải được (base64url "abc" không ra JSON) ⇒ decodeCursor null ⇒
+    trang 1, 200.
+
+- id: products-list-db-cursor-rong
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    cursor= rỗng: IsString qua, opts.cursor falsy ⇒ trang 1.
+
+- id: products-list-db-cursor-thieu-created-at
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwNiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    JSON có id nhưng thiếu createdAt ⇒ decodeCursor null ⇒ trang 1.
+
+- id: products-list-db-cursor-dem
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwNiIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA2WiJ9=
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor 0206 hợp lệ kèm "=" đệm cuối: Buffer.from(…, 'base64url') dừng ở "="
+    đầu tiên ⇒ vẫn là cursor 0206: 0205 0204 0203.
+
+- id: products-list-db-cursor-dong-cuoi
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwMyIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjAzWiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor là dòng cuối của recent (0203) ⇒ [], hasMore false.
+
+- id: products-list-db-cursor-dong-cuoi-popular
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwOSIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA5WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor là dòng cuối của popular (0209) ⇒ [].
+
+- id: products-list-db-cursor-id-rac
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&cursor=eyJpZCI6ImFiYyIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA2WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Cursor giải được nhưng id "abc": Postgres từ chối (22P02) ⇒ 500 "Internal
+    server error" (Nest ghi stack trace).
+
+- id: products-list-db-cursor-id-rac-popular
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&sort=popular&cursor=eyJpZCI6ImFiYyIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjA2WiJ9
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    id "abc" với popular: khối cursor ép ::uuid trong WHERE ⇒ cũng 500.
+
+- id: products-list-db-flash-rong
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    isFlashSale= ⇒ Boolean("") = false ⇒ VẪN lọc is_flash_sale = false: cả 6
+    dòng (dev không có dòng flash sale).
+
+- id: products-list-db-flash-false
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=false
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    isFlashSale=false ⇒ Boolean("false") = true ⇒ lọc is_flash_sale = true ⇒ [].
+
+- id: products-list-db-min-price
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&minPrice=100000
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    min_price >= 100000: 0205 (120000.5) 0203 (150000).
+
+- id: products-list-db-min-price-thuc
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&minPrice=120000.5
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Giá thập phân bind dạng text "120000.5": 0205 (bằng) và 0203.
+
+- id: products-list-db-max-price
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&maxPrice=130000
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    maxPrice CŨNG so min_price (không phải max_price): min_price <= 130000 ⇒
+    0209 0206 0205 — 0205 có max_price 250000 vẫn lọt.
+
+- id: products-list-db-khoang-gia
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&minPrice=100000&maxPrice=130000
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Hai đầu cùng trên min_price: chỉ 0205.
+
+- id: products-list-db-min-price-infinity
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&minPrice=Infinity
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    minPrice=Infinity qua IsPositive, bind "Infinity" ⇒ min_price >= Infinity ⇒
+    [] (Review Focus 3).
+
+- id: products-list-db-min-price-1e21
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&minPrice=1e21
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    1e21 bind "1000000000000000000000" (Prisma.Decimal không dùng mũ) ⇒ [].
+
+- id: products-list-db-max-price-1e400
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&maxPrice=1e400
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    1e400 ⇒ Number() = Infinity ⇒ min_price <= Infinity: loại dòng giá NULL ⇒
+    0209 0206 0205 0203.
+
+- id: products-list-db-category
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&categoryId=5b1b0000-0000-7000-8000-000000000401
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    categoryId so BẰNG category_id: 0209 0207 0204 0203.
+
+- id: products-list-db-category-hoa
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&categoryId=5B1B0000-0000-7000-8000-000000000401
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    categoryId viết HOA: IsUUID('all') nhận, Postgres so uuid ⇒ như trên (Review
+    Focus 4).
+
+- id: products-list-db-category-la
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&categoryId=5b1b0000-0000-7000-8000-000000000406
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Category lá 0406 (sâu 3 tầng dưới 0403): 0205.
+
+- id: products-list-db-category-to-tien
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&categoryId=5b1b0000-0000-7000-8000-000000000403
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Category tổ tiên 0403 của 0406: so bằng, không lấy cây con ⇒ [].
+
+- id: products-list-db-category-nil
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&categoryId=00000000-0000-0000-0000-000000000000
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    UUID nil: IsUUID('all') nhận ⇒ 200 [].
+
+- id: products-list-db-category-max
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&categoryId=ffffffff-ffff-ffff-ffff-ffffffffffff
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    UUID max: IsUUID('all') nhận ⇒ 200 [].
+
+- id: products-list-db-category-rong
+  method: GET
+  path: /api/v1/products?categoryId=&shopId=5b1b0000-0000-7000-8000-000000000104
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    categoryId= rỗng: @Transform('' → undefined) ⇒ bỏ filter: cả 6 dòng.
+
+- id: products-list-db-shop-hoa
+  method: GET
+  path: /api/v1/products?shopId=5B1B0000-0000-7000-8000-000000000104
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    shopId viết HOA: vẫn là shop seed ⇒ cả 6 dòng.
+
+- id: products-list-db-loc-ket-hop
+  method: GET
+  path: /api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Năm filter cùng lúc, WHERE theo thứ tự Prisma: category 0401, shop, flash =
+    false, 90000 <= min_price <= 160000 ⇒ 0203 0209; price_desc, limit 1 ⇒ 0203,
+    nextCursor 0203.
+
+- id: products-list-db-loc-ket-hop-trang-2
+  method: GET
+  path: '/api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1&cursor={cursor}'
+  auth: golden
+  cursorFrom: products-list-db-loc-ket-hop
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Trang 2 của mục trên (nhánh in-memory có đủ filter): 0209, nextCursor null.
+
+- id: products-list-db-limit-100
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=100
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    limit 100 (Max): cả 6 dòng.
+
+- id: products-list-db-limit-1
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=1
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    limit 1 (Min): 0209, nextCursor 0209.
+
+- id: products-list-db-constructor
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2&constructor=1
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    constructor=1 bị class-transformer bỏ im lặng ⇒ như products-list-db-recent.
+
+- id: products-list-db-head
+  method: HEAD
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    HEAD có token: Express chạy handler GET và bỏ thân ⇒ 200 thân rỗng (KS1c
+    C14, xác nhận trên listing). Go: middleware.GetHead.
+
+- id: products-list-db-gach-cuoi
+  method: GET
+  path: /api/v1/products/?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    "/" cuối có token: Express strict:false ⇒ cùng route, 200 như
+    products-list-db-recent (key rate limit riêng …/products/). Go:
+    middleware.RoutePath.
+
+- id: products-list-db-bearer-thua
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  auth: golden-thua
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Authorization "Bearer <tok> thua": Nest split(' ') lấy phần tử [1] ⇒ token
+    hợp lệ, 200 như products-list-db-recent.
+
+- id: products-list-chan-limit-rong
+  method: GET
+  path: /api/v1/products?limit=
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    limit= ⇒ Number("") = 0 ⇒ Min(1). 400 "Số records tối thiểu là 1".
+
+- id: products-list-chan-limit-0
+  method: GET
+  path: /api/v1/products?limit=0
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    limit=0 ⇒ Min(1). 400 "Số records tối thiểu là 1".
+
+- id: products-list-chan-limit-abc
+  method: GET
+  path: /api/v1/products?limit=abc
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    limit=abc ⇒ NaN; Max viết DƯỚI Min, IsInt nên báo trước. 400 "Số records tối
+    đa là 100".
+
+- id: products-list-chan-limit-101
+  method: GET
+  path: /api/v1/products?limit=101
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    limit=101 ⇒ Max(100). 400 "Số records tối đa là 100".
+
+- id: products-list-chan-limit-thuc
+  method: GET
+  path: /api/v1/products?limit=1.5
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    limit=1.5 ⇒ IsInt. 400 "Số records phải là số nguyên".
+
+- id: products-list-chan-limit-mang
+  method: GET
+  path: /api/v1/products?limit=1&limit=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Key lặp ⇒ mảng ⇒ check đầu (Max) trượt. 400 "Số records tối đa là 100".
+
+- id: products-list-chan-cursor-mang
+  method: GET
+  path: /api/v1/products?cursor=a&cursor=b
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    cursor lặp ⇒ mảng ⇒ IsString. 400 "Cursor phải là chuỗi".
+
+- id: products-list-chan-category-abc
+  method: GET
+  path: /api/v1/products?categoryId=abc
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    categoryId=abc ⇒ IsUUID('all'). 400 "categoryId phải là UUID hợp lệ".
+
+- id: products-list-chan-category-ngoac-nhon
+  method: GET
+  path: /api/v1/products?categoryId=%7B5b1b0000-0000-7000-8000-000000000401%7D
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    {uuid}: Postgres nhận nhưng validator.js thì không. 400 "categoryId phải là
+    UUID hợp lệ".
+
+- id: products-list-chan-category-mang
+  method: GET
+  path: /api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&categoryId=5b1b0000-0000-7000-8000-000000000401
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    categoryId lặp ⇒ mảng. 400 "categoryId phải là UUID hợp lệ".
+
+- id: products-list-chan-shop-abc
+  method: GET
+  path: /api/v1/products?shopId=abc
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    shopId=abc. 400 "shopId phải là UUID hợp lệ".
+
+- id: products-list-chan-shop-mang
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&shopId=5b1b0000-0000-7000-8000-000000000104
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    shopId lặp ⇒ mảng. 400 "shopId phải là UUID hợp lệ".
+
+- id: products-list-chan-flash-mang
+  method: GET
+  path: /api/v1/products?isFlashSale=true&isFlashSale=false
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    isFlashSale lặp ⇒ mảng ⇒ IsBoolean. 400 "isFlashSale must be a boolean
+    value".
+
+- id: products-list-chan-min-price-rong
+  method: GET
+  path: /api/v1/products?minPrice=
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    minPrice= ⇒ Number("") = 0 ⇒ IsPositive. 400 "minPrice must be a positive
+    number".
+
+- id: products-list-chan-min-price-0
+  method: GET
+  path: /api/v1/products?minPrice=0
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    minPrice=0 ⇒ IsPositive. 400 "minPrice must be a positive number".
+
+- id: products-list-chan-min-price-abc
+  method: GET
+  path: /api/v1/products?minPrice=abc
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    minPrice=abc ⇒ NaN. 400 "minPrice must be a positive number".
+
+- id: products-list-chan-min-price-mang
+  method: GET
+  path: /api/v1/products?minPrice=1&minPrice=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    minPrice lặp ⇒ mảng. 400 "minPrice must be a positive number".
+
+- id: products-list-chan-max-price-rong
+  method: GET
+  path: /api/v1/products?maxPrice=
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    maxPrice= ⇒ 0. 400 "maxPrice must be a positive number".
+
+- id: products-list-chan-max-price-am
+  method: GET
+  path: /api/v1/products?maxPrice=-1
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    maxPrice=-1. 400 "maxPrice must be a positive number".
+
+- id: products-list-chan-max-price-mang
+  method: GET
+  path: /api/v1/products?maxPrice=1&maxPrice=2
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    maxPrice lặp ⇒ mảng. 400 "maxPrice must be a positive number".
+
+- id: products-list-chan-sort-x
+  method: GET
+  path: /api/v1/products?sort=x
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    sort=x ⇒ IsEnum. 400 "sort must be one of the following values: recent,
+    popular, price_asc, price_desc".
+
+- id: products-list-chan-sort-rong
+  method: GET
+  path: /api/v1/products?sort=
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    sort= rỗng cũng 400 (không có @Transform). 400 "sort must be one of the
+    following values: recent, popular, price_asc, price_desc".
+
+- id: products-list-chan-sort-hoa
+  method: GET
+  path: /api/v1/products?sort=RECENT
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Enum phân biệt hoa thường. 400 "sort must be one of the following values:
+    recent, popular, price_asc, price_desc".
+
+- id: products-list-chan-sort-mang
+  method: GET
+  path: /api/v1/products?sort=recent&sort=popular
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    sort lặp ⇒ mảng. 400 "sort must be one of the following values: recent,
+    popular, price_asc, price_desc".
+
+- id: products-list-chan-key-la
+  method: GET
+  path: /api/v1/products?zzz=1
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Key lạ ⇒ forbidNonWhitelisted. 400 "property zzz should not exist".
+
+- id: products-list-chan-key-ngoac
+  method: GET
+  path: '/api/v1/products?a[b]=1'
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Parser simple của Express không hiểu ngoặc ⇒ key "a[b]". 400 "property a[b]
+    should not exist".
+
+- id: products-list-chan-key-chi-so
+  method: GET
+  path: /api/v1/products?b=1&2=1&1=1
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Key chỉ số mảng đứng trước theo Object.keys ⇒ báo "1" trước "2" và "b". 400
+    "property 1 should not exist".
+
+- id: products-list-chan-thu-tu-whitelist
+  method: GET
+  path: /api/v1/products?categoryId=abc&zzz=1
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Lỗi whitelist luôn đứng đầu, trước lỗi field. 400 "property zzz should not
+    exist".
+
+- id: products-list-chan-thu-tu-category-limit
+  method: GET
+  path: /api/v1/products?limit=abc&categoryId=abc
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Field lớp con (categoryId) trước field kế thừa (limit), bất kể thứ tự trong
+    query. 400 "categoryId phải là UUID hợp lệ".
+
+- id: products-list-chan-thu-tu-sort-cursor
+  method: GET
+  path: /api/v1/products?cursor=a&cursor=b&sort=x
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    sort (lớp con) trước cursor (kế thừa). 400 "sort must be one of the
+    following values: recent, popular, price_asc, price_desc".
+
+- id: products-list-chan-thu-tu-cursor-limit
+  method: GET
+  path: /api/v1/products?limit=abc&cursor=a&cursor=b
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    cursor trước limit. 400 "Cursor phải là chuỗi".
+
+- id: products-list-chan-thu-tu-min-max
+  method: GET
+  path: /api/v1/products?maxPrice=abc&minPrice=abc
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    minPrice khai trước maxPrice. 400 "minPrice must be a positive number".
+
+- id: products-list-chan-thu-tu-tat-ca
+  method: GET
+  path: /api/v1/products?categoryId=abc&shopId=abc&isFlashSale=1&isFlashSale=2&minPrice=0&maxPrice=0&sort=x&cursor=a&cursor=b&limit=0
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Tám field cùng sai ⇒ field khai đầu tiên (categoryId). 400 "categoryId phải
+    là UUID hợp lệ".
+
+- id: products-list-chan-cham-phay
+  method: GET
+  path: '/api/v1/products?limit=1;sort=popular'
+  auth: golden
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    ";" là ký tự thường: limit = "1;sort=popular" ⇒ NaN ⇒ Max. 400 "Số records
+    tối đa là 100".
+
+- id: products-list-chan-401-khong-token-query-sai
+  method: GET
+  path: /api/v1/products?sort=x&limit=0
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Không token kèm query sai: JwtAuthGuard toàn cục chạy TRƯỚC ValidationPipe ⇒
+    401, không phải 400 (Review Focus 5).
+
+- id: products-list-chan-401-bearer-rac-query-sai
+  method: GET
+  path: /api/v1/products?categoryId=abc
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Token rác (ba đoạn nhưng không phải JWT) kèm query sai ⇒ 401 "Token không
+    hợp lệ", không phải 400 (Review Focus 5). Header tĩnh, không phải token
+    thật.
+
+- id: products-list-chan-401-bearer-trong
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  headers:
+    Authorization: 'Bearer'
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    "Bearer" không có token ⇒ 401 "Token không tồn tại".
+
+- id: products-list-chan-401-bearer-thuong
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  headers:
+    Authorization: 'bearer abc.def.ghi'
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    "bearer" chữ thường: guard chỉ nhận đúng "Bearer" ⇒ "Token không tồn tại".
+
+- id: products-list-chan-401-basic
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  headers:
+    Authorization: 'Basic abc'
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Scheme Basic ⇒ "Token không tồn tại".
+
+- id: products-list-chan-401-hai-dau-cach
+  method: GET
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  headers:
+    Authorization: 'Bearer  abc.def.ghi'
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    HAI dấu cách: split(' ') cho phần tử [1] rỗng ⇒ "Token không TỒN TẠI".
+
+- id: products-list-chan-401-head
+  method: HEAD
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&limit=2
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    HEAD không token ⇒ 401 thân rỗng.
+
+- id: products-list-chan-401-gach-cuoi
+  method: GET
+  path: /api/v1/products/?shopId=5b1b0000-0000-7000-8000-000000000104
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    "/" cuối không token: vẫn khớp route ⇒ 401 (không phải 404).
+
+- id: products-list-chan-404-hai-gach-cuoi
+  method: GET
+  path: /api/v1/products//?shopId=5b1b0000-0000-7000-8000-000000000104
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    Hai "/" cuối: Express chỉ bỏ qua MỘT ⇒ không route nào khớp ⇒ 404 "Cannot
+    GET <originalUrl>" trước guard (không token). Go: RoutePath chỉ cắt một "/".

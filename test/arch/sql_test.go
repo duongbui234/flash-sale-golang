@@ -85,7 +85,8 @@ import (
 
 // choSQLCuaPkg trả, cho từng file (rel) của một package đã type-check, một File
 // chỉ mang dữ kiện SQL: SQL (L6-sql), SoDungSquirrel và SoKhoiTaoGeneric cho
-// mọi file; HangSQL, GoiGhi, CrossRead (so-huu-dong) cho store_dynamic.go.
+// mọi file; HangSQL, ViTriBang, GoiGhi, CrossRead (so-huu-dong) cho
+// store_dynamic.go.
 func choSQLCuaPkg(fset *token.FileSet, module string, files map[string]*ast.File, info *types.Info) map[string]File {
 	p := moiPhanTich(fset, module, files, info)
 	tuCai := p.kieuTuCai(files)
@@ -98,10 +99,11 @@ func choSQLCuaPkg(fset *token.FileSet, module string, files map[string]*ast.File
 		f := File{SQL: append(tuCai[rel], q.cho...), GoiGhi: q.goiGhi, SoDungSquirrel: q.soDung,
 			SoKhoiTaoGeneric: q.soKhoiTao}
 		if q.laDong {
-			f.HangSQL = p.hangChuoi(af)
+			f.HangSQL, f.ViTriBang = p.hangChuoi(af), p.viTriBang(af)
 			f.CrossRead = crossRead(af)
 		}
-		if len(f.SQL)+len(f.HangSQL)+len(f.GoiGhi)+len(f.CrossRead)+f.SoDungSquirrel+f.SoKhoiTaoGeneric > 0 {
+		if len(f.SQL)+len(f.HangSQL)+len(f.ViTriBang)+len(f.GoiGhi)+len(f.CrossRead)+f.SoDungSquirrel+
+			f.SoKhoiTaoGeneric > 0 {
 			out[rel] = f
 		}
 	}
@@ -289,6 +291,7 @@ func (q *quet) xet(n ast.Node, ngan []ast.Node) bool {
 	}
 	if e, ok := n.(ast.Expr); ok {
 		q.xetGiaTriMapSquirrel(e, ngan)
+		q.xetVatChuaMapSquirrel(e, ngan)
 		q.xetLotSink(e, ngan)
 		q.xetNhungNgoai(e)
 	}
@@ -1181,6 +1184,151 @@ func theoKieuDich(kieu, t types.Type, nhan string) (nguCanhMap, string) {
 	return mapDung, nhan
 }
 
+// xetVatChuaMapSquirrel (S32, khoảng trống (e) của ADR-004 §5): e có kiểu
+// CHỨA map squirrel — qua con trỏ, phần tử slice/mảng/map/chan, field struct,
+// chữ ký hàm, kể cả lồng (duyetVatChua) — mà không phải chính map squirrel hay
+// con trỏ tới nó (xetGiaTriMapSquirrel xét hai kiểu đó). Map là kiểu tham
+// chiếu: vật chứa mang theo đúng map đã đặt vào nó. Tác tử phá luật sau lượt
+// vá hẹp 1c.1 (tái hiện trên 94a15ba): m := sq.Eq{}; ds := []sq.Eq{m};
+// json.Unmarshal(b, &ds) — json dùng lại map có sẵn trong phần tử và ghi khoá
+// vào chính m —, rồi dùng m (sạch theo luật) làm Sqlizer: khoá in nguyên văn.
+// Cũng vậy với [1]sq.Eq{m} và struct{ E sq.Eq }{E: m}. Nên vật chứa bị xét như
+// chính map squirrel ở mọi chỗ lọt (nguCanhVatChua): đối số của hàm/method
+// ngoài squirrel (json.Unmarshal, rows.Scan, maps.Copy, hàm của module, giá
+// trị hàm, builtin panic/print), chuyển (ngầm) sang interface hay tham số kiểu
+// ⇒ khac; ngoài store_dynamic.go ⇒ dung-squirrel. Chỗ khác — truy cập phần
+// tử/field, &x, gán vào biến/field kiểu vật chứa, phần tử của vật chứa khác,
+// return, len/append/copy, range, đối số của squirrel — không lọt: giá trị
+// nhận được vẫn là vật chứa, xét ở chỗ nó được dùng. Phần tử lấy ra từ vật
+// chứa không bao giờ sạch (xetGiaTriMapSquirrel), nên vật chứa chỉ còn là
+// đường ghi khoá vào map gốc; ca âm (sq.And{…}, append(dk, sq.Eq{…}),
+// []sq.Sqlizer cho sq.And) không phải vật chứa: Sqlizer là interface.
+func (q *quet) xetVatChuaMapSquirrel(e ast.Expr, ngan []ast.Node) {
+	p := q.p
+	if _, ngoac := e.(*ast.ParenExpr); ngoac {
+		return
+	}
+	if id, ok := e.(*ast.Ident); ok && p.info.Defs[id] != nil {
+		return // tên đang được khai báo, không phải chỗ dùng
+	}
+	tv, ok := p.info.Types[e]
+	if !ok || tv.IsType() || tv.IsNil() || laMapSquirrel(tv.Type) || laConTroMapSquirrel(tv.Type) {
+		return
+	}
+	if bd := p.baoDongImport(); len(bd) == 0 || !p.coSquirrel(bd[0]) || p.duyetVatChua().tim(tv.Type) == nil {
+		return // package không có squirrel trong bao đóng import thì không nhắc được map squirrel
+	}
+	nhan := p.nguCanhVatChua(e, ngan)
+	switch {
+	case nhan == "":
+	case !q.laDong:
+		q.dung(e, q.dong(e), "vật chứa map squirrel "+tenKieu(tv.Type)+" ("+nhan+")")
+	default:
+		q.cho = append(q.cho, ChoSQL{Dong: q.dong(e), Loai: LoaiSquirrel, Nhan: "vật chứa " + tenKieu(tv.Type) + " (" + nhan + ")",
+			Ma: rutGon(types.ExprString(e)) + " (vật chứa map squirrel lọt ra chỗ ghi thêm khoá vào map bên trong mà luật " +
+				"không thấy — xét như chính map squirrel)", XuatXu: XuatXuKhac})
+	}
+}
+
+// duyetVatChua: tìm map squirrel trong kiểu của một giá trị (duyetKieu: con
+// trỏ, slice, mảng, map, chan, field struct, chữ ký hàm, method của
+// interface, đối số kiểu) — mở kiểu nền của kiểu có tên khai ở package không
+// phải squirrel mà có squirrel trong bao đóng import (package khác không nhắc
+// được kiểu squirrel). Kiểu của squirrel không mở: builder giữ phần của nó
+// không export, And/Or giữ Sqlizer (interface), không giữ map squirrel theo
+// kiểu tĩnh.
+func (p *phanTich) duyetVatChua() *duyetKieu {
+	if p.dkVatChua == nil {
+		p.dkVatChua = moiDuyetKieu(laMapSquirrel, func(n *types.Named) bool {
+			pk := n.Obj().Pkg()
+			return pk != nil && !duoi(pk.Path(), importSquirrel) && p.coSquirrel(pk)
+		})
+	}
+	return p.dkVatChua
+}
+
+// nguCanhVatChua: vật chứa map squirrel e lọt ra chỗ ghi khoá mà luật không
+// thấy ở đâu (xetVatChuaMapSquirrel) — trả nhãn chỗ lọt, "" nếu không lọt.
+func (p *phanTich) nguCanhVatChua(e ast.Expr, ngan []ast.Node) string {
+	cha, con, i := chaCua(e, ngan)
+	dich := func(t types.Type, nhan string) string {
+		if t == nil {
+			return ""
+		}
+		if types.IsInterface(t) {
+			return nhan + " vào interface " + tenKieu(t)
+		}
+		if _, ok := types.Unalias(t).(*types.TypeParam); ok {
+			return nhan + " vào tham số kiểu"
+		}
+		return ""
+	}
+	switch c := cha.(type) {
+	case *ast.CallExpr:
+		k := slices.IndexFunc(c.Args, func(a ast.Expr) bool { return a == con })
+		if k < 0 {
+			return "" // chính giá trị hàm được gọi
+		}
+		if tv, ok := p.info.Types[c.Fun]; ok && tv.IsType() {
+			return dich(tv.Type, "chuyển kiểu")
+		}
+		switch b := p.tenBuiltin(c); b {
+		case "len", "cap", "copy", "clear", "delete":
+			return ""
+		case "append":
+			if s, ok := p.info.TypeOf(c).Underlying().(*types.Slice); ok && k > 0 && !c.Ellipsis.IsValid() {
+				return dich(s.Elem(), "append")
+			}
+			return ""
+		case "":
+		default:
+			return "truyền cho " + b
+		}
+		fn, _ := hamDuocGoi(c, p.info)
+		switch {
+		case fn == nil:
+			return "truyền cho hàm qua giá trị hàm"
+		case laSquirrel(fn):
+			return "" // squirrel chỉ đọc đối số (bind): không ghi khoá vào map bên trong
+		}
+		return "truyền cho " + rutGon(types.ExprString(c.Fun)) + " (hàm ngoài squirrel)"
+	case *ast.AssignStmt:
+		if j := slices.IndexFunc(c.Rhs, func(r ast.Expr) bool { return r == con }); j >= 0 && len(c.Lhs) == len(c.Rhs) {
+			return dich(p.info.TypeOf(c.Lhs[j]), "gán")
+		}
+	case *ast.ValueSpec:
+		if j := slices.IndexFunc(c.Values, func(r ast.Expr) bool { return r == con }); j >= 0 && len(c.Names) == len(c.Values) {
+			return dich(p.info.TypeOf(c.Names[j]), "khai báo")
+		}
+	case *ast.ReturnStmt:
+		j := slices.IndexFunc(c.Results, func(r ast.Expr) bool { return r == con })
+		if sig := p.hamBao(ngan[:i]); sig != nil && j >= 0 && j < sig.Results().Len() {
+			return dich(sig.Results().At(j).Type(), "return")
+		}
+	case *ast.CompositeLit:
+		return dich(p.kieuPhanTu(c, con), "phần tử")
+	case *ast.KeyValueExpr:
+		if i < 1 {
+			return ""
+		}
+		lit, ok := ngan[i-1].(*ast.CompositeLit)
+		if !ok {
+			return ""
+		}
+		if c.Value == con {
+			return dich(p.kieuPhanTu(lit, c), "phần tử")
+		}
+		if m, ok := p.info.TypeOf(lit).Underlying().(*types.Map); ok {
+			return dich(m.Key(), "khoá map")
+		}
+	case *ast.SendStmt:
+		if ch, ok := p.info.TypeOf(c.Chan).Underlying().(*types.Chan); ok && c.Value == con {
+			return dich(ch.Elem(), "gửi qua channel")
+		}
+	}
+	return ""
+}
+
 // hamBao: chữ ký của hàm (FuncDecl hay FuncLit) gần nhất bao ngoài.
 func (p *phanTich) hamBao(ngan []ast.Node) *types.Signature {
 	for i := len(ngan) - 1; i >= 0; i-- {
@@ -1436,8 +1584,9 @@ type phanTich struct {
 	daGap     map[types.Object]ketQuaGap // cache của phép gập hằng (giaTriHang)
 	coSq      map[*types.Package]bool    // cache của coSquirrel
 	// Bộ duyệt kiểu (lười): đối số kiểu (duyetGeneric), ràng buộc
-	// (duyetRangBuoc), struct nhúng squirrel khai ngoài (duyetNhungNgoai).
-	dkGeneric, dkRangBuoc, dkNhungNgoai *duyetKieu
+	// (duyetRangBuoc), struct nhúng squirrel khai ngoài (duyetNhungNgoai), vật
+	// chứa map squirrel (duyetVatChua).
+	dkGeneric, dkRangBuoc, dkNhungNgoai, dkVatChua *duyetKieu
 }
 
 func moiPhanTich(fset *token.FileSet, module string, files map[string]*ast.File, info *types.Info) *phanTich {
@@ -2671,6 +2820,58 @@ func (p *phanTich) hangChuoi(af *ast.File) []HangSQL {
 	return out
 }
 
+// hamInTruocBang: method của squirrel in "FROM " hay "JOIN " ngay trước đối số
+// đầu (select.go, update.go của v1.5.4: From ghi " FROM " + from; Join…
+// ghi "<LOẠI> JOIN " + join qua JoinClause).
+var hamInTruocBang = map[string]bool{"SelectBuilder.From": true, "UpdateBuilder.From": true,
+	"SelectBuilder.Join": true, "SelectBuilder.LeftJoin": true, "SelectBuilder.RightJoin": true,
+	"SelectBuilder.InnerJoin": true, "SelectBuilder.CrossJoin": true}
+
+// viTriBang (so-huu-dong, S32): hằng ở đầu đối số from/join của các method
+// hamInTruocBang (kể cả gọi qua interface/ràng buộc tự khai khớp) — mảnh gập
+// được lớn nhất ở vế trái cùng của chuỗi phép +, mọi giá trị có thể. Mảnh đó
+// cũng là một HangSQL của hangChuoi (cùng nút, cùng dòng); so-huu-dong đọc
+// token đầu của nó là tên bảng ĐỌC. pg.IdentQuote không gập được hết ở đầu đối
+// số (`"catalog".` + tham số) thì không ghi: tenKhongDocDuoc báo mảnh đó.
+func (p *phanTich) viTriBang(af *ast.File) []HangSQL {
+	var out []HangSQL
+	ast.Inspect(af, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fn, lech := hamDuocGoi(call, p.info)
+		if fn == nil {
+			return true
+		}
+		if !laSquirrel(fn) {
+			u, ok := p.khopQuaInterface(fn)
+			if !ok || !u.squirrel {
+				return true
+			}
+			fn = u.fn
+		}
+		if !hamInTruocBang[tenHamSquirrel(fn)] || lech >= len(call.Args) {
+			return true
+		}
+		for e := call.Args[lech]; ; {
+			if vs, ok := p.giaTriHang(e); ok {
+				for _, v := range vs {
+					out = append(out, HangSQL{Dong: p.fset.Position(e.Pos()).Line, GiaTri: v})
+				}
+				break
+			}
+			b, ok := ast.Unparen(e).(*ast.BinaryExpr)
+			if !ok || b.Op != token.ADD {
+				break
+			}
+			e = b.X
+		}
+		return true
+	})
+	return out
+}
+
 // xemLoiGoi (hangChuoi): pg.IdentQuote không gập được hết ⇒ đoạn hằng liền
 // nhau, rồi chỉ duyệt đối số không gập được; lời gọi squirrel hay sink ⇒ bỏ
 // hằng ở vị trí bind; chuyển kiểu literal map sang map squirrel ⇒ như literal
@@ -3855,7 +4056,9 @@ type bocTen struct{ pgx.NamedArgs }
 // — ở vị trí chữ (Where(q)) lẫn vị trí bind (sq.Expr("…?", loc)). Kiểu struct
 // khai NGOÀI phần được xét (cây test/, thư viện ngoài) mà nhúng squirrel: đỏ ở
 // chỗ đầu tiên file dùng tới nó. Nhúng kiểu khác (kiểu của module,
-// pgx.NamedArgs) thì xanh.
+// pgx.NamedArgs) thì xanh. Từ S32 (lát 1c.2) giá trị các kiểu đó còn là vật
+// chứa map squirrel: lọt ra hàm ngoài squirrel hay vào interface cũng đỏ
+// (xetVatChuaMapSquirrel).
 func TestVanPham_NhungKieuSquirrel(t *testing.T) {
 	nguon := map[string]string{
 		"internal/x/store_dynamic.go": `package x
@@ -3902,8 +4105,8 @@ func chayLoc(ctx context.Context, q sq.Sqlizer) {
 // N3 (vị trí chữ) và N3b (vị trí bind): struct ẩn danh nhúng sq.Eq.
 func N3(body []byte) sq.SelectBuilder {
 	var loc struct{ sq.Eq } // muốn: cam/khac
-	_ = json.Unmarshal(body, &loc)
-	var q sq.Sqlizer = loc
+	_ = json.Unmarshal(body, &loc) // muốn: squirrel/khac
+	var q sq.Sqlizer = loc // muốn: squirrel/khac
 	return sq.Select("1").Where(q).Where(sq.Expr("TRUE AND ?", loc)) // muốn: squirrel/hang squirrel/hang
 }
 
@@ -3929,10 +4132,10 @@ type hopLe struct{ nhungThuong }
 // N3c: file không import squirrel nhúng qua alias LocEq.
 func N3c(ctx context.Context, body []byte) {
 	var loc struct{ LocEq } // muốn: cam/khac
-	_ = json.Unmarshal(body, &loc)
-	chayLoc(ctx, loc)
+	_ = json.Unmarshal(body, &loc) // muốn: dung-squirrel/khac
+	chayLoc(ctx, loc) // muốn: dung-squirrel/khac
 	var l longTen
-	chayLoc(ctx, l)
+	chayLoc(ctx, l) // muốn: dung-squirrel/khac
 	_ = hopLe{}
 }
 
@@ -3971,7 +4174,8 @@ var _ = bocNgoai{}
 //   - mọi tham số kiểu khai trong file có ràng buộc NHẮC kiểu squirrel (nhúng
 //     sq.Sqlizer, ~sq.Eq, union, method, interface có tên nhắc squirrel) ⇒ cam.
 //
-// Generic với kiểu thường thì xanh.
+// Generic với kiểu thường thì xanh. Từ S32 (lát 1c.2), đối số là vật chứa map
+// squirrel truyền cho hàm generic (ngoài squirrel) còn đỏ thêm ở chỗ lọt.
 func TestVanPham_GenericKieuSquirrel(t *testing.T) {
 	nguon := map[string]string{
 		"internal/x/store_dynamic.go": `package x
@@ -4032,12 +4236,12 @@ func G(x string, m map[string]any) sq.SelectBuilder {
 	b = b.Where(thanhAny[sq.Eq](mm)) // muốn: cam/khac
 	b = b.Where(thanhAny[eqAlias](mm)) // muốn: cam/khac
 	b = b.Where(locTheo[sq.Eq](x)) // muốn: cam/khac
-	_ = dau([]*sq.Eq{}) // muốn: cam/khac
+	_ = dau([]*sq.Eq{}) // muốn: cam/khac squirrel/khac
 	_ = dau([][]sq.Sqlizer{}) // muốn: cam/khac
 	_ = dau([]map[string]sq.And{}) // muốn: cam/khac
-	_ = dau([]func(sq.Eq){}) // muốn: cam/khac
+	_ = dau([]func(sq.Eq){}) // muốn: cam/khac squirrel/khac
 	_ = dau([]chan sq.Sqlizer{}) // muốn: cam/khac
-	_ = dau([]struct{ E sq.Eq }{}) // muốn: cam/khac
+	_ = dau([]struct{ E sq.Eq }{}) // muốn: cam/khac squirrel/khac
 	_ = dau([]interface{ M() sq.Sqlizer }{}) // muốn: cam/khac
 	_ = dau([]cap2[string, sq.Sqlizer]{}) // muốn: cam/khac cam/khac
 	var h hop[sqlz] // muốn: cam/khac
@@ -4204,6 +4408,101 @@ func H(m map[string]any) {
 	chayEq(e) // muốn: dung-squirrel/khac
 	_ = len(e)
 	ghiBatKy(taoConTro()) // muốn: dung-squirrel/khac
+}
+`,
+	}
+	kiemMuon(t, nguon, factsTrongBoNho(t, nguon))
+}
+
+// TestVanPham_VatChuaMapSquirrel (S32, lát 1c.2; khoảng trống (e) của
+// ADR-004 §5): biểu thức có kiểu CHỨA map squirrel — qua con trỏ, phần tử
+// slice/mảng/map/chan, field struct (kể cả qua kiểu có tên của module, lồng),
+// chữ ký hàm — bị xét như chính map squirrel ở mọi chỗ lọt: đối số của
+// hàm/method ngoài squirrel (json.Unmarshal, rows.Scan, hàm của module, giá
+// trị hàm, builtin panic), chuyển (ngầm) sang interface hay tham số kiểu ⇒
+// khac; ngoài store_dynamic.go ⇒ dung-squirrel. Truy cập phần tử, &x, gán vào
+// biến/field kiểu vật chứa, phần tử của vật chứa khác, len/append/copy, range,
+// channel kiểu vật chứa, đối số của squirrel, so với nil: không lọt. Sqlizer là
+// interface, nên sq.And, append vào sq.And và []sq.Sqlizer không phải vật chứa.
+func TestVanPham_VatChuaMapSquirrel(t *testing.T) {
+	nguon := map[string]string{
+		"internal/x/store_dynamic.go": `package x
+
+import (
+	"encoding/json"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/jackc/pgx/v5"
+
+	"m/internal/platform/pg"
+)
+
+type locMap struct{ eq sq.Eq }
+
+type bocLoc struct{ ds []locMap }
+
+func cot(c string) string { return pg.IdentQuote("t", c) }
+
+func ghiDs(p *[]sq.Eq) { _ = p }
+
+func chung[T any](x T) T { return x }
+
+func V(b []byte, rows pgx.Rows, anys []any, ch chan any, chDs chan []sq.Eq) sq.SelectBuilder {
+	q := sq.Select(cot("id")) // muốn: squirrel/vanpham
+	// Ba biến thể của tác tử phá luật: map sạch đặt vào vật chứa, decode vật
+	// chứa, rồi dùng map gốc.
+	m := sq.Eq{}
+	ds := []sq.Eq{m} // muốn: squirrel/vanpham
+	_ = json.Unmarshal(b, &ds) // muốn: squirrel/khac
+	mang := [1]sq.Eq{m} // muốn: squirrel/vanpham
+	_ = json.Unmarshal(b, &mang) // muốn: squirrel/khac
+	loc := struct{ E sq.Eq }{E: m} // muốn: squirrel/vanpham
+	_ = json.Unmarshal(b, &loc) // muốn: squirrel/khac
+	q = q.Where(m) // muốn: squirrel/vanpham
+	// Lồng qua kiểu có tên của module; các chỗ lọt khác.
+	bl := bocLoc{ds: []locMap{{eq: m}}} // muốn: squirrel/vanpham
+	_ = rows.Scan(&bl) // muốn: squirrel/khac
+	ghiDs(&ds) // muốn: squirrel/khac
+	var x any = &mang // muốn: squirrel/khac
+	anys = append(anys, ds) // muốn: squirrel/khac
+	_ = []any{loc} // muốn: squirrel/khac
+	_ = map[any]int{&loc: 1} // muốn: squirrel/khac
+	ch <- ds // muốn: squirrel/khac
+	_ = any(ds) // muốn: squirrel/khac
+	_ = chung(ds) // muốn: cam/khac squirrel/khac
+	f := func() sq.Eq { return m } // muốn: squirrel/vanpham
+	_ = json.Unmarshal(b, f) // muốn: squirrel/khac
+	g := ghiDs
+	g(&ds) // muốn: squirrel/khac
+	if len(b) == 0 {
+		panic(mang) // muốn: squirrel/khac
+	}
+	// Không lọt.
+	p := &ds
+	ds2 := append(*p, m) // muốn: squirrel/vanpham
+	copy(ds2, ds)
+	bl.ds = append(bl.ds, locMap{eq: m}) // muốn: squirrel/vanpham
+	chDs <- ds2
+	for range ds2 {
+	}
+	q = q.Where(sq.Expr("? = ?", len(ds), mang)) // muốn: squirrel/hang
+	if ds == nil || x == nil {
+		return q
+	}
+	// Ca âm của hợp đồng: Sqlizer là interface.
+	dk := sq.And{sq.Eq{cot("a"): 1}} // muốn: squirrel/vanpham squirrel/vanpham
+	dk = append(dk, sq.Eq{"b": 2}) // muốn: squirrel/hang squirrel/vanpham
+	sz := []sq.Sqlizer{sq.Eq{cot("c"): 3}} // muốn: squirrel/vanpham squirrel/vanpham
+	return q.Where(dk).Where(sq.And(sz))
+}
+`,
+		"internal/x/service.go": `package x
+
+import "encoding/json"
+
+func W(b []byte, l locMap) any {
+	_ = json.Unmarshal(b, &l) // muốn: dung-squirrel/khac
+	return l // muốn: dung-squirrel/khac
 }
 `,
 	}
@@ -4573,7 +4872,9 @@ func C(ctx context.Context, c *pgx.Conn, n napDuLieu, bang, cot string, rows [][
 // slice trải vào pg.IdentQuote mà mọi nguồn là hằng được GẬP (mọi giá trị
 // có thể, += thì không); hằng ở vị trí bind của squirrel và sink (giá trị,
 // không phải chữ SQL) bị bỏ; đích ghi đổi qua DeleteBuilder.From,
-// InsertBuilder.Into, UpdateBuilder.Table là GoiGhi, tên bảng gập được.
+// InsertBuilder.Into, UpdateBuilder.Table là GoiGhi, tên bảng gập được. Hằng
+// ở đầu đối số của SelectBuilder.From/Join (squirrel in "FROM "/"JOIN " ngay
+// trước) là ViTriBang (S32): mảnh gập được ở vế trái cùng, cũng là HangSQL.
 func TestHangSQL_GopVaDichGhi(t *testing.T) {
 	const rel = "internal/x/store_dynamic.go"
 	nguon := `package x
@@ -4627,6 +4928,9 @@ func F(ctx context.Context, d db, cn *pgx.Conn, t, c string, n int) {
 	_ = sq.Delete(dich) // Z4
 	_, _ = cn.CopyFrom(ctx, pgx.Identifier{"catalog", "products"}, []string{"search", "inventories"}, nil) // Z5
 	_, _ = cn.CopyFrom(ctx, pgx.Identifier{"catalog", t}, []string{"id"}, nil) // Z6
+	_ = sq.Select("1").From("o").Join(pg.IdentQuote("catalog", "products") + " p ON p.id = o.id") // Z7
+	_ = sq.Select("1").From("inventories i " + c).Join(pg.IdentQuote("catalog", t) + " x") // Z8
+	_ = sq.Select("1").From(bg + " b") // Z9
 }
 `
 	dong := func(nhan string) string {
@@ -4639,15 +4943,19 @@ func F(ctx context.Context, d db, cn *pgx.Conn, t, c string, n int) {
 		return ""
 	}
 	f := factsTrongBoNho(t, map[string]string{rel: nguon})[rel]
-	var hang, ghi []string
+	var hang, ghi, viTri []string
 	for _, h := range f.HangSQL {
 		hang = append(hang, strconv.Itoa(h.Dong)+" "+h.GiaTri)
+	}
+	for _, h := range f.ViTriBang {
+		viTri = append(viTri, strconv.Itoa(h.Dong)+" "+h.GiaTri)
 	}
 	for _, g := range f.GoiGhi {
 		ghi = append(ghi, strconv.Itoa(g.Dong)+" "+g.Ham+" "+g.Bang)
 	}
 	slices.Sort(hang)
 	slices.Sort(ghi)
+	slices.Sort(viTri)
 	muonHang := []string{
 		dong("A") + " 1", dong("A") + ` "catalog"."inventories"`,
 		dong("B") + ` "catalog"."product_reviews".`,
@@ -4674,6 +4982,9 @@ func F(ctx context.Context, d db, cn *pgx.Conn, t, c string, n int) {
 		dong("Z2") + " SELECT 2",
 		dong("Z3") + ` "catalog"."product_skus"`, dong("Z4") + ` "catalog"."product_skus"`,
 		dong("Z5") + ` "catalog"."products"`, dong("Z6") + ` "catalog".`,
+		dong("Z7") + " 1", dong("Z7") + " o", dong("Z7") + ` "catalog"."products" p ON p.id = o.id`,
+		dong("Z8") + " 1", dong("Z8") + " inventories i ", dong("Z8") + ` "catalog".`, dong("Z8") + "  x",
+		dong("Z9") + " 1", dong("Z9") + ` "inventories" b`,
 	}
 	muonGhi := []string{
 		dong("E") + ` Delete "catalog"."product_reviews"`, dong("E") + ` DeleteBuilder.From "catalog"."product_skus"`,
@@ -4682,13 +4993,22 @@ func F(ctx context.Context, d db, cn *pgx.Conn, t, c string, n int) {
 		dong("Z4") + ` Delete "catalog"."product_skus"`,
 		dong("Z5") + ` CopyFrom "catalog"."products"`, dong("Z6") + " CopyFrom ",
 	}
+	muonViTri := []string{
+		dong("A") + ` "catalog"."inventories"`, dong("K") + ` "catalog"."inventories"`,
+		dong("Z7") + " o", dong("Z7") + ` "catalog"."products" p ON p.id = o.id`,
+		dong("Z8") + " inventories i ", dong("Z9") + ` "inventories" b`,
+	}
 	slices.Sort(muonHang)
 	slices.Sort(muonGhi)
+	slices.Sort(muonViTri)
 	if !slices.Equal(hang, muonHang) {
 		t.Errorf("HangSQL:\n  %s\nmuốn:\n  %s", strings.Join(hang, "\n  "), strings.Join(muonHang, "\n  "))
 	}
 	if !slices.Equal(ghi, muonGhi) {
 		t.Errorf("GoiGhi:\n  %s\nmuốn:\n  %s", strings.Join(ghi, "\n  "), strings.Join(muonGhi, "\n  "))
+	}
+	if !slices.Equal(viTri, muonViTri) {
+		t.Errorf("ViTriBang:\n  %s\nmuốn:\n  %s", strings.Join(viTri, "\n  "), strings.Join(muonViTri, "\n  "))
 	}
 }
 
@@ -5668,13 +5988,14 @@ func (s *storeDong) chayQ(ctx context.Context, q sq.Sqlizer) error {
 }
 
 // C2 (2), bản của mut: Sqlizer tự viết ở vị trí bind; đối chứng của sk1-lk8h
-// (ghép chuỗi vào sq.Expr) đỏ từ trước.
+// (ghép chuỗi vào sq.Expr) đỏ từ trước. Từ S32 (lát 1c.2), From("x") là câu
+// đọc bảng không schema: so-huu-dong đỏ.
 func cauDoc(dk string) sq.SelectBuilder {
-	return sq.Select("1").From("x").Where(sq.Expr("?", tho(dk)))
+	return sq.Select("1").From("x").Where(sq.Expr("?", tho(dk))) // ĐỎ(so-huu-dong)
 }
 
 func cauDocDoiChung(dk string) sq.SelectBuilder {
-	return sq.Select("1").From("x").Where(sq.Expr("?"+dk)) // ĐỎ(L6-sql)
+	return sq.Select("1").From("x").Where(sq.Expr("?"+dk)) // ĐỎ(L6-sql, so-huu-dong)
 }
 
 // Ruling Task 2: đối số kiểu any ở vị trí chữ của squirrel.
@@ -6260,12 +6581,13 @@ func locJSON(b sq.SelectBuilder, body []byte) sq.SelectBuilder {
 
 // Tự soát: struct nhúng sq.Eq — ToSql thăng cấp từ squirrel (không phải kiểu
 // tự cài), khoá do json.Unmarshal ghi qua field nhúng, squirrel nở Sqlizer ở
-// vị trí bind của sq.Expr: khoá in nguyên văn.
+// vị trí bind của sq.Expr: khoá in nguyên văn. Từ S32, &l còn là vật chứa map
+// squirrel lọt ra json.Unmarshal.
 type locNhung struct{ sq.Eq } // ĐỎ(L6-sql)
 
 func locTheoJSON(b sq.SelectBuilder, body []byte) sq.SelectBuilder {
 	var l locNhung
-	_ = json.Unmarshal(body, &l)
+	_ = json.Unmarshal(body, &l) // ĐỎ(L6-sql)
 	return b.Where(sq.Expr("?", l))
 }
 
@@ -6711,8 +7033,8 @@ func TestNapRepo_PhanLotReReviewTrenDia(t *testing.T) {
 // pg_sleep(5)) IS NULL OR (1":1}} ⇒ WHERE 1=1) OR (SELECT pg_sleep(5)) ….
 func (s *storeDong) n3(ctx context.Context, tv truyVan) error {
 	var loc struct{ sq.Eq } // ĐỎ(L6-sql)
-	json.Unmarshal([]byte(tv.productID), &loc)
-	var q sq.Sqlizer = loc
+	json.Unmarshal([]byte(tv.productID), &loc) // ĐỎ(L6-sql) S32: vật chứa lọt
+	var q sq.Sqlizer = loc // ĐỎ(L6-sql) S32: vật chứa vào interface
 	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(q).ToSql()
 	if err != nil {
 		return err
@@ -6735,7 +7057,7 @@ func (s *storeDong) n3DoiChung(ctx context.Context, tv truyVan) error {
 // 1=1) OR (SELECT pg_sleep(5)) …).
 func (s *storeDong) n3b(ctx context.Context, tv truyVan) error {
 	var loc struct{ sq.Eq } // ĐỎ(L6-sql)
-	json.Unmarshal([]byte(tv.productID), &loc)
+	json.Unmarshal([]byte(tv.productID), &loc) // ĐỎ(L6-sql) S32: vật chứa lọt
 	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).From(pg.IdentQuote(schemaReview, tenBangReview)).Where(sq.Expr("TRUE AND ?", loc)).ToSql()
 	if err != nil {
 		return err
@@ -6855,8 +7177,8 @@ import (
 // N3c: file không import squirrel nhúng sq.Eq qua alias LocEq.
 func (s *storeDong) nhanLoc(ctx context.Context, body []byte) error {
 	var loc struct{ LocEq } // ĐỎ(L6-sql)
-	json.Unmarshal(body, &loc)
-	return s.chayLoc(ctx, loc)
+	json.Unmarshal(body, &loc) // ĐỎ(L6-sql) S32: vật chứa lọt
+	return s.chayLoc(ctx, loc) // ĐỎ(L6-sql) S32: vật chứa lọt
 }
 `,
 			"internal/catalog/review/zz_ngoai.go": `package review
@@ -6959,6 +7281,181 @@ func (s *storeDong) doChuoiE(ctx context.Context) error {
 	}
 	s.db.Exec(ctx, sql, args...)
 	return nil
+}
+`}))
+	})
+}
+
+// TestNapRepo_NenS32TrenDia tái hiện trên squirrel và pgx THẬT phần nền S32
+// của lát 1c.2 (spec SP1 §12.B, ADR-004 §5 khoảng trống (e), (i), (f)), làm
+// trước store_dynamic.go thứ ba:
+//   - (e) vật chứa map squirrel: đột biến NGUYÊN VĂN của tác tử phá luật sau
+//     lượt vá hẹp 1c.1 (.superpowers/sdd/2026-09-22-sp1c1-reviews/
+//     va-hep-ket-qua.json, pha.new_breakage, trên bản sao 94a15ba; chỉ đổi tên
+//     hàm cho khỏi trùng khi gộp ba biến thể) — lúc đó test/arch XANH, nay đỏ
+//     đúng dòng json.Unmarshal; đối chứng của tác tử (Unmarshal thẳng &m) đỏ
+//     từ trước; rows.Scan qua vật chứa; ca âm của hợp đồng xanh;
+//   - (i) câu ĐỌC không schema — From/LeftJoin của squirrel, FROM trong hằng,
+//     câu hằng vào sink — đỏ; CTE khai trong hằng của cùng file (dạng CTE
+//     MATERIALIZED của listing), subquery FROM (…), hàm unnest(…) xanh;
+//   - (f) đột biến NGUYÊN VĂN của re-review (rereview.new_breakage, mutX11):
+//     \v trước xuống dòng sau chuỗi E'…' từng làm tachToken nối chuỗi và giấu
+//     catalog.inventories; đối chứng bỏ tiền tố E đỏ từ trước.
+func TestNapRepo_NenS32TrenDia(t *testing.T) {
+	t.Parallel()
+	coSan := map[string]string{
+		"internal/platform/pagination/store_dynamic.go": nguonPaginationThat,
+		"internal/catalog/review/dto.go":                nguonReviewDto,
+	}
+	voi := func(them map[string]string) map[string]string {
+		ra := maps.Clone(coSan)
+		maps.Copy(ra, them)
+		return ra
+	}
+	t.Run("vatChua", func(t *testing.T) {
+		t.Parallel()
+		dong := thay(t, nguonReviewDongThat, "import (\n\t\"context\"\n", "import (\n\t\"context\"\n\t\"encoding/json\"\n")
+		dong = thay(t, dong, "\tvar boQua int64\n", "\tdk = append(dk, locTuJSON([]byte(tv.productID)))\n"+
+			"\tdk = append(dk, locTuJSONMang([]byte(tv.productID)))\n"+
+			"\tdk = append(dk, locTuJSONStruct([]byte(tv.productID)))\n\tvar boQua int64\n")
+		kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": dong + `
+// pha.new_breakage (m_p1): map sạch đặt vào slice, decode slice — json dùng lại
+// map có sẵn trong phần tử —, rồi trả map gốc.
+func locTuJSON(b []byte) sq.Sqlizer {
+	m := sq.Eq{}
+	ds := []sq.Eq{m}
+	_ = json.Unmarshal(b, &ds) // ĐỎ(L6-sql)
+	return m
+}
+
+// Biến thể m_arr: mảng.
+func locTuJSONMang(b []byte) sq.Sqlizer {
+	m := sq.Eq{}
+	ds := [1]sq.Eq{m}
+	_ = json.Unmarshal(b, &ds) // ĐỎ(L6-sql)
+	return m
+}
+
+// Biến thể m_st: field struct.
+func locTuJSONStruct(b []byte) sq.Sqlizer {
+	m := sq.Eq{}
+	loc := struct{ E sq.Eq }{E: m}
+	_ = json.Unmarshal(b, &loc) // ĐỎ(L6-sql)
+	return m
+}
+
+// Đối chứng m_c1 của tác tử, đỏ từ trước: Unmarshal thẳng &m.
+func locTuJSONDoiChung(b []byte) sq.Sqlizer {
+	m := sq.Eq{}
+	_ = json.Unmarshal(b, &m) // ĐỎ(L6-sql×2)
+	return m // ĐỎ(L6-sql)
+}
+
+// rows.Scan ghi qua vật chứa: pgx quét jsonb bằng json.Unmarshal.
+func (s *storeDong) quetVatChua(ctx context.Context, b []byte) (sq.Sqlizer, error) {
+	m := sq.Eq{}
+	ds := []sq.Eq{m}
+	if err := s.db.QueryRow(ctx, "SELECT $1::jsonb", b).Scan(&ds); err != nil { // ĐỎ(L6-sql)
+		return nil, err
+	}
+	return m, nil
+}
+
+// Ca âm của hợp đồng (xanh): Sqlizer là interface — append vào sq.And,
+// sq.And{…}, []sq.Sqlizer đưa cho sq.And không phải vật chứa map squirrel.
+func locAm(tv truyVan) sq.Sqlizer {
+	dk := sq.And{sq.Eq{cot("rating"): tv.boLoc.Rating}}
+	dk = append(dk, sq.Eq{cot("product_id"): tv.productID})
+	ds := []sq.Sqlizer{sq.Eq{cot("user_id"): tv.cursorID}}
+	return append(dk, sq.And(ds))
+}
+`}))
+	})
+	t.Run("cauDoc", func(t *testing.T) {
+		t.Parallel()
+		kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": nguonReviewDongThat + `
+// Câu ĐỌC không schema: bảng thật do search_path quyết định.
+func (s *storeDong) docThieuSchema(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).
+		From(pg.IdentQuote(schemaReview, tenBangReview)).
+		LeftJoin("product_skus k ON k.id = ?", tv.cursorID). // ĐỎ(so-huu-dong)
+		Where(sq.Expr("EXISTS (SELECT 1 FROM inventories i WHERE i.product_id = ?::text::uuid)", tv.productID)). // ĐỎ(so-huu-dong)
+		ToSql()
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	rows.Close()
+	rows, err = s.db.Query(ctx, "SELECT id FROM product_reviews WHERE id = $1", tv.productID) // ĐỎ(so-huu-dong)
+	if err != nil {
+		return err
+	}
+	rows.Close()
+	return nil
+}
+
+func cauSanPham() sq.SelectBuilder {
+	return sq.Select("p.id").From("products p") // ĐỎ(so-huu-dong)
+}
+
+// Mọi method mà squirrel in "JOIN "/"FROM " ngay trước đối số đầu.
+func cauJoinKhac(tv truyVan) sq.SelectBuilder {
+	return cauDanhSach(tv, sortAllowlist["recent"]).
+		RightJoin("product_skus a ON true"). // ĐỎ(so-huu-dong)
+		InnerJoin("product_skus b ON true"). // ĐỎ(so-huu-dong)
+		CrossJoin("product_skus c") // ĐỎ(so-huu-dong)
+}
+
+func capNhatTu(id string) sq.UpdateBuilder {
+	return sq.Update(bangReview).Set("helpful_count", 0).From("review_votes v").Where("id = ?", id) // ĐỎ(so-huu-dong)
+}
+
+// Xanh: CTE khai trong hằng của cùng file (dạng CTE MATERIALIZED của
+// listing), subquery FROM (…), hàm unnest(…).
+const cteSo = "WITH o AS MATERIALIZED (SELECT r.id, row_number() OVER (ORDER BY r.created_at DESC, r.id DESC) AS rn " +
+	"FROM " + bangReview + " r WHERE r.product_id = ?::text::uuid)"
+
+func (s *storeDong) docCTE(ctx context.Context, tv truyVan) error {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select(cot("id")).
+		Prefix(cteSo, tv.productID).
+		From("o").
+		Join(pg.IdentQuote(schemaReview, tenBangReview)+" ON "+cot("id")+" = o.id").
+		Where(sq.Expr("o.rn > (SELECT rn FROM o WHERE o.id::text = ?)", tv.cursorID)).
+		Where(sq.Expr(cot("id")+" IN (SELECT x FROM unnest(?::uuid[]) x)", "{}")).
+		Where(sq.Expr("EXISTS (SELECT 1 FROM (SELECT 1) t)")).
+		OrderBy("o.rn").ToSql()
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	rows.Close()
+	return nil
+}
+`}))
+	})
+	t.Run("lexerV", func(t *testing.T) {
+		t.Parallel()
+		kichBanTrenDia(t, voi(map[string]string{"internal/catalog/review/store_dynamic.go": nguonReviewDongThat + `
+// rereview.new_breakage (mutX11): scan.l quotecontinue chỉ nhận [ \t\f] trước
+// xuống dòng — '\v\n' cắt sự nối, Postgres thấy catalog.inventories (hay báo
+// lỗi cú pháp); tachToken từng nối chuỗi E'…' và giấu nó.
+func (s *storeDong) mutX11(ctx context.Context, tv truyVan) {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select("E'x'\v\n'a\\' , (SELECT 1 FROM catalog.inventories) , 'z'").From(pg.IdentQuote(schemaReview, tenBangReview)).Where(sq.Expr("TRUE AND ? <> ''", tv.productID)).ToSql() // ĐỎ(so-huu-dong)
+	_ = err
+	s.db.Query(ctx, sql, args...)
+}
+
+// Đối chứng của re-review, đỏ từ trước: bỏ tiền tố E.
+func (s *storeDong) mutX11DoiChung(ctx context.Context, tv truyVan) {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).Select("'x'\v\n'a\\' , (SELECT 1 FROM catalog.categories) , 'z'").From(pg.IdentQuote(schemaReview, tenBangReview)).Where(sq.Expr("TRUE AND ? <> ''", tv.productID)).ToSql() // ĐỎ(so-huu-dong)
+	_ = err
+	s.db.Query(ctx, sql, args...)
 }
 `}))
 	})

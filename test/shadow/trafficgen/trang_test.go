@@ -118,8 +118,9 @@ type cursorPhat struct {
 //   - nextCursor là chuỗi mờ "trang-<n>", mỗi lần phát một chuỗi mới, nên server
 //     biết chính xác cursor nào đã phát cho ai, cho khoá nào;
 //   - cursor KHÔNG do server phát thì giải như decodeCursor của NestJS: không
-//     giải được ⇒ trang 1; id trong moc (dòng có thật nhưng bị WHERE loại) ⇒
-//     nuốt một dòng (KS-R8); id không phải UUID ⇒ 500 (22P02); id khác ⇒ [].
+//     giải được ⇒ trang 1; id trong moc (dòng có thật nhưng bị WHERE loại, kể
+//     cả dạng "{uuid}" mà Postgres nhận) ⇒ nuốt một dòng (KS-R8); id khác
+//     không phải UUID ⇒ 500 (22P02); id khác ⇒ [].
 //
 // Server tự đếm hai con số DoD để đối chiếu với dòng trafficgen in ra, và bắt
 // hai lỗi nối trang: noiSai (cursor đã phát cho người/khoá khác, hoặc không
@@ -208,11 +209,11 @@ func (n *nestTrangGia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case json.Unmarshal(raw, &c) != nil || c.ID == nil || c.CreatedAt == nil:
 				viTri = 0 // không giải được ⇒ trang 1
+			case n.moc[*c.ID]:
+				viTri = 1
 			case !mauUUIDLong.MatchString(*c.ID):
 				vietLoi(w, http.StatusInternalServerError, "Internal server error")
 				return
-			case n.moc[*c.ID]:
-				viTri = 1
 			default:
 				viTri = tong
 			}

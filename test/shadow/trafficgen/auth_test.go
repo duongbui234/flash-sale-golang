@@ -55,6 +55,7 @@ type nestGia struct {
 
 	ttl              time.Duration   // TTL access token cấp ra
 	tuChoiLogin      map[string]bool // email ⇒ login trả 401
+	tuChoiLogout     map[string]bool // email ⇒ logout trả 503, phiên VẪN sống
 	thuHoiKhiRefresh int             // số lần refresh kế tiếp trả 401 "phiên đã bị thu hồi"
 	loiRefresh       int             // số lần refresh kế tiếp trả 503 (lỗi KHÁC 401)
 	boCookieXSRF     bool            // login/refresh 201 nhưng KHÔNG gửi cookie XSRF-TOKEN
@@ -83,6 +84,7 @@ func taoNestGia(ttl time.Duration) *nestGia {
 	return &nestGia{
 		ttl:            ttl,
 		tuChoiLogin:    map[string]bool{},
+		tuChoiLogout:   map[string]bool{},
 		phien:          map[string]*phienGia{},
 		refreshCu:      map[string]string{},
 		emailTheoXFF:   map[string]string{},
@@ -275,12 +277,19 @@ func (n *nestGia) logout(w http.ResponseWriter, r *http.Request) {
 		vietLoi(w, http.StatusForbidden, "CSRF token invalid or missing")
 		return
 	}
+	if n.tuChoiLogout[p.email] {
+		vietLoi(w, http.StatusServiceUnavailable, "Service Unavailable")
+		return
+	}
 	p.song = false
 	n.soLogout++
 	vietEnvelope(w, http.StatusCreated, `{"success":true,"data":null,"msg":"Đăng xuất thành công"}`)
 }
 
-func (n *nestGia) routeJWT(w http.ResponseWriter, r *http.Request) {
+// ghiYeuCau ghi một request không thuộc /auth vào n.yeuCau (phân loại
+// Authorization như jwt-auth.guard.ts), gọi khiNhan, rồi trả phiên hợp lệ của
+// token; nil nếu thiếu hoặc sai token. Route JWT giả nào cũng đi qua đây.
+func (n *nestGia) ghiYeuCau(r *http.Request) *phienGia {
 	n.mu.Lock()
 	yc := yeuCauGia{method: r.Method, uri: r.RequestURI, xff: r.Header.Get("X-Forwarded-For")}
 	p, thua := n.phienTheoBearer(r)
@@ -302,7 +311,11 @@ func (n *nestGia) routeJWT(w http.ResponseWriter, r *http.Request) {
 	if khiNhan != nil {
 		khiNhan(soYeuCau)
 	}
-	if p == nil {
+	return p
+}
+
+func (n *nestGia) routeJWT(w http.ResponseWriter, r *http.Request) {
+	if n.ghiYeuCau(r) == nil {
 		vietLoi(w, http.StatusUnauthorized, "Token không tồn tại")
 		return
 	}
@@ -806,6 +819,35 @@ func TestRun_IPsNhoHon1_TuChoiTruocMoiRequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+// T5(b): lượt đã hỏng (login 401 ở tài khoản thứ ba) MÀ logout cũng không
+// hết (logout của tài khoản đầu trả 503) thì lỗi trả về phải mang CẢ HAI:
+// trước đây lỗi logout bị bỏ khi err != nil, người chạy chỉ thấy lỗi login và
+// không biết còn một phiên nằm lại Redis 7 ngày.
+func TestRun_Auth_LuotHongVaLogoutKhongHet_GiuCaHaiLoi(t *testing.T) {
+	dangKyKichBanThu(t, kichBanAuth4)
+	nest, srv := moNestGia(t, 900*time.Second)
+	nest.tuChoiLogin["user_049903@flashsale.com"] = true
+	nest.tuChoiLogout["user_049901@flashsale.com"] = true
+
+	var out strings.Builder
+	_, err := Run(context.Background(), ThamSo{Proxy: srv.URL, Route: "thu-auth-4", N: 40, RPS: 1000, IPs: 5,
+		TaiKhoan: taiKhoanThu(5), Client: srv.Client(), Out: &out})
+	nest.khoaDeKiem(t)
+	if err == nil {
+		t.Fatalf("Run trả nil; out:\n%s", out.String())
+	}
+	for _, muon := range []string{"Email hoặc mật khẩu không chính xác", "logout không hết", "user_049901@flashsale.com",
+		"503"} {
+		if !strings.Contains(err.Error(), muon) {
+			t.Errorf("err = %v, muốn chứa %q", err, muon)
+		}
+	}
+	if !strings.Contains(out.String(), "logout 1/2") || nest.soPhienSong() != 1 {
+		t.Errorf("out:\n%s\ncòn %d phiên sống; muốn \"logout 1/2\" và đúng 1 phiên sống", out.String(), nest.soPhienSong())
+	}
+	nest.kiemKhongLoBiMat(t, out.String(), err.Error())
 }
 
 func TestTaiKhoan_EmailVaKiem(t *testing.T) {
