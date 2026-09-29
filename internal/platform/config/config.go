@@ -31,6 +31,12 @@ type Config struct {
 	RabbitMQPass string
 
 	ElasticsearchNode string
+	// ElasticsearchRequestTimeoutMS / ElasticsearchMaxRetries: cùng tên env,
+	// mặc định và mức tối thiểu với NestJS (config/env.validation.ts:67-68):
+	// timeout mỗi lượt thử 3000 ms (≥ 500), số lần thử lại 2 (≥ 0). Client ES
+	// dùng chúng như elasticsearch-client.provider.ts:14-20 (spec SP1 §13.2).
+	ElasticsearchRequestTimeoutMS int
+	ElasticsearchMaxRetries       int
 
 	// ShadowMirrorSecret là giá trị header X-Shadow-Mirror mà shadowproxy gắn
 	// lên bản mirror (spec SP1 §4.2). BẮT BUỘC, dài >= MinShadowMirrorSecretLen
@@ -156,7 +162,9 @@ func loadFrom(env map[string]string) (*Config, error) {
 		RabbitMQUser: str("RABBITMQ_USER", true),
 		RabbitMQPass: str("RABBITMQ_PASS", true),
 
-		ElasticsearchNode: str("ELASTICSEARCH_NODE", true),
+		ElasticsearchNode:             str("ELASTICSEARCH_NODE", true),
+		ElasticsearchRequestTimeoutMS: num("ELASTICSEARCH_REQUEST_TIMEOUT_MS", 3000, false),
+		ElasticsearchMaxRetries:       num("ELASTICSEARCH_MAX_RETRIES", 2, false),
 
 		ShadowMirrorSecret: str("SHADOW_MIRROR_SECRET", true),
 		RateLimitMax:       num("RATE_LIMIT_MAX", 100, false),
@@ -177,6 +185,14 @@ func loadFrom(env map[string]string) (*Config, error) {
 	// trị hay độ dài thật của bí mật (spec §4.2 ý 6).
 	if c.ShadowMirrorSecret != "" && len(c.ShadowMirrorSecret) < MinShadowMirrorSecretLen {
 		missing = append(missing, fmt.Sprintf("SHADOW_MIRROR_SECRET (ngắn hơn %d byte)", MinShadowMirrorSecretLen))
+	}
+	// Mức tối thiểu như Joi của NestJS (.min(500), .min(0)): nhỏ hơn thì Nest
+	// không boot, Go cũng vậy.
+	if c.ElasticsearchRequestTimeoutMS < 500 {
+		missing = append(missing, "ELASTICSEARCH_REQUEST_TIMEOUT_MS (nhỏ hơn 500)")
+	}
+	if c.ElasticsearchMaxRetries < 0 {
+		missing = append(missing, "ELASTICSEARCH_MAX_RETRIES (nhỏ hơn 0)")
 	}
 
 	if len(missing) > 0 {
