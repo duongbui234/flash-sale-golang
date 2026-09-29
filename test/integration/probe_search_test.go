@@ -279,3 +279,157 @@ func TestProbeSearchOffline_KiemThieuGoldenSong(t *testing.T) {
 		t.Errorf("exit %d, stdout %q, stderr %q; muốn exit 1 và báo thiếu cho cả hai route", code, out, loi)
 	}
 }
+
+// volatileAppOffline: tập VOLATILE đọc từ chính scripts/probe/p-search-offline.mjs
+// (cùng tập của scripts/capture-golden.sh), để golden dựng trong test lọc
+// header đúng như lượt chụp thật.
+func volatileAppOffline(t *testing.T) map[string]bool {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("../..", probeOffline))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sau, ok := strings.Cut(string(raw), "\nconst VOLATILE = new Set([\n")
+	khoi, _, ok2 := strings.Cut(sau, "\n]);\n")
+	if !ok || !ok2 {
+		t.Fatalf("%s: không thấy khối `const VOLATILE = new Set([…]);`", probeOffline)
+	}
+	m := map[string]bool{}
+	for _, d := range strings.Split(khoi, "\n") {
+		ten := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(d), "'"), "',")
+		if ten == "" || strings.ContainsAny(ten, "' ") {
+			t.Fatalf("%s: dòng lạ trong VOLATILE: %q", probeOffline, d)
+		}
+		m[ten] = true
+	}
+	if !m["date"] || !m["x-correlation-id"] || m["x-ratelimit-limit"] {
+		t.Fatalf("VOLATILE đọc sai: %v", m)
+	}
+	return m
+}
+
+// banGhiGolden dựng golden từ output --chup như write_record của
+// scripts/capture-golden.sh: tên header hạ chữ (lặp thì cái sau thắng), header
+// volatile chỉ giữ tên, body là JSON nếu parse được, không thì bodyRaw.
+func banGhiGolden(t *testing.T, muc map[string]any, k ketQuaOffline, volatile map[string]bool) []byte {
+	t.Helper()
+	gop := map[string]string{}
+	for _, h := range k.Headers {
+		gop[strings.ToLower(h[0])] = h[1]
+	}
+	headers, tenVolatile := map[string]string{}, []string{}
+	for ten, v := range gop {
+		if volatile[ten] {
+			tenVolatile = append(tenVolatile, ten)
+		} else {
+			headers[ten] = v
+		}
+	}
+	slices.Sort(tenVolatile)
+	rec := map[string]any{"request": muc, "status": k.Status, "headers": headers, "volatileHeaders": tenVolatile,
+		"body": nil, "bodyRaw": k.Body}
+	if than := strings.TrimSpace(k.Body); json.Valid([]byte(than)) && than != "null" {
+		rec["body"], rec["bodyRaw"] = json.RawMessage(than), nil
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// --kiem là chốt độ trung thực DUY NHẤT trước khi ghi golden probe (S40): nó
+// phải BẮT ĐƯỢC LỆCH, không chỉ nhánh THIẾU. Bốn golden 400 của suggest (không
+// cần ES hay DB) dựng bằng chính --chup vào thư mục tạm. Không sửa gì ⇒ exit 0,
+// mọi mục KHỚP. Sửa MỘT chỗ của MỘT golden (status, giá trị header, header
+// thừa, header thiếu, body JSON, bodyRaw) ⇒ exit 1, dòng LỆCH nêu đúng mục đó
+// kèm chi tiết, các mục còn lại vẫn KHỚP.
+func TestProbeSearchOffline_KiemBatLech(t *testing.T) {
+	canNestDist(t)
+	volatile := volatileAppOffline(t)
+	cacMuc := []map[string]any{
+		{"id": "kiem-400-ngan", "method": "GET", "path": "/api/v1/search/suggest?q=a"},
+		{"id": "kiem-400-thieu-q", "method": "GET", "path": "/api/v1/search/suggest"},
+		{"id": "kiem-400-whitelist", "method": "GET", "path": "/api/v1/search/suggest?q=ab&limit=5"},
+		{"id": "kiem-400-head", "method": "HEAD", "path": "/api/v1/search/suggest?q=a"},
+	}
+	golden := map[string][]byte{}
+	for _, m := range cacMuc {
+		k, loi, code := chupOffline(t, m, nil)
+		if code != 0 || k.Status != 400 || k.ESLuot != 0 || len(k.LoiES) != 0 || k.header("X-RateLimit-Limit") != "300" {
+			t.Fatalf("--chup %s %s: exit %d, %d esLuot %d loiES %q X-RateLimit-Limit %q, stderr %q",
+				m["method"], m["path"], code, k.Status, k.ESLuot, k.LoiES, k.header("X-RateLimit-Limit"), loi)
+		}
+		golden[m["id"].(string)] = banGhiGolden(t, m, k, volatile)
+	}
+	if g := string(golden["kiem-400-head"]); !strings.Contains(g, `"body":null`) || !strings.Contains(g, `"bodyRaw":""`) {
+		t.Fatalf("golden HEAD phải có body null, bodyRaw rỗng: %s", g)
+	}
+	if g := string(golden["kiem-400-whitelist"]); !strings.Contains(g, `"bodyRaw":null`) || !strings.Contains(g, `"msg":"property limit should not exist"`) {
+		t.Fatalf("golden whitelist phải có body JSON: %s", g)
+	}
+
+	headerCua := func(g map[string]any) map[string]any { return g["headers"].(map[string]any) }
+	for _, tc := range []struct {
+		ten, id, chiTiet string
+		sua              func(g map[string]any)
+	}{
+		{"không sửa gì: mọi mục KHỚP", "", "", nil},
+		{"đổi status", "kiem-400-ngan", "status 400 ≠ 401",
+			func(g map[string]any) { g["status"] = 401 }},
+		{"đổi giá trị một header", "kiem-400-thieu-q", `header x-ratelimit-limit: "300" ≠ "301"`,
+			func(g map[string]any) { headerCua(g)["x-ratelimit-limit"] = "301" }},
+		{"golden có header thừa", "kiem-400-whitelist", `header x-them: undefined ≠ "1"`,
+			func(g map[string]any) { headerCua(g)["x-them"] = "1" }},
+		{"golden thiếu một header", "kiem-400-ngan", `header x-frame-options: "DENY" ≠ undefined`,
+			func(g map[string]any) { delete(headerCua(g), "x-frame-options") }},
+		{"đổi body JSON", "kiem-400-whitelist", `"msg":"property limit should exist"`,
+			func(g map[string]any) { g["body"].(map[string]any)["msg"] = "property limit should exist" }},
+		{"đổi bodyRaw", "kiem-400-head", `body "" ≠ bodyRaw "x"`,
+			func(g map[string]any) { g["bodyRaw"] = "x" }},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "responses"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for id, raw := range golden {
+				if id == tc.id {
+					var g map[string]any
+					if err := json.Unmarshal(raw, &g); err != nil {
+						t.Fatal(err)
+					}
+					tc.sua(g)
+					var err error
+					if raw, err = json.Marshal(g); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(dir, "responses", id+".json"), raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, loi, code := chayNode(t, []string{"GOLDEN_DIR=" + dir}, probeOffline, "--kiem", "--route", "suggest")
+			dong := strings.Split(out, "\n")
+			for _, m := range cacMuc {
+				id, muon := m["id"].(string), "KHỚP"
+				if id == tc.id {
+					muon = "LỆCH"
+				}
+				if !slices.Contains(dong, muon+"  suggest  "+id) {
+					t.Errorf("thiếu dòng %q\nstdout:\n%s\nstderr: %s", muon+"  suggest  "+id, out, loi)
+				}
+			}
+			if tc.id == "" {
+				if code != 0 || !strings.Contains(out, "KHỚP: app offline cho đúng response của mọi golden sống đã kiểm.") {
+					t.Errorf("exit %d, muốn 0 và dòng KHỚP cuối\nstdout:\n%s\nstderr: %s", code, out, loi)
+				}
+				return
+			}
+			if code != 1 || !strings.Contains(out, "\n1 kiểm tra LỆCH hay THIẾU") || !strings.Contains(out, tc.chiTiet) {
+				t.Errorf("exit %d, muốn 1, báo 1 kiểm tra LỆCH và chi tiết %q\nstdout:\n%s\nstderr: %s", code, tc.chiTiet, out, loi)
+			}
+		})
+	}
+}
