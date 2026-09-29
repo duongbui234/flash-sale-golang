@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"math"
+	"strings"
 	"time"
 )
 
@@ -14,6 +16,93 @@ const (
 	rateLimitMax    = 100
 	rateLimitWindow = 60 * time.Second
 )
+
+// thamSoTB: tham số một TokenBucket — capacity (token) và rate (token mỗi
+// giây).
+type thamSoTB struct {
+	capacity float64
+	rate     float64
+}
+
+// bangTokenBucket: tier anon của ba bucket search (spec SP1 §13.2;
+// throttler/throttler.config.ts:25-38 của Nest). Ba route search công khai
+// nên luôn dùng tier anon, kể cả khi request có Bearer. Như rateLimitMax,
+// trafficgen chép cứng mặc định: dev không đặt env THROTTLER_* nào.
+var bangTokenBucket = map[string]thamSoTB{
+	"search":  {capacity: 60, rate: 1},
+	"suggest": {capacity: 300, rate: 5},
+	"popular": {capacity: 30, rate: 0.5},
+}
+
+// tbDuPhong: số token Schedule chừa lại trong bucket sau mỗi request (spec
+// §13.2: "chừa ≥ 2 token dự phòng"). Đệm cho độ lệch giữa lịch và lúc server
+// thật sự thấy request: goroutine, mạng, đồng hồ mili giây của Lua.
+const tbDuPhong = 2
+
+// tenBucket trả tên TokenBucket mà request của v tiêu, "" nếu không tiêu
+// (spec §13.2). Nest khớp route không phân biệt hoa thường và nhận một "/"
+// cuối, nên /api/v1/Search/Suggest và /api/v1/search/suggest/ vẫn tiêu bucket
+// suggest; method (GET, HEAD), query (kể cả query làm 400 validation) và
+// Bearer rác không đổi gì: guard chạy trước pipe, route công khai. Path có
+// %FF (400 decode, trước mọi guard) hay segment rỗng (404) thì không khớp
+// route nào, không tiêu token.
+func tenBucket(v Variant) string {
+	switch strings.ToLower(strings.TrimSuffix(v.Path, "/")) {
+	case "/api/v1/search":
+		return "search"
+	case "/api/v1/search/suggest":
+		return "suggest"
+	case "/api/v1/search/popular":
+		return "popular"
+	}
+	return ""
+}
+
+// khoaTB: khoá một bucket phía server, tb:<tên>:<subject>. Subject của route
+// công khai luôn là IP (Nest: req.user?.id ?? req.ip, mà route @Public không
+// gán req.user), nên là XFF của người dùng ảo.
+type khoaTB struct {
+	ten string
+	ip  string
+}
+
+// bucketMoPhong: trạng thái một bucket theo đúng token_bucket.lua — tokens
+// thực và thời điểm lần gọi trước. Bucket chưa có thì đầy (HMGET ra nil ⇒
+// capacity).
+type bucketMoPhong struct {
+	co      bool
+	tokens  float64
+	updated time.Duration
+}
+
+// nap: số token của b tại thời điểm at ≥ b.updated, như Lua: cộng
+// elapsed × rate rồi chặn ở capacity.
+func (b *bucketMoPhong) nap(ts thamSoTB, at time.Duration) float64 {
+	return math.Min(ts.capacity, b.tokens+(at-b.updated).Seconds()*ts.rate)
+}
+
+// tieu trả thời điểm sớm nhất ≥ at mà bucket có ít nhất 1 + tbDuPhong token,
+// rồi trừ 1 token tại đó như Lua. Thời điểm trả về không bao giờ nhỏ hơn lần
+// gọi trước của cùng bucket, nên thứ tự Lua thấy trùng thứ tự lập lịch.
+func (b *bucketMoPhong) tieu(ts thamSoTB, at time.Duration) time.Duration {
+	if !b.co {
+		b.co, b.tokens, b.updated = true, ts.capacity, at
+	}
+	if at < b.updated {
+		at = b.updated
+	}
+	can := math.Min(ts.capacity, 1+tbDuPhong)
+	if thieu := can - b.nap(ts, at); thieu > 0 {
+		at += time.Duration(math.Ceil(thieu / ts.rate * float64(time.Second)))
+	}
+	// Làm tròn số thực có thể thiếu một chút ở biên: nhích từng micro giây
+	// (rate ≥ 0,5 ⇒ mỗi bước ≥ 5·10⁻⁷ token, vượt xa sai số).
+	for b.nap(ts, at) < can {
+		at += time.Microsecond
+	}
+	b.tokens, b.updated = b.nap(ts, at)-1, at
+	return at
+}
 
 // ScheduledRequest là một request đã có đủ thời điểm bắn (tương đối kể từ
 // lúc trafficgen bắt đầu chạy) và người dùng ảo phụ trách nó: Nguoi là chỉ số
@@ -80,6 +169,15 @@ func subjectCua(v Variant, nguoi int, ip string, subs []string) string {
 //     path) nào vượt rateLimitMax trong rateLimitWindow" ĐÚNG LUÔN — kể cả khi
 //     người gọi chọn -ips quá nhỏ so với -rps, không chỉ đúng với các bộ
 //     tham số "hợp lý" như ví dụ runbook (spec §10.3).
+//  4. Biến thể tiêu TokenBucket (tenBucket khác rỗng: ba route search) còn
+//     qua một mô phỏng SONG SONG theo khoá (tên, IP) — xem khoaTB —, CÙNG
+//     THUẬT TOÁN với token_bucket.lua (tokens thực, nạp theo thời gian, trần
+//     capacity; spec SP1 §13.2): thiếu 1 + tbDuPhong token thì lùi thời điểm
+//     tới lúc bucket nạp đủ, thay vì bị từ chối. Lùi thêm không bao giờ làm
+//     hỏng bước 3: mọi request cũ của khoá (subject, path) đều ≤ thời điểm vừa
+//     chọn, nên cửa sổ tính tại thời điểm muộn hơn chỉ đếm ít đi. Bất biến
+//     "không bucket nào bị Lua từ chối, và luôn còn ≥ tbDuPhong token" ĐÚNG
+//     LUÔN, như bước 3.
 func Schedule(scenario Scenario, n, rps, ips int, subs []string) []ScheduledRequest {
 	if n <= 0 || len(scenario.Variants) == 0 {
 		return nil
@@ -95,6 +193,8 @@ func Schedule(scenario Scenario, n, rps, ips int, subs []string) []ScheduledRequ
 	// history[k]: thời điểm THẬT đã giao cho khoá k, theo đúng thứ tự đã
 	// giao (xem scheduleSafe để biết vì sao dãy này luôn không giảm).
 	history := make(map[rateKey][]time.Duration)
+	// bucket[k]: trạng thái mô phỏng của TokenBucket k (bước 4).
+	bucket := make(map[khoaTB]*bucketMoPhong)
 
 	for i := 0; i < n; i++ {
 		v := scenario.Variants[i%len(scenario.Variants)]
@@ -104,6 +204,13 @@ func Schedule(scenario Scenario, n, rps, ips int, subs []string) []ScheduledRequ
 
 		key := rateKey{subject: subjectCua(v, nguoi, ip, subs), path: v.PathKey()}
 		at := scheduleSafe(history[key], want)
+		if ten := tenBucket(v); ten != "" {
+			k := khoaTB{ten: ten, ip: ip}
+			if bucket[k] == nil {
+				bucket[k] = &bucketMoPhong{}
+			}
+			at = bucket[k].tieu(bangTokenBucket[ten], at)
+		}
 		history[key] = append(history[key], at)
 
 		out[i] = ScheduledRequest{At: at, Nguoi: nguoi, IP: ip, Variant: v}
