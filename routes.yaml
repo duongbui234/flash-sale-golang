@@ -104,7 +104,7 @@
 #     khoá sort: đổi giữa hai lượt đọc làm đổi thứ tự ⇒ diff cứng, xem tay.
 #   - /PRODUCTS (hoa) rơi xuống "*" ⇒ Nest (ID-003).
 - match: "GET /api/v1/products"
-  mode: shadow
+  mode: go
   volatile: ["data.items[*].viewedAt", "data.items[*].updatedAt", "data.items[*].totalStock"]
 - match: "*"
   mode: nest
