@@ -50,17 +50,20 @@ type routerDeps struct {
 	Readiness *lifecycle.Readiness
 }
 
-// guards dựng bộ guard dùng chung cho mọi module (spec SP1 §7.4): Verifier
-// và Limiter dùng CÙNG Redis client (cùng DB index với NestJS) và config của
-// routerDeps. Module domain nhận guard.Set qua wire_<ctx>.go và bọc MỖI route
-// trong Mount bằng đúng một trong Public()/Protected().
+// guards dựng bộ guard dùng chung cho mọi module (spec SP1 §7.4, §13.2):
+// Verifier, Limiter và TokenBucket dùng CÙNG Redis client (cùng DB index với
+// NestJS) và config của routerDeps. Module domain nhận guard.Set qua
+// wire_<ctx>.go và bọc MỖI route trong Mount bằng đúng một trong
+// Public()/PublicTB(tên)/Protected().
 //
-// Dựng không dial gì: d.Redis nil (router_test) thì Limiter cho qua.
+// Dựng không dial gì: d.Redis nil (router_test) thì Limiter và TokenBucket
+// cho qua.
 func guards(d routerDeps) guard.Set {
 	return guard.Set{
 		Verifier: authn.NewVerifier(d.Cfg, d.Redis),
 		Limiter: ratelimit.New(d.Redis, d.Cfg.RateLimitMax,
 			time.Duration(d.Cfg.RateLimitWindowMS)*time.Millisecond, d.Logger),
+		TB: ratelimit.NewTokenBucket(d.Redis, ratelimit.CauHinhTokenBucket(d.Cfg), d.Logger),
 	}
 }
 

@@ -47,6 +47,25 @@ func setVaLog(t *testing.T) (Set, *bytes.Buffer) {
 	}, &buf
 }
 
+// setTB dựng Set có Limiter ngưỡng max và TokenBucket bucket "popular", cả
+// hai trên Redis đã đóng. Limiter chạm Redis ⇒ log warn rồi fail-open (ZCARD
+// = 0); TokenBucket chạm Redis ⇒ 500, vì "connection refused" của go-redis
+// không nằm trong ba chuỗi fail-open (S52). Nhờ vậy thứ tự guard của
+// PublicTB đo được mà không cần hạ tầng.
+func setTB(t *testing.T, max int) (Set, *bytes.Buffer) {
+	t.Helper()
+	var buf bytes.Buffer
+	lg := slog.New(slog.NewJSONHandler(&buf, nil))
+	return Set{
+		Verifier: authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil),
+		Limiter:  ratelimit.New(redisDaDong(t), max, time.Minute, lg),
+		TB: ratelimit.NewTokenBucket(redisDaDong(t), ratelimit.TokenBucketConfig{
+			FailOpen: true,
+			Buckets:  map[string]ratelimit.Bucket{"popular": {Anon: ratelimit.HanMuc{Capacity: 30, Rate: 0.5}}},
+		}, lg),
+	}, &buf
+}
+
 func goi(mw func(http.Handler) http.Handler, auth string) (*httptest.ResponseRecorder, bool) {
 	vao := false
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -164,5 +183,62 @@ func TestSet_DecodeParamTruocHandler(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/bv/%2541/x", nil))
 	if rec.Code != http.StatusUnauthorized || msg(t, rec) != "Token không tồn tại" {
 		t.Errorf("protected không token = %d %s, muốn 401", rec.Code, rec.Body.String())
+	}
+}
+
+// PublicTB = DecodePathParams → RateLimit → TokenBucket, không authn (spec
+// §13.2; ADR-001; KS1d Nn TB-3). Limiter chạy trước (log warn fail-open) rồi
+// tới TokenBucket (Redis đã đóng ⇒ 500), handler không chạy. Token rác không
+// bị 401: route public không qua authn.
+func TestPublicTB_RateLimitRoiTokenBucket(t *testing.T) {
+	s, log := setTB(t, 100)
+	rec, vao := goi(s.PublicTB("popular"), "Bearer rac")
+	if rec.Code != http.StatusInternalServerError || vao {
+		t.Fatalf("status=%d vao=%v, muốn 500 của TokenBucket và không gọi handler", rec.Code, vao)
+	}
+	if got := msg(t, rec); got != "Internal server error" {
+		t.Errorf("msg = %q, muốn \"Internal server error\"", got)
+	}
+	if !strings.Contains(log.String(), "rate limit: Redis lỗi, cho qua (fail-open)") {
+		t.Errorf("Limiter không chạy trước TokenBucket:\n%s", log.String())
+	}
+}
+
+// 429 của RateLimit dừng chuỗi TRƯỚC TokenBucket: không 500 (TokenBucket
+// không chạy), không header X-RateLimit-* (KS1d Hd §1.2: 429 RateLimit của
+// suggest không có header TokenBucket).
+func TestPublicTB_429RateLimitKhongToiTokenBucket(t *testing.T) {
+	s, _ := setTB(t, 0) // Redis đóng ⇒ ZCARD coi là 0, 0 >= 0 ⇒ 429
+	rec, vao := goi(s.PublicTB("popular"), "")
+	if rec.Code != http.StatusTooManyRequests || vao {
+		t.Fatalf("status=%d vao=%v, muốn 429 của RateLimit", rec.Code, vao)
+	}
+	if got, want := msg(t, rec), ratelimit.Message(time.Minute); got != want {
+		t.Errorf("msg = %q, muốn %q", got, want)
+	}
+	for k := range rec.Header() {
+		if strings.HasPrefix(strings.ToLower(k), "x-ratelimit") || k == "Retry-After" {
+			t.Errorf("429 của RateLimit có header %s của TokenBucket", k)
+		}
+	}
+}
+
+// Param rỗng ⇒ 404 trước RateLimit và TokenBucket: không log, không 500.
+func TestPublicTB_ParamRong404TruocRateLimitVaTokenBucket(t *testing.T) {
+	s, log := setTB(t, 100)
+	mux := chi.NewRouter()
+	mux.Use(middleware.RoutePath)
+	mux.Route("/api/v1", func(r chi.Router) {
+		r.With(s.PublicTB("popular")).Get("/pub/{id}/x", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+	})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/pub//x", nil))
+	if rec.Code != http.StatusNotFound || msg(t, rec) != "Cannot GET /api/v1/pub//x" {
+		t.Fatalf("= %d %s, muốn 404 Cannot GET /api/v1/pub//x", rec.Code, rec.Body.String())
+	}
+	if log.Len() != 0 {
+		t.Errorf("RateLimit đã chạy dù param rỗng:\n%s", log.String())
 	}
 }
