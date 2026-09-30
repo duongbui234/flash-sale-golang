@@ -126,5 +126,19 @@
   unordered:
     - path: data.items
       by: [searchCount]
+# SP1 lát 1d.2 (spec §13.B "Differ và proxy", S36): GET /api/v1/search, route
+# cuối của thứ tự cắt suggest → popular → search (S39). Nest: @Get() dưới
+# @Controller('search') @Public() cấp lớp (search.controller.ts:38-39, 47).
+# Rule 3 segment: không va suggest, popular (4 segment) hay rule nào khác; "/"
+# cuối vào rule, "//" không khớp rule nào (Nest 404), segment thứ tư về "*".
+# /Search (hoa) rơi xuống "*" ⇒ Nest (ID-003).
+#   - KHÔNG volatile: response không có trường thời gian. KHÔNG unordered: mọi
+#     sort kết thúc bằng productId asc ⇒ thứ tự toàn phần.
+#   - Hai bên cùng nhánh (ES hay FTS) thì tất định (KS1d Sr §11). Khác nhánh
+#     (breaker riêng từng process, quanh ngưỡng 1,5 s) vẫn là diff, không có
+#     outcome mới (QĐ4): xem tay theo correlationId (search.fallback_triggered,
+#     cb_state hai phía). Go-mirror bỏ cache nên gọi breaker ở MỌI request.
+- match: "GET /api/v1/search"
+  mode: shadow
 - match: "*"
   mode: nest

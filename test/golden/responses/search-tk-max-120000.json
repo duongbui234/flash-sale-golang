@@ -1,0 +1,181 @@
+{
+  "body": {
+    "data": {
+      "backend": "elasticsearch",
+      "degraded": false,
+      "didYouMean": null,
+      "facets": {
+        "categories": [
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+            "count": 3
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000403",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000404",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000405",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000406",
+            "count": 1
+          }
+        ],
+        "priceRanges": [
+          {
+            "count": 5,
+            "to": 1000000
+          },
+          {
+            "count": 0,
+            "from": 1000000,
+            "to": 5000000
+          },
+          {
+            "count": 0,
+            "from": 5000000,
+            "to": 20000000
+          },
+          {
+            "count": 0,
+            "from": 20000000
+          }
+        ],
+        "ratings": [
+          {
+            "count": 0,
+            "from": 1
+          },
+          {
+            "count": 1,
+            "from": 3
+          },
+          {
+            "count": 1,
+            "from": 4
+          }
+        ]
+      },
+      "items": [
+        {
+          "avgRating": 4.5,
+          "isFlashSale": false,
+          "maxPrice": 250000,
+          "minPrice": 120000.5,
+          "name": "Seed 1b sản phẩm đủ biến thể",
+          "nameHighlight": "<mark>Seed</mark> 1b sản phẩm đủ biến thể",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "reviewCount": 2,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "slug": "seed-1b-san-pham-du-bien-the-000000000205",
+          "soldCount": 0,
+          "thumbnailUrl": ""
+        },
+        {
+          "avgRating": 3.68,
+          "isFlashSale": false,
+          "maxPrice": 99000,
+          "minPrice": 99000,
+          "name": "Seed 1c nhiều đánh giá",
+          "nameHighlight": "<mark>Seed</mark> 1c nhiều đánh giá",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "reviewCount": 62,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "slug": "seed-1c-nhieu-danh-gia-000000000209",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/5b1b-2091/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 0,
+          "minPrice": 0,
+          "name": "Seed 1b sản phẩm ảnh trùng thứ tự",
+          "nameHighlight": "<mark>Seed</mark> 1b sản phẩm ảnh trùng thứ tự",
+          "productId": "5b1b0000-0000-7000-8000-000000000204",
+          "reviewCount": 0,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "slug": "seed-1b-san-pham-anh-trung-thu-tu-000000000204",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/5b1b-2041/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 60000,
+          "minPrice": 60000,
+          "name": "Seed 1b sản phẩm không danh mục",
+          "nameHighlight": "<mark>Seed</mark> 1b sản phẩm không danh mục",
+          "productId": "5b1b0000-0000-7000-8000-000000000206",
+          "reviewCount": 0,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "slug": "seed-1b-san-pham-khong-danh-muc-000000000206",
+          "soldCount": 0,
+          "thumbnailUrl": ""
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 0,
+          "minPrice": 0,
+          "name": "Seed 1b sản phẩm đã xoá còn view",
+          "nameHighlight": "<mark>Seed</mark> 1b sản phẩm đã xoá còn view",
+          "productId": "5b1b0000-0000-7000-8000-000000000207",
+          "reviewCount": 0,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "slug": "seed-1b-san-pham-da-xoa-con-view-000000000207",
+          "soldCount": 0,
+          "thumbnailUrl": ""
+        }
+      ],
+      "nextCursor": null,
+      "totalEstimate": 5
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "60",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-tk-max-120000",
+    "method": "GET",
+    "note": "minPrice long cắt 120000.5 ⇒ …0205 vẫn ra ở ES (FTS loại — NB-009).\n",
+    "path": "/api/v1/search?q=seed&maxPrice=120000"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

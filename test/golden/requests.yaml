@@ -3178,3 +3178,682 @@
   note: >
     App offline, v1 không parse được ⇒ cảnh báo rồi làm mới: aggregate trên cửa
     sổ 0 dòng ⇒ SET "[]" ⇒ items [].
+
+# ── SP1 lát 1d.2: GET /api/v1/search ──
+# (spec SP1 §13.B "Golden", §13.2 "Golden VCR và app Nest offline"). Một lượt
+# CHI_MUC=search-tk. Tiền tố riêng `search-tk-` để CHI_MUC không kéo theo
+# search-suggest-*, search-popular-*.
+#   - Mục `es: vcr` chụp từ Nest sống; VCR ở test/golden/es/<id>.json. Mỗi mục
+#     một key cache Nest riêng (search:result:<h>, 60 s), trừ If-None-Match: mục
+#     đó chờ key của search-tk-zzqx hết hạn.
+#   - Mục không `es` (400, 404) không gọi ES; replay trỏ ES vào cổng đóng.
+#   - Mục `probe: search-offline` chụp từ app Nest offline (nhánh FTS), SAU mục
+#     sống, sau một lần --kiem trên golden sống của route search. Fixture
+#     catalog.product_view của shop seed …0104: FTS của mọi mục probe chỉ ra
+#     dòng của shop này (q=seed: 6 dòng trên DB dev, cả 6 thuộc shop …0104).
+#     `es: vcr` của mục probe là response 400 do lượt chụp gọi THẲNG ES dev
+#     (limit=10001, cursor WzFd) — không bao giờ gửi vào Nest sống (S48).
+#   - search-tk-429, search-tk-head-429: special tb-het, bucket `search` (60 +
+#     1/s), mỗi mục một X-Forwarded-For riêng; q zero-hit.
+
+- id: search-tk-bronze
+  method: GET
+  path: '/api/v1/search?q=bronze'
+  es: vcr
+  note: >
+    Trang 1 relevance (mặc định sort, limit 24). Relevance trên dev suy biến thành
+    productId ASC (NB-007); facets, totalEstimate tối đa 1000.
+
+- id: search-tk-bronze-sold
+  method: GET
+  path: '/api/v1/search?q=bronze&sort=sold'
+  es: vcr
+  note: >
+    sort sold: soldCount desc, _score desc, productId asc.
+
+- id: search-tk-bronze-price-asc
+  method: GET
+  path: '/api/v1/search?q=bronze&sort=price_asc'
+  es: vcr
+  note: >
+    sort price_asc: minPrice asc, productId asc.
+
+- id: search-tk-bronze-price-desc
+  method: GET
+  path: '/api/v1/search?q=bronze&sort=price_desc'
+  es: vcr
+  note: >
+    sort price_desc: minPrice desc, productId asc.
+
+- id: search-tk-bronze-newest
+  method: GET
+  path: '/api/v1/search?q=bronze&sort=newest'
+  es: vcr
+  note: >
+    sort newest: createdAt desc, productId asc.
+
+- id: search-tk-bronze-rating
+  method: GET
+  path: '/api/v1/search?q=bronze&sort=rating'
+  es: vcr
+  note: >
+    sort rating: avgRating desc, reviewCount desc, productId asc.
+
+- id: search-tk-seed-trang1
+  method: GET
+  path: '/api/v1/search?q=seed&limit=2'
+  es: vcr
+  note: >
+    Chuỗi relevance limit 2 (các hit của shop seed): trang 1, nextCursor là
+    [_score, productId].
+
+- id: search-tk-seed-trang2
+  method: GET
+  path: '/api/v1/search?q=seed&limit=2&cursor={cursor}'
+  es: vcr
+  cursorFrom: search-tk-seed-trang1
+  note: >
+    Trang 2 bằng nextCursor thật của trang 1 ⇒ search_after.
+
+- id: search-tk-seed-trang3
+  method: GET
+  path: '/api/v1/search?q=seed&limit=2&cursor={cursor}'
+  es: vcr
+  cursorFrom: search-tk-seed-trang2
+  note: >
+    Trang 3 của chuỗi relevance.
+
+- id: search-tk-seed-rating-trang1
+  method: GET
+  path: '/api/v1/search?q=seed&sort=rating&limit=2'
+  es: vcr
+  note: >
+    Chuỗi sort rating limit 2: nextCursor chứa avgRating số thực (3.68 của
+    …0209).
+
+- id: search-tk-seed-rating-trang2
+  method: GET
+  path: '/api/v1/search?q=seed&sort=rating&limit=2&cursor={cursor}'
+  es: vcr
+  cursorFrom: search-tk-seed-rating-trang1
+  note: >
+    Trang 2 của chuỗi rating: search_after có số thực.
+
+- id: search-tk-seed-newest-trang1
+  method: GET
+  path: '/api/v1/search?q=seed&sort=newest&limit=2'
+  es: vcr
+  note: >
+    Chuỗi sort newest limit 2: nextCursor chứa createdAt epoch ms.
+
+- id: search-tk-seed-newest-trang2
+  method: GET
+  path: '/api/v1/search?q=seed&sort=newest&limit=2&cursor={cursor}'
+  es: vcr
+  cursorFrom: search-tk-seed-newest-trang1
+  note: >
+    Trang 2 của chuỗi newest.
+
+- id: search-tk-seed-price-asc-trang1
+  method: GET
+  path: '/api/v1/search?q=seed&sort=price_asc&limit=2'
+  es: vcr
+  note: >
+    Chuỗi sort price_asc limit 2: nextCursor là [minPrice long, productId].
+
+- id: search-tk-seed-price-asc-trang2
+  method: GET
+  path: '/api/v1/search?q=seed&sort=price_asc&limit=2&cursor={cursor}'
+  es: vcr
+  cursorFrom: search-tk-seed-price-asc-trang1
+  note: >
+    Trang 2 của chuỗi price_asc.
+
+- id: search-tk-seed-1b-vua-du
+  method: GET
+  path: '/api/v1/search?q=Seed+1b&limit=5'
+  es: vcr
+  note: >
+    5 hit, limit 5: trang vừa đủ vẫn có nextCursor (spec §13.B "Map response
+    ES").
+
+- id: search-tk-seed-1b-trang-sau
+  method: GET
+  path: '/api/v1/search?q=Seed+1b&limit=5&cursor={cursor}'
+  es: vcr
+  cursorFrom: search-tk-seed-1b-vua-du
+  note: >
+    Trang sau trang vừa đủ: items [], nextCursor null, totalEstimate vẫn là tổng.
+
+- id: search-tk-brnze-limit-2
+  method: GET
+  path: '/api/v1/search?q=brnze&limit=2'
+  es: vcr
+  note: >
+    limit 2 ⇒ items < 3 ⇒ xét did_you_mean: text gợi ý khác q hạ chữ ⇒
+    didYouMean (NB-011).
+
+- id: search-tk-du-bien-the
+  method: GET
+  path: '/api/v1/search?q=%C4%91%E1%BB%A7+bi%E1%BA%BFn+th%E1%BB%83'
+  es: vcr
+  note: >
+    q có dấu "đủ biến thể" (analysis-icu); didYouMean theo entry đầu có gợi ý.
+
+- id: search-tk-flash-false
+  method: GET
+  path: '/api/v1/search?q=bronze&isFlashSale=false'
+  es: vcr
+  note: >
+    Boolean('false') === true ⇒ filter isFlashSale: true (NB-001).
+
+- id: search-tk-flash-rong
+  method: GET
+  path: '/api/v1/search?q=bronze&isFlashSale='
+  es: vcr
+  note: >
+    isFlashSale= ⇒ Boolean('') ⇒ filter isFlashSale: false.
+
+- id: search-tk-category-to-tien
+  method: GET
+  path: '/api/v1/search?q=seed&category=5b1b0000-0000-7000-8000-000000000403'
+  es: vcr
+  note: >
+    category tổ tiên …0403 khớp categoryPath (ES gồm danh mục con; FTS so chính
+    xác — NB-009).
+
+- id: search-tk-shop-seed
+  method: GET
+  path: '/api/v1/search?q=seed&shopId=5b1b0000-0000-7000-8000-000000000104'
+  es: vcr
+  note: >
+    Filter shopId của shop seed.
+
+- id: search-tk-min-0
+  method: GET
+  path: '/api/v1/search?q=seed&minPrice=0'
+  es: vcr
+  note: >
+    minPrice=0: ES vẫn ra dòng giá NULL (index ghi 0); FTS loại (NB-009).
+
+- id: search-tk-khoang-gia
+  method: GET
+  path: '/api/v1/search?q=seed&minPrice=60000&maxPrice=150000'
+  es: vcr
+  note: >
+    Khoảng giá: range minPrice gte/lte (maxPrice so minPrice — NB-006).
+
+- id: search-tk-max-120000
+  method: GET
+  path: '/api/v1/search?q=seed&maxPrice=120000'
+  es: vcr
+  note: >
+    minPrice long cắt 120000.5 ⇒ …0205 vẫn ra ở ES (FTS loại — NB-009).
+
+- id: search-tk-rating-4
+  method: GET
+  path: '/api/v1/search?q=seed&rating=4'
+  es: vcr
+  note: >
+    range avgRating gte 4.
+
+- id: search-tk-rating-6
+  method: GET
+  path: '/api/v1/search?q=seed&rating=6'
+  es: vcr
+  note: >
+    Không có @Max: rating=6 hợp lệ ⇒ 200, 0 item.
+
+- id: search-tk-ep-kieu-gia
+  method: GET
+  path: '/api/v1/search?q=seed&minPrice=0x10&maxPrice=1e6'
+  es: vcr
+  note: >
+    Number('0x10') = 16, Number('1e6') = 1000000.
+
+- id: search-tk-min-rong-max-cach
+  method: GET
+  path: '/api/v1/search?q=seed&minPrice=&maxPrice=%20150000'
+  es: vcr
+  note: >
+    minPrice= ⇒ 0 và filter gte 0 CÓ áp; maxPrice=" 150000" ⇒ 150000.
+
+- id: search-tk-limit-1e1
+  method: GET
+  path: '/api/v1/search?q=seed&limit=1e1'
+  es: vcr
+  note: >
+    limit=1e1 ⇒ 10.
+
+- id: search-tk-proto
+  method: GET
+  path: '/api/v1/search?q=seed&__proto__=1&limit=3'
+  es: vcr
+  note: >
+    __proto__ bị whitelist bỏ im lặng ⇒ 200 như q=seed&limit=3.
+
+- id: search-tk-cursor-rac
+  method: GET
+  path: '/api/v1/search?q=seed&cursor=rac'
+  es: vcr
+  note: >
+    cursor không giải ra JSON ⇒ không search_after, về trang 1 (NB-002).
+
+- id: search-tk-cursor-object
+  method: GET
+  path: '/api/v1/search?q=seed&cursor=eyJhIjoxfQ'
+  es: vcr
+  note: >
+    cursor giải ra object {"a":1}, không phải mảng ⇒ không search_after (NB-002).
+
+- id: search-tk-zzqx
+  method: GET
+  path: '/api/v1/search?q=zzqx'
+  es: vcr
+  note: >
+    Zero-hit: items [], totalEstimate 0, facets của 0 doc.
+
+- id: search-tk-experience
+  method: GET
+  path: '/api/v1/search?q=experience'
+  es: vcr
+  note: >
+    Khớp qua description: hit không có highlight.name ⇒ mất key nameHighlight.
+
+- id: search-tk-soap
+  method: GET
+  path: '/api/v1/search?q=soap'
+  es: vcr
+  note: >
+    Một phần hit có nameHighlight (<mark>, ID-009).
+
+- id: search-tk-u3000
+  method: GET
+  path: '/api/v1/search?q=%E3%80%80'
+  es: vcr
+  note: >
+    q là U+3000 (khoảng trắng JS, qua Matches) ⇒ 200, facet rỗng.
+
+- id: search-tk-soap-hai-dau-cach
+  method: GET
+  path: '/api/v1/search?q=%20%20soap%20%20'
+  es: vcr
+  note: >
+    q không trim: đi nguyên văn vào multi_match và suggest (key cache khác
+    q=soap).
+
+- id: search-tk-head
+  method: HEAD
+  path: '/api/v1/search?q=bronze&limit=3'
+  es: vcr
+  note: >
+    HEAD chạy đủ service (ES, cache, search_log — NB-013) rồi bỏ thân.
+
+- id: search-tk-gach-cuoi
+  method: GET
+  path: '/api/v1/search/?q=bronze&limit=4'
+  es: vcr
+  note: >
+    Một "/" cuối vẫn khớp route.
+
+- id: search-tk-bearer-rac
+  method: GET
+  path: '/api/v1/search?q=bronze&limit=6'
+  es: vcr
+  headers:
+    Authorization: 'Bearer rac'
+  note: >
+    Route @Public(): Authorization rác không đổi gì, tier anon.
+
+- id: search-tk-400-vang-q
+  method: GET
+  path: '/api/v1/search'
+  note: >
+    Thiếu q: q bắt buộc, check đầu (Matches) báo trước.
+
+- id: search-tk-400-q-rong
+  method: GET
+  path: '/api/v1/search?q='
+  note: >
+    q rỗng ⇒ Matches.
+
+- id: search-tk-400-q-101
+  method: GET
+  path: '/api/v1/search?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  note: >
+    101 ký tự ⇒ MaxLength(100).
+
+- id: search-tk-400-q-hai-lan
+  method: GET
+  path: '/api/v1/search?q=ab&q=cd'
+  note: >
+    q lặp ⇒ mảng ⇒ Matches.
+
+- id: search-tk-400-q-cham-than
+  method: GET
+  path: '/api/v1/search?q=ab!'
+  note: >
+    Ký tự ngoài lớp cho phép ⇒ Matches.
+
+- id: search-tk-400-nfd
+  method: GET
+  path: '/api/v1/search?q=die%CC%82%CC%A3n'
+  note: >
+    Tiếng Việt NFD (dấu tổ hợp là chữ loại M) ⇒ Matches (NB-024).
+
+- id: search-tk-400-ff-query
+  method: GET
+  path: '/api/v1/search?q=ab%FF'
+  note: >
+    %FF trong query thành U+FFFD (querystring của Node) ⇒ Matches.
+
+- id: search-tk-400-category-65
+  method: GET
+  path: '/api/v1/search?q=ab&category=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  note: >
+    category 65 ký tự ⇒ MaxLength(64).
+
+- id: search-tk-400-category-hai-lan
+  method: GET
+  path: '/api/v1/search?q=ab&category=a&category=b'
+  note: >
+    category mảng ⇒ MaxLength báo trước IsString.
+
+- id: search-tk-400-min-am
+  method: GET
+  path: '/api/v1/search?q=ab&minPrice=-1'
+  note: >
+    minPrice âm ⇒ Min(0).
+
+- id: search-tk-400-min-le
+  method: GET
+  path: '/api/v1/search?q=ab&minPrice=1.5'
+  note: >
+    minPrice lẻ ⇒ IsInt.
+
+- id: search-tk-400-min-abc
+  method: GET
+  path: '/api/v1/search?q=ab&minPrice=abc'
+  note: >
+    Number('abc') = NaN ⇒ Min(0) báo trước.
+
+- id: search-tk-400-min-infinity
+  method: GET
+  path: '/api/v1/search?q=ab&minPrice=Infinity'
+  note: >
+    Infinity qua Min(0) ⇒ IsInt.
+
+- id: search-tk-400-max-am
+  method: GET
+  path: '/api/v1/search?q=ab&maxPrice=-1'
+  note: >
+    maxPrice âm ⇒ Min(0).
+
+- id: search-tk-400-max-le
+  method: GET
+  path: '/api/v1/search?q=ab&maxPrice=0.5'
+  note: >
+    maxPrice lẻ ⇒ IsInt.
+
+- id: search-tk-400-rating-0
+  method: GET
+  path: '/api/v1/search?q=ab&rating=0'
+  note: >
+    rating=0 ⇒ Min(1).
+
+- id: search-tk-400-rating-rong
+  method: GET
+  path: '/api/v1/search?q=ab&rating='
+  note: >
+    rating= ⇒ Number('') = 0 ⇒ Min(1).
+
+- id: search-tk-400-rating-le
+  method: GET
+  path: '/api/v1/search?q=ab&rating=4.5'
+  note: >
+    rating lẻ ⇒ IsInt.
+
+- id: search-tk-400-shop-65
+  method: GET
+  path: '/api/v1/search?q=ab&shopId=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  note: >
+    shopId 65 ký tự ⇒ MaxLength(64).
+
+- id: search-tk-400-flash-hai-lan
+  method: GET
+  path: '/api/v1/search?q=ab&isFlashSale=true&isFlashSale=false'
+  note: >
+    isFlashSale mảng ⇒ ép từng phần tử ⇒ IsBoolean.
+
+- id: search-tk-400-sort
+  method: GET
+  path: '/api/v1/search?q=ab&sort=x'
+  note: >
+    sort ngoài enum ⇒ IsEnum.
+
+- id: search-tk-400-sort-hai-lan
+  method: GET
+  path: '/api/v1/search?q=ab&sort=relevance&sort=sold'
+  note: >
+    sort mảng ⇒ IsEnum.
+
+- id: search-tk-400-cursor-501
+  method: GET
+  path: '/api/v1/search?q=ab&cursor=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  note: >
+    cursor 501 ký tự ⇒ MaxLength(500).
+
+- id: search-tk-400-limit-0
+  method: GET
+  path: '/api/v1/search?q=ab&limit=0'
+  note: >
+    limit=0 ⇒ Min(1).
+
+- id: search-tk-400-limit-le
+  method: GET
+  path: '/api/v1/search?q=ab&limit=2.5'
+  note: >
+    limit lẻ ⇒ IsInt.
+
+- id: search-tk-400-limit-abc
+  method: GET
+  path: '/api/v1/search?q=ab&limit=abc'
+  note: >
+    Number('abc') = NaN ⇒ Min(1) báo trước.
+
+- id: search-tk-400-limit-hai-lan
+  method: GET
+  path: '/api/v1/search?q=ab&limit=1&limit=2'
+  note: >
+    limit mảng ⇒ Min(1).
+
+- id: search-tk-400-x
+  method: GET
+  path: '/api/v1/search?q=ab&x=1'
+  note: >
+    Key lạ ⇒ whitelist.
+
+- id: search-tk-400-page
+  method: GET
+  path: '/api/v1/search?q=ab&page=2'
+  note: >
+    Không có page ⇒ whitelist.
+
+- id: search-tk-400-shop
+  method: GET
+  path: '/api/v1/search?q=ab&shop=x'
+  note: >
+    Không có shop (chỉ shopId) ⇒ whitelist.
+
+- id: search-tk-400-whitelist-thang
+  method: GET
+  path: '/api/v1/search?q=ab!&limit=0&x=1'
+  note: >
+    Whitelist báo trước mọi lỗi field.
+
+- id: search-tk-400-q-ngoac
+  method: GET
+  path: '/api/v1/search?q%5Ba%5D=b'
+  note: >
+    Key "q[a]" (querystring không lồng) ⇒ whitelist thắng lỗi thiếu q.
+
+- id: search-tk-400-head
+  method: HEAD
+  path: '/api/v1/search?q=ab!'
+  note: >
+    HEAD 400: thân rỗng, header TokenBucket vẫn có.
+
+- id: search-tk-pct-ff-path
+  method: GET
+  path: '/api/v1/search/%FF?q=bronze'
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng trong path ⇒ 400 "Failed to decode param
+    '%FF'" trước mọi guard (DecodeSegments).
+
+- id: search-tk-hai-gach-cuoi
+  method: GET
+  path: '/api/v1/search//?q=bronze'
+  note: >
+    Hai "/" cuối: không route nào khớp ⇒ 404 "Cannot GET <originalUrl>".
+
+- id: search-tk-if-none-match
+  method: GET
+  path: '/api/v1/search?q=zzqx'
+  es: vcr
+  etagFrom: search-tk-zzqx
+  note: >
+    If-None-Match = ETag của search-tk-zzqx, cùng path ⇒ lượt chụp chờ key cache
+    Nest của mục đó hết hạn (60 s) rồi Nest tính lại, thân y hệt ⇒ 304 thân
+    rỗng. Go không phát ETag, luôn trả 200 như search-tk-zzqx (ID-001,
+    lechCoChuY).
+
+- id: search-tk-429
+  method: GET
+  path: '/api/v1/search?q=zzqy'
+  special: tb-het
+  headers:
+    X-Forwarded-For: '10.77.10.41'
+  note: >
+    60 GET cùng XFF (bucket search: 60 token, 1 token/s) rồi chụp lần thứ 61 ⇒
+    429 "Rate limit exceeded for 'search'. Retry after 1s." kèm Retry-After. q
+    zero-hit: search_log (nếu INSERT được) chỉ có dòng result_count 0, không vào
+    popular. Replay HSET tb:search:<ip> tokens 0, updated ở tương lai.
+
+- id: search-tk-head-429
+  method: HEAD
+  path: '/api/v1/search?q=zzqy'
+  special: tb-het
+  headers:
+    X-Forwarded-For: '10.77.10.42'
+  note: >
+    Như search-tk-429 với HEAD ⇒ 429 thân rỗng.
+
+- id: search-tk-probe-seed
+  method: GET
+  path: '/api/v1/search?q=seed'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    ES chết ⇒ FTS: 6 dòng, ts_rank bằng nhau nên xếp theo id; shape degraded.
+
+- id: search-tk-probe-seed-min-0
+  method: GET
+  path: '/api/v1/search?q=seed&minPrice=0'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    FTS loại dòng min_price NULL ⇒ 4 dòng (ES 6).
+
+- id: search-tk-probe-seed-max-120000
+  method: GET
+  path: '/api/v1/search?q=seed&maxPrice=120000'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    FTS so numeric: …0205 (120000.5) bị loại (NB-009).
+
+- id: search-tk-probe-seed-category-la
+  method: GET
+  path: '/api/v1/search?q=seed&category=5b1b0000-0000-7000-8000-000000000401'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    FTS so category_id chính xác với danh mục lá …0401.
+
+- id: search-tk-probe-seed-category-to-tien
+  method: GET
+  path: '/api/v1/search?q=seed&category=5b1b0000-0000-7000-8000-000000000403'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    FTS so chính xác: danh mục tổ tiên …0403 ra 0 dòng (ES ra dòng con — NB-009).
+
+- id: search-tk-probe-san-pham
+  method: GET
+  path: '/api/v1/search?q=s%E1%BA%A3n+ph%E1%BA%A9m'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    tsquery có dấu, search_vector đã unaccent ⇒ 0 dòng (NB-008).
+
+- id: search-tk-probe-ba-cham
+  method: GET
+  path: '/api/v1/search?q=...'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    tsquery rỗng ⇒ emptyResult, không chạy SQL.
+
+- id: search-tk-probe-seed-limit-100
+  method: GET
+  path: '/api/v1/search?q=seed&limit=100'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    LIMIT min(limit, 24).
+
+- id: search-tk-probe-seed-shop-abc
+  method: GET
+  path: '/api/v1/search?q=seed&shopId=abc'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    shopId không phải UUID ⇒ 22P02 ⇒ 500 Internal server error (NB-009).
+
+- id: search-tk-probe-seed-flash-false
+  method: GET
+  path: '/api/v1/search?q=seed&isFlashSale=false'
+  es: chet
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    isFlashSale=false ⇒ true (NB-001) ⇒ is_flash_sale = true ⇒ 0 dòng.
+
+- id: search-tk-probe-seed-limit-10001
+  method: GET
+  path: '/api/v1/search?q=seed&limit=10001'
+  es: vcr
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    VCR: ES dev trả 400 cho size 10001 (lượt chụp gọi THẲNG ES, S48) ⇒ breaker ⇒
+    FTS, LIMIT 24.
+
+- id: search-tk-probe-seed-cursor-wzfd
+  method: GET
+  path: '/api/v1/search?q=seed&cursor=WzFd'
+  es: vcr
+  probe: search-offline
+  fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
+  note: >
+    VCR: cursor WzFd = [1] ⇒ search_after một phần tử cho sort hai khoá ⇒ ES 400
+    (lượt chụp gọi THẲNG ES, S48) ⇒ FTS.

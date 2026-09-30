@@ -90,6 +90,7 @@ var lechCoChuY = map[string]struct {
 	"categories-tree-if-none-match": {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "categories-tree"},
 	"search-suggest-if-none-match":  {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "search-suggest-zzqx"},
 	"search-popular-if-none-match":  {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "search-popular-rong"},
+	"search-tk-if-none-match":       {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "search-tk-zzqx"},
 }
 
 // goldenCoFixture: id các golden có request.fixture, đã sắp xếp.

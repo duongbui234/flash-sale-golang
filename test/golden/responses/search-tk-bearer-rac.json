@@ -1,0 +1,248 @@
+{
+  "body": {
+    "data": {
+      "backend": "elasticsearch",
+      "degraded": false,
+      "didYouMean": null,
+      "facets": {
+        "categories": [
+          {
+            "categoryId": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+            "count": 1894
+          },
+          {
+            "categoryId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+            "count": 1287
+          },
+          {
+            "categoryId": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+            "count": 960
+          },
+          {
+            "categoryId": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+            "count": 650
+          },
+          {
+            "categoryId": "019ea7e7-71ac-707a-b357-70271552a14f",
+            "count": 649
+          },
+          {
+            "categoryId": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+            "count": 625
+          },
+          {
+            "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+            "count": 343
+          },
+          {
+            "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+            "count": 339
+          },
+          {
+            "categoryId": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+            "count": 335
+          },
+          {
+            "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+            "count": 330
+          },
+          {
+            "categoryId": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+            "count": 325
+          },
+          {
+            "categoryId": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+            "count": 325
+          },
+          {
+            "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+            "count": 319
+          },
+          {
+            "categoryId": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+            "count": 309
+          },
+          {
+            "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+            "count": 306
+          },
+          {
+            "categoryId": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+            "count": 306
+          },
+          {
+            "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+            "count": 298
+          },
+          {
+            "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+            "count": 295
+          }
+        ],
+        "priceRanges": [
+          {
+            "count": 3150,
+            "to": 1000000
+          },
+          {
+            "count": 680,
+            "from": 1000000,
+            "to": 5000000
+          },
+          {
+            "count": 0,
+            "from": 5000000,
+            "to": 20000000
+          },
+          {
+            "count": 0,
+            "from": 20000000
+          }
+        ],
+        "ratings": [
+          {
+            "count": 0,
+            "from": 1
+          },
+          {
+            "count": 0,
+            "from": 3
+          },
+          {
+            "count": 0,
+            "from": 4
+          }
+        ]
+      },
+      "items": [
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3794545,
+          "minPrice": 78885,
+          "name": "Handmade Bronze Pants",
+          "nameHighlight": "Handmade <mark>Bronze</mark> Pants",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9e-70ec-8437-bd12bf2da26f",
+          "slug": "handmade-bronze-pants-600cdf4d7387",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4194044,
+          "minPrice": 278545,
+          "name": "Luxurious Bronze Chair",
+          "nameHighlight": "Luxurious <mark>Bronze</mark> Chair",
+          "productId": "019ea7e7-7370-722a-945f-ccf7dfb9d038",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea3-75ca-9906-472a00acbfd1",
+          "slug": "luxurious-bronze-chair-ccf7dfb9d038",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4114218,
+          "minPrice": 210289,
+          "name": "Generic Concrete Bike",
+          "productId": "019ea7e7-7370-722a-945f-e4488fbacb09",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea9-7726-a826-8dd5d91591df",
+          "slug": "generic-concrete-bike-e4488fbacb09",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3892006,
+          "minPrice": 803236,
+          "name": "Fantastic Concrete Car",
+          "productId": "019ea7e7-7370-722a-9460-2cf543b19782",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9c-70aa-9544-e1ec9e033235",
+          "slug": "fantastic-concrete-car-2cf543b19782",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4775730,
+          "minPrice": 69179,
+          "name": "Unbranded Bronze Pizza",
+          "nameHighlight": "Unbranded <mark>Bronze</mark> Pizza",
+          "productId": "019ea7e7-7371-7540-a7b0-9250e6bc9686",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e99-7260-b24d-2d3f7b08323a",
+          "slug": "unbranded-bronze-pizza-9250e6bc9686",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4401115,
+          "minPrice": 938208,
+          "name": "Recycled Bronze Soap",
+          "nameHighlight": "Recycled <mark>Bronze</mark> Soap",
+          "productId": "019ea7e7-7371-7540-a7b0-bf2523f27572",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea7-75aa-b557-edd816e4c1c2",
+          "slug": "recycled-bronze-soap-bf2523f27572",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        }
+      ],
+      "nextCursor": "WzAsIjAxOWVhN2U3LTczNzEtNzU0MC1hN2IwLWJmMjUyM2YyNzU3MiJd",
+      "totalEstimate": 1000
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "60",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "headers": {
+      "Authorization": "Bearer rac"
+    },
+    "id": "search-tk-bearer-rac",
+    "method": "GET",
+    "note": "Route @Public(): Authorization rác không đổi gì, tier anon.\n",
+    "path": "/api/v1/search?q=bronze&limit=6"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}
