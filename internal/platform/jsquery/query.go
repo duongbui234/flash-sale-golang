@@ -6,11 +6,16 @@
 //   - ToNumber, ToBoolean là Number(), Boolean() mà @Type(() => Number) và
 //     @Type(() => Boolean) của class-transformer gọi;
 //   - Schema.Validate tái hiện msg[0] của ValidationPipe toàn cục
-//     {whitelist, forbidNonWhitelisted, transform} trên một DTO query;
-//   - PathUUID là ParseUUIDPipe của param path.
+//     {whitelist, forbidNonWhitelisted, transform} trên một DTO query (field
+//     BatBuoc; check MinLength, MaxLength, Matches từ lát 1d.1);
+//   - PathUUID là ParseUUIDPipe của param path;
+//   - chuỗi theo JS (spec §13.2, S37; chuoijs.go): KhoangTrangJS,
+//     ChuHoacSoJS, QueryAnToan, TrimJS, TachTuJS, DoDaiIsLength, ToLowerJS —
+//     lớp ký tự, độ dài và hạ chữ của V8, bảng ở unicode_v8.go.
 //
-// Giá trị kỳ vọng của test lấy từ code THẬT của Nest:
-// scripts/probe/p-jsquery.mjs ghi testdata/corpus.jsonl.
+// Giá trị kỳ vọng của test lấy từ code THẬT của Nest và của V8:
+// scripts/probe/p-jsquery.mjs ghi testdata/corpus.jsonl;
+// scripts/probe/p-js-unicode.mjs ghi unicode_v8.go và testdata/unicode-v8.jsonl.
 //
 // jsquery không biết route: schema của từng route đặt ở dto.go của module.
 // Route có query DTO KHÔNG dùng url.ParseQuery, r.URL.Query(), r.FormValue

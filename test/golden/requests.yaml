@@ -2544,3 +2544,637 @@
   note: >
     Hai "/" cuối: Express chỉ bỏ qua MỘT ⇒ không route nào khớp ⇒ 404 "Cannot
     GET <originalUrl>" trước guard (không token). Go: RoutePath chỉ cắt một "/".
+
+# ── SP1 lát 1d.1: GET /api/v1/search/suggest, GET /api/v1/search/popular ──
+# (spec SP1 §13.A "Golden", §13.A2 "Golden", §13.2 "Golden VCR và app Nest
+# offline"). Hai lượt CHI_MUC: search-suggest, search-popular.
+#   - Mục `es: vcr` chụp từ Nest sống; VCR ở test/golden/es/<id>.json. Hai mục
+#     cùng key cache của Nest (cùng q hạ chữ) thì lượt chụp chờ key trước hết
+#     hạn (300 s) rồi mới chụp mục sau.
+#   - Mục không `es` (400, 404) không gọi ES; replay trỏ ES vào cổng đóng.
+#   - Mục `probe: search-offline` chụp từ app Nest offline, SAU mục sống, sau
+#     một lần --kiem trên golden sống của cùng route.
+#   - Popular: mục tới service kèm fixture search.search_log (cửa sổ 7 ngày);
+#     `redis` của mục sống do capture ghi (v1 lúc chụp).
+#   - search-popular-429, search-popular-head-429: special tb-het, mỗi mục một
+#     X-Forwarded-For riêng.
+
+- id: search-suggest-bronze
+  method: GET
+  path: '/api/v1/search/suggest?q=bronze'
+  es: vcr
+  note: >
+    Từ trọn vẹn có trong tên sản phẩm faker; top-5 theo _score rồi thứ tự doc
+    Lucene (tie lớn, NB-023). suggestions [] vì v1 vắng (NB-021).
+
+- id: search-suggest-prototype
+  method: GET
+  path: '/api/v1/search/suggest?prototype=1&q=ab'
+  es: vcr
+  note: >
+    Key "prototype" bị whitelist bỏ im lặng (1 trong 13 key của jsquery) ⇒ 200
+    với q=ab.
+
+- id: search-suggest-elegant-metal-key
+  method: GET
+  path: '/api/v1/search/suggest?q=elegant+metal+key'
+  es: vcr
+  note: >
+    "+" thành dấu cách; match operator and trên name.autocomplete.
+
+- id: search-suggest-handcrafted
+  method: GET
+  path: '/api/v1/search/suggest?q=handcrafted'
+  es: vcr
+  note: >
+    1 866 hit cùng _score: top-5 do thứ tự doc Lucene quyết định (NB-023).
+
+- id: search-suggest-se
+  method: GET
+  path: '/api/v1/search/suggest?q=se'
+  es: vcr
+  note: >
+    Tiền tố 2 ký tự (MinLength 2 vừa đủ).
+
+- id: search-suggest-san
+  method: GET
+  path: '/api/v1/search/suggest?q=s%E1%BA%A3n'
+  es: vcr
+  note: >
+    q "sản" (NFC, dấu dựng sẵn): qua Matches; key cache hạ chữ theo V8.
+
+- id: search-suggest-san-pham
+  method: GET
+  path: '/api/v1/search/suggest?q=s%E1%BA%A3n%20ph%E1%BA%A9m'
+  es: vcr
+  note: >
+    q "sản phẩm": 5 sản phẩm seed của shop …0104 (minPrice 120000.5, 0…).
+
+- id: search-suggest-1b
+  method: GET
+  path: '/api/v1/search/suggest?q=1b'
+  es: vcr
+  note: >
+    Chữ số + chữ.
+
+- id: search-suggest-zzqx
+  method: GET
+  path: '/api/v1/search/suggest?q=zzqx'
+  es: vcr
+  note: >
+    Không hit nào ⇒ products [] và suggestions []. ETag của response này được
+    mục search-suggest-if-none-match dùng lại.
+
+- id: search-suggest-if-none-match
+  method: GET
+  path: '/api/v1/search/suggest?q=zzqy'
+  es: vcr
+  etagFrom: search-suggest-zzqx
+  note: >
+    If-None-Match = ETag của search-suggest-zzqx. q khác (zzqy) nhưng thân y hệt
+    ({products: [], suggestions: []}) nên ETag trùng ⇒ Nest 304 thân rỗng — và
+    key cache của Nest khác, lượt chụp không phải chờ 300 s. Go không phát ETag,
+    luôn 200 (ID-001): lechCoChuY khoá golden này là 304 và Go trả như
+    search-suggest-zzqx.
+
+- id: search-suggest-hai-dau-cach
+  method: GET
+  path: '/api/v1/search/suggest?q=%20%20'
+  es: vcr
+  note: >
+    q là hai dấu cách: \s của JS nằm trong lớp ký tự, độ dài 2 ⇒ 200; ES không
+    hit nào.
+
+- id: search-suggest-nbsp-giua
+  method: GET
+  path: '/api/v1/search/suggest?q=a%C2%A0b'
+  es: vcr
+  note: >
+    NBSP (U+00A0) giữa hai chữ: \s của JS nhận, \s của Go regexp thì không
+    (S37).
+
+- id: search-suggest-sigma
+  method: GET
+  path: '/api/v1/search/suggest?q=%CE%A3%CE%91%CE%A3'
+  es: vcr
+  note: >
+    q "ΣΑΣ": key cache hạ chữ theo V8 với sigma cuối (σας).
+
+- id: search-suggest-garay-sau-a
+  method: GET
+  path: '/api/v1/search/suggest?q=a%F0%90%B5%90'
+  es: vcr
+  note: >
+    "a" + Garay U+10D50 (Unicode 16): \p{L} của V8 nhận, Unicode 15 của Go thì
+    không (S37).
+
+- id: search-suggest-26-chu-dam
+  method: GET
+  path: '/api/v1/search/suggest?q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80'
+  es: vcr
+  note: >
+    26 × U+1D400 (MATHEMATICAL BOLD CAPITAL A): 52 đơn vị UTF-16 nhưng
+    validator.isLength đếm 26 ⇒ qua MaxLength 50.
+
+- id: search-suggest-50-a
+  method: GET
+  path: '/api/v1/search/suggest?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  es: vcr
+  note: >
+    50 × "a": đúng ngưỡng MaxLength 50.
+
+- id: search-suggest-a-cong-b
+  method: GET
+  path: '/api/v1/search/suggest?q=a+b'
+  es: vcr
+  note: >
+    "+" thành dấu cách: q = "a b".
+
+- id: search-suggest-tab-xuong-dong
+  method: GET
+  path: '/api/v1/search/suggest?q=%09%0A'
+  es: vcr
+  note: >
+    q là tab + xuống dòng: \s của JS, độ dài 2.
+
+- id: search-suggest-nbsp-hai
+  method: GET
+  path: '/api/v1/search/suggest?q=%C2%A0%C2%A0'
+  es: vcr
+  note: >
+    Hai NBSP (U+00A0).
+
+- id: search-suggest-vt-ab
+  method: GET
+  path: '/api/v1/search/suggest?q=%0Bab'
+  es: vcr
+  note: >
+    \v (U+000B) + "ab": \s của JS.
+
+- id: search-suggest-u3000-ab
+  method: GET
+  path: '/api/v1/search/suggest?q=%E3%80%80ab'
+  es: vcr
+  note: >
+    U+3000 (IDEOGRAPHIC SPACE) + "ab".
+
+- id: search-suggest-bom-ab
+  method: GET
+  path: '/api/v1/search/suggest?q=%EF%BB%BFab'
+  es: vcr
+  note: >
+    BOM (U+FEFF) + "ab": \s của JS, không bị trim.
+
+- id: search-suggest-u2028-ab
+  method: GET
+  path: '/api/v1/search/suggest?q=%E2%80%A8ab'
+  es: vcr
+  note: >
+    U+2028 (LINE SEPARATOR) + "ab": \s của JS; encoding/json của Go escape ký tự
+    này, body ES phải trùng byte Nest (S37).
+
+- id: search-suggest-garay-hai
+  method: GET
+  path: '/api/v1/search/suggest?q=%F0%90%B5%90%F0%90%B5%91'
+  es: vcr
+  note: >
+    Hai chữ Garay U+10D50 U+10D51 (Unicode 16).
+
+- id: search-suggest-cjk-ext-j
+  method: GET
+  path: '/api/v1/search/suggest?q=%F0%B2%8E%B0%F0%B2%8E%B1'
+  es: vcr
+  note: >
+    Hai chữ CJK Extension J U+323B0 U+323B1 (Unicode 17): \p{L} của V8 nhận.
+
+- id: search-suggest-head
+  method: HEAD
+  path: '/api/v1/search/suggest?q=elegant'
+  es: vcr
+  note: >
+    HEAD chạy handler GET (gọi ES, ghi cache, tiêu token) rồi bỏ thân.
+
+- id: search-suggest-gach-cuoi
+  method: GET
+  path: '/api/v1/search/suggest/?q=soft'
+  es: vcr
+  note: >
+    "/" cuối vẫn khớp route (Express strict:false; Go RoutePath).
+
+- id: search-suggest-bearer-rac
+  method: GET
+  path: '/api/v1/search/suggest?q=metal'
+  es: vcr
+  headers:
+    Authorization: 'Bearer rac'
+  note: >
+    Route @Public(): Authorization rác không đổi gì, tier anon.
+
+- id: search-suggest-400-vang-q
+  method: GET
+  path: /api/v1/search/suggest
+  note: >
+    Thiếu q: q bắt buộc (không @IsOptional) ⇒ msg[0] là Matches trên undefined
+    (NB-024).
+
+- id: search-suggest-400-q-rong
+  method: GET
+  path: '/api/v1/search/suggest?q='
+  note: >
+    q rỗng ⇒ Matches.
+
+- id: search-suggest-400-q-hai-lan
+  method: GET
+  path: '/api/v1/search/suggest?q=ab&q=cd'
+  note: >
+    q lặp ⇒ mảng ⇒ Matches trượt.
+
+- id: search-suggest-400-q-hai-lan-rong
+  method: GET
+  path: '/api/v1/search/suggest?q=ab&q='
+  note: >
+    q lặp, phần tử sau rỗng ⇒ mảng ⇒ Matches.
+
+- id: search-suggest-400-cong-ma-hoa
+  method: GET
+  path: '/api/v1/search/suggest?q=a%2Bb'
+  note: >
+    "+" đã mã hoá thành ký tự "+" ⇒ ngoài lớp ký tự ⇒ Matches.
+
+- id: search-suggest-400-cham-than
+  method: GET
+  path: '/api/v1/search/suggest?q=ab!'
+  note: >
+    "!" ngoài lớp ký tự ⇒ Matches.
+
+- id: search-suggest-400-nul
+  method: GET
+  path: '/api/v1/search/suggest?q=ab%00'
+  note: >
+    NUL ⇒ Matches.
+
+- id: search-suggest-400-ff-query
+  method: GET
+  path: '/api/v1/search/suggest?q=ab%FF'
+  note: >
+    %FF trong query thành U+FFFD (querystring của Node) ⇒ Matches.
+
+- id: search-suggest-400-pct-zz
+  method: GET
+  path: '/api/v1/search/suggest?q=%ZZab'
+  note: >
+    Escape hỏng giữ nguyên "%" ⇒ Matches.
+
+- id: search-suggest-400-fe0f
+  method: GET
+  path: '/api/v1/search/suggest?q=ab%EF%B8%8F'
+  note: >
+    "ab" + U+FE0F (variation selector, \p{Mn}) ⇒ Matches đứng trước mọi phép đếm
+    độ dài.
+
+- id: search-suggest-400-nfd
+  method: GET
+  path: '/api/v1/search/suggest?q=die%CC%82%CC%A3n'
+  note: >
+    "diện" dạng NFD (dấu tổ hợp \p{Mn}) ⇒ Matches (NB-024).
+
+- id: search-suggest-400-u180e
+  method: GET
+  path: '/api/v1/search/suggest?q=%E1%A0%8Eab'
+  note: >
+    U+180E không còn là \s từ Unicode 6.3 ⇒ Matches.
+
+- id: search-suggest-400-u200b
+  method: GET
+  path: '/api/v1/search/suggest?q=%E2%80%8Bab'
+  note: >
+    U+200B (ZERO WIDTH SPACE, \p{Cf}) ⇒ Matches.
+
+- id: search-suggest-400-min-a
+  method: GET
+  path: '/api/v1/search/suggest?q=a'
+  note: >
+    Một ký tự ⇒ MinLength.
+
+- id: search-suggest-400-min-d-gach
+  method: GET
+  path: '/api/v1/search/suggest?q=%C4%91'
+  note: >
+    "đ" (một code point) ⇒ MinLength.
+
+- id: search-suggest-400-min-chu-dam
+  method: GET
+  path: '/api/v1/search/suggest?q=%F0%9D%90%80'
+  note: >
+    Một U+1D400: hai đơn vị UTF-16 nhưng validator.isLength đếm 1 ⇒ MinLength.
+
+- id: search-suggest-400-max-51-a
+  method: GET
+  path: '/api/v1/search/suggest?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  note: >
+    51 × "a" ⇒ MaxLength 50.
+
+- id: search-suggest-400-max-51-chu-dam
+  method: GET
+  path: '/api/v1/search/suggest?q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80'
+  note: >
+    51 × U+1D400 ⇒ MaxLength 50 (đếm 51).
+
+- id: search-suggest-400-50-a-cham-than
+  method: GET
+  path: '/api/v1/search/suggest?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!'
+  note: >
+    51 ký tự có "!": Matches đứng trước MaxLength.
+
+- id: search-suggest-400-limit
+  method: GET
+  path: '/api/v1/search/suggest?q=ab&limit=5'
+  note: >
+    DTO suggest không có limit ⇒ "property limit should not exist".
+
+- id: search-suggest-400-chi-limit
+  method: GET
+  path: '/api/v1/search/suggest?limit=5'
+  note: >
+    Whitelist báo trước: "property limit should not exist" đứng trước Matches
+    của q vắng.
+
+- id: search-suggest-400-q-mang
+  method: GET
+  path: '/api/v1/search/suggest?q%5B%5D=ab'
+  note: >
+    Key "q[]" ⇒ "property q[] should not exist".
+
+- id: search-suggest-400-q-hoa
+  method: GET
+  path: '/api/v1/search/suggest?Q=ab'
+  note: >
+    Key "Q" (hoa) ⇒ "property Q should not exist".
+
+- id: search-suggest-400-head
+  method: HEAD
+  path: '/api/v1/search/suggest?q=a'
+  note: >
+    HEAD với q sai ⇒ 400 thân rỗng, vẫn tiêu token (validation chạy trong
+    handler).
+
+- id: search-suggest-pct-ff-path
+  method: GET
+  path: '/api/v1/search/suggest/%FF?q=dien'
+  note: >
+    Escape hợp lệ nhưng UTF-8 hỏng trong path ⇒ 400 "Failed to decode param
+    '%FF'" trước mọi guard (DecodeSegments).
+
+- id: search-suggest-hai-gach-cuoi
+  method: GET
+  path: '/api/v1/search/suggest//?q=bronze'
+  note: >
+    Hai "/" cuối: không route nào khớp ⇒ 404 "Cannot GET <originalUrl>".
+
+- id: search-suggest-ampersand-thua
+  method: GET
+  path: '/api/v1/search/suggest?&q=ab&'
+  es: vcr
+  note: >
+    "&" thừa ở hai đầu: querystring bỏ cặp rỗng ⇒ q=ab. Cùng key cache với
+    search-suggest-prototype: lượt chụp chờ key đó hết hạn.
+
+- id: search-suggest-hoa-bronze
+  method: GET
+  path: '/api/v1/search/suggest?q=Bronze'
+  es: vcr
+  note: >
+    q hoa: ES nhận nguyên văn "Bronze", key cache là "bronze" (trùng
+    search-suggest-bronze: lượt chụp chờ key đó hết hạn).
+
+- id: search-suggest-probe-es-chet
+  method: GET
+  path: '/api/v1/search/suggest?q=bronze'
+  es: chet
+  probe: search-offline
+  note: >
+    App Nest offline, ES cổng đóng: client ES thử 3 lượt rồi ném ⇒ 500 (suggest
+    không breaker, không fallback — NB-022).
+
+- id: search-suggest-probe-goi-y-so
+  method: GET
+  path: '/api/v1/search/suggest?q=so'
+  es: vcr
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":"Soft Bronze","searchCount":5},{"query":"ΣΑΣ","searchCount":3},{"query":"ʰΣΑ","searchCount":2}]'
+  note: >
+    App offline, v1 ba dòng: "soft bronze" bắt đầu bằng "so" ⇒ suggestions
+    ["Soft Bronze"] giữ nguyên chữ hoa.
+
+- id: search-suggest-probe-goi-y-sigma
+  method: GET
+  path: '/api/v1/search/suggest?q=%CE%A3%CE%91%CE%A3'
+  es: vcr
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":"Soft Bronze","searchCount":5},{"query":"ΣΑΣ","searchCount":3},{"query":"ʰΣΑ","searchCount":2}]'
+  note: >
+    App offline, v1 ba dòng: "ΣΑΣ" hạ chữ theo V8 thành "σας" ⇒ suggestions
+    ["ΣΑΣ"].
+
+- id: search-suggest-probe-goi-y-final-sigma
+  method: GET
+  path: '/api/v1/search/suggest?q=%CA%B0%CE%A3'
+  es: vcr
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":"Soft Bronze","searchCount":5},{"query":"ΣΑΣ","searchCount":3},{"query":"ʰΣΑ","searchCount":2}]'
+  note: >
+    App offline, v1 ba dòng: q "ʰΣ" hạ chữ thành "ʰσ" (ʰ vừa Cased vừa
+    Case_Ignorable, S37) ⇒ khớp tiền tố của "ʰσα" ⇒ ["ʰΣΑ"].
+
+- id: search-suggest-probe-goi-y-bronze
+  method: GET
+  path: '/api/v1/search/suggest?q=Bronze'
+  es: vcr
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":"Soft Bronze","searchCount":5},{"query":"ΣΑΣ","searchCount":3},{"query":"ʰΣΑ","searchCount":2}]'
+  note: >
+    App offline, v1 ba dòng: "soft bronze" không BẮT ĐẦU bằng "bronze" ⇒
+    suggestions [].
+
+- id: search-suggest-probe-goi-y-iph
+  method: GET
+  path: '/api/v1/search/suggest?q=IPh'
+  es: vcr
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":"iphone 15","searchCount":9},{"query":"IPHONE case","searchCount":8},{"query":"Iphone 14","searchCount":7},{"query":"ipad","searchCount":6},{"query":"iphone sạc","searchCount":5},{"query":"iphone 13","searchCount":4},{"query":"iPhone 12","searchCount":3}]'
+  note: >
+    App offline, v1 bảy dòng: lọc tiền tố "iph" không phân biệt hoa thường, giữ
+    chữ gốc, lấy 5 phần tử đầu (bỏ "ipad" và phần tử thứ sáu).
+
+- id: search-suggest-probe-v1-null
+  method: GET
+  path: '/api/v1/search/suggest?q=so'
+  es: vcr
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: 'null'
+  note: >
+    App offline, v1 là JSON null ⇒ 500 (NB-027).
+
+- id: search-suggest-probe-v1-hong
+  method: GET
+  path: '/api/v1/search/suggest?q=so'
+  es: vcr
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":'
+  note: >
+    App offline, v1 không parse được ⇒ cảnh báo "Corrupt popular cache…" rồi coi
+    như rỗng ⇒ suggestions [].
+
+- id: search-popular-rong
+  method: GET
+  path: /api/v1/search/popular
+  fixture: ["search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"]
+  note: >
+    Cửa sổ 7 ngày của search.search_log không có dòng (chỉ có partition 2026_05,
+    2026_06): v1 vắng ⇒ aggregate ⇒ SET "[]" ⇒ GET lần hai ⇒ items [] (67 B).
+    ETag của response này được mục search-popular-if-none-match dùng lại.
+
+- id: search-popular-head
+  method: HEAD
+  path: /api/v1/search/popular
+  fixture: ["search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"]
+  note: >
+    HEAD chạy handler: v1 "[]" là trượt (NB-016) ⇒ aggregate và SET lại, rồi bỏ
+    thân.
+
+- id: search-popular-gach-cuoi
+  method: GET
+  path: /api/v1/search/popular/
+  fixture: ["search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"]
+  note: >
+    "/" cuối vẫn khớp route; key RateLimit riêng.
+
+- id: search-popular-query-x
+  method: GET
+  path: '/api/v1/search/popular?x=1'
+  fixture: ["search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"]
+  note: >
+    Route không có DTO query: mọi query bị bỏ qua ⇒ 200 cùng thân.
+
+- id: search-popular-query-la
+  method: GET
+  path: '/api/v1/search/popular?q=a&q=b&a[b]=1;c=2'
+  fixture: ["search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"]
+  note: >
+    Query lặp, dạng mảng, ";" — đều bị bỏ qua.
+
+- id: search-popular-bearer-rac
+  method: GET
+  path: /api/v1/search/popular
+  fixture: ["search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"]
+  headers:
+    Authorization: 'Bearer rac'
+  note: >
+    Route @Public(): Authorization rác không đổi gì.
+
+- id: search-popular-if-none-match
+  method: GET
+  path: /api/v1/search/popular
+  etagFrom: search-popular-rong
+  fixture: ["search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"]
+  note: >
+    If-None-Match = ETag của search-popular-rong (W/"43-…") ⇒ Nest 304 thân
+    rỗng. Go không phát ETag, luôn 200 (ID-001): lechCoChuY khoá golden này là
+    304 và Go trả như search-popular-rong.
+
+- id: search-popular-pct-ff
+  method: GET
+  path: '/api/v1/search/popular/%FF'
+  note: >
+    UTF-8 hỏng trong path ⇒ 400 "Failed to decode param '%FF'" trước mọi guard.
+
+- id: search-popular-pct-ff-giua
+  method: GET
+  path: '/api/v1/search/%FF/popular'
+  note: >
+    %FF ở segment giữa ⇒ 400 decode như trên.
+
+- id: search-popular-pct-00
+  method: GET
+  path: '/api/v1/search/popular%00'
+  note: >
+    Segment "popular%00" không khớp route nào ⇒ 404.
+
+- id: search-popular-hai-gach-cuoi
+  method: GET
+  path: /api/v1/search/popular//
+  note: >
+    Hai "/" cuối ⇒ 404.
+
+- id: search-popular-gach-giua
+  method: GET
+  path: /api/v1/search//popular
+  note: >
+    Segment rỗng giữa path ⇒ 404.
+
+- id: search-popular-429
+  method: GET
+  path: /api/v1/search/popular
+  special: tb-het
+  headers:
+    X-Forwarded-For: '10.77.10.31'
+  note: >
+    Bucket popular (30 token, 0,5 token/s) của XFF riêng đã cạn: lượt chụp GET
+    30 lần cùng XFF rồi chụp lần thứ 31 ⇒ 429 "Rate limit exceeded for
+    'popular'. Retry after 2s." kèm Retry-After. Replay HSET tb:popular:<ip>
+    tokens 0, updated ở tương lai.
+
+- id: search-popular-head-429
+  method: HEAD
+  path: /api/v1/search/popular
+  special: tb-het
+  headers:
+    X-Forwarded-For: '10.77.10.32'
+  note: >
+    Như search-popular-429 với HEAD ⇒ 429 thân rỗng.
+
+- id: search-popular-probe-ba-dong
+  method: GET
+  path: /api/v1/search/popular
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":"iphone","searchCount":5},{"query":"áo \"thun\"","searchCount":2},{"query":"Iphone","searchCount":2}]'
+  note: >
+    App offline, v1 ba dòng (có "áo \"thun\"" và cặp iphone/Iphone): danh sách
+    khác rỗng ⇒ trả nguyên, không đọc DB.
+
+- id: search-popular-probe-20-dong
+  method: GET
+  path: /api/v1/search/popular
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":"q0","searchCount":100},{"query":"q1","searchCount":99},{"query":"q2","searchCount":98},{"query":"q3","searchCount":97},{"query":"q4","searchCount":96},{"query":"q5","searchCount":95},{"query":"q6","searchCount":94},{"query":"q7","searchCount":93},{"query":"q8","searchCount":92},{"query":"q9","searchCount":91},{"query":"q10","searchCount":90},{"query":"q11","searchCount":89},{"query":"q12","searchCount":88},{"query":"q13","searchCount":87},{"query":"q14","searchCount":86},{"query":"q15","searchCount":85},{"query":"q16","searchCount":84},{"query":"q17","searchCount":83},{"query":"q18","searchCount":82},{"query":"q19","searchCount":81}]'
+  note: >
+    App offline, v1 đủ 20 dòng.
+
+- id: search-popular-probe-v1-null
+  method: GET
+  path: /api/v1/search/popular
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: 'null'
+  note: >
+    App offline, v1 là JSON null ⇒ 500 (NB-027).
+
+- id: search-popular-probe-v1-hong
+  method: GET
+  path: /api/v1/search/popular
+  probe: search-offline
+  redis:
+    search:popular:v1:top20: '[{"query":'
+  fixture: ["search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"]
+  note: >
+    App offline, v1 không parse được ⇒ cảnh báo rồi làm mới: aggregate trên cửa
+    sổ 0 dòng ⇒ SET "[]" ⇒ items [].

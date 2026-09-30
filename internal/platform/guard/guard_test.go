@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,18 +19,19 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 )
 
-// redisDaDong trả client trỏ vào một cổng vừa đóng: mọi lệnh lỗi ngay. Limiter
-// chạm Redis ⇒ log warn (fail-open); không log ⇒ Limiter không chạy. Nhờ vậy
-// thứ tự guard được đo mà không cần hạ tầng.
+// redisDaDong trả client trỏ vào một cổng không ai nghe: mọi lệnh lỗi ngay.
+// Limiter chạm Redis ⇒ log warn (fail-open); không log ⇒ Limiter không chạy.
+// Nhờ vậy thứ tự guard được đo mà không cần hạ tầng.
+//
+// Cổng 9 (discard) CỐ ĐỊNH, không phải "listen 127.0.0.1:0 rồi Close": cổng
+// vừa đóng nằm trong dải cổng tạm, OS cấp lại được cho server giả của một
+// package test chạy song song ⇒ nối nhầm (I-1 review cuối 1d.1). Cổng 9 nằm
+// ngoài dải cổng tạm (Linux mặc định 32768–60999) nên không bao giờ được cấp
+// như vậy; không tiến trình nào nghe cổng 9 trên máy dev lẫn runner CI —
+// TestDiaChiESChet_TuChoiNgay (cmd/api, chạy cả ở -short) đỏ ngay nếu có.
 func redisDaDong(t *testing.T) *goredis.Client {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	rdb := goredis.NewClient(&goredis.Options{Addr: addr, MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
+	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:9", MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
 	t.Cleanup(func() { _ = rdb.Close() })
 	return rdb
 }
@@ -44,6 +44,25 @@ func setVaLog(t *testing.T) (Set, *bytes.Buffer) {
 	return Set{
 		Verifier: authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil),
 		Limiter:  ratelimit.New(redisDaDong(t), 100, time.Minute, slog.New(slog.NewJSONHandler(&buf, nil))),
+	}, &buf
+}
+
+// setTB dựng Set có Limiter ngưỡng max và TokenBucket bucket "popular", cả
+// hai trên Redis đã đóng. Limiter chạm Redis ⇒ log warn rồi fail-open (ZCARD
+// = 0); TokenBucket chạm Redis ⇒ 500, vì "connection refused" của go-redis
+// không nằm trong ba chuỗi fail-open (S52). Nhờ vậy thứ tự guard của
+// PublicTB đo được mà không cần hạ tầng.
+func setTB(t *testing.T, max int) (Set, *bytes.Buffer) {
+	t.Helper()
+	var buf bytes.Buffer
+	lg := slog.New(slog.NewJSONHandler(&buf, nil))
+	return Set{
+		Verifier: authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil),
+		Limiter:  ratelimit.New(redisDaDong(t), max, time.Minute, lg),
+		TB: ratelimit.NewTokenBucket(redisDaDong(t), ratelimit.TokenBucketConfig{
+			FailOpen: true,
+			Buckets:  map[string]ratelimit.Bucket{"popular": {Anon: ratelimit.HanMuc{Capacity: 30, Rate: 0.5}}},
+		}, lg),
 	}, &buf
 }
 
@@ -164,5 +183,62 @@ func TestSet_DecodeParamTruocHandler(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/bv/%2541/x", nil))
 	if rec.Code != http.StatusUnauthorized || msg(t, rec) != "Token không tồn tại" {
 		t.Errorf("protected không token = %d %s, muốn 401", rec.Code, rec.Body.String())
+	}
+}
+
+// PublicTB = DecodePathParams → RateLimit → TokenBucket, không authn (spec
+// §13.2; ADR-001; KS1d Nn TB-3). Limiter chạy trước (log warn fail-open) rồi
+// tới TokenBucket (Redis đã đóng ⇒ 500), handler không chạy. Token rác không
+// bị 401: route public không qua authn.
+func TestPublicTB_RateLimitRoiTokenBucket(t *testing.T) {
+	s, log := setTB(t, 100)
+	rec, vao := goi(s.PublicTB("popular"), "Bearer rac")
+	if rec.Code != http.StatusInternalServerError || vao {
+		t.Fatalf("status=%d vao=%v, muốn 500 của TokenBucket và không gọi handler", rec.Code, vao)
+	}
+	if got := msg(t, rec); got != "Internal server error" {
+		t.Errorf("msg = %q, muốn \"Internal server error\"", got)
+	}
+	if !strings.Contains(log.String(), "rate limit: Redis lỗi, cho qua (fail-open)") {
+		t.Errorf("Limiter không chạy trước TokenBucket:\n%s", log.String())
+	}
+}
+
+// 429 của RateLimit dừng chuỗi TRƯỚC TokenBucket: không 500 (TokenBucket
+// không chạy), không header X-RateLimit-* (KS1d Hd §1.2: 429 RateLimit của
+// suggest không có header TokenBucket).
+func TestPublicTB_429RateLimitKhongToiTokenBucket(t *testing.T) {
+	s, _ := setTB(t, 0) // Redis đóng ⇒ ZCARD coi là 0, 0 >= 0 ⇒ 429
+	rec, vao := goi(s.PublicTB("popular"), "")
+	if rec.Code != http.StatusTooManyRequests || vao {
+		t.Fatalf("status=%d vao=%v, muốn 429 của RateLimit", rec.Code, vao)
+	}
+	if got, want := msg(t, rec), ratelimit.Message(time.Minute); got != want {
+		t.Errorf("msg = %q, muốn %q", got, want)
+	}
+	for k := range rec.Header() {
+		if strings.HasPrefix(strings.ToLower(k), "x-ratelimit") || k == "Retry-After" {
+			t.Errorf("429 của RateLimit có header %s của TokenBucket", k)
+		}
+	}
+}
+
+// Param rỗng ⇒ 404 trước RateLimit và TokenBucket: không log, không 500.
+func TestPublicTB_ParamRong404TruocRateLimitVaTokenBucket(t *testing.T) {
+	s, log := setTB(t, 100)
+	mux := chi.NewRouter()
+	mux.Use(middleware.RoutePath)
+	mux.Route("/api/v1", func(r chi.Router) {
+		r.With(s.PublicTB("popular")).Get("/pub/{id}/x", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+	})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/pub//x", nil))
+	if rec.Code != http.StatusNotFound || msg(t, rec) != "Cannot GET /api/v1/pub//x" {
+		t.Fatalf("= %d %s, muốn 404 Cannot GET /api/v1/pub//x", rec.Code, rec.Body.String())
+	}
+	if log.Len() != 0 {
+		t.Errorf("RateLimit đã chạy dù param rỗng:\n%s", log.String())
 	}
 }

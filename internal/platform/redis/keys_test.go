@@ -15,6 +15,14 @@ func TestKeys_KhopNestJS(t *testing.T) {
 		{Keys.TokenBucket("login", "u1"), "tb:login:u1"},
 		{Keys.LoginAttemptsEmail("a@b.c"), "login_attempts:email:a@b.c"},
 		{Keys.LoginAttemptsIP("1.2.3.4"), "login_attempts:ip:1.2.3.4"},
+		// Search (spec SP1 §13.2): v1 là key chung với Nest
+		// (search-popular.service.ts:33); hai key suggest là v2 riêng của Go
+		// (S4, S51); lock như search-cache.service.ts:71. q đi nguyên văn,
+		// kể cả khoảng trắng và chữ ngoài ASCII.
+		{Keys.SearchPopularV1(), "search:popular:v1:top20"},
+		{Keys.SearchV2SuggestResult("  sản phẩm  "), "search:v2:suggest:result:  sản phẩm  "},
+		{Keys.SearchV2SuggestQueries("ας"), "search:v2:suggest:queries:ας"},
+		{Keys.Lock("search:v2:suggest:result:ab"), "lock:search:v2:suggest:result:ab"},
 	}
 	for _, tc := range tests {
 		if tc.got != tc.want {

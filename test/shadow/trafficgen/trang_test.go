@@ -100,6 +100,61 @@ func TestDemThan_CongVaKiemNguong(t *testing.T) {
 	}
 }
 
+// docSanPham chỉ đếm response 2xx có data.products là mảng khác rỗng; mọi dạng
+// khác cho false (spec SP1 §13.A: "response có data.products khác rỗng").
+func TestDocSanPham(t *testing.T) {
+	for _, tc := range []struct {
+		ten    string
+		status int
+		than   string
+		muon   bool
+	}{
+		{"có products", 200, `{"success":true,"data":{"products":[{"productId":"p"}],"suggestions":[]},"msg":"ok"}`, true},
+		{"products rỗng", 200, `{"success":true,"data":{"products":[],"suggestions":["x"]},"msg":"ok"}`, false},
+		{"chỉ có suggestions", 200, `{"success":true,"data":{"suggestions":["x"]},"msg":"ok"}`, false},
+		{"items thay products", 200, `{"success":true,"data":{"items":[1]},"msg":"ok"}`, false},
+		{"products null", 200, `{"success":true,"data":{"products":null},"msg":"ok"}`, false},
+		{"products không phải mảng", 200, `{"success":true,"data":{"products":{"a":1}},"msg":"ok"}`, false},
+		{"data null (NB-027)", 200, `{"success":true,"data":null,"msg":"ok"}`, false},
+		{"2xx khác 200", 204, `{"success":true,"data":{"products":[1]},"msg":"ok"}`, true},
+		{"400", 400, `{"success":false,"data":null,"msg":"q must be longer than or equal to 2 characters"}`, false},
+		{"500 lỡ có products", 500, `{"success":true,"data":{"products":[1]},"msg":"x"}`, false},
+		{"thân rỗng (HEAD)", 200, ``, false},
+		{"không phải JSON", 200, `<html>`, false},
+		{"vượt trần bị cắt", 200, `{"success":true,"data":{"products":["` + strings.Repeat("x", tranThanTrang) + `"]}}`, false},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			if got := docSanPham(tc.status, strings.NewReader(tc.than)); got != tc.muon {
+				t.Errorf("docSanPham = %v, muốn %v", got, tc.muon)
+			}
+		})
+	}
+}
+
+// Con số "có products" chỉ cộng từ ketQua.coSanPham, không lẫn với có items;
+// ngưỡng 0 là không kiểm; thiếu ngưỡng thì lỗi nêu ngưỡng, exit 1.
+func TestDemThan_KiemNguongSanPham(t *testing.T) {
+	var d demThan
+	for _, kq := range []ketQua{{status: 200, coSanPham: true}, {status: 200, coSanPham: true}, {status: 200, coItems: true},
+		{status: 200}} {
+		d.cong(kq)
+	}
+	if d.coSanPham != 2 || d.coItems != 1 {
+		t.Fatalf("demThan = %+v, muốn coSanPham 2, coItems 1", d)
+	}
+	if err := d.kiemNguongSanPham(0); err != nil {
+		t.Errorf("ngưỡng 0: %v", err)
+	}
+	if err := d.kiemNguongSanPham(2); err != nil {
+		t.Errorf("đúng bằng ngưỡng: %v", err)
+	}
+	err := d.kiemNguongSanPham(3)
+	if err == nil || err.Error() != "dưới ngưỡng DoD của route suggest (spec SP1 §13.A): có products 2 < -min-co-products 3" ||
+		maThoat(err) != 1 {
+		t.Errorf("thiếu ngưỡng: err = %v", err)
+	}
+}
+
 // khoaGia: khoá nối trang nhìn từ phía server — XFF, path thô, query gốc (bỏ
 // cursor).
 type khoaGia struct{ xff, path, query string }

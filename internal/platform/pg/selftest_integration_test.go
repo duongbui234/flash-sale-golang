@@ -9,6 +9,8 @@ package pg
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -57,6 +59,52 @@ func TestKiemEnum_TenLaLaKhongCoKieu(t *testing.T) {
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "42704" {
 			t.Errorf("kiemEnum(%q) = %v, muốn PgError 42704 (undefined_object)", name, err)
+		}
+	}
+}
+
+// SelfTest kiểm TimeZone của phiên (spec SP1 §13.2; NB-019): cửa sổ 7 ngày
+// của /search/popular so cột timestamp với NOW() - INTERVAL (timestamptz), nên
+// TimeZone khác UTC làm cửa sổ lệch đúng bằng offset mà không có lỗi nào báo.
+// Tham số lạ trong URL (ở đây `timezone`) được pgx gửi làm tham số khởi động
+// của phiên, như biến môi trường PGTZ: pool như vậy phải làm SelfTest đỏ.
+// Không tham số thì là TimeZone mặc định của server (dev: UTC; CI: Etc/UTC).
+func TestSelfTest_TimeZone(t *testing.T) {
+	db := testdb.TaoDatabaseCoSchema(t)
+	ctx := context.Background()
+	for _, ca := range []struct {
+		tz     string
+		muonTZ string // "" ⇒ SelfTest xanh
+	}{
+		{"", ""},
+		{"UTC", ""},
+		{"utc", ""},
+		{"Etc/UTC", ""},
+		{"Asia/Ho_Chi_Minh", "Asia/Ho_Chi_Minh"},
+		{"Europe/London", "Europe/London"},
+	} {
+		u := db.URL
+		if ca.tz != "" {
+			pu, err := url.Parse(u)
+			if err != nil {
+				t.Fatalf("parse DIRECT_URL: %v", err)
+			}
+			q := pu.Query()
+			q.Set("timezone", ca.tz)
+			pu.RawQuery = q.Encode()
+			u = pu.String()
+		}
+		pool, err := New(ctx, &config.Config{DatabaseURL: u})
+		if err != nil {
+			t.Fatalf("New(timezone=%q): %v", ca.tz, err)
+		}
+		err = SelfTest(ctx, pool)
+		pool.Close()
+		switch {
+		case ca.muonTZ == "" && err != nil:
+			t.Errorf("timezone=%q: SelfTest = %v, muốn nil", ca.tz, err)
+		case ca.muonTZ != "" && (err == nil || !strings.Contains(err.Error(), `TimeZone = "`+ca.muonTZ+`"`)):
+			t.Errorf("timezone=%q: SelfTest = %v, muốn lỗi TimeZone = %q", ca.tz, err, ca.muonTZ)
 		}
 	}
 }

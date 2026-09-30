@@ -1,0 +1,84 @@
+{
+  "body": {
+    "data": {
+      "products": [
+        {
+          "minPrice": 177040,
+          "name": "Soft Bronze Car",
+          "productId": "019ea7e7-88bc-7497-bcfc-6bada06e9a71",
+          "slug": "soft-bronze-car-6bada06e9a71",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 966436,
+          "name": "Soft Bronze Car",
+          "productId": "019ea7e7-88a9-7363-bee1-35de87148187",
+          "slug": "soft-bronze-car-35de87148187",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 855164,
+          "name": "Soft Bronze Hat",
+          "productId": "019ea7e7-7bfb-73db-b57c-063c45a37c9d",
+          "slug": "soft-bronze-hat-063c45a37c9d",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 1014408,
+          "name": "Soft Bronze Hat",
+          "productId": "019ea7e7-7bed-71ca-9b20-b9b80f1de4ed",
+          "slug": "soft-bronze-hat-b9b80f1de4ed",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 461834,
+          "name": "Soft Bronze Hat",
+          "productId": "019ea7e7-7975-71a4-9df2-f9232bacdc86",
+          "slug": "soft-bronze-hat-f9232bacdc86",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        }
+      ],
+      "suggestions": []
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "300",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-suggest-hoa-bronze",
+    "method": "GET",
+    "note": "q hoa: ES nhận nguyên văn \"Bronze\", key cache là \"bronze\" (trùng search-suggest-bronze: lượt chụp chờ key đó hết hạn).\n",
+    "path": "/api/v1/search/suggest?q=Bronze"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

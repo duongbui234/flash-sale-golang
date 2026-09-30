@@ -128,7 +128,11 @@ jobs:
           RABBITMQ_HOST: localhost
           RABBITMQ_USER: guest
           RABBITMQ_PASS: guest
-          ELASTICSEARCH_NODE: http://localhost:9200
+          # Cổng CHẾT cố định (spec SP1 §13.2, QĐ2): CI không có ES, và mọi
+          # nhánh "ES sập" phải tất định, không phụ thuộc thứ gì đang nghe ở
+          # :9200 của runner. Golden search replay bằng ES giả (VCR) hay cùng
+          # cổng này (diaChiESChet, cmd/api/golden_search_test.go).
+          ELASTICSEARCH_NODE: http://127.0.0.1:9
           # Giá trị test KHÔNG bí mật, chỉ cần >= 32 byte để config.Load qua
           # (spec SP1 §4.2 ý 4). Không dùng ở môi trường thật nào.
           SHADOW_MIRROR_SECRET: ci-shadow-mirror-secret-not-a-real-one-0123456789

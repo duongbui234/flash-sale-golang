@@ -8,20 +8,10 @@ import (
 	"strings"
 )
 
-// laKhoangTrangJS: StrWhiteSpaceChar của ECMAScript = WhiteSpace (TAB, VT, FF,
-// U+FEFF, mọi ký tự nhóm Zs) + LineTerminator (LF, CR, U+2028, U+2029).
-// KHÁC unicode.IsSpace: U+0085 là khoảng trắng ở Go nhưng không ở JS, U+FEFF
-// thì ngược lại; U+180E đã rời nhóm Zs từ Unicode 6.3.
-func laKhoangTrangJS(r rune) bool {
-	switch r {
-	case 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF:
-		return true
-	}
-	return 0x2000 <= r && r <= 0x200A
-}
-
 // ToNumber là Number(s) của JS (StringToNumber của ECMAScript):
-//   - cắt khoảng trắng JS hai đầu; chuỗi rỗng ra 0;
+//   - cắt khoảng trắng JS hai đầu (StrWhiteSpaceChar = WhiteSpace +
+//     LineTerminator, đúng tập KhoangTrangJS: probe p-js-unicode.mjs kiểm
+//     Number(x + '5' + x) === 5 với mọi code point x); chuỗi rỗng ra 0;
 //   - "0x", "0o", "0b" (hoa hay thường, KHÔNG dấu, không '_') theo cơ số 16,
 //     8, 2, làm tròn đúng khi vượt 2^53;
 //   - thập phân [+-](Infinity | d+[.d*][e[+-]d+] | .d+[e[+-]d+]); "010" là 10,
@@ -31,7 +21,7 @@ func laKhoangTrangJS(r rune) bool {
 // strconv.ParseFloat không dùng thẳng được: nó nhận "1_000", "inf", "0x1p2"
 // và từ chối "0x10", "", " 5". Nên văn phạm được kiểm tay trước.
 func ToNumber(s string) float64 {
-	s = strings.TrimFunc(s, laKhoangTrangJS)
+	s = TrimJS(s)
 	if s == "" {
 		return 0
 	}

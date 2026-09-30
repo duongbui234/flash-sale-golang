@@ -1,0 +1,121 @@
+{
+  "path": "/api/v1/search/suggest?q=s%E1%BA%A3n",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "bool": {
+          "must": {
+            "match": {
+              "name.autocomplete": {
+                "query": "sản",
+                "operator": "and"
+              }
+            }
+          },
+          "filter": [
+            {
+              "term": {
+                "isDeleted": false
+              }
+            },
+            {
+              "term": {
+                "status": "ACTIVE"
+              }
+            }
+          ]
+        }
+      },
+      "size": 5,
+      "_source": [
+        "productId",
+        "name",
+        "slug",
+        "thumbnailUrl",
+        "minPrice"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 5,
+          "relation": "eq"
+        },
+        "max_score": 11.704846,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "5b1b0000-0000-7000-8000-000000000205",
+            "_score": 11.704846,
+            "_source": {
+              "productId": "5b1b0000-0000-7000-8000-000000000205",
+              "name": "Seed 1b sản phẩm đủ biến thể",
+              "minPrice": 120000.5,
+              "thumbnailUrl": "",
+              "slug": "seed-1b-san-pham-du-bien-the-000000000205"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "5b1b0000-0000-7000-8000-000000000203",
+            "_score": 11.704846,
+            "_source": {
+              "productId": "5b1b0000-0000-7000-8000-000000000203",
+              "name": "Seed 1b sản phẩm không ảnh",
+              "minPrice": 150000,
+              "thumbnailUrl": "",
+              "slug": "seed-1b-san-pham-khong-anh-000000000203"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "5b1b0000-0000-7000-8000-000000000207",
+            "_score": 11.117717,
+            "_source": {
+              "productId": "5b1b0000-0000-7000-8000-000000000207",
+              "name": "Seed 1b sản phẩm đã xoá còn view",
+              "minPrice": 0,
+              "thumbnailUrl": "",
+              "slug": "seed-1b-san-pham-da-xoa-con-view-000000000207"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "5b1b0000-0000-7000-8000-000000000206",
+            "_score": 10.845697,
+            "_source": {
+              "productId": "5b1b0000-0000-7000-8000-000000000206",
+              "name": "Seed 1b sản phẩm không danh mục",
+              "minPrice": 60000,
+              "thumbnailUrl": "",
+              "slug": "seed-1b-san-pham-khong-danh-muc-000000000206"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "5b1b0000-0000-7000-8000-000000000204",
+            "_score": 10.845697,
+            "_source": {
+              "productId": "5b1b0000-0000-7000-8000-000000000204",
+              "name": "Seed 1b sản phẩm ảnh trùng thứ tự",
+              "minPrice": 0,
+              "thumbnailUrl": "https://picsum.photos/seed/5b1b-2041/600/600",
+              "slug": "seed-1b-san-pham-anh-trung-thu-tu-000000000204"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

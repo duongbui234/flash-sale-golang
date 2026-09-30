@@ -181,6 +181,17 @@ func TestDiffer_GoError_GoStatusBang0(t *testing.T) {
 	}
 }
 
+// TestDiffer_Skip429KhongMirror_GoStatusBang0 (S42): Nest trả 429 thì proxy
+// không mirror và gọi Compare với goResp nil. Luật 2 của §6.2 vẫn phân loại
+// skip_429; goStatus là 0 (không có response Go), diffs là [] chứ không null.
+func TestDiffer_Skip429KhongMirror_GoStatusBang0(t *testing.T) {
+	r := soCap(t, nil, &Captured{Status: 429, Header: http.Header{}, Body: []byte(`{"msg":"chậm lại"}`)}, nil)
+	if r.Outcome != OutcomeSkip429 || r.NestStatus != 429 || r.GoStatus != 0 || r.Diffs == nil || len(r.Diffs) != 0 {
+		t.Errorf("outcome=%q nestStatus=%d goStatus=%d diffs=%#v, muốn skip_429, 429, 0, []",
+			r.Outcome, r.NestStatus, r.GoStatus, r.Diffs)
+	}
+}
+
 // TestDiffer_BoQuaSample_DongDayDu (spec §12.B): request mà trường sample
 // không chọn vẫn có đúng MỘT dòng kết quả, để report đếm được bao nhiêu request
 // đã bỏ qua. Dòng có outcome skip_sample, nestStatus và goStatus 0 (proxy không

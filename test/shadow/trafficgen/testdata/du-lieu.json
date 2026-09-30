@@ -45,6 +45,16 @@
       "019ea7e7-6ea9-7726-a826-8b321fe6fb20"
     ]
   },
+  "search": {
+    "prefixes": [
+      "awe",
+      "un",
+      "orie",
+      "rec",
+      "ge",
+      "elec"
+    ]
+  },
   "seed": {
     "categories": [
       "5b1b0000-0000-7000-8000-000000000401",

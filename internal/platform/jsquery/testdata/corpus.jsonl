@@ -2880,3 +2880,1699 @@
 {"loai":"check","ten":"isUUIDAll","vao":"s:reviews","dat":false}
 {"loai":"check","ten":"isUUIDAll","vao":"s:000000000000000000000000000000000000","dat":false}
 {"loai":"check","ten":"isUUIDAll","vao":"s:FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF","dat":true}
+{"loai":"suggest","ten":"vang-q","vao":"","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"q-rong","vao":"q=","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"q-lap","vao":"q=ab&q=cd","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"q-lap-rong","vao":"q=ab&q=","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"q-rong-lap","vao":"q=&q=ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"cong-ma-hoa","vao":"q=a%2Bb","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"cham-than","vao":"q=ab!","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"nul","vao":"q=ab%00","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"ff-trong-query","vao":"q=ab%FF","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"phan-tram-hong","vao":"q=%ZZab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"fe0f","vao":"q=ab%EF%B8%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"nfd-viet","vao":"q=die%CC%82%CC%A3n","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"u180e","vao":"q=%E1%A0%8Eab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"u200b","vao":"q=%E2%80%8Bab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"u0085","vao":"q=%C2%85ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"mot-ky-tu","vao":"q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","ten":"d-gach","vao":"q=%C4%91","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","ten":"mot-ngoai-bmp","vao":"q=%F0%9D%90%80","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","ten":"mot-cach","vao":"q=%20","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","ten":"51-a","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","ten":"51-ngoai-bmp","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","ten":"50-a-cham-than","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","ten":"limit-thua","vao":"q=ab&limit=5","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","ten":"limit-khong-q","vao":"limit=5","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","ten":"q-ngoac","vao":"q%5B%5D=ab","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","ten":"q-hoa","vao":"Q=ab","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","ten":"zzz-truoc-q-sai","vao":"zzz=1&q=a","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","ten":"26-ngoai-bmp","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":200,"dto":{"q":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀"}}
+{"loai":"suggest","ten":"25-ngoai-bmp","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":200,"dto":{"q":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀"}}
+{"loai":"suggest","ten":"50-a","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":200,"dto":{"q":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"loai":"suggest","ten":"a-49-ngoai-bmp","vao":"q=a%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":200,"dto":{"q":"s:a𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀"}}
+{"loai":"suggest","ten":"a-50-ngoai-bmp","vao":"q=a%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","ten":"prototype","vao":"prototype=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","ten":"constructor","vao":"constructor=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","ten":"cong-la-cach","vao":"q=a+b","status":200,"dto":{"q":"s:a b"}}
+{"loai":"suggest","ten":"and-thua","vao":"&q=ab&","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","ten":"thang","vao":"q=ab#&zzz=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","ten":"hai-cach","vao":"q=%20%20","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","ten":"tab-lf","vao":"q=%09%0A","status":200,"dto":{"q":"s:\t\n"}}
+{"loai":"suggest","ten":"cach-bao-quanh","vao":"q=%20%20handcrafted%20%20","status":200,"dto":{"q":"s:  handcrafted  "}}
+{"loai":"suggest","ten":"nbsp-2","vao":"q=%C2%A0%C2%A0","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","ten":"vt","vao":"q=%0Bab","status":200,"dto":{"q":"s:\u000bab"}}
+{"loai":"suggest","ten":"em-space","vao":"q=%E2%80%83x","status":200,"dto":{"q":"s: x"}}
+{"loai":"suggest","ten":"u3000","vao":"q=%E3%80%80ab","status":200,"dto":{"q":"s:　ab"}}
+{"loai":"suggest","ten":"bom","vao":"q=%EF%BB%BFab","status":200,"dto":{"q":"s:﻿ab"}}
+{"loai":"suggest","ten":"u2028","vao":"q=%E2%80%A8ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","ten":"u2029","vao":"q=%E2%80%A9ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","ten":"garay","vao":"q=%F0%90%B5%90%F0%90%B5%91","status":200,"dto":{"q":"s:𐵐𐵑"}}
+{"loai":"suggest","ten":"garay-10d40","vao":"q=%F0%90%B5%80%F0%90%B5%81","status":200,"dto":{"q":"s:𐵀𐵁"}}
+{"loai":"suggest","ten":"garay-10d65","vao":"q=a%F0%90%B5%A5","status":200,"dto":{"q":"s:a𐵥"}}
+{"loai":"suggest","ten":"cjk-ext-j","vao":"q=%F0%B2%8E%B0%F0%B2%8E%B1","status":200,"dto":{"q":"s:𲎰𲎱"}}
+{"loai":"suggest","ten":"sigma","vao":"q=%CE%A3%CE%91%CE%A3","status":200,"dto":{"q":"s:ΣΑΣ"}}
+{"loai":"suggest","ten":"lm-sigma","vao":"q=%CA%B0%CE%A3","status":200,"dto":{"q":"s:ʰΣ"}}
+{"loai":"suggest","ten":"viet-nfc","vao":"q=s%E1%BA%A3n%20ph%E1%BA%A9m","status":200,"dto":{"q":"s:sản phẩm"}}
+{"loai":"suggest","ten":"i-cham-tren","vao":"q=%C4%B0stanbul","status":200,"dto":{"q":"s:İstanbul"}}
+{"loai":"suggest","vao":"q=","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=&q=","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"q=a&q=a","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&q=ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=AB","status":200,"dto":{"q":"s:AB"}}
+{"loai":"suggest","vao":"q=AB&q=AB","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=abc","status":200,"dto":{"q":"s:abc"}}
+{"loai":"suggest","vao":"q=abc&q=abc","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a-b","status":200,"dto":{"q":"s:a-b"}}
+{"loai":"suggest","vao":"q=a-b&q=a-b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a_b","status":200,"dto":{"q":"s:a_b"}}
+{"loai":"suggest","vao":"q=a_b&q=a_b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a.b","status":200,"dto":{"q":"s:a.b"}}
+{"loai":"suggest","vao":"q=a.b&q=a.b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a,b","status":200,"dto":{"q":"s:a,b"}}
+{"loai":"suggest","vao":"q=a,b&q=a,b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=-","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"q=-&q=-","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=--","status":200,"dto":{"q":"s:--"}}
+{"loai":"suggest","vao":"q=--&q=--","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=_.","status":200,"dto":{"q":"s:_."}}
+{"loai":"suggest","vao":"q=_.&q=_.","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=,,","status":200,"dto":{"q":"s:,,"}}
+{"loai":"suggest","vao":"q=,,&q=,,","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a!b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a!b&q=a!b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%40b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%40b&q=a%40b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%2Fb","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%2Fb&q=a%2Fb","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a'b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a'b&q=a'b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%22b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%22b&q=a%22b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%3Cb%3E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%3Cb%3E&q=a%3Cb%3E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=12","status":200,"dto":{"q":"s:12"}}
+{"loai":"suggest","vao":"q=12&q=12","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=1","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"q=1&q=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=1.5","status":200,"dto":{"q":"s:1.5"}}
+{"loai":"suggest","vao":"q=1.5&q=1.5","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%25b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%25b&q=a%25b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%25","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%25&q=%25","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%&q=%","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%zz","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%zz&q=%zz","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%ZZ","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%ZZ&q=a%ZZ","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=+","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"q=+&q=+","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=++","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=++&q=++","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a+b","status":200,"dto":{"q":"s:a b"}}
+{"loai":"suggest","vao":"q=a+b&q=a+b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%2Bb","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%2Bb&q=a%2Bb","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%00","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%00&q=%00","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%00","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%00&q=ab%00","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%FF%FF","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%FF%FF&q=%FF%FF","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E0%A4","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E0%A4&q=ab%E0%A4","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%23b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%23b&q=a%23b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%09ab","status":200,"dto":{"q":"s:\tab"}}
+{"loai":"suggest","vao":"q=%09ab&q=%09ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%09%09","status":200,"dto":{"q":"s:\t\t"}}
+{"loai":"suggest","vao":"q=%09%09&q=%09%09","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0Aab","status":200,"dto":{"q":"s:\nab"}}
+{"loai":"suggest","vao":"q=%0Aab&q=%0Aab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0A%0A","status":200,"dto":{"q":"s:\n\n"}}
+{"loai":"suggest","vao":"q=%0A%0A&q=%0A%0A","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0Bab","status":200,"dto":{"q":"s:\u000bab"}}
+{"loai":"suggest","vao":"q=%0Bab&q=%0Bab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0B%0B","status":200,"dto":{"q":"s:\u000b\u000b"}}
+{"loai":"suggest","vao":"q=%0B%0B&q=%0B%0B","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0Cab","status":200,"dto":{"q":"s:\fab"}}
+{"loai":"suggest","vao":"q=%0Cab&q=%0Cab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0C%0C","status":200,"dto":{"q":"s:\f\f"}}
+{"loai":"suggest","vao":"q=%0C%0C&q=%0C%0C","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0Dab","status":200,"dto":{"q":"s:\rab"}}
+{"loai":"suggest","vao":"q=%0Dab&q=%0Dab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0D%0D","status":200,"dto":{"q":"s:\r\r"}}
+{"loai":"suggest","vao":"q=%0D%0D&q=%0D%0D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%20ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%20ab&q=%20ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%20%20","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%20%20&q=%20%20","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%C2%A0ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%C2%A0ab&q=%C2%A0ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%C2%A0%C2%A0","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%C2%A0%C2%A0&q=%C2%A0%C2%A0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E1%9A%80ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E1%9A%80ab&q=%E1%9A%80ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E1%9A%80%E1%9A%80","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E1%9A%80%E1%9A%80&q=%E1%9A%80%E1%9A%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%80ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%80ab&q=%E2%80%80ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%80%E2%80%80","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%80%E2%80%80&q=%E2%80%80%E2%80%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%81ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%81ab&q=%E2%80%81ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%81%E2%80%81","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%81%E2%80%81&q=%E2%80%81%E2%80%81","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%82ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%82ab&q=%E2%80%82ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%82%E2%80%82","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%82%E2%80%82&q=%E2%80%82%E2%80%82","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%83ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%83ab&q=%E2%80%83ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%83%E2%80%83","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%83%E2%80%83&q=%E2%80%83%E2%80%83","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%84ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%84ab&q=%E2%80%84ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%84%E2%80%84","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%84%E2%80%84&q=%E2%80%84%E2%80%84","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%85ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%85ab&q=%E2%80%85ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%85%E2%80%85","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%85%E2%80%85&q=%E2%80%85%E2%80%85","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%86ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%86ab&q=%E2%80%86ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%86%E2%80%86","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%86%E2%80%86&q=%E2%80%86%E2%80%86","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%87ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%87ab&q=%E2%80%87ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%87%E2%80%87","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%87%E2%80%87&q=%E2%80%87%E2%80%87","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%88ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%88ab&q=%E2%80%88ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%88%E2%80%88","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%88%E2%80%88&q=%E2%80%88%E2%80%88","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%89ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%89ab&q=%E2%80%89ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%89%E2%80%89","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%89%E2%80%89&q=%E2%80%89%E2%80%89","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Aab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%8Aab&q=%E2%80%8Aab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8A%E2%80%8A","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%8A%E2%80%8A&q=%E2%80%8A%E2%80%8A","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%A8ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%A8ab&q=%E2%80%A8ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%A8%E2%80%A8","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%A8%E2%80%A8&q=%E2%80%A8%E2%80%A8","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%A9ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%A9ab&q=%E2%80%A9ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%A9%E2%80%A9","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%A9%E2%80%A9&q=%E2%80%A9%E2%80%A9","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%AFab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%AFab&q=%E2%80%AFab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%AF%E2%80%AF","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%80%AF%E2%80%AF&q=%E2%80%AF%E2%80%AF","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%81%9Fab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%81%9Fab&q=%E2%81%9Fab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%81%9F%E2%81%9F","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%E2%81%9F%E2%81%9F&q=%E2%81%9F%E2%81%9F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E3%80%80ab","status":200,"dto":{"q":"s:　ab"}}
+{"loai":"suggest","vao":"q=%E3%80%80ab&q=%E3%80%80ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E3%80%80%E3%80%80","status":200,"dto":{"q":"s:　　"}}
+{"loai":"suggest","vao":"q=%E3%80%80%E3%80%80&q=%E3%80%80%E3%80%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%EF%BB%BFab","status":200,"dto":{"q":"s:﻿ab"}}
+{"loai":"suggest","vao":"q=%EF%BB%BFab&q=%EF%BB%BFab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%EF%BB%BF%EF%BB%BF","status":200,"dto":{"q":"s:﻿﻿"}}
+{"loai":"suggest","vao":"q=%EF%BB%BF%EF%BB%BF&q=%EF%BB%BF%EF%BB%BF","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%C2%85ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%C2%85ab&q=%C2%85ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%C2%85","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%C2%85&q=ab%C2%85","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E1%A0%8Eab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E1%A0%8Eab&q=%E1%A0%8Eab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E1%A0%8E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E1%A0%8E&q=ab%E1%A0%8E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Bab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Bab&q=%E2%80%8Bab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%80%8B","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%80%8B&q=ab%E2%80%8B","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Cab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Cab&q=%E2%80%8Cab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%80%8C","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%80%8C&q=ab%E2%80%8C","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Dab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Dab&q=%E2%80%8Dab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%80%8D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%80%8D&q=ab%E2%80%8D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%81%A0ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%81%A0ab&q=%E2%81%A0ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%81%A0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%81%A0&q=ab%E2%81%A0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%C2%ADab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%C2%ADab&q=%C2%ADab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%C2%AD","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%C2%AD&q=ab%C2%AD","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%1Cab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%1Cab&q=%1Cab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%1C","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%1C&q=ab%1C","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E0%A2%8F%E0%A2%8F","status":200,"dto":{"q":"s:࢏࢏"}}
+{"loai":"suggest","vao":"q=%E0%A2%8F%E0%A2%8F&q=%E0%A2%8F%E0%A2%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E1%B2%89%E1%B2%89","status":200,"dto":{"q":"s:ᲉᲉ"}}
+{"loai":"suggest","vao":"q=%E1%B2%89%E1%B2%89&q=%E1%B2%89%E1%B2%89","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E1%B2%8A%E1%B2%8A","status":200,"dto":{"q":"s:ᲊᲊ"}}
+{"loai":"suggest","vao":"q=%E1%B2%8A%E1%B2%8A&q=%E1%B2%8A%E1%B2%8A","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%EA%9F%8B%EA%9F%8B","status":200,"dto":{"q":"s:ꟋꟋ"}}
+{"loai":"suggest","vao":"q=%EA%9F%8B%EA%9F%8B&q=%EA%9F%8B%EA%9F%8B","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%EA%9F%8F%EA%9F%8F","status":200,"dto":{"q":"s:꟏꟏"}}
+{"loai":"suggest","vao":"q=%EA%9F%8F%EA%9F%8F&q=%EA%9F%8F%EA%9F%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%90%97%80%F0%90%97%80","status":200,"dto":{"q":"s:𐗀𐗀"}}
+{"loai":"suggest","vao":"q=%F0%90%97%80%F0%90%97%80&q=%F0%90%97%80%F0%90%97%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%90%97%B3%F0%90%97%B3","status":200,"dto":{"q":"s:𐗳𐗳"}}
+{"loai":"suggest","vao":"q=%F0%90%97%B3%F0%90%97%B3&q=%F0%90%97%B3%F0%90%97%B3","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%90%B5%80%F0%90%B5%80","status":200,"dto":{"q":"s:𐵀𐵀"}}
+{"loai":"suggest","vao":"q=%F0%90%B5%80%F0%90%B5%80&q=%F0%90%B5%80%F0%90%B5%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%90%B5%A5%F0%90%B5%A5","status":200,"dto":{"q":"s:𐵥𐵥"}}
+{"loai":"suggest","vao":"q=%F0%90%B5%A5%F0%90%B5%A5&q=%F0%90%B5%A5%F0%90%B5%A5","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%90%B5%B0%F0%90%B5%B0","status":200,"dto":{"q":"s:𐵰𐵰"}}
+{"loai":"suggest","vao":"q=%F0%90%B5%B0%F0%90%B5%B0&q=%F0%90%B5%B0%F0%90%B5%B0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%93%91%A0%F0%93%91%A0","status":200,"dto":{"q":"s:𓑠𓑠"}}
+{"loai":"suggest","vao":"q=%F0%93%91%A0%F0%93%91%A0&q=%F0%93%91%A0%F0%93%91%A0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%94%8F%BA%F0%94%8F%BA","status":200,"dto":{"q":"s:𔏺𔏺"}}
+{"loai":"suggest","vao":"q=%F0%94%8F%BA%F0%94%8F%BA&q=%F0%94%8F%BA%F0%94%8F%BA","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%B2%8E%B0%F0%B2%8E%B0","status":200,"dto":{"q":"s:𲎰𲎰"}}
+{"loai":"suggest","vao":"q=%F0%B2%8E%B0%F0%B2%8E%B0&q=%F0%B2%8E%B0%F0%B2%8E%B0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%AE%AF%B0%F0%AE%AF%B0","status":200,"dto":{"q":"s:𮯰𮯰"}}
+{"loai":"suggest","vao":"q=%F0%AE%AF%B0%F0%AE%AF%B0&q=%F0%AE%AF%B0%F0%AE%AF%B0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%B1%8D%90%F0%B1%8D%90","status":200,"dto":{"q":"s:𱍐𱍐"}}
+{"loai":"suggest","vao":"q=%F0%B1%8D%90%F0%B1%8D%90&q=%F0%B1%8D%90%F0%B1%8D%90","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%CC%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%CC%80&q=a%CC%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%CC%81","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%CC%81&q=a%CC%81","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%E0%A4%83","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%E0%A4%83&q=a%E0%A4%83","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%E2%83%9D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%E2%83%9D&q=a%E2%83%9D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%D9%A0","status":200,"dto":{"q":"s:a٠"}}
+{"loai":"suggest","vao":"q=a%D9%A0&q=a%D9%A0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%E2%85%A0","status":200,"dto":{"q":"s:aⅠ"}}
+{"loai":"suggest","vao":"q=a%E2%85%A0&q=a%E2%85%A0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%C2%BD","status":200,"dto":{"q":"s:a½"}}
+{"loai":"suggest","vao":"q=a%C2%BD&q=a%C2%BD","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%C2%B2","status":200,"dto":{"q":"s:a²"}}
+{"loai":"suggest","vao":"q=a%C2%B2&q=a%C2%B2","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%CA%B0","status":200,"dto":{"q":"s:aʰ"}}
+{"loai":"suggest","vao":"q=a%CA%B0&q=a%CA%B0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%E4%B8%80","status":200,"dto":{"q":"s:a一"}}
+{"loai":"suggest","vao":"q=a%E4%B8%80&q=a%E4%B8%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%C7%85","status":200,"dto":{"q":"s:aǅ"}}
+{"loai":"suggest","vao":"q=a%C7%85&q=a%C7%85","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%F0%9F%98%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%F0%9F%98%80&q=a%F0%9F%98%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EF%BF%BD","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EF%BF%BD&q=a%EF%BF%BD","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EE%80%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EE%80%80&q=a%EE%80%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%CD%B8","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%CD%B8&q=a%CD%B8","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EF%B8%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EF%B8%8F&q=a%EF%B8%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EF%B8%8E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EF%B8%8E&q=a%EF%B8%8E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%F0%90%B5%A6","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%F0%90%B5%A6&q=a%F0%90%B5%A6","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":200,"dto":{"q":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":200,"dto":{"q":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80","status":200,"dto":{"q":"s:𝐀𝐀"}}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80&q=%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":200,"dto":{"q":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀"}}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80&q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80&q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":200,"dto":{"q":"s:a a a a a a a a a a a a a a a a a a a a a a a a a "}}
+{"loai":"suggest","vao":"q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20&q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","vao":"q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20&q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20","status":200,"dto":{"q":"s:                                                  "}}
+{"loai":"suggest","vao":"q=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20&q=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","vao":"q=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20&q=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F&q=a%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"zzz=1","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"zzz=1&q=ab","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=ab&zzz=1","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"zzz=1&q=a","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"aaa=1","status":400,"msg0":"property aaa should not exist"}
+{"loai":"suggest","vao":"aaa=1&q=ab","status":400,"msg0":"property aaa should not exist"}
+{"loai":"suggest","vao":"q=ab&aaa=1","status":400,"msg0":"property aaa should not exist"}
+{"loai":"suggest","vao":"aaa=1&q=a","status":400,"msg0":"property aaa should not exist"}
+{"loai":"suggest","vao":"page=1","status":400,"msg0":"property page should not exist"}
+{"loai":"suggest","vao":"page=1&q=ab","status":400,"msg0":"property page should not exist"}
+{"loai":"suggest","vao":"q=ab&page=1","status":400,"msg0":"property page should not exist"}
+{"loai":"suggest","vao":"page=1&q=a","status":400,"msg0":"property page should not exist"}
+{"loai":"suggest","vao":"3=1","status":400,"msg0":"property 3 should not exist"}
+{"loai":"suggest","vao":"3=1&q=ab","status":400,"msg0":"property 3 should not exist"}
+{"loai":"suggest","vao":"q=ab&3=1","status":400,"msg0":"property 3 should not exist"}
+{"loai":"suggest","vao":"3=1&q=a","status":400,"msg0":"property 3 should not exist"}
+{"loai":"suggest","vao":"7=1","status":400,"msg0":"property 7 should not exist"}
+{"loai":"suggest","vao":"7=1&q=ab","status":400,"msg0":"property 7 should not exist"}
+{"loai":"suggest","vao":"q=ab&7=1","status":400,"msg0":"property 7 should not exist"}
+{"loai":"suggest","vao":"7=1&q=a","status":400,"msg0":"property 7 should not exist"}
+{"loai":"suggest","vao":"10=1","status":400,"msg0":"property 10 should not exist"}
+{"loai":"suggest","vao":"10=1&q=ab","status":400,"msg0":"property 10 should not exist"}
+{"loai":"suggest","vao":"q=ab&10=1","status":400,"msg0":"property 10 should not exist"}
+{"loai":"suggest","vao":"10=1&q=a","status":400,"msg0":"property 10 should not exist"}
+{"loai":"suggest","vao":"07=1","status":400,"msg0":"property 07 should not exist"}
+{"loai":"suggest","vao":"07=1&q=ab","status":400,"msg0":"property 07 should not exist"}
+{"loai":"suggest","vao":"q=ab&07=1","status":400,"msg0":"property 07 should not exist"}
+{"loai":"suggest","vao":"07=1&q=a","status":400,"msg0":"property 07 should not exist"}
+{"loai":"suggest","vao":"-1=1","status":400,"msg0":"property -1 should not exist"}
+{"loai":"suggest","vao":"-1=1&q=ab","status":400,"msg0":"property -1 should not exist"}
+{"loai":"suggest","vao":"q=ab&-1=1","status":400,"msg0":"property -1 should not exist"}
+{"loai":"suggest","vao":"-1=1&q=a","status":400,"msg0":"property -1 should not exist"}
+{"loai":"suggest","vao":"4294967294=1","status":400,"msg0":"property 4294967294 should not exist"}
+{"loai":"suggest","vao":"4294967294=1&q=ab","status":400,"msg0":"property 4294967294 should not exist"}
+{"loai":"suggest","vao":"q=ab&4294967294=1","status":400,"msg0":"property 4294967294 should not exist"}
+{"loai":"suggest","vao":"4294967294=1&q=a","status":400,"msg0":"property 4294967294 should not exist"}
+{"loai":"suggest","vao":"4294967295=1","status":400,"msg0":"property 4294967295 should not exist"}
+{"loai":"suggest","vao":"4294967295=1&q=ab","status":400,"msg0":"property 4294967295 should not exist"}
+{"loai":"suggest","vao":"q=ab&4294967295=1","status":400,"msg0":"property 4294967295 should not exist"}
+{"loai":"suggest","vao":"4294967295=1&q=a","status":400,"msg0":"property 4294967295 should not exist"}
+{"loai":"suggest","vao":"1.5=1","status":400,"msg0":"property 1.5 should not exist"}
+{"loai":"suggest","vao":"1.5=1&q=ab","status":400,"msg0":"property 1.5 should not exist"}
+{"loai":"suggest","vao":"q=ab&1.5=1","status":400,"msg0":"property 1.5 should not exist"}
+{"loai":"suggest","vao":"1.5=1&q=a","status":400,"msg0":"property 1.5 should not exist"}
+{"loai":"suggest","vao":"=1","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"=1&q=ab","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=ab&=1","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"=1&q=a","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"a[b]=1","status":400,"msg0":"property a[b] should not exist"}
+{"loai":"suggest","vao":"a[b]=1&q=ab","status":400,"msg0":"property a[b] should not exist"}
+{"loai":"suggest","vao":"q=ab&a[b]=1","status":400,"msg0":"property a[b] should not exist"}
+{"loai":"suggest","vao":"a[b]=1&q=a","status":400,"msg0":"property a[b] should not exist"}
+{"loai":"suggest","vao":"limit[]=1","status":400,"msg0":"property limit[] should not exist"}
+{"loai":"suggest","vao":"limit[]=1&q=ab","status":400,"msg0":"property limit[] should not exist"}
+{"loai":"suggest","vao":"q=ab&limit[]=1","status":400,"msg0":"property limit[] should not exist"}
+{"loai":"suggest","vao":"limit[]=1&q=a","status":400,"msg0":"property limit[] should not exist"}
+{"loai":"suggest","vao":"x;y=1","status":400,"msg0":"property x;y should not exist"}
+{"loai":"suggest","vao":"x;y=1&q=ab","status":400,"msg0":"property x;y should not exist"}
+{"loai":"suggest","vao":"q=ab&x;y=1","status":400,"msg0":"property x;y should not exist"}
+{"loai":"suggest","vao":"x;y=1&q=a","status":400,"msg0":"property x;y should not exist"}
+{"loai":"suggest","vao":"a%zz=1","status":400,"msg0":"property a%zz should not exist"}
+{"loai":"suggest","vao":"a%zz=1&q=ab","status":400,"msg0":"property a%zz should not exist"}
+{"loai":"suggest","vao":"q=ab&a%zz=1","status":400,"msg0":"property a%zz should not exist"}
+{"loai":"suggest","vao":"a%zz=1&q=a","status":400,"msg0":"property a%zz should not exist"}
+{"loai":"suggest","vao":"%41=1","status":400,"msg0":"property A should not exist"}
+{"loai":"suggest","vao":"%41=1&q=ab","status":400,"msg0":"property A should not exist"}
+{"loai":"suggest","vao":"q=ab&%41=1","status":400,"msg0":"property A should not exist"}
+{"loai":"suggest","vao":"%41=1&q=a","status":400,"msg0":"property A should not exist"}
+{"loai":"suggest","vao":"a+b=1","status":400,"msg0":"property a b should not exist"}
+{"loai":"suggest","vao":"a+b=1&q=ab","status":400,"msg0":"property a b should not exist"}
+{"loai":"suggest","vao":"q=ab&a+b=1","status":400,"msg0":"property a b should not exist"}
+{"loai":"suggest","vao":"a+b=1&q=a","status":400,"msg0":"property a b should not exist"}
+{"loai":"suggest","vao":"%E0%A4=1","status":400,"msg0":"property � should not exist"}
+{"loai":"suggest","vao":"%E0%A4=1&q=ab","status":400,"msg0":"property � should not exist"}
+{"loai":"suggest","vao":"q=ab&%E0%A4=1","status":400,"msg0":"property � should not exist"}
+{"loai":"suggest","vao":"%E0%A4=1&q=a","status":400,"msg0":"property � should not exist"}
+{"loai":"suggest","vao":"%FF%FF=1","status":400,"msg0":"property �� should not exist"}
+{"loai":"suggest","vao":"%FF%FF=1&q=ab","status":400,"msg0":"property �� should not exist"}
+{"loai":"suggest","vao":"q=ab&%FF%FF=1","status":400,"msg0":"property �� should not exist"}
+{"loai":"suggest","vao":"%FF%FF=1&q=a","status":400,"msg0":"property �� should not exist"}
+{"loai":"suggest","vao":"__proto__=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"__proto__=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&__proto__=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"__proto__=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"constructor=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"constructor=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&constructor=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"constructor=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"prototype=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"prototype=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&prototype=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"prototype=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"toString=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"toString=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&toString=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"toString=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"valueOf=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"valueOf=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&valueOf=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"valueOf=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"hasOwnProperty=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"hasOwnProperty=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&hasOwnProperty=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"hasOwnProperty=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"isPrototypeOf=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"isPrototypeOf=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&isPrototypeOf=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"isPrototypeOf=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"propertyIsEnumerable=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"propertyIsEnumerable=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&propertyIsEnumerable=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"propertyIsEnumerable=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"toLocaleString=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"toLocaleString=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&toLocaleString=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"toLocaleString=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"__defineGetter__=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"__defineGetter__=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&__defineGetter__=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"__defineGetter__=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"__defineSetter__=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"__defineSetter__=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&__defineSetter__=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"__defineSetter__=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"__lookupGetter__=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"__lookupGetter__=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&__lookupGetter__=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"__lookupGetter__=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"__lookupSetter__=1","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"__lookupSetter__=1&q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=ab&__lookupSetter__=1","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"__lookupSetter__=1&q=a","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"tostring=1","status":400,"msg0":"property tostring should not exist"}
+{"loai":"suggest","vao":"tostring=1&q=ab","status":400,"msg0":"property tostring should not exist"}
+{"loai":"suggest","vao":"q=ab&tostring=1","status":400,"msg0":"property tostring should not exist"}
+{"loai":"suggest","vao":"tostring=1&q=a","status":400,"msg0":"property tostring should not exist"}
+{"loai":"suggest","vao":"Limit=1","status":400,"msg0":"property Limit should not exist"}
+{"loai":"suggest","vao":"Limit=1&q=ab","status":400,"msg0":"property Limit should not exist"}
+{"loai":"suggest","vao":"q=ab&Limit=1","status":400,"msg0":"property Limit should not exist"}
+{"loai":"suggest","vao":"Limit=1&q=a","status":400,"msg0":"property Limit should not exist"}
+{"loai":"suggest","vao":"LIMIT=1","status":400,"msg0":"property LIMIT should not exist"}
+{"loai":"suggest","vao":"LIMIT=1&q=ab","status":400,"msg0":"property LIMIT should not exist"}
+{"loai":"suggest","vao":"q=ab&LIMIT=1","status":400,"msg0":"property LIMIT should not exist"}
+{"loai":"suggest","vao":"LIMIT=1&q=a","status":400,"msg0":"property LIMIT should not exist"}
+{"loai":"suggest","vao":"%6Cimit=1","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"%6Cimit=1&q=ab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=ab&%6Cimit=1","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"%6Cimit=1&q=a","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"so%72t=1","status":400,"msg0":"property sort should not exist"}
+{"loai":"suggest","vao":"so%72t=1&q=ab","status":400,"msg0":"property sort should not exist"}
+{"loai":"suggest","vao":"q=ab&so%72t=1","status":400,"msg0":"property sort should not exist"}
+{"loai":"suggest","vao":"so%72t=1&q=a","status":400,"msg0":"property sort should not exist"}
+{"loai":"suggest","vao":"rating%20=1","status":400,"msg0":"property rating  should not exist"}
+{"loai":"suggest","vao":"rating%20=1&q=ab","status":400,"msg0":"property rating  should not exist"}
+{"loai":"suggest","vao":"q=ab&rating%20=1","status":400,"msg0":"property rating  should not exist"}
+{"loai":"suggest","vao":"rating%20=1&q=a","status":400,"msg0":"property rating  should not exist"}
+{"loai":"suggest","vao":"%20limit=1","status":400,"msg0":"property  limit should not exist"}
+{"loai":"suggest","vao":"%20limit=1&q=ab","status":400,"msg0":"property  limit should not exist"}
+{"loai":"suggest","vao":"q=ab&%20limit=1","status":400,"msg0":"property  limit should not exist"}
+{"loai":"suggest","vao":"%20limit=1&q=a","status":400,"msg0":"property  limit should not exist"}
+{"loai":"suggest","vao":"a%00b=1","status":400,"msg0":"property a\u0000b should not exist"}
+{"loai":"suggest","vao":"a%00b=1&q=ab","status":400,"msg0":"property a\u0000b should not exist"}
+{"loai":"suggest","vao":"q=ab&a%00b=1","status":400,"msg0":"property a\u0000b should not exist"}
+{"loai":"suggest","vao":"a%00b=1&q=a","status":400,"msg0":"property a\u0000b should not exist"}
+{"loai":"suggest","vao":"?x=1","status":400,"msg0":"property ?x should not exist"}
+{"loai":"suggest","vao":"?x=1&q=ab","status":400,"msg0":"property ?x should not exist"}
+{"loai":"suggest","vao":"q=ab&?x=1","status":400,"msg0":"property ?x should not exist"}
+{"loai":"suggest","vao":"?x=1&q=a","status":400,"msg0":"property ?x should not exist"}
+{"loai":"suggest","vao":"length=1","status":400,"msg0":"property length should not exist"}
+{"loai":"suggest","vao":"length=1&q=ab","status":400,"msg0":"property length should not exist"}
+{"loai":"suggest","vao":"q=ab&length=1","status":400,"msg0":"property length should not exist"}
+{"loai":"suggest","vao":"length=1&q=a","status":400,"msg0":"property length should not exist"}
+{"loai":"suggest","vao":"name=1","status":400,"msg0":"property name should not exist"}
+{"loai":"suggest","vao":"name=1&q=ab","status":400,"msg0":"property name should not exist"}
+{"loai":"suggest","vao":"q=ab&name=1","status":400,"msg0":"property name should not exist"}
+{"loai":"suggest","vao":"name=1&q=a","status":400,"msg0":"property name should not exist"}
+{"loai":"suggest","vao":"then=1","status":400,"msg0":"property then should not exist"}
+{"loai":"suggest","vao":"then=1&q=ab","status":400,"msg0":"property then should not exist"}
+{"loai":"suggest","vao":"q=ab&then=1","status":400,"msg0":"property then should not exist"}
+{"loai":"suggest","vao":"then=1&q=a","status":400,"msg0":"property then should not exist"}
+{"loai":"suggest","vao":"hasmedia=1","status":400,"msg0":"property hasmedia should not exist"}
+{"loai":"suggest","vao":"hasmedia=1&q=ab","status":400,"msg0":"property hasmedia should not exist"}
+{"loai":"suggest","vao":"q=ab&hasmedia=1","status":400,"msg0":"property hasmedia should not exist"}
+{"loai":"suggest","vao":"hasmedia=1&q=a","status":400,"msg0":"property hasmedia should not exist"}
+{"loai":"suggest","vao":"q=%F0%AE%AF%B0%F0%AE%AF%B0&q=a%2Bb&=a%D9%A0","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%00","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"Q=a%C7%85&q[]=a%CC%81&q[]=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"prototype=%E2%81%9Fab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=,,","status":200,"dto":{"q":"s:,,"}}
+{"loai":"suggest","vao":"zzz&limit=%25","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%8Aab&q=%0D%0D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Bab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"prototype=a%3Cb%3E&toString=ab%E1%A0%8E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"=a%D9%A0&q=ab%E1%A0%8E","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q&limit=%&limit=%E2%80%AF%E2%80%AF","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q&toString=%E0%A2%8F%E0%A2%8F&toString=ab%E2%80%8D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"prototype=a%2Bb","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit=12&q=ab%E2%80%8B&prototype=%0Bab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%87ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"zzz=a,b","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"limit=ab%C2%85","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"=%E2%80%A9%E2%80%A9","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%EA%9F%8B%EA%9F%8B&Q=%E2%80%81%E2%80%81&q[]=%E1%9A%80%E1%9A%80","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=a%2Bb","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q[]=a!b","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"limit=a%3Cb%3E","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"prototype=%09%09","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q[]=a%E0%A4%83","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"zzz=a_b&=1.5&=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"prototype=%20ab&toString=%0D%0D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit=a_b&prototype=%E2%80%85ab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"zzz=ab%E2%80%8D&Q=%F0%90%97%80%F0%90%97%80","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"zzz&zzz=%E2%80%80%E2%80%80","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"=%1Cab&=a%EE%80%80","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"zzz=ab%E2%80%8B&q=++","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=1&toString=%F0%90%97%80%F0%90%97%80&q[]=%F0%90%B5%80%F0%90%B5%80","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q&=%E2%80%89ab&limit=%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"Q=a.b","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"limit=%E1%A0%8Eab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=%C2%85ab&Q=ab%E2%80%8C","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"zzz=%E1%9A%80%E1%9A%80&prototype=%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%AFab&q[]","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"zzz=%E2%80%AFab&q=a%3Cb%3E","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%85ab&q=%E2%80%A9%E2%80%A9","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"toString=a%C2%B2","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit&toString=12&q=%C2%ADab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"prototype=a+b&zzz=%C2%ADab","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"zzz=%E2%80%89%E2%80%89&prototype=%E3%80%80%E3%80%80&q=%F0%90%97%B3%F0%90%97%B3","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%AFab&zzz=%E2%80%84ab&q=%E2%80%86%E2%80%86","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"toString=%F0%B2%8E%B0%F0%B2%8E%B0&prototype=a","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%83%E2%80%83&q&Q=%0A%0A","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%EF%BB%BF%EF%BB%BF&=%0Cab&q=%E2%80%86ab","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"zzz&toString=","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"Q=%E3%80%80%E3%80%80&limit=%20%20&q","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%84ab&q=%E2%80%A8ab&limit","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"Q=a%2Fb&q=%E3%80%80%E3%80%80","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"Q=a!b","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q[]=a%40b&toString=a%F0%9F%98%80&limit=ab%E2%80%8C","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"Q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"=%E2%80%80ab&limit=%E2%80%88ab&q[]=%E2%80%81%E2%80%81","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"=%E2%80%A8%E2%80%A8","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"toString=a!b&q=ab%E2%80%8D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"toString=ab%E1%A0%8E&q=%E2%80%83%E2%80%83","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=a%25b&q[]=%E1%9A%80ab","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"limit=a.b&q&=%E2%80%87%E2%80%87","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=a%3Cb%3E&q=%E2%80%82%E2%80%82","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit=%0Dab&q=%F0%90%B5%B0%F0%90%B5%B0","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"toString=a!b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit=a%EF%B8%8F&&limit=%E2%80%84ab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"limit=%EA%9F%8F%EA%9F%8F&=%F0%90%97%B3%F0%90%97%B3","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=a%CC%81&Q=%F0%90%97%B3%F0%90%97%B3&toString=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%F0%90%B5%80%F0%90%B5%80&limit=ab&q=%0Cab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%88ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"prototype=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"zzz=%E2%80%88ab&q=%C2%ADab","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"Q=%E2%81%A0ab&q=AB&q[]=%F0%B2%8E%B0%F0%B2%8E%B0","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"=a%C2%BD","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%F0%90%B5%A5%F0%90%B5%A5&q=%09ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q[]=a!b","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"toString=%E2%80%86%E2%80%86","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"prototype=AB","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%AFab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"limit=%0C%0C&q=%0Bab&q[]=a%3Cb%3E","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"prototype&q[]=a,b","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=ab","status":200,"dto":{"q":"s:ab"}}
+{"loai":"suggest","vao":"q=%","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E0%A4&q=%E2%80%83%E2%80%83&q=a%E2%83%9D","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%25b&=%EF%BB%BF%EF%BB%BF","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"limit=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20&limit=a%EE%80%80&toString=+","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"limit=a!b&q=a%3Cb%3E&q=%0C%0C","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"toString=a%EF%B8%8E&q[]=ab%E2%80%8D","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%E1%B2%8A%E1%B2%8A&q=a%C2%B2&q=%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%AF%E2%80%AF","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"=%20%20&q[]=a%ZZ&q[]=%E2%80%A9ab","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80&q[]=%20ab&prototype","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"zzz=%F0%B1%8D%90%F0%B1%8D%90&q=%0A%0A","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=ab%E0%A4&q=%C2%85ab&=%E2%80%88%E2%80%88","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%89ab&q=%25","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0B%0B&Q=1.5","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0D%0D","status":200,"dto":{"q":"s:\r\r"}}
+{"loai":"suggest","vao":"q[]=%E1%9A%80%E1%9A%80&limit=a_b","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"Q=a-b&=%E2%80%84%E2%80%84&q=%E2%80%82%E2%80%82","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80&prototype=%E2%80%82%E2%80%82&Q=a%E4%B8%80","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"toString=a%C2%BD&q=%E2%80%84ab&Q","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%09%09&q[]=%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%80ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"zzz=ab%E1%A0%8E&=a%CD%B8","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=a%EF%BF%BD","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E1%9A%80ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%A8ab&q[]=a%23b","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"toString=%E1%B2%8A%E1%B2%8A&Q=abc&=++","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"limit=%0D%0D&q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&q=%C2%A0%C2%A0","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"Q","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"Q=--&=a%F0%90%B5%A6","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"prototype=%E2%80%88ab&q[]=%E2%80%89%E2%80%89&q=%C2%ADab","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%C2%A0ab&prototype=%F0%B2%8E%B0%F0%B2%8E%B0&zzz=%C2%85ab","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=a%F0%90%B5%A6","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%A8%E2%80%A8&q=a%D9%A0&q=a%C2%B2","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"toString=ab%E1%A0%8E&q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&q=1.5","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%EA%9F%8B%EA%9F%8B","status":200,"dto":{"q":"s:ꟋꟋ"}}
+{"loai":"suggest","vao":"limit=%0Cab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"prototype=%0C%0C&q=%F0%B1%8D%90%F0%B1%8D%90","status":200,"dto":{"q":"s:𱍐𱍐"}}
+{"loai":"suggest","vao":"","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit=a%EF%B8%8F","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q[]=ab%E2%80%8B","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"Q=12","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"=%E2%80%87ab&q[]=12","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%F0%94%8F%BA%F0%94%8F%BA","status":200,"dto":{"q":"s:𔏺𔏺"}}
+{"loai":"suggest","vao":"Q=++","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"=%E2%80%8Dab&prototype=%F0%90%B5%A5%F0%90%B5%A5&q[]=a%23b","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%20%20","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"=a%22b&q=%E1%B2%8A%E1%B2%8A","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%E3%80%80ab&=%1Cab","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"prototype=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"zzz=%EF%BB%BF%EF%BB%BF&q=a%25b&=a%CC%81","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"toString=a%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%C2%B2&q=12","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=12","status":200,"dto":{"q":"s:12"}}
+{"loai":"suggest","vao":"toString=AB","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit=%0Cab&=a,b&zzz=a%E4%B8%80","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"zzz=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20&prototype=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20&toString=%","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"Q&limit=%25","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"Q=%E2%80%82ab&q[]=_.","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"toString=%E2%80%A9ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"=%E2%80%8Bab&Q&zzz=a%23b","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"=a%EF%BF%BD","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"zzz=_.&q=%E0%A2%8F%E0%A2%8F","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"prototype=a%23b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%0Cab&zzz=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"=a%E2%83%9D&limit=%F0%90%97%80%F0%90%97%80","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":200,"dto":{"q":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"loai":"suggest","vao":"limit=a%2Fb&zzz=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=%09ab&q[]=%E2%80%85%E2%80%85&Q","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"toString=%0B%0B&prototype&q=%E2%80%AF%E2%80%AF","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"zzz=a%E4%B8%80&q=a%E2%83%9D&q[]=%E2%80%82%E2%80%82","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"toString&=a%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"limit=%C2%ADab&zzz=%E2%80%83ab&prototype=%E2%80%8A%E2%80%8A","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q[]=_.&q=,,&zzz","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"=a%CC%81","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%AFab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"limit=%E2%80%88%E2%80%88","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"Q=a+b&toString","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","vao":"Q=%EF%BB%BFab&prototype=%0Bab&toString=a%F0%9F%98%80","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"toString=ab%1C&toString=ab%C2%85","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit=%E1%B2%8A%E1%B2%8A&q=+","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=ab%E1%A0%8E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"Q=%00&q=a%E4%B8%80","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"Q&prototype=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%A8%E2%80%A8&q[]=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q[]=a%CA%B0","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=ab%E2%81%A0&limit=a%E0%A4%83","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=%F0%90%97%B3%F0%90%97%B3&q=%E2%81%9Fab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"Q=%E2%80%87ab&q[]=%F0%90%B5%A5%F0%90%B5%A5","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"Q=a%25b&q=a%40b&toString=a","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%84ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%E2%80%A9%E2%80%A9&q=a%F0%90%B5%A6&=a+b","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q[]=a!b","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%E2%81%9Fab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=%0Dab&q=%E2%80%84%E2%80%84&Q=a%E2%85%A0","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=--&q=%E2%80%A9%E2%80%A9&toString=%E2%80%83ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20&q=%1Cab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"zzz=a.b","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%82ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"q=a%23b&zzz=a%F0%90%B5%A6","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"toString=%E0%A2%8F%E0%A2%8F&q=12","status":200,"dto":{"q":"s:12"}}
+{"loai":"suggest","vao":"","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%A9ab&q[]=1.5","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"prototype=a.b&toString=%EF%BB%BFab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"toString=%C2%ADab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"zzz=a%2Fb&limit=a%2Fb","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"toString=%F0%94%8F%BA%F0%94%8F%BA&Q=%E2%80%A9ab","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q&Q=ab%E0%A4","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q[]=%E2%80%8Aab","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%F0%90%97%B3%F0%90%97%B3&q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&toString=%E2%80%81ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=1","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"Q=a.b","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"Q=a%EE%80%80&q=++","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"limit=a%2Fb&q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"toString=%E3%80%80ab&zzz=a%EF%B8%8F","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%89%E2%80%89","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"prototype=%E2%80%A8%E2%80%A8&zzz=a%2Fb&q=12","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q=%E1%B2%8A%E1%B2%8A","status":200,"dto":{"q":"s:ᲊᲊ"}}
+{"loai":"suggest","vao":"q=ab%E0%A4","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a&","status":400,"msg0":"q must be longer than or equal to 2 characters"}
+{"loai":"suggest","vao":"q=ab%E2%81%A0","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q[]=a%2Bb","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"prototype=a%EF%B8%8E&zzz=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"=a+b&q=1&zzz=%E1%9A%80%E1%9A%80","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"toString=%F0%B2%8E%B0%F0%B2%8E%B0&toString","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&q[]=AB","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q[]&limit&q=a%25b","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"prototype=%F0%B1%8D%90%F0%B1%8D%90","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"Q=%E2%80%A8ab","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q[]=a%C2%BD&q=a%22b&q=1.5","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=a%3Cb%3E","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q[]=%F0%9D%90%80%F0%9D%90%80&toString=AB&prototype=%F0%AE%AF%B0%F0%AE%AF%B0","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"zzz=--&limit=%C2%85ab","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"toString=%E1%A0%8Eab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%8Cab&q=%E2%81%A0ab&q=%E2%80%A8ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"prototype=a%F0%90%B5%A6&&prototype=%0Aab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"prototype=%E1%9A%80ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"=ab%C2%85&=%E2%80%89ab&Q=%E3%80%80%E3%80%80","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=&q=ab%C2%AD","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=ab%E2%80%8D&toString=%E2%80%83%E2%80%83","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%&q=_.&toString","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q[]=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80&q=%00&limit=%0A%0A","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"=%25","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q[]=%E2%80%8Dab&toString=%E2%80%8Dab&q[]=AB","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"prototype&prototype=%E2%81%9F%E2%81%9F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%F0%90%B5%A6&q=a%E0%A4%83&q","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"=%E3%80%80ab","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"limit=%E2%80%84%E2%80%84","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=%0D%0D","status":200,"dto":{"q":"s:\r\r"}}
+{"loai":"suggest","vao":"limit=%E2%80%8Aab&q&q=abc","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"Q=a%3Cb%3E","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"prototype=%E2%81%9F%E2%81%9F&Q=%EA%9F%8F%EA%9F%8F","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=a%2Fb","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"limit=%0D%0D","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=%0Aab&q[]=ab%1C&limit=_.","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80","status":200,"dto":{"q":"s:𝐀𝐀"}}
+{"loai":"suggest","vao":"q=%F0%B1%8D%90%F0%B1%8D%90&limit=a%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q[]=%F0%90%97%80%F0%90%97%80&q=%E2%80%AF%E2%80%AF&zzz=++","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q[]&q=ab%E0%A4","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"Q=a%C2%BD","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"limit=%F0%90%B5%80%F0%90%B5%80&toString=%E2%80%AFab&q=%EF%BB%BF%EF%BB%BF","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=a%EE%80%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q[]=a%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F%EF%B8%8F&toString=1&Q=%zz","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"zzz=a+b","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"prototype=%E1%9A%80ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"toString=a%E4%B8%80&toString=1&q=a%CC%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%F0%9F%98%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"Q","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=a%F0%90%B5%A6&q=ab%1C&limit=ab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=a%C7%85&q[]=--&q=a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20a%20","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"prototype&q=%E2%80%84%E2%80%84&toString=%E2%80%83ab","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"limit=%zz&Q&q[]=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","vao":"q=+&Q=a_b&Q=1","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%E1%B2%8A%E1%B2%8A&=%E2%80%A9ab","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=ab%E2%80%8B","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%A8ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"limit=%0Cab&q=%E1%9A%80ab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"prototype=%F0%9D%90%80%F0%9D%90%80&Q=%E1%B2%8A%E1%B2%8A","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q[]=a%22b&zzz=%E2%80%80%E2%80%80","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%AF%E2%80%AF","status":200,"dto":{"q":"s:  "}}
+{"loai":"suggest","vao":"q=%0Cab","status":200,"dto":{"q":"s:\fab"}}
+{"loai":"suggest","vao":"limit=a%D9%A0","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"Q&q=%E1%B2%89%E1%B2%89&q=%E2%80%86ab","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"limit=,,","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"=%F0%90%B5%B0%F0%90%B5%B0&Q=a%CC%81","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%E1%B2%8A%E1%B2%8A","status":200,"dto":{"q":"s:ᲊᲊ"}}
+{"loai":"suggest","vao":"prototype=%E2%80%84%E2%80%84&q[]=a%E0%A4%83","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%88ab","status":200,"dto":{"q":"s: ab"}}
+{"loai":"suggest","vao":"=%0A%0A","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&q[]=%F0%93%91%A0%F0%93%91%A0&q=%F0%90%97%B3%F0%90%97%B3","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%09%09&q=a%E4%B8%80&Q","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=%E1%A0%8Eab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=a%CC%81&=%E2%81%9F%E2%81%9F","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%C2%85ab&limit=%E2%80%86ab","status":400,"msg0":"property limit should not exist"}
+{"loai":"suggest","vao":"zzz=a+b","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"q[]=%E2%80%83ab&q=%0Cab","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%87ab&q=%E2%80%AF%E2%80%AF","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%81%9Fab&q=%0B%0B","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q[]&q[]=%F0%90%97%B3%F0%90%97%B3","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"toString=a-b","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"zzz=a%23b&q[]=,,","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"toString=%EA%9F%8F%EA%9F%8F","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%E2%80%A9ab&q&q=a%EE%80%80","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"Q=%E2%80%8Bab&q=%E2%80%82%E2%80%82&prototype=a%ZZ","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"q=a%CA%B0&zzz=_.&limit=%E2%80%8Bab","status":400,"msg0":"property zzz should not exist"}
+{"loai":"suggest","vao":"toString=%E2%80%86%E2%80%86&q=%FF%FF","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80","status":400,"msg0":"q must be shorter than or equal to 50 characters"}
+{"loai":"suggest","vao":"q=a%CA%B0","status":200,"dto":{"q":"s:aʰ"}}
+{"loai":"suggest","vao":"q=%F0%90%97%80%F0%90%97%80&Q=%E2%80%82%E2%80%82&zzz=a%EF%BF%BD","status":400,"msg0":"property Q should not exist"}
+{"loai":"suggest","vao":"toString=%E2%80%86ab","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"=a%23b&prototype=%E2%80%8A%E2%80%8A","status":400,"msg0":"property  should not exist"}
+{"loai":"suggest","vao":"q=%E2%80%81%E2%80%81&q[]=%0Dab","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"q[]=%E2%80%85%E2%80%85&=%EA%9F%8B%EA%9F%8B&q","status":400,"msg0":"property q[] should not exist"}
+{"loai":"suggest","vao":"prototype=a","status":400,"msg0":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}
+{"loai":"suggest","vao":"Q=%E2%80%8Dab&limit=%0Aab","status":400,"msg0":"property Q should not exist"}
+{"loai":"dodai","vao":"","dodai":0}
+{"loai":"dodai","vao":"a","dodai":1}
+{"loai":"dodai","vao":"ab","dodai":2}
+{"loai":"dodai","vao":"𝐀","dodai":1}
+{"loai":"dodai","vao":"𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dodai":26}
+{"loai":"dodai","vao":"𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dodai":51}
+{"loai":"dodai","vao":"a️","dodai":1}
+{"loai":"dodai","vao":"a️️","dodai":2}
+{"loai":"dodai","vao":"a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dodai":63}
+{"loai":"dodai","vao":"a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dodai":64}
+{"loai":"dodai","vao":"a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dodai":70}
+{"loai":"dodai","vao":"️","dodai":1}
+{"loai":"dodai","vao":"️️","dodai":2}
+{"loai":"dodai","vao":"︎","dodai":1}
+{"loai":"dodai","vao":"a︎","dodai":1}
+{"loai":"dodai","vao":"︎️","dodai":2}
+{"loai":"dodai","vao":"a︎️","dodai":2}
+{"loai":"dodai","vao":"𝐀️","dodai":1}
+{"loai":"dodai","vao":"️a","dodai":2}
+{"loai":"dodai","vao":"ab️c︎","dodai":3}
+{"loai":"dodai","vao":"❤️","dodai":1}
+{"loai":"dodai","vao":"👍🏽","dodai":2}
+{"loai":"dodai","vao":"🇻🇳","dodai":2}
+{"loai":"dodai","vao":"👨‍👩‍👧","dodai":5}
+{"loai":"dodai","vao":"diện","dodai":6}
+{"loai":"dodai","vao":"sản phẩm","dodai":8}
+{"loai":"dodai","vao":"𐵐𐵑","dodai":2}
+{"loai":"dodai","vao":"𲎰️","dodai":1}
+{"loai":"dodai","vao":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dodai":50}
+{"loai":"dodai","vao":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dodai":51}
+{"loai":"dodai","vao":"İ","dodai":1}
+{"loai":"dodai","vao":"﻿ab","dodai":3}
+{"loai":"dodai","vao":"   ","dodai":3}
+{"loai":"check","ten":"minLength2","vao":"n:0000000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:8000000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:3ff0000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:3fe0000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:3ff8000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:4014000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:4016000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:4018000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:bff0000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:444b1ae4d6e2ef50","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:4340000000000001","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:7fefffffffffffff","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:0000000000000001","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:7ff0000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:fff0000000000000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"n:NaN","dat":false}
+{"loai":"check","ten":"minLength2","vao":"b:true","dat":false}
+{"loai":"check","ten":"minLength2","vao":"b:false","dat":false}
+{"loai":"check","ten":"minLength2","vao":"a:","dat":false}
+{"loai":"check","ten":"minLength2","vao":"a:","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s: ","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:abc","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:5","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:true","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:recent","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:helpful","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:RECENT","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:recent ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:a","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𝐀","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a️","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:a️️","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:️","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:️️","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:︎","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:a︎","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:︎️","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a︎️","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𝐀️","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:️a","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab️c︎","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:❤️","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:👍🏽","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:🇻🇳","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:👨‍👩‍👧","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:diện","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:sản phẩm","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𐵐𐵑","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𲎰️","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:İ","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:﻿ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:   ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:a","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:AB","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:abc","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a-b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a_b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a.b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a,b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:-","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:--","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:_.","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:,,","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a!b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a@b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a/b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a'b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a\"b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a<b>","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:12","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:1","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:1.5","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a%b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:%","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:%","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:%zz","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a%ZZ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a+b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\u0000","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:ab\u0000","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:��","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab�","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a#b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\tab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\t\t","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\nab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\n\n","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\u000bab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\u000b\u000b","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\fab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\f\f","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\rab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\r\r","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s: ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:　ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:　　","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:﻿ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:﻿﻿","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:᠎ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab᠎","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:​ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab​","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:‌ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab‌","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:‍ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab‍","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:⁠ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab⁠","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:­ab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab­","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:\u001cab","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ab\u001c","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:࢏࢏","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ᲉᲉ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ᲊᲊ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:ꟋꟋ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:꟏꟏","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𐗀𐗀","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𐗳𐗳","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𐵀𐵀","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𐵥𐵥","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𐵰𐵰","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𓑠𓑠","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𔏺𔏺","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𲎰𲎰","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𮯰𮯰","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𱍐𱍐","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:à","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:á","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:aः","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a⃝","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a٠","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:aⅠ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a½","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a²","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:aʰ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a一","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:aǅ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a😀","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a�","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a͸","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a️","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:a︎","dat":false}
+{"loai":"check","ten":"minLength2","vao":"s:a𐵦","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𝐀𝐀","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a a a a a a a a a a a a a a a a a a a a a a a a a ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a a a a a a a a a a a a a a a a a a a a a a a a a a ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:                                                  ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:                                                   ","dat":true}
+{"loai":"check","ten":"minLength2","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"n:0000000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:8000000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:3ff0000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:3fe0000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:3ff8000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:4014000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:4016000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:4018000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:bff0000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:444b1ae4d6e2ef50","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:4340000000000001","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:7fefffffffffffff","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:0000000000000001","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:7ff0000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:fff0000000000000","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"n:NaN","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"b:true","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"b:false","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"a:","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"a:","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:abc","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:5","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:true","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:recent","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:helpful","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:RECENT","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:recent ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𝐀","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:a️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a️️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:️️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:︎","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a︎","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:︎️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a︎️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𝐀️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:️a","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab️c︎","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:❤️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:👍🏽","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:🇻🇳","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:👨‍👩‍👧","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:diện","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:sản phẩm","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𐵐𐵑","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𲎰️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:İ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:﻿ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:   ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:AB","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:abc","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a-b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a_b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a.b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a,b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:-","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:--","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:_.","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:,,","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a!b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a@b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a/b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a'b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a\"b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a<b>","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:12","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:1","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:1.5","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a%b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:%","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:%","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:%zz","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a%ZZ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a+b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\u0000","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab\u0000","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:��","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab�","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a#b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\tab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\t\t","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\nab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\n\n","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\u000bab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\u000b\u000b","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\fab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\f\f","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\rab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\r\r","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:　ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:　　","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:﻿ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:﻿﻿","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:᠎ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab᠎","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:​ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab​","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:‌ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab‌","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:‍ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab‍","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:⁠ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab⁠","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:­ab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab­","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:\u001cab","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ab\u001c","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:࢏࢏","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ᲉᲉ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ᲊᲊ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:ꟋꟋ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:꟏꟏","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𐗀𐗀","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𐗳𐗳","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𐵀𐵀","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𐵥𐵥","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𐵰𐵰","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𓑠𓑠","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𔏺𔏺","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𲎰𲎰","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𮯰𮯰","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𱍐𱍐","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:à","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:á","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aः","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a⃝","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a٠","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aⅠ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a½","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a²","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aʰ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a一","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aǅ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a😀","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a�","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a͸","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a️","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a︎","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a𐵦","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:𝐀𝐀","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:a a a a a a a a a a a a a a a a a a a a a a a a a ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:a a a a a a a a a a a a a a a a a a a a a a a a a a ","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:                                                  ","dat":true}
+{"loai":"check","ten":"maxLength50","vao":"s:                                                   ","dat":false}
+{"loai":"check","ten":"maxLength50","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:0000000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:8000000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:3ff0000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:3fe0000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:3ff8000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:4014000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:4016000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:4018000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:bff0000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:444b1ae4d6e2ef50","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:4340000000000001","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:7fefffffffffffff","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:0000000000000001","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:7ff0000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:fff0000000000000","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"n:NaN","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"b:true","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"b:false","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"a:","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"a:","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"s:","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:abc","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:5","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:true","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:recent","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:helpful","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:RECENT","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:recent ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𝐀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a️️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"maxLength64","vao":"s:️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:️️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:︎","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a︎","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:︎️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a︎️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𝐀️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:️a","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab️c︎","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:❤️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:👍🏽","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:🇻🇳","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:👨‍👩‍👧","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:diện","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:sản phẩm","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𐵐𐵑","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𲎰️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:İ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:﻿ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:   ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:AB","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:abc","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a-b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a_b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a.b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a,b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:-","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:--","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:_.","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:,,","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a!b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a@b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a/b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a'b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a\"b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a<b>","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:12","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:1","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:1.5","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a%b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:%","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:%","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:%zz","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a%ZZ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a+b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\u0000","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab\u0000","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:��","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab�","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a#b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\tab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\t\t","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\nab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\n\n","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\u000bab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\u000b\u000b","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\fab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\f\f","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\rab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\r\r","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s: ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:　ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:　　","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:﻿ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:﻿﻿","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:᠎ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab᠎","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:​ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab​","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:‌ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab‌","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:‍ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab‍","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:⁠ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab⁠","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:­ab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab­","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:\u001cab","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ab\u001c","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:࢏࢏","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ᲉᲉ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ᲊᲊ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:ꟋꟋ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:꟏꟏","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𐗀𐗀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𐗳𐗳","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𐵀𐵀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𐵥𐵥","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𐵰𐵰","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𓑠𓑠","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𔏺𔏺","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𲎰𲎰","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𮯰𮯰","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𱍐𱍐","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:à","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:á","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aः","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a⃝","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a٠","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aⅠ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a½","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a²","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aʰ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a一","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aǅ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a😀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a�","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a͸","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a️","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a︎","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a𐵦","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𝐀𝐀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a a a a a a a a a a a a a a a a a a a a a a a a a ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a a a a a a a a a a a a a a a a a a a a a a a a a a ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:                                                  ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:                                                   ","dat":true}
+{"loai":"check","ten":"maxLength64","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:0000000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:8000000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:3ff0000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:3fe0000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:3ff8000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:4014000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:4016000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:4018000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:bff0000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:444b1ae4d6e2ef50","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:4340000000000001","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:7fefffffffffffff","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:0000000000000001","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:7ff0000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:fff0000000000000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"n:NaN","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"b:true","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"b:false","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"a:","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"a:","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s: ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:abc","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:5","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:true","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:recent","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:helpful","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:RECENT","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:recent ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𝐀","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a️️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:️️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:︎","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a︎","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:︎️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a︎️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:𝐀️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:️a","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab️c︎","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:❤️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:👍🏽","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:🇻🇳","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:👨‍👩‍👧","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:diện","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:sản phẩm","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𐵐𐵑","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𲎰️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:İ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:﻿ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:   ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:AB","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:abc","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a-b","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a_b","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a.b","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a,b","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:-","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:--","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:_.","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:,,","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a!b","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a@b","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a/b","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a'b","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a\"b","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a<b>","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:12","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:1","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:1.5","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a%b","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:%","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:%","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:%zz","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a%ZZ","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s: ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a b","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a+b","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:\u0000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab\u0000","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:��","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab�","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a#b","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:\tab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\t\t","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\nab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\n\n","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\u000bab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\u000b\u000b","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\fab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\f\f","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\rab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:\r\r","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s: ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:　ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:　　","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:﻿ab","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:﻿﻿","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:᠎ab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab᠎","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:​ab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab​","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:‌ab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab‌","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:‍ab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab‍","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:⁠ab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab⁠","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:­ab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab­","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:\u001cab","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:ab\u001c","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:࢏࢏","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:ᲉᲉ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:ᲊᲊ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:ꟋꟋ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:꟏꟏","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𐗀𐗀","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𐗳𐗳","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𐵀𐵀","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𐵥𐵥","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𐵰𐵰","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𓑠𓑠","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𔏺𔏺","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𲎰𲎰","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𮯰𮯰","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𱍐𱍐","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:à","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:á","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:aः","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a⃝","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a٠","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:aⅠ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a½","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a²","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:aʰ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a一","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:aǅ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a😀","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a�","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a͸","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a️","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a︎","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:a𐵦","dat":false}
+{"loai":"check","ten":"matchesSafe","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𝐀𝐀","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a a a a a a a a a a a a a a a a a a a a a a a a a ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a a a a a a a a a a a a a a a a a a a a a a a a a a ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:                                                  ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:                                                   ","dat":true}
+{"loai":"check","ten":"matchesSafe","vao":"s:a️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️️","dat":false}

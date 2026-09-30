@@ -1,0 +1,84 @@
+{
+  "body": {
+    "data": {
+      "products": [
+        {
+          "minPrice": 99000,
+          "name": "Seed 1c nhiều đánh giá",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "slug": "seed-1c-nhieu-danh-gia-000000000209",
+          "thumbnailUrl": "https://picsum.photos/seed/5b1b-2091/600/600"
+        },
+        {
+          "minPrice": 120000.5,
+          "name": "Seed 1b sản phẩm đủ biến thể",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "slug": "seed-1b-san-pham-du-bien-the-000000000205",
+          "thumbnailUrl": ""
+        },
+        {
+          "minPrice": 150000,
+          "name": "Seed 1b sản phẩm không ảnh",
+          "productId": "5b1b0000-0000-7000-8000-000000000203",
+          "slug": "seed-1b-san-pham-khong-anh-000000000203",
+          "thumbnailUrl": ""
+        },
+        {
+          "minPrice": 0,
+          "name": "Seed 1b sản phẩm đã xoá còn view",
+          "productId": "5b1b0000-0000-7000-8000-000000000207",
+          "slug": "seed-1b-san-pham-da-xoa-con-view-000000000207",
+          "thumbnailUrl": ""
+        },
+        {
+          "minPrice": 60000,
+          "name": "Seed 1b sản phẩm không danh mục",
+          "productId": "5b1b0000-0000-7000-8000-000000000206",
+          "slug": "seed-1b-san-pham-khong-danh-muc-000000000206",
+          "thumbnailUrl": ""
+        }
+      ],
+      "suggestions": []
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "300",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-suggest-se",
+    "method": "GET",
+    "note": "Tiền tố 2 ký tự (MinLength 2 vừa đủ).\n",
+    "path": "/api/v1/search/suggest?q=se"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

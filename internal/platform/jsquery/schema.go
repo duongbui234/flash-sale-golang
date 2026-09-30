@@ -23,7 +23,8 @@ const (
 type kieu uint8
 
 const (
-	kieuChuoi kieu = iota + 1
+	kieuVang kieu = iota // undefined của JS: field vắng, hay chuỗi rỗng qua EmptyToUndefined
+	kieuChuoi
 	kieuSo
 	kieuBool
 	kieuMang // key lặp: class-transformer ép TỪNG phần tử, kết quả vẫn là mảng
@@ -47,6 +48,11 @@ type Check struct {
 type Field struct {
 	Name string
 	Conv Conv
+	// BatBuoc: field KHÔNG có @IsOptional (spec §13.2 "jsquery"; `q` của hai
+	// DTO search). Vắng thì class-validator vẫn chạy mọi check trên
+	// undefined; mọi Check đều trượt với undefined, nên lỗi là check ĐẦU.
+	// Mặc định false: field có @IsOptional, vắng thì bỏ qua mọi check.
+	BatBuoc bool
 	// EmptyToUndefined là @Transform(({value}) => value === '' ? undefined :
 	// value): áp SAU @Type, nên chỉ chuỗi rỗng (ConvNone) thành vắng.
 	EmptyToUndefined bool
@@ -83,9 +89,11 @@ func (e loiQuery) UserMessage() string  { return e.msg }
 // forbidNonWhitelisted, transform} (không stopAtFirstError) rồi lấy lỗi đầu:
 //  1. key không thuộc schema và không thuộc keyBoQua ⇒ `property <key> should
 //     not exist`, theo thứ tự Object.keys (q.Entries());
-//  2. từng field theo thứ tự của Schema: vắng ⇒ bỏ qua (handler đặt mặc định
-//     của lớp); ép theo Conv; EmptyToUndefined gặp chuỗi rỗng ⇒ bỏ qua; mảng
-//     trượt MỌI check nên lỗi là check đầu; còn lại chạy Checks theo thứ tự.
+//  2. từng field theo thứ tự của Schema: ép theo Conv; EmptyToUndefined gặp
+//     chuỗi rỗng ⇒ undefined; undefined (kể cả field vắng) ⇒ bỏ qua nếu field
+//     không BatBuoc (handler đặt mặc định của lớp), còn BatBuoc thì vẫn chạy
+//     Checks nên lỗi là check đầu; mảng trượt MỌI check nên lỗi là check
+//     đầu; còn lại chạy Checks theo thứ tự.
 //
 // Lỗi thoả errors.Is(err, httpx.ErrBadRequest) và httpx.UserMessager
 // (UserMessage() = msg[0]), nên httpx.Fail ghi đúng envelope 400.
@@ -103,12 +111,14 @@ func (s Schema) Validate(q Query) (Values, error) {
 		if len(f.Checks) == 0 || slices.ContainsFunc(f.Checks, func(c Check) bool { return c.dat == nil }) {
 			panic(fmt.Sprintf("jsquery: schema sai: field %q không có Check hoặc có Check rỗng", f.Name))
 		}
-		e, co := q.Get(f.Name)
-		if !co {
-			continue
+		var g giaTri // giá trị 0: kieuVang (undefined)
+		if e, co := q.Get(f.Name); co {
+			g = epKieu(f.Conv, e)
 		}
-		g := epKieu(f.Conv, e)
 		if f.EmptyToUndefined && g.kieu == kieuChuoi && g.chuoi == "" {
+			g = giaTri{}
+		}
+		if g.kieu == kieuVang && !f.BatBuoc {
 			continue
 		}
 		for _, c := range f.Checks {
@@ -116,7 +126,9 @@ func (s Schema) Validate(q Query) (Values, error) {
 				return Values{}, loiQuery{c.msg}
 			}
 		}
-		m[f.Name] = g
+		if g.kieu != kieuVang {
+			m[f.Name] = g
+		}
 	}
 	return Values{m: m}, nil
 }
@@ -199,6 +211,28 @@ func IsString(msg string) Check {
 // IsEnum: chuỗi nằm trong vals (giá trị của enum TS, so đúng từng byte).
 func IsEnum(msg string, vals ...string) Check {
 	return Check{func(g giaTri) bool { return g.kieu == kieuChuoi && slices.Contains(vals, g.chuoi) }, msg}
+}
+
+// MinLength: @MinLength(n) — typeof string và DoDaiIsLength >= n. Mảng, số
+// và undefined trượt.
+func MinLength(n int, msg string) Check {
+	return Check{func(g giaTri) bool { return g.kieu == kieuChuoi && DoDaiIsLength(g.chuoi) >= n }, msg}
+}
+
+// MaxLength: @MaxLength(n) — typeof string và DoDaiIsLength <= n. Mảng, số
+// và undefined trượt.
+func MaxLength(n int, msg string) Check {
+	return Check{func(g giaTri) bool { return g.kieu == kieuChuoi && DoDaiIsLength(g.chuoi) <= n }, msg}
+}
+
+// Matches: @Matches(regex) — typeof string và dat(chuỗi). dat là bản Go của
+// regex JS, viết bằng lớp ký tự theo V8 (QueryAnToan cho SAFE_QUERY_REGEX),
+// KHÔNG dùng \s hay \p{L} của regexp. Mảng, số và undefined trượt.
+func Matches(dat func(string) bool, msg string) Check {
+	if dat == nil {
+		panic("jsquery: Matches cần hàm khớp khác nil")
+	}
+	return Check{func(g giaTri) bool { return g.kieu == kieuChuoi && dat(g.chuoi) }, msg}
 }
 
 // reUUIDAll chép regex 'all' của validator.js 13.15.35 (lib/isUUID.js), bản

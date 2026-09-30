@@ -106,5 +106,25 @@
 - match: "GET /api/v1/products"
   mode: go
   volatile: ["data.items[*].viewedAt", "data.items[*].updatedAt", "data.items[*].totalStock"]
+# SP1 lát 1d.1 (spec §13.A, §13.A2): hai route search công khai, cắt theo thứ
+# tự suggest → popular (S39). Nest: @Controller('search') @Public() cấp lớp,
+# @Get('suggest'), @Get('popular') (search.controller.ts:38-39, 57, 64). Rule 4
+# segment: không va GET /api/v1/search (3 segment, lát 1d.2) hay rule nào khác;
+# "/" cuối vào rule, "//" không khớp rule nào (Nest 404), segment thứ năm về
+# "*". /Search/Suggest, /search/Popular (hoa) rơi xuống "*" ⇒ Nest (ID-003).
+#   - suggest: KHÔNG volatile, KHÔNG unordered. Top-5 và thứ tự tất định trên
+#     dev (1 shard, 0 replica); lệch TẬP thì unordered cũng không cứu (KS1d Hd
+#     D3, D4, C8). Index đổi trong 300 s cache của Nest, hay v1 đổi, là nguồn
+#     diff dù Go đúng: runbook §13.2 loại trừ cả hai.
+#   - popular (S50): item {query, searchCount} không có id; ORDER BY COUNT(*)
+#     DESC không tie-break (NB-018) ⇒ unordered theo [searchCount] gỡ đảo thứ
+#     tự trong nhóm cùng searchCount, KHÔNG gỡ lệch tập ở biên LIMIT 20.
+- match: "GET /api/v1/search/suggest"
+  mode: shadow
+- match: "GET /api/v1/search/popular"
+  mode: shadow
+  unordered:
+    - path: data.items
+      by: [searchCount]
 - match: "*"
   mode: nest

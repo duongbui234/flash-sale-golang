@@ -176,6 +176,7 @@ var mirrorDuocImport = []string{
 	"internal/platform/obs",        // label mirror của metric
 	"internal/platform/ratelimit",  // bỏ ZADD khi mirror
 	"cmd/api",                      // wiring + router_test khoá proxy.MirrorHeader == mirror.Header
+	"internal/search",              // bỏ cache, khoá khi mirror; chỉ GET key popular v1 (spec §13.A, S4, S33)
 }
 
 // shadowProxyCam: cmd/shadowproxy không được phụ thuộc (kể cả gián tiếp) các

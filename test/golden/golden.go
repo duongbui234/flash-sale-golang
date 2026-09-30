@@ -19,10 +19,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -69,7 +71,41 @@ type Request struct {
 	//   "golden"      → Authorization: Bearer <tok>
 	//   "golden-thua" → Authorization: Bearer <tok> thua   (ca split(' ') của Nest)
 	Auth string `json:"auth" yaml:"auth"`
+	// ES (spec SP1 §13.2, S34): route của mục gọi Elasticsearch. Replay
+	// (cmd/api/golden_fixture_test.go) dựng client ES của Go theo trường này:
+	//   "vcr"  → ES giả phát lại cặp (body Nest gửi, response ES dev) mà
+	//            capture ghi ở es/<id>.json (vcr.go);
+	//   "chet" → client trỏ vào một cổng đóng cố định (nhánh ES sập). Chỉ đi
+	//            cùng Probe: không được làm sập ES dùng chung để chụp Nest sống.
+	ES string `json:"es" yaml:"es"`
+	// Redis (spec SP1 §13.2): giá trị key Redis mà route đọc lúc chụp; replay
+	// SET trước, DEL sau. Chỉ nhận KhoaRedisDuocKhai. Mục chụp từ Nest sống:
+	// capture đọc key thật (chỉ đọc) trước và sau request rồi ghi giá trị thấy
+	// được vào golden, và requests.yaml có khai thì giá trị thật phải trùng.
+	// Mục Probe: giá trị nạp sẵn vào Redis giả của app Nest offline.
+	Redis map[string]string `json:"redis" yaml:"redis"`
+	// Probe != "" (spec SP1 §13.2, S40): response chụp từ app Nest offline
+	// (scripts/probe/p-search-offline.mjs), không từ Nest sống. Golden ghi thêm
+	// Record.Nguon = NguonCuaProbe(Probe).
+	Probe string `json:"probe" yaml:"probe"`
 }
+
+// Giá trị hợp lệ của Request.ES và Request.Probe (ngoài ""). Cùng giá trị với
+// ES_HOP_LE, PROBE_HOP_LE của scripts/capture-golden.sh.
+const (
+	ESVCR              = "vcr"
+	ESChet             = "chet"
+	ProbeSearchOffline = "search-offline"
+)
+
+// KhoaRedisDuocKhai: key mà trường `redis` được khai. Chỉ key popular v1
+// (S33): suggest và popular đọc nó, Nest ghi nó, và trạng thái của nó lúc chụp
+// quyết định response. Cùng chuỗi với redis.Keys.SearchPopularV1() và với
+// KHOA_V1 của scripts/capture-golden.sh.
+var KhoaRedisDuocKhai = []string{"search:popular:v1:top20"}
+
+// NguonCuaProbe: giá trị Record.Nguon của golden chụp bằng probe p.
+func NguonCuaProbe(p string) string { return "probe:p-" + p }
 
 // Giá trị hợp lệ của Request.Auth (ngoài ""). scripts/capture-golden.sh khai
 // cùng hai giá trị này (AUTH_HOP_LE).
@@ -106,6 +142,9 @@ type Record struct {
 	// BodyRaw giữ nguyên văn).
 	Body    any     `json:"body"`
 	BodyRaw *string `json:"bodyRaw"`
+	// Nguon: nơi bản chụp được tạo khi không phải Nest sống (spec SP1 §13.2):
+	// NguonCuaProbe(Request.Probe). Rỗng = chụp từ Nest sống.
+	Nguon string `json:"nguon"`
 }
 
 // Msg trả về trường `msg` của envelope. Lỗi nếu body không phải envelope —
@@ -226,9 +265,9 @@ func YeuCauChup() ([]Request, error) {
 // gõ sai tên trường (vd `fixtures:` thay vì `fixture:`) là lỗi, không phải
 // một trường bị bỏ qua im lặng làm mục đó thành "không kèm fixture". File
 // không có mục nào cũng là lỗi; phần tử `fixture` sai dạng (kiemFixture),
-// trường `auth` sai luật (kiemAuth), `cursorFrom` sai luật (kiemCursorFrom) và
-// id khai hơn một lần (golden, chỉ mục fixture và cursorFrom đều tra theo id)
-// cũng vậy.
+// trường `auth` sai luật (kiemAuth), `cursorFrom` sai luật (kiemCursorFrom),
+// trường `es`/`redis`/`probe` sai luật (kiemTruongSearch) và id khai hơn một
+// lần (golden, chỉ mục fixture và cursorFrom đều tra theo id) cũng vậy.
 func docYeuCauChup(raw []byte) ([]Request, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -254,9 +293,102 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 		if err := kiemCursorFrom(r, truoc); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
+		if err := kiemTruongSearch(r); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
+		}
 		truoc[r.ID] = true
 	}
 	return reqs, nil
+}
+
+// kiemTruongSearch: luật của `es`, `redis`, `probe` (spec SP1 §13.2) cho MỘT
+// request — mục của requests.yaml lẫn request ghi trong golden đã commit.
+// Cùng luật với kiem_truong_search của scripts/capture-golden.sh, trừ KIỂU giá
+// trị của `redis`: Redis là map[string]string, và yaml.v3 giải một scalar
+// không phải chuỗi của requests.yaml thành chuỗi (5 ⇒ "5", true ⇒ "true",
+// null ⇒ ""), nên Go nhận mà Python từ chối ("phải là chuỗi"); `redis` không
+// phải map hay giá trị là list/map thì yaml.v3 báo lỗi giải mã ngay, trước
+// hàm này. Golden đã commit (encoding/json) thì từ chối số, bool, mảng và
+// object, nhưng nhận null (thành ""). Script chạy trước khi chụp, nên mục sai
+// kiểu không thành golden.
+//   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline"};
+//   - es "chet" chỉ đi cùng probe (không làm sập ES dùng chung để chụp Nest
+//     sống);
+//   - mục có es không kèm special (special không đi qua đường gửi thường);
+//   - mục có probe không kèm special, auth, etagFrom, cursorFrom (app offline
+//     chỉ dựng lại một request GET/HEAD công khai);
+//   - redis không rỗng khi đã khai, chỉ có key trong KhoaRedisDuocKhai;
+//   - mục special tb-het theo luật của kiemTbHet (tbhet.go).
+func kiemTruongSearch(r Request) error {
+	switch r.ES {
+	case "", ESVCR, ESChet:
+	default:
+		return fmt.Errorf(`es %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.ES, ESVCR, ESChet)
+	}
+	switch r.Probe {
+	case "", ProbeSearchOffline:
+	default:
+		return fmt.Errorf(`probe %q không hợp lệ: muốn %q (hoặc bỏ trống)`, r.Probe, ProbeSearchOffline)
+	}
+	if r.ES == ESChet && r.Probe == "" {
+		return fmt.Errorf(`es %q chỉ đi cùng probe: nhánh ES sập chỉ chụp được từ app Nest offline`, ESChet)
+	}
+	if r.ES != "" && r.Special != "" {
+		return fmt.Errorf("es %q: không được kèm special %q", r.ES, r.Special)
+	}
+	if r.Probe != "" {
+		for _, c := range []struct{ ten, gt string }{
+			{"special", r.Special}, {"auth", r.Auth}, {"etagFrom", r.EtagFrom}, {"cursorFrom", r.CursorFrom},
+		} {
+			if c.gt != "" {
+				return fmt.Errorf("probe %q: không được kèm %s %q", r.Probe, c.ten, c.gt)
+			}
+		}
+	}
+	if r.Redis != nil && len(r.Redis) == 0 {
+		return errors.New("redis rỗng: bỏ trường đi, hoặc khai giá trị của key")
+	}
+	for _, k := range slices.Sorted(maps.Keys(r.Redis)) {
+		if !slices.Contains(KhoaRedisDuocKhai, k) {
+			return fmt.Errorf("redis: key %q không được khai — chỉ nhận %q", k, KhoaRedisDuocKhai)
+		}
+	}
+	if r.Special == SpecialTbHet {
+		return kiemTbHet(r)
+	}
+	return nil
+}
+
+// laPathSearch: path (bỏ query) là /api/v1/search hoặc nằm dưới
+// /api/v1/search/ — ba route search công khai của lát 1d (so đúng chữ như
+// router Go; biến thể viết hoa rơi về Nest, ID-003).
+func laPathSearch(p string) bool {
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	return p == "/api/v1/search" || strings.HasPrefix(p, "/api/v1/search/")
+}
+
+// LaGoldenSearch: golden của route search (spec SP1 §13.2) — replay dọn
+// trạng thái Redis của search trước và sau nó, và dựng client ES theo `es`.
+func (r Request) LaGoldenSearch() bool {
+	return r.ES != "" || len(r.Redis) > 0 || r.Probe != "" || laPathSearch(r.Path)
+}
+
+// ReplayOCmdAPI: golden được replay ở cmd/api/golden_fixture_test.go (router
+// THẬT trên DB trắng + fixture, Redis thật, ES giả) chứ không ở test/contract:
+//   - có fixture (spec SP1 §10.1);
+//   - có es (S34): dữ liệu route đọc là cặp VCR hoặc ES sập, không phải ES dev;
+//   - là golden search không special: route search không đọc bảng PG nào
+//     ngoài fixture đã khai (suggest không đọc bảng nào), nên chạy được trên DB
+//     trắng; ma trận 400 của suggest không gọi ES nên không có es;
+//   - là golden search special tb-het (tbhet.go): replay làm cạn bucket bằng
+//     HSET rồi gửi MỘT request — special khác vẫn không replay được.
+func (r Request) ReplayOCmdAPI() bool {
+	if len(r.Fixture) > 0 || r.ES != "" {
+		return true
+	}
+	return (r.Special == "" || r.Special == SpecialTbHet) && laPathSearch(r.Path)
 }
 
 // kiemAuth: luật của trường `auth` và chốt chống rò token (spec SP1 §11.6), cho

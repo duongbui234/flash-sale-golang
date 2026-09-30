@@ -1,0 +1,121 @@
+{
+  "path": "/api/v1/search/suggest/?q=soft",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "bool": {
+          "must": {
+            "match": {
+              "name.autocomplete": {
+                "query": "soft",
+                "operator": "and"
+              }
+            }
+          },
+          "filter": [
+            {
+              "term": {
+                "isDeleted": false
+              }
+            },
+            {
+              "term": {
+                "status": "ACTIVE"
+              }
+            }
+          ]
+        }
+      },
+      "size": 5,
+      "_source": [
+        "productId",
+        "name",
+        "slug",
+        "thumbnailUrl",
+        "minPrice"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 1874,
+          "relation": "eq"
+        },
+        "max_score": 11.98445,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b11-7450-a935-b57b90e21f2e",
+            "_score": 11.98445,
+            "_source": {
+              "productId": "019ea7e7-8b11-7450-a935-b57b90e21f2e",
+              "name": "Soft Gold Soap",
+              "minPrice": 868869,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-gold-soap-b57b90e21f2e"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-88b6-7169-9982-042c9fe9cc33",
+            "_score": 11.98445,
+            "_source": {
+              "productId": "019ea7e7-88b6-7169-9982-042c9fe9cc33",
+              "name": "Soft Gold Soap",
+              "minPrice": 397809,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-gold-soap-042c9fe9cc33"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-85e5-7592-ae78-b41159aa6eeb",
+            "_score": 11.98445,
+            "_source": {
+              "productId": "019ea7e7-85e5-7592-ae78-b41159aa6eeb",
+              "name": "Soft Gold Soap",
+              "minPrice": 86438,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-gold-soap-b41159aa6eeb"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-80f2-7239-85b6-e353f5c1baef",
+            "_score": 11.98445,
+            "_source": {
+              "productId": "019ea7e7-80f2-7239-85b6-e353f5c1baef",
+              "name": "Soft Gold Soap",
+              "minPrice": 733291,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-gold-soap-e353f5c1baef"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7e47-767d-8360-ee48087d393f",
+            "_score": 11.98445,
+            "_source": {
+              "productId": "019ea7e7-7e47-767d-8360-ee48087d393f",
+              "name": "Soft Silk Soap",
+              "minPrice": 755262,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-silk-soap-ee48087d393f"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
