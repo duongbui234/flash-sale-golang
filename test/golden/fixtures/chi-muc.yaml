@@ -266,6 +266,14 @@ products-reviews-to-string: 4e2ece63ee7e.sql
 products-reviews-trang-2: 4e2ece63ee7e.sql
 products-reviews-trang-3: 4e2ece63ee7e.sql
 products-reviews-uuid-hoa: 4e2ece63ee7e.sql
+search-popular-bearer-rac: 10a5342a0969.sql
+search-popular-gach-cuoi: 10a5342a0969.sql
+search-popular-head: 10a5342a0969.sql
+search-popular-if-none-match: 10a5342a0969.sql
+search-popular-probe-v1-hong: 10a5342a0969.sql
+search-popular-query-la: 10a5342a0969.sql
+search-popular-query-x: 10a5342a0969.sql
+search-popular-rong: 10a5342a0969.sql
 shops-by-id: 8aa6b8199c8c.sql
 shops-by-id-admin: 8aa6b8199c8c.sql
 shops-by-id-gach-cuoi: 8aa6b8199c8c.sql

@@ -1,0 +1,131 @@
+{
+  "body": {
+    "data": {
+      "items": [
+        {
+          "query": "q0",
+          "searchCount": 100
+        },
+        {
+          "query": "q1",
+          "searchCount": 99
+        },
+        {
+          "query": "q2",
+          "searchCount": 98
+        },
+        {
+          "query": "q3",
+          "searchCount": 97
+        },
+        {
+          "query": "q4",
+          "searchCount": 96
+        },
+        {
+          "query": "q5",
+          "searchCount": 95
+        },
+        {
+          "query": "q6",
+          "searchCount": 94
+        },
+        {
+          "query": "q7",
+          "searchCount": 93
+        },
+        {
+          "query": "q8",
+          "searchCount": 92
+        },
+        {
+          "query": "q9",
+          "searchCount": 91
+        },
+        {
+          "query": "q10",
+          "searchCount": 90
+        },
+        {
+          "query": "q11",
+          "searchCount": 89
+        },
+        {
+          "query": "q12",
+          "searchCount": 88
+        },
+        {
+          "query": "q13",
+          "searchCount": 87
+        },
+        {
+          "query": "q14",
+          "searchCount": 86
+        },
+        {
+          "query": "q15",
+          "searchCount": 85
+        },
+        {
+          "query": "q16",
+          "searchCount": 84
+        },
+        {
+          "query": "q17",
+          "searchCount": 83
+        },
+        {
+          "query": "q18",
+          "searchCount": 82
+        },
+        {
+          "query": "q19",
+          "searchCount": 81
+        }
+      ]
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "30",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-search-offline",
+  "request": {
+    "id": "search-popular-probe-20-dong",
+    "method": "GET",
+    "note": "App offline, v1 đủ 20 dòng.\n",
+    "path": "/api/v1/search/popular",
+    "probe": "search-offline",
+    "redis": {
+      "search:popular:v1:top20": "[{\"query\":\"q0\",\"searchCount\":100},{\"query\":\"q1\",\"searchCount\":99},{\"query\":\"q2\",\"searchCount\":98},{\"query\":\"q3\",\"searchCount\":97},{\"query\":\"q4\",\"searchCount\":96},{\"query\":\"q5\",\"searchCount\":95},{\"query\":\"q6\",\"searchCount\":94},{\"query\":\"q7\",\"searchCount\":93},{\"query\":\"q8\",\"searchCount\":92},{\"query\":\"q9\",\"searchCount\":91},{\"query\":\"q10\",\"searchCount\":90},{\"query\":\"q11\",\"searchCount\":89},{\"query\":\"q12\",\"searchCount\":88},{\"query\":\"q13\",\"searchCount\":87},{\"query\":\"q14\",\"searchCount\":86},{\"query\":\"q15\",\"searchCount\":85},{\"query\":\"q16\",\"searchCount\":84},{\"query\":\"q17\",\"searchCount\":83},{\"query\":\"q18\",\"searchCount\":82},{\"query\":\"q19\",\"searchCount\":81}]"
+    }
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

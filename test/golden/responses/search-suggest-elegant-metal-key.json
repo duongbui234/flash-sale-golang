@@ -1,0 +1,84 @@
+{
+  "body": {
+    "data": {
+      "products": [
+        {
+          "minPrice": 544441,
+          "name": "Elegant Metal Keyboard",
+          "productId": "019ea7e7-8b1f-714f-9561-5485e9557027",
+          "slug": "elegant-metal-keyboard-5485e9557027",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 474000,
+          "name": "Elegant Metal Keyboard",
+          "productId": "019ea7e7-88b7-7380-955b-937c53bc6297",
+          "slug": "elegant-metal-keyboard-937c53bc6297",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 519518,
+          "name": "Elegant Metal Keyboard",
+          "productId": "019ea7e7-8603-715d-8d59-bc8e9b27889b",
+          "slug": "elegant-metal-keyboard-bc8e9b27889b",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 502190,
+          "name": "Elegant Metal Keyboard",
+          "productId": "019ea7e7-836e-7685-9ff5-09fe8f05d579",
+          "slug": "elegant-metal-keyboard-09fe8f05d579",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 90357,
+          "name": "Elegant Metal Keyboard",
+          "productId": "019ea7e7-8357-7774-ac55-0e7fbaa482f9",
+          "slug": "elegant-metal-keyboard-0e7fbaa482f9",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        }
+      ],
+      "suggestions": []
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "300",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-suggest-elegant-metal-key",
+    "method": "GET",
+    "note": "\"+\" thành dấu cách; match operator and trên name.autocomplete.\n",
+    "path": "/api/v1/search/suggest?q=elegant+metal+key"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}
