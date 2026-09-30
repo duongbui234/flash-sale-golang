@@ -1,6 +1,7 @@
 package search
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,11 +15,13 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 )
 
 // New nối Redis, ES, logger của Deps vào service và helper cache, và dựng
-// store popular (sqlc searchdb) trên Pool.
+// store popular (sqlc searchdb) trên Pool với hạn chờ lấy kết nối
+// pg.HanLayKetNoi (như connectionTimeoutMillis của Nest).
 func TestNew_NoiDeps(t *testing.T) {
 	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"})
 	defer rdb.Close()
@@ -26,16 +29,22 @@ func TestNew_NoiDeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// pgxpool không nối lúc dựng: cổng 1 không ai nghe cũng được.
+	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: "postgresql://u:p@127.0.0.1:1/flashsale"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s, ok := New(Deps{Redis: rdb, ES: esc, Log: l}).h.svc.(*service)
+	s, ok := New(Deps{Pool: pool, Redis: rdb, ES: esc, Log: l}).h.svc.(*service)
 	if !ok {
 		t.Fatalf("handler không giữ *service")
 	}
 	if s.rdb != rdb || s.es != timKiemES(esc) || s.log != l || s.cache.rdb != rdb || s.cache.log != l {
 		t.Errorf("service = %+v, cache = %+v; muốn Redis, ES, logger của Deps", s, s.cache)
 	}
-	if st, ok := s.kho.(*store); !ok || st.q == nil {
-		t.Errorf("kho = %#v, muốn *store dựng từ Pool", s.kho)
+	if st, ok := s.kho.(*store); !ok || st.nguon != (poolCoHan{pool: pool, han: pg.HanLayKetNoi}) {
+		t.Errorf("kho = %#v, muốn *store trên poolCoHan{Pool của Deps, pg.HanLayKetNoi}", s.kho)
 	}
 }
 

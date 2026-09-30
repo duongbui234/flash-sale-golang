@@ -34,7 +34,9 @@ var mangRong = json.RawMessage(`[]`)
 
 // Popular trả văn bản JSON của `items`. Chạy dưới ctx không huỷ được (handler
 // bọc context.WithoutCancel, S53). Không khoá, không singleflight (NB-016,
-// giữ 1:1), không hạn (câu tĩnh, ngoài S30).
+// giữ 1:1), câu truy vấn không hạn (câu tĩnh, ngoài S30); chỉ việc lấy kết nối
+// có hạn pg.HanLayKetNoi như Nest (store.go) — hết hạn là một lỗi DB như mọi
+// lỗi khác.
 //
 // Không mirror (port 1:1 getPopular; sau cắt, Go là người ghi v1):
 //  1. docV1Popular. Danh sách khác rỗng ⇒ trả luôn, không đọc DB.

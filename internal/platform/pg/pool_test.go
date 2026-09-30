@@ -3,6 +3,7 @@ package pg
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -60,5 +61,26 @@ func TestBuildPoolConfig_EpExecModeChoPgBouncer(t *testing.T) {
 	if cfg.ConnConfig.DefaultQueryExecMode != pgx.QueryExecModeCacheDescribe {
 		t.Errorf("exec mode = %v, muốn %v (QueryExecModeCacheDescribe)",
 			cfg.ConnConfig.DefaultQueryExecMode, pgx.QueryExecModeCacheDescribe)
+	}
+}
+
+// Hạn mở kết nối (dial + TLS + startup) của mọi kết nối trong pool: URL không
+// có connect_timeout ⇒ HanLayKetNoi như connectionTimeoutMillis của Nest (pgx
+// để 0, pgxpool tự đặt 2 phút); URL có connect_timeout ⇒ giữ giá trị của URL.
+func TestBuildPoolConfig_HanMoKetNoi(t *testing.T) {
+	for _, ca := range []struct {
+		url  string
+		muon time.Duration
+	}{
+		{"postgresql://root:password@localhost:6432/flashsale", HanLayKetNoi},
+		{"postgresql://root:password@localhost:6432/flashsale?connect_timeout=3", 3 * time.Second},
+	} {
+		cfg, err := buildPoolConfig(ca.url)
+		if err != nil {
+			t.Fatalf("buildPoolConfig(%s) lỗi: %v", ca.url, err)
+		}
+		if got := cfg.ConnConfig.ConnectTimeout; got != ca.muon {
+			t.Errorf("%s: ConnectTimeout = %v, muốn %v", ca.url, got, ca.muon)
+		}
 	}
 }
