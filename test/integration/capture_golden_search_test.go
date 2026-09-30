@@ -16,6 +16,7 @@ package integration
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -257,12 +258,13 @@ func TestRedisRESPGia_ChiNhanKetNoiCuaTest(t *testing.T) {
 }
 
 // esCaptureGia: ES giả ghi lại (url, body) của từng POST; trả lần lượt các
-// response trong tra (hết thì lặp cái cuối).
+// response trong tra (hết thì lặp cái cuối), với status ma (0 ⇒ 200; datMa).
 type esCaptureGia struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
 	nhan []string // "<url> <body>"
 	tra  []string
+	ma   int
 }
 
 func taoESCaptureGia(t *testing.T, tra ...string) *esCaptureGia {
@@ -273,12 +275,21 @@ func taoESCaptureGia(t *testing.T, tra ...string) *esCaptureGia {
 		e.mu.Lock()
 		i := min(len(e.nhan), len(e.tra)-1)
 		e.nhan = append(e.nhan, r.Method+" "+r.URL.RequestURI()+" "+string(b))
+		ma := cmp.Or(e.ma, http.StatusOK)
 		e.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(ma)
 		_, _ = io.WriteString(w, e.tra[i])
 	}))
 	t.Cleanup(e.srv.Close)
 	return e
+}
+
+// datMa: mọi response sau đó mang status ma.
+func (e *esCaptureGia) datMa(ma int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.ma = ma
 }
 
 func (e *esCaptureGia) cacLuot() []string {
@@ -646,6 +657,37 @@ func TestCaptureGolden_MucSearch(t *testing.T) {
 		khongCoGolden(t, dir, "suggest-a")
 	})
 
+	// S48: body Nest sẽ gửi làm ES trả khác 2xx (limit > 10000, cursor bịa…) ⇒
+	// gửi request vào Nest sống là một failure của breaker es-search dùng chung
+	// (NB-010). Dừng (exit 2) ngay sau lần POST đầu lên ES: không chờ key cache
+	// Nest, không gọi Nest, không ghi golden hay VCR.
+	for _, ma := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
+		t.Run(fmt.Sprintf("es vcr mà ES trả %d (S48): exit 2 trước khi gọi Nest", ma), func(t *testing.T) {
+			t.Parallel()
+			const pathTK = "/api/v1/search?q=seed&limit=10001"
+			m := taoMoiTruongSearch(t, map[string]any{pathTK: esBodyGia(pathTK, "seed")},
+				`{"error":{"type":"illegal_argument_exception"},"status":400}`)
+			m.es.datMa(ma)
+			out, code, dir := m.chay(t, "- id: tk-es-loi\n  method: GET\n  path: "+pathTK+"\n  es: vcr\n")
+			if code != 2 || !strings.Contains(out, "S48") || !strings.Contains(out, fmt.Sprintf("tk-es-loi: ES trả %d", ma)) {
+				t.Fatalf("exit=%d, muốn 2 và báo S48:\n%s", code, out)
+			}
+			if got := m.n.cacSuKien(); len(got) != 0 {
+				t.Errorf("NestJS giả nhận %q, muốn 0 request", got)
+			}
+			if got := m.es.cacLuot(); len(got) != 1 {
+				t.Errorf("ES giả nhận %d lượt, muốn 1 (lần POST trước khi chụp)", len(got))
+			}
+			if got := m.redis.cacLenh(); len(got) != 0 {
+				t.Errorf("lệnh Redis %q, muốn không lệnh nào (dừng trước khi chờ key cache Nest)", got)
+			}
+			khongCoGolden(t, dir, "tk-es-loi")
+			if _, err := os.Stat(filepath.Join(dir, "es", "tk-es-loi.json")); !os.IsNotExist(err) {
+				t.Errorf("VCR được ghi dù ES trả %d (%v)", ma, err)
+			}
+		})
+	}
+
 	t.Run("VCR cũ của mục không còn es: vcr bị xoá khi chụp lại", func(t *testing.T) {
 		t.Parallel()
 		m := taoMoiTruongSearch(t, esBody, esTraMau)
@@ -828,6 +870,9 @@ func TestCaptureGolden_TbHet(t *testing.T) {
 			if got := m.redis.cacLenh(); !slices.Equal(got, []string{"EXISTS tb:popular:" + ip}) {
 				t.Errorf("lệnh Redis %q, muốn chỉ EXISTS của bucket", got)
 			}
+			if len(m.es.cacLuot())+len(m.nhatKyStub(t)) != 0 {
+				t.Errorf("popular không gọi ES mà script vẫn gọi ES %q hay probe %q", m.es.cacLuot(), m.nhatKyStub(t))
+			}
 			m.khongGhiRedis(t)
 			g := docGoldenTam(t, dir, "popular-429")
 			if g.Status != http.StatusTooManyRequests || g.Request.Special != golden.SpecialTbHet ||
@@ -846,12 +891,15 @@ func TestCaptureGolden_TbHet(t *testing.T) {
 	}
 
 	// GET /api/v1/search (lát 1d.2): bucket `search`, key tb:search:<ip>; path
-	// có query và "/" cuối (HEAD).
+	// có query và "/" cuối (HEAD). Trước vòng làm cạn: probe body ES của path
+	// và MỘT POST body đó lên ES (chỉ đọc, S48).
+	const pathTbHetTK = "/api/v1/search/?q=zzqy"
+	esBodyTbHetTK := map[string]any{pathTbHetTK: esBodyGia(pathTbHetTK, "zzqy")}
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		t.Run("search "+method+": bucket tb:search, 429 của bucket search", func(t *testing.T) {
 			t.Parallel()
 			const ipTK = "10.77.10.41"
-			m := taoMoiTruongSearch(t, nil, esTraMau)
+			m := taoMoiTruongSearch(t, esBodyTbHetTK, esTraMau)
 			b := &bucketTheoXFF{tran: 3, search: true, con: map[string]int{}}
 			m.n.traLoi = b.traLoi
 			out, code, dir := m.chay(t, "- id: tk-429\n  method: "+method+"\n  path: /api/v1/search/?q=zzqy\n  special: tb-het\n"+
@@ -865,6 +913,13 @@ func TestCaptureGolden_TbHet(t *testing.T) {
 			if got := m.redis.cacLenh(); !slices.Equal(got, []string{"EXISTS tb:search:" + ipTK}) {
 				t.Errorf("lệnh Redis %q, muốn chỉ EXISTS của bucket search", got)
 			}
+			if got, muon := m.nhatKyStub(t), []string{"es-body " + pathTbHetTK}; !slices.Equal(got, muon) {
+				t.Errorf("probe được gọi %q, muốn %q", got, muon)
+			}
+			bodyRaw := esBodyTbHetTK[pathTbHetTK].(map[string]any)["bodyRaw"].(string)
+			if got, muon := m.es.cacLuot(), []string{"POST /products/_search " + bodyRaw}; !slices.Equal(got, muon) {
+				t.Errorf("ES giả nhận %q, muốn %q", got, muon)
+			}
 			g := docGoldenTam(t, dir, "tk-429")
 			if g.Status != http.StatusTooManyRequests || g.Request.Path != "/api/v1/search/?q=zzqy" || g.Headers["x-ratelimit-limit"] != "3" {
 				t.Errorf("golden tk-429 = %+v", g)
@@ -874,6 +929,36 @@ func TestCaptureGolden_TbHet(t *testing.T) {
 			}
 		})
 	}
+
+	// S48 (route search): ES khác 2xx với body của path ⇒ GET làm cạn đầu tiên
+	// sẽ là một failure của breaker es-search dùng chung. Dừng (exit 2) trước
+	// khi gửi request nào tới Nest, và trước khi đọc bucket trên Redis.
+	t.Run("search: ES khác 2xx (S48) ⇒ exit 2 trước khi gửi request nào tới Nest", func(t *testing.T) {
+		t.Parallel()
+		const ipTK = "10.77.10.43"
+		m := taoMoiTruongSearch(t, esBodyTbHetTK, `{"error":{"type":"x"},"status":400}`)
+		m.es.datMa(http.StatusBadRequest)
+		b := &bucketTheoXFF{tran: 3, search: true, con: map[string]int{}}
+		m.n.traLoi = b.traLoi
+		out, code, dir := m.chay(t, "- id: tk-429\n  method: GET\n  path: "+pathTbHetTK+"\n  special: tb-het\n"+
+			"  headers:\n    X-Forwarded-For: "+ipTK+"\n")
+		if code != 2 || !strings.Contains(out, "S48") || !strings.Contains(out, "tk-429: ES trả 400") {
+			t.Fatalf("exit=%d, muốn 2 và báo S48:\n%s", code, out)
+		}
+		if got := m.n.cacSuKien(); len(got) != 0 {
+			t.Errorf("NestJS giả nhận %q, muốn 0 request", got)
+		}
+		if got, muon := m.nhatKyStub(t), []string{"es-body " + pathTbHetTK}; !slices.Equal(got, muon) {
+			t.Errorf("probe được gọi %q, muốn %q", got, muon)
+		}
+		if got := m.es.cacLuot(); len(got) != 1 {
+			t.Errorf("ES giả nhận %d lượt, muốn 1", len(got))
+		}
+		if got := m.redis.cacLenh(); len(got) != 0 {
+			t.Errorf("lệnh Redis %q, muốn không lệnh nào", got)
+		}
+		khongCoGolden(t, dir, "tk-429")
+	})
 
 	t.Run("bucket nạp kịp: request mục không 429 ⇒ dừng, không ghi", func(t *testing.T) {
 		t.Parallel()
