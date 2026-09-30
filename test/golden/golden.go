@@ -310,7 +310,8 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 //   - mục có es không kèm special (special không đi qua đường gửi thường);
 //   - mục có probe không kèm special, auth, etagFrom, cursorFrom (app offline
 //     chỉ dựng lại một request GET/HEAD công khai);
-//   - redis không rỗng khi đã khai, chỉ có key trong KhoaRedisDuocKhai.
+//   - redis không rỗng khi đã khai, chỉ có key trong KhoaRedisDuocKhai;
+//   - mục special tb-het theo luật của kiemTbHet (tbhet.go).
 func kiemTruongSearch(r Request) error {
 	switch r.ES {
 	case "", ESVCR, ESChet:
@@ -345,6 +346,9 @@ func kiemTruongSearch(r Request) error {
 			return fmt.Errorf("redis: key %q không được khai — chỉ nhận %q", k, KhoaRedisDuocKhai)
 		}
 	}
+	if r.Special == SpecialTbHet {
+		return kiemTbHet(r)
+	}
 	return nil
 }
 
@@ -370,12 +374,14 @@ func (r Request) LaGoldenSearch() bool {
 //   - có es (S34): dữ liệu route đọc là cặp VCR hoặc ES sập, không phải ES dev;
 //   - là golden search không special: route search không đọc bảng PG nào
 //     ngoài fixture đã khai (suggest không đọc bảng nào), nên chạy được trên DB
-//     trắng; ma trận 400 của suggest không gọi ES nên không có es.
+//     trắng; ma trận 400 của suggest không gọi ES nên không có es;
+//   - là golden search special tb-het (tbhet.go): replay làm cạn bucket bằng
+//     HSET rồi gửi MỘT request — special khác vẫn không replay được.
 func (r Request) ReplayOCmdAPI() bool {
 	if len(r.Fixture) > 0 || r.ES != "" {
 		return true
 	}
-	return r.Special == "" && laPathSearch(r.Path)
+	return (r.Special == "" || r.Special == SpecialTbHet) && laPathSearch(r.Path)
 }
 
 // kiemAuth: luật của trường `auth` và chốt chống rò token (spec SP1 §11.6), cho

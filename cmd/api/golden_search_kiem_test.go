@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+	"github.com/ddevtk/flash-sale-golang/internal/proxy"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
@@ -363,5 +365,72 @@ func TestGiuKhoaGoldenSearch_NguoiSauCho(t *testing.T) {
 	}
 	if n := rdb.Exists(ctx, khoaReplaySearch).Val(); n != 0 {
 		t.Errorf("khoá còn sau khi cả hai xong")
+	}
+}
+
+// Golden special tb-het (spec SP1 §13.A2) replay bằng MỘT request: sau
+// lamCanBucketTbHet, request của golden (X-Forwarded-For riêng) qua router THẬT
+// nhận 429 `Retry after 2s.` của bucket popular (rate 0,5/s), Limit 30,
+// Remaining 0, Retry-After 2 — HEAD thì thân rỗng. RateLimit đếm theo đúng IP
+// đó (subject là XFF, không phải IP của kết nối). Khi test con xong, key bucket
+// và key RateLimit của IP đó không còn.
+func TestLamCanBucketTbHet_Popular429(t *testing.T) {
+	d, _ := depsRedisThat(t)
+	ctx := context.Background()
+	const ip, path = "10.77.99.31", "/api/v1/search/popular"
+	keyTB, keyRL := appredis.Keys.TokenBucket("popular", ip), appredis.Keys.RateLimit(ip, path)
+	muon := `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}`
+	for _, ca := range []struct{ method, body string }{{http.MethodGet, muon}, {http.MethodHead, ""}} {
+		t.Run(ca.method, func(t *testing.T) {
+			r := golden.Request{ID: "thu-tb-het", Method: ca.method, Path: path, Special: golden.SpecialTbHet,
+				Headers: map[string]string{"X-Forwarded-For": ip}}
+			dd := chuanBiGoldenSearch(t, d, golden.Record{Request: r, Status: http.StatusTooManyRequests}, nil)
+			lamCanBucketTbHet(t, dd.Redis, r, path)
+			if got := dd.Redis.HGet(ctx, keyTB, "tokens").Val(); got != "0" {
+				t.Fatalf("HGET %s tokens = %q, muốn 0", keyTB, got)
+			}
+			srv := httptest.NewServer(buildRouter(dd))
+			defer srv.Close()
+			resp, body := replayQuaServer(t, srv, r)
+			h := resp.Header
+			if resp.StatusCode != http.StatusTooManyRequests || string(body) != ca.body || h.Get("X-RateLimit-Limit") != "30" ||
+				h.Get("X-RateLimit-Remaining") != "0" || h.Get("Retry-After") != "2" {
+				t.Errorf("%s = %d %q, Limit %q Remaining %q Retry-After %q; muốn 429 %q, 30, 0, 2", ca.method,
+					resp.StatusCode, body, h.Get("X-RateLimit-Limit"), h.Get("X-RateLimit-Remaining"), h.Get("Retry-After"), ca.body)
+			}
+			if n := dd.Redis.Exists(ctx, keyRL).Val(); n != 1 {
+				t.Errorf("EXISTS %s = %d, muốn 1 — RateLimit phải đếm theo X-Forwarded-For của golden", keyRL, n)
+			}
+		})
+	}
+	if n := redisGoldenSearch(t, d.Cfg).Exists(ctx, keyTB, keyRL).Val(); n != 0 {
+		t.Errorf("sau test con còn %d key trong %v — lamCanBucketTbHet phải dọn", n, []string{keyTB, keyRL})
+	}
+}
+
+// soCapGolden: golden 429 (special tb-het) so được thân — differ của
+// shadowproxy xếp mọi cặp có 429 vào skip_429. Cùng 429 và cùng thân ⇒ match;
+// cùng 429 mà thân khác (vd "1s." thay "2s.") ⇒ diff nêu đường lệch; Go trả
+// status khác ⇒ không bao giờ match. Cặp không có 429 đi đúng đường cũ.
+func TestSoCapGolden_429SoThan(t *testing.T) {
+	const than2s = `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}`
+	const than1s = `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 1s."}`
+	req, _ := http.NewRequest(http.MethodGet, "/api/v1/search/popular", nil)
+	rule := proxy.Rule{Match: "golden:thu"}
+	for _, tc := range []struct {
+		ten              string
+		nest, goResp     proxy.Captured
+		outcome, diffDau string
+	}{
+		{"cùng 429, cùng thân", proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.OutcomeMatch, ""},
+		{"cùng 429, thân rỗng (HEAD)", proxy.Captured{Status: 429}, proxy.Captured{Status: 429}, proxy.OutcomeMatch, ""},
+		{"cùng 429, thân khác", proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.Captured{Status: 429, Body: []byte(than1s)}, proxy.OutcomeDiff, "msg: "},
+		{"golden 429, Go 200", proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.Captured{Status: 200, Body: []byte(than2s)}, proxy.OutcomeSkip429, ""},
+		{"không 429: như differ", proxy.Captured{Status: 200, Body: []byte(`{"a":1}`)}, proxy.Captured{Status: 200, Body: []byte(`{"a":2}`)}, proxy.OutcomeDiff, "a: "},
+	} {
+		kq := soCapGolden(t, rule, req, &tc.nest, &tc.goResp)
+		if kq.Outcome != tc.outcome || (tc.diffDau != "" && (len(kq.Diffs) != 1 || !strings.HasPrefix(kq.Diffs[0], tc.diffDau))) {
+			t.Errorf("%s: outcome=%s diffs=%q, muốn %s (diff bắt đầu %q)", tc.ten, kq.Outcome, kq.Diffs, tc.outcome, tc.diffDau)
+		}
 	}
 }

@@ -53,6 +53,9 @@ type nestGia struct {
 	// khiNhan (nếu có) chạy khi route mặc định nhận request, trước khi trả —
 	// ca Nest ghi Redis trong lúc xử lý (capture_golden_search_test.go).
 	khiNhan func(*http.Request)
+	// traLoi (nếu có) chạy sau khiNhan; trả true khi nó đã tự viết response —
+	// ca TokenBucket theo X-Forwarded-For (capture_golden_search_test.go).
+	traLoi func(http.ResponseWriter, *http.Request) bool
 
 	mu      sync.Mutex
 	suKien  []string      // "login <email>", "logout", "<METHOD> <path[?query]> [<Authorization>]"
@@ -113,6 +116,9 @@ func taoNestGia(t *testing.T) *nestGia {
 		ghi(strings.TrimSpace(r.Method + " " + r.URL.RequestURI() + " " + authz))
 		if n.khiNhan != nil {
 			n.khiNhan(r)
+		}
+		if n.traLoi != nil && n.traLoi(w, r) {
+			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		switch r.URL.Path {

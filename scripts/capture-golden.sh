@@ -96,6 +96,11 @@
 #     (cổng ES đóng) chỉ đi cùng probe. Mục probe chụp SAU mọi mục khác của
 #     lượt, sau MỘT lần `--kiem` (độ trung thực so với golden sống của cùng
 #     route); golden ghi thêm "nguon": "probe:p-search-offline".
+#   - Mục special `tb-het` (spec SP1 §13.A2): 429 của TokenBucket khi bucket
+#     cạn. Mục khai header X-Forwarded-For là MỘT IP riêng (Nest: trust proxy 1
+#     ⇒ bucket tb:<tên>:<ip> và key RateLimit của riêng IP đó); script GET path
+#     của mục cùng XFF tới khi X-RateLimit-Remaining về 0, rồi gửi request của
+#     mục và chỉ ghi response đó (capture_tb_het; luật ở kiem_tb_het).
 # Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
 # REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi
 # http://localhost:9200). LENH_ES_BODY, LENH_OFFLINE thay lệnh chạy hai probe
@@ -124,6 +129,7 @@ mkdir -p "$GOLDEN_DIR/responses"
 exec python3 - "$NEST" "$GOLDEN_DIR" <<'PY'
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -324,6 +330,11 @@ GOLDEN_USER_EMAIL_MAC_DINH = 'user_049900@flashsale.com'
 # lọt (M0). Giữ cả hai: neo `^Bearer eyJ` bắt được token giả/cắt ngắn ở đúng
 # chỗ nó phải nằm, còn quét này bắt token thật ở mọi chỗ.
 MAU_JWT = re.compile(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}')
+# Mục special tb-het (spec SP1 §13.A2). Cùng giá trị với SpecialTbHet và
+# mauPathTbHet của test/golden/tbhet.go (TestHangSearch_KhopCaptureGoldenSh so
+# văn bản hai dòng này). Nhóm 1 của biểu thức là tên bucket.
+TB_HET = 'tb-het'
+MAU_PATH_TB_HET = re.compile(r'^/api/v1/search/(suggest|popular)/?(\?.*)?$')
 
 
 def kiem_truong_search(r):
@@ -364,12 +375,49 @@ def kiem_truong_search(r):
                 sys.exit(2)
 
 
+def xff_cua(r):
+    """Các giá trị header X-Forwarded-For khai trong mục (tên không phân biệt
+    hoa thường)."""
+    return [str(v) for k, v in (r.get('headers') or {}).items() if k.lower() == 'x-forwarded-for']
+
+
+def kiem_tb_het(r):
+    """Luật của mục special tb-het — cùng luật với kiemTbHet của
+    test/golden/tbhet.go: GET/HEAD; path của route có TokenBucket; header
+    X-Forwarded-For đúng một lần, là MỘT IP; không es, probe, redis, fixture,
+    etagFrom."""
+    if r.get('method') not in ('GET', 'HEAD'):
+        loi(f"{r['id']}: special {TB_HET!r}: method {r.get('method')!r}, muốn GET hoặc HEAD")
+        sys.exit(2)
+    if not MAU_PATH_TB_HET.match(r['path']):
+        loi(f"{r['id']}: special {TB_HET!r}: path {r['path']!r} không phải route có TokenBucket (suggest, popular)")
+        sys.exit(2)
+    xff = xff_cua(r)
+    if not xff:
+        loi(f"{r['id']}: special {TB_HET!r}: thiếu header X-Forwarded-For — bucket của mục phải riêng")
+        sys.exit(2)
+    if len(xff) > 1:
+        loi(f"{r['id']}: special {TB_HET!r}: header X-Forwarded-For khai {len(xff)} lần")
+        sys.exit(2)
+    try:
+        ipaddress.ip_address(xff[0])
+    except ValueError:
+        loi(f"{r['id']}: special {TB_HET!r}: X-Forwarded-For {xff[0]!r} phải là MỘT địa chỉ IP")
+        sys.exit(2)
+    for ten in ('es', 'probe', 'redis', 'fixture', 'etagFrom'):
+        if r.get(ten):
+            loi(f"{r['id']}: special {TB_HET!r}: không được kèm {ten}")
+            sys.exit(2)
+
+
 def kiem_muc(r):
     if MAU_JWT.search(json.dumps(r, ensure_ascii=False, sort_keys=True, default=str)):
         loi(f"{r['id']}: mục chứa chuỗi dạng JWT — token thật không được vào git "
             '(mục cần token thì khai `auth: golden`)')
         sys.exit(2)
     kiem_truong_search(r)
+    if r.get('special') == TB_HET:
+        kiem_tb_het(r)
     hdr_authz = [v for k, v in (r.get('headers') or {}).items() if k.lower() == 'authorization']
     auth = r.get('auth')
     # `auth: ''` xử như KHÔNG khai — cùng luật kiemAuth của Go (Auth ∈ {"",
@@ -734,6 +782,14 @@ class RedisChiDoc:
 redis_doc = RedisChiDoc()
 
 
+def dong_json_cuoi(stdout):
+    """Dòng JSON cuối mà một probe Node in ra. Tách theo "\\n", KHÔNG dùng
+    splitlines(): JSON.stringify không escape U+2028, U+2029, còn
+    str.splitlines() coi chúng (và U+0085, \\v, \\f…) là xuống dòng — q của
+    suggest, hay thân response, chứa được các ký tự đó."""
+    return json.loads(stdout.rstrip('\n').rsplit('\n', 1)[-1])
+
+
 def chay_es_body(r, path):
     """Bước 1 của §13.2: body ES nguyên văn Nest gửi cho path, và key cache mà
     Nest đọc (p-search-es-body.mjs, dist THẬT, ES giả)."""
@@ -741,7 +797,7 @@ def chay_es_body(r, path):
     if kq.returncode != 0:
         loi(f"{r['id']}: {shlex.join(LENH_ES_BODY)} exit {kq.returncode}: {kq.stderr.strip()}")
         sys.exit(1)
-    eb = json.loads(kq.stdout.strip().splitlines()[-1])
+    eb = dong_json_cuoi(kq.stdout)
     if eb.get('status') != 200:
         loi(f"{r['id']}: es: vcr nhưng Nest không gọi ES cho path này ({eb.get('status')} {eb.get('msg')}) — "
             'bỏ `es` khỏi mục (golden search không khai es vẫn được replay, với ES chết)')
@@ -770,18 +826,19 @@ def es_search(r, eb):
     return resp.status, v
 
 
-def cho_cache_nest(r, keys):
+def cho_cache_nest(r, keys, loai='key cache Nest'):
     """Bước 3 của §13.2: key cache của Nest còn thì Nest trả từ cache, không gọi
-    ES — chờ nó hết hạn (EXISTS, PTTL: chỉ đọc)."""
+    ES — chờ nó hết hạn (EXISTS, PTTL: chỉ đọc). capture_tb_het dùng lại cho
+    key bucket (loai)."""
     for k in keys:
         while redis_doc.lenh('EXISTS', k):
             pttl = redis_doc.lenh('PTTL', k)
             if pttl == -1 or pttl > CHO_CACHE_NEST_TOI_DA * 1000:
-                loi(f"{r['id']}: key cache Nest {k!r} còn {pttl} ms (-1 = không hạn) — quá mức chờ "
+                loi(f"{r['id']}: {loai} {k!r} còn {pttl} ms (-1 = không hạn) — quá mức chờ "
                     f'{CHO_CACHE_NEST_TOI_DA:g} s; KHÔNG chụp')
                 sys.exit(1)
             if pttl > 0:
-                print(f"{r['id']}: chờ {pttl / 1000:.1f} s cho key cache Nest {k!r} hết hạn", flush=True)
+                print(f"{r['id']}: chờ {pttl / 1000:.1f} s cho {loai} {k!r} hết hạn", flush=True)
                 time.sleep(pttl / 1000 + 0.2)
 
 
@@ -871,7 +928,7 @@ def chup_probe(r):
     if kq.returncode != 0:
         loi(f"{r['id']}: {shlex.join(LENH_OFFLINE)} --chup exit {kq.returncode}: {kq.stderr.strip()}")
         sys.exit(1)
-    out = json.loads(kq.stdout.strip().splitlines()[-1])
+    out = dong_json_cuoi(kq.stdout)
     if eb is not None and es_search(r, eb) != es_1:
         loi(f"{r['id']}: ES trả khác nhau trước và sau khi chụp (index không đứng yên) — KHÔNG ghi")
         sys.exit(1)
@@ -971,8 +1028,50 @@ def capture_session_revoked(r):
     write_record(r['id'], r, status, raw_headers, body_text)
 
 
+def capture_tb_het(r):
+    """special: tb-het (spec SP1 §13.A2) — 429 của TokenBucket khi bucket của
+    một IP cạn. Nest cần `capacity` request liên tiếp (popular: 30) mới tới
+    nhánh này:
+      1. bucket tb:<tên>:<ip> của X-Forwarded-For riêng của mục phải VẮNG trên
+         Redis dev (EXISTS, PTTL — chỉ đọc); còn thì chờ nó hết hạn (PEXPIRE
+         120 s của Lua);
+      2. GET path của mục, cùng header, liên tiếp tới khi X-RateLimit-Remaining
+         về 0 (tối đa X-RateLimit-Limit lần) — lần nào cũng phải 200;
+      3. gửi NGAY request của mục (GET hoặc HEAD) — phải 429. Bucket nạp lại
+         kịp trước lượt đó (popular 0,5 token/s) thì dừng, không ghi.
+    Chỉ response bước 3 vào golden; request bước 2 không được ghi."""
+    ten = MAU_PATH_TB_HET.match(r['path']).group(1)
+    ip = xff_cua(r)[0]
+    key = f'tb:{ten}:{ip}'
+    cho_cache_nest(r, [key], loai='bucket')
+    headers = dict(r.get('headers') or {})
+    lan = 0
+    while True:
+        status, raw_headers, body_text = http_request('GET', r['path'], None, headers)
+        lan += 1
+        h = fold_headers(raw_headers)
+        con, tran = h.get('x-ratelimit-remaining'), h.get('x-ratelimit-limit')
+        if status != 200 or con is None or tran is None:
+            loi(f"{r['id']}: GET thứ {lan} để làm cạn {key} nhận {status} (Remaining {con!r}, Limit {tran!r}), "
+                f'muốn 200 kèm X-RateLimit-*: {body_text[:200]} — KHÔNG chụp')
+            sys.exit(1)
+        if con == '0':
+            break
+        if lan >= int(tran):
+            loi(f"{r['id']}: sau {lan} GET (= Limit) mà X-RateLimit-Remaining vẫn {con!r} — KHÔNG chụp")
+            sys.exit(1)
+    status, raw_headers, body_text = http_request(r.get('method', 'GET'), r['path'], r.get('body'), headers)
+    if status != 429:
+        loi(f"{r['id']}: sau {lan} GET làm cạn {key}, request của mục nhận {status}, muốn 429 "
+            '(bucket nạp lại kịp?) — KHÔNG ghi; chạy lại mục này')
+        sys.exit(1)
+    print(f"{r['id']}: làm cạn {key} bằng {lan} GET")
+    write_record(r['id'], r, status, raw_headers, body_text)
+
+
 SPECIAL_CASES = {
     'login-logout-reuse': capture_session_revoked,
+    TB_HET: capture_tb_het,
 }
 
 # CHI_MUC=<tiền tố id>: chỉ chụp các mục có id bắt đầu bằng tiền tố đó. Chụp
