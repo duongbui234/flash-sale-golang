@@ -7,6 +7,7 @@ import (
 
 // Mục special tb-het hợp lệ (spec SP1 §13.A2): TbHet trả tên bucket theo route
 // và IP duy nhất của X-Forwarded-For; "/" cuối, query, HEAD và IPv6 đều nhận.
+// GET /api/v1/search (3 segment, lát 1d.2) dùng bucket "search".
 func TestTbHet_DocDuocVaTraBucket(t *testing.T) {
 	reqs, err := docYeuCauChup([]byte(`
 - id: popular-429
@@ -28,11 +29,30 @@ func TestTbHet_DocDuocVaTraBucket(t *testing.T) {
   headers:
     X-Forwarded-For: 10.77.10.33
     Authorization: Bearer rac
+- id: search-429
+  method: GET
+  path: /api/v1/search?q=zzqy
+  special: tb-het
+  headers:
+    X-Forwarded-For: 10.77.10.41
+- id: search-head-429
+  method: HEAD
+  path: /api/v1/search/?q=zzqy
+  special: tb-het
+  headers:
+    X-Forwarded-For: 10.77.10.42
+- id: search-khong-query-429
+  method: GET
+  path: /api/v1/search
+  special: tb-het
+  headers:
+    X-Forwarded-For: 10.77.10.43
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, muon := range [][2]string{{"popular", "10.77.10.31"}, {"popular", "fd00::31"}, {"suggest", "10.77.10.33"}} {
+	for i, muon := range [][2]string{{"popular", "10.77.10.31"}, {"popular", "fd00::31"}, {"suggest", "10.77.10.33"},
+		{"search", "10.77.10.41"}, {"search", "10.77.10.42"}, {"search", "10.77.10.43"}} {
 		ten, ip, err := reqs[i].TbHet()
 		if err != nil || ten != muon[0] || ip != muon[1] {
 			t.Errorf("mục %s: TbHet() = %q, %q, %v; muốn %q, %q", reqs[i].ID, ten, ip, err, muon[0], muon[1])
@@ -59,6 +79,11 @@ func TestTbHet_SaiLuat(t *testing.T) {
 		{"route không có TokenBucket", "GET", "/api/v1/categories/tree", xff, "không phải route có TokenBucket"},
 		{"biến thể viết hoa (về Nest, ID-003)", "GET", "/api/v1/Search/Popular", xff, "không phải route có TokenBucket"},
 		{"hai / cuối", "GET", "/api/v1/search/popular//", xff, "không phải route có TokenBucket"},
+		{"search: hai / cuối", "GET", "/api/v1/search//?q=ab", xff, "không phải route có TokenBucket"},
+		{"search: segment thứ tư", "GET", "/api/v1/search/x?q=ab", xff, "không phải route có TokenBucket"},
+		{"search: dính chữ", "GET", "/api/v1/searchx?q=ab", xff, "không phải route có TokenBucket"},
+		{"search: viết hoa", "GET", "/api/v1/Search?q=ab", xff, "không phải route có TokenBucket"},
+		{"search: kèm es", "GET", "/api/v1/search?q=ab", xff + "  es: vcr\n", "không được kèm special"},
 		{"kèm redis", "GET", "/api/v1/search/popular", xff + "  redis:\n    search:popular:v1:top20: '[]'\n", "không được kèm redis"},
 		{"kèm fixture", "GET", "/api/v1/search/popular", xff + "  fixture: [search.search_log]\n", "không được kèm fixture"},
 		{"kèm etagFrom", "GET", "/api/v1/search/popular", xff + "  etagFrom: nguon\n", "không được kèm etagFrom"},

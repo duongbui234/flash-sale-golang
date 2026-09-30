@@ -408,6 +408,41 @@ func TestLamCanBucketTbHet_Popular429(t *testing.T) {
 	}
 }
 
+// Golden tb-het của GET /api/v1/search (lát 1d.2): bucket `search` (60 token,
+// 1 token/s) — cùng đường replay với popular, path có query. Router THẬT trả
+// 429 `Retry after 1s.`, Limit 60, Remaining 0, Retry-After 1; HEAD thân rỗng.
+// Key RateLimit theo path không query; hai key được dọn khi test con xong.
+func TestLamCanBucketTbHet_Search429(t *testing.T) {
+	d, _ := depsRedisThat(t)
+	ctx := context.Background()
+	const ip, path = "10.77.99.41", "/api/v1/search"
+	keyTB, keyRL := appredis.Keys.TokenBucket("search", ip), appredis.Keys.RateLimit(ip, path)
+	muon := `{"success":false,"data":null,"msg":"Rate limit exceeded for 'search'. Retry after 1s."}`
+	for _, ca := range []struct{ method, body string }{{http.MethodGet, muon}, {http.MethodHead, ""}} {
+		t.Run(ca.method, func(t *testing.T) {
+			r := golden.Request{ID: "thu-tb-het-search", Method: ca.method, Path: path + "?q=zzqy", Special: golden.SpecialTbHet,
+				Headers: map[string]string{"X-Forwarded-For": ip}}
+			dd := chuanBiGoldenSearch(t, d, golden.Record{Request: r, Status: http.StatusTooManyRequests}, nil)
+			lamCanBucketTbHet(t, dd.Redis, r, path)
+			srv := httptest.NewServer(buildRouter(dd))
+			defer srv.Close()
+			resp, body := replayQuaServer(t, srv, r)
+			h := resp.Header
+			if resp.StatusCode != http.StatusTooManyRequests || string(body) != ca.body || h.Get("X-RateLimit-Limit") != "60" ||
+				h.Get("X-RateLimit-Remaining") != "0" || h.Get("Retry-After") != "1" {
+				t.Errorf("%s = %d %q, Limit %q Remaining %q Retry-After %q; muốn 429 %q, 60, 0, 1", ca.method,
+					resp.StatusCode, body, h.Get("X-RateLimit-Limit"), h.Get("X-RateLimit-Remaining"), h.Get("Retry-After"), ca.body)
+			}
+			if n := dd.Redis.Exists(ctx, keyRL).Val(); n != 1 {
+				t.Errorf("EXISTS %s = %d, muốn 1 — RateLimit phải đếm theo X-Forwarded-For của golden", keyRL, n)
+			}
+		})
+	}
+	if n := redisGoldenSearch(t, d.Cfg).Exists(ctx, keyTB, keyRL).Val(); n != 0 {
+		t.Errorf("sau test con còn %d key trong %v — lamCanBucketTbHet phải dọn", n, []string{keyTB, keyRL})
+	}
+}
+
 // soCapGolden: golden 429 (special tb-het) so được thân — differ của
 // shadowproxy xếp mọi cặp có 429 vào skip_429. Cùng 429 và cùng thân ⇒ match;
 // cùng 429 mà thân khác (vd "1s." thay "2s.") ⇒ diff nêu đường lệch; Go trả

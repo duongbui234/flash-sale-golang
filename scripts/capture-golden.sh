@@ -95,12 +95,14 @@
 #     (scripts/probe/p-search-offline.mjs), không từ Nest sống; `es: chet`
 #     (cổng ES đóng) chỉ đi cùng probe. Mục probe chụp SAU mọi mục khác của
 #     lượt, sau MỘT lần `--kiem` (độ trung thực so với golden sống của cùng
-#     route); golden ghi thêm "nguon": "probe:p-search-offline".
-#   - Mục special `tb-het` (spec SP1 §13.A2): 429 của TokenBucket khi bucket
-#     cạn. Mục khai header X-Forwarded-For là MỘT IP riêng (Nest: trust proxy 1
-#     ⇒ bucket tb:<tên>:<ip> và key RateLimit của riêng IP đó); script GET path
-#     của mục cùng XFF tới khi X-RateLimit-Remaining về 0, rồi gửi request của
-#     mục và chỉ ghi response đó (capture_tb_het; luật ở kiem_tb_het).
+#     route); golden ghi thêm "nguon": "probe:p-search-offline". Route của mục
+#     probe: GET /api/v1/search (lát 1d.2), suggest, popular (route_probe).
+#   - Mục special `tb-het` (spec SP1 §13.A2; /search từ lát 1d.2): 429 của
+#     TokenBucket khi bucket cạn. Mục khai header X-Forwarded-For là MỘT IP
+#     riêng (Nest: trust proxy 1 ⇒ bucket tb:<tên>:<ip> và key RateLimit của
+#     riêng IP đó); script GET path của mục cùng XFF tới khi
+#     X-RateLimit-Remaining về 0, rồi gửi request của mục và chỉ ghi response
+#     đó (capture_tb_het; luật ở kiem_tb_het).
 # Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
 # REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi
 # http://localhost:9200). LENH_ES_BODY, LENH_OFFLINE thay lệnh chạy hai probe
@@ -196,6 +198,9 @@ ES_DIR = golden_dir / 'es'
 # Route đọc key popular v1 (S33): suggest và popular. So đúng chữ, như router
 # Go (golden.laPathSearch); biến thể viết hoa rơi về Nest (ID-003).
 MAU_PATH_V1 = re.compile(r'^/api/v1/search/(suggest|popular)(?![A-Za-z0-9_-])')
+# Route GET /api/v1/search (lát 1d.2, spec SP1 §13.B): đúng 3 segment, nhận một
+# "/" cuối và query; so đúng chữ như MAU_PATH_V1.
+MAU_PATH_TIM_KIEM = re.compile(r'^/api/v1/search/?(\?.*)?$')
 ES_URL = os.environ.get('ES_URL') or os.environ.get('ELASTICSEARCH_NODE') or 'http://localhost:9200'
 LENH_ES_BODY = shlex.split(os.environ.get('LENH_ES_BODY') or 'node scripts/probe/p-search-es-body.mjs')
 LENH_OFFLINE = shlex.split(os.environ.get('LENH_OFFLINE') or 'node scripts/probe/p-search-offline.mjs')
@@ -330,11 +335,29 @@ GOLDEN_USER_EMAIL_MAC_DINH = 'user_049900@flashsale.com'
 # lọt (M0). Giữ cả hai: neo `^Bearer eyJ` bắt được token giả/cắt ngắn ở đúng
 # chỗ nó phải nằm, còn quét này bắt token thật ở mọi chỗ.
 MAU_JWT = re.compile(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}')
-# Mục special tb-het (spec SP1 §13.A2). Cùng giá trị với SpecialTbHet và
-# mauPathTbHet của test/golden/tbhet.go (TestHangSearch_KhopCaptureGoldenSh so
-# văn bản hai dòng này). Nhóm 1 của biểu thức là tên bucket.
+# Mục special tb-het (spec SP1 §13.A2; /search từ lát 1d.2). Cùng giá trị với
+# SpecialTbHet và mauPathTbHet của test/golden/tbhet.go
+# (TestHangSearch_KhopCaptureGoldenSh so văn bản hai dòng này). Nhóm 1 của biểu
+# thức là tên bucket của suggest, popular; vắng nhóm 1 là GET /api/v1/search,
+# bucket `search` (ten_bucket_tb_het).
 TB_HET = 'tb-het'
-MAU_PATH_TB_HET = re.compile(r'^/api/v1/search/(suggest|popular)/?(\?.*)?$')
+MAU_PATH_TB_HET = re.compile(r'^/api/v1/search(?:/(suggest|popular))?/?(\?.*)?$')
+
+
+def ten_bucket_tb_het(path):
+    """Tên bucket (`@TokenBucket({ name })` của route) mà mục tb-het làm cạn:
+    'search', 'suggest' hay 'popular'. path đã khớp MAU_PATH_TB_HET."""
+    return MAU_PATH_TB_HET.match(path).group(1) or 'search'
+
+
+def route_probe(path):
+    """Route mà app Nest offline dựng lại được (--kiem, --chup): 'search'
+    (GET /api/v1/search, lát 1d.2), 'suggest', 'popular'; None khi path không
+    thuộc route nào trong ba."""
+    m = MAU_PATH_V1.match(path)
+    if m:
+        return m.group(1)
+    return 'search' if MAU_PATH_TIM_KIEM.match(path) else None
 
 
 def kiem_truong_search(r):
@@ -361,8 +384,8 @@ def kiem_truong_search(r):
             if r.get(ten):
                 loi(f"{r['id']}: probe {probe!r} không được kèm {ten}")
                 sys.exit(2)
-        if not MAU_PATH_V1.match(r['path']):
-            loi(f"{r['id']}: probe {probe!r} chỉ chụp được route suggest và popular (path {r['path']!r})")
+        if not route_probe(r['path']):
+            loi(f"{r['id']}: probe {probe!r} chỉ chụp được route search, suggest và popular (path {r['path']!r})")
             sys.exit(2)
     if redis is not None:
         if not isinstance(redis, dict) or not redis:
@@ -392,7 +415,7 @@ def kiem_tb_het(r):
         loi(f"{r['id']}: special {TB_HET!r}: method {r.get('method')!r}, muốn GET hoặc HEAD")
         sys.exit(2)
     if not MAU_PATH_TB_HET.match(r['path']):
-        loi(f"{r['id']}: special {TB_HET!r}: path {r['path']!r} không phải route có TokenBucket (suggest, popular)")
+        loi(f"{r['id']}: special {TB_HET!r}: path {r['path']!r} không phải route có TokenBucket (search, suggest, popular)")
         sys.exit(2)
     xff = xff_cua(r)
     if not xff:
@@ -1032,17 +1055,18 @@ def capture_session_revoked(r):
 
 def capture_tb_het(r):
     """special: tb-het (spec SP1 §13.A2) — 429 của TokenBucket khi bucket của
-    một IP cạn. Nest cần `capacity` request liên tiếp (popular: 30) mới tới
-    nhánh này:
+    một IP cạn. Nest cần `capacity` request liên tiếp (popular: 30, search: 60)
+    mới tới nhánh này:
       1. bucket tb:<tên>:<ip> của X-Forwarded-For riêng của mục phải VẮNG trên
          Redis dev (EXISTS, PTTL — chỉ đọc); còn thì chờ nó hết hạn (PEXPIRE
          120 s của Lua);
       2. GET path của mục, cùng header, liên tiếp tới khi X-RateLimit-Remaining
          về 0 (tối đa X-RateLimit-Limit lần) — lần nào cũng phải 200;
       3. gửi NGAY request của mục (GET hoặc HEAD) — phải 429. Bucket nạp lại
-         kịp trước lượt đó (popular 0,5 token/s) thì dừng, không ghi.
+         kịp trước lượt đó (popular 0,5 token/s, search 1 token/s) thì dừng,
+         không ghi.
     Chỉ response bước 3 vào golden; request bước 2 không được ghi."""
-    ten = MAU_PATH_TB_HET.match(r['path']).group(1)
+    ten = ten_bucket_tb_het(r['path'])
     ip = xff_cua(r)[0]
     key = f'tb:{ten}:{ip}'
     cho_cache_nest(r, [key], loai='bucket')
@@ -1124,7 +1148,7 @@ try:
     muc_probe = [r for r in reqs if r.get('probe')]
     for r in [x for x in reqs if not x.get('probe')] + muc_probe:
         if muc_probe and r is muc_probe[0]:
-            kiem_offline(sorted({MAU_PATH_V1.match(x['path']).group(1) for x in muc_probe}))
+            kiem_offline(sorted({route_probe(x['path']) for x in muc_probe}))
         # Nhịp nhẹ giữa các request — /auth/login bị throttle 2 tầng (xem
         # guard_against_rate_limit). Một lượt ĐẦY ĐỦ gọi /auth/login 5 lần (3
         # mục validation-*, 1 special, 1 login của các mục `auth`) = đúng
