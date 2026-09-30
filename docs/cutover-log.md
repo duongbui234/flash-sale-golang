@@ -345,15 +345,15 @@ go run ./test/shadow/report -since <mốc> -require "GET /api/v1/search/suggest"
 - `/search/suggest/%FF` có 5 segment, không khớp rule shadow nên về `*` mode `nest`: report không có dòng của nó, 300 request cho `tổng` 285.
 - `-rps 3 -ips 20` là 0,15 request/s mỗi IP, dưới RateLimit (100/60 giây) và TokenBucket `suggest` (300 token, 5 token/s). trafficgen mô phỏng cả hai, nên không request nào bị 429.
 
-Số **đã đo** ở phiên shadow thử lúc soạn plan 1d.1: mốc `2026-09-29T19:16:54Z`, cây gộp `sp1d1-exp` ở `2d3cdcf`, NestJS thật ở `:8100`, ES dev (`products_v1_202609290942`).
+Số **đã đo** ở phiên shadow thử của lát 1d.1 trên nhánh `sp1d1`: mốc `2026-09-30T02:19:07Z`, HEAD `866ba00`, NestJS thật ở `:8100`, ES dev (`products_v1_202609290942`). Phiên shadow thử lúc soạn plan (mốc `2026-09-29T19:16:54Z`, cây gộp `sp1d1-exp` ở `2d3cdcf`) cho cùng các số tất định này.
 
 | Việc | Status (NestJS) | có products | `report` |
 |---|---|---:|---|
 | `trafficgen -route search-suggest -n 300 -rps 3 -ips 20` qua proxy | `200: 195`, `400: 105` | 135 | 285 dòng: 285 match, 0 diff, 0 go_error, `match_2xx` 195, `nest_4xx` 90 |
 
-- Trạng thái của phiên: partition `search_log_2026_05`, `search_log_2026_06`; cửa sổ 7 ngày 0 dòng; TimeZone `UTC`. v1 là `"[]"`; `hạn` là `20:05:05Z` rồi `20:05:06Z` ở hai lần đọc trước phiên (cách nhau 312 giây; TTL làm tròn theo giây), và `20:05:05Z` ở lần đọc giữa hai phiên. `search:v2:*` 0 key trước và sau. Dòng `es|…` trùng ở mọi lần đọc: `index_total=50007`, `delete_total=0`, `merges_total=0`, `_count=50007`.
+- Trạng thái của phiên: partition `search_log_2026_05`, `search_log_2026_06`; cửa sổ 7 ngày 0 dòng; TimeZone `UTC`. v1 là `"[]"` (NestJS ghi ở phần popular của lượt chụp golden, `EX 3600`); `hạn` là `02:38:24Z` ở hai lần đọc trước phiên (`02:13:57Z`, `02:19:02Z`, cách nhau 305 giây) và `02:38:25Z` ở lần đọc giữa hai phiên (TTL làm tròn theo giây). Phiên chạy khi TTL của v1 còn khoảng 19 phút, đủ cho cả phiên suggest (khoảng 100 giây), thay vì chờ v1 hết hạn. Lúc soạn plan: `hạn` `20:05:05Z`, `20:05:06Z` rồi `20:05:05Z`. `search:v2:*` 0 key trước và sau. Dòng `es|…` trùng ở mọi lần đọc: `index_total=50007`, `delete_total=0`, `merges_total=0`, `_count=50007`.
 - Mọi kiểu biến thể đều `match`: có kết quả (gồm Bearer rác) 90, tiền tố từ `-data` 30, rỗng 45, HEAD 15, `/` cuối 15, 400 của DTO 90.
-- Leg Go: 285 dòng `mirror=true`, `durationMs` p95 6 ms, lớn nhất 17 ms; 0 dòng ERROR (90 dòng WARN là access log của các cặp 400).
+- Leg Go: 285 dòng `mirror=true`, `durationMs` p95 3 ms, lớn nhất 5 ms (phiên lúc soạn plan: p95 6 ms, lớn nhất 17 ms); 0 dòng ERROR (90 dòng WARN là access log của các cặp 400).
 - Status và `có products` là tất định với cùng file `-data` (`search=99prefix`) và cùng index: chạy cùng tham số trên app NestJS offline (plan 1d.1 Task 7) cũng ra `200: 195`, `400: 105`, `có products 135`. Nếu số của bạn khác, index hay file `-data` đã đổi: kiểm trước khi đọc kết quả.
 
 ### Popular `GET /api/v1/search/popular` (lát 1d.1)
@@ -378,24 +378,25 @@ go run ./test/shadow/report -since <mốc> -require "GET /api/v1/search/popular"
 - Bản mirror của Go đọc v1 chỉ-đọc; `"[]"` hay vắng thì tự chạy aggregate và **không** ghi (S33). Proxy chỉ mirror sau khi NestJS đã trả lời, nên hai bên đọc cùng v1.
 - Khi `pg_inherits` chỉ có `2026_05`, `2026_06`, cửa sổ 7 ngày có 0 dòng và mọi response là `{"items":[]}`. Khi có partition của tháng đang chạy, aggregate có thể ra dòng. Phiên vẫn so được, vì hai bên đọc cùng v1 vừa SET; `unordered` gỡ đảo thứ tự trong nhóm cùng `searchCount`, nhưng không gỡ lệch tập ở biên `LIMIT 20` (NB-018).
 
-Số **đã đo** ở phiên shadow thử lúc soạn plan 1d.1: mốc `2026-09-29T19:19:06Z`, ngay sau phiên suggest, cùng cây, cùng NestJS.
+Số **đã đo** ở phiên shadow thử của lát 1d.1: mốc `2026-09-30T02:21:02Z`, ngay sau phiên suggest, cùng HEAD, cùng NestJS. Phiên lúc soạn plan (mốc `2026-09-29T19:19:06Z`) cho cùng các số tất định này.
 
 | Việc | Status (NestJS) | `report` |
 |---|---|---|
 | `trafficgen -route search-popular -n 300 -rps 2 -ips 20` qua proxy | `200: 270`, `400: 30` | 270 dòng: 270 match, 0 diff, 0 go_error, `match_2xx` 270 |
 
 - Mọi kiểu biến thể đều `match`: thường (gồm Bearer rác) 180, HEAD 30, `/` cuối 30, query lạ 30.
-- Leg Go: 270 dòng `mirror=true`, `durationMs` p95 2 ms, lớn nhất 2 ms; 0 dòng ERROR hay WARN.
-- Sau phiên: v1 là `"[]"`, `hạn` `20:21:35Z` (NestJS SET lại ở request popular cuối lúc `19:21:35Z`); `search:v2:*` 0 key; dòng `es|…` và `pg_inherits|…` trùng trước phiên. Log NestJS có đúng 555 dòng request `/api/v1/search*` trong hai phiên (285 suggest, 270 popular; 45 request `%FF` bị middleware decode chặn trước khi ghi log), tức không có traffic search nào khác.
+- Leg Go: 270 dòng `mirror=true`, `durationMs` p95 1 ms, lớn nhất 2 ms (phiên lúc soạn plan: p95 2 ms, lớn nhất 2 ms); 0 dòng ERROR hay WARN.
+- Sau phiên: v1 là `"[]"`, `hạn` `03:23:31Z` (NestJS SET lại ở request popular cuối lúc `02:23:31Z`); `search:v2:*` 0 key; dòng `es|…` và `pg_inherits|…` trùng trước phiên. Log NestJS có đúng 555 dòng request `/api/v1/search*` trong hai phiên (285 suggest, 270 popular; 45 request `%FF` bị middleware decode chặn trước khi ghi log), tức không có traffic search nào khác.
 
 **TimeZone (NB-019).** Cửa sổ 7 ngày so cột `timestamp` không múi giờ với `now()`, nên kết quả phụ thuộc TimeZone của phiên Postgres. `pg.SelfTest` của Go từ chối boot khi TimeZone khác `UTC` và `Etc/UTC` (Postgres dev: `UTC`; image CI `postgres:16.15`: `Etc/UTC`). PR cắt popular ghi vào "Ghi chú" TimeZone của phiên pool Go trên môi trường thật (qua PgBouncer).
 
 ### Trạng thái dev lúc chụp golden search (lát 1d.1)
 
-Golden sống của suggest và popular chỉ tái lập được khi biết trạng thái lúc chụp (spec SP1 §13.2, §13.A2 "Golden"). Hai lượt chụp của plan 1d.1 Task 10, ngày 2026-09-29:
+Golden sống của suggest và popular chỉ tái lập được khi biết trạng thái lúc chụp (spec SP1 §13.2, §13.A2 "Golden"). Golden trong repo là của lượt chụp khi thực thi plan 1d.1 Task 10, ngày 2026-09-30 (giờ UTC):
 
-- lượt 1: suggest `17:53:22Z`–`17:58:43Z`, popular `17:59:02Z`–`17:59:17Z`; lượt 2: `18:59Z`–`19:05Z`, sau khi v1 `"[]"` của lượt 1 hết hạn. Lượt 2 ra đúng từng byte các file sinh của lượt 1.
-- `pg_inherits` chỉ có `search_log_2026_05` và `search_log_2026_06` (không `2026_10`, không DEFAULT); cửa sổ 7 ngày 0 dòng; TimeZone `UTC`; v1 vắng trước mỗi lượt.
+- `CHI_MUC=search-suggest` `01:32:49Z`–`01:38:00Z` (trong đó chờ 275,2 giây cho key cache `search:suggest:result:ab` của NestJS hết hạn, trước mục dùng `q=ab`), rồi `CHI_MUC=search-popular` `01:38:18Z`–`01:38:28Z`. `--kiem` trên app NestJS offline KHỚP 56 golden sống của suggest và 10 của popular.
+- Trước mỗi phần (kiểm lúc `01:32:44Z` và ngay trước phần popular): `pg_inherits` chỉ có `search_log_2026_05` và `search_log_2026_06` (không `2026_10`, không DEFAULT); cửa sổ 7 ngày 0 dòng; TimeZone `UTC`; v1 vắng (`TTL -2`). Phần popular để lại v1 `"[]"` `EX 3600` (hết hạn khoảng `02:38:24Z`).
+- 82 golden, 37 VCR, fixture `10a5342a0969.sql` và 8 dòng `chi-muc.yaml` trùng từng byte các file của lượt chụp lúc soạn plan (2026-09-29: suggest `17:53:22Z`–`17:58:43Z`, popular `17:59:02Z`–`17:59:17Z`, lượt lặp `18:59Z`–`19:05Z`), cũng trên trạng thái đó.
 
 Sau mốc cron của NestJS (2026-09-30T18:00Z, có thể trễ theo thời gian máy suspend), nếu đã có partition `search_log_2026_10` thì golden popular sống không chụp lại được theo điều kiện (b) của §13.A2 nữa: dừng lại và hỏi chủ dự án. Replay không bị ảnh hưởng, vì nó dựa trên fixture 0 dòng và DB trắng.
 
