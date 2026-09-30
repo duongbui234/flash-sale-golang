@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,7 +17,8 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 )
 
-// New nối Redis, ES và logger của Deps vào service và helper cache.
+// New nối Redis, ES, logger của Deps vào service và helper cache, và dựng
+// store popular (sqlc searchdb) trên Pool.
 func TestNew_NoiDeps(t *testing.T) {
 	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"})
 	defer rdb.Close()
@@ -32,12 +34,16 @@ func TestNew_NoiDeps(t *testing.T) {
 	if s.rdb != rdb || s.es != timKiemES(esc) || s.log != l || s.cache.rdb != rdb || s.cache.log != l {
 		t.Errorf("service = %+v, cache = %+v; muốn Redis, ES, logger của Deps", s, s.cache)
 	}
+	if st, ok := s.kho.(*store); !ok || st.q == nil {
+		t.Errorf("kho = %#v, muốn *store dựng từ Pool", s.kho)
+	}
 }
 
-// Mount gắn đúng một route GET /search/suggest (bên dưới /api/v1), bọc
-// PublicTB("suggest"): tên bucket lạ thì panic lúc dựng, nên cấu hình thiếu
-// bucket suggest làm Mount panic.
-func TestMount_MotRouteSuggest(t *testing.T) {
+// Mount gắn đúng hai route bên dưới /api/v1 — GET /search/popular bọc
+// PublicTB("popular"), GET /search/suggest bọc PublicTB("suggest") — mỗi
+// route một middleware. Tên bucket lạ thì panic lúc dựng, nên cấu hình thiếu
+// bucket nào của hai route cũng làm Mount panic.
+func TestMount_HaiRouteSearch(t *testing.T) {
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g := guard.Set{
 		Limiter: ratelimit.New(nil, 100, time.Minute, l),
@@ -53,18 +59,21 @@ func TestMount_MotRouteSuggest(t *testing.T) {
 		}
 		return nil
 	})
-	if len(routes) != 1 || routes[0] != "GET /search/suggest" {
-		t.Errorf("route = %q, muốn [GET /search/suggest]", routes)
+	slices.Sort(routes)
+	if muon := []string{"GET /search/popular", "GET /search/suggest"}; !slices.Equal(routes, muon) {
+		t.Errorf("route = %q, muốn %q", routes, muon)
 	}
 
-	thieu := guard.Set{
-		Limiter: g.Limiter,
-		TB:      ratelimit.NewTokenBucket(nil, ratelimit.TokenBucketConfig{}, l),
+	for _, thieu := range []string{"suggest", "popular"} {
+		cfg := ratelimit.CauHinhTokenBucket(&config.Config{})
+		delete(cfg.Buckets, thieu)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("Mount với TokenBucket không có bucket %s không panic", thieu)
+				}
+			}()
+			New(Deps{Guards: guard.Set{Limiter: g.Limiter, TB: ratelimit.NewTokenBucket(nil, cfg, l)}}).Mount(chi.NewRouter())
+		}()
 	}
-	defer func() {
-		if recover() == nil {
-			t.Error("Mount với TokenBucket không có bucket suggest không panic")
-		}
-	}()
-	New(Deps{Guards: thieu}).Mount(chi.NewRouter())
 }

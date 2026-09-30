@@ -29,19 +29,20 @@ type timKiemES interface {
 	Search(ctx context.Context, index string, body []byte) ([]byte, error)
 }
 
-// service gom Redis, ES và helper cache của module search.
+// service gom Redis, ES, store popular và helper cache của module search.
 type service struct {
 	rdb   *goredis.Client
 	es    timKiemES
+	kho   khoPopular
 	cache *boNhoDem
 	log   *slog.Logger
 }
 
-func newService(rdb *goredis.Client, es timKiemES, log *slog.Logger) *service {
+func newService(rdb *goredis.Client, es timKiemES, kho khoPopular, log *slog.Logger) *service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &service{rdb: rdb, es: es, cache: moiBoNhoDem(rdb, log), log: log}
+	return &service{rdb: rdb, es: es, kho: kho, cache: moiBoNhoDem(rdb, log), log: log}
 }
 
 // ttlGoiY: TTL của hai key cache suggest (EX 300, search-suggest.service.ts:42,
@@ -162,7 +163,7 @@ func (s *service) goiY(ctx context.Context, lc string, laMirror bool) ([]string,
 		}
 	}
 
-	ds, err := s.docV1(ctx)
+	ds, _, err := s.docV1(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -210,27 +211,30 @@ var errV1Null = errors.New("search: search:popular:v1:top20 là JSON null (NB-02
 //   - JSON hỏng, hay JSON hợp lệ mà sai shape (ID-019: Nest suggest 500,
 //     popular trả nguyên văn — không port) ⇒ cảnh báo `Corrupt popular cache at
 //     search:popular:v1:top20, treating as empty` rồi [].
-func (s *service) docV1(ctx context.Context) ([]mucV1, error) {
+//
+// tho là byte đã GET khi danh sách dùng được (popular trả lại nguyên văn qua
+// jsjson.Normalize); nil ở mọi nhánh khác.
+func (s *service) docV1(ctx context.Context) (ds []mucV1, tho []byte, err error) {
 	khoa := appredis.Keys.SearchPopularV1()
 	v, err := s.rdb.Get(ctx, khoa).Bytes()
 	if errors.Is(err, goredis.Nil) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("search: GET %s: %w", khoa, err)
+		return nil, nil, fmt.Errorf("search: GET %s: %w", khoa, err)
 	}
 	if len(v) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ds, laNull, ok := giaiV1(v)
 	if laNull {
-		return nil, errV1Null
+		return nil, nil, errV1Null
 	}
 	if !ok {
 		s.log.WarnContext(ctx, "Corrupt popular cache at "+khoa+", treating as empty")
-		return nil, nil
+		return nil, nil, nil
 	}
-	return ds, nil
+	return ds, v, nil
 }
 
 // giaiV1 đọc giá trị key v1. laNull: JSON `null`. ok: mảng mà mọi phần tử là

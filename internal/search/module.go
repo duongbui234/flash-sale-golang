@@ -31,14 +31,18 @@ type Module struct {
 	guards guard.Set
 }
 
+// New dựng service trên Redis, client ES và store popular (sqlc searchdb trên
+// Pool).
 func New(d Deps) *Module {
-	return &Module{h: newHandler(newService(d.Redis, d.ES, d.Log)), guards: d.Guards}
+	return &Module{h: newHandler(newService(d.Redis, d.ES, newStore(d.Pool), d.Log)), guards: d.Guards}
 }
 
 // Mount gắn route bằng ĐƯỜNG DẪN ĐẦY ĐỦ bên dưới /api/v1 (ADR-004 §3 ý 4).
 // SearchController là @Public() CẤP LỚP (search.controller.ts:38-39) và mỗi
 // route có @TokenBucket({ name }) riêng ⇒ PublicTB(tên): DecodePathParams →
 // RateLimit theo IP → TokenBucket(tên) → handler (spec SP1 §13.2 "Guard").
+// suggest: :57-62; popular: :64-69.
 func (m *Module) Mount(r chi.Router) {
 	r.With(m.guards.PublicTB("suggest")).Get("/search/suggest", m.h.suggest)
+	r.With(m.guards.PublicTB("popular")).Get("/search/popular", m.h.popular)
 }

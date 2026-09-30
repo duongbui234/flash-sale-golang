@@ -78,6 +78,7 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/products/{productId}/reviews": "modules/review/controllers/review.controller.ts:114-127 @Controller({ path: 'products' }) @Get(':productId/reviews') @Public() listByProduct()",
 
 	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
+	"GET /api/v1/search/popular": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :64-69 @Get('popular') @TokenBucket({ name: 'popular' }) getPopular()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -1303,7 +1304,7 @@ func TestRouter_SearchSuggest_KhopRouteVaParam(t *testing.T) {
 	for path, want := range map[string]string{
 		"/api/v1/search/suggest":   "/api/v1/search/suggest",
 		"/api/v1/search":           "",
-		"/api/v1/search/popular":   "",
+		"/api/v1/search/popular":   "/api/v1/search/popular",
 		"/api/v1/Search/Suggest":   "",
 		"/api/v1/search/suggest/x": "",
 	} {
@@ -1365,6 +1366,58 @@ func TestRouter_SearchSuggest_KhopRouteVaParam(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest || len(body) != 0 || resp.Header.Get("Content-Type") != "application/json; charset=utf-8" {
 		t.Errorf("HEAD ?q=a = %d, thân %q, Content-Type %q; muốn 400 thân rỗng, JSON", resp.StatusCode, body, resp.Header.Get("Content-Type"))
+	}
+}
+
+// Route search/popular trên router THẬT, không hạ tầng (spec SP1 §13.A2
+// "HEAD, / cuối, biến thể"; KS1d Pp §5.1, Hd §1.3 — status và msg đã probe
+// trên Nest :8100). Thứ tự của Nest: decode segment (400) → khớp route (404)
+// → RateLimit và TokenBucket của @Public() (theo IP) → service; route không
+// có DTO nên không có 400 validation.
+//   - "/search/popular" (4 segment) không va "/search/suggest" hay "/search"
+//     (lát 1d.2); "/Search/Popular" không khớp route Go (qua proxy về Nest
+//     theo rule `*`, ID-003); "//", "%00" ⇒ 404 như Nest; "%FF" ⇒ 400 decode.
+//   - testDeps không có Redis nên request tới được service không trả 200 ở
+//     đây: nhánh 200 (GET, HEAD, "/" cuối, query lạ, Bearer rác) ở
+//     search_popular_integration_test.go.
+func TestRouter_SearchPopular_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/search/popular":   "/api/v1/search/popular",
+		"/api/v1/search/suggest":   "/api/v1/search/suggest",
+		"/api/v1/search":           "",
+		"/api/v1/Search/Popular":   "",
+		"/api/v1/search/popular/x": "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		method, path string
+		code         int
+		msg          string
+	}{
+		{http.MethodGet, "/api/v1/search/popular//", http.StatusNotFound, "Cannot GET /api/v1/search/popular//"},
+		{http.MethodGet, "/api/v1/search//popular", http.StatusNotFound, "Cannot GET /api/v1/search//popular"},
+		{http.MethodGet, "/api/v1/search/popular%00", http.StatusNotFound, "Cannot GET /api/v1/search/popular%00"},
+		{http.MethodGet, "/api/v1/search/popular/%FF", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{http.MethodGet, "/api/v1/Search/Popular?x=1", http.StatusNotFound, "Cannot GET /api/v1/Search/Popular?x=1"},
+		{http.MethodPost, "/api/v1/search/popular", http.StatusNotFound, "Cannot POST /api/v1/search/popular"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
+			}
+			if v := rec.Header().Get("X-RateLimit-Limit"); v != "" {
+				t.Errorf("X-RateLimit-Limit = %q trên %d", v, rec.Code)
+			}
+		})
 	}
 }
 
