@@ -10,6 +10,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 )
 
 // Deps nằm ở module.go (không ở handler*.go) vì nó mang kiểu pgx: ADR-004 §5
@@ -32,9 +33,10 @@ type Module struct {
 }
 
 // New dựng service trên Redis, client ES và store popular (sqlc searchdb trên
-// Pool).
+// Pool, chờ lấy kết nối tối đa pg.HanLayKetNoi như Nest).
 func New(d Deps) *Module {
-	return &Module{h: newHandler(newService(d.Redis, d.ES, newStore(d.Pool), d.Log)), guards: d.Guards}
+	kho := newStore(poolCoHan{pool: d.Pool, han: pg.HanLayKetNoi})
+	return &Module{h: newHandler(newService(d.Redis, d.ES, kho, d.Log)), guards: d.Guards}
 }
 
 // Mount gắn route bằng ĐƯỜNG DẪN ĐẦY ĐỦ bên dưới /api/v1 (ADR-004 §3 ý 4).

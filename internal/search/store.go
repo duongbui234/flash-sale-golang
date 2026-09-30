@@ -8,23 +8,62 @@ package search
 
 import (
 	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/search/internal/searchdb"
 )
 
-// store dùng một searchdb.DBTX: pool ở production (module.go), pgx.Tx ở test
-// (so câu Go với câu Nest trong cùng giao dịch, dưới plan đã đặt).
-type store struct{ q *searchdb.Queries }
+// store chạy câu trên kết nối do nguon cấp: poolCoHan ở production
+// (module.go), pgx.Tx ở test (so câu Go với câu Nest trong cùng giao dịch,
+// dưới plan đã đặt).
+type store struct{ nguon nguonKetNoi }
 
-func newStore(db searchdb.DBTX) *store { return &store{q: searchdb.New(db)} }
+func newStore(n nguonKetNoi) *store { return &store{nguon: n} }
+
+// nguonKetNoi cấp kết nối cho một lần chạy câu và hàm nhả kết nối đó sau khi
+// đọc xong — interface nhỏ không export (ADR-004 §5).
+type nguonKetNoi interface {
+	layKetNoi(ctx context.Context) (searchdb.DBTX, func(), error)
+}
+
+// poolCoHan lấy kết nối từ pool, chờ tối đa han (pg.HanLayKetNoi ở
+// production): như pg.Pool{connectionTimeoutMillis: 10_000} của Nest
+// (prisma.service.ts:14-19), pg-pool áp hạn cho cả chờ pool cạn lẫn mở kết
+// nối mới — Acquire của pgxpool trả về khi ctx hết hạn, việc mở kết nối dở
+// chạy tiếp ở nền dưới ConnectTimeout của pool. Service popular chạy dưới
+// context.WithoutCancel (S53) nên đây là hạn DUY NHẤT của việc lấy kết nối.
+// Hạn chỉ bọc Acquire: câu truy vấn chạy dưới ctx gốc, không hạn (spec SP1
+// §13.A2).
+type poolCoHan struct {
+	pool *pgxpool.Pool
+	han  time.Duration
+}
+
+func (p poolCoHan) layKetNoi(ctx context.Context) (searchdb.DBTX, func(), error) {
+	ctxHan, cancel := context.WithTimeout(ctx, p.han)
+	defer cancel()
+	c, err := p.pool.Acquire(ctxHan)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, c.Release, nil
+}
 
 // topPopular chạy ListPopularQueries (câu Nest nguyên văn của refreshPopular,
 // db/query/search/search_popular.sql) và giữ nguyên thứ tự dòng PG trả. 0
 // dòng ⇒ mảng rỗng KHÁC nil: sqlc trả nil slice (KS1d Pp P9), mà json của nil
-// là `null` — `null` trong key v1 làm Nest trả 500 (NB-027). Lỗi DB trả
-// nguyên cho service quyết định (nuốt như Nest, S15).
+// là `null` — `null` trong key v1 làm Nest trả 500 (NB-027). Lỗi DB, kể cả hết
+// hạn lấy kết nối (context.DeadlineExceeded), trả nguyên cho service quyết
+// định (nuốt như Nest, S15).
 func (s *store) topPopular(ctx context.Context) ([]mucPopular, error) {
-	rows, err := s.q.ListPopularQueries(ctx)
+	db, nha, err := s.nguon.layKetNoi(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer nha()
+	rows, err := searchdb.New(db).ListPopularQueries(ctx)
 	if err != nil {
 		return nil, err
 	}
