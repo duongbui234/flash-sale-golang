@@ -25,6 +25,7 @@ type serviceGia struct {
 type nhanSuggest struct {
 	goi int
 	q   string
+	d   timKiemDTO // DTO mà handler /search truyền (handler_test.go)
 	ctx context.Context
 }
 
