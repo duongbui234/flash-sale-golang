@@ -1421,7 +1421,7 @@ Nguồn diff dù Go đúng: index đổi trong 300 s mà Nest còn giữ cache, 
 - **Mirror** (S33): `docV1()` chỉ đọc; danh sách khác rỗng thì trả. Vắng, `[]` hay hỏng thì chạy aggregate và trả thẳng các dòng (nil ⇒ `[]`), **không** SET, không đọc lần hai. DB lỗi ⇒ `[]` (S15). Redis lỗi ⇒ 500.
   - Vì proxy chỉ gửi mirror **sau** khi Nest trả lời, lúc đó v1 đã chứa giá trị Nest vừa ghi. Nhờ vậy hai bên đọc cùng danh sách; nguồn diff D6 của KS1d Hd §3.2 biến mất.
 - Giá trị Go ghi vào v1: `[{"query":…,"searchCount":…}]` theo đúng thứ tự key, **rỗng là `[]`, không bao giờ `null`** (KS1d Pp P9: sqlc trả nil slice khi 0 dòng). Có test.
-- Không lock, không `singleflight` (NB-016, giữ 1:1). Không đặt timeout: câu tĩnh, ngoài S30.
+- Không lock, không `singleflight` (NB-016, giữ 1:1). Không đặt timeout cho câu truy vấn: câu tĩnh, ngoài S30. Chỉ việc lấy/mở kết nối có hạn 10 giây như Nest (`pg.HanLayKetNoi`; `connectionTimeoutMillis: 10_000` ở `prisma.service.ts:14-19`): mở kết nối mới cho cả pool, chờ lấy kết nối từ pool cho riêng popular. Hết hạn là một lỗi DB ⇒ `[]` (S15).
 - Cron 02:00 ICT (`:42`) ở lại Nest; port ở SP4 (§14).
 
 **SQL** (sqlc, `db/query/search/search_popular.sql`, `-- name: ListPopularQueries :many`; nguyên văn `search-popular.service.ts:49-57`):
