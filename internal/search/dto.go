@@ -64,3 +64,11 @@ type sanPhamGoiY struct {
 	ThumbnailURL json.RawMessage `json:"thumbnailUrl"`
 	MinPrice     json.RawMessage `json:"minPrice,omitempty"`
 }
+
+// mucPopular là một dòng aggregate của popular và một phần tử của giá trị key
+// v1 mà Go ghi: `{query, searchCount}` đúng thứ tự key của PopularQuery
+// (search-popular.service.ts:7-10); `COUNT(*)::int` ⇒ số nguyên JSON.
+type mucPopular struct {
+	Query       string `json:"query"`
+	SearchCount int32  `json:"searchCount"`
+}

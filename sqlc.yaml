@@ -114,3 +114,15 @@ sql:
         <<: *go_chung
         package: catalogdb
         out: internal/catalog/internal/catalogdb
+
+  # search (spec SP1 §13.2, lát 1d.1): context một module, query đầu tiên là
+  # ListPopularQueries (db/query/search/search_popular.sql, route popular).
+  # Thêm CÙNG commit với query đó (xem ghi chú đầu danh sách sql:).
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query/search
+    gen:
+      go:
+        <<: *go_chung
+        package: searchdb
+        out: internal/search/internal/searchdb
