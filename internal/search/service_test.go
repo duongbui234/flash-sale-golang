@@ -317,6 +317,68 @@ func TestTimKiem_BreakerMo_LyDoOpen(t *testing.T) {
 	}
 }
 
+// Lỗi map (ES trả 200 mà thân không map được — errMapES) là failure của
+// breaker như lỗi ES, vì Do bọc cả phần map như Nest bọc cả
+// searchViaElasticsearch: 5 lần map lỗi liên tiếp mở breaker (cb_state CLOSED
+// → OPEN ở lần thứ 5, lần đó vẫn nhận lỗi gốc, reason error); lần thứ 6 Do từ
+// chối KHÔNG gọi ES (reason open). Hai dạng: JSON hỏng `{a}` và dòng lỗi đầu
+// tiên của corpus map (Nest ném).
+func TestTimKiem_LoiMap_LaFailureCuaBreaker(t *testing.T) {
+	var dongLoi dongMapES
+	for _, dm := range docCorpusMapES(t) {
+		if dm.Loi != "" {
+			dongLoi = dm
+			break
+		}
+	}
+	if dongLoi.Loi == "" {
+		t.Fatal("corpus map không có dòng lỗi")
+	}
+	for _, c := range []struct{ ten, tra string }{
+		{"JSON hỏng {a}", `{a}`},
+		{"dòng lỗi corpus " + dongLoi.Ten, dongLoi.EsRaw},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			e := &esGiaThu{tra: c.tra}
+			f := &ftsGia{items: []itemFTS{}}
+			s, _, _, buf := moiServiceTimKiem(t, e, f)
+			ctx := mirror.With(context.Background()) // không Redis: chỉ xét breaker
+			for i := 1; i <= 6; i++ {
+				if _, err := s.TimKiem(ctx, dtoThu(t, "q=seed")); err != nil {
+					t.Fatalf("lần %d: %v", i, err)
+				}
+			}
+			if e.soLuot() != 5 || f.soLuot() != 6 {
+				t.Errorf("ES %d lượt, FTS %d lượt; muốn 5 và 6", e.soLuot(), f.soLuot())
+			}
+			var lyDo, cbState []string
+			for _, l := range dongLogTK(t, buf) {
+				var w struct{ Msg, Error, Reason, From, To string }
+				if err := json.Unmarshal([]byte(l), &w); err != nil {
+					t.Fatalf("log %s: %v", l, err)
+				}
+				switch w.Msg {
+				case "search.fallback_triggered":
+					lyDo = append(lyDo, w.Reason)
+					if (w.Reason == "error" && !strings.HasPrefix(w.Error, "search: không map được response ES: ")) ||
+						(w.Reason == "open" && w.Error != "Breaker is open") {
+						t.Errorf("fallback thứ %d: reason %q, error %q", len(lyDo), w.Reason, w.Error)
+					}
+				case "cb_state":
+					cbState = append(cbState, fmt.Sprintf("%s→%s sau %d fallback", w.From, w.To, len(lyDo)))
+				}
+			}
+			if muon := []string{"error", "error", "error", "error", "error", "open"}; strings.Join(lyDo, ",") != strings.Join(muon, ",") {
+				t.Errorf("reason = %q, muốn %q", lyDo, muon)
+			}
+			// cb_state ghi trong Do, trước fallback của lần thứ 5.
+			if muon := []string{"CLOSED→OPEN sau 4 fallback"}; strings.Join(cbState, "|") != strings.Join(muon, "|") {
+				t.Errorf("cb_state = %q, muốn %q", cbState, muon)
+			}
+		})
+	}
+}
+
 // Hết 1500 ms (đồng hồ giả của synctest, ES giả treo tới khi ctx bị huỷ):
 // Do trả lỗi hết giờ ĐÚNG lúc 1500 ms, ctx của lời gọi ES bị huỷ ĐÚNG lúc đó
 // (ID-017), reason timeout, error "Timed out after 1500ms", rồi FTS; kết quả

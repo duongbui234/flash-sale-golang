@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
-	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
@@ -176,12 +175,14 @@ func docCorpusMapES(t *testing.T) []dongMapES {
 	return ds
 }
 
-// mapKetQuaES ra đúng `data` của Nest trên mọi response của corpus: sau
-// jsjson.Normalize (bỏ escape HTML của json.Marshal, ID-009) phải trùng TỪNG
-// BYTE JSON.stringify của Nest — thứ tự key, key mất (nameHighlight,
-// from/to của bucket), số kiểu JS (1000000.0 ⇒ 1000000, 2.0E7 ⇒ 20000000,
-// sort 0.0 trong cursor), totalEstimate, nextCursor, didYouMean. Dòng Nest
-// ném thì Go trả lỗi errMapES (failure của breaker ⇒ FTS).
+// mapKetQuaES ra đúng `data` của Nest trên mọi response của corpus: data THÔ
+// của Go phải trùng TỪNG BYTE json.HTMLEscape(JSON.stringify của Nest) — khác
+// Nest chỉ ở escape HTML của json.Marshal (ID-009) — thứ tự key, key mất
+// (nameHighlight, from/to của bucket), số kiểu JS ở item, facet và cursor
+// (1000000.0 ⇒ 1000000, 2.0E7 ⇒ 20000000, sort 0.0 trong cursor),
+// totalEstimate, nextCursor, didYouMean. Không chuẩn hoá data Go trước khi so:
+// số in kiểu JS phải do mapKetQuaES (chuan) làm. Dòng Nest ném thì Go trả lỗi
+// errMapES (failure của breaker ⇒ FTS).
 func TestMapKetQuaES_KhopNestOffline(t *testing.T) {
 	raw, err := os.ReadFile(fileDuongMapES)
 	if err != nil {
@@ -221,9 +222,10 @@ func TestMapKetQuaES_KhopNestOffline(t *testing.T) {
 		if bytes.ContainsAny(data, "<>&") {
 			t.Errorf("%s: data phải escape HTML như json.Marshal của envelope: %s", d.Ten, data)
 		}
-		n, err := jsjson.Normalize(data)
-		if err != nil || string(n) != d.Data || soItem != d.SoItem {
-			t.Errorf("%s: soItem Go %d, Nest %d\n  Go   %s\n  Nest %s", d.Ten, soItem, d.SoItem, n, d.Data)
+		var muon bytes.Buffer
+		json.HTMLEscape(&muon, []byte(d.Data))
+		if string(data) != muon.String() || soItem != d.SoItem {
+			t.Errorf("%s: soItem Go %d, Nest %d\n  Go   %s\n  Nest %s", d.Ten, soItem, d.SoItem, data, muon.Bytes())
 		}
 		if strings.Contains(d.Data, `"nextCursor":"`) {
 			soCursor++
@@ -245,6 +247,7 @@ func TestMapKetQuaES_KhopNestOffline(t *testing.T) {
 // (2 hit, limit 2) có nextCursor = base64url không padding của [0,"p2"] (0.0
 // của ES in kiểu JS); bucket giá đầu mất from, cuối mất to, số ES in kiểu JS;
 // ratings không có to; didYouMean khi items < 3 và text khác ToLowerJS(q).
+// data THÔ so với json.HTMLEscape của data Nest mong đợi (name có `<b>`).
 func TestMapKetQuaES_CuaSpec(t *testing.T) {
 	const es = `{"took":3,"timed_out":false,"hits":{"total":{"value":1000,"relation":"gte"},"max_score":null,"hits":[` +
 		`{"_id":"a","_score":38.461403,"_source":{"productId":"p1","shopId":"s1","name":"Seed <b>","slug":"seed",` +
@@ -270,9 +273,10 @@ func TestMapKetQuaES_CuaSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := jsjson.Normalize(data)
-	if err != nil || string(n) != muon || soItem != 2 {
-		t.Errorf("data = %s (soItem %d, %v)\nmuốn %s", n, soItem, err, muon)
+	var muonThoat bytes.Buffer
+	json.HTMLEscape(&muonThoat, []byte(muon))
+	if string(data) != muonThoat.String() || soItem != 2 {
+		t.Errorf("data = %s (soItem %d)\nmuốn %s", data, soItem, muonThoat.Bytes())
 	}
 	// Không trang vừa đủ (limit 24) ⇒ nextCursor null; q khác ⇒ text trùng
 	// ToLowerJS(q) thì didYouMean null.
