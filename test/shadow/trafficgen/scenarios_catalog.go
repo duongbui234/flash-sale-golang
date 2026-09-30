@@ -126,7 +126,8 @@ var categoriesTreeScenario = Scenario{
 // đọc id nằm ở kichBanTheoIDs, kịch bản detail (cần login) ở
 // dungKichBanDetail, kịch bản reviews ở dungKichBanReviews, kịch bản listing
 // (cần login) ở dungKichBanListing, kịch bản search-suggest ở
-// dungKichBanSuggest; timKichBan tra cả sáu.
+// dungKichBanSuggest, kịch bản search ở dungKichBanSearch; timKichBan tra cả
+// bảy.
 var catalog = map[string]Scenario{
 	"categories-tree": categoriesTreeScenario,
 	kichBanPopular:    kichBanPopularScenario,
@@ -169,13 +170,14 @@ const idRac = "khong-phai-uuid"
 // timKichBan trả kịch bản theo tên -route: kịch bản tĩnh (catalog) không cần
 // dữ liệu; kịch bản theo id (kichBanTheoIDs), kịch bản detail, kịch bản
 // reviews (scenarios_reviews.go), kịch bản listing (scenarios_listing.go) và
-// kịch bản search-suggest (scenarios_search.go) dựng từ d.
+// kịch bản search-suggest, search (scenarios_search.go) dựng từ d.
 func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 	if sc, ok := catalog[ten]; ok {
 		return sc, nil
 	}
 	kb, ok := kichBanTheoIDs[ten]
-	if !ok && ten != kichBanDetail && ten != kichBanReviews && ten != kichBanListing && ten != kichBanSuggest {
+	if !ok && ten != kichBanDetail && ten != kichBanReviews && ten != kichBanListing && ten != kichBanSuggest &&
+		ten != kichBanSearch {
 		return Scenario{}, fmt.Errorf("không có kịch bản %q trong catalog (xem scenarios_catalog.go)", ten)
 	}
 	if d == nil {
@@ -190,6 +192,8 @@ func timKichBan(ten string, d *DuLieu) (Scenario, error) {
 		return dungKichBanListing(d)
 	case kichBanSuggest:
 		return dungKichBanSuggest(d)
+	case kichBanSearch:
+		return dungKichBanSearch(d)
 	}
 	return dungKichBanTheoID(ten, kb, d.NhomID, d.Seed.NhomID)
 }
