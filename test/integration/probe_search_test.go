@@ -267,7 +267,8 @@ func TestProbeSearchOffline_Chup(t *testing.T) {
 }
 
 // --kiem đòi ≥ 3 golden sống mỗi route: thư mục golden không có golden search
-// nào thì exit 1, không bao giờ "xanh rỗng".
+// nào thì exit 1, không bao giờ "xanh rỗng". Không --route ⇒ cả ba route
+// (search từ lát 1d.2).
 func TestProbeSearchOffline_KiemThieuGoldenSong(t *testing.T) {
 	canNestDist(t)
 	dir := t.TempDir()
@@ -275,8 +276,9 @@ func TestProbeSearchOffline_KiemThieuGoldenSong(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, loi, code := chayNode(t, []string{"GOLDEN_DIR=" + dir}, probeOffline, "--kiem")
-	if code != 1 || !strings.Contains(out, "THIẾU  suggest: 0 golden sống") || !strings.Contains(out, "THIẾU  popular: 0 golden sống") {
-		t.Errorf("exit %d, stdout %q, stderr %q; muốn exit 1 và báo thiếu cho cả hai route", code, out, loi)
+	if code != 1 || !strings.Contains(out, "THIẾU  search: 0 golden sống") ||
+		!strings.Contains(out, "THIẾU  suggest: 0 golden sống") || !strings.Contains(out, "THIẾU  popular: 0 golden sống") {
+		t.Errorf("exit %d, stdout %q, stderr %q; muốn exit 1 và báo thiếu cho cả ba route", code, out, loi)
 	}
 }
 
@@ -429,6 +431,123 @@ func TestProbeSearchOffline_KiemBatLech(t *testing.T) {
 			}
 			if code != 1 || !strings.Contains(out, "\n1 kiểm tra LỆCH hay THIẾU") || !strings.Contains(out, tc.chiTiet) {
 				t.Errorf("exit %d, muốn 1, báo 1 kiểm tra LỆCH và chi tiết %q\nstdout:\n%s\nstderr: %s", code, tc.chiTiet, out, loi)
+			}
+		})
+	}
+}
+
+// GET /api/v1/search trên app offline (lát 1d.2, spec §13.B "Golden"): ES chết,
+// hay VCR mà ES trả 400, ⇒ SearchFallbackService THẬT (FTS). q chỉ có dấu câu
+// ⇒ tsquery rỗng ⇒ emptyResult, không chạy SQL, nên các ca ở đây không chạm
+// DB. VCR ES 200 ⇒ data của nhánh ES. Header TokenBucket của bucket search
+// (Limit 60).
+func TestProbeSearchOffline_ChupTimKiem(t *testing.T) {
+	canNestDist(t)
+	eb := docESBody(t, "/api/v1/search?q=...")[0]
+	if eb.Status != 200 || eb.Route != "search" {
+		t.Fatalf("p-search-es-body: %+v, muốn 200 route search", eb)
+	}
+	vcr := func(status int, body string) map[string]any {
+		return map[string]any{"path": eb.Path,
+			"request":  map[string]any{"index": "products", "body": json.RawMessage(eb.Body)},
+			"response": map[string]any{"status": status, "body": json.RawMessage(body)}}
+	}
+	muc := func(es string) map[string]any {
+		return map[string]any{"id": "thu", "method": "GET", "path": eb.Path, "es": es, "probe": "search-offline"}
+	}
+	const rongFTS = `{"success":true,"data":{"items":[],"totalEstimate":0,"nextCursor":null,"facets":null,` +
+		`"didYouMean":null,"degraded":true,"degradedReason":"search_engine_unavailable","backend":"postgres-fts"},` +
+		`"msg":"Thao tác thành công"}`
+	const loi400 = `{"error":{"root_cause":[{"type":"illegal_argument_exception","reason":"thu"}],` +
+		`"type":"search_phase_execution_exception","reason":"all shards failed"},"status":400}`
+	const motHit = `{"timed_out":false,"hits":{"total":{"value":1,"relation":"eq"},"max_score":1,"hits":[` +
+		`{"_index":"products_v1_x","_id":"a","_score":1,"_source":{"productId":"id-a","shopId":"shop-a","name":"A",` +
+		`"slug":"a","thumbnailUrl":"https://x/a.jpg","minPrice":1,"maxPrice":2,"avgRating":0,"reviewCount":0,` +
+		`"soldCount":0,"isFlashSale":false},"sort":[1,"id-a"]}]}}`
+
+	for _, tc := range []struct {
+		ten    string
+		es     string
+		vcr    any
+		esLuot int
+	}{
+		{"es chet: FTS, emptyResult", "chet", nil, 0},
+		{"VCR ES 400: đúng 1 lượt rồi FTS", "vcr", vcr(400, loi400), 1},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			k, loi, code := chupOffline(t, muc(tc.es), tc.vcr)
+			if code != 0 || k.Status != 200 || k.Body != rongFTS || k.ESLuot != tc.esLuot || len(k.LoiES) != 0 ||
+				k.header("X-RateLimit-Limit") != "60" {
+				t.Errorf("exit %d, %d %s (esLuot %d, loiES %q, X-RateLimit-Limit %q, stderr %q)\nmuốn 200 %s",
+					code, k.Status, k.Body, k.ESLuot, k.LoiES, k.header("X-RateLimit-Limit"), loi, rongFTS)
+			}
+		})
+	}
+	t.Run("VCR ES 200: data của nhánh ES", func(t *testing.T) {
+		k, loi, code := chupOffline(t, muc("vcr"), vcr(200, motHit))
+		if code != 0 || k.Status != 200 || k.ESLuot != 1 || len(k.LoiES) != 0 ||
+			!strings.Contains(k.Body, `"items":[{"productId":"id-a","shopId":"shop-a","name":"A","slug":"a",`) ||
+			!strings.Contains(k.Body, `"degraded":false,"backend":"elasticsearch"}`) || strings.Contains(k.Body, "degradedReason") {
+			t.Errorf("exit %d, %d %s (esLuot %d, loiES %q, stderr %q)", code, k.Status, k.Body, k.ESLuot, k.LoiES, loi)
+		}
+	})
+}
+
+// --kiem --route search (lát 1d.2): chỉ golden sống của GET /api/v1/search
+// (đúng 3 segment, một "/" cuối) thuộc route search — golden của suggest (path
+// dưới /api/v1/search/) thì không. Ba golden 400 của /search và một của suggest
+// dựng bằng chính --chup (không cần ES hay DB). Không sửa gì ⇒ exit 0, đúng ba
+// dòng KHỚP của route search; đổi status của một golden /search ⇒ LỆCH.
+func TestProbeSearchOffline_KiemRouteSearch(t *testing.T) {
+	canNestDist(t)
+	volatile := volatileAppOffline(t)
+	cacMuc := []map[string]any{
+		{"id": "tk-400-thieu-q", "method": "GET", "path": "/api/v1/search"},
+		{"id": "tk-400-gach-cuoi", "method": "GET", "path": "/api/v1/search/?q=ab&x=1"},
+		{"id": "tk-400-head", "method": "HEAD", "path": "/api/v1/search?q=ab&limit=0"},
+		{"id": "suggest-400-ngan", "method": "GET", "path": "/api/v1/search/suggest?q=a"},
+	}
+	golden := map[string][]byte{}
+	for _, m := range cacMuc {
+		k, loi, code := chupOffline(t, m, nil)
+		tran := "60"
+		if strings.HasPrefix(m["id"].(string), "suggest-") {
+			tran = "300"
+		}
+		if code != 0 || k.Status != 400 || k.ESLuot != 0 || k.header("X-RateLimit-Limit") != tran {
+			t.Fatalf("--chup %s %s: exit %d, %d esLuot %d X-RateLimit-Limit %q, stderr %q",
+				m["method"], m["path"], code, k.Status, k.ESLuot, k.header("X-RateLimit-Limit"), loi)
+		}
+		golden[m["id"].(string)] = banGhiGolden(t, m, k, volatile)
+	}
+	for _, tc := range []struct{ ten, lech string }{{"không sửa gì", ""}, {"đổi status", "tk-400-head"}} {
+		t.Run(tc.ten, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "responses"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for id, raw := range golden {
+				if id == tc.lech {
+					raw = []byte(strings.Replace(string(raw), `"status":400`, `"status":401`, 1))
+				}
+				if err := os.WriteFile(filepath.Join(dir, "responses", id+".json"), raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, loi, code := chayNode(t, []string{"GOLDEN_DIR=" + dir}, probeOffline, "--kiem", "--route", "search")
+			var dongRoute []string
+			for _, d := range strings.Split(out, "\n") {
+				if strings.HasPrefix(d, "KHỚP  ") || strings.HasPrefix(d, "LỆCH  ") {
+					dongRoute = append(dongRoute, d)
+				}
+			}
+			muon := []string{"KHỚP  search  tk-400-gach-cuoi", "KHỚP  search  tk-400-head", "KHỚP  search  tk-400-thieu-q"}
+			muonCode := 0
+			if tc.lech != "" {
+				muon[1], muonCode = "LỆCH  search  tk-400-head", 1
+			}
+			if code != muonCode || !slices.Equal(dongRoute, muon) {
+				t.Errorf("exit %d, dòng %q; muốn exit %d, %q\nstdout:\n%s\nstderr: %s", code, dongRoute, muonCode, muon, out, loi)
 			}
 		})
 	}
