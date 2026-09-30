@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -75,6 +76,11 @@ func moiGhiSearchLog(kho khoSearchLog, log *slog.Logger) *ghiSearchLog {
 // giữ giá trị của request (correlation id cho log) nhưng không bị huỷ khi
 // client ngắt hay handler trả về (S53). Lỗi (chưa có partition cho tháng,
 // DB sập, hết hạn) ⇒ log warn `Failed to write search_log: <msg>` rồi nuốt.
+//
+// Panic trong goroutine (lỗi lập trình ở store hay driver) được bắt: panic
+// không bắt ở goroutine riêng làm sập cả tiến trình api. Log Error
+// `search_log: lần ghi panic` kèm stack (như chay của platform/breaker), rồi
+// bộ đếm vẫn giảm nên cho không treo.
 func (g *ghiSearchLog) ghi(ctx context.Context, d timKiemDTO, soItem int) {
 	dong := dongSearchLog{
 		query:       d.Q,
@@ -85,7 +91,14 @@ func (g *ghiSearchLog) ghi(ctx context.Context, d timKiemDTO, soItem int) {
 	}
 	g.dem.them()
 	go func() {
-		defer g.dem.xong()
+		defer g.dem.xong() // chạy SAU khi recover đã log
+		defer func() {
+			if r := recover(); r != nil {
+				g.log.ErrorContext(ctx, "search_log: lần ghi panic",
+					slog.String("panic", fmt.Sprint(r)),
+					slog.String("stack", string(debug.Stack())))
+			}
+		}()
 		ctxGhi, cancel := context.WithTimeout(context.WithoutCancel(ctx), g.han)
 		defer cancel()
 		if err := g.kho.themSearchLog(ctxGhi, dong); err != nil {
@@ -129,7 +142,9 @@ func (b *boDemViec) xong() {
 }
 
 // cho trả nil khi thấy n = 0; việc thêm vào sau khi kênh cũ đóng thì chờ tiếp
-// trên kênh mới. ctx xong trước ⇒ lỗi bọc ctx.Err().
+// trên kênh mới. ctx xong trước ⇒ lỗi bọc ctx.Err(). Kênh het đóng cùng lúc
+// ctx xong thì select có thể chọn nhánh ctx: đọc lại n, về 0 rồi thì trả nil
+// thay vì lỗi giả "còn 0 lần ghi".
 func (b *boDemViec) cho(ctx context.Context) error {
 	for {
 		b.mu.Lock()
@@ -144,6 +159,9 @@ func (b *boDemViec) cho(ctx context.Context) error {
 			b.mu.Lock()
 			n = b.n
 			b.mu.Unlock()
+			if n == 0 {
+				return nil
+			}
 			return fmt.Errorf("search_log: còn %d lần ghi chưa xong: %w", n, ctx.Err())
 		}
 	}
