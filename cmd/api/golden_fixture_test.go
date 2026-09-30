@@ -77,8 +77,9 @@ import (
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
 
-// lechCoChuY: golden kèm fixture mà Go CỐ Ý trả khác NestJS (sai khác đã đăng
-// ký ở docs/intentional-diffs.md). Test không bỏ qua chúng: nó khoá (1) golden
+// lechCoChuY: golden replay ở đây (goldenReplay: có fixture, có es, hay golden
+// search không special) mà Go CỐ Ý trả khác NestJS (sai khác đã đăng ký ở
+// docs/intentional-diffs.md). Test không bỏ qua chúng: nó khoá (1) golden
 // vẫn đúng status Nest đã ghi ở đây — Nest đổi hành vi thì đỏ để xem lại — và
 // (2) Go trả ĐÚNG như golden `giong` (status, body, header).
 var lechCoChuY = map[string]struct {
@@ -273,7 +274,7 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 			n++
 		}
 	}
-	t.Logf("%s: %d rule shadow/go được đối chiếu với %d golden kèm fixture", routesYAML, n, len(reqs))
+	t.Logf("%s: %d rule shadow/go được đối chiếu với %d golden replay (goldenReplay)", routesYAML, n, len(reqs))
 
 	for _, v := range ruleThieuGoldenFixture(tbl, reqs) {
 		t.Error(v)
@@ -577,8 +578,8 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 	ids := goldenReplay(t)
 	if len(ids) == 0 {
 		// Fatal, không Skip: SKIP ở job integration trông như xanh trong khi
-		// không golden nào được replay (vd lỡ xoá cả thư mục golden kèm fixture).
-		t.Fatal("không có golden nào kèm fixture — replay không kiểm được gì; chụp bằng " +
+		// không golden nào được replay (vd lỡ xoá cả thư mục golden).
+		t.Fatal("không có golden replay nào (có fixture, có es, hay golden search không special) — replay không kiểm được gì; chụp bằng " +
 			"CHI_MUC=<tiền tố id> NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh")
 	}
 	// Spec so sánh lấy từ rule routes.yaml khớp request golden, như proxy.
