@@ -7,6 +7,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -48,6 +50,27 @@ type routerDeps struct {
 	MQ        *mq.Conn
 	ES        *es.Client
 	Readiness *lifecycle.Readiness
+
+	// ChoPha2 nhận việc mà một module cần chờ ở pha 2 (drain) của lifecycle
+	// khi shutdown: hiện là bộ ghi search_log (spec SP1 §13.B), wire_search.go
+	// đăng ký. run() truyền choSauHTTP; nil (router_test) ⇒ không đăng ký.
+	ChoPha2 func(ten string, cho func(context.Context) error)
+}
+
+// choSauHTTP trả hàm đăng ký một việc chờ ở pha 2 của sd, chạy SAU khi
+// request HTTP đang bay đã xong (drain.AwaitDrain nguồn
+// middleware.DrainSourceHTTP), rồi mới chờ cho. Các hook của một pha chạy
+// song song, mà request còn bay vẫn tạo việc mới (ghi search_log sau khi có
+// kết quả): chờ bộ ghi trước khi HTTP xong thì cho có thể thấy 0 việc và về
+// sớm, để lần ghi của request cuối rơi vào pha 3 lúc pool Postgres đã đóng.
+// HTTP chưa xong trong budget thì vẫn chờ cho (ctx của pha giới hạn cả hai).
+func choSauHTTP(sd *lifecycle.Shutdown, drain *lifecycle.DrainTracker) func(string, func(context.Context) error) {
+	return func(ten string, cho func(context.Context) error) {
+		sd.RegisterPhase2(ten, func(c context.Context) error {
+			errHTTP := drain.AwaitDrain(c, middleware.DrainSourceHTTP, lifecycle.Phase2Budget)
+			return errors.Join(errHTTP, cho(c))
+		})
+	}
 }
 
 // guards dựng bộ guard dùng chung cho mọi module (spec SP1 §7.4, §13.2):

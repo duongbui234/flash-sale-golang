@@ -111,11 +111,12 @@ func TestModule_ChoGhiLog(t *testing.T) {
 	}
 }
 
-// Mount gắn đúng hai route bên dưới /api/v1 — GET /search/popular bọc
-// PublicTB("popular"), GET /search/suggest bọc PublicTB("suggest") — mỗi
-// route một middleware. Tên bucket lạ thì panic lúc dựng, nên cấu hình thiếu
-// bucket nào của hai route cũng làm Mount panic.
-func TestMount_HaiRouteSearch(t *testing.T) {
+// Mount gắn đúng ba route bên dưới /api/v1 — GET /search bọc
+// PublicTB("search"), GET /search/popular bọc PublicTB("popular"), GET
+// /search/suggest bọc PublicTB("suggest") — mỗi route một middleware. Tên
+// bucket lạ thì panic lúc dựng, nên cấu hình thiếu bucket nào của ba route
+// cũng làm Mount panic.
+func TestMount_BaRouteSearch(t *testing.T) {
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g := guard.Set{
 		Limiter: ratelimit.New(nil, 100, time.Minute, l),
@@ -132,11 +133,11 @@ func TestMount_HaiRouteSearch(t *testing.T) {
 		return nil
 	})
 	slices.Sort(routes)
-	if muon := []string{"GET /search/popular", "GET /search/suggest"}; !slices.Equal(routes, muon) {
+	if muon := []string{"GET /search", "GET /search/popular", "GET /search/suggest"}; !slices.Equal(routes, muon) {
 		t.Errorf("route = %q, muốn %q", routes, muon)
 	}
 
-	for _, thieu := range []string{"suggest", "popular"} {
+	for _, thieu := range []string{"search", "suggest", "popular"} {
 		cfg := ratelimit.CauHinhTokenBucket(&config.Config{})
 		delete(cfg.Buckets, thieu)
 		func() {

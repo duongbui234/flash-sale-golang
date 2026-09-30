@@ -59,8 +59,9 @@ func New(d Deps) *Module {
 // SearchController là @Public() CẤP LỚP (search.controller.ts:38-39) và mỗi
 // route có @TokenBucket({ name }) riêng ⇒ PublicTB(tên): DecodePathParams →
 // RateLimit theo IP → TokenBucket(tên) → handler (spec SP1 §13.2 "Guard").
-// suggest: :57-62; popular: :64-69.
+// search: :47-55; suggest: :57-62; popular: :64-69.
 func (m *Module) Mount(r chi.Router) {
+	r.With(m.guards.PublicTB("search")).Get("/search", m.h.search)
 	r.With(m.guards.PublicTB("suggest")).Get("/search/suggest", m.h.suggest)
 	r.With(m.guards.PublicTB("popular")).Get("/search/popular", m.h.popular)
 }
