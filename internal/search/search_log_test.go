@@ -8,12 +8,14 @@ package search
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,6 +267,90 @@ func TestBoDemViec_VeKhongRoiRoiLaiChoTiep(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("cho treo sau khi việc cuối đã xong")
+	}
+}
+
+// ctxDoneGoiHam: ctx đã huỷ, lần đầu Done() được gọi thì chạy khi (trước khi
+// trả kênh đã đóng). boDemViec.cho gọi Done() lúc dựng select, SAU khi đã chụp
+// n > 0 và kênh het: khi = xong() làm n về 0 và đóng het ngay lúc đó, nên cả
+// hai nhánh của select cùng sẵn sàng và Go chọn ngẫu nhiên.
+type ctxDoneGoiHam struct {
+	context.Context
+	khi  func()
+	once sync.Once
+	done chan struct{}
+}
+
+func moiCtxDoneGoiHam(khi func()) *ctxDoneGoiHam {
+	c := &ctxDoneGoiHam{Context: context.Background(), khi: khi, done: make(chan struct{})}
+	close(c.done)
+	return c
+}
+
+func (c *ctxDoneGoiHam) Done() <-chan struct{} {
+	c.once.Do(c.khi)
+	return c.done
+}
+
+func (c *ctxDoneGoiHam) Err() error { return context.Canceled }
+
+// ctx xong ĐÚNG lúc việc cuối xong (het đã đóng và ctx.Done() cùng sẵn sàng):
+// select có thể chọn nhánh ctx, nhưng n đã về 0 nên cho vẫn trả nil, không
+// báo lỗi giả "còn 0 lần ghi". Mỗi lượt select chọn nhánh ctx với xác suất
+// 1/2; 200 lượt thì bản lỗi gần như chắc chắn đỏ.
+func TestBoDemViec_CtxXongCungLucVeKhong(t *testing.T) {
+	for i := range 200 {
+		var b boDemViec
+		b.them()
+		if err := b.cho(moiCtxDoneGoiHam(b.xong)); err != nil {
+			t.Fatalf("lượt %d: cho = %v, muốn nil (việc cuối đã xong khi ctx xong)", i, err)
+		}
+		if b.n != 0 {
+			t.Fatalf("lượt %d: n = %d sau khi xong, muốn 0", i, b.n)
+		}
+	}
+}
+
+// khoPanic: themSearchLog panic (lỗi lập trình trong store hay driver).
+type khoPanic struct{ soLan atomic.Int32 }
+
+func (k *khoPanic) themSearchLog(context.Context, dongSearchLog) error {
+	k.soLan.Add(1)
+	panic("pg nổ")
+}
+
+// Goroutine ghi panic: không sập tiến trình (panic không bắt ở goroutine riêng
+// làm sập cả api), log Error kèm stack cho từng lần, bộ đếm vẫn giảm nên cho
+// trả nil; bộ ghi dùng tiếp được.
+func TestGhiSearchLog_PanicKhongSapTienTrinh(t *testing.T) {
+	kho := &khoPanic{}
+	g, buf := moiGhiThu(kho, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
+	g.ghi(context.Background(), timKiemDTO{Q: "soap", Sort: "relevance", Limit: 24}, 1)
+	g.ghi(context.Background(), timKiemDTO{Q: "bronze", Sort: "relevance", Limit: 24}, 0)
+	choXong(t, g)
+	if got := kho.soLan.Load(); got != 2 {
+		t.Fatalf("themSearchLog gọi %d lần, muốn 2", got)
+	}
+	var soLoi int
+	for _, d := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var r struct {
+			Level, Msg, Panic, Stack string
+		}
+		if err := json.Unmarshal([]byte(d), &r); err != nil {
+			t.Fatalf("dòng log không phải JSON: %s", d)
+		}
+		if r.Level != "ERROR" || r.Msg != "search_log: lần ghi panic" || r.Panic != "pg nổ" ||
+			!strings.Contains(r.Stack, "themSearchLog") {
+			t.Errorf("log = %s, muốn ERROR `search_log: lần ghi panic` kèm panic và stack", d)
+			continue
+		}
+		soLoi++
+	}
+	if soLoi != 2 {
+		t.Errorf("có %d dòng log Error hợp lệ, muốn 2:\n%s", soLoi, buf.String())
+	}
+	if g.dem.n != 0 {
+		t.Errorf("bộ đếm = %d sau khi mọi lần ghi panic, muốn 0", g.dem.n)
 	}
 }
 
