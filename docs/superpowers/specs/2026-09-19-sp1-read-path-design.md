@@ -1752,7 +1752,7 @@ Input do client tự gây ra được lỗi ES liệt kê ở NB-010; trafficgen
 - **Map response ES:** ES trả HTTP 200 với kiểu sai ngoài 84 dòng corpus (ví dụ `options` là object có `length` chuỗi) không port ⇒ ID-021.
 - **Kiểm S2:** đếm lỗi partition trong log Postgres theo dòng `STATEMENT` cùng pid: câu Prisma `INSERT INTO "search"."search_log"` tính cho Nest, câu sqlc `-- name: InsertSearchLog` tính cho Go (log Postgres dùng chung với `make test-int`).
 - **Partition dev (2026-09-30):** cron của Nest tạo `search_log_2026_10` và bỏ `2026_05`, `2026_06`; tháng 9 không có partition.
-- **Golden If-None-Match của `/search`:** dòng "Không cần ES: `%FF` ở path; If-None-Match (ID-001)" ở mục **Golden** phía trên sai với If-None-Match. Mục `search-tk-if-none-match` là `es: vcr` (VCR `test/golden/es/search-tk-if-none-match.json`): handler luôn chạy trước khi so ETag (lượt chụp chờ key cache của Nest hết hạn để Nest gọi ES, rồi mới ra 304), còn Go không phát ETag, luôn tính lại và trả 200 như `search-tk-zzqx` (ID-001, `lechCoChuY`), nên replay cần VCR. Chỉ `%FF` ở path là không cần ES.
+- **Golden If-None-Match của `/search`:** dòng "Không cần ES: `%FF` ở path; If-None-Match (ID-001)" ở mục **Golden** phía trên sai với If-None-Match. Mục `search-tk-if-none-match` là `es: vcr` (VCR `test/golden/es/search-tk-if-none-match.json`): handler luôn chạy trước khi so ETag (lượt chụp chờ key cache của Nest hết hạn để Nest gọi ES, rồi mới ra 304), còn Go không phát ETag, luôn tính lại và trả 200 như `search-tk-zzqx` (ID-001, `lechCoChuY`), nên replay cần VCR. Trong dòng đó, chỉ `%FF` ở path là không cần ES (ngoài dòng đó, các mục 400 và `//` cũng không khai `es`).
 
 ### 13.6 Hoãn và việc mang theo
 
