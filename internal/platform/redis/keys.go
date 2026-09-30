@@ -35,6 +35,12 @@ func (keyBuilder) SearchPopularV1() string { return "search:popular:v1:top20" }
 func (keyBuilder) SearchV2SuggestResult(lc string) string  { return "search:v2:suggest:result:" + lc }
 func (keyBuilder) SearchV2SuggestQueries(lc string) string { return "search:v2:suggest:queries:" + lc }
 
+// SearchV2Result: cache kết quả GET /api/v1/search của Go, theo namespace v2
+// (S4, S51) — Nest dùng search:result:<h> (search.service.ts:72). h là 32 hex
+// của hashKey trên cả DTO (search-cache.service.ts:52-58; khoaCacheTimKiem
+// của internal/search).
+func (keyBuilder) SearchV2Result(h string) string { return "search:v2:result:" + h }
+
 // Lock là khoá chống stampede của cache search: "lock:" + key
 // (search-cache.service.ts:71).
 func (keyBuilder) Lock(key string) string { return "lock:" + key }
