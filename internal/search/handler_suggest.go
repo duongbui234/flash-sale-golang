@@ -17,6 +17,7 @@ import (
 type searchService interface {
 	Suggest(ctx context.Context, q string) (json.RawMessage, error)
 	Popular(ctx context.Context) (json.RawMessage, error)
+	TimKiem(ctx context.Context, d timKiemDTO) (json.RawMessage, error)
 }
 
 type handler struct {
