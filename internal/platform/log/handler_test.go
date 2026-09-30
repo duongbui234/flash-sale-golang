@@ -253,3 +253,18 @@ func TestHandler_P6_SoGiuNguyenChuSo(t *testing.T) {
 		t.Errorf("dòng log: %s; muốn \"m\":{\"n\":1152921504606846977}", buf.String())
 	}
 }
+
+// Map tự tham chiếu đi qua ĐÚNG chuỗi handler của New() (M-1 review cuối lát
+// 1d.1): dòng log vẫn được ghi, là JSON hợp lệ, có "[quá sâu]" và PII vẫn che —
+// không tràn stack.
+func TestHandler_MapTuThamChieu_KhongTranStack(t *testing.T) {
+	var buf bytes.Buffer
+	m := map[string]any{"email": "foo@bar.com"}
+	m["body"] = m
+	newTestLogger(&buf).Info("req", "body", m)
+	line := buf.String()
+	if !strings.Contains(line, `"[quá sâu]"`) || strings.Contains(line, "foo@bar.com") {
+		t.Errorf("log thiếu \"[quá sâu]\" hay lộ email (%d byte)", len(line))
+	}
+	decodeLine(t, &buf)
+}

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -105,23 +106,72 @@ func (s *service) tinhGoiY(ctx context.Context, q, lc string, laMirror bool) ([]
 }
 
 // songSong chạy a (goroutine riêng) và b đồng thời rồi chờ CẢ HAI xong. Panic
-// của a được ném lại trên goroutine gọi, để Recover của router bắt như panic
-// của handler: panic ở goroutine khác làm sập cả tiến trình.
+// của mỗi nhánh được bắt ngay trong nhánh, kèm stack (*panicNhanh), rồi ném
+// lại trên goroutine gọi sau khi cả hai đã xong, để Recover của router bắt như
+// panic của handler: panic ở goroutine khác làm sập cả tiến trình. Cả hai cùng
+// panic thì ném panic của a, mang panic của b ở kemTheo.
 func songSong(a, b func()) {
-	var panicA any
+	var pa, pb *panicNhanh
 	xong := make(chan struct{})
 	go func() {
 		defer close(xong)
-		defer func() { panicA = recover() }()
+		defer func() {
+			if r := recover(); r != nil {
+				pa = &panicNhanh{nhanh: "a", giaTri: r, stack: debug.Stack()}
+			}
+		}()
 		a()
 	}()
 	func() {
+		// Chờ a cả khi b thoát bằng runtime.Goexit (defer chạy ngược thứ tự:
+		// bắt panic trước, chờ sau).
 		defer func() { <-xong }()
+		defer func() {
+			if r := recover(); r != nil {
+				pb = &panicNhanh{nhanh: "b", giaTri: r, stack: debug.Stack()}
+			}
+		}()
 		b()
 	}()
-	if panicA != nil {
-		panic(panicA)
+	switch {
+	case pa != nil:
+		pa.kemTheo = pb
+		panic(pa)
+	case pb != nil:
+		panic(pb)
 	}
+}
+
+// panicNhanh: panic của một nhánh songSong, ném lại trên goroutine gọi (M-2
+// review cuối lát 1d.1).
+//   - giaTri: giá trị panic gốc. Unwrap trả nó khi nó là error (runtime.Error…),
+//     nên errors.As/Is vẫn tới được.
+//   - stack: debug.Stack() chụp ngay trong defer của nhánh, khi khung gây panic
+//     còn trên stack. Stack mà Recover của router chụp lúc bắt panic ném lại chỉ
+//     còn khung của songSong trở lên.
+//   - kemTheo: panic của nhánh kia khi cả hai cùng panic.
+//
+// Là error: Recover log `error` bằng slog.Any, maskAttr (internal/platform/log)
+// giữ nguyên giá trị error và JSONHandler in Error() — có giá trị lẫn stack gốc
+// của mọi nhánh đã panic.
+type panicNhanh struct {
+	nhanh   string
+	giaTri  any
+	stack   []byte
+	kemTheo *panicNhanh
+}
+
+func (p *panicNhanh) Error() string {
+	s := fmt.Sprintf("panic ở nhánh %s của songSong: %v\n%s", p.nhanh, p.giaTri, p.stack)
+	if p.kemTheo != nil {
+		s += "\ncùng lúc, " + p.kemTheo.Error()
+	}
+	return s
+}
+
+func (p *panicNhanh) Unwrap() error {
+	e, _ := p.giaTri.(error)
+	return e
 }
 
 // sanPham là suggestProducts: một lời gọi ES (client tự thử lại theo §13.2)

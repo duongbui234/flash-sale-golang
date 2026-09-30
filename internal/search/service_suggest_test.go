@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
@@ -444,8 +446,9 @@ func TestSuggest_PanicNhanhES_NemLaiTrenGoroutineGoi(t *testing.T) {
 		}
 		func() {
 			defer func() {
-				if p := recover(); p != "es nổ" {
-					t.Errorf("mirror=%v: recover = %v, muốn \"es nổ\"", laMirror, p)
+				p, _ := recover().(*panicNhanh)
+				if p == nil || p.giaTri != "es nổ" || !strings.Contains(string(p.stack), "(*esGiaThu).Search") {
+					t.Errorf("mirror=%v: recover = %#v, muốn *panicNhanh giá trị \"es nổ\", stack có esGiaThu.Search", laMirror, p)
 				}
 			}()
 			_, _ = s.Suggest(ctx, "so")
@@ -454,6 +457,79 @@ func TestSuggest_PanicNhanhES_NemLaiTrenGoroutineGoi(t *testing.T) {
 			t.Errorf("mirror=%v: nhánh gợi ý chưa chạy xong khi panic được ném lại", laMirror)
 		}
 	}
+}
+
+// nhanhNoThu panic với v: hàm có tên, để stack chụp trong nhánh chỉ ra nó.
+func nhanhNoThu(v any) { panic(v) }
+
+// batPanic chạy f và trả giá trị recover được (nil nếu f không panic).
+func batPanic(f func()) (p any) {
+	defer func() { p = recover() }()
+	f()
+	return nil
+}
+
+// songSong ném lại panic của nhánh dưới dạng *panicNhanh (M-2 review cuối lát
+// 1d.1): giá trị gốc giữ nguyên, stack chụp NGAY trong nhánh (khung gây panic
+// còn đó), chờ nhánh kia xong trước khi ném lại, cả hai nhánh cùng panic thì
+// không mất nhánh nào, giá trị gốc là error thì errors.As tới được, và Recover
+// của router log được giá trị lẫn stack gốc.
+func TestSongSong_PanicGiuGiaTriVaStack(t *testing.T) {
+	kiem := func(t *testing.T, p *panicNhanh, nhanh string, giaTri any) {
+		t.Helper()
+		if p == nil || p.nhanh != nhanh || p.giaTri != giaTri || !strings.Contains(string(p.stack), "search.nhanhNoThu") {
+			t.Fatalf("panic = %#v, muốn nhánh %s, giá trị %v, stack có search.nhanhNoThu", p, nhanh, giaTri)
+		}
+	}
+	t.Run("nhánh a (goroutine riêng) panic", func(t *testing.T) {
+		bXong := false
+		p, _ := batPanic(func() { songSong(func() { nhanhNoThu("a nổ") }, func() { bXong = true }) }).(*panicNhanh)
+		kiem(t, p, "a", "a nổ")
+		if p.kemTheo != nil || !bXong {
+			t.Errorf("kemTheo = %#v, b xong = %v; muốn nil, true", p.kemTheo, bXong)
+		}
+	})
+	t.Run("nhánh b panic: chờ a xong rồi mới ném lại", func(t *testing.T) {
+		var aXong atomic.Bool
+		p, _ := batPanic(func() {
+			songSong(func() { time.Sleep(20 * time.Millisecond); aXong.Store(true) }, func() { nhanhNoThu("b nổ") })
+		}).(*panicNhanh)
+		kiem(t, p, "b", "b nổ")
+		if p.kemTheo != nil || !aXong.Load() {
+			t.Errorf("kemTheo = %#v, a xong = %v; muốn nil, true", p.kemTheo, aXong.Load())
+		}
+	})
+	t.Run("cả hai panic: không mất nhánh nào", func(t *testing.T) {
+		p, _ := batPanic(func() { songSong(func() { nhanhNoThu("a nổ") }, func() { nhanhNoThu("b nổ") }) }).(*panicNhanh)
+		kiem(t, p, "a", "a nổ")
+		kiem(t, p.kemTheo, "b", "b nổ")
+		if e := p.Error(); !strings.Contains(e, "a nổ") || !strings.Contains(e, "b nổ") || strings.Count(e, "search.nhanhNoThu") < 2 {
+			t.Errorf("Error() thiếu giá trị hay stack của một nhánh:\n%s", e)
+		}
+	})
+	t.Run("giá trị gốc là error: errors.As tới được", func(t *testing.T) {
+		var m map[string]int
+		p, _ := batPanic(func() { songSong(func() { m["x"] = 1 }, func() {}) }).(*panicNhanh)
+		var re runtime.Error
+		if p == nil || !errors.As(p, &re) {
+			t.Errorf("panic = %#v, muốn *panicNhanh mà errors.As ra runtime.Error", p)
+		}
+	})
+	t.Run("Recover của router log được giá trị và stack gốc", func(t *testing.T) {
+		var buf bytes.Buffer
+		h := middleware.Recover(slog.New(slog.NewJSONHandler(&buf, nil)))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			songSong(func() { nhanhNoThu("a nổ") }, func() {})
+		}))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/search/suggest?q=ab", nil))
+		var dong struct{ Error string }
+		if err := json.Unmarshal(buf.Bytes(), &dong); err != nil {
+			t.Fatalf("log không phải một dòng JSON: %v\n%s", err, buf.String())
+		}
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(dong.Error, "a nổ") || !strings.Contains(dong.Error, "search.nhanhNoThu") {
+			t.Errorf("status %d, error của log = %q; muốn 500 và error có giá trị lẫn stack gốc", rec.Code, dong.Error)
+		}
+	})
 }
 
 // Suggest với client ES THẬT (es.New như binary, MaxRetries 2, timeout mỗi

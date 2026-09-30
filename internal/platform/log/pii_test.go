@@ -192,3 +192,84 @@ func TestMaskDeep_ChuanHoaJSON(t *testing.T) {
 		})
 	}
 }
+
+// doTheoKhoa đi từ v xuống theo khoá k (map) hay phần tử 0 (mảng), trả số tầng
+// map/mảng đã đi qua và giá trị đầu tiên không phải map/mảng.
+func doTheoKhoa(v any, k string) (int, any) {
+	tang := 0
+	for {
+		switch t := v.(type) {
+		case map[string]any:
+			v = t[k]
+		case []any:
+			if len(t) == 0 {
+				return tang, nil
+			}
+			v = t[0]
+		default:
+			return tang, v
+		}
+		tang++
+	}
+}
+
+// MaskDeep chặn độ sâu (M-1 review cuối 1d.1): map[string]any hay []any thô
+// đi thẳng, không qua json.Marshal, nên map tự tham chiếu hay lồng rất sâu
+// làm đệ quy tràn stack — fatal error, recover không bắt được, sập cả tiến
+// trình vì một dòng log. Gốc là tầng 0; giá trị ở tầng 1000 thay bằng
+// "[quá sâu]", các tầng trên vẫn được che như thường.
+func TestMaskDeep_ChanDoSau(t *testing.T) {
+	longMap := func(n int) any {
+		var v any = "lá"
+		for range n {
+			v = map[string]any{"x": v}
+		}
+		return v
+	}
+	longMang := func(n int) any {
+		var v any = "lá"
+		for range n {
+			v = []any{v}
+		}
+		return v
+	}
+	tuThamChieuMap := func() any {
+		m := map[string]any{"x": nil, "email": "foo@bar.com"}
+		m["x"] = m
+		return m
+	}
+	tuThamChieuMang := func() any {
+		s := []any{nil, "b"}
+		s[0] = s
+		return s
+	}
+	for _, tc := range []struct {
+		ten    string
+		giaTri func() any
+	}{
+		{"map tự tham chiếu", tuThamChieuMap},
+		{"mảng tự tham chiếu", tuThamChieuMang},
+		{"map lồng 2000 tầng", func() any { return longMap(2000) }},
+		{"mảng lồng 2000 tầng", func() any { return longMang(2000) }},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			tang, la := doTheoKhoa(MaskDeep(tc.giaTri()), "x")
+			if tang != 1000 || la != "[quá sâu]" {
+				t.Errorf("đi xuống %d tầng rồi gặp %#v, muốn 1000 tầng rồi \"[quá sâu]\"", tang, la)
+			}
+		})
+	}
+
+	t.Run("dưới giới hạn: giữ nguyên lá, vẫn che PII ở tầng sâu", func(t *testing.T) {
+		if tang, la := doTheoKhoa(MaskDeep(longMap(999)), "x"); tang != 999 || la != "lá" {
+			t.Errorf("999 tầng: đi xuống %d tầng rồi gặp %#v, muốn 999 tầng rồi \"lá\"", tang, la)
+		}
+		out := MaskDeep(tuThamChieuMap())
+		for range 999 {
+			out = out.(map[string]any)["x"]
+		}
+		if m := out.(map[string]any); m["email"] != "fo***@bar.com" || m["x"] != "[quá sâu]" {
+			t.Errorf("tầng 999 = %#v, muốn email đã che và x = \"[quá sâu]\"", m)
+		}
+	})
+}
