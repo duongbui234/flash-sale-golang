@@ -100,13 +100,14 @@ func TestKienTruc_RepoThat(t *testing.T) {
 	// (r.db.Query của Reader.FindAllCursor) ⇒ 21; lát 1d.1 thêm 2 mà không
 	// nâng sàn (q.db.Query của ListPopularQueries do sqlc sinh, QueryRow kiểm
 	// TimeZone của selftest.go) ⇒ 23; lát 1d.2 Task 3 thêm 1 ở
-	// internal/search/store_dynamic.go (db.Query của storeFTS.timFTS) ⇒ 24.
-	// Thấy ít hơn = loader hỏng, luật xanh vì mù. Con số chỉ được TĂNG khi
-	// thêm code.
+	// internal/search/store_dynamic.go (db.Query của storeFTS.timFTS) ⇒ 24;
+	// lát 1d.2 Task 4 thêm 1 (q.db.Exec của InsertSearchLog do sqlc sinh) ⇒
+	// 25. Thấy ít hơn = loader hỏng, luật xanh vì mù. Con số chỉ được TĂNG
+	// khi thêm code.
 	// Chỉ đếm LoaiSink: chỗ chữ SQL đi vào squirrel (LoaiSquirrel) và
 	// .Limit()/.Offset() (LoaiLimit) cũng nằm trong f.SQL, nhưng phần
 	// store_dynamic.go có chốt riêng theo từng file (kiemStoreDynamic).
-	const soSinkToiThieu = 24
+	const soSinkToiThieu = 25
 	soSink := 0
 	for _, f := range r.Files {
 		if !laFileXetSQL(f.Rel) {
