@@ -8,6 +8,8 @@ Route có khai `volatile` trong `routes.yaml` thì report của phiên phải ch
 
 Route danh sách (trả `data.items` và `data.nextCursor`, từ lát 1c) thì phiên còn phải đạt hai ngưỡng do trafficgen kiểm, và dòng của route ghi thêm hai con số đó vào "Ghi chú" — xem mục "Route danh sách".
 
+Route search (từ lát 1d) có runbook riêng: kiểm partition của `search.search_log`, `_stats` của ES và key Redis trước và sau phiên; suggest có thêm ngưỡng `có products` của trafficgen — xem mục "Route search".
+
 Từ lát 1c.2, bảng của report có thêm cột `skip_sample`, đứng ngay sau `skip_nest_error`. Đó là request mà trường `sample` của rule không chọn (spec SP1 §12.B, §6.2 luật S): proxy chuyển nó cho Nest như mode `nest` và không mirror. Hiện không rule nào trong `routes.yaml` khai `sample` (quyết định (b) ở phần listing của mục "Route danh sách"), nên cột này luôn là 0. `skip_sample` **không** cộng vào cột "skip" của bảng dưới và không tính vào ngưỡng: `-min` và `-min-2xx` đếm trên `match`, tức trên cặp đã so. Rule nào bật `sample` thì phiên phải bắn nhiều request hơn, và dòng cắt ghi `skip_sample` vào "Ghi chú" — xem đoạn "Bật `sample` về sau" ở phần listing.
 
 Rollback: revert đúng dòng `routes.yaml`, rồi `kill -HUP <pid shadowproxy>`, rồi thêm một dòng mới ở đây với Mode `go → nest` và lý do.
@@ -242,6 +244,160 @@ Giá trị là số trong `(0, 1]`; khai sai (0, lớn hơn 1, chuỗi, rỗng) 
 Dòng cắt listing ghi vào "Ghi chú": `có items`, `nối trang` và `match_2xx`. PR dán nguyên mục `### diff_volatile mẫu` như mục "Route khai `volatile`".
 
 Tác dụng phụ trên dev của một phiên: 19 lượt login và logout, tức 38 dòng `platform.audit_logs` (19 `user.login.success` + 19 `user.logout`). Biến thể `cursor-id-rac` chiếm 1/20 số request: mỗi lượt để lại một stack trace 500 trong log NestJS (15 cái ở phiên 300 request), và leg Go log một dòng ERROR `22P02` tương ứng. NestJS không ghi dòng log nào cho 401 do guard chặn. Request có token hợp lệ tăng key `rate_limit:<userId>:<path>`; key sống khoảng 61 giây. Bản mirror sang Go không ghi Redis hay DB (spec SP1 §4.4).
+
+## Route search (từ lát 1d)
+
+Ba route search công khai (không login) cắt theo thứ tự `GET /api/v1/search/suggest` → `GET /api/v1/search/popular` → `GET /api/v1/search` (spec SP1 §13.0, S39). Mục này ghi runbook chung (spec SP1 §13.2) và điểm riêng của từng route. Lát 1d.1 có suggest và popular; phần `GET /search` thêm ở lát 1d.2.
+
+### Runbook chung (spec SP1 §13.2)
+
+Phiên chạy trên dev, dùng chung NestJS, ES và Redis thật, nên kết quả chỉ tin được khi dữ liệu vào đứng yên: index ES, key popular v1 `search:popular:v1:top20` và partition của `search.search_log`. Script dưới đây in trạng thái đó. Nó chỉ đọc: SQL trong giao dịch `READ ONLY` có `SET LOCAL statement_timeout`; ES chỉ `GET _stats`, `_count`; Redis chỉ `GET`, `TTL`, `SCAN`; log NestJS chỉ đọc. Lưu thành file tạm (ví dụ `/tmp/kiem-phien-search.sh`), rồi chạy trước, giữa và sau phiên bằng `set -a && . ./.env && set +a && bash /tmp/kiem-phien-search.sh`:
+
+```bash
+#!/usr/bin/env bash
+# Trạng thái dev trước/sau phiên shadow search (runbook spec SP1 §13.2). CHỈ ĐỌC:
+#   - cổng: NestJS :8100, ES :9200, shadowproxy :8000, Go api :8180;
+#   - partition của search.search_log (pg_inherits), số dòng trong cửa sổ 7 ngày
+#     của popular, TimeZone của phiên Postgres (giao dịch READ ONLY, có
+#     SET LOCAL statement_timeout);
+#   - ES: _stats/indexing,merge và _count của alias products (chỉ GET);
+#   - Redis dev: GET và TTL của key popular v1, "hạn" = giờ hết hạn tính từ TTL
+#     (hai lần đọc cùng hạn ⇒ không ai SET lại v1 giữa hai lần), số key
+#     search:v2:*, lock:search:* và search:* (chỉ GET, TTL, SCAN);
+#   - lần cuối NestJS nhận một request /api/v1/search* (log NestJS, chỉ đọc).
+set -euo pipefail
+echo "lúc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+for c in 8100:nest 9200:es 8000:proxy 8180:api; do printf '%s :%s nghe %s; ' "${c#*:}" "${c%%:*}" "$(ss -ltn | grep -cE ":${c%%:*}\b" || true)"; done; echo
+docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' flashsale_postgres \
+  psql -X -q -At -v ON_ERROR_STOP=1 -U root -d flashsale <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '5s';
+SELECT 'pg_inherits|' || string_agg(c.relname, ',' ORDER BY c.relname)
+  FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+ WHERE i.inhparent = 'search.search_log'::regclass;
+SELECT 'cua-so-7-ngay|' || count(*) FROM search.search_log
+ WHERE result_count > 0 AND created_at > now() - interval '7 days';
+SELECT 'timezone|' || current_setting('TimeZone');
+ROLLBACK;
+SQL
+python3 - <<'PY'
+import json, urllib.request
+def get(p):
+    with urllib.request.urlopen('http://localhost:9200/' + p, timeout=10) as r:
+        return json.load(r)
+s, c = get('products/_stats/indexing,merge'), get('products/_count')
+for ten, v in sorted(s['indices'].items()):
+    i, m = v['primaries']['indexing'], v['primaries']['merges']
+    print(f"es|{ten}|uuid={v['uuid']}|index_total={i['index_total']}|index_failed={i['index_failed']}"
+          f"|delete_total={i['delete_total']}|noop_update_total={i['noop_update_total']}"
+          f"|index_current={i['index_current']}|merges_total={m['total']}|merges_current={m['current']}"
+          f"|_count={c['count']}")
+PY
+R() { docker exec ${REDIS_PASSWORD:+-e REDISCLI_AUTH="$REDIS_PASSWORD"} flashsale_redis redis-cli -n "${REDIS_DB:-0}" "$@"; }
+TTL=$(R TTL search:popular:v1:top20)
+HAN=$([ "$TTL" -gt 0 ] && date -u -d "@$(( $(date +%s) + TTL ))" +%H:%M:%SZ || echo "-")
+echo "v1: GET=[$(R GET search:popular:v1:top20)] TTL=$TTL hạn=$HAN"
+echo "redis: search:v2:* $(R --scan --pattern 'search:v2:*' | wc -l) key; lock:search:* $(R --scan --pattern 'lock:search:*' | wc -l) key; search:* $(R --scan --pattern 'search:*' | wc -l) key"
+LOG=$(ls -t /home/ddevtk/code/flash-sale/backend/logs/combined*.log | head -1)
+echo "nest: request /api/v1/search* cuối lúc $(grep -h '"url":"/api/v1/search' "$LOG" | tail -1 | python3 -c 'import json,sys; l=sys.stdin.read().strip(); print(json.loads(l)["timestamp"] if l else "-")')"
+```
+
+1. **Trước phiên.**
+   - Dòng `pg_inherits|…`: ghi lại (mốc cron partition của NestJS, spec SP1 §13.1). Có partition của tháng đang chạy (ví dụ `search_log_2026_10`) nghĩa là `/search` của NestJS đã ghi được log, nên popular và `suggestions` có thể có dữ liệu do traffic ngoài kiểm soát. Khi đó xem lại điều kiện của từng route (phần dưới) trước khi chạy.
+   - Dòng `es|…` (`_stats/indexing,merge` và `_count` của alias `products`): ghi lại.
+   - Không agent hay FE nào bắn `/search*` lên NestJS trong phiên và **300 giây trước phiên** (cache của NestJS: suggest 300 giây, search 60 giây). Dòng `nest: request /api/v1/search* cuối lúc …` phải cũ hơn 300 giây.
+   - Suggest: v1 đứng yên. Chạy script hai lần cách nhau ít nhất 300 giây. `GET` phải bằng nhau, và `hạn` (giờ hết hạn tính từ TTL) lệch nhau không quá 1 giây. `hạn` đổi nghĩa là có ai vừa gọi `/popular`: NestJS SET lại v1 ở mỗi `GET`/`HEAD /popular` 200.
+   - Search (1d.2): `cb_calls_total{name="es-search",outcome="fail"}` của NestJS không tăng trong 30 giây trước phiên, và không có log `cb_state`.
+2. Go api và shadowproxy như §10.3, chạy từ gốc repo (proxy đọc `routes.yaml` và ghi `test/shadow/results.jsonl` theo thư mục hiện tại). `ELASTICSEARCH_NODE` của Go trỏ ES dev (`.env`).
+3. trafficgen `-route search-suggest`, `search-popular` hay `search` (lệnh ở phần của từng route).
+4. `go run ./test/shadow/report -since <mốc> -require "<rule>" -min 200 -min-2xx 150`, mỗi route một mốc riêng.
+5. **Sau phiên.**
+   - Dòng `es|…` phải trùng trước phiên. Khác thì bỏ phiên: index đã đổi trong lúc cache của NestJS còn giữ kết quả cũ.
+   - `redis: search:v2:* 0 key; lock:search:* 0 key`: bản mirror không ghi cache hay khoá (S4).
+   - Dòng `pg_inherits|…` ghi lại lần nữa.
+   - Search (1d.2): kiểm S2 (§13.B).
+6. Có `diff` hay `go_error` thì xem tay theo `correlationId`: dòng nguyên văn trong `results.jsonl` từ mốc của phiên, log Go (`"mirror":true`), log NestJS; với `/search` thêm log `search.fallback_triggered` của hai phía. **Sửa Go** (test đỏ trước), rồi chạy lại với mốc mới. Không sửa golden, không thêm ignore list, không khai `volatile` hay `unordered` để cho qua.
+
+Tác dụng phụ trên dev (đo ở phiên thử của lát 1d.1): không login, không ghi DB (popular chỉ `SELECT`), ES chỉ nhận `_search`. NestJS ghi vào Redis dev: `rate_limit:<ip>:<path>` (khoảng 61 giây), bucket `tb:suggest:<ip>` và `tb:popular:<ip>` (120 giây), cache `search:suggest:result:<q hạ chữ>` (300 giây; 50 key sau phiên suggest 300 request), và v1 (phần popular). Bản mirror sang Go không ghi Redis hay DB.
+
+Rollback theo đầu file. Key v1 dùng chung (S33), nên rollback bất kỳ route nào cũng không làm hai backend lệch nguồn danh sách popular. Rollback nhiều route thì theo thứ tự ngược với thứ tự cắt.
+
+### Suggest `GET /api/v1/search/suggest` (lát 1d.1)
+
+Rule `mode: shadow`, không `volatile`, không `unordered` (spec SP1 §13.A "Proxy"). DoD (§13.A):
+
+1. Golden-fixture (VCR) xanh trong CI. Test ES thật (`internal/search/es_that_integration_test.go`) chạy local xanh với ES dev ở `:9200` (`env -u RUN_CROSS_BACKEND make test-int`; CI luôn skip); dán kết quả vào PR.
+2. Phiên shadow: ≥ 200 match, 0 diff, 0 go_error, ≥ 150 match có status Nest 2xx, và ≥ 100 response có `data.products` khác rỗng (cờ `-min-co-products 100` của trafficgen; thiếu thì trafficgen exit 1). `suggestions` luôn `[]` trên dev, nên không có ngưỡng cho nó; nhánh có gợi ý được khoá bằng integration test và golden offline (S35).
+3. Dòng `es|…` bằng nhau trước và sau phiên; `search:v2:*` = 0; v1 không đổi trong phiên (`GET` và `hạn`).
+4. PR một dòng cắt route kèm dòng ở bảng dưới. "Ghi chú" ghi `match_2xx`, `có products`, dòng `es|…` và trạng thái v1 (`GET`, `hạn`) trước và sau phiên.
+
+Lệnh:
+
+```bash
+set -a && . ./.env && set +a
+./scripts/trafficgen-data.sh > <file>        # stderr phải có search=<n>prefix với n > 0
+go run ./test/shadow/trafficgen -proxy http://localhost:8000 -data <file> -route search-suggest \
+  -n 300 -rps 3 -ips 20 -min-co-products 100
+go run ./test/shadow/report -since <mốc> -require "GET /api/v1/search/suggest" -min 200 -min-2xx 150
+```
+
+- Chu kỳ 20 slot: 13 slot 2xx (gồm HEAD, `/` cuối, Bearer rác), 9 slot có `products` khác rỗng, 6 slot 400 của DTO, 1 slot `%FF` ở path. Người dùng ảo `k` luôn nhận slot `k`.
+- `/search/suggest/%FF` có 5 segment, không khớp rule shadow nên về `*` mode `nest`: report không có dòng của nó, 300 request cho `tổng` 285.
+- `-rps 3 -ips 20` là 0,15 request/s mỗi IP, dưới RateLimit (100/60 giây) và TokenBucket `suggest` (300 token, 5 token/s). trafficgen mô phỏng cả hai, nên không request nào bị 429.
+
+Số **đã đo** ở phiên shadow thử lúc soạn plan 1d.1: mốc `2026-09-29T19:16:54Z`, cây gộp `sp1d1-exp` ở `2d3cdcf`, NestJS thật ở `:8100`, ES dev (`products_v1_202609290942`).
+
+| Việc | Status (NestJS) | có products | `report` |
+|---|---|---:|---|
+| `trafficgen -route search-suggest -n 300 -rps 3 -ips 20` qua proxy | `200: 195`, `400: 105` | 135 | 285 dòng: 285 match, 0 diff, 0 go_error, `match_2xx` 195, `nest_4xx` 90 |
+
+- Trạng thái của phiên: partition `search_log_2026_05`, `search_log_2026_06`; cửa sổ 7 ngày 0 dòng; TimeZone `UTC`. v1 là `"[]"`; `hạn` là `20:05:05Z` rồi `20:05:06Z` ở hai lần đọc trước phiên (cách nhau 312 giây; TTL làm tròn theo giây), và `20:05:05Z` ở lần đọc giữa hai phiên. `search:v2:*` 0 key trước và sau. Dòng `es|…` trùng ở mọi lần đọc: `index_total=50007`, `delete_total=0`, `merges_total=0`, `_count=50007`.
+- Mọi kiểu biến thể đều `match`: có kết quả (gồm Bearer rác) 90, tiền tố từ `-data` 30, rỗng 45, HEAD 15, `/` cuối 15, 400 của DTO 90.
+- Leg Go: 285 dòng `mirror=true`, `durationMs` p95 6 ms, lớn nhất 17 ms; 0 dòng ERROR (90 dòng WARN là access log của các cặp 400).
+- Status và `có products` là tất định với cùng file `-data` (`search=99prefix`) và cùng index: chạy cùng tham số trên app NestJS offline (plan 1d.1 Task 7) cũng ra `200: 195`, `400: 105`, `có products 135`. Nếu số của bạn khác, index hay file `-data` đã đổi: kiểm trước khi đọc kết quả.
+
+### Popular `GET /api/v1/search/popular` (lát 1d.1)
+
+Rule `mode: shadow`, `unordered: [{path: data.items, by: [searchCount]}]` (S50). DoD (§13.A2):
+
+1. Golden-fixture xanh.
+2. Integration test dưới 2 plan xanh (`TestStore_TopPopular_KhopCauNestNguyenVan_HaiPlan`).
+3. Phiên shadow: ≥ 200 match, 0 diff, 0 go_error, ≥ 150 match 2xx. Miễn ngưỡng items và nối trang (QĐ3, S35).
+4. PR một dòng cắt route kèm dòng ở bảng dưới.
+5. Khi cắt, người ghi v1 đổi từ NestJS sang Go. PR ghi giá trị và TTL của v1 ngay trước và ngay sau lúc `kill -HUP` proxy.
+
+Lệnh (kịch bản tĩnh, không cần `-data`):
+
+```bash
+go run ./test/shadow/trafficgen -proxy http://localhost:8000 -route search-popular -n 300 -rps 2 -ips 20
+go run ./test/shadow/report -since <mốc> -require "GET /api/v1/search/popular" -min 200 -min-2xx 150
+```
+
+- Chu kỳ 10 slot: thường × 5, HEAD, `/` cuối, query lạ, Bearer rác, `%FF` ở path. `%FF` không khớp rule shadow: 300 request cho `tổng` 270.
+- Mỗi `GET`/`HEAD /popular` 200 của NestJS thấy `"[]"` là trượt, chạy aggregate rồi `SET search:popular:v1:top20 <JSON> EX 3600` (NB-016). Vì vậy `hạn` của v1 đổi suốt phiên popular: đó là tác dụng phụ đã biết. Chạy phiên suggest **trước** phiên popular.
+- Bản mirror của Go đọc v1 chỉ-đọc; `"[]"` hay vắng thì tự chạy aggregate và **không** ghi (S33). Proxy chỉ mirror sau khi NestJS đã trả lời, nên hai bên đọc cùng v1.
+- Khi `pg_inherits` chỉ có `2026_05`, `2026_06`, cửa sổ 7 ngày có 0 dòng và mọi response là `{"items":[]}`. Khi có partition của tháng đang chạy, aggregate có thể ra dòng. Phiên vẫn so được, vì hai bên đọc cùng v1 vừa SET; `unordered` gỡ đảo thứ tự trong nhóm cùng `searchCount`, nhưng không gỡ lệch tập ở biên `LIMIT 20` (NB-018).
+
+Số **đã đo** ở phiên shadow thử lúc soạn plan 1d.1: mốc `2026-09-29T19:19:06Z`, ngay sau phiên suggest, cùng cây, cùng NestJS.
+
+| Việc | Status (NestJS) | `report` |
+|---|---|---|
+| `trafficgen -route search-popular -n 300 -rps 2 -ips 20` qua proxy | `200: 270`, `400: 30` | 270 dòng: 270 match, 0 diff, 0 go_error, `match_2xx` 270 |
+
+- Mọi kiểu biến thể đều `match`: thường (gồm Bearer rác) 180, HEAD 30, `/` cuối 30, query lạ 30.
+- Leg Go: 270 dòng `mirror=true`, `durationMs` p95 2 ms, lớn nhất 2 ms; 0 dòng ERROR hay WARN.
+- Sau phiên: v1 là `"[]"`, `hạn` `20:21:35Z` (NestJS SET lại ở request popular cuối lúc `19:21:35Z`); `search:v2:*` 0 key; dòng `es|…` và `pg_inherits|…` trùng trước phiên. Log NestJS có đúng 555 dòng request `/api/v1/search*` trong hai phiên (285 suggest, 270 popular; 45 request `%FF` bị middleware decode chặn trước khi ghi log), tức không có traffic search nào khác.
+
+**TimeZone (NB-019).** Cửa sổ 7 ngày so cột `timestamp` không múi giờ với `now()`, nên kết quả phụ thuộc TimeZone của phiên Postgres. `pg.SelfTest` của Go từ chối boot khi TimeZone khác `UTC` và `Etc/UTC` (Postgres dev: `UTC`; image CI `postgres:16.15`: `Etc/UTC`). PR cắt popular ghi vào "Ghi chú" TimeZone của phiên pool Go trên môi trường thật (qua PgBouncer).
+
+### Trạng thái dev lúc chụp golden search (lát 1d.1)
+
+Golden sống của suggest và popular chỉ tái lập được khi biết trạng thái lúc chụp (spec SP1 §13.2, §13.A2 "Golden"). Hai lượt chụp của plan 1d.1 Task 10, ngày 2026-09-29:
+
+- lượt 1: suggest `17:53:22Z`–`17:58:43Z`, popular `17:59:02Z`–`17:59:17Z`; lượt 2: `18:59Z`–`19:05Z`, sau khi v1 `"[]"` của lượt 1 hết hạn. Lượt 2 ra đúng từng byte các file sinh của lượt 1.
+- `pg_inherits` chỉ có `search_log_2026_05` và `search_log_2026_06` (không `2026_10`, không DEFAULT); cửa sổ 7 ngày 0 dòng; TimeZone `UTC`; v1 vắng trước mỗi lượt.
+
+Sau mốc cron của NestJS (2026-09-30T18:00Z, có thể trễ theo thời gian máy suspend), nếu đã có partition `search_log_2026_10` thì golden popular sống không chụp lại được theo điều kiện (b) của §13.A2 nữa: dừng lại và hỏi chủ dự án. Replay không bị ảnh hưởng, vì nó dựa trên fixture 0 dòng và DB trắng.
 
 ## Bảng
 
