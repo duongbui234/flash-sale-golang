@@ -122,7 +122,7 @@
 - match: "GET /api/v1/search/suggest"
   mode: go
 - match: "GET /api/v1/search/popular"
-  mode: shadow
+  mode: go
   unordered:
     - path: data.items
       by: [searchCount]
