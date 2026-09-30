@@ -87,6 +87,8 @@ var lechCoChuY = map[string]struct {
 	giong      string // golden mà response Go phải khớp
 }{
 	"categories-tree-if-none-match": {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "categories-tree"},
+	"search-suggest-if-none-match":  {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "search-suggest-zzqx"},
+	"search-popular-if-none-match":  {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "search-popular-rong"},
 }
 
 // goldenCoFixture: id các golden có request.fixture, đã sắp xếp.

@@ -1,0 +1,84 @@
+{
+  "body": {
+    "data": {
+      "products": [
+        {
+          "minPrice": 868869,
+          "name": "Soft Gold Soap",
+          "productId": "019ea7e7-8b11-7450-a935-b57b90e21f2e",
+          "slug": "soft-gold-soap-b57b90e21f2e",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 397809,
+          "name": "Soft Gold Soap",
+          "productId": "019ea7e7-88b6-7169-9982-042c9fe9cc33",
+          "slug": "soft-gold-soap-042c9fe9cc33",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 86438,
+          "name": "Soft Gold Soap",
+          "productId": "019ea7e7-85e5-7592-ae78-b41159aa6eeb",
+          "slug": "soft-gold-soap-b41159aa6eeb",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 733291,
+          "name": "Soft Gold Soap",
+          "productId": "019ea7e7-80f2-7239-85b6-e353f5c1baef",
+          "slug": "soft-gold-soap-e353f5c1baef",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 755262,
+          "name": "Soft Silk Soap",
+          "productId": "019ea7e7-7e47-767d-8360-ee48087d393f",
+          "slug": "soft-silk-soap-ee48087d393f",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        }
+      ],
+      "suggestions": []
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "300",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-suggest-gach-cuoi",
+    "method": "GET",
+    "note": "\"/\" cuối vẫn khớp route (Express strict:false; Go RoutePath).\n",
+    "path": "/api/v1/search/suggest/?q=soft"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

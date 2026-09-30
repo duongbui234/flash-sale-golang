@@ -1,0 +1,84 @@
+{
+  "body": {
+    "data": {
+      "products": [
+        {
+          "minPrice": 147632,
+          "name": "Handcrafted Silk Hat",
+          "productId": "019ea7e7-8b20-745a-9570-a676d664c744",
+          "slug": "handcrafted-silk-hat-a676d664c744",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 229935,
+          "name": "Handcrafted Gold Hat",
+          "productId": "019ea7e7-8b17-704a-a090-d002fc0c8491",
+          "slug": "handcrafted-gold-hat-d002fc0c8491",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 1404752,
+          "name": "Handcrafted Gold Hat",
+          "productId": "019ea7e7-85fa-71ca-867b-860984879d30",
+          "slug": "handcrafted-gold-hat-860984879d30",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 336297,
+          "name": "Handcrafted Gold Hat",
+          "productId": "019ea7e7-837d-75d7-bac4-3323fefee53b",
+          "slug": "handcrafted-gold-hat-3323fefee53b",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "minPrice": 652196,
+          "name": "Handcrafted Silk Hat",
+          "productId": "019ea7e7-835d-735d-81c2-7ade4cd79562",
+          "slug": "handcrafted-silk-hat-7ade4cd79562",
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        }
+      ],
+      "suggestions": []
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "300",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-suggest-handcrafted",
+    "method": "GET",
+    "note": "1 866 hit cùng _score: top-5 do thứ tự doc Lucene quyết định (NB-023).\n",
+    "path": "/api/v1/search/suggest?q=handcrafted"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "path": "/api/v1/search/suggest?q=elegant+metal+key",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "bool": {
+          "must": {
+            "match": {
+              "name.autocomplete": {
+                "query": "elegant metal key",
+                "operator": "and"
+              }
+            }
+          },
+          "filter": [
+            {
+              "term": {
+                "isDeleted": false
+              }
+            },
+            {
+              "term": {
+                "status": "ACTIVE"
+              }
+            }
+          ]
+        }
+      },
+      "size": 5,
+      "_source": [
+        "productId",
+        "name",
+        "slug",
+        "thumbnailUrl",
+        "minPrice"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 16,
+          "relation": "eq"
+        },
+        "max_score": 34.444237,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b1f-714f-9561-5485e9557027",
+            "_score": 34.444237,
+            "_source": {
+              "productId": "019ea7e7-8b1f-714f-9561-5485e9557027",
+              "name": "Elegant Metal Keyboard",
+              "minPrice": 544441,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-metal-keyboard-5485e9557027"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-88b7-7380-955b-937c53bc6297",
+            "_score": 34.444237,
+            "_source": {
+              "productId": "019ea7e7-88b7-7380-955b-937c53bc6297",
+              "name": "Elegant Metal Keyboard",
+              "minPrice": 474000,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-metal-keyboard-937c53bc6297"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8603-715d-8d59-bc8e9b27889b",
+            "_score": 34.444237,
+            "_source": {
+              "productId": "019ea7e7-8603-715d-8d59-bc8e9b27889b",
+              "name": "Elegant Metal Keyboard",
+              "minPrice": 519518,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-metal-keyboard-bc8e9b27889b"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-836e-7685-9ff5-09fe8f05d579",
+            "_score": 34.444237,
+            "_source": {
+              "productId": "019ea7e7-836e-7685-9ff5-09fe8f05d579",
+              "name": "Elegant Metal Keyboard",
+              "minPrice": 502190,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-metal-keyboard-09fe8f05d579"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8357-7774-ac55-0e7fbaa482f9",
+            "_score": 34.444237,
+            "_source": {
+              "productId": "019ea7e7-8357-7774-ac55-0e7fbaa482f9",
+              "name": "Elegant Metal Keyboard",
+              "minPrice": 90357,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-metal-keyboard-0e7fbaa482f9"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

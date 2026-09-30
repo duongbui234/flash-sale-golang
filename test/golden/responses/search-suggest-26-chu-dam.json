@@ -1,0 +1,48 @@
+{
+  "body": {
+    "data": {
+      "products": [],
+      "suggestions": []
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "300",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-suggest-26-chu-dam",
+    "method": "GET",
+    "note": "26 × U+1D400 (MATHEMATICAL BOLD CAPITAL A): 52 đơn vị UTF-16 nhưng validator.isLength đếm 26 ⇒ qua MaxLength 50.\n",
+    "path": "/api/v1/search/suggest?q=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

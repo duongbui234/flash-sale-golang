@@ -1,0 +1,53 @@
+{
+  "body": {
+    "data": {
+      "items": []
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "30",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-search-offline",
+  "request": {
+    "fixture": [
+      "search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"
+    ],
+    "id": "search-popular-probe-v1-hong",
+    "method": "GET",
+    "note": "App offline, v1 không parse được ⇒ cảnh báo rồi làm mới: aggregate trên cửa sổ 0 dòng ⇒ SET \"[]\" ⇒ items [].\n",
+    "path": "/api/v1/search/popular",
+    "probe": "search-offline",
+    "redis": {
+      "search:popular:v1:top20": "[{\"query\":"
+    }
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}
