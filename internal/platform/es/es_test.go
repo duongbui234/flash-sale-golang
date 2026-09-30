@@ -12,7 +12,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -190,18 +189,15 @@ func (d *demLuot) RoundTrip(r *http.Request) (*http.Response, error) {
 	return d.next.RoundTrip(r)
 }
 
-func diaChiChet(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
-}
+// diaChiChet: địa chỉ không ai nghe, dial bị từ chối ngay.
+//
+// Cổng 9 (discard) CỐ ĐỊNH, không phải "listen 127.0.0.1:0 rồi Close": cổng
+// vừa đóng nằm trong dải cổng tạm, OS cấp lại được cho server giả của một
+// package test chạy song song ⇒ nối nhầm (I-1 review cuối 1d.1). Cổng 9 nằm
+// ngoài dải cổng tạm (Linux mặc định 32768–60999) nên không bao giờ được cấp
+// như vậy; không tiến trình nào nghe cổng 9 trên máy dev lẫn runner CI —
+// TestDiaChiESChet_TuChoiNgay (cmd/api, chạy cả ở -short) đỏ ngay nếu có.
+func diaChiChet(*testing.T) string { return "127.0.0.1:9" }
 
 // Từ chối kết nối (ConnectionError của Nest): 3 lượt; MaxRetries=0: 1 lượt.
 func TestSearch_TuChoiKetNoi(t *testing.T) {

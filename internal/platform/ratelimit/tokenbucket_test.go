@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -31,12 +32,19 @@ import (
 // đường của go-redis thật (đọc reply lỗi RESP ⇒ goredis.Error), nên chữ lỗi
 // mà TokenBucket so là chữ go-redis đưa ra.
 //
-// Bắt tay của go-redis v9.22.0 (redis.go initConn): HELLO nhận lỗi Redis thì
-// lùi về RESP2; CLIENT SETINFO lỗi hay OK đều được. Hai lệnh đó không ghi lại.
-// traLoi trả chuỗi rỗng thì server đóng kết nối mà không trả lời (Redis đứt
-// giữa chừng: go-redis nhận EOF).
+// Chỉ phục vụ client của chính test: client dựng với Password = token ngẫu
+// nhiên, và kết nối mà lệnh đầu không mang đúng token (mangToken) bị đóng
+// ngay, không trả lời, không ghi gì — một test của package khác nối nhầm cổng
+// tạm này không làm sai nhật ký lệnh mà test ở đây đếm.
+//
+// Bắt tay của go-redis v9.22.0 (redis.go initConn): HELLO 3 AUTH default
+// <token> nhận lỗi Redis thì lùi về RESP2 rồi gửi AUTH <token>; CLIENT SETINFO
+// lỗi hay OK đều được. Ba lệnh đó không ghi lại. traLoi trả chuỗi rỗng thì
+// server đóng kết nối mà không trả lời (Redis đứt giữa chừng: go-redis nhận
+// EOF).
 type redisGia struct {
 	mu     sync.Mutex
+	token  string
 	lenh   [][]string
 	traLoi func(lenh []string) string
 }
@@ -53,7 +61,11 @@ func moRedisGia(t *testing.T, traLoi func(lenh []string) string) (*redisGia, *go
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &redisGia{traLoi: traLoi}
+	so := make([]byte, 8)
+	if _, err := rand.Read(so); err != nil {
+		t.Fatal(err)
+	}
+	g := &redisGia{token: "redis-gia-" + hex.EncodeToString(so), traLoi: traLoi}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -63,7 +75,7 @@ func moRedisGia(t *testing.T, traLoi func(lenh []string) string) (*redisGia, *go
 			go g.phucVu(c)
 		}
 	}()
-	rdb := goredis.NewClient(&goredis.Options{Addr: ln.Addr().String(), MaxRetries: -1, DialTimeout: time.Second})
+	rdb := goredis.NewClient(&goredis.Options{Addr: ln.Addr().String(), Password: g.token, MaxRetries: -1, DialTimeout: time.Second})
 	t.Cleanup(func() {
 		_ = rdb.Close()
 		_ = ln.Close()
@@ -71,18 +83,44 @@ func moRedisGia(t *testing.T, traLoi func(lenh []string) string) (*redisGia, *go
 	return g, rdb
 }
 
+// mangToken: lệnh mang đúng token của test — AUTH <token>, AUTH <user>
+// <token>, hay HELLO <ver> AUTH <user> <token>.
+func (g *redisGia) mangToken(lenh []string) bool {
+	switch {
+	case strings.EqualFold(lenh[0], "auth"):
+		return (len(lenh) == 2 || len(lenh) == 3) && lenh[len(lenh)-1] == g.token
+	case strings.EqualFold(lenh[0], "hello"):
+		for i := 1; i+2 < len(lenh); i++ {
+			if strings.EqualFold(lenh[i], "auth") {
+				return lenh[i+2] == g.token
+			}
+		}
+	}
+	return false
+}
+
 func (g *redisGia) phucVu(c net.Conn) {
 	defer func() { _ = c.Close() }()
 	br := bufio.NewReader(c)
+	daAuth := false
 	for {
 		lenh, err := docLenhRESP(br)
 		if err != nil {
 			return
 		}
+		if !daAuth && !g.mangToken(lenh) {
+			return // kết nối không phải của client trong test: không ghi gì
+		}
+		daAuth = true
 		var tra string
 		switch {
 		case strings.EqualFold(lenh[0], "hello"):
 			tra = "-ERR unknown command 'HELLO'\r\n"
+		case strings.EqualFold(lenh[0], "auth"):
+			if !g.mangToken(lenh) {
+				return
+			}
+			tra = "+OK\r\n"
 		case strings.EqualFold(lenh[0], "client"):
 			tra = "+OK\r\n"
 		default:
@@ -119,7 +157,7 @@ func docLenhRESP(br *bufio.Reader) ([]string, error) {
 			return nil, err
 		}
 		l, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(dong, "$")))
-		if err != nil {
+		if err != nil || l < 0 {
 			return nil, fmt.Errorf("bulk string hỏng: %q", dong)
 		}
 		buf := make([]byte, l+2)
@@ -129,6 +167,66 @@ func docLenhRESP(br *bufio.Reader) ([]string, error) {
 		out[i] = string(buf[:l])
 	}
 	return out, nil
+}
+
+// Redis giả chỉ phục vụ client của chính test (I-1 của review cuối 1d.1): một
+// client lạ nối nhầm cổng tạm (test song song của package khác) không được
+// làm sai nhật ký lệnh mà các test ở đây đếm. Kết nối không mở bằng lệnh mang
+// đúng token bị đóng, không trả lời, không ghi gì; RESP hỏng chỉ đóng kết nối.
+func TestRedisGia_ChiNhanKetNoiCuaTest(t *testing.T) {
+	for _, tc := range []struct{ ten, gui string }{
+		{"không AUTH", "*1\r\n$7\r\nEVALSHA\r\n"},
+		{"AUTH sai token", "*2\r\n$4\r\nAUTH\r\n$3\r\nsai\r\n*1\r\n$7\r\nEVALSHA\r\n"},
+		{"HELLO sai token", "*5\r\n$5\r\nHELLO\r\n$1\r\n3\r\n$4\r\nAUTH\r\n$7\r\ndefault\r\n$3\r\nsai\r\n"},
+		{"HELLO không AUTH", "*2\r\n$5\r\nHELLO\r\n$1\r\n3\r\n*1\r\n$7\r\nEVALSHA\r\n"},
+		{"không phải RESP", "GET / HTTP/1.1\r\nHost: x\r\n\r\n"},
+		{"độ dài bulk âm", "*1\r\n$-5\r\n"},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			g, rdb := moRedisGia(t, traVe("+OK\r\n"))
+			if tra := guiThoRedisGia(t, rdb.Options().Addr, tc.gui); tra != "" {
+				t.Errorf("server trả %q, muốn đóng kết nối không trả lời", tra)
+			}
+			if lenh := g.cacLenh(); len(lenh) != 0 {
+				t.Errorf("nhật ký có %q từ kết nối không phải của test", lenh)
+			}
+		})
+	}
+
+	t.Run("client của test (go-redis, Password = token): lệnh vào nhật ký, AUTH thì không", func(t *testing.T) {
+		g, rdb := moRedisGia(t, traVe("+PONG\r\n"))
+		if err := rdb.Ping(context.Background()).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if lenh := g.cacLenh(); len(lenh) != 1 || !strings.EqualFold(lenh[0][0], "ping") {
+			t.Errorf("nhật ký %q, muốn đúng [ping]", lenh)
+		}
+	})
+}
+
+// guiThoRedisGia nối thẳng vào addr, gửi nguyên văn gui, đóng chiều ghi rồi
+// đọc tới khi server đóng kết nối; trả mọi byte server gửi về.
+func guiThoRedisGia(t *testing.T, addr, gui string) string {
+	t.Helper()
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(c, gui); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	tra, err := io.ReadAll(c)
+	if err != nil {
+		t.Fatalf("đọc trả lời: %v (server phải đóng kết nối)", err)
+	}
+	return string(tra)
 }
 
 // traVe trả hàm traLoi luôn đáp một chuỗi RESP.

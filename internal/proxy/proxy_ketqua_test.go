@@ -92,6 +92,16 @@ func goServer(t *testing.T, h http.Handler) string {
 	return s.URL
 }
 
+// urlChet: upstream "chết" (từ chối kết nối).
+//
+// Cổng 9 (discard) CỐ ĐỊNH, không phải "listen 127.0.0.1:0 rồi Close": cổng
+// vừa đóng nằm trong dải cổng tạm, OS cấp lại được cho server giả của một
+// package test chạy song song ⇒ nối nhầm (I-1 review cuối 1d.1). Cổng 9 nằm
+// ngoài dải cổng tạm (Linux mặc định 32768–60999) nên không bao giờ được cấp
+// như vậy; không tiến trình nào nghe cổng 9 trên máy dev lẫn runner CI —
+// TestDiaChiESChet_TuChoiNgay (cmd/api, chạy cả ở -short) đỏ ngay nếu có.
+const urlChet = "http://127.0.0.1:9"
+
 // TestProxy_KetQua_TungDongBangOutcome (spec §6.1, §6.2): đi trọn đường
 // proxy → hai upstream → JSONDiffer, mỗi dòng của bảng phân loại một ca.
 // go_error gồm bốn nguồn: Go chết (từ chối kết nối), Go không trả header
@@ -101,9 +111,7 @@ func goServer(t *testing.T, h http.Handler) string {
 // vẫn nhận nguyên response của Nest, và dòng kết quả mang rule mẫu cùng
 // correlation id proxy sinh.
 func TestProxy_KetQua_TungDongBangOutcome(t *testing.T) {
-	goChet := httptest.NewServer(http.NotFoundHandler())
-	goChetURL := goChet.URL
-	goChet.Close()
+	goChetURL := urlChet
 
 	tests := []struct {
 		ten      string
@@ -164,9 +172,7 @@ func TestProxy_KetQua_TungDongBangOutcome(t *testing.T) {
 func TestProxy_MirrorLoi_CapturedErr(t *testing.T) {
 	nest := httptest.NewServer(traVe(200, `{"a":1}`))
 	t.Cleanup(nest.Close)
-	goChet := httptest.NewServer(http.NotFoundHandler())
-	goChetURL := goChet.URL
-	goChet.Close()
+	goChetURL := urlChet
 
 	d := newFakeDiffer()
 	p, err := New(tableWithMode(t, `- match: "GET /api/v1/products"
@@ -197,9 +203,7 @@ func TestProxy_MirrorLoi_CapturedErr(t *testing.T) {
 //   - Nest chết: từ chối kết nối.
 //   - Client huỷ giữa chừng: ctx của client hết hạn khi Nest chưa trả header.
 func TestProxy_NestLoi_KhongMirror_GhiSkipNestError(t *testing.T) {
-	nestChet := httptest.NewServer(http.NotFoundHandler())
-	nestChetURL := nestChet.URL
-	nestChet.Close()
+	nestChetURL := urlChet
 
 	tests := []struct {
 		ten    string

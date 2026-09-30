@@ -3,7 +3,6 @@ package health
 
 import (
 	"context"
-	"net"
 	"testing"
 	"time"
 
@@ -15,21 +14,17 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 )
 
-// diaChiChet trả 127.0.0.1:<cổng> vừa được giải phóng: không tiến trình nào
-// nghe, dial bị từ chối ngay. Đây là "phụ thuộc sập" bằng driver THẬT, không
-// cần hạ tầng, nên chạy được trong `make test`.
-func diaChiChet(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
-}
+// diaChiChet trả 127.0.0.1:9: không tiến trình nào nghe, dial bị từ chối
+// ngay. Đây là "phụ thuộc sập" bằng driver THẬT, không cần hạ tầng, nên chạy
+// được trong `make test`.
+//
+// Cổng 9 (discard) CỐ ĐỊNH, không phải "listen 127.0.0.1:0 rồi Close": cổng
+// vừa đóng nằm trong dải cổng tạm, OS cấp lại được cho server giả của một
+// package test chạy song song ⇒ nối nhầm (I-1 review cuối 1d.1). Cổng 9 nằm
+// ngoài dải cổng tạm (Linux mặc định 32768–60999) nên không bao giờ được cấp
+// như vậy; không tiến trình nào nghe cổng 9 trên máy dev lẫn runner CI —
+// TestDiaChiESChet_TuChoiNgay (cmd/api, chạy cả ở -short) đỏ ngay nếu có.
+func diaChiChet(*testing.T) string { return "127.0.0.1:9" }
 
 // NestJS chia lỗi indicator làm hai loại (health-check-executor.service.js,
 // executeHealthIndicators): HealthCheckError được gom vào `error` ⇒ 503; lỗi
