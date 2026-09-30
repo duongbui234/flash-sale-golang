@@ -69,8 +69,25 @@ func MaskValue(field, value string) string {
 // hay slice có kiểu…) được chuẩn hoá bằng JSON round-trip trước
 // (chuanHoaJSON, P6 — S43): không có bước này thì map[string]string hay struct
 // có tag json đi thẳng xuống JSONHandler và lộ nguyên văn. Không marshal được
-// thì thay bằng "[không serialize được <kiểu>]".
-func MaskDeep(v any) any {
+// thì thay bằng "[không serialize được <kiểu>]". Sâu quá tangToiDa thì thay
+// bằng danhDauQuaSau.
+func MaskDeep(v any) any { return maskDeepTang(v, 0) }
+
+// tangToiDa: số tầng MaskDeep đi xuống; gốc là tầng 0, giá trị ở tầng
+// tangToiDa (và sâu hơn) thay bằng danhDauQuaSau (M-1 review cuối lát 1d.1).
+// map[string]any và []any thô đi thẳng, không qua json.Marshal (nơi có chặn
+// vòng lặp), nên thiếu giới hạn này thì map tự tham chiếu hay lồng rất sâu làm
+// đệ quy tràn stack: fatal error, recover không bắt được, sập cả tiến trình
+// chỉ vì một dòng log. 1000 tầng xa hơn mọi body hợp lệ.
+const (
+	tangToiDa     = 1000
+	danhDauQuaSau = "[quá sâu]"
+)
+
+func maskDeepTang(v any, tang int) any {
+	if tang >= tangToiDa {
+		return danhDauQuaSau
+	}
 	n, ok := chuanHoaJSON(v)
 	if !ok {
 		return fmt.Sprintf("[không serialize được %T]", v)
@@ -82,14 +99,14 @@ func MaskDeep(v any) any {
 			if piiFields[k] {
 				out[k] = maskGiaTriPII(k, val)
 			} else {
-				out[k] = MaskDeep(val)
+				out[k] = maskDeepTang(val, tang+1)
 			}
 		}
 		return out
 	case []any:
 		out := make([]any, len(t))
 		for i, val := range t {
-			out[i] = MaskDeep(val)
+			out[i] = maskDeepTang(val, tang+1)
 		}
 		return out
 	default:
