@@ -120,7 +120,7 @@
 #     DESC không tie-break (NB-018) ⇒ unordered theo [searchCount] gỡ đảo thứ
 #     tự trong nhóm cùng searchCount, KHÔNG gỡ lệch tập ở biên LIMIT 20.
 - match: "GET /api/v1/search/suggest"
-  mode: shadow
+  mode: go
 - match: "GET /api/v1/search/popular"
   mode: shadow
   unordered:
