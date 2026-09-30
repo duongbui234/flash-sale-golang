@@ -104,7 +104,9 @@ func TestLaGoldenSearch_VaReplayOCmdAPI(t *testing.T) {
 		{"popular kèm fixture", Request{Path: "/api/v1/search/popular", Fixture: []string{"search.search_log"}}, true, true},
 		{"/search (1d.2)", Request{Path: "/api/v1/search?q=ab"}, true, true},
 		{"/ cuối", Request{Path: "/api/v1/search/"}, true, true},
-		{"special trên route search: không replay bằng một request", Request{Path: "/api/v1/search/popular", Special: "tb-het"}, true, false},
+		{"special tb-het: replay làm cạn bucket rồi gửi một request", Request{Path: "/api/v1/search/popular", Special: SpecialTbHet}, true, true},
+		{"special khác trên route search: không replay bằng một request", Request{Path: "/api/v1/search/popular", Special: "login-logout-reuse"}, true, false},
+		{"special tb-het ngoài route search", Request{Path: "/api/v1/categories/tree", Special: SpecialTbHet}, false, false},
 		{"viết hoa rơi về Nest (ID-003)", Request{Path: "/api/v1/Search/Suggest?q=ab"}, false, false},
 		{"tiền tố giống mà không phải route search", Request{Path: "/api/v1/searchx"}, false, false},
 		{"redis trên path khác vẫn là golden search", Request{Path: "/api/v1/x", Redis: v1}, true, false},
@@ -310,6 +312,8 @@ func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
 		"ES_HOP_LE = ('" + ESVCR + "', '" + ESChet + "')",
 		"PROBE_HOP_LE = ('" + ProbeSearchOffline + "',)",
 		"KHOA_V1 = '" + KhoaRedisDuocKhai[0] + "'",
+		"TB_HET = '" + SpecialTbHet + "'",
+		"MAU_PATH_TB_HET = re.compile(r'" + mauPathTbHet.String() + "')",
 	} {
 		if !slices.Contains(dong, muon) {
 			t.Errorf("scripts/capture-golden.sh không có dòng %q — hằng hai bên đã lệch", muon)

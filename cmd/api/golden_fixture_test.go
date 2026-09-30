@@ -32,7 +32,10 @@
 // cũng được replay ở đây — golden không fixture trên DB trắng (chỉ
 // db/schema.sql). Client ES và Redis của router dựng theo `es`/`redis` của
 // golden (chuanBiGoldenSearch, golden_search_test.go). Chốt -short: thư mục
-// test/golden/es khớp các mục `es: vcr` (golden.KiemThuMucES).
+// test/golden/es khớp các mục `es: vcr` (golden.KiemThuMucES). Golden special
+// tb-het (429 TokenBucket, spec SP1 §13.A2) là special DUY NHẤT được replay ở
+// đây: bucket của X-Forwarded-For trong golden được làm cạn trước request
+// (lamCanBucketTbHet), và cặp 429 được so thân (soCapGolden).
 //
 // test/contract bỏ qua các golden này TƯỜNG MINH (golden_replay_test.go):
 // GO_UPSTREAM đang chạy đọc DB dev, ES dev và Redis dev, không phải fixture,
@@ -228,10 +231,14 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 		t.Error(v)
 	}
 
+	// lechCoChuY chỉ có tác dụng với golden replay ở đây: kèm fixture, có es,
+	// hoặc golden search (golden.Request.ReplayOCmdAPI) — If-None-Match của
+	// suggest không kèm fixture.
+	replay := goldenReplay(t)
 	for id, l := range lechCoChuY {
 		for _, can := range []string{id, l.giong} {
-			if !slices.Contains(coFixture, can) {
-				t.Errorf("lechCoChuY[%q] (%s) trỏ tới golden %q không có (hoặc không kèm fixture)", id, l.ma, can)
+			if !slices.Contains(replay, can) {
+				t.Errorf("lechCoChuY[%q] (%s) trỏ tới golden %q không có (hoặc không replay ở đây)", id, l.ma, can)
 			}
 		}
 	}
@@ -671,8 +678,8 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Request.Special != "" {
-		t.Fatalf("golden %q là special %q — không replay được bằng một request", id, rec.Request.Special)
+	if s := rec.Request.Special; s != "" && s != golden.SpecialTbHet {
+		t.Fatalf("golden %q là special %q — không replay được bằng một request", id, s)
 	}
 
 	u, err := url.Parse(rec.Request.Path)
@@ -686,6 +693,10 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 	if rec.Request.LaGoldenSearch() {
 		dd = chuanBiGoldenSearch(t, dd, rec, golden.DocVCR)
 		rdb = dd.Redis
+	}
+	// Golden 429 TokenBucket (special tb-het): bucket của XFF trong golden cạn.
+	if rec.Request.Special == golden.SpecialTbHet {
+		lamCanBucketTbHet(t, rdb, rec.Request, u.EscapedPath())
 	}
 	// IP riêng cho subject rate limit: không đụng bucket của NestJS
 	// thật hay test song song; key được xoá khi test xong.
@@ -726,19 +737,36 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 	// liệu fixture đóng băng nên mọi lệch vẫn phải là match (spec
 	// §11.5).
 	spec := tbl.Match(rec.Request.Method, u.EscapedPath()).Spec.ChiUnordered()
-	var out bytes.Buffer
 	req, _ := http.NewRequest(rec.Request.Method, rec.Request.Path, nil)
-	proxy.NewDiffer(&out, nil).Compare(proxy.Rule{Match: "golden:" + id, Spec: spec}, req,
+	kq := soCapGolden(t, proxy.Rule{Match: "golden:" + id, Spec: spec}, req,
 		&proxy.Captured{Status: muon.Status, Body: nestBody},
 		&proxy.Captured{Status: resp.StatusCode, Header: resp.Header, Body: goBody})
-	var kq proxy.Result
-	if err := json.Unmarshal(out.Bytes(), &kq); err != nil {
-		t.Fatalf("đọc kết quả differ %q: %v", out.String(), err)
-	}
 	if kq.Outcome != proxy.OutcomeMatch {
 		t.Errorf("differ: outcome=%s diffs=%q\n  Go body = %s", kq.Outcome, kq.Diffs, goBody)
 	}
 	soSanhHeaderGolden(t, muon, resp.Header)
+}
+
+// soCapGolden so golden (nest) với response Go bằng CHÍNH differ của
+// shadowproxy và trả dòng kết quả. Differ xếp mọi cặp có 429 vào skip_429
+// (spec §6.2 luật 2): đúng trong phiên shadow — request mirror không qua rate
+// limit (S3) — nhưng golden 429 (special tb-het, spec §13.A2) là hợp đồng phải
+// so. Vì vậy golden 429 mà Go cũng 429 thì so thân như một cặp thường (status
+// đã bằng nên bỏ khỏi phép so); Go trả status khác thì vẫn là skip_429, không
+// bao giờ match.
+func soCapGolden(t *testing.T, rule proxy.Rule, req *http.Request, nest, goResp *proxy.Captured) proxy.Result {
+	t.Helper()
+	n, g := *nest, *goResp
+	if n.Status == http.StatusTooManyRequests && g.Status == n.Status {
+		n.Status, g.Status = 0, 0
+	}
+	var out bytes.Buffer
+	proxy.NewDiffer(&out, nil).Compare(rule, req, &n, &g)
+	var kq proxy.Result
+	if err := json.Unmarshal(out.Bytes(), &kq); err != nil {
+		t.Fatalf("đọc kết quả differ %q: %v", out.String(), err)
+	}
+	return kq
 }
 
 // Chốt mở rộng (spec SP1 §11.6), chạy cả ở -short (chỉ đọc file + dựng mux):

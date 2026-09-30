@@ -22,6 +22,9 @@
 //     Không dọn trên DB 0: Redis của test là Redis dev dùng chung DB 0 với
 //     NestJS (REDIS_DB=0), nơi `search:*` là cache và key popular v1 của Nest,
 //     `tb:*` là bucket của mọi IP.
+//   - special tb-het (spec SP1 §13.A2, test/golden/tbhet.go): trên DB đó,
+//     lamCanBucketTbHet làm cạn bucket tb:<tên>:<ip> của X-Forwarded-For ghi
+//     trong golden trước khi gửi request.
 package main
 
 import (
@@ -411,4 +414,28 @@ func chuanBiGoldenSearch(t *testing.T, d routerDeps, rec golden.Record, docVCR f
 	}
 	d.ES = clientESToi(t, d.Cfg, url)
 	return d
+}
+
+// updatedTuongLai: trường `updated` (mili giây) của bucket mà replay golden
+// tb-het ghi — ở tương lai xa, nên Lua tính thời gian trôi âm, lấy max(0, …) và
+// không nạp thêm token (cách của TestPopular_RouterThat_TokenBucketCan_429).
+const updatedTuongLai = "9999999999999"
+
+// lamCanBucketTbHet: golden special tb-het (spec SP1 §13.A2) — bucket
+// tb:<tên>:<ip> của golden (golden.Request.TbHet: tên theo route, ip là
+// X-Forwarded-For) còn 0 token và không nạp lại, nên request của golden nhận
+// 429 "Retry after <ceil(1/rate)>s.". rdb là client của dbRedisGoldenSearch mà
+// router dùng; khi test xong xoá key bucket và key RateLimit của ip trên path
+// (key RateLimit không thuộc mauDonSearch).
+func lamCanBucketTbHet(t *testing.T, rdb *goredis.Client, r golden.Request, path string) {
+	t.Helper()
+	ten, ip, err := r.TbHet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := appredis.Keys.TokenBucket(ten, ip)
+	t.Cleanup(func() { _ = rdb.Del(context.Background(), key, appredis.Keys.RateLimit(ip, path)).Err() })
+	if err := rdb.HSet(context.Background(), key, "tokens", "0", "updated", updatedTuongLai).Err(); err != nil {
+		t.Fatalf("golden %q: HSET %s: %v", r.ID, key, err)
+	}
 }

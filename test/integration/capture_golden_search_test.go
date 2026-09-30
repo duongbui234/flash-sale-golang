@@ -194,8 +194,9 @@ if sys.argv[1] == '--kiem':
 vao = json.load(open(sys.argv[2], encoding='utf-8'))
 log.write('chup ' + json.dumps(vao, ensure_ascii=False, sort_keys=True) + '\n')
 chet = vao['muc'].get('es') == 'chet'
+goi_y = json.dumps(os.environ.get('STUB_GOI_Y', 'Soft Bronze'), ensure_ascii=False)
 body = ('{"success":false,"data":null,"msg":"Internal server error"}' if chet else
-        '{"success":true,"data":{"products":[],"suggestions":["Soft Bronze"]},"msg":"Thao tác thành công"}')
+        '{"success":true,"data":{"products":[],"suggestions":[' + goi_y + ']},"msg":"Thao tác thành công"}')
 print(json.dumps({'status': 500 if chet else 200, 'body': body, 'esLuot': 0 if chet else 1, 'loiES': [],
                   'headers': [['Content-Type', 'application/json; charset=utf-8'], ['X-RateLimit-Limit', '300'],
                               ['X-RateLimit-Remaining', '299'], ['Date', 'x']]}, ensure_ascii=False))
@@ -476,6 +477,29 @@ func TestCaptureGolden_MucSearch(t *testing.T) {
 		m.khongGhiRedis(t)
 	})
 
+	// JSON.stringify của Node không escape U+2028, U+2029: dòng JSON mà hai
+	// probe in ra chứa nguyên ký tự đó khi q (hay thân) có nó. str.splitlines()
+	// của Python coi U+2028 là xuống dòng — script phải tách theo "\n".
+	t.Run("q có U+2028: dòng JSON của hai probe tách theo \\n, không theo splitlines", func(t *testing.T) {
+		t.Parallel()
+		ls := string(rune(0x2028))
+		const pathLS = "/api/v1/search/suggest?q=%E2%80%A8ab"
+		m := taoMoiTruongSearch(t, map[string]any{pathLS: esBodyGia(pathLS, ls+"ab")}, esTraMau)
+		out, code, dir := m.chay(t, "- id: song-ls\n  method: GET\n  path: "+pathLS+"\n  es: vcr\n"+
+			"- id: probe-ls\n  method: GET\n  path: "+pathLS+"\n  es: vcr\n  probe: search-offline\n", "STUB_GOI_Y="+ls+"ab")
+		if code != 0 {
+			t.Fatalf("exit=%d:\n%s", code, out)
+		}
+		for _, id := range []string{"song-ls", "probe-ls"} {
+			if v := docVCRTam(t, dir, id); !strings.Contains(string(v.Request.Body), ls+"ab") {
+				t.Errorf("VCR %s: body %s, muốn chứa q có U+2028", id, v.Request.Body)
+			}
+		}
+		if g := docGoldenTam(t, dir, "probe-ls"); !strings.Contains(fmt.Sprint(g.Body), ls+"ab") {
+			t.Errorf("golden probe-ls: body %v, muốn suggestions chứa q có U+2028", g.Body)
+		}
+	})
+
 	t.Run("--kiem hỏng: không ghi golden probe nào, mục sống vẫn ghi", func(t *testing.T) {
 		t.Parallel()
 		m := taoMoiTruongSearch(t, esBody, esTraMau)
@@ -560,4 +584,164 @@ func TestCaptureGolden_MucSearch(t *testing.T) {
 			t.Fatalf("exit=%d:\n%s", code, out)
 		}
 	})
+}
+
+// bucketTheoXFF: TokenBucket giả của NestJS cho /api/v1/search/popular*, mỗi
+// X-Forwarded-For một bucket `tran` token, không nạp lại (napLai: lượt thứ
+// tran+1 vẫn được cho qua — ca bucket nạp kịp). Ghi lại "<METHOD> <XFF>" của
+// mọi request vào route đó.
+type bucketTheoXFF struct {
+	tran   int
+	napLai bool
+	mu     sync.Mutex
+	con    map[string]int
+	nhan   []string
+}
+
+func (b *bucketTheoXFF) traLoi(w http.ResponseWriter, r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, "/api/v1/search/popular") {
+		return false
+	}
+	xff := r.Header.Get("X-Forwarded-For")
+	b.mu.Lock()
+	b.nhan = append(b.nhan, r.Method+" "+xff)
+	con, co := b.con[xff]
+	if !co {
+		con = b.tran
+	}
+	cho := con > 0 || b.napLai
+	if con > 0 {
+		con--
+	}
+	b.con[xff] = con
+	b.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(b.tran))
+	w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(con))
+	if !cho {
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(http.StatusTooManyRequests)
+		if r.Method != http.MethodHead {
+			_, _ = io.WriteString(w, `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}`)
+		}
+		return true
+	}
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, `{"success":true,"data":{"items":[]},"msg":"Thao tác thành công"}`)
+	}
+	return true
+}
+
+func (b *bucketTheoXFF) cacLuot() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.nhan)
+}
+
+// Mục special tb-het (spec SP1 §13.A2): script làm cạn bucket của XFF riêng
+// bằng GET cùng header tới khi Remaining về 0, rồi gửi request của mục và chỉ
+// ghi response 429 đó. Bucket còn trên Redis dev thì chờ (quá lâu thì dừng
+// trước khi gọi Nest); bucket nạp kịp thì không ghi; chỉ lệnh Redis đọc.
+func TestCaptureGolden_TbHet(t *testing.T) {
+	canPythonYAML(t)
+	const ip = "10.77.10.31"
+	muc := func(id, method string) string {
+		return "- id: " + id + "\n  method: " + method + "\n  path: /api/v1/search/popular\n  special: tb-het\n" +
+			"  headers:\n    X-Forwarded-For: " + ip + "\n"
+	}
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		t.Run(method+": làm cạn bằng GET cùng XFF, ghi đúng response 429 của request mục", func(t *testing.T) {
+			t.Parallel()
+			m := taoMoiTruongSearch(t, nil, esTraMau)
+			b := &bucketTheoXFF{tran: 3, con: map[string]int{}}
+			m.n.traLoi = b.traLoi
+			out, code, dir := m.chay(t, muc("popular-429", method))
+			if code != 0 || !strings.Contains(out, "popular-429: làm cạn tb:popular:"+ip+" bằng 3 GET") {
+				t.Fatalf("exit=%d:\n%s", code, out)
+			}
+			muonLuot := []string{"GET " + ip, "GET " + ip, "GET " + ip, method + " " + ip}
+			if got := b.cacLuot(); !slices.Equal(got, muonLuot) {
+				t.Errorf("NestJS giả nhận %q, muốn %q", got, muonLuot)
+			}
+			if got := m.redis.cacLenh(); !slices.Equal(got, []string{"EXISTS tb:popular:" + ip}) {
+				t.Errorf("lệnh Redis %q, muốn chỉ EXISTS của bucket", got)
+			}
+			m.khongGhiRedis(t)
+			g := docGoldenTam(t, dir, "popular-429")
+			if g.Status != http.StatusTooManyRequests || g.Request.Special != golden.SpecialTbHet ||
+				g.Request.Method != method || g.Request.Headers["X-Forwarded-For"] != ip ||
+				g.Headers["x-ratelimit-limit"] != "3" || !slices.Contains(g.VolatileHeaders, "retry-after") ||
+				!slices.Contains(g.VolatileHeaders, "x-ratelimit-remaining") {
+				t.Errorf("golden popular-429 = %+v", g)
+			}
+			if msg := fmt.Sprint(g.Body); method == http.MethodGet && !strings.Contains(msg, "Retry after 2s.") {
+				t.Errorf("golden GET 429: body %v, muốn thông điệp TokenBucket", g.Body)
+			}
+			if method == http.MethodHead && (g.Body != nil || g.BodyRaw == nil || *g.BodyRaw != "") {
+				t.Errorf("golden HEAD 429: body %v bodyRaw %v, muốn thân rỗng", g.Body, g.BodyRaw)
+			}
+		})
+	}
+
+	t.Run("bucket nạp kịp: request mục không 429 ⇒ dừng, không ghi", func(t *testing.T) {
+		t.Parallel()
+		m := taoMoiTruongSearch(t, nil, esTraMau)
+		b := &bucketTheoXFF{tran: 3, napLai: true, con: map[string]int{}}
+		m.n.traLoi = b.traLoi
+		out, code, dir := m.chay(t, muc("popular-429", http.MethodGet))
+		if code != 1 || !strings.Contains(out, "request của mục nhận 200, muốn 429") {
+			t.Fatalf("exit=%d, muốn 1:\n%s", code, out)
+		}
+		khongCoGolden(t, dir, "popular-429")
+	})
+
+	t.Run("GET làm cạn nhận 429 (bucket đã bị dùng) ⇒ dừng, không ghi", func(t *testing.T) {
+		t.Parallel()
+		m := taoMoiTruongSearch(t, nil, esTraMau)
+		b := &bucketTheoXFF{tran: 3, con: map[string]int{ip: 0}}
+		m.n.traLoi = b.traLoi
+		out, code, dir := m.chay(t, muc("popular-429", http.MethodGet))
+		if code != 1 || !strings.Contains(out, "GET thứ 1 để làm cạn tb:popular:"+ip+" nhận 429") {
+			t.Fatalf("exit=%d, muốn 1:\n%s", code, out)
+		}
+		khongCoGolden(t, dir, "popular-429")
+	})
+
+	t.Run("bucket còn quá lâu trên Redis dev ⇒ dừng trước khi gọi Nest", func(t *testing.T) {
+		t.Parallel()
+		m := taoMoiTruongSearch(t, nil, esTraMau)
+		m.redis.dat("tb:popular:"+ip, "x", time.Minute)
+		out, code, dir := m.chay(t, muc("popular-429", http.MethodGet))
+		if code != 1 || !strings.Contains(out, "bucket 'tb:popular:"+ip+"' còn") || !strings.Contains(out, "quá mức chờ") {
+			t.Fatalf("exit=%d, muốn 1:\n%s", code, out)
+		}
+		if got := m.n.cacSuKien(); len(got) != 0 {
+			t.Errorf("vẫn gọi Nest: %q", got)
+		}
+		khongCoGolden(t, dir, "popular-429")
+	})
+
+	for _, tc := range []struct{ name, muc, loi string }{
+		{"thiếu X-Forwarded-For", "- id: sai\n  method: GET\n  path: /api/v1/search/popular\n  special: tb-het\n",
+			"thiếu header X-Forwarded-For"},
+		{"XFF là danh sách", "- id: sai\n  method: GET\n  path: /api/v1/search/popular\n  special: tb-het\n" +
+			"  headers:\n    X-Forwarded-For: '10.0.0.1, 10.0.0.2'\n", "phải là MỘT địa chỉ IP"},
+		{"route không có TokenBucket", "- id: sai\n  method: GET\n  path: /api/v1/categories/tree\n  special: tb-het\n" +
+			"  headers:\n    X-Forwarded-For: " + ip + "\n", "không phải route có TokenBucket"},
+		{"kèm redis", "- id: sai\n  method: GET\n  path: /api/v1/search/popular\n  special: tb-het\n" +
+			"  headers:\n    X-Forwarded-For: " + ip + "\n  redis:\n    " + khoaV1 + ": '[]'\n", "không được kèm redis"},
+	} {
+		t.Run("khai sai: "+tc.name+" → exit 2 trước khi gọi mạng", func(t *testing.T) {
+			t.Parallel()
+			m := taoMoiTruongSearch(t, nil, esTraMau)
+			out, code, _ := m.chay(t, tc.muc)
+			if code != 2 || !strings.Contains(out, "sai: special 'tb-het'") || !strings.Contains(out, tc.loi) {
+				t.Fatalf("exit=%d, muốn 2 và chứa %q:\n%s", code, tc.loi, out)
+			}
+			if len(m.n.cacSuKien())+len(m.redis.cacLenh()) != 0 {
+				t.Errorf("khai sai mà vẫn gọi mạng: nest=%q redis=%q", m.n.cacSuKien(), m.redis.cacLenh())
+			}
+		})
+	}
 }
