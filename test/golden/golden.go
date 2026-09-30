@@ -308,8 +308,9 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 // không phải chuỗi của requests.yaml thành chuỗi (5 ⇒ "5", true ⇒ "true",
 // null ⇒ ""), nên Go nhận mà Python từ chối ("phải là chuỗi"); `redis` không
 // phải map hay giá trị là list/map thì yaml.v3 báo lỗi giải mã ngay, trước
-// hàm này. Golden đã commit (encoding/json) thì từ chối mọi giá trị không phải
-// chuỗi. Script chạy trước khi chụp, nên mục sai kiểu không thành golden.
+// hàm này. Golden đã commit (encoding/json) thì từ chối số, bool, mảng và
+// object, nhưng nhận null (thành ""). Script chạy trước khi chụp, nên mục sai
+// kiểu không thành golden.
 //   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline"};
 //   - es "chet" chỉ đi cùng probe (không làm sập ES dùng chung để chụp Nest
 //     sống);
