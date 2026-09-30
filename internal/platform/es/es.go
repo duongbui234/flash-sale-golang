@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -34,16 +35,13 @@ func moi(c *config.Config, boc func(http.RoundTripper) http.RoundTripper) (*Clie
 	// DefaultTransport (≈ headersTimeout của undici) cộng hạn đọc thân của
 	// docThanTrongLuot (≈ bodyTimeout). Nest hiệu dụng ~4 s vì timer của
 	// undici thô ⇒ ID-018. 0 (chỉ gặp khi test dựng Config bằng literal;
-	// config.Load luôn ≥ 500) là không đặt timeout.
+	// config.Load luôn ≥ 500) là không đặt timeout. Dial có hạn riêng
+	// (hanDialES, 10 s như connectTimeout của undici): xem taoTransport.
 	//
 	// Proxy = nil: undici của Nest không đọc HTTP_PROXY/HTTPS_PROXY, Go cũng
 	// không được đi vòng qua proxy của môi trường.
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = nil
 	han := time.Duration(c.ElasticsearchRequestTimeoutMS) * time.Millisecond
-	if han > 0 {
-		tr.ResponseHeaderTimeout = han
-	}
+	tr, _ := taoTransport(han)
 	var rt http.RoundTripper = tr
 	if boc != nil {
 		rt = boc(tr)
@@ -72,6 +70,46 @@ func moi(c *config.Config, boc func(http.RoundTripper) http.RoundTripper) (*Clie
 		return nil, err
 	}
 	return &Client{raw: raw}, nil
+}
+
+// Kết nối tới ES như undici 5.29.0 dưới @elastic/transport 8.4.1 của Nest
+// (I-2 review cuối lát 1d.1):
+//   - hanDialES: UndiciConnection không đặt connectTimeout
+//     (UndiciConnection.js:61-70), nên buildConnector của undici dùng mặc
+//     định 10 giây (lib/core/connect.js:83, truyền qua lib/client.js:255-261).
+//     ES không trả lời bắt tay TCP (blackhole) ⇒ mỗi lượt thử hết hạn sau 10
+//     giây, 3 lượt ≈ 30 giây như Nest; Dialer của DefaultTransport là 30 giây
+//     (≈ 90 giây). ResponseHeaderTimeout không phủ dial: timer của nó chỉ bắt
+//     đầu khi đã gửi xong request.
+//   - keepAliveES: chu kỳ TCP keep-alive như Dialer của DefaultTransport.
+//     undici bật keep-alive với độ trễ đầu 60 giây (connect.js:128-131); probe
+//     TCP không đổi gì trên dây HTTP.
+//   - ketNoiRanhMoiHostES: client chỉ có MỘT node, nên đây là cả hồ kết nối
+//     rảnh. DefaultTransport để 0 ⇒ http.DefaultMaxIdleConnsPerHost = 2: quá 2
+//     request ES đồng thời thì kết nối thừa bị đóng khi trả về, lần sau phải
+//     dial lại. undici giữ tới 256 kết nối keep-alive (`connections: 256`,
+//     UndiciConnection.js:67). 64 dưới MaxIdleConns 100 của DefaultTransport,
+//     nên đúng là trần hiệu lực.
+const (
+	hanDialES           = 10 * time.Second
+	keepAliveES         = 30 * time.Second
+	ketNoiRanhMoiHostES = 64
+)
+
+// taoTransport dựng transport của client ES: bản clone của DefaultTransport
+// (TLS, HTTP/2, IdleConnTimeout giữ nguyên), không proxy, dial và hồ kết nối
+// rảnh như trên, ResponseHeaderTimeout = han khi han > 0. Trả kèm Dialer mà
+// tr.DialContext gọi.
+func taoTransport(han time.Duration) (*http.Transport, *net.Dialer) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	d := &net.Dialer{Timeout: hanDialES, KeepAlive: keepAliveES}
+	tr.DialContext = d.DialContext
+	tr.MaxIdleConnsPerHost = ketNoiRanhMoiHostES
+	if han > 0 {
+		tr.ResponseHeaderTimeout = han
+	}
+	return tr, d
 }
 
 // thuLaiKhiLoi: Nest retry TimeoutError và ConnectionError, không retry khi
@@ -106,7 +144,8 @@ func thuLaiKhiLoi(req *http.Request, _ error) bool {
 //
 // Header vẫn do ResponseHeaderTimeout canh (timer bắt đầu khi đã gửi xong
 // request, net/http/transport.go:2842-2848), nên lỗi chờ header giữ chữ
-// "timeout awaiting response headers"; dial vẫn theo Dialer của net/http.
+// "timeout awaiting response headers"; dial theo Dialer của taoTransport
+// (hanDialES).
 type docThanTrongLuot struct {
 	next http.RoundTripper
 	han  time.Duration
