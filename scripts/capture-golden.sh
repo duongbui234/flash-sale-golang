@@ -81,7 +81,9 @@
 #     test/golden/es/<id>.json = {path, request: {index, body}, response:
 #     {status, body}}. Cùng lượt chụp: (1) scripts/probe/p-search-es-body.mjs
 #     cho body ES nguyên văn Nest sẽ gửi và key cache Nest đọc; (2) POST body đó
-#     lên <index>/_search của ES_URL (ES dev, CHỈ ĐỌC), bỏ `took`; (3) key cache
+#     lên <index>/_search của ES_URL (ES dev, CHỈ ĐỌC), bỏ `took` — ES trả khác
+#     2xx thì dừng (exit 2) TRƯỚC khi gọi Nest: request đó là một failure của
+#     breaker es-search dùng chung của Nest (S48, NB-010); (3) key cache
 #     của Nest còn (EXISTS, CHỈ ĐỌC) thì chờ nó hết hạn, để Nest thật sự gọi
 #     ES; (4) chụp HTTP; (5) POST lại, response phải trùng (2) — index đứng yên
 #     — không thì dừng, không ghi gì.
@@ -102,7 +104,9 @@
 #     riêng (Nest: trust proxy 1 ⇒ bucket tb:<tên>:<ip> và key RateLimit của
 #     riêng IP đó); script GET path của mục cùng XFF tới khi
 #     X-RateLimit-Remaining về 0, rồi gửi request của mục và chỉ ghi response
-#     đó (capture_tb_het; luật ở kiem_tb_het).
+#     đó (capture_tb_het; luật ở kiem_tb_het). Route search: trước hết chạy
+#     probe body ES của path và POST body đó lên ES (CHỈ ĐỌC); ES khác 2xx thì
+#     dừng (exit 2) trước khi gửi request nào tới Nest (S48).
 # Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
 # REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi
 # http://localhost:9200). LENH_ES_BODY, LENH_OFFLINE thay lệnh chạy hai probe
@@ -824,8 +828,12 @@ def chay_es_body(r, path):
         sys.exit(1)
     eb = dong_json_cuoi(kq.stdout)
     if eb.get('status') != 200:
-        loi(f"{r['id']}: es: vcr nhưng Nest không gọi ES cho path này ({eb.get('status')} {eb.get('msg')}) — "
-            'bỏ `es` khỏi mục (golden search không khai es vẫn được replay, với ES chết)')
+        if r.get('special') == TB_HET:
+            loi(f"{r['id']}: special {TB_HET!r}: Nest không gọi ES cho path này ({eb.get('status')} {eb.get('msg')}) — "
+                'GET làm cạn bucket phải là 200; KHÔNG gọi Nest')
+        else:
+            loi(f"{r['id']}: es: vcr nhưng Nest không gọi ES cho path này ({eb.get('status')} {eb.get('msg')}) — "
+                'bỏ `es` khỏi mục (golden search không khai es vẫn được replay, với ES chết)')
         sys.exit(1)
     return eb
 
@@ -849,6 +857,19 @@ def es_search(r, eb):
     if isinstance(v, dict):
         v.pop('took', None)
     return resp.status, v
+
+
+def kiem_es_2xx(r, es_kq):
+    """S48: ES trả khác 2xx cho body mà Nest sẽ gửi (limit > 10000, cursor bịa,
+    ES hỏng…) thì request đó vào Nest sống là một failure của breaker es-search
+    DÙNG CHUNG (NB-010) — dừng (exit 2) TRƯỚC khi gửi request nào tới Nest.
+    Response ES lỗi chỉ chụp được bằng mục probe (gọi thẳng ES, không qua
+    Nest)."""
+    if not 200 <= es_kq[0] < 300:
+        loi(f"{r['id']}: ES trả {es_kq[0]} cho body Nest sẽ gửi — gửi request này vào Nest sống là một failure "
+            'của breaker es-search dùng chung (S48, NB-010); KHÔNG gọi Nest, không ghi gì. '
+            'Response ES lỗi chỉ chụp bằng mục `probe: search-offline`.')
+        sys.exit(2)
 
 
 def cho_cache_nest(r, keys, loai='key cache Nest'):
@@ -908,6 +929,7 @@ def chup_search_song(r):
     if r.get('es') == 'vcr':
         eb = chay_es_body(r, r['path'])
         es_1 = es_search(r, eb)
+        kiem_es_2xx(r, es_1)
         cho_cache_nest(r, eb['cacheKeys'])
     doc_v1 = bool(MAU_PATH_V1.match(r['path']))
     truoc = redis_doc.lenh('GET', KHOA_V1) if doc_v1 else None
@@ -1065,8 +1087,14 @@ def capture_tb_het(r):
       3. gửi NGAY request của mục (GET hoặc HEAD) — phải 429. Bucket nạp lại
          kịp trước lượt đó (popular 0,5 token/s, search 1 token/s) thì dừng,
          không ghi.
-    Chỉ response bước 3 vào golden; request bước 2 không được ghi."""
+    Chỉ response bước 3 vào golden; request bước 2 không được ghi.
+
+    Route search (GET đầu của bước 2 làm Nest gọi ES): TRƯỚC bước 1, probe body
+    ES của path rồi POST body đó lên ES (CHỈ ĐỌC); ES khác 2xx ⇒ dừng (exit 2)
+    trước khi gửi request nào tới Nest (S48, kiem_es_2xx)."""
     ten = ten_bucket_tb_het(r['path'])
+    if ten == 'search':
+        kiem_es_2xx(r, es_search(r, chay_es_body(r, r['path'])))
     ip = xff_cua(r)[0]
     key = f'tb:{ten}:{ip}'
     cho_cache_nest(r, [key], loai='bucket')
