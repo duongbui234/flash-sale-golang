@@ -36,10 +36,13 @@
 //     time.AfterFunc): đồng hồ đơn điệu, như setTimeout của Node. Test chạy
 //     trong bong bóng testing/synctest, nơi các hẹn giờ này chạy trên đồng hồ
 //     giả, không ngủ thật.
-//   - Bucket tính từ platform/clock (field now, test thay được). Đồng hồ tường
-//     lùi thì phần lùi bị bỏ qua (thời gian đã trôi không bao giờ giảm), nên
-//     chỉnh giờ lùi không giữ số đếm cũ trong cửa sổ. opossum quay bucket bằng
-//     setInterval nên cũng không thấy đồng hồ tường.
+//   - Bucket tính từ clock.NowMono (field now, test thay được): giá trị giữ số
+//     đọc đồng hồ đơn điệu, nên hiệu giữa hai lần đọc là thời gian đã trôi
+//     thật; NTP hay chỉnh giờ tường nhảy tới không xoá cửa sổ, nhảy lùi không
+//     giữ số đếm cũ trong cửa sổ. opossum quay bucket bằng setInterval nên cũng
+//     không thấy đồng hồ tường. Bước lùi (chỉ còn gặp với now do test thay, hay
+//     giá trị không có số đọc đơn điệu) vẫn bị bỏ qua: thời gian đã trôi không
+//     bao giờ giảm.
 //
 // Log: `cb_state {name, from, to}`, warn khi sang OPEN, info khi sang
 // HALF_OPEN hay CLOSED, như mức log của Nest. Khác Nest: from luôn là trạng
@@ -157,7 +160,7 @@ type Breaker struct {
 	khoang time.Duration // độ dài một bucket: Math.floor(rollingCountTimeout / rollingCountBuckets) ms
 	loiHG  error         // lỗi hết giờ theo cfg.Timeout
 	log    *slog.Logger
-	now    func() time.Time // mặc định clock.NowUTC; test thay để giả đồng hồ tường nhảy
+	now    func() time.Time // mặc định clock.NowMono (đồng hồ đơn điệu); test thay để giả đồng hồ tường nhảy
 
 	mu        sync.Mutex
 	daTao     bool          // lần Do đầu tiên đã neo cửa sổ
@@ -186,7 +189,7 @@ func New(cfg Config, logger *slog.Logger) *Breaker {
 		khoang: time.Duration(cfg.CuaSo.Milliseconds()/int64(cfg.SoBucket)) * time.Millisecond,
 		loiHG:  loiHetGio{sau: cfg.Timeout},
 		log:    logger,
-		now:    clock.NowUTC,
+		now:    clock.NowMono,
 		bucket: make([]dem, cfg.SoBucket),
 	}
 }

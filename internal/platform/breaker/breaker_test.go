@@ -379,3 +379,13 @@ func TestNew_CauHinhSai_Panic(t *testing.T) {
 		t.Errorf("es-search: khoang %v, %d bucket, daTao %v; muốn 1s, 10, chưa neo", b.khoang, len(b.bucket), b.daTao)
 	}
 }
+
+// TestNew_DongHoMacDinhDonDieu: bucket tính từ đồng hồ có số đọc đơn điệu
+// (clock.NowMono): now.Sub(lanDoc) dùng số đọc đó, nên NTP hay chỉnh giờ tường
+// (tới hay lùi) không làm cửa sổ nhảy. clock.NowUTC bỏ số đọc đơn điệu.
+func TestNew_DongHoMacDinhDonDieu(t *testing.T) {
+	b := New(CauHinhESSearch(), slog.New(&ghiLog{}))
+	if got := b.now(); !strings.Contains(got.String(), " m=") {
+		t.Errorf("now() mặc định = %v, muốn có số đọc đồng hồ đơn điệu (m=…)", got)
+	}
+}
