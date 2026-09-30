@@ -16,6 +16,7 @@ import (
 // searchService là phần service mà handler cần.
 type searchService interface {
 	Suggest(ctx context.Context, q string) (json.RawMessage, error)
+	Popular(ctx context.Context) (json.RawMessage, error)
 }
 
 type handler struct {

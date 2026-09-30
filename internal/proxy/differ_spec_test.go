@@ -292,3 +292,59 @@ func TestCompareSpec_ChiUnordered(t *testing.T) {
 		`{"data":[{"id":"x","position":0,"createdAt":"t","updatedAt":"u9"}]}`),
 		OutcomeDiff, `data[0].updatedAt: nest="u1" go="u9"`)
 }
+
+// TestDiffer_Unordered_PopularKhongCoID (spec SP1 §13.A2 "Proxy", S50; KS1d Pp
+// Q5): rule popular khai đúng khối YAML của spec — `unordered` theo
+// [searchCount] ở data.items. Item {query, searchCount} KHÔNG có id nên
+// differ không ghép cặp theo id:
+//   - đảo thứ tự trong một nhóm cùng searchCount (hai plan của cùng dữ liệu) ⇒
+//     match;
+//   - lệch TẬP ở biên LIMIT 20 (cùng độ dài, khác phần tử trong nhóm) ⇒ diff,
+//     nêu nguyên phần tử hai phía — unordered không gỡ được (NB-018);
+//   - lệch chữ hoa/thường của query trong nhóm (NB-020) cũng là lệch phần tử;
+//   - nhóm xếp sai thứ tự, hay searchCount lệch ⇒ diff thứ tự nhóm.
+func TestDiffer_Unordered_PopularKhongCoID(t *testing.T) {
+	tbl, err := LoadRoutes(writeTemp(t, `
+- match: "GET /api/v1/search/popular"
+  mode: shadow
+  unordered:
+    - path: data.items
+      by: [searchCount]
+- match: "*"
+  mode: nest
+`))
+	if err != nil {
+		t.Fatalf("LoadRoutes: %v", err)
+	}
+	spec := tbl.Match("GET", "/api/v1/search/popular").Spec
+	if !reflect.DeepEqual(spec, &CompareSpec{Unordered: map[string][]string{"data.items": {"searchCount"}}}) {
+		t.Fatalf("Spec = %+v", spec)
+	}
+	than := func(items string) string {
+		return `{"success":true,"data":{"items":` + items + `},"msg":"Thao tác thành công"}`
+	}
+	const dau = `{"query":"iphone","searchCount":5},`
+	muonOutcome(t, soSpec(t, spec,
+		than(`[`+dau+`{"query":"q01","searchCount":1},{"query":"q02","searchCount":1},{"query":"q03","searchCount":1}]`),
+		than(`[`+dau+`{"query":"q03","searchCount":1},{"query":"q01","searchCount":1},{"query":"q02","searchCount":1}]`)),
+		OutcomeMatch)
+	muonOutcome(t, soSpec(t, spec, than(`[]`), than(`[]`)), OutcomeMatch)
+	muonOutcome(t, soSpec(t, spec,
+		than(`[`+dau+`{"query":"q01","searchCount":1},{"query":"q02","searchCount":1}]`),
+		than(`[`+dau+`{"query":"q05","searchCount":1},{"query":"q01","searchCount":1}]`)),
+		OutcomeDiff,
+		`data.items: go thừa phần tử [1]: {"query":"q05","searchCount":1}`,
+		`data.items: nest [2] không có ở go: {"query":"q02","searchCount":1}`)
+	muonOutcome(t, soSpec(t, spec,
+		than(`[`+dau+`{"query":"Iphone","searchCount":2}]`),
+		than(`[`+dau+`{"query":"iphone ","searchCount":2}]`)),
+		OutcomeDiff,
+		`data.items: go thừa phần tử [1]: {"query":"iphone ","searchCount":2}`,
+		`data.items: nest [1] không có ở go: {"query":"Iphone","searchCount":2}`)
+	muonOutcome(t, soSpec(t, spec,
+		than(`[`+dau+`{"query":"x","searchCount":2}]`),
+		than(`[{"query":"x","searchCount":2},`+dau[:len(dau)-1]+`]`)),
+		OutcomeDiff, `data.items: thứ tự nhóm theo [searchCount] lệch tại [0]: nest=[5] go=[2]`)
+	muonOutcome(t, soSpec(t, spec, than(`[`+dau[:len(dau)-1]+`]`), than(`[{"query":"iphone","searchCount":6}]`)),
+		OutcomeDiff, `data.items: thứ tự nhóm theo [searchCount] lệch tại [0]: nest=[5] go=[6]`)
+}

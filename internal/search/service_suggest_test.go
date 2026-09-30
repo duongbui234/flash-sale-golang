@@ -64,7 +64,7 @@ func moiServiceThu(t *testing.T, e timKiemES) (*service, *redisGia, *bytes.Buffe
 	t.Helper()
 	rdb, g := moiRedisGia(t)
 	var buf bytes.Buffer
-	s := newService(rdb, e, slog.New(slog.NewJSONHandler(&buf, nil)))
+	s := newService(rdb, e, nil, slog.New(slog.NewJSONHandler(&buf, nil)))
 	s.cache.ngu = func(context.Context, time.Duration) error { return nil }
 	return s, g, &buf
 }

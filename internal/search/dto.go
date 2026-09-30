@@ -65,6 +65,15 @@ type sanPhamGoiY struct {
 	MinPrice     json.RawMessage `json:"minPrice,omitempty"`
 }
 
+// duLieuPopular là data của GET /api/v1/search/popular: `{ items }`
+// (search.controller.ts:68). Items là văn bản JSON mà service trả: mảng đọc
+// từ key v1 (JSON.stringify(JSON.parse(v1)), như Nest trả nguyên mảng đã
+// parse), mảng dòng aggregate khi mirror, `[]` khi rỗng, và `null` chỉ khi
+// lần đọc thứ hai của v1 gặp JSON null (NB-027).
+type duLieuPopular struct {
+	Items json.RawMessage `json:"items"`
+}
+
 // mucPopular là một dòng aggregate của popular và một phần tử của giá trị key
 // v1 mà Go ghi: `{query, searchCount}` đúng thứ tự key của PopularQuery
 // (search-popular.service.ts:7-10); `COUNT(*)::int` ⇒ số nguyên JSON.
