@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"regexp"
 	"strings"
@@ -536,18 +535,17 @@ func TestMoiBoNhoDem_MacDinh(t *testing.T) {
 
 // Redis sập (driver thật, cổng không ai nghe): lỗi ném tiếp — cache không
 // fail-open, không tính (500 như Nest: ioredis ném MaxRetriesPerRequestError).
+//
+// Cổng 9 cố định, không phải cổng vừa đóng: cổng vừa đóng nằm trong dải cổng
+// tạm, OS cấp lại được cho server giả của package test chạy song song (I-1
+// review cuối 1d.1); cổng 9 nằm ngoài dải đó và không ai nghe
+// (TestDiaChiESChet_TuChoiNgay của cmd/api).
 func TestLayHoacTinh_RedisSap_NemTiep(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	rdb := goredis.NewClient(&goredis.Options{Addr: addr, MaxRetries: -1})
+	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:9", MaxRetries: -1})
 	t.Cleanup(func() { _ = rdb.Close() })
 	b := moiBoNhoDem(rdb, nil)
 	d := &tinhDem{giaTri: []byte(`{}`)}
-	_, err = b.layHoacTinh(context.Background(), khoaThu, 300*time.Second, hopLeJSON, d.tinh)
+	_, err := b.layHoacTinh(context.Background(), khoaThu, 300*time.Second, hopLeJSON, d.tinh)
 	if err == nil || !strings.Contains(err.Error(), "connection refused") || d.n != 0 {
 		t.Errorf("lỗi = %v, số lần tính = %d; muốn connection refused, 0", err, d.n)
 	}

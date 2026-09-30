@@ -145,10 +145,14 @@ func TestRun_KhongCoKichBan(t *testing.T) {
 // runbook phiên shadow (spec §10.3) không "xanh" khi proxy chết — trước đây
 // người vận hành chỉ biết ở bước 5 (report: match < min) mà không rõ lý do.
 // Tổng kết vẫn được in ra out.
+//
+// Proxy "chết" là cổng 9 CỐ ĐỊNH, không phải httptest vừa Close: cổng vừa
+// đóng nằm trong dải cổng tạm, OS cấp lại được cho server giả của package test
+// chạy song song ⇒ nối nhầm (I-1 review cuối 1d.1). Cổng 9 nằm ngoài dải cổng
+// tạm (Linux mặc định 32768–60999), và không ai nghe nó
+// (TestDiaChiESChet_TuChoiNgay của cmd/api).
 func TestRun_LoiTransport_TraLoi(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
+	const url = "http://127.0.0.1:9"
 
 	const n = 6
 	var out strings.Builder

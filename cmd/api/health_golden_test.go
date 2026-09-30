@@ -14,8 +14,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"net"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,20 +27,12 @@ import (
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
-// diaChiChet trả 127.0.0.1:<cổng> vừa được giải phóng: không tiến trình nào
-// nghe, dial bị từ chối ngay.
-func diaChiChet(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
-}
+// diaChiChet trả host:port của diaChiESChet (127.0.0.1:9): không tiến trình
+// nào nghe, dial bị từ chối ngay. Cổng cố định, không phải "listen
+// 127.0.0.1:0 rồi Close": cổng vừa đóng nằm trong dải cổng tạm, OS cấp lại
+// được cho server giả của một package test chạy song song ⇒ nối nhầm (I-1
+// review cuối 1d.1).
+func diaChiChet(*testing.T) string { return strings.TrimPrefix(diaChiESChet, "http://") }
 
 // depsMoiPhuThuocSap: testDeps() với Pool/Redis/ES là driver THẬT trỏ vào
 // cổng không ai nghe, MQ là mq.Conn giá trị 0 (Connected() = false).

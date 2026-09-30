@@ -37,14 +37,20 @@ import (
 
 const khoaV1 = "search:popular:v1:top20"
 
-// redisRESPGia: Redis giả nói RESP. Chỉ trả lời AUTH, SELECT, GET, EXISTS, PTTL;
-// lệnh khác được ghi lại và trả lỗi — test đòi không có lệnh nào như vậy.
+// redisRESPGia: Redis giả nói RESP. Chỉ nhận kết nối mở bằng đúng
+// `AUTH <token>` — token ngẫu nhiên của test, script nhận qua REDIS_PASSWORD
+// và gửi AUTH khi biến có (RedisChiDoc của scripts/capture-golden.sh). Kết nối
+// khác (một test của package khác nối nhầm cổng tạm này) bị đóng ngay, không
+// trả lời, không ghi lệnh nào. AUTH mở kết nối không vào nhật ký. Sau đó chỉ
+// trả lời AUTH, SELECT, GET, EXISTS, PTTL; lệnh khác được ghi lại và trả lỗi —
+// test đòi không có lệnh nào như vậy.
 type redisRESPGia struct {
-	ln   net.Listener
-	mu   sync.Mutex
-	kho  map[string]string
-	han  map[string]time.Time
-	lenh []string
+	ln    net.Listener
+	token string
+	mu    sync.Mutex
+	kho   map[string]string
+	han   map[string]time.Time
+	lenh  []string
 }
 
 func taoRedisRESPGia(t *testing.T) *redisRESPGia {
@@ -53,7 +59,7 @@ func taoRedisRESPGia(t *testing.T) *redisRESPGia {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &redisRESPGia{ln: ln, kho: map[string]string{}, han: map[string]time.Time{}}
+	r := &redisRESPGia{ln: ln, token: "redis-gia-" + randSuffix(t), kho: map[string]string{}, han: map[string]time.Time{}}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
@@ -88,24 +94,63 @@ func (r *redisRESPGia) cacLenh() []string {
 func (r *redisRESPGia) phucVu(c net.Conn) {
 	defer c.Close()
 	br := bufio.NewReader(c)
+	daAuth := false
 	for {
-		dong, err := br.ReadString('\n')
-		if err != nil || !strings.HasPrefix(dong, "*") {
-			return
+		a, err := docLenhRESPGia(br)
+		if err != nil {
+			return // đọc lỗi, lệnh hỏng hay cụt: đóng kết nối, không panic
 		}
-		n, _ := strconv.Atoi(strings.TrimSpace(dong[1:]))
-		var a []string
-		for range n {
-			dl, _ := br.ReadString('\n')
-			m, _ := strconv.Atoi(strings.TrimSpace(dl[1:]))
-			b := make([]byte, m+2)
-			if _, err := io.ReadFull(br, b); err != nil {
+		if !daAuth {
+			if len(a) != 2 || !strings.EqualFold(a[0], "AUTH") || a[1] != r.token {
+				return // kết nối không phải của script trong test: không ghi gì
+			}
+			daAuth = true
+			if _, err := io.WriteString(c, "+OK\r\n"); err != nil {
 				return
 			}
-			a = append(a, string(b[:m]))
+			continue
 		}
-		_, _ = c.Write([]byte(r.traLoi(a)))
+		if _, err := io.WriteString(c, r.traLoi(a)); err != nil {
+			return
+		}
 	}
+}
+
+// docLenhRESPGia đọc một lệnh `*N\r\n` rồi N lần `$len\r\n<byte>\r\n`. Dòng
+// thiếu, cụt (chuỗi rỗng khi kết nối đóng), không đúng tiền tố, mảng rỗng hay
+// độ dài âm đều là lỗi, không bao giờ panic.
+func docLenhRESPGia(br *bufio.Reader) ([]string, error) {
+	dong, err := br.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(dong, "*") {
+		return nil, fmt.Errorf("không phải mảng RESP: %q", dong)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(dong[1:]))
+	if err != nil || n < 1 || n > 64 {
+		return nil, fmt.Errorf("độ dài mảng hỏng: %q", dong)
+	}
+	a := make([]string, n)
+	for i := range a {
+		dl, err := br.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		if len(dl) < 2 || dl[0] != '$' {
+			return nil, fmt.Errorf("bulk string hỏng: %q", dl)
+		}
+		m, err := strconv.Atoi(strings.TrimSpace(dl[1:]))
+		if err != nil || m < 0 || m > 1<<20 {
+			return nil, fmt.Errorf("độ dài bulk hỏng: %q", dl)
+		}
+		b := make([]byte, m+2)
+		if _, err := io.ReadFull(br, b); err != nil {
+			return nil, err
+		}
+		a[i] = string(b[:m])
+	}
+	return a, nil
 }
 
 func (r *redisRESPGia) traLoi(a []string) string {
@@ -143,6 +188,72 @@ func (r *redisRESPGia) traLoi(a []string) string {
 		return fmt.Sprintf(":%d\r\n", time.Until(h).Milliseconds())
 	}
 	return "-ERR lệnh không được phép trong Redis giả chỉ đọc\r\n"
+}
+
+// guiThoRESP nối thẳng vào r, gửi nguyên văn gui, đóng chiều ghi rồi đọc tới
+// khi server đóng kết nối; trả mọi byte server gửi về.
+func guiThoRESP(t *testing.T, r *redisRESPGia, gui string) string {
+	t.Helper()
+	c, err := net.DialTimeout("tcp", r.ln.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(c, gui); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	tra, err := io.ReadAll(c)
+	if err != nil {
+		t.Fatalf("đọc trả lời: %v (server phải đóng kết nối)", err)
+	}
+	return string(tra)
+}
+
+// Redis RESP giả chỉ phục vụ script của chính test (I-1 của review cuối 1d.1):
+// `go test ./...` chạy nhiều package song song, một client lạ nối nhầm cổng tạm
+// này thì lệnh của nó không được lọt vào nhật ký mà các ca của
+// TestCaptureGolden_MucSearch so. Kết nối không mở bằng đúng `AUTH <token>`
+// bị đóng, không trả lời, không ghi gì. Lệnh RESP hỏng hay cụt chỉ đóng kết
+// nối: panic trong goroutine của server làm sập cả binary test.
+func TestRedisRESPGia_ChiNhanKetNoiCuaTest(t *testing.T) {
+	for _, tc := range []struct{ ten, gui string }{
+		{"không AUTH", "*2\r\n$3\r\nGET\r\n$1\r\nk\r\n"},
+		{"AUTH sai token", "*2\r\n$4\r\nAUTH\r\n$3\r\nsai\r\n*2\r\n$3\r\nGET\r\n$1\r\nk\r\n"},
+		{"AUTH kèm user", "*3\r\n$4\r\nAUTH\r\n$7\r\ndefault\r\n$3\r\nsai\r\n"},
+		{"không phải RESP", "GET / HTTP/1.1\r\nHost: x\r\n\r\n"},
+		{"cụt sau dòng mảng", "*2\r\n"},
+		{"dòng bulk rỗng", "*1\r\n\n"},
+		{"cụt giữa bulk", "*1\r\n$3\r\nGE"},
+		{"độ dài bulk âm", "*1\r\n$-5\r\n"},
+		{"mảng rỗng", "*0\r\n"},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			r := taoRedisRESPGia(t)
+			if tra := guiThoRESP(t, r, tc.gui); tra != "" {
+				t.Errorf("server trả %q, muốn đóng kết nối không trả lời", tra)
+			}
+			if got := r.cacLenh(); len(got) != 0 {
+				t.Errorf("nhật ký có %q từ kết nối không phải của test", got)
+			}
+		})
+	}
+
+	t.Run("AUTH đúng token: phục vụ, AUTH không vào nhật ký", func(t *testing.T) {
+		r := taoRedisRESPGia(t)
+		gui := fmt.Sprintf("*2\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n*2\r\n$3\r\nGET\r\n$1\r\nk\r\n", len(r.token), r.token)
+		if tra := guiThoRESP(t, r, gui); tra != "+OK\r\n$-1\r\n" {
+			t.Errorf("server trả %q, muốn +OK rồi $-1", tra)
+		}
+		if got := r.cacLenh(); !slices.Equal(got, []string{"GET k"}) {
+			t.Errorf("nhật ký %q, muốn [GET k]", got)
+		}
+	})
 }
 
 // esCaptureGia: ES giả ghi lại (url, body) của từng POST; trả lần lượt các
@@ -244,7 +355,7 @@ func taoMoiTruongSearch(t *testing.T, esBody map[string]any, esTra ...string) *m
 	}
 	m.env = []string{
 		"ES_URL=" + m.es.srv.URL, "ELASTICSEARCH_NODE=http://127.0.0.1:9",
-		"REDIS_HOST=127.0.0.1", "REDIS_PORT=" + m.redis.port(), "REDIS_PASSWORD=", "REDIS_DB=0",
+		"REDIS_HOST=127.0.0.1", "REDIS_PORT=" + m.redis.port(), "REDIS_PASSWORD=" + m.redis.token, "REDIS_DB=0",
 		"LENH_ES_BODY=python3 " + filepath.Join(tam, "es_body.py"),
 		"LENH_OFFLINE=python3 " + filepath.Join(tam, "offline.py"),
 		"STUB_ES_BODY=" + filepath.Join(tam, "es_body.json"), "STUB_LOG=" + m.log,

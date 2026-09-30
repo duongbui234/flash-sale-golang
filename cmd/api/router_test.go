@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1421,17 +1420,18 @@ func TestRouter_SearchPopular_KhopRouteVaParam(t *testing.T) {
 	}
 }
 
-// redisDaDong: client trỏ vào cổng vừa đóng — Redis lỗi thật, không cần hạ
-// tầng. Limiter fail-open với ZCARD = 0.
+// redisDaDong: client trỏ vào cổng không ai nghe — Redis lỗi thật, không cần
+// hạ tầng. Limiter fail-open với ZCARD = 0.
+//
+// Cổng 9 (discard) CỐ ĐỊNH, không phải "listen 127.0.0.1:0 rồi Close": cổng
+// vừa đóng nằm trong dải cổng tạm, OS cấp lại được cho server giả của một
+// package test chạy song song ⇒ nối nhầm (I-1 review cuối 1d.1). Cổng 9 nằm
+// ngoài dải cổng tạm (Linux mặc định 32768–60999) nên không bao giờ được cấp
+// như vậy; không tiến trình nào nghe cổng 9 trên máy dev lẫn runner CI —
+// TestDiaChiESChet_TuChoiNgay (chạy cả ở -short) đỏ ngay nếu có.
 func redisDaDong(t *testing.T) *goredis.Client {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	rdb := goredis.NewClient(&goredis.Options{Addr: addr, MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
+	rdb := goredis.NewClient(&goredis.Options{Addr: strings.TrimPrefix(diaChiESChet, "http://"), MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
 	t.Cleanup(func() { _ = rdb.Close() })
 	return rdb
 }
