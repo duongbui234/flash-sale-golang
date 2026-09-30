@@ -68,6 +68,9 @@ func TestBuildPoolConfig_EpExecModeChoPgBouncer(t *testing.T) {
 // có connect_timeout ⇒ HanLayKetNoi như connectionTimeoutMillis của Nest (pgx
 // để 0, pgxpool tự đặt 2 phút); URL có connect_timeout ⇒ giữ giá trị của URL.
 func TestBuildPoolConfig_HanMoKetNoi(t *testing.T) {
+	// pgconn nhận PGCONNECT_TIMEOUT làm connect_timeout mặc định: xoá để test
+	// không phụ thuộc môi trường máy chạy.
+	t.Setenv("PGCONNECT_TIMEOUT", "")
 	for _, ca := range []struct {
 		url  string
 		muon time.Duration
