@@ -23,6 +23,10 @@ func TestKeys_KhopNestJS(t *testing.T) {
 		{Keys.SearchV2SuggestResult("  sản phẩm  "), "search:v2:suggest:result:  sản phẩm  "},
 		{Keys.SearchV2SuggestQueries("ας"), "search:v2:suggest:queries:ας"},
 		{Keys.Lock("search:v2:suggest:result:ab"), "lock:search:v2:suggest:result:ab"},
+		// Cache /search (spec SP1 §13.B "Cache v2", S51): Nest dùng
+		// search:result:<h>, Go dùng v2 cùng <h>; khoá là lock:<key>.
+		{Keys.SearchV2Result("9bea9796bbaf0939920ab201a8bb6402"), "search:v2:result:9bea9796bbaf0939920ab201a8bb6402"},
+		{Keys.Lock(Keys.SearchV2Result("9bea9796bbaf0939920ab201a8bb6402")), "lock:search:v2:result:9bea9796bbaf0939920ab201a8bb6402"},
 	}
 	for _, tc := range tests {
 		if tc.got != tc.want {
