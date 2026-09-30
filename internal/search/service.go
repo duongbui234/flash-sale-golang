@@ -172,10 +172,12 @@ func lyDoFallback(err error) string {
 
 // hopLeKetQuaTimKiem là hopLe của layHoacTinh cho key search:v2:result:<h>.
 // Dùng được: JSON `null` (TimKiem trả errKetQuaNull — NB-027) hoặc object có
-// `items` là mảng — đúng dạng Go ghi. Còn lại: JSON hỏng (Nest cũng cảnh
-// báo rồi coi như trượt) hay sai shape (Nest 500 vì `result.items.length`;
-// Go coi như trượt — ID-019) ⇒ layHoacTinh cảnh báo `Corrupt cache value at
-// <key>, treating as miss` rồi tính lại.
+// `items` là mảng — đúng dạng Go ghi. Còn lại ⇒ layHoacTinh cảnh báo `Corrupt
+// cache value at <key>, treating as miss` rồi tính lại:
+//   - JSON hỏng: Nest cũng cảnh báo rồi coi như trượt;
+//   - JSON hợp lệ sai shape (ID-019): Nest đọc `result.items.length` nên tuỳ
+//     shape — `{}`, `[]`, `"x"` ⇒ 500 (TypeError); `{"items":{}}`,
+//     `{"items":"abc"}` ⇒ 200 kèm nguyên dữ liệu rác đó. Go coi như trượt.
 func hopLeKetQuaTimKiem(v []byte) bool {
 	if !json.Valid(v) {
 		return false
