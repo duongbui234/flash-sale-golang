@@ -93,6 +93,10 @@ var baDongNest = []mucPopular{{"iphone", 5}, {`áo "thun"`, 2}, {"Iphone", 2}}
 // (Nest lặng lẽ làm mới vì `.length` là undefined); L trả [] sau khi làm mới
 // (Nest trả nguyên chuỗi "ab" làm items). I (mảng đúng shape, khác thứ tự key,
 // key thừa) trả NGUYÊN như Nest.
+//
+// M không thuộc probe: khoá nhánh GET LẦN HAI (sau SET, service_popular.go
+// :73) lỗi Redis ⇒ 500, khác ca G (GET lần đầu lỗi) — aggregate và SET đã
+// chạy xong (log INFO như làm mới thành công) trước khi GET lần hai mới lỗi.
 func TestPopular_CacCaProbeNest(t *testing.T) {
 	loiDB := &pgconn.PgError{Severity: "FATAL", Code: "57P01", Message: "boom"}
 	const set = "set " + khoaV1 + " "
@@ -141,6 +145,9 @@ func TestPopular_CacCaProbeNest(t *testing.T) {
 		{ten: `L. chuỗi JSON "ab" (ID-019: Nest trả "ab")`, v1: ptr(`"ab"`), kho: khoGia{ds: []mucPopular{}}, items: `[]`,
 			lenh: []string{"get " + khoaV1, set + "[] ex 3600", "get " + khoaV1}, sql: 1,
 			log: []string{canhBaoV1, "INFO Refreshed 0 popular searches"}},
+		{ten: "M. GET lần hai lỗi ⇒ 500", kho: khoGia{ds: baDongNest}, loiLenh: map[int]error{2: errors.New("Connection is closed.")},
+			loi: errors.New("Connection is closed."), lenh: []string{"get " + khoaV1, set + v1BaNest + " ex 3600", "get " + khoaV1}, sql: 1,
+			log: []string{"INFO Refreshed 3 popular searches"}},
 	} {
 		t.Run(ca.ten, func(t *testing.T) {
 			k := ca.kho

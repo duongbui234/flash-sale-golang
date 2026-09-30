@@ -208,9 +208,11 @@ var errV1Null = errors.New("search: search:popular:v1:top20 là JSON null (NB-02
 //   - lỗi Redis ⇒ lỗi (500);
 //   - vắng hay chuỗi rỗng ⇒ [] (`if (!cached)`), không cảnh báo;
 //   - JSON null ⇒ errV1Null;
-//   - JSON hỏng, hay JSON hợp lệ mà sai shape (ID-019: Nest suggest 500,
-//     popular trả nguyên văn — không port) ⇒ cảnh báo `Corrupt popular cache at
-//     search:popular:v1:top20, treating as empty` rồi [].
+//   - JSON hỏng, hay JSON hợp lệ mà sai shape (ID-019: Nest suggest 500;
+//     popular chỉ trả nguyên văn khi `.length > 0` — chuỗi, mảng dù sai
+//     shape; `{}`, `0`… (length không phải số dương) thì Nest tự làm mới,
+//     không cảnh báo — không port cả hai nhánh) ⇒ cảnh báo `Corrupt popular
+//     cache at search:popular:v1:top20, treating as empty` rồi [].
 //
 // tho là byte đã GET khi danh sách dùng được (popular trả lại nguyên văn qua
 // jsjson.Normalize); nil ở mọi nhánh khác.
