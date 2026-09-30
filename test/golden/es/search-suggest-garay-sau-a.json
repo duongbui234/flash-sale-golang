@@ -1,0 +1,60 @@
+{
+  "path": "/api/v1/search/suggest?q=a%F0%90%B5%90",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "bool": {
+          "must": {
+            "match": {
+              "name.autocomplete": {
+                "query": "a𐵐",
+                "operator": "and"
+              }
+            }
+          },
+          "filter": [
+            {
+              "term": {
+                "isDeleted": false
+              }
+            },
+            {
+              "term": {
+                "status": "ACTIVE"
+              }
+            }
+          ]
+        }
+      },
+      "size": 5,
+      "_source": [
+        "productId",
+        "name",
+        "slug",
+        "thumbnailUrl",
+        "minPrice"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 0,
+          "relation": "eq"
+        },
+        "max_score": null,
+        "hits": []
+      }
+    }
+  }
+}

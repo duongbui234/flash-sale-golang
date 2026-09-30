@@ -48,7 +48,32 @@ func SelfTest(ctx context.Context, pool *pgxpool.Pool) error {
 			return fmt.Errorf("self-test enum %s: %w", name, err)
 		}
 	}
+
+	// 4. TimeZone của phiên phải là UTC (spec SP1 §13.2; NB-019). Cửa sổ 7
+	// ngày của /search/popular so cột timestamp KHÔNG múi giờ (Prisma ghi giờ
+	// UTC) với NOW() - INTERVAL '7 days' (timestamptz): Postgres đổi cột theo
+	// TimeZone của phiên, nên khác UTC là cửa sổ lệch đúng bằng offset mà
+	// không có lỗi nào báo. Nest và Go dùng chung server và đều không đặt
+	// TimeZone; kiểm ở đây chặn pool Go bị đặt khác (PGTZ, tham số URL).
+	var tz string
+	if err := pool.QueryRow(ctx, `SELECT current_setting('TimeZone')`).Scan(&tz); err != nil {
+		return fmt.Errorf("self-test TimeZone: %w", err)
+	}
+	if !laTimeZoneUTC(tz) {
+		return fmt.Errorf("self-test TimeZone: phiên có TimeZone = %q, muốn UTC hoặc Etc/UTC — "+
+			"cửa sổ 7 ngày của /search/popular sẽ lệch theo offset (NB-019)", tz)
+	}
 	return nil
+}
+
+// laTimeZoneUTC: tz (current_setting('TimeZone'), Postgres đã chuẩn hoá hoa
+// thường) là một trong hai tên initdb đặt cho server chạy ở UTC — "UTC"
+// (image Alpine của Postgres dev) và "Etc/UTC" (image Debian của CI, nơi
+// /etc/localtime trỏ tới zoneinfo/Etc/UTC). Tên khác, kể cả múi giờ có offset
+// 0 lúc này, đều bị từ chối: nhận nhầm thì cửa sổ lệch không báo, từ chối nhầm
+// chỉ làm boot dừng với thông điệp rõ.
+func laTimeZoneUTC(tz string) bool {
+	return tz == "UTC" || tz == "Etc/UTC"
 }
 
 // cauEnumDau lấy nhãn đầu tiên (theo thứ tự khai báo) của một kiểu enum. Câu

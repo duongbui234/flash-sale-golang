@@ -93,10 +93,14 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 			// trường request.fixture do chính golden ghi, mỗi golden in lý do
 			// riêng, và test bên cmd/api đỏ nếu một golden kèm fixture thiếu
 			// file, thiếu mục trong chỉ mục hay thiếu mục trong requests.yaml.
-			if len(rec.Request.Fixture) > 0 {
-				t.Skipf("KIỂM Ở cmd/api/golden_fixture_test.go — %s (%s %s) kèm fixture %v: "+
-					"dữ liệu lúc chụp chỉ tái lập được trên DB trắng + fixture của nó (test/golden/fixtures/chi-muc.yaml)",
-					id, rec.Request.Method, rec.Request.Path, rec.Request.Fixture)
+			// Golden search (spec SP1 §13.2) cũng vậy: GO_UPSTREAM đọc ES dev và
+			// Redis dev, không phải VCR và trạng thái Redis lúc chụp
+			// (golden.Request.ReplayOCmdAPI).
+			if rec.Request.ReplayOCmdAPI() {
+				t.Skipf("KIỂM Ở cmd/api/golden_fixture_test.go — %s (%s %s) kèm fixture %v, es %q: "+
+					"dữ liệu lúc chụp chỉ tái lập được trên DB trắng + fixture của nó (test/golden/fixtures/chi-muc.yaml), "+
+					"VCR (test/golden/es) và trạng thái Redis ghi trong golden",
+					id, rec.Request.Method, rec.Request.Path, rec.Request.Fixture, rec.Request.ES)
 			}
 			if rec.Request.Special != "" {
 				t.Fatalf("golden %q là special %q nhưng không có trong notServedYet — "+
@@ -258,12 +262,12 @@ func TestGoldenSkipList_KhongCoMucThua(t *testing.T) {
 		if strings.TrimSpace(reason) == "" {
 			t.Errorf("notServedYet[%q] không có lý do — mỗi mục bỏ qua phải nói vì sao", id)
 		}
-		// Golden kèm fixture là route Go ĐÃ phục vụ, kiểm ở
-		// cmd/api/golden_fixture_test.go — để nó trong notServedYet là che
-		// mất nơi nó thật sự được kiểm.
-		if rec, err := golden.Load(id); err == nil && len(rec.Request.Fixture) > 0 {
-			t.Errorf("notServedYet có %q nhưng golden này kèm fixture — nó được replay ở "+
-				"cmd/api/golden_fixture_test.go, xoá khỏi notServedYet", id)
+		// Golden kèm fixture (và golden search, golden.Request.ReplayOCmdAPI)
+		// là route Go ĐÃ phục vụ, kiểm ở cmd/api/golden_fixture_test.go — để
+		// nó trong notServedYet là che mất nơi nó thật sự được kiểm.
+		if rec, err := golden.Load(id); err == nil && rec.Request.ReplayOCmdAPI() {
+			t.Errorf("notServedYet có %q nhưng golden này được replay ở "+
+				"cmd/api/golden_fixture_test.go (kèm fixture, es, hoặc golden search), xoá khỏi notServedYet", id)
 		}
 	}
 }

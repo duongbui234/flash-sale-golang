@@ -1,0 +1,121 @@
+{
+  "path": "/api/v1/search/suggest?q=elegant",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "bool": {
+          "must": {
+            "match": {
+              "name.autocomplete": {
+                "query": "elegant",
+                "operator": "and"
+              }
+            }
+          },
+          "filter": [
+            {
+              "term": {
+                "isDeleted": false
+              }
+            },
+            {
+              "term": {
+                "status": "ACTIVE"
+              }
+            }
+          ]
+        }
+      },
+      "size": 5,
+      "_source": [
+        "productId",
+        "name",
+        "slug",
+        "thumbnailUrl",
+        "minPrice"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 1834,
+          "relation": "eq"
+        },
+        "max_score": 21.056131,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b46-7349-ad05-e91215bef206",
+            "_score": 21.056131,
+            "_source": {
+              "productId": "019ea7e7-8b46-7349-ad05-e91215bef206",
+              "name": "Elegant Silk Hat",
+              "minPrice": 227768,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-silk-hat-e91215bef206"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b28-76ad-9219-72a74fa189a9",
+            "_score": 21.056131,
+            "_source": {
+              "productId": "019ea7e7-8b28-76ad-9219-72a74fa189a9",
+              "name": "Elegant Silk Car",
+              "minPrice": 476431,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-silk-car-72a74fa189a9"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b27-73fe-856c-d71dcc9bba08",
+            "_score": 21.056131,
+            "_source": {
+              "productId": "019ea7e7-8b27-73fe-856c-d71dcc9bba08",
+              "name": "Elegant Silk Car",
+              "minPrice": 1163297,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-silk-car-d71dcc9bba08"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8377-74ef-b441-002600b827c8",
+            "_score": 21.056131,
+            "_source": {
+              "productId": "019ea7e7-8377-74ef-b441-002600b827c8",
+              "name": "Elegant Gold Hat",
+              "minPrice": 185502,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-gold-hat-002600b827c8"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-835b-77fb-8b42-5ffceacc3de3",
+            "_score": 21.056131,
+            "_source": {
+              "productId": "019ea7e7-835b-77fb-8b42-5ffceacc3de3",
+              "name": "Elegant Silk Hat",
+              "minPrice": 968317,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-silk-hat-5ffceacc3de3"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

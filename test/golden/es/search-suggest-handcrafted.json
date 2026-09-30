@@ -1,0 +1,121 @@
+{
+  "path": "/api/v1/search/suggest?q=handcrafted",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "bool": {
+          "must": {
+            "match": {
+              "name.autocomplete": {
+                "query": "handcrafted",
+                "operator": "and"
+              }
+            }
+          },
+          "filter": [
+            {
+              "term": {
+                "isDeleted": false
+              }
+            },
+            {
+              "term": {
+                "status": "ACTIVE"
+              }
+            }
+          ]
+        }
+      },
+      "size": 5,
+      "_source": [
+        "productId",
+        "name",
+        "slug",
+        "thumbnailUrl",
+        "minPrice"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 1866,
+          "relation": "eq"
+        },
+        "max_score": 31.887037,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b20-745a-9570-a676d664c744",
+            "_score": 31.887037,
+            "_source": {
+              "productId": "019ea7e7-8b20-745a-9570-a676d664c744",
+              "name": "Handcrafted Silk Hat",
+              "minPrice": 147632,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handcrafted-silk-hat-a676d664c744"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b17-704a-a090-d002fc0c8491",
+            "_score": 31.887037,
+            "_source": {
+              "productId": "019ea7e7-8b17-704a-a090-d002fc0c8491",
+              "name": "Handcrafted Gold Hat",
+              "minPrice": 229935,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handcrafted-gold-hat-d002fc0c8491"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-85fa-71ca-867b-860984879d30",
+            "_score": 31.887037,
+            "_source": {
+              "productId": "019ea7e7-85fa-71ca-867b-860984879d30",
+              "name": "Handcrafted Gold Hat",
+              "minPrice": 1404752,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handcrafted-gold-hat-860984879d30"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-837d-75d7-bac4-3323fefee53b",
+            "_score": 31.887037,
+            "_source": {
+              "productId": "019ea7e7-837d-75d7-bac4-3323fefee53b",
+              "name": "Handcrafted Gold Hat",
+              "minPrice": 336297,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handcrafted-gold-hat-3323fefee53b"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-835d-735d-81c2-7ade4cd79562",
+            "_score": 31.887037,
+            "_source": {
+              "productId": "019ea7e7-835d-735d-81c2-7ade4cd79562",
+              "name": "Handcrafted Silk Hat",
+              "minPrice": 652196,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handcrafted-silk-hat-7ade4cd79562"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "path": "/api/v1/search/suggest?q=metal",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "bool": {
+          "must": {
+            "match": {
+              "name.autocomplete": {
+                "query": "metal",
+                "operator": "and"
+              }
+            }
+          },
+          "filter": [
+            {
+              "term": {
+                "isDeleted": false
+              }
+            },
+            {
+              "term": {
+                "status": "ACTIVE"
+              }
+            }
+          ]
+        }
+      },
+      "size": 5,
+      "_source": [
+        "productId",
+        "name",
+        "slug",
+        "thumbnailUrl",
+        "minPrice"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 3367,
+          "relation": "eq"
+        },
+        "max_score": 13.106137,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b46-7349-ad05-c422722d8b6c",
+            "_score": 13.106137,
+            "_source": {
+              "productId": "019ea7e7-8b46-7349-ad05-c422722d8b6c",
+              "name": "Soft Metal Hat",
+              "minPrice": 229646,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-metal-hat-c422722d8b6c"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b3a-77ef-95a7-315a9f3217e0",
+            "_score": 13.106137,
+            "_source": {
+              "productId": "019ea7e7-8b3a-77ef-95a7-315a9f3217e0",
+              "name": "Soft Metal Hat",
+              "minPrice": 118321,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-metal-hat-315a9f3217e0"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b33-76cf-855b-7b3bc827eb2b",
+            "_score": 13.106137,
+            "_source": {
+              "productId": "019ea7e7-8b33-76cf-855b-7b3bc827eb2b",
+              "name": "Soft Metal Car",
+              "minPrice": 182919,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-metal-car-7b3bc827eb2b"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-889d-73a9-ac9c-d15dc71c8667",
+            "_score": 13.106137,
+            "_source": {
+              "productId": "019ea7e7-889d-73a9-ac9c-d15dc71c8667",
+              "name": "Soft Metal Car",
+              "minPrice": 1058396,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-metal-car-d15dc71c8667"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-888d-77fb-a5fb-44148ea9d43d",
+            "_score": 13.106137,
+            "_source": {
+              "productId": "019ea7e7-888d-77fb-a5fb-44148ea9d43d",
+              "name": "Soft Metal Hat",
+              "minPrice": 835020,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-metal-hat-44148ea9d43d"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -53,8 +53,10 @@ func depsRedisThat(t *testing.T) (routerDeps, *goredis.Client) {
 	return d, rdb
 }
 
-// ipRieng trả một IP 10.x.y.z ngẫu nhiên và xoá mọi key rate limit của nó
-// cho các path cho trước khi test xong.
+// ipRieng trả một IP 10.x.y.z ngẫu nhiên và, khi test xong, xoá mọi key rate
+// limit của nó cho các path cho trước cùng mọi key TokenBucket tb:<tên>:<ip>
+// (spec §13.2; KS1d Nn §5.4). Key tb không chứa path nên dọn theo mẫu; IP
+// ngẫu nhiên nên mẫu chỉ khớp key của chính test.
 func ipRieng(t *testing.T, rdb *goredis.Client, paths ...string) string {
 	t.Helper()
 	b := make([]byte, 3)
@@ -63,11 +65,52 @@ func ipRieng(t *testing.T, rdb *goredis.Client, paths ...string) string {
 	}
 	ip := fmt.Sprintf("10.%d.%d.%d", b[0], b[1], b[2])
 	t.Cleanup(func() {
+		ctx := context.Background()
 		for _, p := range paths {
-			_ = rdb.Del(context.Background(), appredis.Keys.RateLimit(ip, p)).Err()
+			_ = rdb.Del(ctx, appredis.Keys.RateLimit(ip, p)).Err()
+		}
+		iter := rdb.Scan(ctx, 0, appredis.Keys.TokenBucket("*", ip), 1000).Iterator()
+		for iter.Next(ctx) {
+			_ = rdb.Del(ctx, iter.Val()).Err()
 		}
 	})
 	return ip
+}
+
+// ipRieng dọn cả key TokenBucket tb:<tên>:<ip> của IP nó cấp, với mọi tên
+// bucket, và không đụng key tb của IP khác — kể cả IP có đuôi trùng
+// (1<ip> = 110.x.y.z: mẫu phải neo ở dấu ":" trước IP).
+func TestIpRieng_DonKeyTokenBucket(t *testing.T) {
+	_, rdb := depsRedisThat(t)
+	ctx := context.Background()
+	var keys []string
+	var khac string
+	dien := func(t *testing.T, k string) {
+		t.Helper()
+		if err := rdb.HSet(ctx, k, "tokens", "29", "updated", "1").Err(); err != nil {
+			t.Fatalf("HSET %s: %v", k, err)
+		}
+		_ = rdb.PExpire(ctx, k, time.Minute).Err()
+	}
+	t.Run("cap-ip", func(t *testing.T) {
+		ip := ipRieng(t, rdb)
+		for _, name := range []string{"search", "suggest", "popular"} {
+			keys = append(keys, appredis.Keys.TokenBucket(name, ip))
+		}
+		khac = appredis.Keys.TokenBucket("search", "1"+ip)
+		for _, k := range append(keys, khac) {
+			dien(t, k)
+		}
+	})
+	// Cleanup của ipRieng đã chạy khi subtest xong.
+	t.Cleanup(func() { _ = rdb.Del(context.Background(), khac).Err() })
+
+	if n, err := rdb.Exists(ctx, keys...).Result(); err != nil || n != 0 {
+		t.Errorf("sau cleanup của ipRieng: EXISTS %v = (%d, %v), muốn 0", keys, n, err)
+	}
+	if n, err := rdb.Exists(ctx, khac).Result(); err != nil || n != 1 {
+		t.Errorf("ipRieng xoá nhầm %s: EXISTS = (%d, %v), muốn 1", khac, n, err)
+	}
 }
 
 func goiTuIP(h http.Handler, path, ip string, hdr http.Header) *httptest.ResponseRecorder {

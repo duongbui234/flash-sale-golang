@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,6 +75,9 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/products/{productId}/images":  "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
 	"GET /api/v1/categories/{id}/descendants":  "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
 	"GET /api/v1/products/{productId}/reviews": "modules/review/controllers/review.controller.ts:114-127 @Controller({ path: 'products' }) @Get(':productId/reviews') @Public() listByProduct()",
+
+	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
+	"GET /api/v1/search/popular": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :64-69 @Get('popular') @TokenBucket({ name: 'popular' }) getPopular()",
 }
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
@@ -1285,17 +1287,151 @@ func TestRouter_ProductList_KhopRouteVaParam(t *testing.T) {
 	}
 }
 
-// redisDaDong: client trỏ vào cổng vừa đóng — Redis lỗi thật, không cần hạ
-// tầng. Limiter fail-open với ZCARD = 0.
-func redisDaDong(t *testing.T) *goredis.Client {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+// Route search/suggest trên router THẬT, không hạ tầng (spec SP1 §13.A
+// "Luồng", "HEAD, / cuối, biến thể"; KS1d Sg §1, §2 — status và msg đã probe
+// trên Nest :8100). Thứ tự của Nest: decode segment (400) → khớp route (404) →
+// RateLimit và TokenBucket của @Public() (theo IP) → ValidationPipe (400) →
+// service.
+//   - "/search/suggest" (4 segment) không va "/search" (3, lát 1d.2); "/"
+//     cuối cùng route; "/Search/Suggest" không khớp route Go (qua proxy về
+//     Nest theo rule `*`, ID-003); "//" ⇒ 404 như Nest.
+//   - Route @Public() cấp lớp: không token hay Bearer rác đều không 401.
+//   - testDeps không có Redis: Limiter và TokenBucket cho qua, không header
+//     X-RateLimit-*; ES nil, nên chỉ ca 400 (không tới service) được gọi.
+func TestRouter_SearchSuggest_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/search/suggest":   "/api/v1/search/suggest",
+		"/api/v1/search":           "",
+		"/api/v1/search/popular":   "/api/v1/search/popular",
+		"/api/v1/Search/Suggest":   "",
+		"/api/v1/search/suggest/x": "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	const matches = `q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression`
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		method, path, auth string
+		code               int
+		msg                string
+	}{
+		{http.MethodGet, "/api/v1/search/suggest", "", http.StatusBadRequest, matches},
+		{http.MethodGet, "/api/v1/search/suggest/", "", http.StatusBadRequest, matches},
+		{http.MethodGet, "/api/v1/search/suggest?q=a", "", http.StatusBadRequest, "q must be longer than or equal to 2 characters"},
+		{http.MethodGet, "/api/v1/search/suggest/?q=a", "Bearer rac", http.StatusBadRequest, "q must be longer than or equal to 2 characters"},
+		{http.MethodGet, "/api/v1/search/suggest?q=ab&limit=5", "Bearer rac.rac.rac", http.StatusBadRequest, "property limit should not exist"},
+		{http.MethodGet, "/api/v1/search/suggest?q=die%CC%82%CC%A3n", "", http.StatusBadRequest, matches},
+		{http.MethodGet, "/api/v1/search/suggest?q=" + strings.Repeat("%F0%9D%90%80", 51), "", http.StatusBadRequest, "q must be shorter than or equal to 50 characters"},
+		{http.MethodGet, "/api/v1/search/%FF?q=ab", "", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{http.MethodGet, "/api/v1/search/suggest//", "", http.StatusNotFound, "Cannot GET /api/v1/search/suggest//"},
+		{http.MethodGet, "/api/v1/search//suggest?q=ab", "", http.StatusNotFound, "Cannot GET /api/v1/search//suggest?q=ab"},
+		{http.MethodGet, "/api/v1/Search/Suggest?q=ab", "", http.StatusNotFound, "Cannot GET /api/v1/Search/Suggest?q=ab"},
+		{http.MethodPost, "/api/v1/search/suggest?q=ab", "", http.StatusNotFound, "Cannot POST /api/v1/search/suggest?q=ab"},
+	} {
+		t.Run(tc.method+" "+tc.path+" "+tc.auth, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
+			}
+			if v := rec.Header().Get("X-RateLimit-Limit"); v != "" {
+				t.Errorf("X-RateLimit-Limit = %q khi không có Redis", v)
+			}
+		})
+	}
+
+	// HEAD chạy handler GET: 400 thân rỗng qua server thật (net/http bỏ thân
+	// của HEAD như Node).
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	req, err := http.NewRequest(http.MethodHead, srv.URL+"/api/v1/search/suggest?q=a", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	rdb := goredis.NewClient(&goredis.Options{Addr: addr, MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || len(body) != 0 || resp.Header.Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Errorf("HEAD ?q=a = %d, thân %q, Content-Type %q; muốn 400 thân rỗng, JSON", resp.StatusCode, body, resp.Header.Get("Content-Type"))
+	}
+}
+
+// Route search/popular trên router THẬT, không hạ tầng (spec SP1 §13.A2
+// "HEAD, / cuối, biến thể"; KS1d Pp §5.1, Hd §1.3 — status và msg đã probe
+// trên Nest :8100). Thứ tự của Nest: decode segment (400) → khớp route (404)
+// → RateLimit và TokenBucket của @Public() (theo IP) → service; route không
+// có DTO nên không có 400 validation.
+//   - "/search/popular" (4 segment) không va "/search/suggest" hay "/search"
+//     (lát 1d.2); "/Search/Popular" không khớp route Go (qua proxy về Nest
+//     theo rule `*`, ID-003); "//", "%00" ⇒ 404 như Nest; "%FF" ⇒ 400 decode.
+//   - testDeps không có Redis nên request tới được service không trả 200 ở
+//     đây: nhánh 200 (GET, HEAD, "/" cuối, query lạ, Bearer rác) ở
+//     search_popular_integration_test.go.
+func TestRouter_SearchPopular_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/search/popular":   "/api/v1/search/popular",
+		"/api/v1/search/suggest":   "/api/v1/search/suggest",
+		"/api/v1/search":           "",
+		"/api/v1/Search/Popular":   "",
+		"/api/v1/search/popular/x": "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		method, path string
+		code         int
+		msg          string
+	}{
+		{http.MethodGet, "/api/v1/search/popular//", http.StatusNotFound, "Cannot GET /api/v1/search/popular//"},
+		{http.MethodGet, "/api/v1/search//popular", http.StatusNotFound, "Cannot GET /api/v1/search//popular"},
+		{http.MethodGet, "/api/v1/search/popular%00", http.StatusNotFound, "Cannot GET /api/v1/search/popular%00"},
+		{http.MethodGet, "/api/v1/search/popular/%FF", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{http.MethodGet, "/api/v1/Search/Popular?x=1", http.StatusNotFound, "Cannot GET /api/v1/Search/Popular?x=1"},
+		{http.MethodPost, "/api/v1/search/popular", http.StatusNotFound, "Cannot POST /api/v1/search/popular"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
+			}
+			if v := rec.Header().Get("X-RateLimit-Limit"); v != "" {
+				t.Errorf("X-RateLimit-Limit = %q trên %d", v, rec.Code)
+			}
+		})
+	}
+}
+
+// redisDaDong: client trỏ vào cổng không ai nghe — Redis lỗi thật, không cần
+// hạ tầng. Limiter fail-open với ZCARD = 0.
+//
+// Cổng 9 (discard) CỐ ĐỊNH, không phải "listen 127.0.0.1:0 rồi Close": cổng
+// vừa đóng nằm trong dải cổng tạm, OS cấp lại được cho server giả của một
+// package test chạy song song ⇒ nối nhầm (I-1 review cuối 1d.1). Cổng 9 nằm
+// ngoài dải cổng tạm (Linux mặc định 32768–60999) nên không bao giờ được cấp
+// như vậy; không tiến trình nào nghe cổng 9 trên máy dev lẫn runner CI —
+// TestDiaChiESChet_TuChoiNgay (chạy cả ở -short) đỏ ngay nếu có.
+func redisDaDong(t *testing.T) *goredis.Client {
+	t.Helper()
+	rdb := goredis.NewClient(&goredis.Options{Addr: strings.TrimPrefix(diaChiESChet, "http://"), MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
 	t.Cleanup(func() { _ = rdb.Close() })
 	return rdb
 }
@@ -1323,6 +1459,26 @@ func TestGuards_DungTuConfigVaRedisCuaDeps(t *testing.T) {
 	want := `{"success":false,"data":null,"msg":"Quá nhiều request. Vui lòng thử lại sau 2 giây."}`
 	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != want {
 		t.Errorf("Public() = %d %s\nmuốn 429 %s", rec.Code, rec.Body.String(), want)
+	}
+}
+
+// guards() dựng TokenBucket từ config + Redis của routerDeps (spec §13.2): đủ
+// ba bucket search/suggest/popular (tên lạ thì PublicTB panic lúc dựng
+// route), và dùng d.Redis. Redis đã đóng ⇒ go-redis "connection refused",
+// không thuộc ba chuỗi fail-open ⇒ 500 (S52); Limiter (ngưỡng 100) fail-open
+// cho qua trước đó. TokenBucket dựng với Redis nil thì cho qua (200).
+func TestGuards_TokenBucketBaBucketVaRedisCuaDeps(t *testing.T) {
+	d := testDeps()
+	d.Cfg.ThrottlerFailOpen = true
+	d.Redis = redisDaDong(t)
+	g := guards(d)
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	for _, name := range []string{"search", "suggest", "popular"} {
+		rec := goiRouter(g.PublicTB(name)(ok), http.MethodGet, "/x")
+		if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
+			t.Errorf("PublicTB(%q) = %d %s\nmuốn 500 %s", name, rec.Code, rec.Body.String(), want)
+		}
 	}
 }
 

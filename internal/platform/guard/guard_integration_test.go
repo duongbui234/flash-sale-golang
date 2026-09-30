@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -177,5 +178,57 @@ func TestPublic_LuonDungIP(t *testing.T) {
 	keys := keysCuaPath(t, rdb, hau)
 	if want := appredis.Keys.RateLimit("203.0.113.90", path); len(keys) != 1 || keys[0] != want {
 		t.Errorf("key = %v, muốn đúng [%s]", keys, want)
+	}
+}
+
+// PublicTB trên Redis thật (spec §13.2): request thường ghi CẢ key rate_limit
+// (ZADD) lẫn key tb (Lua), header theo IP phải nhất của XFF, token rác không
+// 401. RateLimit chạm ngưỡng thì 429 của RateLimit đứng trước: hash tb không
+// đổi và không có header X-RateLimit-* (KS1d Nn TB-2 sửa, ý 6).
+func TestPublicTB_RedisThat_RateLimitRoiTokenBucket(t *testing.T) {
+	rdb, cfg := redisThat(t)
+	ctx := context.Background()
+	hau := hauTo(t)
+	name := "__go-guard-tb-" + hau
+	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := Set{
+		Verifier: authn.NewVerifier(cfg, rdb),
+		Limiter:  ratelimit.New(rdb, 2, 60*time.Second, lg),
+		TB: ratelimit.NewTokenBucket(rdb, ratelimit.TokenBucketConfig{
+			FailOpen: true,
+			Buckets:  map[string]ratelimit.Bucket{name: {Anon: ratelimit.HanMuc{Capacity: 30, Rate: 0.5}}},
+		}, lg),
+	}
+	path := "/api/v1/__go-guard-test-" + hau
+	keyTB := appredis.Keys.TokenBucket(name, "203.0.113.90")
+	t.Cleanup(func() { _ = rdb.Del(context.Background(), keyTB).Err() })
+
+	for i := 1; i <= 2; i++ {
+		rec := goiThat(s.PublicTB(name), path, "Bearer rac")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("lần %d: status=%d body=%s, muốn 200", i, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header()["X-RateLimit-Remaining"]; len(got) != 1 || got[0] != strconv.Itoa(30-i) {
+			t.Errorf("lần %d: X-RateLimit-Remaining = %q, muốn [%q]", i, got, strconv.Itoa(30-i))
+		}
+	}
+	if keys := keysCuaPath(t, rdb, hau); len(keys) != 1 || keys[0] != appredis.Keys.RateLimit("203.0.113.90", path) {
+		t.Fatalf("key rate_limit = %v, muốn đúng một key theo IP 203.0.113.90", keys)
+	}
+	truoc, err := rdb.HGetAll(ctx, keyTB).Result()
+	if err != nil || len(truoc) != 2 {
+		t.Fatalf("HGETALL %s = (%v, %v), muốn hash tokens/updated", keyTB, truoc, err)
+	}
+
+	rec := goiThat(s.PublicTB(name), path, "")
+	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != `{"success":false,"data":null,"msg":"`+ratelimit.Message(60*time.Second)+`"}` {
+		t.Fatalf("lần 3: = %d %s, muốn 429 của RateLimit", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header()["X-RateLimit-Limit"]; got != nil {
+		t.Errorf("429 của RateLimit có X-RateLimit-Limit = %q", got)
+	}
+	sau, err := rdb.HGetAll(ctx, keyTB).Result()
+	if err != nil || sau["tokens"] != truoc["tokens"] || sau["updated"] != truoc["updated"] {
+		t.Errorf("hash tb đổi sau 429 của RateLimit: trước %v, sau %v (%v)", truoc, sau, err)
 	}
 }

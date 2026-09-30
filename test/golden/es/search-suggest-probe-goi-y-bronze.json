@@ -1,0 +1,121 @@
+{
+  "path": "/api/v1/search/suggest?q=Bronze",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "bool": {
+          "must": {
+            "match": {
+              "name.autocomplete": {
+                "query": "Bronze",
+                "operator": "and"
+              }
+            }
+          },
+          "filter": [
+            {
+              "term": {
+                "isDeleted": false
+              }
+            },
+            {
+              "term": {
+                "status": "ACTIVE"
+              }
+            }
+          ]
+        }
+      },
+      "size": 5,
+      "_source": [
+        "productId",
+        "name",
+        "slug",
+        "thumbnailUrl",
+        "minPrice"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 3208,
+          "relation": "eq"
+        },
+        "max_score": 16.169039,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-88bc-7497-bcfc-6bada06e9a71",
+            "_score": 16.169039,
+            "_source": {
+              "productId": "019ea7e7-88bc-7497-bcfc-6bada06e9a71",
+              "name": "Soft Bronze Car",
+              "minPrice": 177040,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-bronze-car-6bada06e9a71"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-88a9-7363-bee1-35de87148187",
+            "_score": 16.169039,
+            "_source": {
+              "productId": "019ea7e7-88a9-7363-bee1-35de87148187",
+              "name": "Soft Bronze Car",
+              "minPrice": 966436,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-bronze-car-35de87148187"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7bfb-73db-b57c-063c45a37c9d",
+            "_score": 16.169039,
+            "_source": {
+              "productId": "019ea7e7-7bfb-73db-b57c-063c45a37c9d",
+              "name": "Soft Bronze Hat",
+              "minPrice": 855164,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-bronze-hat-063c45a37c9d"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7bed-71ca-9b20-b9b80f1de4ed",
+            "_score": 16.169039,
+            "_source": {
+              "productId": "019ea7e7-7bed-71ca-9b20-b9b80f1de4ed",
+              "name": "Soft Bronze Hat",
+              "minPrice": 1014408,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-bronze-hat-b9b80f1de4ed"
+            }
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7975-71a4-9df2-f9232bacdc86",
+            "_score": 16.169039,
+            "_source": {
+              "productId": "019ea7e7-7975-71a4-9df2-f9232bacdc86",
+              "name": "Soft Bronze Hat",
+              "minPrice": 461834,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-bronze-hat-f9232bacdc86"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

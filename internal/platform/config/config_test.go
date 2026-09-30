@@ -128,3 +128,139 @@ func TestLoad_RateLimitTuEnv(t *testing.T) {
 		t.Errorf("RATE_LIMIT_MAX=abc phải lỗi \"RATE_LIMIT_MAX (không phải số)\"; nhận: %v", err)
 	}
 }
+
+// THROTTLER_* vắng ⇒ đúng mặc định của throttler.config.ts:25-38 (Nest dev
+// không đặt biến nào; KS1d Nn §2.2).
+func TestLoad_ThrottlerMacDinhNhuNest(t *testing.T) {
+	cfg, err := loadFrom(envDayDu())
+	if err != nil {
+		t.Fatalf("không mong đợi lỗi: %v", err)
+	}
+	if !cfg.ThrottlerFailOpen {
+		t.Error("ThrottlerFailOpen mặc định phải là true")
+	}
+	for _, tc := range []struct {
+		ten       string
+		got, want float64
+	}{
+		{"SearchAnonRate", cfg.ThrottlerSearchAnonRate, 1},
+		{"SearchAnonCap", cfg.ThrottlerSearchAnonCap, 60},
+		{"SearchAuthRate", cfg.ThrottlerSearchAuthRate, 2},
+		{"SearchAuthCap", cfg.ThrottlerSearchAuthCap, 120},
+		{"SuggestRate", cfg.ThrottlerSuggestRate, 5},
+		{"SuggestCap", cfg.ThrottlerSuggestCap, 300},
+		{"PopularRate", cfg.ThrottlerPopularRate, 0.5},
+		{"PopularCap", cfg.ThrottlerPopularCap, 30},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("Throttler%s = %v, muốn %v", tc.ten, tc.got, tc.want)
+		}
+	}
+}
+
+// Số THROTTLER_* đi qua Joi.number().min(…) rồi num() như Nest. Bảng lấy từ
+// probe offline trên Joi 18.2.1 và env.validation.js của dist Nest (plan
+// 1d.1 Task 4): ok ⇒ giá trị Number(v); lỗi ⇒ Nest không boot, Go cũng
+// không.
+func TestLoad_ThrottlerSo_NhuJoiVaNum(t *testing.T) {
+	for _, tc := range []struct {
+		key, v string
+		want   float64 // chỉ xét khi !loi
+		loi    bool
+	}{
+		{"THROTTLER_POPULAR_RATE", "5", 5, false},
+		{"THROTTLER_POPULAR_RATE", " 5 ", 5, false},
+		{"THROTTLER_POPULAR_RATE", "5\t", 5, false},
+		{"THROTTLER_POPULAR_RATE", "5.", 5, false},
+		{"THROTTLER_POPULAR_RATE", ".5", 0.5, false},
+		{"THROTTLER_POPULAR_RATE", "00.5", 0.5, false},
+		{"THROTTLER_POPULAR_RATE", "+5", 5, false},
+		{"THROTTLER_POPULAR_RATE", "1e2", 100, false},
+		{"THROTTLER_POPULAR_RATE", "1E2", 100, false},
+		{"THROTTLER_POPULAR_RATE", "5e-1", 0.5, false},
+		{"THROTTLER_POPULAR_RATE", "1.0", 1, false},
+		{"THROTTLER_POPULAR_RATE", "0.01", 0.01, false},
+		{"THROTTLER_POPULAR_RATE", "0.005", 0, true},
+		{"THROTTLER_POPULAR_RATE", "0", 0, true},
+		{"THROTTLER_POPULAR_RATE", "-1", 0, true},
+		{"THROTTLER_POPULAR_RATE", "", 0, true},
+		{"THROTTLER_POPULAR_RATE", "abc", 0, true},
+		{"THROTTLER_POPULAR_RATE", "0x10", 0, true},
+		{"THROTTLER_POPULAR_RATE", "0b11", 0, true},
+		{"THROTTLER_POPULAR_RATE", "1_0", 0, true},
+		{"THROTTLER_POPULAR_RATE", "Infinity", 0, true},
+		{"THROTTLER_POPULAR_RATE", "NaN", 0, true},
+		{"THROTTLER_POPULAR_RATE", "0x1p4", 0, true},
+		{"THROTTLER_POPULAR_RATE", "-0", 0, true},
+		{"THROTTLER_POPULAR_RATE", "1e-400", 0, true},
+		{"THROTTLER_POPULAR_RATE", "1e400", 0, true},
+		{"THROTTLER_POPULAR_RATE", "12345678901234567890", 0, true},
+		{"THROTTLER_POPULAR_CAP", "1", 1, false},
+		{"THROTTLER_POPULAR_CAP", "1.5", 1.5, false},
+		{"THROTTLER_POPULAR_CAP", "0.5", 0, true},
+		{"THROTTLER_POPULAR_CAP", "0", 0, true},
+		{"THROTTLER_POPULAR_CAP", "1e21", 0, true},
+	} {
+		env := envDayDu()
+		env[tc.key] = tc.v
+		cfg, err := loadFrom(env)
+		if tc.loi {
+			if err == nil || !strings.Contains(err.Error(), tc.key+" (") {
+				t.Errorf("%s=%q phải lỗi nêu %s; nhận: %v", tc.key, tc.v, tc.key, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s=%q: không mong đợi lỗi: %v", tc.key, tc.v, err)
+			continue
+		}
+		got := cfg.ThrottlerPopularRate
+		if tc.key == "THROTTLER_POPULAR_CAP" {
+			got = cfg.ThrottlerPopularCap
+		}
+		if got != tc.want {
+			t.Errorf("%s=%q ⇒ %v, muốn %v", tc.key, tc.v, got, tc.want)
+		}
+	}
+}
+
+// THROTTLER_FAIL_OPEN qua Joi.boolean() rồi bool() như Nest: Joi nhận
+// true/false không phân biệt hoa thường và cắt khoảng trắng, nhưng bool()
+// chỉ bật khi đúng chuỗi "true"; "1", "0", "" thì Nest không boot (bác câu
+// "true hoặc 1" của spec §13.2 — "1" không qua được Joi).
+func TestLoad_ThrottlerFailOpen_NhuJoiVaBool(t *testing.T) {
+	for _, tc := range []struct {
+		v    string
+		want bool
+		loi  bool
+	}{
+		{"true", true, false},
+		{"false", false, false},
+		{"TRUE", false, false},
+		{"True", false, false},
+		{"FALSE", false, false},
+		{" true", false, false},
+		{"true ", false, false},
+		{"1", false, true},
+		{"0", false, true},
+		{"", false, true},
+		{"yes", false, true},
+	} {
+		env := envDayDu()
+		env["THROTTLER_FAIL_OPEN"] = tc.v
+		cfg, err := loadFrom(env)
+		if tc.loi {
+			if err == nil || !strings.Contains(err.Error(), "THROTTLER_FAIL_OPEN (không phải true/false)") {
+				t.Errorf("THROTTLER_FAIL_OPEN=%q phải lỗi; nhận: %v", tc.v, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("THROTTLER_FAIL_OPEN=%q: không mong đợi lỗi: %v", tc.v, err)
+			continue
+		}
+		if cfg.ThrottlerFailOpen != tc.want {
+			t.Errorf("THROTTLER_FAIL_OPEN=%q ⇒ %v, muốn %v", tc.v, cfg.ThrottlerFailOpen, tc.want)
+		}
+	}
+}

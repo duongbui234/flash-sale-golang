@@ -47,9 +47,10 @@ var conditionalHeaders = []string{"If-None-Match", "If-Modified-Since"}
 // diff của Proxy có thể là nil, nên mọi lời gọi p.diff.Compare phải qua
 // nil-check trước.
 //
-// goResp là nil khi và chỉ khi nest.Err khác nil: leg Nest lỗi thì proxy
-// không mirror (không có response Nest để so), chỉ báo để differ ghi một dòng
-// skip_nest_error.
+// goResp là nil khi proxy đã chờ Nest nhưng KHÔNG mirror, chỉ báo để differ
+// ghi một dòng: leg Nest lỗi (nest.Err khác nil, không có response Nest để
+// so) thì dòng skip_nest_error; Nest trả 429 (S42) thì dòng skip_429 với
+// goStatus 0.
 //
 // BoQuaSample báo một request GET/HEAD của rule shadow mà trường sample KHÔNG
 // chọn (spec §12.B): proxy chuyển nó cho Nest như mode nest, không mirror và
@@ -413,12 +414,6 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 		r.Header.Del(h)
 	}
 
-	// Bản sao cho Go chạy nền; client KHÔNG BAO GIỜ thấy response này —
-	// nó chỉ tồn tại để Differ so sánh.
-	mirror := r.Clone(context.WithoutCancel(r.Context()))
-	mirror.Body = io.NopCloser(bytes.NewReader(body))
-	mirror.RequestURI = ""
-
 	// GIỚI HẠN ĐÃ BIẾT, CHƯA SỬA (sẽ cắn ở SP6 — realtime/Engine.IO):
 	// httptest.ResponseRecorder KHÔNG triển khai http.Hijacker (và cũng
 	// không Flusher theo nghĩa streaming tới client). Chế độ shadow vì thế
@@ -448,6 +443,28 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 		}
 		return
 	}
+
+	// Nest trả 429 (RateLimit hay TokenBucket của Nest từ chối): KHÔNG mirror
+	// (S42). Bản mirror bỏ qua RateLimit và TokenBucket (S3), nên Go sẽ chạy
+	// đủ handler — ES, FTS, breaker — cho một request mà Nest đã từ chối: tốn
+	// tải vô ích, và luồng vào breaker của Go lệch khỏi Nest. Cặp này vốn
+	// không so được (luật 2 của §6.2), nên differ ghi skip_429 với goStatus 0,
+	// không đợi Go. Áp mọi rule.
+	if nestRec.Code == http.StatusTooManyRequests {
+		if p.diff != nil {
+			p.diff.Compare(rule, r,
+				&Captured{Status: nestRec.Code, Header: nestRec.Header().Clone(), Body: nestRec.Body.Bytes()},
+				nil)
+		}
+		return
+	}
+
+	// Bản sao cho Go chạy nền; client KHÔNG BAO GIỜ thấy response này —
+	// nó chỉ tồn tại để Differ so sánh. Clone từ r đã chuẩn bị ở trên (P3,
+	// P4) nên Nest và Go nhận cùng một request; leg Nest không sửa r.
+	mirror := r.Clone(context.WithoutCancel(r.Context()))
+	mirror.Body = io.NopCloser(bytes.NewReader(body))
+	mirror.RequestURI = ""
 
 	p.wg.Add(1)
 	go func() {

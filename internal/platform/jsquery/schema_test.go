@@ -2,6 +2,7 @@ package jsquery
 
 import (
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -52,6 +53,22 @@ var schemaProducts = Schema{Fields: []Field{
 		Max(100, "Số records tối đa là 100"),
 		Min(1, "Số records tối thiểu là 1"),
 		IsInt("Số records phải là số nguyên"),
+	}},
+}}
+
+// schemaSuggest là SearchSuggestDto (backend/src/modules/search/dto/
+// search-suggest.dto.ts): một field `q` KHÔNG @IsOptional (BatBuoc); decorator
+// viết dưới báo trước: Matches → MaxLength(50) → MinLength(2) → IsString.
+// IsString không bao giờ là msg[0] (mọi giá trị không phải chuỗi đã trượt
+// Matches), nhưng vẫn khai cho đủ DTO. Bản dùng thật đặt ở dto.go của
+// internal/search (lát 1d.1 Task 8); bản này để kiểm jsquery trên corpus của
+// Nest.
+var schemaSuggest = Schema{Fields: []Field{
+	{Name: "q", BatBuoc: true, Checks: []Check{
+		Matches(QueryAnToan, `q must match /^[\p{L}\p{N}\s\-_.,]+$/u regular expression`),
+		MaxLength(50, "q must be shorter than or equal to 50 characters"),
+		MinLength(2, "q must be longer than or equal to 2 characters"),
+		IsString("q must be a string"),
 	}},
 }}
 
@@ -122,6 +139,71 @@ func TestValues_VangHoacSaiKieu_Panic(t *testing.T) {
 	}
 }
 
+// Field BatBuoc (không @IsOptional): vắng, hay chuỗi rỗng qua
+// EmptyToUndefined, thì class-validator vẫn chạy check trên undefined ⇒ lỗi
+// là check ĐẦU. Field thường vắng thì bỏ qua mọi check.
+func TestValidate_BatBuoc_VangVanChayCheck(t *testing.T) {
+	s := Schema{Fields: []Field{
+		{Name: "q", BatBuoc: true, Checks: []Check{MaxLength(3, "q dai"), IsString("q chuoi")}},
+		{Name: "c", BatBuoc: true, EmptyToUndefined: true, Checks: []Check{IsString("c chuoi")}},
+		{Name: "o", EmptyToUndefined: true, Checks: []Check{IsString("o chuoi")}},
+	}}
+	for _, ca := range []struct{ raw, msg string }{
+		{"", "q dai"},
+		{"c=x", "q dai"},
+		{"q=ab", "c chuoi"},
+		{"q=ab&c=", "c chuoi"},
+		{"q=ab&q=cd&c=x", "q dai"},
+		{"o=1&o=2&q=ab&c=x", "o chuoi"},
+	} {
+		_, err := s.Validate(Parse(ca.raw))
+		if _, msg := httpx.StatusFor(err); err == nil || msg != ca.msg {
+			t.Errorf("%q: lỗi %v, muốn %q", ca.raw, err, ca.msg)
+		}
+	}
+	v, err := s.Validate(Parse("q=ab&c=x&o="))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Has("q") || v.String("q") != "ab" || !v.Has("c") || v.String("c") != "x" || v.Has("o") {
+		t.Errorf("Has q=%v c=%v o=%v", v.Has("q"), v.Has("c"), v.Has("o"))
+	}
+}
+
+// MinLength, MaxLength, Matches chỉ nhận chuỗi: mảng (key lặp), số
+// (@Type(() => Number)) và undefined đều trượt, kể cả khi độ dài/khớp sẽ đạt.
+func TestCheckChuoi_ChiNhanChuoi(t *testing.T) {
+	luonDat := func(string) bool { return true }
+	for ten, c := range map[string]Check{
+		"MinLength": MinLength(0, ""), "MaxLength": MaxLength(100, ""), "Matches": Matches(luonDat, ""),
+	} {
+		for _, g := range []giaTri{{}, {kieu: kieuMang}, {kieu: kieuSo, so: 1}, {kieu: kieuBool, bool: true}} {
+			if c.dat(g) {
+				t.Errorf("%s nhận %+v, muốn trượt", ten, g)
+			}
+		}
+		if !c.dat(giaTri{kieu: kieuChuoi, chuoi: "ab"}) {
+			t.Errorf("%s trượt chuỗi \"ab\"", ten)
+		}
+	}
+	a := string(rune(0x1D400))
+	if !MaxLength(50, "").dat(giaTri{kieu: kieuChuoi, chuoi: strings.Repeat(a, 26)}) {
+		t.Errorf("MaxLength(50) trượt 26 × U+1D400 (52 đơn vị UTF-16, 26 code point)")
+	}
+	if MinLength(2, "").dat(giaTri{kieu: kieuChuoi, chuoi: a}) {
+		t.Errorf("MinLength(2) nhận một U+1D400")
+	}
+}
+
+func TestMatches_HamNil_Panic(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "jsquery: Matches") {
+			t.Errorf("muốn panic của jsquery, được %v", r)
+		}
+	}()
+	_ = Matches(nil, "x")
+}
+
 func TestSchema_FieldKhongCheck_Panic(t *testing.T) {
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(r.(string), `"x"`) {
@@ -177,7 +259,7 @@ func FuzzParseValidate(f *testing.F) {
 		if soGiaTri > soDoanToiDa {
 			t.Fatalf("%d giá trị, quá %d đoạn", soGiaTri, soDoanToiDa)
 		}
-		for _, s := range []Schema{schemaReviews, schemaProducts} {
+		for _, s := range []Schema{schemaReviews, schemaProducts, schemaSuggest} {
 			_, _ = s.Validate(Parse(raw))
 		}
 		for _, e := range ds {

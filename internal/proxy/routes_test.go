@@ -886,3 +886,91 @@ func TestRoutesYAML_ProductsList(t *testing.T) {
 		t.Errorf("routes.yaml: Spec của rule listing = %+v, muốn không unordered và volatile đúng 3 đường của spec §12.B: %v", got.Spec, muonVolatile)
 	}
 }
+
+// TestRoutesYAML_SearchSuggest: rule GET /api/v1/search/suggest trên
+// routes.yaml THẬT (spec §13.A "Proxy"), đứng sau rule listing, trước "*".
+//   - Nest: @Controller('search') @Public() cấp lớp, @Get('suggest')
+//     (search.controller.ts:38-39, :57-62). Rule 4 segment không va
+//     GET /api/v1/search (3 segment, lát 1d.2) hay popular (segment cuối khác).
+//   - "/" cuối vào rule; segment rỗng ("//") không khớp rule nào (Nest 404);
+//     segment thứ năm (/suggest/x, /suggest/%FF) về "*". Query không tham gia
+//     khớp rule.
+//   - Ở shadow/go rule so literal phân biệt hoa thường: /Search/Suggest về
+//     "*" (ID-003); bất biến là về Nest.
+//   - KHÔNG volatile, KHÔNG unordered: top-5 tất định trên dev (1 shard, 0
+//     replica); lệch TẬP thì unordered cũng không cứu (KS1d Hd D3, D4, C8).
+//
+// Mode của rule suggest KHÔNG bị ghim (muonModeBatBien).
+func TestRoutesYAML_SearchSuggest(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	const rule = "GET /api/v1/search/suggest"
+	for _, c := range []struct{ method, path, rule string }{
+		{"GET", "/api/v1/search/suggest", rule},
+		{"GET", "/api/v1/search/suggest/", rule},
+		{"HEAD", "/api/v1/search/suggest", rule},
+		{"HEAD", "/api/v1/search/suggest/", rule},
+		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
+		{"GET", "/api/v1/search/suggest//", ""},
+		{"GET", "/api/v1/search//suggest", ""},
+		{"GET", "/api/v1/search/Suggest", bienTheHoaVeNest},
+		{"GET", "/api/v1/Search/Suggest/", bienTheHoaVeNest},
+		{"POST", "/api/v1/search/suggest", "*"},
+		{"GET", "/api/v1/search/suggest/x", "*"},
+		{"GET", "/api/v1/search/suggest/%FF", "*"},
+		{"GET", "/api/v1/search/suggestx", "*"},
+		{"GET", "/api/v1/search", "*"},
+		{"GET", "/api/v1/search/", "*"},
+		{"GET", "/api/v1/search/popular", "GET /api/v1/search/popular"},
+		{"GET", "/api/v1/products", "GET /api/v1/products"},
+	} {
+		muonRule(t, tbl, c.method, c.path, c.rule, rule)
+	}
+
+	if got := tbl.Match("GET", "/api/v1/search/suggest"); got.Spec != nil {
+		t.Errorf("routes.yaml: Spec của rule suggest = %+v, muốn nil (không volatile, không unordered — spec §13.A)", got.Spec)
+	}
+}
+
+// TestRoutesYAML_SearchPopular: rule GET /api/v1/search/popular trên
+// routes.yaml THẬT (spec §13.A2 "Proxy", S50), ngay sau rule suggest.
+//   - Nest: @Get('popular') dưới cùng @Controller('search') @Public()
+//     (search.controller.ts:64-69). 4 segment, segment cuối khác suggest.
+//   - "/" cuối vào rule; "popular//", "search//popular" không khớp rule nào
+//     (Nest 404); "popular%00", "/popular/%FF", "/%FF/popular" về "*".
+//   - /search/Popular về Nest (ID-003).
+//   - unordered đúng khối của spec: data.items theo [searchCount] — item không
+//     có id, ORDER BY COUNT(*) DESC không tie-break (NB-018). Không volatile.
+//
+// Mode của rule popular KHÔNG bị ghim (muonModeBatBien).
+func TestRoutesYAML_SearchPopular(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	const rule = "GET /api/v1/search/popular"
+	for _, c := range []struct{ method, path, rule string }{
+		{"GET", "/api/v1/search/popular", rule},
+		{"GET", "/api/v1/search/popular/", rule},
+		{"HEAD", "/api/v1/search/popular", rule},
+		{"HEAD", "/api/v1/search/popular/", rule},
+		{"GET", "/api/v1/search/popular//", ""},
+		{"GET", "/api/v1/search//popular", ""},
+		{"GET", "/api/v1/search/Popular", bienTheHoaVeNest},
+		{"GET", "/api/v1/SEARCH/POPULAR", bienTheHoaVeNest},
+		{"GET", "/api/v1/search/popular%00", "*"},
+		{"GET", "/api/v1/search/popular/%FF", "*"},
+		{"GET", "/api/v1/search/%FF/popular", "*"},
+		{"POST", "/api/v1/search/popular", "*"},
+		{"GET", "/api/v1/search/suggest", "GET /api/v1/search/suggest"},
+	} {
+		muonRule(t, tbl, c.method, c.path, c.rule, rule)
+	}
+
+	muon := &CompareSpec{Unordered: map[string][]string{"data.items": {"searchCount"}}}
+	if got := tbl.Match("GET", "/api/v1/search/popular"); !reflect.DeepEqual(got.Spec, muon) {
+		t.Errorf("routes.yaml: Spec của rule popular = %+v, muốn %+v (unordered data.items theo [searchCount], không volatile — S50)", got.Spec, muon)
+	}
+}
