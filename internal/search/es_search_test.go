@@ -1,10 +1,16 @@
 package search
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
@@ -112,6 +118,174 @@ func TestDungBodyTimKiem_BodyCuaSpec(t *testing.T) {
 		body, err := dungBodyTimKiem(dto)
 		if muon := ca.muon(goc); err != nil || string(body) != muon {
 			t.Errorf("%s: body = %s (%v)\nmuốn %s", ca.query, body, err, muon)
+		}
+	}
+}
+
+// Corpus map response ES, ghi bằng p-search-es-map.mjs (spec SP1 §13.B "Map
+// response ES"; không sửa tay):
+//
+//	node scripts/probe/p-search-es-map.mjs --chup internal/search/testdata/map-es-search.path.txt \
+//	  > internal/search/testdata/map-es-search.jsonl
+//
+// Nguồn kỳ vọng: `data` là JSON.stringify của kết quả SearchService THẬT (dist,
+// chạy offline như harness.cjs của KS1d) trên đúng esRaw của dòng đó.
+//   - nguon "es-dev": esRaw là response mà ES dev trả cho body Nest dựng từ
+//     path (probe gọi thẳng ES, chỉ đọc, hai lần phải trùng; took đặt 0); dòng
+//     có `@cursor-truoc` trong .path.txt dùng nextCursor thật của dòng trước;
+//   - nguon "tong-hop": esRaw dựng tay trong probe — field vắng/null,
+//     highlight, total, facet, didYouMean, nextCursor, và các dạng làm Nest
+//     ném (loi: tên + thông điệp lỗi JS).
+const (
+	fileDuongMapES = "testdata/map-es-search.path.txt"
+	fileMapES      = "testdata/map-es-search.jsonl"
+)
+
+type dongMapES struct {
+	Ten    string `json:"ten"`
+	Nguon  string `json:"nguon"`
+	Path   string `json:"path"`
+	EsRaw  string `json:"esRaw"`
+	Data   string `json:"data"`
+	SoItem int    `json:"soItem"`
+	Loi    string `json:"loi"`
+}
+
+func docCorpusMapES(t *testing.T) []dongMapES {
+	t.Helper()
+	f, err := os.Open(fileMapES)
+	if err != nil {
+		t.Fatalf("mở corpus map (sinh bằng p-search-es-map.mjs --chup): %v", err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	var ds []dongMapES
+	for n := 1; sc.Scan(); n++ {
+		var d dongMapES
+		dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&d); err != nil {
+			t.Fatalf("%s dòng %d: %v", fileMapES, n, err)
+		}
+		ds = append(ds, d)
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return ds
+}
+
+// mapKetQuaES ra đúng `data` của Nest trên mọi response của corpus: sau
+// jsjson.Normalize (bỏ escape HTML của json.Marshal, ID-009) phải trùng TỪNG
+// BYTE JSON.stringify của Nest — thứ tự key, key mất (nameHighlight,
+// from/to của bucket), số kiểu JS (1000000.0 ⇒ 1000000, 2.0E7 ⇒ 20000000,
+// sort 0.0 trong cursor), totalEstimate, nextCursor, didYouMean. Dòng Nest
+// ném thì Go trả lỗi errMapES (failure của breaker ⇒ FTS).
+func TestMapKetQuaES_KhopNestOffline(t *testing.T) {
+	raw, err := os.ReadFile(fileDuongMapES)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsDuong := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	soESDev, soTongHop, soLoi, soCursor, soHighlight := 0, 0, 0, 0, 0
+	for i, d := range docCorpusMapES(t) {
+		switch d.Nguon {
+		case "es-dev":
+			if i >= len(dsDuong) || (d.Path != dsDuong[i] && !strings.Contains(dsDuong[i], "@cursor-truoc")) {
+				t.Fatalf("dòng %d (%s): path %q không phải dòng %d của %s — sinh lại corpus", i+1, d.Ten, d.Path, i+1,
+					fileDuongMapES)
+			}
+			soESDev++
+		case "tong-hop":
+			soTongHop++
+		default:
+			t.Fatalf("dòng %d: nguon lạ %q", i+1, d.Nguon)
+		}
+		dto, err := docTimKiem(jsquery.Parse(rawQuery(d.Path)))
+		if err != nil {
+			t.Fatalf("dòng %d (%s): %v", i+1, d.Ten, err)
+		}
+		data, soItem, err := mapKetQuaES([]byte(d.EsRaw), dto)
+		if d.Loi != "" {
+			soLoi++
+			if err == nil || !errors.Is(err, errMapES) {
+				t.Errorf("%s: Nest ném %q, Go trả %s (lỗi %v)", d.Ten, d.Loi, data, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: Go lỗi %v, Nest %s", d.Ten, err, d.Data)
+			continue
+		}
+		if bytes.ContainsAny(data, "<>&") {
+			t.Errorf("%s: data phải escape HTML như json.Marshal của envelope: %s", d.Ten, data)
+		}
+		n, err := jsjson.Normalize(data)
+		if err != nil || string(n) != d.Data || soItem != d.SoItem {
+			t.Errorf("%s: soItem Go %d, Nest %d\n  Go   %s\n  Nest %s", d.Ten, soItem, d.SoItem, n, d.Data)
+		}
+		if strings.Contains(d.Data, `"nextCursor":"`) {
+			soCursor++
+		}
+		if strings.Contains(d.Data, `"nameHighlight":"`) {
+			soHighlight++
+		}
+	}
+	// Chốt không xanh rỗng (con số lúc sinh corpus).
+	if soESDev < len(dsDuong) || soTongHop < 50 || soLoi < 15 || soCursor < 8 || soHighlight < 2 {
+		t.Errorf("corpus: %d dòng es-dev (muốn %d), %d tong-hop (≥ 50), %d lỗi (≥ 15), %d có nextCursor (≥ 8),"+
+			" %d có nameHighlight (≥ 2)", soESDev, len(dsDuong), soTongHop, soLoi, soCursor, soHighlight)
+	}
+}
+
+// Luật map của spec §13.B viết tường minh, độc lập với corpus: thứ tự key của
+// data và item; nameHighlight mất key khi không có highlight trên name; slug
+// ?? productId, thumbnailUrl ?? chuỗi rỗng; totalEstimate bỏ relation; trang vừa đủ
+// (2 hit, limit 2) có nextCursor = base64url không padding của [0,"p2"] (0.0
+// của ES in kiểu JS); bucket giá đầu mất from, cuối mất to, số ES in kiểu JS;
+// ratings không có to; didYouMean khi items < 3 và text khác ToLowerJS(q).
+func TestMapKetQuaES_CuaSpec(t *testing.T) {
+	const es = `{"took":3,"timed_out":false,"hits":{"total":{"value":1000,"relation":"gte"},"max_score":null,"hits":[` +
+		`{"_id":"a","_score":38.461403,"_source":{"productId":"p1","shopId":"s1","name":"Seed <b>","slug":"seed",` +
+		`"thumbnailUrl":"","minPrice":120000.5,"maxPrice":99000,"avgRating":3.68,"reviewCount":62,"soldCount":0,` +
+		`"isFlashSale":false},"highlight":{"name":["<mark>Seed</mark> <b>"]},"sort":[38.461403,"p1"]},` +
+		`{"_id":"b","_score":0.0,"_source":{"productId":"p2","name":"Khac","thumbnailUrl":null},"sort":[0.0,"p2"]}]},` +
+		`"aggregations":{"categories":{"buckets":[{"key":"c1","doc_count":2}]},"price_ranges":{"buckets":[` +
+		`{"key":"*-1000000.0","to":1000000.0,"doc_count":2},{"key":"2.0E7-*","from":2.0E7,"doc_count":0}]},` +
+		`"ratings":{"buckets":[{"key":"1.0-3.0","from":1.0,"to":3.0,"doc_count":0},{"key":"4.0-*","from":4.0,` +
+		`"doc_count":1}]}},"suggest":{"did_you_mean":[{"text":"seed","offset":0,"length":4,"options":[` +
+		`{"text":"steel","score":0.75,"freq":3}]}]}}`
+	const muon = `{"items":[{"productId":"p1","shopId":"s1","name":"Seed <b>","nameHighlight":"<mark>Seed</mark> <b>",` +
+		`"slug":"seed","thumbnailUrl":"","minPrice":120000.5,"maxPrice":99000,"avgRating":3.68,"reviewCount":62,` +
+		`"soldCount":0,"isFlashSale":false},{"productId":"p2","name":"Khac","slug":"p2","thumbnailUrl":"",` +
+		`"soldCount":0}],"totalEstimate":1000,"nextCursor":"WzAsInAyIl0","facets":{"categories":[{"categoryId":"c1",` +
+		`"count":2}],"priceRanges":[{"to":1000000,"count":2},{"from":20000000,"count":0}],"ratings":[{"from":1,` +
+		`"count":0},{"from":4,"count":1}]},"didYouMean":"steel","degraded":false,"backend":"elasticsearch"}`
+	dto, err := docTimKiem(jsquery.Parse("q=Seed&limit=2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, soItem, err := mapKetQuaES([]byte(es), dto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := jsjson.Normalize(data)
+	if err != nil || string(n) != muon || soItem != 2 {
+		t.Errorf("data = %s (soItem %d, %v)\nmuốn %s", n, soItem, err, muon)
+	}
+	// Không trang vừa đủ (limit 24) ⇒ nextCursor null; q khác ⇒ text trùng
+	// ToLowerJS(q) thì didYouMean null.
+	dto, _ = docTimKiem(jsquery.Parse("q=STEEL"))
+	data, _, err = mapKetQuaES([]byte(es), dto)
+	if err != nil || !bytes.Contains(data, []byte(`"nextCursor":null,`)) || !bytes.Contains(data, []byte(`"didYouMean":null,`)) {
+		t.Errorf("q=STEEL: data = %s (%v), muốn nextCursor null và didYouMean null", data, err)
+	}
+	// Lỗi khi map là failure của breaker (FTS): thiếu _source, JSON hỏng,
+	// không có hits.
+	for _, hong := range []string{`{"hits":{"hits":[{"_id":"a"}]}}`, `{`, `{"took":1}`, `{"hits":{"total":null}}`} {
+		if _, _, err := mapKetQuaES([]byte(hong), dto); !errors.Is(err, errMapES) {
+			t.Errorf("%s: lỗi %v, muốn errMapES", hong, err)
 		}
 	}
 }
