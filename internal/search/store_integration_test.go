@@ -11,15 +11,20 @@ package search
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
@@ -28,8 +33,24 @@ import (
 // khi cần), cùng pool của production và connection quản trị của testdb.
 func poolPopular(t *testing.T) (*pgxpool.Pool, *pgx.Conn) {
 	t.Helper()
+	return poolPopularCo(t, nil)
+}
+
+// poolPopularCo như poolPopular, thêm tham số vào URL của pool (vd.
+// pool_max_conns của pgxpool).
+func poolPopularCo(t *testing.T, thamSo url.Values) (*pgxpool.Pool, *pgx.Conn) {
+	t.Helper()
 	db := testdb.TaoDatabaseCoSchema(t)
-	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: db.URL})
+	u, err := url.Parse(db.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	for k, v := range thamSo {
+		q[k] = v
+	}
+	u.RawQuery = q.Encode()
+	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: u.String()})
 	if err != nil {
 		t.Fatalf("pg.New(%s): %v", db.Ten, err)
 	}
@@ -185,7 +206,7 @@ func TestStore_TopPopular_KhopCauNestNguyenVan_HaiPlan(t *testing.T) {
 			if ke := explain(t, tx, cauNestPopular); !strings.Contains(ke, plan.nut) {
 				t.Fatalf("plan %s không có %s:\n%s", plan.ten, plan.nut, ke)
 			}
-			goDs, err := newStore(tx).topPopular(ctx)
+			goDs, err := newStore(giaoDich{tx}).topPopular(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +238,7 @@ func TestStore_TopPopular_KhopCauNestNguyenVan_HaiPlan(t *testing.T) {
 func TestStore_TopPopular_KhongDong_LaMangRongKhacNil(t *testing.T) {
 	pool, conn := poolPopular(t)
 	chenDong(t, conn, []dongLog{{"cu", 1, "7 days 1 hour", 2}, {"rong", 0, "1 hour", 2}})
-	ds, err := newStore(pool).topPopular(context.Background())
+	ds, err := storeHan(pool, pg.HanLayKetNoi).topPopular(context.Background())
 	if err != nil || ds == nil || len(ds) != 0 {
 		t.Errorf("= %#v (%v), muốn mảng rỗng khác nil", ds, err)
 	}
@@ -257,10 +278,110 @@ func TestStore_CuaSo7Ngay_TheoTimeZone(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		ds, err := newStore(tx).topPopular(ctx)
+		ds, err := newStore(giaoDich{tx}).topPopular(ctx)
 		_ = tx.Rollback(ctx)
 		if err != nil || !slices.Equal(ds, ca.muon) {
 			t.Errorf("TimeZone %q: = %v (%v), muốn %v", ca.tz, ds, err, ca.muon)
 		}
+	}
+}
+
+// poolCan: pool thật MaxConns 1 có dữ liệu popular, kết nối duy nhất bị test
+// giữ. nha trả kết nối (gọi nhiều lần được); Cleanup cũng gọi nó, TRƯỚC
+// pool.Close (Close chờ mọi kết nối được trả).
+func poolCan(t *testing.T) (pool *pgxpool.Pool, nha func()) {
+	t.Helper()
+	pool, conn := poolPopularCo(t, url.Values{"pool_max_conns": {"1"}})
+	chenDong(t, conn, []dongLog{{"iphone", 3, "1 hour", 2}})
+	giu, err := pool.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	daNha := false
+	nha = func() {
+		if !daNha {
+			daNha = true
+			giu.Release()
+		}
+	}
+	t.Cleanup(nha)
+	return pool, nha
+}
+
+// Pool cạn (hạn lấy kết nối như connectionTimeoutMillis của Nest): kết nối duy
+// nhất bị giữ, ctx gốc KHÔNG hạn (handler chạy service dưới
+// context.WithoutCancel, S53). Store chờ lấy kết nối đúng han rồi trả
+// context.DeadlineExceeded; nhả kết nối ⇒ lần sau chạy được.
+func TestStore_TopPopular_PoolCan_HetHanLayKetNoi(t *testing.T) {
+	pool, nha := poolCan(t)
+	const han = 300 * time.Millisecond
+	s := storeHan(pool, han)
+	type kq struct {
+		ds  []mucPopular
+		err error
+	}
+	chay := func() kq { ds, err := s.topPopular(context.Background()); return kq{ds, err} }
+
+	r, troi := trongTran(t, 3*time.Second, chay)
+	if !errors.Is(r.err, context.DeadlineExceeded) || r.ds != nil {
+		t.Errorf("pool cạn: = %v (%v), muốn lỗi context.DeadlineExceeded", r.ds, r.err)
+	}
+	if troi < han || troi > 2*time.Second {
+		t.Errorf("pool cạn: trả sau %v, muốn khoảng %v", troi, han)
+	}
+
+	nha()
+	r, _ = trongTran(t, 3*time.Second, chay)
+	if muon := []mucPopular{{"iphone", 2}}; r.err != nil || !slices.Equal(r.ds, muon) {
+		t.Errorf("sau khi nhả: = %v (%v), muốn %v", r.ds, r.err, muon)
+	}
+}
+
+// Cùng ca pool cạn ở mức handler + service THẬT: popular đi nhánh "DB lỗi ⇒
+// []" có sẵn (S15) như refreshPopular của Nest sau 10 s — 200 `items: []`
+// trong khoảng han, log ERROR search.popular.refresh_failed, không SET v1. Cả
+// mirror lẫn không mirror (cùng đi qua store). Nhả kết nối ⇒ không mirror
+// chạy aggregate và SET v1 như thường.
+func TestHandlerPopular_PoolCan_200RongTrongHan(t *testing.T) {
+	pool, nha := poolCan(t)
+	const han = 300 * time.Millisecond
+	for _, ca := range []struct {
+		ten string
+		ctx context.Context
+	}{
+		{"không mirror", context.Background()},
+		{"mirror", mirror.With(context.Background())},
+	} {
+		t.Run(ca.ten, func(t *testing.T) {
+			s, g, buf := moiServicePopular(t, storeHan(pool, han))
+			rec, troi := trongTran(t, 3*time.Second, func() *httptest.ResponseRecorder {
+				rec, _ := goiPopular(s, ca.ctx, "/api/v1/search/popular")
+				return rec
+			})
+			if rec.Code != 200 || rec.Body.String() != okPopular(`[]`) {
+				t.Errorf("= %d %s, muốn 200 %s", rec.Code, rec.Body.String(), okPopular(`[]`))
+			}
+			if troi < han || troi > 2*time.Second {
+				t.Errorf("trả sau %v, muốn khoảng %v", troi, han)
+			}
+			muonLog := []string{"ERROR search.popular.refresh_failed errorType=context.deadlineExceededError error=context deadline exceeded"}
+			if got := tomTatLog(t, buf); !slices.Equal(got, muonLog) {
+				t.Errorf("log = %q, muốn %q", got, muonLog)
+			}
+			if v, co := g.kho[khoaV1]; co {
+				t.Errorf("v1 = %q, muốn không SET", v)
+			}
+		})
+	}
+
+	nha()
+	s, g, _ := moiServicePopular(t, storeHan(pool, han))
+	rec, _ := trongTran(t, 3*time.Second, func() *httptest.ResponseRecorder {
+		rec, _ := goiPopular(s, context.Background(), "/api/v1/search/popular")
+		return rec
+	})
+	const v1 = `[{"query":"iphone","searchCount":2}]`
+	if rec.Code != 200 || rec.Body.String() != okPopular(v1) || g.kho[khoaV1] != v1 {
+		t.Errorf("sau khi nhả: = %d %s, v1 = %q; muốn 200 %s và SET v1", rec.Code, rec.Body.String(), g.kho[khoaV1], okPopular(v1))
 	}
 }
