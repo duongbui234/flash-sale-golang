@@ -13,19 +13,24 @@
 //   - ValidationPipe({whitelist, forbidNonWhitelisted, transform}) của
 //     @nestjs/common, đúng tuỳ chọn ở backend/src/main.ts;
 //   - DTO đã build trong backend/dist: ReviewFilterDto (route reviews),
-//     ListProductsDto (route /products) và SearchSuggestDto (route
-//     /search/suggest, lát 1d.1: `q` bắt buộc, Matches/MaxLength/MinLength);
+//     ListProductsDto (route /products), SearchSuggestDto (route
+//     /search/suggest, lát 1d.1: `q` bắt buộc, Matches/MaxLength/MinLength) và
+//     SearchQueryDto (route /search, lát 1d.2: mười field, mặc định sort và
+//     limit của lớp);
 //   - ParseUUIDPipe({version: undefined}) của productId
 //     (review.controller.ts, listByProduct);
 //   - envelope lấy message[0] (common/filters/http-exception.filter.ts).
 // KS1c đã đối chiếu oracle này với Nest thật: 150/150 mẫu khớp.
 //
-// Tám loại vector (trường `loai`):
+// Chín loại vector (trường `loai`):
 //   parse    — qs.parse: [{key, vals}] theo Object.keys (vals dài hơn 1 khi key lặp);
 //   reviews  — ReviewFilterDto: status + msg0 (400) hoặc dto (200);
 //   products — ListProductsDto: như trên;
 //   suggest  — SearchSuggestDto: như trên (lát 1d.1; spec §13.A ma trận DTO,
 //              khoảng trắng JS, chữ Unicode 16/17, độ dài theo code point);
+//   search   — SearchQueryDto: như trên (lát 1d.2; spec §13.B bảng DTO và "Ca
+//              đáng chú ý", 70 ca vmatrix của KS1d Sr §2); dto có cả mặc định
+//              của lớp sort = relevance, limit = 24;
 //   so       — Number(chuỗi), tức @Type(() => Number), so theo bit;
 //   path     — ParseUUIDPipe trên productId ĐÃ decode;
 //   check    — từng hàm kiểm của class-validator (ten) trên một giá trị (vao)
@@ -42,7 +47,8 @@
 // Node hay đường dẫn máy, nên sha256 chỉ đổi khi code Nest (DTO,
 // class-validator, class-transformer) hoặc chính probe đổi. Vector của lát
 // 1d.1 (suggest, dodai, bốn hàm kiểm mới) đứng SAU mọi vector cũ và dùng LCG
-// riêng, nên phần đầu của file giữ nguyên từng byte.
+// riêng, nên phần đầu của file giữ nguyên từng byte. Vector search của lát
+// 1d.2 cũng vậy: đứng sau mọi vector của 1d.1, LCG riêng.
 //
 // Chạy (từ gốc repo Go; cần backend đã build và đã cài node_modules):
 //   node scripts/probe/p-jsquery.mjs          # chỉ in thống kê
@@ -80,6 +86,7 @@ const dist = (p) => req(path.join(NEST_BACKEND, 'dist', p));
 const { ReviewFilterDto } = dist('modules/review/dto/review-filter.dto.js');
 const { ListProductsDto } = dist('modules/product/dto/list-products.dto.js');
 const { SearchSuggestDto } = dist('modules/search/dto/search-suggest.dto.js');
+const { SearchQueryDto } = dist('modules/search/dto/search-query.dto.js');
 
 // Đúng tuỳ chọn của app.useGlobalPipes trong backend/src/main.ts.
 const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
@@ -92,6 +99,10 @@ const DTO = {
     field: ['categoryId', 'shopId', 'isFlashSale', 'minPrice', 'maxPrice', 'sort', 'cursor', 'limit'],
   },
   suggest: { lop: SearchSuggestDto, field: ['q'] },
+  search: {
+    lop: SearchQueryDto,
+    field: ['q', 'category', 'minPrice', 'maxPrice', 'rating', 'shopId', 'isFlashSale', 'sort', 'cursor', 'limit'],
+  },
 };
 
 // parseurl: gặp '#' thì rơi về url.parse cũ, phần sau '#' là hash.
@@ -532,8 +543,162 @@ for (const [ten, ham] of Object.entries(hamKiemChuoi)) {
   for (const v of giaTriKiemChuoi) them({ loai: 'check', ten, vao: nhan(v), dat: ham(v) });
 }
 
+// ── Lát 1d.2 (spec §13.B "DTO"): mọi vector search đứng SAU vector của 1d.1
+// và dùng LCG riêng, để phần đầu file giữ nguyên từng byte. ──
+// 9. search: ca có tên (bảng DTO và "Ca đáng chú ý" của spec §13.B, 70 ca
+// vmatrix của KS1d Sr §2), mỗi field × giá trị theo kiểu của nó, key lạ, rồi
+// ngẫu nhiên.
+const CHU_A_100 = CHU_A_DAM.repeat(100);
+const caSearch = [
+  ['tk-vang-q', ''],
+  ['tk-q-rong', 'q='],
+  ['tk-q-cach', 'q=%20'],
+  ['tk-q-tab', 'q=%09'],
+  ['tk-q-cong', 'q=+'],
+  ['tk-q-cham-than', 'q=a!b'],
+  ['tk-q-nhay-don', "q=a'b"],
+  ['tk-q-gach-cheo', 'q=a/b'],
+  ['tk-q-emoji', 'q=%F0%9F%98%80'],
+  ['tk-q-101-a', 'q=' + 'a'.repeat(101)],
+  ['tk-q-100-a', 'q=' + 'a'.repeat(100)],
+  ['tk-q-100-chu-dam', 'q=' + CHU_A_100],
+  ['tk-q-101-chu-dam', 'q=' + CHU_A_100 + CHU_A_DAM],
+  ['tk-q-lap', 'q=a&q=b'],
+  ['tk-q-ngoac', 'q[]=a'],
+  ['tk-q-ngoac-key', 'q[a]=b'],
+  ['tk-q-viet-nfc', 'q=s%E1%BA%A3n'],
+  ['tk-q-nfd', 'q=sa%CC%89n'],
+  ['tk-q-cong-ma-hoa', 'q=a%2Bb'],
+  ['tk-q-a-cong-b', 'q=a+b'],
+  ['tk-q-em-space', 'q=%E2%80%83'],
+  ['tk-q-nbsp', 'q=%C2%A0'],
+  ['tk-q-u3000', 'q=%E3%80%80'],
+  ['tk-q-u2028', 'q=a' + e(0x2028) + 'b'],
+  ['tk-q-bom', 'q=' + e(0xfeff) + 'soap'],
+  ['tk-q-u200b', 'q=%E2%80%8B'],
+  ['tk-q-phan-tram', 'q=%'],
+  ['tk-q-phan-tram-hong', 'q=%zz'],
+  ['tk-q-garay', 'q=' + e(0x10d50, 0x10d51)],
+  ['tk-q-cach-bao-quanh', 'q=%20%20soap%20%20'],
+  ['tk-q-chi-dau-cham', 'q=...'],
+  ['tk-q-hoa', 'Q=a'],
+  ['tk-category-rong', 'q=a&category='],
+  ['tk-category-64', 'q=a&category=' + 'x'.repeat(64)],
+  ['tk-category-65', 'q=a&category=' + 'x'.repeat(65)],
+  ['tk-category-lap', 'q=a&category=x&category=y'],
+  ['tk-category-thieu-bang', 'q=a&category'],
+  ['tk-category-khong-uuid', 'q=a&category=abc'],
+  ['tk-min-rong', 'q=a&minPrice='],
+  ['tk-min-am', 'q=a&minPrice=-1'],
+  ['tk-min-am-0', 'q=a&minPrice=-0'],
+  ['tk-min-le', 'q=a&minPrice=1.5'],
+  ['tk-min-abc', 'q=a&minPrice=abc'],
+  ['tk-min-1e3', 'q=a&minPrice=1e3'],
+  ['tk-min-0x10', 'q=a&minPrice=0x10'],
+  ['tk-min-cach-5', 'q=a&minPrice=%205'],
+  ['tk-min-infinity', 'q=a&minPrice=Infinity'],
+  ['tk-min-lap', 'q=a&minPrice=1&minPrice=2'],
+  ['tk-min-1e21', 'q=a&minPrice=1e21'],
+  ['tk-min-2-mu-63', 'q=a&minPrice=9223372036854775807'],
+  ['tk-min-1e308', 'q=a&minPrice=1e308'],
+  ['tk-max-am', 'q=a&maxPrice=-5'],
+  ['tk-max-120000', 'q=a&maxPrice=120000'],
+  ['tk-max-le', 'q=a&maxPrice=120000.5'],
+  ['tk-min-max', 'q=a&minPrice=100000&maxPrice=500000'],
+  ['tk-rating-0', 'q=a&rating=0'],
+  ['tk-rating-rong', 'q=a&rating='],
+  ['tk-rating-6', 'q=a&rating=6'],
+  ['tk-rating-le', 'q=a&rating=4.5'],
+  ['tk-rating-1e39', 'q=a&rating=1e39'],
+  ['tk-shop-64', 'q=a&shopId=' + 'x'.repeat(64)],
+  ['tk-shop-65', 'q=a&shopId=' + 'x'.repeat(65)],
+  ['tk-shop-khong-uuid', 'q=a&shopId=not-a-uuid'],
+  ['tk-shop-rong', 'q=a&shopId='],
+  ['tk-flash-false', 'q=a&isFlashSale=false'],
+  ['tk-flash-0', 'q=a&isFlashSale=0'],
+  ['tk-flash-rong', 'q=a&isFlashSale='],
+  ['tk-flash-thieu-bang', 'q=a&isFlashSale'],
+  ['tk-flash-true', 'q=a&isFlashSale=true'],
+  ['tk-flash-lap', 'q=a&isFlashSale=true&isFlashSale=false'],
+  ['tk-sort-rong', 'q=a&sort='],
+  ['tk-sort-popular', 'q=a&sort=popular'],
+  ['tk-sort-hoa', 'q=a&sort=RELEVANCE'],
+  ['tk-sort-lap', 'q=a&sort=a&sort=b'],
+  ['tk-sort-sold', 'q=a&sort=sold'],
+  ['tk-sort-price-asc', 'q=a&sort=price_asc'],
+  ['tk-sort-price-desc', 'q=a&sort=price_desc'],
+  ['tk-sort-newest', 'q=a&sort=newest'],
+  ['tk-sort-rating', 'q=a&sort=rating'],
+  ['tk-sort-relevance', 'q=a&sort=relevance'],
+  ['tk-cursor-rong', 'q=a&cursor='],
+  ['tk-cursor-500', 'q=a&cursor=' + 'c'.repeat(500)],
+  ['tk-cursor-501', 'q=a&cursor=' + 'c'.repeat(501)],
+  ['tk-cursor-lap', 'q=a&cursor=x&cursor=y'],
+  ['tk-cursor-rac', 'q=a&cursor=rac'],
+  ['tk-limit-0', 'q=a&limit=0'],
+  ['tk-limit-rong', 'q=a&limit='],
+  ['tk-limit-abc', 'q=a&limit=abc'],
+  ['tk-limit-le', 'q=a&limit=1.5'],
+  ['tk-limit-am', 'q=a&limit=-1'],
+  ['tk-limit-10001', 'q=a&limit=10001'],
+  ['tk-limit-1e2', 'q=a&limit=1e2'],
+  ['tk-limit-1e21', 'q=a&limit=1e21'],
+  ['tk-page', 'q=a&page=2'],
+  ['tk-shop-sai-ten', 'q=a&shop=x'],
+  ['tk-foo', 'q=a&foo=1'],
+  ['tk-foo-khong-q', 'foo=1'],
+  ['tk-proto', 'q=a&__proto__=1'],
+  ['tk-constructor', 'q=a&constructor=1'],
+  ['tk-tostring', 'q=a&toString=1'],
+  ['tk-limit-khong-q', 'limit=0'],
+  ['tk-min-truoc-q-sai', 'minPrice=-1&q=a!'],
+  ['tk-q-sai-min-sai', 'q=a!&minPrice=-1'],
+  ['tk-sort-truoc-q-rong', 'sort=x&q='],
+  ['tk-zzz-truoc-q-sai', 'zzz=1&q=a!'],
+  ['tk-thu-tu-field', 'limit=0&cursor=x&cursor=y&sort=x&isFlashSale=1&isFlashSale=1&shopId=x&shopId=y&rating=0'
+    + '&maxPrice=-1&minPrice=-1&category=a&category=b&q=a'],
+  ['tk-thu-tu-sau-category', 'limit=0&sort=x&rating=0&maxPrice=-1&minPrice=-1&q=a'],
+  ['tk-du-field', 'q=soap&category=c1&minPrice=1&maxPrice=2&rating=3&shopId=s1&isFlashSale=true&sort=newest'
+    + '&cursor=WzFd&limit=5'],
+];
+const numValsSearch = numVals.concat(['9223372036854775807', '9223372036854775808', '1e308', '1e21', '-0', '10001']);
+const strValsSearch = strVals.concat(['relevance', 'sold', 'newest', 'rating', 'Relevance', 'x'.repeat(64),
+  'x'.repeat(65), 'c'.repeat(500), 'c'.repeat(501), 'WzFd', 'W10', 'eyJhIjoxfQ', CHU_A_DAM.repeat(64),
+  CHU_A_DAM.repeat(65)]);
+const kieuSearch = {
+  category: strValsSearch, minPrice: numValsSearch, maxPrice: numValsSearch, rating: numValsSearch,
+  shopId: strValsSearch, isFlashSale: boolVals, sort: strValsSearch, cursor: strValsSearch, limit: numValsSearch,
+};
+const caSearchHeThong = [];
+for (const v of qVals) caSearchHeThong.push('q=' + v, 'q=' + v + '&q=' + v);
+for (const [k, vals] of Object.entries(kieuSearch)) {
+  for (const v of vals) caSearchHeThong.push('q=a&' + k + '=' + v);
+  caSearchHeThong.push('q=a&' + k, 'q=a&' + k + '=1&' + k + '=1', 'q=a&' + k + '=&' + k + '=', k + '=1');
+}
+for (const k of oddKeys) caSearchHeThong.push(k + '=1', k + '=1&q=a', 'q=a&' + k + '=1', k + '=1&q=a!');
+let hatSearch = 20260930;
+const rndSearch = () => {
+  hatSearch = (hatSearch * 1103515245 + 12345) & 0x7fffffff;
+  return hatSearch / 0x7fffffff;
+};
+const keySearch = [...DTO.search.field, 'q', 'q', 'zzz', 'page', 'toString', 'q[]', ''];
+for (let i = 0; i < SO_NGAU_NHIEN; i++) {
+  const n = 1 + Math.floor(rndSearch() * 5);
+  const doan = [];
+  for (let j = 0; j < n; j++) {
+    const k = keySearch[Math.floor(rndSearch() * keySearch.length)];
+    const ds = k === 'q' ? qVals : (kieuSearch[k] ?? strValsSearch);
+    const v = ds[Math.floor(rndSearch() * ds.length)];
+    doan.push(rndSearch() < 0.06 ? k : k + '=' + v);
+  }
+  if (rndSearch() < 0.7) doan.unshift('q=' + qVals[Math.floor(rndSearch() * qVals.length)]);
+  caSearchHeThong.push(doan.join('&'));
+}
+for (const [ten, raw] of caSearch) them({ loai: 'search', ten, vao: raw, ...(await chayDTO('search', raw)) });
+for (const raw of caSearchHeThong) them({ loai: 'search', vao: raw, ...(await chayDTO('search', raw)) });
+
 console.log(`vector: ${dong.length} (${Object.entries(dem).map(([k, n]) => `${k}=${n}`).join(', ')})`);
-for (const loai of ['reviews', 'products', 'suggest']) {
+for (const loai of ['reviews', 'products', 'suggest', 'search']) {
   const ds = dong.map((d) => JSON.parse(d)).filter((d) => d.loai === loai);
   const s200 = ds.filter((d) => d.status === 200).length;
   console.log(`${loai}: 200=${s200} 400=${ds.length - s200} msg0 khác nhau=${new Set(ds.map((d) => d.msg0).filter(Boolean)).size}`);

@@ -93,11 +93,13 @@ func locLoai(t testing.TB, loai string) []vector {
 }
 
 // soVectorToiThieu: số vector từng loại của lần sinh khi chốt lát 1c.1; lát
-// 1d.1 thêm suggest, dodai và 832 vector check của bốn hàm kiểm chuỗi.
-// Corpus do Node sinh và CI không chạy lại Node, nên một lần `--ghi` rớt
-// vector (sửa probe, đổi bộ sinh) phải làm test đỏ chứ không âm thầm yếu đi.
+// 1d.1 thêm suggest, dodai và 832 vector check của bốn hàm kiểm chuỗi; lát
+// 1d.2 thêm 1706 vector search. Corpus do Node sinh và CI không chạy lại
+// Node, nên một lần `--ghi` rớt vector (sửa probe, đổi bộ sinh) phải làm test
+// đỏ chứ không âm thầm yếu đi.
 var soVectorToiThieu = map[string]int{
 	"parse": 393, "reviews": 942, "products": 1109, "suggest": 831, "so": 138, "path": 34, "check": 1098, "dodai": 33,
+	"search": 1706,
 }
 
 // checkTheoTen: Check của jsquery ứng với từng hàm kiểm mà probe gọi, cùng
@@ -186,12 +188,12 @@ func nhanSo(f float64) string {
 }
 
 // nhanDTO dựng lại dto như probe ghi: field có giá trị, cộng giá trị mặc định
-// của lớp (macDinhLop) khi field vắng.
-func nhanDTO(s Schema, v Values) map[string]string {
+// của lớp (macDinh: macDinhLop hay macDinhSearch) khi field vắng.
+func nhanDTO(s Schema, v Values, macDinh map[string]string) map[string]string {
 	ra := map[string]string{}
 	for _, f := range s.Fields {
 		if !v.Has(f.Name) {
-			if m, co := macDinhLop[f.Name]; co {
+			if m, co := macDinh[f.Name]; co {
 				ra[f.Name] = m
 			}
 			continue
@@ -222,9 +224,13 @@ func TestCorpus_Parse_KhopNode(t *testing.T) {
 
 func TestCorpus_DTO_KhopNest(t *testing.T) {
 	for _, ca := range []struct {
-		loai   string
-		schema Schema
-	}{{"reviews", schemaReviews}, {"products", schemaProducts}, {"suggest", schemaSuggest}} {
+		loai    string
+		schema  Schema
+		macDinh map[string]string
+	}{
+		{"reviews", schemaReviews, macDinhLop}, {"products", schemaProducts, macDinhLop},
+		{"suggest", schemaSuggest, macDinhLop}, {"search", schemaSearch, macDinhSearch},
+	} {
 		t.Run(ca.loai, func(t *testing.T) {
 			ds := locLoai(t, ca.loai)
 			b := boDem{t: t}
@@ -241,7 +247,7 @@ func TestCorpus_DTO_KhopNest(t *testing.T) {
 					b.lech(v, "Go 200, Nest %d %q", v.Status, v.Msg0)
 					continue
 				}
-				if got := nhanDTO(ca.schema, vals); !maps.Equal(got, v.Dto) {
+				if got := nhanDTO(ca.schema, vals, ca.macDinh); !maps.Equal(got, v.Dto) {
 					b.lech(v, "dto Go %v, Nest %v", got, v.Dto)
 				}
 			}
@@ -389,16 +395,24 @@ func TestCorpus_Check_KhopClassValidator(t *testing.T) {
 
 // msgKhongBaoGioDau: check có trong schema nhưng không bao giờ là msg[0] —
 // IsString của suggest: mọi giá trị không phải chuỗi (vắng, mảng) đã trượt
-// Matches đứng trước (KS1d Sg §2). Corpus phải KHÔNG có vector nào ra nó.
-var msgKhongBaoGioDau = map[string]string{"suggest": "q must be a string"}
+// Matches đứng trước (KS1d Sg §2); IsString của q, category, shopId, cursor
+// của search: mảng đã trượt Matches hay MaxLength đứng trước (KS1d Sr §2
+// vmatrix). Corpus phải KHÔNG có vector nào ra chúng.
+var msgKhongBaoGioDau = map[string]map[string]bool{
+	"suggest": {"q must be a string": true},
+	"search": {
+		"q must be a string": true, "category must be a string": true, "shopId must be a string": true,
+		"cursor must be a string": true,
+	},
+}
 
 // TestCorpus_DuVector chốt "không xanh rỗng": đủ số vector, đủ ca có tên, và
-// mọi nhánh của ba schema đều có vector chạm tới.
+// mọi nhánh của bốn schema đều có vector chạm tới.
 func TestCorpus_DuVector(t *testing.T) {
 	ds := docCorpus(t)
 	dem := map[string]int{}
 	coTen := map[string]bool{}
-	coMsg := map[string]map[string]bool{"reviews": {}, "products": {}, "suggest": {}, "path": {}}
+	coMsg := map[string]map[string]bool{"reviews": {}, "products": {}, "suggest": {}, "search": {}, "path": {}}
 	coSo := map[string]bool{}
 	boQua200 := map[string]bool{}
 	for _, v := range ds {
@@ -431,11 +445,13 @@ func TestCorpus_DuVector(t *testing.T) {
 			t.Errorf("corpus thiếu ca bắt buộc %q", ten)
 		}
 	}
-	for loai, s := range map[string]Schema{"reviews": schemaReviews, "products": schemaProducts, "suggest": schemaSuggest} {
+	for loai, s := range map[string]Schema{
+		"reviews": schemaReviews, "products": schemaProducts, "suggest": schemaSuggest, "search": schemaSearch,
+	} {
 		for _, f := range s.Fields {
 			for _, c := range f.Checks {
 				switch {
-				case c.msg == msgKhongBaoGioDau[loai]:
+				case msgKhongBaoGioDau[loai][c.msg]:
 					if coMsg[loai][c.msg] {
 						t.Errorf("%s: có vector ra %q, KS1d nói không bao giờ", loai, c.msg)
 					}
