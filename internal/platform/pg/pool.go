@@ -57,6 +57,18 @@ func buildPoolConfig(databaseURL string) (*pgxpool.Config, error) {
 	// kiểu chứ không cache statement phía server ⇒ an toàn qua bouncer.
 	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
 
+	// Hạn mở MỌI kết nối mới của pool (dial, TLS, startup, xác thực):
+	// HanLayKetNoi như connectionTimeoutMillis của Nest. pgconn đọc
+	// ConnectTimeout lúc nối (connectPreferred bọc ctx của connectOne), nên đặt
+	// sau ParseConfig vẫn có hiệu lực. URL không có connect_timeout ⇒ pgx để 0
+	// và pgxpool tự đặt 2 phút; URL có connect_timeout > 0 thì giữ giá trị của
+	// URL (connect_timeout=0 cũng thành HanLayKetNoi: sau ParseConfig không phân
+	// biệt được với vắng, và pgxpool vốn đã ép 0 thành 2 phút). Hạn KHÔNG bọc tra
+	// DNS (trước connectPreferred) và AfterConnect (nạp enum) bên dưới.
+	if cfg.ConnConfig.ConnectTimeout == 0 {
+		cfg.ConnConfig.ConnectTimeout = HanLayKetNoi
+	}
+
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		pgxdecimal.Register(conn.TypeMap())
 		pgxuuid.Register(conn.TypeMap())
