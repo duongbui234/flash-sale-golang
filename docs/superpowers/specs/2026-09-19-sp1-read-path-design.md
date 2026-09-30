@@ -1743,6 +1743,16 @@ Input do client tự gây ra được lỗi ES liệt kê ở NB-010; trafficgen
 3. `_stats` ES đứng yên; `SCAN search:v2:*` = 0; kiểm S2 như trên.
 4. PR một dòng cắt route kèm `cutover-log`. Sau cắt, Go INSERT `search_log`; partition vẫn do cron của Nest tạo (S49).
 
+**Ghi chú sau plan 1d.2** (code đã chạy trên cây thực nghiệm; bằng chứng ở mục "Quyết định khi soạn" của từng task trong `docs/superpowers/plans/2026-09-30-sp1d2-search.md`). Chỗ nào dưới đây khác chữ phía trên thì theo ghi chú này:
+- **Breaker:** HALF_OPEN chuyển bằng hẹn giờ `time.AfterFunc(ThoiGianMo)` như `_startTimer` của opossum (R5 cho phép xét lười; hẹn giờ cho log `cb_state` đúng giờ và khớp oracle). Bucket tính theo thời gian đã trôi cộng dồn, bỏ bước lùi của đồng hồ tường (bằng `(now − createdAt)/1000` của R7 khi đồng hồ không lùi). Log `cb_state` giữ mức của Nest: warn khi sang OPEN, info khi sang HALF_OPEN hay CLOSED; `from` luôn đúng (NB-030). `fn` panic là failure (Nest tính TypeError trong action là failure rồi chạy FTS, oracle S11). Đồng hồ giả của test là `testing/synctest`.
+- **DTO:** `docTimKiem(q jsquery.Query) (timKiemDTO, error)`, lỗi là lỗi 400 của `jsquery` như `docSuggest`; field của `timKiemDTO` viết hoa (`Q`, `Category`, …, `ShopID`), field tuỳ chọn là con trỏ.
+- **FTS:** numeric quét vào `pgtype.Numeric` rồi `Float64Value` (NULL, NaN, vô hạn ⇒ 0); giá và `rating` bind `String(n)` của JS (dạng mũ khi ≥ 1e21); `category`/`shopId` bind `?::uuid`; kiểu store riêng `storeFTS`.
+- **`search_log` và khoá cache:** chuỗi và số theo `JSON.stringify` bằng `json.Marshal` rồi `jsjson.Normalize`; bộ ghi được chờ ở pha 2 của shutdown, SAU khi HTTP drain xong (`choSauHTTP`).
+- **Cache v2:** key `search:v2:result:<h>` là JSON `null` ⇒ 500 (NB-027 mở rộng); JSON hợp lệ mà sai shape ⇒ coi như trượt (ID-019 mở rộng).
+- **Map response ES:** ES trả HTTP 200 với kiểu sai ngoài 84 dòng corpus (ví dụ `options` là object có `length` chuỗi) không port ⇒ ID-021.
+- **Kiểm S2:** đếm lỗi partition trong log Postgres theo dòng `STATEMENT` cùng pid: câu Prisma `INSERT INTO "search"."search_log"` tính cho Nest, câu sqlc `-- name: InsertSearchLog` tính cho Go (log Postgres dùng chung với `make test-int`).
+- **Partition dev (2026-09-30):** cron của Nest tạo `search_log_2026_10` và bỏ `2026_05`, `2026_06`; tháng 9 không có partition.
+
 ### 13.6 Hoãn và việc mang theo
 
 - **Cron của `search`** ở lại Nest tới SP4 (§14):
@@ -1752,7 +1762,7 @@ Input do client tự gây ra được lỗi ES liệt kê ở NB-010; trafficgen
 - **Sửa lỗi trong `docs/nest-bugs.md`** sau cutover (Rổ 2), ưu tiên NB-010 (DoS), NB-012 (HTML không escape) và NB-015 (partition).
 - **Shadow ở môi trường có replica** (S47, §14): chưa thiết kế.
 - **`sample` cho `/search`** nếu đo tải ES ở prod thấy cần. Máy đã có từ 1c.2.
-- **Chưa chụp sống:** 429 TokenBucket của `/search` (cần 61 request) và suggest (cần 301). Khoá bằng unit test theo mẫu golden 429 của popular (KS1d Hd §4.2 ý 7; Sr §10).
+- **Chưa chụp sống:** 429 TokenBucket của suggest (cần 301 request), khoá bằng unit test theo mẫu golden 429 của popular (KS1d Hd §4.2 ý 7). 429 của `/search` đã chụp sống bằng `special: tb-het` (plan 1d.2 Task 7: `search-tk-429`, `search-tk-head-429`; 60 GET `q` zero-hit mỗi XFF, an toàn với S48).
 - **Không làm:** outcome `skip_backend`, cờ `-max-skip-backend-pct`, header chẩn đoán trên bản mirror (QĐ4); `singleflight` cho popular (NB-016).
 - **Tier `auth` của TokenBucket** (search 120 + 2/s) chưa dùng. TokenBucket của login và checkout (SP2, SP4) dùng lại `platform/ratelimit`.
 - **Timeout Redis** (§11.7) vẫn hoãn.
