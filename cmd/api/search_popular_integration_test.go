@@ -188,9 +188,9 @@ func TestPopular_RouterThat_TruotRoiTrung(t *testing.T) {
 		t.Errorf("HEAD /popular/?x=1 = %d %q, X-RateLimit-Limit %q; muốn 200 thân rỗng, 30",
 			resp.StatusCode, body, resp.Header.Get("X-RateLimit-Limit"))
 	}
-	_, body = m.goi(t, http.MethodGet, "/api/v1/search/popular?%FF=1&a[b]=c&limit=5", map[string]string{"Authorization": "Bearer rac"})
-	if muon := okPopularThu(v1BaPopularThu); body != muon {
-		t.Errorf("lần 3 (trúng, query lạ, Bearer rác) = %s\nmuốn %s", body, muon)
+	resp, body = m.goi(t, http.MethodGet, "/api/v1/search/popular?%FF=1&a[b]=c&limit=5", map[string]string{"Authorization": "Bearer rac"})
+	if muon := okPopularThu(v1BaPopularThu); resp.StatusCode != 200 || body != muon {
+		t.Errorf("lần 3 (trúng, query lạ, Bearer rác) = %d %s\nmuốn 200 %s", resp.StatusCode, body, muon)
 	}
 	soLenh(t, m.lenh.layVaXoa(true), "get "+khoaV1Thu, "get "+khoaV1Thu)
 }
@@ -251,11 +251,12 @@ func TestPopular_RouterThat_DanhSachV1(t *testing.T) {
 		v1    string
 		body  string
 		datLa bool // không mirror: v1 bị SET đè bằng dòng aggregate
+		code  int
 	}{
-		{"null (NB-027)", `null`, loi500Thu, false},
-		{"hỏng", `xyz`, okPopularThu(v1BaPopularThu), true},
-		{"sai shape (ID-019)", `"ab"`, okPopularThu(v1BaPopularThu), true},
-		{"khác thứ tự key, key thừa", khacThuTu, okPopularThu(khacThuTu), false},
+		{"null (NB-027)", `null`, loi500Thu, false, 500},
+		{"hỏng", `xyz`, okPopularThu(v1BaPopularThu), true, 200},
+		{"sai shape (ID-019)", `"ab"`, okPopularThu(v1BaPopularThu), true, 200},
+		{"khác thứ tự key, key thừa", khacThuTu, okPopularThu(khacThuTu), false, 200},
 	} {
 		for _, laMirror := range []bool{false, true} {
 			t.Run(ca.ten+map[bool]string{false: "", true: "/mirror"}[laMirror], func(t *testing.T) {
@@ -265,8 +266,8 @@ func TestPopular_RouterThat_DanhSachV1(t *testing.T) {
 					hdr = map[string]string{mirror.Header: d.Cfg.ShadowMirrorSecret}
 				}
 				resp, body := m.goi(t, http.MethodGet, "/api/v1/search/popular", hdr)
-				if body != ca.body {
-					t.Errorf("= %d %s\nmuốn %s", resp.StatusCode, body, ca.body)
+				if resp.StatusCode != ca.code || body != ca.body {
+					t.Errorf("= %d %s\nmuốn %d %s", resp.StatusCode, body, ca.code, ca.body)
 				}
 				if muon := map[bool]string{false: "30", true: ""}[laMirror]; resp.Header.Get("X-RateLimit-Limit") != muon {
 					t.Errorf("X-RateLimit-Limit = %q, muốn %q", resp.Header.Get("X-RateLimit-Limit"), muon)

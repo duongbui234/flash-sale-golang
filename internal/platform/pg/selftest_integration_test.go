@@ -85,7 +85,14 @@ func TestSelfTest_TimeZone(t *testing.T) {
 	} {
 		u := db.URL
 		if ca.tz != "" {
-			u += "?timezone=" + url.QueryEscape(ca.tz)
+			pu, err := url.Parse(u)
+			if err != nil {
+				t.Fatalf("parse DIRECT_URL: %v", err)
+			}
+			q := pu.Query()
+			q.Set("timezone", ca.tz)
+			pu.RawQuery = q.Encode()
+			u = pu.String()
 		}
 		pool, err := New(ctx, &config.Config{DatabaseURL: u})
 		if err != nil {
