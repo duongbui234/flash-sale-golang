@@ -38,16 +38,22 @@ type dongBodyES struct {
 	Msg       []string `json:"msg"`
 }
 
-// docCorpusBodyES đọc corpus và kiểm nó đúng là output của probe cho ĐÚNG các
-// path của file .path.txt, cùng thứ tự.
+// docCorpusBodyES đọc corpus của suggest (docCorpusBody).
 func docCorpusBodyES(t testing.TB) []dongBodyES {
 	t.Helper()
-	raw, err := os.ReadFile(fileDuongBodyES)
+	return docCorpusBody(t, fileDuongBodyES, fileBodyES, "suggest")
+}
+
+// docCorpusBody đọc một corpus body ES và kiểm nó đúng là output của probe
+// cho ĐÚNG các path của file .path.txt, cùng thứ tự, cùng route.
+func docCorpusBody(t testing.TB, fileDuong, fileBody, route string) []dongBodyES {
+	t.Helper()
+	raw, err := os.ReadFile(fileDuong)
 	if err != nil {
 		t.Fatal(err)
 	}
 	duong := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-	f, err := os.Open(fileBodyES)
+	f, err := os.Open(fileBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +65,7 @@ func docCorpusBodyES(t testing.TB) []dongBodyES {
 		dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
 		var d dongBodyES
 		if err := dec.Decode(&d); err != nil {
-			t.Fatalf("%s:%d: %v", fileBodyES, len(ds)+1, err)
+			t.Fatalf("%s:%d: %v", fileBody, len(ds)+1, err)
 		}
 		ds = append(ds, d)
 	}
@@ -67,11 +73,12 @@ func docCorpusBodyES(t testing.TB) []dongBodyES {
 		t.Fatal(err)
 	}
 	if len(ds) != len(duong) {
-		t.Fatalf("%s có %d dòng, %s có %d path — sinh lại corpus", fileBodyES, len(ds), fileDuongBodyES, len(duong))
+		t.Fatalf("%s có %d dòng, %s có %d path — sinh lại corpus", fileBody, len(ds), fileDuong, len(duong))
 	}
 	for i, d := range ds {
-		if d.Path != duong[i] || d.Route != "suggest" {
-			t.Fatalf("%s dòng %d: path %q route %q, muốn path %q route suggest — sinh lại corpus", fileBodyES, i+1, d.Path, d.Route, duong[i])
+		if d.Path != duong[i] || d.Route != route {
+			t.Fatalf("%s dòng %d: path %q route %q, muốn path %q route %s — sinh lại corpus", fileBody, i+1, d.Path,
+				d.Route, duong[i], route)
 		}
 	}
 	return ds
