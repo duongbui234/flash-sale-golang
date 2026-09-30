@@ -1,0 +1,1740 @@
+{
+  "path": "/api/v1/search?q=experience",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "function_score": {
+          "query": {
+            "bool": {
+              "must": [
+                {
+                  "multi_match": {
+                    "query": "experience",
+                    "fields": [
+                      "name^3",
+                      "description"
+                    ],
+                    "fuzziness": "AUTO",
+                    "operator": "and",
+                    "minimum_should_match": "75%"
+                  }
+                }
+              ],
+              "filter": [
+                {
+                  "term": {
+                    "isDeleted": false
+                  }
+                },
+                {
+                  "term": {
+                    "status": "ACTIVE"
+                  }
+                }
+              ]
+            }
+          },
+          "functions": [
+            {
+              "field_value_factor": {
+                "field": "soldCount",
+                "factor": 0.1,
+                "modifier": "log1p",
+                "missing": 0
+              }
+            },
+            {
+              "field_value_factor": {
+                "field": "avgRating",
+                "factor": 0.5,
+                "modifier": "none",
+                "missing": 3.5
+              }
+            },
+            {
+              "filter": {
+                "term": {
+                  "isFlashSale": true
+                }
+              },
+              "weight": 1.3
+            }
+          ],
+          "score_mode": "sum",
+          "boost_mode": "multiply"
+        }
+      },
+      "size": 24,
+      "track_total_hits": 1000,
+      "sort": [
+        {
+          "_score": "desc"
+        },
+        {
+          "productId": "asc"
+        }
+      ],
+      "aggs": {
+        "categories": {
+          "terms": {
+            "field": "categoryPath",
+            "size": 20
+          }
+        },
+        "price_ranges": {
+          "range": {
+            "field": "minPrice",
+            "ranges": [
+              {
+                "to": 1000000
+              },
+              {
+                "from": 1000000,
+                "to": 5000000
+              },
+              {
+                "from": 5000000,
+                "to": 20000000
+              },
+              {
+                "from": 20000000
+              }
+            ]
+          }
+        },
+        "ratings": {
+          "range": {
+            "field": "avgRating",
+            "ranges": [
+              {
+                "from": 4
+              },
+              {
+                "from": 3,
+                "to": 4
+              },
+              {
+                "from": 1,
+                "to": 3
+              }
+            ]
+          }
+        }
+      },
+      "highlight": {
+        "fields": {
+          "name": {}
+        },
+        "pre_tags": [
+          "<mark>"
+        ],
+        "post_tags": [
+          "</mark>"
+        ]
+      },
+      "suggest": {
+        "did_you_mean": {
+          "text": "experience",
+          "term": {
+            "field": "name",
+            "suggest_mode": "popular",
+            "max_edits": 2
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 1000,
+          "relation": "gte"
+        },
+        "max_score": null,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-736c-753f-a134-600cdf4d7387",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+              "shopId": "019ea7e7-6e9e-70ec-8437-bd12bf2da26f",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Handmade Bronze Pants",
+              "description": "Experience the indigo brilliance of our Fish, perfect for polished environments",
+              "minPrice": 78885,
+              "maxPrice": 3794545,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handmade-bronze-pants-600cdf4d7387",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-736c-753f-a134-600cdf4d7387"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-736d-7506-a61e-7457bd7845a3",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-736d-7506-a61e-7457bd7845a3",
+              "shopId": "019ea7e7-6e9a-7692-8411-26ea9e0b7009",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Small Plastic Car",
+              "description": "Experience the ivory brilliance of our Hat, perfect for lavish environments",
+              "minPrice": 696152,
+              "maxPrice": 4457774,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "small-plastic-car-7457bd7845a3",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-736d-7506-a61e-7457bd7845a3"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-d0bcdf0982eb",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-d0bcdf0982eb",
+              "shopId": "019ea7e7-6e9d-7079-8f4a-40556b01942e",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Small Cotton Keyboard",
+              "description": "Experience the azure brilliance of our Hat, perfect for smooth environments",
+              "minPrice": 593920,
+              "maxPrice": 4625544,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "small-cotton-keyboard-d0bcdf0982eb",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-d0bcdf0982eb"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-0a9548e9066c",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-0a9548e9066c",
+              "shopId": "019ea7e7-6ea7-75aa-b556-60627c977a40",
+              "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7180-7782-af16-cd81c607983d"
+              ],
+              "name": "Handcrafted Metal Tuna",
+              "description": "Experience the orange brilliance of our Bacon, perfect for smart environments",
+              "minPrice": 41339,
+              "maxPrice": 3570859,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handcrafted-metal-tuna-0a9548e9066c",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-0a9548e9066c"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-21d36a9b4846",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-21d36a9b4846",
+              "shopId": "019ea7e7-6ea5-75ad-80cf-af35d1a89354",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Oriental Aluminum Cheese",
+              "description": "Experience the red brilliance of our Soap, perfect for shameful environments",
+              "minPrice": 654173,
+              "maxPrice": 3700915,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "oriental-aluminum-cheese-21d36a9b4846",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-21d36a9b4846"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-357ea6ce8038",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-357ea6ce8038",
+              "shopId": "019ea7e7-6ea2-77c8-9c4a-6c909fd1247f",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Bespoke Concrete Shoes",
+              "description": "Experience the azure brilliance of our Gloves, perfect for lonely environments",
+              "minPrice": 398541,
+              "maxPrice": 3569251,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "bespoke-concrete-shoes-357ea6ce8038",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-357ea6ce8038"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-49d5c4f620cd",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-49d5c4f620cd",
+              "shopId": "019ea7e7-6ea8-7199-869c-73da3994aea4",
+              "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71af-71bb-a8e5-f8c40d53abc0"
+              ],
+              "name": "Handmade Plastic Shirt",
+              "description": "Experience the tan brilliance of our Tuna, perfect for super environments",
+              "minPrice": 298733,
+              "maxPrice": 4235883,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handmade-plastic-shirt-49d5c4f620cd",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-49d5c4f620cd"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-91a729a7573a",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-91a729a7573a",
+              "shopId": "019ea7e7-6e9f-700e-a06d-c41a2bad4a98",
+              "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71af-71bb-a8e5-f8c40d53abc0"
+              ],
+              "name": "Recycled Aluminum Salad",
+              "description": "Experience the pink brilliance of our Sausages, perfect for tough environments",
+              "minPrice": 405710,
+              "maxPrice": 4631862,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "recycled-aluminum-salad-91a729a7573a",
+              "skuAttributes": [
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-91a729a7573a"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7374-755f-8021-28c240104ac6",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7374-755f-8021-28c240104ac6",
+              "shopId": "019ea7e7-6e9a-7692-8411-c3b950181b0d",
+              "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7180-7782-af16-cd81c607983d"
+              ],
+              "name": "Intelligent Wooden Shirt",
+              "description": "Experience the red brilliance of our Shoes, perfect for crafty environments",
+              "minPrice": 619401,
+              "maxPrice": 4213656,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "intelligent-wooden-shirt-28c240104ac6",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7374-755f-8021-28c240104ac6"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7374-755f-8021-44c92a766dfb",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7374-755f-8021-44c92a766dfb",
+              "shopId": "019ea7e7-6e9a-7692-8411-af87e1d6b38e",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Frozen Metal Bacon",
+              "description": "Experience the lime brilliance of our Hat, perfect for shabby environments",
+              "minPrice": 347317,
+              "maxPrice": 4566685,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "frozen-metal-bacon-44c92a766dfb",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7374-755f-8021-44c92a766dfb"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7374-755f-8021-c283e1adf4cb",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7374-755f-8021-c283e1adf4cb",
+              "shopId": "019ea7e7-6e9f-700e-a06f-6aef866f593d",
+              "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-718d-72ed-a1ec-4eee8ddda68a"
+              ],
+              "name": "Unbranded Rubber Mouse",
+              "description": "Experience the salmon brilliance of our Cheese, perfect for mealy environments",
+              "minPrice": 78931,
+              "maxPrice": 4880071,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "unbranded-rubber-mouse-c283e1adf4cb",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7374-755f-8021-c283e1adf4cb"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7375-7118-ac5f-39da53aaef98",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7375-7118-ac5f-39da53aaef98",
+              "shopId": "019ea7e7-6ea8-7199-869b-82ff160be285",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Modern Gold Bike",
+              "description": "Experience the sky blue brilliance of our Car, perfect for memorable environments",
+              "minPrice": 87067,
+              "maxPrice": 4479805,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "modern-gold-bike-39da53aaef98",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7375-7118-ac5f-39da53aaef98"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7375-7118-ac5f-8c590c349525",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7375-7118-ac5f-8c590c349525",
+              "shopId": "019ea7e7-6ea3-75ca-9906-0adce1aeac3a",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Generic Wooden Bike",
+              "description": "Experience the red brilliance of our Ball, perfect for immaculate environments",
+              "minPrice": 548289,
+              "maxPrice": 4620296,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "generic-wooden-bike-8c590c349525",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7375-7118-ac5f-8c590c349525"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7377-71b8-959a-0c908cab5a87",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7377-71b8-959a-0c908cab5a87",
+              "shopId": "019ea7e7-6ea7-75aa-b558-15eadc882213",
+              "categoryId": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "019ea7e7-71a1-7545-92ab-8f0b973a08c5"
+              ],
+              "name": "Recycled Wooden Sausages",
+              "description": "Experience the purple brilliance of our Bike, perfect for violent environments",
+              "minPrice": 646668,
+              "maxPrice": 4507932,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "recycled-wooden-sausages-0c908cab5a87",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7377-71b8-959a-0c908cab5a87"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7377-71b8-959a-325f5a4e7e5b",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7377-71b8-959a-325f5a4e7e5b",
+              "shopId": "019ea7e7-6e98-7517-ae9e-74398a3385d0",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Tasty Ceramic Gloves",
+              "description": "Experience the black brilliance of our Pants, perfect for heartfelt environments",
+              "minPrice": 65939,
+              "maxPrice": 3871751,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "tasty-ceramic-gloves-325f5a4e7e5b",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7377-71b8-959a-325f5a4e7e5b"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7377-71b8-959a-5202068c2875",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7377-71b8-959a-5202068c2875",
+              "shopId": "019ea7e7-6e9d-7079-8f4a-ec8429d65f7e",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Ergonomic Aluminum Car",
+              "description": "Experience the indigo brilliance of our Car, perfect for failing environments",
+              "minPrice": 217275,
+              "maxPrice": 2544895,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "ergonomic-aluminum-car-5202068c2875",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7377-71b8-959a-5202068c2875"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7377-71b8-959a-8e259a02f20d",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7377-71b8-959a-8e259a02f20d",
+              "shopId": "019ea7e7-6ea0-7009-81c8-e7fe0b808312",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Incredible Bamboo Chicken",
+              "description": "Experience the violet brilliance of our Computer, perfect for cheap environments",
+              "minPrice": 604064,
+              "maxPrice": 2508180,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "incredible-bamboo-chicken-8e259a02f20d",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7377-71b8-959a-8e259a02f20d"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7378-70d7-8efa-a0ffdb695c6f",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7378-70d7-8efa-a0ffdb695c6f",
+              "shopId": "019ea7e7-6ea5-75ad-80cf-0aa0ff7a9562",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Incredible Gold Sausages",
+              "description": "Experience the white brilliance of our Bacon, perfect for blaring environments",
+              "minPrice": 539601,
+              "maxPrice": 3567570,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "incredible-gold-sausages-a0ffdb695c6f",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7378-70d7-8efa-a0ffdb695c6f"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7378-70d7-8efb-1a35b4fcdfe0",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7378-70d7-8efb-1a35b4fcdfe0",
+              "shopId": "019ea7e7-6ea1-7389-a956-17b85c30f64d",
+              "categoryId": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "019ea7e7-719c-7629-9643-65fd7a6ba7ce"
+              ],
+              "name": "Soft Bamboo Salad",
+              "description": "Experience the mint green brilliance of our Cheese, perfect for ample environments",
+              "minPrice": 271462,
+              "maxPrice": 3433897,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-bamboo-salad-1a35b4fcdfe0",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7378-70d7-8efb-1a35b4fcdfe0"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7379-7448-9203-366ca3ab94d9",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7379-7448-9203-366ca3ab94d9",
+              "shopId": "019ea7e7-6ea2-77c8-9c4a-18a84d722be1",
+              "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71af-71bb-a8e5-f8c40d53abc0"
+              ],
+              "name": "Awesome Gold Sausages",
+              "description": "Our zebra-friendly Pants ensures experienced comfort for your pets",
+              "minPrice": 941992,
+              "maxPrice": 4534680,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "awesome-gold-sausages-366ca3ab94d9",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7379-7448-9203-366ca3ab94d9"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7379-7448-9203-95d4fb1689a3",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7379-7448-9203-95d4fb1689a3",
+              "shopId": "019ea7e7-6e9d-7079-8f4a-45b981cd75ef",
+              "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7180-7782-af16-cd81c607983d"
+              ],
+              "name": "Recycled Concrete Hat",
+              "description": "Experience the yellow brilliance of our Pants, perfect for windy environments",
+              "minPrice": 431452,
+              "maxPrice": 4241577,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "recycled-concrete-hat-95d4fb1689a3",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7379-7448-9203-95d4fb1689a3"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-737a-7183-9040-028da769ee8b",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-737a-7183-9040-028da769ee8b",
+              "shopId": "019ea7e7-6ea7-75aa-b557-24fce6dfeb32",
+              "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7180-7782-af16-cd81c607983d"
+              ],
+              "name": "Sleek Steel Bike",
+              "description": "Experience the azure brilliance of our Sausages, perfect for tattered environments",
+              "minPrice": 222672,
+              "maxPrice": 4975728,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "sleek-steel-bike-028da769ee8b",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-737a-7183-9040-028da769ee8b"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-737a-7183-9040-073e0489fb82",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-737a-7183-9040-073e0489fb82",
+              "shopId": "019ea7e7-6e9a-7692-8411-a8f64637ee57",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Soft Metal Towels",
+              "description": "Experience the blue brilliance of our Bike, perfect for acclaimed environments",
+              "minPrice": 173283,
+              "maxPrice": 4702261,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "soft-metal-towels-073e0489fb82",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-737a-7183-9040-073e0489fb82"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-737a-7183-9040-2cc8bb6347ed",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-737a-7183-9040-2cc8bb6347ed",
+              "shopId": "019ea7e7-6e97-750d-a692-a2d99f0b5c30",
+              "categoryId": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7176-728b-b5a1-b1c3f825bf7a"
+              ],
+              "name": "Electronic Concrete Chair",
+              "description": "Experience the lavender brilliance of our Towels, perfect for which environments",
+              "minPrice": 147984,
+              "maxPrice": 4178822,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "electronic-concrete-chair-2cc8bb6347ed",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-737a-7183-9040-2cc8bb6347ed"
+            ]
+          }
+        ]
+      },
+      "aggregations": {
+        "categories": {
+          "doc_count_error_upper_bound": 0,
+          "sum_other_doc_count": 0,
+          "buckets": [
+            {
+              "key": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+              "doc_count": 1246
+            },
+            {
+              "key": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+              "doc_count": 831
+            },
+            {
+              "key": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+              "doc_count": 613
+            },
+            {
+              "key": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+              "doc_count": 428
+            },
+            {
+              "key": "019ea7e7-71ac-707a-b357-70271552a14f",
+              "doc_count": 426
+            },
+            {
+              "key": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+              "doc_count": 406
+            },
+            {
+              "key": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "doc_count": 223
+            },
+            {
+              "key": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "doc_count": 214
+            },
+            {
+              "key": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "doc_count": 214
+            },
+            {
+              "key": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+              "doc_count": 214
+            },
+            {
+              "key": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "doc_count": 212
+            },
+            {
+              "key": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "doc_count": 210
+            },
+            {
+              "key": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+              "doc_count": 209
+            },
+            {
+              "key": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+              "doc_count": 205
+            },
+            {
+              "key": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "doc_count": 203
+            },
+            {
+              "key": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "doc_count": 202
+            },
+            {
+              "key": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+              "doc_count": 200
+            },
+            {
+              "key": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "doc_count": 197
+            }
+          ]
+        },
+        "price_ranges": {
+          "buckets": [
+            {
+              "key": "*-1000000.0",
+              "to": 1000000.0,
+              "doc_count": 2106
+            },
+            {
+              "key": "1000000.0-5000000.0",
+              "from": 1000000.0,
+              "to": 5000000.0,
+              "doc_count": 397
+            },
+            {
+              "key": "5000000.0-2.0E7",
+              "from": 5000000.0,
+              "to": 20000000.0,
+              "doc_count": 0
+            },
+            {
+              "key": "2.0E7-*",
+              "from": 20000000.0,
+              "doc_count": 0
+            }
+          ]
+        },
+        "ratings": {
+          "buckets": [
+            {
+              "key": "1.0-3.0",
+              "from": 1.0,
+              "to": 3.0,
+              "doc_count": 0
+            },
+            {
+              "key": "3.0-4.0",
+              "from": 3.0,
+              "to": 4.0,
+              "doc_count": 0
+            },
+            {
+              "key": "4.0-*",
+              "from": 4.0,
+              "doc_count": 0
+            }
+          ]
+        }
+      },
+      "suggest": {
+        "did_you_mean": [
+          {
+            "text": "experience",
+            "offset": 0,
+            "length": 10,
+            "options": []
+          }
+        ]
+      }
+    }
+  }
+}

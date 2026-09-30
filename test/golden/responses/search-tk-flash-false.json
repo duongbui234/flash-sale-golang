@@ -1,0 +1,89 @@
+{
+  "body": {
+    "data": {
+      "backend": "elasticsearch",
+      "degraded": false,
+      "didYouMean": null,
+      "facets": {
+        "categories": [],
+        "priceRanges": [
+          {
+            "count": 0,
+            "to": 1000000
+          },
+          {
+            "count": 0,
+            "from": 1000000,
+            "to": 5000000
+          },
+          {
+            "count": 0,
+            "from": 5000000,
+            "to": 20000000
+          },
+          {
+            "count": 0,
+            "from": 20000000
+          }
+        ],
+        "ratings": [
+          {
+            "count": 0,
+            "from": 1
+          },
+          {
+            "count": 0,
+            "from": 3
+          },
+          {
+            "count": 0,
+            "from": 4
+          }
+        ]
+      },
+      "items": [],
+      "nextCursor": null,
+      "totalEstimate": 0
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "60",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-tk-flash-false",
+    "method": "GET",
+    "note": "Boolean('false') === true ⇒ filter isFlashSale: true (NB-001).\n",
+    "path": "/api/v1/search?q=bronze&isFlashSale=false"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}
