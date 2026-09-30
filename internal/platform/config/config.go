@@ -128,6 +128,15 @@ func loadFrom(env map[string]string) (*Config, error) {
 	// mọi giá trị khác — kể cả "1", "0", "" — làm Nest không boot. Qua Joi
 	// rồi, bool() của throttler.config.ts:16-20 chỉ coi ĐÚNG chuỗi "true" là
 	// bật ('1' không bao giờ tới được đó), nên "TRUE" hay " true" là TẮT.
+	//
+	// Luật "chỉ đúng chữ true" đó chỉ đúng khi biến nằm trong env của TIẾN
+	// TRÌNH Nest. Key chỉ có trong file .env (hay .env.<NODE_ENV>) của Nest thì
+	// @nestjs/config 4.0.4 ghi giá trị Joi ĐÃ chuyển vào process.env
+	// (config.module.js:99 và :198-212, assignVariablesToProcess — chỉ cho key
+	// chưa có trong process.env): "TRUE" thành true rồi "true", tức BẬT. Go chỉ
+	// đọc env của tiến trình (Load: os.Environ; Go không tự đọc file .env),
+	// không phân biệt nguồn: "TRUE" luôn là TẮT. Ghi đúng chữ thường
+	// "true"/"false" thì hai bên như nhau.
 	boolJoi := func(key string, def bool) bool {
 		v, co := env[key]
 		if !co {

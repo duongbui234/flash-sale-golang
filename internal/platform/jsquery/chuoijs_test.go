@@ -92,8 +92,12 @@ func moiCodePoint(f func(r rune)) {
 }
 
 // soThanhVienToiThieu: số code point của từng tập ở lần sinh lát 1d.1 (Node
-// v24.15.0, Unicode 17.0). Unicode chỉ THÊM ký tự, nên lần sinh sau (nâng
-// Node) không được ít hơn; ít hơn = probe hỏng hay corpus bị cắt.
+// v24.15.0, Unicode 17.0). Lần sinh sau (nâng Node) ra ít hơn thì dừng lại
+// xem tay: thường là probe hỏng hay corpus bị cắt, nhưng Unicode KHÔNG chỉ
+// thêm ký tự — Cased, Case_Ignorable hay General_Category của một code point
+// có thể đổi giữa hai phiên bản (tiền lệ: U+180E MONGOLIAN VOWEL SEPARATOR
+// chuyển từ Zs sang Cf ở Unicode 6.3, tức rời tập khoảng trắng). Ít hơn mà
+// đúng theo UCD của phiên bản mới thì hạ sàn trong cùng commit sinh lại.
 var soThanhVienToiThieu = map[string]int{
 	"khoang-trang": 25, "trim": 25, "so-trim": 25, "chu-so": 147596, "an-toan": 147625, "cased": 4632,
 	"case-ignorable": 2794,

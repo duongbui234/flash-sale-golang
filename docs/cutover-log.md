@@ -14,6 +14,8 @@ Từ lát 1c.2, bảng của report có thêm cột `skip_sample`, đứng ngay 
 
 Rollback: revert đúng dòng `routes.yaml`, rồi `kill -HUP <pid shadowproxy>`, rồi thêm một dòng mới ở đây với Mode `go → nest` và lý do.
 
+**Deploy Go api lên môi trường mới (từ lát 1d.1).** `pg.SelfTest` chạy lúc boot và từ chối boot khi TimeZone của phiên Postgres khác `UTC` và `Etc/UTC` (NB-019, `internal/platform/pg/selftest.go`). Chốt này chặn **cả Go api**, tức mọi route đã ở mode `go` (và bản mirror của mọi route `shadow`), không riêng popular. Trước khi deploy lên một môi trường mới, chạy `SHOW TimeZone` qua **đúng đường pool của Go** (`DATABASE_URL`, tức qua PgBouncer, không phải `DIRECT_URL`) và kiểm ra `UTC` hay `Etc/UTC`. Khác thì sửa cấu hình TimeZone của database trước, rồi mới deploy.
+
 ## Route khai `volatile` (đầu tiên: detail, lát 1b.2)
 
 `diff_volatile` không làm trượt ngưỡng (S12: field hay đổi thì không đọc lại Nest). Vì vậy đây cũng là chỗ một lỗi thật của Go dễ lọt nhất. PR cắt một route có `volatile` trong `routes.yaml` làm thêm bốn việc:
@@ -388,7 +390,9 @@ Số **đã đo** ở phiên shadow thử của lát 1d.1: mốc `2026-09-30T02:
 - Leg Go: 270 dòng `mirror=true`, `durationMs` p95 1 ms, lớn nhất 2 ms (phiên lúc soạn plan: p95 2 ms, lớn nhất 2 ms); 0 dòng ERROR hay WARN.
 - Sau phiên: v1 là `"[]"`, `hạn` `03:23:31Z` (NestJS SET lại ở request popular cuối lúc `02:23:31Z`); `search:v2:*` 0 key; dòng `es|…` và `pg_inherits|…` trùng trước phiên. Log NestJS có đúng 555 dòng request `/api/v1/search*` trong hai phiên (285 suggest, 270 popular; 45 request `%FF` bị middleware decode chặn trước khi ghi log), tức không có traffic search nào khác.
 
-**TimeZone (NB-019).** Cửa sổ 7 ngày so cột `timestamp` không múi giờ với `now()`, nên kết quả phụ thuộc TimeZone của phiên Postgres. `pg.SelfTest` của Go từ chối boot khi TimeZone khác `UTC` và `Etc/UTC` (Postgres dev: `UTC`; image CI `postgres:16.15`: `Etc/UTC`). PR cắt popular ghi vào "Ghi chú" TimeZone của phiên pool Go trên môi trường thật (qua PgBouncer).
+**TimeZone (NB-019).** Cửa sổ 7 ngày so cột `timestamp` không múi giờ với `now()`, nên kết quả phụ thuộc TimeZone của phiên Postgres. `pg.SelfTest` của Go từ chối boot khi TimeZone khác `UTC` và `Etc/UTC` (Postgres dev: `UTC`; image CI `postgres:16.15`: `Etc/UTC`); chốt này chặn cả Go api, xem đoạn "Deploy Go api lên môi trường mới" ở đầu file. PR cắt popular ghi vào "Ghi chú" TimeZone của phiên pool Go trên môi trường thật (qua PgBouncer).
+
+**Trước khi cắt popular: hạn acquire/connect của pool (M-4 review cuối lát 1d.1).** Service popular chạy dưới `context.WithoutCancel` (S53), và pool pgx của Go không có hạn acquire hay connect: `DATABASE_URL` không có `connect_timeout`, `internal/platform/pg` không đặt hạn nào, `internal/search` không đặt deadline. Pool cạn thì acquire chờ không hạn; PgBouncer không trả lời bắt tay TCP thì connect chờ tới hạn TCP của OS (khoảng 2 phút trên Linux với `tcp_syn_retries` mặc định) — kể cả khi client đã ngắt. Prisma của Nest có `connect_timeout` 5 giây và `pool_timeout` 10 giây (mặc định của Prisma). Trước PR cắt popular: đo câu aggregate trên dữ liệu cỡ prod, rồi quyết định hạn acquire/connect cho pool Go (hay cho riêng popular). Đặt hạn thì hành vi khi hết hạn khác Nest, nên cần một dòng ID ở `docs/intentional-diffs.md`.
 
 ### Trạng thái dev lúc chụp golden search (lát 1d.1)
 

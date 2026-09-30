@@ -1371,8 +1371,9 @@ Nguồn diff dù Go đúng: index đổi trong 300 s mà Nest còn giữ cache, 
 - VCR, chụp từ Nest sống:
   - 200: `bronze`, `Bronze`, `elegant+metal+key`, `handcrafted`, `se`, `sản`, `sản phẩm`, `1b`, `zzqx` (products rỗng), `%20%20`, `a%C2%A0b`, `%CE%A3%CE%91%CE%A3`, `a%F0%90%B5%90` (Garay);
   - 400: mỗi dòng của ma trận;
-  - HEAD 200, HEAD 400, `/` cuối, Bearer rác.
-- Không cần ES: `%FF` ở path (400), `//` (404), If-None-Match (Nest 304, Go 200, ID-001).
+  - HEAD 200, HEAD 400, `/` cuối, Bearer rác;
+  - If-None-Match (Nest 304, Go 200, ID-001): `es: vcr` với `q=zzqy`, `etagFrom` của `zzqx` (thân y hệt nên ETag trùng; key cache của Nest khác nên lượt chụp không phải chờ 300 s).
+- Không cần ES: `%FF` ở path (400), `//` (404).
 - Probe `search-offline` (QĐ8):
   - `es: chet` ⇒ 500;
   - `suggestions` khác rỗng: `redis` v1 = `[{"query":"Soft Bronze","searchCount":5},{"query":"ΣΑΣ","searchCount":3},{"query":"ʰΣΑ","searchCount":2}]`, VCR cho `q=so` (`["Soft Bronze"]`), `q=ΣΑΣ` (`["ΣΑΣ"]`), `q=Bronze` (`[]`), `q=IPh` kiểu hoa/thường;
@@ -1476,7 +1477,7 @@ LIMIT 20
 - Chụp từ Nest sống:
   - 200 rỗng, HEAD, `/` cuối, `?x=1`, `q=a&q=b&a[b]=1;c=2`, Bearer rác;
   - `/%FF` 400, `popular%00` 404, `popular//` 404;
-  - 429 (`special: tb-het`: lúc chụp bắn 31 GET từ một XFF riêng, giữ lần thứ 31; replay `HSET tb:popular:<ip> tokens 0 updated <now>` rồi GET, ra `Retry after 2s.`);
+  - 429 (`special: tb-het`: lúc chụp bắn 31 GET từ một XFF riêng, giữ lần thứ 31; replay `HSET tb:popular:<ip> tokens 0 updated 9999999999999` (mili giây ở tương lai xa: Lua không nạp thêm token) rồi GET, ra `Retry after 2s.`);
   - HEAD 429;
   - If-None-Match (Nest 304, Go 200, ID-001).
 - Fixture: `"search.search_log WHERE result_count > 0 AND created_at > now() - interval '7 days'"`.

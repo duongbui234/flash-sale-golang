@@ -339,8 +339,10 @@ MAU_PATH_TB_HET = re.compile(r'^/api/v1/search/(suggest|popular)/?(\?.*)?$')
 
 def kiem_truong_search(r):
     """Luật của `es`, `redis`, `probe` (spec SP1 §13.2) — cùng luật với
-    kiemTruongSearch của test/golden/golden.go, thêm một luật của riêng lượt
-    chụp: mục probe phải thuộc route mà `--kiem` của app offline kiểm được."""
+    kiemTruongSearch của test/golden/golden.go, chặt hơn ở kiểu giá trị của
+    `redis` (ở đây phải là chuỗi YAML; yaml.v3 của Go đổi scalar 5, true, null
+    thành chuỗi), thêm một luật của riêng lượt chụp: mục probe phải thuộc route
+    mà `--kiem` của app offline kiểm được."""
     es, probe, redis = r.get('es'), r.get('probe'), r.get('redis')
     if es and es not in ES_HOP_LE:
         loi(f"{r['id']}: es {es!r} không hợp lệ (muốn một trong {ES_HOP_LE})")

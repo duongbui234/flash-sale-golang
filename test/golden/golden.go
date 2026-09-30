@@ -303,7 +303,13 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 
 // kiemTruongSearch: luật của `es`, `redis`, `probe` (spec SP1 §13.2) cho MỘT
 // request — mục của requests.yaml lẫn request ghi trong golden đã commit.
-// Cùng luật với kiem_muc của scripts/capture-golden.sh:
+// Cùng luật với kiem_truong_search của scripts/capture-golden.sh, trừ KIỂU giá
+// trị của `redis`: Redis là map[string]string, và yaml.v3 giải một scalar
+// không phải chuỗi của requests.yaml thành chuỗi (5 ⇒ "5", true ⇒ "true",
+// null ⇒ ""), nên Go nhận mà Python từ chối ("phải là chuỗi"); `redis` không
+// phải map hay giá trị là list/map thì yaml.v3 báo lỗi giải mã ngay, trước
+// hàm này. Golden đã commit (encoding/json) thì từ chối mọi giá trị không phải
+// chuỗi. Script chạy trước khi chụp, nên mục sai kiểu không thành golden.
 //   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline"};
 //   - es "chet" chỉ đi cùng probe (không làm sập ES dùng chung để chụp Nest
 //     sống);
