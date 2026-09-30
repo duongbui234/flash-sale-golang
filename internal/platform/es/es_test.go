@@ -364,3 +364,187 @@ func TestSearch_CtxHuy_KhongThuLai(t *testing.T) {
 		})
 	}
 }
+
+// dauThanRoiDung là ES giả gửi đủ header 200 (Content-Length 100) và 8 byte
+// đầu của thân rồi dừng. dong: đóng socket ngay (đứt giữa thân, Nest:
+// ConnectionError); không thì giữ im tới khi client bỏ kết nối (tối đa 10 s;
+// Nest: bodyTimeout của undici ⇒ ConnectionError). Cả hai được Nest thử lại.
+func dauThanRoiDung(dong bool) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		c, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"+
+			"X-Elastic-Product: Elasticsearch\r\nContent-Length: 100\r\n\r\n"+`{"hits":`)
+		if dong {
+			return
+		}
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_, _ = io.Copy(io.Discard, c)
+	}
+}
+
+// goiCoCanh gọi Search với canh 5 s: quá hạn là Search treo (không có hạn đọc
+// thân), test đỏ thay vì treo cả gói.
+func goiCoCanh(t *testing.T, c *Client, ctx context.Context) (than []byte, troi time.Duration, err error) {
+	t.Helper()
+	type ketQua struct {
+		than []byte
+		err  error
+	}
+	ch := make(chan ketQua, 1)
+	batDau := time.Now()
+	go func() {
+		than, err := c.Search(ctx, "products", thanSuggest)
+		ch <- ketQua{than, err}
+	}()
+	select {
+	case kq := <-ch:
+		return kq.than, time.Since(batDau), kq.err
+	case <-time.After(5 * time.Second):
+		t.Fatalf("Search treo quá 5 s: ES gửi header rồi dừng thân mà client không có hạn đọc thân")
+		return nil, 0, nil
+	}
+}
+
+// ES gửi header rồi dừng giữa thân: hạn mỗi lượt phủ cả đọc thân (bodyTimeout
+// = requestTimeout của @elastic/transport 8.4.1, UndiciConnection.js:68-69),
+// hết hạn là lỗi transport ⇒ thử lại như Nest: MaxRetries 2 ⇒ 3 lượt, khoảng
+// 3 × timeout; MaxRetries 0 ⇒ 1 lượt. Không phải *ResponseError.
+func TestSearch_HeaderRoiDungThan_Thu3Luot(t *testing.T) {
+	for _, tc := range []struct {
+		maxRetries int
+		muonLuot   int32
+		min, max   time.Duration
+	}{
+		{2, 3, 900 * time.Millisecond, 2 * time.Second},
+		{0, 1, 300 * time.Millisecond, time.Second},
+	} {
+		g := moiESGia(t, dauThanRoiDung(false))
+		_, troi, err := goiCoCanh(t, clientThu(t, g.srv.URL, tc.maxRetries, 300), context.Background())
+		if err == nil {
+			t.Fatalf("MaxRetries=%d: muốn lỗi, nhận nil", tc.maxRetries)
+		}
+		var re *ResponseError
+		if errors.As(err, &re) {
+			t.Errorf("MaxRetries=%d: hết giờ đọc thân không phải ResponseError: %v", tc.maxRetries, err)
+		}
+		if n := g.luot.Load(); n != tc.muonLuot {
+			t.Errorf("MaxRetries=%d: số lượt = %d, muốn %d (lỗi %v)", tc.maxRetries, n, tc.muonLuot, err)
+		}
+		if troi < tc.min || troi > tc.max {
+			t.Errorf("MaxRetries=%d: thời gian = %v, muốn trong [%v, %v]", tc.maxRetries, troi, tc.min, tc.max)
+		}
+	}
+}
+
+// Đứt kết nối giữa thân (sau header): lỗi transport ⇒ 3 lượt, không phải
+// ResponseError.
+func TestSearch_DutGiuaThan_Thu3Luot(t *testing.T) {
+	g := moiESGia(t, dauThanRoiDung(true))
+	_, _, err := goiCoCanh(t, clientThu(t, g.srv.URL, 2, 3000), context.Background())
+	if err == nil {
+		t.Fatal("đứt giữa thân: muốn lỗi, nhận nil")
+	}
+	var re *ResponseError
+	if errors.As(err, &re) {
+		t.Errorf("đứt giữa thân không phải ResponseError: %v", err)
+	}
+	if n := g.luot.Load(); n != 3 {
+		t.Errorf("số lượt = %d, muốn 3 (lỗi %v)", n, err)
+	}
+}
+
+// Lượt 1 dừng giữa thân, lượt 2 trả đủ: thành công với thân của lượt 2.
+func TestSearch_Luot1DungThan_Luot2TraDu(t *testing.T) {
+	than := `{"hits":{"hits":[{"_source":{"productId":"p2"}}]}}`
+	var g *esGia
+	g = moiESGia(t, func(w http.ResponseWriter, r *http.Request) {
+		if g.luot.Load() == 1 {
+			dauThanRoiDung(false)(w, r)
+			return
+		}
+		traJSON(200, than)(w, r)
+	})
+	got, _, err := goiCoCanh(t, clientThu(t, g.srv.URL, 2, 300), context.Background())
+	if err != nil || string(got) != than {
+		t.Errorf("= %s (%v), muốn %s", got, err, than)
+	}
+	if n := g.luot.Load(); n != 2 {
+		t.Errorf("số lượt = %d, muốn 2", n)
+	}
+}
+
+// Thân nhỏ giọt, mỗi khoảng dưới hạn: không hết giờ dù tổng thời gian vượt hạn.
+// bodyTimeout của undici là hạn GIỮA hai lần nhận byte (timer làm mới mỗi
+// chunk, undici 5.29 lib/client.js:945-957), không phải hạn tổng.
+func TestSearch_ThanNhoGiot_MoiKhoangDuoiHan_KhongHetGio(t *testing.T) {
+	than := `{"hits":{"hits":[]},"x":"` + strings.Repeat("a", 30) + `"}`
+	g := moiESGia(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Elastic-Product", "Elasticsearch")
+		w.Header().Set("Content-Length", strconv.Itoa(len(than)))
+		w.WriteHeader(200)
+		f := w.(http.Flusher)
+		for i := 0; i < len(than); i += 10 {
+			_, _ = io.WriteString(w, than[i:min(i+10, len(than))])
+			f.Flush()
+			time.Sleep(150 * time.Millisecond)
+		}
+	})
+	got, troi, err := goiCoCanh(t, clientThu(t, g.srv.URL, 2, 400), context.Background())
+	if err != nil || string(got) != than {
+		t.Errorf("= %s (%v), muốn %s", got, err, than)
+	}
+	if n := g.luot.Load(); n != 1 {
+		t.Errorf("số lượt = %d, muốn 1", n)
+	}
+	if troi < 450*time.Millisecond {
+		t.Errorf("thời gian = %v: thân chưa đủ nhỏ giọt để vượt hạn 400 ms", troi)
+	}
+}
+
+// ctx của người gọi xong trong lúc đọc thân: không thử lại (1 lượt ở cả hai
+// phía), lỗi là lỗi ctx — như RequestAbortedError của Nest.
+func TestSearch_CtxHuyKhiDocThan_KhongThuLai(t *testing.T) {
+	for _, tc := range []struct {
+		ten  string
+		ctx  func() (context.Context, context.CancelFunc)
+		muon error
+	}{
+		{"hết hạn", func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 200*time.Millisecond)
+		}, context.DeadlineExceeded},
+		{"huỷ", func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(200*time.Millisecond, cancel)
+			return ctx, cancel
+		}, context.Canceled},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			g := moiESGia(t, dauThanRoiDung(false))
+			dem := &demLuot{}
+			c, err := moi(&config.Config{ElasticsearchNode: g.srv.URL, ElasticsearchMaxRetries: 2,
+				ElasticsearchRequestTimeoutMS: 3000}, func(rt http.RoundTripper) http.RoundTripper { dem.next = rt; return dem })
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			_, troi, err := goiCoCanh(t, c, ctx)
+			if !errors.Is(err, tc.muon) {
+				t.Errorf("lỗi = %v, muốn %v", err, tc.muon)
+			}
+			if n := dem.n.Load(); n != 1 {
+				t.Errorf("số lượt phía client = %d, muốn 1", n)
+			}
+			if n := g.luot.Load(); n != 1 {
+				t.Errorf("số lượt phía server = %d, muốn 1", n)
+			}
+			if troi > time.Second {
+				t.Errorf("thời gian = %v, muốn dừng ngay khi ctx xong (~200 ms)", troi)
+			}
+		})
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	elastic "github.com/elastic/go-elasticsearch/v8"
@@ -30,21 +31,26 @@ func New(c *config.Config) (*Client, error) { return moi(c, nil) }
 // không có server nào nhận (từ chối kết nối). Code sản phẩm luôn truyền nil.
 func moi(c *config.Config, boc func(http.RoundTripper) http.RoundTripper) (*Client, error) {
 	// Timeout mỗi lượt thử = ResponseHeaderTimeout trên bản clone của
-	// DefaultTransport (≈ headersTimeout của undici). Nest hiệu dụng ~4 s vì
-	// timer của undici thô ⇒ ID-018. 0 (chỉ gặp khi test dựng Config bằng
-	// literal; config.Load luôn ≥ 500) là không đặt timeout.
+	// DefaultTransport (≈ headersTimeout của undici) cộng hạn đọc thân của
+	// docThanTrongLuot (≈ bodyTimeout). Nest hiệu dụng ~4 s vì timer của
+	// undici thô ⇒ ID-018. 0 (chỉ gặp khi test dựng Config bằng literal;
+	// config.Load luôn ≥ 500) là không đặt timeout.
 	//
 	// Proxy = nil: undici của Nest không đọc HTTP_PROXY/HTTPS_PROXY, Go cũng
 	// không được đi vòng qua proxy của môi trường.
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
-	if c.ElasticsearchRequestTimeoutMS > 0 {
-		tr.ResponseHeaderTimeout = time.Duration(c.ElasticsearchRequestTimeoutMS) * time.Millisecond
+	han := time.Duration(c.ElasticsearchRequestTimeoutMS) * time.Millisecond
+	if han > 0 {
+		tr.ResponseHeaderTimeout = han
 	}
 	var rt http.RoundTripper = tr
 	if boc != nil {
 		rt = boc(tr)
 	}
+	// Thân response đọc HẾT trong lượt thử, có hạn giữa hai lần nhận byte
+	// (bodyTimeout của undici): xem docThanTrongLuot.
+	rt = docThanTrongLuot{next: rt, han: han}
 	raw, err := elastic.NewClient(elastic.Config{
 		Addresses: []string{c.ElasticsearchNode},
 		// maxRetries của Nest: tối đa MaxRetries+1 lượt, retry NGAY, không
@@ -79,6 +85,77 @@ func moi(c *config.Config, boc func(http.RoundTripper) http.RoundTripper) (*Clie
 // Nest (ES treo ⇒ 3 lượt).
 func thuLaiKhiLoi(req *http.Request, _ error) bool {
 	return req.Context().Err() == nil
+}
+
+// docThanTrongLuot đọc HẾT thân response ngay trong RoundTrip của mỗi lượt
+// thử, như UndiciConnection của @elastic/transport 8.4.1: `headersTimeout` và
+// `bodyTimeout` đều = requestTimeout (UndiciConnection.js:68-69), thân đọc
+// trong `request()` của lượt, lỗi khi đọc thân ⇒ ConnectionError (:223-228)
+// ⇒ Transport thử lại. Không có lớp này thì thân đọc SAU Perform, ngoài lượt
+// thử, không hạn: ES gửi header rồi dừng thân làm request treo mãi (handler
+// chạy service dưới context.WithoutCancel, S53).
+//
+//   - han > 0 là hạn GIỮA hai lần nhận byte của thân (timer làm mới mỗi lần
+//     đọc được byte), như bodyTimeout của undici 5.29 (lib/client.js:945-957
+//     refresh mỗi chunk) — không phải hạn tổng. 0 là không hạn.
+//   - Hết hạn hay đọc thân lỗi (đứt kết nối, thiếu byte) ⇒ trả LỖI TRANSPORT
+//     (thân gốc đã đóng) để elastictransport thử lại theo thuLaiKhiLoi, vẫn
+//     xét ctx của request NGOÀI: ctx đó xong ⇒ trả lỗi ctx, không thử lại.
+//   - Đọc xong ⇒ thân thay bằng bộ đệm: status 502/503/504 vẫn được thử lại,
+//     *ResponseError vẫn giữ thân nguyên văn.
+//
+// Header vẫn do ResponseHeaderTimeout canh (timer bắt đầu khi đã gửi xong
+// request, net/http/transport.go:2842-2848), nên lỗi chờ header giữ chữ
+// "timeout awaiting response headers"; dial vẫn theo Dialer của net/http.
+type docThanTrongLuot struct {
+	next http.RoundTripper
+	han  time.Duration
+}
+
+func (d docThanTrongLuot) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, huy := context.WithCancel(req.Context())
+	defer huy()
+	res, err := d.next.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	var (
+		r      io.Reader = res.Body
+		hetGio atomic.Bool
+	)
+	if d.han > 0 {
+		t := time.AfterFunc(d.han, func() { hetGio.Store(true); huy() })
+		defer t.Stop()
+		r = &docLamMoiHan{r: res.Body, t: t, han: d.han}
+	}
+	than, err := io.ReadAll(r)
+	_ = res.Body.Close()
+	if err != nil {
+		if e := req.Context().Err(); e != nil {
+			return nil, fmt.Errorf("elasticsearch: đọc thân response: %w", e)
+		}
+		if hetGio.Load() {
+			return nil, fmt.Errorf("elasticsearch: không nhận thêm byte nào của thân response trong %v", d.han)
+		}
+		return nil, fmt.Errorf("elasticsearch: đọc thân response: %w", err)
+	}
+	res.Body = io.NopCloser(bytes.NewReader(than))
+	return res, nil
+}
+
+// docLamMoiHan làm mới timer hạn mỗi lần đọc được byte.
+type docLamMoiHan struct {
+	r   io.Reader
+	t   *time.Timer
+	han time.Duration
+}
+
+func (d *docLamMoiHan) Read(p []byte) (int, error) {
+	n, err := d.r.Read(p)
+	if n > 0 {
+		d.t.Reset(d.han)
+	}
+	return n, err
 }
 
 // ResponseError là response ES có status >= 300 (res.IsError()), sau khi đã
@@ -119,6 +196,8 @@ func (c *Client) Search(ctx context.Context, index string, body []byte) ([]byte,
 		return nil, err
 	}
 	defer res.Body.Close()
+	// Thân đã được docThanTrongLuot đọc hết trong lượt thử (có hạn); ở đây chỉ
+	// lấy từ bộ đệm.
 	than, err := io.ReadAll(res.Body)
 	if err != nil {
 		return nil, fmt.Errorf("elasticsearch search: đọc thân: %w", err)
