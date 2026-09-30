@@ -12,7 +12,8 @@ import (
 // chín dòng view …0201–…0209 của nó); detail.ids/slugs và reviews.products là
 // ba sản phẩm dev thật; listing là ba category và ba shop dev thật có sản
 // phẩm hiện; search.prefixes là sáu tiền tố đầu (theo md5) của output thật
-// ngày 2026-09-29.
+// ngày 2026-09-29; search.words là sáu từ đầu (theo md5) và seed.search là
+// category tổ tiên …0403 cùng shop …0104 của output thật ngày 2026-09-30.
 func docDuLieuMau(t *testing.T) *DuLieu {
 	t.Helper()
 	d, err := DocFileDuLieu("testdata/du-lieu.json")
@@ -46,6 +47,9 @@ func TestDocDuLieu_DocDuNhom(t *testing.T) {
 		{"seed.listing.shops", d.Seed.Listing.Shops, 1},
 		{"seed.listing.cursors", d.Seed.Listing.Cursors, 9},
 		{"search.prefixes", d.Search.Prefixes, 6},
+		{"search.words", d.Search.Words, 6},
+		{"seed.search.categories", d.Seed.Search.Categories, 1},
+		{"seed.search.shops", d.Seed.Search.Shops, 1},
 	} {
 		if len(tc.ids) != tc.muon {
 			t.Errorf("%s: %d id, muốn %d", tc.nhom, len(tc.ids), tc.muon)
@@ -70,6 +74,13 @@ func TestDocDuLieu_DocDuNhom(t *testing.T) {
 	}
 	if d.Search.Prefixes[0] != "awe" || d.Search.Prefixes[5] != "elec" {
 		t.Errorf("search.prefixes = %q", d.Search.Prefixes)
+	}
+	if d.Search.Words[0] != "refined" || d.Search.Words[5] != "generic" {
+		t.Errorf("search.words = %q", d.Search.Words)
+	}
+	if d.Seed.Search.Categories[0] != "5b1b0000-0000-7000-8000-000000000403" ||
+		d.Seed.Search.Shops[0] != "5b1b0000-0000-7000-8000-000000000104" {
+		t.Errorf("seed.search = %+v", d.Seed.Search)
 	}
 }
 
@@ -118,6 +129,20 @@ func TestDocDuLieu_BaoLoi(t *testing.T) {
 		{"search.prefixes có dấu", `{"search":{"prefixes":["sản"]}}`, "không phải tiền tố"},
 		{"search.prefixes có khoảng trắng", `{"search":{"prefixes":["so f"]}}`, "không phải tiền tố"},
 		{"search.prefixes rỗng", `{"search":{"prefixes":[""]}}`, "không phải tiền tố"},
+		{"search.words viết hoa", `{"search":{"words":["Refined"]}}`, "không phải từ"},
+		{"search.words một ký tự", `{"search":{"words":["r"]}}`, "không phải từ"},
+		{"search.words 51 ký tự", `{"search":{"words":["` + strings.Repeat("a", 51) + `"]}}`, "không phải từ"},
+		{"search.words có dấu", `{"search":{"words":["sản"]}}`, "không phải từ"},
+		{"search.words hai từ", `{"search":{"words":["soft bronze"]}}`, "không phải từ"},
+		{"search.words có dấu câu", `{"search":{"words":["soap,"]}}`, "không phải từ"},
+		{"search.words rỗng", `{"search":{"words":[""]}}`, "không phải từ"},
+		{"seed.search: trường lạ", `{"seed":{"search":{"words":[]}}}`, "words"},
+		{"seed.search không phải object", `{"seed":{"search":[]}}`, "cannot unmarshal"},
+		{"seed.search.categories là id thật", `{"seed":{"search":{"categories":["019ea7e7-7176-728b-b5a1-b1c3f825bf7a"]}}}`,
+			"thiếu tiền tố seed"},
+		{"seed.search.shops viết hoa", `{"seed":{"search":{"shops":["5B1B0000-0000-7000-8000-000000000104"]}}}`,
+			"không phải UUID chữ thường"},
+		{"search: category tổ tiên chỉ có ở seed", `{"search":{"categories":[]}}`, "categories"},
 		{"không phải JSON", `nope`, "invalid character"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

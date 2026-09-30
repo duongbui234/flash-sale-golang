@@ -41,6 +41,7 @@ type NhomSeed struct {
 	Detail  []string        `json:"detail"`
 	Reviews NhomSeedReviews `json:"reviews"`
 	Listing NhomSeedListing `json:"listing"`
+	Search  NhomSeedSearch  `json:"search"`
 }
 
 // NhomReviews: product THẬT (không thuộc seed) không có review nào, cho route
@@ -80,14 +81,33 @@ type NhomSeedListing struct {
 // NhomSearch: dữ liệu THẬT cho các kịch bản search (spec SP1 §13.1 "Dữ liệu
 // cho trafficgen"). Prefixes: tiền tố 2–5 chữ (chữ thường ASCII) của từ đầu
 // tên sản phẩm thật còn hiện trong catalog.product_view — từ vựng faker
-// Handcrafted, Elegant, Soft… —, cho slot "tien-to" của search-suggest.
+// Handcrafted, Elegant, Soft… —, cho slot "tien-to" của search-suggest. Words:
+// chính các từ đầu đó (chữ thường ASCII, không trùng), cho q của kịch bản
+// search: trang 1, sort, nối trang, HEAD, "/" cuối, Bearer rác. Mỗi từ là đầu
+// tên của hàng nghìn sản phẩm hiện, nên mọi trang của các biến thể đó đầy.
 type NhomSearch struct {
 	Prefixes []string `json:"prefixes"`
+	Words    []string `json:"words"`
+}
+
+// NhomSeedSearch: id seed của kịch bản search (spec SP1 §13.1, §13.B
+// "trafficgen"). Categories: category tổ tiên GỐC của dòng seed còn hiện trong
+// catalog.product_view — phần tử đầu của category_path khi path dài hơn một
+// (…0403, tổ tiên của …0406 mà …0205 thuộc): ES khớp categoryPath gồm cả tổ
+// tiên, FTS thì không (NB-009). Shops: shop seed có dòng còn hiện (…0104).
+type NhomSeedSearch struct {
+	Categories []string `json:"categories"`
+	Shops      []string `json:"shops"`
 }
 
 // mauTienTo: một phần tử của search.prefixes. Chỉ chữ thường ASCII và số, dài
 // 2–5: qua được regex, MinLength(2) và MaxLength(50) của DTO suggest.
 var mauTienTo = regexp.MustCompile(`^[a-z0-9]{2,5}$`)
+
+// mauTu: một phần tử của search.words. Chỉ chữ thường ASCII và số, dài 2–50:
+// qua được Matches và MaxLength(100) của DTO search, và đi nguyên byte trên
+// request-line (byte ≥ 0x80 thô làm NestJS trả 400, ID-010).
+var mauTu = regexp.MustCompile(`^[a-z0-9]{2,50}$`)
 
 // DuLieu là nội dung file -data do scripts/trafficgen-data.sh sinh (spec SP1
 // §11.1 "Dữ liệu cho trafficgen"): trafficgen không đọc DB. Nhóm ở cấp ngoài
@@ -120,8 +140,9 @@ func DocFileDuLieu(path string) (*DuLieu, error) {
 // được mang tiền tố seed và id seed phải mang nó. Slug phải khác rỗng, không
 // có dạng UUID (NestJS sẽ tra nó theo id) và có ít nhất một chữ thường (biến
 // thể "slug-hoa" là bản viết HOA của nó, phải là một chuỗi khác). Tiền tố của
-// search.prefixes phải khớp mauTienTo. Nhóm rỗng thì hợp lệ ở đây; kịch bản
-// cần nhóm nào sẽ tự kiểm lúc dựng (timKichBan).
+// search.prefixes phải khớp mauTienTo, từ của search.words khớp mauTu. Nhóm
+// rỗng thì hợp lệ ở đây; kịch bản cần nhóm nào sẽ tự kiểm lúc dựng
+// (timKichBan).
 func DocDuLieu(r io.Reader) (*DuLieu, error) {
 	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
@@ -152,6 +173,8 @@ func DocDuLieu(r io.Reader) (*DuLieu, error) {
 		{"listing.shops", d.Listing.Shops, false},
 		{"seed.listing.shops", d.Seed.Listing.Shops, true},
 		{"seed.listing.cursors", d.Seed.Listing.Cursors, true},
+		{"seed.search.categories", d.Seed.Search.Categories, true},
+		{"seed.search.shops", d.Seed.Search.Shops, true},
 	} {
 		for _, id := range n.ids {
 			switch {
@@ -177,6 +200,11 @@ func DocDuLieu(r io.Reader) (*DuLieu, error) {
 	for _, p := range d.Search.Prefixes {
 		if !mauTienTo.MatchString(p) {
 			return nil, fmt.Errorf("search.prefixes: %q không phải tiền tố 2–5 chữ thường ASCII", p)
+		}
+	}
+	for _, w := range d.Search.Words {
+		if !mauTu.MatchString(w) {
+			return nil, fmt.Errorf("search.words: %q không phải từ 2–50 chữ thường ASCII", w)
 		}
 	}
 	return &d, nil
