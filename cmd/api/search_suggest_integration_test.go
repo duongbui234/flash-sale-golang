@@ -291,7 +291,9 @@ func TestSuggest_RouterThat_Mirror(t *testing.T) {
 // Key v1 ở mọi dạng, cả hai mode, qua route (Review Focus (4)): vắng, "[]",
 // hỏng, sai shape (ID-019) ⇒ 200 `suggestions: []` và KHÔNG SET key queries;
 // null ⇒ 500 (NB-027) có header TokenBucket (không mirror); v1 không bao giờ
-// bị ghi. ES vẫn nhận đúng một lượt (nhánh sản phẩm chạy song song).
+// bị ghi; mirror không tạo key search:v2:* hay lock:* nào. ES nhận đúng một
+// lượt ở mọi ca, kể cả null: Go chờ cả hai nhánh song song (songSong) nên
+// nhánh sản phẩm luôn chạy xong (esGia kiểm, itLuot false).
 func TestSuggest_RouterThat_DanhSachV1(t *testing.T) {
 	d, _ := depsRedisThat(t)
 	for _, ca := range []struct {
@@ -308,7 +310,7 @@ func TestSuggest_RouterThat_DanhSachV1(t *testing.T) {
 		for _, laMirror := range []bool{false, true} {
 			t.Run(ca.ten+map[bool]string{false: "", true: "/mirror"}[laMirror], func(t *testing.T) {
 				v := vcrSuggest(t, "so", 200, esRongThu)
-				m := moSuggest(t, ca.v1, &v, ca.body == loi500Thu, -1)
+				m := moSuggest(t, ca.v1, &v, false, -1)
 				var hdr map[string]string
 				if laMirror {
 					hdr = map[string]string{mirror.Header: d.Cfg.ShadowMirrorSecret}
@@ -329,6 +331,13 @@ func TestSuggest_RouterThat_DanhSachV1(t *testing.T) {
 				}
 				if n := m.rdb.Exists(ctx, khoaV1Thu).Val(); ca.v1 == nil && n != 0 {
 					t.Error("v1 vắng mà route tạo key v1")
+				}
+				if laMirror {
+					for _, mau := range []string{"search:v2:*", "lock:*"} {
+						if keys, _, err := m.rdb.Scan(ctx, 0, mau, 1000).Result(); err != nil || len(keys) != 0 {
+							t.Errorf("mirror: SCAN %s = %q (%v), muốn rỗng", mau, keys, err)
+						}
+					}
 				}
 			})
 		}
