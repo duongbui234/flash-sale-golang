@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -187,6 +188,66 @@ type demLuot struct {
 func (d *demLuot) RoundTrip(r *http.Request) (*http.Response, error) {
 	d.n.Add(1)
 	return d.next.RoundTrip(r)
+}
+
+// Transport của client ES (I-2 review cuối 1d.1): dial hết hạn sau 10 giây
+// như connectTimeout mặc định của undici dưới @elastic/transport 8.4.1 của
+// Nest (ES blackhole ⇒ 3 lượt × 10 giây như Nest, thay vì 3 × 30 giây của
+// Dialer trong DefaultTransport), KeepAlive 30 giây, giữ tới 64 kết nối rảnh
+// tới ES (DefaultTransport chỉ 2: dưới tải, mỗi request quá 2 phải dial lại),
+// không proxy của môi trường, ResponseHeaderTimeout = requestTimeout. Dialer
+// trả về đúng là cái mà DialContext của transport gọi: gắn ControlContext vào
+// nó rồi gửi một request qua transport.
+func TestTaoTransport_DialVaKetNoiRanh(t *testing.T) {
+	tr, d := taoTransport(3 * time.Second)
+	if d.Timeout != 10*time.Second || d.KeepAlive != 30*time.Second {
+		t.Errorf("Dialer Timeout=%v KeepAlive=%v, muốn 10s và 30s", d.Timeout, d.KeepAlive)
+	}
+	if tr.MaxIdleConnsPerHost != 64 {
+		t.Errorf("MaxIdleConnsPerHost = %d, muốn 64", tr.MaxIdleConnsPerHost)
+	}
+	if tr.Proxy != nil {
+		t.Error("Proxy khác nil: undici của Nest không đọc HTTP_PROXY")
+	}
+	if tr.ResponseHeaderTimeout != 3*time.Second {
+		t.Errorf("ResponseHeaderTimeout = %v, muốn 3s", tr.ResponseHeaderTimeout)
+	}
+	if tr0, _ := taoTransport(0); tr0.ResponseHeaderTimeout != 0 {
+		t.Errorf("han 0: ResponseHeaderTimeout = %v, muốn 0 (không đặt)", tr0.ResponseHeaderTimeout)
+	}
+
+	var goi atomic.Int32
+	d.ControlContext = func(context.Context, string, string, syscall.RawConn) error {
+		goi.Add(1)
+		return nil
+	}
+	g := moiESGia(t, traJSON(200, `{}`))
+	res, err := (&http.Client{Transport: tr}).Get(g.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	tr.CloseIdleConnections()
+	if n := goi.Load(); n != 1 {
+		t.Errorf("Dialer trả về được gọi %d lần khi transport dial, muốn 1 — DialContext không phải của nó", n)
+	}
+}
+
+// moi dựng client trên taoTransport: transport tới tay lớp bọc (boc) mang
+// MaxIdleConnsPerHost 64 và ResponseHeaderTimeout = requestTimeout.
+func TestMoi_DungTaoTransport(t *testing.T) {
+	var tr *http.Transport
+	if _, err := moi(&config.Config{ElasticsearchNode: "http://127.0.0.1:9", ElasticsearchRequestTimeoutMS: 3000},
+		func(rt http.RoundTripper) http.RoundTripper { tr, _ = rt.(*http.Transport); return rt }); err != nil {
+		t.Fatal(err)
+	}
+	if tr == nil {
+		t.Fatal("lớp bọc không nhận *http.Transport")
+	}
+	if tr.MaxIdleConnsPerHost != 64 || tr.ResponseHeaderTimeout != 3*time.Second || tr.Proxy != nil {
+		t.Errorf("transport của moi: MaxIdleConnsPerHost=%d ResponseHeaderTimeout=%v Proxy nil=%v; muốn 64, 3s, true",
+			tr.MaxIdleConnsPerHost, tr.ResponseHeaderTimeout, tr.Proxy == nil)
+	}
 }
 
 // diaChiChet: địa chỉ không ai nghe, dial bị từ chối ngay.
