@@ -2,16 +2,19 @@ package search
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
@@ -21,7 +24,10 @@ import (
 
 // New nối Redis, ES, logger của Deps vào service và helper cache, và dựng
 // store popular (sqlc searchdb) trên Pool với hạn chờ lấy kết nối
-// pg.HanLayKetNoi (như connectionTimeoutMillis của Nest).
+// pg.HanLayKetNoi (như connectionTimeoutMillis của Nest). Ba phụ thuộc của
+// /search: một breaker, store FTS trên Pool (lấy kết nối 10 s, câu 8 s), bộ
+// ghi search_log trên CHÍNH store của popular, cũng là bộ ghi mà ChoGhiLog
+// chờ.
 func TestNew_NoiDeps(t *testing.T) {
 	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"})
 	defer rdb.Close()
@@ -36,23 +42,81 @@ func TestNew_NoiDeps(t *testing.T) {
 	}
 	defer pool.Close()
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s, ok := New(Deps{Pool: pool, Redis: rdb, ES: esc, Log: l}).h.svc.(*service)
+	m := New(Deps{Pool: pool, Redis: rdb, ES: esc, Log: l})
+	s, ok := m.h.svc.(*service)
 	if !ok {
 		t.Fatalf("handler không giữ *service")
 	}
 	if s.rdb != rdb || s.es != timKiemES(esc) || s.log != l || s.cache.rdb != rdb || s.cache.log != l {
 		t.Errorf("service = %+v, cache = %+v; muốn Redis, ES, logger của Deps", s, s.cache)
 	}
-	if st, ok := s.kho.(*store); !ok || st.nguon != (poolCoHan{pool: pool, han: pg.HanLayKetNoi}) {
+	st, ok := s.kho.(*store)
+	if !ok || st.nguon != (poolCoHan{pool: pool, han: pg.HanLayKetNoi}) {
 		t.Errorf("kho = %#v, muốn *store trên poolCoHan{Pool của Deps, pg.HanLayKetNoi}", s.kho)
+	}
+	if s.ngat == nil {
+		t.Error("service không có breaker")
+	}
+	if f, ok := s.fts.(*storeFTS); !ok || f.nguon != (poolCoHan{pool: pool, han: pg.HanLayKetNoi}) || f.han != pg.TimeoutTruyVanDong {
+		t.Errorf("fts = %#v, muốn newStoreFTS(Pool của Deps)", s.fts)
+	}
+	g, ok := s.ghiLog.(*ghiSearchLog)
+	if !ok || g != m.ghiLog || g.kho != khoSearchLog(st) || g.log != l || g.han != hanGhiSearchLog {
+		t.Errorf("ghiLog = %#v, muốn moiGhiSearchLog(store của popular, logger của Deps), chung với Module", s.ghiLog)
 	}
 }
 
-// Mount gắn đúng hai route bên dưới /api/v1 — GET /search/popular bọc
-// PublicTB("popular"), GET /search/suggest bọc PublicTB("suggest") — mỗi
-// route một middleware. Tên bucket lạ thì panic lúc dựng, nên cấu hình thiếu
-// bucket nào của hai route cũng làm Mount panic.
-func TestMount_HaiRouteSearch(t *testing.T) {
+// Breaker của module là es-search: hết giờ ở 1500 ms (đồng hồ giả của
+// synctest), cùng một breaker cho mọi request (volume 5 rồi mở).
+func TestNew_BreakerESSearch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Deps{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).h.svc.(*service)
+		batDau := time.Now()
+		err := s.ngat.Do(context.Background(), func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		if err == nil || err.Error() != "Timed out after 1500ms" || time.Since(batDau) != 1500*time.Millisecond {
+			t.Errorf("Do = %v sau %v, muốn Timed out after 1500ms sau 1500ms", err, time.Since(batDau))
+		}
+		for range 4 {
+			_ = s.ngat.Do(context.Background(), func(context.Context) error { return errors.New("es sập") })
+		}
+		if err := s.ngat.Do(context.Background(), func(context.Context) error { return nil }); !errors.Is(err, breaker.ErrOpen) {
+			t.Errorf("sau 5 lỗi: Do = %v, muốn ErrOpen", err)
+		}
+	})
+}
+
+// ChoGhiLog chờ lần ghi search_log đang chạy của module: chưa xong thì trả
+// lỗi khi ctx hết hạn; xong thì trả nil.
+func TestModule_ChoGhiLog(t *testing.T) {
+	m := New(Deps{})
+	kho := &khoLogGia{mo: make(chan struct{})}
+	m.ghiLog.kho = kho
+	m.ghiLog.ghi(context.Background(), timKiemDTO{Q: "seed", Sort: sapXepMacDinh, Limit: soMucMacDinh}, 1)
+	ctx, huy := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer huy()
+	if err := m.ChoGhiLog(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("ChoGhiLog khi lần ghi chưa xong = %v, muốn hết hạn", err)
+	}
+	close(kho.mo)
+	if err := m.ChoGhiLog(context.Background()); err != nil {
+		t.Errorf("ChoGhiLog = %v", err)
+	}
+	kho.mu.Lock()
+	defer kho.mu.Unlock()
+	if len(kho.dong) != 1 || kho.dong[0].query != "seed" {
+		t.Errorf("store nhận %+v, muốn một dòng seed", kho.dong)
+	}
+}
+
+// Mount gắn đúng ba route bên dưới /api/v1 — GET /search bọc
+// PublicTB("search"), GET /search/popular bọc PublicTB("popular"), GET
+// /search/suggest bọc PublicTB("suggest") — mỗi route một middleware. Tên
+// bucket lạ thì panic lúc dựng, nên cấu hình thiếu bucket nào của ba route
+// cũng làm Mount panic.
+func TestMount_BaRouteSearch(t *testing.T) {
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g := guard.Set{
 		Limiter: ratelimit.New(nil, 100, time.Minute, l),
@@ -69,11 +133,11 @@ func TestMount_HaiRouteSearch(t *testing.T) {
 		return nil
 	})
 	slices.Sort(routes)
-	if muon := []string{"GET /search/popular", "GET /search/suggest"}; !slices.Equal(routes, muon) {
+	if muon := []string{"GET /search", "GET /search/popular", "GET /search/suggest"}; !slices.Equal(routes, muon) {
 		t.Errorf("route = %q, muốn %q", routes, muon)
 	}
 
-	for _, thieu := range []string{"suggest", "popular"} {
+	for _, thieu := range []string{"search", "suggest", "popular"} {
 		cfg := ratelimit.CauHinhTokenBucket(&config.Config{})
 		delete(cfg.Buckets, thieu)
 		func() {

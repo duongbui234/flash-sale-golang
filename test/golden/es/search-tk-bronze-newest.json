@@ -1,0 +1,1812 @@
+{
+  "path": "/api/v1/search?q=bronze&sort=newest",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "function_score": {
+          "query": {
+            "bool": {
+              "must": [
+                {
+                  "multi_match": {
+                    "query": "bronze",
+                    "fields": [
+                      "name^3",
+                      "description"
+                    ],
+                    "fuzziness": "AUTO",
+                    "operator": "and",
+                    "minimum_should_match": "75%"
+                  }
+                }
+              ],
+              "filter": [
+                {
+                  "term": {
+                    "isDeleted": false
+                  }
+                },
+                {
+                  "term": {
+                    "status": "ACTIVE"
+                  }
+                }
+              ]
+            }
+          },
+          "functions": [
+            {
+              "field_value_factor": {
+                "field": "soldCount",
+                "factor": 0.1,
+                "modifier": "log1p",
+                "missing": 0
+              }
+            },
+            {
+              "field_value_factor": {
+                "field": "avgRating",
+                "factor": 0.5,
+                "modifier": "none",
+                "missing": 3.5
+              }
+            },
+            {
+              "filter": {
+                "term": {
+                  "isFlashSale": true
+                }
+              },
+              "weight": 1.3
+            }
+          ],
+          "score_mode": "sum",
+          "boost_mode": "multiply"
+        }
+      },
+      "size": 24,
+      "track_total_hits": 1000,
+      "sort": [
+        {
+          "createdAt": "desc"
+        },
+        {
+          "productId": "asc"
+        }
+      ],
+      "aggs": {
+        "categories": {
+          "terms": {
+            "field": "categoryPath",
+            "size": 20
+          }
+        },
+        "price_ranges": {
+          "range": {
+            "field": "minPrice",
+            "ranges": [
+              {
+                "to": 1000000
+              },
+              {
+                "from": 1000000,
+                "to": 5000000
+              },
+              {
+                "from": 5000000,
+                "to": 20000000
+              },
+              {
+                "from": 20000000
+              }
+            ]
+          }
+        },
+        "ratings": {
+          "range": {
+            "field": "avgRating",
+            "ranges": [
+              {
+                "from": 4
+              },
+              {
+                "from": 3,
+                "to": 4
+              },
+              {
+                "from": 1,
+                "to": 3
+              }
+            ]
+          }
+        }
+      },
+      "highlight": {
+        "fields": {
+          "name": {}
+        },
+        "pre_tags": [
+          "<mark>"
+        ],
+        "post_tags": [
+          "</mark>"
+        ]
+      },
+      "suggest": {
+        "did_you_mean": {
+          "text": "bronze",
+          "term": {
+            "field": "name",
+            "suggest_mode": "popular",
+            "max_edits": 2
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 1000,
+          "relation": "gte"
+        },
+        "max_score": null,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b01-72dd-a979-b15fd23b3ae6",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b01-72dd-a979-b15fd23b3ae6",
+              "shopId": "019ea7e7-6ea8-7199-869c-0d6d548d1c16",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Tasty Bronze Shoes",
+              "description": "New Pizza model with 54 GB RAM, 184 GB storage, and impossible features",
+              "minPrice": 170857,
+              "maxPrice": 4269756,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "tasty-bronze-shoes-b15fd23b3ae6",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Tasty <mark>Bronze</mark> Shoes"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b01-72dd-a979-b15fd23b3ae6"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b01-72dd-a979-d7bd85e90c8c",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b01-72dd-a979-d7bd85e90c8c",
+              "shopId": "019ea7e7-6ea4-76db-92e4-3c5379fdc427",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Incredible Bronze Chair",
+              "description": "Featuring Samarium-enhanced technology, our Sausages offers unparalleled worthwhile performance",
+              "minPrice": 1433817,
+              "maxPrice": 4400002,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "incredible-bronze-chair-d7bd85e90c8c",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Incredible <mark>Bronze</mark> Chair"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b01-72dd-a979-d7bd85e90c8c"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b01-72dd-a97a-0a354f20161c",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b01-72dd-a97a-0a354f20161c",
+              "shopId": "019ea7e7-6ea7-75aa-b556-6c96e066289d",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Awesome Bronze Car",
+              "description": "New turquoise Soap with ergonomic design for thorny comfort",
+              "minPrice": 300735,
+              "maxPrice": 3673433,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "awesome-bronze-car-0a354f20161c",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Awesome <mark>Bronze</mark> Car"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b01-72dd-a97a-0a354f20161c"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b01-72dd-a97a-175e1ecf2962",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b01-72dd-a97a-175e1ecf2962",
+              "shopId": "019ea7e7-6ea6-769f-943c-79970882c3c7",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Rustic Bronze Tuna",
+              "description": "Discover the giraffe-like agility of our Bike, perfect for lively users",
+              "minPrice": 499220,
+              "maxPrice": 3433263,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "rustic-bronze-tuna-175e1ecf2962",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Rustic <mark>Bronze</mark> Tuna"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b01-72dd-a97a-175e1ecf2962"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b02-705d-b043-3a265f23b90d",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b02-705d-b043-3a265f23b90d",
+              "shopId": "019ea7e7-6e99-7260-b24c-a87a0f86fc25",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Unbranded Gold Cheese",
+              "description": "Ergonomic Chips made with Bronze for all-day cruel support",
+              "minPrice": 126167,
+              "maxPrice": 4318777,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "unbranded-gold-cheese-3a265f23b90d",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b02-705d-b043-3a265f23b90d"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b02-705d-b043-6b05a9b6de1f",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b02-705d-b043-6b05a9b6de1f",
+              "shopId": "019ea7e7-6ea1-7389-a956-1878ec5c1d95",
+              "categoryId": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "019ea7e7-719c-7629-9643-65fd7a6ba7ce"
+              ],
+              "name": "Recycled Bronze Cheese",
+              "description": "Discover the wolf-like agility of our Tuna, perfect for glaring users",
+              "minPrice": 1077021,
+              "maxPrice": 3725292,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "recycled-bronze-cheese-6b05a9b6de1f",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Recycled <mark>Bronze</mark> Cheese"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b02-705d-b043-6b05a9b6de1f"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b02-705d-b043-9095b4a908a1",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b02-705d-b043-9095b4a908a1",
+              "shopId": "019ea7e7-6e9d-7079-8f4a-bd28e709d90e",
+              "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71af-71bb-a8e5-f8c40d53abc0"
+              ],
+              "name": "Tasty Plastic Pizza",
+              "description": "Small Pants designed with Bronze for hateful performance",
+              "minPrice": 774519,
+              "maxPrice": 4804577,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "tasty-plastic-pizza-9095b4a908a1",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b02-705d-b043-9095b4a908a1"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b02-705d-b043-dad34298acdd",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b02-705d-b043-dad34298acdd",
+              "shopId": "019ea7e7-6e98-7517-ae9e-cdf589a50063",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Awesome Bronze Hat",
+              "description": "Our squirrel-friendly Pants ensures enraged comfort for your pets",
+              "minPrice": 1726098,
+              "maxPrice": 4988163,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "awesome-bronze-hat-dad34298acdd",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Awesome <mark>Bronze</mark> Hat"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b02-705d-b043-dad34298acdd"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b02-705d-b044-4926863e5882",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b02-705d-b044-4926863e5882",
+              "shopId": "019ea7e7-6e98-7517-ae9e-b65a0955c8ef",
+              "categoryId": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581"
+              ],
+              "name": "Oriental Bronze Pizza",
+              "description": "Savor the zesty essence in our Salad, designed for repentant culinary adventures",
+              "minPrice": 611552,
+              "maxPrice": 4706723,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "oriental-bronze-pizza-4926863e5882",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Oriental <mark>Bronze</mark> Pizza"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b02-705d-b044-4926863e5882"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b02-705d-b044-50bee26f6f5f",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b02-705d-b044-50bee26f6f5f",
+              "shopId": "019ea7e7-6e9f-700e-a06e-f7065cfd9158",
+              "categoryId": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "019ea7e7-71a1-7545-92ab-8f0b973a08c5"
+              ],
+              "name": "Gorgeous Bronze Sausages",
+              "description": "Electronic Shirt designed with Plastic for snarling performance",
+              "minPrice": 654884,
+              "maxPrice": 4422872,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "gorgeous-bronze-sausages-50bee26f6f5f",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Gorgeous <mark>Bronze</mark> Sausages"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b02-705d-b044-50bee26f6f5f"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b03-7621-b101-d668cd8fa3bf",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b03-7621-b101-d668cd8fa3bf",
+              "shopId": "019ea7e7-6ea2-77c8-9c4a-c702c231db1f",
+              "categoryId": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7176-728b-b5a1-b1c3f825bf7a"
+              ],
+              "name": "Refined Bronze Mouse",
+              "description": "Discover the fish-like agility of our Car, perfect for jaunty users",
+              "minPrice": 661674,
+              "maxPrice": 4164571,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "refined-bronze-mouse-d668cd8fa3bf",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Refined <mark>Bronze</mark> Mouse"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b03-7621-b101-d668cd8fa3bf"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b03-7621-b101-e8f8f01ceb3a",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b03-7621-b101-e8f8f01ceb3a",
+              "shopId": "019ea7e7-6ea2-77c8-9c4a-708fe9423ee8",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Handcrafted Steel Gloves",
+              "description": "Discover the discrete new Towels with an exciting mix of Bronze ingredients",
+              "minPrice": 942201,
+              "maxPrice": 4205115,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handcrafted-steel-gloves-e8f8f01ceb3a",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b03-7621-b101-e8f8f01ceb3a"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b03-7621-b102-13100b8320d0",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b03-7621-b102-13100b8320d0",
+              "shopId": "019ea7e7-6ea8-7199-869c-ec64c90c8b79",
+              "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-718d-72ed-a1ec-4eee8ddda68a"
+              ],
+              "name": "Generic Bronze Tuna",
+              "description": "Frozen Cheese designed with Bamboo for warlike performance",
+              "minPrice": 804008,
+              "maxPrice": 4182896,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "generic-bronze-tuna-13100b8320d0",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Generic <mark>Bronze</mark> Tuna"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b03-7621-b102-13100b8320d0"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b03-7621-b102-1c1eae4b753a",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b03-7621-b102-1c1eae4b753a",
+              "shopId": "019ea7e7-6e9a-7692-8411-dfb86119ebc5",
+              "categoryId": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581"
+              ],
+              "name": "Frozen Marble Bike",
+              "description": "Discover the noteworthy new Computer with an exciting mix of Bronze ingredients",
+              "minPrice": 518006,
+              "maxPrice": 4161707,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "frozen-marble-bike-1c1eae4b753a",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b03-7621-b102-1c1eae4b753a"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b03-7621-b102-31a09318c870",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b03-7621-b102-31a09318c870",
+              "shopId": "019ea7e7-6ea2-77c8-9c4b-3011ff8304f6",
+              "categoryId": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "019ea7e7-719c-7629-9643-65fd7a6ba7ce"
+              ],
+              "name": "Electronic Bronze Salad",
+              "description": "Discover the giraffe-like agility of our Pants, perfect for uniform users",
+              "minPrice": 1572022,
+              "maxPrice": 3883135,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "electronic-bronze-salad-31a09318c870",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Electronic <mark>Bronze</mark> Salad"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b03-7621-b102-31a09318c870"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b03-7621-b102-633118eae9ae",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b03-7621-b102-633118eae9ae",
+              "shopId": "019ea7e7-6ea3-75ca-9906-5eb78de50cb9",
+              "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71af-71bb-a8e5-f8c40d53abc0"
+              ],
+              "name": "Rustic Bronze Pizza",
+              "description": "New Chips model with 11 GB RAM, 878 GB storage, and clumsy features",
+              "minPrice": 1405682,
+              "maxPrice": 3667002,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "rustic-bronze-pizza-633118eae9ae",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Rustic <mark>Bronze</mark> Pizza"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b03-7621-b102-633118eae9ae"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b03-7621-b102-687dfabd9adc",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b03-7621-b102-687dfabd9adc",
+              "shopId": "019ea7e7-6e97-750d-a692-9256d1010bd4",
+              "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7180-7782-af16-cd81c607983d"
+              ],
+              "name": "Modern Bronze Bike",
+              "description": "New Shoes model with 25 GB RAM, 255 GB storage, and creamy features",
+              "minPrice": 499714,
+              "maxPrice": 4817149,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "modern-bronze-bike-687dfabd9adc",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Modern <mark>Bronze</mark> Bike"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b03-7621-b102-687dfabd9adc"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b03-7621-b102-9eee90c1cfaa",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b03-7621-b102-9eee90c1cfaa",
+              "shopId": "019ea7e7-6e9f-700e-a06d-ae8a24422bfc",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Handmade Bronze Pants",
+              "description": "Rustic Table designed with Marble for timely performance",
+              "minPrice": 1413517,
+              "maxPrice": 4137530,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handmade-bronze-pants-9eee90c1cfaa",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Handmade <mark>Bronze</mark> Pants"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b03-7621-b102-9eee90c1cfaa"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b04-763e-ba64-afa97d0d392c",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b04-763e-ba64-afa97d0d392c",
+              "shopId": "019ea7e7-6e99-7260-b24d-b787425dba07",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Fresh Bronze Table",
+              "description": "The Face to face uniform function Tuna offers reliable performance and shameless design",
+              "minPrice": 227436,
+              "maxPrice": 3843320,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "fresh-bronze-table-afa97d0d392c",
+              "skuAttributes": [
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Fresh <mark>Bronze</mark> Table"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b04-763e-ba64-afa97d0d392c"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b04-763e-ba65-3b8373cb4c0e",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b04-763e-ba65-3b8373cb4c0e",
+              "shopId": "019ea7e7-6e98-7517-ae9e-5ba5fd652e45",
+              "categoryId": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581"
+              ],
+              "name": "Awesome Bronze Cheese",
+              "description": "Innovative Chair featuring shallow technology and Rubber construction",
+              "minPrice": 54498,
+              "maxPrice": 4524685,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "awesome-bronze-cheese-3b8373cb4c0e",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Awesome <mark>Bronze</mark> Cheese"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b04-763e-ba65-3b8373cb4c0e"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b04-763e-ba65-68392e21d431",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b04-763e-ba65-68392e21d431",
+              "shopId": "019ea7e7-6e97-750d-a692-a2d99f0b5c30",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Tasty Bronze Soap",
+              "description": "Our sweet-inspired Soap brings a taste of luxury to your dense lifestyle",
+              "minPrice": 309081,
+              "maxPrice": 4288913,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "tasty-bronze-soap-68392e21d431",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Tasty <mark>Bronze</mark> Soap"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b04-763e-ba65-68392e21d431"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b04-763e-ba65-7fedf69d2a5d",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b04-763e-ba65-7fedf69d2a5d",
+              "shopId": "019ea7e7-6ea8-7199-869b-e9959ec2286c",
+              "categoryId": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7176-728b-b5a1-b1c3f825bf7a"
+              ],
+              "name": "Handmade Bronze Car",
+              "description": "Innovative Chair featuring distinct technology and Plastic construction",
+              "minPrice": 204925,
+              "maxPrice": 3853421,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handmade-bronze-car-7fedf69d2a5d",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Handmade <mark>Bronze</mark> Car"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b04-763e-ba65-7fedf69d2a5d"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b04-763e-ba65-9cfd60724382",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b04-763e-ba65-9cfd60724382",
+              "shopId": "019ea7e7-6e9f-700e-a06e-921f8d6b6239",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Practical Bronze Gloves",
+              "description": "Introducing the Micronesia-inspired Ball, blending super style with local craftsmanship",
+              "minPrice": 116264,
+              "maxPrice": 3535092,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "practical-bronze-gloves-9cfd60724382",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Practical <mark>Bronze</mark> Gloves"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b04-763e-ba65-9cfd60724382"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-8b04-763e-ba65-b8127cc8b48c",
+            "_score": null,
+            "_source": {
+              "productId": "019ea7e7-8b04-763e-ba65-b8127cc8b48c",
+              "shopId": "019ea7e7-6e99-7260-b24c-4694988b2048",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Practical Bronze Car",
+              "description": "Our fluffy-inspired Tuna brings a taste of luxury to your oblong lifestyle",
+              "minPrice": 1245691,
+              "maxPrice": 2250910,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "practical-bronze-car-b8127cc8b48c",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:50.460Z",
+              "updatedAt": "2026-06-08T15:43:50.460Z"
+            },
+            "highlight": {
+              "name": [
+                "Practical <mark>Bronze</mark> Car"
+              ]
+            },
+            "sort": [
+              1780933430460,
+              "019ea7e7-8b04-763e-ba65-b8127cc8b48c"
+            ]
+          }
+        ]
+      },
+      "aggregations": {
+        "categories": {
+          "doc_count_error_upper_bound": 0,
+          "sum_other_doc_count": 0,
+          "buckets": [
+            {
+              "key": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+              "doc_count": 1894
+            },
+            {
+              "key": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+              "doc_count": 1287
+            },
+            {
+              "key": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+              "doc_count": 960
+            },
+            {
+              "key": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+              "doc_count": 650
+            },
+            {
+              "key": "019ea7e7-71ac-707a-b357-70271552a14f",
+              "doc_count": 649
+            },
+            {
+              "key": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+              "doc_count": 625
+            },
+            {
+              "key": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "doc_count": 343
+            },
+            {
+              "key": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "doc_count": 339
+            },
+            {
+              "key": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+              "doc_count": 335
+            },
+            {
+              "key": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "doc_count": 330
+            },
+            {
+              "key": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+              "doc_count": 325
+            },
+            {
+              "key": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "doc_count": 325
+            },
+            {
+              "key": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "doc_count": 319
+            },
+            {
+              "key": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+              "doc_count": 309
+            },
+            {
+              "key": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "doc_count": 306
+            },
+            {
+              "key": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+              "doc_count": 306
+            },
+            {
+              "key": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "doc_count": 298
+            },
+            {
+              "key": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "doc_count": 295
+            }
+          ]
+        },
+        "price_ranges": {
+          "buckets": [
+            {
+              "key": "*-1000000.0",
+              "to": 1000000.0,
+              "doc_count": 3150
+            },
+            {
+              "key": "1000000.0-5000000.0",
+              "from": 1000000.0,
+              "to": 5000000.0,
+              "doc_count": 680
+            },
+            {
+              "key": "5000000.0-2.0E7",
+              "from": 5000000.0,
+              "to": 20000000.0,
+              "doc_count": 0
+            },
+            {
+              "key": "2.0E7-*",
+              "from": 20000000.0,
+              "doc_count": 0
+            }
+          ]
+        },
+        "ratings": {
+          "buckets": [
+            {
+              "key": "1.0-3.0",
+              "from": 1.0,
+              "to": 3.0,
+              "doc_count": 0
+            },
+            {
+              "key": "3.0-4.0",
+              "from": 3.0,
+              "to": 4.0,
+              "doc_count": 0
+            },
+            {
+              "key": "4.0-*",
+              "from": 4.0,
+              "doc_count": 0
+            }
+          ]
+        }
+      },
+      "suggest": {
+        "did_you_mean": [
+          {
+            "text": "bronze",
+            "offset": 0,
+            "length": 6,
+            "options": []
+          }
+        ]
+      }
+    }
+  }
+}

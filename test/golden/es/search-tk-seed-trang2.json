@@ -1,0 +1,352 @@
+{
+  "path": "/api/v1/search?q=seed&limit=2&cursor=WzM4LjE5MjI0LCI1YjFiMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAyMDkiXQ",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "function_score": {
+          "query": {
+            "bool": {
+              "must": [
+                {
+                  "multi_match": {
+                    "query": "seed",
+                    "fields": [
+                      "name^3",
+                      "description"
+                    ],
+                    "fuzziness": "AUTO",
+                    "operator": "and",
+                    "minimum_should_match": "75%"
+                  }
+                }
+              ],
+              "filter": [
+                {
+                  "term": {
+                    "isDeleted": false
+                  }
+                },
+                {
+                  "term": {
+                    "status": "ACTIVE"
+                  }
+                }
+              ]
+            }
+          },
+          "functions": [
+            {
+              "field_value_factor": {
+                "field": "soldCount",
+                "factor": 0.1,
+                "modifier": "log1p",
+                "missing": 0
+              }
+            },
+            {
+              "field_value_factor": {
+                "field": "avgRating",
+                "factor": 0.5,
+                "modifier": "none",
+                "missing": 3.5
+              }
+            },
+            {
+              "filter": {
+                "term": {
+                  "isFlashSale": true
+                }
+              },
+              "weight": 1.3
+            }
+          ],
+          "score_mode": "sum",
+          "boost_mode": "multiply"
+        }
+      },
+      "size": 2,
+      "track_total_hits": 1000,
+      "sort": [
+        {
+          "_score": "desc"
+        },
+        {
+          "productId": "asc"
+        }
+      ],
+      "aggs": {
+        "categories": {
+          "terms": {
+            "field": "categoryPath",
+            "size": 20
+          }
+        },
+        "price_ranges": {
+          "range": {
+            "field": "minPrice",
+            "ranges": [
+              {
+                "to": 1000000
+              },
+              {
+                "from": 1000000,
+                "to": 5000000
+              },
+              {
+                "from": 5000000,
+                "to": 20000000
+              },
+              {
+                "from": 20000000
+              }
+            ]
+          }
+        },
+        "ratings": {
+          "range": {
+            "field": "avgRating",
+            "ranges": [
+              {
+                "from": 4
+              },
+              {
+                "from": 3,
+                "to": 4
+              },
+              {
+                "from": 1,
+                "to": 3
+              }
+            ]
+          }
+        }
+      },
+      "highlight": {
+        "fields": {
+          "name": {}
+        },
+        "pre_tags": [
+          "<mark>"
+        ],
+        "post_tags": [
+          "</mark>"
+        ]
+      },
+      "suggest": {
+        "did_you_mean": {
+          "text": "seed",
+          "term": {
+            "field": "name",
+            "suggest_mode": "popular",
+            "max_edits": 2
+          }
+        }
+      },
+      "search_after": [
+        38.19224,
+        "5b1b0000-0000-7000-8000-000000000209"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 6,
+          "relation": "eq"
+        },
+        "max_score": null,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "5b1b0000-0000-7000-8000-000000000203",
+            "_score": 0.0,
+            "_source": {
+              "productId": "5b1b0000-0000-7000-8000-000000000203",
+              "shopId": "5b1b0000-0000-7000-8000-000000000104",
+              "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+              "categoryPath": [
+                "5b1b0000-0000-7000-8000-000000000401"
+              ],
+              "name": "Seed 1b sản phẩm không ảnh",
+              "description": "Sản phẩm seed lát 1b: không ảnh.",
+              "minPrice": 150000,
+              "maxPrice": 150000,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "",
+              "slug": "seed-1b-san-pham-khong-anh-000000000203",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                }
+              ],
+              "createdAt": "2026-09-19T09:00:00.203Z",
+              "updatedAt": "2026-09-19T09:00:00.203Z"
+            },
+            "highlight": {
+              "name": [
+                "<mark>Seed</mark> 1b sản phẩm không ảnh"
+              ]
+            },
+            "sort": [
+              0.0,
+              "5b1b0000-0000-7000-8000-000000000203"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "5b1b0000-0000-7000-8000-000000000204",
+            "_score": 0.0,
+            "_source": {
+              "productId": "5b1b0000-0000-7000-8000-000000000204",
+              "shopId": "5b1b0000-0000-7000-8000-000000000104",
+              "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+              "categoryPath": [
+                "5b1b0000-0000-7000-8000-000000000401"
+              ],
+              "name": "Seed 1b sản phẩm ảnh trùng thứ tự",
+              "description": "Sản phẩm seed lát 1b: hai ảnh trùng thứ tự sort.",
+              "minPrice": 0,
+              "maxPrice": 0,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/5b1b-2041/600/600",
+              "slug": "seed-1b-san-pham-anh-trung-thu-tu-000000000204",
+              "skuAttributes": [],
+              "createdAt": "2026-09-19T09:00:00.204Z",
+              "updatedAt": "2026-09-19T09:00:00.204Z"
+            },
+            "highlight": {
+              "name": [
+                "<mark>Seed</mark> 1b sản phẩm ảnh trùng thứ tự"
+              ]
+            },
+            "sort": [
+              0.0,
+              "5b1b0000-0000-7000-8000-000000000204"
+            ]
+          }
+        ]
+      },
+      "aggregations": {
+        "categories": {
+          "doc_count_error_upper_bound": 0,
+          "sum_other_doc_count": 0,
+          "buckets": [
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000401",
+              "doc_count": 4
+            },
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000403",
+              "doc_count": 1
+            },
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000404",
+              "doc_count": 1
+            },
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000405",
+              "doc_count": 1
+            },
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000406",
+              "doc_count": 1
+            }
+          ]
+        },
+        "price_ranges": {
+          "buckets": [
+            {
+              "key": "*-1000000.0",
+              "to": 1000000.0,
+              "doc_count": 6
+            },
+            {
+              "key": "1000000.0-5000000.0",
+              "from": 1000000.0,
+              "to": 5000000.0,
+              "doc_count": 0
+            },
+            {
+              "key": "5000000.0-2.0E7",
+              "from": 5000000.0,
+              "to": 20000000.0,
+              "doc_count": 0
+            },
+            {
+              "key": "2.0E7-*",
+              "from": 20000000.0,
+              "doc_count": 0
+            }
+          ]
+        },
+        "ratings": {
+          "buckets": [
+            {
+              "key": "1.0-3.0",
+              "from": 1.0,
+              "to": 3.0,
+              "doc_count": 0
+            },
+            {
+              "key": "3.0-4.0",
+              "from": 3.0,
+              "to": 4.0,
+              "doc_count": 1
+            },
+            {
+              "key": "4.0-*",
+              "from": 4.0,
+              "doc_count": 1
+            }
+          ]
+        }
+      },
+      "suggest": {
+        "did_you_mean": [
+          {
+            "text": "seed",
+            "offset": 0,
+            "length": 4,
+            "options": [
+              {
+                "text": "steel",
+                "score": 0.5,
+                "freq": 3332
+              },
+              {
+                "text": "sleek",
+                "score": 0.5,
+                "freq": 1858
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

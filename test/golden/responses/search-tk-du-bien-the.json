@@ -1,0 +1,121 @@
+{
+  "body": {
+    "data": {
+      "backend": "elasticsearch",
+      "degraded": false,
+      "didYouMean": "bike",
+      "facets": {
+        "categories": [
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000403",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000404",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000405",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000406",
+            "count": 1
+          }
+        ],
+        "priceRanges": [
+          {
+            "count": 1,
+            "to": 1000000
+          },
+          {
+            "count": 0,
+            "from": 1000000,
+            "to": 5000000
+          },
+          {
+            "count": 0,
+            "from": 5000000,
+            "to": 20000000
+          },
+          {
+            "count": 0,
+            "from": 20000000
+          }
+        ],
+        "ratings": [
+          {
+            "count": 0,
+            "from": 1
+          },
+          {
+            "count": 0,
+            "from": 3
+          },
+          {
+            "count": 1,
+            "from": 4
+          }
+        ]
+      },
+      "items": [
+        {
+          "avgRating": 4.5,
+          "isFlashSale": false,
+          "maxPrice": 250000,
+          "minPrice": 120000.5,
+          "name": "Seed 1b sản phẩm đủ biến thể",
+          "nameHighlight": "Seed 1b sản phẩm <mark>đủ</mark> <mark>biến</mark> <mark>thể</mark>",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "reviewCount": 2,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "slug": "seed-1b-san-pham-du-bien-the-000000000205",
+          "soldCount": 0,
+          "thumbnailUrl": ""
+        }
+      ],
+      "nextCursor": null,
+      "totalEstimate": 1
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "60",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-tk-du-bien-the",
+    "method": "GET",
+    "note": "q có dấu \"đủ biến thể\" (analysis-icu); didYouMean theo entry đầu có gợi ý.\n",
+    "path": "/api/v1/search?q=%C4%91%E1%BB%A7+bi%E1%BA%BFn+th%E1%BB%83"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

@@ -73,3 +73,23 @@ func (s *store) topPopular(ctx context.Context) ([]mucPopular, error) {
 	}
 	return ds, nil
 }
+
+// themSearchLog chạy InsertSearchLog (db/query/search/search_log.sql: cùng cột
+// với câu Prisma của SearchLogService.log) cho một dòng của /search. user_id và
+// session_id là NULL (NB-014). Hạn do bên gọi đặt: ghiSearchLog bọc cả việc
+// lấy kết nối (poolCoHan, tối đa pg.HanLayKetNoi) lẫn câu trong 5 s. Lỗi trả
+// nguyên, bên gọi nuốt như Nest.
+func (s *store) themSearchLog(ctx context.Context, d dongSearchLog) error {
+	db, nha, err := s.nguon.layKetNoi(ctx)
+	if err != nil {
+		return err
+	}
+	defer nha()
+	return searchdb.New(db).InsertSearchLog(ctx, searchdb.InsertSearchLogParams{
+		Query:       d.query,
+		FiltersHash: &d.filtersHash,
+		ResultCount: d.resultCount,
+		Source:      &d.source,
+		CreatedAt:   d.createdAt,
+	})
+}

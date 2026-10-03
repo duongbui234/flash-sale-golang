@@ -97,12 +97,17 @@ func TestKienTruc_RepoThat(t *testing.T) {
 	// internal/platform/pg/selftest.go, 1 ở internal/platform/pg/lock.go; Task 8
 	// thêm 1 ở internal/catalog/review/store_dynamic.go (s.db.Query) ⇒ 20; lát
 	// 1c.2 Task 3 thêm 1 ở internal/catalog/productview/store_dynamic.go
-	// (r.db.Query của Reader.FindAllCursor) ⇒ 21. Thấy ít hơn = loader hỏng,
-	// luật xanh vì mù. Con số chỉ được TĂNG khi thêm code.
+	// (r.db.Query của Reader.FindAllCursor) ⇒ 21; lát 1d.1 thêm 2 mà không
+	// nâng sàn (q.db.Query của ListPopularQueries do sqlc sinh, QueryRow kiểm
+	// TimeZone của selftest.go) ⇒ 23; lát 1d.2 Task 3 thêm 1 ở
+	// internal/search/store_dynamic.go (db.Query của storeFTS.timFTS) ⇒ 24;
+	// lát 1d.2 Task 4 thêm 1 (q.db.Exec của InsertSearchLog do sqlc sinh) ⇒
+	// 25. Thấy ít hơn = loader hỏng, luật xanh vì mù. Con số chỉ được TĂNG
+	// khi thêm code.
 	// Chỉ đếm LoaiSink: chỗ chữ SQL đi vào squirrel (LoaiSquirrel) và
 	// .Limit()/.Offset() (LoaiLimit) cũng nằm trong f.SQL, nhưng phần
 	// store_dynamic.go có chốt riêng theo từng file (kiemStoreDynamic).
-	const soSinkToiThieu = 21
+	const soSinkToiThieu = 25
 	soSink := 0
 	for _, f := range r.Files {
 		if !laFileXetSQL(f.Rel) {
@@ -151,8 +156,10 @@ func TestKienTruc_RepoThat(t *testing.T) {
 // internal/catalog/review/store_dynamic.go (1 sink DB, bảng
 // catalog.product_reviews mà module là chủ) ⇒ 2; lát 1c.2 Task 3 thêm
 // internal/catalog/productview/store_dynamic.go (1 sink DB, bảng
-// catalog.product_view mà module là chủ, CTE o) ⇒ 3. Con số chỉ được TĂNG.
-const soStoreDynamicToiThieu = 3
+// catalog.product_view mà module là chủ, CTE o) ⇒ 3; lát 1d.2 Task 3 thêm
+// internal/search/store_dynamic.go (1 sink DB, ĐỌC CHÉO catalog.product_view
+// với comment cross-read, S45) ⇒ 4. Con số chỉ được TĂNG.
+const soStoreDynamicToiThieu = 4
 
 // soKhoiTaoGenericToiThieu: sàn số lời khởi tạo generic (Info.Instances) mà
 // go/types phải thấy trong code production của repo thật (TestKienTruc_RepoThat).
@@ -165,9 +172,11 @@ const soKhoiTaoGenericToiThieu = 10
 // (S32, lát 1c.2) có 1: From(pg.IdentQuote(schemaReview, tenBangReview)) của
 // internal/catalog/review/store_dynamic.go; lát 1c.2 Task 3 thêm 4 ở
 // internal/catalog/productview/store_dynamic.go (From của cauPhang, From của
-// CTE trong cauCTE, From("o"), Join) ⇒ 5. 0 = bộ gom viTriBang mù, luật
-// không xét tên bảng trong From/Join của squirrel. Con số chỉ được TĂNG.
-const soViTriBangToiThieu = 5
+// CTE trong cauCTE, From("o"), Join) ⇒ 5; lát 1d.2 Task 3 thêm 1 ở
+// internal/search/store_dynamic.go (From của cauFTS) ⇒ 6. 0 = bộ gom
+// viTriBang mù, luật không xét tên bảng trong From/Join của squirrel. Con số
+// chỉ được TĂNG.
+const soViTriBangToiThieu = 6
 
 // kiemStoreDynamic: chốt không xanh rỗng cho phần store_dynamic.go của L6-sql
 // và so-huu-dong trên repo thật — đủ số file, và go/types thật sự thấy chữ

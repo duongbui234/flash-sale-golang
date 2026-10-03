@@ -1,0 +1,329 @@
+{
+  "path": "/api/v1/search?q=%C4%91%E1%BB%A7+bi%E1%BA%BFn+th%E1%BB%83",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "function_score": {
+          "query": {
+            "bool": {
+              "must": [
+                {
+                  "multi_match": {
+                    "query": "đủ biến thể",
+                    "fields": [
+                      "name^3",
+                      "description"
+                    ],
+                    "fuzziness": "AUTO",
+                    "operator": "and",
+                    "minimum_should_match": "75%"
+                  }
+                }
+              ],
+              "filter": [
+                {
+                  "term": {
+                    "isDeleted": false
+                  }
+                },
+                {
+                  "term": {
+                    "status": "ACTIVE"
+                  }
+                }
+              ]
+            }
+          },
+          "functions": [
+            {
+              "field_value_factor": {
+                "field": "soldCount",
+                "factor": 0.1,
+                "modifier": "log1p",
+                "missing": 0
+              }
+            },
+            {
+              "field_value_factor": {
+                "field": "avgRating",
+                "factor": 0.5,
+                "modifier": "none",
+                "missing": 3.5
+              }
+            },
+            {
+              "filter": {
+                "term": {
+                  "isFlashSale": true
+                }
+              },
+              "weight": 1.3
+            }
+          ],
+          "score_mode": "sum",
+          "boost_mode": "multiply"
+        }
+      },
+      "size": 24,
+      "track_total_hits": 1000,
+      "sort": [
+        {
+          "_score": "desc"
+        },
+        {
+          "productId": "asc"
+        }
+      ],
+      "aggs": {
+        "categories": {
+          "terms": {
+            "field": "categoryPath",
+            "size": 20
+          }
+        },
+        "price_ranges": {
+          "range": {
+            "field": "minPrice",
+            "ranges": [
+              {
+                "to": 1000000
+              },
+              {
+                "from": 1000000,
+                "to": 5000000
+              },
+              {
+                "from": 5000000,
+                "to": 20000000
+              },
+              {
+                "from": 20000000
+              }
+            ]
+          }
+        },
+        "ratings": {
+          "range": {
+            "field": "avgRating",
+            "ranges": [
+              {
+                "from": 4
+              },
+              {
+                "from": 3,
+                "to": 4
+              },
+              {
+                "from": 1,
+                "to": 3
+              }
+            ]
+          }
+        }
+      },
+      "highlight": {
+        "fields": {
+          "name": {}
+        },
+        "pre_tags": [
+          "<mark>"
+        ],
+        "post_tags": [
+          "</mark>"
+        ]
+      },
+      "suggest": {
+        "did_you_mean": {
+          "text": "đủ biến thể",
+          "term": {
+            "field": "name",
+            "suggest_mode": "popular",
+            "max_edits": 2
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 1,
+          "relation": "eq"
+        },
+        "max_score": null,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "5b1b0000-0000-7000-8000-000000000205",
+            "_score": 136.47484,
+            "_source": {
+              "productId": "5b1b0000-0000-7000-8000-000000000205",
+              "shopId": "5b1b0000-0000-7000-8000-000000000104",
+              "categoryId": "5b1b0000-0000-7000-8000-000000000406",
+              "categoryPath": [
+                "5b1b0000-0000-7000-8000-000000000403",
+                "5b1b0000-0000-7000-8000-000000000404",
+                "5b1b0000-0000-7000-8000-000000000405",
+                "5b1b0000-0000-7000-8000-000000000406"
+              ],
+              "name": "Seed 1b sản phẩm đủ biến thể",
+              "description": "",
+              "minPrice": 120000.5,
+              "maxPrice": 250000,
+              "avgRating": 4.5,
+              "reviewCount": 2,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "",
+              "slug": "seed-1b-san-pham-du-bien-the-000000000205",
+              "skuAttributes": [
+                {
+                  "key": "10000",
+                  "value": "x"
+                },
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "he_so",
+                  "value": "1.0"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                }
+              ],
+              "createdAt": "2026-09-19T09:00:00.205Z",
+              "updatedAt": "2026-09-19T09:00:00.205Z"
+            },
+            "highlight": {
+              "name": [
+                "Seed 1b sản phẩm <mark>đủ</mark> <mark>biến</mark> <mark>thể</mark>"
+              ]
+            },
+            "sort": [
+              136.47484,
+              "5b1b0000-0000-7000-8000-000000000205"
+            ]
+          }
+        ]
+      },
+      "aggregations": {
+        "categories": {
+          "doc_count_error_upper_bound": 0,
+          "sum_other_doc_count": 0,
+          "buckets": [
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000403",
+              "doc_count": 1
+            },
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000404",
+              "doc_count": 1
+            },
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000405",
+              "doc_count": 1
+            },
+            {
+              "key": "5b1b0000-0000-7000-8000-000000000406",
+              "doc_count": 1
+            }
+          ]
+        },
+        "price_ranges": {
+          "buckets": [
+            {
+              "key": "*-1000000.0",
+              "to": 1000000.0,
+              "doc_count": 1
+            },
+            {
+              "key": "1000000.0-5000000.0",
+              "from": 1000000.0,
+              "to": 5000000.0,
+              "doc_count": 0
+            },
+            {
+              "key": "5000000.0-2.0E7",
+              "from": 5000000.0,
+              "to": 20000000.0,
+              "doc_count": 0
+            },
+            {
+              "key": "2.0E7-*",
+              "from": 20000000.0,
+              "doc_count": 0
+            }
+          ]
+        },
+        "ratings": {
+          "buckets": [
+            {
+              "key": "1.0-3.0",
+              "from": 1.0,
+              "to": 3.0,
+              "doc_count": 0
+            },
+            {
+              "key": "3.0-4.0",
+              "from": 3.0,
+              "to": 4.0,
+              "doc_count": 0
+            },
+            {
+              "key": "4.0-*",
+              "from": 4.0,
+              "doc_count": 1
+            }
+          ]
+        }
+      },
+      "suggest": {
+        "did_you_mean": [
+          {
+            "text": "du",
+            "offset": 0,
+            "length": 2,
+            "options": []
+          },
+          {
+            "text": "bien",
+            "offset": 3,
+            "length": 4,
+            "options": [
+              {
+                "text": "bike",
+                "score": 0.5,
+                "freq": 2080
+              }
+            ]
+          },
+          {
+            "text": "the",
+            "offset": 8,
+            "length": 3,
+            "options": []
+          }
+        ]
+      }
+    }
+  }
+}

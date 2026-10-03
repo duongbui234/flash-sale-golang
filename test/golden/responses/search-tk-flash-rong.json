@@ -1,0 +1,493 @@
+{
+  "body": {
+    "data": {
+      "backend": "elasticsearch",
+      "degraded": false,
+      "didYouMean": null,
+      "facets": {
+        "categories": [
+          {
+            "categoryId": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+            "count": 1894
+          },
+          {
+            "categoryId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+            "count": 1287
+          },
+          {
+            "categoryId": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+            "count": 960
+          },
+          {
+            "categoryId": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+            "count": 650
+          },
+          {
+            "categoryId": "019ea7e7-71ac-707a-b357-70271552a14f",
+            "count": 649
+          },
+          {
+            "categoryId": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+            "count": 625
+          },
+          {
+            "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+            "count": 343
+          },
+          {
+            "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+            "count": 339
+          },
+          {
+            "categoryId": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+            "count": 335
+          },
+          {
+            "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+            "count": 330
+          },
+          {
+            "categoryId": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+            "count": 325
+          },
+          {
+            "categoryId": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+            "count": 325
+          },
+          {
+            "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+            "count": 319
+          },
+          {
+            "categoryId": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+            "count": 309
+          },
+          {
+            "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+            "count": 306
+          },
+          {
+            "categoryId": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+            "count": 306
+          },
+          {
+            "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+            "count": 298
+          },
+          {
+            "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+            "count": 295
+          }
+        ],
+        "priceRanges": [
+          {
+            "count": 3150,
+            "to": 1000000
+          },
+          {
+            "count": 680,
+            "from": 1000000,
+            "to": 5000000
+          },
+          {
+            "count": 0,
+            "from": 5000000,
+            "to": 20000000
+          },
+          {
+            "count": 0,
+            "from": 20000000
+          }
+        ],
+        "ratings": [
+          {
+            "count": 0,
+            "from": 1
+          },
+          {
+            "count": 0,
+            "from": 3
+          },
+          {
+            "count": 0,
+            "from": 4
+          }
+        ]
+      },
+      "items": [
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3794545,
+          "minPrice": 78885,
+          "name": "Handmade Bronze Pants",
+          "nameHighlight": "Handmade <mark>Bronze</mark> Pants",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9e-70ec-8437-bd12bf2da26f",
+          "slug": "handmade-bronze-pants-600cdf4d7387",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4194044,
+          "minPrice": 278545,
+          "name": "Luxurious Bronze Chair",
+          "nameHighlight": "Luxurious <mark>Bronze</mark> Chair",
+          "productId": "019ea7e7-7370-722a-945f-ccf7dfb9d038",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea3-75ca-9906-472a00acbfd1",
+          "slug": "luxurious-bronze-chair-ccf7dfb9d038",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4114218,
+          "minPrice": 210289,
+          "name": "Generic Concrete Bike",
+          "productId": "019ea7e7-7370-722a-945f-e4488fbacb09",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea9-7726-a826-8dd5d91591df",
+          "slug": "generic-concrete-bike-e4488fbacb09",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3892006,
+          "minPrice": 803236,
+          "name": "Fantastic Concrete Car",
+          "productId": "019ea7e7-7370-722a-9460-2cf543b19782",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9c-70aa-9544-e1ec9e033235",
+          "slug": "fantastic-concrete-car-2cf543b19782",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4775730,
+          "minPrice": 69179,
+          "name": "Unbranded Bronze Pizza",
+          "nameHighlight": "Unbranded <mark>Bronze</mark> Pizza",
+          "productId": "019ea7e7-7371-7540-a7b0-9250e6bc9686",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e99-7260-b24d-2d3f7b08323a",
+          "slug": "unbranded-bronze-pizza-9250e6bc9686",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4401115,
+          "minPrice": 938208,
+          "name": "Recycled Bronze Soap",
+          "nameHighlight": "Recycled <mark>Bronze</mark> Soap",
+          "productId": "019ea7e7-7371-7540-a7b0-bf2523f27572",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea7-75aa-b557-edd816e4c1c2",
+          "slug": "recycled-bronze-soap-bf2523f27572",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3459684,
+          "minPrice": 236275,
+          "name": "Luxurious Bronze Shirt",
+          "nameHighlight": "Luxurious <mark>Bronze</mark> Shirt",
+          "productId": "019ea7e7-7372-758d-9e3e-55f04a62fdc6",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9e-70ec-8438-818cc5644f3c",
+          "slug": "luxurious-bronze-shirt-55f04a62fdc6",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3380182,
+          "minPrice": 462370,
+          "name": "Luxurious Bronze Bike",
+          "nameHighlight": "Luxurious <mark>Bronze</mark> Bike",
+          "productId": "019ea7e7-7373-734c-9f28-1110a61f61b0",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea7-75aa-b557-662d30a17cec",
+          "slug": "luxurious-bronze-bike-1110a61f61b0",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4917755,
+          "minPrice": 286424,
+          "name": "Fresh Bronze Towels",
+          "nameHighlight": "Fresh <mark>Bronze</mark> Towels",
+          "productId": "019ea7e7-7373-734c-9f28-2f5204728c09",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea6-769f-943b-b931c8a29280",
+          "slug": "fresh-bronze-towels-2f5204728c09",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4304002,
+          "minPrice": 867328,
+          "name": "Modern Marble Chicken",
+          "productId": "019ea7e7-7373-734c-9f28-3fc7644aad8e",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9a-7692-8411-9ee983f0fc9a",
+          "slug": "modern-marble-chicken-3fc7644aad8e",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3388489,
+          "minPrice": 116770,
+          "name": "Handmade Bronze Towels",
+          "nameHighlight": "Handmade <mark>Bronze</mark> Towels",
+          "productId": "019ea7e7-7373-734c-9f28-4fc74cd2849b",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea8-7199-869c-7720e15ea77f",
+          "slug": "handmade-bronze-towels-4fc74cd2849b",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3489974,
+          "minPrice": 1178383,
+          "name": "Sleek Wooden Bacon",
+          "productId": "019ea7e7-7373-734c-9f28-54e72459297f",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea5-75ad-80cf-608406fe34ec",
+          "slug": "sleek-wooden-bacon-54e72459297f",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4524032,
+          "minPrice": 663311,
+          "name": "Fresh Bronze Bike",
+          "nameHighlight": "Fresh <mark>Bronze</mark> Bike",
+          "productId": "019ea7e7-7374-755f-8021-335d64f1026c",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9e-70ec-8439-32be3a763e8d",
+          "slug": "fresh-bronze-bike-335d64f1026c",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3436785,
+          "minPrice": 268270,
+          "name": "Fresh Bronze Bacon",
+          "nameHighlight": "Fresh <mark>Bronze</mark> Bacon",
+          "productId": "019ea7e7-7374-755f-8021-621fa2895675",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9f-700e-a06e-87b8c1758cfa",
+          "slug": "fresh-bronze-bacon-621fa2895675",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4846918,
+          "minPrice": 102286,
+          "name": "Frozen Bronze Shirt",
+          "nameHighlight": "Frozen <mark>Bronze</mark> Shirt",
+          "productId": "019ea7e7-7375-7118-ac5f-5af9940e351f",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea0-7009-81c7-b12e5735c3ee",
+          "slug": "frozen-bronze-shirt-5af9940e351f",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4664374,
+          "minPrice": 1058167,
+          "name": "Unbranded Cotton Bacon",
+          "productId": "019ea7e7-7375-7118-ac5f-7d513c09c5c1",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea2-77c8-9c4a-381445bb4955",
+          "slug": "unbranded-cotton-bacon-7d513c09c5c1",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4852090,
+          "minPrice": 382010,
+          "name": "Generic Bronze Salad",
+          "nameHighlight": "Generic <mark>Bronze</mark> Salad",
+          "productId": "019ea7e7-7376-733e-a370-4a1252b6b7fa",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9f-700e-a06e-bfa907dc4a9b",
+          "slug": "generic-bronze-salad-4a1252b6b7fa",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3913874,
+          "minPrice": 570148,
+          "name": "Elegant Bronze Tuna",
+          "nameHighlight": "Elegant <mark>Bronze</mark> Tuna",
+          "productId": "019ea7e7-7376-733e-a370-6f5301dc5197",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9b-7341-b1c8-9023632df9d1",
+          "slug": "elegant-bronze-tuna-6f5301dc5197",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4445619,
+          "minPrice": 851867,
+          "name": "Rustic Bronze Computer",
+          "nameHighlight": "Rustic <mark>Bronze</mark> Computer",
+          "productId": "019ea7e7-7376-733e-a370-c50598e54b60",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea8-7199-869b-16c87e1d1db3",
+          "slug": "rustic-bronze-computer-c50598e54b60",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4427734,
+          "minPrice": 1030431,
+          "name": "Gorgeous Bronze Shirt",
+          "nameHighlight": "Gorgeous <mark>Bronze</mark> Shirt",
+          "productId": "019ea7e7-7377-71b8-9599-f8194d024952",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9f-700e-a06e-038c29a8443d",
+          "slug": "gorgeous-bronze-shirt-f8194d024952",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3495425,
+          "minPrice": 256854,
+          "name": "Soft Plastic Car",
+          "productId": "019ea7e7-7377-71b8-959a-0027cf98f8ec",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9e-70ec-8438-84da0fb7d99e",
+          "slug": "soft-plastic-car-0027cf98f8ec",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4417242,
+          "minPrice": 249514,
+          "name": "Generic Bronze Hat",
+          "nameHighlight": "Generic <mark>Bronze</mark> Hat",
+          "productId": "019ea7e7-7377-71b8-959a-14fc0cba331c",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea0-7009-81c8-e839e0bfb32f",
+          "slug": "generic-bronze-hat-14fc0cba331c",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4915139,
+          "minPrice": 226900,
+          "name": "Refined Bronze Chair",
+          "nameHighlight": "Refined <mark>Bronze</mark> Chair",
+          "productId": "019ea7e7-7377-71b8-959a-2fbc5b312e72",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9d-7079-8f4a-e9ca1618ac01",
+          "slug": "refined-bronze-chair-2fbc5b312e72",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4765556,
+          "minPrice": 1364688,
+          "name": "Licensed Bronze Pizza",
+          "nameHighlight": "Licensed <mark>Bronze</mark> Pizza",
+          "productId": "019ea7e7-7378-70d7-8efa-c1a03409fee3",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e98-7517-ae9f-062a548b533f",
+          "slug": "licensed-bronze-pizza-c1a03409fee3",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        }
+      ],
+      "nextCursor": "WzAsIjAxOWVhN2U3LTczNzgtNzBkNy04ZWZhLWMxYTAzNDA5ZmVlMyJd",
+      "totalEstimate": 1000
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "60",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-tk-flash-rong",
+    "method": "GET",
+    "note": "isFlashSale= ⇒ Boolean('') ⇒ filter isFlashSale: false.\n",
+    "path": "/api/v1/search?q=bronze&isFlashSale="
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

@@ -16,7 +16,13 @@ import (
 
 // mountSearch gắn module search vào r (đã ở dưới /api/v1). g là bộ guard dùng
 // chung do buildMux dựng một lần (guards(d)); route search bọc
-// g.PublicTB(tên) trong Mount.
+// g.PublicTB(tên) trong Mount. Bộ ghi search_log của module (spec SP1 §13.B)
+// được chờ ở pha 2 của lifecycle qua d.ChoPha2, trước khi pool Postgres đóng
+// ở pha 3.
 func mountSearch(r chi.Router, d routerDeps, g guard.Set) {
-	search.New(search.Deps{Pool: d.Pool, Redis: d.Redis, ES: d.ES, Guards: g, Log: d.Logger}).Mount(r)
+	m := search.New(search.Deps{Pool: d.Pool, Redis: d.Redis, ES: d.ES, Guards: g, Log: d.Logger})
+	m.Mount(r)
+	if d.ChoPha2 != nil {
+		d.ChoPha2("drain-search-log", m.ChoGhiLog)
+	}
 }

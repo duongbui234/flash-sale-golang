@@ -1,0 +1,1795 @@
+{
+  "path": "/api/v1/search?q=%20%20soap%20%20",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "function_score": {
+          "query": {
+            "bool": {
+              "must": [
+                {
+                  "multi_match": {
+                    "query": "  soap  ",
+                    "fields": [
+                      "name^3",
+                      "description"
+                    ],
+                    "fuzziness": "AUTO",
+                    "operator": "and",
+                    "minimum_should_match": "75%"
+                  }
+                }
+              ],
+              "filter": [
+                {
+                  "term": {
+                    "isDeleted": false
+                  }
+                },
+                {
+                  "term": {
+                    "status": "ACTIVE"
+                  }
+                }
+              ]
+            }
+          },
+          "functions": [
+            {
+              "field_value_factor": {
+                "field": "soldCount",
+                "factor": 0.1,
+                "modifier": "log1p",
+                "missing": 0
+              }
+            },
+            {
+              "field_value_factor": {
+                "field": "avgRating",
+                "factor": 0.5,
+                "modifier": "none",
+                "missing": 3.5
+              }
+            },
+            {
+              "filter": {
+                "term": {
+                  "isFlashSale": true
+                }
+              },
+              "weight": 1.3
+            }
+          ],
+          "score_mode": "sum",
+          "boost_mode": "multiply"
+        }
+      },
+      "size": 24,
+      "track_total_hits": 1000,
+      "sort": [
+        {
+          "_score": "desc"
+        },
+        {
+          "productId": "asc"
+        }
+      ],
+      "aggs": {
+        "categories": {
+          "terms": {
+            "field": "categoryPath",
+            "size": 20
+          }
+        },
+        "price_ranges": {
+          "range": {
+            "field": "minPrice",
+            "ranges": [
+              {
+                "to": 1000000
+              },
+              {
+                "from": 1000000,
+                "to": 5000000
+              },
+              {
+                "from": 5000000,
+                "to": 20000000
+              },
+              {
+                "from": 20000000
+              }
+            ]
+          }
+        },
+        "ratings": {
+          "range": {
+            "field": "avgRating",
+            "ranges": [
+              {
+                "from": 4
+              },
+              {
+                "from": 3,
+                "to": 4
+              },
+              {
+                "from": 1,
+                "to": 3
+              }
+            ]
+          }
+        }
+      },
+      "highlight": {
+        "fields": {
+          "name": {}
+        },
+        "pre_tags": [
+          "<mark>"
+        ],
+        "post_tags": [
+          "</mark>"
+        ]
+      },
+      "suggest": {
+        "did_you_mean": {
+          "text": "  soap  ",
+          "term": {
+            "field": "name",
+            "suggest_mode": "popular",
+            "max_edits": 2
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 1000,
+          "relation": "gte"
+        },
+        "max_score": null,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-736e-7448-b19d-e860098653e0",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-736e-7448-b19d-e860098653e0",
+              "shopId": "019ea7e7-6e9c-70aa-9545-923894227fbb",
+              "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7180-7782-af16-cd81c607983d"
+              ],
+              "name": "Recycled Wooden Soap",
+              "description": "Our crunchy-inspired Pants brings a taste of luxury to your thrifty lifestyle",
+              "minPrice": 1054390,
+              "maxPrice": 4284293,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "recycled-wooden-soap-e860098653e0",
+              "skuAttributes": [
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Recycled Wooden <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-736e-7448-b19d-e860098653e0"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-736e-7448-b19d-ff928cc64074",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-736e-7448-b19d-ff928cc64074",
+              "shopId": "019ea7e7-6ea7-75aa-b557-6ec2c3b76363",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Elegant Metal Soap",
+              "description": "Introducing the Trinidad và Tobago-inspired Towels, blending troubled style with local craftsmanship",
+              "minPrice": 893389,
+              "maxPrice": 4020011,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-metal-soap-ff928cc64074",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Elegant Metal <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-736e-7448-b19d-ff928cc64074"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-736f-7783-bee4-3a88a9853063",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-736f-7783-bee4-3a88a9853063",
+              "shopId": "019ea7e7-6e9a-7692-8411-8bba096c4ed9",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Licensed Ceramic Soap",
+              "description": "Our tender-inspired Sausages brings a taste of luxury to your responsible lifestyle",
+              "minPrice": 393758,
+              "maxPrice": 3872408,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "licensed-ceramic-soap-3a88a9853063",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Licensed Ceramic <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-736f-7783-bee4-3a88a9853063"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-736f-7783-bee4-635fef160191",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-736f-7783-bee4-635fef160191",
+              "shopId": "019ea7e7-6ea6-769f-943c-9de7fbc68419",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Electronic Metal Computer",
+              "description": "Ergonomic Soap made with Aluminum for all-day tedious support",
+              "minPrice": 875922,
+              "maxPrice": 4744995,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "electronic-metal-computer-635fef160191",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-736f-7783-bee4-635fef160191"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7370-722a-945f-caa81f64365f",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7370-722a-945f-caa81f64365f",
+              "shopId": "019ea7e7-6e99-7260-b24d-686f3ddb7023",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Rustic Bamboo Soap",
+              "description": "The Stand-alone well-modulated methodology Shirt offers reliable performance and emotional design",
+              "minPrice": 802952,
+              "maxPrice": 3837336,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "rustic-bamboo-soap-caa81f64365f",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Rustic Bamboo <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7370-722a-945f-caa81f64365f"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7370-722a-945f-d889ebe40d30",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7370-722a-945f-d889ebe40d30",
+              "shopId": "019ea7e7-6e99-7260-b24d-acf9e9db210a",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Modern Silk Soap",
+              "description": "Introducing the Andorra-inspired Keyboard, blending sweet style with local craftsmanship",
+              "minPrice": 346961,
+              "maxPrice": 4375082,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "modern-silk-soap-d889ebe40d30",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Modern Silk <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7370-722a-945f-d889ebe40d30"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7370-722a-945f-f34f04ba2298",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7370-722a-945f-f34f04ba2298",
+              "shopId": "019ea7e7-6ea5-75ad-80cd-e2e844973742",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Elegant Cotton Soap",
+              "description": "The blue Chips combines Panama aesthetics with Sodium-based durability",
+              "minPrice": 457245,
+              "maxPrice": 3582521,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "elegant-cotton-soap-f34f04ba2298",
+              "skuAttributes": [
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Elegant Cotton <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7370-722a-945f-f34f04ba2298"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7370-722a-9460-006ca1151c09",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7370-722a-9460-006ca1151c09",
+              "shopId": "019ea7e7-6ea7-75aa-b556-fefedcc6dc7f",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Incredible Silk Soap",
+              "description": "Innovative Soap featuring bouncy technology and Silk construction",
+              "minPrice": 155050,
+              "maxPrice": 4006227,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "incredible-silk-soap-006ca1151c09",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Incredible Silk <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7370-722a-9460-006ca1151c09"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-8a6d248daac7",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-8a6d248daac7",
+              "shopId": "019ea7e7-6ea8-7199-869c-d5ca2ccf02da",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Electronic Ceramic Soap",
+              "description": "Savor the tender essence in our Fish, designed for reflecting culinary adventures",
+              "minPrice": 547638,
+              "maxPrice": 3862320,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "electronic-ceramic-soap-8a6d248daac7",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Electronic Ceramic <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-8a6d248daac7"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-a8eb7af4f9db",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-a8eb7af4f9db",
+              "shopId": "019ea7e7-6ea8-7199-869b-d0ad60352b54",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Fantastic Ceramic Cheese",
+              "description": "The Quang Huy Soap is the latest in a series of mediocre products from Cửa hàng Đặng",
+              "minPrice": 131732,
+              "maxPrice": 4783679,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "fantastic-ceramic-cheese-a8eb7af4f9db",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-a8eb7af4f9db"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-bf2523f27572",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-bf2523f27572",
+              "shopId": "019ea7e7-6ea7-75aa-b557-edd816e4c1c2",
+              "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7180-7782-af16-cd81c607983d"
+              ],
+              "name": "Recycled Bronze Soap",
+              "description": "Discover the sick new Hat with an exciting mix of Ceramic ingredients",
+              "minPrice": 938208,
+              "maxPrice": 4401115,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "recycled-bronze-soap-bf2523f27572",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Recycled Bronze <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-bf2523f27572"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-c4ef9ee864eb",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-c4ef9ee864eb",
+              "shopId": "019ea7e7-6e9f-700e-a06e-5a57a7418e6d",
+              "categoryId": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "019ea7e7-71a1-7545-92ab-8f0b973a08c5"
+              ],
+              "name": "Handcrafted Gold Cheese",
+              "description": "Discover the butterfly-like agility of our Soap, perfect for scaly users",
+              "minPrice": 994053,
+              "maxPrice": 4936280,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handcrafted-gold-cheese-c4ef9ee864eb",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-c4ef9ee864eb"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-cd8fe28a165a",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-cd8fe28a165a",
+              "shopId": "019ea7e7-6e9c-70aa-9544-8d56e29a87e4",
+              "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-718d-72ed-a1ec-4eee8ddda68a"
+              ],
+              "name": "Fresh Rubber Car",
+              "description": "Introducing the Thụy Điển-inspired Soap, blending unknown style with local craftsmanship",
+              "minPrice": 776943,
+              "maxPrice": 4881877,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "fresh-rubber-car-cd8fe28a165a",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-cd8fe28a165a"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-fa6b1bf6506c",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-fa6b1bf6506c",
+              "shopId": "019ea7e7-6ea8-7199-869c-0d6d548d1c16",
+              "categoryId": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4"
+              ],
+              "name": "Recycled Wooden Bike",
+              "description": "Savor the crunchy essence in our Soap, designed for critical culinary adventures",
+              "minPrice": 952346,
+              "maxPrice": 4050135,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "recycled-wooden-bike-fa6b1bf6506c",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-fa6b1bf6506c"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7372-758d-9e3e-4c542de37538",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7372-758d-9e3e-4c542de37538",
+              "shopId": "019ea7e7-6ea1-7389-a955-79aa9c459a60",
+              "categoryId": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "019ea7e7-71a1-7545-92ab-8f0b973a08c5"
+              ],
+              "name": "Tasty Cotton Soap",
+              "description": "Innovative Soap featuring weary technology and Aluminum construction",
+              "minPrice": 1317834,
+              "maxPrice": 4511639,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "tasty-cotton-soap-4c542de37538",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Tasty Cotton <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7372-758d-9e3e-4c542de37538"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7372-758d-9e3e-72c9adf57d11",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7372-758d-9e3e-72c9adf57d11",
+              "shopId": "019ea7e7-6ea9-7726-a826-ab0a9d9894fb",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Incredible Plastic Soap",
+              "description": "New Shirt model with 39 GB RAM, 703 GB storage, and lighthearted features",
+              "minPrice": 1507236,
+              "maxPrice": 4698443,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "incredible-plastic-soap-72c9adf57d11",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Incredible Plastic <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7372-758d-9e3e-72c9adf57d11"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7372-758d-9e3e-aed7e683bfdf",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7372-758d-9e3e-aed7e683bfdf",
+              "shopId": "019ea7e7-6e9a-7692-8410-c0ebf6c1ccde",
+              "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-718d-72ed-a1ec-4eee8ddda68a"
+              ],
+              "name": "Modern Plastic Shoes",
+              "description": "The orchid Soap combines Thụy Sĩ aesthetics with Californium-based durability",
+              "minPrice": 731962,
+              "maxPrice": 3426650,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "modern-plastic-shoes-aed7e683bfdf",
+              "skuAttributes": [
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7372-758d-9e3e-aed7e683bfdf"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-19edf8931c56",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-19edf8931c56",
+              "shopId": "019ea7e7-6ea6-769f-943b-3e662b7d2f89",
+              "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-718d-72ed-a1ec-4eee8ddda68a"
+              ],
+              "name": "Generic Aluminum Shirt",
+              "description": "Stylish Soap designed to make you stand out with rural looks",
+              "minPrice": 321745,
+              "maxPrice": 4962038,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "generic-aluminum-shirt-19edf8931c56",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-19edf8931c56"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-21d36a9b4846",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-21d36a9b4846",
+              "shopId": "019ea7e7-6ea5-75ad-80cf-af35d1a89354",
+              "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a8-7181-bf7b-4e273f5e3622"
+              ],
+              "name": "Oriental Aluminum Cheese",
+              "description": "Experience the red brilliance of our Soap, perfect for shameful environments",
+              "minPrice": 654173,
+              "maxPrice": 3700915,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "oriental-aluminum-cheese-21d36a9b4846",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-21d36a9b4846"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-53a94b05c676",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-53a94b05c676",
+              "shopId": "019ea7e7-6ea5-75ad-80cd-e2e844973742",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Oriental Gold Chips",
+              "description": "Professional-grade Soap perfect for steel training and recreational use",
+              "minPrice": 185605,
+              "maxPrice": 3592042,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "oriental-gold-chips-53a94b05c676",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-53a94b05c676"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-639cebf5079d",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-639cebf5079d",
+              "shopId": "019ea7e7-6e98-7517-ae9e-3ca74d1cc556",
+              "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-718d-72ed-a1ec-4eee8ddda68a"
+              ],
+              "name": "Bespoke Metal Table",
+              "description": "The sleek and smooth Soap comes with silver LED lighting for smart functionality",
+              "minPrice": 336579,
+              "maxPrice": 2401911,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "bespoke-metal-table-639cebf5079d",
+              "skuAttributes": [
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-639cebf5079d"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-82dba2626047",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-82dba2626047",
+              "shopId": "019ea7e7-6e97-750d-a692-d4a114f28d29",
+              "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b"
+              ],
+              "name": "Handmade Cotton Soap",
+              "description": "The Sustainable regional moratorium Shirt offers reliable performance and strong design",
+              "minPrice": 759307,
+              "maxPrice": 4688584,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handmade-cotton-soap-82dba2626047",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Handmade Cotton <mark>Soap</mark>"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-82dba2626047"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7373-734c-9f28-8526c92115cc",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7373-734c-9f28-8526c92115cc",
+              "shopId": "019ea7e7-6ea8-7199-869c-acc06af7c918",
+              "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71af-71bb-a8e5-f8c40d53abc0"
+              ],
+              "name": "Small Cotton Pizza",
+              "description": "The orange Soap combines Brasil aesthetics with Gold-based durability",
+              "minPrice": 302096,
+              "maxPrice": 3944267,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "small-cotton-pizza-8526c92115cc",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7373-734c-9f28-8526c92115cc"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7375-7118-ac5f-84de1bafcd1d",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7375-7118-ac5f-84de1bafcd1d",
+              "shopId": "019ea7e7-6ea6-769f-943a-e49daa5b7904",
+              "categoryId": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+                "019ea7e7-71a1-7545-92ab-8f0b973a08c5"
+              ],
+              "name": "Sleek Steel Chair",
+              "description": "Stylish Soap designed to make you stand out with massive looks",
+              "minPrice": 87787,
+              "maxPrice": 4646554,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "sleek-steel-chair-84de1bafcd1d",
+              "skuAttributes": [
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7375-7118-ac5f-84de1bafcd1d"
+            ]
+          }
+        ]
+      },
+      "aggregations": {
+        "categories": {
+          "doc_count_error_upper_bound": 0,
+          "sum_other_doc_count": 0,
+          "buckets": [
+            {
+              "key": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+              "doc_count": 2010
+            },
+            {
+              "key": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+              "doc_count": 1370
+            },
+            {
+              "key": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+              "doc_count": 1038
+            },
+            {
+              "key": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+              "doc_count": 675
+            },
+            {
+              "key": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+              "doc_count": 669
+            },
+            {
+              "key": "019ea7e7-71ac-707a-b357-70271552a14f",
+              "doc_count": 634
+            },
+            {
+              "key": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "doc_count": 359
+            },
+            {
+              "key": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "doc_count": 354
+            },
+            {
+              "key": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+              "doc_count": 346
+            },
+            {
+              "key": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+              "doc_count": 344
+            },
+            {
+              "key": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "doc_count": 340
+            },
+            {
+              "key": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "doc_count": 338
+            },
+            {
+              "key": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "doc_count": 336
+            },
+            {
+              "key": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "doc_count": 331
+            },
+            {
+              "key": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "doc_count": 329
+            },
+            {
+              "key": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+              "doc_count": 318
+            },
+            {
+              "key": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "doc_count": 316
+            },
+            {
+              "key": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+              "doc_count": 303
+            }
+          ]
+        },
+        "price_ranges": {
+          "buckets": [
+            {
+              "key": "*-1000000.0",
+              "to": 1000000.0,
+              "doc_count": 3352
+            },
+            {
+              "key": "1000000.0-5000000.0",
+              "from": 1000000.0,
+              "to": 5000000.0,
+              "doc_count": 662
+            },
+            {
+              "key": "5000000.0-2.0E7",
+              "from": 5000000.0,
+              "to": 20000000.0,
+              "doc_count": 0
+            },
+            {
+              "key": "2.0E7-*",
+              "from": 20000000.0,
+              "doc_count": 0
+            }
+          ]
+        },
+        "ratings": {
+          "buckets": [
+            {
+              "key": "1.0-3.0",
+              "from": 1.0,
+              "to": 3.0,
+              "doc_count": 0
+            },
+            {
+              "key": "3.0-4.0",
+              "from": 3.0,
+              "to": 4.0,
+              "doc_count": 0
+            },
+            {
+              "key": "4.0-*",
+              "from": 4.0,
+              "doc_count": 0
+            }
+          ]
+        }
+      },
+      "suggest": {
+        "did_you_mean": [
+          {
+            "text": "soap",
+            "offset": 2,
+            "length": 4,
+            "options": []
+          }
+        ]
+      }
+    }
+  }
+}
