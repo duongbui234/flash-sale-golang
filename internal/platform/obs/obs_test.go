@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
@@ -239,34 +238,4 @@ func TestMiddleware_HijackXuyenQuaHaiWrapperLongNhau(t *testing.T) {
 	if !fw.hijacked {
 		t.Error("Hijack() không tới được recorder thật qua 2 lớp wrapper lồng nhau")
 	}
-}
-
-// DangKy: lần đầu đăng ký và trả chính collector; lần sau với collector cùng
-// mô tả (router dựng hai lần trên một Obs) trả collector ĐÃ CÓ, nên số đếm
-// không tách làm hai; trùng tên mà khác nhãn là lỗi lập trình ⇒ panic.
-func TestDangKy_DungLaiCollectorDaCo(t *testing.T) {
-	o := New()
-	moi := func() *prometheus.CounterVec {
-		return prometheus.NewCounterVec(prometheus.CounterOpts{Name: "thu_dem_total", Help: "đếm thử"}, []string{"k"})
-	}
-	a := DangKy(o.Registry(), moi())
-	b := DangKy(o.Registry(), moi())
-	if a != b {
-		t.Fatal("lần đăng ký thứ hai không trả collector đã có")
-	}
-	a.WithLabelValues("x").Inc()
-	b.WithLabelValues("x").Inc()
-
-	rec := httptest.NewRecorder()
-	o.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
-	if !strings.Contains(rec.Body.String(), "\nthu_dem_total{k=\"x\"} 2\n") {
-		t.Errorf("/metrics thiếu thu_dem_total{k=\"x\"} 2:\n%s", rec.Body.String())
-	}
-
-	defer func() {
-		if recover() == nil {
-			t.Error("trùng tên khác nhãn: muốn panic")
-		}
-	}()
-	DangKy(o.Registry(), prometheus.NewCounterVec(prometheus.CounterOpts{Name: "thu_dem_total", Help: "đếm thử"}, []string{"khac"}))
 }

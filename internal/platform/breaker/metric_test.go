@@ -195,17 +195,20 @@ func TestMetric_CbStateVaTransitions(t *testing.T) {
 	})
 }
 
-// Breaker không có Metric (nil) vẫn chạy như cũ; hai breaker dựng trên cùng
-// registry (router dựng hai lần trên một Obs) dùng chung các chuỗi.
+// Breaker không có Metric (nil) vẫn chạy như cũ. Đăng ký cb_* hai lần vào
+// cùng registry là lỗi lập trình (hai breaker cùng ghi một chuỗi cb_state)
+// ⇒ panic như MustRegister.
 func TestMetric_NilVaDangKyHaiLan(t *testing.T) {
 	b := New(CauHinhESSearch(), nil, nil)
 	if err := b.Do(context.Background(), thanhCong); err != nil {
 		t.Fatalf("breaker không metric: %v", err)
 	}
 	reg := prometheus.NewRegistry()
-	b1 := New(CauHinhESSearch(), nil, DangKyMetric(reg))
-	b2 := New(CauHinhESSearch(), nil, DangKyMetric(reg))
-	_ = b1.Do(context.Background(), thanhCong)
-	_ = b2.Do(context.Background(), thanhCong)
-	soDongMetric(t, reg, "cb_calls_total", `cb_calls_total{name="es-search",outcome="success"} 2`)
+	_ = DangKyMetric(reg)
+	defer func() {
+		if recover() == nil {
+			t.Error("DangKyMetric lần hai trên cùng registry: muốn panic")
+		}
+	}()
+	_ = DangKyMetric(reg)
 }
