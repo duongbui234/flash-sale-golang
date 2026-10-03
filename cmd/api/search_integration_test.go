@@ -46,6 +46,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
@@ -151,6 +152,7 @@ type moiTruongTimKiem struct {
 	srv  *httptest.Server
 	ip   string
 	cho  []func(context.Context) error // việc pha 2 mà mountSearch đăng ký
+	obs  *obs.Obs                      // registry của router: /api/v1/metrics
 }
 
 // moTimKiem dựng môi trường. vcr nil ⇒ ES trỏ cổng chết (diaChiESChet).
@@ -169,7 +171,7 @@ func moTimKiem(t *testing.T, vcr *golden.VCR) *moiTruongTimKiem {
 	chenProductViewThu(t, db.Conn)
 	rdb := redisGoldenSearch(t, d.Cfg)
 	datRedisGoldenSearch(t, rdb, golden.Request{ID: "search-integration", Method: http.MethodGet, Path: "/api/v1/search"})
-	m := &moiTruongTimKiem{rdb: rdb, pool: pool, lenh: &lenhRedis{}}
+	m := &moiTruongTimKiem{rdb: rdb, pool: pool, lenh: &lenhRedis{}, obs: d.Obs}
 	rdb.AddHook(m.lenh)
 	d.Redis, d.Pool = rdb, pool
 	url := diaChiESChet
@@ -472,4 +474,96 @@ func TestTimKiem_RouterThat_QuaChuanBiGoldenSearch(t *testing.T) {
 	if !strings.Contains(logBuf.String(), "Failed to write search_log: ") || !strings.Contains(logBuf.String(), "25006") {
 		t.Errorf("thiếu warn INSERT bị từ chối (25006):\n%s", logBuf.String())
 	}
+}
+
+// soMetric so các dòng mẫu của metric ten trong /api/v1/metrics của router
+// (handler của obs, như Prometheus scrape; đọc thẳng handler để không để lại
+// key rate limit của path /metrics trong Redis).
+func (m *moiTruongTimKiem) soMetric(t *testing.T, ten string, muon ...string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.obs.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil))
+	var co []string
+	for _, d := range strings.Split(rec.Body.String(), "\n") {
+		if strings.HasPrefix(d, ten+"{") || strings.HasPrefix(d, ten+" ") {
+			co = append(co, d)
+		}
+	}
+	if strings.Join(co, "\n") != strings.Join(muon, "\n") {
+		t.Errorf("%s:\n  %s\nmuốn:\n  %s", ten, strings.Join(co, "\n  "), strings.Join(muon, "\n  "))
+	}
+}
+
+// Metric cb_* của breaker es-search và search_* của /search qua router thật
+// (cùng tên, nhãn với resilience.metrics.ts và search-metrics.ts của Nest):
+//   - ES trả: lúc dựng cb_state 0, chưa cb_calls; GET trượt ⇒ cb_calls
+//     success 1, cb_state vẫn 0; HEAD trúng cache ⇒ search_cache_hit_total
+//     {cache_type="search"} 1, không gọi ES thêm;
+//   - ES chết (cổng 9, ConnectionError của Nest sau 3 lượt): mỗi request là
+//     một fail và một search_es_errors_total{ConnectionError}, rồi FTS; q=...
+//     (FTS emptyResult, 0 item) ⇒ search_results_zero_total 1; shopId=abc ⇒
+//     FTS 22P02 ⇒ 500 và thêm PrismaClientKnownRequestError (catch ngoài);
+//     lỗi thứ năm trong cửa sổ ⇒ breaker mở: cb_state 2,
+//     cb_state_transitions_total{CLOSED→OPEN} 1; request sau ⇒ short-circuit
+//     và search_es_errors_total{Error}. Bản mirror vẫn đi qua breaker (cb_calls
+//     tăng) nhưng không tăng search_*.
+func TestTimKiem_RouterThat_Metric(t *testing.T) {
+	t.Run("ES trả rồi trúng cache", func(t *testing.T) {
+		v, _, _ := esThuNest(t)
+		m := moTimKiem(t, &v)
+		m.soMetric(t, "cb_state", `cb_state{name="es-search"} 0`)
+		m.soMetric(t, "cb_calls_total")
+		if resp, body := m.goi(t, http.MethodGet, pathESThu, nil); resp.StatusCode != 200 {
+			t.Fatalf("GET = %d %s", resp.StatusCode, body)
+		}
+		m.soMetric(t, "cb_calls_total", `cb_calls_total{name="es-search",outcome="success"} 1`)
+		m.soMetric(t, "cb_state", `cb_state{name="es-search"} 0`)
+		m.soMetric(t, "search_cache_hit_total")
+		if resp, body := m.goi(t, http.MethodHead, pathESThu, nil); resp.StatusCode != 200 {
+			t.Fatalf("HEAD = %d %s", resp.StatusCode, body)
+		}
+		m.soMetric(t, "search_cache_hit_total", `search_cache_hit_total{cache_type="search"} 1`)
+		m.soMetric(t, "cb_calls_total", `cb_calls_total{name="es-search",outcome="success"} 1`)
+		m.soMetric(t, "search_results_zero_total", "search_results_zero_total 0")
+		m.soMetric(t, "search_es_errors_total")
+		m.soMetric(t, "cb_state_transitions_total")
+		m.dongLogThu(t) // chờ bộ ghi search_log trước khi đóng pool
+	})
+
+	t.Run("ES chết: FTS, 500, breaker mở", func(t *testing.T) {
+		m := moTimKiem(t, nil)
+		goi := func(path string, hdr map[string]string, status int) {
+			t.Helper()
+			if resp, body := m.goi(t, http.MethodGet, path, hdr); resp.StatusCode != status {
+				t.Fatalf("%s = %d %s, muốn %d", path, resp.StatusCode, body, status)
+			}
+		}
+		goi("/api/v1/search?q=seed", nil, 200)
+		goi("/api/v1/search?q=...", nil, 200)
+		goi("/api/v1/search?q=seed&shopId=abc", nil, 500)
+		goi("/api/v1/search?q=seed&sort=sold", nil, 200)
+		m.soMetric(t, "cb_state", `cb_state{name="es-search"} 0`)
+		goi("/api/v1/search?q=seed&sort=newest", nil, 200) // lỗi thứ năm: mở
+		m.soMetric(t, "cb_state", `cb_state{name="es-search"} 2`)
+		m.soMetric(t, "cb_state_transitions_total",
+			`cb_state_transitions_total{from="CLOSED",name="es-search",to="OPEN"} 1`)
+		goi("/api/v1/search?q=seed&sort=rating", nil, 200)
+		m.soMetric(t, "search_es_errors_total",
+			`search_es_errors_total{error_type="ConnectionError"} 5`,
+			`search_es_errors_total{error_type="Error"} 1`,
+			`search_es_errors_total{error_type="PrismaClientKnownRequestError"} 1`)
+
+		d, _ := depsRedisThat(t)
+		goi("/api/v1/search?q=seed", map[string]string{mirror.Header: d.Cfg.ShadowMirrorSecret}, 200)
+		m.soMetric(t, "cb_calls_total",
+			`cb_calls_total{name="es-search",outcome="fail"} 5`,
+			`cb_calls_total{name="es-search",outcome="short-circuit"} 2`)
+		m.soMetric(t, "search_es_errors_total",
+			`search_es_errors_total{error_type="ConnectionError"} 5`,
+			`search_es_errors_total{error_type="Error"} 1`,
+			`search_es_errors_total{error_type="PrismaClientKnownRequestError"} 1`)
+		m.soMetric(t, "search_results_zero_total", "search_results_zero_total 1")
+		m.soMetric(t, "search_cache_hit_total")
+		m.dongLogThu(t)
+	})
 }

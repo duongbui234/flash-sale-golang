@@ -48,6 +48,14 @@
 // HALF_OPEN hay CLOSED, như mức log của Nest. Khác Nest: from luôn là trạng
 // thái thật trước đó (NB-030: Nest ghi from CLOSED cả khi mở lại từ
 // HALF_OPEN, và không ghi from khi đóng).
+//
+// Metric (metric.go, khi New nhận *Metric khác nil): cb_calls_total,
+// cb_state, cb_state_transitions_total cùng tên, help và nhãn với
+// ResilienceMetrics của Nest. cb_state và cb_state_transitions_total cập nhật
+// dưới khoá, đúng lúc đổi trạng thái (kể cả HALF_OPEN do hẹn giờ), nên giá trị
+// gauge luôn là trạng thái sau lần đổi cuối; from theo trạng thái thật như log
+// (NB-030). Breaker không biết request nào là mirror (chỉ module được import
+// platform/mirror mới đọc cờ đó), nên đếm mọi lời gọi.
 package breaker
 
 import (
@@ -160,6 +168,7 @@ type Breaker struct {
 	khoang time.Duration // độ dài một bucket: Math.floor(rollingCountTimeout / rollingCountBuckets) ms
 	loiHG  error         // lỗi hết giờ theo cfg.Timeout
 	log    *slog.Logger
+	m      *Metric          // nil: không phát metric
 	now    func() time.Time // mặc định clock.NowMono (đồng hồ đơn điệu); test thay để giả đồng hồ tường nhảy
 
 	mu        sync.Mutex
@@ -174,8 +183,9 @@ type Breaker struct {
 
 // New dựng breaker với cấu hình cfg. Không đọc đồng hồ: pha của bucket neo ở
 // lần Do đầu tiên. Cấu hình không dựng được cửa sổ hay hẹn giờ là lỗi lập
-// trình, nên New panic. logger nil thì dùng slog.Default().
-func New(cfg Config, logger *slog.Logger) *Breaker {
+// trình, nên New panic. logger nil thì dùng slog.Default(). m nil thì không
+// phát metric; khác nil thì cb_state{name} = 0 (CLOSED) ngay lúc dựng.
+func New(cfg Config, logger *slog.Logger, m *Metric) *Breaker {
 	if cfg.SoBucket <= 0 || cfg.Timeout <= 0 || cfg.ThoiGianMo <= 0 ||
 		cfg.CuaSo.Milliseconds()/int64(cfg.SoBucket) <= 0 {
 		panic(fmt.Sprintf("breaker %q: cấu hình sai: Timeout %v, CuaSo %v, SoBucket %d, ThoiGianMo %v",
@@ -184,11 +194,13 @@ func New(cfg Config, logger *slog.Logger) *Breaker {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	m.datTrangThai(cfg.Ten, dong)
 	return &Breaker{
 		cfg:    cfg,
 		khoang: time.Duration(cfg.CuaSo.Milliseconds()/int64(cfg.SoBucket)) * time.Millisecond,
 		loiHG:  loiHetGio{sau: cfg.Timeout},
 		log:    logger,
+		m:      m,
 		now:    clock.NowMono,
 		bucket: make([]dem, cfg.SoBucket),
 	}
@@ -211,6 +223,7 @@ func (b *Breaker) Do(ctx context.Context, fn func(ctx context.Context) error) er
 	if b.trangThai != dong && !b.choDong {
 		b.hienTai().rejects++
 		b.mu.Unlock()
+		b.m.ghiGoi(b.cfg.Ten, ErrOpen)
 		return ErrOpen
 	}
 	b.choDong = false
@@ -228,9 +241,11 @@ func (b *Breaker) Do(ctx context.Context, fn func(ctx context.Context) error) er
 	select {
 	case err := <-kq:
 		b.ketThuc(ctx, err, false)
+		b.m.ghiGoi(b.cfg.Ten, err)
 		return err
 	case <-hen.C:
 		b.ketThuc(ctx, b.loiHG, true)
+		b.m.ghiGoi(b.cfg.Ten, b.loiHG)
 		return b.loiHG
 	}
 }
@@ -267,6 +282,9 @@ func (b *Breaker) ketThuc(ctx context.Context, err error, hetGio bool) {
 		}
 		c.failures++
 		ch, doi = b.xetMo()
+	}
+	if doi {
+		b.m.ghiChuyen(b.cfg.Ten, ch)
 	}
 	b.mu.Unlock()
 	if doi {
@@ -314,8 +332,10 @@ func (b *Breaker) hetHenMo() {
 	}
 	b.trangThai = nuaMo
 	b.choDong = true
+	ch := chuyen{tu: mo, den: nuaMo}
+	b.m.ghiChuyen(b.cfg.Ten, ch)
 	b.mu.Unlock()
-	b.ghiLog(context.Background(), chuyen{tu: mo, den: nuaMo})
+	b.ghiLog(context.Background(), ch)
 }
 
 // dongLai là close() của circuit.js, gọi khi lượt thử của HALF_OPEN thành công.

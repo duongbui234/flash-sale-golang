@@ -2,6 +2,7 @@
 package obs
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -140,3 +141,22 @@ func (o *Obs) Handler() http.Handler {
 // Registry trả về registry riêng của Obs — dùng khi cần đăng ký thêm metric
 // domain-specific ở các module khác (SP1+).
 func (o *Obs) Registry() *prometheus.Registry { return o.reg }
+
+// DangKy đăng ký c vào reg rồi trả c. reg đã có collector cùng mô tả thì trả
+// collector ĐÃ CÓ để mọi bên ghi vào cùng một chuỗi: cmd/api/router_test.go
+// dựng buildMux rồi buildRouter trên cùng một Obs, nên module đăng ký metric
+// của nó hai lần vào một registry. Lỗi khác (trùng tên mà khác nhãn hay help)
+// là lỗi lập trình ⇒ panic, như MustRegister.
+func DangKy[T prometheus.Collector](reg prometheus.Registerer, c T) T {
+	err := reg.Register(c)
+	if err == nil {
+		return c
+	}
+	var da prometheus.AlreadyRegisteredError
+	if errors.As(err, &da) {
+		if cu, ok := da.ExistingCollector.(T); ok {
+			return cu
+		}
+	}
+	panic(err)
+}
