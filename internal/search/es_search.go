@@ -299,6 +299,12 @@ func loiMap(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{errMapES}, args...)...)
 }
 
+// errESKhongPhaiJSON: thân response ES không phải JSON. ES luôn trả
+// Content-Type JSON, nên bên Nest đây là DeserializationError của
+// Serializer.deserialize (@elastic/transport 8.4.1, Serializer.js:55-64), không
+// phải TypeError như các lỗi map khác (search_es_errors_total, tenLoiMap).
+var errESKhongPhaiJSON = loiMap("response ES không phải JSON")
+
 // Bộ đọc giá trị JSON theo ngữ nghĩa của JS. Văn bản nil là undefined; mỗi
 // tầng object được parse đúng một lần thành map, và đọc thuộc tính của một
 // giá trị không phải object (số, chuỗi, bool, mảng — không key nào Nest đọc có
@@ -420,7 +426,7 @@ func mapKetQuaES(raw []byte, d timKiemDTO) (json.RawMessage, int, error) {
 		raw = []byte(pagination.GiaiUTF8Node(raw))
 	}
 	if !json.Valid(raw) {
-		return nil, 0, loiMap("response ES không phải JSON")
+		return nil, 0, errESKhongPhaiJSON
 	}
 	goc, err := doiTuong(raw)
 	if err != nil {

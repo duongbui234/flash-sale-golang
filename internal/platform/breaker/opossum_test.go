@@ -148,7 +148,7 @@ type kichBan struct {
 
 func moiKichBan() *kichBan {
 	v := &vet{t0: time.Now(), huy: map[string]int64{}}
-	return &kichBan{b: New(CauHinhESSearch(), slog.New(batLog{v: v})), v: v}
+	return &kichBan{b: New(CauHinhESSearch(), slog.New(batLog{v: v}), nil), v: v}
 }
 
 // fire là fire(c, ok, ms, tag) của probe: action xong sau ms (đồng hồ giả),

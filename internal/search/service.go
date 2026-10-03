@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 )
@@ -73,7 +74,21 @@ var errKetQuaNull = errors.New("search: cache search:v2:result là JSON null (NB
 // Lỗi (500): Redis ở mọi lệnh của layHoacTinh; FTS lỗi (22P02 khi
 // category/shopId không phải UUID — NB-009, hết hạn, DB sập); key cache là
 // JSON null. Khi lỗi: không log search.executed, không ghi search_log.
-func (s *service) TimKiem(ctx context.Context, d timKiemDTO) (json.RawMessage, error) {
+//
+// Metric (metric.go; không đếm khi mirror): trúng cache ⇒
+// search_cache_hit_total{cache_type="search"}; 0 item ⇒
+// search_results_zero_total (cùng chỗ log search.zero_result); lỗi ⇒
+// search_es_errors_total{error_type=tenLoiTimKiem(err)} như catch ngoài của
+// search.service.ts:137-146 (lỗi của ES đã được đếm ở tinhTimKiem).
+func (s *service) TimKiem(ctx context.Context, d timKiemDTO) (_ json.RawMessage, err error) {
+	laMirror := mirror.Is(ctx)
+	if !laMirror {
+		defer func() {
+			if err != nil {
+				s.metric.loi(tenLoiTimKiem(err))
+			}
+		}()
+	}
 	var kq ketQuaTimKiem
 	daTinh := false // cờ cacheMiss của Nest: fetcher chỉ chạy khi trượt
 	tinh := func(ctx context.Context) ([]byte, bool, error) {
@@ -82,9 +97,7 @@ func (s *service) TimKiem(ctx context.Context, d timKiemDTO) (json.RawMessage, e
 		kq, err = s.tinhTimKiem(ctx, d)
 		return kq.data, kq.degraded, err
 	}
-	laMirror := mirror.Is(ctx)
 	var data json.RawMessage
-	var err error
 	if laMirror {
 		data, _, err = tinh(ctx)
 	} else {
@@ -95,14 +108,19 @@ func (s *service) TimKiem(ctx context.Context, d timKiemDTO) (json.RawMessage, e
 		return nil, err
 	}
 	backend := kq.backend
-	if !daTinh {
+	if !daTinh { // chỉ khi không mirror: nhánh mirror luôn tính
 		if kq, err = docKetQuaCache(data); err != nil {
-			return nil, err
+			// JSON null (NB-027): Nest ném TypeError ở `result.backend`.
+			return nil, ganTen(tenTypeError, err)
 		}
 		backend = backendCache
+		s.metric.trungCacheTK()
 	}
 	if kq.soItem == 0 {
 		s.log.InfoContext(ctx, "search.zero_result", slog.String("query", d.Q))
+		if !laMirror {
+			s.metric.khong()
+		}
 	}
 	s.log.InfoContext(ctx, "search.executed",
 		slog.String("query", d.Q), slog.Int("resultCount", kq.soItem), slog.String("backend", backend),
@@ -119,9 +137,12 @@ func (s *service) TimKiem(ctx context.Context, d timKiemDTO) (json.RawMessage, e
 //     ES (client tự thử lại theo §13.2), map response. Lỗi ES (HTTP ≥ 400,
 //     kết nối), hết giờ 1500 ms (ctx của lời gọi ES bị huỷ — ID-017), breaker
 //     OPEN, lỗi map (errMapES) hay panic đều là lỗi của Do.
-//  2. Do lỗi ⇒ warn search.fallback_triggered {query, error, reason} rồi FTS.
-//     reason (Go thêm để truy vết, §13.B "Breaker"): open, timeout, error.
-//  3. FTS lỗi ⇒ lỗi (500). FTS xong ⇒ data degraded, backend postgres-fts.
+//  2. Do lỗi ⇒ warn search.fallback_triggered {query, error, reason}, tăng
+//     search_es_errors_total{error_type=tenLoiFallback(err)} (không mirror)
+//     rồi FTS. reason (Go thêm để truy vết, §13.B "Breaker"): open, timeout,
+//     error.
+//  3. FTS lỗi ⇒ lỗi (500), mang tên Nest của nó (tenLoiFTS) cho catch ngoài
+//     của TimKiem. FTS xong ⇒ data degraded, backend postgres-fts.
 //
 // fn của Do chạy trên goroutine riêng và có thể còn chạy sau khi Do trả lỗi
 // hết giờ: nó chỉ ghi vào dataES, soES, và hai biến đó chỉ được đọc khi Do
@@ -133,27 +154,32 @@ func (s *service) tinhTimKiem(ctx context.Context, d timKiemDTO) (ketQuaTimKiem,
 	err := s.ngat.Do(ctx, func(ctx context.Context) error {
 		body, err := dungBodyTimKiem(d)
 		if err != nil {
-			return err
+			return ganTen(tenSerializationError, err)
 		}
 		raw, err := s.es.Search(ctx, aliasSanPham, body)
 		if err != nil {
-			return err
+			return ganTen(es.TenLoiNest(err), err)
 		}
-		dataES, soES, err = mapKetQuaES(raw, d)
-		return err
+		if dataES, soES, err = mapKetQuaES(raw, d); err != nil {
+			return ganTen(tenLoiMap(err), err)
+		}
+		return nil
 	})
 	if err == nil {
 		return ketQuaTimKiem{data: dataES, soItem: soES, backend: backendES}, nil
 	}
 	s.log.WarnContext(ctx, "search.fallback_triggered",
 		slog.String("query", d.Q), slog.String("error", err.Error()), slog.String("reason", lyDoFallback(err)))
+	if !mirror.Is(ctx) {
+		s.metric.loi(tenLoiFallback(err))
+	}
 	items, err := s.fts.timFTS(ctx, d)
 	if err != nil {
-		return ketQuaTimKiem{}, err
+		return ketQuaTimKiem{}, ganTen(tenLoiFTS(err), err)
 	}
 	data, n, err := duLieuFTS(items)
 	if err != nil {
-		return ketQuaTimKiem{}, err
+		return ketQuaTimKiem{}, ganTen(tenTypeError, err)
 	}
 	return ketQuaTimKiem{data: data, soItem: n, degraded: true, backend: backendFTS}, nil
 }

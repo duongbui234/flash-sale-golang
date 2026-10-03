@@ -32,7 +32,7 @@ type timKiemES interface {
 }
 
 // service gom Redis, ES, store popular và helper cache của module search.
-// Ba field cuối chỉ /search dùng (service.go); New gán chúng sau newService.
+// Bốn field cuối chỉ /search dùng (service.go); New gán chúng sau newService.
 type service struct {
 	rdb   *goredis.Client
 	es    timKiemES
@@ -43,6 +43,7 @@ type service struct {
 	ngat   *breaker.Breaker // breaker es-search, một cho cả process (S41)
 	fts    khoFTS           // nhánh FTS (store_dynamic.go)
 	ghiLog boGhiLog         // search_log bất đồng bộ (search_log.go)
+	metric *metricTimKiem   // metric search_* của /search (metric.go); nil: không phát
 }
 
 func newService(rdb *goredis.Client, es timKiemES, kho khoPopular, log *slog.Logger) *service {

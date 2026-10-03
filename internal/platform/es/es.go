@@ -286,3 +286,50 @@ func (c *Client) ClusterHealth(ctx context.Context) (string, error) {
 }
 
 func (c *Client) Raw() *elastic.Client { return c.raw }
+
+// TenLoiNest trả `err.name` mà @elastic/transport 8.4.1 của Nest ném cho cùng
+// loại lỗi với err (một lỗi khác nil của Client.Search): tên này là nhãn
+// error_type của search_es_errors_total (search.service.ts:144, :159). Thứ
+// tự xét:
+//   - *ResponseError ⇒ "ResponseError" (status ≥ 400 sau hết lượt thử,
+//     Transport.js:492);
+//   - lỗi product check (2xx thiếu X-Elastic-Product, của go-elasticsearch hay
+//     của Search) ⇒ "ProductNotSupportedError" (Transport.js:437-442);
+//   - ctx của người gọi bị huỷ ⇒ "RequestAbortedError"
+//     (UndiciConnection.js:152-153);
+//   - dial lỗi, kể cả hết hạn dial ⇒ "ConnectionError": undici báo
+//     ConnectTimeoutError (UND_ERR_CONNECT_TIMEOUT), nhánh default của
+//     UndiciConnection.js:158-159 đổi thành ConnectionError;
+//   - lỗi có Timeout() true (hết ResponseHeaderTimeout chờ header) ⇒
+//     "TimeoutError" (UND_ERR_HEADERS_TIMEOUT, UndiciConnection.js:154-155).
+//     Hạn ctx của người gọi cũng rơi vào đây (Nest: RequestAbortedError), vì
+//     lỗi chờ header của net/http cũng khớp context.DeadlineExceeded; /search
+//     không gặp ca đó: ctx của lời gọi ES không có hạn, chỉ bị huỷ;
+//   - còn lại (từ chối hay đứt kết nối, đọc thân lỗi hay quá hạn giữa hai lần
+//     nhận byte — docThanTrongLuot) ⇒ "ConnectionError" (UND_ERR_SOCKET và
+//     lỗi khác, UndiciConnection.js:156-159; lỗi đọc thân, kể cả
+//     BodyTimeoutError, :223-228).
+//
+// DeserializationError (thân 2xx không phải JSON) không thuộc hàm này:
+// Search trả thân nguyên văn, bên map của search mới parse.
+func TenLoiNest(err error) string {
+	var re *ResponseError
+	if errors.As(err, &re) {
+		return "ResponseError"
+	}
+	if errors.Is(err, errKhongPhaiES) || err.Error() == tinNhanKhongPhaiES {
+		return "ProductNotSupportedError"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "RequestAbortedError"
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return "ConnectionError"
+	}
+	var hh interface{ Timeout() bool }
+	if errors.As(err, &hh) && hh.Timeout() {
+		return "TimeoutError"
+	}
+	return "ConnectionError"
+}
