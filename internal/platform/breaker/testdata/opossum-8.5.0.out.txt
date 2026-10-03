@@ -1,0 +1,224 @@
+opossum 8.5.0 cfg es-search = {"timeout":1500,"errorThresholdPercentage":50,"volumeThreshold":5,"rollingCountTimeout":10000,"resetTimeout":30000}
+
+===== S0: tuỳ chọn thực tế của breaker es-search =====
+[t=    10ms]   action x settled (ok) — chạy tới cùng, không bị huỷ
+[t=    10ms] fire x: RESOLVE x
+[t=    20ms] {"timeout":1500,"errorThresholdPercentage":50,"volumeThreshold":5,"rollingCountTimeout":10000,"rollingCountBuckets":10,"resetTimeout":30000,"capacity":9007199254740991,"abortController":null,"allowWarmUp":false,"errorFilter":"_ => false","cache":false,"coalesce":false,"enabled":true,"name":"es-search"}
+
+===== S1: ngưỡng volume — 4 lỗi liên tiếp chưa mở, lỗi thứ 5 mở =====
+[t=    10ms]   action F1 settled (err) — chạy tới cùng, không bị huỷ
+[t=    10ms] fire F1: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    20ms]   stats: fires=1 failures=1 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=    30ms]   action F2 settled (err) — chạy tới cùng, không bị huỷ
+[t=    30ms] fire F2: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    40ms]   stats: fires=2 failures=2 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=    50ms]   action F3 settled (err) — chạy tới cùng, không bị huỷ
+[t=    50ms] fire F3: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    60ms]   stats: fires=3 failures=3 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=    70ms]   action F4 settled (err) — chạy tới cùng, không bị huỷ
+[t=    70ms] fire F4: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    80ms]   stats: fires=4 failures=4 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=    90ms]   action F5 settled (err) — chạy tới cùng, không bị huỷ
+[t=    90ms] EVENT open -> state=OPEN
+[t=    90ms] fire F5: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   100ms]   stats: fires=5 failures=5 successes=0 rejects=0 timeouts=0 state=OPEN isOpen=true
+
+===== S2: ngưỡng 50% là so sánh NGHIÊM (>): 3/6 chưa mở, 4/7 mở =====
+[t=    10ms]   action S1 settled (ok) — chạy tới cùng, không bị huỷ
+[t=    10ms] fire S1: RESOLVE S1
+[t=    20ms]   stats: fires=1 failures=0 successes=1 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=    30ms]   action F2 settled (err) — chạy tới cùng, không bị huỷ
+[t=    30ms] fire F2: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    40ms]   stats: fires=2 failures=1 successes=1 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=    50ms]   action S3 settled (ok) — chạy tới cùng, không bị huỷ
+[t=    50ms] fire S3: RESOLVE S3
+[t=    60ms]   stats: fires=3 failures=1 successes=2 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=    70ms]   action F4 settled (err) — chạy tới cùng, không bị huỷ
+[t=    70ms] fire F4: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    80ms]   stats: fires=4 failures=2 successes=2 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=    90ms]   action S5 settled (ok) — chạy tới cùng, không bị huỷ
+[t=    90ms] fire S5: RESOLVE S5
+[t=   100ms]   stats: fires=5 failures=2 successes=3 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=   110ms]   action F6 settled (err) — chạy tới cùng, không bị huỷ
+[t=   110ms] fire F6: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   120ms]   stats: fires=6 failures=3 successes=3 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=   130ms]   action F7 settled (err) — chạy tới cùng, không bị huỷ
+[t=   130ms] EVENT open -> state=OPEN
+[t=   130ms] fire F7: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   140ms]   stats: fires=7 failures=4 successes=3 rejects=0 timeouts=0 state=OPEN isOpen=true
+
+===== S3: OPEN -> gọi bị từ chối ngay (action KHÔNG chạy), reject cộng vào fires; 30s sau tự HALF_OPEN (không cần request) =====
+[t=    10ms]   action F1 settled (err) — chạy tới cùng, không bị huỷ
+[t=    10ms] fire F1: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    30ms]   action F2 settled (err) — chạy tới cùng, không bị huỷ
+[t=    30ms] fire F2: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    50ms]   action F3 settled (err) — chạy tới cùng, không bị huỷ
+[t=    50ms] fire F3: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    70ms]   action F4 settled (err) — chạy tới cùng, không bị huỷ
+[t=    70ms] fire F4: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    90ms]   action F5 settled (err) — chạy tới cùng, không bị huỷ
+[t=    90ms] EVENT open -> state=OPEN
+[t=    90ms] fire F5: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   100ms] EVENT reject -> state=OPEN
+[t=   100ms] fire R1: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t=   120ms]   stats sau R1: fires=6 failures=5 successes=0 rejects=1 timeouts=0 state=OPEN isOpen=true
+[t= 29880ms]   stats @29.88s: fires=0 failures=0 successes=0 rejects=0 timeouts=0 state=OPEN isOpen=true
+[t= 30090ms] EVENT halfOpen -> state=HALF_OPEN
+[t= 30200ms]   stats @30.2s: fires=0 failures=0 successes=0 rejects=0 timeouts=0 state=HALF_OPEN isOpen=false
+--- HALF_OPEN: 1 lượt thử; lượt thứ 2 gửi lúc lượt thử còn chạy
+[t= 30201ms] EVENT reject -> state=HALF_OPEN
+[t= 30201ms] fire CONCURRENT: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 30500ms]   action TRIAL settled (ok) — chạy tới cùng, không bị huỷ
+[t= 30500ms] EVENT close -> state=CLOSED
+[t= 30500ms] fire TRIAL: RESOLVE TRIAL
+[t= 30601ms]   stats sau trial ok: fires=2 failures=0 successes=1 rejects=1 timeouts=0 state=CLOSED isOpen=false
+
+===== S4: HALF_OPEN, lượt thử lỗi -> OPEN lại, hẹn giờ 30s mới (bỏ qua volume) =====
+[t=    10ms]   action F1 settled (err) — chạy tới cùng, không bị huỷ
+[t=    10ms] fire F1: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    30ms]   action F2 settled (err) — chạy tới cùng, không bị huỷ
+[t=    30ms] fire F2: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    50ms]   action F3 settled (err) — chạy tới cùng, không bị huỷ
+[t=    50ms] fire F3: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    70ms]   action F4 settled (err) — chạy tới cùng, không bị huỷ
+[t=    70ms] fire F4: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    90ms]   action F5 settled (err) — chạy tới cùng, không bị huỷ
+[t=    90ms] EVENT open -> state=OPEN
+[t=    90ms] fire F5: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t= 30090ms] EVENT halfOpen -> state=HALF_OPEN
+[t= 30110ms]   action TRIAL-ERR settled (err) — chạy tới cùng, không bị huỷ
+[t= 30110ms] EVENT open -> state=OPEN
+[t= 30110ms] fire TRIAL-ERR: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t= 30150ms]   stats: fires=1 failures=1 successes=0 rejects=0 timeouts=0 state=OPEN isOpen=true
+[t= 60110ms] EVENT halfOpen -> state=HALF_OPEN
+[t= 60200ms]   stats @60.2s: fires=0 failures=0 successes=0 rejects=0 timeouts=0 state=HALF_OPEN isOpen=false
+
+===== S5: timeout 1500ms — caller bị reject lúc 1500, action vẫn chạy tới 2500 (không huỷ), tính là failure+timeout =====
+[t=  1500ms] EVENT timeout -> state=CLOSED
+[t=  1500ms] fire SLOW: REJECT message="Timed out after 1500ms" code=ETIMEDOUT name=Error
+[t=  2500ms]   action SLOW settled (ok) — chạy tới cùng, không bị huỷ
+[t=  3000ms]   stats: fires=1 failures=1 successes=0 rejects=0 timeouts=1 state=CLOSED isOpen=false
+
+===== S6: timeout trong HALF_OPEN -> OPEN lại =====
+[t=    10ms]   action F1 settled (err) — chạy tới cùng, không bị huỷ
+[t=    10ms] fire F1: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    30ms]   action F2 settled (err) — chạy tới cùng, không bị huỷ
+[t=    30ms] fire F2: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    50ms]   action F3 settled (err) — chạy tới cùng, không bị huỷ
+[t=    50ms] fire F3: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    70ms]   action F4 settled (err) — chạy tới cùng, không bị huỷ
+[t=    70ms] fire F4: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    90ms]   action F5 settled (err) — chạy tới cùng, không bị huỷ
+[t=    90ms] EVENT open -> state=OPEN
+[t=    90ms] fire F5: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t= 30090ms] EVENT halfOpen -> state=HALF_OPEN
+[t= 31600ms] EVENT timeout -> state=HALF_OPEN
+[t= 31600ms] EVENT open -> state=OPEN
+[t= 31600ms] fire TRIAL-SLOW: REJECT message="Timed out after 1500ms" code=ETIMEDOUT name=Error
+[t= 32100ms]   action TRIAL-SLOW settled (ok) — chạy tới cùng, không bị huỷ
+[t= 32200ms]   stats: fires=1 failures=1 successes=0 rejects=0 timeouts=1 state=OPEN isOpen=true
+
+===== S7a: cửa sổ = 10 bucket x 1000ms quay theo setInterval từ lúc TẠO breaker; 1 ok @0, 3 lỗi @0.9s, lỗi thứ 4 @9990ms =====
+[t=     5ms]   action CREATE@0 settled (ok) — chạy tới cùng, không bị huỷ
+[t=     5ms] fire CREATE@0: RESOLVE CREATE@0
+[t=   905ms]   action F1@0.9s settled (err) — chạy tới cùng, không bị huỷ
+[t=   905ms] fire F1@0.9s: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   910ms]   action F2@0.9s settled (err) — chạy tới cùng, không bị huỷ
+[t=   910ms] fire F2@0.9s: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   915ms]   action F3@0.9s settled (err) — chạy tới cùng, không bị huỷ
+[t=   915ms] fire F3@0.9s: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   915ms]   stats @~0.92s: fires=4 failures=3 successes=1 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=  9985ms]   stats @9985ms: fires=4 failures=3 successes=1 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=  9990ms]   action F4@9990 settled (err) — chạy tới cùng, không bị huỷ
+[t=  9990ms] EVENT open -> state=OPEN
+[t=  9990ms] fire F4@9990: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=  9995ms]   stats sau F4: fires=5 failures=4 successes=1 rejects=0 timeouts=0 state=OPEN isOpen=true
+
+===== S7b: cửa sổ = 10 bucket x 1000ms quay theo setInterval từ lúc TẠO breaker; 1 ok @0, 3 lỗi @0.9s, lỗi thứ 4 @10001ms =====
+[t=     5ms]   action CREATE@0 settled (ok) — chạy tới cùng, không bị huỷ
+[t=     5ms] fire CREATE@0: RESOLVE CREATE@0
+[t=   905ms]   action F1@0.9s settled (err) — chạy tới cùng, không bị huỷ
+[t=   905ms] fire F1@0.9s: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   910ms]   action F2@0.9s settled (err) — chạy tới cùng, không bị huỷ
+[t=   910ms] fire F2@0.9s: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   915ms]   action F3@0.9s settled (err) — chạy tới cùng, không bị huỷ
+[t=   915ms] fire F3@0.9s: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   915ms]   stats @~0.92s: fires=4 failures=3 successes=1 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=  9996ms]   stats @9996ms: fires=4 failures=3 successes=1 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t= 10001ms]   action F4@10001 settled (err) — chạy tới cùng, không bị huỷ
+[t= 10001ms] fire F4@10001: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t= 10006ms]   stats sau F4: fires=1 failures=1 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+
+===== S9: sau HALF_OPEN->CLOSED, stats KHÔNG reset: reject trong 10s gần nhất vẫn nằm ở mẫu số =====
+[t=    10ms]   action F1 settled (err) — chạy tới cùng, không bị huỷ
+[t=    10ms] fire F1: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    30ms]   action F2 settled (err) — chạy tới cùng, không bị huỷ
+[t=    30ms] fire F2: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    50ms]   action F3 settled (err) — chạy tới cùng, không bị huỷ
+[t=    50ms] fire F3: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    70ms]   action F4 settled (err) — chạy tới cùng, không bị huỷ
+[t=    70ms] fire F4: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=    90ms]   action F5 settled (err) — chạy tới cùng, không bị huỷ
+[t=    90ms] EVENT open -> state=OPEN
+[t=    90ms] fire F5: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t= 25000ms] EVENT reject -> state=OPEN
+[t= 25000ms] fire R1: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25100ms] EVENT reject -> state=OPEN
+[t= 25100ms] fire R2: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25200ms] EVENT reject -> state=OPEN
+[t= 25200ms] fire R3: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25300ms] EVENT reject -> state=OPEN
+[t= 25300ms] fire R4: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25400ms] EVENT reject -> state=OPEN
+[t= 25400ms] fire R5: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25500ms] EVENT reject -> state=OPEN
+[t= 25500ms] fire R6: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25600ms] EVENT reject -> state=OPEN
+[t= 25600ms] fire R7: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25700ms] EVENT reject -> state=OPEN
+[t= 25700ms] fire R8: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25800ms] EVENT reject -> state=OPEN
+[t= 25800ms] fire R9: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 25900ms] EVENT reject -> state=OPEN
+[t= 25900ms] fire R10: REJECT message="Breaker is open" code=EOPENBREAKER name=Error
+[t= 30090ms] EVENT halfOpen -> state=HALF_OPEN
+[t= 30110ms]   action TRIAL settled (ok) — chạy tới cùng, không bị huỷ
+[t= 30110ms] EVENT close -> state=CLOSED
+[t= 30110ms] fire TRIAL: RESOLVE TRIAL
+[t= 30130ms]   action F-after1 settled (err) — chạy tới cùng, không bị huỷ
+[t= 30130ms] fire F-after1: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t= 30140ms]   stats: fires=12 failures=1 successes=1 rejects=10 timeouts=0 state=CLOSED isOpen=false
+[t= 30150ms]   action F-after2 settled (err) — chạy tới cùng, không bị huỷ
+[t= 30150ms] fire F-after2: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t= 30160ms]   stats: fires=13 failures=2 successes=1 rejects=10 timeouts=0 state=CLOSED isOpen=false
+[t= 30170ms]   action F-after3 settled (err) — chạy tới cùng, không bị huỷ
+[t= 30170ms] fire F-after3: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t= 30180ms]   stats: fires=14 failures=3 successes=1 rejects=10 timeouts=0 state=CLOSED isOpen=false
+
+===== S10: đồng thời — 5 request cùng bay, cả 5 lỗi: mở ở lỗi nào? =====
+[t=     0ms]   stats lúc cả 5 đang bay: fires=5 failures=0 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=   101ms]   action P1 settled (err) — chạy tới cùng, không bị huỷ
+[t=   101ms] fire P1: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   102ms]   action P2 settled (err) — chạy tới cùng, không bị huỷ
+[t=   102ms] fire P2: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   103ms]   action P3 settled (err) — chạy tới cùng, không bị huỷ
+[t=   103ms] EVENT open -> state=OPEN
+[t=   103ms] fire P3: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   104ms]   action P4 settled (err) — chạy tới cùng, không bị huỷ
+[t=   104ms] fire P4: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   105ms]   action P5 settled (err) — chạy tới cùng, không bị huỷ
+[t=   105ms] fire P5: REJECT message="search_phase_execution_exception" code=- name=ResponseError
+[t=   200ms]   stats: fires=5 failures=5 successes=0 rejects=0 timeouts=0 state=OPEN isOpen=true
+
+===== S11: sync throw? action là async nên throw thành reject; lỗi KHÔNG phải ES (TypeError) vẫn tính failure (không errorFilter) =====
+[t=     0ms] fire T1: REJECT TypeError: Cannot read properties of undefined (reading 'productId')
+[t=     0ms]   stats: fires=1 failures=1 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=     0ms] fire T2: REJECT TypeError: Cannot read properties of undefined (reading 'productId')
+[t=     0ms]   stats: fires=2 failures=2 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=     0ms] fire T3: REJECT TypeError: Cannot read properties of undefined (reading 'productId')
+[t=     0ms]   stats: fires=3 failures=3 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=     0ms] fire T4: REJECT TypeError: Cannot read properties of undefined (reading 'productId')
+[t=     0ms]   stats: fires=4 failures=4 successes=0 rejects=0 timeouts=0 state=CLOSED isOpen=false
+[t=     0ms] EVENT open -> state=OPEN
+[t=     0ms] fire T5: REJECT TypeError: Cannot read properties of undefined (reading 'productId')
+[t=     0ms]   stats: fires=5 failures=5 successes=0 rejects=0 timeouts=0 state=OPEN isOpen=true

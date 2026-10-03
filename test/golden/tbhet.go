@@ -1,9 +1,9 @@
 package golden
 
-// Golden special `tb-het` (spec SP1 §13.A2 "Golden"): 429 của TokenBucket khi
-// bucket của một IP đã cạn. Nest sống chỉ tới nhánh này sau `capacity` request
-// liên tiếp (popular: 30), nên request của golden KHÔNG dựng lại được bằng một
-// lệnh gọi HTTP đơn:
+// Golden special `tb-het` (spec SP1 §13.A2 "Golden"; GET /api/v1/search từ lát
+// 1d.2): 429 của TokenBucket khi bucket của một IP đã cạn. Nest sống chỉ tới
+// nhánh này sau `capacity` request liên tiếp (popular: 30, search: 60), nên
+// request của golden KHÔNG dựng lại được bằng một lệnh gọi HTTP đơn:
 //   - capture (capture_tb_het của scripts/capture-golden.sh) làm cạn bucket
 //     tb:<tên>:<ip> của một X-Forwarded-For riêng bằng GET liên tiếp, rồi gửi
 //     request của mục và chỉ ghi response đó;
@@ -28,15 +28,18 @@ import (
 const SpecialTbHet = "tb-het"
 
 // mauPathTbHet: path (kèm query) của route có TokenBucket mà golden tb-het được
-// khai — suggest, popular (lát 1d.1). So đúng chữ như router Go (biến thể viết
-// hoa rơi về Nest, ID-003); nhận một "/" cuối và query. Nhóm 1 là tên bucket:
-// `@TokenBucket({ name })` của hai route trùng segment cuối. Cùng biểu thức với
-// MAU_PATH_TB_HET của scripts/capture-golden.sh.
-var mauPathTbHet = regexp.MustCompile(`^/api/v1/search/(suggest|popular)/?(\?.*)?$`)
+// khai — suggest, popular (lát 1d.1), GET /api/v1/search (lát 1d.2). So đúng
+// chữ như router Go (biến thể viết hoa rơi về Nest, ID-003); nhận một "/" cuối
+// và query. Nhóm 1 là tên bucket của suggest, popular: `@TokenBucket({ name })`
+// của hai route trùng segment cuối; /search (3 segment, nhóm 1 rỗng) dùng
+// bucket "search". Cùng biểu thức với MAU_PATH_TB_HET của
+// scripts/capture-golden.sh.
+var mauPathTbHet = regexp.MustCompile(`^/api/v1/search(?:/(suggest|popular))?/?(\?.*)?$`)
 
-// TbHet trả bucket mà golden special tb-het làm cạn: tên ("suggest",
-// "popular", theo route) và subject (IP duy nhất của header X-Forwarded-For).
-// Lỗi khi r không phải special tb-het hoặc sai luật của kiemTbHet.
+// TbHet trả bucket mà golden special tb-het làm cạn: tên ("search",
+// "suggest", "popular", theo route) và subject (IP duy nhất của header
+// X-Forwarded-For). Lỗi khi r không phải special tb-het hoặc sai luật của
+// kiemTbHet.
 func (r Request) TbHet() (ten, ip string, err error) {
 	if r.Special != SpecialTbHet {
 		return "", "", fmt.Errorf("golden %q: special %q, không phải %q", r.ID, r.Special, SpecialTbHet)
@@ -44,7 +47,11 @@ func (r Request) TbHet() (ten, ip string, err error) {
 	if err := kiemTbHet(r); err != nil {
 		return "", "", fmt.Errorf("golden %q: %w", r.ID, err)
 	}
-	return mauPathTbHet.FindStringSubmatch(r.Path)[1], xffCua(r), nil
+	ten = mauPathTbHet.FindStringSubmatch(r.Path)[1]
+	if ten == "" {
+		ten = "search"
+	}
+	return ten, xffCua(r), nil
 }
 
 // xffCua: giá trị header X-Forwarded-For của r (tên so không phân biệt hoa
@@ -72,7 +79,7 @@ func kiemTbHet(r Request) error {
 		return fmt.Errorf("special %q: method %q, muốn GET hoặc HEAD", SpecialTbHet, r.Method)
 	}
 	if !mauPathTbHet.MatchString(r.Path) {
-		return fmt.Errorf("special %q: path %q không phải route có TokenBucket (suggest, popular)", SpecialTbHet, r.Path)
+		return fmt.Errorf("special %q: path %q không phải route có TokenBucket (search, suggest, popular)", SpecialTbHet, r.Path)
 	}
 	so := 0
 	for k := range r.Headers {

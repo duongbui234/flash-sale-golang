@@ -33,7 +33,7 @@ func chay() int {
 	ips := flag.Int("ips", 20, "số người dùng ảo — mỗi người một X-Forwarded-For cố định")
 	data := flag.String("data", "", "file JSON do scripts/trafficgen-data.sh sinh; bắt buộc với kịch bản đọc id "+
 		"(categories-breadcrumb, categories-descendants, shops-id, products-images, products-detail, products-reviews, "+
-		"products-list, search-suggest)")
+		"products-list, search-suggest, search)")
 	accounts := flag.String("accounts", "user_%06d@flashsale.com", "mẫu email (fmt, đúng một %d) của dải tài khoản seed "+
 		"dành cho kịch bản cần login (products-detail, products-list); mật khẩu đọc từ env SEED_USER_PASSWORD, mặc định "+
 		"SMOKE_USER_PASSWORD")
@@ -41,7 +41,7 @@ func chay() int {
 	accountCount := flag.Int("account-count", 20, "số tài khoản trong dải; người dùng ảo i dùng tài khoản i % count")
 	minCoItems := flag.Int("min-co-items", 0, "ngưỡng DoD route danh sách (spec §12.5, mức 100): số response 2xx có data.items "+
 		"khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm. Chỉ dùng với kịch bản đọc thân response (products-reviews, "+
-		"products-list)")
+		"products-list, search)")
 	minNoiTrang := flag.Int("min-noi-trang", 0, "ngưỡng DoD route danh sách (spec §12.5, mức 30): số lượt nối trang bằng "+
 		"nextCursor thật mà trang nhận về khác rỗng; thiếu ⇒ exit 1. 0 là không kiểm")
 	minCoProducts := flag.Int("min-co-products", 0, "ngưỡng DoD route suggest (spec §13.A, mức 100): số response 2xx "+
@@ -206,7 +206,7 @@ func Run(ctx context.Context, p ThamSo) (counts map[int]int, err error) {
 	}
 	if (p.MinCoItems != 0 || p.MinNoiTrang != 0) && !docThan {
 		return nil, fmt.Errorf("%w: kịch bản %q không đọc thân response; -min-co-items và -min-noi-trang chỉ dùng "+
-			"cho kịch bản route danh sách (products-reviews, products-list)", errCauHinh, p.Route)
+			"cho kịch bản route danh sách (products-reviews, products-list, search)", errCauHinh, p.Route)
 	}
 	docSanPham := sc.docSanPham()
 	if p.MinCoProducts < 0 {

@@ -90,12 +90,16 @@ func run() error {
 	readiness := lifecycle.NewReadiness()
 	drain := lifecycle.NewDrainTracker()
 	observability := obs.New()
+	// Shutdown dựng TRƯỚC router: module đăng ký việc chờ ở pha 2 lúc mount
+	// (bộ ghi search_log — routerDeps.ChoPha2).
+	sd := lifecycle.NewShutdown(logger)
 
 	// Dựng router ở cmd/api/wire.go (ADR-004 §5) — kiến trúc router (obs qua
 	// r.Use, Base qua Apply, 404/405 → envelope) được giải thích tại đó.
 	handler := buildRouter(routerDeps{
 		Cfg: cfg, Logger: logger, Drain: drain, Obs: observability,
 		Pool: pool, Redis: rdb, MQ: amqpConn, ES: esClient, Readiness: readiness,
+		ChoPha2: choSauHTTP(sd, drain),
 	})
 
 	// ReadHeaderTimeout chặn Slowloris: không có nó, một client mở connection
@@ -109,7 +113,6 @@ func run() error {
 	}
 
 	// Shutdown 3 pha — thứ tự hook khớp main.ts:98-124 của NestJS.
-	sd := lifecycle.NewShutdown(logger)
 	sd.RegisterPhase1("readiness-flip", func(context.Context) error {
 		readiness.MarkNotReady()
 		return nil

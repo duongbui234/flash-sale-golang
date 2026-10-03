@@ -6,6 +6,9 @@
 // ES sập (`es: chet`), `suggestions` khác rỗng, popular có dữ liệu, v1 là
 // `null`… scripts/capture-golden.sh gọi probe này cho mục `probe:
 // search-offline`; golden ghi "nguon": "probe:p-search-offline".
+// Lát 1d.2 (Task 7, spec §13.B "Golden"): thêm GET /api/v1/search — nhánh FTS
+// (`es: chet`, hay VCR mà ES trả 400) chạy SearchFallbackService THẬT trên DB
+// dev chỉ đọc; --kiem nhận route `search`.
 //
 // Cách dựng: theo mẫu scripts/probe/p-health-down.mjs — một app Nest TỐI GIẢN,
 // mọi class nạp từ backend/dist và node_modules của repo NestJS (KHÔNG sửa repo
@@ -41,7 +44,7 @@
 //                        In MỘT dòng JSON: {"status", "headers": [[tên, giá trị]…],
 //                        "body": <thân thô>, "esLuot", "loiES"}. Lỗi ES giả
 //                        (body lệch, số lượt sai) ⇒ exit 1.
-//   --kiem [--route suggest,popular]
+//   --kiem [--route search,suggest,popular]
 //                        KIỂM ĐỘ TRUNG THỰC (spec §13.2): replay mọi golden
 //                        SỐNG (không probe, không special) của từng route trong
 //                        $GOLDEN_DIR/responses qua app offline, với cùng VCR
@@ -439,11 +442,20 @@ async function chayMuc(port, muc, vcr) {
 // ---------------------------------------------------------------------------
 // --kiem: độ trung thực so với golden sống
 
-const ROUTE_KIEM = { suggest: '/api/v1/search/suggest', popular: '/api/v1/search/popular' };
+const ROUTE_KIEM = { search: '/api/v1/search', suggest: '/api/v1/search/suggest', popular: '/api/v1/search/popular' };
 
+// Route của golden theo path (bỏ query, hạ chữ như router Express):
+//   - search (GET /api/v1/search, lát 1d.2): đúng 3 segment, một "/" cuối —
+//     "/api/v1/search/…" là path của suggest, popular hay route khác;
+//   - suggest, popular: route, path dưới nó, và "%…" dính liền segment cuối.
 function routeCua(p) {
   const duong = p.split('?')[0].toLowerCase();
-  return Object.keys(ROUTE_KIEM).find((r) => duong === ROUTE_KIEM[r] || duong.startsWith(ROUTE_KIEM[r] + '/') || duong.startsWith(ROUTE_KIEM[r] + '%')) ?? null;
+  if (duong === ROUTE_KIEM.search || duong === ROUTE_KIEM.search + '/') return 'search';
+  return (
+    ['suggest', 'popular'].find(
+      (r) => duong === ROUTE_KIEM[r] || duong.startsWith(ROUTE_KIEM[r] + '/') || duong.startsWith(ROUTE_KIEM[r] + '%'),
+    ) ?? null
+  );
 }
 
 function headerOnDinh(ds) {
@@ -514,7 +526,7 @@ async function main() {
   const iChup = ts.indexOf('--chup');
   const cheDoKiem = ts.includes('--kiem');
   if ((iChup < 0) === !cheDoKiem || (iChup >= 0 && !ts[iChup + 1])) {
-    console.error('dùng: p-search-offline.mjs --chup <file.json> | --kiem [--route suggest,popular]');
+    console.error('dùng: p-search-offline.mjs --chup <file.json> | --kiem [--route search,suggest,popular]');
     process.exit(2);
   }
   const app = await dungApp();

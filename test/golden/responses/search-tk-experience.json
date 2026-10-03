@@ -1,0 +1,475 @@
+{
+  "body": {
+    "data": {
+      "backend": "elasticsearch",
+      "degraded": false,
+      "didYouMean": null,
+      "facets": {
+        "categories": [
+          {
+            "categoryId": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+            "count": 1246
+          },
+          {
+            "categoryId": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+            "count": 831
+          },
+          {
+            "categoryId": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+            "count": 613
+          },
+          {
+            "categoryId": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+            "count": 428
+          },
+          {
+            "categoryId": "019ea7e7-71ac-707a-b357-70271552a14f",
+            "count": 426
+          },
+          {
+            "categoryId": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+            "count": 406
+          },
+          {
+            "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+            "count": 223
+          },
+          {
+            "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+            "count": 214
+          },
+          {
+            "categoryId": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+            "count": 214
+          },
+          {
+            "categoryId": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+            "count": 214
+          },
+          {
+            "categoryId": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+            "count": 212
+          },
+          {
+            "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+            "count": 210
+          },
+          {
+            "categoryId": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+            "count": 209
+          },
+          {
+            "categoryId": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+            "count": 205
+          },
+          {
+            "categoryId": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+            "count": 203
+          },
+          {
+            "categoryId": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+            "count": 202
+          },
+          {
+            "categoryId": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+            "count": 200
+          },
+          {
+            "categoryId": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+            "count": 197
+          }
+        ],
+        "priceRanges": [
+          {
+            "count": 2106,
+            "to": 1000000
+          },
+          {
+            "count": 397,
+            "from": 1000000,
+            "to": 5000000
+          },
+          {
+            "count": 0,
+            "from": 5000000,
+            "to": 20000000
+          },
+          {
+            "count": 0,
+            "from": 20000000
+          }
+        ],
+        "ratings": [
+          {
+            "count": 0,
+            "from": 1
+          },
+          {
+            "count": 0,
+            "from": 3
+          },
+          {
+            "count": 0,
+            "from": 4
+          }
+        ]
+      },
+      "items": [
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3794545,
+          "minPrice": 78885,
+          "name": "Handmade Bronze Pants",
+          "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9e-70ec-8437-bd12bf2da26f",
+          "slug": "handmade-bronze-pants-600cdf4d7387",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4457774,
+          "minPrice": 696152,
+          "name": "Small Plastic Car",
+          "productId": "019ea7e7-736d-7506-a61e-7457bd7845a3",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9a-7692-8411-26ea9e0b7009",
+          "slug": "small-plastic-car-7457bd7845a3",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4625544,
+          "minPrice": 593920,
+          "name": "Small Cotton Keyboard",
+          "productId": "019ea7e7-7371-7540-a7b0-d0bcdf0982eb",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9d-7079-8f4a-40556b01942e",
+          "slug": "small-cotton-keyboard-d0bcdf0982eb",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3570859,
+          "minPrice": 41339,
+          "name": "Handcrafted Metal Tuna",
+          "productId": "019ea7e7-7373-734c-9f28-0a9548e9066c",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea7-75aa-b556-60627c977a40",
+          "slug": "handcrafted-metal-tuna-0a9548e9066c",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3700915,
+          "minPrice": 654173,
+          "name": "Oriental Aluminum Cheese",
+          "productId": "019ea7e7-7373-734c-9f28-21d36a9b4846",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea5-75ad-80cf-af35d1a89354",
+          "slug": "oriental-aluminum-cheese-21d36a9b4846",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3569251,
+          "minPrice": 398541,
+          "name": "Bespoke Concrete Shoes",
+          "productId": "019ea7e7-7373-734c-9f28-357ea6ce8038",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea2-77c8-9c4a-6c909fd1247f",
+          "slug": "bespoke-concrete-shoes-357ea6ce8038",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4235883,
+          "minPrice": 298733,
+          "name": "Handmade Plastic Shirt",
+          "productId": "019ea7e7-7373-734c-9f28-49d5c4f620cd",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea8-7199-869c-73da3994aea4",
+          "slug": "handmade-plastic-shirt-49d5c4f620cd",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4631862,
+          "minPrice": 405710,
+          "name": "Recycled Aluminum Salad",
+          "productId": "019ea7e7-7373-734c-9f28-91a729a7573a",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9f-700e-a06d-c41a2bad4a98",
+          "slug": "recycled-aluminum-salad-91a729a7573a",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4213656,
+          "minPrice": 619401,
+          "name": "Intelligent Wooden Shirt",
+          "productId": "019ea7e7-7374-755f-8021-28c240104ac6",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9a-7692-8411-c3b950181b0d",
+          "slug": "intelligent-wooden-shirt-28c240104ac6",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4566685,
+          "minPrice": 347317,
+          "name": "Frozen Metal Bacon",
+          "productId": "019ea7e7-7374-755f-8021-44c92a766dfb",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9a-7692-8411-af87e1d6b38e",
+          "slug": "frozen-metal-bacon-44c92a766dfb",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4880071,
+          "minPrice": 78931,
+          "name": "Unbranded Rubber Mouse",
+          "productId": "019ea7e7-7374-755f-8021-c283e1adf4cb",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9f-700e-a06f-6aef866f593d",
+          "slug": "unbranded-rubber-mouse-c283e1adf4cb",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4479805,
+          "minPrice": 87067,
+          "name": "Modern Gold Bike",
+          "productId": "019ea7e7-7375-7118-ac5f-39da53aaef98",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea8-7199-869b-82ff160be285",
+          "slug": "modern-gold-bike-39da53aaef98",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4620296,
+          "minPrice": 548289,
+          "name": "Generic Wooden Bike",
+          "productId": "019ea7e7-7375-7118-ac5f-8c590c349525",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea3-75ca-9906-0adce1aeac3a",
+          "slug": "generic-wooden-bike-8c590c349525",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4507932,
+          "minPrice": 646668,
+          "name": "Recycled Wooden Sausages",
+          "productId": "019ea7e7-7377-71b8-959a-0c908cab5a87",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea7-75aa-b558-15eadc882213",
+          "slug": "recycled-wooden-sausages-0c908cab5a87",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3871751,
+          "minPrice": 65939,
+          "name": "Tasty Ceramic Gloves",
+          "productId": "019ea7e7-7377-71b8-959a-325f5a4e7e5b",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e98-7517-ae9e-74398a3385d0",
+          "slug": "tasty-ceramic-gloves-325f5a4e7e5b",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 2544895,
+          "minPrice": 217275,
+          "name": "Ergonomic Aluminum Car",
+          "productId": "019ea7e7-7377-71b8-959a-5202068c2875",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9d-7079-8f4a-ec8429d65f7e",
+          "slug": "ergonomic-aluminum-car-5202068c2875",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 2508180,
+          "minPrice": 604064,
+          "name": "Incredible Bamboo Chicken",
+          "productId": "019ea7e7-7377-71b8-959a-8e259a02f20d",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea0-7009-81c8-e7fe0b808312",
+          "slug": "incredible-bamboo-chicken-8e259a02f20d",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3567570,
+          "minPrice": 539601,
+          "name": "Incredible Gold Sausages",
+          "productId": "019ea7e7-7378-70d7-8efa-a0ffdb695c6f",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea5-75ad-80cf-0aa0ff7a9562",
+          "slug": "incredible-gold-sausages-a0ffdb695c6f",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 3433897,
+          "minPrice": 271462,
+          "name": "Soft Bamboo Salad",
+          "productId": "019ea7e7-7378-70d7-8efb-1a35b4fcdfe0",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea1-7389-a956-17b85c30f64d",
+          "slug": "soft-bamboo-salad-1a35b4fcdfe0",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4534680,
+          "minPrice": 941992,
+          "name": "Awesome Gold Sausages",
+          "productId": "019ea7e7-7379-7448-9203-366ca3ab94d9",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea2-77c8-9c4a-18a84d722be1",
+          "slug": "awesome-gold-sausages-366ca3ab94d9",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4241577,
+          "minPrice": 431452,
+          "name": "Recycled Concrete Hat",
+          "productId": "019ea7e7-7379-7448-9203-95d4fb1689a3",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9d-7079-8f4a-45b981cd75ef",
+          "slug": "recycled-concrete-hat-95d4fb1689a3",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4975728,
+          "minPrice": 222672,
+          "name": "Sleek Steel Bike",
+          "productId": "019ea7e7-737a-7183-9040-028da769ee8b",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6ea7-75aa-b557-24fce6dfeb32",
+          "slug": "sleek-steel-bike-028da769ee8b",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4702261,
+          "minPrice": 173283,
+          "name": "Soft Metal Towels",
+          "productId": "019ea7e7-737a-7183-9040-073e0489fb82",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e9a-7692-8411-a8f64637ee57",
+          "slug": "soft-metal-towels-073e0489fb82",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        },
+        {
+          "avgRating": 0,
+          "isFlashSale": false,
+          "maxPrice": 4178822,
+          "minPrice": 147984,
+          "name": "Electronic Concrete Chair",
+          "productId": "019ea7e7-737a-7183-9040-2cc8bb6347ed",
+          "reviewCount": 0,
+          "shopId": "019ea7e7-6e97-750d-a692-a2d99f0b5c30",
+          "slug": "electronic-concrete-chair-2cc8bb6347ed",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600"
+        }
+      ],
+      "nextCursor": "WzAsIjAxOWVhN2U3LTczN2EtNzE4My05MDQwLTJjYzhiYjYzNDdlZCJd",
+      "totalEstimate": 1000
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "60",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-tk-experience",
+    "method": "GET",
+    "note": "Khớp qua description: hit không có highlight.name ⇒ mất key nameHighlight.\n",
+    "path": "/api/v1/search?q=experience"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

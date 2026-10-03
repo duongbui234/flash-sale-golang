@@ -19,6 +19,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -31,12 +32,17 @@ type timKiemES interface {
 }
 
 // service gom Redis, ES, store popular và helper cache của module search.
+// Ba field cuối chỉ /search dùng (service.go); New gán chúng sau newService.
 type service struct {
 	rdb   *goredis.Client
 	es    timKiemES
 	kho   khoPopular
 	cache *boNhoDem
 	log   *slog.Logger
+
+	ngat   *breaker.Breaker // breaker es-search, một cho cả process (S41)
+	fts    khoFTS           // nhánh FTS (store_dynamic.go)
+	ghiLog boGhiLog         // search_log bất đồng bộ (search_log.go)
 }
 
 func newService(rdb *goredis.Client, es timKiemES, kho khoPopular, log *slog.Logger) *service {

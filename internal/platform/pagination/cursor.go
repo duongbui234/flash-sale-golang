@@ -40,8 +40,8 @@ func Encode(id string, createdAt time.Time) string {
 // không có cursor ⇒ trang 1, status 200 (không bao giờ 400). Chuỗi rỗng cũng
 // vậy. Các bước, mỗi bước chép đúng hành vi của Node v24:
 //
-//  1. Buffer.from(s, 'base64url') — lỏng: giaiBase64;
-//  2. .toString('utf8') — byte hỏng thành U+FFFD kiểu WHATWG: giaiUTF8;
+//  1. Buffer.from(s, 'base64url') — lỏng: GiaiBase64URLNode;
+//  2. .toString('utf8') — byte hỏng thành U+FFFD kiểu WHATWG: GiaiUTF8Node;
 //  3. JSON.parse, rồi `typeof id === 'string' && typeof createdAt === 'string'`:
 //     payload phải là object có hai key đó (so đúng hoa thường, key trùng lấy
 //     giá trị sau) mang giá trị chuỗi;
@@ -52,7 +52,7 @@ func Encode(id string, createdAt time.Time) string {
 // qua `::text::uuid` (22P02 ⇒ 500 như Nest), không uuid.Parse (spec §12.3).
 func Decode(s string) (Cursor, bool) {
 	var payload map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(giaiUTF8(giaiBase64(s))), &payload); err != nil {
+	if err := json.Unmarshal([]byte(GiaiUTF8Node(GiaiBase64URLNode(s))), &payload); err != nil {
 		return Cursor{}, false
 	}
 	id, ok := chuoiJSON(payload["id"])
@@ -114,16 +114,19 @@ func chenChuoiJSON(b []byte, s string) []byte {
 	return append(b, '"')
 }
 
-// giaiBase64 port Buffer.from(s, 'base64url') của Node v24 (nbytes::
+// GiaiBase64URLNode port Buffer.from(s, 'base64url') của Node v24 (nbytes::
 // Base64Decode — nhánh Node dùng khi simdutf từ chối chuỗi; với chuỗi simdutf
-// nhận, hai nhánh ra cùng byte):
+// nhận, hai nhánh ra cùng byte). Dùng chung cho cursor của listing (Decode) và
+// cursor search_after của route search (internal/search, lát 1d.2):
 //   - đọc từng đơn vị UTF-16 của chuỗi JS và CẮT còn byte thấp (U+0141 'Ł' đọc
 //     thành 0x41 'A'; nửa đầu D83D của emoji thành 0x3D '=');
 //   - nhận cả hai bảng chữ cái: '+' và '-' là 62, '/' và '_' là 63;
 //   - dừng hẳn ở '=' đầu tiên; mọi byte khác ngoài bảng thì bỏ qua;
 //   - mỗi 4 ký tự ra 3 byte; nhóm cuối 2 ký tự ra 1 byte, 3 ký tự ra 2 byte,
 //     1 ký tự bị bỏ; bit thừa không cần bằng 0.
-func giaiBase64(s string) []byte {
+//
+// Kết quả không bao giờ nil (chuỗi không có ký tự nào của bảng ra slice rỗng).
+func GiaiBase64URLNode(s string) []byte {
 	ra := make([]byte, 0, len(s)*3/4)
 	var nhom [4]byte
 	n := 0
@@ -174,12 +177,13 @@ func giaiBase64(s string) []byte {
 	return ra
 }
 
-// giaiUTF8 port buf.toString('utf8') của Node: byte không hợp lệ thành U+FFFD
-// theo luật "maximal subpart" của WHATWG — MỘT U+FFFD cho tiền tố hợp lệ dài
-// nhất của một chuỗi byte dở dang (E2 82 41 ⇒ U+FFFD 'A'), khác
+// GiaiUTF8Node port buf.toString('utf8') của Node: byte không hợp lệ thành
+// U+FFFD theo luật "maximal subpart" của WHATWG — MỘT U+FFFD cho tiền tố hợp
+// lệ dài nhất của một chuỗi byte dở dang (E2 82 41 ⇒ U+FFFD 'A'), khác
 // strings.ToValidUTF8 (gộp cả dãy) và vòng range của Go (mỗi byte một U+FFFD).
-// BOM giữ nguyên: Buffer không bỏ BOM, nên JSON.parse từ chối.
-func giaiUTF8(b []byte) string {
+// BOM giữ nguyên: Buffer không bỏ BOM, nên JSON.parse từ chối. Kết quả luôn là
+// UTF-8 hợp lệ.
+func GiaiUTF8Node(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
 	}

@@ -1,0 +1,690 @@
+{
+  "path": "/api/v1/search?q=bronze&limit=6",
+  "request": {
+    "index": "products",
+    "body": {
+      "query": {
+        "function_score": {
+          "query": {
+            "bool": {
+              "must": [
+                {
+                  "multi_match": {
+                    "query": "bronze",
+                    "fields": [
+                      "name^3",
+                      "description"
+                    ],
+                    "fuzziness": "AUTO",
+                    "operator": "and",
+                    "minimum_should_match": "75%"
+                  }
+                }
+              ],
+              "filter": [
+                {
+                  "term": {
+                    "isDeleted": false
+                  }
+                },
+                {
+                  "term": {
+                    "status": "ACTIVE"
+                  }
+                }
+              ]
+            }
+          },
+          "functions": [
+            {
+              "field_value_factor": {
+                "field": "soldCount",
+                "factor": 0.1,
+                "modifier": "log1p",
+                "missing": 0
+              }
+            },
+            {
+              "field_value_factor": {
+                "field": "avgRating",
+                "factor": 0.5,
+                "modifier": "none",
+                "missing": 3.5
+              }
+            },
+            {
+              "filter": {
+                "term": {
+                  "isFlashSale": true
+                }
+              },
+              "weight": 1.3
+            }
+          ],
+          "score_mode": "sum",
+          "boost_mode": "multiply"
+        }
+      },
+      "size": 6,
+      "track_total_hits": 1000,
+      "sort": [
+        {
+          "_score": "desc"
+        },
+        {
+          "productId": "asc"
+        }
+      ],
+      "aggs": {
+        "categories": {
+          "terms": {
+            "field": "categoryPath",
+            "size": 20
+          }
+        },
+        "price_ranges": {
+          "range": {
+            "field": "minPrice",
+            "ranges": [
+              {
+                "to": 1000000
+              },
+              {
+                "from": 1000000,
+                "to": 5000000
+              },
+              {
+                "from": 5000000,
+                "to": 20000000
+              },
+              {
+                "from": 20000000
+              }
+            ]
+          }
+        },
+        "ratings": {
+          "range": {
+            "field": "avgRating",
+            "ranges": [
+              {
+                "from": 4
+              },
+              {
+                "from": 3,
+                "to": 4
+              },
+              {
+                "from": 1,
+                "to": 3
+              }
+            ]
+          }
+        }
+      },
+      "highlight": {
+        "fields": {
+          "name": {}
+        },
+        "pre_tags": [
+          "<mark>"
+        ],
+        "post_tags": [
+          "</mark>"
+        ]
+      },
+      "suggest": {
+        "did_you_mean": {
+          "text": "bronze",
+          "term": {
+            "field": "name",
+            "suggest_mode": "popular",
+            "max_edits": 2
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 1000,
+          "relation": "gte"
+        },
+        "max_score": null,
+        "hits": [
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-736c-753f-a134-600cdf4d7387",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-736c-753f-a134-600cdf4d7387",
+              "shopId": "019ea7e7-6e9e-70ec-8437-bd12bf2da26f",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Handmade Bronze Pants",
+              "description": "Experience the indigo brilliance of our Fish, perfect for polished environments",
+              "minPrice": 78885,
+              "maxPrice": 3794545,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "handmade-bronze-pants-600cdf4d7387",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Linen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Silk"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Handmade <mark>Bronze</mark> Pants"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-736c-753f-a134-600cdf4d7387"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7370-722a-945f-ccf7dfb9d038",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7370-722a-945f-ccf7dfb9d038",
+              "shopId": "019ea7e7-6ea3-75ca-9906-472a00acbfd1",
+              "categoryId": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+              "categoryPath": [
+                "019ea7e7-71ac-707a-b357-70271552a14f",
+                "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581"
+              ],
+              "name": "Luxurious Bronze Chair",
+              "description": "Our monkey-friendly Chair ensures deserted comfort for your pets",
+              "minPrice": 278545,
+              "maxPrice": 4194044,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "luxurious-bronze-chair-ccf7dfb9d038",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Luxurious <mark>Bronze</mark> Chair"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7370-722a-945f-ccf7dfb9d038"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7370-722a-945f-e4488fbacb09",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7370-722a-945f-e4488fbacb09",
+              "shopId": "019ea7e7-6ea9-7726-a826-8dd5d91591df",
+              "categoryId": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-7185-77df-8430-365e1d0aa30c",
+                "019ea7e7-7189-7409-b5d9-e696f765568c"
+              ],
+              "name": "Generic Concrete Bike",
+              "description": "Discover the odd new Hat with an exciting mix of Bronze ingredients",
+              "minPrice": 210289,
+              "maxPrice": 4114218,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "generic-concrete-bike-e4488fbacb09",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đỏ"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "512GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7370-722a-945f-e4488fbacb09"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7370-722a-9460-2cf543b19782",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7370-722a-9460-2cf543b19782",
+              "shopId": "019ea7e7-6e9c-70aa-9544-e1ec9e033235",
+              "categoryId": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7176-728b-b5a1-b1c3f825bf7a"
+              ],
+              "name": "Fantastic Concrete Car",
+              "description": "Innovative Ball featuring waterlogged technology and Bronze construction",
+              "minPrice": 803236,
+              "maxPrice": 3892006,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "fantastic-concrete-car-2cf543b19782",
+              "skuAttributes": [
+                {
+                  "key": "Màu sắc",
+                  "value": "Trắng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Vàng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Đen"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7370-722a-9460-2cf543b19782"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-9250e6bc9686",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-9250e6bc9686",
+              "shopId": "019ea7e7-6e99-7260-b24d-2d3f7b08323a",
+              "categoryId": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "categoryPath": [
+                "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+                "019ea7e7-71a4-77da-ae18-08d307046463"
+              ],
+              "name": "Unbranded Bronze Pizza",
+              "description": "Stylish Chicken designed to make you stand out with gloomy looks",
+              "minPrice": 69179,
+              "maxPrice": 4775730,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "unbranded-bronze-pizza-9250e6bc9686",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "S"
+                },
+                {
+                  "key": "Size",
+                  "value": "XL"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Hồng"
+                },
+                {
+                  "key": "Màu sắc",
+                  "value": "Xanh"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Cotton"
+                },
+                {
+                  "key": "Chất liệu",
+                  "value": "Polyester"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Unbranded <mark>Bronze</mark> Pizza"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-9250e6bc9686"
+            ]
+          },
+          {
+            "_index": "products_v1_202609290942",
+            "_id": "019ea7e7-7371-7540-a7b0-bf2523f27572",
+            "_score": 0.0,
+            "_source": {
+              "productId": "019ea7e7-7371-7540-a7b0-bf2523f27572",
+              "shopId": "019ea7e7-6ea7-75aa-b557-edd816e4c1c2",
+              "categoryId": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "categoryPath": [
+                "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+                "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+                "019ea7e7-7180-7782-af16-cd81c607983d"
+              ],
+              "name": "Recycled Bronze Soap",
+              "description": "Discover the sick new Hat with an exciting mix of Ceramic ingredients",
+              "minPrice": 938208,
+              "maxPrice": 4401115,
+              "avgRating": 0,
+              "reviewCount": 0,
+              "soldCount": 0,
+              "status": "ACTIVE",
+              "isFlashSale": false,
+              "isDeleted": false,
+              "thumbnailUrl": "https://picsum.photos/seed/019ea7e7-0/600/600",
+              "slug": "recycled-bronze-soap-bf2523f27572",
+              "skuAttributes": [
+                {
+                  "key": "Size",
+                  "value": "L"
+                },
+                {
+                  "key": "Size",
+                  "value": "M"
+                },
+                {
+                  "key": "Size",
+                  "value": "XXL"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "128GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "256GB"
+                },
+                {
+                  "key": "Dung lượng",
+                  "value": "64GB"
+                }
+              ],
+              "createdAt": "2026-06-08T15:43:44.541Z",
+              "updatedAt": "2026-06-08T15:43:44.541Z"
+            },
+            "highlight": {
+              "name": [
+                "Recycled <mark>Bronze</mark> Soap"
+              ]
+            },
+            "sort": [
+              0.0,
+              "019ea7e7-7371-7540-a7b0-bf2523f27572"
+            ]
+          }
+        ]
+      },
+      "aggregations": {
+        "categories": {
+          "doc_count_error_upper_bound": 0,
+          "sum_other_doc_count": 0,
+          "buckets": [
+            {
+              "key": "019ea7e7-70d7-77b2-9815-aee09d13ccde",
+              "doc_count": 1894
+            },
+            {
+              "key": "019ea7e7-7195-75cc-9bc3-60c3c52da896",
+              "doc_count": 1287
+            },
+            {
+              "key": "019ea7e7-716e-72ed-80cd-9e3ab35a97c1",
+              "doc_count": 960
+            },
+            {
+              "key": "019ea7e7-7198-70e1-aed3-d81f42b7bec6",
+              "doc_count": 650
+            },
+            {
+              "key": "019ea7e7-71ac-707a-b357-70271552a14f",
+              "doc_count": 649
+            },
+            {
+              "key": "019ea7e7-7185-77df-8430-365e1d0aa30c",
+              "doc_count": 625
+            },
+            {
+              "key": "019ea7e7-71af-71bb-a8e5-f8c40d53abc0",
+              "doc_count": 343
+            },
+            {
+              "key": "019ea7e7-71a4-77da-ae18-08d307046463",
+              "doc_count": 339
+            },
+            {
+              "key": "019ea7e7-7176-728b-b5a1-b1c3f825bf7a",
+              "doc_count": 335
+            },
+            {
+              "key": "019ea7e7-717b-73ca-a0a1-5a46c7fdc38b",
+              "doc_count": 330
+            },
+            {
+              "key": "019ea7e7-719c-7629-9643-65fd7a6ba7ce",
+              "doc_count": 325
+            },
+            {
+              "key": "019ea7e7-71a1-7545-92ab-8f0b973a08c5",
+              "doc_count": 325
+            },
+            {
+              "key": "019ea7e7-718d-72ed-a1ec-4eee8ddda68a",
+              "doc_count": 319
+            },
+            {
+              "key": "019ea7e7-7191-72fb-bd5f-3d99dcb5ced4",
+              "doc_count": 309
+            },
+            {
+              "key": "019ea7e7-7189-7409-b5d9-e696f765568c",
+              "doc_count": 306
+            },
+            {
+              "key": "019ea7e7-71b3-7687-b4bd-2ccd7ce3b581",
+              "doc_count": 306
+            },
+            {
+              "key": "019ea7e7-71a8-7181-bf7b-4e273f5e3622",
+              "doc_count": 298
+            },
+            {
+              "key": "019ea7e7-7180-7782-af16-cd81c607983d",
+              "doc_count": 295
+            }
+          ]
+        },
+        "price_ranges": {
+          "buckets": [
+            {
+              "key": "*-1000000.0",
+              "to": 1000000.0,
+              "doc_count": 3150
+            },
+            {
+              "key": "1000000.0-5000000.0",
+              "from": 1000000.0,
+              "to": 5000000.0,
+              "doc_count": 680
+            },
+            {
+              "key": "5000000.0-2.0E7",
+              "from": 5000000.0,
+              "to": 20000000.0,
+              "doc_count": 0
+            },
+            {
+              "key": "2.0E7-*",
+              "from": 20000000.0,
+              "doc_count": 0
+            }
+          ]
+        },
+        "ratings": {
+          "buckets": [
+            {
+              "key": "1.0-3.0",
+              "from": 1.0,
+              "to": 3.0,
+              "doc_count": 0
+            },
+            {
+              "key": "3.0-4.0",
+              "from": 3.0,
+              "to": 4.0,
+              "doc_count": 0
+            },
+            {
+              "key": "4.0-*",
+              "from": 4.0,
+              "doc_count": 0
+            }
+          ]
+        }
+      },
+      "suggest": {
+        "did_you_mean": [
+          {
+            "text": "bronze",
+            "offset": 0,
+            "length": 6,
+            "options": []
+          }
+        ]
+      }
+    }
+  }
+}

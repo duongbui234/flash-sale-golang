@@ -28,6 +28,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,7 +41,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -49,6 +52,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 	"github.com/ddevtk/flash-sale-golang/internal/proxy"
@@ -76,6 +80,7 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/categories/{id}/descendants":  "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
 	"GET /api/v1/products/{productId}/reviews": "modules/review/controllers/review.controller.ts:114-127 @Controller({ path: 'products' }) @Get(':productId/reviews') @Public() listByProduct()",
 
+	"GET /api/v1/search":         "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :47-55 @Get() @TokenBucket({ name: 'search' }) doSearch()",
 	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
 	"GET /api/v1/search/popular": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :64-69 @Get('popular') @TokenBucket({ name: 'popular' }) getPopular()",
 }
@@ -1292,7 +1297,7 @@ func TestRouter_ProductList_KhopRouteVaParam(t *testing.T) {
 // trên Nest :8100). Thứ tự của Nest: decode segment (400) → khớp route (404) →
 // RateLimit và TokenBucket của @Public() (theo IP) → ValidationPipe (400) →
 // service.
-//   - "/search/suggest" (4 segment) không va "/search" (3, lát 1d.2); "/"
+//   - "/search/suggest" (4 segment) không va "/search" (3 segment); "/"
 //     cuối cùng route; "/Search/Suggest" không khớp route Go (qua proxy về
 //     Nest theo rule `*`, ID-003); "//" ⇒ 404 như Nest.
 //   - Route @Public() cấp lớp: không token hay Bearer rác đều không 401.
@@ -1302,7 +1307,7 @@ func TestRouter_SearchSuggest_KhopRouteVaParam(t *testing.T) {
 	mux := buildMux(testDeps())
 	for path, want := range map[string]string{
 		"/api/v1/search/suggest":   "/api/v1/search/suggest",
-		"/api/v1/search":           "",
+		"/api/v1/search":           "/api/v1/search",
 		"/api/v1/search/popular":   "/api/v1/search/popular",
 		"/api/v1/Search/Suggest":   "",
 		"/api/v1/search/suggest/x": "",
@@ -1373,9 +1378,9 @@ func TestRouter_SearchSuggest_KhopRouteVaParam(t *testing.T) {
 // trên Nest :8100). Thứ tự của Nest: decode segment (400) → khớp route (404)
 // → RateLimit và TokenBucket của @Public() (theo IP) → service; route không
 // có DTO nên không có 400 validation.
-//   - "/search/popular" (4 segment) không va "/search/suggest" hay "/search"
-//     (lát 1d.2); "/Search/Popular" không khớp route Go (qua proxy về Nest
-//     theo rule `*`, ID-003); "//", "%00" ⇒ 404 như Nest; "%FF" ⇒ 400 decode.
+//   - "/search/popular" (4 segment) không va "/search/suggest" hay "/search";
+//     "/Search/Popular" không khớp route Go (qua proxy về Nest theo rule
+//     `*`, ID-003); "//", "%00" ⇒ 404 như Nest; "%FF" ⇒ 400 decode.
 //   - testDeps không có Redis nên request tới được service không trả 200 ở
 //     đây: nhánh 200 (GET, HEAD, "/" cuối, query lạ, Bearer rác) ở
 //     search_popular_integration_test.go.
@@ -1384,7 +1389,7 @@ func TestRouter_SearchPopular_KhopRouteVaParam(t *testing.T) {
 	for path, want := range map[string]string{
 		"/api/v1/search/popular":   "/api/v1/search/popular",
 		"/api/v1/search/suggest":   "/api/v1/search/suggest",
-		"/api/v1/search":           "",
+		"/api/v1/search":           "/api/v1/search",
 		"/api/v1/Search/Popular":   "",
 		"/api/v1/search/popular/x": "",
 	} {
@@ -1418,6 +1423,150 @@ func TestRouter_SearchPopular_KhopRouteVaParam(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Route /search trên router THẬT, không hạ tầng (spec SP1 §13.B "Luồng",
+// "Differ và proxy"). Thứ tự của Nest: decode segment (400) → khớp route
+// (404) → RateLimit và TokenBucket của @Public() (theo IP) → ValidationPipe
+// (400) → service.
+//   - "/search" là 3 segment: "/search/foo" không khớp (rule `*` của proxy,
+//     Nest 404); "/" cuối cùng route; "/Search" không khớp route Go (ID-003).
+//   - Route @Public() cấp lớp: không token hay Bearer rác đều không 401.
+//   - testDeps không có Redis: Limiter và TokenBucket cho qua, không header
+//     X-RateLimit-*; ES và Pool nil, nên chỉ ca 400 (không tới service) được
+//     gọi. Nhánh 200/500 ở search_integration_test.go.
+func TestRouter_Search_KhopRouteVaParam(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/search":         "/api/v1/search",
+		"/api/v1/Search":         "",
+		"/api/v1/search/foo":     "",
+		"/api/v1/search/suggest": "/api/v1/search/suggest",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+
+	h := buildRouter(testDeps())
+	for _, tc := range []struct {
+		method, path, auth string
+		code               int
+		msg                string
+	}{
+		{http.MethodGet, "/api/v1/search", "", http.StatusBadRequest, "Query contains unsupported characters"},
+		{http.MethodGet, "/api/v1/search/", "", http.StatusBadRequest, "Query contains unsupported characters"},
+		{http.MethodGet, "/api/v1/search?q=soap&x=1", "Bearer rac", http.StatusBadRequest, "property x should not exist"},
+		{http.MethodGet, "/api/v1/search/?q=soap&limit=0", "Bearer rac.rac.rac", http.StatusBadRequest, "limit must not be less than 1"},
+		{http.MethodGet, "/api/v1/search?q[a]=soap", "", http.StatusBadRequest, "property q[a] should not exist"},
+		{http.MethodGet, "/api/v1/search?q=soap&sort=x", "", http.StatusBadRequest,
+			"sort must be one of the following values: relevance, sold, price_asc, price_desc, newest, rating"},
+		{http.MethodGet, "/api/v1/search/%FF?q=soap", "", http.StatusBadRequest, "Failed to decode param '%FF'"},
+		{http.MethodGet, "/api/v1/search/foo?q=soap", "", http.StatusNotFound, "Cannot GET /api/v1/search/foo?q=soap"},
+		{http.MethodGet, "/api/v1/search//", "", http.StatusNotFound, "Cannot GET /api/v1/search//"},
+		{http.MethodGet, "/api/v1/Search?q=soap", "", http.StatusNotFound, "Cannot GET /api/v1/Search?q=soap"},
+		{http.MethodPost, "/api/v1/search?q=soap", "", http.StatusNotFound, "Cannot POST /api/v1/search?q=soap"},
+	} {
+		t.Run(tc.method+" "+tc.path+" "+tc.auth, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.auth != "" {
+				req.Header.Set("Authorization", tc.auth)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != tc.code || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
+			}
+			if v := rec.Header().Get("X-RateLimit-Limit"); v != "" {
+				t.Errorf("X-RateLimit-Limit = %q khi không có Redis", v)
+			}
+		})
+	}
+
+	// HEAD chạy handler GET: 400 thân rỗng qua server thật.
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	req, err := http.NewRequest(http.MethodHead, srv.URL+"/api/v1/search?q=soap&limit=0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || len(body) != 0 || resp.Header.Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Errorf("HEAD limit=0 = %d, thân %q, Content-Type %q; muốn 400 thân rỗng, JSON", resp.StatusCode, body, resp.Header.Get("Content-Type"))
+	}
+}
+
+// mountSearch đăng ký ĐÚNG MỘT việc ở pha 2 qua routerDeps.ChoPha2 — chờ bộ
+// ghi search_log (spec SP1 §13.B) — và không đăng ký gì khi ChoPha2 nil
+// (router_test). Chưa có lần ghi nào thì việc chờ trả nil ngay.
+func TestMountSearch_DangKyChoPha2(t *testing.T) {
+	d := testDeps()
+	var ten []string
+	var cho []func(context.Context) error
+	d.ChoPha2 = func(tn string, f func(context.Context) error) {
+		ten = append(ten, tn)
+		cho = append(cho, f)
+	}
+	buildRouter(d)
+	if !slices.Equal(ten, []string{"drain-search-log"}) {
+		t.Fatalf("ChoPha2 nhận %q, muốn [drain-search-log]", ten)
+	}
+	ctx, huy := context.WithTimeout(context.Background(), time.Second)
+	defer huy()
+	if err := cho[0](ctx); err != nil {
+		t.Errorf("chờ bộ ghi rỗng = %v", err)
+	}
+}
+
+// choSauHTTP (spec SP1 §13.B "search_log"; lifecycle): việc chờ đăng ký qua
+// nó chạy ở pha 2 nhưng CHỈ SAU khi request HTTP đang bay đã xong (request
+// còn bay vẫn gọi ghi), và pha 3 (đóng pool) chỉ chạy sau khi nó trả. Đồng
+// hồ giả của synctest: pha 2 có budget 20 s nhưng không ngủ thật.
+func TestChoSauHTTP_ChoHTTPRoiMoiChoBoGhi(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sd := lifecycle.NewShutdown(slog.New(slog.NewTextHandler(io.Discard, nil)))
+		drain := lifecycle.NewDrainTracker()
+		var mu sync.Mutex
+		var su []string
+		ghi := func(s string) {
+			mu.Lock()
+			defer mu.Unlock()
+			su = append(su, s)
+		}
+		choSauHTTP(sd, drain)("drain-search-log", func(context.Context) error {
+			ghi("chờ bộ ghi")
+			return nil
+		})
+		sd.RegisterPhase3("pg-close", func(context.Context) error {
+			ghi("pha 3")
+			return nil
+		})
+		drain.Add(middleware.DrainSourceHTTP)
+		xong := make(chan struct{})
+		go func() {
+			defer close(xong)
+			_ = sd.Run(context.Background(), "SIGTERM")
+		}()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		mu.Lock()
+		truoc := slices.Clone(su)
+		mu.Unlock()
+		if len(truoc) != 0 {
+			t.Errorf("request HTTP còn bay mà đã chạy %q", truoc)
+		}
+		drain.Done(middleware.DrainSourceHTTP)
+		<-xong
+		if muon := []string{"chờ bộ ghi", "pha 3"}; !slices.Equal(su, muon) {
+			t.Errorf("thứ tự = %q, muốn %q", su, muon)
+		}
+	})
 }
 
 // redisDaDong: client trỏ vào cổng không ai nghe — Redis lỗi thật, không cần

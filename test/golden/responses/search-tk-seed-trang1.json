@@ -1,0 +1,139 @@
+{
+  "body": {
+    "data": {
+      "backend": "elasticsearch",
+      "degraded": false,
+      "didYouMean": "steel",
+      "facets": {
+        "categories": [
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000401",
+            "count": 4
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000403",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000404",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000405",
+            "count": 1
+          },
+          {
+            "categoryId": "5b1b0000-0000-7000-8000-000000000406",
+            "count": 1
+          }
+        ],
+        "priceRanges": [
+          {
+            "count": 6,
+            "to": 1000000
+          },
+          {
+            "count": 0,
+            "from": 1000000,
+            "to": 5000000
+          },
+          {
+            "count": 0,
+            "from": 5000000,
+            "to": 20000000
+          },
+          {
+            "count": 0,
+            "from": 20000000
+          }
+        ],
+        "ratings": [
+          {
+            "count": 0,
+            "from": 1
+          },
+          {
+            "count": 1,
+            "from": 3
+          },
+          {
+            "count": 1,
+            "from": 4
+          }
+        ]
+      },
+      "items": [
+        {
+          "avgRating": 4.5,
+          "isFlashSale": false,
+          "maxPrice": 250000,
+          "minPrice": 120000.5,
+          "name": "Seed 1b sản phẩm đủ biến thể",
+          "nameHighlight": "<mark>Seed</mark> 1b sản phẩm đủ biến thể",
+          "productId": "5b1b0000-0000-7000-8000-000000000205",
+          "reviewCount": 2,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "slug": "seed-1b-san-pham-du-bien-the-000000000205",
+          "soldCount": 0,
+          "thumbnailUrl": ""
+        },
+        {
+          "avgRating": 3.68,
+          "isFlashSale": false,
+          "maxPrice": 99000,
+          "minPrice": 99000,
+          "name": "Seed 1c nhiều đánh giá",
+          "nameHighlight": "<mark>Seed</mark> 1c nhiều đánh giá",
+          "productId": "5b1b0000-0000-7000-8000-000000000209",
+          "reviewCount": 62,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "slug": "seed-1c-nhieu-danh-gia-000000000209",
+          "soldCount": 0,
+          "thumbnailUrl": "https://picsum.photos/seed/5b1b-2091/600/600"
+        }
+      ],
+      "nextCursor": "WzM4LjE5MjI0LCI1YjFiMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAyMDkiXQ",
+      "totalEstimate": 6
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "60",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "es": "vcr",
+    "id": "search-tk-seed-trang1",
+    "method": "GET",
+    "note": "Chuỗi relevance limit 2 (các hit của shop seed): trang 1, nextCursor là [_score, productId].\n",
+    "path": "/api/v1/search?q=seed&limit=2"
+  },
+  "status": 200,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

@@ -72,9 +72,60 @@ var schemaSuggest = Schema{Fields: []Field{
 	}},
 }}
 
+// schemaSearch là SearchQueryDto (backend/src/modules/search/dto/
+// search-query.dto.ts): mười field theo thứ tự khai báo; `q` KHÔNG
+// @IsOptional (BatBuoc); trong field, decorator viết dưới báo trước. IsString
+// của q, category, shopId và cursor không bao giờ là msg[0]: mảng đã trượt
+// Matches hay MaxLength đứng trước. Không có @Max nào (NB-010). Bản dùng thật
+// đặt ở dto_search.go của internal/search (lát 1d.2); bản này để kiểm jsquery
+// trên corpus của Nest.
+var schemaSearch = Schema{Fields: []Field{
+	{Name: "q", BatBuoc: true, Checks: []Check{
+		Matches(QueryAnToan, "Query contains unsupported characters"),
+		MaxLength(100, "q must be shorter than or equal to 100 characters"),
+		IsString("q must be a string"),
+	}},
+	{Name: "category", Checks: []Check{
+		MaxLength(64, "category must be shorter than or equal to 64 characters"),
+		IsString("category must be a string"),
+	}},
+	{Name: "minPrice", Conv: ConvNumber, Checks: []Check{
+		Min(0, "minPrice must not be less than 0"),
+		IsInt("minPrice must be an integer number"),
+	}},
+	{Name: "maxPrice", Conv: ConvNumber, Checks: []Check{
+		Min(0, "maxPrice must not be less than 0"),
+		IsInt("maxPrice must be an integer number"),
+	}},
+	{Name: "rating", Conv: ConvNumber, Checks: []Check{
+		Min(1, "rating must not be less than 1"),
+		IsInt("rating must be an integer number"),
+	}},
+	{Name: "shopId", Checks: []Check{
+		MaxLength(64, "shopId must be shorter than or equal to 64 characters"),
+		IsString("shopId must be a string"),
+	}},
+	{Name: "isFlashSale", Conv: ConvBool, Checks: []Check{IsBoolean("isFlashSale must be a boolean value")}},
+	{Name: "sort", Checks: []Check{IsEnum(
+		"sort must be one of the following values: relevance, sold, price_asc, price_desc, newest, rating",
+		"relevance", "sold", "price_asc", "price_desc", "newest", "rating")}},
+	{Name: "cursor", Checks: []Check{
+		MaxLength(500, "cursor must be shorter than or equal to 500 characters"),
+		IsString("cursor must be a string"),
+	}},
+	{Name: "limit", Conv: ConvNumber, Checks: []Check{
+		Min(1, "limit must not be less than 1"),
+		IsInt("limit must be an integer number"),
+	}},
+}}
+
 // macDinhLop: giá trị khởi tạo của lớp DTO (sort = 'recent', limit = 20 ở cả
 // hai DTO). jsquery không đặt mặc định; handler đặt khi Has trả false.
 var macDinhLop = map[string]string{"sort": "s:recent", "limit": nhanSo(20)}
+
+// macDinhSearch: giá trị khởi tạo của SearchQueryDto (sort = 'relevance',
+// limit = 24).
+var macDinhSearch = map[string]string{"sort": "s:relevance", "limit": nhanSo(24)}
 
 func TestValidate_Loi_400DungEnvelope(t *testing.T) {
 	_, err := schemaReviews.Validate(Parse("limit=abc&zzz=1"))
