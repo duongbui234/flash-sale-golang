@@ -14,7 +14,6 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
-	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 )
 
 // metricTimKiem là ba metric của SearchMetrics mà /search tăng. Các metric
@@ -40,24 +39,27 @@ type metricTimKiem struct {
 const loaiCacheTimKiem = "search"
 
 // dangKyMetricTimKiem dựng ba metric và đăng ký vào reg (registry riêng của
-// obs). reg đã có chúng thì dùng lại (obs.DangKy). search_results_zero_total
-// không có nhãn nên có mặt với giá trị 0 ngay khi đăng ký, như prom-client
-// của Nest; hai counter có nhãn chỉ có chuỗi từ lần tăng đầu, cũng như Nest.
+// obs); đăng ký hai lần vào một registry ⇒ panic, như MustRegister.
+// search_results_zero_total không có nhãn nên có mặt với giá trị 0 ngay khi
+// đăng ký, như prom-client của Nest; hai counter có nhãn chỉ có chuỗi từ lần
+// tăng đầu, cũng như Nest.
 func dangKyMetricTimKiem(reg prometheus.Registerer) *metricTimKiem {
-	return &metricTimKiem{
-		trungCache: obs.DangKy(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+	m := &metricTimKiem{
+		trungCache: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "search_cache_hit_total",
 			Help: "Search cache hits",
-		}, []string{"cache_type"})),
-		khongKetQua: obs.DangKy(reg, prometheus.NewCounter(prometheus.CounterOpts{
+		}, []string{"cache_type"}),
+		khongKetQua: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "search_results_zero_total",
 			Help: "Search queries returning 0 results",
-		})),
-		loiES: obs.DangKy(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+		}),
+		loiES: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "search_es_errors_total",
 			Help: "Elasticsearch errors",
-		}, []string{"error_type"})),
+		}, []string{"error_type"}),
 	}
+	reg.MustRegister(m.trungCache, m.khongKetQua, m.loiES)
+	return m
 }
 
 // trungCacheTK: search_cache_hit_total{cache_type="search"} tăng 1.

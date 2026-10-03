@@ -20,12 +20,12 @@ import (
 // {name="es-search"} 0 đã có, để cảnh báo CircuitBreakerOpen (`cb_state ==
 // 2`, team oncall) luôn có chuỗi của Go để xét (Nest chỉ có chuỗi từ lần đổi
 // trạng thái đầu tiên); search_results_zero_total 0 như prom-client của Nest
-// (counter không nhãn). Dựng lần hai trên cùng Obs (router_test dựng buildMux
-// rồi buildRouter) dùng lại metric đã đăng ký. Không metric nào lọt vào
-// registry mặc định của prometheus.
+// (counter không nhãn). Không metric nào lọt vào registry mặc định của
+// prometheus. Dựng router lần hai trên CÙNG Obs (hai breaker es-search cùng
+// ghi một chuỗi cb_state) ⇒ panic khi đăng ký metric: mỗi lần dựng router cần
+// một Obs mới.
 func TestRouter_Metrics_BreakerVaSearchLucDung(t *testing.T) {
 	d := testDeps()
-	_ = buildMux(d)
 	h := buildRouter(d)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil))
@@ -60,4 +60,11 @@ func TestRouter_Metrics_BreakerVaSearchLucDung(t *testing.T) {
 			t.Errorf("registry mặc định có %s: metric phải vào registry riêng của obs", n)
 		}
 	}
+
+	defer func() {
+		if recover() == nil {
+			t.Error("dựng router lần hai trên cùng Obs: muốn panic khi đăng ký metric trùng")
+		}
+	}()
+	_ = buildMux(d)
 }

@@ -4,8 +4,6 @@ import (
 	"errors"
 
 	"github.com/prometheus/client_golang/prometheus"
-
-	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 )
 
 // Metric là ba metric cb_* của ResilienceMetrics bên Nest
@@ -20,22 +18,25 @@ type Metric struct {
 }
 
 // DangKyMetric dựng ba metric và đăng ký vào reg (registry riêng của obs,
-// không phải registry mặc định). reg đã có chúng thì dùng lại (obs.DangKy).
+// không phải registry mặc định). Đăng ký hai lần vào một registry là lỗi lập
+// trình (hai breaker cùng ghi một chuỗi cb_state) ⇒ panic, như MustRegister.
 func DangKyMetric(reg prometheus.Registerer) *Metric {
-	return &Metric{
-		chuyen: obs.DangKy(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+	m := &Metric{
+		chuyen: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "cb_state_transitions_total",
 			Help: "Circuit breaker state transitions",
-		}, []string{"name", "from", "to"})),
-		goi: obs.DangKy(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+		}, []string{"name", "from", "to"}),
+		goi: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "cb_calls_total",
 			Help: "Circuit breaker call outcomes",
-		}, []string{"name", "outcome"})),
-		trangThai: obs.DangKy(reg, prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		}, []string{"name", "outcome"}),
+		trangThai: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "cb_state",
 			Help: "Circuit breaker current state (0=CLOSED, 1=HALF_OPEN, 2=OPEN)",
-		}, []string{"name"})),
+		}, []string{"name"}),
 	}
+	reg.MustRegister(m.chuyen, m.goi, m.trangThai)
+	return m
 }
 
 // giaTriCbState: giá trị của cb_state theo help của Nest (0=CLOSED,
