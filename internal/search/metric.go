@@ -159,8 +159,8 @@ func tenLoiFTS(err error) string {
 // tenLoiTimKiem là error_type ở catch ngoài của search
 // (search.service.ts:137-146) cho lỗi err mà TimKiem trả:
 //   - lỗi đã gắn tên: FTS (tenLoiFTS), dựng data FTS lỗi ("TypeError"), giá
-//     trị cache là JSON null ("TypeError": Nest đọc `result.backend` của null,
-//     NB-027);
+//     trị cache là JSON null ("TypeError": Nest đọc `result.degraded` của
+//     null, search.service.ts:98, NB-027 — sau khi đã tăng cache hit);
 //   - lỗi trả lời của Redis (goredis.Error: READONLY, OOM, WRONGTYPE…) ⇒
 //     "ReplyError" của ioredis;
 //   - còn lại là lỗi Redis không tới được (từ chối kết nối, hết hạn đọc, cạn

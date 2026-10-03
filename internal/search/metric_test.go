@@ -201,11 +201,14 @@ func (loiTraLoiRedis) RedisError()     {}
 //	lỗi Go                                    err.name của Nest
 //	FTS: lỗi Postgres (SQLSTATE), kết nối     PrismaClientKnownRequestError (DriverAdapterError ⇒ P2010)
 //	FTS: hết hạn lấy/mở kết nối (ctx)         Error (pg-pool 'timeout exceeded when trying to connect')
-//	cache search:v2:result là JSON null       TypeError (`result.backend` của null, NB-027)
+//	cache search:v2:result là JSON null       TypeError (`result.degraded` của null, NB-027)
 //	Redis trả lời lỗi                         ReplyError (ioredis)
 //	Redis không tới được                      MaxRetriesPerRequestError (ioredis, maxRetriesPerRequest 20)
 //
-// Bản mirror không đếm.
+// Cache null là lượt TRÚNG cache với Nest: `cacheHit ? 'cache' :
+// result.backend` (:90) không đọc result khi trúng, nên cacheHit tăng (:92-94)
+// trước khi `result.degraded` (:98) ném TypeError. Lỗi khác không chạm cache
+// hit. Bản mirror không đếm.
 func TestTimKiem_Metric_CatchNgoai(t *testing.T) {
 	loiES := &esGiaThu{err: &es.ResponseError{Status: 400}}
 	dong := dongMapTheoTen(t, "es-dev-16")
@@ -217,25 +220,27 @@ func TestTimKiem_Metric_CatchNgoai(t *testing.T) {
 		fts      *ftsGia
 		datRedis func(g *redisGia)
 		muon     []string
+		trung    []string // search_cache_hit_total
 	}{
 		{"FTS 22P02", loiES, &ftsGia{err: &pgconn.PgError{Code: "22P02", Message: `invalid input syntax for type uuid: "abc"`}}, nil,
-			[]string{`search_es_errors_total{error_type="PrismaClientKnownRequestError"} 1`, `search_es_errors_total{error_type="ResponseError"} 1`}},
+			[]string{`search_es_errors_total{error_type="PrismaClientKnownRequestError"} 1`, `search_es_errors_total{error_type="ResponseError"} 1`}, nil},
 		{"FTS mất kết nối", loiES, &ftsGia{err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}, nil,
-			[]string{`search_es_errors_total{error_type="PrismaClientKnownRequestError"} 1`, `search_es_errors_total{error_type="ResponseError"} 1`}},
+			[]string{`search_es_errors_total{error_type="PrismaClientKnownRequestError"} 1`, `search_es_errors_total{error_type="ResponseError"} 1`}, nil},
 		{"FTS hết hạn lấy kết nối", loiES, &ftsGia{err: fmt.Errorf("lấy kết nối: %w", context.DeadlineExceeded)}, nil,
-			[]string{`search_es_errors_total{error_type="Error"} 1`, `search_es_errors_total{error_type="ResponseError"} 1`}},
+			[]string{`search_es_errors_total{error_type="Error"} 1`, `search_es_errors_total{error_type="ResponseError"} 1`}, nil},
 		{"cache null (NB-027)", &esGiaThu{tra: dong.EsRaw}, &ftsGia{}, func(g *redisGia) { g.kho[khoa] = "null" },
-			[]string{`search_es_errors_total{error_type="TypeError"} 1`}},
+			[]string{`search_es_errors_total{error_type="TypeError"} 1`},
+			[]string{`search_cache_hit_total{cache_type="search"} 1`}},
 		{"Redis trả lỗi", &esGiaThu{tra: dong.EsRaw}, &ftsGia{}, func(g *redisGia) {
 			g.loi = func(int, []string) error {
 				return loiTraLoiRedis("READONLY You can't write against a read only replica.")
 			}
-		}, []string{`search_es_errors_total{error_type="ReplyError"} 1`}},
+		}, []string{`search_es_errors_total{error_type="ReplyError"} 1`}, nil},
 		{"Redis không tới được", &esGiaThu{tra: dong.EsRaw}, &ftsGia{}, func(g *redisGia) {
 			g.loi = func(int, []string) error {
 				return &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 			}
-		}, []string{`search_es_errors_total{error_type="MaxRetriesPerRequestError"} 1`}},
+		}, []string{`search_es_errors_total{error_type="MaxRetriesPerRequestError"} 1`}, nil},
 	} {
 		t.Run(ca.ten, func(t *testing.T) {
 			s, g, reg := moiServiceMetric(t, ca.es, ca.fts)
@@ -246,7 +251,7 @@ func TestTimKiem_Metric_CatchNgoai(t *testing.T) {
 				t.Fatal("TimKiem không lỗi")
 			}
 			soMetricTK(t, reg, "search_es_errors_total", ca.muon...)
-			soMetricTK(t, reg, "search_cache_hit_total")
+			soMetricTK(t, reg, "search_cache_hit_total", ca.trung...)
 		})
 	}
 	t.Run("mirror", func(t *testing.T) {

@@ -109,12 +109,14 @@ func (s *service) TimKiem(ctx context.Context, d timKiemDTO) (_ json.RawMessage,
 	}
 	backend := kq.backend
 	if !daTinh { // chỉ khi không mirror: nhánh mirror luôn tính
+		// Đếm trúng cache TRƯỚC khi đọc giá trị: với JSON null (NB-027) Nest
+		// vẫn tăng cacheHit (search.service.ts:90-94 không đọc result khi
+		// trúng) rồi mới ném TypeError ở `result.degraded` (:98).
+		s.metric.trungCacheTK()
 		if kq, err = docKetQuaCache(data); err != nil {
-			// JSON null (NB-027): Nest ném TypeError ở `result.backend`.
 			return nil, ganTen(tenTypeError, err)
 		}
 		backend = backendCache
-		s.metric.trungCacheTK()
 	}
 	if kq.soItem == 0 {
 		s.log.InfoContext(ctx, "search.zero_result", slog.String("query", d.Q))
