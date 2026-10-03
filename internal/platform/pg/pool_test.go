@@ -64,6 +64,39 @@ func TestBuildPoolConfig_EpExecModeChoPgBouncer(t *testing.T) {
 	}
 }
 
+// Cỡ pool: DATABASE_URL không có pool_max_conns ⇒ SoKetNoiToiDa (30, `max: 30`
+// của pg.Pool mà Nest dựng); có thì giữ giá trị của URL, ở dạng URL lẫn dạng
+// keyword/value. pgxpool tự để max(4, NumCPU) khi vắng.
+func TestBuildPoolConfig_SoKetNoiToiDa(t *testing.T) {
+	// pool_max_conns chỉ tới từ chuỗi kết nối hay từ service file (PGSERVICE):
+	// xoá để test không phụ thuộc môi trường máy chạy.
+	t.Setenv("PGSERVICE", "")
+	for _, ca := range []struct {
+		dsn  string
+		muon int32
+	}{
+		{"postgresql://root:password@localhost:6432/flashsale", SoKetNoiToiDa},
+		{"postgresql://root:password@localhost:6432/flashsale?sslmode=disable", SoKetNoiToiDa},
+		{"postgresql://root:password@localhost:6432/flashsale?pool_max_conns=7", 7},
+		{"host=localhost port=6432 user=root dbname=flashsale pool_max_conns=7", 7},
+		{"host=localhost port=6432 user=root dbname=flashsale", SoKetNoiToiDa},
+	} {
+		cfg, err := buildPoolConfig(ca.dsn)
+		if err != nil {
+			t.Fatalf("buildPoolConfig(%s) lỗi: %v", ca.dsn, err)
+		}
+		if got := cfg.MaxConns; got != ca.muon {
+			t.Errorf("%s: MaxConns = %d, muốn %d", ca.dsn, got, ca.muon)
+		}
+		if _, con := cfg.ConnConfig.RuntimeParams["pool_max_conns"]; con {
+			t.Errorf("%s: pool_max_conns còn trong RuntimeParams (sẽ gửi cho Postgres)", ca.dsn)
+		}
+	}
+	if SoKetNoiToiDa != 30 {
+		t.Errorf("SoKetNoiToiDa = %d, muốn 30 như max của pg.Pool bên Nest", SoKetNoiToiDa)
+	}
+}
+
 // Hạn mở kết nối (dial + TLS + startup) của mọi kết nối trong pool: URL không
 // có connect_timeout ⇒ HanLayKetNoi như connectionTimeoutMillis của Nest (pgx
 // để 0, pgxpool tự đặt 2 phút); URL có connect_timeout ⇒ giữ giá trị của URL.
