@@ -139,6 +139,6 @@
 #     outcome mới (QĐ4): xem tay theo correlationId (search.fallback_triggered,
 #     cb_state hai phía). Go-mirror bỏ cache nên gọi breaker ở MỌI request.
 - match: "GET /api/v1/search"
-  mode: shadow
+  mode: go
 - match: "*"
   mode: nest
