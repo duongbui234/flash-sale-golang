@@ -70,6 +70,10 @@ type Request struct {
 	// capture gắn Authorization lúc gửi, replay tự ký (spec SP1 §11.6).
 	//   "golden"      → Authorization: Bearer <tok>
 	//   "golden-thua" → Authorization: Bearer <tok> thua   (ca split(' ') của Nest)
+	// Hai giá trị nữa chỉ đi cùng probe authn-blocklist (authnprobe.go): trạng
+	// thái phiên mà probe dựng lúc chụp và replay ghi lại; header "Bearer <tok>".
+	//   "golden-blocklist"  → phiên còn + blocklist:sid:<sid>
+	//   "golden-phien-rong" → session:<sid> = ""
 	Auth string `json:"auth" yaml:"auth"`
 	// ES (spec SP1 §13.2, S34): route của mục gọi Elasticsearch. Replay
 	// (cmd/api/golden_fixture_test.go) dựng client ES của Go theo trường này:
@@ -84,14 +88,17 @@ type Request struct {
 	// được vào golden, và requests.yaml có khai thì giá trị thật phải trùng.
 	// Mục Probe: giá trị nạp sẵn vào Redis giả của app Nest offline.
 	Redis map[string]string `json:"redis" yaml:"redis"`
-	// Probe != "" (spec SP1 §13.2, S40): response chụp từ app Nest offline
-	// (scripts/probe/p-search-offline.mjs), không từ Nest sống. Golden ghi thêm
-	// Record.Nguon = NguonCuaProbe(Probe).
+	// Probe != "": response chụp từ app Nest offline, không từ Nest sống.
+	// Golden ghi thêm Record.Nguon = NguonCuaProbe(Probe).
+	//   "search-offline"  → scripts/probe/p-search-offline.mjs (spec SP1 §13.2, S40)
+	//   "authn-blocklist" → scripts/probe/p-authn-blocklist.mjs (spec SP2 §11.1,
+	//                       authnprobe.go)
 	Probe string `json:"probe" yaml:"probe"`
 }
 
-// Giá trị hợp lệ của Request.ES và Request.Probe (ngoài ""). Cùng giá trị với
-// ES_HOP_LE, PROBE_HOP_LE của scripts/capture-golden.sh.
+// Giá trị hợp lệ của Request.ES và Request.Probe (ngoài ""; probe thứ hai,
+// ProbeAuthnBlocklist, ở authnprobe.go). Cùng giá trị với ES_HOP_LE,
+// PROBE_HOP_LE của scripts/capture-golden.sh.
 const (
 	ESVCR              = "vcr"
 	ESChet             = "chet"
@@ -107,8 +114,10 @@ var KhoaRedisDuocKhai = []string{"search:popular:v1:top20"}
 // NguonCuaProbe: giá trị Record.Nguon của golden chụp bằng probe p.
 func NguonCuaProbe(p string) string { return "probe:p-" + p }
 
-// Giá trị hợp lệ của Request.Auth (ngoài ""). scripts/capture-golden.sh khai
-// cùng hai giá trị này (AUTH_HOP_LE).
+// Giá trị hợp lệ của Request.Auth (ngoài "") mà lượt chụp gắn token của phiên
+// login thật. scripts/capture-golden.sh khai cùng hai giá trị này
+// (AUTH_HOP_LE); hai giá trị của probe authn-blocklist ở authnprobe.go
+// (AUTH_PROBE).
 const (
 	AuthGolden     = "golden"
 	AuthGoldenThua = "golden-thua"
@@ -119,7 +128,7 @@ const (
 // là lỗi — bên gọi không được gửi thiếu header rồi đem so với một golden 200.
 func (r Request) Authorization(token string) (string, error) {
 	switch r.Auth {
-	case AuthGolden:
+	case AuthGolden, AuthGoldenBlocklist, AuthGoldenPhienRong:
 		return "Bearer " + token, nil
 	case AuthGoldenThua:
 		return "Bearer " + token + " thua", nil
@@ -311,12 +320,13 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 // hàm này. Golden đã commit (encoding/json) thì từ chối số, bool, mảng và
 // object, nhưng nhận null (thành ""). Script chạy trước khi chụp, nên mục sai
 // kiểu không thành golden.
-//   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline"};
-//   - es "chet" chỉ đi cùng probe (không làm sập ES dùng chung để chụp Nest
-//     sống);
+//   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline", "authn-blocklist"};
+//   - es "chet" chỉ đi cùng probe search-offline (không làm sập ES dùng chung
+//     để chụp Nest sống);
 //   - mục có es không kèm special (special không đi qua đường gửi thường);
-//   - mục có probe không kèm special, auth, etagFrom, cursorFrom (app offline
-//     chỉ dựng lại một request GET/HEAD công khai);
+//   - mục probe search-offline không kèm special, auth, etagFrom, cursorFrom
+//     (app offline chỉ dựng lại một request GET/HEAD công khai);
+//   - mục probe authn-blocklist theo luật của kiemProbeAuthn (authnprobe.go);
 //   - redis không rỗng khi đã khai, chỉ có key trong KhoaRedisDuocKhai;
 //   - mục special tb-het theo luật của kiemTbHet (tbhet.go).
 func kiemTruongSearch(r Request) error {
@@ -326,17 +336,20 @@ func kiemTruongSearch(r Request) error {
 		return fmt.Errorf(`es %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.ES, ESVCR, ESChet)
 	}
 	switch r.Probe {
-	case "", ProbeSearchOffline:
+	case "", ProbeSearchOffline, ProbeAuthnBlocklist:
 	default:
-		return fmt.Errorf(`probe %q không hợp lệ: muốn %q (hoặc bỏ trống)`, r.Probe, ProbeSearchOffline)
+		return fmt.Errorf(`probe %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.Probe, ProbeSearchOffline, ProbeAuthnBlocklist)
 	}
-	if r.ES == ESChet && r.Probe == "" {
-		return fmt.Errorf(`es %q chỉ đi cùng probe: nhánh ES sập chỉ chụp được từ app Nest offline`, ESChet)
+	if r.ES == ESChet && r.Probe != ProbeSearchOffline {
+		return fmt.Errorf(`es %q chỉ đi cùng probe %q: nhánh ES sập chỉ chụp được từ app Nest offline`, ESChet, ProbeSearchOffline)
+	}
+	if r.Probe == ProbeAuthnBlocklist {
+		return kiemProbeAuthn(r)
 	}
 	if r.ES != "" && r.Special != "" {
 		return fmt.Errorf("es %q: không được kèm special %q", r.ES, r.Special)
 	}
-	if r.Probe != "" {
+	if r.Probe == ProbeSearchOffline {
 		for _, c := range []struct{ ten, gt string }{
 			{"special", r.Special}, {"auth", r.Auth}, {"etagFrom", r.EtagFrom}, {"cursorFrom", r.CursorFrom},
 		} {
@@ -372,7 +385,7 @@ func laPathSearch(p string) bool {
 // LaGoldenSearch: golden của route search (spec SP1 §13.2) — replay dọn
 // trạng thái Redis của search trước và sau nó, và dựng client ES theo `es`.
 func (r Request) LaGoldenSearch() bool {
-	return r.ES != "" || len(r.Redis) > 0 || r.Probe != "" || laPathSearch(r.Path)
+	return r.ES != "" || len(r.Redis) > 0 || r.Probe == ProbeSearchOffline || laPathSearch(r.Path)
 }
 
 // ReplayOCmdAPI: golden được replay ở cmd/api/golden_fixture_test.go (router
@@ -383,9 +396,11 @@ func (r Request) LaGoldenSearch() bool {
 //     ngoài fixture đã khai (suggest không đọc bảng nào), nên chạy được trên DB
 //     trắng; ma trận 400 của suggest không gọi ES nên không có es;
 //   - là golden search special tb-het (tbhet.go): replay làm cạn bucket bằng
-//     HSET rồi gửi MỘT request — special khác vẫn không replay được.
+//     HSET rồi gửi MỘT request — special khác vẫn không replay được;
+//   - là golden probe authn-blocklist (authnprobe.go, spec SP2 §11.1): 401 của
+//     guard trước mọi truy vấn, replay trên DB trắng với phiên tạm theo `auth`.
 func (r Request) ReplayOCmdAPI() bool {
-	if len(r.Fixture) > 0 || r.ES != "" {
+	if len(r.Fixture) > 0 || r.ES != "" || r.Probe == ProbeAuthnBlocklist {
 		return true
 	}
 	return (r.Special == "" || r.Special == SpecialTbHet) && laPathSearch(r.Path)
@@ -394,7 +409,9 @@ func (r Request) ReplayOCmdAPI() bool {
 // kiemAuth: luật của trường `auth` và chốt chống rò token (spec SP1 §11.6), cho
 // MỘT request — mục của requests.yaml (docYeuCauChup) lẫn request ghi trong
 // golden đã commit (TestGolden_KhongGoldenNaoRoToken):
-//   - auth ∈ {"", "golden", "golden-thua"};
+//   - auth ∈ {"", "golden", "golden-thua", "golden-blocklist", "golden-phien-rong"};
+//   - "golden-blocklist", "golden-phien-rong" chỉ đi cùng probe authn-blocklist
+//     (trạng thái phiên do probe dựng, không do login thật);
 //   - mục có auth thì không kèm special (special tự login theo cách riêng), và
 //     headers không có key Authorization (mọi hoa/thường): header đó do
 //     capture/replay dựng từ auth, khai tay là hai nguồn cho một header;
@@ -402,9 +419,13 @@ func (r Request) ReplayOCmdAPI() bool {
 //     trị khớp `^Bearer eyJ` là dạng của một JWT thật — không được vào git.
 func kiemAuth(r Request) error {
 	switch r.Auth {
-	case "", AuthGolden, AuthGoldenThua:
+	case "", AuthGolden, AuthGoldenThua, AuthGoldenBlocklist, AuthGoldenPhienRong:
 	default:
-		return fmt.Errorf(`auth %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.Auth, AuthGolden, AuthGoldenThua)
+		return fmt.Errorf(`auth %q không hợp lệ: muốn một trong %q (hoặc bỏ trống)`, r.Auth,
+			[]string{AuthGolden, AuthGoldenThua, AuthGoldenBlocklist, AuthGoldenPhienRong})
+	}
+	if PhienProbeAuthn(r.Auth) && r.Probe != ProbeAuthnBlocklist {
+		return fmt.Errorf("auth %q chỉ đi cùng probe %q: trạng thái phiên đó không dựng được trên Nest sống", r.Auth, ProbeAuthnBlocklist)
 	}
 	for k, v := range r.Headers {
 		if !strings.EqualFold(k, "Authorization") {

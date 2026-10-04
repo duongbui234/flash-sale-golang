@@ -44,7 +44,7 @@ tả, `git apply`-được (đã verify bằng `git apply --check`) nằm ở
 2. `backend/.env` (SECTION 2 của patch — không phải diff vì file bị
    gitignore, chỉ ghi lại dòng cần thêm bằng tay) thiếu `JWT_REFRESH_SECRET`
    (Joi `envValidationSchema` yêu cầu `required()`) — thêm 1 giá trị dev
-   (`flashsale-refresh@2026asdfghjkl`). Biến này chỉ được dùng khi ký/verify
+   (giá trị không ghi ở đây; Go `.env` chép đúng giá trị này, xem SP2 A1). Biến này chỉ được dùng khi ký/verify
    refresh token (`auth.service.ts`), không ảnh hưởng đến probe (probe
    không test refresh flow).
 

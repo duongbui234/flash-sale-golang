@@ -7366,7 +7366,7 @@ DB dev hiện không có ca biên nào mà 4 route của 1b.1 phân nhánh theo,
 
 **Quyết định trong task (đã chạy thật):**
 - **Bốn user owner, không phải một.** `catalog.shops` có unique `shops_owner_id_key`, nên một user không sở hữu được 4 shop. User `…0001` của hợp đồng sở hữu shop 104 (shop có sản phẩm); thêm `…0002`–`…0004` cho shop 101–103.
-- **Password vô hiệu** là chuỗi `!seed-sp1b-khong-dang-nhap`, không có dạng bcrypt. Đã thử `bcrypt.compare('Password123!', '!seed-sp1b-khong-dang-nhap')` bằng `bcrypt@6.0.0` trong repo Nest: kết quả `false`, không ném lỗi. Seed **không** gọi login để kiểm, vì login thất bại cũng ghi `platform.audit_logs`.
+- **Password vô hiệu** là chuỗi `!seed-sp1b-khong-dang-nhap`, không có dạng bcrypt. Đã thử `bcrypt.compare('<mật khẩu seed>', '!seed-sp1b-khong-dang-nhap')` bằng `bcrypt@6.0.0` trong repo Nest: kết quả `false`, không ném lỗi. Seed **không** gọi login để kiểm, vì login thất bại cũng ghi `platform.audit_logs`.
 - **Ảnh thêm cho 201 và 202** (`…2011`, `…2021`). Nhờ vậy images của 201 ra 404 vì `deleted` chứ không vì danh sách rỗng, còn 202 (status=0) ra 200 có phần tử. `…2042` có `alt` NULL để phủ `alt|null`.
 - **SKU đặt ở 203**, để 204 là sản phẩm không SKU. Ở 1b.2, detail của 203 và 204 sẽ đi qua hai nhánh khác nhau của `product_view`.
 - **Clean xoá kèm `catalog.product_view`** theo tiền tố, vì `_rebuild-all` ở 1b.2 sẽ dựng dòng cho sản phẩm seed, và bảng này không có khoá ngoại nên không bị cascade. Clean chỉ xoá dòng mà **chính id** mang tiền tố (với closure là `descendant_id`). Nếu dòng ngoài seed trỏ vào dòng seed bằng FK RESTRICT, DELETE lỗi và cả transaction huỷ, không âm thầm xoá.

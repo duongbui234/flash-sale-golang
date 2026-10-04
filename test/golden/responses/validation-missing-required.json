@@ -25,10 +25,10 @@
     "x-xss-protection": "0"
   },
   "request": {
-    "body": "{\"password\":\"Password123!\"}",
+    "body": "{\"password\":\"Fakepass456!\"}",
     "id": "validation-missing-required",
     "method": "POST",
-    "note": "Thiếu hẳn field \"email\" (LoginDto = OmitType(RegisterDto, ['name'])). Kiểm nhánh \"required\" của describe() (internal/platform/httpx/decode.go) — reconstruction hiện tại đoán \"<field> should not be empty\", nhưng RegisterDto.email dùng @IsNotEmpty({ message: 'Email không được để trống' }) tuỳ biến, nên message thật KHÔNG phải dạng đoán đó.\n",
+    "note": "Thiếu hẳn field \"email\" (LoginDto = OmitType(RegisterDto, ['name'])). Mật khẩu trong body là chuỗi GIẢ cùng dạng (qua @MinLength(8) và @Matches của RegisterDto.password), không phải mật khẩu seed (spec SP2 A31); response không phụ thuộc giá trị đó. Kiểm nhánh \"required\" của describe() (internal/platform/httpx/decode.go) — reconstruction hiện tại đoán \"<field> should not be empty\", nhưng RegisterDto.email dùng @IsNotEmpty({ message: 'Email không được để trống' }) tuỳ biến, nên message thật KHÔNG phải dạng đoán đó.\n",
     "path": "/api/v1/auth/login"
   },
   "status": 400,

@@ -27,6 +27,12 @@
 // vào route ngoài publicRoutes, status ngoài {400, 401}, bắt buộc khai `auth`
 // (TestGoldenFixture_RouteCanTokenPhaiKhaiAuth).
 //
+// Golden probe authn-blocklist (spec SP2 §11.1, test/golden/authnprobe.go):
+// `auth` là trạng thái phiên — golden-blocklist (phiên + blocklist:sid),
+// golden-phien-rong (session:<sid> = ""). Replay ghi đúng trạng thái đó bằng
+// taoPhienGolden, trên DB Redis RIÊNG của replay (dbRedisGoldenSearch): router
+// của golden đó dùng client DB ấy, nên không key nào lên DB của NestJS.
+//
 // Golden search (spec SP1 §13.2, S34): golden có `es`, và golden của route
 // search không special dù không kèm fixture (golden.Request.ReplayOCmdAPI),
 // cũng được replay ở đây — golden không fixture trên DB trắng (chỉ
@@ -478,10 +484,14 @@ type phienGolden struct {
 // SP1 §11.6): SET session:<sid> (EX 5 phút) đúng dạng Nest ghi, ký HS256 {sub,
 // role:"USER", sid, tokenType:"access", iat, exp: now+300} bằng secret của môi
 // trường test, rồi gắn header theo r.Auth ("golden" → "Bearer <tok>",
-// "golden-thua" → "Bearer <tok> thua"). Khi test xong, xoá key phiên và key
-// rate limit rate_limit:<sub>:<path> — route Protected() giới hạn theo userId,
-// nên ipRieng (dọn theo IP) không dọn được key này. path là EscapedPath của
-// request, đúng chuỗi Limiter dùng làm key. Không sửa r.Headers của bên gọi.
+// "golden-thua" → "Bearer <tok> thua"). Hai trạng thái của probe
+// authn-blocklist (spec SP2 §11.1): "golden-blocklist" ghi thêm
+// blocklist:sid:<sid> = "1" (giá trị revokeSession của Nest), "golden-phien-rong"
+// ghi session:<sid> = "" thay cho phiên 5 key; cả hai gửi "Bearer <tok>". Khi
+// test xong, xoá key phiên, key blocklist và key rate limit
+// rate_limit:<sub>:<path> — route Protected() giới hạn theo userId, nên ipRieng
+// (dọn theo IP) không dọn được key này. path là EscapedPath của request, đúng
+// chuỗi Limiter dùng làm key. Không sửa r.Headers của bên gọi.
 func taoPhienGolden(t *testing.T, secret string, rdb *goredis.Client, r golden.Request, path string) phienGolden {
 	t.Helper()
 	b := make([]byte, 8)
@@ -490,12 +500,23 @@ func taoPhienGolden(t *testing.T, secret string, rdb *goredis.Client, r golden.R
 	}
 	p := phienGolden{Request: r, Sub: uuid.NewString(), SID: "go-golden-sid-" + hex.EncodeToString(b)}
 	now := clock.NowUTC()
-	if err := testauth.SeedSession(context.Background(), rdb, p.SID, p.Sub, "USER", now, 5*time.Minute); err != nil {
-		t.Fatalf("SET phiên tạm cho golden %q: %v", r.ID, err)
-	}
+	ctx := context.Background()
 	t.Cleanup(func() {
-		_ = rdb.Del(context.Background(), appredis.Keys.Session(p.SID), appredis.Keys.RateLimit(p.Sub, path)).Err()
+		_ = rdb.Del(context.Background(), appredis.Keys.Session(p.SID), appredis.Keys.BlocklistSID(p.SID),
+			appredis.Keys.RateLimit(p.Sub, path)).Err()
 	})
+	var err error
+	if r.Auth == golden.AuthGoldenPhienRong {
+		err = rdb.Set(ctx, appredis.Keys.Session(p.SID), "", 5*time.Minute).Err()
+	} else {
+		err = testauth.SeedSession(ctx, rdb, p.SID, p.Sub, "USER", now, 5*time.Minute)
+	}
+	if err == nil && r.Auth == golden.AuthGoldenBlocklist {
+		err = rdb.Set(ctx, appredis.Keys.BlocklistSID(p.SID), "1", 5*time.Minute).Err()
+	}
+	if err != nil {
+		t.Fatalf("SET phiên tạm (%s) cho golden %q: %v", r.Auth, r.ID, err)
+	}
 	tok, err := testauth.MintAccess(secret, p.Sub, "USER", p.SID, now, 300*time.Second)
 	if err != nil {
 		t.Fatalf("ký token cho golden %q: %v", r.ID, err)
@@ -676,6 +697,40 @@ func poolFixtureChiDoc(t *testing.T, fx string) *pgxpool.Pool {
 
 // replayGoldenFixture replay golden id qua router THẬT dựng trên pool (DB của
 // file fixture mà golden trỏ tới), rồi so như mô tả đầu file.
+// redisChoGolden chọn client Redis cho một golden theo trường `auth`: probe
+// authn (golden-blocklist, golden-phien-rong) ghi phiên tạm nên nhận client DB
+// riêng dbRedisGoldenSearch; golden khác dùng client của môi trường.
+func redisChoGolden(t *testing.T, cfg *config.Config, moiTruong *goredis.Client, auth string) *goredis.Client {
+	t.Helper()
+	if golden.PhienProbeAuthn(auth) {
+		return redisGoldenSearch(t, cfg)
+	}
+	return moiTruong
+}
+
+func TestGoldenFixture_RedisChoGolden_ChonDB15(t *testing.T) {
+	d, rdbMoiTruong := depsRedisThat(t)
+	for _, tc := range []struct {
+		auth   string
+		muonDB bool // true: DB riêng dbRedisGoldenSearch
+	}{
+		{golden.AuthGoldenBlocklist, true},
+		{golden.AuthGoldenPhienRong, true},
+		{"", false},
+		{golden.AuthGolden, false},
+		{golden.AuthGoldenThua, false},
+	} {
+		got := redisChoGolden(t, d.Cfg, rdbMoiTruong, tc.auth)
+		if tc.muonDB {
+			if db := got.Options().DB; db != dbRedisGoldenSearch {
+				t.Errorf("auth %q: client DB %d, muốn DB %d", tc.auth, db, dbRedisGoldenSearch)
+			}
+		} else if got != rdbMoiTruong {
+			t.Errorf("auth %q: phải nhận client của môi trường", tc.auth)
+		}
+	}
+}
+
 func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *proxy.Table, pool *pgxpool.Pool, id string) {
 	t.Helper()
 	rec, err := golden.Load(id)
@@ -697,6 +752,12 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 	if rec.Request.LaGoldenSearch() {
 		dd = chuanBiGoldenSearch(t, dd, rec, golden.DocVCR)
 		rdb = dd.Redis
+	}
+	// Golden probe authn-blocklist (spec SP2 §11.1): phiên tạm (kèm blocklist
+	// hay rỗng) ghi trên DB Redis riêng của replay, router đọc cùng DB đó.
+	if golden.PhienProbeAuthn(rec.Request.Auth) {
+		rdb = redisChoGolden(t, d.Cfg, rdb, rec.Request.Auth)
+		dd.Redis = rdb
 	}
 	// Golden 429 TokenBucket (special tb-het): bucket của XFF trong golden cạn.
 	if rec.Request.Special == golden.SpecialTbHet {
@@ -898,5 +959,63 @@ func TestGoldenFixture_AuthGolden_QuaProtectedVaDonKey(t *testing.T) {
 	resp, _ := replayQuaServer(t, srv, golden.Request{ID: "thu", Method: http.MethodGet, Path: path})
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("không token: status = %d, muốn 401", resp.StatusCode)
+	}
+}
+
+// Hai trạng thái phiên của probe authn-blocklist (spec SP2 §11.1): taoPhienGolden
+// ghi đúng trạng thái lên DB Redis riêng của replay (không lên DB của môi
+// trường), guards(d).Protected() THẬT trên DB đó trả 401 với đúng msg của
+// golden Nest, handler không chạy, và mọi key biến mất khi test con kết thúc.
+func TestGoldenFixture_AuthProbe_TrangThaiPhien(t *testing.T) {
+	d, rdbMoiTruong := depsRedisThat(t)
+	ctx := context.Background()
+	const path = "/api/v1/golden-auth-thu/y"
+
+	for _, tc := range []struct {
+		auth, golden string
+		phien        string // giá trị session:<sid> phải thấy trong lúc chạy ("" hay JSON)
+		blocklist    bool
+	}{
+		{golden.AuthGoldenBlocklist, "authn-401-blocklisted", "json", true},
+		{golden.AuthGoldenPhienRong, "authn-401-session-rong", "", false},
+	} {
+		var keys []string
+		rdb := redisGoldenSearch(t, d.Cfg)
+		t.Run(tc.auth, func(t *testing.T) {
+			dd := d
+			dd.Redis = rdb
+			goi := false
+			srv := httptest.NewServer(guards(dd).Protected()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { goi = true })))
+			defer srv.Close()
+
+			goc := golden.Request{ID: "thu", Method: http.MethodGet, Path: path, Auth: tc.auth}
+			p := taoPhienGolden(t, d.Cfg.JWTSecret, rdb, goc, path)
+			keys = []string{appredis.Keys.Session(p.SID), appredis.Keys.BlocklistSID(p.SID), appredis.Keys.RateLimit(p.Sub, path)}
+			v, err := rdb.Get(ctx, keys[0]).Result()
+			if err != nil || (tc.phien == "" && v != "") || (tc.phien == "json" && !strings.HasPrefix(v, "{")) {
+				t.Fatalf("session:<sid> = %q (%v), muốn %s", v, err, tc.phien)
+			}
+			if n := rdb.Exists(ctx, keys[1]).Val(); (n == 1) != tc.blocklist {
+				t.Fatalf("blocklist:sid:<sid> tồn tại = %v, muốn %v", n == 1, tc.blocklist)
+			}
+			if n := rdbMoiTruong.Exists(ctx, keys[:2]...).Val(); n != 0 {
+				t.Fatalf("%d key phiên tạm nằm trên DB Redis của môi trường — phải ở DB %d", n, dbRedisGoldenSearch)
+			}
+
+			resp, body := replayQuaServer(t, srv, p.Request)
+			muon, err := golden.Msg(tc.golden)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var env struct{ Msg string }
+			_ = json.Unmarshal(body, &env)
+			if resp.StatusCode != http.StatusUnauthorized || env.Msg != muon || goi {
+				t.Errorf("status = %d, msg = %q, handler chạy = %v; muốn 401, %q (golden %s), handler không chạy",
+					resp.StatusCode, env.Msg, goi, muon, tc.golden)
+			}
+		})
+		if n := rdb.Exists(ctx, keys...).Val(); len(keys) != 3 || n != 0 {
+			t.Errorf("%s: sau test con còn %d key trong %v — t.Cleanup của taoPhienGolden phải xoá cả ba", tc.auth, n, keys)
+		}
 	}
 }
