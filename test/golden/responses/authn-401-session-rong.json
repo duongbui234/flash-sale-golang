@@ -1,0 +1,43 @@
+{
+  "body": {
+    "data": null,
+    "msg": "Phiên đăng nhập đã bị thu hồi",
+    "success": false
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-authn-blocklist",
+  "request": {
+    "auth": "golden-phien-rong",
+    "id": "authn-401-session-rong",
+    "method": "GET",
+    "note": "session:<sid> là chuỗi rỗng: `if (!session)` của jwt-auth.guard.ts:56-59 coi \"\" là vắng ⇒ 401 \"Phiên đăng nhập đã bị thu hồi\", không đọc blocklist (KS2 R20). Nest không tự ghi \"\", nên trạng thái này chỉ dựng được bằng probe: scripts/probe/p-authn-blocklist.mjs (JwtAuthGuard THẬT của dist, Redis giả). Replay (cmd/api) ghi session:<sid> = \"\" lên Redis DB 15.\n",
+    "path": "/api/v1/products/00000000-0000-0000-0000-000000000000",
+    "probe": "authn-blocklist"
+  },
+  "status": 401,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}
