@@ -71,29 +71,30 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 			switch state {
 			case sessionMissing:
 				// R-34 ĐÃ ĐÓNG bởi Task 20 (golden capture) — bằng chứng sống, không
-				// suy luận: login (user_000006@flashsale.com) → logout thật qua
-				// NestJS (tự DEL session:{sid} + SET blocklist:sid:{sid}) → replay
-				// access token cũ vào GET /api/v1/cart → 401 "Phiên đăng nhập đã bị
-				// thu hồi", khớp nguyên văn jwt-auth.guard.ts:58. Xem
-				// test/golden/responses/authn-401-session-revoked.json và
-				// task-20-report.md.
+				// suy luận: login → logout thật qua NestJS (tự DEL session:{sid} +
+				// SET blocklist:sid:{sid}) → replay access token cũ vào GET
+				// /api/v1/cart → 401 "Phiên đăng nhập đã bị thu hồi", khớp nguyên
+				// văn jwt-auth.guard.ts:58. Xem
+				// test/golden/responses/authn-401-session-revoked.json. Cùng nhánh
+				// với session:{sid} = "" (session.go; golden
+				// authn-401-session-rong, SP2 lát 2a.0).
 				httpx.WriteErr(w, http.StatusUnauthorized, "Phiên đăng nhập đã bị thu hồi")
 				return
 			case sessionBlocklisted:
-				// R-34 CHƯA ĐÓNG (xem task-20-report.md): NestJS dùng nguyên văn
-				// "Token / Phiên đăng nhập đã bị thu hồi" ở nhánh này
-				// (jwt-auth.guard.ts:64), nhưng KHÔNG có luồng nghiệp vụ thật nào
-				// tạo ra trạng thái "blocklisted mà allowlist vẫn còn": mọi call site
-				// NestJS ghi blocklist:sid:{sid} (auth.service.ts logout()/
-				// refreshTokens() reuse-detection/revokeSession(), và
-				// user-anonymization.service.ts) đều DEL session:{sid} CÙNG LÚC,
-				// và allowlist được kiểm TRƯỚC blocklist (xem session.go) — nên
-				// nhánh này không thể quan sát được qua bất kỳ request nào một
-				// client thật có thể tạo ra. Task 20 không tự ý ghi Redis để ép
-				// trạng thái này (task-20-brief.md cấm việc đó), nên giữ nguyên
-				// placeholder "Unauthorized" cho tới khi có bằng chứng sống thật —
-				// KHÔNG đoán chuỗi NestJS dù đã biết nó từ source.
-				httpx.WriteErr(w, http.StatusUnauthorized, "Unauthorized")
+				// R-34 ĐÃ ĐÓNG ở SP2 lát 2a.0 (spec SP2 A19), bằng chứng sống thay
+				// cho suy luận cũ của Task 20 ("không luồng thật nào tạo ra phiên
+				// còn mà blocklist có" — SAI). Hai refresh đồng thời cùng cookie:
+				// bên thua chạy revokeSession (DEL session + SET blocklist 900 s)
+				// TRƯỚC khi bên thắng SET session:{sid} lại, để lại "phiên ma" —
+				// phiên còn kèm blocklist (KS2 Mảng 2 §0 ý 3–4, L5: 9/9 lần khi
+				// request thua tới trễ ≤ 5,5 ms). Trên trạng thái đó Nest trả
+				// nguyên văn jwt-auth.guard.ts:64 cho GET /api/v1/products,
+				// /products/:idOrSlug, /notifications/unread-count và POST
+				// /auth/logout (PT-C4); Go từng trả placeholder ở hai route
+				// products đã cắt. Golden test/golden/responses/
+				// authn-401-blocklisted.json (probe authn-blocklist: JwtAuthGuard
+				// thật của dist trên đúng trạng thái này).
+				httpx.WriteErr(w, http.StatusUnauthorized, "Token / Phiên đăng nhập đã bị thu hồi")
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, user)))
