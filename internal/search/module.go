@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
@@ -29,6 +30,10 @@ type Deps struct {
 	ES     *es.Client
 	Guards guard.Set
 	Log    *slog.Logger
+	// Metric: registry riêng của obs (obs.Obs.Registry), nơi module đăng ký
+	// metric cb_* của breaker es-search và search_* của /search. nil: không
+	// phát metric.
+	Metric prometheus.Registerer
 }
 
 type Module struct {
@@ -42,14 +47,20 @@ type Module struct {
 // /search (spec SP1 §13.B):
 //   - MỘT breaker es-search cho cả module, tức cả process (Nest bọc
 //     searchViaElasticsearch một lần ở constructor — search.service.ts:67;
-//     breaker dính theo tên). Log cb_state đi qua logger của module;
+//     breaker dính theo tên). Log cb_state đi qua logger của module; metric
+//     cb_* (cb_state = 0 ngay lúc dựng) và search_* vào d.Metric;
 //   - store FTS trên Pool (newStoreFTS: lấy kết nối 10 s, câu 8 s);
 //   - bộ ghi search_log dùng CHUNG store với popular (themSearchLog).
 func New(d Deps) *Module {
 	kho := newStore(poolCoHan{pool: d.Pool, han: pg.HanLayKetNoi})
 	ghiLog := moiGhiSearchLog(kho, d.Log)
 	svc := newService(d.Redis, d.ES, kho, d.Log)
-	svc.ngat = breaker.New(breaker.CauHinhESSearch(), svc.log)
+	var mb *breaker.Metric
+	if d.Metric != nil {
+		mb = breaker.DangKyMetric(d.Metric)
+		svc.metric = dangKyMetricTimKiem(d.Metric)
+	}
+	svc.ngat = breaker.New(breaker.CauHinhESSearch(), svc.log, mb)
 	svc.fts = newStoreFTS(d.Pool)
 	svc.ghiLog = ghiLog
 	return &Module{h: newHandler(svc), guards: d.Guards, ghiLog: ghiLog}

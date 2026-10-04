@@ -690,7 +690,7 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 	if err != nil {
 		t.Fatal(err)
 	}
-	dd := d
+	dd := voiObsMoi(d) // mỗi golden một router, nên một Obs mới (metric đăng ký một lần mỗi Obs)
 	dd.Pool = pool
 	// Golden search (spec SP1 §13.2): Redis riêng đã dọn + SET `redis`, ES giả
 	// phát lại VCR hoặc ES chết — golden_search_test.go.

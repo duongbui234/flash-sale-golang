@@ -389,7 +389,7 @@ func TestLamCanBucketTbHet_Popular429(t *testing.T) {
 			if got := dd.Redis.HGet(ctx, keyTB, "tokens").Val(); got != "0" {
 				t.Fatalf("HGET %s tokens = %q, muốn 0", keyTB, got)
 			}
-			srv := httptest.NewServer(buildRouter(dd))
+			srv := httptest.NewServer(buildRouter(voiObsMoi(dd))) // mỗi lượt một router: Obs mới
 			defer srv.Close()
 			resp, body := replayQuaServer(t, srv, r)
 			h := resp.Header
@@ -424,7 +424,7 @@ func TestLamCanBucketTbHet_Search429(t *testing.T) {
 				Headers: map[string]string{"X-Forwarded-For": ip}}
 			dd := chuanBiGoldenSearch(t, d, golden.Record{Request: r, Status: http.StatusTooManyRequests}, nil)
 			lamCanBucketTbHet(t, dd.Redis, r, path)
-			srv := httptest.NewServer(buildRouter(dd))
+			srv := httptest.NewServer(buildRouter(voiObsMoi(dd))) // mỗi lượt một router: Obs mới
 			defer srv.Close()
 			resp, body := replayQuaServer(t, srv, r)
 			h := resp.Header

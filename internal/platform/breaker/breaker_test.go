@@ -60,7 +60,7 @@ func TestErrTimeout_ChuTheoCauHinh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := CauHinhESSearch()
 		cfg.Timeout = 250 * time.Millisecond
-		b := New(cfg, slog.New(&ghiLog{}))
+		b := New(cfg, slog.New(&ghiLog{}), nil)
 		xong := make(chan struct{})
 		defer func() { <-xong }() // fn còn chạy thì bong bóng chờ nó
 		err := b.Do(context.Background(), func(ctx context.Context) error {
@@ -88,7 +88,7 @@ func TestErrTimeout_ChuTheoCauHinh(t *testing.T) {
 // lời gọi làm breaker mở, R4); fn nhận ctx con mang giá trị của ctx gọi.
 func TestBreaker_TraLoiGocVaCtxCon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := New(CauHinhESSearch(), slog.New(&ghiLog{}))
+		b := New(CauHinhESSearch(), slog.New(&ghiLog{}), nil)
 		type khoa struct{}
 		ctx := context.WithValue(context.Background(), khoa{}, "corr-1")
 		for i := 1; i <= 5; i++ {
@@ -120,7 +120,7 @@ func TestBreaker_TraLoiGocVaCtxCon(t *testing.T) {
 // muộn thì kết quả bị bỏ: vẫn chỉ là một timeout + failure.
 func TestBreaker_HetGio_HuyNgayVaBoKetQuaMuon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := New(CauHinhESSearch(), slog.New(&ghiLog{}))
+		b := New(CauHinhESSearch(), slog.New(&ghiLog{}), nil)
 		t0 := time.Now()
 		huyLuc := time.Duration(-1) // -1: ctx của fn không bị huỷ trong 10 s
 		xong := make(chan struct{})
@@ -159,7 +159,7 @@ func TestBreaker_HetGio_HuyNgayVaBoKetQuaMuon(t *testing.T) {
 // thì lỗi thứ 5 rơi vào bucket 10 và 4 lỗi đầu đã ra khỏi cửa sổ.
 func TestBreaker_TaoLuoi_PhaBucketNeoLanDoDau(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := New(CauHinhESSearch(), slog.New(&ghiLog{}))
+		b := New(CauHinhESSearch(), slog.New(&ghiLog{}), nil)
 		time.Sleep(700 * time.Millisecond)
 		for range 4 {
 			_ = b.Do(context.Background(), thatBai)
@@ -179,7 +179,7 @@ func TestBreaker_TaoLuoi_PhaBucketNeoLanDoDau(t *testing.T) {
 // (now − lúc tạo) / 1000 thì mọi sự kiện dồn vào bucket cũ suốt 1 giờ.
 func TestBreaker_DongHoTuongLui(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := New(CauHinhESSearch(), slog.New(&ghiLog{}))
+		b := New(CauHinhESSearch(), slog.New(&ghiLog{}), nil)
 		var lech time.Duration
 		b.now = func() time.Time { return time.Now().Add(lech) }
 		for range 4 {
@@ -216,7 +216,7 @@ func TestBreaker_DongHoTuongLui(t *testing.T) {
 func TestBreaker_Panic_LaFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := &ghiLog{}
-		b := New(CauHinhESSearch(), slog.New(g))
+		b := New(CauHinhESSearch(), slog.New(g), nil)
 		err := b.Do(context.Background(), func(context.Context) error { panic(io.ErrUnexpectedEOF) })
 		var p *loiPanic
 		if !errors.As(err, &p) || err.Error() != "panic: unexpected EOF" || !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -258,7 +258,7 @@ func TestBreaker_Panic_LaFailure(t *testing.T) {
 func TestBreaker_LogCbState_FromDung(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := &ghiLog{}
-		b := New(CauHinhESSearch(), slog.New(g))
+		b := New(CauHinhESSearch(), slog.New(g), nil)
 		for range 5 {
 			_ = b.Do(context.Background(), thatBai)
 		}
@@ -296,7 +296,7 @@ func TestBreaker_DongThoi_SoKhop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Bong bóng chỉ đóng khi mọi goroutine đã xong: chờ cả fn bị bỏ vì hết giờ.
 		defer time.Sleep(3 * time.Second)
-		b := New(CauHinhESSearch(), slog.New(&ghiLog{}))
+		b := New(CauHinhESSearch(), slog.New(&ghiLog{}), nil)
 		r := rand.New(rand.NewPCG(1, 2))
 		var wg sync.WaitGroup
 		var mu sync.Mutex
@@ -372,10 +372,10 @@ func TestNew_CauHinhSai_Panic(t *testing.T) {
 					t.Errorf("recover = %v, muốn panic cấu hình sai", r)
 				}
 			}()
-			New(cfg, nil)
+			New(cfg, nil, nil)
 		})
 	}
-	if b := New(CauHinhESSearch(), nil); b.khoang != time.Second || len(b.bucket) != 10 || b.daTao {
+	if b := New(CauHinhESSearch(), nil, nil); b.khoang != time.Second || len(b.bucket) != 10 || b.daTao {
 		t.Errorf("es-search: khoang %v, %d bucket, daTao %v; muốn 1s, 10, chưa neo", b.khoang, len(b.bucket), b.daTao)
 	}
 }
@@ -384,7 +384,7 @@ func TestNew_CauHinhSai_Panic(t *testing.T) {
 // (clock.NowMono): now.Sub(lanDoc) dùng số đọc đó, nên NTP hay chỉnh giờ tường
 // (tới hay lùi) không làm cửa sổ nhảy. clock.NowUTC bỏ số đọc đơn điệu.
 func TestNew_DongHoMacDinhDonDieu(t *testing.T) {
-	b := New(CauHinhESSearch(), slog.New(&ghiLog{}))
+	b := New(CauHinhESSearch(), slog.New(&ghiLog{}), nil)
 	if got := b.now(); !strings.Contains(got.String(), " m=") {
 		t.Errorf("now() mặc định = %v, muốn có số đọc đồng hồ đơn điệu (m=…)", got)
 	}
