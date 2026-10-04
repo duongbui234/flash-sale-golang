@@ -697,6 +697,40 @@ func poolFixtureChiDoc(t *testing.T, fx string) *pgxpool.Pool {
 
 // replayGoldenFixture replay golden id qua router THẬT dựng trên pool (DB của
 // file fixture mà golden trỏ tới), rồi so như mô tả đầu file.
+// redisChoGolden chọn client Redis cho một golden theo trường `auth`: probe
+// authn (golden-blocklist, golden-phien-rong) ghi phiên tạm nên nhận client DB
+// riêng dbRedisGoldenSearch; golden khác dùng client của môi trường.
+func redisChoGolden(t *testing.T, cfg *config.Config, moiTruong *goredis.Client, auth string) *goredis.Client {
+	t.Helper()
+	if golden.PhienProbeAuthn(auth) {
+		return redisGoldenSearch(t, cfg)
+	}
+	return moiTruong
+}
+
+func TestGoldenFixture_RedisChoGolden_ChonDB15(t *testing.T) {
+	d, rdbMoiTruong := depsRedisThat(t)
+	for _, tc := range []struct {
+		auth   string
+		muonDB bool // true: DB riêng dbRedisGoldenSearch
+	}{
+		{golden.AuthGoldenBlocklist, true},
+		{golden.AuthGoldenPhienRong, true},
+		{"", false},
+		{golden.AuthGolden, false},
+		{golden.AuthGoldenThua, false},
+	} {
+		got := redisChoGolden(t, d.Cfg, rdbMoiTruong, tc.auth)
+		if tc.muonDB {
+			if db := got.Options().DB; db != dbRedisGoldenSearch {
+				t.Errorf("auth %q: client DB %d, muốn DB %d", tc.auth, db, dbRedisGoldenSearch)
+			}
+		} else if got != rdbMoiTruong {
+			t.Errorf("auth %q: phải nhận client của môi trường", tc.auth)
+		}
+	}
+}
+
 func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *proxy.Table, pool *pgxpool.Pool, id string) {
 	t.Helper()
 	rec, err := golden.Load(id)
@@ -722,7 +756,7 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 	// Golden probe authn-blocklist (spec SP2 §11.1): phiên tạm (kèm blocklist
 	// hay rỗng) ghi trên DB Redis riêng của replay, router đọc cùng DB đó.
 	if golden.PhienProbeAuthn(rec.Request.Auth) {
-		rdb = redisGoldenSearch(t, d.Cfg)
+		rdb = redisChoGolden(t, d.Cfg, rdb, rec.Request.Auth)
 		dd.Redis = rdb
 	}
 	// Golden 429 TokenBucket (special tb-het): bucket của XFF trong golden cạn.
