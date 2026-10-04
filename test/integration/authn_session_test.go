@@ -115,6 +115,29 @@ func TestAuthnSession_AllowlistVaBlocklist(t *testing.T) {
 			t.Fatal("session bị blocklist PHẢI bị từ chối dù allowlist vẫn còn, nhưng VerifyForTest chấp nhận")
 		}
 	})
+
+	// Nest viết `if (isBlocked)` (jwt-auth.guard.ts:63): chuỗi rỗng là falsy
+	// nên request QUA. Bằng chứng sống của probe: ca `blocklist-rong`
+	// (scripts/probe/p-authn-blocklist.mjs; .superpowers/sdd/sp2a0/
+	// probe-bang-chung.out) ⇒ 200. Port nguyên hành vi (QĐ3, spec SP2 A18/A19).
+	t.Run("co session, blocklist la chuoi rong -> chap nhan nhu Nest", func(t *testing.T) {
+		sid := sidPrefix + "-blocklist-rong"
+		sessKey := appredis.Keys.Session(sid)
+		blockKey := appredis.Keys.BlocklistSID(sid)
+		if err := rdb.Set(ctx, sessKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), sessKey).Err() })
+		if err := rdb.Set(ctx, blockKey, "", time.Minute).Err(); err != nil {
+			t.Fatalf("setup blocklist key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), blockKey).Err() })
+
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		if _, err := v.VerifyForTest(ctx, token); err != nil {
+			t.Fatalf(`blocklist:sid:{sid} = "" PHẢI qua (Nest: if (isBlocked) falsy), nhận lỗi: %v`, err)
+		}
+	})
 }
 
 // TestAuthnMiddleware_SessionMessages_KhopGolden khoá NGUYÊN VĂN msg HTTP mà

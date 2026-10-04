@@ -41,9 +41,14 @@ func (v *Verifier) checkSession(ctx context.Context, sid string) (sessionState, 
 		return sessionMissing, nil
 	}
 
-	if err := v.rdb.Get(ctx, appredis.Keys.BlocklistSID(sid)).Err(); err == nil {
-		return sessionBlocklisted, nil // có trong blocklist → thu hồi (access token cũ trong 15' cuối)
-	} else if err != goredis.Nil {
+	// `if (isBlocked)` của jwt-auth.guard.ts:63: chuỗi rỗng là falsy nên Nest
+	// cho qua (probe ca blocklist-rong ⇒ 200; spec SP2 A18/A19). Chỉ giá trị
+	// khác rỗng mới là thu hồi (access token cũ trong 15' cuối).
+	blocked, err := v.rdb.Get(ctx, appredis.Keys.BlocklistSID(sid)).Result()
+	if err == nil && blocked != "" {
+		return sessionBlocklisted, nil
+	}
+	if err != nil && err != goredis.Nil {
 		return sessionOK, err
 	}
 
