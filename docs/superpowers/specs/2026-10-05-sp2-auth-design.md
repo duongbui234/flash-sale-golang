@@ -1230,7 +1230,7 @@ Addendum chi tiết viết trước plan 2c, theo §0.
 1. Xoay **cả hai** `JWT_SECRET` và `JWT_REFRESH_SECRET` thành giá trị ngẫu nhiên ≥ 32 byte, đặt **cùng giá trị** ở Nest và Go trong cùng một lần deploy. Mọi phiên đang có phải đăng nhập lại.
 2. Kiểm Go từ chối secret < 32 byte khi `NODE_ENV=production` (làm ở 2a, A31) bằng một lần boot thử.
 3. Xoay `SHADOW_MIRROR_SECRET` (cùng danh sách từ SP1 §7.6).
-4. Gỡ secret và mật khẩu dev khỏi tài liệu ở lần sửa kế tiếp của từng file, không viết lại lịch sử git: `docs/adr/001-thu-tu-middleware-chain.md`, `docs/adr/001-env-fixes.patch`, `docs/superpowers/plans/2026-09-12-sp0-nen-tang.md`, `test/golden/requests.yaml` và `test/golden/responses/authn-401-session-revoked.json` (cả hai gỡ ở 2a.0, §11.1). Đổi mật khẩu seed dev chỉ khi repo có thể công khai (KS2 Q2).
+4. Gỡ secret và mật khẩu dev khỏi tài liệu ở lần sửa kế tiếp của từng file, không viết lại lịch sử git: `docs/adr/001-thu-tu-middleware-chain.md`, `docs/adr/001-env-fixes.patch`, `docs/superpowers/plans/2026-09-12-sp0-nen-tang.md`, `test/golden/requests.yaml` và `test/golden/responses/authn-401-session-revoked.json` (cả hai gỡ ở 2a.0, §11.1). **Đã làm ở PR 2a.0 cho cả năm file** (thêm `docs/superpowers/plans/2026-09-19-sp1b1-nen-duong-dan-4-route.md` có mật khẩu seed); quét `git grep -F` theo giá trị `.env` ra 0 file. Đổi mật khẩu seed dev chỉ khi repo có thể công khai (KS2 Q2).
 5. `NODE_ENV=production` ở cả hai backend; kiểm `Set-Cookie` có `Secure` đúng vị trí (golden production của §11.5).
 6. Kiểm ingress ghi XFF và proxy trong suốt (S8), để key `rate_limit`, `login_attempts:ip`, `tb:login` và `audit_logs.ip_address` trùng giữa hai backend.
 
