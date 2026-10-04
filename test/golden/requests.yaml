@@ -53,6 +53,16 @@
 #            Mục có auth không được kèm special, không tự khai header
 #            Authorization. Golden kèm fixture trỏ vào route không public, có
 #            status ngoài {400, 401}, bắt buộc khai auth (make test đỏ nếu thiếu).
+#            Hai giá trị nữa (SP2 lát 2a.0, spec SP2 §11.1) là TRẠNG THÁI PHIÊN,
+#            không login, chỉ đi cùng `probe: authn-blocklist` (probe dựng trạng
+#            thái đó trong Redis giả lúc chụp; replay ghi nó lên Redis DB 15):
+#              golden-blocklist  → phiên còn + blocklist:sid:<sid>
+#              golden-phien-rong → session:<sid> = ""
+#   probe:   response chụp từ app Nest offline thay vì Nest sống; golden ghi
+#            "nguon": "probe:p-<probe>". search-offline: spec SP1 §13.2.
+#            authn-blocklist (scripts/probe/p-authn-blocklist.mjs): chỉ GET
+#            /api/v1/products/{idOrSlug} kèm auth golden-blocklist hoặc
+#            golden-phien-rong, không kèm trường nào khác.
 # Trường ngoài danh sách trên là lỗi: test/golden đọc file này strict
 # (KnownFields), nên gõ sai tên (vd `fixtures:`) làm `make test` đỏ.
 
@@ -108,9 +118,12 @@
 - id: validation-missing-required
   method: POST
   path: /api/v1/auth/login
-  body: '{"password":"Password123!"}'
+  body: '{"password":"Fakepass456!"}'
   note: >
     Thiếu hẳn field "email" (LoginDto = OmitType(RegisterDto, ['name'])).
+    Mật khẩu trong body là chuỗi GIẢ cùng dạng (qua @MinLength(8) và
+    @Matches của RegisterDto.password), không phải mật khẩu seed (spec SP2
+    A31); response không phụ thuộc giá trị đó.
     Kiểm nhánh "required" của describe() (internal/platform/httpx/decode.go)
     — reconstruction hiện tại đoán "<field> should not be empty", nhưng
     RegisterDto.email dùng @IsNotEmpty({ message: 'Email không được để
@@ -119,9 +132,10 @@
 - id: validation-bad-format
   method: POST
   path: /api/v1/auth/login
-  body: '{"email":"not-an-email","password":"Password123!"}'
+  body: '{"email":"not-an-email","password":"Fakepass456!"}'
   note: >
-    Email sai định dạng (password hợp lệ để cô lập lỗi còn lại về email).
+    Email sai định dạng (password hợp lệ để cô lập lỗi còn lại về email;
+    chuỗi GIẢ cùng dạng, không phải mật khẩu seed — spec SP2 A31).
     Kiểm nhánh "email" của describe() — reconstruction hiện tại đoán
     "<field> must be an email", nhưng RegisterDto.email dùng
     @IsEmail({}, { message: 'Email không hợp lệ' }) tuỳ biến.
@@ -142,20 +156,50 @@
   special: login-logout-reuse
   note: >
     KHÔNG phải request đơn giản — xem hàm capture_session_revoked() trong
-    capture-golden.sh. Script: (1) POST /auth/login bằng
-    user_000006@flashsale.com/Password123! lấy access token thật; (2) POST
-    /auth/logout bằng chính token đó (kèm CSRF cookie/header lấy từ bước 1)
-    — NestJS tự DEL session:{sid} và SET blocklist:sid:{sid}, script này
-    KHÔNG đụng Redis trực tiếp; (3) gọi lại path này bằng access token vừa
-    bị vô hiệu hoá. Vì jwt-auth.guard.ts kiểm allowlist (session:{sid})
-    TRƯỚC blocklist, và mọi call site ghi blocklist đều DEL session cùng
-    lúc (xem auth.service.ts logout()/refreshTokens()/revokeSession(), và
-    user-anonymization.service.ts) — nhánh "blocklisted" (isBlocked=true VÀ
-    session vẫn còn) không thể xảy ra qua bất kỳ luồng nghiệp vụ thật nào,
-    nên request này chỉ chụp được message "session missing"
-    ("Phiên đăng nhập đã bị thu hồi"), không chụp được message
-    "blocklisted" ("Token / Phiên đăng nhập đã bị thu hồi") — xem
-    task-20-report.md.
+    capture-golden.sh. Script: (1) POST /auth/login bằng tài khoản
+    SMOKE_USER_EMAIL / SMOKE_USER_PASSWORD đọc từ .env (không ghi vào file
+    này) lấy access token thật; (2) POST /auth/logout bằng chính token đó
+    (kèm CSRF cookie/header lấy từ bước 1) — NestJS tự DEL session:{sid} và
+    SET blocklist:sid:{sid}, script này KHÔNG đụng Redis trực tiếp; (3) gọi
+    lại path này bằng access token vừa bị vô hiệu hoá. jwt-auth.guard.ts kiểm allowlist (session:{sid}) TRƯỚC
+    blocklist, nên sau logout request này chỉ ra message "session missing"
+    ("Phiên đăng nhập đã bị thu hồi"). Nhánh "blocklisted" (session còn VÀ
+    blocklist có, message "Token / Phiên đăng nhập đã bị thu hồi") KHÔNG
+    phải không thể xảy ra như ghi chú cũ (task-20) viết: hai refresh đồng
+    thời cùng cookie tạo ra nó trên Nest sống (KS2 L5, PT-C4); golden của
+    nhánh đó là authn-401-blocklisted (probe authn-blocklist).
+
+- id: authn-401-blocklisted
+  method: GET
+  path: /api/v1/products/00000000-0000-0000-0000-000000000000
+  probe: authn-blocklist
+  auth: golden-blocklist
+  note: >
+    Nhánh blocklist của JwtAuthGuard (jwt-auth.guard.ts:62-64): session:<sid>
+    còn VÀ blocklist:sid:<sid> có ⇒ 401 "Token / Phiên đăng nhập đã bị thu
+    hồi". Trạng thái này CÓ trên Nest sống: hai refresh đồng thời cùng cookie
+    mà request thua tới trễ ≤ 5,5 ms để lại "phiên ma" (phiên ghi lại sau
+    revokeSession, blocklist 900 s) — bằng chứng sống KS2 L5 (9/9 lần) và
+    PT-C4 (Nest trả đúng message này ở GET /api/v1/products,
+    /products/:idOrSlug, /notifications/unread-count và POST /auth/logout,
+    còn Go trả placeholder: R-34, đóng ở SP2 lát 2a.0). Kết quả đua phụ thuộc
+    thời điểm, nên golden chụp bằng probe chứ không đua:
+    scripts/probe/p-authn-blocklist.mjs dựng đúng trạng thái đó trong Redis
+    giả, chạy JwtAuthGuard THẬT của dist (trung thực: --kiem khớp ba golden
+    sống của guard). Replay (cmd/api) ghi phiên tạm + blocklist:sid lên Redis
+    DB 15.
+
+- id: authn-401-session-rong
+  method: GET
+  path: /api/v1/products/00000000-0000-0000-0000-000000000000
+  probe: authn-blocklist
+  auth: golden-phien-rong
+  note: >
+    session:<sid> là chuỗi rỗng: `if (!session)` của jwt-auth.guard.ts:56-59
+    coi "" là vắng ⇒ 401 "Phiên đăng nhập đã bị thu hồi", không đọc blocklist
+    (KS2 R20). Nest không tự ghi "", nên trạng thái này chỉ dựng được bằng
+    probe: scripts/probe/p-authn-blocklist.mjs (JwtAuthGuard THẬT của dist,
+    Redis giả). Replay (cmd/api) ghi session:<sid> = "" lên Redis DB 15.
 
 - id: route-404-unmatched
   method: GET

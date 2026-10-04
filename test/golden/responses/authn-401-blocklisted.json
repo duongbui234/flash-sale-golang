@@ -1,0 +1,43 @@
+{
+  "body": {
+    "data": null,
+    "msg": "Token / Phiên đăng nhập đã bị thu hồi",
+    "success": false
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-authn-blocklist",
+  "request": {
+    "auth": "golden-blocklist",
+    "id": "authn-401-blocklisted",
+    "method": "GET",
+    "note": "Nhánh blocklist của JwtAuthGuard (jwt-auth.guard.ts:62-64): session:<sid> còn VÀ blocklist:sid:<sid> có ⇒ 401 \"Token / Phiên đăng nhập đã bị thu hồi\". Trạng thái này CÓ trên Nest sống: hai refresh đồng thời cùng cookie mà request thua tới trễ ≤ 5,5 ms để lại \"phiên ma\" (phiên ghi lại sau revokeSession, blocklist 900 s) — bằng chứng sống KS2 L5 (9/9 lần) và PT-C4 (Nest trả đúng message này ở GET /api/v1/products, /products/:idOrSlug, /notifications/unread-count và POST /auth/logout, còn Go trả placeholder: R-34, đóng ở SP2 lát 2a.0). Kết quả đua phụ thuộc thời điểm, nên golden chụp bằng probe chứ không đua: scripts/probe/p-authn-blocklist.mjs dựng đúng trạng thái đó trong Redis giả, chạy JwtAuthGuard THẬT của dist (trung thực: --kiem khớp ba golden sống của guard). Replay (cmd/api) ghi phiên tạm + blocklist:sid lên Redis DB 15.\n",
+    "path": "/api/v1/products/00000000-0000-0000-0000-000000000000",
+    "probe": "authn-blocklist"
+  },
+  "status": 401,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

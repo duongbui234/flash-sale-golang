@@ -25,10 +25,10 @@
     "x-xss-protection": "0"
   },
   "request": {
-    "body": "{\"email\":\"not-an-email\",\"password\":\"Password123!\"}",
+    "body": "{\"email\":\"not-an-email\",\"password\":\"Fakepass456!\"}",
     "id": "validation-bad-format",
     "method": "POST",
-    "note": "Email sai định dạng (password hợp lệ để cô lập lỗi còn lại về email). Kiểm nhánh \"email\" của describe() — reconstruction hiện tại đoán \"<field> must be an email\", nhưng RegisterDto.email dùng @IsEmail({}, { message: 'Email không hợp lệ' }) tuỳ biến.\n",
+    "note": "Email sai định dạng (password hợp lệ để cô lập lỗi còn lại về email; chuỗi GIẢ cùng dạng, không phải mật khẩu seed — spec SP2 A31). Kiểm nhánh \"email\" của describe() — reconstruction hiện tại đoán \"<field> must be an email\", nhưng RegisterDto.email dùng @IsEmail({}, { message: 'Email không hợp lệ' }) tuỳ biến.\n",
     "path": "/api/v1/auth/login"
   },
   "status": 400,

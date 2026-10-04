@@ -55,7 +55,7 @@ index 75cac30..edd6ff0 100644
 # track/diff được). Thêm TAY dòng dưới đây vào backend/.env (đặt cạnh dòng
 # JWT_SECRET hiện có):
 #
-#   JWT_REFRESH_SECRET=flashsale-refresh@2026asdfghjkl
+#   JWT_REFRESH_SECRET=<một chuỗi ngẫu nhiên dev, ≥ 32 byte; không ghi giá trị vào tài liệu>
 #
 # Lý do: backend/src/config/env.validation.ts có
 #   JWT_REFRESH_SECRET: Joi.string().required(),

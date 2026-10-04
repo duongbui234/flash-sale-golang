@@ -62,6 +62,23 @@ func TestAuthnSession_AllowlistVaBlocklist(t *testing.T) {
 		}
 	})
 
+	// SP2 lát 2a.0 (A19, KS2 R20): `if (!session)` của jwt-auth.guard.ts:57 coi
+	// chuỗi rỗng là vắng — "" phải bị từ chối như thiếu key, không phải phiên
+	// hợp lệ.
+	t.Run("session la chuoi rong -> tu choi nhu thieu session", func(t *testing.T) {
+		sid := sidPrefix + "-empty"
+		key := appredis.Keys.Session(sid)
+		if err := rdb.Set(ctx, key, "", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), key).Err() })
+
+		raw := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		if _, err := v.VerifyForTest(ctx, raw); err == nil {
+			t.Fatal(`session:{sid} = "" PHẢI bị từ chối (Nest: if (!session)), nhưng VerifyForTest chấp nhận`)
+		}
+	})
+
 	t.Run("co session, khong blocklist -> chap nhan", func(t *testing.T) {
 		sid := sidPrefix + "-active"
 		key := appredis.Keys.Session(sid)
@@ -98,14 +115,38 @@ func TestAuthnSession_AllowlistVaBlocklist(t *testing.T) {
 			t.Fatal("session bị blocklist PHẢI bị từ chối dù allowlist vẫn còn, nhưng VerifyForTest chấp nhận")
 		}
 	})
+
+	// Nest viết `if (isBlocked)` (jwt-auth.guard.ts:63): chuỗi rỗng là falsy
+	// nên request QUA. Bằng chứng sống của probe: ca `blocklist-rong`
+	// (scripts/probe/p-authn-blocklist.mjs; .superpowers/sdd/sp2a0/
+	// probe-bang-chung.out) ⇒ 200. Port nguyên hành vi (QĐ3, spec SP2 A18/A19).
+	t.Run("co session, blocklist la chuoi rong -> chap nhan nhu Nest", func(t *testing.T) {
+		sid := sidPrefix + "-blocklist-rong"
+		sessKey := appredis.Keys.Session(sid)
+		blockKey := appredis.Keys.BlocklistSID(sid)
+		if err := rdb.Set(ctx, sessKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), sessKey).Err() })
+		if err := rdb.Set(ctx, blockKey, "", time.Minute).Err(); err != nil {
+			t.Fatalf("setup blocklist key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), blockKey).Err() })
+
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		if _, err := v.VerifyForTest(ctx, token); err != nil {
+			t.Fatalf(`blocklist:sid:{sid} = "" PHẢI qua (Nest: if (isBlocked) falsy), nhận lỗi: %v`, err)
+		}
+	})
 }
 
 // TestAuthnMiddleware_SessionMessages_KhopGolden khoá NGUYÊN VĂN msg HTTP mà
 // nhánh !active (nay là switch state) của Middleware() trả về — Task 20
 // (golden capture) tách sessionActive (bool) thành sessionState (3 giá trị)
-// để mang đúng message NestJS theo từng lý do thu hồi, thay vì gộp chung
-// "Unauthorized" như trước (R-34, task-18-report.md, để lại nhánh này chưa
-// sửa vì thiếu bằng chứng sống).
+// để mang đúng message NestJS theo từng lý do thu hồi (R-34). Cả ba message
+// đọc từ golden: phiên vắng (Nest sống), blocklist và phiên rỗng (probe
+// authn-blocklist, SP2 lát 2a.0 — R-34 ĐÃ ĐÓNG: nhánh blocklist có bằng chứng
+// sống KS2 L5, PT-C4).
 //
 // Gọi thẳng Middleware() (không qua VerifyForTest, vốn chỉ trả accept/reject
 // dạng error) để khoá đúng response HTTP thật — cùng cách
@@ -152,7 +193,7 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 		}
 	})
 
-	t.Run("blocklisted dù allowlist còn -> 401 placeholder (CHƯA có bằng chứng sống)", func(t *testing.T) {
+	t.Run("blocklisted dù allowlist còn -> 401 khớp golden authn-401-blocklisted", func(t *testing.T) {
 		sid := sidPrefix + "-blocklisted"
 		sessKey := appredis.Keys.Session(sid)
 		blockKey := appredis.Keys.BlocklistSID(sid)
@@ -170,14 +211,59 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, muốn 401", rec.Code)
 		}
-		// KHÔNG PHẢI golden — Task 20 không capture được nhánh này (không có
-		// luồng nghiệp vụ thật tạo ra "blocklisted mà allowlist vẫn còn", và
-		// task-20-brief.md cấm tự ghi Redis để ép trạng thái — xem
-		// task-20-report.md). Test này khoá HÀNH VI HIỆN TẠI (placeholder) để
-		// một thay đổi vô tình không lọt qua; khi có bằng chứng sống thật, sửa
-		// cả middleware.go lẫn test này cùng lúc, không sửa riêng test.
-		if want := "Unauthorized"; msgOf(t, rec) != want {
-			t.Errorf("msg = %q, muốn %q (placeholder — xem task-20-report.md)", msgOf(t, rec), want)
+		// "Phiên ma" của hai refresh đồng thời (KS2 L5, PT-C4): Nest trả
+		// jwt-auth.guard.ts:64 nguyên văn. Golden chụp bằng probe
+		// authn-blocklist (JwtAuthGuard thật của dist) — đọc từ đó, không chép tay.
+		if want := goldenMsg(t, "authn-401-blocklisted"); msgOf(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q", msgOf(t, rec), want)
+		}
+	})
+
+	t.Run(`session = "" -> 401 khớp golden authn-401-session-rong`, func(t *testing.T) {
+		sid := sidPrefix + "-empty"
+		sessKey := appredis.Keys.Session(sid)
+		if err := rdb.Set(ctx, sessKey, "", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), sessKey).Err() })
+
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		rec := call(t, token)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, muốn 401", rec.Code)
+		}
+		if want := goldenMsg(t, "authn-401-session-rong"); msgOf(t, rec) != want {
+			t.Errorf("msg = %q, muốn %q", msgOf(t, rec), want)
+		}
+	})
+
+	// Đường HTTP của nhánh falsy: `if (isBlocked)` (jwt-auth.guard.ts:63) để
+	// blocklist "" QUA — probe ca `blocklist-rong` ⇒ 200 (QĐ3, A18/A19).
+	t.Run(`blocklist = "" -> handler được gọi như Nest`, func(t *testing.T) {
+		sid := sidPrefix + "-blocklist-rong"
+		sessKey := appredis.Keys.Session(sid)
+		blockKey := appredis.Keys.BlocklistSID(sid)
+		if err := rdb.Set(ctx, sessKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), sessKey).Err() })
+		if err := rdb.Set(ctx, blockKey, "", time.Minute).Err(); err != nil {
+			t.Fatalf("setup blocklist key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), blockKey).Err() })
+
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		okCalled := false
+		h := v.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			okCalled = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if !okCalled || rec.Code != http.StatusOK {
+			t.Fatalf(`blocklist "" PHẢI qua Middleware (okCalled=%v, status=%d, body=%s)`, okCalled, rec.Code, rec.Body.String())
 		}
 	})
 }
