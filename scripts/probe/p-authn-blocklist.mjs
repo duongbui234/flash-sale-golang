@@ -19,7 +19,11 @@
 // đó):
 //   - THẬT: JwtAuthGuard (dist/common/guards/jwt-auth.guard.js) với JwtService
 //     THẬT của @nestjs/jwt (secret ngẫu nhiên của lượt chạy, probe tự ký token);
-//     như AppModule: APP_FILTER HttpExceptionFilter, APP_INTERCEPTOR
+//     theo AppModule, NHƯNG BỎ TokenBucketGuard, FeatureFlagGuard, CsrfGuard.
+//     An toàn vì: JwtAuthGuard chạy đầu tiên (ADR-001) nên 401 của nó đến
+//     trước mọi guard bị bỏ; request là GET (CsrfGuard không áp); và --kiem so
+//     với golden sống cùng route products-detail-401-no-token. Phần còn lại:
+//     APP_FILTER HttpExceptionFilter, APP_INTERCEPTOR
 //     TransformInterceptor + LoggingInterceptor, APP_GUARD JwtAuthGuard +
 //     RateLimitGuard, middleware CorrelationId/DrainTracker/HttpMetrics
 //     forRoutes('*'); như main.ts: enableCors, setGlobalPrefix('api/v1'),

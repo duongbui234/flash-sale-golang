@@ -495,7 +495,7 @@ def kiem_muc(r):
     hdr_authz = [v for k, v in (r.get('headers') or {}).items() if k.lower() == 'authorization']
     auth = r.get('auth')
     # `auth: ''` xử như KHÔNG khai — cùng luật kiemAuth của Go (Auth ∈ {"",
-    # "golden", "golden-thua"}), để `make test` và lượt chụp không lệch nhau.
+    # "golden", "golden-thua", "golden-blocklist", "golden-phien-rong"}), để `make test` và lượt chụp không lệch nhau.
     if not auth:
         if any(re.match(r'^Bearer eyJ', v) for v in hdr_authz):
             loi(f"{r['id']}: header Authorization có dạng token thật — dùng `auth: golden`")
