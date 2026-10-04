@@ -81,7 +81,7 @@ func (g *ghiLogGia) layDong() []string {
 func moiServiceTimKiem(t *testing.T, e timKiemES, f khoFTS) (*service, *redisGia, *ghiLogGia, *bytes.Buffer) {
 	t.Helper()
 	s, g, buf := moiServiceThu(t, e)
-	s.ngat = breaker.New(breaker.CauHinhESSearch(), s.log)
+	s.ngat = breaker.New(breaker.CauHinhESSearch(), s.log, nil)
 	s.fts = f
 	gl := &ghiLogGia{}
 	s.ghiLog = gl

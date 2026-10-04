@@ -6,6 +6,7 @@ import (
 
 	pgxdecimal "github.com/jackc/pgx-shopspring-decimal"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	pgxuuid "github.com/vgarvardt/pgx-google-uuid/v5"
 
@@ -46,10 +47,34 @@ var EnumTypes = []string{
 	"trading.SagaStatus",
 }
 
+// SoKetNoiToiDa là cỡ pool khi DATABASE_URL không đặt pool_max_conns: `max: 30`
+// của pg.Pool mà Nest dựng cho @prisma/adapter-pg
+// (backend/src/core/database/prisma.service.ts:14-19). Mặc định của pgxpool là
+// max(4, NumCPU) (pgxpool/pool.go:384-387 của pgx v5.11.0), quá nhỏ khi FTS
+// của /search, mọi route mode go và các goroutine ghi search_log dùng chung
+// một pool (docs/cutover-log.md, việc phải chốt trước khi cắt /search).
+const SoKetNoiToiDa = 30
+
 func buildPoolConfig(databaseURL string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
+	}
+
+	// pgxpool.ParseConfig đọc pool_max_conns từ RuntimeParams rồi XOÁ nó, và
+	// khi vắng thì tự đặt max(4, NumCPU) (pgxpool/pool.go:373-388 của pgx
+	// v5.11.0): sau đó không còn phân biệt được "vắng" với "đặt bằng NumCPU".
+	// Nên đọc lại chuỗi bằng chính bộ parse bên dưới pgxpool (pgxpool.ParseConfig
+	// gọi pgx.ParseConfig ở pgxpool/pool.go:363, hàm đó gọi
+	// pgconn.ParseConfigWithOptions ở conn.go:167), cho mọi dạng chuỗi (URL,
+	// keyword/value, service file): khoá không phải tham số kết nối, như
+	// pool_max_conns, nằm trong RuntimeParams (pgconn/config.go:532-537).
+	co, err := coPoolMaxConns(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
+	}
+	if !co {
+		cfg.MaxConns = SoKetNoiToiDa
 	}
 
 	// PgBouncer transaction mode: connection bị trả về pool sau mỗi tx, nên
@@ -86,6 +111,17 @@ func buildPoolConfig(databaseURL string) (*pgxpool.Config, error) {
 		return nil
 	}
 	return cfg, nil
+}
+
+// coPoolMaxConns: chuỗi kết nối (kể cả service file nó trỏ tới) có đặt
+// pool_max_conns hay không.
+func coPoolMaxConns(databaseURL string) (bool, error) {
+	c, err := pgconn.ParseConfig(databaseURL)
+	if err != nil {
+		return false, err
+	}
+	_, co := c.RuntimeParams["pool_max_conns"]
+	return co, nil
 }
 
 // New tạo pgxpool.Pool từ config.Config (DatabaseURL trỏ vào PgBouncer :6432).

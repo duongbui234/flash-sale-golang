@@ -111,6 +111,14 @@ func testDeps() routerDeps {
 	}
 }
 
+// voiObsMoi: bản sao của d với Obs mới. Dựng router lần hai (buildMux rồi
+// buildRouter) trên cùng Obs thì module đăng ký metric trùng và panic
+// (TestRouter_Metrics_BreakerVaSearchLucDung).
+func voiObsMoi(d routerDeps) routerDeps {
+	d.Obs = obs.New()
+	return d
+}
+
 type walkedRoute struct{ method, pattern string }
 
 func (w walkedRoute) key() string { return w.method + " " + w.pattern }
@@ -425,7 +433,7 @@ func TestRouter_RouteKhongPublicTra401(t *testing.T) {
 
 	// Gọi qua buildRouter (có middleware.Base bọc ngoài) — đúng chuỗi mà
 	// http.Server phục vụ, không phải mux trần.
-	for _, v := range routesWithoutAuthn(walked, mux, buildRouter(d), publicRoutes) {
+	for _, v := range routesWithoutAuthn(walked, mux, buildRouter(voiObsMoi(d)), publicRoutes) {
 		t.Error(v)
 	}
 	for _, v := range stalePublic(walked, publicRoutes) {
@@ -443,7 +451,7 @@ func TestRouter_RoutePublicKhongTra401(t *testing.T) {
 	mux := buildMux(d)
 	walked := walkRoutes(t, mux)
 
-	bad, status := publicRoutesBi401(walked, mux, buildRouter(d), publicRoutes)
+	bad, status := publicRoutesBi401(walked, mux, buildRouter(voiObsMoi(d)), publicRoutes)
 	for _, v := range bad {
 		t.Error(v)
 	}
