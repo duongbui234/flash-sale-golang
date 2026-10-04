@@ -236,6 +236,36 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 			t.Errorf("msg = %q, muốn %q", msgOf(t, rec), want)
 		}
 	})
+
+	// Đường HTTP của nhánh falsy: `if (isBlocked)` (jwt-auth.guard.ts:63) để
+	// blocklist "" QUA — probe ca `blocklist-rong` ⇒ 200 (QĐ3, A18/A19).
+	t.Run(`blocklist = "" -> handler được gọi như Nest`, func(t *testing.T) {
+		sid := sidPrefix + "-blocklist-rong"
+		sessKey := appredis.Keys.Session(sid)
+		blockKey := appredis.Keys.BlocklistSID(sid)
+		if err := rdb.Set(ctx, sessKey, "1", time.Minute).Err(); err != nil {
+			t.Fatalf("setup session key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), sessKey).Err() })
+		if err := rdb.Set(ctx, blockKey, "", time.Minute).Err(); err != nil {
+			t.Fatalf("setup blocklist key: %v", err)
+		}
+		t.Cleanup(func() { _ = rdb.Del(context.Background(), blockKey).Err() })
+
+		token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
+		okCalled := false
+		h := v.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			okCalled = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if !okCalled || rec.Code != http.StatusOK {
+			t.Fatalf(`blocklist "" PHẢI qua Middleware (okCalled=%v, status=%d, body=%s)`, okCalled, rec.Code, rec.Body.String())
+		}
+	})
 }
 
 // test/testauth là thứ replay golden `auth` dựa vào (cmd/api, spec SP1 §11.6):
