@@ -1,0 +1,1254 @@
+# SP2: Auth phát hành — thiết kế
+
+- **Ngày:** 2026-10-05. **Nhánh:** `sp2-spec` (master `834382f` + khảo sát KS2).
+- **Spec gốc:** [`2026-09-12-flash-sale-go-migration-design.md`](2026-09-12-flash-sale-go-migration-design.md), §9 dòng SP2. **Mẫu:** [spec SP1](2026-09-19-sp1-read-path-design.md).
+- **Bố cục:** [ADR-004](../../adr/004-bo-cuc-thu-muc.md) (L2+). **Thứ tự guard:** [ADR-001](../../adr/001-thu-tu-middleware-chain.md).
+- **Bằng chứng:** [khảo sát KS2](../research/2026-10-04-sp2-khao-sat.md), gọi tắt "KS2". Trích dẫn dạng `KS2 M<n> §x` (Mảng 1 `dang-nhap`, 2 `phien-token`, 3 `authz`, 4 `csrf-cookie-dto`, 5 `kiem-chung`) và mã phản biện `DN-C*`, `PT-C*`, `AZ-C*`, `CS-C*`, `KC-K*`. Khẳng định bị BÁC thì bản sửa trong KS2 là bản đúng. Bằng chứng thô ở `.superpowers/sdd/ks2/bang-chung/` (git bỏ qua).
+- **Quyết định chủ dự án:** `.superpowers/sdd/ks2/quyet-dinh-chu-du-an.md` (QĐ1–QĐ7, 2026-10-04), chép nguyên ý vào §2. Thiết kế tổng thể được chủ dự án duyệt ngày 2026-10-05.
+- Đường dẫn Nest tính từ `backend/src/`. Spec này **không chứa giá trị bí mật nào** (secret, mật khẩu, token, cookie, hash mật khẩu).
+
+## 0. Quy trình
+
+SP2 port 5 route `POST` của auth sang Go và **cắt từng route một**. Khác SP1 ở một điểm gốc: proxy **không bao giờ mirror** request khác GET/HEAD (`internal/proxy/proxy.go:334`, chốt cứng có test; KS2 M5 §1). Không có pha shadow. Mỗi route đi thẳng `nest → go` sau khi qua bộ kiểm chứng ở §10.
+
+SP2 chia **3 lát** (QĐ6). Mỗi lát một plan, một PR lát, rồi **một PR cắt cho mỗi route**:
+
+| Lát | Nội dung | Route cắt, theo thứ tự |
+|---|---|---|
+| **2a.0** | sửa message nhánh blocklist và phiên rỗng của Go (lệch đang sống ở 2 route đã cắt) | — |
+| **2a** | phát token, refresh, logout, CSRF issue, `platform/jsbody`, `platform/audit`, `iam/rbac` phần đọc, golden offline, authdiff, test xuyên backend chiều login-ở-Nest | `POST /auth/refresh` → `POST /auth/logout` |
+| **2b** | login, register (bcrypt, `login_attempts`, TokenBucket `login`, validator thân request), test xuyên backend chiều ngược | `POST /auth/login` → `POST /auth/register` |
+| **2c** | RBAC/policies (`platform/authz`, `iam/rbac` phần kiểm quyền), anonymize | `POST /auth/:userId/anonymize` |
+
+Spec này thiết kế **chi tiết lát 2a.0 và 2a** (§11), đủ để soạn plan ngay. Lát 2b và 2c chỉ có phạm vi, quyết định đã chốt và DoD (§12, §13).
+
+**Trình tự mỗi lát** (theo memory "Tự chạy tới PR", "Plan xong thì chạy SDD luôn"):
+1. **Addendum spec.** Lát 2b, 2c: bổ sung chi tiết ngay trong file này (§12, §13), dựa trên bài học của lát trước và khảo sát bổ sung nếu cần. Addendum chỉ được **chi tiết hoá**, không đổi QĐ1–QĐ7 hay dòng A nào. Lát 2a.0 và 2a không cần addendum.
+2. **Plan** bằng workflow (`writing-plans`), lưu ở `docs/superpowers/plans/`.
+3. **SDD** (`subagent-driven-development`) chạy ngay sau plan, không hỏi lại cách thực thi.
+4. **Cổng của PR lát:** CI xanh 3 job, cộng DoD riêng của lát. Push và mở PR lát.
+5. **PR cắt từng route** sau khi PR lát merge: đổi **một dòng** `routes.yaml` sang `go`, kèm một dòng `docs/cutover-log.md`, bảng authdiff và output ma trận xuyên backend chạy trên đầu master (cổng QĐ7, §10.6). Không gộp hai route trong một PR cắt.
+
+Lát sau bắt đầu khi PR lát trước đã merge; không phải chờ mọi route của lát trước cắt xong (state tương thích byte nên route của hai lát sống chung được, §4).
+
+**Luật dừng hỏi chủ dự án.** Controller (và mọi tác tử SDD) dừng lại hỏi khi:
+1. Cần khởi động, dừng, rebuild hay sửa NestJS, container, hay hạ tầng dùng chung.
+2. Cần ghi DB dev, hay ghi Redis dev ngoài các đường đã liệt kê ở §10.7 (gọi API thật của Nest/Go, `DEL perms:USER` của X7, Redis DB 15).
+3. Bằng chứng mới mâu thuẫn một dòng QĐ hoặc A ở §2, hay cần một mã ID/NB **không có** trong §9. Lệch nhỏ ở mô tả (dòng, tên hàm, chi tiết đã có trong KS2) thì controller sửa spec theo bằng chứng và ghi "Ghi chú sau plan" như SP1 §13.B, không dừng.
+4. Cổng QĐ7 của một route không đạt sau hai vòng sửa Go.
+5. Cần thêm dependency mới vào `go.mod` (thiết kế này không cần).
+6. Phát hiện secret hay mật khẩu bị lộ thêm, hoặc một lỗi bảo mật mới mức cao của Nest.
+
+## 1. Phạm vi, mục tiêu, DoD
+
+### 1.1 Trong SP2
+
+Mọi route có prefix `/api/v1`. Thứ tự guard theo ADR-001 cộng guard cục bộ (KS2 M3 §2, AZ-C1).
+
+| # | Route | Guard (Nest) | Lát |
+|---|---|---|---|
+| 1 | `POST /auth/refresh` | `@Public` `@CsrfExempt` `@RateLimit(20/60 s)` | 2a |
+| 2 | `POST /auth/logout` | JwtAuth (toàn cục) → RateLimit mặc định → CSRF → JwtAuth (`@UseGuards`) | 2a |
+| 3 | `POST /auth/login` | `@Public` `@CsrfExempt` `@RateLimit(5/60 s)` `@TokenBucket('login')` + `LoginDto` | 2b |
+| 4 | `POST /auth/register` | `@Public` `@CsrfExempt` `@RateLimit(10/60 s)` + `RegisterDto` | 2b |
+| 5 | `POST /auth/:userId/anonymize` | JwtAuth → RateLimit → CSRF → JwtAuth → Policies(`user:anonymize`) | 2c |
+
+Cơ chế đi kèm: phát và xoay JWT (trùng byte Nest), ghi allowlist `session:<sid>`, rotation `GETDEL refresh_token:<sid>` và phát hiện dùng lại, blocklist, trần 5 phiên, phát và xoá CSRF, body-parser của Express, `ValidationPipe` cho thân request, audit, đọc quyền RBAC và PoliciesGuard.
+
+### 1.2 Ngoài SP2
+
+| Hạng mục | Đi đâu | Lý do |
+|---|---|---|
+| `RequireRecentAuthGuard`, `OwnershipGuard` + strategy | SP3, cùng lát với route đầu tiên dùng (product write) | QĐ6; không route SP2 nào dùng (KS2 M3 §3–§4, K13) |
+| Đồng bộ RBAC lúc boot (`AuthzService.onModuleInit`) | Nest giữ tới khi tắt Nest; sau đó seed/migration hoặc lệnh chạy một lần (SP6) | A28 |
+| Sửa lỗi Nest ghi ở §9.1 | sau cutover, PR đổi hợp đồng | QĐ3, spec gốc §7.8 Rổ 2 |
+| Route GET cần PoliciesGuard (`/shops/me`…) | SP3 | spec SP1 §1.2 |
+| Xoay secret, gỡ secret khỏi lịch sử tài liệu | trước deploy thật (§15) | QĐ1 |
+
+### 1.3 Mục tiêu và DoD của SP2
+
+**Mục tiêu:** 5 route ở mode `go`, hai backend dùng chung state phiên trong suốt cửa sổ strangler mà không lệch hợp đồng.
+
+**DoD SP2** (spec gốc §9 cộng QĐ7):
+1. **Test xuyên backend** X1–X8 (§10.5) xanh 3 lần liên tiếp trên dev: login ở Nest → dùng token ở Go → refresh ở Go → dùng token mới ở Nest (X1), và chiều ngược lại (X2). Đóng ở lát 2b.
+2. Mỗi route qua cổng QĐ7 (§10.6) trước PR cắt của nó.
+3. Golden CI (sống và offline) xanh cho cả 5 route.
+4. Mọi sai khác ở `docs/intentional-diffs.md`, mọi lỗi Nest port nguyên ở `docs/nest-bugs.md`, theo §9.
+5. ADR-004 và `test/arch` cập nhật theo §3.4; spec gốc sửa theo §16.
+
+### 1.4 Nguyên tắc
+
+- **Hợp đồng đóng băng.** Mọi hành vi quan sát được phải khớp Nest, kể cả lỗi (spec gốc §7.8).
+- **State dùng chung là hợp đồng.** JWT, key Redis, kiểu giá trị, TTL và **thứ tự lệnh Redis** phải trùng Nest, vì hai backend cùng ghi một Redis bằng chuỗi lệnh không nguyên tử (§4; KS2 R6, R9).
+- **Port nguyên lỗi và ghi sổ** (QĐ3). Ngoại lệ đã duyệt có mã ID (§9.2).
+- **Mọi chuỗi `msg` và status đến từ bản chụp** (golden sống hay offline), không từ suy đoán (spec gốc §5.1).
+
+## 2. Sổ quyết định
+
+"Chủ dự án (QĐn)" = quyết định ngày 2026-10-04. "Thiết kế duyệt" = thiết kế tổng thể chủ dự án "ok" ngày 2026-10-05. "Controller (KS2 Qn)" = controller chốt **theo khuyến nghị** của câu Qn trong KS2, được uỷ quyền trong thiết kế duyệt. "Controller" không kèm Qn = quyết định kỹ thuật mới của spec này, có lý do.
+
+| Mã | Quyết định | Nguồn | § |
+|---|---|---|---|
+| A1 | **Secret JWT:** `JWT_REFRESH_SECRET` của Nest đã chép sang `.env` Go (2026-10-04; hai secret giờ khớp Nest, `.env` gitignore). `.env.example` ghi chú "phải khớp từng byte" cho cả hai (làm cùng commit spec này). Trước lần deploy thật đầu tiên: xoay cả hai secret; Go từ chối secret < 32 byte khi `NODE_ENV=production`; gỡ secret khỏi tài liệu ở lần sửa kế tiếp của từng file, không viết lại lịch sử git | Chủ dự án (QĐ1) | §4.1, §15 |
+| A2 | **Dữ liệu thử cho đường thành công:** app Nest **offline** (AuthService, AuthController, guard, anonymize thật của `dist`) trên database test tự tạo (schema thật + seed tối thiểu: admin, user nạn nhân, RBAC) và Redis DB 15, theo mẫu S40. Dùng cho golden và parallel replay (so response + dump DB/Redis). **Không ghi DB dev** | Chủ dự án (QĐ2) | §10.2 |
+| A3 | **Lỗi Nest ở auth:** port nguyên và ghi NB mọi lỗi hành vi (race refresh, 500 khi refresh token hỏng, token trùng byte trong cùng giây, refresh không kiểm user xoá/khoá, lỗi phiên phụ…); sửa sau cutover. **Ngoại lệ có ID:** anonymize gói trong transaction (ID-024); token thiếu hay lạ `role` bị từ chối, không được mọi quyền (ID-025) | Chủ dự án (QĐ3) | §9 |
+| A4 | **Body urlencoded:** Go chỉ parse JSON. `application/x-www-form-urlencoded` được đối xử như thân không parse (login/register ra 400 của DTO như thân rỗng). Đóng lỗ login CSRF. Đăng ký ID-023 và NB-039 | Chủ dự án (QĐ4) | §5.3 |
+| A5 | **JSON hỏng:** port bảng mẫu `SyntaxError.message` của V8, corpus sinh bằng Node 24.15 thật (như S37), golden diff = 0. `platform/jsbody` dùng chung cho mọi route ghi từ SP3 | Chủ dự án (QĐ5) | §5.3 |
+| A6 | **Chia lát:** 2a = phát token + refresh + logout + CSRF issue + sửa message nhánh blocklist + golden offline + test xuyên backend chiều login-ở-Nest; 2b = login + register (bcrypt, `login_attempts`, TokenBucket `login`) + test chiều ngược; 2c = RBAC/policies (đọc perms, cache) + anonymize. Ownership và RequireRecentAuth dời sang SP3, cùng lát với route đầu tiên dùng | Chủ dự án (QĐ6) | §0, §11–§13 |
+| A7 | **Cổng cắt route POST auth:** mỗi route ≥ 100 cặp đối chứng theo kịch bản (Nest và Go cùng kịch bản, môi trường thử tách biệt, mỗi biến thể ≥ 5) với 0 diff sau chuẩn hoá (response + dump Redis/DB); ma trận X1–X8 xanh 3 lần liên tiếp; golden CI xanh | Chủ dự án (QĐ7) | §10.6 |
+| A8 | **Bố cục module:** `iam/auth` (route, chủ `iam.users`), `iam/rbac` (đọc quyền, cache `perms:<role>`; chủ `iam.permissions`, `iam.role_permissions`), `platform/audit` (ghi `platform.audit_logs`), `platform/authz` (PoliciesGuard, 2c), `platform/authn` mở rộng sang **phát hành** (ký JWT, ghi phiên, xoay, thu hồi, trần 5, blocklist, CSRF), package nền mới `platform/jsbody`; validate thân DTO bằng mở rộng `platform/jsquery` | Thiết kế duyệt | §3 |
+| A9 | **Hợp đồng chung:** 4 route thành công trả **201**; logout trả `{success,msg}` **không có `data`**; `Set-Cookie` `refreshToken` rồi `XSRF-TOKEN` đúng thứ tự thuộc tính của cookie@0.7.2; logout xoá cookie như `res.clearCookie` của Express 5; lỗi body-parser không có `X-Correlation-ID`, không tiêu RateLimit/TokenBucket; RateLimit + TokenBucket `login` đúng thứ tự ADR-001 | Thiết kế duyệt | §5 |
+| A10 | **ETag trên POST:** Go không phát; mở rộng ID-001 sang mọi response của route POST đã cắt, kể cả lỗi | Thiết kế duyệt (KS2 Q16) | §9.2 |
+| A11 | **Mật khẩu:** bcrypt `golang.org/x/crypto` đọc `$2b$` của Node; register cắt mật khẩu về 72 byte rồi hash, ghi tiền tố `$2b$`; user không tồn tại so với **dummy hash hợp lệ cost 12** (khoảng 180 ms, giữ hồ sơ thời gian Nest), sinh lúc boot; ghi NB-040 cho kênh dò user | Thiết kế duyệt (KS2 Q14, Q15) | §6 |
+| A12 | **`login_attempts`** cùng key (email nguyên văn, IP), ngưỡng (5, 20), TTL (900, 3600), luật `EXPIRE` chỉ khi `INCR` = 1; RateLimit override theo route; TokenBucket `login` | Thiết kế duyệt | §6 |
+| A13 | **Kiểm chứng 4 tầng:** golden Nest sống cho ca lỗi/không đổi trạng thái; golden app Nest offline cho ca thành công và ca có tác dụng phụ (đồng hồ + uuid + ngẫu nhiên cố định, Go ra token trùng byte, vết lệnh Redis trùng thứ tự), CI chạy cả hai; đối chứng `authdiff`; ma trận xuyên backend chạy local `RUN_CROSS_BACKEND`, dán vào PR | Thiết kế duyệt (KS2 Q20, Q21) | §10 |
+| A14 | **Tài khoản thử:** `user_049941…049970` authdiff; `049971…049980` ca khoá email; `049981…049990` xuyên backend; giữ `049900` golden (S18), `049901…049920` trafficgen. Không bao giờ dùng SMOKE `user_000006` | Thiết kế duyệt (KS2 Q22) | §10.7 |
+| A15 | **Thứ tự cắt:** `refresh` → `logout` (2a); `login` → `register` (2b); `anonymize` (2c). KS2 M5 §4.2 đề xuất logout trước; thiết kế duyệt chọn refresh trước vì refresh là lõi phát hành và có lưu lượng lớn nhất (tín hiệu sau cắt mạnh), còn logout cần CSRF và Verifier hai lượt nên cắt sau khi lõi đã chạy thật | Thiết kế duyệt | §11.6 |
+| A16 | **Vị trí body-parser:** middleware cấp mux, đứng **sau** `middleware.Base` (CORS, SecurityHeaders, CorrelationID) và **trước** `DecodeSegments`, cho mọi method khác GET/HEAD; GET vẫn theo ID-020. Lỗi gỡ `X-Correlation-ID` như `DecodeSegments` | Controller (KS2 Q6) | §5.3 |
+| A17 | **Charset và encoding của thân JSON:** port `utf-8` (mặc định), BOM, `gzip`, `deflate` (zlib), trần 102400 byte sau giải nén, luật "charset không bắt đầu bằng `utf-`" ⇒ 500 và `utf-*` mà iconv-lite không biết ⇒ 500. Không port giải mã `utf-16*`, `utf-32*`, `utf-7*` và `br`: Go trả 500, đăng ký ID-026 | Controller (KS2 Q5) | §5.3 |
+| A18 | **Port nguyên** trình tự lệnh Redis không nguyên tử của Nest (không MULTI, không Lua, không pipeline trừ pipeline của RateLimit đã có), refresh token hỏng ⇒ 500, và cả gói lỗi phiên phụ (§9.1); sửa sau cutover bằng một Lua dùng chung | Controller (KS2 Q7, Q8, Q10) | §4.3, §9.1 |
+| A19 | **Lát 2a.0:** sửa ngay nhánh blocklist của Go (`internal/platform/authn/middleware.go:96` trả `"Unauthorized"`, Nest `Token / Phiên đăng nhập đã bị thu hồi`, `jwt-auth.guard.ts:64`) và coi `session:<sid>` = `""` là thiếu phiên như `if (!session)` của Nest (KS2 R20). PR riêng, trước phần còn lại của 2a. Đóng R-34 | Controller (KS2 Q9) | §11.1 |
+| A20 | **Token ký đúng secret mà claim thiếu hay sai kiểu** (`sid`, `sub`, `iat`…): không port cách Nest ghép `undefined` vào key Redis; Go trả 401 như §4.2, không chạm Redis. Đăng ký ID-028 | Controller (KS2 Q10, M2 §8) | §4.2 |
+| A21 | **`role` khuyết hay lạ** ở bước Policies (2c): Go trả 500 `Internal server error` như nhánh role lạ của Nest, không chạm Redis/DB (ID-025). Bất biến có test từ 2a: mọi access token Go phát có `role` ∈ {ADMIN, SELLER, USER} lấy từ DB | Controller (KS2 Q11) theo QĐ3 | §8.3 |
+| A22 | **Anonymize:** `SELECT`, `UPDATE`, `INSERT audit` trong một transaction; huỷ phiên Redis sau `COMMIT` (ID-024) | Controller (KS2 Q12) theo QĐ3 | §8.4 |
+| A23 | **Lỗi phân quyền của Nest** (`payment:read` của USER, thiếu `order:update`…): port nguyên, ghi NB; NB-047 (`payment:read`) đứng đầu danh sách sửa sau cutover | Controller (KS2 Q13) | §9.1 |
+| A24 | **CSRF:** bộ đọc cookie riêng theo cookie@0.7.2 + cookie-parser (cookie đầu thắng, trim, bỏ nháy kép, `decodeURIComponent` khi có `%`, lỗi thì giữ thô, **không** bỏ cookie có byte lạ như `net/http`); header `X-XSRF-TOKEN` nối mọi dòng bằng `", "`; so trên chuỗi đọc theo latin1 như Node. Không port `j:<JSON>` của cookie-parser (ID-027) | Controller (KS2 Q17) | §7 |
+| A25 | **`iam/rbac.QuyenCuaRole`** (= `getPermissionsForRole`: `SMEMBERS`, rỗng thì dựng lại rồi `SMEMBERS` lại) vào **2a**, vì refresh trả `permissions`. Phần kiểm quyền (`enforcePermission`, PoliciesGuard) ở 2c như QĐ6 | Controller (KS2 Q18) | §8.1, §11 |
+| A26 | RequireRecentAuth, Ownership và test hợp đồng route↔guard cho chúng sang SP3. Test hợp đồng route↔guard (metadata Nest) bắt đầu ở 2c với PoliciesGuard | Controller (KS2 Q19) theo QĐ6 | §13 |
+| A27 | **Redis DB 15** (logical DB trên Redis dev) cho app Nest offline, golden offline, authdiff và test cần FLUSH. `FLUSHDB` chỉ chạy sau khi kiểm client đang ở DB 15. CI dùng service `redis:7` riêng (cùng DB 15 cho đồng nhất) | Controller (KS2 Q23) | §10.2 |
+| A28 | **Go không đồng bộ RBAC**, chỉ đọc. Nest vẫn là bên ghi `iam.permissions`/`iam.role_permissions` và warm cache lúc boot tới khi tắt Nest | Controller (KS2 Q24) | §8.1 |
+| A29 | **Cache `perms:<role>`:** dựng lại bằng `MULTI` (`DEL` + một `SADD` + `EXPIRE 3600`) nguyên tử (ID-029); thứ tự từ `ORDER BY rp.id` theo **từng role**, rồi nối role con theo BFS, trùng thì giữ lần gặp đầu (ID-030); không tắt khi request là mirror (nội dung giống, idempotent), nên không mở rộng allowlist `platform/mirror` | Controller (KS2 Q25) | §8.1 |
+| A30 | **ADR-004:** thêm `platform/jsbody` vào danh sách module đóng; validator thân request nằm trong `platform/jsquery` (không tạo `platform/jsval`); cạnh allowlist `iam/auth → iam/rbac`; router test ép CSRF trên mọi route Go method khác GET/HEAD | Controller (KS2 Q26) | §3.4 |
+| A31 | `config` từ chối `JWT_SECRET`/`JWT_REFRESH_SECRET` < 32 byte khi `NODE_ENV=production` (làm ở 2a, vô hại ở dev). Lát nào sửa một file đang chứa secret hay mật khẩu dev (§15) thì gỡ giá trị khỏi file đó trong cùng PR | Controller (KS2 Q1, Q2) theo QĐ1 | §11.2, §15 |
+| A32 | **Không có X9** (register xuyên backend): cần ghi DB dev, trái QĐ2. Register và anonymize thành công chỉ kiểm trên app offline (golden, authdiff) và bằng test bcrypt chéo Node↔Go | Controller (KS2 Q3) theo QĐ2 | §10 |
+| A33 | `test/testauth` giữ là **oracle độc lập**: không gọi bộ ký production, để một lỗi ở bộ ký không tự xác nhận chính nó | Controller (KS2 M2 §10) | §4.1 |
+| A34 | **Đồng hồ và bộ sinh tiêm được:** `routerDeps` có `Now`, `SinhSID`, `SinhHex32` (nil ⇒ `clock.NowUTC`, uuid v4 và 32 byte từ `crypto/rand`). Verifier dùng `jwt.WithTimeFunc`. Mỗi mốc đọc đồng hồ đúng chỗ Nest đọc (ký access, ký refresh, mốc phiên, `Expires` của cookie). Không có biến env nào bật đồng hồ giả trong binary | Controller | §4.1, §10 |
+| A35 | **Logout chạy Verifier hai lượt** như Nest (`@UseGuards(JwtAuthGuard)` sau 5 guard toàn cục): vết lệnh có 2× `GET session` và 2× `GET blocklist`, và lượt hai có thể từ chối | Controller (KS2 M1 §1, AZ-C1) | §5.5 |
+| A36 | **Audit:** `platform/audit` ghi fire-and-forget (goroutine, `context.WithoutCancel`, hạn 5 s, lỗi nuốt và log warn), chờ ở pha 2 shutdown như bộ ghi `search_log`; `created_at` = đồng hồ cắt ms; `ip_address` = `httpx.ClientIP`; `user_agent` = header có mặt (kể cả rỗng) hoặc `'unknown'`; `correlation_id` từ context; mask theo `maskPiiDeep` (UTF-16, `split('@')`), **không** dùng `log.MaskValue` | Controller (KS2 M1 §10, M5 §2.5) | §4.5 |
+| A37 | Service của 5 route chạy dưới `context.WithoutCancel(r.Context())`: client ngắt không đổi tác dụng phụ, như Node | Controller (tiền lệ S53) | §11.3 |
+| A38 | **Đọc state theo đúng code Nest:** phiên theo `parseSessionMetadata` (rỗng, JSON hỏng hay không phải object ⇒ chưa có; mốc giữ nguyên giá trị JSON khác null); `refresh_token` so theo `Buffer.from(hex)` của Node (giải mã hex tới cặp hỏng đầu, so độ dài rồi so hằng thời gian). Nhờ vậy giá trị rác trong hai key này không cần mã ID | Controller | §4.3 |
+| A39 | **JSON phiên và payload JWT** ghi bằng bộ ghi byte theo `JSON.stringify`, không qua `json.Marshal` (ID-009: escape `<>&`, U+2028/2029) | Controller | §4.1, §4.3 |
+| A40 | **Verify refresh token** theo `jsonwebtoken` 9.0.3: HS256/384/512, `exp`/`nbf` kiểm khi có và phải là number, `iat` không kiểm, không `RegisteredClaims` của golang-jwt; phân loại kết quả (hợp lệ / lỗi ⇒ 500 / `tokenType` sai ⇒ 401) khoá bằng corpus sinh từ thư viện thật | Controller (KS2 M2 §3.3, PT-C5) | §4.1 |
+| A41 | `sid` = UUID **v4** từ `crypto/rand` (không v7); XSRF = 32 byte `crypto/rand`, hex thường | Controller (KS2 M5 §7 S5) | §4.1 |
+| A42 | **Token không bao giờ nằm nguyên văn trong golden** hay requests: biểu diễn `{header, payload, sha256}`; golden offline ghi đồng hồ, hàng đợi uuid/ngẫu nhiên, Redis trước/sau, vết lệnh, dòng audit | Controller | §10.2 |
+| A43 | App Nest offline dùng **Redis thật DB 15** (giữ ngữ nghĩa GETDEL, TTL, thứ tự listpack), ghi vết bằng cách bọc client ioredis; phía Go ghi vết bằng hook go-redis; vết chuẩn hoá theo §10.3 | Controller | §10.2 |
+| A44 | **authdiff:** thư viện `test/shadow/authdiff` + test `cmd/api` bật bằng `RUN_AUTHDIFF`; đồng hồ ảo, uuid và ngẫu nhiên cố định ở cả hai phía; chạy tuần tự Nest offline rồi Go, mỗi bên một database test riêng, Redis DB 15 `FLUSHDB` giữa hai lượt; bước nào route chưa cắt thì phía "Go" gọi Nest offline (phân công sau cắt) | Controller | §10.4 |
+| A45 | **Ma trận X** viết lại thành `cmd/api/auth_xuyen_backend_test.go` (Go chạy trong tiến trình, `RUN_CROSS_BACKEND`); xoá `test/integration/authn_cross_backend_test.go`. Tập con theo lát. X7 được `DEL perms:USER` trên Redis dev | Controller (KS2 M2 §9, M5 §3.4) | §10.5 |
+| A46 | Proxy: `Reload` từ chối rule `shadow` có method khác GET (POST shadow vô ích và gây hiểu nhầm) | Controller (KS2 M5 §1.1) | §11.4 |
+| A47 | **Runbook rollback:** Go log `sid` + `correlationId` của mọi lần phát phiên; script chỉ đọc kiểm định dạng `session:*`, `refresh_token:*`, score `user_sessions:*` sau cắt | Controller (KS2 M5 §4.3) | §11.6 |
+| A48 | **Register (2b):** ghi phiên Redis trong transaction trước `COMMIT` như Nest (NB-045); audit `user.registered` **sau** `COMMIT` (spec gốc §7.5 ②, ID-031). Addendum 2b xác nhận | Controller (KS2 Q10) | §12 |
+| A49 | **Giá trị thân request:** `jsbody.Value` mô phỏng giá trị JS (undefined, null, bool, number, chuỗi WTF-8, mảng, object theo thứ tự `Object.keys`); `jsquery` thêm schema cho thân request dùng lại thuật toán `Schema.Validate`; `isEmail` của validator 13.15.35 port và khoá bằng corpus Node; regex mật khẩu viết tay (RE2 không có lookahead) | Controller (KS2 M4 §6.1–6.2) | §5.3, §12 |
+| A50 | **Fixture RBAC** cho DB test và CI: dump chỉ đọc `iam.permissions`, `iam.role_permissions` từ dev, `ORDER BY id` (giữ thứ tự vật lý = thứ tự id trên bảng mới nạp) | Controller (KS2 R27) | §8.1, §10.7 |
+| A51 | **Cookie:** bộ đọc và bộ ghi riêng ở `platform/httpx`, không dùng `http.Cookie`; `Secure` theo `NODE_ENV=production` (`cfg.Env`), không theo `X-Forwarded-Proto` | Controller (KS2 M4 §2, M5 §7 S8) | §5.2 |
+| A52 | **Header kiểu Node:** giá trị header dùng cho CSRF đọc theo latin1 (byte ≥ 0x80 thành U+0080–U+00FF) rồi so trên UTF-8; `User-Agent` và `Authorization` lấy dòng đầu (Node bỏ dòng trùng) | Controller | §7, §4.5 |
+
+**Đối chiếu Q1–Q26 của KS2 → dòng A:**
+
+| Q | Nội dung | A |
+|---|---|---|
+| Q1 | đồng bộ `JWT_REFRESH_SECRET` | A1, A31 |
+| Q2 | secret dev và mật khẩu seed trong git | A1, A31 |
+| Q3 | kiểm register/anonymize thành công ở đâu | A2, A32 |
+| Q4 | urlencoded | A4 |
+| Q5 | body-parser tới đâu | A5, A17 |
+| Q6 | vị trí body-parser | A16 |
+| Q7 | race hai refresh | A3, A18 |
+| Q8 | refresh token hỏng ⇒ 500 | A3, A18 |
+| Q9 | message nhánh blocklist | A19 |
+| Q10 | gói lỗi phiên phụ, `sid` thiếu, thứ tự ghi register | A18, A20, A48 |
+| Q11 | `role` khuyết/lạ | A3, A21 |
+| Q12 | anonymize trong transaction | A3, A22 |
+| Q13 | lỗi phân quyền Nest | A23 |
+| Q14 | dummy hash | A11 |
+| Q15 | hash do Go sinh | A11 |
+| Q16 | ETag trên POST | A10 |
+| Q17 | chỗ lệch CSRF | A24 |
+| Q18 | chia lát | A6, A15, A25 |
+| Q19 | dời RecentAuth/Ownership | A6, A26 |
+| Q20 | cổng cắt route POST | A7 |
+| Q21 | CI cho DoD, so dump Redis | A13, A43 |
+| Q22 | dải tài khoản | A14 |
+| Q23 | Redis DB 15 | A27 |
+| Q24 | đồng bộ RBAC | A28 |
+| Q25 | cache `perms`, thứ tự, mirror | A29 |
+| Q26 | module mới theo ADR-004 | A30 |
+
+## 3. Kiến trúc
+
+### 3.1 Module và package
+
+| Package | Lát | Trách nhiệm | Không làm |
+|---|---|---|---|
+| `internal/platform/jsbody` (mới) | 2a | body-parser của Express 5.2.1 / body-parser 2.2.2 chỉ cho JSON: middleware cấp mux, parser mô phỏng `JSON.parse` của V8, thông điệp `SyntaxError` theo V8, charset, nén, trần 100 kB, `From(ctx) Value` | không validate DTO; không parse urlencoded (A4) |
+| `internal/platform/httpx` (mở rộng) | 2a | `cookie.go`: đọc cookie theo cookie@0.7.2 + cookie-parser, ghi `Set-Cookie` theo `res.cookie`/`res.clearCookie` của Express 5; `WriteCreatedKhongData` (logout); `ChuoiHeaderNode` (latin1 → UTF-8) | — |
+| `internal/platform/authn` (mở rộng) | 2a.0, 2a | sửa Verifier (A19, A34, `User.Exp`); `token.go`: ký access/refresh trùng byte, verify refresh (A40); `phien.go`: một định nghĩa `SessionMeta`, ghi phiên (`generateTokens` phần Redis), xoay `GETDEL`, thu hồi (`revokeSession`), đăng xuất, đuổi phiên; `csrf.go`: kiểm theo A24, phát và xoá cookie `XSRF-TOKEN` | không gọi DB, không ghi audit, không trả `permissions` |
+| `internal/platform/ratelimit` (mở rộng) | 2a, 2b | `Limiter.Voi(max, window)` override theo route; bucket `login` (2b); nhận `now` qua constructor | — |
+| `internal/platform/guard` (mở rộng) | 2a, 2b, 2c | `PublicRL(max, window)`, `PublicRLTB(max, window, tên)` (2b), `ProtectedCSRF(bước…)` với bước `JWTLai()` (2a), `Perm(p)` (2c) | — |
+| `internal/platform/audit` (mới, đã có trong danh sách module đóng) | 2a | `Bo.Ghi(ctx, Muc)` fire-and-forget (A36), mask `maskPiiDeep`, sqlc `db/query/platform/audit.sql` → `platformdb`; `Cho(ctx)` cho pha 2 shutdown | không ghi audit của anonymize (iam/auth ghi thẳng trong tx, A22) |
+| `internal/platform/authz` (mới, đã có trong danh sách module đóng) | 2c | PoliciesGuard: `Permission` + 62 hằng (D14), `Checker`, bước `Perm` | không SQL, không import context |
+| `internal/iam/rbac` (mới) | 2a, 2c | `QuyenCuaRole(ctx, role)` (2a, A25); `CoQuyen(ctx, role, perm)` (2c); cache `perms:<role>` (A29); sqlc `db/query/iam/rbac.sql` | không đồng bộ RBAC (A28), không route |
+| `internal/iam/auth` (mới) | 2a, 2b, 2c | `module.go` (Mount đường dẫn đầy đủ), `handler.go`, `service.go` (refresh, logout; login, register; anonymize), `store.go` (sqlc `db/query/iam/auth.sql`, `auth_anonymize.sql`) | không ký JWT trực tiếp (gọi `authn`) |
+| `internal/iam/internal/iamdb` (sinh) | 2a | sqlc của context `iam` (`sqlc.yaml` thêm mục `iamdb`) | — |
+| `cmd/api/wire_iam.go` (mới) | 2a | `mountIAM(r, d, g)`: dựng `rbac`, `audit`, `auth` | — |
+
+Cây thư mục sau 2a (chỉ phần mới):
+
+```
+internal/
+├── platform/
+│   ├── jsbody/{jsbody.go, parse.go, thongdiep_v8.go, giaima.go, testdata/}
+│   ├── audit/{audit.go, mask.go}
+│   ├── authn/{… token.go, phien.go, csrf.go}
+│   └── httpx/{… cookie.go}
+└── iam/
+    ├── internal/iamdb/          (sqlc sinh)
+    ├── auth/{module.go, handler.go, service.go, store.go, dto.go}
+    └── rbac/{module.go, rbac.go, store.go}
+db/query/iam/{auth.sql, rbac.sql}
+db/query/platform/audit.sql
+```
+
+### 3.2 DAG import
+
+Cạnh mới (mọi context luôn được import `platform/*`; platform không import context):
+
+| Từ | Tới | Lát | Ghi chú |
+|---|---|---|---|
+| `iam/auth` | `iam/rbac` | 2a | **cạnh chéo module**, phải khai trong `allowlistADR004` với lý do: refresh/login/register trả `permissions`, như `AuthService` gọi `AuthzService.getPermissionsForRole` (`auth.service.ts:247`) |
+| `iam/auth` | `platform/{authn, audit, httpx, jsbody, jsquery, clock, redis}` | 2a–2c | platform, luôn được |
+| `platform/jsquery` | `platform/jsbody` | 2b | schema thân request đọc `jsbody.Value`; `jsbody` không import `jsquery` |
+| `platform/jsbody` | `platform/httpx`, `platform/jsjson` | 2a | `jsjson.ChiSoMang` cho thứ tự `Object.keys` |
+| `platform/authn` | `platform/httpx` | 2a | cookie |
+| `platform/audit` | `platform/{platformdb, httpx, middleware, clock}` | 2a | `platformdb` được phép với `platform/**` (ADR-004 luật 8) |
+| `platform/guard` | `platform/authz` | 2c | bước `Perm` |
+
+- **`platform/mirror`:** allowlist (ADR-004 luật 11) **không đổi**. Route auth là POST nên không bao giờ là mirror; `iam/rbac` không tắt dựng lại cache khi mirror (A29).
+- **`cmd/shadowproxy`:** không import package mới nào (luật 9). Thay đổi proxy ở 2a (A46) chỉ nằm trong `internal/proxy`.
+- **Luật handler (L5):** `iam/auth/handler.go` không import pgx, `platform/pg` hay `iamdb`.
+
+### 3.3 Sở hữu bảng
+
+`db/ownership.yaml` **không đổi** (đã đúng từ ADR-004):
+- `iam.users` → `iam/auth` (writer phụ: `iam/sellerapp` update role);
+- `iam.permissions`, `iam.role_permissions` → `iam/rbac`;
+- `platform.audit_logs` → `platform/audit`, writer `iam/auth` (insert) cho anonymize.
+
+File query theo luật (c): `db/query/iam/auth.sql` (`iam/auth`), `db/query/iam/auth_anonymize.sql` (`iam/auth`, 2c: UPDATE `iam.users`, INSERT `platform.audit_logs`), `db/query/iam/rbac.sql` (`iam/rbac`), `db/query/platform/audit.sql` (`platform/audit`).
+
+### 3.4 ADR-004 và `test/arch` cần sửa (lát 2a, cùng PR)
+
+1. `test/arch/policy_test.go`: thêm `"platform/jsbody"` vào `moduleADR004` (comment: "SP2 lát 2a, spec SP2 §5.3: body-parser JSON của Express; không sở hữu bảng, không có file query"); thêm cạnh `{Tu: "iam/auth", Den: "iam/rbac", LyDo: …}` vào `allowlistADR004`.
+2. ADR-004 §4: cây thư mục ghi `platform/jsbody`, `audit`, `authz` là đã có; §3.7 ghi cạnh mới. Không thêm ngoại lệ nào.
+3. `sqlc.yaml`: mục `iamdb` (`queries: db/query/iam`, `out: internal/iam/internal/iamdb`) theo mẫu `catalogdb`.
+4. `cmd/api/router_test.go`: luật mới (c) mọi route Go có method khác GET/HEAD và không thuộc danh sách miễn CSRF của Nest (5 route, KS2 M4 §1.3) trả 403 `CSRF token invalid or missing` khi JWT hợp lệ mà thiếu cặp CSRF; (d) danh sách miễn của Go là tập con của danh sách Nest.
+
+## 4. State dùng chung Nest ↔ Go
+
+Bảng này là **hợp đồng byte**. Người ghi là Nest hoặc Go, người đọc là bất kỳ bên nào (KS2 M5 §4.1).
+
+### 4.1 JWT
+
+| | Access token | Refresh token |
+|---|---|---|
+| Thư viện Nest | `@nestjs/jwt` 11.0.2 / `jsonwebtoken` 9.0.3, `sign` đồng bộ | như access |
+| Secret | `JWT_SECRET` | `JWT_REFRESH_SECRET` (truyền qua `options.secret`, `auth.service.ts:203-208`) |
+| Header (byte) | `{"alg":"HS256","typ":"JWT"}` | như access |
+| Payload, thứ tự key | `sub, role, sid, tokenType, iat, exp` | `sub, sid, tokenType, iat, exp` (không có `role`) |
+| `tokenType` | `"access"` | `"refresh"` |
+| `iat` | `floor(Date.now()/1000)` đọc **lúc ký**, từng token một | như access |
+| `exp − iat` | 900 (`'15m'` cứng ở `auth.service.ts:204`, đè `JWT_ACCESS_EXP`) | 604800 (`'7d'`) |
+| Mã hoá | base64url không đệm | như access |
+| Claim khác | không `jti`, `nbf`, `aud`, `iss`, `kid` | như access |
+| Độ dài thường gặp | 295 ký tự | 277 ký tự |
+
+- Hai token của một lượt phát có cùng `sid`. `sid` là UUID v4 (`randomUUID`) lúc login/register; refresh **giữ** `sid` (A41).
+- Ký trùng byte: struct có đúng thứ tự field, HMAC-SHA256 trên byte UTF-8 của secret. Bẫy đã đo (KS2 KC-K4): nhúng `jwt.RegisteredClaims` đổi thứ tự thành `role, sid, tokenType, sub, exp, iat`; `jwt.MapClaims` sắp a-z. Payload ghi bằng bộ ghi `JSON.stringify` (A39). `sub`, `role`, `sid` đi từ DB và `randomUUID`, nên luôn ASCII.
+- **Mốc đồng hồ** (A34): Nest đọc `Date.now()` riêng ở `sign` access, `sign` refresh, mốc phiên (`currentTimestamp`, `auth.service.ts:211`) và `res.cookie` (`Expires`). Go đọc đồng hồ tiêm vào ở đúng bốn chỗ đó, theo đúng thứ tự, để ca vắt qua ranh giới giây cho cùng kết quả.
+- **Verify access** (Verifier SP0, giữ): họ HMAC, `exp` không leeway, `tokenType == "access"`, `sid` khác rỗng, rồi `GET session`, rồi `GET blocklist`. Thêm `jwt.WithTimeFunc(now)` (A34) và `User.Exp` (logout cần).
+- **Verify refresh** (A40): `DocRefresh(secret, raw, now)` trả claims hoặc một trong hai lỗi: `ErrRefreshHong` (mọi lỗi verify ⇒ **500**) và `ErrRefreshSaiLoai` (`tokenType !== 'refresh'` ⇒ **401** `Refresh token không hợp lệ`). Bảng phân loại phải khớp corpus sinh từ `jsonwebtoken` 9.0.3 thật (`scripts/probe/p-jwt-verify.mjs`, §10.1), tối thiểu các ca của KS2 M2 §3.3: cookie không phải JWT, `a.b.c`, `alg:none`, alg ngoài HS*, sai chữ ký, access token làm cookie (secret khác), hết hạn (kể cả `tokenType=access`), `nbf` tương lai, `exp`/`nbf` không phải số, payload `null`/mảng/chuỗi, thiếu `exp`, HS384, HS512, `tokenType` thiếu/`"access"`/`"REFRESH"`.
+- **Secret phải khớp từng byte** với Nest (A1). Bẫy: `backend/.env` của Nest dùng CRLF; chép theo cách dotenv đọc, không `source` bằng shell (KS2 DN-C2).
+- **Oracle:** `test/testauth.MintAccess` giữ cài đặt riêng (A33). Thêm `MintRefresh` cùng kiểu, cũng độc lập.
+
+### 4.2 Claim thiếu hay sai kiểu (ID-028)
+
+Chỉ dựng được khi có secret. Nest ghép thẳng claim vào template literal: `sid` vắng ⇒ key `session:undefined`; số ⇒ `session:5`.
+
+| Token | Nest | Go |
+|---|---|---|
+| refresh, `sid` hay `sub` không phải chuỗi khác rỗng | chạy tiếp với key ghép từ giá trị đó: `sid` vắng ⇒ `GET session:undefined` rỗng ⇒ thu hồi sid `undefined` (ghi `blocklist:sid:undefined`, audit) ⇒ 401 `Phiên đăng nhập đã bị thu hồi`; `sub` vắng mà `sid` thật ⇒ `GETDEL` tiêu `refresh_token` rồi `findUnique` với `id` undefined (kết quả chưa đo) | 401 `Phiên đăng nhập đã bị thu hồi`, **không** chạm Redis, không audit |
+| access, `sub` vắng | cho qua (`req.user.id` undefined, subject rate limit `undefined`) | 401 `Token không hợp lệ` (SP0, giữ) |
+| `iat` không phải số (access hay refresh) | không kiểm | access: golang-jwt từ chối ⇒ 401 `Token không hợp lệ`; refresh: theo corpus A40 (không kiểm, như Nest) |
+
+### 4.3 Redis: key, kiểu, TTL
+
+Mọi key dựng ở `platform/redis.Keys` (thêm `Perms(role)`).
+
+| Key | Kiểu | Giá trị | TTL | Ghi / xoá |
+|---|---|---|---|---|
+| `session:<sid>` | string | JSON đúng thứ tự `{"userId","role","createdAt","lastAuthAt","lastSeenAt"}`, ba mốc là **số nguyên ms** | `EX 604800`, đặt lại mỗi refresh | ghi: login, register, refresh; xoá: logout, thu hồi, đuổi phiên, anonymize |
+| `refresh_token:<sid>` | string | sha256 hex **thường** (64) của chuỗi refresh JWT | `EX 604800` | ghi như trên; refresh lấy bằng `GETDEL` |
+| `user_sessions:<uid>` | zset | member `sid`, score `Date.now()` ms (bằng `lastSeenAt`) | **không TTL** (NB-037) | `ZADD` ở login/refresh/register; `ZREM` ở logout, thu hồi, đuổi phiên; anonymize `DEL` |
+| `blocklist:sid:<sid>` | string | `"1"`; anonymize ghi `"anonymized"` | logout: `exp − floor(now/1000)` (chỉ khi > 0); thu hồi, đuổi phiên, anonymize: 900 | Verifier chỉ xét có hay không |
+| `login_attempts:email:<email nguyên văn>` | string số | đếm lần sai | 900, chỉ khi `INCR` = 1 | xoá khi login đúng |
+| `login_attempts:ip:<ip>` | string số | đếm lần sai | 3600, chỉ khi `INCR` = 1 | xoá khi login đúng từ IP đó |
+| `tb:login:<ip>` | hash | `tokens` (float do Lua ghi), `updated` (ms) | `PEXPIRE` 120482 | Lua TokenBucket (Go đã có bản trùng byte) |
+| `rate_limit:<ip>:<path>` / `rate_limit:<uid>:<path>` | zset | `<ms>-<6 ký tự>` | 61 | RateLimit |
+| `perms:<role>` | set (listpack) | khoá quyền theo thứ tự `SADD` | 3600 | dựng lại khi `SMEMBERS` rỗng (2a) hay `SISMEMBER` = 0 (2c) |
+
+**Đọc phiên** (A38, `parseSessionMetadata`, `auth.service.ts:262-269`): giá trị rỗng hay vắng ⇒ chưa có; JSON hỏng ⇒ chưa có; JSON không phải object ⇒ mọi field coi như vắng (`existingSession?.createdAt`). Khi refresh:
+- `createdAt` = `cũ.createdAt ?? now`;
+- `lastAuthAt` = `cũ.lastAuthAt ?? cũ.createdAt ?? now`;
+- `lastSeenAt` = now.
+
+`??` chỉ rơi khi giá trị là `null` hay vắng. Giá trị khác (kể cả chuỗi do người khác ghi) được ghi lại nguyên dạng `JSON.stringify` của nó: Go giữ `json.RawMessage` đã chuẩn hoá bằng `jsjson.Normalize`.
+
+**Mốc phải là số ms.** Ghi chuỗi làm `RequireRecentAuthGuard` của Nest tính ra `NaN` và **cho qua**; ghi giây vào score làm phiên Go tạo luôn bị coi là cũ nhất và bị đá trước (KS2 R9). Có test bất biến.
+
+**So `refresh_token`** (A38, `isRefreshTokenMatch`, `auth.service.ts:255-260`): giải hex của giá trị lưu và của `sha256(cookie)` như `Buffer.from(s, 'hex')` (dừng ở cặp hỏng đầu tiên), khác độ dài ⇒ lệch, cùng độ dài ⇒ `subtle.ConstantTimeCompare`.
+
+**Vết lệnh theo thứ tự** (KS2 M2 §2.1, `auth.service.ts:135-283`). Không lượt nào dùng MULTI hay Lua. Mỗi dòng là một lệnh rời, chờ xong mới gửi lệnh sau, **trừ** pipeline của RateLimit (đã có) và hai `GET` song song của login. Thứ tự này là hợp đồng (A18): đổi thứ tự là sinh cách xen kẽ mới mà Nest chưa từng sinh.
+
+```
+REFRESH (thành công)
+  ZREMRANGEBYSCORE rate_limit:<ip>:/api/v1/auth/refresh 0 <now−60000>   ┐ pipeline RateLimit
+  ZCARD …; ZADD … <now> <now>-<6 ký tự>; EXPIRE … 61                    ┘ (20/60 s)
+  GET session:<sid>
+  GETDEL refresh_token:<sid>
+  [SQL: user theo id = sub]
+  [audit user.token.refreshed {sid}]          ← PG, fire-and-forget, TRƯỚC generateTokens
+  GET session:<sid>                           ← đọc createdAt/lastAuthAt
+  SET session:<sid> <json> EX 604800
+  ZADD user_sessions:<uid> <nowMs> <sid>
+  SET refresh_token:<sid> <sha256hex mới> EX 604800
+  ZCARD user_sessions:<uid>
+  [ZCARD = n > 5: ZRANGE user_sessions:<uid> 0 <n−6>;
+     với từng sid cũ, tuần tự: ZREM user_sessions:<uid> <cũ>; DEL session:<cũ> refresh_token:<cũ>;
+                               SET blocklist:sid:<cũ> 1 EX 900]
+  SMEMBERS perms:<role từ DB>
+  [rỗng: SQL nạp quyền (§8.1); MULTI; DEL perms:<role>; SADD perms:<role> k1 … kn; EXPIRE perms:<role> 3600; EXEC;
+         SMEMBERS perms:<role>]                                           ← Nest không có MULTI/EXEC (ID-029)
+
+REFRESH, phiên mất (missing_session)
+  [RateLimit]; GET session:<sid> (nil)
+  DEL session:<sid> refresh_token:<sid>; ZREM user_sessions:<sub> <sid>; SET blocklist:sid:<sid> 1 EX 900
+  [audit user.refresh_token.reuse_detected {sid, reason: "missing_session"}]
+
+REFRESH, dùng lại (GETDEL nil hoặc hash lệch)
+  [RateLimit]; GET session:<sid>; GETDEL refresh_token:<sid>
+  DEL …; ZREM …; SET blocklist:sid:<sid> 1 EX 900
+  [audit … {sid, reason: "refresh_token_reuse_detected"}]
+
+REFRESH, user không còn trong DB
+  [RateLimit]; GET session; GETDEL refresh_token; [SQL nil] ⇒ 401, không thu hồi (refresh_token đã mất)
+
+LOGOUT (thành công)
+  GET session:<sid>; GET blocklist:sid:<sid>                          ← JwtAuthGuard toàn cục
+  ZREMRANGEBYSCORE rate_limit:<uid>:/api/v1/auth/logout …; ZCARD; ZADD; EXPIRE 61   ← RateLimit 100/60 s
+  GET session:<sid>; GET blocklist:sid:<sid>                          ← JwtAuthGuard lượt hai (A35)
+  DEL session:<sid> refresh_token:<sid>
+  ZREM user_sessions:<uid> <sid>
+  SET blocklist:sid:<sid> 1 EX <exp − floor(now/1000)>                ← chỉ khi > 0
+  [audit user.logout {sid}]
+
+LOGIN (2b, thành công; không đọc session cũ vì không có existingSid)
+  [RateLimit 5/60 s]; EVALSHA <sha Lua> 1 tb:login:<ip> 5 0.083 1 <nowMs>
+  GET login_attempts:email:<email>; GET login_attempts:ip:<ip>        ← Promise.all, gửi liền nhau
+  [SQL user theo email] [bcrypt]
+  DEL login_attempts:email:<email> login_attempts:ip:<ip>
+  [audit user.login.success {ip}]
+  SET session …; ZADD …; SET refresh_token …; ZCARD …; [đuổi phiên]; SMEMBERS perms:<role> [dựng lại]
+
+LOGIN SAI (2b)
+  … GET ×2; [SQL] [bcrypt]
+  INCR login_attempts:email:<email>; [=1] EXPIRE … 900; INCR login_attempts:ip:<ip>; [=1] EXPIRE … 3600
+  [audit user.login.failed {ip, reason}]
+  (bị khoá: không INCR, không audit)
+
+REGISTER (2b): xem §12.
+ANONYMIZE (2c): xem §8.4.
+```
+
+### 4.4 SQL
+
+SQL của Prisma (KS2 M1 §9, M2 §2.2, M3 §1.4, §5.2), dùng làm đối chiếu. Go **không** cần trùng văn bản câu lệnh, chỉ trùng kết quả, trừ chỗ ghi rõ.
+
+```sql
+-- refresh: user.findUnique({ where: { id } })
+SELECT "iam"."users"."id", "iam"."users"."email", "iam"."users"."password", "iam"."users"."name",
+       "iam"."users"."phone", "iam"."users"."avatar", "iam"."users"."role"::text, "iam"."users"."status",
+       "iam"."users"."deleted", "iam"."users"."created_at", "iam"."users"."updated_at"
+FROM "iam"."users" WHERE ("iam"."users"."id" = $1 AND 1=1) LIMIT $2 OFFSET $3
+-- login/register: cùng câu với "email" = $1 (so phân biệt hoa thường)
+
+-- register (trong BEGIN … COMMIT, READ COMMITTED)
+INSERT INTO "iam"."users" ("email","password","name","role","status","deleted","created_at","updated_at")
+VALUES ($1,$2,$3,CAST($4::text AS "iam"."Role"),$5,$6,$7,$8) RETURNING …
+-- params: email, '$2b$<cost>$…', name, 'USER', 1, 0, <ms UTC>, <ms UTC>  (created_at = updated_at, đồng hồ app)
+
+-- AuditService.log; cột user_id vắng khi undefined (login.failed)
+INSERT INTO "platform"."audit_logs" ("user_id","action","entity_type","entity_id","new_value",
+  "ip_address","user_agent","correlation_id","created_at") VALUES ($1,…,$9) RETURNING …
+
+-- AuthzService.cacheRolePermissions: hai câu mỗi role, KHÔNG ORDER BY
+SELECT "iam"."role_permissions"."id", "iam"."role_permissions"."role"::text, "iam"."role_permissions"."permission_id",
+       "iam"."role_permissions"."created_at"
+FROM "iam"."role_permissions" WHERE "iam"."role_permissions"."role" = CAST($1::text AS "iam"."Role") OFFSET $2
+SELECT "iam"."permissions"."id", "iam"."permissions"."key", "iam"."permissions"."description", "iam"."permissions"."created_at"
+FROM "iam"."permissions" WHERE "iam"."permissions"."id" IN ($1,…,$n) OFFSET $m
+```
+
+Câu sqlc của Go (2a):
+
+```sql
+-- db/query/iam/auth.sql
+-- name: UserTheoID :one
+-- id bind dạng text để PG tự parse như Prisma: chuỗi không phải uuid ⇒ 22P02 ⇒ 500 (như Nest).
+SELECT id, role::text AS role FROM iam.users WHERE id = sqlc.arg(id)::text::uuid;
+
+-- db/query/iam/rbac.sql
+-- name: KhoaQuyenCuaRole :many
+-- ORDER BY rp.id thay thứ tự vật lý (ID-030); gọi một lần cho mỗi role trong chuỗi BFS.
+SELECT p.key FROM iam.role_permissions rp JOIN iam.permissions p ON p.id = rp.permission_id
+WHERE rp.role = sqlc.arg(role)::text::iam."Role" ORDER BY rp.id;
+
+-- db/query/platform/audit.sql
+-- name: GhiAudit :exec
+INSERT INTO platform.audit_logs (user_id, action, entity_type, entity_id, new_value,
+  ip_address, user_agent, correlation_id, created_at)
+VALUES (sqlc.narg(user_id), $2, $3, $4, $5, $6, $7, $8, $9);
+```
+
+`created_at`, `updated_at` luôn là `clock` của app, cắt về ms, UTC (spec gốc §5.2 ①, S46).
+
+### 4.5 `platform.audit_logs`
+
+Bảng không có FK. `id` do DB sinh (`uuid_generate_v7()`). `old_value` luôn NULL ở auth.
+
+| action | `user_id` | `entity_type` | `entity_id` | `new_value` | Lát |
+|---|---|---|---|---|---|
+| `user.token.refreshed` | uid (`sub`) | `User` | uid | `{"sid":"<sid>"}` | 2a |
+| `user.refresh_token.reuse_detected` | uid (`sub`) | `User` | uid | `{"sid","reason":"missing_session"\|"refresh_token_reuse_detected"}` | 2a |
+| `user.logout` | uid | `User` | uid | `{"sid"}` | 2a |
+| `user.login.success` | uid | `User` | uid | `{"ip"}` | 2b |
+| `user.login.failed` | **NULL** | `User` | **email như gửi** | `{"ip","reason":"wrong_password"\|"user_not_found"}` | 2b |
+| `user.registered` | uid | `User` | uid | `{"email":<maskPiiDeep>}` | 2b |
+| `user.anonymized` | uid | `User` | `userId` thô | `{"reason"?,"anonymizedAt"}`; `ip_address`, `user_agent`, `correlation_id` **NULL**; không mask | 2c |
+
+Cột chung (`AuditService.log`, `common/middleware/correlation-id.middleware.ts:10-21`):
+- `ip_address` = `req.ip` (phần tử phải nhất của XFF; không XFF thì ID-005);
+- `user_agent` = `req.headers['user-agent'] ?? 'unknown'`: header có mặt (kể cả rỗng) thì giữ, vắng thì `'unknown'`; Node bỏ dòng trùng nên lấy dòng đầu (A52);
+- `correlation_id` = `X-Correlation-ID` của request hoặc `req-<uuid v4>` (middleware SP0 đã cùng luật);
+- `created_at` = đồng hồ app, ms, UTC.
+
+Mask `maskPiiDeep` cho `new_value` (`pii.masker.ts:24-27`): `split('@')` chỉ lấy hai phần đầu, giữ 2 **đơn vị UTF-16** đầu của phần trước `@`. `log.MaskValue` của Go lệch (SplitN, cắt byte) nên `platform/audit` có bản port riêng, kiểm bằng corpus Node (2b, vì chỉ `user.registered` có email).
+
+Fire-and-forget (A36): lỗi INSERT bị nuốt ở cả hai bên. Test và authdiff tìm dòng audit theo `correlation_id`, chờ tối đa 2 s.
+
+## 5. Hợp đồng HTTP
+
+### 5.1 Pipeline chung
+
+| Bước | Nest (`main.ts`, `express-adapter.js`, `app.module.ts`) | Go |
+|---|---|---|
+| 1 | `cors` (`main.ts:33`): ACAO `http://localhost:3000`, ACAC `true`, `Vary: Origin`; OPTIONS ⇒ 204 ngay | `middleware.CORS` (SP0, đã có). OPTIONS của path auth đi Nest qua proxy (ID-004) |
+| 2 | `apiHelmet` (`main.ts:58`) | `middleware.SecurityHeaders` (SP0, đã có) |
+| 3 | `cookieParser()` không secret (`main.ts:59`) | không có bước toàn cục; đọc cookie tại chỗ dùng bằng `httpx.DocCookie` (§5.2) |
+| 4 | body-parser `json` + `urlencoded` (đăng ký ở `init()`, sau mọi `app.use`) | `jsbody.Middleware` cấp mux (A16). `CorrelationID` của Go đã chạy trong `Base`, nên lỗi ở bước này gỡ `X-Correlation-ID` |
+| 5 | middleware `forRoutes('*')`: CorrelationId (echo hoặc `req-<uuid>`), DrainTracker, HttpMetrics; decode segment dưới `/api/v1` | `DecodeSegments`, `RoutePath`, `GetHead` (SP1) |
+| 6 | khớp route; không khớp ⇒ 404 `Cannot <M> <url>` | chi + `httpx.WriteRouteNotFound` (SP0) |
+| 7 | 5 `APP_GUARD`: JwtAuth → RateLimit → TokenBucket → FeatureFlag → Csrf; rồi guard cấp class, rồi cấp method | `guard.Set` theo route (§5.4–§5.6) |
+| 8 | `ValidationPipe` trên `@Body()` (chỉ register, login) | `jsquery` schema thân trong handler (2b) |
+| 9 | thành công: `TransformInterceptor` ⇒ `{success:true,data,msg}`; lỗi: `HttpExceptionFilter` `@Catch()` ⇒ `{success:false,data:null,msg}`, lỗi không phải HttpException ⇒ 500 `Internal server error` | `httpx.WriteCreated`, `WriteCreatedKhongData`, `WriteErr`, `Fail` |
+| 10 | Express gắn `ETag: W/"…"` cho **mọi** response JSON, kể cả POST và lỗi | không phát (A10, ID-001) |
+
+Header mọi response route auth (golden SP0 đã khoá phần CORS và helmet): CORS, helmet, `Content-Type: application/json; charset=utf-8`, `X-Correlation-ID` (trừ lỗi body-parser). `X-RateLimit-*` chỉ có ở login (TokenBucket, §6.3).
+
+### 5.2 Cookie
+
+**Ghi** (`httpx.DatCookie`, `httpx.XoaCookie`; A51). Thứ tự thuộc tính của cookie@0.7.2 (`index.js:212-287`): `Max-Age; Domain; Path; Expires; HttpOnly; Secure; Partitioned; Priority; SameSite`. `http.Cookie.String()` của Go xếp `Path; Domain; Expires; Max-Age; …` và in `Max-Age=0` khi xoá, nên **không dùng**.
+
+```
+# refresh, login, register (201) — refreshToken luôn đứng trước XSRF-TOKEN
+Set-Cookie: refreshToken=<JWT>; Max-Age=604800; Path=/api/v1/auth/refresh; Expires=<now+7d>; HttpOnly; SameSite=Lax
+Set-Cookie: XSRF-TOKEN=<64 hex>; Max-Age=604800; Path=/; Expires=<now+7d>; SameSite=Strict
+# logout (201) — res.clearCookie của Express 5: expires=new Date(1), bỏ maxAge
+Set-Cookie: refreshToken=; Path=/api/v1/auth/refresh; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: XSRF-TOKEN=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT
+```
+
+- `Expires` = `new Date(Date.now() + 604800000).toUTCString()` (bỏ phần dưới giây); định dạng trùng `http.TimeFormat`. `Max-Age` = `floor(604800000/1000)`.
+- Giá trị qua `encodeURIComponent` (JWT và hex không đổi).
+- **Production** (`cfg.Env == "production"`): `; Secure` sau `HttpOnly`, trước `SameSite`, cho `refreshToken` lúc ghi và lúc xoá, và cho `XSRF-TOKEN` lúc ghi. Cookie `XSRF-TOKEN` lúc **xoá** không bao giờ có `Secure` hay `SameSite` (`csrf.service.ts:24-26`).
+- Chỉ response **thành công** mới có `Set-Cookie`. Mọi response lỗi không có (KS2 CS-C1).
+- Ghi bằng `w.Header().Add("Set-Cookie", …)` theo đúng thứ tự, trước `WriteHeader`.
+
+**Đọc** (`httpx.DocCookie(r, tên) (string, bool)`; A24, A52). Mô phỏng `cookie@0.7.2 parse` sau `cookie-parser` 1.4.7:
+1. Nối mọi dòng header `Cookie` bằng `"; "` như Node.
+2. Đọc chuỗi theo latin1 như Node (`ChuoiHeaderNode`: byte ≥ 0x80 thành U+0080–U+00FF).
+3. Tách theo `;`. Cặp không có `=` bị bỏ. Tên = trim. **Tên đầu tiên thắng**; cookie trùng tên về sau bị bỏ.
+4. Giá trị = trim; bắt đầu bằng `"` thì bỏ ký tự đầu và cuối.
+5. Có `%` thì `decodeURIComponent`; lỗi (escape hỏng, UTF-8 hỏng, surrogate) thì giữ thô. Giải mã giống `DecodePathParams` (`url.PathUnescape` + `utf8.ValidString`), không đổi `+` thành dấu cách.
+6. **Không** bỏ cookie có byte ngoài `validCookieValueByte` như `net/http` (lớp lệch (e) của CS-C5 biến mất).
+7. `j:<JSON>` giữ nguyên chuỗi (ID-027).
+
+Corpus: `scripts/probe/p-cookie.mjs` chạy cookie-parser 1.4.7 thật trên danh sách header thô (các ca của KS2 M4 §1.4, §1.6, CS-C5 cộng biên trim/nháy/`%`/byte lạ/trùng tên/nhiều dòng), ghi `internal/platform/httpx/testdata/cookie-node.jsonl`.
+
+### 5.3 Body-parser (`platform/jsbody`) và DTO
+
+**Phạm vi** (A4, A16, A17). Middleware chạy cho mọi request có method khác GET và HEAD (OPTIONS không tới đây vì CORS trả trước). GET giữ ID-020. Kết quả để vào context: `jsbody.From(ctx)` trả `Value` (`Undefined` khi không parse).
+
+| Trường hợp | Nest | Go |
+|---|---|---|
+| `Content-Type` là `application/json` (không phân biệt hoa thường, có tham số) | parse | parse |
+| `application/x-www-form-urlencoded` | qs extended | **không parse**, `Undefined` (ID-023) |
+| loại khác (`text/plain`, `application/vnd.api+json`, multipart), hay không có `Content-Type` | không parse, `req.body` undefined | `Undefined`, không đọc thân |
+| JSON, không có thân (không `Content-Length`, không `Transfer-Encoding`) | không parse (`typeis.hasBody` sai) | `Undefined` (xem §14 về `Content-Length: 0`) |
+| JSON, thân rỗng (`Content-Length: 0`) | `{}` | `{}` |
+| JSON, chỉ khoảng trắng | 400 `Unexpected end of JSON input` | như Nest |
+| BOM UTF-8 đầu thân | bỏ một BOM rồi parse | như Nest |
+| ký tự đầu (sau `[ \t\n\r]`) khác `{`/`[` (strict) | 400, msg dựng bởi `createStrictSyntaxError` | như Nest |
+| JSON hỏng | 400, msg = `SyntaxError.message` của V8 | như Nest (A5) |
+| `Content-Length` > 102400, hoặc đọc vượt 102400 byte sau giải nén | 413 ⇒ **500** | như Nest |
+| charset vắng hay `utf-8` | parse | parse |
+| charset không bắt đầu bằng `utf-`, hoặc `utf-*` mà iconv-lite không biết (`utf-xyz`) | 415 ⇒ **500** | như Nest |
+| charset `utf-16*`, `utf-32*`, `utf-7*` | iconv giải mã rồi parse | **500** (ID-026) |
+| `Content-Encoding: identity`, `gzip`, `deflate` (zlib) | giải nén | như Nest (`compress/gzip`, `compress/zlib`) |
+| `Content-Encoding: br` | giải nén | **500** (ID-026) |
+| encoding lạ (`compress`) | 415 ⇒ **500** | như Nest |
+| dữ liệu nén hỏng | lỗi không phải SyntaxError ⇒ **500** | như Nest |
+
+Lỗi 400 và 500 ở bước này đều **không** có `X-Correlation-ID` (kể cả khi client gửi), không `X-RateLimit-*`, không tạo key `rate_limit`/`tb`, vẫn có CORS và helmet. Chỉ `SyntaxError` (và `URIError`) ra 400 vì `routes-resolver.mapExternalException` chỉ map hai loại này (KS2 CS-C4). Lỗi ⇒ 500 ghi NB-038.
+
+**Giải mã UTF-8.** Byte UTF-8 hỏng được thay bằng U+FFFD theo luật "maximal subpart" của bộ giải mã Node (WHATWG), không theo `strings.ToValidUTF8` hay `utf8.DecodeRune` (hai cách đó đếm khác). Corpus khoá.
+
+**Parser.** Mô phỏng `JSON.parse` của V8, không đệ quy (thân ≤ 100 kB nên độ sâu ≤ 102400):
+- chuỗi lưu dạng WTF-8, giữ surrogate lẻ sinh từ escape unicode của JSON; `Value.ChuoiUTF8()` thay surrogate lẻ bằng U+FFFD như `Buffer.from(s, 'utf8')` khi cần ghi DB;
+- object giữ thứ tự `Object.keys`: key là chỉ số mảng (`jsjson.ChiSoMang`) tăng dần trước, rồi key khác theo thứ tự chèn; key trùng giữ vị trí lần đầu, giá trị lần cuối; `__proto__` là key thường;
+- số theo double của JS (`1e400` ⇒ +Infinity, giữ `-0`);
+- vị trí trong thông điệp tính theo **đơn vị UTF-16** của chuỗi đã giải mã.
+
+**Thông điệp V8** (A5). Bảng template `JSON.parse` của V8 13.6, gồm ít nhất các dạng đã chụp ở KS2:
+- `Unexpected token '<c>', "<nguồn>" is not valid JSON` (nguồn dài thì cắt quanh vị trí, kèm `...`);
+- `Unexpected end of JSON input`;
+- `Expected property name or '}' in JSON at position N (line L column C)`;
+- `Expected double-quoted property name in JSON at position N (line L column C)`;
+- `Unexpected non-whitespace character after JSON at position N (line L column C)`;
+- cùng các template `Expected ',' or '}'…`, `Expected ':'…`, `Unterminated string…`, `Bad control character…`, `Bad escaped character…`, `Bad Unicode escape…`, `No number after minus sign…`, `Exponent part is missing a number…`, `Unterminated fractional number…`.
+
+Danh sách đủ, ngưỡng độ dài nguồn để cắt ngữ cảnh, số ký tự ngữ cảnh và luật `(line L column C)` lấy từ corpus, không đoán. `createStrictSyntaxError` của body-parser port nguyên: thay ký tự đầu không hợp lệ và mọi ký tự sau nó bằng `#`, lấy message V8 của chuỗi đó, rồi thay mỗi dãy `#` bằng đoạn nguồn cùng vị trí (vì vậy `null` ⇒ `Unexpected token 'n', "null" is not valid JSON`).
+
+**Corpus** (theo mẫu S37). `scripts/probe/p-jsbody.mjs` chạy `body-parser` 2.2.2 và `JSON.parse` của Node **v24.15.0** (đọc từ `node_modules` của repo Nest, không sửa repo đó) trên danh sách đầu vào (byte base64 + `Content-Type` + `Content-Encoding`), ghi `internal/platform/jsbody/testdata/v8-json.jsonl`: lớp kết quả (ok / 400 / 500), `msg`, và giá trị đã parse (JSON có thẻ cho undefined, `-0`, ±Infinity, surrogate lẻ). Đầu vào gồm 40 ca của KS2 (`12-bodyparser-offline.cjs`, `17-v8-json-thong-diep.cjs`) và các ca sinh: mỗi template × đầu/giữa/cuối, nhiều dòng, emoji và ký tự BMP trước vị trí lỗi, độ dài nguồn quanh ngưỡng cắt ngữ cảnh, ký tự đầu strict, BOM, mọi charset ở bảng trên, biên 102400/102401, gzip/deflate hợp lệ và hỏng, lồng sâu 1 000/50 000 tầng, key trùng, key số, số biên, escape hỏng, ký tự điều khiển thô, UTF-8 hỏng. Header của file ghi phiên bản Node và dòng "Sinh từ Node — KHÔNG sửa tay". Test Go đọc corpus trong `-short`. Nest nâng Node thì sinh lại (§14).
+
+**DTO thân request** (2b; A49). Không route 2a nào có `@Body()` DTO: refresh và logout bỏ qua thân sau khi parse. Thuật toán `ValidationPipe {whitelist, forbidNonWhitelisted, transform}` của Nest trên `jsbody.Value` (KS2 M1 §3, M4 §3.3):
+1. `Undefined` hay `null` ⇒ `{}`.
+2. Bỏ `__proto__`, `prototype`, `constructor` (`stripProtoKeys`), rồi bỏ 10 key mà instance có dạng hàm (`keyBoQua` của `jsquery` đã có đủ 13 key).
+3. Lỗi whitelist `property <key> should not exist` đứng trước mọi lỗi field, theo thứ tự `Object.keys`. Thân là mảng: whitelist xét chỉ số `"0"`, `"1"`… (`[1]` ⇒ `property 0 should not exist`; `[]` như `{}`).
+4. Field theo thứ tự khai báo; trong mỗi field, decorator viết dưới chạy trước; `msg` = lỗi đầu tiên.
+
+| Field | Thứ tự kiểm ⇒ message |
+|---|---|
+| `email` | `IsNotEmpty` ⇒ `Email không được để trống`; `IsEmail` ⇒ `Email không hợp lệ` |
+| `password` | `Matches` ⇒ `Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn số` (mọi lỗi password ra câu này) |
+| `name` (register) | `IsNotEmpty` ⇒ `Tên không được để trống`; `IsString` ⇒ `name must be a string` |
+
+- `IsNotEmpty`: khác `''`, `null`, `undefined` (số, mảng, `false` đều qua).
+- `IsEmail`: port `isEmail` của validator 13.15.35 với option mặc định (gồm `isFQDN`, `isByteLength`, độ dài 254 theo UTF-16), không trim, không hạ chữ. Surrogate lẻ trong email ⇒ `encodeURI` ném `URIError` ⇒ **500** (NB-046). Corpus `scripts/probe/p-auth-dto.mjs` sinh từ ValidationPipe thật trên `RegisterDto`/`LoginDto` của `dist` (mở rộng 64 ca `isemail-offline.out` và ma trận `msg[0]` của KS2 M1 §3).
+- Mật khẩu: `len ≥ 8`, mọi byte thuộc `[A-Za-z0-9@$!%*?&]`, có chữ, có số. Không trần độ dài (bcrypt chỉ dùng 72 byte đầu).
+
+### 5.4 `POST /api/v1/auth/refresh` (2a)
+
+**Guard** (`auth.controller.ts:76-93`): `guard.PublicRL(20, 60*time.Second)` = `DecodePathParams → RateLimit(20/60 s, subject IP) → handler`. Không JWT (kể cả có Bearer), không CSRF, không TokenBucket, không `X-RateLimit-*`. Key `rate_limit:<ip>:/api/v1/auth/refresh` (`EscapedPath`, nên `/refresh/` có key riêng như Nest).
+
+**Đầu vào:** chỉ cookie `refreshToken` (`DocCookie`, so tên phân biệt hoa thường). Thân, `Authorization` bị bỏ qua (thân vẫn qua `jsbody`).
+
+**Luồng** (`auth.service.ts:158-197`, `:199-249`):
+1. Cookie vắng hay rỗng ⇒ 401 `Không có refresh token`.
+2. `authn.DocRefresh` với `JWT_REFRESH_SECRET`: `ErrRefreshHong` ⇒ 500; `ErrRefreshSaiLoai` ⇒ 401 `Refresh token không hợp lệ` (không chạm Redis).
+3. `sid`/`sub` không phải chuỗi khác rỗng ⇒ 401 `Phiên đăng nhập đã bị thu hồi` (ID-028).
+4. `GET session:<sid>` rỗng ⇒ thu hồi (`missing_session`) ⇒ 401 `Phiên đăng nhập đã bị thu hồi`.
+5. `GETDEL refresh_token:<sid>`: nil hay lệch (A38) ⇒ thu hồi (`refresh_token_reuse_detected`) ⇒ 401 `Refresh token không hợp lệ`.
+6. `UserTheoID(sub)`: không có ⇒ 401 `User không tồn tại` (không thu hồi); lỗi PG (kể cả 22P02) ⇒ 500.
+7. Audit `user.token.refreshed`.
+8. Phát (`generateTokens` với `existingSid`): ký access (role từ DB), ký refresh, đọc phiên cũ, ghi phiên, `ZADD`, ghi `refresh_token`, `ZCARD` và đuổi phiên, `rbac.QuyenCuaRole(role)`.
+9. 201 `{"success":true,"data":{"accessToken":"…","permissions":[…]},"msg":"Làm mới token thành công"}` + hai `Set-Cookie` (XSRF **mới**, kể cả khi refresh không cần XSRF cũ).
+
+`uid` ở bước thu hồi là `sub` thô của token; `uid` ở bước phát là `id` từ DB (dạng chuẩn). Role luôn lấy từ DB, nên đổi role có hiệu lực ở lần refresh kế (NB-055).
+
+**Bảng lỗi** (envelope `{"success":false,"data":null,"msg":…}`, không `Set-Cookie`):
+
+| Ca | Status | msg | Tác dụng phụ |
+|---|---|---|---|
+| thân JSON hỏng / strict / quá 100 kB / charset lạ | 400 / 400 / 500 / 500 | V8 / V8 / `Internal server error` | không (trước RateLimit) |
+| lượt thứ 21 trong 60 s cùng IP | 429 | `Quá nhiều request. Vui lòng thử lại sau 60 giây.` | `ZADD` |
+| không cookie; `refreshToken=`; `refreshToken=""`; chỉ khoảng trắng; cookie trùng tên mà cái đầu rỗng; tên khác hoa; token trong thân hay Bearer | 401 | `Không có refresh token` | `ZADD` |
+| cookie không phải JWT, `alg:none`, alg lạ, sai chữ ký (kể cả access token), hết hạn, `nbf` tương lai, `exp`/`nbf` không phải số, payload `null` | **500** | `Internal server error` | `ZADD`; không chạm key phiên (NB-033) |
+| chữ ký đúng (HS256/384/512), `tokenType` khác `refresh` | 401 | `Refresh token không hợp lệ` | `ZADD` |
+| phiên mất (sau logout, sau thu hồi) | 401 | `Phiên đăng nhập đã bị thu hồi` | thu hồi: blocklist **900** (ghi đè TTL của logout) + audit `missing_session` (NB-034) |
+| `refresh_token` vắng hay lệch (dùng lại) | 401 | `Refresh token không hợp lệ` | thu hồi + audit `refresh_token_reuse_detected` |
+| user không còn trong DB | 401 | `User không tồn tại` | `refresh_token` đã mất, phiên còn |
+| Redis hay PG lỗi | 500 | `Internal server error` | tuỳ bước |
+
+**Hành vi port nguyên, có test:**
+- Access token cũ vẫn dùng được tới `exp` sau refresh (cùng `sid`, phiên còn).
+- Hai lượt phát cùng `sid` trong cùng giây `iat` ra token **trùng byte** token cũ; dùng lại tuần tự token đó không bị phát hiện tới lần xoay rơi vào giây khác (NB-032, DN-C4).
+- Hai refresh đồng thời: luôn một 201 và một 401 `Refresh token không hợp lệ`; trạng thái sau đó tuỳ chỗ lệnh `DEL` của bên thua rơi vào (4 nhánh (a)–(d) của PT-C3; 7 lớp offline của DN-C3) (NB-031).
+- Refresh không đọc blocklist: phiên "ma" (phiên còn + blocklist) vẫn refresh được 201.
+- Refresh không kiểm `status`/`deleted` của user (NB-036).
+
+### 5.5 `POST /api/v1/auth/logout` (2a)
+
+**Guard** (`auth.controller.ts:95-117`; A35): `guard.ProtectedCSRF(guard.JWTLai())` = `DecodePathParams → JWT → RateLimit (mặc định 100/60 s, subject uid) → CSRF → JWT lượt hai → handler`. TokenBucket và FeatureFlag là no-op ở route này nên không có bước. Key `rate_limit:<uid>:/api/v1/auth/logout`.
+
+**Luồng** (`auth.service.ts:136-156`):
+1. `DEL session:<sid> refresh_token:<sid>`; `ZREM user_sessions:<uid> <sid>`.
+2. `ttl = exp − floor(now/1000)`; `ttl > 0` thì `SET blocklist:sid:<sid> 1 EX <ttl>`. `exp` vắng (token không `exp`, chỉ dựng được khi có secret) ⇒ `NaN > 0` sai ⇒ không ghi. `ttl` gửi dưới dạng `String(number)` của JS.
+3. Audit `user.logout`.
+4. Hai `Set-Cookie` xoá (§5.2), 201 `{"success":true,"msg":"Đăng xuất thành công"}` (51 byte, **không có key `data`**; `httpx.WriteCreatedKhongData`).
+
+**Bảng lỗi:**
+
+| Ca | Status | msg | Ghi chú |
+|---|---|---|---|
+| thân JSON hỏng (kể cả không token) | 400 | V8 | trước JWT |
+| không Bearer | 401 | `Token không tồn tại` | không `ZADD` |
+| Bearer rác, Bearer là refresh token, hết hạn | 401 | `Token không hợp lệ` | JWT đứng trước CSRF |
+| phiên đã logout, bị thu hồi, bị đá | 401 | `Phiên đăng nhập đã bị thu hồi` | không idempotent: logout lần hai ra đây |
+| phiên còn nhưng có blocklist (phiên ma) | 401 | `Token / Phiên đăng nhập đã bị thu hồi` | A19 |
+| lượt thứ 101 trong 60 s cùng uid | 429 | `Quá nhiều request. Vui lòng thử lại sau 60 giây.` | |
+| JWT đúng; thiếu CSRF, cookie khác header, chỉ có một vế | 403 | `CSRF token invalid or missing` | sau `ZADD`; phiên không đổi |
+| JWT lượt hai từ chối (phiên bị xoá giữa hai lượt) | 401 | như lượt một | sau `ZADD` |
+| Redis lỗi ở JWT | **500** | `Internal server error` | ID-006 (Nest 401 `Token không hợp lệ`) |
+
+`Token / Phiên đăng nhập đã bị thu hồi` kéo dài bằng TTL blocklist (900 s): người dùng kẹt trong phiên ma không logout được (NB-031).
+
+### 5.6 `POST /api/v1/auth/login` (2b)
+
+**Guard** (`auth.controller.ts:60-74`): `guard.PublicRLTB(5, 60*time.Second, "login")` = `DecodePathParams → RateLimit(5/60 s, IP) → TokenBucket(login, IP) → handler`. Validation chạy trong handler, nên 400 vẫn tiêu ngân sách và có `X-RateLimit-*`.
+
+**Thành công:** 201 `{"success":true,"data":{"accessToken","permissions"},"msg":"Đăng nhập thành công"}` + hai cookie + `X-RateLimit-Limit: 5`, `-Remaining`, `-Reset` (§6.3).
+
+**Lỗi:**
+
+| Ca | Status | msg |
+|---|---|---|
+| body-parser | 400/500 | như §5.3 |
+| lượt thứ 6 trong 60 s cùng IP | 429 | `Quá nhiều request. Vui lòng thử lại sau 60 giây.` (không `X-RateLimit-*`) |
+| TokenBucket cạn (thực tế không xảy ra trước RateLimit, NB-043) | 429 | `Rate limit exceeded for 'login'. Retry after <n>s.` + `Retry-After` |
+| DTO sai | 400 | ma trận §5.3 |
+| email chứa surrogate lẻ | 500 | `Internal server error` (có `X-RateLimit-*`) |
+| `login_attempts:email` ≥ 5 (kiểm **sau** bcrypt) | 401 | `Tài khoản bị tạm khóa do sai quá 5 lần. Vui lòng thử lại sau 15 phút.` |
+| `login_attempts:ip` ≥ 20 | 401 | `IP bị tạm khóa do sai quá nhiều lần. Vui lòng thử lại sau 1 giờ.` |
+| sai mật khẩu, hay không có user (so email phân biệt hoa thường) | 401 | `Email hoặc mật khẩu không chính xác` |
+
+Luồng ở §4.3 và §6.
+
+### 5.7 `POST /api/v1/auth/register` (2b)
+
+**Guard:** `guard.PublicRL(10, 60*time.Second)`. Thành công 201, msg `Đăng ký thành công`, cùng dạng login, hai cookie (tự đăng nhập). Lỗi: body-parser; 429; DTO 400 (thứ tự field `email → password → name`); 409 `Email đã tồn tại` (đúng chuỗi, kiểm trước bcrypt, transaction rollback); hai request trùng email đồng thời ⇒ 500 (P2002/23505 không ai bắt, NB-044). Chi tiết ở §12.
+
+### 5.8 `POST /api/v1/auth/:userId/anonymize` (2c)
+
+Xem §8.4.
+
+## 6. Mật khẩu, `login_attempts`, TokenBucket `login`, RateLimit theo route
+
+### 6.1 bcrypt (2b; A11)
+
+| Hạng mục | Nest | Go |
+|---|---|---|
+| Thư viện | `bcrypt` 6.0.0 (native) | `golang.org/x/crypto/bcrypt`: `go.mod` đã có `golang.org/x/crypto v0.55.0` (indirect), chỉ chuyển thành direct, không thêm module mới (đúng bản KS2 đã đo) |
+| So | `bcrypt.compare(pw, user?.password ?? DUMMY_HASH)`, **luôn chạy**, kể cả khi đã bị khoá | `CompareHashAndPassword`; **mọi lỗi** (hash quá ngắn, `__anonymized__`, hash giữ chỗ `!seed-s…` của 12 user dev) ⇒ sai mật khẩu, không 500 |
+| User không tồn tại | `DUMMY_HASH` 55 ký tự `$2b$12$…` vẫn chạy đủ cost 12 (khoảng 171–180 ms) | **dummy hợp lệ** 60 ký tự, `$2b$`, cost **12 cố định** (như `DUMMY_HASH`, không theo `BCRYPT_ROUNDS`), sinh **lúc boot** từ 32 byte ngẫu nhiên; không chép chuỗi của Nest. Port ngây thơ trả lỗi sau khoảng 43 ns và mở kênh dò user mạnh hơn Nest (KS2 M4 §4) |
+| Hash lúc register | `bcrypt.hash(pw, BCRYPT_ROUNDS ?? 12)`, Node cắt im lặng ở 72 byte, tiền tố `$2b$` | cắt `pw` về 72 byte đầu, `GenerateFromPassword(pw, cost)`, đổi tiền tố `$2a$` thành `$2b$` (thuật toán trùng với đầu vào ≤ 72 byte; Node kiểm được, KS2 `09-node-kiem-hash-go.out`) |
+| Cost | `BCRYPT_ROUNDS` (Joi min 10, max 14, mặc định 12; dev không đặt) | config `BCRYPT_ROUNDS` cùng luật Joi |
+
+Mật khẩu hợp lệ theo regex luôn là ASCII (§5.3), nên cắt 72 byte không chạm ranh giới rune.
+
+Thời gian so (KS2 M4 §4): Node cost 10 khoảng 43 ms, cost 12 khoảng 171 ms; Go khoảng 46 ms và 183 ms. Hồ sơ thời gian vì vậy giữ như Nest, kể cả kênh dò đảo chiều trên dev (user seed cost 10, user không tồn tại cost 12; NB-040).
+
+### 6.2 `login_attempts` (2b; A12)
+
+Luồng nguyên văn `auth.service.ts:74-133`:
+1. `GET login_attempts:email:<email nguyên văn>` và `GET login_attempts:ip:<ip>` gửi liền nhau (`Promise.all`); khoá email khi giá trị ≥ 5 (`parseInt`), khoá IP khi ≥ 20.
+2. Tra user theo email (phân biệt hoa thường, không trim; NB-041).
+3. bcrypt (§6.1).
+4. Bị khoá email ⇒ 401 khoá email; nếu không, bị khoá IP ⇒ 401 khoá IP. Không `INCR`, không audit.
+5. Sai: `INCR` email, `= 1` thì `EXPIRE 900`; `INCR` ip, `= 1` thì `EXPIRE 3600`; audit `user.login.failed`; 401 (NB-042).
+6. Đúng: `DEL` hai key **của request này**; audit `user.login.success`; phát token.
+7. Không kiểm `status`/`deleted` (NB-036). User đã anonymize không đăng nhập được chỉ vì email đã đổi và mật khẩu là `__anonymized__`.
+
+`<ip>` = `httpx.ClientIP` (phần tử phải nhất của XFF). Không XFF thì Nest ghi `::ffff:127.0.0.1` (ID-005 mở rộng).
+
+### 6.3 TokenBucket `login` (2b)
+
+- Config: `THROTTLER_LOGIN_RATE` (mặc định 0.083) và `THROTTLER_LOGIN_CAP` (mặc định 5), cùng luật Joi với các bucket SP1 (`rate ≥ 0.01`, `cap ≥ 1`). Chỉ tier anon (route `@Public`).
+- Key `tb:login:<ip>`; Lua và cách gọi `EVALSHA` dùng lại `platform/ratelimit` (SP1 §13.2); `PEXPIRE` = `ceil(cap/rate·2000)` = 120482 ms.
+- Header `X-RateLimit-Limit: 5`, `-Remaining`, `-Reset` gắn trước handler, nên có ở 201, 400 DTO, 401 và 500 surrogate lẻ; không có ở 429 của RateLimit, ở lỗi body-parser.
+- RateLimit 5/60 s đếm trước (kể cả request 400 và 429), nên TokenBucket thực tế không bao giờ chặn trước (NB-043, như NB-026).
+
+### 6.4 RateLimit theo route (2a)
+
+`ratelimit.Limiter.Voi(max int, window time.Duration)` trả middleware cùng pipeline với `Middleware()` (SP1 §7.3) nhưng ngưỡng riêng. Message 429 lấy `window` của override (`Quá nhiều request. Vui lòng thử lại sau 60 giây.`). Mirror: không áp, như cũ.
+
+| Route | max / window | Subject |
+|---|---|---|
+| refresh | 20 / 60 s | IP |
+| register | 10 / 60 s | IP |
+| login | 5 / 60 s | IP |
+| logout, anonymize | mặc định `RATE_LIMIT_MAX`/`RATE_LIMIT_WINDOW_MS` (100 / 60 s) | uid (JWT chạy trước) |
+
+## 7. CSRF
+
+### 7.1 Cơ chế (KS2 M4 §1)
+
+Double-submit cookie **không trạng thái**: không lưu gì phía server, không gắn phiên hay user. Cặp cookie/header tự sinh vẫn qua; token do server phát cho user khác vẫn dùng được (CS-C2). Chỉ áp cho method khác GET/HEAD/OPTIONS trên route không `@CsrfExempt`, đứng **sau** RateLimit và cuối 5 guard toàn cục (ADR-001).
+
+Miễn CSRF (`@CsrfExempt`, đúng 5 route ở dev): `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/webhooks/momo/ipn`, `/webhooks/mock/ipn` (production còn 4). Go không gắn CSRF ở `PublicRL`/`PublicRLTB`, và router test (§3.4) ép phần còn lại.
+
+### 7.2 Phát và xoá (2a)
+
+- `authn.PhatCSRF(w, secure, now)`: 32 byte từ bộ sinh tiêm được (mặc định `crypto/rand`), hex thường, ghi cookie `XSRF-TOKEN` (`Max-Age=604800; Path=/; Expires=…; [Secure;] SameSite=Strict`, không HttpOnly). Gọi sau `Set-Cookie` của `refreshToken` ở refresh, login, register thành công.
+- `authn.XoaCSRF(w)`: `XSRF-TOKEN=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT`. Gọi ở logout thành công.
+- Không có route riêng để phát CSRF (`GET /auth/csrf` và biến thể đều 404 ở Nest).
+
+### 7.3 Kiểm (`authn.CSRF()` viết lại, 2a; A24, A52)
+
+1. Cookie: `httpx.DocCookie(r, "XSRF-TOKEN")` (§5.2).
+2. Header: nối mọi dòng `X-XSRF-TOKEN` bằng `", "` như Node, đọc theo latin1 (`ChuoiHeaderNode`); vắng ⇒ `""`.
+3. Qua khi cả hai khác rỗng, cùng độ dài **UTF-16**, và byte UTF-8 bằng nhau (`subtle.ConstantTimeCompare`), như `CsrfService.verify` (`csrf.service.ts:29-37`).
+4. Không qua ⇒ 403 `CSRF token invalid or missing` (có `X-Correlation-ID`, không `X-RateLimit-*`).
+
+Sửa comment trong code trỏ `csrf.guard.ts:29` thành `:33` (KS2 M4 §1.6).
+
+### 7.4 Lệch của `CSRF()` SP0 và cách xử lý
+
+| Lớp lệch (KS2 CS-C5) | Ví dụ | Sau 2a |
+|---|---|---|
+| (a) percent-encoding | cookie `%61%62%63` + header `abc`: Nest qua, SP0 403; cả hai thô `%61…`: Nest 403, SP0 qua | khớp (bước 5 của `DocCookie`) |
+| (b) khoảng trắng đầu, tab | cookie `' tok'` + header `tok`: Nest qua (trim) | khớp (trim) |
+| (c) `j:<JSON>` | `j:"tok"` + `tok`: Nest qua; `j:[116,111,107]` + `tok`: Nest qua | **không port** (ID-027) |
+| (d) hai header `X-XSRF-TOKEN` | Nest nối `a, b`; SP0 lấy dòng đầu | khớp (nối `", "`) |
+| (e) byte ngoài `validCookieValueByte` | `net/http` bỏ cookie rồi lấy cookie trùng tên kế tiếp; Nest giữ cookie đầu | khớp (bộ đọc riêng, cookie đầu thắng) |
+| byte thô ≥ 0x80 trộn với `%XX` | cookie `%C3%A9` + header thô `C3 A9`: Nest khác độ dài ⇒ 403 | khớp (header đọc latin1) |
+
+Test: ma trận 17 ca của KS2 M4 §1.4 trên router thật; corpus offline `scripts/probe/p-csrf.mjs` chạy cookie-parser 1.4.7 + `CsrfService.verify` của `dist` trên các cặp (cookie thô, header thô), ghi `internal/platform/authn/testdata/csrf-node.jsonl`, phủ đủ năm lớp trên. Ca `j:` khoá hành vi Go (ID-027).
+
+## 8. RBAC, policies và anonymize
+
+### 8.1 Nạp quyền và cache `perms:<role>` (`iam/rbac`)
+
+**Dữ liệu** (KS2 M3 §1): không có bảng `roles`. Role là enum `iam."Role"` (ADMIN, SELLER, USER) ở `iam.users.role`. `iam.role_permissions(role, permission_id)` nối với `iam.permissions(key)`. Dev: 62 permission, 101 dòng (ADMIN 62, SELLER 17, USER 22). Cấp bậc `ROLE_HIERARCHY = [['ADMIN','SELLER'],['SELLER','USER']]`, duyệt BFS: ADMIN ⇒ ADMIN, SELLER, USER; SELLER ⇒ SELLER, USER; USER ⇒ USER. Quyền hiệu lực: USER 22, SELLER 34, ADMIN 62.
+
+**`QuyenCuaRole(ctx, role)` (2a; A25)** = `getPermissionsForRole` (`authz.service.ts:47-56`):
+1. `SMEMBERS perms:<role>`; khác rỗng ⇒ trả đúng thứ tự Redis trả.
+2. Rỗng ⇒ dựng lại, rồi `SMEMBERS` lần nữa và trả.
+
+**Dựng lại** (`cacheRolePermissions`, `:172-202`; A29):
+1. Với mỗi role trong chuỗi BFS, chạy `KhoaQuyenCuaRole(role)` (`ORDER BY rp.id`, ID-030); gom vào một danh sách, trùng thì giữ lần gặp đầu (như `Array.from(new Set(...))`).
+2. Danh sách rỗng ⇒ không ghi Redis (không cache âm, như Nest).
+3. Khác rỗng ⇒ `MULTI; DEL perms:<role>; SADD perms:<role> k1 … kn; EXPIRE perms:<role> 3600; EXEC` (ID-029). Nest gửi ba lệnh rời.
+
+**Thứ tự `permissions`** là hợp đồng với differ (FE chỉ dùng `.includes`). Redis 7.4 mã hoá set ≤ 128 phần tử, mỗi phần tử ≤ 64 byte, bằng listpack, nên `SMEMBERS` trả **thứ tự chèn**. Thứ tự hiện tại của Nest = thứ tự vật lý của `role_permissions` = thứ tự `id` (0 nghịch thế, KS2 AZ-C5), nên `ORDER BY rp.id` cho cùng kết quả hôm nay và hết bất định về sau. USER (22, đã chụp sống):
+
+```
+product:read, cart:read, cart:create, cart:update, cart:delete, order:read,
+order:create, payment:read, payment:create, flash-sale:join, flash-sale:purchase,
+notification:read, notification:update, notification_preference:manage,
+review:create, review:read:own, review:update:own, review:delete:own,
+review:vote, review:report, voucher:read, voucher:claim
+```
+
+SELLER = 17 key của SELLER theo `rp.id`, rồi 17 key USER chưa có, theo thứ tự USER. ADMIN = 62 key theo `rp.id` của ADMIN. Golden thứ tự cho ba role chụp từ app offline trên fixture RBAC (A50).
+
+**Không đồng bộ** (A28): Go không chạy `onModuleInit` (62 upsert, warm cache). App Nest offline cũng không gọi `onModuleInit` để trạng thái Redis đầu kịch bản không bị warm cache làm bẩn.
+
+**Mirror** (A29): không tắt dựng lại khi request là mirror; không đổi allowlist `platform/mirror`. SP2 không có route GET nào chạm `iam/rbac`; quy tắc này áp từ SP3.
+
+**Race của Nest:** `DEL` → `SADD` không nguyên tử có thể làm request có quyền nhận 403 giả (tái hiện offline, chưa tái hiện sống; NB-049). Go dùng `MULTI` nên Go không tự sinh race; Nest vẫn có thể làm Go thấy key rỗng trong khe `DEL`→`SADD`, khi đó `QuyenCuaRole` dựng lại (đúng, chỉ tốn thêm SQL).
+
+### 8.2 PoliciesGuard (`platform/authz`, 2c)
+
+- `@RequirePermissions(...perms)` (tên file là `check-policies.decorator.ts`): metadata method thay metadata class; AND theo thứ tự, dừng ở quyền thiếu đầu tiên. 109/142 route có đúng một permission (AZ-C2).
+- `CoQuyen(ctx, role, perm)` = `enforcePermission`: `SISMEMBER perms:<role> <perm>`; = 1 ⇒ có; = 0 (thiếu quyền **hoặc** key hết hạn) ⇒ dựng lại (§8.1) rồi `SISMEMBER` lần nữa. **Mỗi 403 đều dựng lại cache** (2 câu SQL với USER, 4 với SELLER) và đặt TTL về 3600 (NB-049).
+- Thông điệp: thiếu quyền ⇒ 403 `Permission denied: <role trong token> lacks '<perm>'`; có metadata mà không có user ⇒ 403 `User not authenticated` (không route nào đạt được); lỗi Redis/DB ⇒ 500.
+- Vị trí: sau CSRF và sau JWT lượt hai (bước cục bộ). Route bị 403 vẫn đã `ZADD` RateLimit. HEAD bị từ chối ⇒ 403 thân rỗng.
+- Role lấy từ token, không từ DB (NB-055).
+- `guard.Perm(p)` là một `Step` của `ProtectedCSRF`. 2c thêm test hợp đồng route↔guard: so mọi route Go ở mode `go`/`shadow` với `test/contract/testdata/nest-route-guards.json` (sinh bằng `scripts/probe/p-route-guard.cjs` từ `trich-route-guard.cjs` của KS2) và với thứ tự 5 `APP_GUARD` (AZ-C1).
+
+### 8.3 Role khuyết hay lạ (A21, ID-025)
+
+| `role` trong JWT hợp lệ | Nest | Go |
+|---|---|---|
+| ADMIN, SELLER, USER | bình thường | bình thường |
+| claim vắng | Prisma bỏ điều kiện ⇒ `perms:undefined` có 62 key ⇒ **mọi quyền** | **500** `Internal server error` ở bước Policies, không chạm Redis/DB |
+| `null`, `""`, `admin`, `"ADMIN "`, chuỗi lạ | hụt cache ⇒ `PrismaClientValidationError` ⇒ 500 | 500, không chạm Redis/DB |
+
+Chỉ đạt được khi có `JWT_SECRET`. Bất biến (test từ 2a): mọi access token Go phát có `role` lấy từ `iam.users.role` (enum), không bao giờ vắng hay rỗng. Struct claim không dùng `omitempty`.
+
+### 8.4 `POST /api/v1/auth/:userId/anonymize` (2c; A22)
+
+**Hợp đồng** (KS2 M3 §5):
+
+| Mục | Giá trị |
+|---|---|
+| Guard | JWT → RateLimit (mặc định, `rate_limit:<adminId>:/api/v1/auth/<userId>/anonymize`) → CSRF → JWT lượt hai → Policies(`user:anonymize`, chỉ ADMIN). **Không** RequireRecentAuth, không chặn tự anonymize hay anonymize ADMIN khác (NB-054) |
+| `userId` | không `ParseUUIDPipe`; chuỗi sau khi Express decode (`DecodePathParams`) |
+| Thân | kiểu inline `{ reason: string }` ⇒ `ValidationPipe` bỏ qua: key lạ, `reason` mọi kiểu JSON, thiếu `reason` đều nhận. Thân `Undefined` (không gửi, hay loại không parse kể cả urlencoded) ⇒ `TypeError` ⇒ **500** trước khi ghi gì |
+| 201 | `{"success":true,"data":{"message":"User <userId thô> anonymized"},"msg":"Thao tác thành công"}`; user đã `deleted = 1` ⇒ 201 như vậy, không ghi gì |
+| 404 | `User <userId thô> not found` |
+| 500 | `userId` không parse được thành uuid (22P02); thân `Undefined`; lỗi DB |
+| 401 / 403 | `Token không tồn tại`, `Token không hợp lệ`; `CSRF token invalid or missing`; `Permission denied: USER lacks 'user:anonymize'` |
+
+**Luồng Go** (Nest: ba câu rời, không transaction; Go: một transaction, ID-024):
+1. `BEGIN`; `SELECT email, deleted FROM iam.users WHERE id = $1::text::uuid`. Không có ⇒ `ROLLBACK`, 404. `deleted = 1` ⇒ `ROLLBACK`, 201.
+2. `UPDATE iam.users SET email = 'deleted-<sha256(email từ DB)[:16]>@anonymized.local', name = 'Deleted User', phone = NULL, avatar = NULL, password = '__anonymized__', deleted = 1, status = 0, updated_at = <clock ms>`.
+3. `INSERT platform.audit_logs (user_id = <uuid chuẩn hoá>, action 'user.anonymized', entity_type 'User', entity_id = <userId thô>, new_value = {"reason":<giá trị JSON nguyên dạng, vắng thì bỏ key>,"anonymizedAt":"<toISOString()>"}, created_at = <clock ms>)`; `ip_address`, `user_agent`, `correlation_id` NULL; không mask.
+4. `COMMIT`.
+5. Redis, best-effort (lỗi chỉ log warn `Failed to invalidate sessions for <id>: <err>`): `ZRANGE user_sessions:<userId thô> 0 -1`; với từng sid: `DEL session:<sid> refresh_token:<sid>`, `SETEX blocklist:sid:<sid> 900 anonymized`; rồi `DEL user_sessions:<userId thô>`.
+6. Log `User <userId> anonymized (reason="<reason>")` như Nest (reason là object thì in `[object Object]`).
+
+`userId` viết hoa, có `{}` hay không gạch nối: PG khớp được user nên scrub thành công, nhưng key Redis dựng từ chuỗi thô không khớp zset (lưu uuid chữ thường), nên phiên không bị huỷ (NB-053, port nguyên). `reason` giữ bằng `json.RawMessage` để phân biệt vắng, `null` và giá trị.
+
+### 8.5 Dời sang SP3 (A26)
+
+`RequireRecentAuth` (`session.lastAuthAt ?? createdAt`, cửa sổ 900 000 ms, 401 `Vui lòng đăng nhập lại để thực hiện thao tác nhạy cảm`) và `Ownership` (ADMIN bỏ qua; param `id`; 403 `Bạn không có quyền sở hữu tài nguyên này`; `:id` không phải uuid ⇒ 500) làm cùng lát SP3 có route product write đầu tiên. Bằng chứng ở KS2 M3 §3–§4. SP2 chỉ để sẵn `SessionMeta` dùng chung (§4.3) và thứ tự bước tường minh của `guard.ProtectedCSRF`.
+
+## 9. Lỗi Nest port nguyên và sai khác có chủ đích
+
+Mã dưới đây **đã giữ chỗ**. Dòng được thêm vào `docs/nest-bugs.md` / `docs/intentional-diffs.md` ở PR của lát có test khoá nó, đúng thứ tự mã. Không mã nào dùng lại.
+
+### 9.1 Sổ lỗi Nest mới (`docs/nest-bugs.md`)
+
+| Mã | Phạm vi (lát) | Hành vi Nest | Go | Bằng chứng | Đề xuất sửa (sau cutover) |
+|---|---|---|---|---|---|
+| NB-031 | refresh (2a) | Hai refresh đồng thời cùng cookie: luôn 201 + 401; bên thua chạy `revokeSession` xen giữa `generateTokens` của bên thắng ⇒ phiên ma (phiên còn + blocklist 900 s: mọi access token 401 `Token / Phiên…`, logout bị chặn, `createdAt`/`lastAuthAt` có thể bị reset) hoặc thu hồi sạch, tuỳ thời điểm | port nguyên trình tự lệnh | KS2 DN-C3, PT-C3, KC-K3; `auth.service.ts:171-182, 225, 271-276` | Lua dùng chung: chỉ ghi lại phiên khi phiên còn và chưa có blocklist |
+| NB-032 | refresh (2a); login, register (2b) | Token tất định theo giây, không `jti`: phát lại cùng `sid` trong cùng giây ra token trùng byte; xoay vòng không đổi token; dùng lại tuần tự không bị phát hiện tới lần xoay khác giây | port nguyên (ký trùng byte) | DN-C4, KC-K4 | thêm `jti` ngẫu nhiên |
+| NB-033 | refresh (2a) | Refresh token hỏng, sai chữ ký, hết hạn, `alg:none`, `nbf` tương lai… ⇒ 500 (lỗi `jsonwebtoken` không map sang 401) | port nguyên | PT-C5, DN-C5 | bắt lỗi verify ⇒ 401 |
+| NB-034 | refresh (2a) | Refresh sau logout hay sau thu hồi: ghi audit `user.refresh_token.reuse_detected` (`missing_session`) và đặt lại TTL blocklist về 900 | port nguyên | KS2 M2 §2.1, B8 | không thu hồi lại khi phiên đã mất |
+| NB-035 | refresh, logout (2a) | Logout chạy song song refresh để lại `refresh_token:<sid>` mồ côi 7 ngày, hoặc làm phiên sống lại sau khi logout | port nguyên | PT probe E | như NB-031 |
+| NB-036 | refresh (2a); login (2b) | Refresh và login không kiểm `status`/`deleted`: user bị khoá hay đã anonymize vẫn refresh xoay vòng được | port nguyên | KS2 M2 §2.2, M3 §5.2 | kiểm `status = 1 AND deleted = 0` |
+| NB-037 | phiên (2a) | `user_sessions:<uid>` không TTL: sid chết vẫn tính vào trần 5; zset mồ côi tích luỹ; đuổi phiên không ghi audit | port nguyên | KS2 M2 §2, R12 | dọn sid chết trước `ZCARD`; TTL zset |
+| NB-038 | mọi route Go có thân, method ≠ GET/HEAD (2a) | Lỗi body-parser không phải `SyntaxError` (quá 100 kB, charset/encoding lạ, nén hỏng) ⇒ 500 thay vì 413/415/400; lỗi body-parser không có `X-Correlation-ID` | port nguyên (trừ phần ID-026) | CS-C4 | map đúng status, đặt correlation trước body-parser |
+| NB-039 | login, register (2b) | Nhận thân urlencoded (qs extended) và trả 201 kèm `Set-Cookie` dù `Origin` lạ ⇒ login CSRF qua form HTML khả thi | **không port** → ID-023 | KS2 M4 C13 | chỉ nhận JSON |
+| NB-040 | login (2b) | `DUMMY_HASH` cost 12 trong khi user seed dev cost 10 ⇒ user không tồn tại chậm hơn khoảng 4 lần (kênh dò đảo chiều) | port hồ sơ thời gian (dummy hợp lệ cost 12) | KS2 M4 §4, K10 | rehash khi login, hoặc dummy cùng cost với hash thật |
+| NB-041 | login, register (2b) | Email phân biệt hoa thường, không trim, ở tra cứu, unique và key `login_attempts:email` | port nguyên | KS2 M1 §4, §7 | chuẩn hoá email (đổi dữ liệu) |
+| NB-042 | login (2b) | `INCR` rồi `EXPIRE` không nguyên tử (EXPIRE lỗi thì key sống mãi); bị khoá thì không đếm, không audit | port nguyên | `auth.service.ts:126-133` | Lua `INCR`+`EXPIRE` |
+| NB-043 | login (2b) | TokenBucket `login` gần như không bao giờ chặn vì RateLimit 5/60 s chặn trước; `X-RateLimit-*` báo TokenBucket | port nguyên | KS2 M1 §1, L7 | gộp hai cơ chế |
+| NB-044 | register (2b) | Hai request trùng email đồng thời ⇒ P2002 không ai bắt ⇒ 500 | port nguyên | KS2 M1 §7 | map 23505 ⇒ 409 |
+| NB-045 | register (2b) | Ghi phiên Redis và audit `user.registered` **trước** `COMMIT` (audit trên kết nối khác): `COMMIT` lỗi để lại phiên và dòng audit mồ côi | port phần Redis; audit sau `COMMIT` → ID-031 | KS2 M1 §7, M5 §2.6 | ghi Redis và audit sau `COMMIT` |
+| NB-046 | login, register (2b) | Email chứa surrogate lẻ ⇒ `encodeURI` của validator ném `URIError` ⇒ 500 | port nguyên | KS2 M4 §3.3, C9 | coi là email sai (400) |
+| NB-047 | RBAC (2a dữ liệu; route ở SP4) | USER có `payment:read` ⇒ đọc được `GET /admin/payments` (200) và `/admin/payments/:id/transactions`. **Bảo mật, sửa đầu tiên** | port nguyên (dữ liệu `perms` dùng chung) | KS2 M3 §2.1, C8 | gỡ `payment:read` khỏi USER, tách quyền admin |
+| NB-048 | RBAC (route ở SP4) | USER thiếu `order:update` ⇒ người mua nhận 403 ở 4 route FE có gọi (cancel, confirm-delivered, refund-request, huỷ refund) | port nguyên | KS2 M3 §0 ý 11 | thêm quyền hay đổi permission của route |
+| NB-049 | policies (2c) | Mỗi 403 policy dựng lại `perms:<role>` (DEL + SADD + EXPIRE + 2–4 câu SQL), đặt TTL về 3600, khuếch đại tải DB (640 path/1,4 s không 429); dựng lại không nguyên tử ⇒ có thể 403 giả | port phần dựng lại mỗi 403; phần không nguyên tử → ID-029 | AZ-C3, AZ-C4 | chỉ dựng lại khi key vắng; Lua/MULTI |
+| NB-050 | policies (2c) | JWT hợp lệ thiếu `role` ⇒ mọi quyền; `role` lạ ⇒ 500 | **không port** phần thiếu `role` → ID-025 | KS2 M3 §1.5 | từ chối token thiếu role |
+| NB-051 | RBAC (2a) | Thứ tự `permissions` = thứ tự vật lý của `role_permissions` (không `ORDER BY`): đổi khi heap sắp lại hay planner đổi | **không port** → ID-030 | AZ-C5 | `ORDER BY` |
+| NB-052 | anonymize (2c) | Ba câu rời, không transaction: INSERT audit lỗi thì user đã bị scrub mà phiên sống mãi; gọi lại trả về sớm vì `deleted = 1` | **không port** → ID-024 | KS2 M3 §5.2 | transaction |
+| NB-053 | anonymize (2c) | `userId` viết hoa, có `{}` hay không gạch nối: scrub thành công nhưng không huỷ phiên (key Redis theo chuỗi thô) | port nguyên | KS2 M3 §5.2, C14 | dùng `user.id` từ DB cho key Redis |
+| NB-054 | anonymize (2c) | Thiếu thân ⇒ 500; `reason` không validate, không mask, vào log; không RequireRecentAuth; không chặn tự anonymize hay anonymize ADMIN khác | port nguyên | KS2 M3 §5.1, C13 | DTO, recent-auth, chặn tự anonymize |
+| NB-055 | policies (2c) | Policies dùng `role` trong access token: đổi role trong DB chỉ có hiệu lực sau refresh hay login (tối đa 15 phút) | port nguyên | KS2 M3 §0 ý 2 | đọc role từ phiên hay DB |
+
+Thứ tự ưu tiên sửa sau cutover (bổ sung vào thứ tự của spec SP1 §13.6): NB-047 (bảo mật), NB-031 (người dùng kẹt 15 phút), NB-050 (đã chặn ở Go nhưng còn ở Nest tới khi tắt), NB-039.
+
+### 9.2 Sai khác có chủ đích (`docs/intentional-diffs.md`)
+
+**Mã mới:**
+
+| Mã | Phạm vi (lát) | NestJS | Go | Lý do | Xem lại khi |
+|---|---|---|---|---|---|
+| ID-023 | mọi route Go phục vụ có thân, method ≠ GET/HEAD (2a; quan sát được ở login, register, anonymize) | `application/x-www-form-urlencoded` parse bằng qs extended (mảng, object lồng, trần 1000 tham số và 32 tầng ⇒ 500, charset chỉ `utf-8`/`iso-8859-1`, trần 100 kB ⇒ 500) | không đọc thân, `Undefined`: login/register ra 400 `Email không được để trống`, anonymize ra 500, refresh/logout bỏ qua | QĐ4: đóng lỗ login CSRF (NB-039); FE chỉ gửi JSON | có client cần form |
+| ID-024 | anonymize (2c) | ba câu rời, không transaction | `SELECT`/`UPDATE`/`INSERT audit` trong một transaction, huỷ phiên sau `COMMIT` | QĐ3 (NB-052) | — |
+| ID-025 | Policies (2c) | `role` khuyết ⇒ mọi quyền | `role` khuyết hay ngoài enum ⇒ 500 ở bước Policies, không chạm Redis/DB | QĐ3 (NB-050); chỉ đạt được khi có secret | — |
+| ID-026 | thân JSON của mọi route Go phục vụ (2a) | charset `utf-16*`, `utf-32*`, `utf-7*` và `Content-Encoding: br` được giải mã rồi parse | 500 `Internal server error` | không có dependency stdlib cho brotli và iconv; FE luôn gửi JSON UTF-8 không nén | có client gửi các dạng này |
+| ID-027 | cookie `XSRF-TOKEN` (logout và mọi route CSRF), cookie `refreshToken` (refresh) (2a) | cookie-parser đổi giá trị `j:<JSON>` thành giá trị JSON (falsy thì giữ chuỗi): `j:"x"` thành `x`, `j:[120]` qua CSRF với header `x`, `j:{}` làm refresh 500 (`jwt must be a string`) | giữ chuỗi `j:…` nguyên văn | kẻ tấn công phải tự đặt được cookie; FE không bao giờ tạo dạng này | — |
+| ID-028 | access token (Verifier) và refresh token ký đúng secret mà claim thiếu hay sai kiểu (2a) | ghép `undefined`/`String(x)` vào key Redis (`session:undefined`…); access thiếu `sub` vẫn qua; `iat` không kiểm | refresh: `sid`/`sub` không phải chuỗi khác rỗng ⇒ 401 `Phiên đăng nhập đã bị thu hồi`, không chạm Redis; access: thiếu `sub` hay `iat` sai kiểu ⇒ 401 `Token không hợp lệ` | chỉ dựng được khi có secret; không ghi key rác vào Redis dùng chung | — |
+| ID-029 | dựng lại `perms:<role>` (2a: refresh; 2b: login, register; 2c: Policies) | `DEL`, `SADD`, `EXPIRE` ba lệnh rời | `MULTI … EXEC` | xoá race 403 giả do Go tự sinh (NB-049); nội dung và TTL giống | — |
+| ID-030 | thứ tự `permissions` (2a) | thứ tự vật lý `role_permissions` | `ORDER BY rp.id` mỗi role, nối BFS | hết bất định; hôm nay trùng (AZ-C5) | Nest đổi cách nạp |
+| ID-031 | register (2b) | audit `user.registered` ghi trên kết nối khác, trước `COMMIT` | ghi sau `COMMIT` | spec gốc §7.5 ② (tránh deadlock pool), NB-045 | — |
+
+**Mở rộng dòng có sẵn** (sửa cột Phạm vi/Go của dòng cũ, ghi lát):
+- **ID-001:** thêm "mọi response của route POST đã cắt (refresh, logout từ 2a; login, register 2b; anonymize 2c), kể cả lỗi và lỗi body-parser". POST không bao giờ ra 304, nên chỉ khác header `ETag`.
+- **ID-005:** thêm key `rate_limit:<ip>:/api/v1/auth/*`, `tb:login:<ip>`, `login_attempts:ip:<ip>`, cột `audit_logs.ip_address` và `new_value.ip` (không XFF: Nest `::ffff:127.0.0.1`, Go `127.0.0.1`).
+- **ID-006:** ghi rõ áp cho logout và anonymize (route Protected mới).
+- **ID-008:** thêm route auth: Redis sập ⇒ cả hai 500, Nest sau khoảng vài chục giây (ioredis thử lại), Go nhanh hơn.
+
+ID-020 (GET có thân) giữ nguyên: `jsbody` không chạy cho GET/HEAD (A16).
+
+## 10. Kiểm chứng
+
+POST không shadow được (A13). Lưới đỡ gồm corpus nền (V0) và bốn tầng V1–V4 của A13, từ rẻ tới đắt:
+
+| Tầng | Nội dung | Chạy ở | Cổng |
+|---|---|---|---|
+| V0 | corpus sinh từ Node + test đơn vị/tích hợp (§10.1) | CI | PR lát |
+| V1 | golden Nest **sống**: ca lỗi, ca không đổi trạng thái nghiệp vụ (§10.2) | CI (replay), local (chụp) | PR lát, PR cắt |
+| V2 | golden app Nest **offline**: ca thành công và ca có tác dụng phụ, kèm vết lệnh Redis, Redis trước/sau, dòng audit (§10.2) | CI (replay), local (chụp) | PR lát, PR cắt |
+| V3 | đối chứng `authdiff` (§10.4) | local | QĐ7: ≥ 100 cặp/route, mỗi biến thể ≥ 5, 0 diff |
+| V4 | ma trận xuyên backend X (§10.5) | local, Nest sống | QĐ7: xanh 3 lần liên tiếp |
+
+### 10.1 Corpus và test nền
+
+Mọi corpus sinh bằng script trong `scripts/probe/` chạy Node v24.15.0 với `node_modules`/`dist` của repo Nest (không sửa repo đó), ghi `testdata/*.jsonl` có header "Sinh từ Node — KHÔNG sửa tay", test Go chạy trong `-short`.
+
+| Corpus / test | Script / nơi | Khoá | Lát |
+|---|---|---|---|
+| body-parser + V8 | `p-jsbody.mjs` → `internal/platform/jsbody/testdata/v8-json.jsonl` | §5.3 | 2a |
+| cookie-parser | `p-cookie.mjs` → `internal/platform/httpx/testdata/cookie-node.jsonl` | §5.2 | 2a |
+| CSRF | `p-csrf.mjs` → `internal/platform/authn/testdata/csrf-node.jsonl` | §7.3, §7.4 | 2a |
+| `jsonwebtoken.verify` | `p-jwt-verify.mjs` → `internal/platform/authn/testdata/jwt-verify.jsonl`. Không ghi token thô: mỗi ca ghi header và payload (JSON), nhãn khoá ký (secret CI access, refresh, hay khoá sai), cách làm hỏng (đổi alg, bỏ chữ ký, thêm đệm…) và sha256 của token Node đã verify; test Go dựng lại token từ các phần đó, kiểm sha256 rồi mới verify | §4.1 | 2a |
+| ký trùng byte | test so `KyAccess`/`KyRefresh` với token `jsonwebtoken.sign` của cùng claims và đồng hồ (corpus trên) và với `testauth` | §4.1 | 2a |
+| thứ tự `permissions` 3 role | integration `iam/rbac` trên fixture RBAC: thành viên, thứ tự, TTL 3600, `OBJECT ENCODING` = listpack, `MULTI` | §8.1 | 2a |
+| vết race NB-031 | unit `platform/authn` với Redis giả có hook giữa các lệnh: bốn nhánh (a)–(d) của PT-C3; oracle là vết của app offline với cùng thứ tự xen kẽ (`p-auth-offline.mjs --dua`) | §5.4 | 2a |
+| bất biến state | test: mốc phiên là số nguyên ms; score zset là ms; `refresh_token` 64 hex thường; token Go phát có `role` hợp lệ | §4.3, §8.3 | 2a |
+| `maskPiiDeep` | `p-pii.mjs` → `internal/platform/audit/testdata/mask-node.jsonl` | §4.5 | 2b |
+| DTO `msg[0]`, `isEmail` | `p-auth-dto.mjs` → `internal/platform/jsquery/testdata/auth-dto.jsonl` | §5.3 | 2b |
+| bcrypt chéo | Node kiểm hash Go sinh (`$2b$`, cắt 72 byte), Go kiểm hash Node; dummy cost 12 | §6.1 | 2b |
+| route↔guard | `p-route-guard.cjs` → `test/contract/testdata/nest-route-guards.json` + thứ tự `APP_GUARD` | §8.2 | 2c |
+
+### 10.2 Golden
+
+**(a) Golden sống** (V1). Chụp bằng `scripts/capture-golden.sh` từ Nest `:8100`, cùng harness SP1. Chỉ ca **không đổi trạng thái nghiệp vụ** (KS2 M5 §2.7: chạy hai lần trùng byte). Tác dụng phụ chấp nhận được: `ZADD rate_limit`, `perms` bị dựng lại. Thêm vào harness:
+- mục POST có `body` và `headers` (đã có), cho phép header `Cookie` mang giá trị **giả** (`refreshToken=abc`, cặp `XSRF-TOKEN` 64 ký tự cố định do requests.yaml khai). Chốt mới: header `Cookie` có dạng JWT thật (`eyJ`) bị từ chối như header `Authorization`.
+- `auth: golden` cho logout (đăng nhập `user_049900` một lần mỗi lượt, logout cuối lượt, như SP1 §11.6). Không chụp sống logout **thành công** hay refresh thành công.
+- mỗi mục một XFF `10.120.5.<n>`.
+
+**(b) Golden offline** (V2; A2, A42, A43). Chụp bằng app Nest offline, golden ghi `"nguon": "probe:p-auth-offline"` (mẫu S40).
+
+**App Nest offline** `scripts/probe/p-auth-offline.mjs` (mở rộng từ `nest-offline.cjs` và `auth-app-offline.mjs` của KS2):
+- **Thật**, nạp từ `backend/dist` và `node_modules`: `AuthController`, `AuthService`, `CsrfService`, `AuditService`, `AuthzService` (**không** gọi `onModuleInit`), `UserAnonymizationService` (2c), 5 `APP_GUARD` theo thứ tự ADR-001, `PoliciesGuard` (2c), `ValidationPipe` như `main.ts:62-68`, `HttpExceptionFilter`, `TransformInterceptor`, middleware `CorrelationId`/`DrainTracker`/`HttpMetrics` `forRoutes('*')`, `enableCors`, `apiHelmet`, `cookieParser`, `trust proxy 1`, `setGlobalPrefix('api/v1')`, body-parser mặc định của Nest. `JwtModule` dùng secret CI (env của probe). Không cron, không consumer, không Swagger.
+- **Prisma:** `PrismaService` thật trên **database test** tạo bằng `test/testdb` (schema `db/schema.sql` + seed `test/golden/fixtures/auth-seed.sql`, §10.7). Không bao giờ trỏ vào DB dev.
+- **Redis:** ioredis thật vào Redis dev **DB 15** (A27). Client được bọc để ghi vết mọi lệnh (tên, tham số, kết quả), kể cả lệnh trong pipeline. `FLUSHDB` đầu mỗi mục, sau khi kiểm client ở DB 15.
+- **Đồng hồ và ngẫu nhiên:** thay `Date` toàn cục (`Date.now()` và `new Date()` không tham số, để Prisma ghi `created_at`/`updated_at` theo đồng hồ ảo); `crypto.randomUUID` lấy từ hàng đợi (sid); `crypto.randomBytes(32)` lấy từ hàng đợi (XSRF). Mọi request gửi `X-Correlation-ID`, nên `randomUUID` chỉ cấp `sid`.
+- **Bốn chế độ:**
+  - `--chup <file>`: chạy các bước dựng (`truoc`), rồi request đích; in JSON một dòng.
+  - `--kiem`: kiểm độ trung thực: replay mọi golden **sống** của route auth qua app offline, phải ra đúng status, header không volatile và thân. Mỗi route cần ≥ 3 golden sống. `capture-golden.sh` chạy `--kiem` trước khi ghi golden offline nào.
+  - `--phuc-vu <cổng>`: server HTTP cho authdiff (§10.4), kèm cổng điều khiển riêng (`/__dieu-khien/dong-ho`, `/hang-doi`, `/xoa`) chỉ nghe `127.0.0.1`.
+  - `--dua`: chạy hai refresh với thứ tự xen kẽ chỉ định, in vết (oracle cho test race).
+
+**Định dạng mục offline** (trường mới, đọc strict như SP1):
+
+| Trường | Ý nghĩa |
+|---|---|
+| `probe: auth-offline` | nguồn |
+| `dongHo` | mốc ms của đồng hồ ảo lúc gửi request đích; mỗi bước `truoc` có thể `tienDongHo` |
+| `hangDoi` | `{uuid: […], hex32: […]}` cấp cho request đích |
+| `truoc` | danh sách bước dựng chạy trên app offline: `login` (2a: Nest phát phiên), `refresh`, `logout`, `redisSet` / `redisDel` (ghi hay xoá thẳng một key, như dựng phiên ma hay xoá `perms:USER`), `xoaUser <id>`, `tienDongHo <ms>` |
+| `token` | thay cho cookie/Bearer thật: `{noi: cookie\|bearer, loai: access\|refresh, sub, role?, sid, iat, exp, tokenType, ky: access\|refresh\|khac, alg}`; replay ký lại bằng `testauth` với secret CI, và **kiểm sha256 trùng** giá trị Nest đã dùng (ghi lúc chụp) trước khi gửi |
+
+Golden ghi thêm: `redisTruoc` (dump sau các bước dựng), `dbTruoc` (thao tác DB của bước dựng, chỉ `xoaUser`), `vetRedis` (lệnh của request đích), `redisSau`, `audit` (dòng có `correlation_id` của request đích). Token trong response và `Set-Cookie` ghi dạng `{header, payload, sha256}` (A42); XSRF ghi `{hex64, sha256}`.
+
+**Replay trên CI** (`cmd/api/golden_auth_test.go`, skip ở `-short`): dựng DB test từ schema + `auth-seed.sql` + `dbTruoc`, nạp `redisTruoc` vào Redis DB 15 (service `redis:7` của CI), dựng `buildRouter` với `Now`, `SinhSID`, `SinhHex32` lấy từ golden, gửi request, rồi so: status; header không volatile; thân (cấu trúc + lá tuyệt đối, token so theo biểu diễn); `Set-Cookie` theo §10.3; `vetRedis` (hook go-redis); `redisSau`; `audit` (chờ ≤ 2 s). Mục nào Go cố ý khác (ID) thì khai trong `lechCoChuY` với kỳ vọng lệch, như SP1.
+
+**Golden do 2a.0 thêm cho route Go đã cắt** (probe `authn-blocklist`): `authn-401-blocklisted` và `authn-401-session-rong` (§11.1).
+
+### 10.3 Chuẩn hoá
+
+Áp cho golden offline, authdiff và X (KS2 M5 §3.3):
+- **Status, thân:** tuyệt đối. Thân so có cấu trúc, lá tuyệt đối, đúng kiểu (D12); thêm so byte khi thân không chứa ký tự mà ID-009 escape.
+- **Token:** header đúng byte; thứ tự key payload; `sub`/`role`/`tokenType`/`sid`; `exp − iat`; `sid` khớp UUID v4. Golden và authdiff (đồng hồ ảo, bộ sinh cố định) so **trùng byte** (sha256). X so bằng oracle: ký lại bằng secret dev từ `.env` rồi so trùng byte.
+- **`Set-Cookie`:** đúng thứ tự dòng; mỗi dòng gồm tên, dạng giá trị (`jwt:refresh`/`hex64`/rỗng) và danh sách thuộc tính đúng thứ tự cookie@0.7.2. Golden và authdiff so `Expires` tuyệt đối; X so `Expires − Date = Max-Age` (dung sai ±1 s).
+- **Header:** bỏ `Date`, `Connection`, `Keep-Alive`, `Content-Length` (thân đã so); `ETag` có ở Nest, vắng ở Go (ID-001); `X-Correlation-ID` bằng giá trị gửi đi hoặc vắng (lỗi body-parser); `X-RateLimit-*` tuyệt đối khi mỗi lượt dùng XFF mới, `-Reset` so với đồng hồ.
+- **Vết lệnh Redis:** chỉ lệnh của request đích; bỏ lệnh mức kết nối (`HELLO`, `CLIENT`, `SELECT`, `PING`); tên lệnh và từ khoá tuỳ chọn (`EX`, `NX`) không phân biệt hoa thường; số so theo giá trị; bỏ `MULTI`/`EXEC` quanh dựng lại `perms` (ID-029); member `rate_limit` so phần `<ms>-`, bỏ 6 ký tự ngẫu nhiên.
+- **Dump Redis:** mọi key của DB 15 (golden, authdiff) hay key của tài khoản và sid đang thử (X): kiểu, giá trị (set theo thứ tự `SMEMBERS`, zset theo score), TTL dung sai ±3 s (Redis đếm TTL theo đồng hồ thật). `session` so 5 key đúng thứ tự, số nguyên ms; `refresh_token` = sha256 của cookie.
+- **Audit:** so mọi cột trừ `id`. Golden, authdiff: `created_at` tuyệt đối (đồng hồ ảo). X: trong khoảng thời gian của bước.
+- **DB** (2b, 2c): dump dòng chạm tới của `iam.users` (theo email hay id) và `platform.audit_logs` (theo `correlation_id`). Hash mật khẩu so dạng `$2b$<cost>$` + kiểm bcrypt với mật khẩu thử, không so byte (salt ngẫu nhiên).
+
+### 10.4 authdiff (V3; A44)
+
+**Vị trí:** thư viện `test/shadow/authdiff` (kịch bản, chuẩn hoá, so sánh, báo cáo) + test `cmd/api/authdiff_test.go` (cần `buildRouter`), bật bằng `RUN_AUTHDIFF=1`, skip báo to khi tắt. Không chạy trên CI (cần Node và `dist`).
+
+**Cách chạy một cặp:**
+1. Tạo hai database test (`test/testdb`): `N` và `G`, cùng schema + `auth-seed.sql`; đặt mật khẩu của tài khoản thử bằng hash sinh lúc chạy (§10.7).
+2. **Lượt N:** `FLUSHDB` Redis 15; app Nest offline `--phuc-vu` trên DB `N`; chạy mọi bước của kịch bản vào app; sau mỗi bước ghi response và dump Redis + dòng audit/DB của bước.
+3. **Lượt G:** `FLUSHDB` Redis 15; `buildRouter` trên DB `G`; chạy cùng kịch bản. Bước nào gọi route **chưa cắt** ở lát đang xét (2a: login) thì gửi vào app Nest offline trỏ DB `G` và Redis 15, đúng phân công sau cắt.
+4. Hai lượt dùng cùng đồng hồ ảo, cùng hàng đợi uuid/hex, cùng `X-Correlation-ID`, cùng XFF. So từng bước theo §10.3. Một **cặp** = một lần route đích chạy ở N và ở G với kết quả so được.
+
+**Kịch bản** là dữ liệu Go, mỗi kịch bản khai route đích và biến thể. Mỗi cặp dùng một tài khoản và một XFF riêng, đồng hồ bắt đầu ở mốc khác nhau (đổi vị trí so với ranh giới giây). Biến thể tối thiểu của 2a ở §11.5. Báo cáo: bảng `route × biến thể × số cặp × diff`, exit khác 0 khi có diff hay thiếu ngưỡng. PR cắt dán bảng này.
+
+Race (NB-031) **không** nằm trong authdiff: kết quả phụ thuộc thời điểm, khoá bằng test interleaving (§10.1).
+
+### 10.5 Ma trận xuyên backend (V4; A45)
+
+`cmd/api/auth_xuyen_backend_test.go`, bật bằng `RUN_CROSS_BACKEND=1` (CI không bật). N = Nest sống `:8100`; G = `buildRouter` trong tiến trình, dùng `.env` (secret khớp Nest, DB và Redis dev). Đồng hồ thật. GET ở Go: `GET /api/v1/products/<id seed 5b1b…>` (Protected). GET ở Nest: `GET /api/v1/notifications/unread-count` (cần JWT, ở lại Nest tới SP6). Mọi lượt phát cách nhau ≥ 1,1 s trừ X4. `t.Cleanup` luôn logout (hoặc dùng lại token để kích thu hồi nếu logout bị chặn) rồi kiểm `ZCARD user_sessions:<uid> = 0` và không còn `session:`/`refresh_token:` của sid đã tạo.
+
+| Mã | Kịch bản | Kỳ vọng | Lát |
+|---|---|---|---|
+| X1 | login@N → GET@G (A0) → refresh@G (R0) → GET@N (A1) → GET@G (A0 cũ) → logout@G (A1, XSRF của refresh@G) → GET@N (A1) → refresh@N (R1) | 201, 200, 201 (cùng sid, giữ `createdAt`/`lastAuthAt`, TTL 604800, `refresh_token` = sha256(R1), audit `user.token.refreshed`), 200, 200, 201, 401 `Phiên…`, 401 `Phiên…` + audit `missing_session` | 2a |
+| X2 | đảo vai N↔G của X1 (login@G …) | như X1 | 2b |
+| X3 | login@N → refresh@G (R0→R1) → refresh@N (R0); và biến thể login@N → refresh@N (R0→R1) → refresh@G (R0) | 401 `Refresh token không hợp lệ`, phiên bị xoá, blocklist 900; GET bằng A1 ở bên kia ⇒ 401 `Phiên…` | 2a |
+| X4 | login@N rồi refresh@G **trong cùng giây** `iat` (thử lại tới khi cùng giây) | cookie và access mới **trùng byte** cái cũ; `refresh_token` giữ hash cũ | 2a |
+| X5 | 3 login@N + 3 login@G cùng tài khoản | `ZCARD` = 5; phiên score nhỏ nhất bị xoá, blocklist 900 | 2b |
+| X6 | XSRF do N phát (login@N) ⇒ logout@G; XSRF do G phát (refresh@G) ⇒ logout@N | 201 cả hai (CSRF không trạng thái) | 2a |
+| X7 | `DEL perms:USER` → refresh@G (Go dựng lại) → login@N; rồi `DEL perms:USER` → login@N (Nest dựng lại) → refresh@G | hai mảng `permissions` trùng thứ tự; `TYPE`/`OBJECT ENCODING`/TTL như nhau | 2a |
+| X8 | tài khoản dải khoá: 4 lần sai xen kẽ N/G, lần sai thứ 5, rồi login **đúng** mật khẩu ở G | lần cuối 401 `Tài khoản bị tạm khóa…`; `login_attempts:email` = 5, TTL tính từ lần sai đầu | 2b |
+
+X7 là chỗ duy nhất test ghi thẳng Redis dev (`DEL perms:USER`): key dựng lại được, nội dung không đổi, và Nest tự `DEL`+`SADD` ở mỗi 403 policy. Test kiểm nội dung sau khi dựng bằng 22 phần tử như §8.1.
+
+Hai refresh đồng thời (thông điệp blocklist) **không** nằm trong ma trận (§10.4).
+
+### 10.6 Cổng QĐ7 cho từng PR cắt (A7)
+
+| Route | authdiff | Ma trận X (3 lần liên tiếp) | Golden CI |
+|---|---|---|---|
+| refresh (2a) | ≥ 100 cặp, mỗi biến thể ≥ 5, 0 diff | X1, X3, X4, X6, X7 | V1 + V2 xanh |
+| logout (2a) | như trên | X1, X3, X4, X6, X7 | như trên |
+| login (2b) | như trên | X1–X8 | như trên |
+| register (2b) | như trên (cả hai bên trên DB test) | X1–X8 | như trên |
+| anonymize (2c) | như trên | X1–X8 (hồi quy) | như trên |
+
+Ở 2a, X2, X5, X8 chưa chạy được vì cần login ở Go. QĐ7 vì vậy áp **tập con khả thi** cho hai route 2a, và đủ X1–X8 từ 2b. Đây là cách đọc QĐ7 của controller (§17).
+
+### 10.7 Tài khoản, XFF và ghi trên dev (A14)
+
+| Dải | Dùng cho | Ghi chú |
+|---|---|---|
+| `user_049900` | golden sống `auth: golden` | giữ S18 |
+| `user_049901…049920` | trafficgen SP1 | giữ |
+| `user_049941…049970` | authdiff | chỉ là **dòng seed trong DB test** (`auth-seed.sql`, id `5b2c0000-0000-7000-8000-0000000499NN`), không chạm tài khoản dev |
+| `user_049971…049980` | X8 (khoá email 15 phút) | xoay vòng, mỗi lượt một tài khoản |
+| `user_049981…049990` | X1–X7 | mỗi X một tài khoản |
+| `user_049991…049999` | dự trữ | |
+
+- Mật khẩu tài khoản dev đọc từ `SEED_USER_PASSWORD` trong `.env` (gitignore). Tài khoản trong DB test có mật khẩu sinh ngẫu nhiên mỗi lượt, hash lúc chạy; không hash hay mật khẩu nào vào repo.
+- `auth-seed.sql` (idempotent, chỉ cho DB test): tài khoản authdiff (USER), `sp2-seller@flashsale.test` (SELLER), `sp2-admin@flashsale.test` (ADMIN, id `5b2c0000-0000-7000-8000-000000000a01`), nạn nhân anonymize `sp2-anon-NN@flashsale.test` (2c), cột `password` để giá trị giữ chỗ không phải bcrypt cho tới khi harness đặt. Fixture RBAC đi kèm (A50).
+- XFF: golden sống `10.120.5.<n>`; X `10.120.9.<n>`; authdiff `10.121.<a>.<b>` (chỉ trong môi trường offline).
+- **Ghi trên dev được phép:** request API thật vào Nest `:8100` và Go trong tiến trình (golden sống, X); `DEL perms:USER` của X7; mọi thao tác trên Redis **DB 15** và database test. Không ghi gì khác vào DB dev hay Redis DB 0.
+
+### 10.8 CI
+
+- Job `unit` (`-short`): mọi corpus §10.1, router test (CSRF), test arch.
+- Job `integration`: golden sống + golden offline replay (`cmd/api`), integration `iam/rbac`, `platform/audit`, `platform/authn` trên Postgres và `redis:7` của CI (DB 15). Secret là giá trị CI công khai trong `ci.yml`.
+- `RUN_CROSS_BACKEND` và `RUN_AUTHDIFF` không bật trên CI; output local dán vào PR lát và PR cắt, như S34.
+
+## 11. Lát 2a.0 và 2a (chi tiết, đủ để soạn plan)
+
+**Điều kiện vào:**
+1. Spec này được duyệt; master có KS2.
+2. `.env` Go có `JWT_SECRET` và `JWT_REFRESH_SECRET` trùng Nest (A1, đã làm 2026-10-04; plan kiểm lại bằng độ dài + `sha256[:8]`, không in giá trị).
+3. `dist` của Nest khớp `src` (build 2026-10-03 trở về sau), vì mọi probe offline nạp `dist`.
+4. Redis dev có DB 15 trống hay chỉ chứa dữ liệu thử (plan kiểm `DBSIZE` trước lần `FLUSHDB` đầu tiên và dừng nếu thấy key lạ).
+
+### 11.1 Lát 2a.0: message nhánh blocklist và phiên rỗng (A19)
+
+PR nhỏ, merge **trước** phần còn lại của 2a, vì lệch đang sống ở `GET /api/v1/products` và `/products/{idOrSlug}` (mode go; KS2 PT-C4).
+
+| Việc | Chi tiết |
+|---|---|
+| Sửa Go | `internal/platform/authn/middleware.go`: nhánh `sessionBlocklisted` trả 401 `Token / Phiên đăng nhập đã bị thu hồi`. `session.go`: `GET session:<sid>` ra chuỗi rỗng ⇒ `sessionMissing` (Nest `if (!session)`). Viết lại comment `middleware.go:83-95` theo bằng chứng sống |
+| Probe | `scripts/probe/p-authn-blocklist.mjs`: app Nest tối giản (mẫu `p-health-down.mjs`) với `JwtAuthGuard` thật của `dist`, Redis giả (Map, đủ cho hai lệnh `GET` của guard; probe nhỏ này không phải app offline của A43), một controller giả ở `GET /api/v1/products/:idOrSlug`. Chụp hai ca: phiên + blocklist; phiên = `""` |
+| Golden | `authn-401-blocklisted`, `authn-401-session-rong` (`probe: authn-blocklist`, `"nguon": "probe:p-authn-blocklist"`). Trường `auth` thêm hai giá trị: `golden-blocklist` (replay ghi phiên + `blocklist:sid`) và `golden-phien-rong` (replay ghi `session:<sid>` = `""`). Ghi chú golden trích bằng chứng sống KS2 (L5, PT-C4) |
+| Test | `test/integration/authn_session_test.go:153-185` đọc message từ golden thay vì khoá `"Unauthorized"` |
+| Tài liệu | Sửa ghi chú "không thể xảy ra" ở `test/golden/requests.yaml:139-160` và `request.note` của `authn-401-session-revoked.json`. **Gỡ mật khẩu seed** khỏi hai file này (A31): ghi chú, và thân ba mục `validation-*` của `requests.yaml` (đổi sang mật khẩu giả cùng dạng, chụp lại ba golden đó; response không phụ thuộc giá trị mật khẩu). Ghi R-34 đã đóng |
+
+**DoD 2a.0:** CI xanh; golden replay của hai mục mới xanh trên router thật; `grep` cả repo không còn chuỗi `"Unauthorized"` làm message 401 của authn; `requests.yaml` và golden không còn mật khẩu seed.
+
+### 11.2 Nền của 2a
+
+| # | Package | Việc |
+|---|---|---|
+| N1 | `platform/config` | từ chối `JWT_SECRET`/`JWT_REFRESH_SECRET` < 32 byte khi `NODE_ENV=production` (A31); test |
+| N2 | `cmd/api`, `platform/{authn,ratelimit}` | tiêm đồng hồ và bộ sinh (A34): `routerDeps.Now`, `SinhSID`, `SinhHex32`; `authn.NewVerifier(cfg, rdb, now)` dùng `jwt.WithTimeFunc`; `ratelimit.New`/`NewTokenBucket` nhận `now` (nil ⇒ `clock.NowUTC`). Luật 7 (chỉ `clock` gọi `time.Now`) giữ nguyên |
+| N3 | `platform/httpx` | `cookie.go` (§5.2) + corpus; `WriteCreatedKhongData`; `ChuoiHeaderNode` |
+| N4 | `platform/jsbody` | §5.3 đủ, gồm corpus V8 (A5); mount ở `buildMux`: `r.Use(d.Obs.Middleware(), jsbody.Middleware(), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)` |
+| N5 | `platform/authn` | `token.go` (ký, `DocRefresh` + corpus); `phien.go` (`SessionMeta`, `PhatHanh`, `DocPhien`, `LayVaXoaRefresh`, `ThuHoi`, `DangXuat`, đuổi phiên) đúng vết §4.3; `User.Exp`; `csrf.go` viết lại (§7.3) + `PhatCSRF`/`XoaCSRF` + corpus |
+| N6 | `platform/ratelimit` | `Limiter.Voi(max, window)` (§6.4) |
+| N7 | `platform/guard` | `PublicRL(max, window)`; `ProtectedCSRF(bước…)` = `DecodePathParams → JWT → RateLimit → CSRF → bước`; `JWTLai()` chạy lại Verifier (A35). Comment đầu package cập nhật thứ tự ADR-001 |
+| N8 | `platform/audit` | §4.5 (A36); `Cho(ctx)` đăng ký qua `routerDeps.ChoPha2` |
+| N9 | `platform/redis` | `Keys.Perms(role)` |
+| N10 | `iam/rbac` | `QuyenCuaRole` (§8.1) + sqlc `rbac.sql` + integration thứ tự 3 role |
+| N11 | `sqlc.yaml`, `test/arch`, ADR-004 | §3.4 |
+
+### 11.3 Module `iam/auth` (2a)
+
+```go
+// internal/iam/auth/module.go
+func (m *Module) Mount(r chi.Router) {
+	r.With(m.g.PublicRL(20, time.Minute)).Post("/auth/refresh", m.h.refresh)
+	r.With(m.g.ProtectedCSRF(guard.JWTLai())).Post("/auth/logout", m.h.logout)
+}
+```
+
+- `Deps{Pool, Redis, Guards guard.Set, Audit *audit.Bo, Quyen *rbac.Module, Cfg, Now, SinhSID, SinhHex32, Logger}`. `New` tự gọi `iamdb.New(d.Pool)`. Phụ thuộc `rbac` khai bằng interface nhỏ ở phía dùng (`quyen interface{ QuyenCuaRole(ctx, role string) ([]string, error) }`).
+- `handler.go` chỉ làm HTTP: đọc cookie, gọi service, ghi cookie và envelope. Lỗi đi qua `httpx.Fail` với sentinel + `UserMessager` mang chuỗi đã chụp.
+- `service.go`: `LamMoi(ctx, cookie)`, `DangXuat(ctx, user)`; chạy dưới `context.WithoutCancel` (A37). Mỗi lần phát phiên log info `auth.phat_phien` với `sid`, `userId`, `correlationId` (A47); không log token, cookie hay thân.
+- `store.go`: `UserTheoID` (§4.4).
+- `cmd/api/wire_iam.go`: `mountIAM(r, d, g)` dựng `audit.New`, `rbac.New`, `auth.New` rồi `Mount`; gọi từ `buildMux` sau `mountSearch`.
+- `.env.example`: thêm `SEED_USER_PASSWORD=` (cho X), bỏ `SMOKE_USER_*` cùng lúc xoá test cũ.
+
+### 11.4 Proxy và `routes.yaml`
+
+- `internal/proxy` (A46): `Reload`/`parseRules` từ chối rule `mode: shadow` có method khác GET, kèm test. Chốt runtime ở `proxy.go:334` giữ nguyên.
+- PR lát **không** thêm rule auth nào: mọi route auth vẫn rơi vào `*` ⇒ nest.
+- PR cắt thêm đúng một dòng, đứng trước `*`:
+
+```yaml
+- match: "POST /api/v1/auth/refresh"
+  mode: go
+```
+
+OPTIONS của path này vẫn đi Nest (ID-004); HEAD/GET đi Nest (404 ở cả hai).
+
+### 11.5 Kiểm chứng của lát 2a
+
+**Golden sống** (V1), id tiền tố `auth-`:
+
+| Route | Mục |
+|---|---|
+| refresh | không cookie; `refreshToken=`; `refreshToken=""`; cookie trùng tên mà cái đầu rỗng; tên `RefreshToken`; cookie rác (500); `refreshToken=j:{}` (500); thân `{`, `null`, `"abc"`, `{"a":1} x` (400, không `X-Correlation-ID`); thân 110 kB (500); `charset=latin1` (500); gzip hỏng (500); gzip hợp lệ, BOM, `text/plain` (đều 401 `Không có refresh token`) |
+| logout | không token; Bearer rác; thân `{` không token (400); Bearer rác + thân `{` (400); `auth: golden` + thiếu CSRF, cookie khác header, chỉ header, cặp `%61%62%63` (403) |
+| chung | `POST /api/v1/khong-ton-tai` thân `{` (400) và `{}` (404); `DELETE /api/v1/auth/logout` (404) |
+
+**Golden offline** (V2), id tiền tố `auth-off-`:
+
+| Route | Mục |
+|---|---|
+| refresh | ok (khác giây); ok cùng giây (trùng byte); dùng lại (401 + thu hồi); sau logout (401 `missing_session`, blocklist ghi đè 900); user bị xoá; HS512 `tokenType=access` (401); thiếu `sid` (ID-028, `lechCoChuY`); đuổi phiên (zset 6 sid); `perms:USER` vắng (dựng lại; vết bỏ `MULTI`/`EXEC`); role SELLER và ADMIN (thứ tự 34 và 62 quyền); 429; phiên JSON hỏng, phiên là `5`, `createdAt` là chuỗi (A38); `refresh_token` hex chữ hoa (khớp như Nest) |
+| logout | ok (blocklist 900); token cũ 600 s (TTL 300); phiên ma (401 `Token / Phiên…`); lần hai (401); 429; token không `exp` (201, không ghi blocklist); cặp CSRF tự sinh `x` (201); cookie `j:"x"` (ID-027, `lechCoChuY`) |
+| production | refresh ok và logout ok với `NODE_ENV=production` ở app offline và `cfg.Env = production` ở Go: khoá vị trí `Secure` trong `Set-Cookie` (chưa từng probe sống, KS2 M1 §13) |
+
+**authdiff** (V3), biến thể tối thiểu; mỗi biến thể ≥ 5 cặp, mỗi route ≥ 100 cặp:
+
+| Route | Biến thể |
+|---|---|
+| refresh | ok khác giây; ok cùng giây; không cookie; cookie rỗng; cookie rác; access làm cookie (500); hết hạn (500); `tokenType` sai (401); dùng lại; sau logout; user bị xoá; đuổi phiên; `perms` vắng; SELLER; ADMIN; thân `{`; thân 110 kB; gzip hợp lệ; 429 |
+| logout | ok; token cũ; không token; Bearer rác; refresh token làm Bearer; lần hai; phiên ma; thiếu CSRF; cookie khác header; chỉ header; `%61%62%63`; hai header `X-XSRF-TOKEN`; cặp tự sinh; thân `{`; 429; token không `exp` |
+
+Bước login trong mọi kịch bản 2a chạy trên app Nest offline ở cả hai lượt (A44).
+
+**Ma trận X** (V4): X1, X3, X4, X6, X7, xanh 3 lần liên tiếp trên đầu nhánh, dán output vào PR lát.
+
+### 11.6 Thứ tự cắt, quan sát, rollback (A15, A47)
+
+1. **PR cắt refresh:** dòng `routes.yaml` + dòng `docs/cutover-log.md` (với route POST, cột `match` ghi số cặp authdiff, cột `diff` ghi diff authdiff, ghi chú ghi "X1,X3,X4,X6,X7 ×3"); bảng authdiff và output X chạy trên đầu master; `kill -HUP` proxy sau merge.
+2. **Quan sát sau cắt** (24 giờ trên dev): log `auth.phat_phien` của Go; `test/shadow/kiemphien` (mới, `package main`, **chỉ đọc**, Redis dev DB 0): `SCAN` `session:*` (JSON 5 key đúng thứ tự, ba mốc số nguyên ms), `refresh_token:*` (64 hex thường), `user_sessions:*` (score ≥ 10^12); exit 1 khi có vi phạm. Chạy ngay sau cắt và trước PR cắt kế.
+3. **PR cắt logout:** cùng quy trình, sau khi refresh đã chạy ổn.
+4. **Rollback:** revert đúng dòng `routes.yaml` + `kill -HUP`. State **không** hoàn tác: phiên Go tạo sống 7 ngày, blocklist ≤ 15 phút, audit vĩnh viễn, cookie trình duyệt 7 ngày. Vì state tương thích byte (§4), Nest đọc tiếp được. Thuộc tính cookie sai (`Path`, `SameSite`) sẽ để lại cookie trùng tên 7 ngày, nên golden khoá thuộc tính đúng y trước khi cắt (KS2 M5 §4.3). Nếu Go từng ghi state hỏng: lấy danh sách `sid` từ log, thu hồi bằng lệnh `kiemphien -thu-hoi` (đúng chuỗi lệnh `revokeSession`); lệnh này ghi Redis dev nên chỉ chạy khi chủ dự án duyệt lúc sự cố (§0 luật 2).
+
+### 11.7 Trình tự task gợi ý và DoD
+
+Thứ tự gợi ý cho plan 2a (2a.0 là plan và PR riêng):
+1. N1, N2 (config, đồng hồ, bộ sinh).
+2. N3 cookie + corpus.
+3. N4 `jsbody` + corpus V8 + mount; golden sống body-parser.
+4. N5 phần ký/verify + corpus `jsonwebtoken`; `testauth.MintRefresh`.
+5. N5 phần phiên + test vết, bất biến, race (a)–(d).
+6. N5 CSRF + corpus; N6, N7; router test CSRF (§3.4).
+7. N8 audit; N9, N10 `rbac` + fixture RBAC (A50).
+8. N11 + module `iam/auth` (refresh, logout) + `wire_iam.go`.
+9. App offline `p-auth-offline.mjs` (`--chup`, `--kiem`, `--phuc-vu`, `--dua`) + `auth-seed.sql` + harness golden mới + golden offline + replay CI.
+10. authdiff (thư viện + test `cmd/api`).
+11. Ma trận X (thay test cũ), `kiemphien`.
+12. Proxy `Reload`; dòng NB/ID (§9) cho 2a; spec gốc (§16); memory tiến độ.
+
+**DoD PR lát 2a:**
+1. CI xanh 3 job; golden sống và offline của refresh, logout xanh; corpus §10.1 (phần 2a) xanh.
+2. Mọi luật `test/arch` xanh với module và cạnh mới; router test CSRF xanh.
+3. authdiff trên đầu nhánh: refresh và logout mỗi route ≥ 100 cặp, mỗi biến thể ≥ 5, 0 diff; bảng dán vào PR.
+4. X1, X3, X4, X6, X7 xanh 3 lần liên tiếp; output dán vào PR.
+5. Dòng NB-031…NB-038, NB-047, NB-048, NB-051 và ID-023, ID-026…ID-030 cùng các mở rộng ID-001, ID-005, ID-006, ID-008 đã thêm, mỗi dòng có test khoá.
+6. `kiemphien` chạy sạch trên dev trước khi mở PR.
+7. Không file nào trong PR chứa secret, token, cookie hay hash thật (quét như KS2).
+
+**DoD mỗi PR cắt** (refresh, rồi logout): cổng §10.6 chạy lại trên đầu master; dòng `cutover-log`; `kiemphien` sạch sau cắt.
+
+## 12. Lát 2b: login và register (phạm vi và DoD)
+
+Addendum chi tiết viết trước plan 2b, theo §0. Phần dưới đây đã chốt.
+
+**Route và thứ tự cắt:** `POST /auth/login` → `POST /auth/register` (A15).
+
+**Nền mới:**
+- `platform/ratelimit`: bucket `login` (§6.3); `guard.PublicRLTB(max, window, tên)`.
+- `platform/jsquery`: schema thân request trên `jsbody.Value` (A49), check `IsNotEmpty`, `IsString`, `IsEmail` (port validator 13.15.35), `Matches` mật khẩu viết tay; lỗi 500 riêng cho email chứa surrogate lẻ; corpus `p-auth-dto.mjs`.
+- `iam/auth`: bcrypt và dummy (§6.1); `login_attempts` (§6.2); config `BCRYPT_ROUNDS` (Joi 10–14, mặc định 12); sqlc `UserTheoEmail`, `TaoUser` (`created_at = updated_at = clock` ms, `role 'USER'`, `status 1`, `deleted 0` gửi tường minh như Prisma).
+- `platform/audit`: `maskPiiDeep` + corpus `p-pii.mjs`.
+
+**Register** (`auth.service.ts:48-72`; A48):
+1. `BEGIN` (READ COMMITTED, như interactive tx của Prisma); `UserTheoEmail` (phân biệt hoa thường); có ⇒ `ROLLBACK`, 409 `Email đã tồn tại` (chưa hash).
+2. Cắt mật khẩu 72 byte, bcrypt cost `BCRYPT_ROUNDS`, tiền tố `$2b$` (giữ kết nối trong lúc hash, như Nest).
+3. `INSERT … RETURNING id, role`.
+4. Phát token **trong** transaction (vết Redis như login, §4.3), trước `COMMIT` (port NB-045).
+5. `COMMIT`; lỗi ⇒ 500 (phiên Redis mồ côi như Nest).
+6. Audit `user.registered {email: maskPiiDeep}` **sau** `COMMIT` (ID-031).
+7. 201 + hai cookie.
+
+`name` chứa surrogate lẻ: ghi DB bằng `Value.ChuoiUTF8()` (U+FFFD như Node); addendum 2b xác nhận bằng app offline (§14).
+
+**Kiểm chứng:**
+- Golden sống: ma trận DTO `msg[0]` của login và register (KS2 M1 §3, cập nhật golden SP0 `validation-*` theo cùng nguồn), body-parser, 409 với email đã có (`user_049900`), `name` thiếu. Urlencoded: không chụp sống ca 201 (tạo phiên); ca `email[]=a` chụp sống (Nest `Email không hợp lệ`) nằm trong `lechCoChuY` với kỳ vọng Go `Email không được để trống` (ID-023).
+- Golden offline: login ok (USER, SELLER, ADMIN), sai mật khẩu, user không tồn tại (`entity_id` = email lạ), email khác hoa, khoá email (lần 6), khoá IP (lần 21), 429 RateLimit lần 6 trước TokenBucket, header `X-RateLimit-*` ở 201/400/401/500, surrogate lẻ (500), urlencoded (ID-023); register 201, mật khẩu > 72 byte, 409, `name` biên, đua P2002 (500, bằng hai transaction có điều phối), `COMMIT` lỗi (trigger tạm trên DB test).
+- authdiff: login ≥ 100 cặp, register ≥ 100 cặp (cả hai bên trên DB test; phía G gọi Go cho mọi route đã cắt).
+- X1–X8 đủ, 3 lần liên tiếp. **DoD SP2 mục 1 đóng ở đây.**
+
+**DoD 2b:** như §11.7 với route 2b; dòng NB-032 (phần login/register), NB-036 (phần login), NB-039…NB-046, ID-031 và các mở rộng ID-005 cho `login_attempts`, `tb:login`, audit.
+
+## 13. Lát 2c: RBAC/policies và anonymize (phạm vi và DoD)
+
+Addendum chi tiết viết trước plan 2c, theo §0.
+
+**Route:** `POST /auth/:userId/anonymize` (route đầu tiên chạy Policies đầu-cuối ở Go).
+
+**Nền mới:**
+- `platform/authz`: `Permission` + 62 hằng, test đối chiếu snapshot sinh từ `packages/shared-types` (D14); `Checker`; message §8.2.
+- `iam/rbac.CoQuyen` (§8.2); role khuyết/lạ (§8.3, ID-025).
+- `guard.Perm(p)` trong `ProtectedCSRF`.
+- Test hợp đồng route↔guard với metadata Nest + fixture thứ tự `APP_GUARD` (A26); sửa ADR-001 phần guard cục bộ (§16).
+- `iam/auth`: anonymize (§8.4) trong transaction (ID-024); sqlc `auth_anonymize.sql`.
+
+**Kiểm chứng:**
+- Golden sống: anonymize không token, token rác (401, đã có bằng chứng sống); `auth: golden` (USER) thiếu CSRF (403 CSRF, không chạm `perms`); `auth: golden` (USER) có CSRF (403 `Permission denied: USER lacks 'user:anonymize'`; tác dụng phụ: `ZADD` và Nest dựng lại `perms:USER`, chấp nhận theo §10.7).
+- Golden offline (ADMIN thử `sp2-admin`, nạn nhân `sp2-anon-NN`): 201; 201 lặp lại (idempotent, không ghi); 404; `userId` không phải uuid (500); thân vắng (500); thân urlencoded (500, ID-023); `reason` vắng/`null`/object; `userId` viết hoa (scrub, không huỷ phiên); INSERT audit lỗi (trigger tạm: Nest scrub + phiên sống, Go rollback; ID-024, `lechCoChuY`); SELLER (403); role khuyết (ID-025).
+- authdiff anonymize ≥ 100 cặp; dump DB `iam.users` (dòng nạn nhân, trừ `updated_at` so trong khoảng) + `audit_logs` + Redis.
+- X1–X8 chạy lại làm hồi quy.
+
+**DoD 2c:** như §11.7 với route anonymize; dòng NB-049, NB-050, NB-052…NB-055, ID-024, ID-025; NB-047, NB-048 đã có từ 2a (dữ liệu RBAC). **DoD SP2 xong** khi 5 route ở mode `go`.
+
+## 14. Chưa xác minh, rủi ro, và lát xử lý
+
+| Điều chưa biết / rủi ro | Lát | Cách xử lý |
+|---|---|---|
+| `net/http` có phân biệt "không có thân" với `Content-Length: 0` không (Nest: `Undefined` và `{}`; chỉ lộ ở anonymize: 500 và 201) | 2a (đo), 2c (dùng) | plan 2a đo; không phân biệt được thì đăng ký thêm vào ID-023 trước 2c |
+| JSON lồng rất sâu tới login/register: `stripProtoKeys` và class-transformer của Nest đệ quy, có thể `RangeError` ⇒ 500 | 2b | corpus `p-auth-dto.mjs` có ca 1 000 và 50 000 tầng; Go làm theo corpus |
+| `name` chứa surrogate lẻ khi register thành công: Prisma/pg ghi gì (KS2 R15) | 2b | app offline + dump DB; Go ghi `ChuoiUTF8()` |
+| Template V8 đổi khi Nest nâng Node | khi nâng | sinh lại corpus §10.1 (`p-jsbody.mjs`), như S37 |
+| `Secure` của cookie ở production chưa probe sống | 2a | golden offline `NODE_ENV=production` (§11.5) |
+| Khoá email/IP, `User không tồn tại`, register 201, anonymize 201 chưa probe sống | 2a–2c | golden offline + authdiff (QĐ2) |
+| Race NB-031 khi hai backend cùng sống: cùng trình tự lệnh nên cùng tập kết quả; độ trễ Go khác Node làm phân bố nhánh (a)–(d) khác | 2a | chấp nhận (cùng lớp kết quả); test X chạy tuần tự, không song song |
+| Test xoay vòng chập chờn vì token tất định theo giây (KS2 R8) | 2a | mọi lượt phát cách ≥ 1,1 s; X4 thử lại tới khi cùng giây |
+| Thứ tự `perms` phụ thuộc listpack (≤ 128 phần tử, ≤ 64 byte): CI `redis:7` mặc định cùng cấu hình | 2a | integration kiểm `OBJECT ENCODING` = listpack, đỏ nếu khác |
+| Nest dựng lại `perms` không nguyên tử làm Go thấy key rỗng | 2a | Go dựng lại (đúng, thêm SQL); không phải lỗi hợp đồng |
+| `X-Correlation-ID` gửi hai dòng: Node nối `", "`, Go (SP0) lấy dòng đầu; ảnh hưởng `audit_logs.correlation_id` | 2a | đo trong corpus header; lệch thì đăng ký mở rộng một ID có sẵn hay ID mới (luật dừng 3) |
+| Redis sập ở route auth: độ trễ Nest (ioredis thử lại) khác Go | 2a | mở rộng ID-008, không probe sống |
+| bcrypt ở Go không bị giới hạn bởi threadpool 4 luồng như Node: dưới tải, nhiều phép so chạy song song hơn | 2b | không đổi hợp đồng; theo dõi CPU khi load test |
+| Bảng route→guard là ảnh chụp `dist` 2026-10-03 | 2c | bước sinh JSON chạy lại mỗi khi Nest đổi guard hay permission |
+| Cookie sai thuộc tính dính 7 ngày sau rollback (KS2 R5) | 2a | golden khoá thuộc tính đúng y trước PR cắt |
+| Redis DB 15 dùng chung giữa các lượt chạy song song của nhiều tác tử | 2a | khoá tiến trình (file lock) quanh mỗi lượt golden/authdiff; một lượt một lúc |
+| CORS/OPTIONS cho path auth khi tắt Nest (ID-004) | trước tắt Nest | ngoài SP2 |
+| Metric HTTP của Go (`obs` đứng trước `jsbody`) đếm cả lỗi body-parser, `HttpMetrics` của Nest thì không (nó chạy sau body-parser) | 2a | chỉ là metric, không phải hợp đồng HTTP; ghi chú cạnh ID-022 khi thêm dòng |
+
+## 15. Việc trước lần deploy thật đầu tiên (QĐ1)
+
+1. Xoay **cả hai** `JWT_SECRET` và `JWT_REFRESH_SECRET` thành giá trị ngẫu nhiên ≥ 32 byte, đặt **cùng giá trị** ở Nest và Go trong cùng một lần deploy. Mọi phiên đang có phải đăng nhập lại.
+2. Kiểm Go từ chối secret < 32 byte khi `NODE_ENV=production` (làm ở 2a, A31) bằng một lần boot thử.
+3. Xoay `SHADOW_MIRROR_SECRET` (cùng danh sách từ SP1 §7.6).
+4. Gỡ secret và mật khẩu dev khỏi tài liệu ở lần sửa kế tiếp của từng file, không viết lại lịch sử git: `docs/adr/001-thu-tu-middleware-chain.md`, `docs/adr/001-env-fixes.patch`, `docs/superpowers/plans/2026-09-12-sp0-nen-tang.md`, `test/golden/requests.yaml` và `test/golden/responses/authn-401-session-revoked.json` (cả hai gỡ ở 2a.0, §11.1). Đổi mật khẩu seed dev chỉ khi repo có thể công khai (KS2 Q2).
+5. `NODE_ENV=production` ở cả hai backend; kiểm `Set-Cookie` có `Secure` đúng vị trí (golden production của §11.5).
+6. Kiểm ingress ghi XFF và proxy trong suốt (S8), để key `rate_limit`, `login_attempts:ip`, `tb:login` và `audit_logs.ip_address` trùng giữa hai backend.
+
+## 16. Sửa tài liệu khác (làm ở PR 2a.0 hay 2a, không ở commit spec này)
+
+- **Spec gốc §9, dòng SP2:** phạm vi bỏ "ownership strategy, require-recent-auth" (sang dòng SP3, QĐ6); DoD thêm cổng QĐ7 và trỏ về spec này.
+- **Spec gốc §5.3:** claim theo thứ tự `sub, role, sid, tokenType, iat, exp` (refresh không `role`); cookie đúng thuộc tính §5.2; CSRF so sau cookie-parser (§7.3).
+- **Spec gốc §4.3 và §5.4:** dòng `cookieParser()` → `httpx.DocCookie`; dòng `ValidationPipe` → `platform/jsbody` + `platform/jsquery` (không `DecodeStrict` cho thân auth, KS2 M4 §6.1).
+- **Spec gốc §6.6:** bước (2) "≥ 200 request shadow" chỉ cho GET; route POST dùng cổng QĐ7.
+- **ADR-004:** §3.4 của spec này.
+- **ADR-001, mục Hệ quả:** guard cục bộ (`@UseGuards`) chạy **sau** cả 5 guard toàn cục, nên `JwtAuthGuard` chạy hai lượt ở logout và anonymize (AZ-C1); lỗi CSRF luôn thắng lỗi quyền.
+
+## 17. Điểm chủ dự án nên xem kỹ
+
+1. **A25:** phần **đọc** `perms` (kể cả dựng lại cache khi key vắng) vào lát 2a, sớm hơn chữ "2c = RBAC" của QĐ6, vì `refresh` trả `permissions` và key `perms:*` thường hết TTL trên dev. Phần **kiểm quyền** vẫn ở 2c.
+2. **§10.6:** cổng QĐ7 của hai route 2a dùng **tập con** X1, X3, X4, X6, X7, vì X2, X5, X8 cần login ở Go (2b). Đủ X1–X8 từ 2b.
+3. **X7** là lần duy nhất test ghi thẳng Redis dev: `DEL perms:USER` (§10.5).
+4. **Mã sai khác do controller thêm** (ngoài QĐ3, QĐ4): ID-026 (`br`, `utf-16*`… ⇒ 500), ID-027 (`j:` của cookie-parser), ID-028 (claim thiếu/sai kiểu), ID-029 (`MULTI`), ID-030 (`ORDER BY rp.id`), ID-031 (audit register sau `COMMIT`).
+5. **A21:** `role` khuyết hay lạ ⇒ **500** (không phải 403), để chỉ ca "khuyết" khác Nest.
+6. **A19:** 2a.0 là PR riêng, sửa hành vi của hai route đã cắt (khớp lại Nest, không cần ID).
+7. **A44:** authdiff dùng đồng hồ ảo và bộ sinh cố định ở cả hai phía, nên so **trùng byte** thay cho chuẩn hoá theo thời gian thật; hành vi theo thời gian thật được kiểm ở ma trận X.
