@@ -107,6 +107,18 @@
 #     đó (capture_tb_het; luật ở kiem_tb_het). Route search: trước hết chạy
 #     probe body ES của path và POST body đó lên ES (CHỈ ĐỌC); ES khác 2xx thì
 #     dừng (exit 2) trước khi gửi request nào tới Nest (S48).
+#
+# Mục `probe: authn-blocklist` (SP2 lát 2a.0, spec SP2 §11.1): 401 của
+# JwtAuthGuard ở hai trạng thái phiên mà Nest sống không cho dựng theo ý muốn —
+# `auth: golden-blocklist` (phiên còn + blocklist:sid:<sid>) và `auth:
+# golden-phien-rong` (session:<sid> = ""). Response chụp từ app Nest tối giản
+# scripts/probe/p-authn-blocklist.mjs (JwtAuthGuard THẬT của dist, Redis giả),
+# không login, không gọi Nest sống; route: GET /api/v1/products/{idOrSlug}
+# (MAU_PATH_AUTHN). Như mục probe search: chụp SAU mọi mục khác, sau MỘT lần
+# `--kiem` (độ trung thực so với golden sống của guard), golden ghi thêm
+# "nguon": "probe:p-authn-blocklist". LENH_AUTHN thay lệnh chạy probe
+# (test/integration/capture_golden_authn_test.go dùng bản giả).
+#
 # Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
 # REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi
 # http://localhost:9200). LENH_ES_BODY, LENH_OFFLINE thay lệnh chạy hai probe
@@ -193,10 +205,12 @@ CHO_CURSOR = '{cursor}'
 MAU_CURSOR = re.compile(r'^[A-Za-z0-9_-]+$')
 
 # Mục search (spec SP1 §13.2). Cùng giá trị với ESVCR/ESChet,
-# ProbeSearchOffline và KhoaRedisDuocKhai của test/golden/golden.go
-# (TestHangSearch_KhopCaptureGoldenSh so văn bản ba dòng này).
+# ProbeSearchOffline (cộng ProbeAuthnBlocklist của authnprobe.go, SP2 §11.1) và
+# KhoaRedisDuocKhai của test/golden/golden.go (TestHangSearch_KhopCaptureGoldenSh
+# so văn bản ba dòng này).
 ES_HOP_LE = ('vcr', 'chet')
-PROBE_HOP_LE = ('search-offline',)
+PROBE_HOP_LE = ('search-offline', 'authn-blocklist')
+PROBE_SEARCH, PROBE_AUTHN = PROBE_HOP_LE
 KHOA_V1 = 'search:popular:v1:top20'
 ES_DIR = golden_dir / 'es'
 # Route đọc key popular v1 (S33): suggest và popular. So đúng chữ, như router
@@ -208,6 +222,7 @@ MAU_PATH_TIM_KIEM = re.compile(r'^/api/v1/search/?(\?.*)?$')
 ES_URL = os.environ.get('ES_URL') or os.environ.get('ELASTICSEARCH_NODE') or 'http://localhost:9200'
 LENH_ES_BODY = shlex.split(os.environ.get('LENH_ES_BODY') or 'node scripts/probe/p-search-es-body.mjs')
 LENH_OFFLINE = shlex.split(os.environ.get('LENH_OFFLINE') or 'node scripts/probe/p-search-offline.mjs')
+LENH_AUTHN = shlex.split(os.environ.get('LENH_AUTHN') or 'node scripts/probe/p-authn-blocklist.mjs')
 CHO_CACHE_NEST_TOI_DA = float(os.environ.get('CHO_CACHE_NEST_TOI_DA') or '310')
 
 # Header đổi theo từng request, HOẶC là chi tiết tầng transport không do
@@ -329,7 +344,15 @@ def bien_env(*ten):
 # Mục `auth` (spec SP1 §11.6). Cùng hai giá trị với AuthGolden/AuthGoldenThua
 # của test/golden/golden.go, và cùng luật với kiemAuth ở đó (make test đã kiểm
 # requests.yaml; kiểm lại ở đây để một lượt chụp không bao giờ gửi sai header).
+# AUTH_HOP_LE: phiên THẬT (login một lần mỗi lượt). AUTH_PROBE: trạng thái phiên
+# mà probe authn-blocklist dựng trong Redis giả — không login, chỉ đi cùng probe
+# đó (AuthGoldenBlocklist/AuthGoldenPhienRong của test/golden/authnprobe.go).
+# MAU_PATH_AUTHN: route của mục probe authn-blocklist, cùng biểu thức với
+# mauPathAuthnBlocklist (TestHangSearch_KhopCaptureGoldenSh so văn bản các dòng
+# này).
 AUTH_HOP_LE = ('golden', 'golden-thua')
+AUTH_PROBE = ('golden-blocklist', 'golden-phien-rong')
+MAU_PATH_AUTHN = re.compile(r'^/api/v1/products/[^/?#]+$')
 GOLDEN_USER_EMAIL_MAC_DINH = 'user_049900@flashsale.com'
 
 # Một JWT ba phần, ở BẤT KỲ đâu trong mục — cùng biểu thức với mauJWT của
@@ -377,9 +400,12 @@ def kiem_truong_search(r):
     if probe and probe not in PROBE_HOP_LE:
         loi(f"{r['id']}: probe {probe!r} không hợp lệ (muốn một trong {PROBE_HOP_LE})")
         sys.exit(2)
-    if es == 'chet' and not probe:
-        loi(f"{r['id']}: es 'chet' chỉ đi cùng probe — không làm sập ES dùng chung để chụp Nest sống")
+    if es == 'chet' and probe != PROBE_SEARCH:
+        loi(f"{r['id']}: es 'chet' chỉ đi cùng probe {PROBE_SEARCH!r} — không làm sập ES dùng chung để chụp Nest sống")
         sys.exit(2)
+    if probe == PROBE_AUTHN:
+        kiem_probe_authn(r)
+        return
     if es and r.get('special'):
         loi(f"{r['id']}: es {es!r} không được kèm special")
         sys.exit(2)
@@ -402,6 +428,25 @@ def kiem_truong_search(r):
             if not isinstance(v, str):
                 loi(f"{r['id']}: redis: giá trị của {k!r} phải là chuỗi (nguyên văn giá trị Redis)")
                 sys.exit(2)
+
+
+def kiem_probe_authn(r):
+    """Luật của mục `probe: authn-blocklist` (spec SP2 §11.1) — cùng luật với
+    kiemProbeAuthn của test/golden/authnprobe.go: auth là một trạng thái phiên
+    của AUTH_PROBE; GET đúng route MAU_PATH_AUTHN; không special, etagFrom,
+    cursorFrom, es, redis, fixture, headers, body."""
+    if r.get('auth') not in AUTH_PROBE:
+        loi(f"{r['id']}: probe {PROBE_AUTHN!r}: cần auth {AUTH_PROBE[0]!r} hoặc {AUTH_PROBE[1]!r} "
+            f"(trạng thái phiên probe dựng), có {r.get('auth')!r}")
+        sys.exit(2)
+    if r.get('method') != 'GET' or not MAU_PATH_AUTHN.match(r['path']):
+        loi(f"{r['id']}: probe {PROBE_AUTHN!r} chỉ chụp được GET /api/v1/products/{{idOrSlug}} "
+            f"(có {r.get('method')} {r['path']!r})")
+        sys.exit(2)
+    for ten in ('special', 'etagFrom', 'cursorFrom', 'es', 'redis', 'fixture', 'headers', 'body'):
+        if r.get(ten):
+            loi(f"{r['id']}: probe {PROBE_AUTHN!r}: không được kèm {ten}")
+            sys.exit(2)
 
 
 def xff_cua(r):
@@ -456,8 +501,11 @@ def kiem_muc(r):
             loi(f"{r['id']}: header Authorization có dạng token thật — dùng `auth: golden`")
             sys.exit(2)
         return
-    if auth not in AUTH_HOP_LE:
-        loi(f"{r['id']}: auth {auth!r} không hợp lệ (muốn một trong {AUTH_HOP_LE})")
+    if auth not in AUTH_HOP_LE + AUTH_PROBE:
+        loi(f"{r['id']}: auth {auth!r} không hợp lệ (muốn một trong {AUTH_HOP_LE + AUTH_PROBE})")
+        sys.exit(2)
+    if auth in AUTH_PROBE and r.get('probe') != PROBE_AUTHN:
+        loi(f"{r['id']}: auth {auth!r} chỉ đi cùng probe {PROBE_AUTHN!r} — trạng thái phiên đó không dựng được trên Nest sống")
         sys.exit(2)
     if r.get('special'):
         loi(f"{r['id']}: mục có auth không được kèm special")
@@ -982,6 +1030,35 @@ def chup_probe(r):
     write_record(r['id'], r, out['status'], out['headers'], out['body'], vcr=vcr, nguon='probe:p-' + r['probe'])
 
 
+def kiem_authn():
+    """Độ trung thực của app Nest tối giản của probe authn-blocklist, MỘT lần
+    trước mục probe authn đầu tiên: --kiem so các ca guard mà golden sống đã
+    chụp (không token, token hỏng, phiên vắng) trong GOLDEN_DIR."""
+    lenh = [*LENH_AUTHN, '--kiem']
+    kq = subprocess.run(lenh, capture_output=True, text=True, env={**os.environ, 'GOLDEN_DIR': str(golden_dir)})
+    print(kq.stdout, end='')
+    if kq.returncode != 0:
+        loi(f'{shlex.join(lenh)} exit {kq.returncode}: app Nest tối giản chưa trung thực — KHÔNG ghi golden '
+            f'probe {PROBE_AUTHN} nào. {kq.stderr.strip()}')
+        sys.exit(1)
+
+
+def chup_probe_authn(r):
+    """Mục `probe: authn-blocklist`: response từ app Nest tối giản với trạng thái
+    phiên `auth` dựng trong Redis giả; không login, không gọi Nest sống. Probe
+    tự ký token (secret của riêng nó) — không token nào đi qua script này."""
+    with tempfile.TemporaryDirectory(prefix='capture-golden-') as tam:
+        f = Path(tam) / 'chup.json'
+        f.write_text(json.dumps({'muc': r}, ensure_ascii=False), encoding='utf-8')
+        kq = subprocess.run([*LENH_AUTHN, '--chup', str(f)], capture_output=True, text=True)
+    if kq.returncode != 0:
+        loi(f"{r['id']}: {shlex.join(LENH_AUTHN)} --chup exit {kq.returncode}: {kq.stderr.strip()}")
+        sys.exit(1)
+    out = dong_json_cuoi(kq.stdout)
+    print(f"{r['id']}: lệnh Redis của guard {out.get('vetRedis')}")
+    write_record(r['id'], r, out['status'], out['headers'], out['body'], nguon='probe:p-' + r['probe'])
+
+
 def dang_nhap(email, mat_khau):
     """POST /auth/login ĐÚNG MỘT lần, không thử lại (sai 5 lần là khoá email 15
     phút; 429 thì đợi rồi chạy lại cả script). Trả phiên {email, token, cookie,
@@ -1148,7 +1225,9 @@ for r in reqs:
         loi(f"{r['id']}: special case không rõ: {r['special']!r}")
         sys.exit(2)
 kiem_thu_tu(reqs)
-can_token = any(r.get('auth') for r in reqs)
+# Chỉ phiên THẬT (AUTH_HOP_LE) cần login; trạng thái phiên của probe
+# authn-blocklist (AUTH_PROBE) do probe tự dựng.
+can_token = any(r.get('auth') in AUTH_HOP_LE for r in reqs)
 if can_token:
     golden_email = os.environ.get('GOLDEN_USER_EMAIL') or GOLDEN_USER_EMAIL_MAC_DINH
     golden_mat_khau = bien_env('SEED_USER_PASSWORD', 'SMOKE_USER_PASSWORD')
@@ -1171,12 +1250,19 @@ try:
         phien_golden = dang_nhap(golden_email, golden_mat_khau)
         print(f'đã login {golden_email} cho các mục `auth` của lượt này')
 
-    # Mục probe (spec SP1 §13.2) chụp SAU mọi mục khác: `--kiem` so app offline
-    # với golden sống của cùng route, kể cả golden vừa chụp trong lượt này.
+    # Mục probe (spec SP1 §13.2; SP2 §11.1) chụp SAU mọi mục khác: `--kiem` của
+    # từng probe (MỘT lần, trước mục đầu tiên của probe đó) so app offline với
+    # golden sống, kể cả golden vừa chụp trong lượt này.
     muc_probe = [r for r in reqs if r.get('probe')]
+    da_kiem = set()
     for r in [x for x in reqs if not x.get('probe')] + muc_probe:
-        if muc_probe and r is muc_probe[0]:
-            kiem_offline(sorted({route_probe(x['path']) for x in muc_probe}))
+        probe = r.get('probe')
+        if probe and probe not in da_kiem:
+            da_kiem.add(probe)
+            if probe == PROBE_SEARCH:
+                kiem_offline(sorted({route_probe(x['path']) for x in muc_probe if x.get('probe') == PROBE_SEARCH}))
+            else:
+                kiem_authn()
         # Nhịp nhẹ giữa các request — /auth/login bị throttle 2 tầng (xem
         # guard_against_rate_limit). Một lượt ĐẦY ĐỦ gọi /auth/login 5 lần (3
         # mục validation-*, 1 special, 1 login của các mục `auth`) = đúng
@@ -1190,7 +1276,9 @@ try:
         special = r.get('special')
         if special:
             SPECIAL_CASES[special](r)
-        elif r.get('probe'):
+        elif probe == PROBE_AUTHN:
+            chup_probe_authn(r)
+        elif probe:
             chup_probe(r)
         elif r.get('es') == 'vcr' or MAU_PATH_V1.match(r['path']):
             chup_search_song(r)

@@ -286,6 +286,8 @@ func TestKiemNguon(t *testing.T) {
 		{"probe, đúng nguon", ProbeSearchOffline, "probe:p-search-offline", false},
 		{"probe, thiếu nguon", ProbeSearchOffline, "", true},
 		{"probe, nguon của probe khác", ProbeSearchOffline, "probe:p-health-down", true},
+		{"probe authn, đúng nguon", ProbeAuthnBlocklist, "probe:p-authn-blocklist", false},
+		{"probe authn, nguon của probe search", ProbeAuthnBlocklist, "probe:p-search-offline", true},
 		{"Nest sống mà ghi nguon", "", "probe:p-search-offline", true},
 	} {
 		rec := Record{Request: Request{ID: "g", Probe: tc.probe}, Nguon: tc.nguon}
@@ -295,9 +297,10 @@ func TestKiemNguon(t *testing.T) {
 	}
 }
 
-// Hằng của trường search (spec SP1 §13.2) có hai bản: ở đây và ở
-// scripts/capture-golden.sh (kiem_truong_search, KHOA_V1). Test so đúng văn bản
-// ba dòng của script, để sửa một bên mà quên bên kia là đỏ.
+// Hằng của trường search (spec SP1 §13.2) và của `auth`/probe authn-blocklist
+// (spec SP2 §11.1) có hai bản: ở đây và ở scripts/capture-golden.sh
+// (kiem_truong_search, kiem_muc, KHOA_V1). Test so đúng văn bản các dòng đó của
+// script, để sửa một bên mà quên bên kia là đỏ.
 func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
 	sh := filepath.Join(filepath.Dir(RequestsPath()), "..", "..", "scripts", "capture-golden.sh")
 	raw, err := os.ReadFile(sh)
@@ -310,7 +313,10 @@ func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
 	dong := strings.Split(string(raw), "\n")
 	for _, muon := range []string{
 		"ES_HOP_LE = ('" + ESVCR + "', '" + ESChet + "')",
-		"PROBE_HOP_LE = ('" + ProbeSearchOffline + "',)",
+		"PROBE_HOP_LE = ('" + ProbeSearchOffline + "', '" + ProbeAuthnBlocklist + "')",
+		"AUTH_HOP_LE = ('" + AuthGolden + "', '" + AuthGoldenThua + "')",
+		"AUTH_PROBE = ('" + AuthGoldenBlocklist + "', '" + AuthGoldenPhienRong + "')",
+		"MAU_PATH_AUTHN = re.compile(r'" + mauPathAuthnBlocklist.String() + "')",
 		"KHOA_V1 = '" + KhoaRedisDuocKhai[0] + "'",
 		"TB_HET = '" + SpecialTbHet + "'",
 		"MAU_PATH_TB_HET = re.compile(r'" + mauPathTbHet.String() + "')",
