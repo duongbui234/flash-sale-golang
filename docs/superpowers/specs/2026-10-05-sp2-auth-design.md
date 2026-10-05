@@ -486,7 +486,7 @@ Set-Cookie: XSRF-TOKEN=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT
 1. Nối mọi dòng header `Cookie` bằng `"; "` như Node.
 2. Đọc chuỗi theo latin1 như Node (`ChuoiHeaderNode`: byte ≥ 0x80 thành U+0080–U+00FF).
 3. Tách theo `;`. Cặp không có `=` bị bỏ. Tên = trim. **Tên đầu tiên thắng**; cookie trùng tên về sau bị bỏ.
-4. Giá trị = trim; bắt đầu bằng `"` thì bỏ ký tự đầu và cuối.
+4. Giá trị = trim; bắt đầu **và** kết thúc bằng `"` (nháy kép ở cả hai đầu, cookie@0.7.2 `index.js:138`) thì bỏ ký tự đầu và cuối.
 5. Có `%` thì `decodeURIComponent`; lỗi (escape hỏng, UTF-8 hỏng, surrogate) thì giữ thô. Giải mã giống `DecodePathParams` (`url.PathUnescape` + `utf8.ValidString`), không đổi `+` thành dấu cách.
 6. **Không** bỏ cookie có byte ngoài `validCookieValueByte` như `net/http` (lớp lệch (e) của CS-C5 biến mất).
 7. `j:<JSON>` giữ nguyên chuỗi (ID-027).
@@ -512,7 +512,7 @@ Corpus: `scripts/probe/p-cookie.mjs` chạy cookie-parser 1.4.7 thật trên dan
 | charset vắng hay `utf-8` | parse | parse |
 | charset không bắt đầu bằng `utf-`, hoặc `utf-*` mà iconv-lite không biết (`utf-xyz`) | 415 ⇒ **500** | như Nest |
 | charset `utf-16*`, `utf-32*`, `utf-7*` | iconv giải mã rồi parse | **500** (ID-026) |
-| `Content-Encoding: identity`, `gzip`, `deflate` (zlib) | giải nén | như Nest (`compress/gzip`, `compress/zlib`) |
+| `Content-Encoding: identity`, `gzip`, `deflate` (zlib) | giải nén | như Nest (gzip: code tự đọc header gzip rồi giải bằng `compress/flate`, không dùng `compress/gzip`; deflate: `compress/zlib`) |
 | `Content-Encoding: br` | giải nén | **500** (ID-026) |
 | encoding lạ (`compress`) | 415 ⇒ **500** | như Nest |
 | dữ liệu nén hỏng | lỗi không phải SyntaxError ⇒ **500** | như Nest |
@@ -707,7 +707,7 @@ Miễn CSRF (`@CsrfExempt`, đúng 5 route ở dev): `POST /auth/register`, `/au
 
 ### 7.2 Phát và xoá (2a)
 
-- `authn.PhatCSRF(w, secure, now)`: 32 byte từ bộ sinh tiêm được (mặc định `crypto/rand`), hex thường, ghi cookie `XSRF-TOKEN` (`Max-Age=604800; Path=/; Expires=…; [Secure;] SameSite=Strict`, không HttpOnly). Gọi sau `Set-Cookie` của `refreshToken` ở refresh, login, register thành công.
+- `authn.PhatCSRF(w, secure, now, sinh)`: 32 byte từ bộ sinh tiêm được `sinh` (nil ⇒ `crypto/rand`), hex thường, ghi cookie `XSRF-TOKEN` (`Max-Age=604800; Path=/; Expires=…; [Secure;] SameSite=Strict`, không HttpOnly). Gọi sau `Set-Cookie` của `refreshToken` ở refresh, login, register thành công.
 - `authn.XoaCSRF(w)`: `XSRF-TOKEN=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT`. Gọi ở logout thành công.
 - Không có route riêng để phát CSRF (`GET /auth/csrf` và biến thể đều 404 ở Nest).
 
@@ -1233,6 +1233,7 @@ Addendum chi tiết viết trước plan 2c, theo §0.
 4. Gỡ secret và mật khẩu dev khỏi tài liệu ở lần sửa kế tiếp của từng file, không viết lại lịch sử git: `docs/adr/001-thu-tu-middleware-chain.md`, `docs/adr/001-env-fixes.patch`, `docs/superpowers/plans/2026-09-12-sp0-nen-tang.md`, `test/golden/requests.yaml` và `test/golden/responses/authn-401-session-revoked.json` (cả hai gỡ ở 2a.0, §11.1). **Đã làm ở PR 2a.0 cho cả năm file** (thêm `docs/superpowers/plans/2026-09-19-sp1b1-nen-duong-dan-4-route.md` có mật khẩu seed); quét `git grep -F` theo giá trị `.env` ra 0 file. Đổi mật khẩu seed dev chỉ khi repo có thể công khai (KS2 Q2).
 5. `NODE_ENV=production` ở cả hai backend; kiểm `Set-Cookie` có `Secure` đúng vị trí (golden production của §11.5).
 6. Kiểm ingress ghi XFF và proxy trong suốt (S8), để key `rate_limit`, `login_attempts:ip`, `tb:login` và `audit_logs.ip_address` trùng giữa hai backend.
+7. `NODE_ENV`: Go chỉ so đúng chữ `production` (`cfg.Env == "production"`). `.env` lưu CRLF cho ra `"production\r"` ⇒ Go chạy như non-production (cookie không `Secure`, secret ngắn vẫn qua kiểm A31), còn Nest (Joi `valid('development', 'production', 'test')`, `env.validation.ts`) từ chối boot. Kiểm enum như Joi ở một PR riêng trước lần deploy thật.
 
 ## 16. Sửa tài liệu khác (làm ở PR 2a.0 hay 2a, không ở commit spec này)
 
@@ -1259,9 +1260,11 @@ Plan: `docs/superpowers/plans/2026-10-05-sp2a-token-refresh-logout.md` (13 task,
 
 1. **Hợp đồng soạn plan §3:** seed DB test ở `test/testdb/seed/{rbac.sql,auth-seed.sql}` (thay `test/golden/fixtures/`, §10.2(b), §11.5); race NB-031 ở `internal/iam/auth/dua_test.go` (thay `platform/authn`, §11.5); `GhiAudit` bind `user_id` dạng `text::uuid` (§4.4); mật khẩu tài khoản dev lấy từ `SEED_USER_PASSWORD`, vắng thì `SMOKE_USER_PASSWORD` (không dùng tài khoản SMOKE, §10.7).
 2. **Redis DB 15 (A27):** mọi người dùng DB 15 (golden search, golden probe authn, `testredis.DB15`, probe Node/Python) đi dưới **một khoá file** `os.TempDir()/flash-sale-golang-redis-db15.lock`; khoá Redis `golden:replay-search:khoa` bỏ. Khoá theo `TMPDIR`: hai tiến trình khác `TMPDIR` không chia khoá (máy dev và CI để trống ⇒ `/tmp`).
-3. **§4.1 Verifier:** "Verifier SP0, giữ" thêm một điều: `exp`/`nbf` có mặt mà không phải số JSON ⇒ 401 `Token không hợp lệ` (trùng `jsonwebtoken` 9.0.3 ⇒ JwtAuthGuard 401; chỉ dựng được khi có secret). golang-jwt cắt `exp` về giây trước khi so: token `exp` lẻ giây hết hạn sớm hơn Nest dưới 1 s (chỉ dựng được khi có secret; Nest luôn ký số nguyên) — giữ.
+3. **§4.1 Verifier:** "Verifier SP0, giữ" thêm một điều: `exp`/`nbf` có mặt mà không phải số JSON ⇒ 401 `Token không hợp lệ` (trùng `jsonwebtoken` 9.0.3 ⇒ JwtAuthGuard 401; chỉ dựng được khi có secret). golang-jwt cắt `exp` và `nbf` về giây trước khi so: `exp` = E,5 thì Go từ chối từ giây E, Nest từ E + 1; `nbf` = N,5 thì Go nhận từ giây N, Nest từ N + 1 — cửa sổ lệch một giây, sớm hơn giá trị claim dưới 1 s (chỉ dựng được khi có secret; Nest luôn ký số nguyên) — giữ, đăng ký ở ID-028 (mở rộng; `TestParseAccessToken_DongHoTiem_ExpNbfLeGiay_ID028`).
 4. **§4.2 / ID-028 (`iat` của access):** golang-jwt v5.3.1 từ chối `iat` là `"abc"`, `true` nhưng **nhận** `"123"` và `null`; lời ID-028 trong sổ viết đúng phạm vi đo được.
 5. **§4.5 audit, đồng hồ:** Go đọc `now()` đồng bộ trong `audit.Bo.Ghi`; Prisma của Nest đọc `Date` sau phần đồng bộ của `log()`. Hai bên chỉ khác khi đồng hồ chạy trong cùng một request, nên golden offline và authdiff giữ đồng hồ ảo **đứng yên trong một request**. Refresh 201 đọc đồng hồ 8 lần, logout 201 đọc 5 lần (tính cả audit).
 6. **§11.3 module:** `auth.New` và `rbac` dựng `iamdb.Queries` trên kết nối lấy với hạn `pg.HanLayKetNoi` (10 s như Nest), không `iamdb.New(d.Pool)` một lần.
 7. **§4.1 payload refresh không phải object:** đo trên `jsonwebtoken` 9.0.3 chỉ `null` là "hỏng" (500); mảng, chuỗi, số, boolean ⇒ `ErrRefreshSaiLoai` (401) — plan theo corpus.
-8. **§14 `X-Correlation-ID` nhiều dòng — phán quyết controller (luật dừng 3): SỬA GO cho khớp Node, không đăng ký ID.** Đo ở Task 2: Node nối các dòng bằng `", "` (`a`,`b` ⇒ `a, b`; dòng rỗng rồi `b` ⇒ `", b"`), đọc byte theo latin1 rồi echo giữ byte latin1 như Express `res.send` (`0xE9` ⇒ `E9`; đo trên NestFactory offline, `p-cid-echo.mjs`); Go (SP0) lấy dòng đầu. Lý do chọn sửa: mục tiêu thay Nest 1:1 và QĐ3 (port nguyên hành vi); `httpx.HeaderNode` (Task 2) đã cho đúng giá trị Node nên sửa nhỏ; golden SP1 không có ca nhiều dòng nên không đổi; `audit_logs.correlation_id` khớp Nest mà không cần lệch. Làm thành **Task 14** của SDD lát 2a (sau Task 13; brief trong ledger SDD): `middleware.CorrelationID` dùng `httpx.HeaderNode(r, "X-Correlation-ID")` (vắng hay `""` ⇒ `req-<uuid>`), `audit.NguonTu` lấy correlation id từ context **không** giải latin1 lần nữa.
+8. **§14 `X-Correlation-ID` nhiều dòng — phán quyết controller (luật dừng 3): SỬA GO cho khớp Node; echo theo latin1 đã sửa; riêng OWS cuối ⇒ ID-032.** Đo ở Task 2: Node nối các dòng bằng `", "` (`a`,`b` ⇒ `a, b`; dòng rỗng rồi `b` ⇒ `", b"`), đọc byte theo latin1 rồi echo giữ byte latin1 như Express `res.send` (`0xE9` ⇒ `E9`; đo trên NestFactory offline, `p-cid-echo.mjs`); Go (SP0) lấy dòng đầu. Lý do chọn sửa: mục tiêu thay Nest 1:1 và QĐ3 (port nguyên hành vi); `httpx.HeaderNode` (Task 2) đã cho đúng giá trị Node nên sửa nhỏ; golden SP1 không có ca nhiều dòng nên không đổi; `audit_logs.correlation_id` khớp Nest mà không cần lệch. Làm thành **Task 14** của SDD lát 2a (sau Task 13; brief trong ledger SDD): `middleware.CorrelationID` dùng `httpx.HeaderNode(r, "X-Correlation-ID")` (vắng hay `""` ⇒ `req-<uuid>`), `audit.NguonTu` lấy correlation id từ context **không** giải latin1 lần nữa.
+9. **Golden offline và oracle đua không tất định trọn vẹn:** golden `auth-off-*` (Task 11) và oracle `internal/iam/auth/testdata/dua-nb031.jsonl` (Task 12) khác nhau giữa hai lượt sinh ở `ttlMs` (PTTL thật) và hậu tố `Math.random` của member `rate_limit` (`rate-limit.guard.js:44`); mọi trường khác trùng. Replay (`TestGoldenAuthOffline_ReplayRouterThat`) và tái tạo (`TestProbeAuthOffline_ChupTaiTaoGolden`, `TestProbeAuthOffline_DuaTaiTaoOracle`) so có dung sai ở hai chỗ đó. SDD lấy bản lúc soạn plan (phán quyết trong ledger SDD), không lấy lượt chụp lại. Khối sinh oracle của plan thiếu `mkdir -p internal/iam/auth/testdata` trước lệnh sinh.
+10. **Đợt sửa cuối SDD lát 2a:** A37 phủ cả chuỗi guard của route auth — `Mount` bọc `context.WithoutCancel` (`khongHuyCtx`) NGOÀI `PublicRL`/`ProtectedCSRF(JWTLai())`, nên client ngắt khi guard đang chạy không còn làm logout 500 với phiên còn nguyên (`TestAuthLogout_RouterThat_ClientNgatTruocGuard_VanThuHoi`, `TestAuthRefresh_RouterThat_ClientNgatTruocGuard_VanXoay`); `http.Server` của api có `ReadTimeout` 300 s = `server.requestTimeout` mặc định của Node (`TestServerAPI_TimeoutNhuNode`).

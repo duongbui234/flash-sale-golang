@@ -10,8 +10,9 @@ package integration
 //   - --chup TÁI TẠO mọi golden auth-off-* đã commit: status, header không
 //     volatile, thân (và sha256 thân thô), Set-Cookie chuẩn hoá, vết lệnh Redis
 //     sau ChuanVet, redisTruoc/redisSau (SoDump, TTL ±3 s), dbTruoc, audit,
-//     token.sha256 — lượt chụp tất định; dist đổi hành vi thì đỏ, nhắc chụp
-//     lại;
+//     token.sha256 — so có dung sai ở ttlMs và hậu tố Math.random của member
+//     rate_limit (hai chỗ không lặp lại giữa hai lượt chụp); dist đổi hành vi
+//     thì đỏ, nhắc chụp lại;
 //   - --kiem bắt được golden sống bị sửa (không phải luôn xanh);
 //   - --phuc-vu (Task 12, app của authdiff): cổng điều khiển đặt đồng hồ, hàng
 //     đợi, xoá, trả vết; hàng đợi dùng thiếu hay thừa thì báo;

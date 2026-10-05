@@ -157,6 +157,10 @@
 # CHI_MUC=auth-off- (đừng dùng CHI_MUC=auth-: khớp cả golden sống, lượt sẽ
 # login Nest sống). LENH_AUTH_OFF thay lệnh chạy probe
 # (test/integration/capture_golden_auth_off_test.go dùng bản giả).
+# Chụp lại golden offline sẽ khác bản đã commit ở ttlMs (PTTL thật) và hậu tố
+# Math.random của member rate_limit — không phải Nest đổi; replay
+# (cmd/api/golden_auth_test.go) và tái tạo (TestProbeAuthOffline_*) so có dung
+# sai ở hai chỗ đó (spec SP2 §18 mục 9).
 #
 # Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
 # REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi

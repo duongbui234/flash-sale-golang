@@ -24,6 +24,12 @@ import net from 'node:net';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
+const NODE_CAN = 'v24.15.0';
+if (process.version !== NODE_CAN) {
+  console.error(`p-cid-echo: cần Node ${NODE_CAN}, đang chạy ${process.version}`);
+  process.exit(1);
+}
+
 const NEST_BACKEND = process.env.NEST_BACKEND ?? '/home/ddevtk/code/flash-sale/backend';
 const req = createRequire(path.join(NEST_BACKEND, 'package.json'));
 const dist = (p) => req(path.join(NEST_BACKEND, 'dist', p));
