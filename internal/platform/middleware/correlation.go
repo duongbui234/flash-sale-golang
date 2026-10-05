@@ -20,13 +20,15 @@ func CorrelationID(next http.Handler) http.Handler {
 		// correlation-id.middleware.ts:10-13 (spec SP2 §14, §18 mục 8):
 		// `req.headers['x-correlation-id'] || req-<uuid>`. Node đọc latin1 và
 		// nối nhiều dòng bằng ", ", nên id là chuỗi UTF-8 đã giải latin1 một
-		// lần (hai dòng rỗng ⇒ ", ", truthy ⇒ dùng làm id). Echo ghi UTF-8.
-		// Người dùng context (audit.NguonTu) lấy thẳng, không giải lần hai.
+		// lần (hai dòng rỗng ⇒ ", ", truthy ⇒ dùng làm id). Context giữ UTF-8
+		// (audit.NguonTu lấy thẳng, không giải lần hai). Echo mã hoá latin1
+		// ngược lại (E9 ⇒ E9): Express 5.2.1 res.send ghi header theo latin1,
+		// đo trên NestFactory offline bằng scripts/probe/p-cid-echo.mjs.
 		id, co := httpx.HeaderNode(r, "X-Correlation-ID")
 		if !co || id == "" {
 			id = "req-" + uuid.NewString()
 		}
-		w.Header().Set("X-Correlation-ID", id)
+		w.Header().Set("X-Correlation-ID", httpx.MaHoaHeaderNode(id))
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), correlationKey, id)))
 	})
 }

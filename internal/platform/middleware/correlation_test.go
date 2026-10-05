@@ -4,7 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,8 +39,9 @@ func TestCorrelationID_KhopCorpusNode(t *testing.T) {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
-	soHttp, soGop := 0, 0
+	soHttp, soGop, dong := 0, 0, 0
 	for sc.Scan() {
+		dong++
 		var d struct {
 			Loai    string            `json:"loai"`
 			ID      string            `json:"id"`
@@ -46,8 +51,8 @@ func TestCorrelationID_KhopCorpusNode(t *testing.T) {
 			Tho     string            `json:"tho"`
 			Headers map[string]string `json:"headers"`
 		}
-		if json.Unmarshal(sc.Bytes(), &d) != nil {
-			continue
+		if err := json.Unmarshal(sc.Bytes(), &d); err != nil {
+			t.Fatalf("cookie-node.jsonl dòng %d hỏng: %v", dong, err)
 		}
 		var r *http.Request
 		var muon string
@@ -74,15 +79,21 @@ func TestCorrelationID_KhopCorpusNode(t *testing.T) {
 		default:
 			continue
 		}
-		echo, ctx := chay(r)
+		ten := d.ID
+		if ten == "" {
+			ten = fmt.Sprintf("gop %q", d.Dong)
+		}
+		// Corpus chỉ có giá trị Node ĐỌC (context); byte echo trên dây do
+		// TestCorrelationID_EchoTrenDayKhopNest khoá.
+		_, ctx := chay(r)
 		if muon == "" {
-			if !reReqUUID.MatchString(ctx) || echo != ctx {
-				t.Errorf("%s: rỗng ⇒ ctx=%q echo=%q, muốn req-<uuid v4>", d.ID, ctx, echo)
+			if !reReqUUID.MatchString(ctx) {
+				t.Errorf("%s: rỗng ⇒ ctx=%q, muốn req-<uuid v4>", ten, ctx)
 			}
 			continue
 		}
-		if ctx != muon || echo != muon {
-			t.Errorf("%s: ctx=%q echo=%q, Node %q", d.ID, ctx, echo, muon)
+		if ctx != muon {
+			t.Errorf("%s: ctx=%q, Node %q", ten, ctx, muon)
 		}
 	}
 	if soHttp < 4 || soGop < 2 {
@@ -91,13 +102,19 @@ func TestCorrelationID_KhopCorpusNode(t *testing.T) {
 }
 
 func TestCorrelationID_CaTay(t *testing.T) {
-	// Byte 0xE9 thô: Node đọc latin1 thành "é", echo ghi UTF-8 C3 A9
-	// (do-cid-node.out: ["req-é"] ⇒ 582d…2d c3a9 khi đọc lại bằng latin1).
+	// Byte E9 thô: Node đọc latin1 thành "é" (context UTF-8); echo giữ byte E9.
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header["X-Correlation-Id"] = []string{"req-\xe9"}
 	echo, ctx := chay(r)
-	if ctx != "req-é" || echo != "req-\xc3\xa9" {
+	if ctx != "req-é" || echo != "req-\xe9" {
 		t.Errorf("E9: ctx=%q echo=%x", ctx, echo)
+	}
+	// Một dòng rỗng ⇒ falsy ⇒ req-<uuid>; echo bằng ctx.
+	r = httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header["X-Correlation-Id"] = []string{""}
+	echo, ctx = chay(r)
+	if !reReqUUID.MatchString(ctx) || echo != ctx {
+		t.Errorf("một dòng rỗng: ctx=%q echo=%q", ctx, echo)
 	}
 	// Hai dòng rỗng ⇒ ", " truthy, dùng làm id như Nest.
 	r = httptest.NewRequest(http.MethodGet, "/", nil)
@@ -110,5 +127,97 @@ func TestCorrelationID_CaTay(t *testing.T) {
 	echo, ctx = chay(httptest.NewRequest(http.MethodGet, "/", nil))
 	if !reReqUUID.MatchString(ctx) || echo != ctx {
 		t.Errorf("vắng: ctx=%q echo=%q", ctx, echo)
+	}
+}
+
+// Oracle echo: cid-echo-nest.jsonl do scripts/probe/p-cid-echo.mjs sinh từ
+// NestFactory offline (CorrelationIdMiddleware + HttpExceptionFilter thật,
+// Express 5.2.1) — byte Nest ghi trên dây ở 200, 401, 404. So byte header thô
+// của server Go thật với corpus.
+func TestCorrelationID_EchoTrenDayKhopNest(t *testing.T) {
+	f, err := os.Open("testdata/cid-echo-nest.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	if !sc.Scan() {
+		t.Fatal("corpus rỗng")
+	}
+	var dau struct {
+		Dau struct{ Node, Script string } `json:"_dau"`
+	}
+	if err := json.Unmarshal(sc.Bytes(), &dau); err != nil || dau.Dau.Node != "v24.15.0" || dau.Dau.Script != "scripts/probe/p-cid-echo.mjs" {
+		t.Fatalf("dòng _dau sai: %s (%v)", sc.Bytes(), err)
+	}
+	srv := httptest.NewServer(CorrelationID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+	defer srv.Close()
+	so, dong := 0, 1
+	for sc.Scan() {
+		dong++
+		var d struct {
+			ID      string   `json:"id"`
+			Duong   string   `json:"duong"`
+			DongTho []string `json:"dongTho"`
+			Dang    string   `json:"dang"`
+			EchoHex string   `json:"echoHex"`
+		}
+		if err := json.Unmarshal(sc.Bytes(), &d); err != nil {
+			t.Fatalf("corpus dòng %d hỏng: %v", dong, err)
+		}
+		var rq bytes.Buffer
+		rq.WriteString("GET /p HTTP/1.1\r\nHost: x\r\nConnection: close\r\n")
+		for _, h := range d.DongTho {
+			b, err := hex.DecodeString(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rq.WriteString("X-Correlation-ID: ")
+			rq.Write(b)
+			rq.WriteString("\r\n")
+		}
+		rq.WriteString("\r\n")
+		c, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Write(rq.Bytes())
+		raw, err := io.ReadAll(c) // byte thô trên dây: client Go cắt khoảng trắng cuối giá trị
+		c.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, l := range bytes.Split(raw[:bytes.Index(raw, []byte("\r\n\r\n"))], []byte("\r\n"))[1:] {
+			if k, v, ok := bytes.Cut(l, []byte(":")); ok && strings.EqualFold(string(k), "X-Correlation-ID") {
+				got = append(got, strings.TrimPrefix(string(v), " "))
+			}
+		}
+		if len(got) != 1 {
+			t.Fatalf("%s/%s: %d dòng echo", d.ID, d.Duong, len(got))
+		}
+		if d.Dang == "req-uuid" {
+			if !reReqUUID.MatchString(got[0]) {
+				t.Errorf("%s/%s: echo %q, muốn req-<uuid v4>", d.ID, d.Duong, got[0])
+			}
+		} else {
+			// net/http luôn cắt khoảng trắng đầu/cuối giá trị khi ghi header
+			// (Node giữ nguyên): hai dòng rỗng ⇒ Nest ", " trên dây, Go ",".
+			// OWS không có nghĩa theo RFC 9110 §5.5 nên so sau khi cắt cuối.
+			nest, err := hex.DecodeString(d.EchoHex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if muon := strings.TrimRight(string(nest), " \t"); got[0] != muon {
+				t.Errorf("%s/%s: echo %x, Nest %x (đã cắt OWS cuối)", d.ID, d.Duong, got[0], muon)
+			}
+		}
+		so++
+	}
+	if so != 18 {
+		t.Fatalf("số ca = %d, muốn 18", so)
 	}
 }
