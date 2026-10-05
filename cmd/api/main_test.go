@@ -10,7 +10,8 @@ import (
 // Slowloris; ReadTimeout 300 s = server.requestTimeout mặc định của Node —
 // jsbody đọc thân trong handler nên thiếu nó thì member gzip rỗng liên tiếp,
 // FNAME/FCOMMENT không NUL hay client gửi chậm giữ goroutine mãi. WriteTimeout
-// và IdleTimeout không đặt (giữ như trước).
+// và IdleTimeout không đặt; IdleTimeout = 0 nên kết nối keep-alive rảnh cũng
+// đóng sau ReadTimeout (hành vi của net/http).
 func TestServerAPI_TimeoutNhuNode(t *testing.T) {
 	h := http.NotFoundHandler()
 	s := serverAPI(":0", h)
