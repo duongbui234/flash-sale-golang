@@ -25,6 +25,35 @@ func tableWithMode(t *testing.T, yamlBody string) *Table {
 	return tbl
 }
 
+// tableShadowLau dựng bảng từ yamlBody (rule match khai mode go), rồi đổi rule
+// match sang mode shadow NGAY TRONG BỘ NHỚ — đường mà parseRules không bao
+// giờ cho đi: rule shadow có method khác GET bị từ chối lúc nạp (spec SP2
+// A46). Chỉ để test chốt GET/HEAD của serveShadow, lớp phòng thủ thứ hai khi
+// một bảng như vậy lọt vào (lỗi tương lai của parseRules, hay Table dựng tay).
+func tableShadowLau(t *testing.T, yamlBody, match string) *Table {
+	t.Helper()
+	tbl := tableWithMode(t, yamlBody)
+	rules := *tbl.rules.Load()
+	n := 0
+	for i := range rules {
+		if rules[i].Match == match {
+			if rules[i].Mode != ModeGo {
+				t.Fatalf("rule %q phải khai mode go trong yamlBody, đang là %s", match, rules[i].Mode)
+			}
+			rules[i].Mode = ModeShadow
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("yamlBody có %d rule %q, muốn đúng 1", n, match)
+	}
+	method, path, _ := strings.Cut(match, " ")
+	if got := tbl.Match(method, path); got.Match != match || got.Mode != ModeShadow {
+		t.Fatalf("Match(%s) sau khi đổi = %+v, muốn rule %q mode shadow", match, got, match)
+	}
+	return tbl
+}
+
 // recordingUpstream trả body cố định và đếm số request nó nhận, kèm một
 // channel báo "đã xử lý xong" để test không phải sleep-and-hope khi cần
 // chờ goroutine mirror chạy nền.
@@ -161,11 +190,12 @@ func TestProxy_ModeShadow_ClientChiThayNest(t *testing.T) {
 }
 
 // TestProxy_ModeShadow_KhongMirrorMutation là bất biến AN TOÀN CỨNG của cả
-// task: dù routes.yaml khai "shadow" cho một route POST/PUT/DELETE/PATCH,
-// proxy PHẢI từ chối mirror — mirror một mutation nghĩa là chạy nó hai
-// lần: hai order, hai lần trừ kho, hai outbox row. Test này cấu hình shadow
-// trên một route POST và xác nhận Go upstream không bao giờ bị chạm, dù
-// đợi hẳn nửa giây để loại trừ khả năng mirror chạy nền chậm.
+// task: dù bảng có rule "shadow" cho một route POST/PUT/DELETE/PATCH, proxy
+// PHẢI từ chối mirror — mirror một mutation nghĩa là chạy nó hai lần: hai
+// order, hai lần trừ kho, hai outbox row. parseRules đã từ chối rule như vậy
+// lúc nạp (spec SP2 A46, TestParseRules_ShadowChiNhanGET), nên test dựng bảng
+// bằng tableShadowLau để thử riêng lớp thứ hai: Go upstream không bao giờ bị
+// chạm, dù đợi hẳn nửa giây để loại trừ khả năng mirror chạy nền chậm.
 func TestProxy_ModeShadow_KhongMirrorMutation(t *testing.T) {
 	nest := httptest.NewServer(newRecordingUpstream("nest-response").handler())
 	defer nest.Close()
@@ -173,13 +203,13 @@ func TestProxy_ModeShadow_KhongMirrorMutation(t *testing.T) {
 	goSrv := httptest.NewServer(goUp.handler())
 	defer goSrv.Close()
 
-	// routes.yaml (dù có sai) khai "shadow" cho một POST — code phải chặn
-	// cứng bất kể cấu hình nói gì.
-	tbl := tableWithMode(t, `- match: "POST /api/v1/checkout"
-  mode: shadow
+	// Bảng (dù có sai) mang rule "shadow" cho một POST — code phải chặn
+	// cứng bất kể bảng nói gì.
+	tbl := tableShadowLau(t, `- match: "POST /api/v1/checkout"
+  mode: go
 - match: "*"
   mode: nest
-`)
+`, "POST /api/v1/checkout")
 	p, err := New(tbl, nest.URL, goSrv.URL, testMirrorSecret, nil, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)

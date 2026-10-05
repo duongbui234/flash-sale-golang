@@ -375,9 +375,9 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 			name: "sai method so với route đã mount",
 			yaml: `
 - match: "POST /api/v1/health/live"
-  mode: shadow
+  mode: go
 `,
-			want: []string{`"POST /api/v1/health/live" mode shadow`},
+			want: []string{`"POST /api/v1/health/live" mode go`},
 		},
 		{
 			name: "placeholder không được coi là phủ bởi route literal",
