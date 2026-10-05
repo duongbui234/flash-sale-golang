@@ -12,10 +12,15 @@ package integration
 //     sau ChuanVet, redisTruoc/redisSau (SoDump, TTL ±3 s), dbTruoc, audit,
 //     token.sha256 — lượt chụp tất định; dist đổi hành vi thì đỏ, nhắc chụp
 //     lại;
-//   - --kiem bắt được golden sống bị sửa (không phải luôn xanh).
+//   - --kiem bắt được golden sống bị sửa (không phải luôn xanh);
+//   - --dua (Task 12) TÁI TẠO oracle race NB-031 đã commit
+//     (internal/iam/auth/testdata/dua-nb031.jsonl): kết quả hai luồng, vết lệnh
+//     Redis, audit, Verifier sau đua trùng; redisTruoc/redisSau SoDump ±3 s.
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -181,5 +186,95 @@ func TestProbeAuthOffline_KiemBatDuocGoldenSai(t *testing.T) {
 	out, _, code := chayNode(t, append(envProbeAuthOff(t, "development"), "GOLDEN_DIR="+tam), probeAuthOff, "--kiem", "--route", "refresh")
 	if code == 0 || !strings.Contains(out, "LỆCH  refresh  auth-refresh-khong-cookie") {
 		t.Fatalf("--kiem exit %d với golden bị sửa, muốn đỏ ở auth-refresh-khong-cookie:\n%s", code, out)
+	}
+}
+
+// fileOracleDua: oracle race NB-031 của internal/iam/auth (chạy với cmd.Dir =
+// gốc repo thì đường dẫn tính từ gốc; test này chạy ở test/integration).
+const fileOracleDua = "../../internal/iam/auth/testdata/dua-nb031.jsonl"
+
+// TestProbeAuthOffline_DuaTaiTaoOracle: chạy lại --dua cho từng ca của oracle
+// (ten, nhanh, xenKe) trên database test do Go dựng; mọi trường tất định phải
+// trùng dòng đã commit, dump Redis so bằng SoDump (TTL đếm theo đồng hồ thật).
+// Lệch ⇒ dist Nest đổi hành vi hay probe đổi: sinh lại oracle (lệnh ở plan 2a
+// Task 12) rồi chạy internal/iam/auth TestDua_NB031_KhopOracle.
+func TestProbeAuthOffline_DuaTaiTaoOracle(t *testing.T) {
+	canNestDist(t)
+	f, err := os.Open(fileOracleDua)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 1<<24)
+	var dong []string
+	for sc.Scan() {
+		dong = append(dong, sc.Text())
+	}
+	if err := sc.Err(); err != nil || len(dong) < 2 {
+		t.Fatalf("đọc oracle: %v (%d dòng)", err, len(dong))
+	}
+	env := envProbeAuthOff(t, "development")
+	for _, d := range dong[1:] {
+		var ca map[string]any
+		if err := json.Unmarshal([]byte(d), &ca); err != nil {
+			t.Fatal(err)
+		}
+		ten, _ := ca["ten"].(string)
+		t.Run(ten, func(t *testing.T) { duaLai(t, env, ca) })
+	}
+}
+
+func duaLai(t *testing.T, env []string, ca map[string]any) {
+	file := filepath.Join(t.TempDir(), "ca.json")
+	raw, _ := json.Marshal(map[string]any{"ten": ca["ten"], "nhanh": ca["nhanh"], "xenKe": ca["xenKe"]})
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, loi, code := chayNode(t, env, probeAuthOff, "--dua", file)
+	if code != 0 {
+		t.Fatalf("--dua exit %d: %s", code, loi)
+	}
+	dong := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	var moi map[string]any
+	if err := json.Unmarshal([]byte(dong[len(dong)-1]), &moi); err != nil {
+		t.Fatalf("dòng JSON cuối hỏng: %v", err)
+	}
+	var lech []string
+	for _, k := range []string{"ten", "nhanh", "xenKe", "dongHoLogin", "dongHo", "cookie", "nguon", "ketQua", "vet", "audit", "sau"} {
+		if !reflect.DeepEqual(moi[k], ca[k]) {
+			a, _ := json.Marshal(moi[k])
+			b, _ := json.Marshal(ca[k])
+			lech = append(lech, fmt.Sprintf("%s:\n    chạy lại: %.400s\n    oracle:   %.400s", k, a, b))
+		}
+	}
+	for _, k := range []string{"redisTruoc", "redisSau"} {
+		var a, b []authdiff.KhoaRedis
+		ra, _ := json.Marshal(moi[k])
+		rb, _ := json.Marshal(ca[k])
+		if json.Unmarshal(ra, &a) != nil || json.Unmarshal(rb, &b) != nil {
+			lech = append(lech, k+": không đọc được")
+			continue
+		}
+		for _, l := range authdiff.SoDump(b, a, 3*time.Second) {
+			lech = append(lech, k+": "+l)
+		}
+	}
+	if len(lech) > 0 {
+		t.Errorf("--dua không tái tạo oracle %v:\n  %s", ca["ten"], strings.Join(lech, "\n  "))
+	}
+}
+
+// --dua hỏng to khi xenKe hết mà còn luồng chưa xong (lệnh còn bị giữ): exit
+// khác 0, không in dòng kết quả.
+func TestProbeAuthOffline_DuaXenKeThieu(t *testing.T) {
+	canNestDist(t)
+	file := filepath.Join(t.TempDir(), "ca.json")
+	if err := os.WriteFile(file, []byte(`{"ten":"thieu","nhanh":"a","xenKe":["A:2"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, loi, code := chayNode(t, envProbeAuthOff(t, "development"), probeAuthOff, "--dua", file)
+	if code == 0 || out != "" || !strings.Contains(loi, `xenKe ["A:2"] hết mà luồng A, B chưa xong`) {
+		t.Fatalf("--dua xenKe thiếu: exit %d, stdout %q, stderr:\n%s", code, out, loi)
 	}
 }
