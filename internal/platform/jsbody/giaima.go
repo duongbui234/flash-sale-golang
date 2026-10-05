@@ -314,10 +314,10 @@ func docGzip(r io.Reader, ghi io.Writer) error {
 			return loiGiaiNen(err)
 		}
 		if binary.LittleEndian.Uint32(duoi[:4]) != crc.Sum32() {
-			return errors.New("jsbody: gzip sai CRC32 (incorrect data check)")
+			return loiDinhDang("jsbody: gzip sai CRC32 (incorrect data check)")
 		}
 		if binary.LittleEndian.Uint32(duoi[4:]) != uint32(dem.n) {
-			return errors.New("jsbody: gzip sai ISIZE (incorrect length check)")
+			return loiDinhDang("jsbody: gzip sai ISIZE (incorrect length check)")
 		}
 	}
 }
@@ -349,14 +349,14 @@ func docHeaderGzip(br *bufio.Reader) error {
 		return err
 	}
 	if h[0] != 0x1F || h[1] != 0x8B {
-		return errors.New("jsbody: gzip sai magic (incorrect header check)")
+		return loiDinhDang("jsbody: gzip sai magic (incorrect header check)")
 	}
 	if h[2] != 8 {
-		return errors.New("jsbody: gzip sai method (unknown compression method)")
+		return loiDinhDang("jsbody: gzip sai method (unknown compression method)")
 	}
 	co := h[3]
 	if co&0xE0 != 0 {
-		return errors.New("jsbody: gzip có cờ dự trữ (unknown header flags set)")
+		return loiDinhDang("jsbody: gzip có cờ dự trữ (unknown header flags set)")
 	}
 	if co&0x04 != 0 { // FEXTRA
 		l, err := doc(2)
@@ -384,7 +384,7 @@ func docHeaderGzip(br *bufio.Reader) error {
 			return loiGiaiNen(err)
 		}
 		if binary.LittleEndian.Uint16(b[:]) != muon {
-			return errors.New("jsbody: gzip sai CRC header (header crc mismatch)")
+			return loiDinhDang("jsbody: gzip sai CRC header (header crc mismatch)")
 		}
 	}
 	return nil
@@ -409,6 +409,10 @@ func docDeflate(r io.Reader, ghi io.Writer) error {
 	}
 	return nil
 }
+
+// loiDinhDang: lỗi định dạng gzip mà zlib của Node cũng báo (Error, không
+// phải SyntaxError) — bọc errGiaiNen như mọi lỗi giải nén.
+func loiDinhDang(msg string) error { return errors.Join(errGiaiNen, errors.New(msg)) }
 
 func loiGiaiNen(err error) error {
 	if err == io.EOF {

@@ -160,7 +160,7 @@ func buildRouter(d routerDeps) http.Handler {
 //     thành 404) — sửa lỗi SP0 "HEAD /health/* trả 404".
 func buildMux(d routerDeps) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(d.Obs.Middleware(), jsbody.Middleware(), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)
+	r.Use(d.Obs.Middleware(), jsbody.Middleware(d.Logger), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)
 
 	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
 	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là

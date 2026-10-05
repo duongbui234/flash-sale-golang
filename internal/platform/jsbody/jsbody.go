@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -96,10 +97,11 @@ func Doc(r *http.Request) (Value, error) {
 		ce = "identity"
 	}
 	var buf gioiHan
-	body := r.Body
-	if body == nil {
-		body = http.NoBody
+	var body io.Reader = http.NoBody
+	if r.Body != nil {
+		body = r.Body
 	}
+	body = thanDanhDau{r: body}
 	switch ce {
 	case "identity":
 		if r.ContentLength > TranByte {
@@ -156,6 +158,25 @@ func kyTuDau(s []uint16) int {
 	return -1
 }
 
+// loiThan là lỗi khi đọc r.Body (mạng, ReadTimeout, client ngắt), tách khỏi
+// lỗi định dạng của zlib để log đúng loại (loaiLoi).
+type loiThan struct{ err error }
+
+func (e *loiThan) Error() string { return e.err.Error() }
+func (e *loiThan) Unwrap() error { return e.err }
+
+// thanDanhDau bọc r.Body: lỗi đọc khác io.EOF thành *loiThan; io.EOF giữ
+// nguyên (flate/zlib đổi nó thành io.ErrUnexpectedEOF khi thân nén bị cụt).
+type thanDanhDau struct{ r io.Reader }
+
+func (t thanDanhDau) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if err != nil && err != io.EOF {
+		err = &loiThan{err: err}
+	}
+	return n, err
+}
+
 func loiDoc(err error) error {
 	if errors.Is(err, errQuaLon) || errors.Is(err, errGiaiNen) {
 		return err
@@ -184,7 +205,15 @@ type khoaCtx struct{}
 // không guard, không RateLimit. Thành công ⇒ next với ctx mang Value. Đứng
 // trước DecodeSegments ở buildMux (A16): Nest chạy body-parser trước lớp
 // forRoutes('*').
-func Middleware() func(http.Handler) http.Handler {
+//
+// Mỗi 500 log MỘT dòng Warn qua log (nil ⇒ slog.Default()) với loai
+// (qua-tran, charset, encoding, zlib, doc — loaiLoi) và chuỗi lỗi ngắn
+// (loiNgan), như ExceptionsHandler của Nest log "Unhandled exception". Không
+// log thân hay byte thân; 400 SyntaxError không log.
+func Middleware(log *slog.Logger) func(http.Handler) http.Handler {
+	if log == nil {
+		log = slog.Default()
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -198,6 +227,8 @@ func Middleware() func(http.Handler) http.Handler {
 				if errors.As(err, &cp) {
 					ghiLoi(w, http.StatusBadRequest, cp.Msg)
 				} else {
+					log.WarnContext(r.Context(), "jsbody: body-parser lỗi ⇒ 500",
+						slog.String("loai", loaiLoi(err)), slog.String("loi", loiNgan(err)))
 					httpx.WriteErr(w, http.StatusInternalServerError, "Internal server error")
 				}
 				return
@@ -205,6 +236,41 @@ func Middleware() func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), khoaCtx{}, v)))
 		})
 	}
+}
+
+// loaiLoi phân loại lỗi 500 của Doc cho log: qua-tran (413 entity.too.large),
+// doc (lỗi đọc r.Body), charset / encoding (415), zlib (giải nén hỏng); lỗi
+// khác ⇒ doc.
+func loaiLoi(err error) string {
+	var lt *loiThan
+	switch {
+	case errors.Is(err, errQuaLon):
+		return "qua-tran"
+	case errors.As(err, &lt):
+		return "doc"
+	case errors.Is(err, errCharset):
+		return "charset"
+	case errors.Is(err, errEncoding):
+		return "encoding"
+	case errors.Is(err, errGiaiNen):
+		return "zlib"
+	}
+	return "doc"
+}
+
+// loiNgan: chuỗi lỗi trên một dòng, tối đa 200 byte (cắt ở biên rune). Chuỗi
+// lỗi của Doc chỉ mang giá trị header (charset, Content-Encoding) và thông
+// điệp của zlib/net — không mang byte thân.
+func loiNgan(err error) string {
+	s := strings.ReplaceAll(err.Error(), "\n", "; ")
+	if len(s) > 200 {
+		i := 200
+		for i > 0 && !utf8.RuneStart(s[i]) {
+			i--
+		}
+		s = s[:i]
+	}
+	return s
 }
 
 // From trả giá trị Middleware đã parse; Undefined khi middleware không chạy
