@@ -301,7 +301,7 @@ func TestCorpus_Middleware_KhopNest(t *testing.T) {
 		rec.Header().Set("X-Correlation-ID", "req-thu")
 		goi := false
 		var thay Value
-		Middleware()(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		Middleware(nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			goi = true
 			thay = From(r.Context())
 		})).ServeHTTP(rec, r)

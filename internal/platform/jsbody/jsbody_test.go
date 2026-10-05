@@ -4,13 +4,16 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -46,7 +49,7 @@ func goiMiddleware(r *http.Request) (*httptest.ResponseRecorder, bool, Value) {
 	rec.Header().Set("X-Correlation-ID", "req-thu")
 	goi := false
 	var thay Value
-	Middleware()(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	Middleware(nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		goi = true
 		thay = From(r.Context())
 	})).ServeHTTP(rec, r)
@@ -88,6 +91,113 @@ func TestMiddleware_LoiGoCorrelationIDKhongGoiNext(t *testing.T) {
 			}
 			if h := rec.Header(); h.Get("X-Correlation-ID") != "" || h.Get("Content-Type") != "application/json; charset=utf-8" {
 				t.Errorf("header %v: X-Correlation-ID phải bị gỡ, Content-Type JSON", h)
+			}
+		})
+	}
+}
+
+// ghiLogJS gom bản ghi slog của Middleware: mức, message và mọi attr.
+type ghiLogJS struct {
+	mu   sync.Mutex
+	dong []dongLogJS
+}
+
+type dongLogJS struct {
+	muc  slog.Level
+	msg  string
+	attr map[string]string
+}
+
+func (g *ghiLogJS) Enabled(context.Context, slog.Level) bool { return true }
+func (g *ghiLogJS) WithAttrs([]slog.Attr) slog.Handler       { return g }
+func (g *ghiLogJS) WithGroup(string) slog.Handler            { return g }
+func (g *ghiLogJS) Handle(_ context.Context, r slog.Record) error {
+	d := dongLogJS{muc: r.Level, msg: r.Message, attr: map[string]string{}}
+	r.Attrs(func(a slog.Attr) bool {
+		d.attr[a.Key] = a.Value.String()
+		return true
+	})
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.dong = append(g.dong, d)
+	return nil
+}
+
+// docLoiSau trả hết b rồi lỗi mạng (client ngắt, ReadTimeout).
+type docLoiSau struct{ r io.Reader }
+
+func (d *docLoiSau) Read(p []byte) (int, error) {
+	if n, err := d.r.Read(p); err != io.EOF {
+		return n, err
+	}
+	return 0, errors.New("read tcp: i/o timeout")
+}
+
+func (d *docLoiSau) Close() error { return nil }
+
+// 500 của body-parser có log (Nest log "Unhandled exception" ở
+// ExceptionsHandler): ĐÚNG một dòng Warn mang loại lỗi (qua-tran, charset,
+// encoding, zlib, doc) và chuỗi lỗi ngắn — không thân, không byte thân. 400
+// SyntaxError và request parse được thì không log.
+func TestMiddleware_Loi500_LogWarnLoaiKhongThan(t *testing.T) {
+	const bimat = "BIMAT-THAN-7f3a"
+	thanJSON := []byte(`{"matKhau":"` + bimat + `"}`)
+	nen := func(b []byte) []byte {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		_, _ = zw.Write(b)
+		_ = zw.Close()
+		return buf.Bytes()
+	}
+	lon := bytes.Repeat([]byte(bimat), 110*1024/len(bimat)+1)
+	for _, tc := range []struct {
+		ten, ct, ce string
+		than        []byte
+		docLoi      bool // r.Body trả hết than rồi lỗi mạng
+		loai        string
+	}{
+		{ten: "content-length-qua-tran", ct: "application/json", than: lon, loai: "qua-tran"},
+		{ten: "gzip-qua-tran-sau-giai-nen", ct: "application/json", ce: "gzip", than: nen(lon), loai: "qua-tran"},
+		{ten: "charset-latin1", ct: "application/json; charset=latin1", than: thanJSON, loai: "charset"},
+		{ten: "encoding-br", ct: "application/json", ce: "br", than: thanJSON, loai: "encoding"},
+		{ten: "gzip-sai-magic", ct: "application/json", ce: "gzip", than: thanJSON, loai: "zlib"},
+		{ten: "gzip-cut-giua", ct: "application/json", ce: "gzip", than: nen(thanJSON)[:20], loai: "zlib"},
+		{ten: "deflate-hong", ct: "application/json", ce: "deflate", than: thanJSON, loai: "zlib"},
+		{ten: "doc-loi-mang", ct: "application/json", than: thanJSON, docLoi: true, loai: "doc"},
+		{ten: "gzip-doc-loi-mang", ct: "application/json", ce: "gzip", than: nen(thanJSON)[:20], docLoi: true, loai: "doc"},
+		{ten: "cu-phap-400", ct: "application/json", than: []byte(`{"` + bimat)},
+		{ten: "thanh-cong", ct: "application/json", than: thanJSON},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			r, _ := yeuCauThu(http.MethodPost, tc.ct, tc.than)
+			if tc.ce != "" {
+				r.Header.Set("Content-Encoding", tc.ce)
+			}
+			if tc.docLoi {
+				r.Body = &docLoiSau{r: bytes.NewReader(tc.than)}
+				r.Header.Set("Content-Length", fmt.Sprint(len(tc.than)+100))
+			}
+			g := &ghiLogJS{}
+			rec := httptest.NewRecorder()
+			Middleware(slog.New(g))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, r)
+			if tc.loai == "" {
+				if len(g.dong) != 0 {
+					t.Errorf("status %d có log %+v, muốn không log", rec.Code, g.dong)
+				}
+				return
+			}
+			if rec.Code != 500 {
+				t.Fatalf("status = %d, muốn 500", rec.Code)
+			}
+			if len(g.dong) != 1 {
+				t.Fatalf("số dòng log = %d (%+v), muốn đúng 1", len(g.dong), g.dong)
+			}
+			d := g.dong[0]
+			if d.muc != slog.LevelWarn || d.attr["loai"] != tc.loai || d.attr["loi"] == "" {
+				t.Errorf("log = %+v, muốn Warn loai=%s và loi khác rỗng", d, tc.loai)
+			}
+			if strings.Contains(fmt.Sprint(d), bimat) || len(d.attr["loi"]) > 200 {
+				t.Errorf("log chứa thân hay chuỗi lỗi quá dài: %+v", d)
 			}
 		})
 	}
@@ -231,7 +341,7 @@ func guiTho(t *testing.T, srv *httptest.Server, raw string) string {
 // undefined), chunked rỗng ⇒ object rỗng. net/http giữ header Content-Length
 // mà client gửi, nên phân biệt được (không cần mở rộng ID-023).
 func TestDoc_ContentLength0VaKhongThan_ServerThat(t *testing.T) {
-	srv := httptest.NewServer(Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(Middleware(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v := From(r.Context())
 		fmt.Fprintf(w, "kieu=%d keys=%d cl-header=%v cl=%d te=%v", v.Kieu(), len(v.Keys()),
 			r.Header["Content-Length"], r.ContentLength, r.TransferEncoding)
