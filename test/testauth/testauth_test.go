@@ -78,3 +78,77 @@ func TestGiaTriPhien(t *testing.T) {
 		t.Errorf("giá trị phiên = %s\n           muốn %s", got, muon)
 	}
 }
+
+// MintRefresh: payload refresh của Nest (auth.service.ts:203; KS2 M2 §1.1):
+// sub, sid, tokenType "refresh", iat, exp — không role; chữ ký HS256.
+func TestMintRefresh_PayloadVaChuKy(t *testing.T) {
+	now := time.Date(2026, 10, 1, 0, 0, 0, 123_000_000, time.UTC)
+	raw, err := MintRefresh("bi-mat-refresh", "u-1", "sid-1", now, 604800*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phan := strings.Split(raw, ".")
+	if len(phan) != 3 {
+		t.Fatalf("token có %d phần, muốn 3", len(phan))
+	}
+	for i, muon := range []string{
+		`{"alg":"HS256","typ":"JWT"}`,
+		`{"sub":"u-1","sid":"sid-1","tokenType":"refresh","iat":1790812800,"exp":1791417600}`,
+	} {
+		got, err := base64.RawURLEncoding.DecodeString(phan[i])
+		if err != nil {
+			t.Fatalf("phần %d không phải base64url không đệm: %v", i, err)
+		}
+		if string(got) != muon {
+			t.Errorf("phần %d = %s\n   muốn %s", i, got, muon)
+		}
+	}
+	_, err = jwt.Parse(raw, func(*jwt.Token) (any, error) { return []byte("bi-mat-refresh"), nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithTimeFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Errorf("token hợp lệ bị từ chối: %v", err)
+	}
+}
+
+// KyTho: alg chọn thuật toán của chữ ký, độc lập với header; byte header,
+// payload đi nguyên văn (kể cả không phải JSON); "none" ⇒ chữ ký rỗng.
+func TestKyTho_ThuatToanVaNone(t *testing.T) {
+	h := []byte(`{"alg":"HS512","typ":"JWT"}`)
+	p := []byte("khong-phai-json\xff")
+	for _, ca := range []struct {
+		alg    string
+		method jwt.SigningMethod
+		doDai  int // độ dài phần chữ ký base64url
+	}{
+		{"HS256", jwt.SigningMethodHS256, 43},
+		{"HS384", jwt.SigningMethodHS384, 64},
+		{"HS512", jwt.SigningMethodHS512, 86},
+	} {
+		raw, err := KyTho(ca.alg, "k", h, p)
+		if err != nil {
+			t.Fatalf("%s: %v", ca.alg, err)
+		}
+		phan := strings.Split(raw, ".")
+		if len(phan) != 3 || len(phan[2]) != ca.doDai {
+			t.Fatalf("%s: token %d đoạn, chữ ký dài %d, muốn 3 đoạn và %d", ca.alg, len(phan), len(phan[len(phan)-1]), ca.doDai)
+		}
+		goc, _ := base64.RawURLEncoding.DecodeString(phan[1])
+		if string(goc) != string(p) {
+			t.Errorf("%s: payload %q, muốn %q", ca.alg, goc, p)
+		}
+		chuKy, _ := base64.RawURLEncoding.DecodeString(phan[2])
+		if err := ca.method.Verify(phan[0]+"."+phan[1], chuKy, []byte("k")); err != nil {
+			t.Errorf("%s: chữ ký không phải %s: %v", ca.alg, ca.alg, err)
+		}
+	}
+	raw, err := KyTho("none", "k", h, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(raw, ".") || strings.Count(raw, ".") != 2 {
+		t.Errorf("none: %q, muốn kết thúc bằng dấu chấm, chữ ký rỗng", raw)
+	}
+	if _, err := KyTho("RS256", "k", h, p); err == nil {
+		t.Error("alg RS256 phải lỗi")
+	}
+}
