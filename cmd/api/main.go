@@ -102,15 +102,7 @@ func run() error {
 		ChoPha2: choSauHTTP(sd, drain),
 	})
 
-	// ReadHeaderTimeout chặn Slowloris: không có nó, một client mở connection
-	// rồi nhỏ giọt header mãi mãi sẽ giữ một goroutine + một slot connection
-	// vô thời hạn (Go KHÔNG có timeout mặc định nào ở đây). 10s rộng rãi so
-	// với mọi client thật nhưng hữu hạn.
-	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	srv := serverAPI(fmt.Sprintf(":%d", cfg.Port), handler)
 
 	// Shutdown 3 pha — thứ tự hook khớp main.ts:98-124 của NestJS.
 	sd.RegisterPhase1("readiness-flip", func(context.Context) error {
@@ -150,5 +142,29 @@ func run() error {
 		return err
 	case <-sigCtx.Done():
 		return sd.Run(context.Background(), "SIGTERM")
+	}
+}
+
+// hanDocRequest = server.requestTimeout mặc định của Node (300 s, Node ≥ 18;
+// lib/_http_server.js): hạn nhận TRỌN request, header lẫn thân. jsbody đọc
+// thân trong handler nên thiếu hạn này thì member gzip rỗng nối tiếp,
+// FNAME/FCOMMENT không có NUL (jsbody/giaima.go) hay client gửi chậm giữ
+// goroutine vô hạn; Node cắt ở mốc này (spec SP2 §18 mục 10).
+const hanDocRequest = 300 * time.Second
+
+// serverAPI dựng http.Server của api. ReadHeaderTimeout chặn Slowloris:
+// không có nó, một client mở connection rồi nhỏ giọt header mãi mãi sẽ giữ
+// một goroutine + một slot connection vô thời hạn (Go KHÔNG có timeout mặc
+// định nào ở đây). 10s rộng rãi so với mọi client thật nhưng hữu hạn.
+// ReadTimeout = hanDocRequest. WriteTimeout, IdleTimeout không đặt; IdleTimeout
+// = 0 thì net/http dùng ReadTimeout cho kết nối keep-alive rảnh (server.go,
+// idleTimeout), nên kết nối rảnh bị đóng sau 300 s — vô hại: shadowproxy giữ
+// kết nối rảnh 90 s, Node keepAliveTimeout 5 s.
+func serverAPI(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       hanDocRequest,
 	}
 }

@@ -119,8 +119,8 @@ func TestModule_ChoGhiLog(t *testing.T) {
 func TestMount_BaRouteSearch(t *testing.T) {
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g := guard.Set{
-		Limiter: ratelimit.New(nil, 100, time.Minute, l),
-		TB:      ratelimit.NewTokenBucket(nil, ratelimit.CauHinhTokenBucket(&config.Config{}), l),
+		Limiter: ratelimit.New(nil, 100, time.Minute, l, nil),
+		TB:      ratelimit.NewTokenBucket(nil, ratelimit.CauHinhTokenBucket(&config.Config{}), l, nil),
 	}
 	r := chi.NewRouter()
 	New(Deps{Guards: g}).Mount(r)
@@ -146,7 +146,7 @@ func TestMount_BaRouteSearch(t *testing.T) {
 					t.Errorf("Mount với TokenBucket không có bucket %s không panic", thieu)
 				}
 			}()
-			New(Deps{Guards: guard.Set{Limiter: g.Limiter, TB: ratelimit.NewTokenBucket(nil, cfg, l)}}).Mount(chi.NewRouter())
+			New(Deps{Guards: guard.Set{Limiter: g.Limiter, TB: ratelimit.NewTokenBucket(nil, cfg, l, nil)}}).Mount(chi.NewRouter())
 		}()
 	}
 }

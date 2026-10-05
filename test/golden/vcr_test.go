@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -297,9 +298,12 @@ func TestKiemNguon(t *testing.T) {
 	}
 }
 
-// Hằng của trường search (spec SP1 §13.2) và của `auth`/probe authn-blocklist
-// (spec SP2 §11.1) có hai bản: ở đây và ở scripts/capture-golden.sh
-// (kiem_truong_search, kiem_muc, KHOA_V1). Test so đúng văn bản các dòng đó của
+// Hằng của trường search (spec SP1 §13.2), của `auth`/probe authn-blocklist
+// (spec SP2 §11.1), của golden sống auth (spec SP2 §10.2(a): tiền tố id, dải
+// X-Forwarded-For, dạng XSRF thật, trần thân lặp) và của golden offline auth
+// (spec SP2 §10.2(b): tiền tố id, dải X-Forwarded-For, path) có hai bản: ở đây
+// và ở scripts/capture-golden.sh (kiem_truong_search, kiem_muc, kiem_xff,
+// kiem_than, kiem_probe_auth_off, KHOA_V1). Test so đúng văn bản các dòng đó của
 // script, để sửa một bên mà quên bên kia là đỏ.
 func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
 	sh := filepath.Join(filepath.Dir(RequestsPath()), "..", "..", "scripts", "capture-golden.sh")
@@ -313,13 +317,21 @@ func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
 	dong := strings.Split(string(raw), "\n")
 	for _, muon := range []string{
 		"ES_HOP_LE = ('" + ESVCR + "', '" + ESChet + "')",
-		"PROBE_HOP_LE = ('" + ProbeSearchOffline + "', '" + ProbeAuthnBlocklist + "')",
+		"PROBE_HOP_LE = ('" + ProbeSearchOffline + "', '" + ProbeAuthnBlocklist + "', '" + ProbeAuthOffline + "')",
 		"AUTH_HOP_LE = ('" + AuthGolden + "', '" + AuthGoldenThua + "')",
 		"AUTH_PROBE = ('" + AuthGoldenBlocklist + "', '" + AuthGoldenPhienRong + "')",
 		"MAU_PATH_AUTHN = re.compile(r'" + mauPathAuthnBlocklist.String() + "')",
 		"KHOA_V1 = '" + KhoaRedisDuocKhai[0] + "'",
 		"TB_HET = '" + SpecialTbHet + "'",
 		"MAU_PATH_TB_HET = re.compile(r'" + mauPathTbHet.String() + "')",
+		"TIEN_TO_AUTH_SONG = '" + TienToAuthSong + "'",
+		"MAU_XFF_AUTH = re.compile(r'" + mauXFFAuth.String() + "')",
+		"MAU_XSRF_THAT = re.compile(r'" + mauXSRFThat.String() + "')",
+		"THAN_LAP_TOI_DA = " + strconv.Itoa(ThanLapToiDa),
+		"TIEN_TO_AUTH_OFF = '" + TienToAuthOffline + "'",
+		"TIEN_TO_AUTH_OFF_PROD = '" + TienToAuthOfflineProd + "'",
+		"MAU_XFF_AUTH_OFF = re.compile(r'" + mauXFFAuthOff.String() + "')",
+		"PATH_AUTH_OFF = ('" + PathAuthRefresh + "', '" + PathAuthLogout + "')",
 	} {
 		if !slices.Contains(dong, muon) {
 			t.Errorf("scripts/capture-golden.sh không có dòng %q — hằng hai bên đã lệch", muon)

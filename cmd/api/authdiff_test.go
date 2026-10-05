@@ -1,0 +1,153 @@
+// cmd/api/authdiff_test.go
+//
+// authdiff V3 của lát 2a (spec SP2 §10.4, §10.6 cổng QĐ7, §11.5 bảng
+// "authdiff"; A7, A44; hợp đồng 2a §2 "Task 12"): mọi biến thể của
+// authdiff.KichBan2a, soCapAuthdiff cặp mỗi biến thể.
+//   - N: app Nest offline `scripts/probe/p-auth-offline.mjs --phuc-vu
+//     --dieu-khien` (dist THẬT) trên database test N;
+//   - G: buildRouter THẬT trên database test G (đồng hồ, SinhSID, SinhHex32
+//     tiêm theo bước), cộng một app Nest offline thứ hai trên database G cho
+//     login — route chưa cắt ở lát 2a (A44);
+//   - chung: Redis DB 15 (khoá file giữ cả lượt; FLUSHDB đầu mỗi lượt của mỗi
+//     cặp), secret CI, mật khẩu ngẫu nhiên của lượt cho cả hai app (không in).
+//
+// In bảng BaoCao.Markdown() (dán vào PR cắt) và đỏ khi BaoCao.Dat(100, 5) lỗi.
+// Bật bằng RUN_AUTHDIFF=1; tắt thì Skip báo to. CI không bật (cần Node và dist
+// NestJS): chạy local trên đầu nhánh trước PR lát và PR cắt.
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
+	"github.com/ddevtk/flash-sale-golang/test/testredis"
+)
+
+// soCapAuthdiff: cặp mỗi biến thể. 16 biến thể logout × 7 = 112 ≥ 100 cặp
+// (spec §10.6); 19 × 7 = 133 của refresh.
+const soCapAuthdiff = 7
+
+func TestAuthdiff_2a(t *testing.T) {
+	if os.Getenv("RUN_AUTHDIFF") != "1" {
+		t.Skip("KHÔNG CHẠY — authdiff V3 (spec SP2 §10.4) chỉ chạy khi RUN_AUTHDIFF=1: cần Node v24.15.0 + dist " +
+			"NestJS, Redis DB 15, Postgres. Cổng QĐ7 của PR cắt route auth cần bảng của lượt chạy này.")
+	}
+	ctx := context.Background()
+	be := os.Getenv("NEST_BACKEND")
+	if be == "" {
+		be = "/home/ddevtk/code/flash-sale/backend"
+	}
+	if _, err := os.Stat(filepath.Join(be, "dist", "modules", "auth", "auth.service.js")); err != nil {
+		t.Fatalf("RUN_AUTHDIFF=1 mà thiếu dist của NestJS: %v", err)
+	}
+	rdbDump := testredis.DB15(t) // giữ khoá DB 15 cho cả lượt; app Node chạy với PROBE_KHOA_DB15=da-giu
+	rdbGo := testredis.DB15(t)
+	vet := testredis.GhiVet(rdbGo)
+	dbN, poolN := moDatabaseAuthdiff(t)
+	dbG, poolG := moDatabaseAuthdiff(t)
+	matKhau, err := authdiff.MatKhauNgauNhien()
+	if err != nil {
+		t.Fatal(err)
+	}
+	urlN, dkN := authdiff.MoAppNest(t, "N", "../..", dbN.URL, matKhau)
+	urlG, dkG := authdiff.MoAppNest(t, "G", "../..", dbG.URL, matKhau)
+
+	var ms atomic.Int64
+	sid := &hangDoiGo{ten: "SinhSID"}
+	hex32 := &hangDoiGo{ten: "SinhHex32"}
+	var cho []func(context.Context) error
+	d := voiObsMoi(testDeps())
+	cfg := *d.Cfg
+	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	d.Cfg, d.Pool, d.Redis = &cfg, poolG, rdbGo
+	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
+	d.SinhSID, d.SinhHex32 = sid.sinh, hex32.sinh
+	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	d.ChoPha2 = func(_ string, f func(context.Context) error) { cho = append(cho, f) }
+	srv := httptest.NewServer(buildRouter(d))
+	t.Cleanup(srv.Close)
+
+	n := &authdiff.BenNest{URL: urlN, URLDieuKhien: dkN, Redis: rdbDump, Pool: poolN, MatKhau: matKhau}
+	g := &authdiff.BenGo{
+		URL:     srv.URL,
+		Nest:    &authdiff.BenNest{URL: urlG, URLDieuKhien: dkG, Redis: rdbDump, Pool: poolG, MatKhau: matKhau},
+		Redis:   rdbDump,
+		Pool:    poolG,
+		MatKhau: matKhau,
+		DatNow:  ms.Store,
+		DatHang: func(u, h []string) {
+			datHangDoiGo(sid, u)
+			datHangDoiGo(hex32, h)
+		},
+		HangLoi: func() []string { return slices.Concat(sid.kiem(), hex32.kiem()) },
+		LayVet: func() [][]string {
+			v := vet.Lay()
+			vet.Xoa()
+			return v
+		},
+		ChoAudit: func(c context.Context) error {
+			for _, f := range cho {
+				if err := f(c); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+
+	batDau := time.Now()
+	var bc authdiff.BaoCao
+	soCap := 0
+	for _, kb := range authdiff.KichBan2a() {
+		for c := range soCapAuthdiff {
+			kq, err := authdiff.ChayCap(ctx, kb, c, n, g)
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			bc.Them(kq)
+			soCap++
+		}
+	}
+	t.Logf("authdiff: %d cặp trong %s", soCap, time.Since(batDau).Round(time.Second))
+	fmt.Print("\n" + bc.Markdown())
+	if err := bc.Dat(100, 5); err != nil {
+		t.Error(err)
+	}
+}
+
+// datHangDoiGo thay hàng đợi của SinhSID/SinhHex32 cho bước kế.
+func datHangDoiGo(h *hangDoiGo, ds []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ds, h.loi, h.dung = slices.Clone(ds), nil, 0
+}
+
+// moDatabaseAuthdiff: database test có schema + rbac.sql + auth-seed.sql và
+// pool của nó.
+func moDatabaseAuthdiff(t *testing.T) (*testdb.DB, *pgxpool.Pool) {
+	t.Helper()
+	db := testdb.TaoDatabaseCoSchema(t)
+	testdb.NapSeed(t, db, "rbac.sql")
+	testdb.NapSeed(t, db, "auth-seed.sql")
+	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: db.URL})
+	if err != nil {
+		t.Fatalf("pg.New(%s): %v", db.Ten, err)
+	}
+	t.Cleanup(pool.Close)
+	return db, pool
+}

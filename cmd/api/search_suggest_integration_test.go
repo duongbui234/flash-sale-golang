@@ -10,7 +10,7 @@
 //   - ES 4xx/5xx/sập ⇒ 500 sau đúng số lượt, header TokenBucket vẫn có.
 //
 // Redis của router là DB RIÊNG của replay golden search (dbRedisGoldenSearch,
-// dưới khoá liên tiến trình — datRedisGoldenSearch): route đọc/ghi search:*,
+// dưới khoá file DB 15 — redisGoldenSearch): route đọc/ghi search:*,
 // lock:search:* và key popular v1, mà trên DB 0 đó là cache và key v1 của
 // NestJS. ES giả là esGia của golden_search_test.go: body Go gửi phải bằng
 // body Nest (so bằng JSON) và số lượt phải đúng.

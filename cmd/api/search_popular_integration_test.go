@@ -14,7 +14,7 @@
 //   - bucket popular cạn ⇒ 429 `Retry after 2s.`.
 //
 // Redis của router là DB RIÊNG của replay golden search (dbRedisGoldenSearch,
-// dưới khoá liên tiến trình — datRedisGoldenSearch), như test suggest: trên DB
+// dưới khoá file DB 15 — redisGoldenSearch), như test suggest: trên DB
 // 0, key popular v1 là của NestJS. Postgres là database trắng của testdb; test
 // tự tạo partition search_log cho tháng hiện tại (DDL trong file _test.go).
 package main

@@ -19,7 +19,7 @@
 //     từ chối (25006) thì nuốt, response không đổi.
 //
 // Redis của router là DB RIÊNG của replay golden search (dbRedisGoldenSearch,
-// dưới khoá liên tiến trình), như test suggest và popular. Postgres là
+// dưới khoá file DB 15), như test suggest và popular. Postgres là
 // database trắng của testdb với partition search_log tháng hiện tại
 // (taoPartitionThu) và bốn dòng product_view. Bộ ghi search_log được chờ bằng
 // chính hàm mà mountSearch đăng ký qua routerDeps.ChoPha2.
@@ -180,10 +180,13 @@ func moTimKiem(t *testing.T, vcr *golden.VCR) *moiTruongTimKiem {
 	}
 	d.ES = clientESToi(t, d.Cfg, url)
 	d.ChoPha2 = func(ten string, cho func(context.Context) error) {
-		if ten != "drain-search-log" {
-			t.Errorf("ChoPha2 nhận %q, muốn drain-search-log", ten)
+		switch ten {
+		case "drain-search-log":
+			m.cho = append(m.cho, cho)
+		case "drain-audit": // bộ ghi audit của iam (wire_iam.go): route search không ghi audit
+		default:
+			t.Errorf("ChoPha2 nhận %q, muốn drain-search-log hay drain-audit", ten)
 		}
-		m.cho = append(m.cho, cho)
 	}
 	m.ip = ipRieng(t, rdb, "/api/v1/search", "/api/v1/search/")
 	h := buildRouter(d)

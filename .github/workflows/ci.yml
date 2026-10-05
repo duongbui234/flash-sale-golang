@@ -98,14 +98,26 @@ jobs:
       # Không có PgBouncer trên CI ⇒ trỏ thẳng Postgres. Bất biến
       # "advisory lock sống qua pooler" vẫn phải verify thủ công trên local.
       #
-      # RUN_CROSS_BACKEND CỐ Ý không set: authn_cross_backend_test cần một
-      # NestJS ĐANG CHẠY (login thật rồi bắt Go verify token đó), thứ CI
-      # không có. Test đó tự skip và tự in ra nó đã không kiểm gì.
+      # RUN_CROSS_BACKEND CỐ Ý không set: ma trận X (cmd/api/
+      # auth_xuyen_backend_test.go, spec SP2 §10.5) cần một NestJS ĐANG CHẠY
+      # (login thật ở Nest, dùng token ở Go và ngược lại), thứ CI không có.
+      # Test đó tự skip và tự in ra nó đã không kiểm gì.
+      # RUN_AUTHDIFF cũng CỐ Ý không set: authdiff (TestAuthdiff_2a) cần Node
+      # 24.15 và dist NestJS; nhóm probe Node (TestProbeAuthOffline_*,
+      # TestProbeAuthnBlocklist_*, probe search) Skip vì CI không có dist. Các
+      # cổng đó chỉ chạy LOCAL trước PR cắt (docs/cutover-log.md, mục "Route
+      # auth POST").
       #
-      # `make test-int` = go test ./internal/... ./cmd/... ./test/integration/... -v -count=1.
+      # `make test-int` = go test ./internal/... ./cmd/... ./test/integration/... ./test/testredis/... ./test/shadow/authdiff/... ./test/shadow/kiemphien/... -v -count=1.
       # ./internal/... vì store_integration_test.go nằm cạnh module (ADR-004).
       # ./cmd/... vì golden kèm fixture (cmd/api/golden_fixture_test.go, spec
       # SP1 §10.1) replay router THẬT trên DB trắng + fixture, Redis thật.
+      # ./test/testredis/... vì DB15 (khoá file chung của Redis DB 15) và GhiVet
+      # cần Redis thật.
+      # ./test/shadow/authdiff/... vì DumpRedis/NapRedis (Redis DB 15) và
+      # DocAudit (database test) của thư viện chuẩn hoá golden offline auth.
+      # ./test/shadow/kiemphien/... vì công cụ kiểm state phiên sau cắt (spec
+      # SP2 §11.6) có test trên Redis DB 15 (kiểm và -thu-hoi).
       # KHÔNG ./...: test/contract t.Fatal khi thiếu GO_UPSTREAM (cần server
       # Go đang chạy), job này không dựng — và spike/ giờ là module riêng.
       # test/integration/capture_golden_test.go chạy scripts/capture-golden.sh
@@ -116,7 +128,7 @@ jobs:
         # hay ra 404 và làm job đỏ vì hạ tầng (M6). Nhánh cài hiếm khi chạy —
         # ubuntu-latest có sẵn python3-yaml (netplan/cloud-init kéo theo).
         run: python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
-      - name: make test-int (./internal/... ./cmd/... ./test/integration/...)
+      - name: make test-int (./internal/... ./cmd/... ./test/integration/... ./test/testredis/... ./test/shadow/authdiff/... ./test/shadow/kiemphien/...)
         run: make test-int
         env:
           DATABASE_URL: postgresql://root:password@localhost:5432/flashsale

@@ -139,12 +139,12 @@ func (m *Module) Mount(r chi.Router) // route + middleware per-route khai báo t
 |---|---|
 | `trust proxy = 1` | `httpx.ClientIP` — phần tử **phải nhất** của XFF. **Không** dùng `middleware.RealIP` của chi: nó ưu tiên `True-Client-IP`/`X-Real-IP` rồi lấy phần tử trái nhất, nên vừa lệch Nest vừa giả mạo được (sửa ở [spec SP1 §7.2](2026-09-19-sp1-read-path-design.md)) |
 | `swaggerHelmet` /api/docs + `apiHelmet` | `middleware.SecurityHeaders` hai biến thể theo prefix |
-| `cookieParser()` | không cần — `r.Cookie()` stdlib |
+| `cookieParser()` | không có bước toàn cục; đọc cookie tại chỗ dùng bằng `httpx.DocCookie` (cookie@0.7.2 + cookie-parser 1.4.7: cookie đầu thắng, `decodeURIComponent` khi có `%`, không lọc byte lạ như `net/http`; [spec SP2](2026-10-05-sp2-auth-design.md) §5.2) |
 | CORS `origin: FRONTEND_URL, credentials: true` | `middleware.CORS` |
 | `CorrelationIdMiddleware` | `middleware.CorrelationID` → `context.Context` (thay `AsyncLocalStorage`) |
 | `DrainTrackerMiddleware` | `lifecycle.Drain` |
 | `HttpMetricsMiddleware` | `obs.HTTPMetrics` |
-| `ValidationPipe{whitelist, forbidNonWhitelisted, transform}` | `httpx.DecodeStrict[T]` — `DisallowUnknownFields()` + validator |
+| `ValidationPipe{whitelist, forbidNonWhitelisted, transform}` | query: `platform/jsquery`; thân request: `platform/jsbody` (body-parser của Express, thông điệp V8) + schema thân của `platform/jsquery` ([spec SP2](2026-10-05-sp2-auth-design.md) §5.3, A49) — không dùng `httpx.DecodeStrict[T]` cho thân auth (KS2 M4 §6.1) |
 | 5 global `APP_GUARD` | middleware chain — **thứ tự xác định bằng probe P1** |
 | Guard per-route (Roles/Policies/Ownership/RecentAuth/FeatureFlag) | middleware per-route tại `Mount` |
 | `LoggingInterceptor` | `middleware.AccessLog` — 4xx→warn, 5xx→error |
@@ -220,13 +220,13 @@ encodeCursor = base64url( JSON.stringify({ id, createdAt: date.toISOString() }) 
 | `tb:{name}:{subject}` | token bucket (Lua) | throttler |
 | `login_attempts:email:{email}` / `:ip:{ip}` | counter | chống brute force |
 
-JWT claims: `{ sub, role, sid, exp, tokenType }` — **phải kiểm `tokenType`**, nếu không refresh token dùng được như access token.
+JWT claims theo đúng thứ tự key của Nest: access `{ sub, role, sid, tokenType, iat, exp }`, refresh `{ sub, sid, tokenType, iat, exp }` (không `role`); header byte `{"alg":"HS256","typ":"JWT"}` — **phải kiểm `tokenType`**, nếu không refresh token dùng được như access token. Chi tiết và bẫy ký trùng byte: [spec SP2](2026-10-05-sp2-auth-design.md) §4.1.
 
-Cookie khớp từng thuộc tính: `refreshToken` (`httpOnly=true`, `sameSite=lax`, `secure` theo `NODE_ENV`, `maxAge=7d`); `XSRF-TOKEN` (`httpOnly=false` — cố ý, FE phải đọc được; `sameSite=strict`). CSRF so sánh constant-time (`crypto/subtle.ConstantTimeCompare`); giữ nguyên danh sách `@CsrfExempt`.
+Cookie khớp từng thuộc tính **và thứ tự thuộc tính** của cookie@0.7.2 (`Max-Age; Path; Expires; HttpOnly; Secure; SameSite`; spec SP2 §5.2): `refreshToken` (`httpOnly=true`, `sameSite=lax`, `path=/api/v1/auth/refresh`, `secure` theo `NODE_ENV`, `maxAge=7d`); `XSRF-TOKEN` (`httpOnly=false` — cố ý, FE phải đọc được; `sameSite=strict`); logout xoá như `res.clearCookie` của Express 5. CSRF so **sau** bước đọc cookie kiểu cookie-parser (`httpx.DocCookie`), header nối mọi dòng như Node, so độ dài UTF-16 rồi constant-time (`crypto/subtle.ConstantTimeCompare`) — spec SP2 §7.3; giữ nguyên danh sách `@CsrfExempt`.
 
 ### 5.4 Validation
 
-`whitelist + forbidNonWhitelisted` ⇒ **gửi thừa key lạ là 400**, không bỏ qua. Go: `json.Decoder.DisallowUnknownFields()`. `transform: true` tự ép `"1"` → số; Go parse tường minh từng param. Message lỗi phải khớp chuỗi tiếng Việt mà `class-validator` sinh ra.
+`whitelist + forbidNonWhitelisted` ⇒ **gửi thừa key lạ là 400**, không bỏ qua. Go: query qua `platform/jsquery`; thân request qua `platform/jsbody` + schema thân của `platform/jsquery` (spec SP2 §5.3, từ lát 2b), không `json.Decoder.DisallowUnknownFields()`. `transform: true` tự ép `"1"` → số; Go parse tường minh từng param. Message lỗi phải khớp chuỗi tiếng Việt mà `class-validator` sinh ra.
 
 ---
 
@@ -288,7 +288,7 @@ Không so byte thô: thứ tự key JSON khác nhau là đương nhiên (Go theo
 
 ### 6.6 Quy trình cutover
 
-**Một route**: (1) golden contract test xanh → (2) ở `shadow` đủ **≥200 request thật, 0 diff** (hoặc diff đã giải trình trong ignore list) → (3) với mutation: parallel replay khớp response + dump DB → (4) đổi `routes.yaml` sang `go`, ghi ngày cắt + tỉ lệ diff vào bảng theo dõi → (5) quan sát; có vấn đề đổi về `nest`. **Không gộp nhiều route trong một lần cắt.**
+**Một route**: (1) golden contract test xanh → (2) ở `shadow` đủ **≥200 request thật, 0 diff** (hoặc diff đã giải trình trong ignore list) — chỉ cho route GET; route POST không shadow được (proxy không mirror method khác GET/HEAD) và qua cổng QĐ7 thay bước này: authdiff ≥ 100 cặp/route, mỗi biến thể ≥ 5, 0 diff, ma trận X xanh 3 lần liên tiếp, golden CI xanh ([spec SP2](2026-10-05-sp2-auth-design.md) §10.6) → (3) với mutation: parallel replay khớp response + dump DB → (4) đổi `routes.yaml` sang `go`, ghi ngày cắt + tỉ lệ diff vào bảng theo dõi → (5) quan sát; có vấn đề đổi về `nest`. **Không gộp nhiều route trong một lần cắt.**
 
 **Một queue**: Nest ngừng enqueue qua feature flag → chờ hết cửa sổ delay lớn nhất (`reservation-expiry` = **15 phút**; email ≈ 75s cho 5 attempt) → xác nhận `bull:{queue}:{delayed,wait,active}` rỗng → bật Go enqueue + consume.
 
@@ -435,8 +435,8 @@ Mỗi sub-project có spec → plan → implement riêng.
 |---|---|---|
 | **0. Nền tảng** | Layout, config, lifecycle 3 pha, `httpx`, middleware chain, `authn` verify, `pg` + AfterConnect + boot self-test, `redis`, `mq` (chỉ connection + cờ `connected`), `es` (client + ping), `log`, `obs`, pipeline sqlc + CI drift, `shadowproxy` + golden harness + differ | `/health/live` + `/health/ready` khớp Nest; proxy chạy `* → nest`; CI drift **đỏ** khi thêm migration giả; 2 integration test pooler/advisory-lock xanh; boot self-test xanh; **3 probe có kết luận ghi thành ADR** |
 | **1. Read path công khai** | product, category, product-view, review read, search (ES + FTS fallback), shop public. Nơi `store_dynamic` + squirrel + allowlist ra mắt | Mỗi route shadow ≥200 request (traffic tổng hợp từ `trafficgen` được tính), 0 diff, cắt **từng route một**. Chi tiết: [spec SP1](2026-09-19-sp1-read-path-design.md) |
-| **2. Auth phát hành** | register/login/refresh/logout, CSRF issue, ghi session allowlist, refresh rotation + reuse detection, blocklist, RBAC permission, policies, ownership strategy, require-recent-auth, user anonymize | **Test xuyên backend**: login ở Nest → dùng token ở Go → refresh ở Go → dùng token mới ở Nest, và chiều ngược lại (vì `GETDEL refresh_token:{sid}` là rotation một lần) |
-| **3. Mutation CRUD** | shop, seller-application, product write, product-image, upload/MinIO presigned, category write, voucher, review write, admin. Idempotency interceptor xong ở đây | Parallel replay khớp **cả response lẫn dump DB** |
+| **2. Auth phát hành** | register/login/refresh/logout, CSRF issue, ghi session allowlist, refresh rotation + reuse detection, blocklist, RBAC permission, policies, user anonymize. Ownership strategy và require-recent-auth dời sang SP3 (QĐ6). Chi tiết: [spec SP2](2026-10-05-sp2-auth-design.md) | **Test xuyên backend**: login ở Nest → dùng token ở Go → refresh ở Go → dùng token mới ở Nest, và chiều ngược lại (vì `GETDEL refresh_token:{sid}` là rotation một lần) — ma trận X1–X8, xanh 3 lần liên tiếp. Mỗi route qua **cổng QĐ7** trước PR cắt: authdiff ≥ 100 cặp, mỗi biến thể ≥ 5, 0 diff; ma trận X; golden CI (spec SP2 §1.3, §10.6) |
+| **3. Mutation CRUD** | shop, seller-application, product write, product-image, upload/MinIO presigned, category write, voucher, review write, admin; ownership strategy và require-recent-auth (dời từ SP2, cùng lát với route đầu tiên dùng). Idempotency interceptor xong ở đây | Parallel replay khớp **cả response lẫn dump DB** |
 | **4. Trading core** | `platform/jobs` (asynq) — consumer đầu tiên xuất hiện ở đây; `mq` publisher + consumer base; cart, checkout, order, payment (VNPay/MoMo signer + webhook), refund, saga, outbox, idempotency, stock. Cắt queue `reservation-expiry` + mock payment confirm | Oversell test; saga compensation test; **VNPay signer khớp byte**; parallel replay xanh |
 | **5. Flash-sale engine** | Lua atomic, queue, worker, reconcile, metrics, prewarm, kill switch. **Hai file `.lua` dùng lại nguyên xi** (không phụ thuộc ngôn ngữ; port = copy + giữ load theo SHA) | 200 buyer đồng thời, stock = 50 → `sold == 50`, `remaining == 0`, không bao giờ âm |
 | **6. Realtime & phần còn lại** | Engine.IO/Socket.IO server, notification (in-app/socket/email), feature flags, expose `/metrics`, deploy | Conformance test dùng **chính `socket.io-client` thật**: 2 namespace, 8 event, room `campaign:{id}`, reconnect, ping/pong timeout, ack |

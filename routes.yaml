@@ -12,6 +12,10 @@
 # Allowlist TỪNG route (spec SP1 §1.2): cấm "*" ở mode shadow/go. HEAD tự đi
 # theo rule GET (P5).
 #
+# Mode shadow chỉ nhận method GET (spec SP2 A46): proxy không bao giờ mirror
+# request khác GET/HEAD, nên rule shadow cho POST/PUT/… (và HEAD) bị từ chối
+# lúc nạp. Route ghi đi thẳng nest → go.
+#
 # `sample: <s>` (spec SP1 §12.B, chỉ có tác dụng ở mode shadow): số trong
 # (0, 1], tỉ lệ request GET/HEAD được mirror sang Go. Request không được chọn đi
 # như mode nest (giữ If-None-Match, Go không thấy gì) và report đếm nó ở cột

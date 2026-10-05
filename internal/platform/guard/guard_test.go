@@ -42,8 +42,8 @@ func setVaLog(t *testing.T) (Set, *bytes.Buffer) {
 	t.Helper()
 	var buf bytes.Buffer
 	return Set{
-		Verifier: authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil),
-		Limiter:  ratelimit.New(redisDaDong(t), 100, time.Minute, slog.New(slog.NewJSONHandler(&buf, nil))),
+		Verifier: authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil, nil),
+		Limiter:  ratelimit.New(redisDaDong(t), 100, time.Minute, slog.New(slog.NewJSONHandler(&buf, nil)), nil),
 	}, &buf
 }
 
@@ -57,12 +57,12 @@ func setTB(t *testing.T, max int) (Set, *bytes.Buffer) {
 	var buf bytes.Buffer
 	lg := slog.New(slog.NewJSONHandler(&buf, nil))
 	return Set{
-		Verifier: authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil),
-		Limiter:  ratelimit.New(redisDaDong(t), max, time.Minute, lg),
+		Verifier: authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil, nil),
+		Limiter:  ratelimit.New(redisDaDong(t), max, time.Minute, lg, nil),
 		TB: ratelimit.NewTokenBucket(redisDaDong(t), ratelimit.TokenBucketConfig{
 			FailOpen: true,
 			Buckets:  map[string]ratelimit.Bucket{"popular": {Anon: ratelimit.HanMuc{Capacity: 30, Rate: 0.5}}},
-		}, lg),
+		}, lg, nil),
 	}, &buf
 }
 

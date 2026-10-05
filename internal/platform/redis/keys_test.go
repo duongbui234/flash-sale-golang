@@ -27,6 +27,11 @@ func TestKeys_KhopNestJS(t *testing.T) {
 		// search:result:<h>, Go dùng v2 cùng <h>; khoá là lock:<key>.
 		{Keys.SearchV2Result("9bea9796bbaf0939920ab201a8bb6402"), "search:v2:result:9bea9796bbaf0939920ab201a8bb6402"},
 		{Keys.Lock(Keys.SearchV2Result("9bea9796bbaf0939920ab201a8bb6402")), "lock:search:v2:result:9bea9796bbaf0939920ab201a8bb6402"},
+		// Cache quyền theo role (spec SP2 §4.3, §8.1): `${CACHE_PREFIX}:${role}`
+		// với CACHE_PREFIX = 'perms' (authz.service.ts:7, 33, 49).
+		{Keys.Perms("USER"), "perms:USER"},
+		{Keys.Perms("SELLER"), "perms:SELLER"},
+		{Keys.Perms("ADMIN"), "perms:ADMIN"},
 	}
 	for _, tc := range tests {
 		if tc.got != tc.want {

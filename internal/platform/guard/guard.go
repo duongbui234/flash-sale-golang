@@ -1,27 +1,58 @@
-// Package guard gom chồng guard theo route (spec SP1 §7.4), đúng thứ tự
-// ADR-001: JWT → RateLimit → TokenBucket (lát 1d, spec §13.2) →
-// (FeatureFlag, CSRF: thêm ở SP sau).
+// Package guard gom chồng guard theo route (spec SP1 §7.4, SP2 §5.1 bước 7),
+// đúng thứ tự ADR-001 (docs/adr/001-thu-tu-middleware-chain.md, đo bằng
+// probe P1): năm APP_GUARD toàn cục JwtAuth → RateLimit → TokenBucket →
+// FeatureFlag → Csrf, rồi tới guard cục bộ (@UseGuards cấp class, rồi cấp
+// method), chạy SAU cả năm guard toàn cục — log [GUARD-ORDER-PROBE] của
+// ADR-001 thấy JwtAuthGuard chạy lần nữa sau CsrfGuard ở route có
+// @UseGuards(JwtAuthGuard, …) (spec SP2 A35, KS2 M4 §1.5). Hệ quả, ở mọi
+// route:
+//   - thiếu hay sai JWT ⇒ 401 trước 429 và trước 403 CSRF, không ZADD;
+//   - 429 của RateLimit đứng trước 403 CSRF, và request bị 403 CSRF đã ZADD;
+//   - 403 CSRF thắng mọi lỗi của guard cục bộ (lượt JWT thứ hai; Policies ở
+//     2c).
+//
+// Go gắn guard theo route, không toàn cục. Năm bộ, mỗi bộ ứng với một cách
+// khai của Nest:
+//   - Public(): @Public() — RateLimit mặc định.
+//   - PublicTB(tên): @Public() @TokenBucket({name}) — RateLimit → TokenBucket.
+//   - PublicRL(max, window): @Public() @CsrfExempt() @RateLimit({max,
+//     windowMs}) — RateLimit với ngưỡng của route.
+//   - Protected(): route đọc cần JWT — JWT → RateLimit.
+//   - ProtectedCSRF(bước…): route ghi cần JWT — JWT → RateLimit → CSRF →
+//     guard cục bộ.
+//
+// TokenBucket chỉ có ở route khai @TokenBucket; FeatureFlag là no-op ở mọi
+// route của Nest (ADR-001: chưa route nào dùng @FeatureFlag) nên chưa có
+// bước. Route ghi nào sau này cần chúng thì thêm bước đúng vị trí: sau
+// RateLimit, trước CSRF.
 //
 // Trước mọi guard là middleware.DecodePathParams (spec SP1 §11.4): Express
 // decode param và loại param rỗng ngay lúc khớp route, trước APP_GUARD — nên
-// param rỗng ra 404, không 401, không ZADD. Route nào bọc Public(),
-// PublicTB(tên) hoặc Protected() thì có bước này. Việc bọc là QUY ƯỚC, máy
-// ép chỉ một phần: router_test luật (b) buộc route ngoài publicRoutes trả 401
-// khi thiếu token (tức phải qua Protected()), nhưng một route public mount
-// trần (`r.Get` không qua Public()) vẫn qua mọi test chung — và mất cả
-// DecodePathParams lẫn RateLimit. Bốn route có param của 1b.1 được
-// TestRouter_*_KhopRouteVaParam khoá riêng (param rỗng ⇒ 404).
+// param rỗng ra 404, không 401, không ZADD. Mọi bộ trên đều có bước này. Việc
+// bọc là QUY ƯỚC, máy ép một phần:
+//   - router_test luật (b) buộc route ngoài publicRoutes trả 401 khi thiếu
+//     token (tức phải qua Protected() hay ProtectedCSRF());
+//   - csrf_router_test luật (c) (spec SP2 §3.4) buộc route có method khác
+//     GET/HEAD và không thuộc csrfMienGo trả 403 CSRF khi có JWT hợp lệ mà
+//     thiếu cặp CSRF (tức phải qua ProtectedCSRF()); luật (d) buộc csrfMienGo
+//     ⊆ danh sách @CsrfExempt() của Nest.
 //
-// Mỗi route trong Mount phải bọc bằng ĐÚNG MỘT trong ba: Public(),
-// PublicTB(tên) hoặc Protected(). NestJS áp JwtAuthGuard, RateLimitGuard và
-// TokenBucketGuard (no-op khi route không có @TokenBucket) làm APP_GUARD
-// toàn cục (app.module.ts:133-134, throttler.module.ts:16); Go gắn theo
-// route, nên 404 do không khớp route không đi qua guard và không ZADD — giống
-// Nest (routes-resolver.js:72-82).
+// Một route public mount trần (`r.Get` không qua Public()) vẫn qua mọi test
+// chung — và mất cả DecodePathParams lẫn RateLimit. Bốn route có param của
+// 1b.1 được TestRouter_*_KhopRouteVaParam khoá riêng (param rỗng ⇒ 404).
+//
+// Mỗi route trong Mount phải bọc bằng ĐÚNG MỘT bộ trên. NestJS áp
+// JwtAuthGuard, RateLimitGuard, TokenBucketGuard (no-op khi route không có
+// @TokenBucket) và CsrfGuard (no-op với GET/HEAD/OPTIONS và route
+// @CsrfExempt) làm APP_GUARD toàn cục (app.module.ts:133-134,
+// throttler.module.ts:16, csrf.module.ts:8); Go gắn theo route, nên 404 do
+// không khớp route không đi qua guard và không ZADD — giống Nest
+// (routes-resolver.js:72-82).
 package guard
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
@@ -59,13 +90,68 @@ func (s Set) PublicTB(name string) func(http.Handler) http.Handler {
 	}
 }
 
+// PublicRL cho route @Public() @CsrfExempt() có @RateLimit({ max, windowMs })
+// (spec SP2 §5.4, §6.4; refresh: 20/60 s): DecodePathParams →
+// Limiter.Voi(max, window) → handler. Không JWT (kể cả request có Bearer:
+// subject luôn là IP, như Public()), không CSRF (@CsrfExempt; luật (d) của
+// csrf_router_test buộc route Go miễn CSRF phải là route Nest miễn), không
+// TokenBucket, không header X-RateLimit-*. 429 mang số giây của window.
+func (s Set) PublicRL(max int, window time.Duration) func(http.Handler) http.Handler {
+	rl := s.Limiter.Voi(max, window)
+	return func(next http.Handler) http.Handler {
+		return middleware.DecodePathParams(rl(next))
+	}
+}
+
 // Protected: DecodePathParams ngoài cùng, rồi authn, RateLimit trong cùng.
 // Request bị 401 không bao giờ tới Limiter nên không ZADD; request qua authn
-// thì Limiter thấy user và dùng user.ID làm subject.
+// thì Limiter thấy user và dùng user.ID làm subject. Không có CSRF: chỉ dùng
+// cho route đọc (GET); route ghi dùng ProtectedCSRF().
 func (s Set) Protected() func(http.Handler) http.Handler {
 	jwt := s.Verifier.Middleware()
 	rl := s.Limiter.Middleware()
 	return func(next http.Handler) http.Handler {
 		return middleware.DecodePathParams(jwt(rl(next)))
+	}
+}
+
+// Buoc là một guard cục bộ — @UseGuards cấp class hay method của Nest — chạy
+// SAU năm guard toàn cục (ADR-001), tức sau CSRF trong ProtectedCSRF. Nhận
+// Set để dùng chính Verifier, Limiter, TB của bộ guard. ProtectedCSRF gọi mỗi
+// Buoc MỘT lần, lúc dựng route. 2c thêm Perm(p) (PoliciesGuard).
+type Buoc func(s Set) func(http.Handler) http.Handler
+
+// JWTLai là JwtAuthGuard cục bộ (@UseGuards(JwtAuthGuard) của logout,
+// auth.controller.ts:96; anonymize ở 2c): chạy lại s.Verifier.Middleware()
+// sau CSRF (spec SP2 A35, AZ-C1). Lượt hai đọc lại session:<sid> rồi
+// blocklist:sid:<sid> — vết lệnh có 2× GET mỗi key — và có thể từ chối khi
+// phiên bị xoá hay bị blocklist giữa hai lượt (401 như lượt một, sau ZADD).
+// User trong context là của lượt hai.
+func JWTLai() Buoc {
+	return func(s Set) func(http.Handler) http.Handler {
+		return s.Verifier.Middleware()
+	}
+}
+
+// ProtectedCSRF cho route ghi không @Public(), không @CsrfExempt() (spec SP2
+// §5.5; logout: ProtectedCSRF(JWTLai())): DecodePathParams →
+// Verifier.Middleware → Limiter.Middleware (ngưỡng mặc định, subject uid) →
+// Verifier.CSRF → buoc[0] → … → handler. CSRF chỉ kiểm method khác
+// GET/HEAD/OPTIONS (csrf.guard.ts:8); thiếu hay lệch cặp CSRF ⇒ 403
+// `CSRF token invalid or missing` sau ZADD, guard cục bộ không chạy.
+func (s Set) ProtectedCSRF(buoc ...Buoc) func(http.Handler) http.Handler {
+	jwt := s.Verifier.Middleware()
+	rl := s.Limiter.Middleware()
+	csrf := s.Verifier.CSRF()
+	cucBo := make([]func(http.Handler) http.Handler, len(buoc))
+	for i, b := range buoc {
+		cucBo[i] = b(s)
+	}
+	return func(next http.Handler) http.Handler {
+		h := next
+		for i := len(cucBo) - 1; i >= 0; i-- {
+			h = cucBo[i](h)
+		}
+		return middleware.DecodePathParams(jwt(rl(csrf(h))))
 	}
 }

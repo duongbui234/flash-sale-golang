@@ -6,14 +6,17 @@
 //	(a) chi.Walk phải thấy MỌI rule mode shadow/go trong routes.yaml —
 //	    shadowproxy đẩy traffic sang Go theo routes.yaml, route Go thiếu
 //	    nghĩa là client (go) hoặc differ (shadow) nhận 404.
-//	(b) mọi route chi.Walk thấy, trừ publicRoutes, phải trả 401 khi thiếu
-//	    token — Go gắn authn theo kiểu OPT-IN (authn.Verifier.Middleware),
-//	    ngược với NestJS (JwtAuthGuard là APP_GUARD toàn cục, opt-out bằng
-//	    @Public()), nên quên gắn ở Go là lộ route. Test này là cơ chế tự động
-//	    mà comment ở internal/platform/authn/middleware.go nói là còn thiếu.
-//	    Chiều ngược lại (spec §7.4): route TRONG publicRoutes gọi không token
-//	    thì KHÔNG được 401 — bọc nhầm authn quanh route @Public() là đổi hợp
-//	    đồng HTTP.
+//	(b) mọi route chi.Walk thấy, trừ publicRoutes, phải trả 401 "Token không
+//	    tồn tại" (msg của JwtAuthGuard khi thiếu token) khi thiếu token — Go
+//	    gắn authn theo kiểu OPT-IN (authn.Verifier.Middleware), ngược với
+//	    NestJS (JwtAuthGuard là APP_GUARD toàn cục, opt-out bằng @Public()),
+//	    nên quên gắn ở Go là lộ route. Test này là cơ chế tự động mà comment ở
+//	    internal/platform/authn/middleware.go nói là còn thiếu. Chiều ngược lại
+//	    (spec §7.4): route TRONG publicRoutes gọi không token thì KHÔNG được ra
+//	    401 đó — bọc nhầm authn quanh route @Public() là đổi hợp đồng HTTP. So
+//	    cả msg, không chỉ status: route public có 401 của riêng nó (refresh
+//	    không cookie: "Không có refresh token", spec SP2 §5.4), và route không
+//	    public tự trả 401 mà không qua authn vẫn phải bị bắt.
 //
 // Mỗi luật có một test trên router THẬT và một test "bắt được" trên input
 // TỔNG HỢP: hiện routes.yaml chỉ có "* → nest" và mọi route Go đều public,
@@ -24,6 +27,10 @@
 // route phục vụ được không cần hạ tầng — khoá "PR bố cục không đổi HTTP"
 // ngay trong CI job unit (test/contract cũng so golden nhưng cần một server
 // Go đang chạy, CI không dựng).
+//
+// Luật CSRF (c), (d) của spec SP2 §3.4 (route ghi phải qua CSRF; danh sách
+// miễn của Go ⊆ của Nest) ở csrf_router_test.go — hai chữ cái theo spec SP2,
+// khác mục (c), (d) của file này.
 package main
 
 import (
@@ -33,6 +40,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -51,6 +59,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
@@ -83,7 +92,14 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/search":         "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :47-55 @Get() @TokenBucket({ name: 'search' }) doSearch()",
 	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
 	"GET /api/v1/search/popular": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :64-69 @Get('popular') @TokenBucket({ name: 'popular' }) getPopular()",
+
+	"POST /api/v1/auth/refresh": "modules/auth/auth.controller.ts:76-93 @Post('refresh') @Public() @CsrfExempt() @RateLimit({ max: 20, windowMs: 60_000 }) refreshTokens()",
 }
+
+// msgThieuTokenNest: 401 của JwtAuthGuard khi request không có Bearer
+// (jwt-auth.guard.ts:42; authn.Verifier.Middleware). Luật (b) nhận diện authn
+// bằng đúng chuỗi này.
+const msgThieuTokenNest = "Token không tồn tại"
 
 // sampleParamValues: giá trị thử lần lượt cho mỗi path param khi dựng path
 // mẫu. Giá trị được chấp nhận khi chi route path mẫu về ĐÚNG pattern đang
@@ -232,8 +248,9 @@ func samplePath(routes chi.Routes, method, pattern string) (string, bool) {
 }
 
 // routesWithoutAuthn gọi từng route KHÔNG thuộc public (không token, path
-// param điền giá trị mẫu) qua h và trả các route không ra 401. routes là cây
-// chi mà walked lấy từ đó (dùng để dựng path mẫu); h là handler nhận request.
+// param điền giá trị mẫu) qua h và trả các route không ra 401
+// msgThieuTokenNest. routes là cây chi mà walked lấy từ đó (dùng để dựng path
+// mẫu); h là handler nhận request.
 func routesWithoutAuthn(walked []walkedRoute, routes chi.Routes, h http.Handler, public map[string]string) []string {
 	var bad []string
 	for _, w := range walked {
@@ -249,10 +266,10 @@ func routesWithoutAuthn(walked []walkedRoute, routes chi.Routes, h http.Handler,
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(w.method, path, nil))
-		if rec.Code != http.StatusUnauthorized {
+		if got := msgEnvelope(rec.Body.Bytes()); rec.Code != http.StatusUnauthorized || got != msgThieuTokenNest {
 			bad = append(bad, fmt.Sprintf(
-				"%s (gọi %s %s không token): status %d, muốn 401 — route không public phải gắn authn.Verifier.Middleware(), hoặc thêm vào publicRoutes kèm bằng chứng @Public() bên NestJS",
-				w.key(), w.method, path, rec.Code))
+				"%s (gọi %s %s không token): status %d msg %q, muốn 401 %q — route không public phải gắn authn.Verifier.Middleware(), hoặc thêm vào publicRoutes kèm bằng chứng @Public() bên NestJS",
+				w.key(), w.method, path, rec.Code, got, msgThieuTokenNest))
 		}
 	}
 	return bad
@@ -260,13 +277,14 @@ func routesWithoutAuthn(walked []walkedRoute, routes chi.Routes, h http.Handler,
 
 // publicRoutesBi401 là nửa còn lại của luật (b) (spec §7.4): gọi từng route
 // THUỘC public (không token, path param điền giá trị mẫu) qua h và trả các
-// route ra 401 — route @Public() bên Nest mà Go bọc nhầm authn. status ghi
-// status nhận được của mỗi route public (để test log).
+// route ra 401 msgThieuTokenNest — route @Public() bên Nest mà Go bọc nhầm
+// authn. status ghi status nhận được của mỗi route public (để test log).
 //
 // Không đòi 2xx: test chạy -short không có hạ tầng, nên route cần Postgres
 // (tree) chạm Pool nil, panic, Recover trả 500. Điều luật này khoá là "không
-// phải 401", và 401 chỉ đến từ authn — mọi status khác (kể cả 5xx do thiếu
-// hạ tầng, 503 khi chưa sẵn sàng, 429) đều chứng minh authn không chặn trước.
+// phải 401 của authn" — mọi status khác (kể cả 5xx do thiếu hạ tầng, 503 khi
+// chưa sẵn sàng, 429) và 401 của chính route (refresh không cookie: "Không có
+// refresh token") đều chứng minh authn không chặn trước.
 func publicRoutesBi401(walked []walkedRoute, routes chi.Routes, h http.Handler, public map[string]string) (bad []string, status map[string]int) {
 	status = map[string]int{}
 	for _, w := range walked {
@@ -283,10 +301,10 @@ func publicRoutesBi401(walked []walkedRoute, routes chi.Routes, h http.Handler, 
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(w.method, path, nil))
 		status[w.key()] = rec.Code
-		if rec.Code == http.StatusUnauthorized {
+		if rec.Code == http.StatusUnauthorized && msgEnvelope(rec.Body.Bytes()) == msgThieuTokenNest {
 			bad = append(bad, fmt.Sprintf(
-				"%s (gọi %s %s không token): status 401 — route public (@Public() bên NestJS: %s) không được gắn authn",
-				w.key(), w.method, path, public[w.key()]))
+				"%s (gọi %s %s không token): status 401 %q — route public (@Public() bên NestJS: %s) không được gắn authn",
+				w.key(), w.method, path, msgThieuTokenNest, public[w.key()]))
 		}
 	}
 	return bad, status
@@ -371,9 +389,9 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 			name: "sai method so với route đã mount",
 			yaml: `
 - match: "POST /api/v1/health/live"
-  mode: shadow
+  mode: go
 `,
-			want: []string{`"POST /api/v1/health/live" mode shadow`},
+			want: []string{`"POST /api/v1/health/live" mode go`},
 		},
 		{
 			name: "placeholder không được coi là phủ bởi route literal",
@@ -466,15 +484,20 @@ func TestRouter_RoutePublicKhongTra401(t *testing.T) {
 }
 
 // Luật (b) phải bắt được route không public mà không gắn authn — chạy trên
-// một router TỔNG HỢP, với authn.Verifier THẬT cho các route có bảo vệ.
+// một router TỔNG HỢP, với authn.Verifier THẬT cho các route có bảo vệ. Route
+// không authn mà tự trả 401 (msg khác "Token không tồn tại") cũng bị bắt.
 func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 	// Redis nil: request thiếu token bị từ chối trước khi Verifier chạm Redis.
-	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil).Middleware()
+	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil, nil).Middleware()
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	tu401 := func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteErr(w, http.StatusUnauthorized, "Không có refresh token")
+	}
 
 	mux := chi.NewRouter()
 	mux.Get("/api/v1/health/live", ok)                            // public
 	mux.Get("/api/v1/secret/{id}", ok)                            // KHÔNG public, KHÔNG authn → phải bị bắt
+	mux.Post("/api/v1/tu-401", tu401)                             // KHÔNG public, tự 401 không qua authn → phải bị bắt
 	mux.With(guard).Get("/api/v1/cart", ok)                       // có authn → 401 → hợp lệ
 	mux.With(guard).Post("/api/v1/orders/{id:[0-9]+}/cancel", ok) // param có regex → path mẫu "1"
 	mux.With(guard).Get("/api/v1/fx/{code:[A-Z]{3}}", ok)         // không giá trị mẫu nào khớp → phải báo, không im lặng bỏ qua
@@ -487,7 +510,8 @@ func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 
 	assertViolations(t, routesWithoutAuthn(walked, mux, mux, public), []string{
 		"GET /api/v1/fx/{code:[A-Z]{3}}: không dựng được path mẫu",
-		"GET /api/v1/secret/{id} (gọi GET /api/v1/secret/1 không token): status 200, muốn 401",
+		`GET /api/v1/secret/{id} (gọi GET /api/v1/secret/1 không token): status 200 msg "", muốn 401 "Token không tồn tại"`,
+		`POST /api/v1/tu-401 (gọi POST /api/v1/tu-401 không token): status 401 msg "Không có refresh token", muốn 401 "Token không tồn tại"`,
 	})
 	assertViolations(t, stalePublic(walked, public), []string{
 		`"GET /api/v1/ghost"`,
@@ -495,31 +519,38 @@ func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 }
 
 // Nửa "public không được 401" phải bắt được route @Public() bị bọc nhầm authn
-// — router TỔNG HỢP, Verifier THẬT.
+// — router TỔNG HỢP, Verifier THẬT. Route public tự trả 401 của riêng nó (như
+// refresh không cookie) không bị bắt.
 func TestRouter_RoutePublicKhongTra401_BatDuocRoutePublicGanAuthn(t *testing.T) {
-	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil).Middleware()
+	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil, nil).Middleware()
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	loi := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+	tu401 := func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteErr(w, http.StatusUnauthorized, "Không có refresh token")
+	}
 
 	mux := chi.NewRouter()
 	mux.Get("/api/v1/health/live", ok)                 // public, đúng
 	mux.Get("/api/v1/categories/tree", loi)            // public, thiếu hạ tầng → 500: vẫn hợp lệ
+	mux.Post("/api/v1/auth/refresh", tu401)            // public, 401 của chính route → hợp lệ
 	mux.With(guard).Get("/api/v1/categories/{id}", ok) // public nhưng gắn authn → phải bị bắt
 	mux.With(guard).Get("/api/v1/cart", ok)            // không public → ngoài phạm vi nửa này
 
 	public := map[string]string{
 		"GET /api/v1/health/live":     "tổng hợp",
 		"GET /api/v1/categories/tree": "tổng hợp",
+		"POST /api/v1/auth/refresh":   "tổng hợp",
 		"GET /api/v1/categories/{id}": "tổng hợp",
 	}
 	walked := walkRoutes(t, mux)
 
 	bad, status := publicRoutesBi401(walked, mux, mux, public)
 	assertViolations(t, bad, []string{
-		"GET /api/v1/categories/{id} (gọi GET /api/v1/categories/1 không token): status 401",
+		`GET /api/v1/categories/{id} (gọi GET /api/v1/categories/1 không token): status 401 "Token không tồn tại"`,
 	})
-	if len(status) != 3 || status["GET /api/v1/categories/tree"] != http.StatusInternalServerError {
-		t.Errorf("status = %v, muốn đủ 3 route public, tree = 500", status)
+	if len(status) != 4 || status["GET /api/v1/categories/tree"] != http.StatusInternalServerError ||
+		status["POST /api/v1/auth/refresh"] != http.StatusUnauthorized {
+		t.Errorf("status = %v, muốn đủ 4 route public, tree = 500, refresh = 401", status)
 	}
 }
 
@@ -1521,7 +1552,7 @@ func TestMountSearch_DangKyChoPha2(t *testing.T) {
 		ten = append(ten, tn)
 		cho = append(cho, f)
 	}
-	buildRouter(d)
+	mountSearch(chi.NewRouter(), d, guards(d))
 	if !slices.Equal(ten, []string{"drain-search-log"}) {
 		t.Fatalf("ChoPha2 nhận %q, muốn [drain-search-log]", ten)
 	}
@@ -1529,6 +1560,35 @@ func TestMountSearch_DangKyChoPha2(t *testing.T) {
 	defer huy()
 	if err := cho[0](ctx); err != nil {
 		t.Errorf("chờ bộ ghi rỗng = %v", err)
+	}
+}
+
+// mountIAM đăng ký ĐÚNG MỘT việc ở pha 2 — chờ bộ ghi audit (spec SP2 A36,
+// hợp đồng 2a §2 Task 9: tên "drain-audit"); chưa có lần ghi nào thì việc chờ
+// trả nil ngay. buildRouter đăng ký cả hai bộ ghi theo thứ tự mount: search
+// rồi iam.
+func TestMountIAM_DangKyChoPha2(t *testing.T) {
+	d := testDeps()
+	var ten []string
+	var cho []func(context.Context) error
+	d.ChoPha2 = func(tn string, f func(context.Context) error) {
+		ten = append(ten, tn)
+		cho = append(cho, f)
+	}
+	mountIAM(chi.NewRouter(), d, guards(d))
+	if !slices.Equal(ten, []string{"drain-audit"}) {
+		t.Fatalf("ChoPha2 nhận %q, muốn [drain-audit]", ten)
+	}
+	ctx, huy := context.WithTimeout(context.Background(), time.Second)
+	defer huy()
+	if err := cho[0](ctx); err != nil {
+		t.Errorf("chờ bộ ghi audit rỗng = %v", err)
+	}
+
+	ten = nil
+	buildRouter(voiObsMoi(d))
+	if !slices.Equal(ten, []string{"drain-search-log", "drain-audit"}) {
+		t.Errorf("buildRouter: ChoPha2 nhận %q, muốn [drain-search-log drain-audit]", ten)
 	}
 }
 
@@ -1665,5 +1725,51 @@ func assertViolations(t *testing.T, got, want []string) {
 		if !strings.Contains(got[i], want[i]) {
 			t.Errorf("vi phạm [%d] = %q\nmuốn chứa %q", i, got[i], want[i])
 		}
+	}
+}
+
+// Echo X-Correlation-ID trên dây ở route auth (spec SP2 §18 mục 8): byte E9
+// trong header request được echo nguyên byte E9 (latin1, như Express
+// res.send), không phải C3 A9 — ở 401 của logout không token (Verifier, trước
+// mọi lệnh Redis) và ở 404 route không khớp. Golden auth offline chỉ gửi id
+// ASCII nên replay không phủ byte ≥ 0x80.
+func TestRouter_CorrelationIDE9_EchoNguyenByte(t *testing.T) {
+	srv := httptest.NewServer(buildRouter(testDeps()))
+	t.Cleanup(srv.Close)
+	for _, ca := range []struct {
+		ten, dong string
+		status    int
+	}{
+		{"logout-khong-token-401", "POST /api/v1/auth/logout HTTP/1.1\r\nContent-Length: 0\r\n", 401},
+		{"route-404", "GET /api/v1/khong-co-route HTTP/1.1\r\n", 404},
+	} {
+		t.Run(ca.ten, func(t *testing.T) {
+			c, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(c, ca.dong+"Host: x\r\nX-Correlation-ID: req-\xe9\r\nConnection: close\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			b, err := io.ReadAll(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dau, _, ok := bytes.Cut(b, []byte("\r\n\r\n"))
+			if !ok {
+				t.Fatalf("response thiếu dòng trống sau header: %q", b)
+			}
+			dau = append(dau, "\r\n"...)
+			if muon := fmt.Sprintf("HTTP/1.1 %d ", ca.status); !bytes.HasPrefix(dau, []byte(muon)) {
+				t.Errorf("dòng trạng thái %q, muốn %q…", dau[:min(len(dau), 20)], muon)
+			}
+			if !bytes.Contains(dau, []byte("\r\nX-Correlation-Id: req-\xe9\r\n")) {
+				t.Errorf("header response không có X-Correlation-Id: 72 65 71 2d e9 (latin1):\n%q", dau)
+			}
+		})
 	}
 }

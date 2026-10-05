@@ -11,7 +11,18 @@
 #
 # Trường tuỳ chọn ngoài {id, method, path}:
 #   body:    JSON string gửi làm request body (đặt Content-Type: application/json).
+#   bodyB64: thân dạng byte, base64 chuẩn có đệm, cho thân không viết được
+#            bằng chuỗi YAML (gzip, BOM, UTF-8 hỏng) — SP2 lát 2a.
+#   bodyLap: {mau, lan} — thân = mau lặp lan lần (UTF-8), cho thân lớn (110 kB);
+#            trần 1 MiB. body, bodyB64, bodyLap loại trừ nhau; có thân mà
+#            headers không khai Content-Type (mọi hoa/thường) thì gửi
+#            application/json (golden.Request.ThanByte dựng cùng byte cho replay).
 #   headers: map header tĩnh gửi kèm (vd. Authorization giả để test 401).
+#            Cookie chứa "eyJ" bị từ chối (token thật không vào git); Cookie hay
+#            X-XSRF-TOKEN chứa dãy 64 hex thường (dạng XSRF-TOKEN do server
+#            phát) cũng vậy. X-Forwarded-For: không hai mục nào cùng một IP;
+#            dải 10.120.5.<n> chỉ của golden sống auth (id auth-*, SP2 lát 2a),
+#            và mỗi mục đó khai đúng một IP trong dải.
 #   special: đánh dấu request KHÔNG đơn giản — capture-golden.sh xử lý bằng
 #            một hàm riêng thay vì gọi HTTP 1 phát (xem SPECIAL_CASES trong
 #            script). Giá trị hiện có: "login-logout-reuse".
@@ -63,6 +74,24 @@
 #            authn-blocklist (scripts/probe/p-authn-blocklist.mjs): chỉ GET
 #            /api/v1/products/{idOrSlug} kèm auth golden-blocklist hoặc
 #            golden-phien-rong, không kèm trường nào khác.
+#            auth-offline (scripts/probe/p-auth-offline.mjs, SP2 lát 2a, spec
+#            SP2 §10.2(b)): id auth-off-*, POST /api/v1/auth/refresh hay
+#            /auth/logout trên app Nest offline (database test, Redis DB 15);
+#            headers có X-Correlation-ID và X-Forwarded-For 10.121.0.<n>; golden
+#            ghi thêm redisTruoc, redisSau, dbTruoc, vetRedis, audit, setCookie,
+#            thanSha256. Bốn trường chỉ đi cùng probe này
+#            (test/golden/authoffline.go):
+#     dongHo:  ms của đồng hồ ảo lúc gửi request đích (bắt buộc).
+#     hangDoi: {uuid: [...], hex32: [...]} — crypto.randomUUID (sid) và
+#              randomBytes(32) (XSRF) cấp cho request đích, dùng đúng hết.
+#     truoc:   bước dựng chạy trước request đích, mỗi bước đúng một trường:
+#              login {email, hangDoi, dongHo}, refresh {dongHo, lap},
+#              logout {dongHo, lap, khongCSRF}, redisSet {key, value, ex},
+#              redisDel {key}, xoaUser {id}, tienDongHo <ms>.
+#     token:   thay cookie refreshToken (noi: cookie) hay Bearer (noi: bearer)
+#              thật: {noi, loai, sub, role, sid, tokenType, ky, alg, iat, exp};
+#              chuỗi rỗng/vắng ⇒ claim vắng; ký lại bằng secret CI theo ky
+#              (access|refresh|khac). sha256 do lượt chụp ghi vào golden.
 # Trường ngoài danh sách trên là lỗi: test/golden đọc file này strict
 # (KnownFields), nên gõ sai tên (vd `fixtures:`) làm `make test` đỏ.
 
@@ -156,9 +185,10 @@
   special: login-logout-reuse
   note: >
     KHÔNG phải request đơn giản — xem hàm capture_session_revoked() trong
-    capture-golden.sh. Script: (1) POST /auth/login bằng tài khoản
-    SMOKE_USER_EMAIL / SMOKE_USER_PASSWORD đọc từ .env (không ghi vào file
-    này) lấy access token thật; (2) POST /auth/logout bằng chính token đó
+    capture-golden.sh. Script: (1) POST /auth/login bằng tài khoản golden
+    (GOLDEN_USER_EMAIL, mật khẩu SEED_USER_PASSWORD đọc từ .env, không ghi vào
+    file này; phiên riêng của mục — từ lát 2a, trước đó là SMOKE_USER) lấy
+    access token thật; (2) POST /auth/logout bằng chính token đó
     (kèm CSRF cookie/header lấy từ bước 1) — NestJS tự DEL session:{sid} và
     SET blocklist:sid:{sid}, script này KHÔNG đụng Redis trực tiếp; (3) gọi
     lại path này bằng access token vừa bị vô hiệu hoá. jwt-auth.guard.ts kiểm allowlist (session:{sid}) TRƯỚC
@@ -3901,3 +3931,1222 @@
   note: >
     VCR: cursor WzFd = [1] ⇒ search_after một phần tử cho sort hai khoá ⇒ ES 400
     (lượt chụp gọi THẲNG ES, S48) ⇒ FTS.
+
+# ── SP2 lát 2a: golden sống của POST /api/v1/auth/refresh, /auth/logout ──
+# (spec SP2 §10.2(a), §11.5 bảng "Golden sống"; hợp đồng 2a Task 10). Chỉ ca
+# KHÔNG đổi trạng thái nghiệp vụ; tác dụng phụ chấp nhận: ZADD rate_limit. Ba
+# lượt CHI_MUC: auth-refresh-, auth-logout- (login user_049900 MỘT lần, logout
+# cuối lượt), auth-chung-.
+#   - Mỗi mục một X-Forwarded-For 10.120.5.<n> riêng (spec SP2 §10.7): Nest
+#     `trust proxy 1` lấy IP đó làm subject RateLimit (refresh 20/60 s theo IP).
+#   - Cookie chỉ mang giá trị GIẢ; token thật bị từ chối (Cookie có "eyJ").
+#   - Cặp CSRF giả cố định (không do server phát, không dạng 64 hex):
+#       X  = gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+#       X' = X đổi ký tự cuối thành 1 (lệch một ký tự)
+#     Mục logout `auth: golden` chỉ là ca 403 của ma trận KS2 M4 §1.4 (trừ ca
+#     10 — hai header X-XSRF-TOKEN, headers là map — và ca 7 `j:"abc"` — Go giữ
+#     chuỗi j: nên qua CSRF, ID-027, golden offline của Task 11). Mục lỡ qua CSRF
+#     là logout phiên golden: capture dừng vì Set-Cookie, không ghi.
+#   - Replay: mục không `auth` ở TestRouter_KhopGoldenAuthSong_KhongCanHaTang
+#     (-short, không hạ tầng); mọi mục ở TestGoldenFixture_ReplayRouterThat
+#     (Redis DB 15, phiên tạm của taoPhienGolden cho `auth: golden`).
+
+- id: auth-refresh-khong-cookie
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    X-Forwarded-For: '10.120.5.1'
+  note: >
+    Không cookie, không thân ⇒ 401 "Không có refresh token"
+    (auth.controller.ts:86-87), sau ZADD rate_limit:<ip>:/api/v1/auth/refresh.
+
+- id: auth-refresh-cookie-rong
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken='
+    X-Forwarded-For: '10.120.5.2'
+  note: >
+    Cookie refreshToken rỗng ⇒ "" falsy ⇒ 401 "Không có refresh token".
+
+- id: auth-refresh-cookie-nhay-rong
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken=""'
+    X-Forwarded-For: '10.120.5.3'
+  note: >
+    refreshToken="" — cookie@0.7.2 bỏ cặp nháy kép ⇒ "" ⇒ 401.
+
+- id: auth-refresh-cookie-trung-ten-dau-rong
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken=; refreshToken=abc.def.ghi'
+    X-Forwarded-For: '10.120.5.4'
+  note: >
+    Hai cookie refreshToken, cái đầu rỗng: cookie đầu thắng ⇒ "" ⇒ 401 (spec SP2
+    §4 Review Focus 3).
+
+- id: auth-refresh-ten-khac-hoa
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'RefreshToken=abc.def.ghi'
+    X-Forwarded-For: '10.120.5.5'
+  note: >
+    Tên cookie khác hoa (RefreshToken): req.cookies phân biệt hoa thường ⇒ 401.
+
+- id: auth-refresh-bearer
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+    X-Forwarded-For: '10.120.5.6'
+  note: >
+    Token ở Bearer, không cookie: refresh chỉ đọc cookie ⇒ 401 "Không có
+    refresh token" (spec SP2 §5.4).
+
+- id: auth-refresh-cookie-rac
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken=abc.def.ghi'
+    X-Forwarded-For: '10.120.5.7'
+  note: >
+    Cookie không phải JWT ⇒ JsonWebTokenError không ai bắt ⇒ 500 "Internal server
+    error" (NB-033, KS2 M5 §2.7).
+
+- id: auth-refresh-cookie-j
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken=j:{}'
+    X-Forwarded-For: '10.120.5.8'
+  note: >
+    refreshToken=j:{} — cookie-parser đổi thành {} ⇒ "jwt must be a string" ⇒
+    500; Go giữ chuỗi j:{} (ID-027), DocRefresh hỏng ⇒ cũng 500.
+
+- id: auth-refresh-than-ngoac
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '{'
+  headers:
+    X-Forwarded-For: '10.120.5.9'
+  note: >
+    Thân "{" ⇒ 400 thông điệp V8 của body-parser, trước route và mọi guard,
+    không X-Correlation-ID (spec SP2 §5.3).
+
+- id: auth-refresh-than-null
+  method: POST
+  path: /api/v1/auth/refresh
+  body: 'null'
+  headers:
+    X-Forwarded-For: '10.120.5.10'
+  note: >
+    Thân null ⇒ strict của body-parser (createStrictSyntaxError) ⇒ 400.
+
+- id: auth-refresh-than-chuoi
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '"abc"'
+  headers:
+    X-Forwarded-For: '10.120.5.11'
+  note: >
+    Thân "abc" (chuỗi JSON) ⇒ strict ⇒ 400.
+
+- id: auth-refresh-than-rac-sau
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '{"a":1} x'
+  headers:
+    X-Forwarded-For: '10.120.5.12'
+  note: >
+    Thân {"a":1} x ⇒ 400 "Unexpected non-whitespace character after JSON…".
+
+- id: auth-refresh-than-110kb
+  method: POST
+  path: /api/v1/auth/refresh
+  bodyLap:
+    mau: '0123456789'
+    lan: 11264
+  headers:
+    X-Forwarded-For: '10.120.5.13'
+  note: >
+    Thân 112640 byte (110 KiB) > trần 102400 ⇒ 413 của raw-body ⇒ 500 (NB-038).
+
+- id: auth-refresh-charset-latin1
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '{}'
+  headers:
+    Content-Type: 'application/json; charset=latin1'
+    X-Forwarded-For: '10.120.5.14'
+  note: >
+    charset=latin1 (không bắt đầu bằng utf-) ⇒ 415 ⇒ 500 (NB-038).
+
+- id: auth-refresh-gzip-hong
+  method: POST
+  path: /api/v1/auth/refresh
+  bodyB64: 'a2hvbmcgcGhhaSBnemlw'
+  headers:
+    Content-Encoding: 'gzip'
+    X-Forwarded-For: '10.120.5.15'
+  note: >
+    Content-Encoding gzip, thân không phải gzip ⇒ lỗi zlib ⇒ 500 (NB-038).
+
+- id: auth-refresh-gzip
+  method: POST
+  path: /api/v1/auth/refresh
+  bodyB64: 'H4sIAAAAAAACA6uuBQBDv6ajAgAAAA=='
+  headers:
+    Content-Encoding: 'gzip'
+    X-Forwarded-For: '10.120.5.16'
+  note: >
+    gzip hợp lệ của {} (mtime 0) ⇒ body-parser giải nén, parse ⇒ route chạy ⇒
+    401 "Không có refresh token".
+
+- id: auth-refresh-bom
+  method: POST
+  path: /api/v1/auth/refresh
+  bodyB64: '77u/e30='
+  headers:
+    X-Forwarded-For: '10.120.5.17'
+  note: >
+    BOM UTF-8 + {} ⇒ body-parser bỏ một BOM rồi parse ⇒ 401.
+
+- id: auth-refresh-text-plain
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '{'
+  headers:
+    Content-Type: 'text/plain'
+    X-Forwarded-For: '10.120.5.18'
+  note: >
+    text/plain, thân "{" ⇒ body-parser không parse ⇒ 401 (không 400).
+
+- id: auth-logout-khong-token
+  method: POST
+  path: /api/v1/auth/logout
+  headers:
+    X-Forwarded-For: '10.120.5.19'
+  note: >
+    Không Bearer ⇒ 401 "Token không tồn tại" của JwtAuthGuard, không ZADD.
+
+- id: auth-logout-bearer-rac
+  method: POST
+  path: /api/v1/auth/logout
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+    X-Forwarded-For: '10.120.5.20'
+  note: >
+    Bearer rác ⇒ 401 "Token không hợp lệ" (JWT đứng trước CSRF).
+
+- id: auth-logout-than-ngoac
+  method: POST
+  path: /api/v1/auth/logout
+  body: '{'
+  headers:
+    X-Forwarded-For: '10.120.5.21'
+  note: >
+    Không token, thân "{" ⇒ 400 V8: body-parser trước mọi guard (KS2 M4 §1.5).
+
+- id: auth-logout-bearer-rac-than-ngoac
+  method: POST
+  path: /api/v1/auth/logout
+  body: '{'
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+    X-Forwarded-For: '10.120.5.22'
+  note: >
+    Bearer rác + thân "{" ⇒ 400 (không 401).
+
+- id: auth-logout-csrf-thieu
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    X-Forwarded-For: '10.120.5.23'
+  note: >
+    Phiên golden thật, không cookie, không header CSRF ⇒ 403 "CSRF token invalid
+    or missing" sau ZADD rate_limit:<uid> (KS2 M4 §1.4 ca 1).
+
+- id: auth-logout-csrf-chi-cookie
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.24'
+  note: >
+    Chỉ cookie XSRF-TOKEN = X ⇒ 403 (ca 2).
+
+- id: auth-logout-csrf-chi-header
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.25'
+  note: >
+    Chỉ header X-XSRF-TOKEN = X ⇒ 403 (ca 3).
+
+- id: auth-logout-csrf-lech
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000001'
+    X-Forwarded-For: '10.120.5.26'
+  note: >
+    Cookie X, header X' (lệch một ký tự, cùng độ dài) ⇒ timingSafeEqual sai ⇒ 403
+    (ca 4).
+
+- id: auth-logout-csrf-dai-hon
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-000000000000000000'
+    X-Forwarded-For: '10.120.5.27'
+  note: >
+    Cookie X, header X + "0" ⇒ khác độ dài UTF-16 ⇒ 403 (ca 5).
+
+- id: auth-logout-csrf-hoa
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'GIA-XSRF-GOLDEN-SONG-SP2A-KHONG-DO-SERVER-PHAT-00000000000000000'
+    X-Forwarded-For: '10.120.5.28'
+  note: >
+    Cookie X, header X viết HOA ⇒ 403 (ca 6).
+
+- id: auth-logout-csrf-phan-tram
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=%61%62%63'
+    X-XSRF-TOKEN: '%61%62%63'
+    X-Forwarded-For: '10.120.5.29'
+  note: >
+    Cặp thô %61%62%63 / %61%62%63: cookie-parser decode cookie thành abc ⇒ khác
+    header ⇒ 403 (ca 8; SP0 từng cho qua).
+
+- id: auth-logout-csrf-cookie-trung
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=aaa; XSRF-TOKEN=bbb'
+    X-XSRF-TOKEN: 'bbb'
+    X-Forwarded-For: '10.120.5.30'
+  note: >
+    XSRF-TOKEN=aaa; XSRF-TOKEN=bbb + header bbb: cookie đầu thắng ⇒ 403 (ca 9).
+
+- id: auth-logout-csrf-nhay
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN="abc"'
+    X-XSRF-TOKEN: '"abc"'
+    X-Forwarded-For: '10.120.5.31'
+  note: >
+    Cookie "abc" (bỏ nháy ⇒ abc) + header "abc" (giữ nháy) ⇒ 403 (ca 11).
+
+- id: auth-logout-csrf-ten-header-khac
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-CSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.32'
+  note: >
+    Cookie X, header tên X-CSRF-TOKEN ⇒ 403 (ca 12).
+
+- id: auth-logout-csrf-ten-cookie-thuong
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'xsrf-token=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.33'
+  note: >
+    Cookie tên xsrf-token (thường), header X ⇒ 403 (ca 13).
+
+- id: auth-logout-csrf-rong
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN='
+    X-XSRF-TOKEN: ''
+    X-Forwarded-For: '10.120.5.34'
+  note: >
+    Cookie rỗng, header rỗng ⇒ 403 (ca 14).
+
+- id: auth-logout-csrf-trong-refresh
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'refreshToken=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.35'
+  note: >
+    X nằm trong cookie refreshToken, header X ⇒ 403 (ca 15).
+
+- id: auth-logout-csrf-cookie-dau-byte-la
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=to\k; XSRF-TOKEN=tok'
+    X-XSRF-TOKEN: 'tok'
+    X-Forwarded-For: '10.120.5.36'
+  note: >
+    XSRF-TOKEN=to\k; XSRF-TOKEN=tok + header tok: cookie-parser giữ cookie đầu (có
+    "\") ⇒ 403; net/http bỏ cookie đó rồi lấy tok (KS2 CS-C5 lớp (e)).
+
+- id: auth-chung-khong-ton-tai-than-ngoac
+  method: POST
+  path: /api/v1/khong-ton-tai
+  body: '{'
+  headers:
+    X-Forwarded-For: '10.120.5.37'
+  note: >
+    Path không có route, thân "{" ⇒ 400 V8: body-parser chạy trước khớp route.
+
+- id: auth-chung-khong-ton-tai
+  method: POST
+  path: /api/v1/khong-ton-tai
+  body: '{}'
+  headers:
+    X-Forwarded-For: '10.120.5.38'
+  note: >
+    Path không có route, thân {} ⇒ 404 "Cannot POST /api/v1/khong-ton-tai".
+
+- id: auth-chung-delete-logout
+  method: DELETE
+  path: /api/v1/auth/logout
+  headers:
+    X-Forwarded-For: '10.120.5.39'
+  note: >
+    Sai method trên route logout ⇒ 404 "Cannot DELETE /api/v1/auth/logout".
+
+# ── SP2 lát 2a: golden OFFLINE của POST /api/v1/auth/refresh, /auth/logout ──
+# (spec SP2 §10.2(b), §11.5 bảng "Golden offline"; hợp đồng 2a Task 11). Chụp
+# từ app Nest offline scripts/probe/p-auth-offline.mjs — database test (probe
+# dựng theo luật test/testdb, nạp test/testdb/seed/auth-seed.sql), Redis DB 15,
+# đồng hồ ảo, hàng đợi uuid/hex32 — KHÔNG từ Nest sống, không login Nest sống:
+#   CHI_MUC=auth-off- ./scripts/capture-golden.sh
+#   - Mốc chung T0 = 1791170430250 (2026-10-05T03:20:30.250Z); mỗi mục một tài
+#     khoản của auth-seed.sql, sid 5b2c51d0-0000-4000-8000-00000000<nn><k>, một
+#     X-Forwarded-For 10.121.0.<n> và một X-Correlation-ID golden-off-<nn>-<tên>.
+#   - `token` thay token thật: app offline và replay Go ký lại bằng secret CI
+#     công khai; golden ghi sha256 của token Nest đã nhận.
+#   - Logout dùng cặp CSRF giả X của golden sống (không dạng 64 hex), trừ hai ca
+#     CSRF riêng.
+#   - Replay: cmd/api/golden_auth_test.go (database test + auth-seed.sql +
+#     rbac.sql + dbTruoc, Redis DB 15 nạp redisTruoc, Now = dongHo, SinhSID và
+#     SinhHex32 = hangDoi). Lệch có chủ đích (lechCoChuYAuth):
+#     auth-off-refresh-thieu-sid (ID-028), auth-off-logout-cookie-j (ID-027).
+#   - Chụp lại sẽ khác bản đã commit ở ttlMs (PTTL thật) và hậu tố Math.random
+#     của member rate_limit — không phải Nest đổi; replay so dung sai ở hai chỗ
+#     đó (spec SP2 §18 mục 9).
+
+- id: auth-off-refresh-ok
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.1'
+    X-Correlation-ID: golden-off-01-refresh-ok
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c001c001c001c001c001c001c001c001c001c001c001c001c001c001c001c001]}
+  truoc:
+    - login:
+        email: user_049941@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000100'], hex32: [a001a001a001a001a001a001a001a001a001a001a001a001a001a001a001a001]}
+        dongHo: 1791170430250
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049941'
+    sid: '5b2c51d0-0000-4000-8000-000000000100'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Login (Nest offline) rồi refresh 2 s sau bằng cookie refresh của login ⇒ 201: token mới
+    (iat khác giây), cùng sid; session giữ createdAt/lastAuthAt, lastSeenAt mới; ZADD;
+    refresh_token mới; SMEMBERS perms:USER (22 quyền); audit user.token.refreshed;
+    Set-Cookie refreshToken rồi XSRF-TOKEN (hex32 của hàng đợi).
+
+- id: auth-off-refresh-cung-giay
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.2'
+    X-Correlation-ID: golden-off-02-refresh-cung-giay
+  dongHo: 1791170430550
+  hangDoi: {hex32: [c002c002c002c002c002c002c002c002c002c002c002c002c002c002c002c002]}
+  truoc:
+    - login:
+        email: user_049942@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000200'], hex32: [a002a002a002a002a002a002a002a002a002a002a002a002a002a002a002a002]}
+        dongHo: 1791170430250
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049942'
+    sid: '5b2c51d0-0000-4000-8000-000000000200'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Refresh 300 ms sau login, CÙNG giây iat ⇒ 201 với access và refresh TRÙNG BYTE token của
+    login (NB-032): sha256 trong thân và Set-Cookie bằng sha256 token login.
+
+- id: auth-off-refresh-dung-lai
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.3'
+    X-Correlation-ID: golden-off-03-refresh-dung-lai
+  dongHo: 1791170434250
+  truoc:
+    - login:
+        email: user_049943@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000300'], hex32: [a003a003a003a003a003a003a003a003a003a003a003a003a003a003a003a003]}
+        dongHo: 1791170430250
+    - refresh:
+        dongHo: 1791170432250
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049943'
+    sid: '5b2c51d0-0000-4000-8000-000000000300'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Login, refresh (xoay token) 2 s sau, rồi dùng lại cookie CŨ của login ⇒ GETDEL ra hash
+    mới, lệch ⇒ thu hồi (DEL, ZREM, blocklist 900) + audit refresh_token_reuse_detected ⇒
+    401 "Refresh token không hợp lệ".
+
+- id: auth-off-refresh-sau-logout
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.4'
+    X-Correlation-ID: golden-off-04-refresh-sau-logout
+  dongHo: 1791170491250
+  truoc:
+    - login:
+        email: user_049944@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000400'], hex32: [a004a004a004a004a004a004a004a004a004a004a004a004a004a004a004a004]}
+        dongHo: 1791170430250
+    - logout:
+        dongHo: 1791170490250
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049944'
+    sid: '5b2c51d0-0000-4000-8000-000000000400'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Login, logout 60 s sau (blocklist EX 840), rồi refresh bằng cookie của login ⇒ phiên mất
+    ⇒ thu hồi: blocklist ghi đè về 900 + audit missing_session (NB-034) ⇒ 401 "Phiên đăng
+    nhập đã bị thu hồi".
+
+- id: auth-off-refresh-user-xoa
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.5'
+    X-Correlation-ID: golden-off-05-refresh-user-xoa
+  dongHo: 1791170432250
+  truoc:
+    - login:
+        email: user_049945@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000500'], hex32: [a005a005a005a005a005a005a005a005a005a005a005a005a005a005a005a005]}
+        dongHo: 1791170430250
+    - xoaUser:
+        id: '5b2c0000-0000-7000-8000-000000049945'
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049945'
+    sid: '5b2c51d0-0000-4000-8000-000000000500'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Login rồi xoá user khỏi database test ⇒ GETDEL đã tiêu refresh_token, findUnique null ⇒
+    401 "User không tồn tại"; phiên còn, không thu hồi, không audit (spec SP2 §5.4 bước 6).
+
+- id: auth-off-refresh-hs512-access
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.6'
+    X-Correlation-ID: golden-off-06-refresh-hs512-access
+  dongHo: 1791170430250
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049946'
+    sid: '5b2c51d0-0000-4000-8000-000000000600'
+    tokenType: access
+    ky: refresh
+    alg: HS512
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Cookie ký đúng JWT_REFRESH_SECRET bằng HS512, tokenType "access" ⇒ 401 "Refresh token
+    không hợp lệ" (A40); chỉ lệnh của RateLimit, không chạm key phiên.
+
+- id: auth-off-refresh-thieu-sid
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.7'
+    X-Correlation-ID: golden-off-07-refresh-thieu-sid
+  dongHo: 1791170430250
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049947'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Refresh token ký đúng mà không có claim sid: Nest ghép "undefined" — GET
+    session:undefined, thu hồi sid undefined (blocklist:sid:undefined, audit) ⇒ 401 "Phiên
+    đăng nhập đã bị thu hồi". Go trả cùng 401 mà không chạm Redis, không audit (ID-028,
+    lechCoChuYAuth).
+
+- id: auth-off-refresh-duoi-phien
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.8'
+    X-Correlation-ID: golden-off-08-refresh-duoi-phien
+  dongHo: 1791170500250
+  hangDoi: {hex32: [c008c008c008c008c008c008c008c008c008c008c008c008c008c008c008c008]}
+  truoc:
+    - login:
+        email: user_049948@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000800'], hex32: [a008a008a008a008a008a008a008a008a008a008a008a008a008a008a008a008]}
+        dongHo: 1791170430250
+    - redisDel:
+        key: 'user_sessions:5b2c0000-0000-7000-8000-000000049948'
+    - login:
+        email: user_049948@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000801'], hex32: [a108a108a108a108a108a108a108a108a108a108a108a108a108a108a108a108]}
+        dongHo: 1791170491250
+    - login:
+        email: user_049948@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000802'], hex32: [a208a208a208a208a208a208a208a208a208a208a208a208a208a208a208a208]}
+        dongHo: 1791170492250
+    - login:
+        email: user_049948@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000803'], hex32: [a308a308a308a308a308a308a308a308a308a308a308a308a308a308a308a308]}
+        dongHo: 1791170493250
+    - login:
+        email: user_049948@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000804'], hex32: [a408a408a408a408a408a408a408a408a408a408a408a408a408a408a408a408]}
+        dongHo: 1791170494250
+    - login:
+        email: user_049948@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000805'], hex32: [a508a508a508a508a508a508a508a508a508a508a508a508a508a508a508a508]}
+        dongHo: 1791170495250
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049948'
+    sid: '5b2c51d0-0000-4000-8000-000000000800'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Phiên s0 (login), xoá zset user_sessions, rồi 5 login s1…s5 (61–65 s sau: RateLimit 5/60
+    s và TokenBucket login đủ chỗ). Refresh s0 ⇒ ZADD thành 6 sid ⇒ đuổi s1 (điểm nhỏ nhất):
+    ZRANGE 0 0, ZREM, DEL session và refresh_token, blocklist 900 ⇒ 201.
+
+- id: auth-off-refresh-perms-vang
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.9'
+    X-Correlation-ID: golden-off-09-refresh-perms-vang
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c009c009c009c009c009c009c009c009c009c009c009c009c009c009c009c009]}
+  truoc:
+    - login:
+        email: user_049949@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000900'], hex32: [a009a009a009a009a009a009a009a009a009a009a009a009a009a009a009a009]}
+        dongHo: 1791170430250
+    - redisDel:
+        key: 'perms:USER'
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049949'
+    sid: '5b2c51d0-0000-4000-8000-000000000900'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    perms:USER bị xoá trước refresh ⇒ SMEMBERS rỗng ⇒ dựng lại từ database test (Nest: DEL,
+    SADD, EXPIRE 3600 rời; Go: MULTI…EXEC, ID-029, ChuanVet bỏ MULTI/EXEC) rồi SMEMBERS lần
+    hai ⇒ 201 với 22 quyền đúng thứ tự.
+
+- id: auth-off-refresh-seller
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.10'
+    X-Correlation-ID: golden-off-10-refresh-seller
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00ac00a]}
+  truoc:
+    - login:
+        email: sp2-seller@flashsale.test
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000a00'], hex32: [a00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa00a]}
+        dongHo: 1791170430250
+    - redisDel:
+        key: 'perms:SELLER'
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000000a02'
+    sid: '5b2c51d0-0000-4000-8000-000000000a00'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Role SELLER từ DB; perms:SELLER bị xoá ⇒ dựng lại theo chuỗi BFS SELLER, USER ⇒ 201 với
+    34 quyền, thứ tự Nest (thứ tự vật lý) = thứ tự Go (ORDER BY rp.id, ID-030) trên fixture
+    RBAC.
+
+- id: auth-off-refresh-admin
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.11'
+    X-Correlation-ID: golden-off-11-refresh-admin
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00bc00b]}
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000b00'], hex32: [a00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00ba00b]}
+        dongHo: 1791170430250
+    - redisDel:
+        key: 'perms:ADMIN'
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    sid: '5b2c51d0-0000-4000-8000-000000000b00'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Role ADMIN; perms:ADMIN bị xoá ⇒ dựng lại theo ADMIN, SELLER, USER ⇒ 201 với 62 quyền
+    đúng thứ tự.
+
+- id: auth-off-refresh-429
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.12'
+    X-Correlation-ID: golden-off-12-refresh-429
+  dongHo: 1791170431250
+  truoc:
+    - refresh:
+        dongHo: 1791170430250
+        lap: 20
+  note: >
+    20 refresh không cookie cùng IP trong cửa sổ (401 "Không có refresh token", mỗi lượt một
+    ZADD) ⇒ lượt 21 429 "Quá nhiều request. Vui lòng thử lại sau 60 giây." (RateLimit 20/60
+    s đứng trước handler).
+
+- id: auth-off-refresh-phien-hong
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.13'
+    X-Correlation-ID: golden-off-13-refresh-phien-hong
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c00dc00dc00dc00dc00dc00dc00dc00dc00dc00dc00dc00dc00dc00dc00dc00d]}
+  truoc:
+    - login:
+        email: user_049951@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000d00'], hex32: [a00da00da00da00da00da00da00da00da00da00da00da00da00da00da00da00d]}
+        dongHo: 1791170430250
+    - redisSet:
+        key: 'session:5b2c51d0-0000-4000-8000-000000000d00'
+        value: '{hong'
+        ex: 604800
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049951'
+    sid: '5b2c51d0-0000-4000-8000-000000000d00'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    session:<sid> là JSON hỏng: GET truthy ⇒ đi tiếp; parseSessionMetadata ⇒ chưa có ⇒
+    createdAt = lastAuthAt = lastSeenAt = now (A38) ⇒ 201.
+
+- id: auth-off-refresh-phien-so
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.14'
+    X-Correlation-ID: golden-off-14-refresh-phien-so
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c00ec00ec00ec00ec00ec00ec00ec00ec00ec00ec00ec00ec00ec00ec00ec00e]}
+  truoc:
+    - login:
+        email: user_049952@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000e00'], hex32: [a00ea00ea00ea00ea00ea00ea00ea00ea00ea00ea00ea00ea00ea00ea00ea00e]}
+        dongHo: 1791170430250
+    - redisSet:
+        key: 'session:5b2c51d0-0000-4000-8000-000000000e00'
+        value: '5'
+        ex: 604800
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049952'
+    sid: '5b2c51d0-0000-4000-8000-000000000e00'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    session:<sid> = "5": JSON hợp lệ không phải object ⇒ mọi mốc coi như vắng ⇒ ba mốc = now
+    (A38) ⇒ 201.
+
+- id: auth-off-refresh-created-chuoi
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.15'
+    X-Correlation-ID: golden-off-15-refresh-created-chuoi
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c00fc00fc00fc00fc00fc00fc00fc00fc00fc00fc00fc00fc00fc00fc00fc00f]}
+  truoc:
+    - login:
+        email: user_049953@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000000f00'], hex32: [a00fa00fa00fa00fa00fa00fa00fa00fa00fa00fa00fa00fa00fa00fa00fa00f]}
+        dongHo: 1791170430250
+    - redisSet:
+        key: 'session:5b2c51d0-0000-4000-8000-000000000f00'
+        value: '{"userId":"5b2c0000-0000-7000-8000-000000049953","role":"USER","createdAt":"2026-10-01","lastSeenAt":1791170430250}'
+        ex: 604800
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049953'
+    sid: '5b2c51d0-0000-4000-8000-000000000f00'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    createdAt là chuỗi, lastAuthAt vắng ⇒ createdAt giữ "2026-10-01", lastAuthAt =
+    cũ.createdAt = "2026-10-01" (?? chỉ rơi khi null/vắng; A38) ⇒ 201.
+
+- id: auth-off-refresh-hex-hoa
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.16'
+    X-Correlation-ID: golden-off-16-refresh-hex-hoa
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c010c010c010c010c010c010c010c010c010c010c010c010c010c010c010c010]}
+  truoc:
+    - login:
+        email: user_049954@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001000'], hex32: [a010a010a010a010a010a010a010a010a010a010a010a010a010a010a010a010]}
+        dongHo: 1791170430250
+    - redisSet:
+        key: 'refresh_token:5b2c51d0-0000-4000-8000-000000001000'
+        value: C15CD6CE108E73847A0A88224B72B8B2A78BC729E6915F0AFABBA0D959A2ECCA
+        ex: 604800
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049954'
+    sid: '5b2c51d0-0000-4000-8000-000000001000'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    refresh_token:<sid> là sha256 của cookie viết HOA: Buffer.from(hex) không phân biệt hoa
+    thường ⇒ khớp (A38) ⇒ 201.
+
+- id: auth-off-logout-ok
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.17'
+    X-Correlation-ID: golden-off-17-logout-ok
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  dongHo: 1791170430750
+  truoc:
+    - login:
+        email: user_049955@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001100'], hex32: [a011a011a011a011a011a011a011a011a011a011a011a011a011a011a011a011]}
+        dongHo: 1791170430250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049955'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001100'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+    exp: 1791171330
+  note: >
+    Logout cùng giây login, Bearer access của login + cặp CSRF giả X ⇒ 201
+    {"success":true,"msg":"Đăng xuất thành công"}: 2× GET session/blocklist (Verifier hai
+    lượt, A35), RateLimit theo uid, DEL, ZREM, blocklist EX 900, audit user.logout;
+    Set-Cookie xoá refreshToken rồi XSRF-TOKEN.
+
+- id: auth-off-logout-token-cu
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.18'
+    X-Correlation-ID: golden-off-18-logout-token-cu
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  dongHo: 1791171030250
+  truoc:
+    - login:
+        email: user_049956@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001200'], hex32: [a012a012a012a012a012a012a012a012a012a012a012a012a012a012a012a012]}
+        dongHo: 1791170430250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049956'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001200'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+    exp: 1791171330
+  note: >
+    Logout 600 s sau login bằng access của login ⇒ blocklist EX exp − floor(now/1000) = 300
+    ⇒ 201.
+
+- id: auth-off-logout-phien-ma
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.19'
+    X-Correlation-ID: golden-off-19-logout-phien-ma
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  dongHo: 1791170431250
+  truoc:
+    - login:
+        email: user_049957@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001300'], hex32: [a013a013a013a013a013a013a013a013a013a013a013a013a013a013a013a013]}
+        dongHo: 1791170430250
+    - redisSet:
+        key: 'blocklist:sid:5b2c51d0-0000-4000-8000-000000001300'
+        value: '1'
+        ex: 900
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049957'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001300'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+    exp: 1791171330
+  note: >
+    Phiên còn mà có blocklist (phiên ma của NB-031) ⇒ 401 "Token / Phiên đăng nhập đã bị thu
+    hồi" ở Verifier lượt một, trước RateLimit (A19).
+
+- id: auth-off-logout-lan-hai
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.20'
+    X-Correlation-ID: golden-off-20-logout-lan-hai
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  dongHo: 1791170432250
+  truoc:
+    - login:
+        email: user_049958@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001400'], hex32: [a014a014a014a014a014a014a014a014a014a014a014a014a014a014a014a014]}
+        dongHo: 1791170430250
+    - logout:
+        dongHo: 1791170431250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049958'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001400'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+    exp: 1791171330
+  note: >
+    Logout lần hai cùng token ⇒ 401 "Phiên đăng nhập đã bị thu hồi" (không idempotent).
+
+- id: auth-off-logout-429
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.21'
+    X-Correlation-ID: golden-off-21-logout-429
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  dongHo: 1791170432250
+  truoc:
+    - login:
+        email: user_049959@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001500'], hex32: [a015a015a015a015a015a015a015a015a015a015a015a015a015a015a015a015]}
+        dongHo: 1791170430250
+    - logout:
+        dongHo: 1791170431250
+        lap: 100
+        khongCSRF: true
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049959'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001500'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+    exp: 1791171330
+  note: >
+    100 logout không cặp CSRF (qua JWT, ZADD rate_limit:<uid>, rồi 403) ⇒ lượt 101 có CSRF ⇒
+    429 (RateLimit mặc định 100/60 s đứng trước CSRF); phiên không đổi.
+
+- id: auth-off-logout-khong-exp
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.22'
+    X-Correlation-ID: golden-off-22-logout-khong-exp
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  dongHo: 1791170431250
+  truoc:
+    - login:
+        email: user_049960@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001600'], hex32: [a016a016a016a016a016a016a016a016a016a016a016a016a016a016a016a016]}
+        dongHo: 1791170430250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049960'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001600'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+  note: >
+    Access token ký đúng, cùng sid, KHÔNG có claim exp ⇒ Verifier cho qua; logout tính exp −
+    now = NaN ⇒ không ghi blocklist ⇒ 201 (spec SP2 §5.5 bước 2).
+
+- id: auth-off-logout-csrf-tu-sinh
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.23'
+    X-Correlation-ID: golden-off-23-logout-csrf-tu-sinh
+    Cookie: 'XSRF-TOKEN=x'
+    X-XSRF-TOKEN: x
+  dongHo: 1791170431250
+  truoc:
+    - login:
+        email: user_049961@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001700'], hex32: [a017a017a017a017a017a017a017a017a017a017a017a017a017a017a017a017]}
+        dongHo: 1791170430250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049961'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001700'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+    exp: 1791171330
+  note: >
+    Cặp CSRF tự sinh "x" (cookie = header, không do server phát) ⇒ 201: CsrfGuard không
+    trạng thái (KS2 M4 §1.4 ca 16).
+
+- id: auth-off-logout-cookie-j
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.24'
+    X-Correlation-ID: golden-off-24-logout-cookie-j
+    Cookie: 'XSRF-TOKEN=j:"x"'
+    X-XSRF-TOKEN: 'j:"x"'
+  dongHo: 1791170431250
+  truoc:
+    - login:
+        email: user_049962@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001800'], hex32: [a018a018a018a018a018a018a018a018a018a018a018a018a018a018a018a018]}
+        dongHo: 1791170430250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049962'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001800'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+    exp: 1791171330
+  note: >
+    Cookie XSRF-TOKEN=j:"x" và header j:"x": cookie-parser đổi cookie thành x ⇒ khác header
+    ⇒ Nest 403. Go giữ chuỗi j: nguyên văn ⇒ bằng header ⇒ 201 (ID-027, lechCoChuYAuth).
+
+- id: auth-off-prod-refresh-ok
+  method: POST
+  path: /api/v1/auth/refresh
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.25'
+    X-Correlation-ID: golden-off-25-prod-refresh-ok
+  dongHo: 1791170432250
+  hangDoi: {hex32: [c019c019c019c019c019c019c019c019c019c019c019c019c019c019c019c019]}
+  truoc:
+    - login:
+        email: user_049963@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001900'], hex32: [a019a019a019a019a019a019a019a019a019a019a019a019a019a019a019a019]}
+        dongHo: 1791170430250
+  token:
+    noi: cookie
+    loai: refresh
+    sub: '5b2c0000-0000-7000-8000-000000049963'
+    sid: '5b2c51d0-0000-4000-8000-000000001900'
+    tokenType: refresh
+    ky: refresh
+    alg: HS256
+    iat: 1791170430
+    exp: 1791775230
+  note: >
+    Như auth-off-refresh-ok với NODE_ENV=production (app offline) và cfg.Env = production
+    (Go): khoá vị trí Secure — sau HttpOnly, trước SameSite — ở cả hai Set-Cookie (spec SP2
+    §5.2; chưa từng probe sống, KS2 M1 §13).
+
+- id: auth-off-prod-logout-ok
+  method: POST
+  path: /api/v1/auth/logout
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.26'
+    X-Correlation-ID: golden-off-26-prod-logout-ok
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  dongHo: 1791170430750
+  truoc:
+    - login:
+        email: user_049964@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000001a00'], hex32: [a01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01a]}
+        dongHo: 1791170430250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049964'
+    role: USER
+    sid: '5b2c51d0-0000-4000-8000-000000001a00'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791170430
+    exp: 1791171330
+  note: >
+    Như auth-off-logout-ok ở production: xoá refreshToken có Secure; xoá XSRF-TOKEN không
+    Secure, không SameSite (csrf.service.ts:24-26).

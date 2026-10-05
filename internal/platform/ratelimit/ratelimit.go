@@ -30,17 +30,22 @@ type Limiter struct {
 	max    int
 	window time.Duration
 	logger *slog.Logger
-	now    func() time.Time // mặc định clock.NowUTC; test cố định được
+	now    func() time.Time // đồng hồ tiêm (routerDeps.Now); mặc định clock.NowUTC
 }
 
 // New dựng Limiter. max/window lấy từ RATE_LIMIT_MAX/RATE_LIMIT_WINDOW_MS
-// (config). SP1 chưa có route nào dùng @RateLimit override nên chưa có tham số
-// override theo route.
-func New(rdb *goredis.Client, max int, window time.Duration, logger *slog.Logger) *Limiter {
+// (config): ngưỡng mặc định của Middleware(). Route có @RateLimit({max,
+// windowMs}) dùng Voi(max, window) trên CÙNG Limiter (spec SP2 §6.4). now là
+// đồng hồ tiêm (spec SP2 A34): đọc một lần mỗi request, ra mốc của pipeline;
+// nil ⇒ clock.NowUTC.
+func New(rdb *goredis.Client, max int, window time.Duration, logger *slog.Logger, now func() time.Time) *Limiter {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Limiter{rdb: rdb, max: max, window: window, logger: logger, now: clock.NowUTC}
+	if now == nil {
+		now = clock.NowUTC
+	}
+	return &Limiter{rdb: rdb, max: max, window: window, logger: logger, now: now}
 }
 
 // windowSec = Math.ceil(windowMs / 1000) (rate-limit.guard.ts:37).
@@ -71,7 +76,20 @@ func hauToNgauNhien() string {
 	return string(b[:])
 }
 
-// Middleware port canActivate của RateLimitGuard:
+// Middleware là RateLimitGuard với ngưỡng mặc định của config
+// (RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS): Voi(l.max, l.window). Route không
+// khai @RateLimit dùng nó (Public, PublicTB, Protected, ProtectedCSRF của
+// platform/guard).
+func (l *Limiter) Middleware() func(http.Handler) http.Handler {
+	return l.Voi(l.max, l.window)
+}
+
+// Voi port canActivate của RateLimitGuard với ngưỡng max trong cửa sổ window
+// của route: `perEndpoint?.max`, `perEndpoint?.windowMs` của @RateLimit({max,
+// windowMs}) (rate-limit.guard.ts:31-37; spec SP2 §6.4: refresh 20/60 s,
+// register 10/60 s, login 5/60 s). Không đổi l: một Limiter phục vụ mọi
+// route, mỗi route một ngưỡng. Ngưỡng chỉ quyết định so ZCARD, mốc
+// ZREMRANGEBYSCORE, EXPIRE và số giây của message 429; key không mang ngưỡng.
 //   - Subject: authn.UserFrom có user thì user.ID, không thì httpx.ClientIP.
 //     Route public không qua authn nên luôn dùng IP, giống jwt-auth.guard.ts:35
 //     return trước khi gán req.user.
@@ -87,7 +105,7 @@ func hauToNgauNhien() string {
 //   - rdb nil: chỉ khi test dựng router không hạ tầng; không log;
 //   - Redis lỗi: log warn rồi quyết định với ZCARD = 0, khớp ioredis
 //     `results[1][1] ?? 0` (khảo sát KS-R1) — tức fail-open.
-func (l *Limiter) Middleware() func(http.Handler) http.Handler {
+func (l *Limiter) Voi(max int, window time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
@@ -104,14 +122,14 @@ func (l *Limiter) Middleware() func(http.Handler) http.Handler {
 			key := appredis.Keys.RateLimit(subject, path)
 
 			nowMs := l.now().UnixMilli()
-			windowStart := nowMs - l.window.Milliseconds()
+			windowStart := nowMs - window.Milliseconds()
 			member := strconv.FormatInt(nowMs, 10) + "-" + hauToNgauNhien()
 
 			pipe := l.rdb.Pipeline()
 			pipe.ZRemRangeByScore(ctx, key, "0", strconv.FormatInt(windowStart, 10))
 			card := pipe.ZCard(ctx, key)
 			pipe.ZAdd(ctx, key, goredis.Z{Score: float64(nowMs), Member: member})
-			pipe.Expire(ctx, key, time.Duration(windowSec(l.window)+1)*time.Second)
+			pipe.Expire(ctx, key, time.Duration(windowSec(window)+1)*time.Second)
 			if _, err := pipe.Exec(ctx); err != nil {
 				l.logger.WarnContext(ctx, "rate limit: Redis lỗi, cho qua (fail-open)",
 					slog.String("path", path), slog.Any("error", err))
@@ -121,8 +139,8 @@ func (l *Limiter) Middleware() func(http.Handler) http.Handler {
 			if card.Err() != nil {
 				count = 0 // results[1][1] ?? 0
 			}
-			if count >= int64(l.max) {
-				httpx.WriteErr(w, http.StatusTooManyRequests, Message(l.window))
+			if count >= int64(max) {
+				httpx.WriteErr(w, http.StatusTooManyRequests, Message(window))
 				return
 			}
 			next.ServeHTTP(w, r)

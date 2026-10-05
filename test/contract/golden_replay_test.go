@@ -2,6 +2,7 @@
 package contract
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -102,6 +103,15 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 					"VCR (test/golden/es) và trạng thái Redis ghi trong golden",
 					id, rec.Request.Method, rec.Request.Path, rec.Request.Fixture, rec.Request.ES)
 			}
+			// Golden offline auth (spec SP2 §10.2(b), probe auth-offline): chụp
+			// trên app Nest offline với database test, Redis DB 15 nạp redisTruoc,
+			// đồng hồ ảo và hàng đợi uuid/hex32 ghi trong golden — GO_UPSTREAM
+			// đang chạy (DB và Redis dev, đồng hồ thật) không tái lập được. Replay
+			// ở cmd/api/golden_auth_test.go.
+			if rec.Request.LaGoldenAuthOffline() {
+				t.Skipf("KIỂM Ở cmd/api/golden_auth_test.go — %s (%s %s): golden offline auth, trạng thái dựng trên "+
+					"database test và Redis DB 15 với đồng hồ ảo", id, rec.Request.Method, rec.Request.Path)
+			}
 			if rec.Request.Special != "" {
 				t.Fatalf("golden %q là special %q nhưng không có trong notServedYet — "+
 					"request special không replay được bằng một lệnh gọi HTTP đơn; "+
@@ -132,9 +142,16 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 func replay(t *testing.T, client *http.Client, goUp string, rec golden.Record) {
 	t.Helper()
 
+	// Thân như scripts/capture-golden.sh gửi: body, bodyB64 hay bodyLap
+	// (golden.Request.ThanByte); có thân thì Content-Type mặc định
+	// application/json, header của golden ghi đè.
+	than, err := rec.Request.ThanByte()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var body io.Reader
-	if rec.Request.Body != "" {
-		body = strings.NewReader(rec.Request.Body)
+	if than != nil {
+		body = bytes.NewReader(than)
 	}
 	method := rec.Request.Method
 	if method == "" {
@@ -144,7 +161,7 @@ func replay(t *testing.T, client *http.Client, goUp string, rec golden.Record) {
 	if err != nil {
 		t.Fatalf("dựng request: %v", err)
 	}
-	if rec.Request.Body != "" {
+	if than != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range rec.Request.Headers {
@@ -268,6 +285,10 @@ func TestGoldenSkipList_KhongCoMucThua(t *testing.T) {
 		if rec, err := golden.Load(id); err == nil && rec.Request.ReplayOCmdAPI() {
 			t.Errorf("notServedYet có %q nhưng golden này được replay ở "+
 				"cmd/api/golden_fixture_test.go (kèm fixture, es, hoặc golden search), xoá khỏi notServedYet", id)
+		}
+		if rec, err := golden.Load(id); err == nil && rec.Request.LaGoldenAuthOffline() {
+			t.Errorf("notServedYet có %q nhưng golden offline auth được replay ở cmd/api/golden_auth_test.go, "+
+				"xoá khỏi notServedYet", id)
 		}
 	}
 }

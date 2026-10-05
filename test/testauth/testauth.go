@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -54,6 +55,64 @@ func MintAccess(secret, sub, role, sid string, now time.Time, ttl time.Duration)
 	b64 := base64.RawURLEncoding
 	kyTren := b64.EncodeToString([]byte(headerHS256)) + "." + b64.EncodeToString(payload)
 	chuKy, err := jwt.SigningMethodHS256.Sign(kyTren, []byte(secret))
+	if err != nil {
+		return "", err
+	}
+	return kyTren + "." + b64.EncodeToString(chuKy), nil
+}
+
+// payloadRefresh: payload refresh token của Nest, ĐÚNG THỨ TỰ key Nest ký
+// (auth.service.ts:203; KS2 M2 §1.1): sub, sid, tokenType, iat, exp — không
+// có role.
+type payloadRefresh struct {
+	Sub       string `json:"sub"`
+	SID       string `json:"sid"`
+	TokenType string `json:"tokenType"`
+	Iat       int64  `json:"iat"`
+	Exp       int64  `json:"exp"`
+}
+
+// MintRefresh ký HS256 {sub, sid, tokenType:"refresh", iat, exp} — đúng thứ tự key payload của Nest.
+// iat = now, exp = now + ttl (giây Unix); ttl âm cho một token đã hết hạn.
+// Cài đặt riêng, không gọi bộ ký của internal/platform/authn (spec SP2 A33):
+// test so token của authn.KyRefresh với token này, một lỗi ở bộ ký production
+// không tự xác nhận chính nó. Như MintAccess, payload qua json.Marshal nên chỉ
+// trùng byte Nest khi chuỗi không chứa <, >, &, U+2028, U+2029.
+func MintRefresh(secret, sub, sid string, now time.Time, ttl time.Duration) (string, error) {
+	payload, err := json.Marshal(payloadRefresh{
+		Sub: sub, SID: sid, TokenType: "refresh",
+		Iat: now.Unix(), Exp: now.Add(ttl).Unix(),
+	})
+	if err != nil {
+		return "", err
+	}
+	return KyTho("HS256", secret, []byte(headerHS256), payload)
+}
+
+// KyTho ký đúng byte header/payload cho sẵn (thứ tự key do bên gọi định):
+// "<base64url(headerJSON)>.<base64url(payloadJSON)>.<chữ ký>", base64url không
+// đệm. alg chọn thuật toán của CHỮ KÝ, độc lập với "alg" ghi trong headerJSON:
+// "HS256", "HS384", "HS512" ⇒ HMAC tương ứng trên byte của secret; "none" ⇒
+// phần chữ ký rỗng (chuỗi kết thúc bằng "."). Dùng dựng lại token của corpus
+// testdata/jwt-verify.jsonl (internal/platform/authn) và của golden. Không
+// kiểm headerJSON, payloadJSON có phải JSON không: corpus cần cả byte hỏng.
+func KyTho(alg, secret string, headerJSON, payloadJSON []byte) (string, error) {
+	b64 := base64.RawURLEncoding
+	kyTren := b64.EncodeToString(headerJSON) + "." + b64.EncodeToString(payloadJSON)
+	var m jwt.SigningMethod
+	switch alg {
+	case "none":
+		return kyTren + ".", nil
+	case "HS256":
+		m = jwt.SigningMethodHS256
+	case "HS384":
+		m = jwt.SigningMethodHS384
+	case "HS512":
+		m = jwt.SigningMethodHS512
+	default:
+		return "", fmt.Errorf("testauth.KyTho: alg %q không hỗ trợ (HS256, HS384, HS512, none)", alg)
+	}
+	chuKy, err := m.Sign(kyTren, []byte(secret))
 	if err != nil {
 		return "", err
 	}
