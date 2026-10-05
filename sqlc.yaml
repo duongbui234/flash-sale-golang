@@ -126,3 +126,18 @@ sql:
         <<: *go_chung
         package: searchdb
         out: internal/search/internal/searchdb
+
+  # iam (spec SP2 §3.1, §4.4; lát 2a Task 8): context nhiều module, query đầu
+  # tiên là KhoaQuyenCuaRole (db/query/iam/rbac.sql, module iam/rbac). Thêm
+  # CÙNG commit với query đó (xem ghi chú đầu danh sách sql:). Module khác của
+  # iam (iam/auth) thêm file query vào cùng thư mục, cùng package iamdb; luật
+  # (c) của test/arch theo tên file query giữ mỗi module chỉ gọi method sinh
+  # từ file của chính nó.
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query/iam
+    gen:
+      go:
+        <<: *go_chung
+        package: iamdb
+        out: internal/iam/internal/iamdb
