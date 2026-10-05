@@ -56,6 +56,10 @@ var allowlistADR004 = []Canh{
 		"lấy 25 key đầu từ catalog.product_view, bảng của catalog/productview — luật (c) cấm product gọi method sinh " +
 		"từ productview.sql, nên product import productview.Reader, đúng như ProductController của Nest import " +
 		"ProductViewRepository (product.controller.ts:15). Một chiều; productview không import product"},
+	{Tu: "iam/auth", Den: "iam/rbac", LyDo: "spec SP2 §3.2, A30 (lát 2a Task 9): refresh (2a), login, register (2b) " +
+		"trả permissions — AuthService gọi AuthzService.getPermissionsForRole (auth.service.ts:247), nên " +
+		"iam/auth import rbac.Module (QuyenCuaRole) và giữ nó qua interface nhỏ quyen ở phía dùng. Một chiều; " +
+		"rbac không import auth"},
 }
 
 // ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,

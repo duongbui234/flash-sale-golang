@@ -180,10 +180,13 @@ func moTimKiem(t *testing.T, vcr *golden.VCR) *moiTruongTimKiem {
 	}
 	d.ES = clientESToi(t, d.Cfg, url)
 	d.ChoPha2 = func(ten string, cho func(context.Context) error) {
-		if ten != "drain-search-log" {
-			t.Errorf("ChoPha2 nhận %q, muốn drain-search-log", ten)
+		switch ten {
+		case "drain-search-log":
+			m.cho = append(m.cho, cho)
+		case "drain-audit": // bộ ghi audit của iam (wire_iam.go): route search không ghi audit
+		default:
+			t.Errorf("ChoPha2 nhận %q, muốn drain-search-log hay drain-audit", ten)
 		}
-		m.cho = append(m.cho, cho)
 	}
 	m.ip = ipRieng(t, rdb, "/api/v1/search", "/api/v1/search/")
 	h := buildRouter(d)

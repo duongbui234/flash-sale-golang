@@ -53,8 +53,10 @@ type routerDeps struct {
 	Readiness *lifecycle.Readiness
 
 	// ChoPha2 nhận việc mà một module cần chờ ở pha 2 (drain) của lifecycle
-	// khi shutdown: hiện là bộ ghi search_log (spec SP1 §13.B), wire_search.go
-	// đăng ký. run() truyền choSauHTTP; nil (router_test) ⇒ không đăng ký.
+	// khi shutdown: bộ ghi search_log (spec SP1 §13.B, wire_search.go,
+	// "drain-search-log") và bộ ghi audit (spec SP2 A36, wire_iam.go,
+	// "drain-audit"), theo thứ tự mount. run() truyền choSauHTTP; nil
+	// (router_test) ⇒ không đăng ký.
 	ChoPha2 func(ten string, cho func(context.Context) error)
 
 	// Đồng hồ và bộ sinh tiêm được (spec SP2 A34): golden offline, authdiff và
@@ -86,7 +88,8 @@ func choSauHTTP(sd *lifecycle.Shutdown, drain *lifecycle.DrainTracker) func(stri
 // Verifier, Limiter và TokenBucket dùng CÙNG Redis client (cùng DB index với
 // NestJS) và config của routerDeps. Module domain nhận guard.Set qua
 // wire_<ctx>.go và bọc MỖI route trong Mount bằng đúng một trong
-// Public()/PublicTB(tên)/Protected().
+// Public()/PublicTB(tên)/PublicRL(max, window)/Protected()/ProtectedCSRF(bước…)
+// (spec SP2 §5.4, §5.5: route ghi của iam/auth dùng hai bộ sau).
 //
 // Dựng không dial gì: d.Redis nil (router_test) thì Limiter và TokenBucket
 // cho qua. Cả ba đọc đồng hồ d.Now (nil ⇒ clock.NowUTC, mỗi constructor tự
@@ -199,6 +202,7 @@ func buildMux(d routerDeps) *chi.Mux {
 		// Module domain: mỗi context một wire_<ctx>.go, nhận chung bộ guard.
 		mountCatalog(r, d, g)
 		mountSearch(r, d, g)
+		mountIAM(r, d, g)
 	})
 	return r
 }

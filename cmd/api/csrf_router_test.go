@@ -16,11 +16,10 @@
 // Hai chữ cái (c), (d) theo spec SP2; router_test.go có mục (c), (d) riêng
 // của SP1 (golden, RoutePath + GetHead).
 //
-// Router thật chưa có route ghi nào, nên luật (c) trên router thật còn xanh
-// rỗng: test trên router thật, kèm sàn số route đã xét ≥ 1, thêm cùng route
-// ghi đầu tiên (POST /api/v1/auth/logout, SP2 lát 2a). Ở đây là hàm luật,
-// test "bắt được" trên router TỔNG HỢP (luật có răng) và luật (d) trên hai
-// danh sách thật.
+// Ở đây là hàm luật, test trên router THẬT (từ SP2 lát 2a Task 9: route ghi
+// đầu tiên POST /api/v1/auth/logout; sàn số route đã xét ≥ 1 để luật không
+// xanh rỗng), test "bắt được" trên router TỔNG HỢP (luật có răng) và luật (d)
+// trên hai danh sách thật.
 package main
 
 import (
@@ -61,8 +60,10 @@ var csrfMienNest = map[string]string{
 
 // csrfMienGo: route Go có method khác GET/HEAD được phép KHÔNG qua CSRF (bọc
 // guard.PublicRL thay vì ProtectedCSRF). Mỗi mục phải có trong csrfMienNest
-// (luật (d)); route refresh thêm vào cùng lúc mount.
-var csrfMienGo = map[string]string{}
+// (luật (d)) và phải còn route trên router thật (không để mục thừa).
+var csrfMienGo = map[string]string{
+	"POST /api/v1/auth/refresh": "internal/iam/auth/module.go Mount: guard.PublicRL(20, time.Minute) — Nest @CsrfExempt() (csrfMienNest)",
+}
 
 // Danh tính và đồng hồ của luật (c): token ký bằng secretLuatCSRF ở mốc
 // msLuatCSRF (đã qua so với đồng hồ thật, nên token chỉ còn hạn theo đồng hồ
@@ -316,10 +317,39 @@ func TestRouter_RouteGhiThieuCSRF_BatDuocRouteThieuCSRF(t *testing.T) {
 		t.Errorf("số route đã xét = %d, muốn 7 (mọi route khác GET/HEAD, trừ một route miễn)", n)
 	}
 
-	// Hàm với csrfMienGo: route refresh không còn được miễn ⇒ thêm một vi phạm.
-	if bad, n := routeGhiThieuCSRF(t, walked, mux, mux); len(bad) != 6 || n != 8 {
-		t.Errorf("routeGhiThieuCSRF (csrfMienGo rỗng) = %d vi phạm, %d route; muốn 6, 8:\n%s", len(bad), n, strings.Join(bad, "\n"))
+	// Hàm với csrfMienGo thật (chỉ miễn route refresh) cho cùng kết quả với
+	// danh sách miễn tổng hợp ở trên.
+	if bad, n := routeGhiThieuCSRF(t, walked, mux, mux); len(bad) != 5 || n != 7 {
+		t.Errorf("routeGhiThieuCSRF (csrfMienGo thật) = %d vi phạm, %d route; muốn 5, 7:\n%s", len(bad), n, strings.Join(bad, "\n"))
 	}
+}
+
+// Luật (c) trên router THẬT (spec SP2 §3.4 ý 4, A30): mọi route ghi của
+// buildMux ngoài csrfMienGo — từ lát 2a là POST /api/v1/auth/logout
+// (ProtectedCSRF(JWTLai())) — gọi với JWT hợp lệ mà thiếu cặp CSRF đều ra 403
+// "CSRF token invalid or missing". Sàn: ít nhất 1 route đã xét (luật không
+// xanh rỗng). Mỗi mục của csrfMienGo phải còn route trên router thật.
+func TestRouter_RouteGhiThieuCSRF_RouterThat(t *testing.T) {
+	d := depsLuatCSRF(t)
+	mux := buildMux(d)
+	walked := walkRoutes(t, mux)
+	bad, n := routeGhiThieuCSRF(t, walked, mux, buildRouter(voiObsMoi(d)))
+	for _, v := range bad {
+		t.Error(v)
+	}
+	if n < 1 {
+		t.Errorf("luật (c) xét %d route ghi trên router thật, muốn ≥ 1 (sàn chống xanh rỗng)", n)
+	}
+	co := map[string]bool{}
+	for _, w := range walked {
+		co[w.key()] = true
+	}
+	for k := range csrfMienGo {
+		if !co[k] {
+			t.Errorf("csrfMienGo có %q nhưng router thật không có route này — xoá mục thừa", k)
+		}
+	}
+	t.Logf("luật (c): %d route ghi đã xét trên router thật, %d route miễn", n, len(csrfMienGo))
 }
 
 // Luật (d) phải bắt được route Go miễn CSRF mà Nest không miễn (kể cả route
