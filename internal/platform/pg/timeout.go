@@ -25,13 +25,20 @@ const TimeoutTruyVanDong = 8 * time.Second
 
 // HanLayKetNoi là hạn 10 giây cho việc MỞ một kết nối Postgres mới (dial, TLS,
 // startup, xác thực — cả pool, pool.go) và cho việc CHỜ lấy kết nối từ pool
-// trong module search (poolCoHan, internal/search/store.go), dùng bởi:
+// trong module search (poolCoHan, internal/search/store.go), iam/auth (store,
+// internal/iam/auth/store.go) và iam/rbac (khoCoHan, internal/iam/rbac/store.go),
+// dùng bởi:
 //   - popular (refresh v1): hết hạn ⇒ refreshPopular của Nest nuốt lỗi và trả
 //     `items: []`; Go đi cùng nhánh "DB lỗi ⇒ []" (S15);
 //   - FTS của GET /api/v1/search (store_dynamic.go): hết hạn ⇒ 500;
 //   - ghi search_log (search_log.go): lần ghi còn nằm trong hạn 5 giây của
 //     chính nó (hanGhiSearchLog bọc cả lấy kết nối lẫn INSERT), nên thực tế
-//     chờ tối đa 5 giây.
+//     chờ tối đa 5 giây;
+//   - iam/auth: đọc iam.users của refresh (UserTheoID); service chạy dưới
+//     context.WithoutCancel (spec SP2 A37) nên đây là hạn duy nhất của việc
+//     lấy kết nối; hết hạn ⇒ 500;
+//   - iam/rbac: dựng lại perms:<role> (KhoaQuyenCuaRole) khi cache hụt, cùng
+//     lý do.
 //
 // Khớp Nest: backend/src/core/database/prisma.service.ts:14-19 dựng
 // pg.Pool{max: 30, connectionTimeoutMillis: 10_000} cho @prisma/adapter-pg, và

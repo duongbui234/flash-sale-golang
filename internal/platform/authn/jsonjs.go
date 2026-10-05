@@ -20,6 +20,10 @@ import (
 //
 // Chỉ dùng cho giá trị mà chuỗi là UTF-8 hợp lệ: json.Marshal đổi byte hỏng
 // thành U+FFFD, Node không có chuỗi nào như vậy để so.
+//
+// v chỉ được là struct (hay con trỏ tới struct) hoặc json.RawMessage: thứ tự
+// key lấy từ thứ tự field. Map sẽ bị json.Marshal xếp key a-z — không phải
+// thứ tự chèn của object bên Nest.
 func jsonJS(v any) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
