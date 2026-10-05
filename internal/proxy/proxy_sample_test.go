@@ -273,8 +273,9 @@ func TestProxy_Sample_QuyetDinhTruocKhiDocBody(t *testing.T) {
 }
 
 // TestProxy_Sample_MutationKhongRutSo: chốt GET/HEAD đứng TRƯỚC sample. Một
-// POST khai nhầm shadow (có sample) đi thẳng Nest: proxy không rút số, differ
-// không ghi dòng nào (kể cả skip_sample), Go không nhận gì.
+// POST mang rule shadow (có sample) đi thẳng Nest: proxy không rút số, differ
+// không ghi dòng nào (kể cả skip_sample), Go không nhận gì. Rule như vậy bị
+// parseRules từ chối (spec SP2 A46) nên bảng dựng bằng tableShadowLau.
 func TestProxy_Sample_MutationKhongRutSo(t *testing.T) {
 	nestUp := newRecordingUpstream("nest-response")
 	nest := httptest.NewServer(nestUp.handler())
@@ -283,12 +284,12 @@ func TestProxy_Sample_MutationKhongRutSo(t *testing.T) {
 	goSrv := httptest.NewServer(goUp.handler())
 	t.Cleanup(goSrv.Close)
 	d := newFakeDiffer()
-	p, err := New(tableWithMode(t, `- match: "POST /api/v1/checkout"
-  mode: shadow
+	p, err := New(tableShadowLau(t, `- match: "POST /api/v1/checkout"
+  mode: go
   sample: 0.5
 - match: "*"
   mode: nest
-`), nest.URL, goSrv.URL, testMirrorSecret, d, silentLogger())
+`, "POST /api/v1/checkout"), nest.URL, goSrv.URL, testMirrorSecret, d, silentLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
