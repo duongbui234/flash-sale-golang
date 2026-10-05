@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -225,5 +226,45 @@ func TestKhoaQuyenCuaRole_RoleNgoaiEnum_22P02(t *testing.T) {
 	got, err := q.KhoaQuyenCuaRole(ctx, "USER")
 	if err != nil || got != nil {
 		t.Errorf("KhoaQuyenCuaRole(USER) khi không còn dòng = %#v, %v; muốn nil, nil", got, err)
+	}
+}
+
+// khoCoHan (New, lát 2a Task 9): hạn lấy kết nối pg.HanLayKetNoi chặn việc chờ
+// pool cạn dù ctx không có hạn (iam/auth gọi dưới context.WithoutCancel). Pool
+// một kết nối đang bị giữ ⇒ KhoaQuyenCuaRole trả context.DeadlineExceeded sau
+// đúng hạn; nhả kết nối thì ra đủ 22 khoá của USER theo rp.id.
+func TestKhoCoHan_HetHanLayKetNoi(t *testing.T) {
+	db := testdb.TaoDatabaseCoSchema(t)
+	testdb.NapSeed(t, db, "rbac.sql")
+	u, err := url.Parse(db.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("pool_max_conns", "1")
+	u.RawQuery = q.Encode()
+	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: u.String()})
+	if err != nil {
+		t.Fatalf("pg.New(%s): %v", db.Ten, err)
+	}
+	t.Cleanup(pool.Close)
+	giu, err := pool.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := khoCoHan{pool: pool, han: 200 * time.Millisecond}
+	dau := time.Now()
+	ds, err := k.KhoaQuyenCuaRole(context.WithoutCancel(context.Background()), "USER")
+	troi := time.Since(dau)
+	if !errors.Is(err, context.DeadlineExceeded) || ds != nil {
+		t.Fatalf("pool cạn: (%v, %v), muốn context.DeadlineExceeded", ds, err)
+	}
+	if troi < 200*time.Millisecond || troi > 5*time.Second {
+		t.Errorf("chờ %v, muốn khoảng hạn 200ms", troi)
+	}
+	giu.Release()
+	ds, err = k.KhoaQuyenCuaRole(context.Background(), "USER")
+	if err != nil || !slices.Equal(ds, quyenNest["USER"]) {
+		t.Errorf("sau khi nhả kết nối: (%v, %v), muốn 22 khoá USER", ds, err)
 	}
 }

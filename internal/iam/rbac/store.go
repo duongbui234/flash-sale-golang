@@ -13,6 +13,9 @@ package rbac
 
 import (
 	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/iam/internal/iamdb"
 )
@@ -27,4 +30,31 @@ type khoQuyen interface {
 	KhoaQuyenCuaRole(ctx context.Context, role string) ([]string, error)
 }
 
-var _ khoQuyen = (*iamdb.Queries)(nil)
+var (
+	_ khoQuyen = (*iamdb.Queries)(nil)
+	_ khoQuyen = khoCoHan{}
+)
+
+// khoCoHan là khoQuyen của production (New): lấy một kết nối từ pool, chờ lấy
+// tối đa han (pg.HanLayKetNoi) như pg.Pool{connectionTimeoutMillis: 10_000}
+// của Nest (prisma.service.ts:14-19) — pg-pool áp hạn đó cho mọi câu Prisma,
+// kể cả hai câu của cacheRolePermissions — rồi chạy KhoaQuyenCuaRole trên kết
+// nối đó dưới ctx gốc. Bên gọi (iam/auth, lát 2a Task 9) chạy dưới
+// context.WithoutCancel (spec SP2 A37), nên không có hạn này thì request chờ
+// pool cạn mãi; mở kết nối mới đã có ConnectTimeout của pool (pg.New). Hạn
+// chỉ bọc Acquire, câu không hạn (như poolCoHan của search, spec SP1 §13.A2).
+type khoCoHan struct {
+	pool *pgxpool.Pool
+	han  time.Duration
+}
+
+func (k khoCoHan) KhoaQuyenCuaRole(ctx context.Context, role string) ([]string, error) {
+	ctxHan, huy := context.WithTimeout(ctx, k.han)
+	c, err := k.pool.Acquire(ctxHan)
+	huy()
+	if err != nil {
+		return nil, err
+	}
+	defer c.Release()
+	return iamdb.New(c).KhoaQuyenCuaRole(ctx, role)
+}
