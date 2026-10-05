@@ -89,16 +89,21 @@ type TokenBucket struct {
 	failOpen bool
 	buckets  map[string]Bucket
 	logger   *slog.Logger
-	now      func() time.Time // mặc định clock.NowUTC; test cố định được
+	now      func() time.Time // đồng hồ tiêm (routerDeps.Now); mặc định clock.NowUTC
 }
 
 // NewTokenBucket dựng TokenBucket. rdb nil chỉ khi test dựng router không hạ
-// tầng: mọi request cho qua, không header.
-func NewTokenBucket(rdb *goredis.Client, cfg TokenBucketConfig, logger *slog.Logger) *TokenBucket {
+// tầng: mọi request cho qua, không header. now là đồng hồ tiêm (spec SP2
+// A34): lần đọc thứ nhất vào ARGV của Lua, lần thứ hai vào X-RateLimit-Reset;
+// nil ⇒ clock.NowUTC.
+func NewTokenBucket(rdb *goredis.Client, cfg TokenBucketConfig, logger *slog.Logger, now func() time.Time) *TokenBucket {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &TokenBucket{rdb: rdb, failOpen: cfg.FailOpen, buckets: cfg.Buckets, logger: logger, now: clock.NowUTC}
+	if now == nil {
+		now = clock.NowUTC
+	}
+	return &TokenBucket{rdb: rdb, failOpen: cfg.FailOpen, buckets: cfg.Buckets, logger: logger, now: now}
 }
 
 // MessageTokenBucket khớp nguyên văn ThrottlerException

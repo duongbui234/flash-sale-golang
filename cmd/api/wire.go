@@ -55,6 +55,14 @@ type routerDeps struct {
 	// khi shutdown: hiện là bộ ghi search_log (spec SP1 §13.B), wire_search.go
 	// đăng ký. run() truyền choSauHTTP; nil (router_test) ⇒ không đăng ký.
 	ChoPha2 func(ten string, cho func(context.Context) error)
+
+	// Đồng hồ và bộ sinh tiêm được (spec SP2 A34): golden offline, authdiff và
+	// test vết lệnh đặt giá trị cố định. nil ⇒ mặc định, do CONSTRUCTOR nhận
+	// nil tự đặt (wire.go không chuẩn hoá); main.go để nil. Không biến env nào
+	// bật đồng hồ giả trong binary.
+	Now       func() time.Time // nil ⇒ clock.NowUTC
+	SinhSID   func() string    // nil ⇒ authn.SIDNgauNhien
+	SinhHex32 func() string    // nil ⇒ authn.Hex32NgauNhien
 }
 
 // choSauHTTP trả hàm đăng ký một việc chờ ở pha 2 của sd, chạy SAU khi
@@ -80,13 +88,14 @@ func choSauHTTP(sd *lifecycle.Shutdown, drain *lifecycle.DrainTracker) func(stri
 // Public()/PublicTB(tên)/Protected().
 //
 // Dựng không dial gì: d.Redis nil (router_test) thì Limiter và TokenBucket
-// cho qua.
+// cho qua. Cả ba đọc đồng hồ d.Now (nil ⇒ clock.NowUTC, mỗi constructor tự
+// đặt).
 func guards(d routerDeps) guard.Set {
 	return guard.Set{
-		Verifier: authn.NewVerifier(d.Cfg, d.Redis),
+		Verifier: authn.NewVerifier(d.Cfg, d.Redis, d.Now),
 		Limiter: ratelimit.New(d.Redis, d.Cfg.RateLimitMax,
-			time.Duration(d.Cfg.RateLimitWindowMS)*time.Millisecond, d.Logger),
-		TB: ratelimit.NewTokenBucket(d.Redis, ratelimit.CauHinhTokenBucket(d.Cfg), d.Logger),
+			time.Duration(d.Cfg.RateLimitWindowMS)*time.Millisecond, d.Logger, d.Now),
+		TB: ratelimit.NewTokenBucket(d.Redis, ratelimit.CauHinhTokenBucket(d.Cfg), d.Logger, d.Now),
 	}
 }
 

@@ -89,6 +89,8 @@ func TestStatusFor(t *testing.T) {
 		{"sentinel NotFound → 404", ErrNotFound, http.StatusNotFound, "Không tìm thấy tài nguyên"},
 		{"sentinel Conflict → 409", ErrConflict, http.StatusConflict, "Xung đột dữ liệu"},
 		{"sentinel BadRequest → 400", ErrBadRequest, http.StatusBadRequest, "Yêu cầu không hợp lệ"},
+		// UnauthorizedException() của Nest không tham số: message "Unauthorized".
+		{"sentinel Unauthorized → 401", ErrUnauthorized, http.StatusUnauthorized, "Unauthorized"},
 		{"lỗi lạ → 500", errors.New("bùm"), http.StatusInternalServerError, "Internal server error"},
 	}
 	for _, tc := range tests {
@@ -161,5 +163,45 @@ func TestStatusFor_UserMessagerGhiDeThongBaoChung(t *testing.T) {
 	}
 	if msg != "property hacker should not exist" {
 		t.Errorf("msg = %q, muốn thông báo riêng của lỗi, không phải chuỗi chung chung", msg)
+	}
+}
+
+// loiNguoiDungThu: lỗi dịch vụ bọc một sentinel và mang chuỗi đã chụp
+// (UserMessager) — cách module auth dùng ErrUnauthorized (spec SP2 §11.3).
+type loiNguoiDungThu struct {
+	sentinel error
+	msg      string
+}
+
+func (e loiNguoiDungThu) Error() string       { return "dịch vụ: " + e.msg }
+func (e loiNguoiDungThu) Unwrap() error       { return e.sentinel }
+func (e loiNguoiDungThu) UserMessage() string { return e.msg }
+
+// ErrUnauthorized ⇒ 401; kèm UserMessager thì msg là chuỗi đã chụp, status vẫn
+// 401; bọc qua %w vẫn nhận ra. Envelope như mọi lỗi khác.
+func TestStatusFor_Unauthorized(t *testing.T) {
+	for _, tc := range []struct {
+		ten     string
+		err     error
+		muonMsg string
+	}{
+		{"trần", ErrUnauthorized, "Unauthorized"},
+		{"bọc %w", fmt.Errorf("refresh: %w", ErrUnauthorized), "Unauthorized"},
+		{"kèm chuỗi đã chụp", loiNguoiDungThu{ErrUnauthorized, "Refresh token không hợp lệ"}, "Refresh token không hợp lệ"},
+		{"chuỗi đã chụp bọc %w", fmt.Errorf("x: %w", loiNguoiDungThu{ErrUnauthorized, "Phiên đăng nhập đã bị thu hồi"}), "Phiên đăng nhập đã bị thu hồi"},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			if status, msg := StatusFor(tc.err); status != http.StatusUnauthorized || msg != tc.muonMsg {
+				t.Errorf("StatusFor = %d %q, muốn 401 %q", status, msg, tc.muonMsg)
+			}
+			rec := httptest.NewRecorder()
+			WriteError(rec, tc.err)
+			if muon := `{"success":false,"data":null,"msg":"` + tc.muonMsg + `"}`; rec.Code != http.StatusUnauthorized || rec.Body.String() != muon {
+				t.Errorf("WriteError = %d %s, muốn 401 %s", rec.Code, rec.Body.String(), muon)
+			}
+		})
+	}
+	if ErrUnauthorized.Error() != "chưa xác thực" {
+		t.Errorf("ErrUnauthorized.Error() = %q", ErrUnauthorized.Error())
 	}
 }

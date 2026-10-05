@@ -469,7 +469,7 @@ func TestRouter_RoutePublicKhongTra401(t *testing.T) {
 // một router TỔNG HỢP, với authn.Verifier THẬT cho các route có bảo vệ.
 func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 	// Redis nil: request thiếu token bị từ chối trước khi Verifier chạm Redis.
-	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil).Middleware()
+	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil, nil).Middleware()
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 
 	mux := chi.NewRouter()
@@ -497,7 +497,7 @@ func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 // Nửa "public không được 401" phải bắt được route @Public() bị bọc nhầm authn
 // — router TỔNG HỢP, Verifier THẬT.
 func TestRouter_RoutePublicKhongTra401_BatDuocRoutePublicGanAuthn(t *testing.T) {
-	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil).Middleware()
+	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil, nil).Middleware()
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	loi := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
 

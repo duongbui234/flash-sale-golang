@@ -48,7 +48,7 @@ func randSuffix(t *testing.T) string {
 func TestAuthnSession_AllowlistVaBlocklist(t *testing.T) {
 	cfg := newConfig(t)
 	rdb := newRedis(t)
-	v := authn.NewVerifier(cfg, rdb)
+	v := authn.NewVerifier(cfg, rdb, nil)
 	ctx := context.Background()
 
 	sidPrefix := "go-authn-int-test-sid-" + randSuffix(t)
@@ -155,7 +155,7 @@ func TestAuthnMiddleware_SessionMessages_KhopGolden(t *testing.T) {
 	cfg := newConfig(t)
 	rdb := newRedis(t)
 	ctx := context.Background()
-	v := authn.NewVerifier(cfg, rdb)
+	v := authn.NewVerifier(cfg, rdb, nil)
 
 	sidPrefix := "go-authn-int-test-sid-" + randSuffix(t)
 
@@ -276,7 +276,7 @@ func TestTestauth_PhienVaTokenQuaVerifierThat(t *testing.T) {
 	cfg := newConfig(t)
 	rdb := newRedis(t)
 	ctx := context.Background()
-	v := authn.NewVerifier(cfg, rdb)
+	v := authn.NewVerifier(cfg, rdb, nil)
 
 	sid := "go-authn-int-test-sid-" + randSuffix(t) + "-testauth"
 	sub := "00000000-0000-7000-8000-" + randSuffix(t)[:12]
@@ -343,7 +343,7 @@ func TestAuthnMiddleware_BearerTheoSplitCuaNest(t *testing.T) {
 	cfg := newConfig(t)
 	rdb := newRedis(t)
 	ctx := context.Background()
-	v := authn.NewVerifier(cfg, rdb)
+	v := authn.NewVerifier(cfg, rdb, nil)
 
 	sid := "go-authn-int-test-sid-" + randSuffix(t) + "-split"
 	key := appredis.Keys.Session(sid)

@@ -24,6 +24,11 @@ func (keyBuilder) LoginAttemptsEmail(email string) string {
 }
 func (keyBuilder) LoginAttemptsIP(ip string) string { return "login_attempts:ip:" + ip }
 
+// Perms là cache quyền của một role, CHUNG với NestJS (spec SP2 §4.3, §8.1):
+// `${CACHE_PREFIX}:${role}` với CACHE_PREFIX = 'perms' (authz.service.ts:7,
+// 33, 49). Set (listpack), TTL 3600.
+func (keyBuilder) Perms(role string) string { return "perms:" + role }
+
 // SearchPopularV1 là key danh sách popular CHUNG với NestJS
 // (search-popular.service.ts:33): Go đọc/ghi đúng key này, không v2 (S33).
 func (keyBuilder) SearchPopularV1() string { return "search:popular:v1:top20" }
