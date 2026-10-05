@@ -19,7 +19,7 @@
 //     từ chối (25006) thì nuốt, response không đổi.
 //
 // Redis của router là DB RIÊNG của replay golden search (dbRedisGoldenSearch,
-// dưới khoá liên tiến trình), như test suggest và popular. Postgres là
+// dưới khoá file DB 15), như test suggest và popular. Postgres là
 // database trắng của testdb với partition search_log tháng hiện tại
 // (taoPartitionThu) và bốn dòng product_view. Bộ ghi search_log được chờ bằng
 // chính hàm mà mountSearch đăng ký qua routerDeps.ChoPha2.
