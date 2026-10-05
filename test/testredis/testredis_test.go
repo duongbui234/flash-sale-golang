@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -25,27 +24,6 @@ import (
 )
 
 // ---- Đồ nghề của test ----
-
-// khoaBan báo khoá file duong đang bị một fd khác giữ: mở fd MỚI rồi thử
-// LOCK_EX|LOCK_NB. flock(2) gắn với open file description, nên fd mới của
-// cùng tiến trình cũng bị chặn như tiến trình khác.
-func khoaBan(t *testing.T, duong string) bool {
-	t.Helper()
-	f, err := os.OpenFile(duong, os.O_RDWR|os.O_CREATE, 0o666)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err == nil {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		return false
-	}
-	if !errors.Is(err, syscall.EWOULDBLOCK) {
-		t.Fatalf("thử khoá %s: %v", duong, err)
-	}
-	return true
-}
 
 // tbGia bọc một testing.TB thật: Name, Helper, Logf đi qua t thật; Fatal ghi
 // lại rồi runtime.Goexit (như testing.T), Errorf ghi lại; Cleanup gom hàm để
@@ -345,7 +323,7 @@ func TestGiuKhoa_NguoiSauCho(t *testing.T) {
 	if cho := <-xong; cho < 300*time.Millisecond {
 		t.Errorf("người sau chờ %v, muốn ≥ 300 ms", cho)
 	}
-	if khoaBan(t, duong) {
+	if KhoaBan(t, duong) {
 		t.Error("khoá còn bị giữ sau khi cả hai xong")
 	}
 }
@@ -381,12 +359,12 @@ func TestGiuKhoa_LongNhau_KhongTuCho(t *testing.T) {
 					t.Run("chau", func(t *testing.T) { giuKhoa(t, duong) })
 				})
 			})
-			if !khoaBan(t, duong) {
+			if !KhoaBan(t, duong) {
 				t.Fatalf("sau %s khoá đã nhả, muốn vẫn của test cha", ten)
 			}
 		}
 	})
-	if khoaBan(t, duong) {
+	if KhoaBan(t, duong) {
 		t.Error("test cha xong mà khoá còn bị giữ")
 	}
 }
@@ -432,7 +410,7 @@ func TestMoDB15_CoDB15_FlushDauVaCuoi(t *testing.T) {
 	if !tb.chay(func(tb testing.TB) { rdb = moDB15(tb, opt, duong) }) {
 		t.Fatalf("moDB15 dừng: %v", tb.cacLoi())
 	}
-	if !khoaBan(t, duong) {
+	if !KhoaBan(t, duong) {
 		t.Error("khoá không bị giữ sau moDB15")
 	}
 	if rdb.Options().DB != 15 {
@@ -450,7 +428,7 @@ func TestMoDB15_CoDB15_FlushDauVaCuoi(t *testing.T) {
 	if l := tb.cacLoi(); len(l) != 0 {
 		t.Errorf("lỗi: %v", l)
 	}
-	if khoaBan(t, duong) {
+	if KhoaBan(t, duong) {
 		t.Error("khoá còn bị giữ sau Cleanup")
 	}
 }
@@ -476,7 +454,7 @@ func TestMoDB15_KhongPhaiDB15_KhongFlush(t *testing.T) {
 					t.Fatalf("đã gửi FLUSHDB dù CLIENT INFO = %q: %s", info, inLenh(lenh))
 				}
 			}
-			if khoaBan(t, duong) {
+			if KhoaBan(t, duong) {
 				t.Error("khoá còn bị giữ sau Cleanup")
 			}
 		})
@@ -634,7 +612,7 @@ func TestDB15_RedisThat_FlushDauCuoiVaGiuKhoa(t *testing.T) {
 		if err := rdb.Set(ctx, "testredis:trong-test", "1", time.Minute).Err(); err != nil {
 			t.Fatal(err)
 		}
-		if !khoaBan(t, DuongDanKhoa()) {
+		if !KhoaBan(t, DuongDanKhoa()) {
 			t.Error("khoá file không bị giữ trong lúc test")
 		}
 	})
@@ -730,12 +708,22 @@ func TestGhiVet_RedisThat_PipelineVaMulti(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := vm.Lay()
+	// Kiểm lộ mật khẩu TRƯỚC: chỉ in vết (lỗi hay log) khi vết không chứa
+	// REDIS_PASSWORD.
+	lo := false
+	if mk := os.Getenv("REDIS_PASSWORD"); mk != "" && strings.Contains(inLenh(got), mk) {
+		lo = true
+		t.Error("vết chứa REDIS_PASSWORD (không in vết)")
+	}
 	if len(got) < 3 || got[0][0] != "HELLO" || !slices.ContainsFunc(got, func(l []string) bool { return slices.Equal(l, []string{"SELECT", "15"}) }) ||
 		!slices.Equal(got[len(got)-1], []string{"PING"}) {
-		t.Errorf("vết kết nối mới =%s\nmuốn HELLO …, SELECT 15, …, PING", inLenh(got))
+		if lo {
+			t.Errorf("vết kết nối mới sai hình (%d lệnh, không in vì chứa REDIS_PASSWORD), muốn HELLO …, SELECT 15, …, PING", len(got))
+		} else {
+			t.Errorf("vết kết nối mới =%s\nmuốn HELLO …, SELECT 15, …, PING", inLenh(got))
+		}
 	}
-	if mk := os.Getenv("REDIS_PASSWORD"); mk != "" && strings.Contains(inLenh(got), mk) {
-		t.Error("vết chứa REDIS_PASSWORD")
+	if !lo {
+		t.Logf("vết bắt tay đo được (go-redis v9.22.0, Redis thật):%s", inLenh(got))
 	}
-	t.Logf("vết bắt tay đo được (go-redis v9.22.0, Redis thật):%s", inLenh(got))
 }

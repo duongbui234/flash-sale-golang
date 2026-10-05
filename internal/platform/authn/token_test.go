@@ -330,8 +330,12 @@ func TestKyAccessKyRefresh_KhopTestauth(t *testing.T) {
 		}
 		so++
 		var sub, sid string
-		_ = json.Unmarshal(d.Sub, &sub)
-		_ = json.Unmarshal(d.Sid, &sid)
+		if err := json.Unmarshal(d.Sub, &sub); err != nil {
+			t.Fatalf("%s: sub: %v", d.Ten, err)
+		}
+		if err := json.Unmarshal(d.Sid, &sid); err != nil {
+			t.Fatalf("%s: sid: %v", d.Ten, err)
+		}
 		now := time.UnixMilli(d.DongHoMs)
 		a, err := testauth.MintAccess(khoaCorpus["ci-access"], sub, d.Role, sid, now, time.Duration(HanAccessGiay)*time.Second)
 		if err != nil {

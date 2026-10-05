@@ -158,7 +158,12 @@ func (e *moiTruongX) x1(t *testing.T) {
 	hanSauDangXuat := k.hanTuyetDoi(appredis.Keys.BlocklistSID(ph.sid))
 
 	k.kiemLoi(k.get("N", ph.access), http.StatusUnauthorized, msgPhienX, "GET@N A1 sau logout")
-	k.choPhat() // cách logout ≥ 1,1 s: hạn blocklist ghi đè phải muộn hơn rõ
+	// Cách RESPONSE logout ≥ 1,1 s (kiemDangXuat đặt k.phatCuoi = mốc đó): hạn
+	// blocklist sau logout = exp(A1) + phần lẻ giây của lúc logout ≤
+	// floor(logout) + 900 + 1, hạn sau refresh@N = lúc refresh + 900 ≥
+	// logout + 1,1 + 900 ⇒ cách ≥ 1,1 s > ngưỡng 1 s dưới đây. Đo từ lần phát
+	// (refresh@G) thì phần lẻ giây của logout ăn mất tới gần 1 s.
+	k.choPhat()
 	p = k.refresh("N", ph.refresh)
 	k.kiemLoi(p, http.StatusUnauthorized, msgPhienX, "refresh@N R1 sau logout")
 	k.kiemThuHoi(p, ph, "missing_session")
@@ -457,6 +462,9 @@ type kichBanX struct {
 	nhan     []string // nhãn từng bước + status, in khi xong
 	phatCuoi time.Time
 	phien    []*phienX
+	// dangDon: đang trong don (t.Cleanup) — lỗi mạng/Redis ở đó là Errorf
+	// (hong), không Fatalf, để một lỗi không bỏ dở việc thu hồi.
+	dangDon bool
 	// cookie phát của lần Nest phát gần nhất: tham chiếu chế độ X cho Set-Cookie của G.
 	cookieNest []authdiff.CookieChuan
 	dateNest   time.Time
@@ -512,7 +520,19 @@ func (e *moiTruongX) kichBan(t *testing.T, ma string) *kichBanX {
 
 func (k *kichBanX) doiXFF() { k.xff = k.e.capXFF(k.t) }
 
-// choPhat ngủ tới khi cách lượt phát trước ≥ 1,1 s.
+// hong báo lỗi hạ tầng (mạng, Redis): Fatalf trong kịch bản, Errorf trong
+// đường dọn (k.dangDon) để don đi tiếp tới ThuHoi và các phép kiểm sạch.
+func (k *kichBanX) hong(format string, args ...any) {
+	k.t.Helper()
+	if k.dangDon {
+		k.t.Errorf(format, args...)
+		return
+	}
+	k.t.Fatalf(format, args...)
+}
+
+// choPhat ngủ tới khi cách mốc k.phatCuoi ≥ 1,1 s: response của lượt phát
+// trước (kiemPhat) hay của logout gần nhất (kiemDangXuat).
 func (k *kichBanX) choPhat() {
 	if !k.phatCuoi.IsZero() {
 		time.Sleep(time.Until(k.phatCuoi.Add(cachPhatX)))
@@ -584,13 +604,15 @@ func (k *kichBanX) goi(ben, nhan, method, path string, hdr http.Header, than []b
 	tu := time.Now()
 	resp, err := k.e.hc.Do(req)
 	if err != nil {
-		k.t.Fatalf("%s %s: %v", nhan, path, err)
+		k.hong("%s %s: %v", nhan, path, err)
+		return phanHoiX{ben: ben, nhanBuoc: nhan, cid: cid, tu: tu, den: time.Now()} // status 0 (chỉ khi đang dọn)
 	}
 	b, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	den := time.Now()
 	if err != nil {
-		k.t.Fatalf("%s: đọc thân: %v", nhan, err)
+		k.hong("%s: đọc thân: %v", nhan, err)
+		return phanHoiX{ben: ben, nhanBuoc: nhan, cid: cid, tu: tu, den: den} // status 0 (chỉ khi đang dọn)
 	}
 	p := phanHoiX{ben: ben, nhanBuoc: nhan, cid: cid, status: resp.StatusCode, header: resp.Header, than: b, tu: tu, den: den}
 	if got := resp.Header.Get("X-Correlation-ID"); got != cid {
@@ -833,6 +855,8 @@ func (k *kichBanX) kiemSauPhat(p phanHoiX, ph *phienX, m tokenPhat, giuMoc bool)
 // exp − floor(now/1000) của access đã dùng; audit user.logout.
 func (k *kichBanX) kiemDangXuat(p phanHoiX, ph *phienX) {
 	k.t.Helper()
+	// Mốc cho choPhat: bước sau "cách logout ≥ 1,1 s" (biên NB-034 của X1).
+	k.phatCuoi = p.den
 	muon := `{"success":true,"msg":"` + msgDangXuatX + `"}`
 	if p.status != http.StatusCreated || string(p.than) != muon {
 		k.t.Fatalf("%s: %d %s, muốn 201 %s", p.nhanBuoc, p.status, p.than, muon)
@@ -1006,7 +1030,8 @@ func (k *kichBanX) zcard() int64 {
 	k.t.Helper()
 	n, err := k.e.rdb.ZCard(context.Background(), appredis.Keys.UserSessions(k.uid)).Result()
 	if err != nil {
-		k.t.Fatalf("ZCARD user_sessions:%s: %v", k.uid, err)
+		k.hong("ZCARD user_sessions:%s: %v", k.uid, err)
+		return -1
 	}
 	return n
 }
@@ -1016,18 +1041,20 @@ func (k *kichBanX) sidTrongZset() []string {
 	k.t.Helper()
 	ds, err := k.e.rdb.ZRange(context.Background(), appredis.Keys.UserSessions(k.uid), 0, -1).Result()
 	if err != nil {
-		k.t.Fatalf("ZRANGE user_sessions:%s: %v", k.uid, err)
+		k.hong("ZRANGE user_sessions:%s: %v", k.uid, err)
 	}
 	return ds
 }
 
-// conPhien: session, refresh_token hay thành viên zset của sid còn.
+// conPhien: session, refresh_token hay thành viên zset của sid còn. Lỗi Redis
+// lúc dọn ⇒ coi như còn (đi tiếp đường thu hồi).
 func (k *kichBanX) conPhien(sid string) bool {
 	k.t.Helper()
 	ctx := context.Background()
 	n, err := k.e.rdb.Exists(ctx, appredis.Keys.Session(sid), appredis.Keys.RefreshToken(sid)).Result()
 	if err != nil {
-		k.t.Fatalf("EXISTS phiên %s: %v", sid, err)
+		k.hong("EXISTS phiên %s: %v", sid, err)
+		return true
 	}
 	err = k.e.rdb.ZScore(ctx, appredis.Keys.UserSessions(k.uid), sid).Err()
 	return n > 0 || err == nil
@@ -1064,17 +1091,20 @@ func (k *kichBanX) donPhien(ph *phienX) {
 // chính kịch bản tạo. k.phien chỉ có phiên đã qua hết kiemPhat; login@N trả
 // 201 (Nest đã ghi phiên) mà kiemPhat Fatal (thân không parse được, Set-Cookie
 // sai, token hỏng) thì phiên đó không có trong k.phien. Thứ tự:
-//  1. phiên có token (k.phien): donPhien — logout@G, không được thì dùng lại
+//  1. gom sid: k.phien cộng mọi sid của zset (ZRANGE) — đọc TRƯỚC đường dọn
+//     bằng token, để Nest/mạng hỏng ở (2) không làm mất đường dự phòng (3);
+//  2. phiên có token (k.phien): donPhien — logout@G, không được thì dùng lại
 //     refresh token cũ để kích thu hồi (đường API thật);
-//  2. mọi sid của zset (đọc bằng ZRANGE) cộng sid của k.phien mà vẫn còn
-//     session/refresh_token/thành viên zset: authn.BoPhien.ThuHoi — đúng chuỗi
-//     revokeSession của Nest (DEL session refresh_token, ZREM, SET blocklist
-//     "1" EX 900), cùng chuỗi `kiemphien -thu-hoi` của runbook;
-//  3. kiểm ZCARD = 0 và không còn session:/refresh_token: của mọi sid ở (2).
+//  3. sid ở (1) mà vẫn còn session/refresh_token/thành viên zset:
+//     authn.BoPhien.ThuHoi — đúng chuỗi revokeSession của Nest (DEL session
+//     refresh_token, ZREM, SET blocklist "1" EX 900), cùng chuỗi `kiemphien
+//     -thu-hoi` của runbook;
+//  4. kiểm ZCARD = 0 và không còn session:/refresh_token: của mọi sid ở (1).
+//
+// Lỗi mạng hay Redis trong đường dọn là Errorf (k.dangDon ⇒ hong), không
+// Fatalf: một lỗi không bỏ dở việc thu hồi phiên còn lại.
 func (k *kichBanX) don() {
-	for _, ph := range k.phien {
-		k.donPhien(ph)
-	}
+	k.dangDon = true
 	var dsSid []string
 	for _, ph := range k.phien {
 		if ph.sid != "" && !slices.Contains(dsSid, ph.sid) {
@@ -1085,6 +1115,9 @@ func (k *kichBanX) don() {
 		if !slices.Contains(dsSid, sid) {
 			dsSid = append(dsSid, sid)
 		}
+	}
+	for _, ph := range k.phien {
+		k.donPhien(ph)
 	}
 	bo := authn.NewBoPhien(k.e.rdb, k.e.cfg, nil, nil)
 	for _, sid := range dsSid {

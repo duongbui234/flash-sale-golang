@@ -383,6 +383,16 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 	}
 	goBody := w.Body.Bytes()
 
+	// Echo X-Correlation-ID (spec SP2 §14, §18 mục 8): header là volatile
+	// trong golden chỉ vì request không gửi thì id sinh ngẫu nhiên. Golden
+	// gửi giá trị tất định (cả 26 golden auth-off-*) ⇒ Go phải echo đúng giá
+	// trị đó; không gửi ⇒ bỏ qua. Áp cả ca lechCoChuYAuth.
+	if cid := headerGolden(r, "X-Correlation-ID"); cid != "" {
+		if got := w.Header().Values("X-Correlation-Id"); len(got) != 1 || got[0] != cid {
+			t.Errorf("X-Correlation-ID response = %q, muốn echo đúng giá trị golden gửi %q", got, cid)
+		}
+	}
+
 	if l, co := lechCoChuYAuth[id]; co {
 		t.Logf("%s: Nest %d; Go cố ý trả %d %q", l.ma, rec.Status, l.goStatus, l.goMsg)
 		var env struct{ Msg string }

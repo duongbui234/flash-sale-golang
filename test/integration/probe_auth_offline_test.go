@@ -5,7 +5,7 @@ package integration
 // database test do Go dựng (test/testdb + NapSeed rbac.sql, auth-seed.sql —
 // PROBE_DATABASE_URL) và Redis DB 15 (test này giữ khoá file chung qua
 // testredis.DB15; probe nhận PROBE_KHOA_DB15=da-giu). Máy không có repo NestJS
-// đã build (CI) thì Skip báo to (canNestDist). Khoá:
+// đã build (CI) thì Skip báo to (canNestDistAuth). Khoá:
 //   - --kiem xanh trên golden SỐNG auth-* của repo (độ trung thực);
 //   - --chup TÁI TẠO mọi golden auth-off-* đã commit: status, header không
 //     volatile, thân (và sha256 thân thô), Set-Cookie chuẩn hoá, vết lệnh Redis
@@ -55,7 +55,7 @@ func envProbeAuthOff(t *testing.T, nodeEnv string) []string {
 }
 
 func TestProbeAuthOffline_KiemXanh(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	out, loi, code := chayNode(t, envProbeAuthOff(t, "development"), probeAuthOff, "--kiem")
 	if code != 0 || !strings.Contains(out, "KHỚP: app offline cho đúng response của mọi golden sống auth") {
 		t.Fatalf("--kiem exit %d:\n%s\n%s", code, out, loi)
@@ -80,7 +80,7 @@ type kqChupAuthOff struct {
 }
 
 func TestProbeAuthOffline_ChupTaiTaoGolden(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	ids, err := golden.IDs()
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func chupLaiAuthOff(t *testing.T, env []string, rec golden.Record) {
 // --kiem phải đỏ khi một golden sống bị sửa: chép thư mục golden sang chỗ tạm,
 // đổi msg của một golden refresh, chạy --kiem với GOLDEN_DIR đó.
 func TestProbeAuthOffline_KiemBatDuocGoldenSai(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	tam := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(tam, "responses"), 0o755); err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ const fileOracleDua = "../../internal/iam/auth/testdata/dua-nb031.jsonl"
 // Lệch ⇒ dist Nest đổi hành vi hay probe đổi: sinh lại oracle (lệnh ở plan 2a
 // Task 12) rồi chạy internal/iam/auth TestDua_NB031_KhopOracle.
 func TestProbeAuthOffline_DuaTaiTaoOracle(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	f, err := os.Open(fileOracleDua)
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func duaLai(t *testing.T, env []string, ca map[string]any) {
 // --dua hỏng to khi xenKe hết mà còn luồng chưa xong (lệnh còn bị giữ): exit
 // khác 0, không in dòng kết quả.
 func TestProbeAuthOffline_DuaXenKeThieu(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	file := filepath.Join(t.TempDir(), "ca.json")
 	if err := os.WriteFile(file, []byte(`{"ten":"thieu","nhanh":"a","xenKe":["A:2"]}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestProbeAuthOffline_DuaXenKeThieu(t *testing.T) {
 // theo đồng hồ ảo; request cần hex32 khi hàng rỗng ⇒ lỗi hàng đợi (không lặng
 // lẽ sinh ngẫu nhiên); hàng thừa ⇒ "thừa"; điều khiển sai ⇒ 400.
 func TestProbeAuthOffline_PhucVu(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	ctx := context.Background()
 	rdb := testredis.DB15(t)
 	db := testdb.TaoDatabaseCoSchema(t)

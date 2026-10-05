@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 var reReqUUID = regexp.MustCompile(`^req-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -184,14 +185,25 @@ func TestCorrelationID_EchoTrenDayKhopNest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.Write(rq.Bytes())
-		raw, err := io.ReadAll(c) // byte thô trên dây: client Go cắt khoảng trắng cuối giá trị
+		if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Write(rq.Bytes()); err != nil {
+			t.Fatalf("%s/%s: ghi request: %v", d.ID, d.Duong, err)
+		}
+		// Byte thô trên dây, đọc thẳng net.Conn (không qua client Go): khoảng
+		// trắng cuối giá trị nếu thiếu là do server net/http cắt khi GHI.
+		raw, err := io.ReadAll(c)
 		c.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
+		het := bytes.Index(raw, []byte("\r\n\r\n"))
+		if het < 0 {
+			t.Fatalf("%s/%s: response không có dòng trống kết thúc header (%d byte): %q", d.ID, d.Duong, len(raw), raw)
+		}
 		var got []string
-		for _, l := range bytes.Split(raw[:bytes.Index(raw, []byte("\r\n\r\n"))], []byte("\r\n"))[1:] {
+		for _, l := range bytes.Split(raw[:het], []byte("\r\n"))[1:] {
 			if k, v, ok := bytes.Cut(l, []byte(":")); ok && strings.EqualFold(string(k), "X-Correlation-ID") {
 				got = append(got, strings.TrimPrefix(string(v), " "))
 			}
@@ -204,15 +216,23 @@ func TestCorrelationID_EchoTrenDayKhopNest(t *testing.T) {
 				t.Errorf("%s/%s: echo %q, muốn req-<uuid v4>", d.ID, d.Duong, got[0])
 			}
 		} else {
-			// net/http luôn cắt khoảng trắng đầu/cuối giá trị khi ghi header
-			// (Node giữ nguyên): hai dòng rỗng ⇒ Nest ", " trên dây, Go ",".
-			// OWS không có nghĩa theo RFC 9110 §5.5 nên so sau khi cắt cuối.
 			nest, err := hex.DecodeString(d.EchoHex)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if muon := strings.TrimRight(string(nest), " \t"); got[0] != muon {
-				t.Errorf("%s/%s: echo %x, Nest %x (đã cắt OWS cuối)", d.ID, d.Duong, got[0], muon)
+			// net/http luôn cắt khoảng trắng đầu/cuối giá trị khi ghi header
+			// (Node giữ nguyên): hai dòng rỗng ⇒ Nest ", " trên dây, Go ","
+			// (ID-032; OWS không mang nghĩa theo RFC 9110 §5.5). Chỉ ca
+			// hai-dong-rong được cắt OWS cuối; ca khác mà phép cắt đổi giá
+			// trị Nest ⇒ đỏ (corpus đổi, phải xét lại ID-032).
+			muon := string(nest)
+			if cat := strings.TrimRight(muon, " \t"); d.ID == "hai-dong-rong" {
+				muon = cat
+			} else if cat != muon {
+				t.Errorf("%s/%s: echo Nest %x có OWS cuối — chỉ ca hai-dong-rong được cắt (ID-032)", d.ID, d.Duong, nest)
+			}
+			if got[0] != muon {
+				t.Errorf("%s/%s: echo %x, Nest %x (cắt OWS cuối chỉ ở hai-dong-rong)", d.ID, d.Duong, got[0], muon)
 			}
 		}
 		so++
