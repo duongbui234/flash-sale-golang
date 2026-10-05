@@ -1,7 +1,9 @@
 package httpx
 
 import (
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf8"
 )
@@ -48,5 +50,39 @@ func TestChuoiHeaderNode_ViDu(t *testing.T) {
 		if got := ChuoiHeaderNode(tc.tho); got != tc.muon {
 			t.Errorf("ChuoiHeaderNode(%q) = %q, muốn %q", tc.tho, got, tc.muon)
 		}
+	}
+}
+
+// Luật gộp dòng trùng tên của req.headers (Node v24 _addHeaderLine thật):
+// Cookie nối "; ", 18 header lấy dòng đầu, header khác nối ", ".
+func TestHeaderNode_LuatGopKhopNode(t *testing.T) {
+	type caGop struct {
+		Loai string   `json:"loai"`
+		Ten  string   `json:"ten"`
+		Dong []string `json:"dong"`
+		Ra   string   `json:"ra"`
+	}
+	for _, raw := range docCorpusCookie(t)["gop"] {
+		ca := giaiChat[caGop](t, raw)
+		r := &http.Request{Header: http.Header{}}
+		for _, v := range ca.Dong {
+			r.Header.Add(ca.Ten, v)
+		}
+		for _, ten := range []string{ca.Ten, strings.ToLower(ca.Ten), strings.ToUpper(ca.Ten)} {
+			if got, ok := HeaderNode(r, ten); !ok || got != ca.Ra {
+				t.Errorf("HeaderNode(%q) với dòng %q = %q, %v; Node %q", ten, ca.Dong, got, ok, ca.Ra)
+			}
+		}
+	}
+}
+
+func TestHeaderNode_VangVaDongRong(t *testing.T) {
+	r := &http.Request{Header: http.Header{}}
+	if got, ok := HeaderNode(r, "X-XSRF-TOKEN"); ok || got != "" {
+		t.Errorf("header vắng = %q, %v; muốn \"\", false", got, ok)
+	}
+	r.Header["X-Xsrf-Token"] = []string{""}
+	if got, ok := HeaderNode(r, "x-xsrf-token"); !ok || got != "" {
+		t.Errorf("một dòng rỗng = %q, %v; muốn \"\", true (Node: req.headers có key, giá trị '')", got, ok)
 	}
 }
