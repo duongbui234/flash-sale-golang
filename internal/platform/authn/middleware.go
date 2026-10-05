@@ -13,9 +13,12 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
 
-// Verifier thay JwtAuthGuard + CsrfGuard của NestJS phía Go. Nó chỉ VERIFY —
-// việc PHÁT HÀNH token (/auth/login, /auth/refresh, /auth/logout) ở lại
-// NestJS cho tới khi module auth thật sự được port (xem task-18-brief.md).
+// Verifier thay JwtAuthGuard + CsrfGuard của NestJS phía Go: verify access
+// token và phiên (Middleware), kiểm cặp CSRF (CSRF, csrf.go). Phần PHÁT HÀNH
+// nằm ở chỗ khác của package — ký JWT, đọc refresh token (token.go), phiên
+// Redis (BoPhien, phien.go), phát và xoá cookie XSRF-TOKEN (csrf.go) — và
+// route POST /auth/refresh, /auth/logout nối chúng ở internal/iam/auth (SP2
+// lát 2a; login, register ở 2b).
 type Verifier struct {
 	secret string
 	rdb    *goredis.Client
