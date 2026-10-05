@@ -24,6 +24,10 @@
 // route phục vụ được không cần hạ tầng — khoá "PR bố cục không đổi HTTP"
 // ngay trong CI job unit (test/contract cũng so golden nhưng cần một server
 // Go đang chạy, CI không dựng).
+//
+// Luật CSRF (c), (d) của spec SP2 §3.4 (route ghi phải qua CSRF; danh sách
+// miễn của Go ⊆ của Nest) ở csrf_router_test.go — hai chữ cái theo spec SP2,
+// khác mục (c), (d) của file này.
 package main
 
 import (
