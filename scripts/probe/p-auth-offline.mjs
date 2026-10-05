@@ -52,7 +52,7 @@
 //     giờ secret dev. NODE_ENV=production chỉ cho mục auth-off-prod-* (cookie
 //     Secure); mục khác cần NODE_ENV khác production.
 //
-// Các chế độ (Task 11: --chup, --kiem; Task 12: --dua):
+// Các chế độ (Task 11: --chup, --kiem; Task 12: --dua, --phuc-vu):
 //   --chup <file.json>   file: {"muc": <mục probe auth-offline của requests.yaml>}.
 //                        Chạy các bước `truoc`, dump Redis (redisTruoc), rồi gửi
 //                        request đích (token dựng từ `token`, ký HMAC bằng secret
@@ -94,6 +94,24 @@
 //                        Đoạn hết mà còn luồng dở ⇒ exit 1.
 //                        internal/iam/auth/testdata/dua-nb031.jsonl là output
 //                        của chế độ này (một dòng mỗi ca).
+//   --phuc-vu <cổng> --dieu-khien <cổng>
+//                        APP CHO AUTHDIFF (spec SP2 §10.4, A44; hợp đồng 2a §2
+//                        "Task 12"): app nghe 127.0.0.1:<cổng>, cổng điều khiển
+//                        riêng nghe 127.0.0.1:<cổng điều khiển> (0 ⇒ hệ điều
+//                        hành chọn). Sẵn sàng thì in MỘT dòng {"sanSang":true,
+//                        "cong":…, "congDieuKhien":…}. Điều khiển (JSON):
+//                          POST /__dieu-khien/dong-ho {"ms": n}  đặt đồng hồ ảo;
+//                          POST /__dieu-khien/hang-doi {"uuid": […], "hex32": […]}
+//                            thay hàng đợi;
+//                          POST /__dieu-khien/xoa  chờ audit, kiểm db=15 rồi
+//                            FLUSHDB, nạp lại seed + mật khẩu, xoá vết và hàng đợi;
+//                          GET /__dieu-khien/vet  chờ audit, trả {"vet": [lệnh…],
+//                            "hangDoi": {"uuid", "hex32" còn lại, "loi"}} rồi xoá
+//                            vết và lỗi hàng đợi.
+//                        Vết ghi MỌI lệnh của client app. Hàng đợi rỗng mặc định:
+//                        lấy quá thì ghi lỗi (randomUUID, randomBytes(32) không
+//                        được rơi về ngẫu nhiên thật mà không ai biết). Dừng khi
+//                        stdin đóng hay nhận SIGTERM/SIGINT.
 //
 // Không in, không ghi token, cookie, mật khẩu hay hash: thân, Set-Cookie và
 // token ra ngoài đều ở dạng {header, payload, sha256}; vết và dump Redis chỉ có
@@ -104,7 +122,8 @@
 //   JWT_SECRET=ci-secret JWT_REFRESH_SECRET=ci-refresh-secret NODE_ENV=development \
 //     node scripts/probe/p-auth-offline.mjs --kiem
 // Biến môi trường: NEST_BACKEND (mặc định /home/ddevtk/code/flash-sale/backend),
-// GOLDEN_DIR (mặc định test/golden), PROBE_DATABASE_URL, PROBE_NEST_LOG=1.
+// GOLDEN_DIR (mặc định test/golden), PROBE_DATABASE_URL, PROBE_NEST_LOG=1,
+// PROBE_MAT_KHAU (authdiff: cùng mật khẩu của lượt cho app N và app G).
 'use strict';
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -262,8 +281,15 @@ const EMAIL_SEED = [
   'sp2-admin@flashsale.test',
 ];
 // Mật khẩu của lượt chạy: qua LoginDto (≥ 8 ký tự trong [A-Za-z0-9@$!%*?&], có
-// chữ và số) — chữ "P", 32 hex, số "1".
-const MAT_KHAU = 'P' + randomBytesThat.call(crypto, 16).toString('hex') + '1';
+// chữ và số) — chữ "P", 32 hex, số "1"; hay PROBE_MAT_KHAU (authdiff sinh ngẫu
+// nhiên mỗi lượt và đưa cùng giá trị cho app N và app G, để bước login của hai
+// lượt gửi cùng byte). Không in, không ghi.
+const MAU_MAT_KHAU = /^(?=.*[a-zA-Z])(?=.*\d)[A-Za-z\d@$!%*?&]{8,}$/;
+const MAT_KHAU = process.env.PROBE_MAT_KHAU ?? 'P' + randomBytesThat.call(crypto, 16).toString('hex') + '1';
+if (!MAU_MAT_KHAU.test(MAT_KHAU)) {
+  console.error('p-auth-offline: PROBE_MAT_KHAU không qua LoginDto (≥ 8 ký tự [A-Za-z0-9@$!%*?&], có chữ và số)');
+  process.exit(2);
+}
 const HASH_MAT_KHAU = bcrypt.hashSync(MAT_KHAU, 10);
 
 // ---------------------------------------------------------------------------
@@ -561,7 +587,7 @@ function authzMatTien() {
   };
 }
 
-async function dungApp() {
+async function dungApp(cong = 0) {
   class ProbeAuthModule {
     configure(consumer) {
       // Như AppModule.configure.
@@ -618,7 +644,7 @@ async function dungApp() {
   app.use(apiHelmet);
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
-  await app.listen(0, '127.0.0.1');
+  await app.listen(cong, '127.0.0.1');
   return app;
 }
 
@@ -1139,18 +1165,109 @@ async function dua(app, port, ca) {
 }
 
 // ---------------------------------------------------------------------------
+// --phuc-vu
+
+function docThan(req) {
+  return new Promise((resolve, reject) => {
+    const manh = [];
+    req.on('data', (c) => manh.push(c));
+    req.on('end', () => resolve(Buffer.concat(manh).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function mangChuoi(v, ten) {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw new Error(`${ten} phải là mảng chuỗi`);
+  return [...v];
+}
+
+// Cổng điều khiển của authdiff (xem đầu file). Lỗi ⇒ 400/500 {"loi": …}.
+async function dieuKhien(req, res) {
+  const tra = (st, v) => {
+    res.writeHead(st, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(v));
+  };
+  try {
+    const duong = `${req.method} ${req.url}`;
+    if (duong === 'POST /__dieu-khien/dong-ho') {
+      const { ms } = JSON.parse(await docThan(req));
+      if (!Number.isSafeInteger(ms) || ms <= 0) return tra(400, { loi: 'ms phải là số nguyên dương' });
+      msAo = ms;
+      return tra(200, { ok: true });
+    }
+    if (duong === 'POST /__dieu-khien/hang-doi') {
+      const h = JSON.parse(await docThan(req));
+      hang = { uuid: mangChuoi(h.uuid, 'uuid'), hex32: mangChuoi(h.hex32, 'hex32'), loi: [] };
+      return tra(200, { ok: true });
+    }
+    if (duong === 'POST /__dieu-khien/xoa') {
+      await docThan(req);
+      await Promise.all([...choAudit]);
+      await flushDB15();
+      await datLaiDB();
+      vet.length = 0;
+      hang = { uuid: [], hex32: [], loi: [] };
+      return tra(200, { ok: true });
+    }
+    if (duong === 'GET /__dieu-khien/vet') {
+      await Promise.all([...choAudit]);
+      const ra = { vet: vet.map((l) => [...l]), hangDoi: { uuid: [...hang.uuid], hex32: [...hang.hex32], loi: hang.loi } };
+      vet.length = 0;
+      hang.loi = [];
+      return tra(200, ra);
+    }
+    return tra(404, { loi: `không có ${duong}` });
+  } catch (e) {
+    return tra(500, { loi: String(e?.message ?? e) });
+  }
+}
+
+// Chạy tới khi stdin đóng hay SIGTERM/SIGINT; trả về để main dọn dẹp.
+async function phucVu(app, congDieuKhien) {
+  hang = { uuid: [], hex32: [], loi: [] };
+  ghiVet = true;
+  const sv = http.createServer((req, res) => {
+    dieuKhien(req, res);
+  });
+  await new Promise((resolve, reject) => {
+    sv.once('error', reject);
+    sv.listen(congDieuKhien, '127.0.0.1', resolve);
+  });
+  process.stdout.write(
+    JSON.stringify({ sanSang: true, cong: app.getHttpServer().address().port, congDieuKhien: sv.address().port }) + '\n',
+  );
+  await new Promise((resolve) => {
+    process.stdin.on('end', resolve);
+    process.stdin.on('error', resolve);
+    process.stdin.resume();
+    process.once('SIGTERM', resolve);
+    process.once('SIGINT', resolve);
+  });
+  ghiVet = false;
+  await new Promise((resolve) => sv.close(resolve));
+}
+
+// ---------------------------------------------------------------------------
 
 async function main() {
   const ts = process.argv.slice(2);
   const iChup = ts.indexOf('--chup');
   const iDua = ts.indexOf('--dua');
+  const iPhucVu = ts.indexOf('--phuc-vu');
+  const iDieuKhien = ts.indexOf('--dieu-khien');
   const cheDoKiem = ts.includes('--kiem');
+  const laCong = (s) => /^[0-9]+$/.test(s ?? '') && Number(s) <= 65535;
   if (
-    [iChup >= 0, iDua >= 0, cheDoKiem].filter(Boolean).length !== 1 ||
+    [iChup >= 0, iDua >= 0, iPhucVu >= 0, cheDoKiem].filter(Boolean).length !== 1 ||
     (iChup >= 0 && !ts[iChup + 1]) ||
-    (iDua >= 0 && !ts[iDua + 1])
+    (iDua >= 0 && !ts[iDua + 1]) ||
+    (iPhucVu >= 0 && (!laCong(ts[iPhucVu + 1]) || iDieuKhien < 0 || !laCong(ts[iDieuKhien + 1])))
   ) {
-    console.error('dùng: p-auth-offline.mjs --chup <file.json> | --kiem [--route refresh,logout,chung] | --dua <file.json>');
+    console.error(
+      'dùng: p-auth-offline.mjs --chup <file.json> | --kiem [--route refresh,logout,chung] | --dua <file.json>' +
+        ' | --phuc-vu <cổng> --dieu-khien <cổng>',
+    );
     process.exit(2);
   }
   let db = null;
@@ -1172,9 +1289,12 @@ async function main() {
     await redisApp.connect();
     await flushDB15();
     await datLaiDB();
-    app = await dungApp();
+    app = await dungApp(iPhucVu >= 0 ? Number(ts[iPhucVu + 1]) : 0);
     const port = app.getHttpServer().address().port;
-    if (iChup >= 0) {
+    if (iPhucVu >= 0) {
+      if (process.env.NODE_ENV === 'production') throw new Error('--phuc-vu chạy với NODE_ENV khác production');
+      await phucVu(app, Number(ts[iDieuKhien + 1]));
+    } else if (iChup >= 0) {
       const { muc } = JSON.parse(fs.readFileSync(ts[iChup + 1], 'utf8'));
       process.stdout.write(JSON.stringify(await chup(port, muc)) + '\n');
     } else if (iDua >= 0) {
