@@ -2,7 +2,9 @@
 package auth
 
 import (
+	"context"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -86,7 +88,23 @@ func New(d Deps) *Module {
 //   - logout (:95-96 @UseGuards(JwtAuthGuard), không @Public): JWT → RateLimit
 //     mặc định theo uid → CSRF → JWT lượt hai (guard.JWTLai; spec SP2 §5.5,
 //     A35).
+//
+// Cả hai route bọc khongHuyCtx NGOÀI chuỗi guard (A37 mức guard, spec SP2
+// §18 mục 10).
 func (m *Module) Mount(r chi.Router) {
-	r.With(m.g.PublicRL(20, time.Minute)).Post("/auth/refresh", m.h.refresh)
-	r.With(m.g.ProtectedCSRF(guard.JWTLai())).Post("/auth/logout", m.h.logout)
+	r.With(khongHuyCtx, m.g.PublicRL(20, time.Minute)).Post("/auth/refresh", m.h.refresh)
+	r.With(khongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai())).Post("/auth/logout", m.h.logout)
+}
+
+// khongHuyCtx thay ctx của request bằng context.WithoutCancel(r.Context())
+// TRƯỚC chuỗi guard (A37 phủ cả chuỗi guard của route auth; spec SP2 §11.3,
+// §18 mục 10). Nest không huỷ guard hay handler khi client ngắt: RateLimit
+// vẫn ZADD, JwtAuthGuard vẫn đọc phiên, logout vẫn thu hồi. Nếu Verifier,
+// RateLimit hay JWTLai chạy dưới ctx bị huỷ, go-redis trả ctx.Err() ⇒ logout
+// 500 mà session:<sid> còn nguyên. Giá trị của ctx (correlation id, user,
+// logger) giữ nguyên; chỉ bỏ tín hiệu huỷ và deadline.
+func khongHuyCtx(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithoutCancel(r.Context())))
+	})
 }

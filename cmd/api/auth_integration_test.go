@@ -952,6 +952,85 @@ func TestAuthRefresh_RouterThat_ClientNgat_VanXoay(t *testing.T) {
 	}
 }
 
+// ctxDaHuy: ctx của request đã bị huỷ TRƯỚC khi router nhận — client ngắt ngay
+// sau khi gửi xong, trước cả chuỗi guard.
+func ctxDaHuy() context.Context {
+	ctx, huy := context.WithCancel(context.Background())
+	huy()
+	return ctx
+}
+
+// A37 mức guard (spec SP2 §18 mục 10): client ngắt TRƯỚC chuỗi guard thì Nest
+// vẫn chạy hết RateLimit và handler; Go bọc context.WithoutCancel trước chuỗi
+// guard của route auth ⇒ refresh vẫn ZADD rate_limit và vẫn xoay phiên, cùng
+// vết lệnh như khi client không ngắt.
+func TestAuthRefresh_RouterThat_ClientNgatTruocGuard_VanXoay(t *testing.T) {
+	m := moAuth(t, "test")
+	cu := refreshAuth(t, uidAuthUser, sidAuth, msAuthCong(-60), hanTuan)
+	m.phienNest(t, uidAuthUser, "USER", sidAuth, cu, msAuth-60000)
+	m.vet.Xoa()
+	m.dongHo.dat(msAuthCong(0))
+	rec := m.goi(t, ctxDaHuy(), "/api/v1/auth/refresh", map[string]string{"Cookie": "refreshToken=" + cu,
+		"X-Forwarded-For": "10.121.207.1", "X-Correlation-ID": "auth-it-ngat-truoc-guard-refresh"})
+	if rec.Code != 201 {
+		t.Fatalf("= %d %s, muốn 201 dù client ngắt trước guard", rec.Code, rec.Body)
+	}
+	moi := refreshAuth(t, uidAuthUser, sidAuth, msAuthCong(0), hanTuan)
+	phienMoi := fmt.Sprintf(`{"userId":%q,"role":"USER","createdAt":%d,"lastAuthAt":%d,"lastSeenAt":%d}`,
+		uidAuthUser, msAuth-65000, msAuth-62000, msAuth)
+	khoaRL := "rate_limit:10.121.207.1:/api/v1/auth/refresh"
+	soVetAuth(t, m.vetAuth(), ghep(vetRL(khoaRL, msAuth),
+		[]string{"GET session:" + sidAuth, "GETDEL refresh_token:" + sidAuth},
+		vetPhat(uidAuthUser, sidAuth, phienMoi, msAuth, moi),
+		vetDungLaiPerms("USER", quyenUSERNest)))
+	if n, err := m.rdb.ZCard(context.Background(), khoaRL).Result(); err != nil || n != 1 {
+		t.Errorf("ZCARD %s = (%d, %v), muốn 1 (RateLimit đã ZADD)", khoaRL, n, err)
+	}
+	if rt, _ := m.gia(t, "refresh_token:"+sidAuth); rt != bamHex(moi) {
+		t.Errorf("refresh_token chưa xoay sau khi client ngắt trước guard")
+	}
+	if ds := m.dongAudit(t, "auth-it-ngat-truoc-guard-refresh"); len(ds) != 1 || !strings.HasPrefix(ds[0], "user.token.refreshed|") {
+		t.Errorf("audit = %q, muốn một dòng user.token.refreshed", ds)
+	}
+}
+
+// A37 mức guard (spec SP2 §18 mục 10): client ngắt TRƯỚC chuỗi guard của
+// logout (JWT → RateLimit → CSRF → JWT lượt hai) thì Nest vẫn thu hồi phiên;
+// Go phải đi hết luồng — DEL session/refresh_token, ZREM, SET blocklist, một
+// dòng audit — chứ không 500 với phiên còn nguyên.
+func TestAuthLogout_RouterThat_ClientNgatTruocGuard_VanThuHoi(t *testing.T) {
+	m := moAuth(t, "test")
+	iat := msAuthCong(-10)
+	access := accessAuth(t, uidAuthUser, "USER", sidAuth, iat, 900*time.Second)
+	m.phienNest(t, uidAuthUser, "USER", sidAuth, "r-cu", msAuth-100000)
+	m.vet.Xoa()
+	m.dongHo.dat(msAuthCong(0))
+	rec := m.goi(t, ctxDaHuy(), "/api/v1/auth/logout", map[string]string{"Authorization": "Bearer " + access,
+		"Cookie": "XSRF-TOKEN=" + hexAuth, "X-XSRF-TOKEN": hexAuth, "X-Correlation-ID": "auth-it-ngat-truoc-guard-logout",
+		"X-Forwarded-For": "10.121.207.2"})
+	if rec.Code != http.StatusCreated || rec.Body.String() != `{"success":true,"msg":"Đăng xuất thành công"}` {
+		t.Fatalf("= %d %s, muốn 201 dù client ngắt trước guard", rec.Code, rec.Body)
+	}
+	luot := []string{"GET session:" + sidAuth, "GET blocklist:sid:" + sidAuth}
+	ttlBL := iat.Unix() + 900 - msAuthCong(0).Unix()
+	soVetAuth(t, m.vetAuth(), ghep(luot, vetRL("rate_limit:"+uidAuthUser+":/api/v1/auth/logout", msAuth), luot,
+		vetThuHoi(uidAuthUser, sidAuth)[:2], []string{fmt.Sprintf("SET blocklist:sid:%s 1 EX %d", sidAuth, ttlBL)}))
+	for _, k := range []string{"session:" + sidAuth, "refresh_token:" + sidAuth} {
+		if _, co := m.gia(t, k); co {
+			t.Errorf("%s còn sau logout", k)
+		}
+	}
+	if _, err := m.rdb.ZScore(context.Background(), "user_sessions:"+uidAuthUser, sidAuth).Result(); err != goredis.Nil {
+		t.Errorf("ZSCORE user_sessions:%s %s: err = %v, muốn đã ZREM", uidAuthUser, sidAuth, err)
+	}
+	if _, co := m.gia(t, "blocklist:sid:"+sidAuth); !co {
+		t.Errorf("blocklist:sid:%s vắng, muốn đã SET", sidAuth)
+	}
+	if ds := m.dongAudit(t, "auth-it-ngat-truoc-guard-logout"); len(ds) != 1 || !strings.HasPrefix(ds[0], "user.logout|") {
+		t.Errorf("audit = %q, muốn một dòng user.logout", ds)
+	}
+}
+
 // Logout thành công trên router thật (spec SP2 §5.5, §4.3 "LOGOUT"; A35):
 // vết JwtAuthGuard (GET session, GET blocklist) → RateLimit 100/60 s theo uid
 // → CSRF → JwtAuthGuard lượt hai → DEL, ZREM, SET blocklist EX exp − giây
