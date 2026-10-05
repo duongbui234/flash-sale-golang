@@ -585,13 +585,24 @@ Từ 2026-10-01T00:00Z, partition `search_log_2026_10` nhận INSERT. Mỗi lầ
 
 Spec SP2 §10.6 (cổng QĐ7, A7), §11.6 (thứ tự cắt, quan sát, rollback; A15, A47). Thứ tự cắt: `POST /api/v1/auth/refresh` trước, `POST /api/v1/auth/logout` sau khi refresh đã chạy ổn. Login, register (2b) và anonymize (2c) theo cùng runbook, cổng đủ X1–X8.
 
-**Trước PR cắt** — mọi bước chạy trên **đầu master**, output dán vào PR:
+**Tiền đề trước PR cắt** — kiểm từng mục, ghi kết quả vào PR; mục nào chưa đạt thì chưa mở PR cắt:
 
-1. **Secret khớp Nest** (QĐ1): `JWT_SECRET`, `JWT_REFRESH_SECRET` của `.env` Go và `backend/.env` của Nest (đọc kiểu dotenv, bỏ `\r` cuối dòng: file Nest dùng CRLF) trùng nhau. Chỉ in tên, độ dài, `sha256[:8]`, `khop`/`lech`; lệch thì dừng.
+- `backend/dist` build từ **đúng commit** Nest đang chạy ở `:8100`, bằng Node `v24.15.0` (probe offline, authdiff và oracle nạp class từ dist đó). Ghi commit Nest vào PR.
+- `.env` có `SEED_USER_PASSWORD` (mật khẩu tài khoản dev của ma trận X và smoke; dev lúc lát 2a mới có `SMOKE_USER_PASSWORD` dùng dự phòng).
+- Prometheus scrape thẳng Go api `:8180`: mục (4) "Prometheus scrape Go api — CHƯA LÀM" của phần `/search` ở trên. Chưa có thì bước quan sát 24 giờ không có metric của Go.
+- Go api `:8180` chạy lại từ master (bản đã có route refresh, logout); smoke bên dưới chạm đúng tiến trình đó.
+- **Quyết định bộ nhớ của `jsbody`** (review cuối lát 2a): cây `Value` tốn khoảng 80× cỡ thân (đo: mảng số 100 kB ⇒ 8,1 MB; 102 399 dấu `[` ⇒ 12,9 MB), dựng TRƯỚC auth và rate limit, cho mọi request non-GET. Chọn một và ghi vào PR: đo dưới tải so với Node; chỉ kiểm cú pháp (không dựng cây) cho route không đọc thân; hay `Value` lười.
+- Bốn chốt an toàn của `scripts/probe/p-auth-offline.mjs` (từ chối secret dev, tên DB thử, `REDIS_DB` = 15, `NODE_ENV` khớp tiền tố golden) mỗi chốt có một test exit 2 trước mọi I/O — chưa có ở lát 2a.
+- `scripts/capture-golden.sh` thiếu `CHI_MUC` ⇒ exit 2, trừ khi có một cờ rõ ràng "chụp toàn bộ" — chưa có ở lát 2a.
+
+**Cổng chạy local, ghi đủ** — mọi bước chạy trên **đầu master**, output dán vào PR:
+
+1. **Secret khớp Nest** (QĐ1): `JWT_SECRET`, `JWT_REFRESH_SECRET` của `.env` Go và `backend/.env` của Nest (đọc kiểu dotenv, bỏ `\r` cuối dòng: file Nest dùng CRLF) trùng nhau. Chỉ in tên, độ dài, `khop`/`lech`; dán vào PR **độ dài và khớp/lệch**, không dán `sha256[:8]` của secret dev. Lệch thì dừng.
 2. **authdiff** (V3, spec §10.4; Node 24.15 + `dist` Nest, Redis DB 15, database test; không chạm dev): `set -a && . ./.env && set +a && env -u RUN_CROSS_BACKEND RUN_AUTHDIFF=1 go test -count=1 -timeout 30m ./cmd/api/ -v -run '^TestAuthdiff_2a$'`. Đạt khi route cắt có ≥ 100 cặp, mọi biến thể ≥ 5 cặp, cột Diff toàn 0, không dòng "SAI KỲ VỌNG". Lượt của lát 2a: refresh 19 biến thể × 7 = **133 cặp**, logout 16 × 7 = **112 cặp**, 0 diff. Dán nguyên bảng Markdown.
-3. **Ma trận X** (V4, spec §10.5; NestJS sống ở `:8100`, `.env` dev): `set -a && . ./.env && set +a && go test ./cmd/api -run 'TestAuthXuyenBackend/X(1|3|4|6|7)$' -count=3 -v`. Đạt khi ba lượt liên tiếp đều `PASS` (X2, X5, X8 cần login ở Go, chạy từ lát 2b). Tài khoản `user_049981…049985` (mỗi X một), XFF `10.120.9.<n>`; test tự dọn phiên và kiểm `ZCARD user_sessions:<uid> = 0`. Tác dụng phụ trên dev: phiên sống vài giây, blocklist ≤ 900 s, dòng `platform.audit_logs` của các bước, `perms:USER` bị `DEL` rồi dựng lại (X7).
-4. **Golden CI** xanh: golden sống `auth-*` và offline `auth-off-*` replay trong job `unit` và `integration`.
-5. **`kiemphien` sạch** trên dev (chỉ đọc): `set -a && . ./.env && set +a && go run ./test/shadow/kiemphien` ra `SẠCH`, exit 0.
+3. **Probe offline** (Node 24.15 + `dist` Nest, Redis DB 15, database test; không chạm dev): `set -a && . ./.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF go test ./test/integration -count=1 -v -run 'TestProbeAuthOffline_(KiemXanh|ChupTaiTaoGolden|DuaTaiTaoOracle)$'`. Đạt khi CẢ BA có `--- PASS` (dist thiếu module auth ⇒ `--- SKIP` báo to: không đạt).
+4. **Ma trận X** (V4, spec §10.5; NestJS sống ở `:8100`, `.env` dev): `.env` phải có `RUN_CROSS_BACKEND=1` — vắng thì test Skip mà `go test` vẫn in `ok`. `set -a && . ./.env && set +a && go test ./cmd/api -run 'TestAuthXuyenBackend/X(1|3|4|6|7)$' -count=3 -v`. Đạt khi ba lượt liên tiếp đều `PASS` VÀ output có `--- PASS: TestAuthXuyenBackend/X<n>` cho TỪNG X1, X3, X4, X6, X7 ở mỗi lượt (15 dòng); không đếm theo `ok` (X2, X5, X8 cần login ở Go, chạy từ lát 2b). Tài khoản `user_049981…049985` (mỗi X một), XFF `10.120.9.<n>`; test tự dọn phiên và kiểm `ZCARD user_sessions:<uid> = 0`. Tác dụng phụ trên dev: phiên sống vài giây, blocklist ≤ 900 s, dòng `platform.audit_logs` của các bước, `perms:USER` bị `DEL` rồi dựng lại (X7).
+5. **Golden CI** xanh: golden sống `auth-*` replay trong job `unit` (`TestRouter_KhopGoldenAuthSong_KhongCanHaTang`, không cần hạ tầng); golden offline `auth-off-*` replay trong job `integration` (`TestGoldenAuthOffline_ReplayRouterThat`: database test và Redis DB 15), không phải `unit`.
+6. **`kiemphien` sạch** trên dev (chỉ đọc): `set -a && . ./.env && set +a && go run ./test/shadow/kiemphien` ra `SẠCH`, exit 0.
 
 **PR cắt** đổi đúng một dòng `routes.yaml` (rule đứng trước `*`):
 
@@ -602,15 +613,22 @@ Spec SP2 §10.6 (cổng QĐ7, A7), §11.6 (thứ tự cắt, quan sát, rollback
 
 và thêm đúng một dòng vào bảng dưới: Mode `nest → go`; cột `match` ghi số cặp authdiff của route (lát 2a: refresh 133, logout 112); cột `diff` ghi số diff của authdiff (0); `diff_volatile`, `skip`, `go_error` ghi `—`; "Ghi chú" ghi HEAD đã chạy, `X1,X3,X4,X6,X7 ×3`, số golden CI và kết quả `kiemphien`. Merge xong: `kill -HUP <pid shadowproxy>`. OPTIONS của path vẫn đi Nest (ID-004); GET/HEAD của path đi Nest (404 ở cả hai).
 
+**Smoke chạm Go api thật** (ghi vào dòng bảng hay PR):
+
+- Trước HUP: `POST :8180/api/v1/auth/refresh` không cookie ⇒ 401 `Không có refresh token` (Go api đang chạy đúng bản có route).
+- Sau HUP: cùng request gửi qua proxy `:8000` ⇒ response **không** có `ETag` (ID-001: Go không phát ETag, Nest thì có) — proxy đã chuyển route sang Go.
+- Một vòng login@Nest rồi refresh qua proxy `:8000` bằng một tài khoản dự trữ `user_04999x` (ghi số cụ thể, ví dụ `user_049991`; không bao giờ dùng tài khoản SMOKE): refresh 201 có đủ hai dòng `Set-Cookie` (`refreshToken` rồi `XSRF-TOKEN`), rồi logout để dọn phiên.
+
 **Quan sát 24 giờ sau cắt:**
 
 - Log Go `auth.phat_phien` (`sid`, `userId`, `correlationId`) cho mọi lần Go phát phiên: đó là danh sách sid Go đã ghi.
 - `go run ./test/shadow/kiemphien` ngay sau cắt, vài lần trong 24 giờ và trước PR cắt kế. Exit 1 thì đọc từng dòng `VI PHẠM <key>: <lý do>` (công cụ không in giá trị): sid có trong log `auth.phat_phien` ⇒ Go ghi hỏng ⇒ rollback.
 - Audit theo `correlation_id` (SELECT trong giao dịch `READ ONLY` có `SET LOCAL statement_timeout`): `user.token.refreshed`, `user.refresh_token.reuse_detected`, `user.logout` có `ip_address` là XFF của client, không phải IP của proxy.
+- Tín hiệu 5xx và 401 của `POST /auth/refresh`: log Go `auth.*` (cảnh báo, lỗi kèm `correlationId`) và metric `http_requests_total{route="/api/v1/auth/refresh",status}` của Go (khi Prometheus đã scrape Go api), so với baseline Nest cùng khung giờ trước cắt. **Ngưỡng rollback:** bất kỳ 5xx nào không giải thích được; hay 401 `Phiên đăng nhập đã bị thu hồi` / `Refresh token không hợp lệ` tăng bất thường so với baseline Nest ⇒ rollback ngay, điều tra sau.
 
 **PR cắt logout:** cùng quy trình sau khi refresh chạy ổn (24 giờ quan sát, `kiemphien` sạch).
 
-**Rollback:** revert đúng dòng `routes.yaml` + `kill -HUP`, thêm dòng `go → nest` kèm lý do. State **không** hoàn tác: phiên Go tạo sống 7 ngày, blocklist ≤ 15 phút, audit vĩnh viễn, cookie trình duyệt 7 ngày. State tương thích byte (spec SP2 §4) nên Nest đọc tiếp được. Thuộc tính cookie sai (`Path`, `SameSite`) sẽ để lại cookie trùng tên 7 ngày, nên golden khoá thuộc tính đúng y trước khi cắt. Nếu Go từng ghi state hỏng: lấy sid từ log `auth.phat_phien` và thu hồi bằng `go run ./test/shadow/kiemphien -thu-hoi <sid,…> -uid <uid> -xac-nhan-db <REDIS_DB>` (đúng chuỗi lệnh `revokeSession`: `DEL session refresh_token`, `ZREM`, `SET blocklist 1 EX 900`). Lệnh này **ghi Redis dev**: chỉ chạy khi chủ dự án duyệt lúc sự cố (spec SP2 §0 luật dừng 2). Người dùng bị thu hồi phải đăng nhập lại.
+**Rollback:** revert đúng dòng `routes.yaml` + `kill -HUP`, thêm dòng `go → nest` kèm lý do. State **không** hoàn tác: phiên Go tạo sống 7 ngày, blocklist ≤ 15 phút, audit vĩnh viễn, cookie trình duyệt 7 ngày. State tương thích byte (spec SP2 §4) nên Nest đọc tiếp được. Thuộc tính cookie sai (`Path`, `SameSite`) sẽ để lại cookie trùng tên 7 ngày, nên golden khoá thuộc tính đúng y trước khi cắt. Nếu Go từng ghi state hỏng: lấy sid từ log `auth.phat_phien` và thu hồi bằng `go run ./test/shadow/kiemphien -thu-hoi <sid,…> -uid <uid> -xac-nhan-db <REDIS_DB>` (đúng chuỗi lệnh `revokeSession`: `DEL session refresh_token`, `ZREM`, `SET blocklist 1 EX 900`). Mỗi lệnh nhận đúng **một** `-uid`: gom sid theo `userId` của log rồi chạy một lệnh cho mỗi uid. Đối chiếu uid ↔ sid bằng audit, chỉ đọc: `BEGIN READ ONLY; SET LOCAL statement_timeout = '5s'; SELECT user_id, new_value->>'sid' AS sid, action, created_at FROM platform.audit_logs WHERE new_value->>'sid' IN ('<sid1>', '<sid2>') ORDER BY created_at; ROLLBACK;`. Lệnh này **ghi Redis dev**: chỉ chạy khi chủ dự án duyệt lúc sự cố (spec SP2 §0 luật dừng 2). Người dùng bị thu hồi phải đăng nhập lại.
 
 ## Bảng
 

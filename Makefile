@@ -15,6 +15,8 @@ test:            ## unit test, không cần hạ tầng
 # ./test/shadow/authdiff/...: DumpRedis/NapRedis trên Redis DB 15 và DocAudit
 # trên database test (thư viện chuẩn hoá của golden offline auth; hợp đồng 2a
 # Task 11).
+# ./test/shadow/kiemphien/...: công cụ kiểm state phiên sau cắt route auth
+# (spec SP2 §11.6) — test kiểm và -thu-hoi trên Redis DB 15.
 # KHÔNG dùng ./...: nó kéo cả test/contract, vốn t.Fatal khi thiếu GO_UPSTREAM
 # (cần một server Go ĐANG CHẠY — lệnh này không dựng).
 test-int:        ## integration test — cần docker compose đang chạy

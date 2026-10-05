@@ -4358,6 +4358,9 @@
 #     rbac.sql + dbTruoc, Redis DB 15 nạp redisTruoc, Now = dongHo, SinhSID và
 #     SinhHex32 = hangDoi). Lệch có chủ đích (lechCoChuYAuth):
 #     auth-off-refresh-thieu-sid (ID-028), auth-off-logout-cookie-j (ID-027).
+#   - Chụp lại sẽ khác bản đã commit ở ttlMs (PTTL thật) và hậu tố Math.random
+#     của member rate_limit — không phải Nest đổi; replay so dung sai ở hai chỗ
+#     đó (spec SP2 §18 mục 9).
 
 - id: auth-off-refresh-ok
   method: POST

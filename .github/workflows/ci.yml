@@ -102,6 +102,11 @@ jobs:
       # auth_xuyen_backend_test.go, spec SP2 §10.5) cần một NestJS ĐANG CHẠY
       # (login thật ở Nest, dùng token ở Go và ngược lại), thứ CI không có.
       # Test đó tự skip và tự in ra nó đã không kiểm gì.
+      # RUN_AUTHDIFF cũng CỐ Ý không set: authdiff (TestAuthdiff_2a) cần Node
+      # 24.15 và dist NestJS; nhóm probe Node (TestProbeAuthOffline_*,
+      # TestProbeAuthnBlocklist_*, probe search) Skip vì CI không có dist. Các
+      # cổng đó chỉ chạy LOCAL trước PR cắt (docs/cutover-log.md, mục "Route
+      # auth POST").
       #
       # `make test-int` = go test ./internal/... ./cmd/... ./test/integration/... ./test/testredis/... ./test/shadow/authdiff/... ./test/shadow/kiemphien/... -v -count=1.
       # ./internal/... vì store_integration_test.go nằm cạnh module (ADR-004).
