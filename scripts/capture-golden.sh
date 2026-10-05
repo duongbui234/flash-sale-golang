@@ -137,6 +137,27 @@
 # `auth: golden` lỡ qua CSRF là phiên golden đã bị huỷ: logout cuối lượt sẽ báo
 # lỗi.
 #
+# Mục `probe: auth-offline` (SP2 lát 2a Task 11, spec SP2 §10.2(b), §11.5 bảng
+# "Golden offline"; id `auth-off-*`): ca thành công và ca có tác dụng phụ của
+# POST /api/v1/auth/refresh, /auth/logout, chụp từ app Nest OFFLINE
+# scripts/probe/p-auth-offline.mjs (AuthController, AuthService, CsrfService,
+# AuditService, 5 APP_GUARD THẬT của dist) trên database test (probe tự dựng
+# theo luật test/testdb) và Redis DB 15 — không login Nest sống, không gọi Nest
+# sống. Như mục probe khác: chụp SAU mọi mục khác, sau MỘT lần `--kiem` (golden
+# SỐNG auth-* của GOLDEN_DIR replay qua app offline phải khớp). Probe chạy với
+# secret CI công khai (JWT_SECRET=ci-secret, JWT_REFRESH_SECRET=ci-refresh-secret,
+# không bao giờ secret dev của .env), NODE_ENV=production chỉ cho id
+# auth-off-prod-*, và dưới khoá file chung của Redis DB 15
+# ($TMPDIR hay /tmp + /flash-sale-golang-redis-db15.lock, như
+# test/testredis.DuongDanKhoa) mà script giữ từ lần --kiem tới hết lượt.
+# Golden ghi thêm redisTruoc, redisSau, dbTruoc, vetRedis, audit, setCookie,
+# thanSha256 và token.sha256 (sha256 của token Nest đã nhận); thân và
+# Set-Cookie không mang token (dạng {header, payload, sha256}). Luật chặn
+# Set-Cookie của golden sống không áp (mục có nguon). Chụp bằng
+# CHI_MUC=auth-off- (đừng dùng CHI_MUC=auth-: khớp cả golden sống, lượt sẽ
+# login Nest sống). LENH_AUTH_OFF thay lệnh chạy probe
+# (test/integration/capture_golden_auth_off_test.go dùng bản giả).
+#
 # Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
 # REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi
 # http://localhost:9200). LENH_ES_BODY, LENH_OFFLINE thay lệnh chạy hai probe
@@ -164,6 +185,7 @@ mkdir -p "$GOLDEN_DIR/responses"
 # với scripts/rebuild-product-view.sh.
 exec python3 - "$NEST" "$GOLDEN_DIR" <<'PY'
 import base64
+import fcntl
 import hashlib
 import http.client
 import ipaddress
@@ -224,12 +246,13 @@ CHO_CURSOR = '{cursor}'
 MAU_CURSOR = re.compile(r'^[A-Za-z0-9_-]+$')
 
 # Mục search (spec SP1 §13.2). Cùng giá trị với ESVCR/ESChet,
-# ProbeSearchOffline (cộng ProbeAuthnBlocklist của authnprobe.go, SP2 §11.1) và
-# KhoaRedisDuocKhai của test/golden/golden.go (TestHangSearch_KhopCaptureGoldenSh
-# so văn bản ba dòng này).
+# ProbeSearchOffline (cộng ProbeAuthnBlocklist của authnprobe.go, SP2 §11.1, và
+# ProbeAuthOffline của authoffline.go, SP2 §10.2(b)) và KhoaRedisDuocKhai của
+# test/golden/golden.go (TestHangSearch_KhopCaptureGoldenSh so văn bản ba dòng
+# này).
 ES_HOP_LE = ('vcr', 'chet')
-PROBE_HOP_LE = ('search-offline', 'authn-blocklist')
-PROBE_SEARCH, PROBE_AUTHN = PROBE_HOP_LE
+PROBE_HOP_LE = ('search-offline', 'authn-blocklist', 'auth-offline')
+PROBE_SEARCH, PROBE_AUTHN, PROBE_AUTH_OFF = PROBE_HOP_LE
 KHOA_V1 = 'search:popular:v1:top20'
 ES_DIR = golden_dir / 'es'
 # Route đọc key popular v1 (S33): suggest và popular. So đúng chữ, như router
@@ -242,6 +265,7 @@ ES_URL = os.environ.get('ES_URL') or os.environ.get('ELASTICSEARCH_NODE') or 'ht
 LENH_ES_BODY = shlex.split(os.environ.get('LENH_ES_BODY') or 'node scripts/probe/p-search-es-body.mjs')
 LENH_OFFLINE = shlex.split(os.environ.get('LENH_OFFLINE') or 'node scripts/probe/p-search-offline.mjs')
 LENH_AUTHN = shlex.split(os.environ.get('LENH_AUTHN') or 'node scripts/probe/p-authn-blocklist.mjs')
+LENH_AUTH_OFF = shlex.split(os.environ.get('LENH_AUTH_OFF') or 'node scripts/probe/p-auth-offline.mjs')
 CHO_CACHE_NEST_TOI_DA = float(os.environ.get('CHO_CACHE_NEST_TOI_DA') or '310')
 
 # Header đổi theo từng request, HOẶC là chi tiết tầng transport không do
@@ -388,6 +412,18 @@ TIEN_TO_AUTH_SONG = 'auth-'
 MAU_XFF_AUTH = re.compile(r'^10\.120\.5\.([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4])$')
 MAU_XSRF_THAT = re.compile(r'(^|[^0-9a-f])[0-9a-f]{64}([^0-9a-f]|$)')
 THAN_LAP_TOI_DA = 1048576
+# Golden offline auth (SP2 §10.2(b)). Cùng giá trị với TienToAuthOffline,
+# TienToAuthOfflineProd, mauXFFAuthOff, PathAuthRefresh, PathAuthLogout của
+# test/golden/authoffline.go (TestHangSearch_KhopCaptureGoldenSh so văn bản các
+# dòng này). SECRET_CI: secret công khai của .github/workflows/ci.yml — probe
+# auth-offline KHÔNG BAO GIỜ nhận secret dev của .env.
+TIEN_TO_AUTH_OFF = 'auth-off-'
+TIEN_TO_AUTH_OFF_PROD = 'auth-off-prod-'
+MAU_XFF_AUTH_OFF = re.compile(r'^10\.121\.0\.([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4])$')
+PATH_AUTH_OFF = ('/api/v1/auth/refresh', '/api/v1/auth/logout')
+SECRET_CI = {'JWT_SECRET': 'ci-secret', 'JWT_REFRESH_SECRET': 'ci-refresh-secret'}
+TRUONG_AUTH_OFF = ('dongHo', 'hangDoi', 'truoc', 'token')
+BUOC_AUTH_OFF = ('login', 'refresh', 'logout', 'redisSet', 'redisDel', 'xoaUser', 'tienDongHo')
 # Mục special tb-het (spec SP1 §13.A2; /search từ lát 1d.2). Cùng giá trị với
 # SpecialTbHet và mauPathTbHet của test/golden/tbhet.go
 # (TestHangSearch_KhopCaptureGoldenSh so văn bản hai dòng này). Nhóm 1 của biểu
@@ -429,6 +465,16 @@ def kiem_truong_search(r):
     if es == 'chet' and probe != PROBE_SEARCH:
         loi(f"{r['id']}: es 'chet' chỉ đi cùng probe {PROBE_SEARCH!r} — không làm sập ES dùng chung để chụp Nest sống")
         sys.exit(2)
+    if probe == PROBE_AUTH_OFF:
+        kiem_probe_auth_off(r)
+        return
+    if r['id'].startswith(TIEN_TO_AUTH_OFF):
+        loi(f"{r['id']}: id tiền tố {TIEN_TO_AUTH_OFF!r} cần probe {PROBE_AUTH_OFF!r} (không có thì là golden sống auth)")
+        sys.exit(2)
+    for ten in TRUONG_AUTH_OFF:
+        if r.get(ten) not in (None, '', 0):
+            loi(f"{r['id']}: {ten} chỉ đi cùng probe {PROBE_AUTH_OFF!r}")
+            sys.exit(2)
     if probe == PROBE_AUTHN:
         kiem_probe_authn(r)
         return
@@ -473,6 +519,48 @@ def kiem_probe_authn(r):
         if r.get(ten):
             loi(f"{r['id']}: probe {PROBE_AUTHN!r}: không được kèm {ten}")
             sys.exit(2)
+
+
+def kiem_probe_auth_off(r):
+    """Luật của mục `probe: auth-offline` (spec SP2 §10.2(b)) — cùng luật ở mức
+    trường với kiemProbeAuthOffline của test/golden/authoffline.go (make test
+    kiểm requests.yaml đủ luật, kể cả từng bước dựng; probe kiểm ngữ nghĩa lúc
+    chạy): id tiền tố TIEN_TO_AUTH_OFF; POST một path của PATH_AUTH_OFF; dongHo
+    là số nguyên > 0; không special, auth, etagFrom, cursorFrom, es, redis,
+    fixture; đúng một X-Correlation-ID khác rỗng; mỗi bước `truoc` đúng một
+    trường của BUOC_AUTH_OFF; token: noi, loai, ky, alg hợp lệ, không sha256
+    (lượt chụp ghi), không trùng header Cookie (noi cookie) hay Authorization
+    (noi bearer)."""
+    def sai(msg):
+        loi(f"{r['id']}: probe {PROBE_AUTH_OFF!r}: {msg}")
+        sys.exit(2)
+    if not r['id'].startswith(TIEN_TO_AUTH_OFF):
+        sai(f'id phải bắt đầu bằng {TIEN_TO_AUTH_OFF!r}')
+    if r.get('method') != 'POST' or r['path'] not in PATH_AUTH_OFF:
+        sai(f"chỉ chụp POST {' hay POST '.join(PATH_AUTH_OFF)} (có {r.get('method')} {r['path']!r})")
+    dh = r.get('dongHo')
+    if not isinstance(dh, int) or isinstance(dh, bool) or dh <= 0:
+        sai(f'dongHo (ms của đồng hồ ảo lúc gửi request đích) phải là số nguyên > 0, có {dh!r}')
+    for ten in ('special', 'auth', 'etagFrom', 'cursorFrom', 'es', 'redis', 'fixture'):
+        if r.get(ten):
+            sai(f'không được kèm {ten}')
+    headers = r.get('headers') or {}
+    corr = [v for k, v in headers.items() if k.lower() == 'x-correlation-id']
+    if len(corr) != 1 or not corr[0]:
+        sai(f'cần đúng một header X-Correlation-ID khác rỗng (có {corr!r})')
+    for i, b in enumerate(r.get('truoc') or []):
+        if not isinstance(b, dict) or len(b) != 1 or next(iter(b)) not in BUOC_AUTH_OFF:
+            sai(f'truoc[{i}]: cần đúng một trường trong {BUOC_AUTH_OFF}, có {b!r}')
+    t = r.get('token')
+    if t is not None:
+        if (not isinstance(t, dict) or t.get('noi') not in ('cookie', 'bearer') or t.get('loai') not in ('access', 'refresh')
+                or t.get('ky') not in ('access', 'refresh', 'khac') or t.get('alg') not in ('HS256', 'HS384', 'HS512')):
+            sai(f'token: noi (cookie|bearer), loai (access|refresh), ky (access|refresh|khac), alg (HS256|HS384|HS512) — có {t!r}')
+        if t.get('sha256'):
+            sai('token.sha256 do lượt chụp ghi vào golden — không khai trong requests.yaml')
+        ten_h = 'cookie' if t['noi'] == 'cookie' else 'authorization'
+        if any(k.lower() == ten_h for k in headers):
+            sai(f"token noi {t['noi']!r}: headers không được khai {ten_h} (token là nguồn duy nhất của header đó)")
 
 
 def la_auth_song(r):
@@ -532,16 +620,24 @@ def kiem_xff(ds):
     """Luật X-Forwarded-For trên CẢ requests.yaml, trước khi lọc CHI_MUC — cùng
     luật với kiemXFF của test/golden/golden.go: mục auth sống khai đúng một
     X-Forwarded-For dạng MAU_XFF_AUTH; dải 10.120.5.0/24 chỉ của mục auth sống;
-    không hai mục nào cùng một giá trị."""
+    mục probe auth-offline khai đúng một X-Forwarded-For dạng MAU_XFF_AUTH_OFF;
+    dải 10.121.0.0/24 chỉ của chúng; không hai mục nào cùng một giá trị."""
     da_dung = {}
     for r in ds:
         xff = xff_cua(r)
+        la_off = r.get('probe') == PROBE_AUTH_OFF
         if la_auth_song(r) and (len(xff) != 1 or not MAU_XFF_AUTH.match(xff[0])):
             loi(f"{r['id']}: golden sống auth cần đúng một header X-Forwarded-For dạng 10.120.5.<n> (n 1–254), có {xff!r}")
+            sys.exit(2)
+        if la_off and (len(xff) != 1 or not MAU_XFF_AUTH_OFF.match(xff[0])):
+            loi(f"{r['id']}: golden offline auth cần đúng một header X-Forwarded-For dạng 10.121.0.<n> (n 1–254), có {xff!r}")
             sys.exit(2)
         for v in xff:
             if not la_auth_song(r) and v.startswith('10.120.5.'):
                 loi(f"{r['id']}: X-Forwarded-For {v!r} thuộc dải 10.120.5.0/24 của golden sống auth (id {TIEN_TO_AUTH_SONG}*)")
+                sys.exit(2)
+            if not la_off and v.startswith('10.121.0.'):
+                loi(f"{r['id']}: X-Forwarded-For {v!r} thuộc dải 10.121.0.0/24 của golden offline auth (probe {PROBE_AUTH_OFF})")
                 sys.exit(2)
             if v in da_dung:
                 loi(f"{r['id']}: X-Forwarded-For {v!r} đã dùng ở mục {da_dung[v]!r} — mỗi mục một IP riêng")
@@ -706,10 +802,12 @@ def guard_against_rate_limit(req_id, status, body_text):
         sys.exit(1)
 
 
-def write_record(req_id, request_meta, status, raw_headers, body_text, vcr=None, nguon=None):
+def write_record(req_id, request_meta, status, raw_headers, body_text, vcr=None, nguon=None, them=None):
     """Ghi golden; vcr (mục `es: vcr`) ghi cùng bước vào es/<id>.json, mục
     không có vcr thì bỏ es/<id>.json cũ (chot_vcr); nguon (mục probe) thành
-    trường "nguon" của golden."""
+    trường "nguon" của golden; them (mục probe auth-offline) là các trường ghi
+    thêm (redisTruoc, redisSau, dbTruoc, vetRedis, audit, setCookie,
+    thanSha256)."""
     headers = fold_headers(raw_headers)
     try:
         parsed_body = json.loads(body_text)
@@ -734,12 +832,18 @@ def write_record(req_id, request_meta, status, raw_headers, body_text, vcr=None,
     }
     if nguon:
         rec['nguon'] = nguon
+    rec.update(them or {})
     text = json.dumps(rec, indent=2, ensure_ascii=False, sort_keys=True) + '\n'
     # Lưới cuối chống rò token (spec SP1 §11.6): header Authorization chỉ gắn
     # lúc gửi nên không nằm trong request_meta; còn lại là response tự vọng
     # token/cookie. Thà hỏng lượt chụp còn hơn để token vào git.
     if any(v in text for v in CAM_GHI):
         loi(f'{req_id}: golden sắp ghi có chứa token/cookie của phiên — KHÔNG ghi')
+        sys.exit(1)
+    # Mọi chuỗi dạng JWT (golden offline thay token bằng {header, payload,
+    # sha256}; test/golden kiemRoToken cùng biểu thức).
+    if MAU_JWT.search(text):
+        loi(f'{req_id}: golden sắp ghi có chuỗi dạng JWT — KHÔNG ghi')
         sys.exit(1)
     # Golden, ánh xạ fixture và VCR của nó ghi như MỘT bước: chặn SIGTERM/
     # SIGHUP/SIGINT trong lúc ghi (tín hiệu tới giữa chừng được giao ngay sau
@@ -1179,6 +1283,64 @@ def chup_probe_authn(r):
     write_record(r['id'], r, out['status'], out['headers'], out['body'], nguon='probe:p-' + r['probe'])
 
 
+# Khoá file chung của Redis DB 15 (test/testredis.DuongDanKhoa: os.TempDir()
+# của Go = $TMPDIR, vắng thì /tmp). Giữ từ lần --kiem đầu tiên của probe
+# auth-offline tới khi script thoát; probe nhận PROBE_KHOA_DB15=da-giu.
+KHOA_DB15 = os.path.join(os.environ.get('TMPDIR') or '/tmp', 'flash-sale-golang-redis-db15.lock')
+khoa_db15 = []
+
+
+def giu_khoa_db15():
+    if not khoa_db15:
+        f = open(KHOA_DB15, 'a')
+        fcntl.flock(f, fcntl.LOCK_EX)
+        khoa_db15.append(f)
+
+
+def env_auth_off(prod):
+    """Môi trường của probe auth-offline: secret CI công khai (đè secret dev
+    của .env), NODE_ENV theo mục, khoá DB 15 đã giữ, GOLDEN_DIR của lượt."""
+    giu_khoa_db15()
+    return {**os.environ, **SECRET_CI, 'NODE_ENV': 'production' if prod else 'development',
+            'PROBE_KHOA_DB15': 'da-giu', 'GOLDEN_DIR': str(golden_dir)}
+
+
+def kiem_auth_off():
+    """Độ trung thực của app Nest offline auth, MỘT lần trước mục auth-off-*
+    đầu tiên: --kiem replay golden SỐNG auth-* của GOLDEN_DIR (kể cả golden vừa
+    chụp trong lượt này)."""
+    lenh = [*LENH_AUTH_OFF, '--kiem']
+    kq = subprocess.run(lenh, capture_output=True, text=True, env=env_auth_off(False))
+    print(kq.stdout, end='')
+    if kq.returncode != 0:
+        loi(f'{shlex.join(lenh)} exit {kq.returncode}: app Nest offline auth chưa trung thực — KHÔNG ghi golden '
+            f'probe {PROBE_AUTH_OFF} nào. {kq.stderr.strip()}')
+        sys.exit(1)
+
+
+def chup_probe_auth_off(r):
+    """Mục `probe: auth-offline`: các bước dựng rồi request đích trên app Nest
+    offline (database test, Redis DB 15, đồng hồ ảo, hàng đợi uuid/hex32 của
+    mục). Probe trả thân và Set-Cookie đã thay token bằng {header, payload,
+    sha256}; golden ghi token.sha256 = sha256 của token Nest đã nhận."""
+    with tempfile.TemporaryDirectory(prefix='capture-golden-') as tam:
+        f = Path(tam) / 'chup.json'
+        f.write_text(json.dumps({'muc': r}, ensure_ascii=False), encoding='utf-8')
+        kq = subprocess.run([*LENH_AUTH_OFF, '--chup', str(f)], capture_output=True, text=True,
+                            env=env_auth_off(r['id'].startswith(TIEN_TO_AUTH_OFF_PROD)))
+    if kq.returncode != 0:
+        loi(f"{r['id']}: {shlex.join(LENH_AUTH_OFF)} --chup exit {kq.returncode}: {kq.stderr.strip()}")
+        sys.exit(1)
+    out = dong_json_cuoi(kq.stdout)
+    meta = dict(r)
+    if r.get('token'):
+        meta['token'] = {**r['token'], 'sha256': out['tokenSha256']}
+    print(f"{r['id']}: bước dựng {out.get('buocTruoc')}; token trùng token phát ở bước {out.get('tokenKhopBuoc')}")
+    write_record(r['id'], meta, out['status'], out['headers'], out['body'], nguon='probe:p-' + r['probe'],
+                 them={k: out[k] for k in ('redisTruoc', 'redisSau', 'dbTruoc', 'vetRedis', 'audit', 'setCookie',
+                                            'thanSha256')})
+
+
 def dang_nhap(email, mat_khau):
     """POST /auth/login ĐÚNG MỘT lần, không thử lại (sai 5 lần là khoá email 15
     phút; 429 thì đợi rồi chạy lại cả script). Trả phiên {email, token, cookie,
@@ -1384,6 +1546,8 @@ try:
             da_kiem.add(probe)
             if probe == PROBE_SEARCH:
                 kiem_offline(sorted({route_probe(x['path']) for x in muc_probe if x.get('probe') == PROBE_SEARCH}))
+            elif probe == PROBE_AUTH_OFF:
+                kiem_auth_off()
             else:
                 kiem_authn()
         # Nhịp nhẹ giữa các request — /auth/login bị throttle 2 tầng (xem
@@ -1401,6 +1565,8 @@ try:
             SPECIAL_CASES[special](r)
         elif probe == PROBE_AUTHN:
             chup_probe_authn(r)
+        elif probe == PROBE_AUTH_OFF:
+            chup_probe_auth_off(r)
         elif probe:
             chup_probe(r)
         elif r.get('es') == 'vcr' or MAU_PATH_V1.match(r['path']):
