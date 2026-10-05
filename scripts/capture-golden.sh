@@ -43,10 +43,10 @@
 #     của phiên. Mỗi lần login tạo một phiên Redis 7 ngày và một dòng
 #     platform.audit_logs, mỗi user tối đa 5 phiên — nên login ít nhất có thể
 #     và luôn logout.
-#   - Mục special `login-logout-reuse` (authn-401-session-revoked): ca DUY NHẤT
-#     dùng SMOKE_USER_EMAIL / SMOKE_USER_PASSWORD, và chỉ khi chụp đúng mục đó.
-#     Login bằng SMOKE_USER đá phiên cũ nhất của người đang dùng tài khoản ấy,
-#     nên đừng chụp lại mục này khi không cần (dùng CHI_MUC).
+#   - Mục special `login-logout-reuse` (authn-401-session-revoked): cùng tài
+#     khoản và mật khẩu với mục `auth` (GOLDEN_USER_EMAIL, SEED_USER_PASSWORD)
+#     nhưng một phiên RIÊNG: login, logout, rồi gửi lại access token đã thu
+#     hồi. Từ lát 2a (spec SP2 §11.3) không ca nào dùng tài khoản SMOKE nữa.
 # Login hỏng (401, 429) thì DỪNG, không thử lại: sai 5 lần là khoá email 15 phút.
 #
 # Golden kèm fixture (spec SP1 §10.1, §11.6): mục có `fixture: [...]` (mỗi
@@ -1412,8 +1412,8 @@ def dang_xuat(phien):
 def capture_session_revoked(r):
     """special: login-logout-reuse — xem note đầy đủ trong requests.yaml.
 
-    1. Login thật (SMOKE_USER_EMAIL / SMOKE_USER_PASSWORD từ môi trường) lấy
-       access token + cookie CSRF.
+    1. Login thật bằng tài khoản golden (GOLDEN_USER_EMAIL, SEED_USER_PASSWORD
+       như mục `auth`, phiên riêng của mục này) lấy access token + cookie CSRF.
     2. Logout bằng chính token đó, kèm cookie/header CSRF lấy từ bước 1 —
        NestJS tự DEL session:{sid} + SET blocklist:sid:{sid}; script này
        KHÔNG đụng Redis trực tiếp.
@@ -1423,7 +1423,7 @@ def capture_session_revoked(r):
     ghi thành file riêng để tránh commit access token / refresh token /
     XSRF token thật (dù ngắn hạn) vào git.
     """
-    phien = dang_nhap(bien_env('SMOKE_USER_EMAIL'), bien_env('SMOKE_USER_PASSWORD'))
+    phien = dang_nhap(golden_email, golden_mat_khau)
     if not dang_xuat(phien):
         sys.exit(1)
 
@@ -1512,13 +1512,11 @@ for r in reqs:
 kiem_thu_tu(reqs)
 # Chỉ phiên THẬT (AUTH_HOP_LE) cần login; trạng thái phiên của probe
 # authn-blocklist (AUTH_PROBE) do probe tự dựng.
+# Mục special login-logout-reuse login bằng cùng tài khoản golden (phiên riêng).
 can_token = any(r.get('auth') in AUTH_HOP_LE for r in reqs)
-if can_token:
+if can_token or any(r.get('special') == 'login-logout-reuse' for r in reqs):
     golden_email = os.environ.get('GOLDEN_USER_EMAIL') or GOLDEN_USER_EMAIL_MAC_DINH
     golden_mat_khau = bien_env('SEED_USER_PASSWORD', 'SMOKE_USER_PASSWORD')
-if any(r.get('special') == 'login-logout-reuse' for r in reqs):
-    bien_env('SMOKE_USER_EMAIL')
-    bien_env('SMOKE_USER_PASSWORD')
 # Chỉ mục fixture (id → tên file) — khác biến chi_muc ở trên (tiền tố CHI_MUC).
 chi_muc_fx = doc_chi_muc()
 

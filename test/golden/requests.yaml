@@ -185,9 +185,10 @@
   special: login-logout-reuse
   note: >
     KHÔNG phải request đơn giản — xem hàm capture_session_revoked() trong
-    capture-golden.sh. Script: (1) POST /auth/login bằng tài khoản
-    SMOKE_USER_EMAIL / SMOKE_USER_PASSWORD đọc từ .env (không ghi vào file
-    này) lấy access token thật; (2) POST /auth/logout bằng chính token đó
+    capture-golden.sh. Script: (1) POST /auth/login bằng tài khoản golden
+    (GOLDEN_USER_EMAIL, mật khẩu SEED_USER_PASSWORD đọc từ .env, không ghi vào
+    file này; phiên riêng của mục — từ lát 2a, trước đó là SMOKE_USER) lấy
+    access token thật; (2) POST /auth/logout bằng chính token đó
     (kèm CSRF cookie/header lấy từ bước 1) — NestJS tự DEL session:{sid} và
     SET blocklist:sid:{sid}, script này KHÔNG đụng Redis trực tiếp; (3) gọi
     lại path này bằng access token vừa bị vô hiệu hoá. jwt-auth.guard.ts kiểm allowlist (session:{sid}) TRƯỚC
