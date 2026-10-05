@@ -658,7 +658,7 @@ Xem §8.4.
 |---|---|---|
 | Thư viện | `bcrypt` 6.0.0 (native) | `golang.org/x/crypto/bcrypt`: `go.mod` đã có `golang.org/x/crypto v0.55.0` (indirect), chỉ chuyển thành direct, không thêm module mới (đúng bản KS2 đã đo) |
 | So | `bcrypt.compare(pw, user?.password ?? DUMMY_HASH)`, **luôn chạy**, kể cả khi đã bị khoá | `CompareHashAndPassword`; **mọi lỗi** (hash quá ngắn, `__anonymized__`, hash giữ chỗ `!seed-s…` của 12 user dev) ⇒ sai mật khẩu, không 500 |
-| User không tồn tại | `DUMMY_HASH` 55 ký tự `$2b$12$…` vẫn chạy đủ cost 12 (khoảng 171–180 ms) | **dummy hợp lệ** 60 ký tự, `$2b$`, cost **12 cố định** (như `DUMMY_HASH`, không theo `BCRYPT_ROUNDS`), sinh **lúc boot** từ 32 byte ngẫu nhiên; không chép chuỗi của Nest. Port ngây thơ trả lỗi sau khoảng 43 ns và mở kênh dò user mạnh hơn Nest (KS2 M4 §4) |
+| User không tồn tại | `DUMMY_HASH` 55 ký tự (dạng bcrypt `2b`, cost 12) vẫn chạy đủ cost 12 (khoảng 171–180 ms) | **dummy hợp lệ** 60 ký tự, `$2b$`, cost **12 cố định** (như `DUMMY_HASH`, không theo `BCRYPT_ROUNDS`), sinh **lúc boot** từ 32 byte ngẫu nhiên; không chép chuỗi của Nest. Port ngây thơ trả lỗi sau khoảng 43 ns và mở kênh dò user mạnh hơn Nest (KS2 M4 §4) |
 | Hash lúc register | `bcrypt.hash(pw, BCRYPT_ROUNDS ?? 12)`, Node cắt im lặng ở 72 byte, tiền tố `$2b$` | cắt `pw` về 72 byte đầu, `GenerateFromPassword(pw, cost)`, đổi tiền tố `$2a$` thành `$2b$` (thuật toán trùng với đầu vào ≤ 72 byte; Node kiểm được, KS2 `09-node-kiem-hash-go.out`) |
 | Cost | `BCRYPT_ROUNDS` (Joi min 10, max 14, mặc định 12; dev không đặt) | config `BCRYPT_ROUNDS` cùng luật Joi |
 
