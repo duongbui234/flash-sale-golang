@@ -1,0 +1,185 @@
+package integration
+
+// App Nest offline của golden offline auth (SP2 lát 2a Task 11, spec SP2
+// §10.2(b)): scripts/probe/p-auth-offline.mjs trên dist THẬT của NestJS,
+// database test do Go dựng (test/testdb + NapSeed rbac.sql, auth-seed.sql —
+// PROBE_DATABASE_URL) và Redis DB 15 (test này giữ khoá file chung qua
+// testredis.DB15; probe nhận PROBE_KHOA_DB15=da-giu). Máy không có repo NestJS
+// đã build (CI) thì Skip báo to (canNestDist). Khoá:
+//   - --kiem xanh trên golden SỐNG auth-* của repo (độ trung thực);
+//   - --chup TÁI TẠO mọi golden auth-off-* đã commit: status, header không
+//     volatile, thân (và sha256 thân thô), Set-Cookie chuẩn hoá, vết lệnh Redis
+//     sau ChuanVet, redisTruoc/redisSau (SoDump, TTL ±3 s), dbTruoc, audit,
+//     token.sha256 — lượt chụp tất định; dist đổi hành vi thì đỏ, nhắc chụp
+//     lại;
+//   - --kiem bắt được golden sống bị sửa (không phải luôn xanh).
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
+	"github.com/ddevtk/flash-sale-golang/test/testredis"
+)
+
+const probeAuthOff = "scripts/probe/p-auth-offline.mjs" // chạy với cmd.Dir = gốc repo
+
+// envProbeAuthOff: database test do Go dựng, secret CI, khoá DB 15 đã giữ.
+func envProbeAuthOff(t *testing.T, nodeEnv string) []string {
+	t.Helper()
+	testredis.DB15(t)
+	db := testdb.TaoDatabaseCoSchema(t)
+	testdb.NapSeed(t, db, "rbac.sql")
+	testdb.NapSeed(t, db, "auth-seed.sql")
+	return []string{"PROBE_DATABASE_URL=" + db.URL, "JWT_SECRET=ci-secret", "JWT_REFRESH_SECRET=ci-refresh-secret",
+		"NODE_ENV=" + nodeEnv, "PROBE_KHOA_DB15=da-giu"}
+}
+
+func TestProbeAuthOffline_KiemXanh(t *testing.T) {
+	canNestDist(t)
+	out, loi, code := chayNode(t, envProbeAuthOff(t, "development"), probeAuthOff, "--kiem")
+	if code != 0 || !strings.Contains(out, "KHỚP: app offline cho đúng response của mọi golden sống auth") {
+		t.Fatalf("--kiem exit %d:\n%s\n%s", code, out, loi)
+	}
+}
+
+// kqChupAuthOff: dòng JSON cuối của --chup.
+type kqChupAuthOff struct {
+	Status        int                    `json:"status"`
+	Headers       [][2]string            `json:"headers"`
+	Body          string                 `json:"body"`
+	ThanSha256    string                 `json:"thanSha256"`
+	SetCookie     []authdiff.CookieChuan `json:"setCookie"`
+	VetRedis      [][]string             `json:"vetRedis"`
+	RedisTruoc    []authdiff.KhoaRedis   `json:"redisTruoc"`
+	DbTruoc       []string               `json:"dbTruoc"`
+	RedisSau      []authdiff.KhoaRedis   `json:"redisSau"`
+	Audit         []authdiff.DongAudit   `json:"audit"`
+	TokenSha256   *string                `json:"tokenSha256"`
+	TokenKhopBuoc *int                   `json:"tokenKhopBuoc"`
+	BuocTruoc     []string               `json:"buocTruoc"`
+}
+
+func TestProbeAuthOffline_ChupTaiTaoGolden(t *testing.T) {
+	canNestDist(t)
+	ids, err := golden.IDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var off []string
+	for _, id := range ids {
+		if strings.HasPrefix(id, golden.TienToAuthOffline) {
+			off = append(off, id)
+		}
+	}
+	if len(off) == 0 {
+		t.Fatal("không có golden auth-off-* nào")
+	}
+	for _, nodeEnv := range []string{"development", "production"} {
+		t.Run(nodeEnv, func(t *testing.T) {
+			env := envProbeAuthOff(t, nodeEnv)
+			for _, id := range off {
+				rec, err := golden.LoadAuthOffline(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rec.Request.MoiTruongProduction() != (nodeEnv == "production") {
+					continue
+				}
+				t.Run(id, func(t *testing.T) { chupLaiAuthOff(t, env, rec) })
+			}
+		})
+	}
+}
+
+func chupLaiAuthOff(t *testing.T, env []string, rec golden.Record) {
+	f := filepath.Join(t.TempDir(), "chup.json")
+	raw, _ := json.Marshal(map[string]any{"muc": rec.Request})
+	if err := os.WriteFile(f, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, loi, code := chayNode(t, env, probeAuthOff, "--chup", f)
+	if code != 0 {
+		t.Fatalf("--chup exit %d: %s", code, loi)
+	}
+	var kq kqChupAuthOff
+	dong := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if err := json.Unmarshal([]byte(dong[len(dong)-1]), &kq); err != nil {
+		t.Fatalf("dòng JSON cuối hỏng: %v", err)
+	}
+	vol := rec.VolatileSet()
+	h := map[string]string{}
+	for _, kv := range kq.Headers {
+		if k := strings.ToLower(kv[0]); !vol[k] {
+			h[k] = kv[1]
+		}
+	}
+	var than any
+	_ = json.Unmarshal([]byte(kq.Body), &than)
+	var lech []string
+	if kq.Status != rec.Status || kq.ThanSha256 != rec.ThanSha256 || !reflect.DeepEqual(than, rec.Body) {
+		lech = append(lech, "status/thân khác golden")
+	}
+	if !reflect.DeepEqual(h, rec.Headers) {
+		lech = append(lech, "header khác golden")
+	}
+	lech = append(lech, authdiff.SoSetCookie(rec.SetCookie, kq.SetCookie, false, time.Time{})...)
+	if !reflect.DeepEqual(authdiff.ChuanVet(rec.VetRedis), authdiff.ChuanVet(kq.VetRedis)) {
+		lech = append(lech, "vết lệnh Redis khác golden")
+	}
+	for _, l := range authdiff.SoDump(rec.RedisTruoc, kq.RedisTruoc, 3*time.Second) {
+		lech = append(lech, "redisTruoc: "+l)
+	}
+	for _, l := range authdiff.SoDump(rec.RedisSau, kq.RedisSau, 3*time.Second) {
+		lech = append(lech, "redisSau: "+l)
+	}
+	lech = append(lech, authdiff.SoAudit(rec.Audit, kq.Audit)...)
+	if !slices.Equal(rec.DbTruoc, kq.DbTruoc) {
+		lech = append(lech, "dbTruoc khác golden")
+	}
+	if tk := rec.Request.Token; tk != nil && (kq.TokenSha256 == nil || *kq.TokenSha256 != tk.Sha256) {
+		lech = append(lech, "tokenSha256 khác token.sha256 của golden")
+	}
+	if len(lech) > 0 {
+		t.Errorf("probe không tái tạo golden %s (dist đổi? chụp lại bằng CHI_MUC=auth-off- ./scripts/capture-golden.sh):\n  %s",
+			rec.Request.ID, strings.Join(lech, "\n  "))
+	}
+}
+
+// --kiem phải đỏ khi một golden sống bị sửa: chép thư mục golden sang chỗ tạm,
+// đổi msg của một golden refresh, chạy --kiem với GOLDEN_DIR đó.
+func TestProbeAuthOffline_KiemBatDuocGoldenSai(t *testing.T) {
+	canNestDist(t)
+	tam := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tam, "responses"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goc, err := filepath.Glob(filepath.Join(golden.ResponsesDir(), "auth-*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range goc {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Base(p) == "auth-refresh-khong-cookie.json" {
+			raw = []byte(strings.Replace(string(raw), "Không có refresh token", "Không có refresh token (sửa)", 1))
+		}
+		if err := os.WriteFile(filepath.Join(tam, "responses", filepath.Base(p)), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _, code := chayNode(t, append(envProbeAuthOff(t, "development"), "GOLDEN_DIR="+tam), probeAuthOff, "--kiem", "--route", "refresh")
+	if code == 0 || !strings.Contains(out, "LỆCH  refresh  auth-refresh-khong-cookie") {
+		t.Fatalf("--kiem exit %d với golden bị sửa, muốn đỏ ở auth-refresh-khong-cookie:\n%s", code, out)
+	}
+}

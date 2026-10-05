@@ -1,0 +1,241 @@
+{
+  "audit": [],
+  "body": {
+    "data": null,
+    "msg": "Phiên đăng nhập đã bị thu hồi",
+    "success": false
+  },
+  "bodyRaw": null,
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": "1",
+      "key": "blocklist:sid:5b2c51d0-0000-4000-8000-000000001400",
+      "kieu": "string",
+      "ttlMs": 898991
+    },
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599982
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430250-33xap4",
+          1791170430250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.20:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60869
+    },
+    {
+      "giaTri": [
+        [
+          "1791170431250-zlvxwk",
+          1791170431250
+        ]
+      ],
+      "key": "rate_limit:5b2c0000-0000-7000-8000-000000049958:/api/v1/auth/logout",
+      "kieu": "zset",
+      "ttlMs": 60988
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791170430250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.20",
+      "kieu": "hash",
+      "ttlMs": 120352
+    }
+  ],
+  "redisTruoc": [
+    {
+      "giaTri": "1",
+      "key": "blocklist:sid:5b2c51d0-0000-4000-8000-000000001400",
+      "kieu": "string",
+      "ttlMs": 898995
+    },
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599986
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430250-33xap4",
+          1791170430250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.20:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60873
+    },
+    {
+      "giaTri": [
+        [
+          "1791170431250-zlvxwk",
+          1791170431250
+        ]
+      ],
+      "key": "rate_limit:5b2c0000-0000-7000-8000-000000049958:/api/v1/auth/logout",
+      "kieu": "zset",
+      "ttlMs": 60992
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791170430250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.20",
+      "kieu": "hash",
+      "ttlMs": 120356
+    }
+  ],
+  "request": {
+    "dongHo": 1791170432250,
+    "headers": {
+      "Cookie": "XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000",
+      "X-Correlation-ID": "golden-off-20-logout-lan-hai",
+      "X-Forwarded-For": "10.121.0.20",
+      "X-XSRF-TOKEN": "gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000"
+    },
+    "id": "auth-off-logout-lan-hai",
+    "method": "POST",
+    "note": "Logout lần hai cùng token ⇒ 401 \"Phiên đăng nhập đã bị thu hồi\" (không idempotent).\n",
+    "path": "/api/v1/auth/logout",
+    "probe": "auth-offline",
+    "token": {
+      "alg": "HS256",
+      "exp": 1791171330,
+      "iat": 1791170430,
+      "ky": "access",
+      "loai": "access",
+      "noi": "bearer",
+      "role": "USER",
+      "sha256": "f0de62722ce4bf5666371054861f5c899c0e7bc7d84ab482652e463c35831789",
+      "sid": "5b2c51d0-0000-4000-8000-000000001400",
+      "sub": "5b2c0000-0000-7000-8000-000000049958",
+      "tokenType": "access"
+    },
+    "truoc": [
+      {
+        "login": {
+          "dongHo": 1791170430250,
+          "email": "user_049958@flashsale.com",
+          "hangDoi": {
+            "hex32": [
+              "a014a014a014a014a014a014a014a014a014a014a014a014a014a014a014a014"
+            ],
+            "uuid": [
+              "5b2c51d0-0000-4000-8000-000000001400"
+            ]
+          }
+        }
+      },
+      {
+        "logout": {
+          "dongHo": 1791170431250
+        }
+      }
+    ]
+  },
+  "setCookie": [],
+  "status": 401,
+  "thanSha256": "fa5b18280313ccb909d92d16075b429cda4df502f68808f5d068fd1cd2f917e8",
+  "vetRedis": [
+    [
+      "GET",
+      "session:5b2c51d0-0000-4000-8000-000000001400"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

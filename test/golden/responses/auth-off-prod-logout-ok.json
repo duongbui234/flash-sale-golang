@@ -1,0 +1,326 @@
+{
+  "audit": [
+    {
+      "action": "user.logout",
+      "correlationId": "golden-off-26-prod-logout-ok",
+      "createdAt": "2026-10-05T03:20:30.750Z",
+      "entityId": "5b2c0000-0000-7000-8000-000000049964",
+      "entityType": "User",
+      "ipAddress": "10.121.0.26",
+      "newValue": {
+        "sid": "5b2c51d0-0000-4000-8000-000000001a00"
+      },
+      "userAgent": "unknown",
+      "userId": "5b2c0000-0000-7000-8000-000000049964"
+    }
+  ],
+  "body": {
+    "msg": "Đăng xuất thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": "1",
+      "key": "blocklist:sid:5b2c51d0-0000-4000-8000-000000001a00",
+      "kieu": "string",
+      "ttlMs": 899996
+    },
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599987
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430250-exxgc7",
+          1791170430250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.26:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60870
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430750-y26zhq",
+          1791170430750
+        ]
+      ],
+      "key": "rate_limit:5b2c0000-0000-7000-8000-000000049964:/api/v1/auth/logout",
+      "kieu": "zset",
+      "ttlMs": 60995
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791170430250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.26",
+      "kieu": "hash",
+      "ttlMs": 120353
+    }
+  ],
+  "redisTruoc": [
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599996
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430250-exxgc7",
+          1791170430250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.26:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60878
+    },
+    {
+      "giaTri": "ce3834da3c29030bc5dcd9e65d6d2ba19c123e6a05a51b88dcf3efedebf3431a",
+      "key": "refresh_token:5b2c51d0-0000-4000-8000-000000001a00",
+      "kieu": "string",
+      "ttlMs": 604799976
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049964\",\"role\":\"USER\",\"createdAt\":1791170430250,\"lastAuthAt\":1791170430250,\"lastSeenAt\":1791170430250}",
+      "key": "session:5b2c51d0-0000-4000-8000-000000001a00",
+      "kieu": "string",
+      "ttlMs": 604799971
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791170430250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.26",
+      "kieu": "hash",
+      "ttlMs": 120360
+    },
+    {
+      "giaTri": [
+        [
+          "5b2c51d0-0000-4000-8000-000000001a00",
+          1791170430250
+        ]
+      ],
+      "key": "user_sessions:5b2c0000-0000-7000-8000-000000049964",
+      "kieu": "zset",
+      "ttlMs": -1
+    }
+  ],
+  "request": {
+    "dongHo": 1791170430750,
+    "headers": {
+      "Cookie": "XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000",
+      "X-Correlation-ID": "golden-off-26-prod-logout-ok",
+      "X-Forwarded-For": "10.121.0.26",
+      "X-XSRF-TOKEN": "gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000"
+    },
+    "id": "auth-off-prod-logout-ok",
+    "method": "POST",
+    "note": "Như auth-off-logout-ok ở production: xoá refreshToken có Secure; xoá XSRF-TOKEN không Secure, không SameSite (csrf.service.ts:24-26).\n",
+    "path": "/api/v1/auth/logout",
+    "probe": "auth-offline",
+    "token": {
+      "alg": "HS256",
+      "exp": 1791171330,
+      "iat": 1791170430,
+      "ky": "access",
+      "loai": "access",
+      "noi": "bearer",
+      "role": "USER",
+      "sha256": "450af485aca8fc3f102c35bc822d7aabfb212f6a12cb170a7d624ef5f6d7ac50",
+      "sid": "5b2c51d0-0000-4000-8000-000000001a00",
+      "sub": "5b2c0000-0000-7000-8000-000000049964",
+      "tokenType": "access"
+    },
+    "truoc": [
+      {
+        "login": {
+          "dongHo": 1791170430250,
+          "email": "user_049964@flashsale.com",
+          "hangDoi": {
+            "hex32": [
+              "a01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01aa01a"
+            ],
+            "uuid": [
+              "5b2c51d0-0000-4000-8000-000000001a00"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "setCookie": [
+    {
+      "giaTri": "",
+      "ten": "refreshToken",
+      "thuocTinh": [
+        "Path=/api/v1/auth/refresh",
+        "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+        "HttpOnly",
+        "Secure",
+        "SameSite=Lax"
+      ]
+    },
+    {
+      "giaTri": "",
+      "ten": "XSRF-TOKEN",
+      "thuocTinh": [
+        "Path=/",
+        "Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+      ]
+    }
+  ],
+  "status": 201,
+  "thanSha256": "a0b8fc32676796db4ca7fe81054bd8d5eae13d160d45559539edd0cf83434d5a",
+  "vetRedis": [
+    [
+      "GET",
+      "session:5b2c51d0-0000-4000-8000-000000001a00"
+    ],
+    [
+      "GET",
+      "blocklist:sid:5b2c51d0-0000-4000-8000-000000001a00"
+    ],
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:5b2c0000-0000-7000-8000-000000049964:/api/v1/auth/logout",
+      "0",
+      "1791170370750"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:5b2c0000-0000-7000-8000-000000049964:/api/v1/auth/logout"
+    ],
+    [
+      "ZADD",
+      "rate_limit:5b2c0000-0000-7000-8000-000000049964:/api/v1/auth/logout",
+      "1791170430750",
+      "1791170430750-y26zhq"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:5b2c0000-0000-7000-8000-000000049964:/api/v1/auth/logout",
+      "61"
+    ],
+    [
+      "GET",
+      "session:5b2c51d0-0000-4000-8000-000000001a00"
+    ],
+    [
+      "GET",
+      "blocklist:sid:5b2c51d0-0000-4000-8000-000000001a00"
+    ],
+    [
+      "DEL",
+      "session:5b2c51d0-0000-4000-8000-000000001a00",
+      "refresh_token:5b2c51d0-0000-4000-8000-000000001a00"
+    ],
+    [
+      "ZREM",
+      "user_sessions:5b2c0000-0000-7000-8000-000000049964",
+      "5b2c51d0-0000-4000-8000-000000001a00"
+    ],
+    [
+      "SET",
+      "blocklist:sid:5b2c51d0-0000-4000-8000-000000001a00",
+      "1",
+      "EX",
+      "900"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "set-cookie",
+    "x-correlation-id"
+  ]
+}

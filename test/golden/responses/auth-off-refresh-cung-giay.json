@@ -1,0 +1,397 @@
+{
+  "audit": [
+    {
+      "action": "user.token.refreshed",
+      "correlationId": "golden-off-02-refresh-cung-giay",
+      "createdAt": "2026-10-05T03:20:30.550Z",
+      "entityId": "5b2c0000-0000-7000-8000-000000049942",
+      "entityType": "User",
+      "ipAddress": "10.121.0.2",
+      "newValue": {
+        "sid": "5b2c51d0-0000-4000-8000-000000000200"
+      },
+      "userAgent": "unknown",
+      "userId": "5b2c0000-0000-7000-8000-000000049942"
+    }
+  ],
+  "body": {
+    "data": {
+      "accessToken": {
+        "$jwt": {
+          "header": {
+            "alg": "HS256",
+            "typ": "JWT"
+          },
+          "payload": {
+            "exp": 1791171330,
+            "iat": 1791170430,
+            "role": "USER",
+            "sid": "5b2c51d0-0000-4000-8000-000000000200",
+            "sub": "5b2c0000-0000-7000-8000-000000049942",
+            "tokenType": "access"
+          },
+          "sha256": "36f6f2e1e8b3e2075d78a4559c92a2fe5f5eb0f224c9b27a88a236765c510795"
+        }
+      },
+      "permissions": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ]
+    },
+    "msg": "Làm mới token thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599984
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430250-eqj2zd",
+          1791170430250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.2:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60875
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430550-y416c1",
+          1791170430550
+        ]
+      ],
+      "key": "rate_limit:10.121.0.2:/api/v1/auth/refresh",
+      "kieu": "zset",
+      "ttlMs": 60992
+    },
+    {
+      "giaTri": "e5096d4a787bfa48a78819ac3a939f78b35c2b759fcc3772abcef5701fe1b75f",
+      "key": "refresh_token:5b2c51d0-0000-4000-8000-000000000200",
+      "kieu": "string",
+      "ttlMs": 604799997
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049942\",\"role\":\"USER\",\"createdAt\":1791170430250,\"lastAuthAt\":1791170430250,\"lastSeenAt\":1791170430550}",
+      "key": "session:5b2c51d0-0000-4000-8000-000000000200",
+      "kieu": "string",
+      "ttlMs": 604799997
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791170430250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.2",
+      "kieu": "hash",
+      "ttlMs": 120357
+    },
+    {
+      "giaTri": [
+        [
+          "5b2c51d0-0000-4000-8000-000000000200",
+          1791170430550
+        ]
+      ],
+      "key": "user_sessions:5b2c0000-0000-7000-8000-000000049942",
+      "kieu": "zset",
+      "ttlMs": -1
+    }
+  ],
+  "redisTruoc": [
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599997
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430250-eqj2zd",
+          1791170430250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.2:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60887
+    },
+    {
+      "giaTri": "e5096d4a787bfa48a78819ac3a939f78b35c2b759fcc3772abcef5701fe1b75f",
+      "key": "refresh_token:5b2c51d0-0000-4000-8000-000000000200",
+      "kieu": "string",
+      "ttlMs": 604799980
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049942\",\"role\":\"USER\",\"createdAt\":1791170430250,\"lastAuthAt\":1791170430250,\"lastSeenAt\":1791170430250}",
+      "key": "session:5b2c51d0-0000-4000-8000-000000000200",
+      "kieu": "string",
+      "ttlMs": 604799974
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791170430250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.2",
+      "kieu": "hash",
+      "ttlMs": 120368
+    },
+    {
+      "giaTri": [
+        [
+          "5b2c51d0-0000-4000-8000-000000000200",
+          1791170430250
+        ]
+      ],
+      "key": "user_sessions:5b2c0000-0000-7000-8000-000000049942",
+      "kieu": "zset",
+      "ttlMs": -1
+    }
+  ],
+  "request": {
+    "dongHo": 1791170430550,
+    "hangDoi": {
+      "hex32": [
+        "c002c002c002c002c002c002c002c002c002c002c002c002c002c002c002c002"
+      ]
+    },
+    "headers": {
+      "X-Correlation-ID": "golden-off-02-refresh-cung-giay",
+      "X-Forwarded-For": "10.121.0.2"
+    },
+    "id": "auth-off-refresh-cung-giay",
+    "method": "POST",
+    "note": "Refresh 300 ms sau login, CÙNG giây iat ⇒ 201 với access và refresh TRÙNG BYTE token của login (NB-032): sha256 trong thân và Set-Cookie bằng sha256 token login.\n",
+    "path": "/api/v1/auth/refresh",
+    "probe": "auth-offline",
+    "token": {
+      "alg": "HS256",
+      "exp": 1791775230,
+      "iat": 1791170430,
+      "ky": "refresh",
+      "loai": "refresh",
+      "noi": "cookie",
+      "sha256": "e5096d4a787bfa48a78819ac3a939f78b35c2b759fcc3772abcef5701fe1b75f",
+      "sid": "5b2c51d0-0000-4000-8000-000000000200",
+      "sub": "5b2c0000-0000-7000-8000-000000049942",
+      "tokenType": "refresh"
+    },
+    "truoc": [
+      {
+        "login": {
+          "dongHo": 1791170430250,
+          "email": "user_049942@flashsale.com",
+          "hangDoi": {
+            "hex32": [
+              "a002a002a002a002a002a002a002a002a002a002a002a002a002a002a002a002"
+            ],
+            "uuid": [
+              "5b2c51d0-0000-4000-8000-000000000200"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "setCookie": [
+    {
+      "giaTri": "jwt:refresh:e5096d4a787bfa48a78819ac3a939f78b35c2b759fcc3772abcef5701fe1b75f",
+      "ten": "refreshToken",
+      "thuocTinh": [
+        "Max-Age=604800",
+        "Path=/api/v1/auth/refresh",
+        "Expires=Mon, 12 Oct 2026 03:20:30 GMT",
+        "HttpOnly",
+        "SameSite=Lax"
+      ]
+    },
+    {
+      "giaTri": "hex64:39370d2d3dfd321eb507d6abde052c9c3a75c23156fa4829cb78e65573352b46",
+      "ten": "XSRF-TOKEN",
+      "thuocTinh": [
+        "Max-Age=604800",
+        "Path=/",
+        "Expires=Mon, 12 Oct 2026 03:20:30 GMT",
+        "SameSite=Strict"
+      ]
+    }
+  ],
+  "status": 201,
+  "thanSha256": "11b0cd45e773ba5b2647e5ab532c9c95b27bc13b79fb7d1965d47a8b5b61c85e",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.2:/api/v1/auth/refresh",
+      "0",
+      "1791170370550"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.2:/api/v1/auth/refresh"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.2:/api/v1/auth/refresh",
+      "1791170430550",
+      "1791170430550-y416c1"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.2:/api/v1/auth/refresh",
+      "61"
+    ],
+    [
+      "GET",
+      "session:5b2c51d0-0000-4000-8000-000000000200"
+    ],
+    [
+      "GETDEL",
+      "refresh_token:5b2c51d0-0000-4000-8000-000000000200"
+    ],
+    [
+      "GET",
+      "session:5b2c51d0-0000-4000-8000-000000000200"
+    ],
+    [
+      "SET",
+      "session:5b2c51d0-0000-4000-8000-000000000200",
+      "{\"userId\":\"5b2c0000-0000-7000-8000-000000049942\",\"role\":\"USER\",\"createdAt\":1791170430250,\"lastAuthAt\":1791170430250,\"lastSeenAt\":1791170430550}",
+      "EX",
+      "604800"
+    ],
+    [
+      "ZADD",
+      "user_sessions:5b2c0000-0000-7000-8000-000000049942",
+      "1791170430550",
+      "5b2c51d0-0000-4000-8000-000000000200"
+    ],
+    [
+      "SET",
+      "refresh_token:5b2c51d0-0000-4000-8000-000000000200",
+      "e5096d4a787bfa48a78819ac3a939f78b35c2b759fcc3772abcef5701fe1b75f",
+      "EX",
+      "604800"
+    ],
+    [
+      "ZCARD",
+      "user_sessions:5b2c0000-0000-7000-8000-000000049942"
+    ],
+    [
+      "SMEMBERS",
+      "perms:USER"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "set-cookie",
+    "x-correlation-id"
+  ]
+}
