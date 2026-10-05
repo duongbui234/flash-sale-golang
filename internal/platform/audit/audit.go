@@ -44,14 +44,16 @@ const uaVang = "unknown"
 type Nguon struct {
 	IP            string // req.ip: httpx.ClientIP (phần tử phải nhất của XFF; ID-005 khi vắng XFF), đọc theo latin1
 	UserAgent     string // dòng ĐẦU của User-Agent, đọc theo latin1; có mặt (kể cả "") thì giữ, vắng ⇒ "unknown"
-	CorrelationID string // middleware.CorrelationIDFrom(r.Context()), đọc theo latin1
+	CorrelationID string // middleware.CorrelationIDFrom(r.Context()): middleware đã đọc theo luật Node
 }
 
 // NguonTu đọc Nguon từ request. Handler gọi TRƯỚC khi chạy service dưới
 // context.WithoutCancel (A37), như Nest chụp RequestContext đồng bộ.
 //
-// Node đọc mọi byte header theo latin1 (A52), nên cả ba giá trị đi qua
-// httpx.ChuoiHeaderNode: byte ≥ 0x80 thành U+0080–U+00FF như Nest ghi, và cột
+// Node đọc mọi byte header theo latin1 (A52), nên IP và User-Agent đi qua
+// httpx.ChuoiHeaderNode (correlation id đã được middleware.CorrelationID đọc
+// theo luật Node, gộp dòng và giải latin1 đúng một lần, nên lấy thẳng, không
+// giải lần hai): byte ≥ 0x80 thành U+0080–U+00FF như Nest ghi, và cột
 // text luôn nhận UTF-8 hợp lệ (byte thô sẽ làm INSERT lỗi 22021, mất dòng). Các
 // dấu phân cách mà ClientIP tách theo (",", " ") đều là ASCII, nên đọc latin1
 // sau khi tách cũng ra đúng req.ip của Node. User-Agent: Node bỏ dòng trùng
@@ -65,7 +67,7 @@ func NguonTu(r *http.Request) Nguon {
 	return Nguon{
 		IP:            httpx.ChuoiHeaderNode(httpx.ClientIP(r)),
 		UserAgent:     ua,
-		CorrelationID: httpx.ChuoiHeaderNode(middleware.CorrelationIDFrom(r.Context())),
+		CorrelationID: middleware.CorrelationIDFrom(r.Context()),
 	}
 }
 
