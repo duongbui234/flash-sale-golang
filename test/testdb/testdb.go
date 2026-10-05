@@ -122,6 +122,39 @@ func DuongDanSchemaSQL() string {
 	return filepath.Join(filepath.Dir(file), "..", "..", "db", "schema.sql")
 }
 
+// DuongDanSeed trả đường dẫn tuyệt đối tới test/testdb/seed/<ten>: seed của
+// database test (hợp đồng lát 2a §2 Task 8; spec SP2 A50), ví dụ rbac.sql
+// dump chỉ đọc iam.permissions và iam.role_permissions của dev bằng
+// scripts/dump-fixture.sh. Không đặt ở test/golden/fixtures/:
+// golden.KiemThuMucFixture chỉ nhận file <12 hex>.sql ở đó.
+func DuongDanSeed(ten string) string {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		panic("testdb: không xác định được vị trí package")
+	}
+	return filepath.Join(filepath.Dir(file), "seed", ten)
+}
+
+// NapSeed nạp test/testdb/seed/<ten> vào db bằng NapSchema (SQL thuần, nhiều
+// câu một lần gửi, dừng ở lỗi đầu tiên). Fatal khi ten không phải tên file
+// trơn (rỗng, có dấu phân cách, "." hay ".."), khi đọc lỗi hay nạp lỗi.
+//
+// Seed nạp trên db.Conn: câu SET trong seed (dump-fixture.sh mở đầu bằng
+// `SET search_path = public;`) chỉ đổi phiên đó, không đổi pool mở sau.
+func NapSeed(t testing.TB, db *DB, ten string) {
+	t.Helper()
+	if ten == "" || ten == "." || ten == ".." || filepath.Base(ten) != ten {
+		t.Fatalf("NapSeed: tên seed %q không phải tên file trong test/testdb/seed", ten)
+	}
+	raw, err := os.ReadFile(DuongDanSeed(ten))
+	if err != nil {
+		t.Fatalf("đọc seed %s: %v", ten, err)
+	}
+	if err := NapSchema(context.Background(), db.Conn, string(raw)); err != nil {
+		t.Fatalf("nạp seed %s vào %s: %v", ten, db.Ten, err)
+	}
+}
+
 // TaoDatabaseCoSchema = TaoDatabaseTrang + nạp db/schema.sql của repo: một
 // database có đủ schema mà không có dòng dữ liệu nào.
 func TaoDatabaseCoSchema(t testing.TB) *DB {
