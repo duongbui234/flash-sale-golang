@@ -13,14 +13,18 @@ package integration
 //     token.sha256 — lượt chụp tất định; dist đổi hành vi thì đỏ, nhắc chụp
 //     lại;
 //   - --kiem bắt được golden sống bị sửa (không phải luôn xanh);
+//   - --phuc-vu (Task 12, app của authdiff): cổng điều khiển đặt đồng hồ, hàng
+//     đợi, xoá, trả vết; hàng đợi dùng thiếu hay thừa thì báo;
 //   - --dua (Task 12) TÁI TẠO oracle race NB-031 đã commit
 //     (internal/iam/auth/testdata/dua-nb031.jsonl): kết quả hai luồng, vết lệnh
 //     Redis, audit, Verifier sau đua trùng; redisTruoc/redisSau SoDump ±3 s.
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,6 +33,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
@@ -276,5 +282,108 @@ func TestProbeAuthOffline_DuaXenKeThieu(t *testing.T) {
 	out, loi, code := chayNode(t, envProbeAuthOff(t, "development"), probeAuthOff, "--dua", file)
 	if code == 0 || out != "" || !strings.Contains(loi, `xenKe ["A:2"] hết mà luồng A, B chưa xong`) {
 		t.Fatalf("--dua xenKe thiếu: exit %d, stdout %q, stderr:\n%s", code, out, loi)
+	}
+}
+
+// --phuc-vu (app của authdiff): Xoa dọn Redis DB 15 và nạp lại seed (user bị
+// xoá quay lại); login qua BenNest — mật khẩu của lượt thay vào thân — phát
+// phiên đúng sid và XSRF của hàng đợi, vết có SET session, audit created_at
+// theo đồng hồ ảo; request cần hex32 khi hàng rỗng ⇒ lỗi hàng đợi (không lặng
+// lẽ sinh ngẫu nhiên); hàng thừa ⇒ "thừa"; điều khiển sai ⇒ 400.
+func TestProbeAuthOffline_PhucVu(t *testing.T) {
+	canNestDist(t)
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	db := testdb.TaoDatabaseCoSchema(t)
+	testdb.NapSeed(t, db, "rbac.sql")
+	testdb.NapSeed(t, db, "auth-seed.sql")
+	pool, err := pg.New(ctx, &config.Config{DatabaseURL: db.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	matKhau, err := authdiff.MatKhauNgauNhien()
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, dk := authdiff.MoAppNest(t, "phuc-vu", "../..", db.URL, matKhau)
+	b := &authdiff.BenNest{URL: url, URLDieuKhien: dk, Redis: rdb, Pool: pool, MatKhau: matKhau}
+
+	if err := rdb.Set(ctx, "rac", "1", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM iam.users WHERE email = 'user_049941@flashsale.com'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Xoa(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := rdb.DBSize(ctx).Val(); n != 0 {
+		t.Fatalf("sau Xoa DB 15 còn %d key", n)
+	}
+
+	const ms = int64(1791180000250)
+	sid, xsrf := "ad1f00fa-0000-4000-8000-000000000001", strings.Repeat("ab", 32)
+	hdr := func(corr string) map[string][]string {
+		return map[string][]string{"Content-Type": {"application/json"}, "X-Correlation-ID": {corr}, "X-Forwarded-For": {"10.121.250.1"}}
+	}
+	b.DatDongHo(ms)
+	b.DatHangDoi([]string{sid}, []string{xsrf})
+	ph, err := b.Gui(ctx, authdiff.YeuCau{Method: http.MethodPost, Path: "/api/v1/auth/login", Header: hdr("phuc-vu-login"),
+		Than: []byte(`{"email":"user_049941@flashsale.com","password":"` + authdiff.DauMatKhau + `"}`)})
+	if err != nil || ph.Status != http.StatusCreated {
+		t.Fatalf("login = %d %s, %v", ph.Status, ph.Than, err)
+	}
+	var refresh string
+	for _, d := range ph.Header.Values("Set-Cookie") {
+		if v, ok := strings.CutPrefix(strings.SplitN(d, ";", 2)[0], "refreshToken="); ok {
+			refresh = v
+		}
+	}
+	if sc := ph.Header.Values("Set-Cookie"); len(sc) != 2 || !strings.HasPrefix(sc[1], "XSRF-TOKEN="+xsrf+";") || refresh == "" {
+		t.Errorf("Set-Cookie của login = %d dòng, XSRF phải lấy từ hàng đợi", len(sc))
+	}
+	tt, err := b.TrangThai(ctx, "phuc-vu-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coPhien := slices.ContainsFunc(tt.Redis, func(k authdiff.KhoaRedis) bool { return k.Key == "session:"+sid })
+	if len(tt.LoiHang) != 0 || !coPhien || len(tt.Audit) != 1 || tt.Audit[0].Action != "user.login.success" ||
+		!tt.Audit[0].CreatedAt.Equal(time.UnixMilli(ms)) {
+		t.Errorf("sau login: lỗi hàng đợi %q, có session:%s %v, audit %+v", tt.LoiHang, sid, coPhien, tt.Audit)
+	}
+	if v := b.Vet(); !slices.ContainsFunc(v, func(l []string) bool { return len(l) > 1 && l[0] == "SET" && l[1] == "session:"+sid }) {
+		t.Errorf("vết của login không có SET session:%s (%d lệnh)", sid, len(v))
+	}
+
+	b.DatDongHo(ms + 1000)
+	b.DatHangDoi(nil, nil)
+	h := hdr("phuc-vu-refresh")
+	h["Cookie"] = []string{"refreshToken=" + refresh}
+	if ph, err = b.Gui(ctx, authdiff.YeuCau{Method: http.MethodPost, Path: "/api/v1/auth/refresh", Header: h}); err != nil ||
+		ph.Status != http.StatusCreated {
+		t.Fatalf("refresh = %d, %v", ph.Status, err)
+	}
+	if tt, err = b.TrangThai(ctx, "phuc-vu-refresh"); err != nil ||
+		!slices.Equal(tt.LoiHang, []string{"randomBytes(32) gọi khi hàng đợi hex32 đã hết"}) {
+		t.Errorf("refresh khi hàng hex32 rỗng: lỗi hàng đợi %q, %v", tt.LoiHang, err)
+	}
+
+	b.DatHangDoi([]string{"thua"}, nil)
+	if ph, err = b.Gui(ctx, authdiff.YeuCau{Method: http.MethodPost, Path: "/api/v1/auth/refresh", Header: hdr("phuc-vu-thua")}); err != nil ||
+		ph.Status != http.StatusUnauthorized {
+		t.Fatalf("refresh không cookie = %d, %v", ph.Status, err)
+	}
+	if tt, err = b.TrangThai(ctx, "phuc-vu-thua"); err != nil || !slices.Equal(tt.LoiHang, []string{"thừa 1 uuid"}) {
+		t.Errorf("hàng thừa: lỗi hàng đợi %q, %v", tt.LoiHang, err)
+	}
+
+	resp, err := http.Post(dk+"/__dieu-khien/dong-ho", "application/json", strings.NewReader(`{"ms":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("dong-ho với ms không phải số = %d, muốn 400", resp.StatusCode)
 	}
 }
