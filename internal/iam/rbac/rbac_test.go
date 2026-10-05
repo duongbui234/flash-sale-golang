@@ -20,7 +20,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/ddevtk/flash-sale-golang/internal/iam/internal/iamdb"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 )
 
 // redisGia: set theo thứ tự chèn (như listpack), nhật ký lệnh (tên thường
@@ -174,16 +174,17 @@ func soVet(t *testing.T, got, muon [][]string) {
 	}
 }
 
-// TestNew_MacDinh: New cầm đúng client Redis, dựng kho từ iamdb (không đọc
-// gì lúc dựng), Logger nil ⇒ slog.Default(), Logger khác nil ⇒ giữ nguyên.
+// TestNew_MacDinh: New cầm đúng client Redis, dựng kho khoCoHan trên Pool với
+// hạn lấy kết nối pg.HanLayKetNoi (không đọc gì lúc dựng), Logger nil ⇒
+// slog.Default(), Logger khác nil ⇒ giữ nguyên.
 func TestNew_MacDinh(t *testing.T) {
 	rdb, g := moiRedisGia(t)
 	m := New(Deps{Redis: rdb})
 	if m.rdb != rdb || m.log != slog.Default() {
 		t.Errorf("New(Deps{Redis}) = rdb %p log %p, muốn rdb %p log slog.Default()", m.rdb, m.log, rdb)
 	}
-	if _, ok := m.kho.(*iamdb.Queries); !ok {
-		t.Errorf("kho = %T, muốn *iamdb.Queries", m.kho)
+	if k, ok := m.kho.(khoCoHan); !ok || k.pool != nil || k.han != pg.HanLayKetNoi {
+		t.Errorf("kho = %#v, muốn khoCoHan{pool của Deps (nil), pg.HanLayKetNoi}", m.kho)
 	}
 	lg := slog.New(slog.DiscardHandler)
 	if m := New(Deps{Redis: rdb, Logger: lg}); m.log != lg {
