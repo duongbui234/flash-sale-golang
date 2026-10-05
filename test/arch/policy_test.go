@@ -105,6 +105,9 @@ var moduleADR004 = []string{
 	// thái opossum 8.5.0 cho lời gọi ES của /search. Không sở hữu bảng, không
 	// có file query.
 	"platform/breaker",
+	// platform: SP2 lát 2a, spec SP2 §5.3: body-parser JSON của Express; không
+	// sở hữu bảng, không có file query.
+	"platform/jsbody",
 	// platform: tương lai (ADR-004 §4 cây thư mục và bảng ánh xạ).
 	"platform/pagination", "platform/storage", "platform/audit", "platform/inbox", "platform/authz",
 	"platform/idempotency", "platform/outbox", "platform/jobs",
