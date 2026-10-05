@@ -3,7 +3,7 @@ package integration
 // Probe Node của golden authn-blocklist (SP2 lát 2a.0, spec SP2 §11.1) chạy
 // trên dist THẬT của NestJS: JwtAuthGuard thật, Redis giả trong probe; không
 // cần Redis, Postgres hay NestJS đang chạy. Máy không có repo NestJS đã build
-// (CI) thì Skip báo to (canNestDist). Khoá:
+// (CI) thì Skip báo to (canNestDistAuth). Khoá:
 //   - --kiem xanh trên golden của repo (độ trung thực của app tối giản);
 //   - --chup tái tạo ĐÚNG hai golden đã commit (status, header không volatile,
 //     thân) — dist đổi hành vi thì đỏ, nhắc chụp lại;
@@ -23,7 +23,7 @@ import (
 const probeAuthn = "scripts/probe/p-authn-blocklist.mjs" // chạy với cmd.Dir = gốc repo
 
 func TestProbeAuthnBlocklist_KiemXanh(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	out, loi, code := chayNode(t, nil, probeAuthn, "--kiem")
 	if code != 0 || !strings.Contains(out, "KHỚP: app tối giản") {
 		t.Fatalf("--kiem exit %d:\n%s\n%s", code, out, loi)
@@ -31,7 +31,7 @@ func TestProbeAuthnBlocklist_KiemXanh(t *testing.T) {
 }
 
 func TestProbeAuthnBlocklist_ChupKhopGolden(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	for _, id := range []string{"authn-401-blocklisted", "authn-401-session-rong"} {
 		t.Run(id, func(t *testing.T) {
 			rec, err := golden.Load(id)
@@ -84,7 +84,7 @@ func TestProbeAuthnBlocklist_ChupKhopGolden(t *testing.T) {
 // --kiem là chốt độ trung thực trước khi ghi golden probe authn: golden sống mà
 // nó so bị sửa msg thì phải đỏ.
 func TestProbeAuthnBlocklist_KiemBatLech(t *testing.T) {
-	canNestDist(t)
+	canNestDistAuth(t)
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "responses"), 0o700); err != nil {
 		t.Fatal(err)

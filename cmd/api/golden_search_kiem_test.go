@@ -17,11 +17,11 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	elastic "github.com/elastic/go-elasticsearch/v8"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -253,25 +253,21 @@ func TestDiaChiESChet_KhopAppOffline(t *testing.T) {
 	}
 }
 
-// khoaDB15DangGiu báo khoá file DB 15 (testredis.DuongDanKhoa) đang bị giữ:
-// mở fd MỚI rồi thử LOCK_EX|LOCK_NB — flock(2) gắn với open file description,
-// nên fd mới của cùng tiến trình cũng bị chặn như tiến trình khác.
-func khoaDB15DangGiu(t *testing.T) bool {
-	t.Helper()
-	f, err := os.OpenFile(testredis.DuongDanKhoa(), os.O_RDWR|os.O_CREATE, 0o666)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err == nil {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		return false
-	}
-	if !errors.Is(err, syscall.EWOULDBLOCK) {
-		t.Fatal(err)
-	}
-	return true
+// chuanBiGoldenSearch giữ khoá file DB 15 (testredis.DuongDanKhoa) suốt test
+// con. Test cha KHÔNG giữ DB 15 (depsRedisThat dùng REDIS_DB), nên phép kiểm
+// đỏ được khi replay không khoá: test cha giữ thì testredis.KhoaBan luôn true.
+// Tiến trình khác giữ khoá cùng lúc chỉ làm phép kiểm đúng nhờ may, không đỏ
+// giả. Golden không khai `redis` và ES chết: không lệnh Redis nào ngoài
+// CLIENT INFO + FLUSHDB của DB15.
+func TestChuanBiGoldenSearch_GiuKhoaDB15(t *testing.T) {
+	d, _ := depsRedisThat(t)
+	r := golden.Request{ID: "thu-khoa", Method: http.MethodGet, Path: "/api/v1/search/suggest?q=a"}
+	t.Run("replay", func(t *testing.T) {
+		_ = chuanBiGoldenSearch(t, d, golden.Record{Request: r, Status: 400}, nil)
+		if !testredis.KhoaBan(t, testredis.DuongDanKhoa()) {
+			t.Errorf("không giữ khoá file %s trong lúc replay", testredis.DuongDanKhoa())
+		}
+	})
 }
 
 // chuanBiGoldenSearch trên Redis THẬT: Redis của router là DB riêng qua
@@ -312,9 +308,8 @@ func TestChuanBiGoldenSearch_RedisRiengVaES(t *testing.T) {
 		if n := dd.Redis.DBSize(ctx).Val(); n != 1 {
 			t.Errorf("DB %d có %d key, muốn đúng 1 (key của `redis`) — rác của golden trước phải bị FLUSHDB", dbRedisGoldenSearch, n)
 		}
-		if !khoaDB15DangGiu(t) {
-			t.Errorf("không giữ khoá file %s trong lúc replay", testredis.DuongDanKhoa())
-		}
+		// Khoá DB 15 trong lúc replay: TestChuanBiGoldenSearch_GiuKhoaDB15
+		// (ở đây test cha đang giữ khoá nên phép kiểm luôn đúng).
 		res, err := dd.ES.Raw().Search(dd.ES.Raw().Search.WithIndex("products"), dd.ES.Raw().Search.WithBody(strings.NewReader(bodyGoThu)))
 		if err != nil {
 			t.Fatal(err)
@@ -349,16 +344,30 @@ func TestChuanBiGoldenSearch_RedisRiengVaES(t *testing.T) {
 	}
 }
 
+// kiemDonTbHet đăng ký phép kiểm "cleanup của lamCanBucketTbHet đã xoá keyTB,
+// keyRL". Gọi SAU chuanBiGoldenSearch và TRƯỚC lamCanBucketTbHet: cleanup chạy
+// ngược thứ tự đăng ký, nên phép kiểm chạy sau Del của lamCanBucketTbHet mà
+// trước FLUSHDB của DB15 lồng (đăng ký trong chuanBiGoldenSearch) — FLUSHDB
+// không che được key còn sót.
+func kiemDonTbHet(t *testing.T, rdb *goredis.Client, keyTB, keyRL string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if n := rdb.Exists(context.Background(), keyTB, keyRL).Val(); n != 0 {
+			t.Errorf("sau test con còn %d key trong %v — lamCanBucketTbHet phải dọn", n, []string{keyTB, keyRL})
+		}
+	})
+}
+
 // Golden special tb-het (spec SP1 §13.A2) replay bằng MỘT request: sau
 // lamCanBucketTbHet, request của golden (X-Forwarded-For riêng) qua router THẬT
 // nhận 429 `Retry after 2s.` của bucket popular (rate 0,5/s), Limit 30,
 // Remaining 0, Retry-After 2 — HEAD thì thân rỗng. RateLimit đếm theo đúng IP
 // đó (subject là XFF, không phải IP của kết nối). Khi test con xong, key bucket
-// và key RateLimit của IP đó không còn. Test cha giữ DB 15 suốt test.
+// và key RateLimit của IP đó không còn (kiemDonTbHet: kiểm TRƯỚC FLUSHDB của
+// DB15 lồng).
 func TestLamCanBucketTbHet_Popular429(t *testing.T) {
 	d, _ := depsRedisThat(t)
 	ctx := context.Background()
-	rdb := redisGoldenSearch(t, d.Cfg)
 	const ip, path = "10.77.99.31", "/api/v1/search/popular"
 	keyTB, keyRL := appredis.Keys.TokenBucket("popular", ip), appredis.Keys.RateLimit(ip, path)
 	muon := `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}`
@@ -367,6 +376,7 @@ func TestLamCanBucketTbHet_Popular429(t *testing.T) {
 			r := golden.Request{ID: "thu-tb-het", Method: ca.method, Path: path, Special: golden.SpecialTbHet,
 				Headers: map[string]string{"X-Forwarded-For": ip}}
 			dd := chuanBiGoldenSearch(t, d, golden.Record{Request: r, Status: http.StatusTooManyRequests}, nil)
+			kiemDonTbHet(t, dd.Redis, keyTB, keyRL)
 			lamCanBucketTbHet(t, dd.Redis, r, path)
 			if got := dd.Redis.HGet(ctx, keyTB, "tokens").Val(); got != "0" {
 				t.Fatalf("HGET %s tokens = %q, muốn 0", keyTB, got)
@@ -385,20 +395,16 @@ func TestLamCanBucketTbHet_Popular429(t *testing.T) {
 			}
 		})
 	}
-	if n := rdb.Exists(ctx, keyTB, keyRL).Val(); n != 0 {
-		t.Errorf("sau test con còn %d key trong %v — lamCanBucketTbHet phải dọn", n, []string{keyTB, keyRL})
-	}
 }
 
 // Golden tb-het của GET /api/v1/search (lát 1d.2): bucket `search` (60 token,
 // 1 token/s) — cùng đường replay với popular, path có query. Router THẬT trả
 // 429 `Retry after 1s.`, Limit 60, Remaining 0, Retry-After 1; HEAD thân rỗng.
-// Key RateLimit theo path không query; hai key được dọn khi test con xong.
-// Test cha giữ DB 15 suốt test.
+// Key RateLimit theo path không query; hai key được dọn khi test con xong
+// (kiemDonTbHet).
 func TestLamCanBucketTbHet_Search429(t *testing.T) {
 	d, _ := depsRedisThat(t)
 	ctx := context.Background()
-	rdb := redisGoldenSearch(t, d.Cfg)
 	const ip, path = "10.77.99.41", "/api/v1/search"
 	keyTB, keyRL := appredis.Keys.TokenBucket("search", ip), appredis.Keys.RateLimit(ip, path)
 	muon := `{"success":false,"data":null,"msg":"Rate limit exceeded for 'search'. Retry after 1s."}`
@@ -407,6 +413,7 @@ func TestLamCanBucketTbHet_Search429(t *testing.T) {
 			r := golden.Request{ID: "thu-tb-het-search", Method: ca.method, Path: path + "?q=zzqy", Special: golden.SpecialTbHet,
 				Headers: map[string]string{"X-Forwarded-For": ip}}
 			dd := chuanBiGoldenSearch(t, d, golden.Record{Request: r, Status: http.StatusTooManyRequests}, nil)
+			kiemDonTbHet(t, dd.Redis, keyTB, keyRL)
 			lamCanBucketTbHet(t, dd.Redis, r, path)
 			srv := httptest.NewServer(buildRouter(voiObsMoi(dd))) // mỗi lượt một router: Obs mới
 			defer srv.Close()
@@ -421,9 +428,6 @@ func TestLamCanBucketTbHet_Search429(t *testing.T) {
 				t.Errorf("EXISTS %s = %d, muốn 1 — RateLimit phải đếm theo X-Forwarded-For của golden", keyRL, n)
 			}
 		})
-	}
-	if n := rdb.Exists(ctx, keyTB, keyRL).Val(); n != 0 {
-		t.Errorf("sau test con còn %d key trong %v — lamCanBucketTbHet phải dọn", n, []string{keyTB, keyRL})
 	}
 }
 

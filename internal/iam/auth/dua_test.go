@@ -144,8 +144,37 @@ var muonNhanh = map[string]struct {
 	"d": {sau: "401 Phiên đăng nhập đã bị thu hồi"},
 }
 
+// caDuaChot: ĐÚNG 8 ca (tên, xen kẽ) của oracle lúc chốt lát 2a, đúng thứ tự.
+// Oracle bị cắt, thêm ca hay đổi lịch xen kẽ ⇒ đỏ (sinh lại oracle thì sửa
+// bảng này cùng lúc).
+var caDuaChot = []struct {
+	ten   string
+	xenKe []string
+}{
+	{"a-reset-zset-co", []string{"A:2", "B:*", "A:*"}},
+	{"a-reset-zset-khong", []string{"A:2", "B:3", "A:4", "B:*", "A:*"}},
+	{"b-giu-zset-co", []string{"A:3", "B:*", "A:*"}},
+	{"b-giu-zset-khong", []string{"A:3", "B:3", "A:3", "B:*", "A:*"}},
+	{"c-mat-phien-zset-co", []string{"A:4", "B:*", "A:*"}},
+	{"c-mat-phien-zset-khong", []string{"A:5", "B:*", "A:*"}},
+	{"d-thu-hoi-sach", []string{"A:6", "B:*", "A:*"}},
+	{"d-tuan-tu", []string{"A:*", "B:*"}},
+}
+
 func TestDua_NB031_KhopOracle(t *testing.T) {
 	cacCa := docOracleDua(t)
+	if len(cacCa) != len(caDuaChot) {
+		t.Errorf("oracle có %d ca, muốn đúng %d", len(cacCa), len(caDuaChot))
+	}
+	for i, c := range caDuaChot {
+		if i >= len(cacCa) || cacCa[i].Ten != c.ten || !slices.Equal(cacCa[i].XenKe, c.xenKe) {
+			var got any = "vắng"
+			if i < len(cacCa) {
+				got = fmt.Sprintf("%s %q", cacCa[i].Ten, cacCa[i].XenKe)
+			}
+			t.Errorf("ca %d của oracle = %v, muốn %s %q", i, got, c.ten, c.xenKe)
+		}
+	}
 	co := map[string]int{}
 	for _, ca := range cacCa {
 		co[ca.Nhanh]++

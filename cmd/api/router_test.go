@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1724,5 +1725,51 @@ func assertViolations(t *testing.T, got, want []string) {
 		if !strings.Contains(got[i], want[i]) {
 			t.Errorf("vi phạm [%d] = %q\nmuốn chứa %q", i, got[i], want[i])
 		}
+	}
+}
+
+// Echo X-Correlation-ID trên dây ở route auth (spec SP2 §18 mục 8): byte E9
+// trong header request được echo nguyên byte E9 (latin1, như Express
+// res.send), không phải C3 A9 — ở 401 của logout không token (Verifier, trước
+// mọi lệnh Redis) và ở 404 route không khớp. Golden auth offline chỉ gửi id
+// ASCII nên replay không phủ byte ≥ 0x80.
+func TestRouter_CorrelationIDE9_EchoNguyenByte(t *testing.T) {
+	srv := httptest.NewServer(buildRouter(testDeps()))
+	t.Cleanup(srv.Close)
+	for _, ca := range []struct {
+		ten, dong string
+		status    int
+	}{
+		{"logout-khong-token-401", "POST /api/v1/auth/logout HTTP/1.1\r\nContent-Length: 0\r\n", 401},
+		{"route-404", "GET /api/v1/khong-co-route HTTP/1.1\r\n", 404},
+	} {
+		t.Run(ca.ten, func(t *testing.T) {
+			c, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(c, ca.dong+"Host: x\r\nX-Correlation-ID: req-\xe9\r\nConnection: close\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			b, err := io.ReadAll(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dau, _, ok := bytes.Cut(b, []byte("\r\n\r\n"))
+			if !ok {
+				t.Fatalf("response thiếu dòng trống sau header: %q", b)
+			}
+			dau = append(dau, "\r\n"...)
+			if muon := fmt.Sprintf("HTTP/1.1 %d ", ca.status); !bytes.HasPrefix(dau, []byte(muon)) {
+				t.Errorf("dòng trạng thái %q, muốn %q…", dau[:min(len(dau), 20)], muon)
+			}
+			if !bytes.Contains(dau, []byte("\r\nX-Correlation-Id: req-\xe9\r\n")) {
+				t.Errorf("header response không có X-Correlation-Id: 72 65 71 2d e9 (latin1):\n%q", dau)
+			}
+		})
 	}
 }

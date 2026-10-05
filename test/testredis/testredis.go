@@ -202,6 +202,29 @@ func toTienDangGiu(duong, ten string) bool {
 	return false
 }
 
+// KhoaBan báo khoá file duong (thường là DuongDanKhoa()) đang bị một fd khác
+// giữ: mở fd MỚI rồi thử LOCK_EX|LOCK_NB. flock(2) gắn với open file
+// description, nên fd mới của cùng tiến trình cũng bị chặn như tiến trình
+// khác — true có thể do tiến trình khác giữ; muốn phép kiểm "đang giữ" có
+// răng thì gọi ở test mà không tổ tiên nào giữ khoá.
+func KhoaBan(t testing.TB, duong string) bool {
+	t.Helper()
+	f, err := os.OpenFile(duong, os.O_RDWR|os.O_CREATE, 0o666)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	err = flock(f, syscall.LOCK_EX|syscall.LOCK_NB)
+	if err == nil {
+		_ = flock(f, syscall.LOCK_UN)
+		return false
+	}
+	if !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("thử khoá %s: %v", duong, err)
+	}
+	return true
+}
+
 // flock gọi flock(2), thử lại khi bị tín hiệu cắt ngang.
 func flock(f *os.File, how int) error {
 	for {

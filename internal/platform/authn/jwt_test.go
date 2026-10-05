@@ -247,6 +247,60 @@ func TestParseAccessToken_DongHoTiem_Nbf(t *testing.T) {
 	}
 }
 
+// ID-028 mở rộng (exp/nbf lẻ giây, mọi route Protected — kể cả hai lượt JWT
+// của logout): golang-jwt v5.3.1 đọc NumericDate rồi cắt về giây
+// (newNumericDateFromSeconds → NewNumericDate: Truncate(TimePrecision = 1 s);
+// so ở jwt.go:74-79 qua jwt.WithTimeFunc), còn jsonwebtoken của Nest so số
+// thực với floor(now/1000): hết hạn khi floor(now/1000) >= exp, chưa hiệu lực
+// khi nbf > floor(now/1000). Khoá hành vi Go với đồng hồ cố định:
+//   - exp = E,5: Go từ chối từ E (sớm hơn exp 0,5 s < 1 s), Node từ E + 1;
+//   - nbf = N,5: Go nhận từ N (sớm hơn nbf 0,5 s < 1 s), Node từ N + 1.
+//
+// Lệch đúng ở cửa sổ [E, E + 1) và [N, N + 1). Token Nest phát có exp/nbf
+// nguyên giây nên chỉ token tự dựng (có secret) chạm được. Refresh không lệch:
+// DocRefresh so số thực (TestDocRefresh_KhopCorpusNode).
+func TestParseAccessToken_DongHoTiem_ExpNbfLeGiay_ID028(t *testing.T) {
+	const e, n = int64(1790675283), int64(1790675283)
+	// nodeNhan: luật jsonwebtoken với exp/nbf (giây, số thực; 0 = vắng).
+	nodeNhan := func(ms int64, exp, nbf float64) bool {
+		giay := float64(ms / 1000)
+		return (exp == 0 || giay < exp) && (nbf == 0 || nbf <= giay)
+	}
+	for _, tc := range []struct {
+		ten      string
+		payload  string
+		exp, nbf float64
+		ms       int64
+		goNhan   bool
+	}{
+		{"exp-le/truoc-E", `"exp":1790675283.5`, 1790675283.5, 0, e*1000 - 1, true},
+		{"exp-le/E", `"exp":1790675283.5`, 1790675283.5, 0, e * 1000, false},
+		{"exp-le/E+499ms", `"exp":1790675283.5`, 1790675283.5, 0, e*1000 + 499, false},
+		{"exp-le/E+500ms", `"exp":1790675283.5`, 1790675283.5, 0, e*1000 + 500, false},
+		{"exp-le/E+999ms", `"exp":1790675283.5`, 1790675283.5, 0, e*1000 + 999, false},
+		{"exp-le/E+1", `"exp":1790675283.5`, 1790675283.5, 0, (e + 1) * 1000, false},
+		{"nbf-le/truoc-N", `"exp":1790679999,"nbf":1790675283.5`, 1790679999, 1790675283.5, n*1000 - 1, false},
+		{"nbf-le/N", `"exp":1790679999,"nbf":1790675283.5`, 1790679999, 1790675283.5, n * 1000, true},
+		{"nbf-le/N+500ms", `"exp":1790679999,"nbf":1790675283.5`, 1790679999, 1790675283.5, n*1000 + 500, true},
+		{"nbf-le/N+999ms", `"exp":1790679999,"nbf":1790675283.5`, 1790679999, 1790675283.5, n*1000 + 999, true},
+		{"nbf-le/N+1", `"exp":1790679999,"nbf":1790675283.5`, 1790679999, 1790675283.5, (n + 1) * 1000, true},
+	} {
+		raw := kyPayload(t, `{"sub":"user-1","role":"USER","sid":"sid-1","tokenType":"access","iat":1790670000,`+tc.payload+`}`)
+		v := NewVerifier(&config.Config{JWTSecret: testSecret}, nil, dongHoCoDinh(tc.ms))
+		_, err := v.parseAccessToken(raw)
+		if (err == nil) != tc.goNhan {
+			t.Errorf("%s: Go nhận = %v (err %v), muốn %v", tc.ten, err == nil, err, tc.goNhan)
+		}
+		// Cửa sổ lệch Node ⇔ mốc trong [E, E+1) hay [N, N+1).
+		trongCuaSo := (tc.nbf == 0 && tc.ms >= e*1000 && tc.ms < (e+1)*1000) ||
+			(tc.nbf != 0 && tc.ms >= n*1000 && tc.ms < (n+1)*1000)
+		if lech := nodeNhan(tc.ms, tc.exp, tc.nbf) != tc.goNhan; lech != trongCuaSo {
+			t.Errorf("%s: Go %v, Node %v — lệch = %v, muốn lệch đúng trong cửa sổ một giây (%v)",
+				tc.ten, tc.goNhan, nodeNhan(tc.ms, tc.exp, tc.nbf), lech, trongCuaSo)
+		}
+	}
+}
+
 // now nil ⇒ clock.NowUTC (đồng hồ thật): token còn hạn theo giờ thật qua,
 // token hết hạn theo giờ thật bị từ chối.
 func TestNewVerifier_NowNil_DongHoThat(t *testing.T) {
