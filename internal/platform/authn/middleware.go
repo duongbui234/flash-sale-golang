@@ -4,9 +4,11 @@ package authn
 import (
 	"context"
 	"net/http"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
@@ -17,12 +19,18 @@ import (
 type Verifier struct {
 	secret string
 	rdb    *goredis.Client
+	now    func() time.Time // đồng hồ so exp/nbf; nil (Verifier dựng tay trong test) ⇒ clock.NowUTC
 }
 
 // NewVerifier dựng Verifier dùng CÙNG JWT_SECRET và CÙNG Redis client (cùng
-// DB index) với phần còn lại của service — xem redis.New.
-func NewVerifier(cfg *config.Config, rdb *goredis.Client) *Verifier {
-	return &Verifier{secret: cfg.JWTSecret, rdb: rdb}
+// DB index) với phần còn lại của service — xem redis.New. now là đồng hồ tiêm
+// (routerDeps.Now, spec SP2 A34): parser dùng jwt.WithTimeFunc(now); nil ⇒
+// clock.NowUTC.
+func NewVerifier(cfg *config.Config, rdb *goredis.Client, now func() time.Time) *Verifier {
+	if now == nil {
+		now = clock.NowUTC
+	}
+	return &Verifier{secret: cfg.JWTSecret, rdb: rdb, now: now}
 }
 
 // Middleware thay JwtAuthGuard.

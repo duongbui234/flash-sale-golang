@@ -3,12 +3,15 @@ package authn
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 )
 
 const testSecret = "test-secret-khong-lien-quan-den-thuc-te"
@@ -179,5 +182,146 @@ func TestBearerToken(t *testing.T) {
 				t.Errorf("bearerToken() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// kyPayload ký HS256 header chuẩn của Nest + payload JSON THÔ bằng testSecret:
+// dựng được payload mà struct hay MapClaims không ghi ra (số dạng mũ, chuỗi ở
+// chỗ số, null).
+func kyPayload(t *testing.T, payload string) string {
+	t.Helper()
+	b64 := base64.RawURLEncoding
+	kyTren := b64.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + b64.EncodeToString([]byte(payload))
+	chuKy, err := jwt.SigningMethodHS256.Sign(kyTren, []byte(testSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kyTren + "." + b64.EncodeToString(chuKy)
+}
+
+// dongHoCoDinh trả đồng hồ luôn ở mốc ms.
+func dongHoCoDinh(ms int64) func() time.Time {
+	return func() time.Time { return time.UnixMilli(ms).UTC() }
+}
+
+// Spec SP2 A34 (§4.1): Verifier so exp với đồng hồ TIÊM VÀO (jwt.WithTimeFunc),
+// không với đồng hồ máy. jsonwebtoken của Nest: hết hạn khi
+// floor(now/1000) >= exp; golang-jwt: hết hạn khi now >= exp — với exp nguyên
+// giây hai luật trùng nhau ở mọi mốc ms. exp ở đây đã qua so với đồng hồ thật
+// (2026-09-29), nên ca "còn hạn" chỉ xanh khi Verifier dùng đồng hồ tiêm.
+func TestParseAccessToken_DongHoTiem_BienExp(t *testing.T) {
+	const exp = 1790675283
+	raw := kyPayload(t, `{"sub":"user-1","role":"USER","sid":"sid-1","tokenType":"access","iat":1790674383,"exp":1790675283}`)
+	for _, tc := range []struct {
+		ms   int64
+		conH bool
+	}{
+		{exp*1000 - 900_000, true},
+		{exp*1000 - 1000, true},
+		{exp*1000 - 1, true},
+		{exp * 1000, false},
+		{exp*1000 + 1, false},
+		{exp*1000 + 999, false},
+		{exp*1000 + 1000, false},
+	} {
+		v := NewVerifier(&config.Config{JWTSecret: testSecret}, nil, dongHoCoDinh(tc.ms))
+		_, err := v.parseAccessToken(raw)
+		if (err == nil) != tc.conH {
+			t.Errorf("now = exp*1000%+d ms: err = %v, muốn còn hạn = %v", tc.ms-exp*1000, err, tc.conH)
+		}
+	}
+}
+
+// nbf tương lai cũng đo bằng đồng hồ tiêm: Nest từ chối khi nbf >
+// floor(now/1000) (jwt not active).
+func TestParseAccessToken_DongHoTiem_Nbf(t *testing.T) {
+	raw := kyPayload(t, `{"sub":"user-1","role":"USER","sid":"sid-1","tokenType":"access","nbf":1790675283,"exp":1790676183}`)
+	for _, tc := range []struct {
+		ms int64
+		ok bool
+	}{{1790675283000 - 1, false}, {1790675283000, true}, {1790675283500, true}} {
+		v := NewVerifier(&config.Config{JWTSecret: testSecret}, nil, dongHoCoDinh(tc.ms))
+		if _, err := v.parseAccessToken(raw); (err == nil) != tc.ok {
+			t.Errorf("now = %d ms: err = %v, muốn hợp lệ = %v", tc.ms, err, tc.ok)
+		}
+	}
+}
+
+// now nil ⇒ clock.NowUTC (đồng hồ thật): token còn hạn theo giờ thật qua,
+// token hết hạn theo giờ thật bị từ chối.
+func TestNewVerifier_NowNil_DongHoThat(t *testing.T) {
+	v := NewVerifier(&config.Config{JWTSecret: testSecret}, nil, nil)
+	c := validClaims() // exp = time.Now() + 1h
+	if _, err := v.parseAccessToken(sign(t, c)); err != nil {
+		t.Errorf("token còn hạn theo giờ thật bị từ chối: %v", err)
+	}
+	c.RegisteredClaims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Second))
+	if _, err := v.parseAccessToken(sign(t, c)); err == nil {
+		t.Error("token hết hạn theo giờ thật phải bị từ chối")
+	}
+}
+
+// User.Exp là số JSON của claim exp trong payload, nguyên giá trị — logout
+// tính TTL blocklist là exp − floor(now/1000) (spec SP2 §5.5) — không qua
+// jwt.NumericDate (làm tròn theo TimePrecision = 1 s). Vắng ⇒ nil (golang-jwt
+// không đòi exp, như jsonwebtoken).
+func TestParseAccessToken_UserExp(t *testing.T) {
+	v := NewVerifier(&config.Config{JWTSecret: testSecret}, nil, dongHoCoDinh(1790675283159))
+	for _, tc := range []struct {
+		exp  string // "" = không có claim exp
+		muon float64
+	}{
+		{"1790676183", 1790676183},
+		{"1790676183.75", 1790676183.75},
+		{"1.79067618375e9", 1790676183.75},
+		{"", 0},
+	} {
+		p := `{"sub":"user-1","role":"USER","sid":"sid-1","tokenType":"access","iat":1790675283`
+		if tc.exp != "" {
+			p += `,"exp":` + tc.exp
+		}
+		u, err := v.parseAccessToken(kyPayload(t, p+`}`))
+		if err != nil {
+			t.Fatalf("exp %q: %v", tc.exp, err)
+		}
+		if tc.exp == "" {
+			if u.Exp != nil {
+				t.Errorf("không có exp: User.Exp = %v, muốn nil", *u.Exp)
+			}
+			continue
+		}
+		if u.Exp == nil || *u.Exp != tc.muon {
+			t.Errorf("exp %s: User.Exp = %v, muốn %v", tc.exp, u.Exp, tc.muon)
+		}
+	}
+}
+
+// exp hay nbf có mặt mà không phải số JSON ⇒ từ chối như jsonwebtoken của
+// Nest ("invalid exp value", "invalid nbf value" ⇒ JwtAuthGuard 401 "Token
+// không hợp lệ"). golang-jwt v5.3.1 tự nó nhận chuỗi số và null ở exp/nbf
+// (NumericDate đọc qua json.Number), nên Verifier kiểm thêm trên payload thô.
+// iat không đổi: Nest không kiểm iat (spec SP2 §4.2).
+func TestParseAccessToken_ExpNbfKhongPhaiSo_TuChoi(t *testing.T) {
+	v := NewVerifier(&config.Config{JWTSecret: testSecret}, nil, dongHoCoDinh(1790675283159))
+	dau := `{"sub":"user-1","role":"USER","sid":"sid-1","tokenType":"access"`
+	for _, p := range []string{
+		dau + `,"exp":"9999999999"}`,
+		dau + `,"exp":null}`,
+		dau + `,"exp":"1790676183"}`,
+		dau + `,"exp":1790676183,"nbf":"0"}`,
+		dau + `,"exp":1790676183,"nbf":null}`,
+	} {
+		if u, err := v.parseAccessToken(kyPayload(t, p)); err == nil {
+			t.Errorf("%s: được chấp nhận (User.Exp = %v), muốn từ chối", p, u.Exp)
+		}
+	}
+	for _, p := range []string{
+		dau + `,"exp":1790676183,"nbf":0}`,
+		dau + `,"exp":1790676183,"iat":"123"}`,
+		dau + `,"exp":1790676183,"iat":null}`,
+	} {
+		if _, err := v.parseAccessToken(kyPayload(t, p)); err != nil {
+			t.Errorf("%s: bị từ chối (%v), muốn nhận", p, err)
+		}
 	}
 }

@@ -266,7 +266,7 @@ func tbTest(rdb *goredis.Client, failOpen bool, log *bytes.Buffer) *TokenBucket 
 		w = log
 	}
 	return NewTokenBucket(rdb, TokenBucketConfig{FailOpen: failOpen, Buckets: bucketTest()},
-		slog.New(slog.NewJSONHandler(w, nil)))
+		slog.New(slog.NewJSONHandler(w, nil)), nil)
 }
 
 // goiTB gửi req qua tb.Middleware(name) với handler phía trong ghi status

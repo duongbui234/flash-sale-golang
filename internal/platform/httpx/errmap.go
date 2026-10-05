@@ -12,6 +12,11 @@ var (
 	ErrNotFound   = errors.New("không tìm thấy")
 	ErrConflict   = errors.New("xung đột")
 	ErrBadRequest = errors.New("yêu cầu không hợp lệ")
+	// ErrUnauthorized ⇒ 401, msg mặc định "Unauthorized" (UnauthorizedException()
+	// không tham số của Nest). Dịch vụ luôn kèm UserMessager mang chuỗi đã chụp
+	// ("Refresh token không hợp lệ", "Phiên đăng nhập đã bị thu hồi"…; spec SP2
+	// §11.3); chuỗi mặc định chỉ là phao cứu sinh như ba sentinel kia.
+	ErrUnauthorized = errors.New("chưa xác thực")
 )
 
 // UserMessager là lỗi mang sẵn thông báo dành cho người dùng cuối.
@@ -77,6 +82,8 @@ func classify(err error) (int, string) {
 		return http.StatusConflict, "Xung đột dữ liệu"
 	case errors.Is(err, ErrBadRequest):
 		return http.StatusBadRequest, "Yêu cầu không hợp lệ"
+	case errors.Is(err, ErrUnauthorized):
+		return http.StatusUnauthorized, "Unauthorized"
 	}
 
 	// Không bao giờ lộ chi tiết lỗi nội bộ — khớp HttpExceptionFilter.

@@ -90,7 +90,7 @@ func TestAuthn_TokenNestJS_GoVerifyDuoc(t *testing.T) {
 
 	rdb := newRedis(t) // CÙNG Redis, CÙNG DB index mà NestJS vừa ghi session vào
 
-	v := authn.NewVerifier(cfg, rdb)
+	v := authn.NewVerifier(cfg, rdb, nil)
 	user, err := v.VerifyForTest(context.Background(), env.Data.AccessToken)
 	if err != nil {
 		t.Fatalf("Go KHÔNG verify được token do NestJS phát hành: %v", err)

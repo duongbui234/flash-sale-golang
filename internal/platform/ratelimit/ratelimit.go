@@ -30,17 +30,21 @@ type Limiter struct {
 	max    int
 	window time.Duration
 	logger *slog.Logger
-	now    func() time.Time // mặc định clock.NowUTC; test cố định được
+	now    func() time.Time // đồng hồ tiêm (routerDeps.Now); mặc định clock.NowUTC
 }
 
 // New dựng Limiter. max/window lấy từ RATE_LIMIT_MAX/RATE_LIMIT_WINDOW_MS
 // (config). SP1 chưa có route nào dùng @RateLimit override nên chưa có tham số
-// override theo route.
-func New(rdb *goredis.Client, max int, window time.Duration, logger *slog.Logger) *Limiter {
+// override theo route. now là đồng hồ tiêm (spec SP2 A34): đọc một lần mỗi
+// request, ra mốc của pipeline; nil ⇒ clock.NowUTC.
+func New(rdb *goredis.Client, max int, window time.Duration, logger *slog.Logger, now func() time.Time) *Limiter {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Limiter{rdb: rdb, max: max, window: window, logger: logger, now: clock.NowUTC}
+	if now == nil {
+		now = clock.NowUTC
+	}
+	return &Limiter{rdb: rdb, max: max, window: window, logger: logger, now: now}
 }
 
 // windowSec = Math.ceil(windowMs / 1000) (rate-limit.guard.ts:37).

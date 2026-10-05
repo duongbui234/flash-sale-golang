@@ -101,8 +101,7 @@ func TestLimiter_PipelineZSETVaTTL(t *testing.T) {
 
 	now := clock.NowUTC().Truncate(time.Millisecond)
 	ms := now.UnixMilli()
-	l := New(rdb, 100, 60*time.Second, loggerBo())
-	l.now = func() time.Time { return now }
+	l := New(rdb, 100, 60*time.Second, loggerBo(), func() time.Time { return now })
 
 	if err := rdb.ZAdd(ctx, key,
 		goredis.Z{Score: float64(ms - 60000 - 1), Member: "ngoai-cua-so"},
@@ -156,7 +155,7 @@ func TestLimiter_DuNguong_Tra429VanZADD(t *testing.T) {
 	).Err(); err != nil {
 		t.Fatalf("điền sẵn ZSET: %v", err)
 	}
-	l := New(rdb, 3, 60*time.Second, loggerBo())
+	l := New(rdb, 3, 60*time.Second, loggerBo(), nil)
 
 	// ZCARD = 2 < 3 ⇒ qua; ZSET lên 3.
 	if code, goi := goiQua(l, yeuCau(path, "192.0.2.11:1")); code != http.StatusOK || !goi {
@@ -191,7 +190,7 @@ func TestLimiter_Mirror_KhongTaoKey(t *testing.T) {
 	ctx := context.Background()
 	hau := hauTo(t)
 	path := "/api/v1/__go-ratelimit-test-" + hau + "/tree"
-	l := New(rdb, 100, 60*time.Second, loggerBo())
+	l := New(rdb, 100, 60*time.Second, loggerBo(), nil)
 
 	req := yeuCau(path, "192.0.2.12:1")
 	req.Header.Set("X-Forwarded-For", "203.0.113.12")
@@ -250,7 +249,7 @@ func dangNhapGia(t *testing.T, rdb *goredis.Client, cfg *config.Config, sub stri
 func TestLimiter_Subject_UserIDHoacIP(t *testing.T) {
 	rdb, cfg := redisThat(t)
 	ctx := context.Background()
-	l := New(rdb, 100, 60*time.Second, loggerBo())
+	l := New(rdb, 100, 60*time.Second, loggerBo(), nil)
 
 	t.Run("không user: IP phải nhất của XFF", func(t *testing.T) {
 		path := pathRieng(t)
@@ -280,7 +279,7 @@ func TestLimiter_Subject_UserIDHoacIP(t *testing.T) {
 		donKey(t, rdb, keyUser, keyIP)
 
 		token := dangNhapGia(t, rdb, cfg, userID)
-		h := authn.NewVerifier(cfg, rdb).Middleware()(l.Middleware()(
+		h := authn.NewVerifier(cfg, rdb, nil).Middleware()(l.Middleware()(
 			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })))
 		req := yeuCau(path, "10.0.0.1:1")
 		req.Header.Set("X-Forwarded-For", "203.0.113.78")
@@ -311,7 +310,7 @@ func TestLimiter_PathCoGachCheoCuoi_KeyRieng(t *testing.T) {
 	keyCo := appredis.Keys.RateLimit("192.0.2.13", path+"/")
 	donKey(t, rdb, keyKhong, keyCo)
 
-	l := New(rdb, 100, 60*time.Second, loggerBo())
+	l := New(rdb, 100, 60*time.Second, loggerBo(), nil)
 	r := chi.NewRouter()
 	r.Use(middleware.RoutePath)
 	r.With(l.Middleware()).Get(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })

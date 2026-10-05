@@ -264,3 +264,94 @@ func TestLoad_ThrottlerFailOpen_NhuJoiVaBool(t *testing.T) {
 		}
 	}
 }
+
+// Spec SP2 A31 (§11.2 N1): NODE_ENV=production thì JWT_SECRET và
+// JWT_REFRESH_SECRET phải dài ít nhất MinJWTSecretLenProduction byte. Thông
+// báo nêu tên biến và độ dài tối thiểu, KHÔNG in giá trị (như
+// SHADOW_MIRROR_SECRET).
+func TestLoad_JWTSecretNganKhiProduction_TraLoi(t *testing.T) {
+	ngan := strings.Repeat("a", MinJWTSecretLenProduction-1)
+	nganR := strings.Repeat("r", MinJWTSecretLenProduction-1)
+	du := strings.Repeat("x", MinJWTSecretLenProduction)
+	for _, tc := range []struct {
+		ten, jwt, refresh string
+		muon              []string // các mục phải có trong lỗi
+	}{
+		{"cả hai ngắn", ngan, nganR, []string{
+			"JWT_SECRET (ngắn hơn 32 byte khi NODE_ENV=production)",
+			"JWT_REFRESH_SECRET (ngắn hơn 32 byte khi NODE_ENV=production)"}},
+		{"chỉ access ngắn", ngan, du, []string{"JWT_SECRET (ngắn hơn 32 byte khi NODE_ENV=production)"}},
+		{"chỉ refresh ngắn", du, nganR, []string{"JWT_REFRESH_SECRET (ngắn hơn 32 byte khi NODE_ENV=production)"}},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			env := envDayDu()
+			env["NODE_ENV"] = "production"
+			env["JWT_SECRET"], env["JWT_REFRESH_SECRET"] = tc.jwt, tc.refresh
+			_, err := loadFrom(env)
+			if err == nil {
+				t.Fatal("secret ngắn khi production phải trả lỗi, nhận nil")
+			}
+			for _, m := range tc.muon {
+				if !strings.Contains(err.Error(), m) {
+					t.Errorf("lỗi phải chứa %q; nhận: %v", m, err)
+				}
+			}
+			if n := strings.Count(err.Error(), "ngắn hơn 32 byte khi NODE_ENV=production"); n != len(tc.muon) {
+				t.Errorf("lỗi nêu %d secret ngắn, muốn %d: %v", n, len(tc.muon), err)
+			}
+			for _, bm := range []string{ngan, nganR} {
+				if strings.Contains(err.Error(), bm) {
+					t.Errorf("lỗi KHÔNG được chứa giá trị bí mật; nhận: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// Biên: đúng MinJWTSecretLenProduction BYTE là hợp lệ (đếm byte, không đếm
+// ký tự: 16 chữ "é" là 32 byte).
+func TestLoad_JWTSecretDu32ByteKhiProduction_ThanhCong(t *testing.T) {
+	if MinJWTSecretLenProduction != 32 {
+		t.Fatalf("MinJWTSecretLenProduction = %d, spec SP2 A31 chốt 32", MinJWTSecretLenProduction)
+	}
+	for _, s := range []string{strings.Repeat("x", 32), strings.Repeat("é", 16)} {
+		env := envDayDu()
+		env["NODE_ENV"] = "production"
+		env["JWT_SECRET"], env["JWT_REFRESH_SECRET"] = s, s
+		if _, err := loadFrom(env); err != nil {
+			t.Errorf("secret %d byte khi production phải hợp lệ, nhận lỗi: %v", len(s), err)
+		}
+	}
+}
+
+// Ngoài production không kiểm độ dài: CI dùng "ci-secret", dev dùng secret
+// chép từ Nest. So đúng chữ "production" như Nest (NODE_ENV === 'production').
+func TestLoad_JWTSecretNganNgoaiProduction_ThanhCong(t *testing.T) {
+	for _, nodeEnv := range []string{"", "development", "test", "Production", "production "} {
+		env := envDayDu() // JWT_SECRET "s", JWT_REFRESH_SECRET "r"
+		if nodeEnv == "" {
+			delete(env, "NODE_ENV")
+		} else {
+			env["NODE_ENV"] = nodeEnv
+		}
+		if _, err := loadFrom(env); err != nil {
+			t.Errorf("NODE_ENV=%q: secret ngắn không được làm lỗi, nhận: %v", nodeEnv, err)
+		}
+	}
+}
+
+// Thiếu hẳn secret khi production: chỉ báo thiếu như mọi môi trường, không
+// thêm dòng "ngắn hơn".
+func TestLoad_JWTSecretVangKhiProduction_ChiBaoThieu(t *testing.T) {
+	env := envDayDu()
+	env["NODE_ENV"] = "production"
+	delete(env, "JWT_SECRET")
+	env["JWT_REFRESH_SECRET"] = strings.Repeat("x", 32)
+	_, err := loadFrom(env)
+	if err == nil || !strings.Contains(err.Error(), "JWT_SECRET") {
+		t.Fatalf("thiếu JWT_SECRET phải trả lỗi nêu tên biến; nhận: %v", err)
+	}
+	if strings.Contains(err.Error(), "ngắn hơn") {
+		t.Errorf("secret vắng chỉ báo thiếu, không báo ngắn; nhận: %v", err)
+	}
+}

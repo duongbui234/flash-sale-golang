@@ -68,6 +68,12 @@ type Config struct {
 // spec SP1 §4.2 ý 4. Giá trị dev sinh bằng `openssl rand -hex 32` (64 byte).
 const MinShadowMirrorSecretLen = 32
 
+// MinJWTSecretLenProduction là độ dài tối thiểu (byte) của JWT_SECRET và
+// JWT_REFRESH_SECRET khi NODE_ENV=production (spec SP2 A1, A31). Môi trường
+// khác không kiểm: CI dùng "ci-secret", dev dùng secret chép từ Nest (phải
+// khớp từng byte, QĐ1) cho tới lần xoay trước deploy thật (spec SP2 §15).
+const MinJWTSecretLenProduction = 32
+
 // Load đọc từ môi trường thật. Fail-fast: gọi lúc boot, lỗi thì không khởi động.
 func Load() (*Config, error) {
 	env := map[string]string{}
@@ -194,6 +200,18 @@ func loadFrom(env map[string]string) (*Config, error) {
 	// trị hay độ dài thật của bí mật (spec §4.2 ý 6).
 	if c.ShadowMirrorSecret != "" && len(c.ShadowMirrorSecret) < MinShadowMirrorSecretLen {
 		missing = append(missing, fmt.Sprintf("SHADOW_MIRROR_SECRET (ngắn hơn %d byte)", MinShadowMirrorSecretLen))
+	}
+	// Spec SP2 A31: production không boot với secret JWT ngắn. So đúng chữ
+	// "production" như Nest (NODE_ENV === 'production'). Secret vắng đã nằm
+	// trong missing ở trên.
+	if c.Env == "production" {
+		for _, s := range []struct{ ten, gt string }{
+			{"JWT_SECRET", c.JWTSecret}, {"JWT_REFRESH_SECRET", c.JWTRefreshSecret},
+		} {
+			if s.gt != "" && len(s.gt) < MinJWTSecretLenProduction {
+				missing = append(missing, fmt.Sprintf("%s (ngắn hơn %d byte khi NODE_ENV=production)", s.ten, MinJWTSecretLenProduction))
+			}
+		}
 	}
 	// Mức tối thiểu như Joi của NestJS (.min(500), .min(0)): nhỏ hơn thì Nest
 	// không boot, Go cũng vậy.
