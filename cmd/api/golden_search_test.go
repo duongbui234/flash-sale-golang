@@ -16,12 +16,13 @@
 //   - `es: chet`, hoặc golden search không khai `es`: client ES trỏ vào cổng
 //     đóng cố định diaChiESChet — route gọi ES thì nhận lỗi kết nối như Nest ở
 //     app offline, và golden 400 mà Go lỡ gọi ES thì đỏ.
-//   - Redis: golden search chạy trên DB Redis RIÊNG (dbRedisGoldenSearch),
-//     dưới một khoá liên tiến trình; trước golden DEL `search:*`,
-//     `lock:search:*`, `tb:*` rồi SET trường `redis`, sau golden DEL lại.
-//     Không dọn trên DB 0: Redis của test là Redis dev dùng chung DB 0 với
-//     NestJS (REDIS_DB=0), nơi `search:*` là cache và key popular v1 của Nest,
-//     `tb:*` là bucket của mọi IP.
+//   - Redis: golden search chạy trên DB Redis RIÊNG (dbRedisGoldenSearch)
+//     qua testredis.DB15: dưới khoá file chung của MỌI người dùng DB 15 (test
+//     Go của package khác, probe Node/Python — hợp đồng 2a, Task 1), FLUSHDB
+//     trước golden rồi SET trường `redis`, FLUSHDB lại sau golden. Không dọn
+//     trên DB 0: Redis của test là Redis dev dùng chung DB 0 với NestJS
+//     (REDIS_DB=0), nơi `search:*` là cache và key popular v1 của Nest, `tb:*`
+//     là bucket của mọi IP.
 //   - special tb-het (spec SP1 §13.A2, test/golden/tbhet.go): trên DB đó,
 //     lamCanBucketTbHet làm cạn bucket tb:<tên>:<ip> của X-Forwarded-For ghi
 //     trong golden trước khi gửi request.
@@ -31,8 +32,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -44,7 +43,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
@@ -52,6 +50,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
 // diaChiESChet: cổng đóng CỐ ĐỊNH cho `es: chet` (spec SP1 §13.2). Cổng 9
@@ -60,17 +59,11 @@ import (
 // chỉ (DIA_CHI_ES_CHET) khi chụp golden `es: chet`.
 const diaChiESChet = "http://127.0.0.1:9"
 
-// dbRedisGoldenSearch: DB index Redis mà replay golden search dùng. NestJS và
-// mọi integration test khác dùng DB 0 (REDIS_DB=0; BullMQ, pub/sub cũng là DB
-// 0), nên dọn `search:*`, `tb:*` ở đây không chạm cache, key popular v1 hay
-// bucket của Nest trên Redis dev. CI (redis:7) có sẵn 16 DB.
+// dbRedisGoldenSearch: DB index Redis mà replay golden search dùng — DB của
+// testredis.DB15. NestJS và mọi integration test khác dùng DB 0 (REDIS_DB=0;
+// BullMQ, pub/sub cũng là DB 0), nên FLUSHDB ở đây không chạm cache, key
+// popular v1 hay bucket của Nest trên Redis dev. CI (redis:7) có sẵn 16 DB.
 const dbRedisGoldenSearch = 15
-
-// khoaReplaySearch: khoá liên tiến trình trên dbRedisGoldenSearch. Hai lượt
-// `make test-int` chạy song song (hai worktree) cùng dọn `search:*` của một DB
-// thì golden của lượt này thấy v1 do lượt kia SET, nên mỗi golden search giữ
-// khoá từ lúc dọn tới lúc dọn lại.
-const khoaReplaySearch = "golden:replay-search:khoa"
 
 // esGia là ES giả phát lại MỘT cặp VCR.
 type esGia struct {
@@ -301,92 +294,25 @@ func clientESToi(t *testing.T, cfg *config.Config, url string) *es.Client {
 	return esc
 }
 
-// redisGoldenSearch mở client Redis thật (config của môi trường test) trên
-// dbRedisGoldenSearch; đóng khi test xong. Từ chối khi DB đó trùng DB của
-// môi trường (REDIS_DB, dùng chung với NestJS): dọn `search:*` ở đó là xoá
-// cache và key popular v1 của Nest.
+// redisGoldenSearch trả client Redis thật trên dbRedisGoldenSearch bằng
+// testredis.DB15: giữ khoá file DB 15 tới hết t (gọi lồng trong test con thì
+// dùng khoá của test cha), FLUSHDB đầu và cuối t. Từ chối khi DB đó trùng DB
+// của môi trường (REDIS_DB, dùng chung với NestJS): FLUSHDB ở đó là xoá cache
+// và key popular v1 của Nest.
 func redisGoldenSearch(t *testing.T, cfg *config.Config) *goredis.Client {
 	t.Helper()
 	if cfg.RedisDB == dbRedisGoldenSearch {
 		t.Fatalf("REDIS_DB = %d trùng DB của replay golden search — đổi dbRedisGoldenSearch, không dọn DB mà NestJS dùng", cfg.RedisDB)
 	}
-	c := *cfg
-	c.RedisDB = dbRedisGoldenSearch
-	rdb := appredis.New(&c)
-	if err := rdb.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("nối Redis DB %d: %v", dbRedisGoldenSearch, err)
-	}
-	t.Cleanup(func() { _ = rdb.Close() })
-	return rdb
+	return testredis.DB15(t)
 }
 
-// nhaKhoaLua: compare-and-delete, chỉ người giữ khoá nhả được.
-var nhaKhoaLua = goredis.NewScript(`if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`)
-
-// giuKhoaGoldenSearch giữ khoaReplaySearch (SET NX PX 60 s, chờ tối đa 90 s)
-// tới khi test xong. rdb phải là client của dbRedisGoldenSearch.
-func giuKhoaGoldenSearch(t *testing.T, rdb *goredis.Client) {
-	t.Helper()
-	ctx := context.Background()
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatal(err)
-	}
-	tok := hex.EncodeToString(b)
-	for i := 0; ; i++ {
-		ok, err := rdb.SetNX(ctx, khoaReplaySearch, tok, 60*time.Second).Result()
-		if err != nil {
-			t.Fatalf("giữ khoá %s: %v", khoaReplaySearch, err)
-		}
-		if ok {
-			break
-		}
-		if i >= 900 {
-			t.Fatalf("chờ khoá %s quá 90 s — một lượt replay golden search khác đang chạy trên DB %d, hoặc khoá mồ côi (tự hết hạn sau 60 s)",
-				khoaReplaySearch, dbRedisGoldenSearch)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Cleanup(func() { _ = nhaKhoaLua.Run(context.Background(), rdb, []string{khoaReplaySearch}, tok).Err() })
-}
-
-// mauDonSearch: các key mà golden search dọn trước và sau (spec SP1 §13.2).
-var mauDonSearch = []string{"search:*", "lock:search:*", "tb:*"}
-
-// donRedisSearch DEL mọi key khớp mauDonSearch trên rdb (SCAN, không KEYS).
-func donRedisSearch(ctx context.Context, rdb *goredis.Client) error {
-	for _, mau := range mauDonSearch {
-		iter := rdb.Scan(ctx, 0, mau, 1000).Iterator()
-		var keys []string
-		for iter.Next(ctx) {
-			keys = append(keys, iter.Val())
-		}
-		if err := iter.Err(); err != nil {
-			return fmt.Errorf("SCAN %s: %w", mau, err)
-		}
-		if len(keys) > 0 {
-			if err := rdb.Del(ctx, keys...).Err(); err != nil {
-				return fmt.Errorf("DEL %s: %w", mau, err)
-			}
-		}
-	}
-	return nil
-}
-
-// datRedisGoldenSearch: dưới khoá, dọn mauDonSearch rồi SET trường `redis` của
-// r; khi test xong thì dọn lại (key của `redis` đều khớp "search:*").
+// datRedisGoldenSearch SET trường `redis` của r lên rdb — client của
+// redisGoldenSearch, nên DB đã trống (FLUSHDB đầu t) và được FLUSHDB lại khi
+// t xong.
 func datRedisGoldenSearch(t *testing.T, rdb *goredis.Client, r golden.Request) {
 	t.Helper()
 	ctx := context.Background()
-	giuKhoaGoldenSearch(t, rdb)
-	if err := donRedisSearch(ctx, rdb); err != nil {
-		t.Fatalf("golden %q: dọn Redis trước replay: %v", r.ID, err)
-	}
-	t.Cleanup(func() {
-		if err := donRedisSearch(context.Background(), rdb); err != nil {
-			t.Errorf("golden %q: dọn Redis sau replay: %v", r.ID, err)
-		}
-	})
 	for _, k := range slices.Sorted(maps.Keys(r.Redis)) {
 		if err := rdb.Set(ctx, k, r.Redis[k], 0).Err(); err != nil {
 			t.Fatalf("golden %q: SET %s: %v", r.ID, k, err)
@@ -395,7 +321,7 @@ func datRedisGoldenSearch(t *testing.T, rdb *goredis.Client, r golden.Request) {
 }
 
 // chuanBiGoldenSearch trả deps của router cho golden search rec (spec SP1
-// §13.2): Redis là client của dbRedisGoldenSearch đã dọn và SET `redis`; ES là
+// §13.2): Redis là client của dbRedisGoldenSearch đã FLUSHDB và SET `redis`; ES là
 // ES giả phát lại VCR của golden (`es: vcr`, đọc bằng docVCR) hoặc client trỏ
 // diaChiESChet (còn lại). d.Cfg là config thật của môi trường test.
 func chuanBiGoldenSearch(t *testing.T, d routerDeps, rec golden.Record, docVCR func(id string) (golden.VCR, error)) routerDeps {

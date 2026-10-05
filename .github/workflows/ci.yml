@@ -102,10 +102,12 @@ jobs:
       # NestJS ĐANG CHẠY (login thật rồi bắt Go verify token đó), thứ CI
       # không có. Test đó tự skip và tự in ra nó đã không kiểm gì.
       #
-      # `make test-int` = go test ./internal/... ./cmd/... ./test/integration/... -v -count=1.
+      # `make test-int` = go test ./internal/... ./cmd/... ./test/integration/... ./test/testredis/... -v -count=1.
       # ./internal/... vì store_integration_test.go nằm cạnh module (ADR-004).
       # ./cmd/... vì golden kèm fixture (cmd/api/golden_fixture_test.go, spec
       # SP1 §10.1) replay router THẬT trên DB trắng + fixture, Redis thật.
+      # ./test/testredis/... vì DB15 (khoá file chung của Redis DB 15) và GhiVet
+      # cần Redis thật.
       # KHÔNG ./...: test/contract t.Fatal khi thiếu GO_UPSTREAM (cần server
       # Go đang chạy), job này không dựng — và spike/ giờ là module riêng.
       # test/integration/capture_golden_test.go chạy scripts/capture-golden.sh
@@ -116,7 +118,7 @@ jobs:
         # hay ra 404 và làm job đỏ vì hạ tầng (M6). Nhánh cài hiếm khi chạy —
         # ubuntu-latest có sẵn python3-yaml (netplan/cloud-init kéo theo).
         run: python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
-      - name: make test-int (./internal/... ./cmd/... ./test/integration/...)
+      - name: make test-int (./internal/... ./cmd/... ./test/integration/... ./test/testredis/...)
         run: make test-int
         env:
           DATABASE_URL: postgresql://root:password@localhost:5432/flashsale

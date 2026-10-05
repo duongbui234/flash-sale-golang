@@ -30,8 +30,9 @@
 // Golden probe authn-blocklist (spec SP2 §11.1, test/golden/authnprobe.go):
 // `auth` là trạng thái phiên — golden-blocklist (phiên + blocklist:sid),
 // golden-phien-rong (session:<sid> = ""). Replay ghi đúng trạng thái đó bằng
-// taoPhienGolden, trên DB Redis RIÊNG của replay (dbRedisGoldenSearch): router
-// của golden đó dùng client DB ấy, nên không key nào lên DB của NestJS.
+// taoPhienGolden, trên DB Redis RIÊNG của replay (dbRedisGoldenSearch, qua
+// testredis.DB15: khoá file DB 15, FLUSHDB đầu và cuối golden): router của
+// golden đó dùng client DB ấy, nên không key nào lên DB của NestJS.
 //
 // Golden search (spec SP1 §13.2, S34): golden có `es`, và golden của route
 // search không special dù không kèm fixture (golden.Request.ReplayOCmdAPI),
@@ -699,7 +700,8 @@ func poolFixtureChiDoc(t *testing.T, fx string) *pgxpool.Pool {
 // file fixture mà golden trỏ tới), rồi so như mô tả đầu file.
 // redisChoGolden chọn client Redis cho một golden theo trường `auth`: probe
 // authn (golden-blocklist, golden-phien-rong) ghi phiên tạm nên nhận client DB
-// riêng dbRedisGoldenSearch; golden khác dùng client của môi trường.
+// riêng dbRedisGoldenSearch (redisGoldenSearch: khoá file DB 15 tới hết t);
+// golden khác dùng client của môi trường.
 func redisChoGolden(t *testing.T, cfg *config.Config, moiTruong *goredis.Client, auth string) *goredis.Client {
 	t.Helper()
 	if golden.PhienProbeAuthn(auth) {
