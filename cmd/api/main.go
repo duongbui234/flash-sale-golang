@@ -156,7 +156,10 @@ const hanDocRequest = 300 * time.Second
 // không có nó, một client mở connection rồi nhỏ giọt header mãi mãi sẽ giữ
 // một goroutine + một slot connection vô thời hạn (Go KHÔNG có timeout mặc
 // định nào ở đây). 10s rộng rãi so với mọi client thật nhưng hữu hạn.
-// ReadTimeout = hanDocRequest. WriteTimeout, IdleTimeout không đặt.
+// ReadTimeout = hanDocRequest. WriteTimeout, IdleTimeout không đặt; IdleTimeout
+// = 0 thì net/http dùng ReadTimeout cho kết nối keep-alive rảnh (server.go,
+// idleTimeout), nên kết nối rảnh bị đóng sau 300 s — vô hại: shadowproxy giữ
+// kết nối rảnh 90 s, Node keepAliveTimeout 5 s.
 func serverAPI(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
