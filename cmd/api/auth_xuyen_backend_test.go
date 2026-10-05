@@ -25,8 +25,11 @@
 // riêng default_transaction_read_only + statement_timeout.
 //
 // t.Cleanup của mỗi kịch bản: phiên nào còn thì logout ở Go (không được thì
-// dùng lại refresh token cũ để kích thu hồi), rồi kiểm ZCARD
-// user_sessions:<uid> = 0 và không còn session:/refresh_token: của sid đã tạo.
+// dùng lại refresh token cũ để kích thu hồi); sid còn trong zset
+// user_sessions:<uid> mà không dọn được bằng token (kể cả phiên login@N đã tạo
+// nhưng test Fatal trước khi ghi nhận) thì thu hồi bằng authn.BoPhien.ThuHoi;
+// rồi kiểm ZCARD user_sessions:<uid> = 0 và không còn session:/refresh_token:
+// của sid đã tạo.
 //
 // Bật bằng RUN_CROSS_BACKEND=1 (CI không bật: cần Nest sống). Cổng QĐ7: chạy
 // 3 lần liên tiếp `go test ./cmd/api -run 'TestAuthXuyenBackend/X(1|3|4|6|7)$'
@@ -59,6 +62,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
@@ -307,7 +311,7 @@ type moiTruongX struct {
 	nest, goURL string
 	matKhau     string
 	cfg         *config.Config
-	rdb         *goredis.Client // client riêng của test: lệnh đọc + DEL perms:USER (X7)
+	rdb         *goredis.Client // client riêng của test: lệnh đọc, DEL perms:USER (X7), ThuHoi khi dọn
 	vetGo       *testredis.Vet  // vết lệnh của client Redis mà G dùng
 	db          *pgxpool.Pool   // DB dev CHỈ ĐỌC
 	cho         []func(context.Context) error
@@ -1007,6 +1011,16 @@ func (k *kichBanX) zcard() int64 {
 	return n
 }
 
+// sidTrongZset: ZRANGE user_sessions:<uid> 0 -1 (lệnh đọc).
+func (k *kichBanX) sidTrongZset() []string {
+	k.t.Helper()
+	ds, err := k.e.rdb.ZRange(context.Background(), appredis.Keys.UserSessions(k.uid), 0, -1).Result()
+	if err != nil {
+		k.t.Fatalf("ZRANGE user_sessions:%s: %v", k.uid, err)
+	}
+	return ds
+}
+
 // conPhien: session, refresh_token hay thành viên zset của sid còn.
 func (k *kichBanX) conPhien(sid string) bool {
 	k.t.Helper()
@@ -1043,18 +1057,53 @@ func (k *kichBanX) donPhien(ph *phienX) {
 }
 
 // don (t.Cleanup): dọn mọi phiên kịch bản đã tạo rồi kiểm sạch.
+//
+// Nguồn thật của "phiên kịch bản đã tạo" là zset user_sessions:<uid> trên
+// Redis dev, không phải k.phien: kichBan đòi ZCARD = 0 rồi mới đăng ký don,
+// và tài khoản X chỉ ma trận X dùng, nên mọi sid có trong zset lúc dọn đều do
+// chính kịch bản tạo. k.phien chỉ có phiên đã qua hết kiemPhat; login@N trả
+// 201 (Nest đã ghi phiên) mà kiemPhat Fatal (thân không parse được, Set-Cookie
+// sai, token hỏng) thì phiên đó không có trong k.phien. Thứ tự:
+//  1. phiên có token (k.phien): donPhien — logout@G, không được thì dùng lại
+//     refresh token cũ để kích thu hồi (đường API thật);
+//  2. mọi sid của zset (đọc bằng ZRANGE) cộng sid của k.phien mà vẫn còn
+//     session/refresh_token/thành viên zset: authn.BoPhien.ThuHoi — đúng chuỗi
+//     revokeSession của Nest (DEL session refresh_token, ZREM, SET blocklist
+//     "1" EX 900), cùng chuỗi `kiemphien -thu-hoi` của runbook;
+//  3. kiểm ZCARD = 0 và không còn session:/refresh_token: của mọi sid ở (2).
 func (k *kichBanX) don() {
 	for _, ph := range k.phien {
 		k.donPhien(ph)
+	}
+	var dsSid []string
+	for _, ph := range k.phien {
+		if ph.sid != "" && !slices.Contains(dsSid, ph.sid) {
+			dsSid = append(dsSid, ph.sid)
+		}
+	}
+	for _, sid := range k.sidTrongZset() {
+		if !slices.Contains(dsSid, sid) {
+			dsSid = append(dsSid, sid)
+		}
+	}
+	bo := authn.NewBoPhien(k.e.rdb, k.e.cfg, nil, nil)
+	for _, sid := range dsSid {
+		if !k.conPhien(sid) {
+			continue
+		}
+		k.t.Logf("dọn %s: sid %s còn sau đường dọn bằng token (hay không có token) — thu hồi bằng authn.BoPhien.ThuHoi", k.ma, sid)
+		if err := bo.ThuHoi(context.Background(), sid, k.uid); err != nil {
+			k.t.Errorf("dọn %s: ThuHoi sid %s: %v", k.ma, sid, err)
+		}
 	}
 	k.e.choAudit(k.t)
 	if n := k.zcard(); n != 0 {
 		k.t.Errorf("dọn %s: ZCARD user_sessions:%s = %d, muốn 0", k.ma, k.uid, n)
 	}
-	for _, ph := range k.phien {
-		n, err := k.e.rdb.Exists(context.Background(), appredis.Keys.Session(ph.sid), appredis.Keys.RefreshToken(ph.sid)).Result()
+	for _, sid := range dsSid {
+		n, err := k.e.rdb.Exists(context.Background(), appredis.Keys.Session(sid), appredis.Keys.RefreshToken(sid)).Result()
 		if err != nil || n != 0 {
-			k.t.Errorf("dọn %s: còn session:/refresh_token: của sid %s (EXISTS = %d, %v)", k.ma, ph.sid, n, err)
+			k.t.Errorf("dọn %s: còn session:/refresh_token: của sid %s (EXISTS = %d, %v)", k.ma, sid, n, err)
 		}
 	}
 	if k.t.Failed() {
