@@ -781,3 +781,24 @@ func TestGhi_PayloadAuth2a_KhongCoKhoaPII(t *testing.T) {
 		t.Errorf("new_value = %q, muốn nguyên byte %q", got, payload)
 	}
 }
+
+// Correlation id đã được middleware đọc theo luật Node (latin1 một lần, nhiều
+// dòng nối ", "); NguonTu lấy thẳng, không giải latin1 lần hai (Task 14).
+func TestNguonTu_CorrelationMotLanGiaiLatin1(t *testing.T) {
+	for _, c := range []struct {
+		ten  string
+		dong []string
+		muon string
+	}{
+		{"byte E9 ⇒ é (không Ã©)", []string{"\xe9"}, "\xc3\xa9"},
+		{"hai dòng nối ', '", []string{"a", "b"}, "a, b"},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+			r.Header["X-Correlation-Id"] = c.dong
+			if got := docNguon(r).CorrelationID; got != c.muon {
+				t.Errorf("CorrelationID = %q, muốn %q", got, c.muon)
+			}
+		})
+	}
+}
