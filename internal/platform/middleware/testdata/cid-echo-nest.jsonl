@@ -1,0 +1,19 @@
+{"_dau":{"node":"v24.15.0","script":"scripts/probe/p-cid-echo.mjs","ghiChu":"Sinh từ Node — KHÔNG sửa tay"}}
+{"id":"mot-dong-ascii","duong":"200","status":200,"dongTho":["6369642d616263"],"dang":"giu","ctx":"cid-abc","header":"cid-abc","echoHex":"6369642d616263"}
+{"id":"mot-dong-ascii","duong":"401","status":401,"dongTho":["6369642d616263"],"dang":"giu","ctx":"cid-abc","header":"cid-abc","echoHex":"6369642d616263"}
+{"id":"mot-dong-ascii","duong":"404","status":404,"dongTho":["6369642d616263"],"dang":"giu","ctx":"cid-abc","header":"cid-abc","echoHex":"6369642d616263"}
+{"id":"mot-dong-e9","duong":"200","status":200,"dongTho":["7265712de9"],"dang":"giu","ctx":"req-é","header":"req-é","echoHex":"7265712de9"}
+{"id":"mot-dong-e9","duong":"401","status":401,"dongTho":["7265712de9"],"dang":"giu","ctx":"req-é","header":"req-é","echoHex":"7265712de9"}
+{"id":"mot-dong-e9","duong":"404","status":404,"dongTho":["7265712de9"],"dang":"giu","ctx":"req-é","header":"req-é","echoHex":"7265712de9"}
+{"id":"hai-dong","duong":"200","status":200,"dongTho":["61","62"],"dang":"giu","ctx":"a, b","header":"a, b","echoHex":"612c2062"}
+{"id":"hai-dong","duong":"401","status":401,"dongTho":["61","62"],"dang":"giu","ctx":"a, b","header":"a, b","echoHex":"612c2062"}
+{"id":"hai-dong","duong":"404","status":404,"dongTho":["61","62"],"dang":"giu","ctx":"a, b","header":"a, b","echoHex":"612c2062"}
+{"id":"mot-dong-rong","duong":"200","status":200,"dongTho":[""],"dang":"req-uuid"}
+{"id":"mot-dong-rong","duong":"401","status":401,"dongTho":[""],"dang":"req-uuid"}
+{"id":"mot-dong-rong","duong":"404","status":404,"dongTho":[""],"dang":"req-uuid"}
+{"id":"hai-dong-rong","duong":"200","status":200,"dongTho":["",""],"dang":"giu","ctx":", ","header":", ","echoHex":"2c20"}
+{"id":"hai-dong-rong","duong":"401","status":401,"dongTho":["",""],"dang":"giu","ctx":", ","header":", ","echoHex":"2c20"}
+{"id":"hai-dong-rong","duong":"404","status":404,"dongTho":["",""],"dang":"giu","ctx":", ","header":", ","echoHex":"2c20"}
+{"id":"vang","duong":"200","status":200,"dongTho":[],"dang":"req-uuid"}
+{"id":"vang","duong":"401","status":401,"dongTho":[],"dang":"req-uuid"}
+{"id":"vang","duong":"404","status":404,"dongTho":[],"dang":"req-uuid"}

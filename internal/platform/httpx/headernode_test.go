@@ -86,3 +86,15 @@ func TestHeaderNode_VangVaDongRong(t *testing.T) {
 		t.Errorf("một dòng rỗng = %q, %v; muốn \"\", true (Node: req.headers có key, giá trị '')", got, ok)
 	}
 }
+
+// MaHoaHeaderNode là hàm ngược của ChuoiHeaderNode (byte ↔ rune ≤ U+00FF).
+func TestMaHoaHeaderNode_NguocChuoiHeaderNode(t *testing.T) {
+	for _, tho := range []string{"", "abc", "req-\xe9", "\x80\xff\x7f", "\xc3\xa9"} {
+		if got := MaHoaHeaderNode(ChuoiHeaderNode(tho)); got != tho {
+			t.Errorf("MaHoa(Chuoi(%x)) = %x", tho, got)
+		}
+	}
+	if got := MaHoaHeaderNode("aĀ"); got != "a?" {
+		t.Errorf("rune > U+00FF = %q, muốn a?", got)
+	}
+}

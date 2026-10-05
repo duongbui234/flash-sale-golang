@@ -42,6 +42,30 @@ var dongDauThang = map[string]struct{}{
 	"Retry-After": {}, "Server": {}, "User-Agent": {},
 }
 
+// MaHoaHeaderNode là hàm ngược của ChuoiHeaderNode: mã hoá latin1 một chuỗi
+// UTF-8, mỗi rune ≤ U+00FF thành đúng một byte (U+00E9 ⇒ E9), như Node ghi giá
+// trị header qua setHeader/Express res.send (spec SP2 §18 mục 8). Rune > U+00FF
+// không thể có khi chuỗi đến từ ChuoiHeaderNode; nếu có thì thành '?'.
+func MaHoaHeaderNode(s string) string {
+	i := 0
+	for i < len(s) && s[i] < utf8.RuneSelf {
+		i++
+	}
+	if i == len(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	b.WriteString(s[:i])
+	for _, r := range s[i:] {
+		if r > 0xFF {
+			r = '?'
+		}
+		b.WriteByte(byte(r))
+	}
+	return b.String()
+}
+
 // HeaderNode trả giá trị header như req.headers[tên] của Node v24 (spec SP2
 // A24, A52, §5.2 bước 1–2, §7.3 bước 2): mọi dòng của header đọc theo latin1
 // (ChuoiHeaderNode); nhiều dòng thì Cookie nối "; ", 18 header của
