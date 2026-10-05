@@ -110,32 +110,6 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 	}
 }
 
-// CSRF thay CsrfGuard: double-submit cookie XSRF-TOKEN phải khớp header
-// X-XSRF-TOKEN, constant-time, chỉ áp dụng cho method không an toàn. Vị trí
-// của middleware này trong chain (SAU JwtAuth) do ADR-001 quyết định — xem
-// docs/adr/001-thu-tu-middleware-chain.md, KHÔNG đổi vị trí ở đây mà không
-// cập nhật ADR đó (đảo thứ tự đổi 401 thành 403 khi thiếu cả JWT lẫn CSRF).
-func (v *Verifier) CSRF() func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !csrfRequired(r.Method) {
-				next.ServeHTTP(w, r)
-				return
-			}
-			c, err := r.Cookie(CSRFCookieName)
-			if err != nil || !csrfMatch(c.Value, r.Header.Get(CSRFHeaderName)) {
-				// R-34: khớp nguyên văn csrf.guard.ts:29. Khác với các message 401 ở
-				// Middleware() (nuốt im lặng bởi interceptors.ts), message 403 này
-				// LÀ user-visible — 6 call site FE render e.response?.data?.msg qua
-				// toast.error cho mọi lỗi không phải 401.
-				httpx.WriteErr(w, http.StatusForbidden, "CSRF token invalid or missing")
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-}
-
 // VerifyForTest lộ đường verify (parse + session) cho integration test xuyên
 // backend. KHÔNG dùng trong đường xử lý request thật — request thật đi qua
 // Middleware(), middleware này còn phải ghi User vào context và viết envelope
