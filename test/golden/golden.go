@@ -30,6 +30,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
 )
 
 // Request là phần mô tả request đã được ghi kèm vào mỗi bản chụp — đủ để
@@ -98,7 +100,19 @@ type Request struct {
 	//   "search-offline"  → scripts/probe/p-search-offline.mjs (spec SP1 §13.2, S40)
 	//   "authn-blocklist" → scripts/probe/p-authn-blocklist.mjs (spec SP2 §11.1,
 	//                       authnprobe.go)
+	//   "auth-offline"    → scripts/probe/p-auth-offline.mjs (spec SP2 §10.2(b),
+	//                       authoffline.go)
 	Probe string `json:"probe" yaml:"probe"`
+	// Bốn trường của golden offline auth — chỉ hợp lệ với probe auth-offline
+	// (authoffline.go, kiemTruongAuthOffline):
+	//   DongHo: ms của đồng hồ ảo lúc gửi request đích (bắt buộc, > 0);
+	//   HangDoi: uuid/hex32 cấp cho request đích (SinhSID, SinhHex32 của Go);
+	//   Truoc: các bước dựng chạy trên app Nest offline trước request đích;
+	//   Token: token thay cho cookie refreshToken hay Bearer thật.
+	DongHo  int64       `json:"dongHo" yaml:"dongHo"`
+	HangDoi *HangDoi    `json:"hangDoi" yaml:"hangDoi"`
+	Truoc   []BuocTruoc `json:"truoc" yaml:"truoc"`
+	Token   *TokenGia   `json:"token" yaml:"token"`
 }
 
 // BodyLap: thân request = Mau lặp Lan lần, mã UTF-8 (Request.BodyLap). Cho thân
@@ -195,6 +209,9 @@ var mauXFFAuth = regexp.MustCompile(`^10\.120\.5\.([1-9][0-9]?|1[0-9]{2}|2[0-4][
 //     dạng mauXFFAuth: Nest `trust proxy 1` lấy IP đó làm subject RateLimit, nên
 //     mỗi mục một bucket rate_limit:<ip>:<path> riêng;
 //   - dải 10.120.5.0/24 chỉ dành cho golden sống auth;
+//   - golden offline auth (probe auth-offline) khai đúng một header
+//     X-Forwarded-For dạng mauXFFAuthOff (10.121.0.<n>), và dải 10.121.0.0/24 chỉ
+//     dành cho chúng (hợp đồng 2a §0 "XFF");
 //   - không hai mục nào khai cùng một giá trị X-Forwarded-For (mục tb-het của
 //     search cũng cần bucket riêng).
 func kiemXFF(reqs []Request) error {
@@ -209,9 +226,15 @@ func kiemXFF(reqs []Request) error {
 		if r.LaGoldenAuthSong() && (len(xff) != 1 || !mauXFFAuth.MatchString(xff[0])) {
 			return fmt.Errorf("mục %q: golden sống auth cần đúng một header X-Forwarded-For dạng 10.120.5.<n> (n 1–254), có %q", r.ID, xff)
 		}
+		if r.LaGoldenAuthOffline() && (len(xff) != 1 || !mauXFFAuthOff.MatchString(xff[0])) {
+			return fmt.Errorf("mục %q: golden offline auth cần đúng một header X-Forwarded-For dạng 10.121.0.<n> (n 1–254), có %q", r.ID, xff)
+		}
 		for _, v := range xff {
 			if !r.LaGoldenAuthSong() && strings.HasPrefix(v, "10.120.5.") {
 				return fmt.Errorf("mục %q: X-Forwarded-For %q thuộc dải 10.120.5.0/24 của golden sống auth (id %s*)", r.ID, v, TienToAuthSong)
+			}
+			if !r.LaGoldenAuthOffline() && strings.HasPrefix(v, "10.121.0.") {
+				return fmt.Errorf("mục %q: X-Forwarded-For %q thuộc dải 10.121.0.0/24 của golden offline auth (probe %s)", r.ID, v, ProbeAuthOffline)
 			}
 			if truoc, co := daDung[v]; co {
 				return fmt.Errorf("mục %q: X-Forwarded-For %q đã dùng ở mục %q — mỗi mục một IP riêng", r.ID, v, truoc)
@@ -223,8 +246,9 @@ func kiemXFF(reqs []Request) error {
 }
 
 // Giá trị hợp lệ của Request.ES và Request.Probe (ngoài ""; probe thứ hai,
-// ProbeAuthnBlocklist, ở authnprobe.go). Cùng giá trị với ES_HOP_LE,
-// PROBE_HOP_LE của scripts/capture-golden.sh.
+// ProbeAuthnBlocklist, ở authnprobe.go; probe thứ ba, ProbeAuthOffline, ở
+// authoffline.go). Cùng giá trị với ES_HOP_LE, PROBE_HOP_LE của
+// scripts/capture-golden.sh.
 const (
 	ESVCR              = "vcr"
 	ESChet             = "chet"
@@ -280,6 +304,24 @@ type Record struct {
 	// Nguon: nơi bản chụp được tạo khi không phải Nest sống (spec SP1 §13.2):
 	// NguonCuaProbe(Request.Probe). Rỗng = chụp từ Nest sống.
 	Nguon string `json:"nguon"`
+
+	// Bảy trường của golden offline auth (probe auth-offline, spec SP2 §10.2(b),
+	// A42, A43; authoffline.go) — dạng của test/shadow/authdiff:
+	//   RedisTruoc: dump Redis DB 15 sau các bước dựng (replay nạp lại);
+	//   RedisSau: dump sau request đích;
+	//   DbTruoc: thao tác DB của bước dựng ("xoaUser <uuid>");
+	//   VetRedis: lệnh Redis của request đích, thô (replay so sau ChuanVet);
+	//   Audit: dòng platform.audit_logs có correlation_id của request đích;
+	//   SetCookie: dòng Set-Cookie đã chuẩn hoá (ChuanSetCookie);
+	//   ThanSha256: sha256 thân response thô của Nest (token trùng byte nên thân
+	//               Go phải trùng từng byte).
+	RedisTruoc []authdiff.KhoaRedis   `json:"redisTruoc"`
+	RedisSau   []authdiff.KhoaRedis   `json:"redisSau"`
+	DbTruoc    []string               `json:"dbTruoc"`
+	VetRedis   [][]string             `json:"vetRedis"`
+	Audit      []authdiff.DongAudit   `json:"audit"`
+	SetCookie  []authdiff.CookieChuan `json:"setCookie"`
+	ThanSha256 string                 `json:"thanSha256"`
 }
 
 // Msg trả về trường `msg` của envelope. Lỗi nếu body không phải envelope —
@@ -402,8 +444,9 @@ func YeuCauChup() ([]Request, error) {
 // không có mục nào cũng là lỗi; phần tử `fixture` sai dạng (kiemFixture),
 // trường `auth` sai luật (kiemAuth), `cursorFrom` sai luật (kiemCursorFrom),
 // trường `es`/`redis`/`probe` sai luật (kiemTruongSearch), thân sai luật
-// (kiemThan), X-Forwarded-For sai luật (kiemXFF) và id khai hơn một lần
-// (golden, chỉ mục fixture và cursorFrom đều tra theo id) cũng vậy.
+// (kiemThan), X-Forwarded-For sai luật (kiemXFF), trường của golden offline
+// auth sai luật (kiemTruongAuthOffline, kiemYAMLAuthOffline) và id khai hơn một
+// lần (golden, chỉ mục fixture và cursorFrom đều tra theo id) cũng vậy.
 func docYeuCauChup(raw []byte) ([]Request, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -435,6 +478,9 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 		if err := kiemThan(r); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
+		if err := kiemYAMLAuthOffline(r); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
+		}
 		truoc[r.ID] = true
 	}
 	if err := kiemXFF(reqs); err != nil {
@@ -453,13 +499,16 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 // hàm này. Golden đã commit (encoding/json) thì từ chối số, bool, mảng và
 // object, nhưng nhận null (thành ""). Script chạy trước khi chụp, nên mục sai
 // kiểu không thành golden.
-//   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline", "authn-blocklist"};
+//   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline", "authn-blocklist",
+//     "auth-offline"};
 //   - es "chet" chỉ đi cùng probe search-offline (không làm sập ES dùng chung
 //     để chụp Nest sống);
 //   - mục có es không kèm special (special không đi qua đường gửi thường);
 //   - mục probe search-offline không kèm special, auth, etagFrom, cursorFrom
 //     (app offline chỉ dựng lại một request GET/HEAD công khai);
 //   - mục probe authn-blocklist theo luật của kiemProbeAuthn (authnprobe.go);
+//   - dongHo, hangDoi, truoc, token và id tiền tố auth-off- theo luật của
+//     kiemTruongAuthOffline (authoffline.go);
 //   - redis không rỗng khi đã khai, chỉ có key trong KhoaRedisDuocKhai;
 //   - mục special tb-het theo luật của kiemTbHet (tbhet.go).
 func kiemTruongSearch(r Request) error {
@@ -469,12 +518,16 @@ func kiemTruongSearch(r Request) error {
 		return fmt.Errorf(`es %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.ES, ESVCR, ESChet)
 	}
 	switch r.Probe {
-	case "", ProbeSearchOffline, ProbeAuthnBlocklist:
+	case "", ProbeSearchOffline, ProbeAuthnBlocklist, ProbeAuthOffline:
 	default:
-		return fmt.Errorf(`probe %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.Probe, ProbeSearchOffline, ProbeAuthnBlocklist)
+		return fmt.Errorf(`probe %q không hợp lệ: muốn %q, %q hoặc %q (hoặc bỏ trống)`, r.Probe, ProbeSearchOffline,
+			ProbeAuthnBlocklist, ProbeAuthOffline)
 	}
 	if r.ES == ESChet && r.Probe != ProbeSearchOffline {
 		return fmt.Errorf(`es %q chỉ đi cùng probe %q: nhánh ES sập chỉ chụp được từ app Nest offline`, ESChet, ProbeSearchOffline)
+	}
+	if err := kiemTruongAuthOffline(r); err != nil || r.Probe == ProbeAuthOffline {
+		return err
 	}
 	if r.Probe == ProbeAuthnBlocklist {
 		return kiemProbeAuthn(r)
@@ -536,6 +589,11 @@ func (r Request) LaGoldenSearch() bool {
 //     theo X-Forwarded-For của golden và phiên tạm của `auth: golden` phải nằm
 //     trên Redis DB 15 của replay, không trên Redis mà GO_UPSTREAM dùng chung
 //     với Nest.
+//
+// Golden offline auth (LaGoldenAuthOffline, spec SP2 §10.2(b)) KHÔNG thuộc
+// nhóm này: replay riêng ở cmd/api/golden_auth_test.go (database test +
+// auth-seed.sql, Redis DB 15 nạp redisTruoc, đồng hồ và hàng đợi của golden),
+// test/contract bỏ qua tường minh.
 func (r Request) ReplayOCmdAPI() bool {
 	if len(r.Fixture) > 0 || r.ES != "" || r.Probe == ProbeAuthnBlocklist || r.LaGoldenAuthSong() {
 		return true
