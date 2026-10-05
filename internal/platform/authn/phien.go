@@ -268,8 +268,12 @@ func khopRefresh(luu, cookie string) bool {
 	return len(a) == len(b) && subtle.ConstantTimeCompare(a, b) == 1
 }
 
-// giaiHexNode = Buffer.from(s, 'hex') của Node: giải từng cặp ký tự hex (hoa
-// hay thường), dừng ở cặp hỏng đầu tiên; ký tự lẻ cuối bị bỏ.
+// giaiHexNode giải như Buffer.from(s, 'hex') của Node khi s là ASCII: từng cặp
+// ký tự hex (hoa hay thường), dừng ở cặp hỏng đầu tiên; ký tự lẻ cuối bị bỏ.
+// Giới hạn: Go đọc theo byte UTF-8, còn Node ép từng đơn vị UTF-16 của chuỗi
+// về uint8 — ký tự ngoài ASCII có thể thành chữ số hex bên Node (U+0161 ⇒
+// 0x61 'a') nhưng làm Go dừng. Giá trị như vậy chỉ có khi ghi Redis tay; Go
+// chặt hơn: Nest có thể khớp, Go thì không (ID-033).
 func giaiHexNode(s string) []byte {
 	ra := make([]byte, 0, len(s)/2)
 	for i := 0; i+1 < len(s); i += 2 {

@@ -94,9 +94,9 @@ type service struct {
 //     phải uuid) ⇒ 500 SAU GETDEL.
 //  6. audit user.token.refreshed {sid} — TRƯỚC PhatHanh; user_id, entity_id
 //     là sub THÔ của token (Nest ghi user_id = payload.sub).
-//  7. PhatHanh(user từ DB, sid) — role luôn từ DB (A21, NB-055); rồi log info
-//     auth.phat_phien (sid, userId; correlationId do handler log của
-//     platform/log thêm từ ctx; A47). Không log token, cookie hay thân.
+//  7. PhatHanh(user từ DB, sid) — role luôn từ DB (A21, spec SP2 §4.3); rồi
+//     log info auth.phat_phien (sid, userId; correlationId do handler log
+//     của platform/log thêm từ ctx; A47). Không log token, cookie hay thân.
 //  8. QuyenCuaRole(role từ DB).
 //
 // Lỗi Redis/PG ở bước nào trả nguyên ở bước đó (Nest: await ném ⇒ 500), không

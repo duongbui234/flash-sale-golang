@@ -349,7 +349,7 @@ func TestDatCookie_KhopAuthControllerNest(t *testing.T) {
 func TestDatCookie_SameSiteLa_Panic(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Error("SameSite \"lax\" (chữ thường) phải panic như TypeError của cookie.serialize")
+			t.Error("SameSite \"lax\" (chữ thường) phải panic: Go chỉ nhận hằng đúng chữ (cookie@0.7.2 toLowerCase nên nhận 'lax' — Go chặt hơn do chọn API)")
 		}
 	}()
 	DatCookie(httptest.NewRecorder(), "a", "b", TuyChonCookie{SameSite: "lax"}, time.UnixMilli(0))

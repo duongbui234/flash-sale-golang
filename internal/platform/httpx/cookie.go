@@ -131,7 +131,10 @@ type TuyChonCookie struct {
 	// MaxAgeMs > 0 ⇒ "Max-Age=<floor(ms/1000)>" và "Expires=<(now+ms) theo
 	// toUTCString>"; 0 ⇒ không có cả hai. XoaCookie bỏ qua trường này.
 	MaxAgeMs int64
-	Path     string // "" ⇒ "/" như Express
+	// Path: "" ⇒ "/" — Express chỉ mặc định "/" khi path == null
+	// (lib/response.js:775-776); Path '' của Express (không ghi thuộc tính)
+	// không biểu diễn được ở đây và Nest không dùng.
+	Path     string
 	HttpOnly bool
 	Secure   bool   // cfg.Env == "production" (A51), không theo X-Forwarded-Proto
 	SameSite string // "Lax" | "Strict" | "None" | "" (không ghi)
@@ -152,8 +155,11 @@ const ngayXoaCookie = "Thu, 01 Jan 1970 00:00:00 GMT"
 // hồ như Date.now() của res.cookie.
 //
 // Tên phải là token hợp lệ (tên Nest dùng đều là hằng); SameSite ngoài "Lax",
-// "Strict", "None", "" ⇒ panic, như TypeError "option sameSite is invalid" của
-// cookie.serialize (lỗi lập trình, không phải lỗi request).
+// "Strict", "None", "" ⇒ panic (lỗi lập trình, không phải lỗi request). Go
+// chặt hơn do chọn API — giá trị là hằng đúng chữ: cookie@0.7.2 gọi
+// toLowerCase (index.js:272-290) nên nhận cả 'lax'; chỉ giá trị ngoài
+// lax/strict/none (không phân biệt hoa thường) mới là TypeError "option
+// sameSite is invalid".
 func DatCookie(w http.ResponseWriter, ten, giaTri string, tc TuyChonCookie, now time.Time) {
 	maxAge, expires := "", ""
 	if tc.MaxAgeMs > 0 {
