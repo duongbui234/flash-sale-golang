@@ -119,6 +119,24 @@
 # "nguon": "probe:p-authn-blocklist". LENH_AUTHN thay lệnh chạy probe
 # (test/integration/capture_golden_authn_test.go dùng bản giả).
 #
+# Golden sống của route auth (SP2 lát 2a, spec SP2 §10.2(a), §11.5 bảng "Golden
+# sống"; id bắt đầu bằng `auth-`, không probe): chỉ ca KHÔNG đổi trạng thái
+# nghiệp vụ. Ba luật thêm cho mọi mục (cùng luật với test/golden/golden.go):
+#   - thân: `body` (chuỗi UTF-8), `bodyB64` (byte, base64 chuẩn — gzip, BOM, UTF-8
+#     hỏng) hoặc `bodyLap: {mau, lan}` (mau lặp lan lần — thân 110 kB), nhiều
+#     nhất một trường (than_byte); có thân mà headers không khai Content-Type
+#     (mọi hoa/thường) thì gửi `application/json`;
+#   - header Cookie chứa "eyJ" bị từ chối như Authorization dạng token; Cookie
+#     hay X-XSRF-TOKEN chứa dãy 64 hex thường (dạng XSRF-TOKEN do server phát)
+#     bị từ chối — cặp CSRF là cặp giả cố định khai trong requests.yaml;
+#   - X-Forwarded-For (kiem_xff, trên CẢ file trước khi lọc CHI_MUC): mục auth
+#     sống khai đúng một IP 10.120.5.<n>; dải đó chỉ của mục auth sống; không hai
+#     mục nào cùng một IP.
+# Response có Set-Cookie (refresh, login hay logout THÀNH CÔNG — phiên đã đổi)
+# không bao giờ thành golden sống: script dừng (exit 1), không ghi. Mục logout
+# `auth: golden` lỡ qua CSRF là phiên golden đã bị huỷ: logout cuối lượt sẽ báo
+# lỗi.
+#
 # Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
 # REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi
 # http://localhost:9200). LENH_ES_BODY, LENH_OFFLINE thay lệnh chạy hai probe
@@ -145,6 +163,7 @@ mkdir -p "$GOLDEN_DIR/responses"
 # chết còn python mồ côi chạy tiếp tới hết lượt, ghi đè golden (M1); cùng lý do
 # với scripts/rebuild-product-view.sh.
 exec python3 - "$NEST" "$GOLDEN_DIR" <<'PY'
+import base64
 import hashlib
 import http.client
 import ipaddress
@@ -362,6 +381,13 @@ GOLDEN_USER_EMAIL_MAC_DINH = 'user_049900@flashsale.com'
 # lọt (M0). Giữ cả hai: neo `^Bearer eyJ` bắt được token giả/cắt ngắn ở đúng
 # chỗ nó phải nằm, còn quét này bắt token thật ở mọi chỗ.
 MAU_JWT = re.compile(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}')
+# Golden sống auth (SP2 §10.2(a)). Cùng giá trị với TienToAuthSong, mauXFFAuth,
+# mauXSRFThat, ThanLapToiDa của test/golden/golden.go
+# (TestHangSearch_KhopCaptureGoldenSh so văn bản bốn dòng này).
+TIEN_TO_AUTH_SONG = 'auth-'
+MAU_XFF_AUTH = re.compile(r'^10\.120\.5\.([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4])$')
+MAU_XSRF_THAT = re.compile(r'(^|[^0-9a-f])[0-9a-f]{64}([^0-9a-f]|$)')
+THAN_LAP_TOI_DA = 1048576
 # Mục special tb-het (spec SP1 §13.A2; /search từ lát 1d.2). Cùng giá trị với
 # SpecialTbHet và mauPathTbHet của test/golden/tbhet.go
 # (TestHangSearch_KhopCaptureGoldenSh so văn bản hai dòng này). Nhóm 1 của biểu
@@ -449,6 +475,80 @@ def kiem_probe_authn(r):
             sys.exit(2)
 
 
+def la_auth_song(r):
+    """Golden sống của route auth: id bắt đầu bằng TIEN_TO_AUTH_SONG, không probe
+    (LaGoldenAuthSong của test/golden/golden.go)."""
+    return r['id'].startswith(TIEN_TO_AUTH_SONG) and not r.get('probe')
+
+
+def kiem_than(r):
+    """Luật của body, bodyB64, bodyLap — cùng luật với kiemThan của
+    test/golden/golden.go: nhiều nhất một trường; body là chuỗi; bodyB64 là
+    base64 chuẩn có đệm, đúng dạng chuẩn; bodyLap đúng hai khoá mau (chuỗi khác
+    rỗng), lan (số nguyên ≥ 1), mau lặp lan lần ≤ THAN_LAP_TOI_DA byte."""
+    co = [k for k in ('body', 'bodyB64', 'bodyLap') if r.get(k) not in (None, '')]
+    if len(co) > 1:
+        loi(f"{r['id']}: body, bodyB64, bodyLap loại trừ nhau: mục khai {', '.join(co)}")
+        sys.exit(2)
+    if r.get('body') not in (None, '') and not isinstance(r['body'], str):
+        loi(f"{r['id']}: body phải là chuỗi")
+        sys.exit(2)
+    b64 = r.get('bodyB64')
+    if b64 not in (None, ''):
+        try:
+            hop_le = isinstance(b64, str) and base64.b64encode(base64.b64decode(b64, validate=True)).decode('ascii') == b64
+        except ValueError:
+            hop_le = False
+        if not hop_le:
+            loi(f"{r['id']}: bodyB64 không phải base64 chuẩn (bảng chữ +/, có đệm =, đúng dạng chuẩn)")
+            sys.exit(2)
+    lap = r.get('bodyLap')
+    if lap is not None:
+        if not isinstance(lap, dict) or set(lap) != {'mau', 'lan'}:
+            loi(f"{r['id']}: bodyLap phải là map đúng hai khoá mau, lan")
+            sys.exit(2)
+        mau, lan = lap['mau'], lap['lan']
+        if not isinstance(mau, str) or not mau or not isinstance(lan, int) or isinstance(lan, bool) or lan < 1:
+            loi(f"{r['id']}: bodyLap cần mau khác rỗng và lan ≥ 1 (có mau {mau!r}, lan {lan!r})")
+            sys.exit(2)
+        if len(mau.encode('utf-8')) * lan > THAN_LAP_TOI_DA:
+            loi(f"{r['id']}: bodyLap: {len(mau.encode('utf-8'))} byte × {lan} lần vượt trần {THAN_LAP_TOI_DA} byte")
+            sys.exit(2)
+
+
+def than_byte(r):
+    """Thân gửi đi của mục (đã qua kiem_than): bytes, hoặc None khi không có thân
+    — body rỗng là không thân, như ThanByte của test/golden/golden.go."""
+    if r.get('bodyB64'):
+        return base64.b64decode(r['bodyB64'], validate=True)
+    if r.get('bodyLap') is not None:
+        return (r['bodyLap']['mau'] * r['bodyLap']['lan']).encode('utf-8')
+    if r.get('body'):
+        return r['body'].encode('utf-8')
+    return None
+
+
+def kiem_xff(ds):
+    """Luật X-Forwarded-For trên CẢ requests.yaml, trước khi lọc CHI_MUC — cùng
+    luật với kiemXFF của test/golden/golden.go: mục auth sống khai đúng một
+    X-Forwarded-For dạng MAU_XFF_AUTH; dải 10.120.5.0/24 chỉ của mục auth sống;
+    không hai mục nào cùng một giá trị."""
+    da_dung = {}
+    for r in ds:
+        xff = xff_cua(r)
+        if la_auth_song(r) and (len(xff) != 1 or not MAU_XFF_AUTH.match(xff[0])):
+            loi(f"{r['id']}: golden sống auth cần đúng một header X-Forwarded-For dạng 10.120.5.<n> (n 1–254), có {xff!r}")
+            sys.exit(2)
+        for v in xff:
+            if not la_auth_song(r) and v.startswith('10.120.5.'):
+                loi(f"{r['id']}: X-Forwarded-For {v!r} thuộc dải 10.120.5.0/24 của golden sống auth (id {TIEN_TO_AUTH_SONG}*)")
+                sys.exit(2)
+            if v in da_dung:
+                loi(f"{r['id']}: X-Forwarded-For {v!r} đã dùng ở mục {da_dung[v]!r} — mỗi mục một IP riêng")
+                sys.exit(2)
+            da_dung[v] = r['id']
+
+
 def xff_cua(r):
     """Các giá trị header X-Forwarded-For khai trong mục (tên không phân biệt
     hoa thường)."""
@@ -492,6 +592,15 @@ def kiem_muc(r):
     kiem_truong_search(r)
     if r.get('special') == TB_HET:
         kiem_tb_het(r)
+    kiem_than(r)
+    for k, v in (r.get('headers') or {}).items():
+        if k.lower() == 'cookie' and 'eyJ' in str(v):
+            loi(f"{r['id']}: header Cookie có dạng token thật (eyJ) — cookie của golden sống là cookie giả")
+            sys.exit(2)
+        if k.lower() in ('cookie', 'x-xsrf-token') and MAU_XSRF_THAT.search(str(v)):
+            loi(f"{r['id']}: header {k} có dãy 64 hex thường (dạng XSRF-TOKEN do server phát) — "
+                'dùng cặp CSRF giả cố định của requests.yaml')
+            sys.exit(2)
     hdr_authz = [v for k, v in (r.get('headers') or {}).items() if k.lower() == 'authorization']
     auth = r.get('auth')
     # `auth: ''` xử như KHÔNG khai — cùng luật kiemAuth của Go (Auth ∈ {"",
@@ -556,13 +665,16 @@ def header_auth(kieu, token):
 def http_request(method, path, body=None, headers=None):
     """Gọi HTTP thô bằng http.client (thư viện chuẩn) — không dùng curl.
     Trả về (status, raw_headers, body_text). raw_headers là LIST (không
-    phải dict) để giữ nguyên các header lặp (vd. nhiều Set-Cookie)."""
+    phải dict) để giữ nguyên các header lặp (vd. nhiều Set-Cookie). body là
+    chuỗi (gửi UTF-8) hay bytes (than_byte, gửi nguyên); có thân mà headers
+    không khai Content-Type (mọi hoa/thường) thì gửi application/json."""
     conn = http.client.HTTPConnection(HOST, PORT, timeout=15)
     hdrs = dict(headers or {})
     data = None
     if body is not None:
-        data = body.encode('utf-8')
-        hdrs.setdefault('Content-Type', 'application/json')
+        data = body if isinstance(body, bytes) else body.encode('utf-8')
+        if not any(k.lower() == 'content-type' for k in hdrs):
+            hdrs['Content-Type'] = 'application/json'
     try:
         conn.request(method, path, body=data, headers=hdrs)
         resp = conn.getresponse()
@@ -604,6 +716,14 @@ def write_record(req_id, request_meta, status, raw_headers, body_text, vcr=None,
     except json.JSONDecodeError:
         parsed_body = None
 
+    # Golden sống chỉ chụp ca không đổi trạng thái nghiệp vụ (spec SP2
+    # §10.2(a)): Set-Cookie là dấu của refresh, login hay logout THÀNH CÔNG.
+    # Mục probe (app offline) không qua chốt này.
+    if not nguon and 'set-cookie' in headers:
+        loi(f'{req_id}: response {status} có Set-Cookie — refresh/login/logout thành công đã đổi phiên; '
+            'golden sống chỉ chụp ca không đổi trạng thái — KHÔNG ghi'
+            + ('. Mục `auth` này đã huỷ phiên golden: logout cuối lượt sẽ báo lỗi' if request_meta.get('auth') else ''))
+        sys.exit(1)
     rec = {
         'request': request_meta,
         'status': status,
@@ -766,7 +886,7 @@ def goi_nest(r, headers):
     if r.get('auth'):
         gui['Authorization'] = header_auth(r['auth'], phien_golden['token'])
     status, raw_headers, body_text = http_request(
-        r.get('method', 'GET'), r['path'], r.get('body'), gui,
+        r.get('method', 'GET'), r['path'], than_byte(r), gui,
     )
     guard_against_rate_limit(r['id'], status, body_text)
     # Mục CÓ `auth` không bao giờ hợp lệ ở 401: chốt §11.6 miễn `auth` cho
@@ -1191,7 +1311,7 @@ def capture_tb_het(r):
         if lan >= int(tran):
             loi(f"{r['id']}: sau {lan} GET (= Limit) mà X-RateLimit-Remaining vẫn {con!r} — KHÔNG chụp")
             sys.exit(1)
-    status, raw_headers, body_text = http_request(r.get('method', 'GET'), r['path'], r.get('body'), headers)
+    status, raw_headers, body_text = http_request(r.get('method', 'GET'), r['path'], than_byte(r), headers)
     if status != 429:
         loi(f"{r['id']}: sau {lan} GET làm cạn {key}, request của mục nhận {status}, muốn 429 "
             '(bucket nạp lại kịp?) — KHÔNG ghi; chạy lại mục này')
@@ -1209,6 +1329,9 @@ SPECIAL_CASES = {
 # lại CẢ file khi một phụ thuộc dev đang tắt (vd Elasticsearch) sẽ ghi đè
 # golden cũ bằng response của môi trường thiếu — health-ready thành 503. Mục
 # etagFrom phải cùng nhóm với mục nguồn của nó.
+# X-Forwarded-For được kiểm trên CẢ file, trước khi lọc: trùng IP với một mục
+# ngoài lượt vẫn là hai mục chung một bucket RateLimit.
+kiem_xff(reqs)
 chi_muc = os.environ.get('CHI_MUC', '')
 if chi_muc:
     reqs = [r for r in reqs if r['id'].startswith(chi_muc)]

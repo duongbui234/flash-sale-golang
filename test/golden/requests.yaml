@@ -11,7 +11,18 @@
 #
 # Trường tuỳ chọn ngoài {id, method, path}:
 #   body:    JSON string gửi làm request body (đặt Content-Type: application/json).
+#   bodyB64: thân dạng byte, base64 chuẩn có đệm, cho thân không viết được
+#            bằng chuỗi YAML (gzip, BOM, UTF-8 hỏng) — SP2 lát 2a.
+#   bodyLap: {mau, lan} — thân = mau lặp lan lần (UTF-8), cho thân lớn (110 kB);
+#            trần 1 MiB. body, bodyB64, bodyLap loại trừ nhau; có thân mà
+#            headers không khai Content-Type (mọi hoa/thường) thì gửi
+#            application/json (golden.Request.ThanByte dựng cùng byte cho replay).
 #   headers: map header tĩnh gửi kèm (vd. Authorization giả để test 401).
+#            Cookie chứa "eyJ" bị từ chối (token thật không vào git); Cookie hay
+#            X-XSRF-TOKEN chứa dãy 64 hex thường (dạng XSRF-TOKEN do server
+#            phát) cũng vậy. X-Forwarded-For: không hai mục nào cùng một IP;
+#            dải 10.120.5.<n> chỉ của golden sống auth (id auth-*, SP2 lát 2a),
+#            và mỗi mục đó khai đúng một IP trong dải.
 #   special: đánh dấu request KHÔNG đơn giản — capture-golden.sh xử lý bằng
 #            một hàm riêng thay vì gọi HTTP 1 phát (xem SPECIAL_CASES trong
 #            script). Giá trị hiện có: "login-logout-reuse".

@@ -2,6 +2,7 @@
 package contract
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -132,9 +133,16 @@ func TestGolden_ReplaySangGo(t *testing.T) {
 func replay(t *testing.T, client *http.Client, goUp string, rec golden.Record) {
 	t.Helper()
 
+	// Thân như scripts/capture-golden.sh gửi: body, bodyB64 hay bodyLap
+	// (golden.Request.ThanByte); có thân thì Content-Type mặc định
+	// application/json, header của golden ghi đè.
+	than, err := rec.Request.ThanByte()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var body io.Reader
-	if rec.Request.Body != "" {
-		body = strings.NewReader(rec.Request.Body)
+	if than != nil {
+		body = bytes.NewReader(than)
 	}
 	method := rec.Request.Method
 	if method == "" {
@@ -144,7 +152,7 @@ func replay(t *testing.T, client *http.Client, goUp string, rec golden.Record) {
 	if err != nil {
 		t.Fatalf("dựng request: %v", err)
 	}
-	if rec.Request.Body != "" {
+	if than != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range rec.Request.Headers {

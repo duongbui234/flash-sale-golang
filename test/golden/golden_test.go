@@ -251,6 +251,10 @@ func TestDocYeuCauChup_AuthSaiBaoLoi(t *testing.T) {
 		{"kèm header authorization chữ thường", "  auth: golden-thua\n  headers:\n    authorization: 'x'\n", "không được tự khai header Authorization"},
 		{"token thật trong headers", "  headers:\n    Authorization: 'Bearer eyJ-dang-token-that'\n", "token thật"},
 		{"token thật, tên header chữ thường", "  headers:\n    authorization: 'Bearer eyJ-dang-token-that'\n", "token thật"},
+		{"Cookie có eyJ", "  headers:\n    Cookie: 'refreshToken=eyJ-dang-token'\n", "header Cookie có dạng token thật"},
+		{"cookie chữ thường có eyJ", "  headers:\n    cookie: 'a=1; refreshToken=xeyJ'\n", "header Cookie có dạng token thật"},
+		{"Cookie XSRF 64 hex", "  headers:\n    Cookie: 'XSRF-TOKEN=" + strings.Repeat("0a", 32) + "'\n", "dãy 64 hex thường"},
+		{"X-XSRF-TOKEN 64 hex", "  headers:\n    x-xsrf-token: '" + strings.Repeat("f", 64) + "'\n", "dãy 64 hex thường"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := "- id: muc-thu\n  method: GET\n  path: /api/v1/x\n" + tc.muc
@@ -266,6 +270,17 @@ func TestDocYeuCauChup_AuthSaiBaoLoi(t *testing.T) {
 	// Token rác cố ý (401) vẫn hợp lệ: không bắt đầu bằng "Bearer eyJ".
 	if _, err := docYeuCauChup([]byte("- id: a\n  method: GET\n  path: /x\n  headers:\n    Authorization: 'Bearer rac'\n")); err != nil {
 		t.Errorf("Bearer rac bị từ chối: %v", err)
+	}
+	// Vẫn hợp lệ: cookie giả; 63 hex; 65 hex (64 hex dính thêm hex); 64 hex HOA; chuỗi
+	// giả 64 ký tự kiểu cặp CSRF của requests.yaml ("gia-" + 60 số 0).
+	for _, v := range []string{
+		"refreshToken=abc.def.ghi", "XSRF-TOKEN=" + strings.Repeat("a", 63), "XSRF-TOKEN=" + strings.Repeat("a", 65),
+		"XSRF-TOKEN=" + strings.Repeat("A", 64), "XSRF-TOKEN=gia-" + strings.Repeat("0", 60),
+	} {
+		raw := "- id: a\n  method: POST\n  path: /x\n  headers:\n    Cookie: '" + v + "'\n    X-XSRF-TOKEN: '" + v + "'\n"
+		if _, err := docYeuCauChup([]byte(raw)); err != nil {
+			t.Errorf("Cookie %q bị từ chối: %v", v, err)
+		}
 	}
 }
 
