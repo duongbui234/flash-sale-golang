@@ -62,7 +62,7 @@ Review Focus của plan (hợp đồng §4; task sở hữu code tương ứng P
   - Áp bằng thay chuỗi chính xác (tool Edit, hoặc script thay theo byte), không gõ lại, không đổi thứ tự. Khối dài thì dùng script thay theo byte trích từ plan.
   - Khối "thay" không khớp đúng một lần nghĩa là plan và code đã lệch nhau. **Dừng lại và báo.**
   - Task 13 có thêm hai dạng: "Xoá `<file>`:" kèm lệnh `git rm -q` (Step 2), và khối sửa theo byte `# out: so-id-theo-byte` của `docs/intentional-diffs.md` (Step 5): chạy nguyên khối bằng bash ở gốc checkout, không áp bằng tool Edit.
-- **Thư mục làm việc.** Khối cổng + commit của Task 10–13 (tám khối) mở đầu bằng `cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp`: đó là worktree của nhánh thực nghiệm lúc soạn. Người thực thi **bỏ dòng `cd` đó** và chạy ở gốc checkout đang làm (`/home/ddevtk/code/flash-sale-golang`, nhánh `sp2a`); cd vào worktree kia thì commit rơi vào nhánh `sp2a-exp-lin`. "Gốc worktree" trong lời dẫn của khối quét bí mật và khối sinh cũng là gốc checkout đang làm.
+- **Thư mục làm việc.** Mọi khối lệnh chạy ở gốc checkout đang làm (`/home/ddevtk/code/flash-sale-golang`, nhánh `sp2a`). Lúc soạn, Task 9–13 chạy trên worktree `.claude/worktrees/sp2a-exp` (nhánh `sp2a-exp-lin`); dòng `cd` vào worktree đó đã được controller gỡ khỏi tám khối cổng + commit của Task 10–13 sau bước ghép (bộ kiểm byte chạy lại xanh). "Gốc worktree" trong lời dẫn của khối quét bí mật và khối sinh là gốc checkout đang làm.
 - **Bước đặc biệt** (nhãn ghi ở tiêu đề Step):
   - `(CẦN NESTJS :8100)`: Task 10 Step 5 (ba lượt chụp golden sống; lượt logout login `user_049900` một lần), Task 13 Step 3 (ma trận X ba lượt và `kiemphien` trên dev). Cả hai kiểm hai secret JWT trước khi gọi Nest.
   - `(CẦN NODE 24.15 + dist Nest, offline)`: Task 2 Step 1, 5; Task 3 Step 1; Task 4 Step 1; Task 5 Step 1; Task 7 Step 1; Task 11 Step 5 (và lệnh `--kiem` của Step 2); Task 12 Step 6 (và bước sinh oracle, test tích hợp của app offline ở Step 1, 2, 5).
@@ -26920,7 +26920,6 @@ Output thật:
 ````
 
 ```bash
-cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp
 go build ./... && make lint && make test && (set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF make test-int)
 git add cmd/api/golden_fixture_test.go scripts/capture-golden.sh test/contract/golden_replay_test.go test/golden/authsong_test.go test/golden/golden.go test/golden/golden_test.go test/golden/requests.yaml test/golden/vcr_test.go test/integration/capture_golden_than_test.go
 git commit -F - <<'EOF'
@@ -27789,7 +27788,6 @@ Output thật:
 ````
 
 ```bash
-cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp
 go build ./... && make lint && make test && (set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF make test-int)
 git add cmd/api/golden_auth_song_test.go test/golden/requests.yaml test/golden/responses/auth-*.json
 git commit -F - <<'EOF'
@@ -32275,7 +32273,6 @@ Output thật:
 ````
 
 ```bash
-cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp
 go build ./... && make lint && make test && (set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF make test-int)
 git add .github/workflows/ci.yml Makefile scripts/capture-golden.sh scripts/probe/p-auth-offline.mjs test/contract/golden_replay_test.go test/golden/authoffline.go test/golden/authoffline_test.go test/golden/golden.go test/golden/requests.yaml test/golden/vcr_test.go test/integration/capture_golden_auth_off_test.go test/shadow/authdiff/chuanhoa.go test/shadow/authdiff/chuanhoa_integration_test.go test/shadow/authdiff/chuanhoa_test.go test/testdb/seed/auth-seed.sql
 git commit -F - <<'EOF'
@@ -34103,7 +34100,6 @@ Output thật:
 ````
 
 ```bash
-cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp
 go build ./... && make lint && make test && (set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF make test-int)
 git add cmd/api/golden_auth_test.go test/golden/requests.yaml test/golden/responses/auth-off-*.json test/integration/probe_auth_offline_test.go
 git commit -F - <<'EOF'
@@ -35771,7 +35767,6 @@ Output thật:
 ````
 
 ```bash
-cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp
 go build ./... && make lint && make test && (set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF make test-int)
 git add internal/iam/auth/dua_test.go internal/iam/auth/testdata/dua-nb031.jsonl scripts/probe/p-auth-offline.mjs test/integration/probe_auth_offline_test.go
 git commit -F - <<'EOF'
@@ -38545,7 +38540,6 @@ Output thật:
 ````
 
 ```bash
-cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp
 go build ./... && make lint && make test && (set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF make test-int)
 git add cmd/api/authdiff_test.go scripts/probe/p-auth-offline.mjs test/integration/probe_auth_offline_test.go test/shadow/authdiff/app.go test/shadow/authdiff/ben.go test/shadow/authdiff/ben_test.go test/shadow/authdiff/kichban.go test/shadow/authdiff/kichban_test.go
 git commit -F - <<'EOF'
@@ -41360,7 +41354,6 @@ Output thật:
 ````
 
 ```bash
-cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp
 go build ./... && make lint && make test && (set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF make test-int)
 git add .env.example .github/workflows/ci.yml Makefile cmd/api/auth_xuyen_backend_test.go internal/iam/auth/dua_nb035_test.go scripts/capture-golden.sh test/golden/requests.yaml test/integration/capture_golden_test.go test/shadow/kiemphien/main.go test/shadow/kiemphien/main_test.go
 git commit -F - <<'EOF'
@@ -41749,7 +41742,6 @@ Output thật:
 ````
 
 ```bash
-cd /home/ddevtk/code/flash-sale-golang/.claude/worktrees/sp2a-exp
 go build ./... && make lint && make test && (set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF make test-int)
 git add docs/adr/001-thu-tu-middleware-chain.md docs/cutover-log.md docs/intentional-diffs.md docs/nest-bugs.md docs/superpowers/specs/2026-09-12-flash-sale-go-migration-design.md
 git commit -F - <<'EOF'
