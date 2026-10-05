@@ -24,6 +24,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
@@ -125,6 +126,13 @@ func buildRouter(d routerDeps) http.Handler {
 // về URL thô và cardinality metric nổ. Đã verify với source chi ở task
 // observability.
 //
+// jsbody.Middleware (spec SP2 §5.1 bước 4, §5.3, A16) đứng ngay sau obs và
+// TRƯỚC DecodeSegments: body-parser của Express chạy trước lớp forRoutes('*')
+// của Nest, cho mọi method khác GET/HEAD (GET giữ ID-020), kể cả khi không
+// route nào khớp. Thân JSON hỏng ⇒ 400 thông điệp V8, lỗi khác ⇒ 500, đều
+// không X-Correlation-ID, trước mọi guard (không ZADD rate_limit). Handler
+// đọc thân bằng jsbody.From(ctx). TestRouter_JSBody_* khoá điều này.
+//
 // middleware.DecodeSegments, middleware.RoutePath và chimw.GetHead (spec SP1
 // §7.5, §11.4) đứng SAU obs. Middleware cấp mux chạy TRƯỚC bước so route,
 // nên cả ba đều có tác dụng:
@@ -149,7 +157,7 @@ func buildRouter(d routerDeps) http.Handler {
 //     thành 404) — sửa lỗi SP0 "HEAD /health/* trả 404".
 func buildMux(d routerDeps) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(d.Obs.Middleware(), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)
+	r.Use(d.Obs.Middleware(), jsbody.Middleware(), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)
 
 	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
 	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là
