@@ -33,6 +33,23 @@ func WriteCreated(w http.ResponseWriter, data any, msg string) {
 	writeJSON(w, http.StatusCreated, envelope{Success: true, Data: data, Msg: msg})
 }
 
+// envelopeKhongData là ResponseDto.success(undefined, msg) sau JSON.stringify:
+// key data mang undefined bị bỏ, còn success rồi msg.
+type envelopeKhongData struct {
+	Success bool   `json:"success"`
+	Msg     string `json:"msg"`
+}
+
+// WriteCreatedKhongData ghi 201 {"success":true,"msg":<msg>} cho handler Nest
+// trả undefined (logout, auth.controller.ts:116; KS2 M1 §2.1, spec SP2 A9).
+// Thân không có key data. msg rỗng ⇒ DefaultOKMessage như WriteCreated.
+func WriteCreatedKhongData(w http.ResponseWriter, msg string) {
+	if msg == "" {
+		msg = DefaultOKMessage
+	}
+	writeJSON(w, http.StatusCreated, envelopeKhongData{Success: true, Msg: msg})
+}
+
 func WriteErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, envelope{Success: false, Data: nil, Msg: msg})
 }

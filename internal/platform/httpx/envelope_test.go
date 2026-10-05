@@ -205,3 +205,30 @@ func TestStatusFor_Unauthorized(t *testing.T) {
 		t.Errorf("ErrUnauthorized.Error() = %q", ErrUnauthorized.Error())
 	}
 }
+
+// Logout trả undefined: TransformInterceptor dựng ResponseDto.success(undefined,
+// msg) và JSON.stringify bỏ key data. Handler không có @ResponseMessage ⇒ msg
+// mặc định, tương ứng WriteCreatedKhongData(w, "").
+func TestWriteCreatedKhongData_KhopNest(t *testing.T) {
+	type caThan struct {
+		Loai string `json:"loai"`
+		ID   string `json:"id"`
+		Msg  string `json:"msg"`
+		Than string `json:"than"`
+	}
+	for _, raw := range docCorpusCookie(t)["than"] {
+		ca := giaiChat[caThan](t, raw)
+		msg := ca.Msg
+		if ca.ID == "khong-response-message" {
+			msg = ""
+		}
+		w := httptest.NewRecorder()
+		WriteCreatedKhongData(w, msg)
+		if w.Code != http.StatusCreated || w.Body.String() != ca.Than {
+			t.Errorf("%s: %d %s\nmuốn 201 %s", ca.ID, w.Code, w.Body.String(), ca.Than)
+		}
+		if ct := w.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+			t.Errorf("%s: Content-Type = %q", ca.ID, ct)
+		}
+	}
+}
