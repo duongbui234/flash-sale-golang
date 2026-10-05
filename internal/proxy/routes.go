@@ -132,6 +132,9 @@ func (t *Table) Reload(path string) error {
 // Đọc strict (KnownFields): key gõ sai như "volatil:" là lỗi, không bị bỏ
 // qua trong im lặng — một spec so sánh bị bỏ qua sẽ đổi kết quả phiên shadow
 // mà không ai hay. File rỗng là bảng rỗng, như yaml.Unmarshal trước đây.
+//
+// Rule mode shadow chỉ nhận method GET (spec SP2 A46): LoadRoutes và Reload
+// (SIGHUP) đều từ chối, Reload lỗi thì giữ bảng cũ.
 func parseRules(raw []byte) ([]rule, error) {
 	var rules []rule
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
@@ -185,6 +188,16 @@ func parseRules(raw []byte) ([]rule, error) {
 		r.method = parts[0]
 		r.path = parts[1]
 		r.segs = strings.Split(strings.Trim(parts[1], "/"), "/")
+		// A46 (spec SP2 §11.4; KS2 M5 §1.1): serveShadow chỉ mirror GET/HEAD
+		// (chốt cứng của proxy.go, giữ nguyên), nên rule shadow cho method
+		// khác vô ích và gây hiểu nhầm — Nest vẫn phục vụ, mỗi request một
+		// dòng warn, differ không có dòng nào để đo. Route ghi đi thẳng nest →
+		// go. HEAD cũng bị từ chối: HEAD đã theo rule GET (methodKhop). Kiểm
+		// TRƯỚC luật cú pháp method, để "* /x" hay "get /x" ở mode shadow
+		// cũng nhận đúng lỗi này.
+		if r.Mode == ModeShadow && r.method != http.MethodGet {
+			return nil, fmt.Errorf("rule %d (%s): mode shadow chỉ nhận method GET (spec SP2 A46)", i+1, r.Match)
+		}
 		// Mẫu không bao giờ khớp request nào là rule CHẾT IM LẶNG: request
 		// có method viết hoa (net/http), path bắt đầu bằng "/" và không có
 		// segment rỗng (tachPath, P7). Nguy hiểm nhất ở rule nest ngoại lệ

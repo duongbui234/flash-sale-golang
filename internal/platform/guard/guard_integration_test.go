@@ -107,8 +107,8 @@ func dangNhapGia(t *testing.T, rdb *goredis.Client, cfg *config.Config, sub stri
 
 func setThat(rdb *goredis.Client, cfg *config.Config) Set {
 	return Set{
-		Verifier: authn.NewVerifier(cfg, rdb),
-		Limiter:  ratelimit.New(rdb, 100, 60*time.Second, slog.New(slog.NewTextHandler(io.Discard, nil))),
+		Verifier: authn.NewVerifier(cfg, rdb, nil),
+		Limiter:  ratelimit.New(rdb, 100, 60*time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)), nil),
 	}
 }
 
@@ -192,12 +192,12 @@ func TestPublicTB_RedisThat_RateLimitRoiTokenBucket(t *testing.T) {
 	name := "__go-guard-tb-" + hau
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s := Set{
-		Verifier: authn.NewVerifier(cfg, rdb),
-		Limiter:  ratelimit.New(rdb, 2, 60*time.Second, lg),
+		Verifier: authn.NewVerifier(cfg, rdb, nil),
+		Limiter:  ratelimit.New(rdb, 2, 60*time.Second, lg, nil),
 		TB: ratelimit.NewTokenBucket(rdb, ratelimit.TokenBucketConfig{
 			FailOpen: true,
 			Buckets:  map[string]ratelimit.Bucket{name: {Anon: ratelimit.HanMuc{Capacity: 30, Rate: 0.5}}},
-		}, lg),
+		}, lg, nil),
 	}
 	path := "/api/v1/__go-guard-test-" + hau
 	keyTB := appredis.Keys.TokenBucket(name, "203.0.113.90")

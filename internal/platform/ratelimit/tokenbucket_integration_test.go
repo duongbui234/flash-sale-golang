@@ -33,8 +33,7 @@ func tbThat(t *testing.T, rdb *goredis.Client, now time.Time) (*TokenBucket, str
 	name := "__go-tb-test-" + hauTo(t)
 	tb := NewTokenBucket(rdb, TokenBucketConfig{FailOpen: true, Buckets: map[string]Bucket{
 		name: {Anon: HanMuc{Capacity: 30, Rate: 0.5}, Auth: &HanMuc{Capacity: 120, Rate: 2}},
-	}}, loggerBo())
-	tb.now = func() time.Time { return now }
+	}}, loggerBo(), func() time.Time { return now })
 	return tb, name
 }
 
@@ -196,7 +195,7 @@ func TestTokenBucket_RedisThat_SubjectVaTier(t *testing.T) {
 		keyIP := appredis.Keys.TokenBucket(name, "203.0.113.78")
 		donKey(t, rdb, keyUser, keyIP)
 		token := dangNhapGia(t, rdb, cfg, userID)
-		h := authn.NewVerifier(cfg, rdb).Middleware()(tb.Middleware(name)(
+		h := authn.NewVerifier(cfg, rdb, nil).Middleware()(tb.Middleware(name)(
 			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })))
 		req := yeuCau("/api/v1/search/popular", "10.0.0.1:1")
 		req.Header.Set("X-Forwarded-For", "203.0.113.78")

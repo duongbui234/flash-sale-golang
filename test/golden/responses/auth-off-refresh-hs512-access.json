@@ -1,0 +1,100 @@
+{
+  "audit": [],
+  "body": {
+    "data": null,
+    "msg": "Refresh token không hợp lệ",
+    "success": false
+  },
+  "bodyRaw": null,
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": [
+        [
+          "1791170430250-xqhih3",
+          1791170430250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.6:/api/v1/auth/refresh",
+      "kieu": "zset",
+      "ttlMs": 60991
+    }
+  ],
+  "redisTruoc": [],
+  "request": {
+    "dongHo": 1791170430250,
+    "headers": {
+      "X-Correlation-ID": "golden-off-06-refresh-hs512-access",
+      "X-Forwarded-For": "10.121.0.6"
+    },
+    "id": "auth-off-refresh-hs512-access",
+    "method": "POST",
+    "note": "Cookie ký đúng JWT_REFRESH_SECRET bằng HS512, tokenType \"access\" ⇒ 401 \"Refresh token không hợp lệ\" (A40); chỉ lệnh của RateLimit, không chạm key phiên.\n",
+    "path": "/api/v1/auth/refresh",
+    "probe": "auth-offline",
+    "token": {
+      "alg": "HS512",
+      "exp": 1791775230,
+      "iat": 1791170430,
+      "ky": "refresh",
+      "loai": "refresh",
+      "noi": "cookie",
+      "sha256": "c310d77a76b5272bbb06cc8b366923dfee69acb9509673a8277371835ceadcf9",
+      "sid": "5b2c51d0-0000-4000-8000-000000000600",
+      "sub": "5b2c0000-0000-7000-8000-000000049946",
+      "tokenType": "access"
+    }
+  },
+  "setCookie": [],
+  "status": 401,
+  "thanSha256": "28094a973c1d2b00698ca30a7b02dd69687de697b2ec0121950cb792518e7e7e",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.6:/api/v1/auth/refresh",
+      "0",
+      "1791170370250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.6:/api/v1/auth/refresh"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.6:/api/v1/auth/refresh",
+      "1791170430250",
+      "1791170430250-xqhih3"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.6:/api/v1/auth/refresh",
+      "61"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

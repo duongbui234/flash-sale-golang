@@ -1,0 +1,140 @@
+{
+  "audit": [
+    {
+      "action": "user.refresh_token.reuse_detected",
+      "correlationId": "golden-off-07-refresh-thieu-sid",
+      "createdAt": "2026-10-05T03:20:30.250Z",
+      "entityId": "5b2c0000-0000-7000-8000-000000049947",
+      "entityType": "User",
+      "ipAddress": "10.121.0.7",
+      "newValue": {
+        "reason": "missing_session"
+      },
+      "userAgent": "unknown",
+      "userId": "5b2c0000-0000-7000-8000-000000049947"
+    }
+  ],
+  "body": {
+    "data": null,
+    "msg": "Phiên đăng nhập đã bị thu hồi",
+    "success": false
+  },
+  "bodyRaw": null,
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": "1",
+      "key": "blocklist:sid:undefined",
+      "kieu": "string",
+      "ttlMs": 899962
+    },
+    {
+      "giaTri": [
+        [
+          "1791170430250-4803ib",
+          1791170430250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.7:/api/v1/auth/refresh",
+      "kieu": "zset",
+      "ttlMs": 60957
+    }
+  ],
+  "redisTruoc": [],
+  "request": {
+    "dongHo": 1791170430250,
+    "headers": {
+      "X-Correlation-ID": "golden-off-07-refresh-thieu-sid",
+      "X-Forwarded-For": "10.121.0.7"
+    },
+    "id": "auth-off-refresh-thieu-sid",
+    "method": "POST",
+    "note": "Refresh token ký đúng mà không có claim sid: Nest ghép \"undefined\" — GET session:undefined, thu hồi sid undefined (blocklist:sid:undefined, audit) ⇒ 401 \"Phiên đăng nhập đã bị thu hồi\". Go trả cùng 401 mà không chạm Redis, không audit (ID-028, lechCoChuYAuth).\n",
+    "path": "/api/v1/auth/refresh",
+    "probe": "auth-offline",
+    "token": {
+      "alg": "HS256",
+      "exp": 1791775230,
+      "iat": 1791170430,
+      "ky": "refresh",
+      "loai": "refresh",
+      "noi": "cookie",
+      "sha256": "3d2e87557879bd4ace6d1baf9c8f29b113f629bf84f352f4359e0b636f64e5a8",
+      "sub": "5b2c0000-0000-7000-8000-000000049947",
+      "tokenType": "refresh"
+    }
+  },
+  "setCookie": [],
+  "status": 401,
+  "thanSha256": "fa5b18280313ccb909d92d16075b429cda4df502f68808f5d068fd1cd2f917e8",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.7:/api/v1/auth/refresh",
+      "0",
+      "1791170370250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.7:/api/v1/auth/refresh"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.7:/api/v1/auth/refresh",
+      "1791170430250",
+      "1791170430250-4803ib"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.7:/api/v1/auth/refresh",
+      "61"
+    ],
+    [
+      "GET",
+      "session:undefined"
+    ],
+    [
+      "DEL",
+      "session:undefined",
+      "refresh_token:undefined"
+    ],
+    [
+      "ZREM",
+      "user_sessions:5b2c0000-0000-7000-8000-000000049947",
+      ""
+    ],
+    [
+      "SET",
+      "blocklist:sid:undefined",
+      "1",
+      "EX",
+      "900"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

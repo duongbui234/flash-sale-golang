@@ -71,7 +71,7 @@ L2 làm khung, ghép thêm các ý tốt từ phương án khác:
 4. **Mount route bằng đường dẫn đầy đủ.** Không bao giờ `r.Route("<tiền tố>")` trên tiền tố mà module khác cũng dùng. Đã tái hiện: hai module cùng `r.Route("/shops")` làm chi v5 panic `attempting to Mount() a handler on an existing path, '/shops'`. Tiền tố `/products` được product, review và product-image dùng chung; `/shops` được shop và voucher dùng chung.
 5. **`cmd/api/router_test.go`:** `chi.Walk` phải thấy mọi rule `shadow`/`go` trong `routes.yaml`, và mọi route không nằm trong danh sách public phải trả 401 khi thiếu token.
 6. **`internal/events/` là package lá**, gồm exchange, routing key và payload, mỗi context phát sự kiện có một file. Chỉ tạo khi có producer đầu tiên.
-7. **Allowlist cạnh phụ thuộc ở mức module**, áp cả cho cạnh bên trong một context.
+7. **Allowlist cạnh phụ thuộc ở mức module**, áp cả cho cạnh bên trong một context. Cạnh đã khai (`allowlistADR004` trong `test/arch/policy_test.go`, mỗi cạnh kèm lý do): `catalog/product → catalog/productview` (SP1 lát 1b.2, S23: route detail đọc `catalog.product_view` qua `productview.Reader`); `iam/auth → iam/rbac` (SP2 lát 2a, spec SP2 §3.2, A30: refresh, rồi login và register ở 2b, trả `permissions` như `AuthService` gọi `AuthzService.getPermissionsForRole`; `iam/auth` giữ `rbac.Module` qua interface nhỏ ở phía dùng). Cả hai một chiều.
 8. **`db/ownership.yaml`:** chủ của từng bảng ở mức module, ngoại lệ ghi tới mức cột, `readers` cho đọc chéo. Test đỏ khi có bảng không chủ.
 9. **Luật mức file:** `handler*.go` không import `*db` hay pgx; squirrel và SQL dựng bằng `fmt.Sprintf` chỉ được có trong `store_dynamic.go` (§7.6). Code SP0 duy nhất từng vi phạm luật này — internal/health/handler.go — đã được tách (Deps sang module.go, indicator sang checks.go), nên danh sách ngoại lệ của test/arch bắt đầu RỖNG.
 10. **Cổng drift dùng `git status --porcelain`**, vì `git diff` bỏ qua file sinh mới chưa được track. Chạy lại bằng chứng "migration giả thì gate phải đỏ" trên đường dẫn mới.
@@ -94,8 +94,10 @@ flash-sale-golang/
 │   ├── platform/                  TẦNG 0: không import context nào, không có route HTTP
 │   │   ├── authn/ clock/ config/ es/ httpx/ lifecycle/ log/ middleware/ mq/ obs/ pg/ redis/   (SP0)
 │   │   ├── platformdb/            ← db/gen (sqlc, package platformdb)
-│   │   └── ratelimit/ pagination/ storage/ audit/ inbox/ … (tạo khi cần, SP1+)
-│   ├── iam/{internal/iamdb, auth, rbac, sellerapp}                                   SP2–SP3
+│   │   ├── mirror/ ratelimit/ guard/ jsjson/ jsquery/ breaker/ pagination/                (SP1)
+│   │   ├── jsbody/ audit/         (SP2 lát 2a: body-parser JSON; ghi platform.audit_logs)
+│   │   └── authz/ (SP2 lát 2c) storage/ inbox/ … (tạo khi cần)
+│   ├── iam/{internal/iamdb, auth, rbac, sellerapp}       auth, rbac: SP2 lát 2a; sellerapp: SP3
 │   ├── catalog/                   schema catalog
 │   │   ├── internal/catalogdb/    sqlc riêng vùng
 │   │   ├── category/ ★ shop/ ★ product/ ★ productview/ ★ review/ ★

@@ -269,3 +269,16 @@ ngoài cùng):
   rate-limit qua RateLimitGuard/TokenBucketGuard; nếu Task 8 muốn chặn
   brute-force ở tầng thấp hơn JWT, cần một cơ chế riêng (không nằm trong
   phạm vi 5 guard này).
+- **Guard cục bộ (`@UseGuards` cấp class hay method) chạy SAU cả 5 guard
+  toàn cục** (bằng chứng KS2 AZ-C1, spec SP2 §1.1, A35): `POST /auth/logout`
+  và `POST /auth/:userId/anonymize` khai `@UseGuards(JwtAuthGuard)` nên
+  JwtAuthGuard chạy **hai lượt** — JwtAuth → RateLimit → CSRF → JwtAuth
+  (→ Policies ở anonymize). Vết lệnh Redis có 2× `GET session` và 2×
+  `GET blocklist`, và lượt hai có thể từ chối sau khi RateLimit đã `ZADD`
+  (phiên bị xoá giữa hai lượt). Lỗi CSRF luôn thắng lỗi quyền. Go: guard
+  cục bộ là `guard.Buoc` chạy sau CSRF trong `guard.Set.ProtectedCSRF`;
+  logout dùng `ProtectedCSRF(guard.JWTLai())` (lát 2a), 2c thêm
+  `guard.Perm(p)`. Test khoá: `TestProtectedCSRF_JWTLai_HaiLuotVerifier`,
+  `TestProtectedCSRF_BuocCucBoSauCSRF`, `TestProtectedCSRF_ThuTuJWTRateLimitCSRF`
+  (`internal/platform/guard`); `TestAuthLogout_RouterThat_PhienBiXoaGiuaHaiLuot`
+  (`cmd/api`).

@@ -4,25 +4,36 @@ package authn
 import (
 	"context"
 	"net/http"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
 
-// Verifier thay JwtAuthGuard + CsrfGuard của NestJS phía Go. Nó chỉ VERIFY —
-// việc PHÁT HÀNH token (/auth/login, /auth/refresh, /auth/logout) ở lại
-// NestJS cho tới khi module auth thật sự được port (xem task-18-brief.md).
+// Verifier thay JwtAuthGuard + CsrfGuard của NestJS phía Go: verify access
+// token và phiên (Middleware), kiểm cặp CSRF (CSRF, csrf.go). Phần PHÁT HÀNH
+// nằm ở chỗ khác của package — ký JWT, đọc refresh token (token.go), phiên
+// Redis (BoPhien, phien.go), phát và xoá cookie XSRF-TOKEN (csrf.go) — và
+// route POST /auth/refresh, /auth/logout nối chúng ở internal/iam/auth (SP2
+// lát 2a; login, register ở 2b).
 type Verifier struct {
 	secret string
 	rdb    *goredis.Client
+	now    func() time.Time // đồng hồ so exp/nbf; nil (Verifier dựng tay trong test) ⇒ clock.NowUTC
 }
 
 // NewVerifier dựng Verifier dùng CÙNG JWT_SECRET và CÙNG Redis client (cùng
-// DB index) với phần còn lại của service — xem redis.New.
-func NewVerifier(cfg *config.Config, rdb *goredis.Client) *Verifier {
-	return &Verifier{secret: cfg.JWTSecret, rdb: rdb}
+// DB index) với phần còn lại của service — xem redis.New. now là đồng hồ tiêm
+// (routerDeps.Now, spec SP2 A34): parser dùng jwt.WithTimeFunc(now); nil ⇒
+// clock.NowUTC.
+func NewVerifier(cfg *config.Config, rdb *goredis.Client, now func() time.Time) *Verifier {
+	if now == nil {
+		now = clock.NowUTC
+	}
+	return &Verifier{secret: cfg.JWTSecret, rdb: rdb, now: now}
 }
 
 // Middleware thay JwtAuthGuard.
@@ -98,32 +109,6 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, user)))
-		})
-	}
-}
-
-// CSRF thay CsrfGuard: double-submit cookie XSRF-TOKEN phải khớp header
-// X-XSRF-TOKEN, constant-time, chỉ áp dụng cho method không an toàn. Vị trí
-// của middleware này trong chain (SAU JwtAuth) do ADR-001 quyết định — xem
-// docs/adr/001-thu-tu-middleware-chain.md, KHÔNG đổi vị trí ở đây mà không
-// cập nhật ADR đó (đảo thứ tự đổi 401 thành 403 khi thiếu cả JWT lẫn CSRF).
-func (v *Verifier) CSRF() func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !csrfRequired(r.Method) {
-				next.ServeHTTP(w, r)
-				return
-			}
-			c, err := r.Cookie(CSRFCookieName)
-			if err != nil || !csrfMatch(c.Value, r.Header.Get(CSRFHeaderName)) {
-				// R-34: khớp nguyên văn csrf.guard.ts:29. Khác với các message 401 ở
-				// Middleware() (nuốt im lặng bởi interceptors.ts), message 403 này
-				// LÀ user-visible — 6 call site FE render e.response?.data?.msg qua
-				// toast.error cho mọi lỗi không phải 401.
-				httpx.WriteErr(w, http.StatusForbidden, "CSRF token invalid or missing")
-				return
-			}
-			next.ServeHTTP(w, r)
 		})
 	}
 }

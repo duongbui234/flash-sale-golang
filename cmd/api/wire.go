@@ -24,6 +24,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
@@ -52,9 +53,19 @@ type routerDeps struct {
 	Readiness *lifecycle.Readiness
 
 	// ChoPha2 nhận việc mà một module cần chờ ở pha 2 (drain) của lifecycle
-	// khi shutdown: hiện là bộ ghi search_log (spec SP1 §13.B), wire_search.go
-	// đăng ký. run() truyền choSauHTTP; nil (router_test) ⇒ không đăng ký.
+	// khi shutdown: bộ ghi search_log (spec SP1 §13.B, wire_search.go,
+	// "drain-search-log") và bộ ghi audit (spec SP2 A36, wire_iam.go,
+	// "drain-audit"), theo thứ tự mount. run() truyền choSauHTTP; nil
+	// (router_test) ⇒ không đăng ký.
 	ChoPha2 func(ten string, cho func(context.Context) error)
+
+	// Đồng hồ và bộ sinh tiêm được (spec SP2 A34): golden offline, authdiff và
+	// test vết lệnh đặt giá trị cố định. nil ⇒ mặc định, do CONSTRUCTOR nhận
+	// nil tự đặt (wire.go không chuẩn hoá); main.go để nil. Không biến env nào
+	// bật đồng hồ giả trong binary.
+	Now       func() time.Time // nil ⇒ clock.NowUTC
+	SinhSID   func() string    // nil ⇒ authn.SIDNgauNhien
+	SinhHex32 func() string    // nil ⇒ authn.Hex32NgauNhien
 }
 
 // choSauHTTP trả hàm đăng ký một việc chờ ở pha 2 của sd, chạy SAU khi
@@ -77,16 +88,18 @@ func choSauHTTP(sd *lifecycle.Shutdown, drain *lifecycle.DrainTracker) func(stri
 // Verifier, Limiter và TokenBucket dùng CÙNG Redis client (cùng DB index với
 // NestJS) và config của routerDeps. Module domain nhận guard.Set qua
 // wire_<ctx>.go và bọc MỖI route trong Mount bằng đúng một trong
-// Public()/PublicTB(tên)/Protected().
+// Public()/PublicTB(tên)/PublicRL(max, window)/Protected()/ProtectedCSRF(bước…)
+// (spec SP2 §5.4, §5.5: route ghi của iam/auth dùng hai bộ sau).
 //
 // Dựng không dial gì: d.Redis nil (router_test) thì Limiter và TokenBucket
-// cho qua.
+// cho qua. Cả ba đọc đồng hồ d.Now (nil ⇒ clock.NowUTC, mỗi constructor tự
+// đặt).
 func guards(d routerDeps) guard.Set {
 	return guard.Set{
-		Verifier: authn.NewVerifier(d.Cfg, d.Redis),
+		Verifier: authn.NewVerifier(d.Cfg, d.Redis, d.Now),
 		Limiter: ratelimit.New(d.Redis, d.Cfg.RateLimitMax,
-			time.Duration(d.Cfg.RateLimitWindowMS)*time.Millisecond, d.Logger),
-		TB: ratelimit.NewTokenBucket(d.Redis, ratelimit.CauHinhTokenBucket(d.Cfg), d.Logger),
+			time.Duration(d.Cfg.RateLimitWindowMS)*time.Millisecond, d.Logger, d.Now),
+		TB: ratelimit.NewTokenBucket(d.Redis, ratelimit.CauHinhTokenBucket(d.Cfg), d.Logger, d.Now),
 	}
 }
 
@@ -116,6 +129,13 @@ func buildRouter(d routerDeps) http.Handler {
 // về URL thô và cardinality metric nổ. Đã verify với source chi ở task
 // observability.
 //
+// jsbody.Middleware (spec SP2 §5.1 bước 4, §5.3, A16) đứng ngay sau obs và
+// TRƯỚC DecodeSegments: body-parser của Express chạy trước lớp forRoutes('*')
+// của Nest, cho mọi method khác GET/HEAD (GET giữ ID-020), kể cả khi không
+// route nào khớp. Thân JSON hỏng ⇒ 400 thông điệp V8, lỗi khác ⇒ 500, đều
+// không X-Correlation-ID, trước mọi guard (không ZADD rate_limit). Handler
+// đọc thân bằng jsbody.From(ctx). TestRouter_JSBody_* khoá điều này.
+//
 // middleware.DecodeSegments, middleware.RoutePath và chimw.GetHead (spec SP1
 // §7.5, §11.4) đứng SAU obs. Middleware cấp mux chạy TRƯỚC bước so route,
 // nên cả ba đều có tác dụng:
@@ -140,7 +160,7 @@ func buildRouter(d routerDeps) http.Handler {
 //     thành 404) — sửa lỗi SP0 "HEAD /health/* trả 404".
 func buildMux(d routerDeps) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(d.Obs.Middleware(), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)
+	r.Use(d.Obs.Middleware(), jsbody.Middleware(d.Logger), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)
 
 	// Route không khớp / sai method PHẢI đi qua envelope chuẩn (spec §5.1:
 	// HttpExceptionFilter có @Catch() rỗng ⇒ MỌI response lỗi là
@@ -182,6 +202,7 @@ func buildMux(d routerDeps) *chi.Mux {
 		// Module domain: mỗi context một wire_<ctx>.go, nhận chung bộ guard.
 		mountCatalog(r, d, g)
 		mountSearch(r, d, g)
+		mountIAM(r, d, g)
 	})
 	return r
 }

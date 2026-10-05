@@ -43,7 +43,7 @@ func TestAuthnMiddleware_LoiRedisThuc_Tra500KhongPhai401(t *testing.T) {
 		t.Fatal("tiền đề sai: GET trên key kiểu list phải lỗi, nhưng không lỗi")
 	}
 
-	v := authn.NewVerifier(cfg, rdb)
+	v := authn.NewVerifier(cfg, rdb, nil)
 	token := mintAccessToken(t, cfg.JWTSecret, "u-test", sid)
 
 	okCalled := false

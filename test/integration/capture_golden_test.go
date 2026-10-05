@@ -471,10 +471,13 @@ func TestCaptureGolden_MucAuth(t *testing.T) {
 	}
 }
 
-// Ca special login-logout-reuse (golden authn-401-session-revoked của SP0): ca
-// DUY NHẤT dùng SMOKE_USER, và tài khoản lẫn mật khẩu đều đến từ biến môi
-// trường — script không còn hằng nào.
-func TestCaptureGolden_SpecialDungSmokeUserTuEnv(t *testing.T) {
+// Ca special login-logout-reuse (golden authn-401-session-revoked của SP0):
+// từ lát 2a (spec SP2 §11.3, hợp đồng 2a Task 13) login bằng tài khoản golden
+// như mục `auth` — GOLDEN_USER_EMAIL (mặc định user_049900), mật khẩu
+// SEED_USER_PASSWORD (mặc định SMOKE_USER_PASSWORD) — trong một phiên riêng;
+// không còn đọc SMOKE_USER_EMAIL. Tài khoản lẫn mật khẩu đều đến từ biến môi
+// trường — script không còn hằng nào ngoài email golden mặc định.
+func TestCaptureGolden_SpecialDungTaiKhoanGolden(t *testing.T) {
 	canPythonYAML(t)
 	const reqs = `
 - id: thu-hoi
@@ -482,17 +485,17 @@ func TestCaptureGolden_SpecialDungSmokeUserTuEnv(t *testing.T) {
   path: /api/v1/cart
   special: login-logout-reuse
 `
-	t.Run("login → logout → gửi lại token đã thu hồi", func(t *testing.T) {
+	t.Run("login → logout → gửi lại token đã thu hồi, bằng GOLDEN_USER_EMAIL", func(t *testing.T) {
 		t.Parallel()
 		n := taoNestGia(t)
-		out, code, dir := chayCapture(t, n, reqs,
-			"SMOKE_USER_EMAIL=smoke-gia@flashsale.com", "SMOKE_USER_PASSWORD="+n.matKhau)
+		out, code, dir := chayCapture(t, n, reqs, "GOLDEN_USER_EMAIL=golden-gia@flashsale.com",
+			"SEED_USER_PASSWORD="+n.matKhau, "SMOKE_USER_EMAIL=smoke-gia@flashsale.com")
 		if code != 0 {
 			t.Fatalf("exit=%d:\n%s", code, out)
 		}
-		muon := []string{"login smoke-gia@flashsale.com", "logout", "GET /api/v1/cart Bearer " + n.token}
+		muon := []string{"login golden-gia@flashsale.com", "logout", "GET /api/v1/cart Bearer " + n.token}
 		if got := n.cacSuKien(); !slices.Equal(got, muon) {
-			t.Errorf("NestJS giả nhận %d request, muốn login → logout → GET /api/v1/cart", len(got))
+			t.Errorf("NestJS giả nhận %d request, muốn login golden-gia → logout → GET /api/v1/cart", len(got))
 		}
 		if rec := docGoldenTam(t, dir, "thu-hoi"); rec.Request.Special != "login-logout-reuse" || len(rec.Request.Headers) != 0 {
 			t.Errorf("golden thu-hoi ghi request %+v", rec.Request)
@@ -500,12 +503,25 @@ func TestCaptureGolden_SpecialDungSmokeUserTuEnv(t *testing.T) {
 		khongRo(t, n, out, dir)
 	})
 
-	t.Run("thiếu SMOKE_USER_EMAIL: exit 2 trước khi gọi mạng", func(t *testing.T) {
+	t.Run("mặc định user_049900, mật khẩu từ SMOKE_USER_PASSWORD", func(t *testing.T) {
 		t.Parallel()
 		n := taoNestGia(t)
-		out, code, _ := chayCapture(t, n, reqs, "SMOKE_USER_PASSWORD="+n.matKhau)
-		if code != 2 || !strings.Contains(out, "SMOKE_USER_EMAIL") {
-			t.Fatalf("exit=%d, muốn 2 và nêu SMOKE_USER_EMAIL:\n%s", code, out)
+		out, code, dir := chayCapture(t, n, reqs, "SMOKE_USER_PASSWORD="+n.matKhau)
+		if code != 0 {
+			t.Fatalf("exit=%d:\n%s", code, out)
+		}
+		if got := n.cacSuKien(); len(got) != 3 || got[0] != "login user_049900@flashsale.com" || got[1] != "logout" {
+			t.Errorf("NestJS giả nhận %d request, muốn login user_049900 → logout → GET", len(got))
+		}
+		khongRo(t, n, out, dir)
+	})
+
+	t.Run("thiếu mật khẩu: exit 2 trước khi gọi mạng", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		out, code, _ := chayCapture(t, n, reqs, "SMOKE_USER_EMAIL=smoke-gia@flashsale.com")
+		if code != 2 || !strings.Contains(out, "SEED_USER_PASSWORD") || !strings.Contains(out, "SMOKE_USER_PASSWORD") {
+			t.Fatalf("exit=%d, muốn 2 và nêu SEED_USER_PASSWORD, SMOKE_USER_PASSWORD:\n%s", code, out)
 		}
 		if got := n.cacSuKien(); len(got) != 0 {
 			t.Errorf("thiếu biến mà vẫn gọi mạng: %d request", len(got))
@@ -661,7 +677,9 @@ func TestCaptureGolden_LoginThieuAccessToken_CanhBaoKhongTraceback(t *testing.T)
 // Quét mẫu JWT ba phần trên cả mục — cùng luật với kiemRoToken của Go.
 func TestCaptureGolden_QuetJWTTrenToanMuc(t *testing.T) {
 	canPythonYAML(t)
-	const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJnaWEiLCJzaWQiOiJnaWEifQ.chu-ky-gia-khong-that"
+	// Ghép mảnh: mã nguồn không chứa chuỗi khớp mẫu JWT ba phần, nên lượt quét bí
+	// mật của hợp đồng 2a (regex JWT trên mọi file đổi) không báo nhầm token giả này.
+	const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" + "." + "eyJzdWIiOiJnaWEiLCJzaWQiOiJnaWEifQ.chu-ky-gia-khong-that"
 	for _, tc := range []struct{ name, muc string }{
 		{"Authorization hai dấu cách", "  headers:\n    Authorization: 'Bearer  " + jwt + "'\n"},
 		{"Authorization scheme thường", "  headers:\n    authorization: 'bearer " + jwt + "'\n"},

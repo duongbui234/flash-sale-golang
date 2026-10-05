@@ -30,8 +30,9 @@
 // Golden probe authn-blocklist (spec SP2 §11.1, test/golden/authnprobe.go):
 // `auth` là trạng thái phiên — golden-blocklist (phiên + blocklist:sid),
 // golden-phien-rong (session:<sid> = ""). Replay ghi đúng trạng thái đó bằng
-// taoPhienGolden, trên DB Redis RIÊNG của replay (dbRedisGoldenSearch): router
-// của golden đó dùng client DB ấy, nên không key nào lên DB của NestJS.
+// taoPhienGolden, trên DB Redis RIÊNG của replay (dbRedisGoldenSearch, qua
+// testredis.DB15: khoá file DB 15, FLUSHDB đầu và cuối golden): router của
+// golden đó dùng client DB ấy, nên không key nào lên DB của NestJS.
 //
 // Golden search (spec SP1 §13.2, S34): golden có `es`, và golden của route
 // search không special dù không kèm fixture (golden.Request.ReplayOCmdAPI),
@@ -197,10 +198,17 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 			{"cursorFrom", g.CursorFrom, r.CursorFrom},
 			{"es", g.ES, r.ES},
 			{"probe", g.Probe, r.Probe},
+			{"body", g.Body, r.Body},
+			{"bodyB64", g.BodyB64, r.BodyB64},
 		} {
 			if c.cuaGolden != c.cuaYAML {
 				t.Errorf("golden %q ghi %s %q, requests.yaml khai %q — chụp lại", r.ID, c.ten, c.cuaGolden, c.cuaYAML)
 			}
+		}
+		// bodyLap (hợp đồng 2a Task 10): replay dựng thân từ golden, nên mẫu và số
+		// lần lặp của golden phải là của requests.yaml.
+		if (g.BodyLap == nil) != (r.BodyLap == nil) || (g.BodyLap != nil && *g.BodyLap != *r.BodyLap) {
+			t.Errorf("golden %q ghi bodyLap %+v, requests.yaml khai %+v — chụp lại", r.ID, g.BodyLap, r.BodyLap)
 		}
 		hGolden := maps.Clone(g.Headers)
 		for _, h := range headerDoEtagFrom {
@@ -445,17 +453,24 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden_BatDuocRuleThieu(t *testing.T) {
 }
 
 // replayQuaServer gửi đúng request đã chụp tới srv và trả response (thân đã đọc).
+// Thân là golden.Request.ThanByte (body, bodyB64 hay bodyLap); có thân thì
+// Content-Type mặc định application/json, header của golden ghi đè — cùng luật
+// với http_request của scripts/capture-golden.sh.
 func replayQuaServer(t *testing.T, srv *httptest.Server, r golden.Request) (*http.Response, []byte) {
 	t.Helper()
+	than, err := r.ThanByte()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var body io.Reader
-	if r.Body != "" {
-		body = strings.NewReader(r.Body)
+	if than != nil {
+		body = bytes.NewReader(than)
 	}
 	req, err := http.NewRequest(r.Method, srv.URL+r.Path, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Body != "" {
+	if than != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range r.Headers {
@@ -695,14 +710,15 @@ func poolFixtureChiDoc(t *testing.T, fx string) *pgxpool.Pool {
 	return pool
 }
 
-// replayGoldenFixture replay golden id qua router THẬT dựng trên pool (DB của
-// file fixture mà golden trỏ tới), rồi so như mô tả đầu file.
-// redisChoGolden chọn client Redis cho một golden theo trường `auth`: probe
-// authn (golden-blocklist, golden-phien-rong) ghi phiên tạm nên nhận client DB
-// riêng dbRedisGoldenSearch; golden khác dùng client của môi trường.
-func redisChoGolden(t *testing.T, cfg *config.Config, moiTruong *goredis.Client, auth string) *goredis.Client {
+// redisChoGolden chọn client Redis cho một golden: probe authn (auth
+// golden-blocklist, golden-phien-rong) ghi phiên tạm, và golden sống auth
+// (golden.Request.LaGoldenAuthSong, spec SP2 §10.2(a)) ghi key RateLimit theo
+// X-Forwarded-For cố định của golden cùng phiên tạm của `auth: golden` — cả hai
+// nhận client DB riêng dbRedisGoldenSearch (redisGoldenSearch: khoá file DB 15
+// tới hết t, FLUSHDB đầu và cuối); golden khác dùng client của môi trường.
+func redisChoGolden(t *testing.T, cfg *config.Config, moiTruong *goredis.Client, r golden.Request) *goredis.Client {
 	t.Helper()
-	if golden.PhienProbeAuthn(auth) {
+	if golden.PhienProbeAuthn(r.Auth) || r.LaGoldenAuthSong() {
 		return redisGoldenSearch(t, cfg)
 	}
 	return moiTruong
@@ -711,22 +727,24 @@ func redisChoGolden(t *testing.T, cfg *config.Config, moiTruong *goredis.Client,
 func TestGoldenFixture_RedisChoGolden_ChonDB15(t *testing.T) {
 	d, rdbMoiTruong := depsRedisThat(t)
 	for _, tc := range []struct {
-		auth   string
+		r      golden.Request
 		muonDB bool // true: DB riêng dbRedisGoldenSearch
 	}{
-		{golden.AuthGoldenBlocklist, true},
-		{golden.AuthGoldenPhienRong, true},
-		{"", false},
-		{golden.AuthGolden, false},
-		{golden.AuthGoldenThua, false},
+		{golden.Request{ID: "a", Auth: golden.AuthGoldenBlocklist}, true},
+		{golden.Request{ID: "a", Auth: golden.AuthGoldenPhienRong}, true},
+		{golden.Request{ID: "auth-refresh-a"}, true},
+		{golden.Request{ID: "auth-logout-a", Auth: golden.AuthGolden}, true},
+		{golden.Request{ID: "a"}, false},
+		{golden.Request{ID: "a", Auth: golden.AuthGolden}, false},
+		{golden.Request{ID: "a", Auth: golden.AuthGoldenThua}, false},
 	} {
-		got := redisChoGolden(t, d.Cfg, rdbMoiTruong, tc.auth)
+		got := redisChoGolden(t, d.Cfg, rdbMoiTruong, tc.r)
 		if tc.muonDB {
 			if db := got.Options().DB; db != dbRedisGoldenSearch {
-				t.Errorf("auth %q: client DB %d, muốn DB %d", tc.auth, db, dbRedisGoldenSearch)
+				t.Errorf("%s auth %q: client DB %d, muốn DB %d", tc.r.ID, tc.r.Auth, db, dbRedisGoldenSearch)
 			}
 		} else if got != rdbMoiTruong {
-			t.Errorf("auth %q: phải nhận client của môi trường", tc.auth)
+			t.Errorf("%s auth %q: phải nhận client của môi trường", tc.r.ID, tc.r.Auth)
 		}
 	}
 }
@@ -753,10 +771,11 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 		dd = chuanBiGoldenSearch(t, dd, rec, golden.DocVCR)
 		rdb = dd.Redis
 	}
-	// Golden probe authn-blocklist (spec SP2 §11.1): phiên tạm (kèm blocklist
-	// hay rỗng) ghi trên DB Redis riêng của replay, router đọc cùng DB đó.
-	if golden.PhienProbeAuthn(rec.Request.Auth) {
-		rdb = redisChoGolden(t, d.Cfg, rdb, rec.Request.Auth)
+	// Golden probe authn-blocklist (spec SP2 §11.1) và golden sống auth (spec
+	// SP2 §10.2(a)): phiên tạm và key RateLimit theo X-Forwarded-For của golden
+	// ghi trên DB Redis riêng của replay, router đọc cùng DB đó.
+	if golden.PhienProbeAuthn(rec.Request.Auth) || rec.Request.LaGoldenAuthSong() {
+		rdb = redisChoGolden(t, d.Cfg, rdb, rec.Request)
 		dd.Redis = rdb
 	}
 	// Golden 429 TokenBucket (special tb-het): bucket của XFF trong golden cạn.

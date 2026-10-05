@@ -273,7 +273,7 @@ func TestTable_Rules(t *testing.T) {
 	tbl, err := LoadRoutes(writeTemp(t, `
 - match: "GET /api/v1/products/{id}"
   mode: go
-- match: "POST /api/v1/cart/"
+- match: "GET /api/v1/cart/"
   mode: shadow
 - match: "*"
   mode: nest
@@ -284,7 +284,7 @@ func TestTable_Rules(t *testing.T) {
 	got := tbl.Rules()
 	want := []Rule{
 		{Match: "GET /api/v1/products/{id}", Method: "GET", Path: "/api/v1/products/{id}", Mode: ModeGo},
-		{Match: "POST /api/v1/cart/", Method: "POST", Path: "/api/v1/cart/", Mode: ModeShadow},
+		{Match: "GET /api/v1/cart/", Method: "GET", Path: "/api/v1/cart/", Mode: ModeShadow},
 		{Match: "*", Mode: ModeNest},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -547,6 +547,70 @@ func TestTable_WildcardChiDuocModeNest(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestParseRules_ShadowChiNhanGET (spec SP2 A46, §11.4): proxy chỉ mirror
+// GET/HEAD (chốt cứng của serveShadow), nên rule mode shadow có method khác
+// đúng chữ "GET" — kể cả HEAD (đã theo rule GET), "*", chữ thường — là rule
+// vô ích: Nest vẫn phục vụ, mỗi request một dòng warn, differ không có dòng
+// nào. parseRules từ chối với lỗi nêu số thứ tự (đếm từ 1) và mẫu của rule,
+// nên cả LoadRoutes lẫn Reload (SIGHUP) đều không nạp; Reload lỗi thì giữ bảng
+// cũ. Method khác GET ở mode go hay nest vẫn hợp lệ (route ghi đi thẳng nest
+// → go).
+func TestParseRules_ShadowChiNhanGET(t *testing.T) {
+	for _, match := range []string{
+		"POST /api/v1/auth/refresh", "PUT /api/v1/x", "PATCH /api/v1/x", "DELETE /api/v1/x",
+		"HEAD /api/v1/products", "OPTIONS /api/v1/x", "* /api/v1/x", "get /api/v1/products",
+	} {
+		t.Run(match, func(t *testing.T) {
+			yaml := `
+- match: "GET /api/v1/categories/tree"
+  mode: go
+- match: "` + match + `"
+  mode: shadow
+- match: "*"
+  mode: nest
+`
+			muon := "rule 2 (" + match + "): mode shadow chỉ nhận method GET (spec SP2 A46)"
+			_, err := LoadRoutes(writeTemp(t, yaml))
+			if err == nil || !strings.HasSuffix(err.Error(), ": "+muon) {
+				t.Fatalf("LoadRoutes: err = %v, muốn kết thúc bằng %q", err, muon)
+			}
+
+			tbl := tableWithMode(t, `- match: "GET /api/v1/categories/tree"
+  mode: go
+- match: "*"
+  mode: nest
+`)
+			if err := tbl.Reload(writeTemp(t, yaml)); err == nil || !strings.HasSuffix(err.Error(), ": "+muon) {
+				t.Fatalf("Reload: err = %v, muốn kết thúc bằng %q", err, muon)
+			}
+			if got := tbl.Mode(http.MethodGet, "/api/v1/categories/tree"); got != ModeGo {
+				t.Errorf("sau Reload lỗi: Mode(GET tree) = %v, muốn ModeGo (giữ bảng cũ)", got)
+			}
+		})
+	}
+
+	t.Run("GET shadow; POST, PUT, HEAD ở mode go hay nest vẫn nạp được", func(t *testing.T) {
+		tbl, err := LoadRoutes(writeTemp(t, `
+- match: "HEAD /api/v1/products"
+  mode: nest
+- match: "GET /api/v1/products"
+  mode: shadow
+- match: "POST /api/v1/auth/refresh"
+  mode: go
+- match: "PUT /api/v1/x"
+  mode: nest
+- match: "*"
+  mode: nest
+`))
+		if err != nil {
+			t.Fatalf("LoadRoutes: %v", err)
+		}
+		if got := tbl.Mode(http.MethodPost, "/api/v1/auth/refresh"); got != ModeGo {
+			t.Errorf("Mode(POST refresh) = %v, muốn ModeGo", got)
+		}
+	})
 }
 
 // TestRoutesYAML_ShopsMeVeNest: routes.yaml THẬT phải đưa /shops/me (mọi

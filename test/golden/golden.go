@@ -15,6 +15,7 @@ package golden
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
 )
 
 // Request là phần mô tả request đã được ghi kèm vào mỗi bản chụp — đủ để
@@ -37,10 +40,14 @@ import (
 // Cùng struct đọc được mục của requests.yaml (YeuCauChup): tag yaml khớp tên
 // trường trong file đó.
 type Request struct {
-	ID      string            `json:"id" yaml:"id"`
-	Method  string            `json:"method" yaml:"method"`
-	Path    string            `json:"path" yaml:"path"`
-	Body    string            `json:"body" yaml:"body"`
+	ID     string `json:"id" yaml:"id"`
+	Method string `json:"method" yaml:"method"`
+	Path   string `json:"path" yaml:"path"`
+	Body   string `json:"body" yaml:"body"`
+	// BodyB64: thân dạng byte (base64 chuẩn) cho thân không biểu diễn được bằng chuỗi YAML (gzip, BOM, UTF-8 hỏng). Loại trừ với Body, BodyLap.
+	BodyB64 string `json:"bodyB64" yaml:"bodyB64"`
+	// BodyLap: thân = Mau lặp Lan lần (UTF-8), cho thân lớn (110 kB). Loại trừ với Body, BodyB64.
+	BodyLap *BodyLap          `json:"bodyLap" yaml:"bodyLap"`
 	Headers map[string]string `json:"headers" yaml:"headers"`
 	// Special != "" nghĩa là request KHÔNG dựng lại được bằng một lệnh gọi
 	// HTTP đơn (xem SPECIAL_CASES trong scripts/capture-golden.sh).
@@ -93,12 +100,155 @@ type Request struct {
 	//   "search-offline"  → scripts/probe/p-search-offline.mjs (spec SP1 §13.2, S40)
 	//   "authn-blocklist" → scripts/probe/p-authn-blocklist.mjs (spec SP2 §11.1,
 	//                       authnprobe.go)
+	//   "auth-offline"    → scripts/probe/p-auth-offline.mjs (spec SP2 §10.2(b),
+	//                       authoffline.go)
 	Probe string `json:"probe" yaml:"probe"`
+	// Bốn trường của golden offline auth — chỉ hợp lệ với probe auth-offline
+	// (authoffline.go, kiemTruongAuthOffline):
+	//   DongHo: ms của đồng hồ ảo lúc gửi request đích (bắt buộc, > 0);
+	//   HangDoi: uuid/hex32 cấp cho request đích (SinhSID, SinhHex32 của Go);
+	//   Truoc: các bước dựng chạy trên app Nest offline trước request đích;
+	//   Token: token thay cho cookie refreshToken hay Bearer thật.
+	DongHo  int64       `json:"dongHo" yaml:"dongHo"`
+	HangDoi *HangDoi    `json:"hangDoi" yaml:"hangDoi"`
+	Truoc   []BuocTruoc `json:"truoc" yaml:"truoc"`
+	Token   *TokenGia   `json:"token" yaml:"token"`
+}
+
+// BodyLap: thân request = Mau lặp Lan lần, mã UTF-8 (Request.BodyLap). Cho thân
+// lớn mà chép nguyên văn vào requests.yaml thì vô nghĩa (110 kB của spec SP2
+// §11.5).
+type BodyLap struct {
+	Mau string `json:"mau" yaml:"mau"`
+	Lan int    `json:"lan" yaml:"lan"`
+}
+
+// ThanLapToiDa: trần byte của thân dựng từ BodyLap (1 MiB), để một lỗi gõ ở
+// `lan` không thành một request hàng trăm MB vào Nest dùng chung. Cùng giá trị
+// với THAN_LAP_TOI_DA của scripts/capture-golden.sh.
+const ThanLapToiDa = 1048576
+
+// ThanByte hợp nhất Body / BodyB64 / BodyLap thành byte của thân request, cho
+// replay — scripts/capture-golden.sh (than_byte) dựng thân cùng luật. nil
+// nghĩa là không có thân: Body rỗng là không thân (yaml.v3 không phân biệt
+// trường vắng với chuỗi rỗng), nên thân rỗng mang Content-Length 0 không khai
+// được. Request vi phạm kiemThan thì trả lỗi.
+func (r Request) ThanByte() ([]byte, error) {
+	if err := kiemThan(r); err != nil {
+		return nil, fmt.Errorf("golden %q: %w", r.ID, err)
+	}
+	switch {
+	case r.BodyB64 != "":
+		return base64.StdEncoding.DecodeString(r.BodyB64)
+	case r.BodyLap != nil:
+		return []byte(strings.Repeat(r.BodyLap.Mau, r.BodyLap.Lan)), nil
+	case r.Body != "":
+		return []byte(r.Body), nil
+	}
+	return nil, nil
+}
+
+// kiemThan: luật của body, bodyB64, bodyLap (hợp đồng 2a Task 10) cho MỘT
+// request — mục của requests.yaml lẫn request ghi trong golden đã commit. Cùng
+// luật với kiem_than của scripts/capture-golden.sh:
+//   - nhiều nhất một trong ba trường;
+//   - bodyB64 là base64 chuẩn CÓ đệm, viết đúng dạng chuẩn (giải ra rồi mã lại
+//     phải trùng chuỗi đã khai), để Go và Python không đọc khác nhau;
+//   - bodyLap có mau khác rỗng, lan ≥ 1, và mau lặp lan lần ≤ ThanLapToiDa byte.
+func kiemThan(r Request) error {
+	var co []string
+	if r.Body != "" {
+		co = append(co, "body")
+	}
+	if r.BodyB64 != "" {
+		co = append(co, "bodyB64")
+	}
+	if r.BodyLap != nil {
+		co = append(co, "bodyLap")
+	}
+	if len(co) > 1 {
+		return fmt.Errorf("body, bodyB64, bodyLap loại trừ nhau: mục khai %s", strings.Join(co, ", "))
+	}
+	if r.BodyB64 != "" {
+		b, err := base64.StdEncoding.DecodeString(r.BodyB64)
+		if err != nil || base64.StdEncoding.EncodeToString(b) != r.BodyB64 {
+			return errors.New("bodyB64 không phải base64 chuẩn (bảng chữ +/, có đệm =, đúng dạng chuẩn)")
+		}
+	}
+	if l := r.BodyLap; l != nil {
+		if l.Mau == "" || l.Lan < 1 {
+			return fmt.Errorf("bodyLap cần mau khác rỗng và lan ≥ 1 (có mau %q, lan %d)", l.Mau, l.Lan)
+		}
+		if len(l.Mau) > ThanLapToiDa/l.Lan {
+			return fmt.Errorf("bodyLap: %d byte × %d lần vượt trần %d byte", len(l.Mau), l.Lan, ThanLapToiDa)
+		}
+	}
+	return nil
+}
+
+// Golden sống của route auth (spec SP2 §10.2(a), §11.5 bảng "Golden sống";
+// hợp đồng 2a Task 10): id bắt đầu bằng TienToAuthSong và không có probe —
+// golden app Nest offline của Task 11 (auth-off-*) có probe riêng. Chụp từ Nest
+// sống, chỉ ca không đổi trạng thái nghiệp vụ; replay ở cmd/api trên Redis DB
+// 15 (ReplayOCmdAPI), ca không cần hạ tầng còn replay ở -short.
+const TienToAuthSong = "auth-"
+
+// LaGoldenAuthSong: r là golden sống của route auth (TienToAuthSong).
+func (r Request) LaGoldenAuthSong() bool {
+	return strings.HasPrefix(r.ID, TienToAuthSong) && r.Probe == ""
+}
+
+// mauXFFAuth: X-Forwarded-For của golden sống auth — một IP 10.120.5.<n>, n từ
+// 1 tới 254 (spec SP2 §10.7). Cùng biểu thức với MAU_XFF_AUTH của
+// scripts/capture-golden.sh.
+var mauXFFAuth = regexp.MustCompile(`^10\.120\.5\.([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4])$`)
+
+// kiemXFF: luật X-Forwarded-For trên CẢ requests.yaml (cùng luật với kiem_xff
+// của scripts/capture-golden.sh, chạy trên cả file trước khi lọc CHI_MUC):
+//   - golden sống auth khai đúng một header X-Forwarded-For (tên mọi hoa/thường)
+//     dạng mauXFFAuth: Nest `trust proxy 1` lấy IP đó làm subject RateLimit, nên
+//     mỗi mục một bucket rate_limit:<ip>:<path> riêng;
+//   - dải 10.120.5.0/24 chỉ dành cho golden sống auth;
+//   - golden offline auth (probe auth-offline) khai đúng một header
+//     X-Forwarded-For dạng mauXFFAuthOff (10.121.0.<n>), và dải 10.121.0.0/24 chỉ
+//     dành cho chúng (hợp đồng 2a §0 "XFF");
+//   - không hai mục nào khai cùng một giá trị X-Forwarded-For (mục tb-het của
+//     search cũng cần bucket riêng).
+func kiemXFF(reqs []Request) error {
+	daDung := map[string]string{}
+	for _, r := range reqs {
+		var xff []string
+		for _, k := range slices.Sorted(maps.Keys(r.Headers)) {
+			if strings.EqualFold(k, "X-Forwarded-For") {
+				xff = append(xff, r.Headers[k])
+			}
+		}
+		if r.LaGoldenAuthSong() && (len(xff) != 1 || !mauXFFAuth.MatchString(xff[0])) {
+			return fmt.Errorf("mục %q: golden sống auth cần đúng một header X-Forwarded-For dạng 10.120.5.<n> (n 1–254), có %q", r.ID, xff)
+		}
+		if r.LaGoldenAuthOffline() && (len(xff) != 1 || !mauXFFAuthOff.MatchString(xff[0])) {
+			return fmt.Errorf("mục %q: golden offline auth cần đúng một header X-Forwarded-For dạng 10.121.0.<n> (n 1–254), có %q", r.ID, xff)
+		}
+		for _, v := range xff {
+			if !r.LaGoldenAuthSong() && strings.HasPrefix(v, "10.120.5.") {
+				return fmt.Errorf("mục %q: X-Forwarded-For %q thuộc dải 10.120.5.0/24 của golden sống auth (id %s*)", r.ID, v, TienToAuthSong)
+			}
+			if !r.LaGoldenAuthOffline() && strings.HasPrefix(v, "10.121.0.") {
+				return fmt.Errorf("mục %q: X-Forwarded-For %q thuộc dải 10.121.0.0/24 của golden offline auth (probe %s)", r.ID, v, ProbeAuthOffline)
+			}
+			if truoc, co := daDung[v]; co {
+				return fmt.Errorf("mục %q: X-Forwarded-For %q đã dùng ở mục %q — mỗi mục một IP riêng", r.ID, v, truoc)
+			}
+			daDung[v] = r.ID
+		}
+	}
+	return nil
 }
 
 // Giá trị hợp lệ của Request.ES và Request.Probe (ngoài ""; probe thứ hai,
-// ProbeAuthnBlocklist, ở authnprobe.go). Cùng giá trị với ES_HOP_LE,
-// PROBE_HOP_LE của scripts/capture-golden.sh.
+// ProbeAuthnBlocklist, ở authnprobe.go; probe thứ ba, ProbeAuthOffline, ở
+// authoffline.go). Cùng giá trị với ES_HOP_LE, PROBE_HOP_LE của
+// scripts/capture-golden.sh.
 const (
 	ESVCR              = "vcr"
 	ESChet             = "chet"
@@ -154,6 +304,24 @@ type Record struct {
 	// Nguon: nơi bản chụp được tạo khi không phải Nest sống (spec SP1 §13.2):
 	// NguonCuaProbe(Request.Probe). Rỗng = chụp từ Nest sống.
 	Nguon string `json:"nguon"`
+
+	// Bảy trường của golden offline auth (probe auth-offline, spec SP2 §10.2(b),
+	// A42, A43; authoffline.go) — dạng của test/shadow/authdiff:
+	//   RedisTruoc: dump Redis DB 15 sau các bước dựng (replay nạp lại);
+	//   RedisSau: dump sau request đích;
+	//   DbTruoc: thao tác DB của bước dựng ("xoaUser <uuid>");
+	//   VetRedis: lệnh Redis của request đích, thô (replay so sau ChuanVet);
+	//   Audit: dòng platform.audit_logs có correlation_id của request đích;
+	//   SetCookie: dòng Set-Cookie đã chuẩn hoá (ChuanSetCookie);
+	//   ThanSha256: sha256 thân response thô của Nest (token trùng byte nên thân
+	//               Go phải trùng từng byte).
+	RedisTruoc []authdiff.KhoaRedis   `json:"redisTruoc"`
+	RedisSau   []authdiff.KhoaRedis   `json:"redisSau"`
+	DbTruoc    []string               `json:"dbTruoc"`
+	VetRedis   [][]string             `json:"vetRedis"`
+	Audit      []authdiff.DongAudit   `json:"audit"`
+	SetCookie  []authdiff.CookieChuan `json:"setCookie"`
+	ThanSha256 string                 `json:"thanSha256"`
 }
 
 // Msg trả về trường `msg` của envelope. Lỗi nếu body không phải envelope —
@@ -275,7 +443,9 @@ func YeuCauChup() ([]Request, error) {
 // một trường bị bỏ qua im lặng làm mục đó thành "không kèm fixture". File
 // không có mục nào cũng là lỗi; phần tử `fixture` sai dạng (kiemFixture),
 // trường `auth` sai luật (kiemAuth), `cursorFrom` sai luật (kiemCursorFrom),
-// trường `es`/`redis`/`probe` sai luật (kiemTruongSearch) và id khai hơn một
+// trường `es`/`redis`/`probe` sai luật (kiemTruongSearch), thân sai luật
+// (kiemThan), X-Forwarded-For sai luật (kiemXFF), trường của golden offline
+// auth sai luật (kiemTruongAuthOffline, kiemYAMLAuthOffline) và id khai hơn một
 // lần (golden, chỉ mục fixture và cursorFrom đều tra theo id) cũng vậy.
 func docYeuCauChup(raw []byte) ([]Request, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
@@ -305,7 +475,16 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 		if err := kiemTruongSearch(r); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
+		if err := kiemThan(r); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
+		}
+		if err := kiemYAMLAuthOffline(r); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
+		}
 		truoc[r.ID] = true
+	}
+	if err := kiemXFF(reqs); err != nil {
+		return nil, err
 	}
 	return reqs, nil
 }
@@ -320,13 +499,16 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 // hàm này. Golden đã commit (encoding/json) thì từ chối số, bool, mảng và
 // object, nhưng nhận null (thành ""). Script chạy trước khi chụp, nên mục sai
 // kiểu không thành golden.
-//   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline", "authn-blocklist"};
+//   - es ∈ {"", "vcr", "chet"}; probe ∈ {"", "search-offline", "authn-blocklist",
+//     "auth-offline"};
 //   - es "chet" chỉ đi cùng probe search-offline (không làm sập ES dùng chung
 //     để chụp Nest sống);
 //   - mục có es không kèm special (special không đi qua đường gửi thường);
 //   - mục probe search-offline không kèm special, auth, etagFrom, cursorFrom
 //     (app offline chỉ dựng lại một request GET/HEAD công khai);
 //   - mục probe authn-blocklist theo luật của kiemProbeAuthn (authnprobe.go);
+//   - dongHo, hangDoi, truoc, token và id tiền tố auth-off- theo luật của
+//     kiemTruongAuthOffline (authoffline.go);
 //   - redis không rỗng khi đã khai, chỉ có key trong KhoaRedisDuocKhai;
 //   - mục special tb-het theo luật của kiemTbHet (tbhet.go).
 func kiemTruongSearch(r Request) error {
@@ -336,12 +518,16 @@ func kiemTruongSearch(r Request) error {
 		return fmt.Errorf(`es %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.ES, ESVCR, ESChet)
 	}
 	switch r.Probe {
-	case "", ProbeSearchOffline, ProbeAuthnBlocklist:
+	case "", ProbeSearchOffline, ProbeAuthnBlocklist, ProbeAuthOffline:
 	default:
-		return fmt.Errorf(`probe %q không hợp lệ: muốn %q hoặc %q (hoặc bỏ trống)`, r.Probe, ProbeSearchOffline, ProbeAuthnBlocklist)
+		return fmt.Errorf(`probe %q không hợp lệ: muốn %q, %q hoặc %q (hoặc bỏ trống)`, r.Probe, ProbeSearchOffline,
+			ProbeAuthnBlocklist, ProbeAuthOffline)
 	}
 	if r.ES == ESChet && r.Probe != ProbeSearchOffline {
 		return fmt.Errorf(`es %q chỉ đi cùng probe %q: nhánh ES sập chỉ chụp được từ app Nest offline`, ESChet, ProbeSearchOffline)
+	}
+	if err := kiemTruongAuthOffline(r); err != nil || r.Probe == ProbeAuthOffline {
+		return err
 	}
 	if r.Probe == ProbeAuthnBlocklist {
 		return kiemProbeAuthn(r)
@@ -398,9 +584,18 @@ func (r Request) LaGoldenSearch() bool {
 //   - là golden search special tb-het (tbhet.go): replay làm cạn bucket bằng
 //     HSET rồi gửi MỘT request — special khác vẫn không replay được;
 //   - là golden probe authn-blocklist (authnprobe.go, spec SP2 §11.1): 401 của
-//     guard trước mọi truy vấn, replay trên DB trắng với phiên tạm theo `auth`.
+//     guard trước mọi truy vấn, replay trên DB trắng với phiên tạm theo `auth`;
+//   - là golden sống auth (LaGoldenAuthSong, spec SP2 §10.2(a)): key RateLimit
+//     theo X-Forwarded-For của golden và phiên tạm của `auth: golden` phải nằm
+//     trên Redis DB 15 của replay, không trên Redis mà GO_UPSTREAM dùng chung
+//     với Nest.
+//
+// Golden offline auth (LaGoldenAuthOffline, spec SP2 §10.2(b)) KHÔNG thuộc
+// nhóm này: replay riêng ở cmd/api/golden_auth_test.go (database test +
+// auth-seed.sql, Redis DB 15 nạp redisTruoc, đồng hồ và hàng đợi của golden),
+// test/contract bỏ qua tường minh.
 func (r Request) ReplayOCmdAPI() bool {
-	if len(r.Fixture) > 0 || r.ES != "" || r.Probe == ProbeAuthnBlocklist {
+	if len(r.Fixture) > 0 || r.ES != "" || r.Probe == ProbeAuthnBlocklist || r.LaGoldenAuthSong() {
 		return true
 	}
 	return (r.Special == "" || r.Special == SpecialTbHet) && laPathSearch(r.Path)
@@ -416,7 +611,12 @@ func (r Request) ReplayOCmdAPI() bool {
 //     headers không có key Authorization (mọi hoa/thường): header đó do
 //     capture/replay dựng từ auth, khai tay là hai nguồn cho một header;
 //   - mục không có auth vẫn được khai Authorization rác (ca 401), nhưng giá
-//     trị khớp `^Bearer eyJ` là dạng của một JWT thật — không được vào git.
+//     trị khớp `^Bearer eyJ` là dạng của một JWT thật — không được vào git;
+//   - header Cookie (mọi hoa/thường) chứa "eyJ" bị từ chối như Authorization
+//     (spec SP2 §10.2(a)): golden sống chỉ mang cookie GIẢ (refreshToken=abc…);
+//   - header Cookie hay X-XSRF-TOKEN chứa một dãy đúng 64 hex thường (dạng
+//     XSRF-TOKEN do server phát, csrf.service.ts:13) bị từ chối: cặp CSRF của
+//     golden là cặp giả cố định khai trong requests.yaml (hợp đồng 2a Task 10).
 func kiemAuth(r Request) error {
 	switch r.Auth {
 	case "", AuthGolden, AuthGoldenThua, AuthGoldenBlocklist, AuthGoldenPhienRong:
@@ -428,6 +628,12 @@ func kiemAuth(r Request) error {
 		return fmt.Errorf("auth %q chỉ đi cùng probe %q: trạng thái phiên đó không dựng được trên Nest sống", r.Auth, ProbeAuthnBlocklist)
 	}
 	for k, v := range r.Headers {
+		if strings.EqualFold(k, "Cookie") && strings.Contains(v, "eyJ") {
+			return errors.New("header Cookie có dạng token thật (eyJ) — token không được nằm trong requests.yaml hay golden; cookie của golden sống là cookie giả")
+		}
+		if (strings.EqualFold(k, "Cookie") || strings.EqualFold(k, "X-XSRF-TOKEN")) && mauXSRFThat.MatchString(v) {
+			return fmt.Errorf("header %s có dãy 64 hex thường (dạng XSRF-TOKEN do server phát) — dùng cặp CSRF giả cố định của requests.yaml", k)
+		}
 		if !strings.EqualFold(k, "Authorization") {
 			continue
 		}
@@ -447,6 +653,11 @@ func kiemAuth(r Request) error {
 // mauBearerThat: header Authorization mang một JWT (mọi JWT bắt đầu bằng
 // base64url của `{"`, tức "eyJ").
 var mauBearerThat = regexp.MustCompile(`^Bearer eyJ`)
+
+// mauXSRFThat: một dãy đúng 64 hex thường, không dính hex khác ở hai đầu —
+// dạng randomBytes(32).toString('hex') của XSRF-TOKEN do Nest phát. Cùng biểu
+// thức với MAU_XSRF_THAT của scripts/capture-golden.sh.
+var mauXSRFThat = regexp.MustCompile(`(^|[^0-9a-f])[0-9a-f]{64}([^0-9a-f]|$)`)
 
 // mauJWT: một JWT ba phần, ở bất kỳ đâu trong file.
 var mauJWT = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)

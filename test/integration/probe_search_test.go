@@ -22,8 +22,29 @@ const (
 	probeOffline = "scripts/probe/p-search-offline.mjs" // chạy với cmd.Dir = gốc repo
 )
 
-// canNestDist: Skip ở -short; Skip BÁO TO khi thiếu node hay dist của NestJS.
+// canNestDist: Skip ở -short; Skip BÁO TO khi thiếu node hay dist search của
+// NestJS.
 func canNestDist(t *testing.T) {
+	t.Helper()
+	canNestDistCo(t, "probe search", "Chạy local trước khi chụp golden search.",
+		"modules/search/services/search-suggest.service.js")
+}
+
+// canNestDistAuth: như canNestDist cho probe auth (p-auth-offline.mjs,
+// p-authn-blocklist.mjs) — dist phải có các class auth mà probe nạp. Dist cũ
+// (build trước khi Nest có module auth đó) ⇒ Skip BÁO TO kèm file thiếu, không
+// Fatal: build lại dist từ đúng commit Nest đang chạy (runbook cutover-log).
+func canNestDistAuth(t *testing.T) {
+	t.Helper()
+	canNestDistCo(t, "probe auth", "Build lại backend/dist từ commit Nest đang chạy ở :8100 rồi chạy lại.",
+		"modules/auth/auth.controller.js", "modules/auth/auth.service.js",
+		"common/guards/jwt-auth.guard.js", "common/csrf/csrf.guard.js")
+}
+
+// canNestDistCo: Skip ở -short; Skip BÁO TO khi thiếu node hay một trong các
+// file (đường dẫn dưới <NEST_BACKEND>/dist) — probe chỉ chạy ở máy có repo
+// NestJS đã build (CI không có).
+func canNestDistCo(t *testing.T, probe, goiY string, files ...string) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("bỏ qua integration test ở chế độ -short")
@@ -32,9 +53,11 @@ func canNestDist(t *testing.T) {
 	if be == "" {
 		be = "/home/ddevtk/code/flash-sale/backend"
 	}
-	if _, err := os.Stat(filepath.Join(be, "dist", "modules", "search", "services", "search-suggest.service.js")); err != nil {
-		t.Skipf("KHÔNG CHẠY — thiếu dist của NestJS (%v): probe search chỉ chạy ở máy có repo NestJS đã build (CI không có). "+
-			"Chạy local trước khi chụp golden search.", err)
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(be, "dist", filepath.FromSlash(f))); err != nil {
+			t.Skipf("KHÔNG CHẠY — thiếu dist của NestJS (%v): %s chỉ chạy ở máy có repo NestJS đã build (CI không có). %s",
+				err, probe, goiY)
+		}
 	}
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skipf("KHÔNG CHẠY — thiếu node trên PATH (%v)", err)
