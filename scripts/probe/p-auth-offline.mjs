@@ -52,7 +52,7 @@
 //     giờ secret dev. NODE_ENV=production chỉ cho mục auth-off-prod-* (cookie
 //     Secure); mục khác cần NODE_ENV khác production.
 //
-// Hai chế độ (Task 12 thêm --phuc-vu, --dua):
+// Các chế độ (Task 11: --chup, --kiem; Task 12: --dua):
 //   --chup <file.json>   file: {"muc": <mục probe auth-offline của requests.yaml>}.
 //                        Chạy các bước `truoc`, dump Redis (redisTruoc), rồi gửi
 //                        request đích (token dựng từ `token`, ký HMAC bằng secret
@@ -74,6 +74,26 @@
 //                        header không volatile và thân. Mỗi route refresh,
 //                        logout cần ≥ 3 golden sống. Lệch hay thiếu ⇒ exit 1.
 // capture-golden.sh chạy --kiem một lần trước khi ghi golden auth-off-* nào.
+//   --dua <file.json>    ORACLE RACE NB-031 (spec SP2 §10.1 "vết race NB-031",
+//                        §5.4; KS2 PT-C3, DN-C3): file {"ten", "nhanh",
+//                        "xenKe": ["A:2","B:*","A:*"]}. Login (HTTP, đồng hồ
+//                        ảo MS_LOGIN_DUA) phát R0, rồi HAI lời gọi
+//                        AuthService.refreshTokens(R0) THẬT ở MS_DUA (khác giây
+//                        login) — luồng A và B, mỗi luồng trong RequestContext
+//                        riêng. Mọi lệnh Redis của hai luồng bị GIỮ ở
+//                        sendCommand tới lượt: mỗi đoạn "L:n" cho luồng L chạy
+//                        n lệnh ("*": tới khi xong), rồi chờ L dừng ở lệnh kế
+//                        (hay xong) trước khi sang đoạn sau — nên SQL và audit
+//                        giữa hai lệnh cũng rơi đúng chỗ. In MỘT dòng JSON:
+//                        {"ten", "nhanh", "xenKe", "dongHoLogin", "dongHo",
+//                        "cookie": {header, payload, sha256} (R0 dựng lại được
+//                        bằng secret CI), "nguon", "redisTruoc", "ketQua":
+//                        {A, B}, "vet": [{luong, lenh, traVe}], "audit":
+//                        [{luong, …}], "redisSau", "sau": {accessThang}} —
+//                        sau = JwtAuthGuard THẬT trên access của bên thắng.
+//                        Đoạn hết mà còn luồng dở ⇒ exit 1.
+//                        internal/iam/auth/testdata/dua-nb031.jsonl là output
+//                        của chế độ này (một dòng mỗi ca).
 //
 // Không in, không ghi token, cookie, mật khẩu hay hash: thân, Set-Cookie và
 // token ra ngoài đều ở dạng {header, payload, sha256}; vết và dump Redis chỉ có
@@ -87,6 +107,7 @@
 // GOLDEN_DIR (mặc định test/golden), PROBE_DATABASE_URL, PROBE_NEST_LOG=1.
 'use strict';
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -182,7 +203,7 @@ req('reflect-metadata');
 const { NestFactory, APP_FILTER, APP_INTERCEPTOR, APP_GUARD } = req('@nestjs/core');
 const { Module, ValidationPipe } = req('@nestjs/common');
 const { ConfigService } = req('@nestjs/config');
-const { JwtModule } = req('@nestjs/jwt');
+const { JwtModule, JwtService } = req('@nestjs/jwt');
 const { WINSTON_MODULE_PROVIDER } = req('nest-winston');
 const cookieParser = req('cookie-parser');
 const Redis = req('ioredis').default;
@@ -210,6 +231,7 @@ const { throttlerConfig } = dist('throttler/throttler.config.js');
 const { FeatureFlagGuard } = dist('core/feature-flags/feature-flag.guard.js');
 const { FeatureFlagsService } = dist('core/feature-flags/feature-flags.service.js');
 const { CorrelationIdMiddleware } = dist('common/middleware/correlation-id.middleware.js');
+const { RequestContext } = dist('common/middleware/request-context.js');
 const { apiHelmet } = dist('common/middleware/security-headers.js');
 const { DrainTrackerMiddleware } = dist('lifecycle/drain-tracker.middleware.js');
 const { DrainTracker } = dist('lifecycle/drain-tracker.service.js');
@@ -336,12 +358,23 @@ const redisApp = new Redis({ ...tuyChonRedis(), lazyConnect: true });
 let ghiVet = false;
 const vet = [];
 const sendCommandThat = redisApp.sendCommand;
+
+function dongLenh(lenh) {
+  return [String(lenh.name).toUpperCase(), ...lenh.args.map((x) => (Buffer.isBuffer(x) ? x.toString('utf8') : String(x)))];
+}
+
+// --dua: luồng (A/B) của lời gọi đang chạy, và bộ lập lịch giữ lệnh của luồng.
+const alsDua = new AsyncLocalStorage();
+let lapLich = null;
+
 redisApp.sendCommand = function (lenh, ...a) {
-  if (ghiVet && lenh && lenh.name) {
-    vet.push([
-      String(lenh.name).toUpperCase(),
-      ...lenh.args.map((x) => (Buffer.isBuffer(x) ? x.toString('utf8') : String(x))),
-    ]);
+  if (ghiVet && lenh && lenh.name) vet.push(dongLenh(lenh));
+  const luong = lapLich && lenh && lenh.name ? alsDua.getStore() : undefined;
+  if (luong) {
+    // Command của ioredis tạo promise ngay khi dựng: trả nó bây giờ, gửi lệnh
+    // thật khi bộ lập lịch cho tới lượt.
+    lapLich.giu(luong, lenh, () => sendCommandThat.call(this, lenh, ...a));
+    return lenh.promise;
   }
   return sendCommandThat.call(this, lenh, ...a);
 };
@@ -499,6 +532,8 @@ function prismaBoc() {
             const f = Reflect.get(dl, m, dl);
             if (m !== 'create' || typeof f !== 'function') return typeof f === 'function' ? f.bind(dl) : f;
             return (...a) => {
+              const luong = lapLich ? alsDua.getStore() : undefined;
+              if (luong) lapLich.audit.push({ luong, ...dongAuditGoi(a[0]?.data ?? {}) });
               const p = f.apply(dl, a);
               const cho = Promise.resolve(p).then(
                 () => {},
@@ -907,13 +942,215 @@ async function kiem(port, cacRoute) {
 }
 
 // ---------------------------------------------------------------------------
+// --dua
+
+// Ca race: tài khoản, sid, XSRF của login, hai mốc đồng hồ (refresh khác giây
+// login nên token của bên thắng khác byte R0 — NB-032 không xen vào).
+const EMAIL_DUA = 'user_049970@flashsale.com';
+const SID_DUA = '5b2c51d0-0000-4000-8000-0000000d0310';
+const HEX_DUA = bam('p-auth-offline:dua:xsrf');
+const XFF_DUA = '10.121.0.201';
+const UA_DUA = 'p-auth-offline-dua';
+const MS_LOGIN_DUA = 1791170430250;
+const MS_DUA = MS_LOGIN_DUA + 1500;
+const MAU_DOAN = /^([AB]):(\*|[1-9][0-9]*)$/;
+
+// Cột audit mà AuditService.log đưa vào prisma.auditLog.create, theo dạng
+// audit.Muc của Go (spec SP2 §4.5).
+function dongAuditGoi(d) {
+  return {
+    action: d.action,
+    userId: d.userId ?? null,
+    entityType: d.entityType,
+    entityId: d.entityId,
+    newValue: d.newValue ?? null,
+    ipAddress: d.ipAddress ?? null,
+    userAgent: d.userAgent ?? null,
+    correlationId: d.correlationId ?? null,
+  };
+}
+
+// Giá trị trả về của ioredis ở dạng JSON (Buffer ⇒ chuỗi UTF-8).
+function traVeJSON(v) {
+  if (Buffer.isBuffer(v)) return v.toString('utf8');
+  if (Array.isArray(v)) return v.map(traVeJSON);
+  return v === undefined ? null : v;
+}
+
+// Bộ lập lịch của --dua: lệnh của luồng A/B chờ ở giu() tới khi chay() cho
+// lượt; chay() đi qua xenKe, mỗi đoạn "L:n" gửi n lệnh của L (chờ trả lời từng
+// lệnh), rồi chờ L dừng ở lệnh kế hay xong.
+function lapLichDua(xenKe) {
+  const tt = { A: { cho: null, xong: false }, B: { cho: null, xong: false } };
+  let danhThuc = null;
+  const bao = () => {
+    const f = danhThuc;
+    danhThuc = null;
+    if (f) f();
+  };
+  const ll = {
+    vet: [],
+    audit: [],
+    giu(luong, lenh, gui) {
+      if (tt[luong].cho) throw new Error(`luồng ${luong} gửi hai lệnh cùng lúc`);
+      tt[luong].cho = { lenh, gui };
+      bao();
+    },
+    xong(luong) {
+      tt[luong].xong = true;
+      bao();
+    },
+  };
+  const doi = async (L) => {
+    const han = DateThat.now() + 15000;
+    while (!tt[L].cho && !tt[L].xong) {
+      if (DateThat.now() > han) throw new Error(`luồng ${L} không gửi lệnh kế cũng không xong sau 15 s`);
+      await new Promise((r) => {
+        danhThuc = r;
+        setTimeout(r, 200);
+      });
+    }
+  };
+  ll.chay = async () => {
+    for (const doan of xenKe) {
+      const m = MAU_DOAN.exec(doan);
+      if (!m) throw new Error(`xenKe: đoạn "${doan}" không dạng A:n, B:n, A:*, B:*`);
+      const L = m[1];
+      const n = m[2] === '*' ? Infinity : Number(m[2]);
+      for (let da = 0; da < n; da++) {
+        await doi(L);
+        if (tt[L].xong) break;
+        const { lenh, gui } = tt[L].cho;
+        tt[L].cho = null;
+        gui();
+        let traVe;
+        try {
+          traVe = traVeJSON(await lenh.promise);
+        } catch (e) {
+          traVe = { loi: String(e?.message ?? e) };
+        }
+        ll.vet.push({ luong: L, lenh: dongLenh(lenh), traVe });
+      }
+      await doi(L);
+    }
+    const dang = ['A', 'B'].filter((L) => !tt[L].xong);
+    if (dang.length) throw new Error(`xenKe ${JSON.stringify(xenKe)} hết mà luồng ${dang.join(', ')} chưa xong`);
+  };
+  return ll;
+}
+
+// Phần header và payload (JSON thô) của một JWT.
+function phanJWT(tok) {
+  const [h, p] = tok.split('.');
+  return { header: Buffer.from(h, 'base64url').toString('utf8'), payload: Buffer.from(p, 'base64url').toString('utf8') };
+}
+
+async function dua(app, port, ca) {
+  if (typeof ca.ten !== 'string' || !/^[a-z0-9-]+$/.test(ca.ten)) throw new Error('--dua: "ten" phải là chuỗi [a-z0-9-]');
+  if (!Array.isArray(ca.xenKe) || ca.xenKe.length === 0) throw new Error('--dua: "xenKe" phải là mảng khác rỗng');
+  await flushDB15();
+  await datLaiDB();
+  const corr = `dua-nb031-${ca.ten}`;
+  const tt = { dongHo: 0, phat: null, daPhat: [], dbTruoc: [] };
+  const muc = { headers: { 'X-Correlation-ID': corr, 'X-Forwarded-For': XFF_DUA } };
+  const login = { email: EMAIL_DUA, hangDoi: { uuid: [SID_DUA], hex32: [HEX_DUA] }, dongHo: MS_LOGIN_DUA };
+  await chayBuoc(port, muc, { login }, 0, tt);
+  await Promise.all([...choAudit]);
+  const redisTruoc = await dumpRedis();
+  const cookie = tt.phat.refresh;
+
+  msAo = MS_DUA;
+  hang = { uuid: [], hex32: [], loi: [] };
+  const svc = app.get(AuthService);
+  const ll = lapLichDua(ca.xenKe);
+  const nguon = {};
+  const ketQua = {};
+  const tokenThang = {};
+  const p = {};
+  lapLich = ll;
+  try {
+    for (const L of ['A', 'B']) {
+      nguon[L] = { ip: XFF_DUA, userAgent: UA_DUA, correlationId: `${corr}-${L}` };
+      alsDua.run(L, () =>
+        RequestContext.run({ correlationId: nguon[L].correlationId, ip: nguon[L].ip, userAgent: nguon[L].userAgent, startTime: msAo }, () => {
+          p[L] = svc
+            .refreshTokens(cookie)
+            .then(
+              (r) => {
+                tokenThang[L] = r.accessToken;
+                ketQua[L] = { status: 201, data: bieuDienJWT(r) };
+              },
+              (e) =>
+                (ketQua[L] =
+                  typeof e?.getStatus === 'function'
+                    ? { status: e.getStatus(), msg: e.message }
+                    : { status: 500, msg: 'Internal server error', loi: String(e?.message ?? e) }),
+            )
+            .finally(() => ll.xong(L));
+        }),
+      );
+    }
+    await ll.chay();
+    await Promise.all([p.A, p.B]);
+  } finally {
+    lapLich = null;
+  }
+  const loiHang = hang.loi;
+  hang = null;
+  if (loiHang.length) throw new Error(`--dua ${ca.ten}: ${loiHang.join('; ')}`);
+  await Promise.all([...choAudit]);
+  const redisSau = await dumpRedis();
+
+  // Bên thắng: access token của nó qua JwtAuthGuard THẬT (chỉ đọc Redis) —
+  // phiên ma ⇒ "Token / Phiên…", thu hồi sạch ⇒ "Phiên đăng nhập…".
+  let sau = null;
+  const thang = ['A', 'B'].find((L) => ketQua[L].status === 201);
+  if (thang) {
+    const g = new JwtAuthGuard(app.get(JwtService), { getClient: () => redisApp }, { getAllAndOverride: () => false });
+    const yc = { headers: { authorization: `Bearer ${tokenThang[thang]}` } };
+    const ngCanh = {
+      getType: () => 'http',
+      getHandler: () => null,
+      getClass: () => null,
+      switchToHttp: () => ({ getRequest: () => yc }),
+    };
+    sau = {
+      accessThang: await g.canActivate(ngCanh).then(
+        () => 'qua',
+        (e) => `${e?.getStatus?.() ?? 500} ${e?.message}`,
+      ),
+    };
+  }
+  return {
+    ten: ca.ten,
+    nhanh: ca.nhanh ?? null,
+    xenKe: ca.xenKe,
+    dongHoLogin: MS_LOGIN_DUA,
+    dongHo: MS_DUA,
+    cookie: { ...phanJWT(cookie), sha256: bam(cookie) },
+    nguon,
+    redisTruoc,
+    ketQua: { A: ketQua.A, B: ketQua.B },
+    vet: ll.vet,
+    audit: ll.audit,
+    redisSau,
+    sau,
+  };
+}
+
+// ---------------------------------------------------------------------------
 
 async function main() {
   const ts = process.argv.slice(2);
   const iChup = ts.indexOf('--chup');
+  const iDua = ts.indexOf('--dua');
   const cheDoKiem = ts.includes('--kiem');
-  if ((iChup < 0) === !cheDoKiem || (iChup >= 0 && !ts[iChup + 1])) {
-    console.error('dùng: p-auth-offline.mjs --chup <file.json> | --kiem [--route refresh,logout,chung]');
+  if (
+    [iChup >= 0, iDua >= 0, cheDoKiem].filter(Boolean).length !== 1 ||
+    (iChup >= 0 && !ts[iChup + 1]) ||
+    (iDua >= 0 && !ts[iDua + 1])
+  ) {
+    console.error('dùng: p-auth-offline.mjs --chup <file.json> | --kiem [--route refresh,logout,chung] | --dua <file.json>');
     process.exit(2);
   }
   let db = null;
@@ -940,6 +1177,10 @@ async function main() {
     if (iChup >= 0) {
       const { muc } = JSON.parse(fs.readFileSync(ts[iChup + 1], 'utf8'));
       process.stdout.write(JSON.stringify(await chup(port, muc)) + '\n');
+    } else if (iDua >= 0) {
+      if (process.env.NODE_ENV === 'production') throw new Error('--dua chạy với NODE_ENV khác production');
+      const ca = JSON.parse(fs.readFileSync(ts[iDua + 1], 'utf8'));
+      process.stdout.write(JSON.stringify(await dua(app, port, ca)) + '\n');
     } else {
       if (process.env.NODE_ENV === 'production') {
         throw new Error('--kiem chạy với NODE_ENV khác production (golden sống chụp ở dev)');
