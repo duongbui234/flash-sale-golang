@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -181,4 +182,154 @@ func TestNew_NowNil_ClockNowUTC(t *testing.T) {
 			t.Errorf("%s: now() = %v, muốn giờ thật ở UTC (≈ %v)", ten, got, that.UTC())
 		}
 	}
+}
+
+// traZCard trả lời pipeline RateLimit trên Redis giả như traTheoTen, với
+// ZCARD = n.
+func traZCard(n int64) func([]string) string {
+	return func(lenh []string) string {
+		if strings.EqualFold(lenh[0], "zcard") {
+			return fmt.Sprintf(":%d\r\n", n)
+		}
+		return traTheoTen(lenh)
+	}
+}
+
+// goiMw gửi req qua mw và trả response + handler phía trong có được gọi hay
+// không.
+func goiMw(mw func(http.Handler) http.Handler, req *http.Request) (*httptest.ResponseRecorder, bool) {
+	goi := false
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		goi = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec, goi
+}
+
+// Spec SP2 §6.4: Voi(max, window) chạy ĐÚNG pipeline của Middleware() với
+// ngưỡng của route (@RateLimit({max, windowMs}), rate-limit.guard.ts:31-37):
+// mốc ZREMRANGEBYSCORE = now − window, EXPIRE = ceil(window/1000) + 1, so
+// ZCARD (đọc TRƯỚC ZADD) với max, message 429 theo window — trên CÙNG key
+// rate_limit:<ip>:<path> với ngưỡng mặc định. Middleware() là
+// Voi(RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS); gọi Voi không đổi Limiter.
+func TestVoi_NguongVaCuaSoCuaRoute(t *testing.T) {
+	const ms = int64(1790675283159)
+	const key = "rate_limit:10.0.0.1:/api/v1/auth/refresh"
+	voi := func(max int, window time.Duration) func(*Limiter) func(http.Handler) http.Handler {
+		return func(l *Limiter) func(http.Handler) http.Handler { return l.Voi(max, window) }
+	}
+	macDinh := func(l *Limiter) func(http.Handler) http.Handler { return l.Middleware() }
+	for _, tc := range []struct {
+		ten    string
+		mw     func(*Limiter) func(http.Handler) http.Handler
+		zcard  int64
+		code   int
+		moc    string // tham số cuối của ZREMRANGEBYSCORE: now − window
+		expire string
+		msg    string // message 429; rỗng khi cho qua
+	}{
+		{"refresh 20/60 s, ZCARD 19 ⇒ qua", voi(20, time.Minute), 19, 200, "1790675223159", "61", ""},
+		{"refresh 20/60 s, ZCARD 20 ⇒ 429", voi(20, time.Minute), 20, 429, "1790675223159", "61",
+			"Quá nhiều request. Vui lòng thử lại sau 60 giây."},
+		{"login 5/60 s, ZCARD 5 ⇒ 429", voi(5, time.Minute), 5, 429, "1790675223159", "61",
+			"Quá nhiều request. Vui lòng thử lại sau 60 giây."},
+		{"cửa sổ 30 s ⇒ mốc now − 30000, EXPIRE 31, 30 giây", voi(20, 30*time.Second), 20, 429, "1790675253159", "31",
+			"Quá nhiều request. Vui lòng thử lại sau 30 giây."},
+		{"cửa sổ 1500 ms ⇒ EXPIRE ceil(1,5)+1 = 3, 2 giây", voi(2, 1500*time.Millisecond), 2, 429, "1790675281659", "3",
+			"Quá nhiều request. Vui lòng thử lại sau 2 giây."},
+		{"max 0 ⇒ 0 >= 0 ⇒ 429 như Nest (`perEndpoint?.max ?? …` giữ 0)", voi(0, time.Minute), 0, 429, "1790675223159", "61",
+			"Quá nhiều request. Vui lòng thử lại sau 60 giây."},
+		{"Middleware() = Voi(100, 60 s): ZCARD 99 ⇒ qua", macDinh, 99, 200, "1790675223159", "61", ""},
+		{"Middleware() = Voi(100, 60 s): ZCARD 100 ⇒ 429", macDinh, 100, 429, "1790675223159", "61",
+			"Quá nhiều request. Vui lòng thử lại sau 60 giây."},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			g, rdb := moRedisGia(t, traZCard(tc.zcard))
+			l := New(rdb, 100, time.Minute, nil, dongHoDay(ms))
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+			req.RemoteAddr = "10.0.0.1:5555"
+			rec, goi := goiMw(tc.mw(l), req)
+			if rec.Code != tc.code || goi != (tc.code == http.StatusOK) {
+				t.Fatalf("status=%d goi=%v, muốn %d (handler chỉ được gọi khi 200)", rec.Code, goi, tc.code)
+			}
+			if want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`; tc.msg != "" && rec.Body.String() != want {
+				t.Errorf("body = %s\nmuốn %s", rec.Body.String(), want)
+			}
+			lenh := g.cacLenh()
+			if len(lenh) != 4 {
+				t.Fatalf("lệnh Redis = %q, muốn 4 lệnh của pipeline", lenh)
+			}
+			for i, muon := range [][]string{
+				{"zremrangebyscore", key, "0", tc.moc},
+				{"zcard", key},
+				{"zadd", key, "1790675283159"},
+				{"expire", key, tc.expire},
+			} {
+				if got := lenh[i]; len(got) < len(muon) || strings.Join(got[:len(muon)], " ") != strings.Join(muon, " ") {
+					t.Errorf("lệnh %d = %q, muốn bắt đầu bằng %q", i+1, got, muon)
+				}
+			}
+			if m := lenh[2][len(lenh[2])-1]; !regexp.MustCompile(`^1790675283159-[0-9a-z]{6}$`).MatchString(m) {
+				t.Errorf("member ZADD = %q, muốn 1790675283159-<6 ký tự base36>", m)
+			}
+		})
+	}
+
+	t.Run("Voi không đổi ngưỡng mặc định của Limiter", func(t *testing.T) {
+		g, rdb := moRedisGia(t, traZCard(20))
+		l := New(rdb, 100, time.Minute, nil, dongHoDay(ms))
+		refresh := l.Voi(20, 30*time.Second)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+		req.RemoteAddr = "10.0.0.1:5555"
+		if rec, _ := goiMw(refresh, req); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("Voi(20, 30 s) với ZCARD 20 = %d, muốn 429", rec.Code)
+		}
+		if rec, goi := goiMw(l.Middleware(), req); rec.Code != http.StatusOK || !goi {
+			t.Fatalf("Middleware() sau Voi với ZCARD 20 = %d goi=%v, muốn 200 (ngưỡng 100 giữ nguyên)", rec.Code, goi)
+		}
+		lenh := g.cacLenh()
+		if len(lenh) != 8 || strings.Join(lenh[7], " ") != "expire "+key+" 61" {
+			t.Errorf("lệnh Redis = %q, muốn hai pipeline, lượt sau EXPIRE 61", lenh)
+		}
+	})
+}
+
+// Voi giữ đủ các nhánh cho qua của Middleware(): mirror return ngay (không
+// chạm Redis, kể cả max 0), rdb nil cho qua không log, Redis lỗi thì log warn
+// rồi fail-open với ZCARD = 0.
+func TestVoi_NhanhChoQua(t *testing.T) {
+	t.Run("mirror", func(t *testing.T) {
+		var buf bytes.Buffer
+		l := New(redisDaDong(t), 100, time.Minute, slog.New(slog.NewJSONHandler(&buf, nil)), nil)
+		req := httptest.NewRequest(http.MethodPost, "/x", nil)
+		req = req.WithContext(mirror.With(req.Context()))
+		if rec, goi := goiMw(l.Voi(0, time.Minute), req); rec.Code != http.StatusOK || !goi {
+			t.Fatalf("status=%d goi=%v, muốn 200 và gọi handler", rec.Code, goi)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("request mirror không được chạm Redis, nhưng có log:\n%s", buf.String())
+		}
+	})
+	t.Run("rdb nil", func(t *testing.T) {
+		var buf bytes.Buffer
+		l := New(nil, 100, time.Minute, slog.New(slog.NewJSONHandler(&buf, nil)), nil)
+		if rec, goi := goiMw(l.Voi(0, time.Minute), httptest.NewRequest(http.MethodPost, "/x", nil)); rec.Code != http.StatusOK || !goi {
+			t.Fatalf("status=%d goi=%v, muốn 200 và gọi handler", rec.Code, goi)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("rdb nil không được log gì, nhận:\n%s", buf.String())
+		}
+	})
+	t.Run("Redis lỗi", func(t *testing.T) {
+		var buf bytes.Buffer
+		l := New(redisDaDong(t), 100, time.Minute, slog.New(slog.NewJSONHandler(&buf, nil)), nil)
+		if rec, goi := goiMw(l.Voi(1, time.Minute), httptest.NewRequest(http.MethodPost, "/x", nil)); rec.Code != http.StatusOK || !goi {
+			t.Fatalf("status=%d goi=%v, muốn 200 (fail-open, ZCARD coi là 0 < 1)", rec.Code, goi)
+		}
+		if !strings.Contains(buf.String(), `"level":"WARN"`) {
+			t.Errorf("Redis lỗi phải log warn, nhận:\n%s", buf.String())
+		}
+	})
 }
