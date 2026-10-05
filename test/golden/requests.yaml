@@ -3912,3 +3912,412 @@
   note: >
     VCR: cursor WzFd = [1] ⇒ search_after một phần tử cho sort hai khoá ⇒ ES 400
     (lượt chụp gọi THẲNG ES, S48) ⇒ FTS.
+
+# ── SP2 lát 2a: golden sống của POST /api/v1/auth/refresh, /auth/logout ──
+# (spec SP2 §10.2(a), §11.5 bảng "Golden sống"; hợp đồng 2a Task 10). Chỉ ca
+# KHÔNG đổi trạng thái nghiệp vụ; tác dụng phụ chấp nhận: ZADD rate_limit. Ba
+# lượt CHI_MUC: auth-refresh-, auth-logout- (login user_049900 MỘT lần, logout
+# cuối lượt), auth-chung-.
+#   - Mỗi mục một X-Forwarded-For 10.120.5.<n> riêng (spec SP2 §10.7): Nest
+#     `trust proxy 1` lấy IP đó làm subject RateLimit (refresh 20/60 s theo IP).
+#   - Cookie chỉ mang giá trị GIẢ; token thật bị từ chối (Cookie có "eyJ").
+#   - Cặp CSRF giả cố định (không do server phát, không dạng 64 hex):
+#       X  = gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+#       X' = X đổi ký tự cuối thành 1 (lệch một ký tự)
+#     Mục logout `auth: golden` chỉ là ca 403 của ma trận KS2 M4 §1.4 (trừ ca
+#     10 — hai header X-XSRF-TOKEN, headers là map — và ca 7 `j:"abc"` — Go giữ
+#     chuỗi j: nên qua CSRF, ID-027, golden offline của Task 11). Mục lỡ qua CSRF
+#     là logout phiên golden: capture dừng vì Set-Cookie, không ghi.
+#   - Replay: mục không `auth` ở TestRouter_KhopGoldenAuthSong_KhongCanHaTang
+#     (-short, không hạ tầng); mọi mục ở TestGoldenFixture_ReplayRouterThat
+#     (Redis DB 15, phiên tạm của taoPhienGolden cho `auth: golden`).
+
+- id: auth-refresh-khong-cookie
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    X-Forwarded-For: '10.120.5.1'
+  note: >
+    Không cookie, không thân ⇒ 401 "Không có refresh token"
+    (auth.controller.ts:86-87), sau ZADD rate_limit:<ip>:/api/v1/auth/refresh.
+
+- id: auth-refresh-cookie-rong
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken='
+    X-Forwarded-For: '10.120.5.2'
+  note: >
+    Cookie refreshToken rỗng ⇒ "" falsy ⇒ 401 "Không có refresh token".
+
+- id: auth-refresh-cookie-nhay-rong
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken=""'
+    X-Forwarded-For: '10.120.5.3'
+  note: >
+    refreshToken="" — cookie@0.7.2 bỏ cặp nháy kép ⇒ "" ⇒ 401.
+
+- id: auth-refresh-cookie-trung-ten-dau-rong
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken=; refreshToken=abc.def.ghi'
+    X-Forwarded-For: '10.120.5.4'
+  note: >
+    Hai cookie refreshToken, cái đầu rỗng: cookie đầu thắng ⇒ "" ⇒ 401 (spec SP2
+    §4 Review Focus 3).
+
+- id: auth-refresh-ten-khac-hoa
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'RefreshToken=abc.def.ghi'
+    X-Forwarded-For: '10.120.5.5'
+  note: >
+    Tên cookie khác hoa (RefreshToken): req.cookies phân biệt hoa thường ⇒ 401.
+
+- id: auth-refresh-bearer
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+    X-Forwarded-For: '10.120.5.6'
+  note: >
+    Token ở Bearer, không cookie: refresh chỉ đọc cookie ⇒ 401 "Không có
+    refresh token" (spec SP2 §5.4).
+
+- id: auth-refresh-cookie-rac
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken=abc.def.ghi'
+    X-Forwarded-For: '10.120.5.7'
+  note: >
+    Cookie không phải JWT ⇒ JsonWebTokenError không ai bắt ⇒ 500 "Internal server
+    error" (NB-033, KS2 M5 §2.7).
+
+- id: auth-refresh-cookie-j
+  method: POST
+  path: /api/v1/auth/refresh
+  headers:
+    Cookie: 'refreshToken=j:{}'
+    X-Forwarded-For: '10.120.5.8'
+  note: >
+    refreshToken=j:{} — cookie-parser đổi thành {} ⇒ "jwt must be a string" ⇒
+    500; Go giữ chuỗi j:{} (ID-027), DocRefresh hỏng ⇒ cũng 500.
+
+- id: auth-refresh-than-ngoac
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '{'
+  headers:
+    X-Forwarded-For: '10.120.5.9'
+  note: >
+    Thân "{" ⇒ 400 thông điệp V8 của body-parser, trước route và mọi guard,
+    không X-Correlation-ID (spec SP2 §5.3).
+
+- id: auth-refresh-than-null
+  method: POST
+  path: /api/v1/auth/refresh
+  body: 'null'
+  headers:
+    X-Forwarded-For: '10.120.5.10'
+  note: >
+    Thân null ⇒ strict của body-parser (createStrictSyntaxError) ⇒ 400.
+
+- id: auth-refresh-than-chuoi
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '"abc"'
+  headers:
+    X-Forwarded-For: '10.120.5.11'
+  note: >
+    Thân "abc" (chuỗi JSON) ⇒ strict ⇒ 400.
+
+- id: auth-refresh-than-rac-sau
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '{"a":1} x'
+  headers:
+    X-Forwarded-For: '10.120.5.12'
+  note: >
+    Thân {"a":1} x ⇒ 400 "Unexpected non-whitespace character after JSON…".
+
+- id: auth-refresh-than-110kb
+  method: POST
+  path: /api/v1/auth/refresh
+  bodyLap:
+    mau: '0123456789'
+    lan: 11264
+  headers:
+    X-Forwarded-For: '10.120.5.13'
+  note: >
+    Thân 112640 byte (110 KiB) > trần 102400 ⇒ 413 của raw-body ⇒ 500 (NB-038).
+
+- id: auth-refresh-charset-latin1
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '{}'
+  headers:
+    Content-Type: 'application/json; charset=latin1'
+    X-Forwarded-For: '10.120.5.14'
+  note: >
+    charset=latin1 (không bắt đầu bằng utf-) ⇒ 415 ⇒ 500 (NB-038).
+
+- id: auth-refresh-gzip-hong
+  method: POST
+  path: /api/v1/auth/refresh
+  bodyB64: 'a2hvbmcgcGhhaSBnemlw'
+  headers:
+    Content-Encoding: 'gzip'
+    X-Forwarded-For: '10.120.5.15'
+  note: >
+    Content-Encoding gzip, thân không phải gzip ⇒ lỗi zlib ⇒ 500 (NB-038).
+
+- id: auth-refresh-gzip
+  method: POST
+  path: /api/v1/auth/refresh
+  bodyB64: 'H4sIAAAAAAACA6uuBQBDv6ajAgAAAA=='
+  headers:
+    Content-Encoding: 'gzip'
+    X-Forwarded-For: '10.120.5.16'
+  note: >
+    gzip hợp lệ của {} (mtime 0) ⇒ body-parser giải nén, parse ⇒ route chạy ⇒
+    401 "Không có refresh token".
+
+- id: auth-refresh-bom
+  method: POST
+  path: /api/v1/auth/refresh
+  bodyB64: '77u/e30='
+  headers:
+    X-Forwarded-For: '10.120.5.17'
+  note: >
+    BOM UTF-8 + {} ⇒ body-parser bỏ một BOM rồi parse ⇒ 401.
+
+- id: auth-refresh-text-plain
+  method: POST
+  path: /api/v1/auth/refresh
+  body: '{'
+  headers:
+    Content-Type: 'text/plain'
+    X-Forwarded-For: '10.120.5.18'
+  note: >
+    text/plain, thân "{" ⇒ body-parser không parse ⇒ 401 (không 400).
+
+- id: auth-logout-khong-token
+  method: POST
+  path: /api/v1/auth/logout
+  headers:
+    X-Forwarded-For: '10.120.5.19'
+  note: >
+    Không Bearer ⇒ 401 "Token không tồn tại" của JwtAuthGuard, không ZADD.
+
+- id: auth-logout-bearer-rac
+  method: POST
+  path: /api/v1/auth/logout
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+    X-Forwarded-For: '10.120.5.20'
+  note: >
+    Bearer rác ⇒ 401 "Token không hợp lệ" (JWT đứng trước CSRF).
+
+- id: auth-logout-than-ngoac
+  method: POST
+  path: /api/v1/auth/logout
+  body: '{'
+  headers:
+    X-Forwarded-For: '10.120.5.21'
+  note: >
+    Không token, thân "{" ⇒ 400 V8: body-parser trước mọi guard (KS2 M4 §1.5).
+
+- id: auth-logout-bearer-rac-than-ngoac
+  method: POST
+  path: /api/v1/auth/logout
+  body: '{'
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+    X-Forwarded-For: '10.120.5.22'
+  note: >
+    Bearer rác + thân "{" ⇒ 400 (không 401).
+
+- id: auth-logout-csrf-thieu
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    X-Forwarded-For: '10.120.5.23'
+  note: >
+    Phiên golden thật, không cookie, không header CSRF ⇒ 403 "CSRF token invalid
+    or missing" sau ZADD rate_limit:<uid> (KS2 M4 §1.4 ca 1).
+
+- id: auth-logout-csrf-chi-cookie
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.24'
+  note: >
+    Chỉ cookie XSRF-TOKEN = X ⇒ 403 (ca 2).
+
+- id: auth-logout-csrf-chi-header
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.25'
+  note: >
+    Chỉ header X-XSRF-TOKEN = X ⇒ 403 (ca 3).
+
+- id: auth-logout-csrf-lech
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000001'
+    X-Forwarded-For: '10.120.5.26'
+  note: >
+    Cookie X, header X' (lệch một ký tự, cùng độ dài) ⇒ timingSafeEqual sai ⇒ 403
+    (ca 4).
+
+- id: auth-logout-csrf-dai-hon
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-000000000000000000'
+    X-Forwarded-For: '10.120.5.27'
+  note: >
+    Cookie X, header X + "0" ⇒ khác độ dài UTF-16 ⇒ 403 (ca 5).
+
+- id: auth-logout-csrf-hoa
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'GIA-XSRF-GOLDEN-SONG-SP2A-KHONG-DO-SERVER-PHAT-00000000000000000'
+    X-Forwarded-For: '10.120.5.28'
+  note: >
+    Cookie X, header X viết HOA ⇒ 403 (ca 6).
+
+- id: auth-logout-csrf-phan-tram
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=%61%62%63'
+    X-XSRF-TOKEN: '%61%62%63'
+    X-Forwarded-For: '10.120.5.29'
+  note: >
+    Cặp thô %61%62%63 / %61%62%63: cookie-parser decode cookie thành abc ⇒ khác
+    header ⇒ 403 (ca 8; SP0 từng cho qua).
+
+- id: auth-logout-csrf-cookie-trung
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=aaa; XSRF-TOKEN=bbb'
+    X-XSRF-TOKEN: 'bbb'
+    X-Forwarded-For: '10.120.5.30'
+  note: >
+    XSRF-TOKEN=aaa; XSRF-TOKEN=bbb + header bbb: cookie đầu thắng ⇒ 403 (ca 9).
+
+- id: auth-logout-csrf-nhay
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN="abc"'
+    X-XSRF-TOKEN: '"abc"'
+    X-Forwarded-For: '10.120.5.31'
+  note: >
+    Cookie "abc" (bỏ nháy ⇒ abc) + header "abc" (giữ nháy) ⇒ 403 (ca 11).
+
+- id: auth-logout-csrf-ten-header-khac
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-CSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.32'
+  note: >
+    Cookie X, header tên X-CSRF-TOKEN ⇒ 403 (ca 12).
+
+- id: auth-logout-csrf-ten-cookie-thuong
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'xsrf-token=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.33'
+  note: >
+    Cookie tên xsrf-token (thường), header X ⇒ 403 (ca 13).
+
+- id: auth-logout-csrf-rong
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN='
+    X-XSRF-TOKEN: ''
+    X-Forwarded-For: '10.120.5.34'
+  note: >
+    Cookie rỗng, header rỗng ⇒ 403 (ca 14).
+
+- id: auth-logout-csrf-trong-refresh
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'refreshToken=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.35'
+  note: >
+    X nằm trong cookie refreshToken, header X ⇒ 403 (ca 15).
+
+- id: auth-logout-csrf-cookie-dau-byte-la
+  method: POST
+  path: /api/v1/auth/logout
+  auth: golden
+  headers:
+    Cookie: 'XSRF-TOKEN=to\k; XSRF-TOKEN=tok'
+    X-XSRF-TOKEN: 'tok'
+    X-Forwarded-For: '10.120.5.36'
+  note: >
+    XSRF-TOKEN=to\k; XSRF-TOKEN=tok + header tok: cookie-parser giữ cookie đầu (có
+    "\") ⇒ 403; net/http bỏ cookie đó rồi lấy tok (KS2 CS-C5 lớp (e)).
+
+- id: auth-chung-khong-ton-tai-than-ngoac
+  method: POST
+  path: /api/v1/khong-ton-tai
+  body: '{'
+  headers:
+    X-Forwarded-For: '10.120.5.37'
+  note: >
+    Path không có route, thân "{" ⇒ 400 V8: body-parser chạy trước khớp route.
+
+- id: auth-chung-khong-ton-tai
+  method: POST
+  path: /api/v1/khong-ton-tai
+  body: '{}'
+  headers:
+    X-Forwarded-For: '10.120.5.38'
+  note: >
+    Path không có route, thân {} ⇒ 404 "Cannot POST /api/v1/khong-ton-tai".
+
+- id: auth-chung-delete-logout
+  method: DELETE
+  path: /api/v1/auth/logout
+  headers:
+    X-Forwarded-For: '10.120.5.39'
+  note: >
+    Sai method trên route logout ⇒ 404 "Cannot DELETE /api/v1/auth/logout".
