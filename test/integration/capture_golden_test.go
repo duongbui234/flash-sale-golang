@@ -216,13 +216,16 @@ func lenhCapture(t *testing.T, n *nestGia, dir string, env ...string) *exec.Cmd 
 	cmd := exec.Command(captureGoldenSh)
 	cmd.Dir = "../.."
 	boQua := []string{"SEED_USER_PASSWORD=", "SMOKE_USER_PASSWORD=", "SMOKE_USER_EMAIL=",
-		"GOLDEN_USER_EMAIL=", "CHI_MUC=", "NEST_UPSTREAM=", "GOLDEN_DIR="}
+		"GOLDEN_USER_EMAIL=", "CHI_MUC=", "CHUP_TOAN_BO=", "NEST_UPSTREAM=", "GOLDEN_DIR="}
 	for _, kv := range os.Environ() {
 		if !slices.ContainsFunc(boQua, func(p string) bool { return strings.HasPrefix(kv, p) }) {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	cmd.Env = append(cmd.Env, "NEST_UPSTREAM="+n.srv.URL, "GOLDEN_DIR="+dir)
+	// Mặc định chụp toàn bộ có cờ rõ ràng: script exit 2 khi thiếu CHI_MUC mà không
+	// có cờ này. Test của chính chốt đó (capture_golden_chi_muc_test.go) ghi đè
+	// "CHUP_TOAN_BO=" ở env.
+	cmd.Env = append(cmd.Env, "NEST_UPSTREAM="+n.srv.URL, "GOLDEN_DIR="+dir, "CHUP_TOAN_BO=1")
 	cmd.Env = append(cmd.Env, env...)
 	return cmd
 }
