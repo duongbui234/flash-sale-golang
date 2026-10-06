@@ -45,9 +45,14 @@ func New() *Obs {
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{Namespace: "flash_sale"}),
 	)
+	// Tên nhãn status_code trùng HttpMetricsMiddleware của Nest
+	// (src/observability/http-metrics.middleware.ts:16,24) để cảnh báo có sẵn
+	// ở repo Nest — HighErrorRate lọc http_requests_total{status_code=~"5.."}
+	// (docker/observability/prometheus/alerts/http.rules.yml) — đếm được cả
+	// route Go phục vụ khi Prometheus scrape Go api.
 	// Label mirror ("true"|"false", spec SP1 §7.1): metric của bản mirror
 	// shadowproxy gửi sang KHÔNG bị tắt, chỉ tách khỏi traffic thật.
-	labels := []string{"method", "route", "status", "mirror"}
+	labels := []string{"method", "route", "status_code", "mirror"}
 	o := &Obs{
 		reg: reg,
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -87,7 +92,7 @@ func (s *statusWriter) WriteHeader(code int) {
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // Middleware ghi nhận http_requests_total + http_request_duration_seconds
-// cho mọi request đi qua nó, gắn nhãn method/route/status.
+// cho mọi request đi qua nó, gắn nhãn method/route/status_code/mirror.
 func (o *Obs) Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
