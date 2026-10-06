@@ -33,25 +33,74 @@ func phanTich(s []uint16) (Value, []uint16) {
 	return v, nil
 }
 
+// kiemCuPhap là phanTich không dựng Value (Middleware): cùng máy trạng thái
+// giaTri và cùng code báo lỗi, chỉ khác cờ chiKiem. Trả thông điệp lỗi, nil
+// khi hợp lệ — trùng từng đơn vị UTF-16 với thông điệp của phanTich trên mọi
+// đầu vào (kiem_test.go: corpus, thân sinh, FuzzKiemCuPhap_KhopParse).
+func kiemCuPhap(s []uint16) []uint16 {
+	p := &boPhanTich{s: s, chiKiem: true}
+	if _, ok := p.giaTri(); !ok {
+		return p.msg
+	}
+	return nil
+}
+
 type boPhanTich struct {
 	s   []uint16
 	pos int
 	msg []uint16 // thông điệp lỗi đầu tiên
+	// chiKiem: chỉ kiểm cú pháp — giaTri không cấp khung hay nút Value, chuoi
+	// không giải escape hay mã hoá WTF-8, so không đổi sang float64. Mọi nhánh
+	// văn phạm và mọi chỗ báo lỗi chung với đường dựng.
+	chiKiem bool
 }
 
-// khung là một mảng hay object đang mở.
+// khung là một mảng hay object đang mở khi dựng; loại của nó nằm ở tangMo.
 type khung struct {
-	laObject bool
-	mang     []Value
-	obj      dungObject
-	key      string // key đang chờ giá trị (object)
+	mang []Value
+	obj  dungObject
+	key  string // key đang chờ giá trị (object)
 }
 
+// tangMo là loại của các mảng/object đang mở, một bit mỗi tầng (1 = object).
+// Văn phạm chỉ cần biết tầng trên đỉnh là mảng hay object, nên chế độ chỉ kiểm
+// không cấp khung: lồng 102 399 tầng tốn 12,5 KB bit thay vì một *khung (và
+// một map) mỗi tầng.
+type tangMo struct {
+	bit []uint64
+	n   int
+}
+
+func (t *tangMo) day(laObject bool) {
+	w := t.n >> 6
+	if w == len(t.bit) {
+		t.bit = append(t.bit, 0)
+	}
+	if m := uint64(1) << (t.n & 63); laObject {
+		t.bit[w] |= m
+	} else {
+		t.bit[w] &^= m
+	}
+	t.n++
+}
+
+func (t *tangMo) dinhLaObject() bool {
+	k := t.n - 1
+	return t.bit[k>>6]>>(k&63)&1 == 1
+}
+
+func (t *tangMo) bo() { t.n-- }
+
+// giaTri chạy máy trạng thái trên p.s. Khi p.chiKiem chỉ ok và p.msg mang
+// nghĩa (Value luôn là Undefined); mọi chỗ "if dung" chỉ dựng giá trị, không
+// đổi văn phạm hay vị trí báo lỗi.
 func (p *boPhanTich) giaTri() (Value, bool) {
-	var ngan []*khung
+	dung := !p.chiKiem
+	var tang tangMo
+	var ngan []*khung // khung dựng của từng tầng trong tang; rỗng khi chiKiem
 	var gt Value
 	for {
-		// Sinh một giá trị; mở mảng/object thì đẩy khung rồi sinh phần tử đầu.
+		// Sinh một giá trị; mở mảng/object thì đẩy tầng rồi sinh phần tử đầu.
 	sinh:
 		for {
 			p.boTrang()
@@ -65,33 +114,48 @@ func (p *boPhanTich) giaTri() (Value, bool) {
 				if !ok {
 					return Undefined, false
 				}
-				gt = giaTriChuoi(chuoi)
+				if dung {
+					gt = giaTriChuoi(chuoi)
+				}
 				break sinh
 			case c == '-' || (c >= '0' && c <= '9'):
 				f, ok := p.so()
 				if !ok {
 					return Undefined, false
 				}
-				gt = giaTriSo(f)
+				if dung {
+					gt = giaTriSo(f)
+				}
 				break sinh
 			case c == '{':
 				p.pos++
 				if p.kiem('}') {
-					gt = objectRong()
+					if dung {
+						gt = objectRong()
+					}
 					break sinh
 				}
-				k := &khung{laObject: true}
-				ngan = append(ngan, k)
+				tang.day(true)
+				var k *khung
+				if dung {
+					k = &khung{}
+					ngan = append(ngan, k)
+				}
 				if !p.key(k, tdTenThuocTinhHoacNgoac) {
 					return Undefined, false
 				}
 			case c == '[':
 				p.pos++
 				if p.kiem(']') {
-					gt = giaTriMang(nil)
+					if dung {
+						gt = giaTriMang(nil)
+					}
 					break sinh
 				}
-				ngan = append(ngan, &khung{})
+				tang.day(false)
+				if dung {
+					ngan = append(ngan, &khung{})
+				}
 			case c == 't':
 				if !p.literal("true") {
 					return Undefined, false
@@ -119,17 +183,25 @@ func (p *boPhanTich) giaTri() (Value, bool) {
 		// mảng/object vừa xong và tiêu tiếp.
 	tieu:
 		for {
-			if len(ngan) == 0 {
+			if tang.n == 0 {
 				// ParseJson: Check(JsonToken::EOS).
 				p.boTrang()
 				if p.pos < len(p.s) {
 					return Undefined, p.loiViTri(tdKyTuSauJSON)
 				}
+				if !dung {
+					return Undefined, true
+				}
 				return gt, true
 			}
-			k := ngan[len(ngan)-1]
-			if k.laObject {
-				k.obj.dat(k.key, gt)
+			var k *khung
+			if dung {
+				k = ngan[len(ngan)-1]
+			}
+			if tang.dinhLaObject() {
+				if dung {
+					k.obj.dat(k.key, gt)
+				}
 				if p.kiem(',') {
 					if !p.key(k, tdTenThuocTinhNhayKep) {
 						return Undefined, false
@@ -140,9 +212,13 @@ func (p *boPhanTich) giaTri() (Value, bool) {
 					return Undefined, p.loiViTri(tdPhayHoacNgoacNhon)
 				}
 				p.pos++
-				gt = giaTriObject(&k.obj)
+				if dung {
+					gt = giaTriObject(&k.obj)
+				}
 			} else {
-				k.mang = append(k.mang, gt)
+				if dung {
+					k.mang = append(k.mang, gt)
+				}
 				if p.kiem(',') {
 					break tieu
 				}
@@ -150,14 +226,20 @@ func (p *boPhanTich) giaTri() (Value, bool) {
 					return Undefined, p.loiViTri(tdPhayHoacNgoacVuong)
 				}
 				p.pos++
-				gt = giaTriMang(k.mang)
+				if dung {
+					gt = giaTriMang(k.mang)
+				}
 			}
-			ngan = ngan[:len(ngan)-1]
+			tang.bo()
+			if dung {
+				ngan = ngan[:len(ngan)-1]
+			}
 		}
 	}
 }
 
-// key: ExpectNext(STRING, td) + ScanJsonPropertyKey + ExpectNext(COLON).
+// key: ExpectNext(STRING, td) + ScanJsonPropertyKey + ExpectNext(COLON). k
+// nil khi chiKiem.
 func (p *boPhanTich) key(k *khung, td thongDiep) bool {
 	p.boTrang()
 	if p.pos >= len(p.s) || p.s[p.pos] != '"' {
@@ -169,7 +251,9 @@ func (p *boPhanTich) key(k *khung, td thongDiep) bool {
 	if !ok {
 		return false
 	}
-	k.key = key
+	if k != nil {
+		k.key = key
+	}
 	p.boTrang()
 	if p.pos >= len(p.s) || p.s[p.pos] != ':' {
 		p.loiViTri(tdHaiChamSauTen)
@@ -230,10 +314,11 @@ func (p *boPhanTich) literal(s string) bool {
 	return false
 }
 
-// chuoi: ScanJsonString, bắt đầu ngay sau dấu nháy mở. Trả chuỗi WTF-8.
+// chuoi: ScanJsonString, bắt đầu ngay sau dấu nháy mở. Trả chuỗi WTF-8 (""
+// khi chiKiem).
 func (p *boPhanTich) chuoi() (string, bool) {
 	dau := p.pos
-	var buf []uint16 // chỉ dùng khi có escape
+	var buf []uint16 // chỉ dùng khi có escape và đang dựng (khác nil từ escape đầu)
 	for {
 		if p.pos >= len(p.s) {
 			p.loiViTri(tdChuoiChuaDong)
@@ -243,15 +328,17 @@ func (p *boPhanTich) chuoi() (string, bool) {
 		switch {
 		case c == '"':
 			var ra string
-			if buf == nil {
+			switch {
+			case p.chiKiem:
+			case buf == nil:
 				ra = wtf8(p.s[dau:p.pos])
-			} else {
+			default:
 				ra = wtf8(buf)
 			}
 			p.pos++
 			return ra, true
 		case c == '\\':
-			if buf == nil {
+			if buf == nil && !p.chiKiem {
 				buf = append(make([]uint16, 0, p.pos-dau+16), p.s[dau:p.pos]...)
 			}
 			p.pos++
@@ -264,21 +351,21 @@ func (p *boPhanTich) chuoi() (string, bool) {
 				p.loiKyTu()
 				return "", false
 			}
+			var ky uint16 // ký tự mà escape biểu diễn
 			switch e {
 			case '"', '\\', '/':
-				buf = append(buf, e)
+				ky = e
 			case 'b':
-				buf = append(buf, '\b')
+				ky = '\b'
 			case 'f':
-				buf = append(buf, '\f')
+				ky = '\f'
 			case 'n':
-				buf = append(buf, '\n')
+				ky = '\n'
 			case 'r':
-				buf = append(buf, '\r')
+				ky = '\r'
 			case 't':
-				buf = append(buf, '\t')
+				ky = '\t'
 			case 'u':
-				var u uint16
 				for range 4 {
 					p.pos++
 					if p.pos >= len(p.s) {
@@ -290,12 +377,14 @@ func (p *boPhanTich) chuoi() (string, bool) {
 						p.loiViTri(tdEscapeUnicodeSai)
 						return "", false
 					}
-					u = u<<4 | h
+					ky = ky<<4 | h
 				}
-				buf = append(buf, u)
 			default:
 				p.loiViTri(tdEscapeSai)
 				return "", false
+			}
+			if buf != nil {
+				buf = append(buf, ky)
 			}
 			p.pos++
 		case c < 0x20:
@@ -324,7 +413,7 @@ func giaTriHex(c uint16) (uint16, bool) {
 
 // so: ParseJsonNumber. Văn phạm JSON; lỗi đúng chỗ V8 báo. Giá trị là
 // StringToDouble của đoạn số (làm tròn đúng; tràn ⇒ ±Inf, quá nhỏ ⇒ ±0) —
-// strconv.ParseFloat cho cùng double.
+// strconv.ParseFloat cho cùng double; 0 khi chiKiem.
 func (p *boPhanTich) so() (float64, bool) {
 	dau := p.pos
 	laSo := func() bool { return p.pos < len(p.s) && p.s[p.pos] >= '0' && p.s[p.pos] <= '9' }
@@ -367,6 +456,9 @@ func (p *boPhanTich) so() (float64, bool) {
 			return 0, false
 		}
 		nuotSo()
+	}
+	if p.chiKiem {
+		return 0, true
 	}
 	b := make([]byte, p.pos-dau)
 	for i, c := range p.s[dau:p.pos] {
