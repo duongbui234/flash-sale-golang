@@ -350,21 +350,51 @@ LOGOUT (thành công)
   SET blocklist:sid:<sid> 1 EX <exp − floor(now/1000)>                ← chỉ khi > 0
   [audit user.logout {sid}]
 
-LOGIN (2b, thành công; không đọc session cũ vì không có existingSid)
-  [RateLimit 5/60 s]; EVALSHA <sha Lua> 1 tb:login:<ip> 5 0.083 1 <nowMs>
-  GET login_attempts:email:<email>; GET login_attempts:ip:<ip>        ← Promise.all, gửi liền nhau
+LOGIN (2b, thành công; không đọc session cũ vì không có existingSid; RL = pipeline RateLimit 5/60 s)
+  ZREMRANGEBYSCORE rate_limit:<ip>:/api/v1/auth/login 0 <now−60000>; ZCARD; ZADD <now> <now>-<6>; EXPIRE 61
+  EVALSHA aaf85aa75566f0f94d53665f884e56bb96504181 1 tb:login:<ip> 5 0.083 1 <nowMs>
+  GET login_attempts:email:<email>
+  GET login_attempts:ip:<ip>                                          ← Promise.all, gửi liền nhau
   [SQL user theo email] [bcrypt]
   DEL login_attempts:email:<email> login_attempts:ip:<ip>
   [audit user.login.success {ip}]
-  SET session …; ZADD …; SET refresh_token …; ZCARD …; [đuổi phiên]; SMEMBERS perms:<role> [dựng lại]
+  SET session:<sid> <json> EX 604800; ZADD user_sessions:<uid> <nowMs> <sid>
+  SET refresh_token:<sid> <sha256hex> EX 604800; ZCARD user_sessions:<uid>
+  [n > 5: ZRANGE …; với từng sid cũ: ZREM; DEL session refresh_token; SET blocklist:sid 1 EX 900]
+  SMEMBERS perms:<role> [rỗng: SQL; MULTI; DEL; SADD; EXPIRE 3600; EXEC; SMEMBERS]   ← ID-029
 
-LOGIN SAI (2b)
-  … GET ×2; [SQL] [bcrypt]
-  INCR login_attempts:email:<email>; [=1] EXPIRE … 900; INCR login_attempts:ip:<ip>; [=1] EXPIRE … 3600
+LOGIN SAI (2b; không có user / sai mật khẩu)
+  [RL]; EVALSHA; GET email; GET ip; [SQL] [bcrypt]
+  INCR login_attempts:email:<email>; [= 1] EXPIRE … 900
+  INCR login_attempts:ip:<ip>;       [= 1] EXPIRE … 3600
   [audit user.login.failed {ip, reason}]
-  (bị khoá: không INCR, không audit)
 
-REGISTER (2b): xem §12.
+LOGIN BỊ KHOÁ (2b; email ≥ 5 hay ip ≥ 20)
+  [RL]; EVALSHA; GET email; GET ip; [SQL] [bcrypt]            ← không lệnh nào nữa, không audit
+
+LOGIN 400 / 500 của DTO (2b):  [RL]; EVALSHA                  ← không GET
+LOGIN 429 RateLimit (2b):      [RL] (ZADD vẫn ghi)            ← không EVALSHA
+LOGIN 429 TokenBucket (2b):    [RL]; EVALSHA (từ chối)
+
+REGISTER (2b, thành công; RL = pipeline RateLimit 10/60 s; thứ tự A48; thời hạn tx ở §12.3)
+  ZREMRANGEBYSCORE rate_limit:<ip>:/api/v1/auth/register 0 <now−60000>; ZCARD; ZADD; EXPIRE 61
+  [SQL: BEGIN; user theo email; bcrypt; INSERT … RETURNING id, role]
+  SET session:<sid> <json> EX 604800
+  ZADD user_sessions:<uid mới> <nowMs> <sid>
+  SET refresh_token:<sid> <sha256hex> EX 604800
+  ZCARD user_sessions:<uid mới>                 ← = 1, không đuổi phiên
+  SMEMBERS perms:USER [rỗng: dựng lại, MULTI (ID-029)]
+  [SQL: COMMIT]
+  [audit user.registered {email: maskPiiDeep}]    ← Go: sau COMMIT (ID-031); Nest gửi trước generateTokens
+
+REGISTER 409:                   [RL]; [BEGIN; SELECT; ROLLBACK]          ← không lệnh Redis nào nữa
+REGISTER INSERT lỗi:            [RL]; [BEGIN; SELECT; bcrypt; INSERT lỗi; ROLLBACK]
+REGISTER COMMIT lỗi:            như thành công tới SMEMBERS; [COMMIT lỗi]; 500; Go không audit, Nest có (ID-031)
+REGISTER hết hạn tx lúc băm:    [RL]; [BEGIN; SELECT; bcrypt …; ROLLBACK ở hạn]; INSERT không gửi; 500   ← không Redis
+REGISTER hết hạn tx sau INSERT: lệnh Redis như thành công (kể cả dựng lại perms); [ROLLBACK ở hạn, xen giữa];
+                                COMMIT không gửi; 500; Go không audit, Nest có (ID-031)
+REGISTER pool cạn (maxWait):    [RL]                                     ← không SQL, không Redis; 500
+REGISTER 400 / 500 DTO:         [RL]
 ANONYMIZE (2c): xem §8.4.
 ```
 
@@ -552,7 +582,7 @@ Danh sách đủ, ngưỡng độ dài nguồn để cắt ngữ cảnh, số k�
 | `name` (register) | `IsNotEmpty` ⇒ `Tên không được để trống`; `IsString` ⇒ `name must be a string` |
 
 - `IsNotEmpty`: khác `''`, `null`, `undefined` (số, mảng, `false` đều qua).
-- `IsEmail`: port `isEmail` của validator 13.15.35 với option mặc định (gồm `isFQDN`, `isByteLength`, độ dài 254 theo UTF-16), không trim, không hạ chữ. Surrogate lẻ trong email ⇒ `encodeURI` ném `URIError` ⇒ **500** (NB-046). Corpus `scripts/probe/p-auth-dto.mjs` sinh từ ValidationPipe thật trên `RegisterDto`/`LoginDto` của `dist` (mở rộng 64 ca `isemail-offline.out` và ma trận `msg[0]` của KS2 M1 §3).
+- `IsEmail`: port `isEmail` của validator 13.15.35 với option mặc định (gồm `isFQDN`, `isByteLength`, độ dài 254 theo UTF-16), không trim, không hạ chữ. Email có surrogate lẻ làm `encodeURI` ném `URIError` ⇒ **500** (NB-046), nhưng chỉ khi chuỗi dài ≤ 254 đơn vị UTF-16 và, nếu surrogate lẻ chỉ nằm ở domain, phần user ≤ 64 byte; ngoài hai điều kiện đó `isEmail` trả `false` trước khi ném ⇒ 400 `Email không hợp lệ`. Đã ném thì ra 500 kể cả khi có lỗi whitelist hay field khác sai (Node offline, §12.1 M5). Corpus `scripts/probe/p-auth-dto.mjs` sinh từ ValidationPipe thật trên `RegisterDto`/`LoginDto` của `dist` (mở rộng 64 ca `isemail-offline.out` và ma trận `msg[0]` của KS2 M1 §3).
 - Mật khẩu: `len ≥ 8`, mọi byte thuộc `[A-Za-z0-9@$!%*?&]`, có chữ, có số. Không trần độ dài (bcrypt chỉ dùng 72 byte đầu).
 
 ### 5.4 `POST /api/v1/auth/refresh` (2a)
@@ -635,7 +665,7 @@ Danh sách đủ, ngưỡng độ dài nguồn để cắt ngữ cảnh, số k�
 | lượt thứ 6 trong 60 s cùng IP | 429 | `Quá nhiều request. Vui lòng thử lại sau 60 giây.` (không `X-RateLimit-*`) |
 | TokenBucket cạn (thực tế không xảy ra trước RateLimit, NB-043) | 429 | `Rate limit exceeded for 'login'. Retry after <n>s.` + `Retry-After` |
 | DTO sai | 400 | ma trận §5.3 |
-| email chứa surrogate lẻ | 500 | `Internal server error` (có `X-RateLimit-*`) |
+| email chứa surrogate lẻ (điều kiện ở §5.3); thân lồng quá sâu (ID-034, §12.8 mục 1) | 500 | `Internal server error` (có `X-RateLimit-*`) |
 | `login_attempts:email` ≥ 5 (kiểm **sau** bcrypt) | 401 | `Tài khoản bị tạm khóa do sai quá 5 lần. Vui lòng thử lại sau 15 phút.` |
 | `login_attempts:ip` ≥ 20 | 401 | `IP bị tạm khóa do sai quá nhiều lần. Vui lòng thử lại sau 1 giờ.` |
 | sai mật khẩu, hay không có user (so email phân biệt hoa thường) | 401 | `Email hoặc mật khẩu không chính xác` |
@@ -644,7 +674,7 @@ Luồng ở §4.3 và §6.
 
 ### 5.7 `POST /api/v1/auth/register` (2b)
 
-**Guard:** `guard.PublicRL(10, 60*time.Second)`. Thành công 201, msg `Đăng ký thành công`, cùng dạng login, hai cookie (tự đăng nhập). Lỗi: body-parser; 429; DTO 400 (thứ tự field `email → password → name`); 409 `Email đã tồn tại` (đúng chuỗi, kiểm trước bcrypt, transaction rollback); hai request trùng email đồng thời ⇒ 500 (P2002/23505 không ai bắt, NB-044). Chi tiết ở §12.
+**Guard:** `guard.PublicRL(10, 60*time.Second)`. Thành công 201, msg `Đăng ký thành công`, cùng dạng login, hai cookie (tự đăng nhập). Lỗi: body-parser; 429; DTO 400 (thứ tự field `email → password → name`); 409 `Email đã tồn tại` (đúng chuỗi, kiểm trước bcrypt, transaction rollback); hai request trùng email đồng thời ⇒ 500 (P2002/23505 không ai bắt, NB-044); email surrogate lẻ (điều kiện ở §5.3) hay thân lồng quá sâu (ID-034) ⇒ 500; transaction quá thời hạn hay pool cạn quá `maxWait` ⇒ 500 (§12.3). Chi tiết ở §12.
 
 ### 5.8 `POST /api/v1/auth/:userId/anonymize` (2c)
 
@@ -681,7 +711,7 @@ Luồng nguyên văn `auth.service.ts:74-133`:
 
 ### 6.3 TokenBucket `login` (2b)
 
-- Config: `THROTTLER_LOGIN_RATE` (mặc định 0.083) và `THROTTLER_LOGIN_CAP` (mặc định 5), cùng luật Joi với các bucket SP1 (`rate ≥ 0.01`, `cap ≥ 1`). Chỉ tier anon (route `@Public`).
+- Config: `THROTTLER_LOGIN_RATE` (mặc định 0.083) và `THROTTLER_LOGIN_CAP` (mặc định 5), theo Joi `THROTTLER_LOGIN_RATE` `min(0.001)`, `THROTTLER_LOGIN_CAP` `min(1)` (`config/env.validation.ts:103-104`); các bucket SP1 (search, suggest, popular) mới dùng `min(0.01)` cho rate (`:95-102`). Chỉ tier anon (route `@Public`).
 - Key `tb:login:<ip>`; Lua và cách gọi `EVALSHA` dùng lại `platform/ratelimit` (SP1 §13.2); `PEXPIRE` = `ceil(cap/rate·2000)` = 120482 ms.
 - Header `X-RateLimit-Limit: 5`, `-Remaining`, `-Reset` gắn trước handler, nên có ở 201, 400 DTO, 401 và 500 surrogate lẻ; không có ở 429 của RateLimit, ở lỗi body-parser.
 - RateLimit 5/60 s đếm trước (kể cả request 400 và 429), nên TokenBucket thực tế không bao giờ chặn trước (NB-043, như NB-026).
@@ -918,7 +948,7 @@ Mọi corpus sinh bằng script trong `scripts/probe/` chạy Node v24.15.0 vớ
 
 **App Nest offline** `scripts/probe/p-auth-offline.mjs` (mở rộng từ `nest-offline.cjs` và `auth-app-offline.mjs` của KS2):
 - **Thật**, nạp từ `backend/dist` và `node_modules`: `AuthController`, `AuthService`, `CsrfService`, `AuditService`, `AuthzService` (**không** gọi `onModuleInit`), `UserAnonymizationService` (2c), 5 `APP_GUARD` theo thứ tự ADR-001, `PoliciesGuard` (2c), `ValidationPipe` như `main.ts:62-68`, `HttpExceptionFilter`, `TransformInterceptor`, middleware `CorrelationId`/`DrainTracker`/`HttpMetrics` `forRoutes('*')`, `enableCors`, `apiHelmet`, `cookieParser`, `trust proxy 1`, `setGlobalPrefix('api/v1')`, body-parser mặc định của Nest. `JwtModule` dùng secret CI (env của probe). Không cron, không consumer, không Swagger.
-- **Prisma:** `PrismaService` thật trên **database test** tạo bằng `test/testdb` (schema `db/schema.sql` + seed `test/golden/fixtures/auth-seed.sql`, §10.7). Không bao giờ trỏ vào DB dev.
+- **Prisma:** `PrismaService` thật trên **database test** tạo bằng `test/testdb` (schema `db/schema.sql` + seed `test/testdb/seed/rbac.sql`, `test/testdb/seed/auth-seed.sql`; §10.7, §18 mục 1). Không bao giờ trỏ vào DB dev. `PrismaService` dựng với `NODE_ENV: 'production'` (`scripts/probe/p-auth-offline.mjs:1306`, chỉ để tắt log query), nên interactive transaction của register trong app offline dùng mặc định Prisma (`timeout` 5 s, `maxWait` 2 s), không phải 300 s/10 s của Nest dev (`core/database/prisma.service.ts:20-31`; số đo ở §12.3). Request thường xong trong khoảng 150 ms nên golden và authdiff không lộ khác biệt này. `ConfigService` giả trả `BCRYPT_ROUNDS` = 10 (`:537`; 2b đọc `PROBE_BCRYPT_ROUNDS`, §12.5.3).
 - **Redis:** ioredis thật vào Redis dev **DB 15** (A27). Client được bọc để ghi vết mọi lệnh (tên, tham số, kết quả), kể cả lệnh trong pipeline. `FLUSHDB` đầu mỗi mục, sau khi kiểm client ở DB 15.
 - **Đồng hồ và ngẫu nhiên:** thay `Date` toàn cục (`Date.now()` và `new Date()` không tham số, để Prisma ghi `created_at`/`updated_at` theo đồng hồ ảo); `crypto.randomUUID` lấy từ hàng đợi (sid); `crypto.randomBytes(32)` lấy từ hàng đợi (XSRF). Mọi request gửi `X-Correlation-ID`, nên `randomUUID` chỉ cấp `sid`.
 - **Bốn chế độ:**
@@ -1159,7 +1189,7 @@ Lát 2b port `POST /api/v1/auth/login` và `POST /api/v1/auth/register` sang Go,
 
 **Nguồn.** Nest: đường dẫn tính từ `backend/src/` (như §0). KS2 M1 §3–§10, M4 §3.2–§3.4, §4, §6.2, M5 §2, §3.4, §5; bằng chứng thô `.superpowers/sdd/ks2/bang-chung/{dang-nhap,csrf-cookie-dto,kiem-chung}/`. Bài học 2a: ledger `.superpowers/sdd/2026-10-05-sp2a-token-refresh-logout/progress.md`, `docs/cutover-log.md` mục "Route auth POST", §18.
 
-**"Node offline"** trong mục này là phép kiểm chạy lại lúc soạn addendum (2026-10-06), Node v24.15.0 trên `dist` và `node_modules` của repo Nest, không DB, không Redis, không gọi `:8100`. Kịch bản nằm ở scratchpad của phiên soạn, không vào repo; plan dựng lại thành probe chính thức. Đã kiểm:
+**"Node offline"** trong mục này là phép kiểm chạy lại lúc soạn addendum (2026-10-06), Node v24.15.0 trên `dist` và `node_modules` của repo Nest, không gọi `:8100`, không Redis (mục 9 dùng Redis giả trong bộ nhớ), không DB trừ mục 9 (một database test tạm `schema_selftest_<12 hex>` dựng như `p-auth-offline.mjs`, xoá sau khi đo). Kịch bản nằm ở scratchpad của phiên soạn, không vào repo; plan dựng lại thành probe chính thức. Đã kiểm:
 1. `ValidationPipe` 11.1.19 thật trên `LoginDto`/`RegisterDto` của `dist`: thân mảng, `constructor`/`prototype`/`__proto__`/`toString`, key có surrogate lẻ, thứ tự key số (kể cả `4294967295`), email surrogate kèm lỗi khác, `name` các kiểu (§12.1 M5).
 2. `isEmail` 13.15.35: điều kiện ném `URIError`, `"@x.com`, TLD có `©`, `ſ`, fullwidth, `xn-…` (§12.1 M5).
 3. Ngưỡng `RangeError` khi thân lồng sâu, qua `ValidationPipe` trần và qua một app NestFactory tối giản (Express + body-parser + `ValidationPipe`) gửi HTTP thật (§12.8 mục 1).
@@ -1168,16 +1198,18 @@ Lát 2b port `POST /api/v1/auth/login` và `POST /api/v1/auth/register` sang Go,
 6. `parseInt` trên giá trị `login_attempts` lạ (§12.1 M8).
 7. `pg-protocol` `serialize.bind` (pg của `@prisma/adapter-pg`) với chuỗi có surrogate lẻ: byte gửi đi là `EF BF BD` (U+FFFD). Chưa đi qua engine Prisma; plan xác nhận bằng golden offline (§12.5.3).
 8. Express của Nest với `trust proxy 1`: XFF có byte `E9` ⇒ `req.ip` kết thúc bằng U+00E9, ghi ra UTF-8 là `C3 A9` (§12.1 M2).
+9. Prisma 7.8.0 + `@prisma/adapter-pg` 7.8.0 với `PrismaService`, `AuthController`, `AuthService`, `AuditService`, `AuthzService` thật của `dist`, `ValidationPipe` như `main.ts`, `HttpExceptionFilter`, `TransformInterceptor`: thời hạn interactive transaction của register ở cấu hình production và dev, năm ca (§12.3).
 
 **Quy ước an toàn** (bài học Task 10 lát 2a). Addendum, plan, golden, corpus và báo cáo không chứa chuỗi khớp regex hash bcrypt `\$2[aby]\$[0-9]{2}\$` hay JWT `eyJ…`. Hash biểu diễn dạng `{phienBan, cost, khopMatKhauThu}`. Mật khẩu trong thân golden và kịch bản là dấu thay `«matkhau»`.
 
-**Sửa mô tả theo bằng chứng** (controller ghép vào spec cùng addendum; không đổi QĐ hay A):
+**Sửa mô tả theo bằng chứng** (không đổi QĐ hay A; đã áp vào các mục gốc khi sửa theo review 1 của addendum, danh sách giữ làm vết):
 1. §6.3: Joi của `THROTTLER_LOGIN_RATE` là `min(0.001)`, không phải `0.01` (`config/env.validation.ts:104`); `THROTTLER_LOGIN_CAP` `min(1)` (`:103`). Hai bucket search/suggest/popular mới là `0.01` (`:95-102`).
-2. §5.3 dòng `IsEmail`: email có surrogate lẻ ra 500 chỉ khi chuỗi ≤ 254 đơn vị UTF-16, và nếu surrogate nằm ở domain thì chỉ khi phần user ≤ 64 byte. Có lỗi whitelist hay field khác sai vẫn ra 500 (Node offline; §12.1 M5).
-3. §10.2(b): app offline trả `BCRYPT_ROUNDS` = 10 qua `ConfigService` giả (`scripts/probe/p-auth-offline.mjs:537`), và dựng `PrismaService` với `NODE_ENV: 'production'` (`:1306`, chỉ để tắt log query). Vì vậy transaction tương tác của register trong app offline chạy với mặc định Prisma (timeout 5 s, maxWait 2 s), không phải 5 phút/10 s của Nest dev (`core/database/prisma.service.ts:24-31`).
-4. §4.3: khối LOGIN thêm các vết lỗi, khối REGISTER thay "xem §12" (§12.2, §12.3).
+2. §5.3 dòng `IsEmail` (và bảng lỗi §5.6, §5.7): email có surrogate lẻ ra 500 chỉ khi chuỗi ≤ 254 đơn vị UTF-16, và nếu surrogate nằm ở domain thì chỉ khi phần user ≤ 64 byte. Có lỗi whitelist hay field khác sai vẫn ra 500 (Node offline; §12.1 M5).
+3. §10.2(b): seed ở `test/testdb/seed/` (§18 mục 1); app offline trả `BCRYPT_ROUNDS` = 10 qua `ConfigService` giả (`scripts/probe/p-auth-offline.mjs:537`), và dựng `PrismaService` với `NODE_ENV: 'production'` (`:1306`, chỉ để tắt log query). Vì vậy transaction tương tác của register trong app offline chạy với mặc định Prisma (timeout 5 s, maxWait 2 s), không phải 5 phút/10 s của Nest dev (`core/database/prisma.service.ts:20-31`).
+4. §4.3: khối LOGIN thêm các vết lỗi, khối REGISTER thay "xem §12" và có các ca thời hạn tx; §12.2, §12.3 trỏ về đó.
 5. §14 dòng "`name` chứa surrogate lẻ": đã xác minh ở tầng pg (mục 7 trên) ⇒ DB nhận U+FFFD; golden offline `auth-off-register-ten-surrogate` khoá đầu-cuối.
-6. §14 dòng "JSON lồng rất sâu": ngưỡng phụ thuộc trạng thái JIT ⇒ §12.8 mục 1.
+6. §14 dòng "JSON lồng rất sâu": ngưỡng phụ thuộc trạng thái JIT ⇒ §12.8 mục 1 (ID-034).
+7. §14 thêm dòng rò kết nối của Prisma khi bỏ tx vì `maxWait` (Node offline mục 9).
 
 **Điều kiện vào:**
 1. Addendum này đã ghép vào spec trên `sp2b-spec`; master có PR #31 (`2e39574`).
@@ -1198,9 +1230,9 @@ Lát 2b port `POST /api/v1/auth/login` và `POST /api/v1/auth/register` sang Go,
 | M6 | `platform/audit` | `MaskPiiDeep` (`mask.go`), gọi trong `Bo.Ghi`; corpus `p-pii.mjs` |
 | M7 | `iam/auth` | `matkhau.go`: băm, so, dummy; corpus `p-bcrypt.mjs` |
 | M8 | `iam/auth` | `dem.go`: `login_attempts`, `parseIntJS`; corpus `p-login-dem.mjs` |
-| M9 | `db/query/iam/auth.sql`, `iam/auth/store.go` | sqlc `UserTheoEmail`, `TaoUser`; transaction đăng ký |
+| M9 | `db/query/iam/auth.sql`, `iam/auth/store.go` | sqlc `UserTheoEmail`, `TaoUser`; transaction đăng ký và thời hạn `hanTx` (§12.3) |
 | M10 | `iam/auth` | `dto.go` (`schemaDangNhap`, `schemaDangKy`), `service.DangNhap`, `service.DangKy`, `handler.login`, `handler.register`, `Mount` (§12.2–§12.4) |
-| M11 | `cmd/api` | `routerDeps.DummyBcrypt`; `publicRoutes`, `csrfMienGo`; `testDeps()` |
+| M11 | `cmd/api` | `routerDeps.DummyBcrypt` (sinh ở `run()` bằng `auth.SinhDummy`, M7); `publicRoutes`, `csrfMienGo`; `testDeps()` |
 | M12 | `go.mod` | `golang.org/x/crypto v0.55.0` thành direct (`go mod tidy`); không thêm module (§0 luật 5) |
 
 **M1. Config.**
@@ -1267,8 +1299,8 @@ Hai DTO (`modules/auth/dto/register.dto.ts:6-21`, `login.dto.ts:4` = `OmitType(R
 `isEmail` port `validator/lib/isEmail.js:66-170`, `isFQDN.js`, `isByteLength.js` (13.15.35, option mặc định), làm trên đơn vị UTF-16:
 1. Dài hơn 254 đơn vị ⇒ `false`.
 2. Tách theo `@`: domain là phần cuối, user là các phần trước nối lại bằng `@`.
-3. `isByteLength(user, max 64)` rồi `isByteLength(domain, max 254)`, nối bằng OR ngắn mạch. Độ dài là số byte của `encodeURI(s)`; chuỗi có surrogate lẻ làm `encodeURI` ném. Hệ quả (Node offline): surrogate ở user ⇒ ném (cả khi user > 64 byte); surrogate ở domain ⇒ ném chỉ khi user ≤ 64 byte, user dài hơn ⇒ `false` (400); chuỗi có surrogate mà dài 255 đơn vị ⇒ `false`, dài 254 ⇒ ném; không có `@` ⇒ ném.
-4. `isFQDN(domain)` với `require_tld`, không `_`, không TLD số, nhãn ≤ 63, chặn fullwidth `U+FF01–FF5E`, không `-` ở đầu hay cuối nhãn. Regex cờ `i` không `u`: chỉ gập hoa thường ASCII. Node offline: `a@x.c©m` ⇒ `false`; `a@x.ſs`, `ſ@x.com`, `a@x.éé` ⇒ `true`; `a@x.xn--` ⇒ `false`; `a@x.xn-1` ⇒ `true`; `a@ｘ.com` ⇒ `false`.
+3. `isByteLength(user, max 64)` rồi `isByteLength(domain, max 254)`, nối bằng OR ngắn mạch. Độ dài là số byte của `encodeURI(s)`; chuỗi có surrogate lẻ làm `encodeURI` ném. Hệ quả (Node offline): surrogate ở user ⇒ ném (cả khi user > 64 byte); surrogate ở domain ⇒ ném chỉ khi user ≤ 64 byte, user dài hơn ⇒ `false` (400); chuỗi có surrogate mà dài 255 đơn vị ⇒ `false`, dài 254 ⇒ ném; chuỗi có surrogate lẻ mà không có `@` ⇒ ném (domain là cả chuỗi, user rỗng). Không có surrogate lẻ thì không bao giờ ném: `abc` ⇒ `false`.
+4. `isFQDN(domain)` với `require_tld`, không `_`, không TLD số, nhãn ≤ 63, chặn fullwidth `U+FF01–FF5E`, không `-` ở đầu hay cuối nhãn. Regex cờ `i` không `u`: chỉ gập hoa thường ASCII. Node offline: `a@x.c©m` ⇒ `false`; `a@x.ſs`, `ſ@x.com`, `a@x.éé` ⇒ `true`; `a@x.xn--` ⇒ `false`; `a@x.xn-1` ⇒ `true`; `a@😀.com` ⇒ `true` (cặp surrogate hợp lệ ở domain qua được); `a@ｘ.com` ⇒ `false`.
 5. user bắt đầu VÀ kết thúc bằng `"` ⇒ bỏ hai đầu rồi khớp `quotedEmailUserUtf8`. Một ký tự `"` vừa là đầu vừa là cuối: Node offline `"@x.com` và `""@x.com` đều `true`.
 6. Còn lại: tách theo `.`, mỗi phần khớp `emailUserUtf8Part` (không chứa `D800–DFFF`, nên local part không có ký tự ngoài BMP; KS2 `isemail-offline.out`: `😀@x.com` ⇒ `false`).
 
@@ -1284,10 +1316,10 @@ Hai DTO (`modules/auth/dto/register.dto.ts:6-21`, `login.dto.ts:4` = `OmitType(R
 ```go
 func bamMatKhau(pw string, cost int) (string, error) // pw[:72] (ASCII), GenerateFromPassword, đổi tiền tố "$2a$" thành "$2b$"
 func khopMatKhau(hash, pw string) bool               // pw[:72], CompareHashAndPassword; MỌI lỗi ⇒ false
-func sinhDummy() (string, error)                     // 32 byte crypto/rand → hex → bamMatKhau(…, 12)
+func SinhDummy() (string, error)                     // 32 byte crypto/rand → hex → bamMatKhau(…, 12)
 ```
 
-- Dummy: production sinh trong `auth.New`, tức lúc boot, cost 12 cố định (A11), khoảng 180 ms một lần. `Deps.DummyBcrypt` cho test: `testDeps()` sinh một lần mỗi tiến trình với cost 4, không ghi vào repo. Rỗng ⇒ sinh cost 12.
+- Dummy: sinh một lần lúc boot, cost 12 cố định (A11), khoảng 180 ms. `auth.New` không trả error (`module.go:59`), nên `run()` (`cmd/api/main.go`) gọi `auth.SinhDummy()` trước `buildRouter`; lỗi ⇒ `run` trả lỗi, không boot. Giá trị đi qua `routerDeps.DummyBcrypt` → `auth.Deps.DummyBcrypt`; `auth.New` gặp chuỗi rỗng ⇒ panic (lỗi wiring, test bắt được). Test: `testDeps()` và helper của package `auth` sinh một lần mỗi tiến trình với cost 4, không ghi vào repo.
 - `khopMatKhau` cắt 72 byte trước khi so. Node so theo 72 byte đầu (Node offline mục 4); x/crypto v0.55.0 hiện không kiểm độ dài khi so, cắt để không phụ thuộc điều đó.
 - Hash rỗng, `__anonymized__`, giữ chỗ `!seed-…`, `khong-phai-bcrypt` ⇒ `false`, không 500 (Node offline: Node cũng `false` trong 0 ms).
 - Hồ sơ thời gian giữ như Nest (NB-040). Go không giới hạn số phép băm song song như threadpool 4 luồng của Node (§14): theo dõi CPU ở phiên tải (§12.6).
@@ -1305,7 +1337,7 @@ func parseIntJS(s string) (float64, bool) // parseInt(s) không radix; false = N
 - Khoá: `!!v && parseInt(v) >= 5` (email), `>= 20` (ip) (`auth.service.ts:81-82`). `parseIntJS`: bỏ khoảng trắng đầu theo `StrWhiteSpaceChar` (dùng lại bảng của `jsquery.ToNumber`), dấu `+`/`-`, tiền tố `0x`/`0X` ⇒ cơ số 16, đọc chữ số tới ký tự hỏng đầu tiên, không chữ số nào ⇒ NaN (không khoá). Node offline: `"5abc"` ⇒ 5; `"0x14"` ⇒ 20; `"5.9"` ⇒ 5; NBSP + `"5"` ⇒ 5; `"1e3"` ⇒ 1; `"-5"` ⇒ −5; `"abc"` ⇒ NaN. Giá trị lạ chỉ có khi ghi Redis tay; port để ra cùng kết quả.
 - `tangDem` (`auth.service.ts:126-134`): `INCR email`; kết quả = 1 ⇒ `EXPIRE email 900`; `INCR ip`; = 1 ⇒ `EXPIRE ip 3600`. Gửi bằng `rdb.Do` với số giây dạng chuỗi như ioredis. `INCR` trên giá trị không phải số nguyên ⇒ lỗi Redis ⇒ 500, không audit.
 - `xoaDem`: một lệnh `DEL <email> <ip>` (`auth.service.ts:112`).
-- Key email là `ChuoiUTF8()` của email (đã qua isEmail nên không có surrogate); key ip là `audit.Nguon.IP` (M2).
+- Key email là `ChuoiUTF8()` của email: đã qua isEmail nên không có surrogate lẻ, nhưng có thể có cặp surrogate ở domain (`a@😀.com`), ghi thành 4 byte UTF-8 như ioredis. Key ip là `audit.Nguon.IP` (M2).
 
 **M9. SQL và transaction.** `db/query/iam/auth.sql` thêm:
 
@@ -1326,6 +1358,7 @@ RETURNING id, role::text AS role;
 `store.go`:
 
 ```go
+// khoUser (store.go:31) thêm userTheoEmail và batDauDangKy; *store và kho giả của test (khoGia) cài cả hai.
 func (s *store) userTheoEmail(ctx context.Context, email string) (nguoiDungMK, bool, error) // pool, Acquire hạn pg.HanLayKetNoi
 type txDangKy interface {
 	userTheoEmail(ctx context.Context, email string) (nguoiDungMK, bool, error)
@@ -1333,10 +1366,12 @@ type txDangKy interface {
 	commit(ctx context.Context) error
 	rollback(ctx context.Context) error
 }
-func (s *store) batDauDangKy(ctx context.Context) (txDangKy, error) // Acquire hạn pg.HanLayKetNoi, BEGIN (READ COMMITTED)
+type hanTx struct{ cho, tong time.Duration } // maxWait, timeout của interactive transaction Prisma (§12.3)
+func (s *store) batDauDangKy(ctx context.Context, h hanTx) (txDangKy, error) // Acquire hạn h.cho, BEGIN (READ COMMITTED), hẹn giờ h.tong
+var errTxHetHan = errors.New("auth: transaction đăng ký quá thời hạn") // câu tx và commit sau hạn, không gửi SQL ⇒ 500
 ```
 
-`txDangKy` là interface nhỏ để test đua P2002 chèn điểm dừng (§12.5.4). Không map 23505 ⇒ 409 (NB-044; `httpx/errmap.go:62-70` đã cấm map máy móc). `luc` đọc đồng hồ một lần cho cả hai cột.
+`txDangKy` là interface nhỏ để test đua P2002 và test thời hạn tx chèn điểm dừng (§12.5.4, §12.5.7). Không map 23505 ⇒ 409 (NB-044; `httpx/errmap.go:62-70` đã cấm map máy móc). `luc` đọc đồng hồ một lần cho cả hai cột.
 
 ### 12.2 Luồng login
 
@@ -1358,37 +1393,7 @@ func (s *store) batDauDangKy(ctx context.Context) (txDangKy, error) // Acquire h
 
 Lỗi Redis hay PG ở bước nào trả 500 ở bước đó, không chạy bước sau. Audit `login.success` đã gửi trước `PhatHanh`, nên `PhatHanh` lỗi vẫn để lại dòng audit, như Nest (`auth.service.ts:115-123`). Không kiểm `status`/`deleted` (NB-036).
 
-**Vết Redis** (bổ sung khối LOGIN của §4.3; RL = pipeline RateLimit đã có):
-
-```
-LOGIN (thành công)
-  ZREMRANGEBYSCORE rate_limit:<ip>:/api/v1/auth/login 0 <now−60000>; ZCARD; ZADD <now> <now>-<6>; EXPIRE 61
-  EVALSHA aaf85aa75566f0f94d53665f884e56bb96504181 1 tb:login:<ip> 5 0.083 1 <nowMs>
-  GET login_attempts:email:<email>
-  GET login_attempts:ip:<ip>
-  [SQL user theo email] [bcrypt]
-  DEL login_attempts:email:<email> login_attempts:ip:<ip>
-  [audit user.login.success {ip}]
-  SET session:<sid> <json> EX 604800; ZADD user_sessions:<uid> <nowMs> <sid>
-  SET refresh_token:<sid> <sha256hex> EX 604800; ZCARD user_sessions:<uid>
-  [n > 5: ZRANGE …; với từng sid cũ: ZREM; DEL session refresh_token; SET blocklist:sid 1 EX 900]
-  SMEMBERS perms:<role> [rỗng: SQL; MULTI; DEL; SADD; EXPIRE 3600; EXEC; SMEMBERS]   ← ID-029
-
-LOGIN SAI (không có user / sai mật khẩu)
-  [RL]; EVALSHA; GET email; GET ip; [SQL] [bcrypt]
-  INCR login_attempts:email:<email>; [= 1] EXPIRE … 900
-  INCR login_attempts:ip:<ip>;       [= 1] EXPIRE … 3600
-  [audit user.login.failed {ip, reason}]
-
-LOGIN BỊ KHOÁ (email ≥ 5 hay ip ≥ 20)
-  [RL]; EVALSHA; GET email; GET ip; [SQL] [bcrypt]            ← không lệnh nào nữa, không audit
-
-LOGIN 400 / 500 của DTO
-  [RL]; EVALSHA                                              ← không GET
-
-LOGIN 429 RateLimit:  [RL] (ZADD vẫn ghi)                     ← không EVALSHA
-LOGIN 429 TokenBucket: [RL]; EVALSHA (từ chối)
-```
+**Vết Redis:** các khối LOGIN của §4.3 (thành công, sai, bị khoá, 400/500 DTO, 429 RateLimit, 429 TokenBucket). Addendum ghép vào đó để §4.3 là nguồn duy nhất.
 
 **SQL:** `UserTheoEmail`; dựng lại `perms` (`KhoaQuyenCuaRole` mỗi role, kết nối riêng của `iam/rbac`); `GhiAudit`.
 
@@ -1427,38 +1432,40 @@ Sai khác có chủ đích áp vào: ID-001 (`ETag`), ID-005 (không XFF: `login
 1. RateLimit 10/60 s ⇒ lượt 11 trả 429 (`ZADD` vẫn ghi).
 2. Handler: `jsbody.From` → `schemaDangKy.Validate` ⇒ 400 (thứ tự field email → password → name) hay 500.
 3. `ng := audit.NguonTu(r)`; service chạy dưới `context.WithoutCancel`.
-4. `batDauDangKy`: lấy kết nối (hạn `pg.HanLayKetNoi`), `BEGIN` READ COMMITTED (interactive tx của Prisma không đặt isolation, KS2 M1 §7).
+4. `batDauDangKy(hanTx)`: lấy kết nối với hạn `maxWait` (production 2 s, khác 10 s; quá hạn ⇒ 500, không SQL, không Redis), `BEGIN` READ COMMITTED (interactive tx của Prisma không đặt isolation, KS2 M1 §7), rồi hẹn giờ `timeout` tính từ lúc `BEGIN` xong (production 5 s, khác 300 s; mục "Thời hạn transaction" dưới đây).
 5. `userTheoEmail` trong tx; có ⇒ `ROLLBACK`, 409 `Email đã tồn tại` (`httpx.ErrConflict`), chưa băm.
 6. `bamMatKhau(password, cost từ BCRYPT_ROUNDS)`, giữ kết nối trong lúc băm như Nest (`:54-55`).
-7. `taoUser(email.ChuoiUTF8(), hash, name.ChuoiUTF8(), now())`. Lỗi (23505 khi đua, NB-044; 22021 khi `name` có NUL…) ⇒ `ROLLBACK`, 500.
+7. `taoUser(email.ChuoiUTF8(), hash, name.ChuoiUTF8(), now())`. Lỗi (23505 khi đua, NB-044; `errTxHetHan` khi đã quá hạn; 22021 khi `name` có NUL…) ⇒ `ROLLBACK`, 500.
 8. `PhatHanh(u, "")` trước `COMMIT` (NB-045). Log `auth.phat_phien` ngay sau `PhatHanh`, để sid của phiên có thể mồ côi vẫn có trong log (A47).
 9. `QuyenCuaRole(role)` vẫn trước `COMMIT`: `getPermissionsForRole` nằm trong `generateTokens` (`:247`), tức trong callback `$transaction`. SQL dựng lại chạy trên kết nối khác của pool, như `iam/rbac` của Go.
 10. Lỗi ở bước 8 hay 9 ⇒ `ROLLBACK`, 500 (Prisma rollback khi callback ném); lệnh Redis đã gửi thì giữ nguyên, như Nest.
-11. `COMMIT`; lỗi ⇒ 500, phiên Redis mồ côi như Nest.
+11. `COMMIT`; lỗi (kể cả `errTxHetHan`: quá hạn thì không gửi `COMMIT`) ⇒ 500, phiên Redis mồ côi như Nest.
 12. Audit `user.registered` (`user_id` = `entity_id` = id mới, `new_value` = `MaskPiiDeep({"email": <email>})`) SAU `COMMIT` (ID-031). Nest gửi audit trên kết nối khác, trước `generateTokens`, tức trước `COMMIT` (`:62-68`).
 13. 201: hai cookie, `{"success":true,"data":{"accessToken","permissions"},"msg":"Đăng ký thành công"}` (tự đăng nhập).
 
-**Thời hạn transaction (chưa xác minh).** Prisma áp `timeout`/`maxWait` cho interactive transaction: dev 5 phút/10 s (`prisma.service.ts:24-31`), production mặc định Prisma 5 s/2 s. Ở production, tx của register vượt 5 s (DB chậm, pool cạn khi dựng lại `perms`) sẽ ra 500. Thiết kế: Go port theo `cfg.Env` (đo từ `BEGIN`; tới `COMMIT` mà quá hạn ⇒ `ROLLBACK`, 500; lấy kết nối quá `maxWait` ⇒ 500). Plan đo hành vi thật trên app offline (đang chạy cấu hình production, ghi chú 3 ở đầu mục) bằng một hook Redis chậm 6 s trong `generateTokens`. Đo ra hành vi không mô phỏng được thì dừng theo luật 3.
+**Thời hạn transaction (đã đo, Node offline mục 9 đầu §12).** `$transaction(cb)` của register không truyền option (`auth.service.ts:49`), nên dùng `transactionOptions` của client (`core/database/prisma.service.ts:20-31`): `NODE_ENV` khác `production` ⇒ `timeout` 300000 ms, `maxWait` 10000 ms; `production` ⇒ mặc định Prisma 7.8 `timeout` 5000 ms, `maxWait` 2000 ms. Client dựng thật đọc lại đúng hai cặp này (`{"maxWait":10000,"timeout":300000}`, `{"maxWait":2000,"timeout":5000}`). Pool `PrismaPg`: `max` 30, `connectionTimeoutMillis` 10000 (`:14-19`). Cơ chế (`@prisma/client` 7.8.0 `runtime/client.js`, bộ quản lý transaction): hẹn giờ `timeout` bắt đầu khi `BEGIN` xong; tới hạn thì gửi `ROLLBACK` và trả kết nối ngay, không chờ callback; callback JS chạy tiếp, nên lệnh Redis nằm trước câu tx kế tiếp vẫn chạy; câu tx kế tiếp hay `COMMIT` ném P2028 mà không gửi SQL.
 
-**Vết Redis** (thay "REGISTER (2b): xem §12" ở §4.3):
+Năm ca đo ở cấu hình production trên register thật của `dist`. Mốc ms tính từ lúc gửi request; `BEGIN` xong ở khoảng 20 ms.
 
-```
-REGISTER (thành công)
-  ZREMRANGEBYSCORE rate_limit:<ip>:/api/v1/auth/register 0 <now−60000>; ZCARD; ZADD; EXPIRE 61
-  [SQL: BEGIN; user theo email; bcrypt; INSERT … RETURNING id, role]
-  SET session:<sid> <json> EX 604800
-  ZADD user_sessions:<uid mới> <nowMs> <sid>
-  SET refresh_token:<sid> <sha256hex> EX 604800
-  ZCARD user_sessions:<uid mới>                 ← = 1, không đuổi phiên
-  SMEMBERS perms:USER [rỗng: dựng lại, MULTI (ID-029)]
-  [SQL: COMMIT]
-  [audit user.registered {email: maskPiiDeep}]    ← Go: sau COMMIT (ID-031)
+| Ca | Câu lỗi, mã | Response | Redis | DB sau |
+|---|---|---|---|---|
+| hết hạn lúc băm (bcrypt trễ 6 s) | `ROLLBACK` gửi ở 5023 ms (5001 ms sau `BEGIN` xong) khi callback còn băm; `tx.user.create` ném P2028 `A query cannot be executed on an expired transaction`, INSERT không tới DB | 500 `Internal server error`, không `Set-Cookie` | không lệnh nào | không user, không audit |
+| hết hạn sau INSERT (lệnh Redis đầu của `generateTokens` trễ 6 s) | INSERT xong; `ROLLBACK` ở 5025 ms; callback chạy tiếp; `COMMIT` không gửi, ném P2028 `A commit cannot be executed on an expired transaction` | 500 | đủ 9 lệnh: `SET session`, `ZADD`, `SET refresh_token`, `ZCARD`, `SMEMBERS`, rồi dựng lại `perms` vì Redis giả trống (`DEL`, `SADD`, `EXPIRE`, `SMEMBERS`; SQL dựng lại chạy ngoài tx) | không user; audit `user.registered` có (Nest gửi trước, trên kết nối khác) |
+| INSERT đang chờ khoá unique lúc tới hạn (phiên khác giữ INSERT cùng email chưa commit tới 7 s rồi `ROLLBACK`) | `ROLLBACK` xếp hàng sau INSERT trên cùng kết nối; INSERT trả thành công cho callback ở 7004 ms, rồi `ROLLBACK` chạy; `COMMIT` ném P2028 như ca trên | 500 | 9 lệnh | không user; audit có |
+| như trên, phiên kia `COMMIT` | INSERT ném P2002 (23505) ở 7007 ms | 500 | không | dòng của phiên kia; không audit |
+| pool cạn (30/30 kết nối bận) | không câu SQL nào; ném P2028 `Unable to start a transaction in the given time` ở 2015 ms (dev: 10014 ms, `maxWait` 10 s thắng `connectionTimeoutMillis` cùng 10 s) | 500 | không | không user, không audit |
 
-REGISTER 409:              [RL]; [BEGIN; SELECT; ROLLBACK]           ← không lệnh Redis nào nữa
-REGISTER INSERT lỗi:       [RL]; [BEGIN; SELECT; bcrypt; INSERT lỗi; ROLLBACK]
-REGISTER COMMIT lỗi:       như thành công tới SMEMBERS; [COMMIT lỗi]; Go không audit, Nest có (ID-031); 500
-REGISTER 400 / 500 DTO:    [RL]
-```
+Ở cấu hình dev, bcrypt trễ 6 s vẫn ra 201 (hạn 300 s).
+
+**Go port theo `cfg.Env`** (như `isProduction` của `prisma.service.ts:20`):
+- `hanTx{cho, tong}`: `cfg.Env == "production"` ⇒ `{2 s, 5 s}`; khác ⇒ `{10 s, 300 s}`. `Deps.HanTx` khác zero thì đè (chỉ cho test).
+- `batDauDangKy(ctx, h)`: `Acquire` với hạn `h.cho` (dev trùng `pg.HanLayKetNoi`); quá hạn ⇒ lỗi ⇒ 500, không SQL, không Redis, không audit. Rồi `BEGIN`; hẹn giờ `h.tong` bắt đầu khi `BEGIN` xong, chạy theo thời gian thật như `setTimeout` của Node, không theo đồng hồ tiêm (A34 chỉ áp cho mốc ghi ra dữ liệu).
+- Tới hạn khi tx còn mở: bộ hẹn giờ đánh dấu tx hết hạn, chờ câu tx đang chạy (nếu có) trả, rồi gửi `ROLLBACK` và trả kết nối về pool, không chờ service. `pgx.Conn` không dùng đồng thời được, nên mọi thao tác của `txDangKy` và bộ hẹn giờ đi qua một mutex. Câu đang chạy lúc tới hạn vẫn trả kết quả thật cho service.
+- Sau hạn: `userTheoEmail`, `taoUser` trong tx và `commit` trả `errTxHetHan` ngay, không gửi SQL; `rollback` không làm gì. Service xử lý như mọi lỗi PG: 500 ở đúng bước đó, tác dụng phụ của các bước trước giữ nguyên.
+- Vết Go vì vậy trùng Nest ở cả năm ca, trừ audit `user.registered`: Go chỉ ghi sau `COMMIT` thành công (ID-031), nên không có dòng nào ở các ca trên; Nest có ở ca INSERT đã chạy.
+- Không mô phỏng chỗ rò kết nối của Prisma ở ca pool cạn (§14).
+
+**Vết Redis:** các khối REGISTER của §4.3 (thành công, 409, INSERT lỗi, COMMIT lỗi, hết hạn tx lúc băm, hết hạn tx sau INSERT, pool cạn, 400/500 DTO).
 
 **SQL** (khớp KS2 `auth-app-offline.out`): `BEGIN`; `UserTheoEmail`; `TaoUser`; `COMMIT` hay `ROLLBACK`; ngoài tx: `KhoaQuyenCuaRole` (khi dựng lại), `GhiAudit`.
 
@@ -1476,8 +1483,10 @@ REGISTER 400 / 500 DTO:    [RL]
 | hai request trùng email đồng thời | 500 | `Internal server error` | bên thua: bcrypt, không Redis, không audit | NB-044 |
 | `name` chứa NUL, PG lỗi | 500 | `Internal server error` | `ROLLBACK` | suy từ code; golden offline đo |
 | Redis lỗi sau INSERT, `COMMIT` lỗi | 500 | `Internal server error` | lệnh Redis đã gửi thì giữ | NB-045 |
+| transaction quá `timeout` (production 5 s, khác 300 s) | 500 | `Internal server error` | tới hạn trước INSERT: không Redis; sau INSERT: Redis đã ghi, không user (`ROLLBACK` ở hạn); Nest có audit khi INSERT đã chạy, Go không (ID-031) | Node offline mục 9 |
+| pool cạn quá `maxWait` (production 2 s, khác 10 s) | 500 | `Internal server error` | không SQL, không Redis, không audit | Node offline mục 9 |
 
-`email` và `name` ghi DB bằng `ChuoiUTF8()`: surrogate lẻ thành U+FFFD như pg của Nest (Node offline mục 7). Email đã qua isEmail nên không có surrogate. `name` không trim, không trần độ dài (`"   "` hợp lệ).
+`email` và `name` ghi DB bằng `ChuoiUTF8()`: surrogate lẻ thành U+FFFD như pg của Nest (Node offline mục 7). Email đã qua isEmail nên không có surrogate lẻ; cặp surrogate ở domain (`a@😀.com`) thì có và ghi thành 4 byte UTF-8 như pg. `name` không trim, không trần độ dài (`"   "` hợp lệ).
 
 ### 12.4 Module, route và proxy
 
@@ -1491,7 +1500,7 @@ func (m *Module) Mount(r chi.Router) {
 }
 ```
 
-- `Deps` thêm `BcryptRounds int` (từ `Cfg`) và `DummyBcrypt string` (M7). `service` thêm `kho` cho `userTheoEmail`, `batDauDangKy`, và `dummy`. `handler` chỉ làm HTTP: `jsbody.From`, validate, `audit.NguonTu`, gọi service, ghi cookie và envelope. Thông điệp là hằng có trích nguồn (`auth.controller.ts:50,65`, `auth.service.ts:51,93,96,108`, `register.dto.ts:6-21`).
+- `Deps` dùng `Cfg` đã có (`module.go:37`): cost băm = `int(math.Trunc(d.Cfg.BcryptRounds))` (M1), `hanTx` theo `d.Cfg.Env` (§12.3); không thêm field cost. `Deps` thêm `DummyBcrypt string` (M7) và `HanTx` (chỉ cho test; zero ⇒ theo `Cfg.Env`). `service.kho` đã có: mở rộng interface `khoUser` (`store.go:31`) với `userTheoEmail`, `batDauDangKy` (M9), không thêm field mới; `service` thêm `dummy`. `auth.New` không trả error (`module.go:59`): dummy sinh ở `run()` (M7), `New` gặp `DummyBcrypt` rỗng thì panic. `handler` chỉ làm HTTP: `jsbody.From`, validate, `audit.NguonTu`, gọi service, ghi cookie và envelope. Thông điệp là hằng có trích nguồn (`auth.controller.ts:50,66`, `auth.service.ts:51,93,96,108`, `register.dto.ts:6-21`).
 - `cmd/api/wire_iam.go`: truyền `d.Cfg`, `d.DummyBcrypt`; mọi thứ khác như 2a.
 - **CSRF:** login và register là `@Public() @CsrfExempt()` (`auth.controller.ts:46-47, 61-62`; KS2 M4 §1.3). `PublicRLTB`, `PublicRL` không gắn CSRF. `csrfMienGo` (`cmd/api/csrf_router_test.go:64`) thêm hai mục, vẫn ⊆ `csrfMienNest` (luật (d)); luật (c) không bắt hai route này.
 - `publicRoutes` (`cmd/api/router_test.go:79`) thêm hai mục: thiếu token vẫn không ra 401 `Token không tồn tại` (luật (b)).
@@ -1522,7 +1531,7 @@ Mọi corpus: Node v24.15.0, `dist`/`node_modules` của repo Nest, header "Sinh
 | Corpus | Script → file | Nội dung tối thiểu |
 |---|---|---|
 | DTO `msg[0]` | `scripts/probe/p-auth-dto.mjs` → `internal/platform/jsquery/testdata/auth-dto.jsonl` | `ValidationPipe` 11.1.19 thật (cấu hình `main.ts:62-68`) trên `LoginDto`, `RegisterDto` của `dist`, đầu vào là kết quả `JSON.parse` (thẻ cho surrogate lẻ). Kết quả: `qua` / `{"400": msg}` / `"500"`. Gồm ma trận KS2 M1 §3 (`dto-offline.out` 80 ca, `keys*-offline.out`), các ca Node offline của M5, mảng, 13 key miễn, key số biên `4294967294/5`, surrogate ở key, user, domain, quanh biên 64/254, ca độ sâu theo §12.8 mục 1 |
-| `isEmail` | cùng script, nhóm `email-*` | `isEmail(s, {})` thật ⇒ `true`/`false`/`"nem"`. 64 ca `isemail-offline.out` cộng ca sinh: mỗi lớp ký tự biên của bốn regex (U+00A0/A1/A8/A9/AA, D7FF, D800–DFFF, E000, F8FF/F900, FDCF/FDD0, FDEF/FDF0, FFEF/FFF0, FF01–FF5E, khoảng trắng JS), nháy kép (`"`, `""`, có escape), nhãn 63/64, TLD `xn-…`, số, `_`, `-` ở đầu/cuối, chữ hoa ASCII và ngoài ASCII, độ dài user 64/65 byte, tổng 254/255 đơn vị. Tối thiểu 1 000 ca |
+| `isEmail` | cùng script, nhóm `email-*` | `isEmail(s, {})` thật ⇒ `true`/`false`/`"nem"`. 64 ca `isemail-offline.out` cộng ca sinh: mỗi lớp ký tự biên của bốn regex (U+00A0/A1/A8/A9/AA, D7FF, D800–DFFF, E000, F8FF/F900, FDCF/FDD0, FDEF/FDF0, FFEF/FFF0, FF01–FF5E, khoảng trắng JS), nháy kép (`"`, `""`, có escape), nhãn 63/64, TLD `xn-…`, số, `_`, `-` ở đầu/cuối, chữ hoa ASCII và ngoài ASCII, độ dài user 64/65 byte, tổng 254/255 đơn vị, cặp surrogate ở domain (`a@😀.com` ⇒ `true`) và ở user (`😀@x.com` ⇒ `false`), chuỗi không có `@` có và không có surrogate lẻ (`abc` ⇒ `false`). Tối thiểu 1 000 ca |
 | `maskPiiDeep` | `scripts/probe/p-pii.mjs` → `internal/platform/audit/testdata/mask-node.jsonl` | `maskPiiDeep` của `dist` trên `{email: …}` (mọi email hợp lệ của corpus trên, cộng ca Node offline M6), key PII khác (`phone`, `id_number`, `password`…), giá trị null/số/bool/object/mảng, object lồng, key thường |
 | bcrypt chéo | `scripts/probe/p-bcrypt.mjs` → `internal/iam/auth/testdata/bcrypt-node.jsonl` | Node băm mật khẩu thử (công khai, độ dài 8/71/72/73/100) ở cost 4 và 10. File ghi `{matKhau, phienBan, cost, muoi22, bam31}`; test Go ghép lại, không bao giờ ghi chuỗi hash liền. Go kiểm khớp, khớp 72 byte đầu, không khớp 71. Chiều Go → Node: plan chạy `p-bcrypt.mjs --kiem <file tạm>` một lần (Node offline) trên hash Go sinh, ghi kết quả vào thân commit (như KS2 `09-node-kiem-hash-go.out`) |
 | `parseInt` | `scripts/probe/p-login-dem.mjs` → `internal/iam/auth/testdata/parseint-node.jsonl` | `parseInt(v)` và hai phép khoá ≥ 5, ≥ 20 trên chuỗi lạ (khoảng trắng JS, dấu, `0x`, thập phân, mũ, rỗng, ký tự điều khiển) |
@@ -1535,7 +1544,7 @@ Chụp từ Nest `:8100` bằng `scripts/capture-golden.sh` kèm `CHI_MUC` (`aut
 
 | Route | Mục |
 |---|---|
-| login | `{}`; `[]`; không thân; `text/plain`; thiếu password; email `123`; email `" a@b.co"`; password 7 ký tự; password unicode; key `foo`; key `name`; `{"b":1,"10":2,"2":3}`; `__proto__` + password sai; email surrogate lẻ (500, có `X-RateLimit-*`); urlencoded `email[]=a` (Nest 400 `Email không hợp lệ`; `lechCoChuY`, Go 400 `Email không được để trống`, ID-023); thân `{`, `null` (400, không `X-Correlation-ID`, không `X-RateLimit-*`); 110 kB (500); `charset=latin1` (500); gzip hợp lệ chứa `{}` (400 DTO) |
+| login | `{}`; `[]`; không thân; `text/plain`; thiếu password; email `123`; email `" a@b.co"`; password 7 ký tự; password unicode; key `foo`; key `name`; `{"b":1,"10":2,"2":3}`; `__proto__` + password không qua DTO (`"Ab1"` như KS2: 400 DTO, không tới `login_attempts`, không audit); email surrogate lẻ (500, có `X-RateLimit-*`); urlencoded `email[]=a` (Nest 400 `Email không hợp lệ`; `lechCoChuY`, Go 400 `Email không được để trống`, ID-023); thân `{`, `null` (400, không `X-Correlation-ID`, không `X-RateLimit-*`); 110 kB (500); `charset=latin1` (500); gzip hợp lệ chứa `{}` (400 DTO) |
 | register | `{}`; thiếu `name`; `name: 5`; `name: ""`; email sai; key `role`; password không số; email surrogate lẻ (500); 409 `user_049900@flashsale.com` (password giả hợp lệ, `name` có); urlencoded `email[]=a` (`lechCoChuY`, ID-023); thân `{` (400); 110 kB (500) |
 | SP0 | chụp lại `validation-key-la`, `validation-missing-required`, `validation-bad-format` bằng harness mới (XFF riêng, cùng thân giả) và đưa vào replay |
 
@@ -1555,7 +1564,8 @@ Chụp bằng `p-auth-offline.mjs --chup`, id tiền tố `auth-off-login-`, `au
   - `suaUser: {id, status?, deleted?, password?}` (`password` chỉ nhận chuỗi giữ chỗ không phải bcrypt);
   - `idUserMoi: <uuid>`: `ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT '<uuid>'::uuid` trước request đích, trả về `public.uuid_generate_v7()` sau đó. Nhờ vậy `sub` của token, key `user_sessions:<uid>` và audit tất định, so trùng byte như A44. Không dùng ở ca đua (§12.5.4);
   - `commitLoi: true`: tạo constraint trigger hoãn (§12.5.4) trước, xoá sau request đích;
-  - `dangKy: {email, name}`: bước register làm dựng.
+  - `dangKy: {email, name}`: bước register làm dựng;
+  - `loginSai: {email, lap?}`: login với mật khẩu sai, nhận 401 (bước `login` hiện bắt 201, `p-auth-offline.mjs:742-755`).
 - `bcryptRounds`: probe đọc `PROBE_BCRYPT_ROUNDS` (mặc định 10 như hiện nay) và ghi vào golden. Replay đặt `cfg.BcryptRounds` theo đó.
 - `dbSau` (mới): dòng `iam.users` chạm tới (theo email hay id) và dòng `platform.audit_logs` theo `correlation_id`. Cột `password` ghi `{phienBan, cost, khopMatKhauThu}` (§10.3 mục DB).
 - Đầu mỗi mục: nạp lại seed, xoá mọi user ngoài seed, trả default cột `id`, xoá trigger thử (bước đặt lại hiện có chỉ `ON CONFLICT DO UPDATE`, không xoá dòng thừa).
@@ -1563,11 +1573,11 @@ Chụp bằng `p-auth-offline.mjs --chup`, id tiền tố `auth-off-login-`, `au
 
 | Route | Mục |
 |---|---|
-| login | `ok` (USER); `seller` (34 quyền); `admin` (62); `perms-vang` (dựng lại; vết bỏ `MULTI`/`EXEC`); `dem-cu` (email = 3, ip = 7 ⇒ `DEL` trả 2); `duoi-phien` (5 login trước, `tienDongHo 60001` rồi login thứ 6 ⇒ đuổi phiên cũ nhất, blocklist 900); `user-khoa` (`status 0`, `deleted 1` ⇒ 201, NB-036); `sai-mat-khau`; `sai-dem-4` (email = 4 ⇒ `INCR` = 5, không `EXPIRE`, giữ TTL cũ); `khong-co-user` (`entity_id` = email lạ, `user_not_found`); `email-hoa` (key riêng, NB-041); `khoa-email-that` (5 lần sai thật, `tienDongHo 60001`, lần 6 đúng mật khẩu ⇒ 401 khoá); `khoa-email` (`redisLenh` = 5); `khoa-ip` (= 20, sai mật khẩu); `khoa-ca-hai` (thắng: khoá email); `dem-hex` (ip = `"0x14"` ⇒ khoá IP); `dem-la` (email = `"abc"`, sai mật khẩu ⇒ `INCR` lỗi ⇒ 500, không audit); `429` (`lap` 6 ⇒ lượt 6 không `EVALSHA`); `tb-can` (`HSET tokens 0` ⇒ 429 TB + `Retry-After`); `dto` (`{}`, có `X-RateLimit-*`, không `GET`); `email-surrogate` (500); `sau-*` (theo §12.8 mục 1); `urlencoded` (thân urlencoded đúng mật khẩu: Nest 201 + `Set-Cookie`, Go 400 `Email không được để trống`; `lechCoChuY` ID-023); `khong-xff` (`lechCoChuY` ID-005: key `login_attempts:ip:`, `tb:login:`, `ip_address`, `new_value.ip`) |
+| login | `ok` (USER); `seller` (34 quyền); `admin` (62); `perms-vang` (dựng lại; vết bỏ `MULTI`/`EXEC`); `dem-cu` (email = 3, ip = 7 ⇒ `DEL` trả 2); `duoi-phien` (5 login trước, `tienDongHo 60001` rồi login thứ 6 ⇒ đuổi phiên cũ nhất, blocklist 900); `user-khoa` (`status 0`, `deleted 1` ⇒ 201, NB-036); `sai-mat-khau`; `sai-dem-4` (email = 4 ⇒ `INCR` = 5, không `EXPIRE`, giữ TTL cũ); `khong-co-user` (`entity_id` = email lạ, `user_not_found`); `email-hoa` (key riêng, NB-041); `khoa-email-that` (5 bước `loginSai`, `tienDongHo 60001`, lần 6 đúng mật khẩu ⇒ 401 khoá); `khoa-email` (`redisLenh` = 5); `khoa-ip` (= 20, sai mật khẩu); `khoa-ca-hai` (thắng: khoá email); `dem-hex` (ip = `"0x14"` ⇒ khoá IP); `dem-la` (email = `"abc"`, sai mật khẩu ⇒ `INCR` lỗi ⇒ 500, không audit); `429` (`lap` 6 ⇒ lượt 6 không `EVALSHA`); `tb-can` (`HSET tokens 0` ⇒ 429 TB + `Retry-After`); `dto` (`{}`, có `X-RateLimit-*`, không `GET`); `email-surrogate` (500); `sau-mang-t1`, `sau-object-t1` (T − 1 tầng ⇒ 400 DTO như Nest lạnh), `sau-4000`, `sau-50000` (500; §12.8 mục 1, T đo ở Task 2 của §12.7); `urlencoded` (thân urlencoded đúng mật khẩu: Nest 201 + `Set-Cookie`, Go 400 `Email không được để trống`; `lechCoChuY` ID-023); `khong-xff` (`lechCoChuY` ID-005: key `login_attempts:ip:`, `tb:login:`, `ip_address`, `new_value.ip`) |
 | register | `ok` (`idUserMoi`; dòng `iam.users`, audit `{"email":"us***@…"}`, vết); `mat-khau-dai` (100 ký tự: hash khớp cả 100 lẫn 72 đầu); `perms-vang`; `ten-surrogate` (DB nhận U+FFFD; chốt §14); `email-quoted` (`"a@b"@…` ⇒ mask `"a***@b"`); `email-unicode` (`nguyễn@…` ⇒ `ng***@…`); `email-hoa` (email seed viết hoa ⇒ 201, NB-041); `trung` (409, không bcrypt, `ROLLBACK`, không Redis); `ten-nul` (500, `ROLLBACK`, không Redis); `commit-loi` (500; Redis đã ghi, NB-045; Nest có dòng audit, Go không: `lechCoChuY` ID-031); `429` (`lap` 11); `dto` (`{}`); `email-surrogate` (500); `urlencoded` (`lechCoChuY` ID-023) |
 | production | `auth-off-prod-login-ok`, `auth-off-prod-register-ok` (`NODE_ENV=production`, `cfg.Env = production`: vị trí `Secure`) |
 
-Replay CI: `cmd/api/golden_auth_test.go` (job `integration`) dựng DB test + `dbTruoc`, nạp `redisTruoc`, `SCRIPT LOAD` Lua token bucket trước request (như `onModuleInit` của `TokenBucketRedisStore`, `token-bucket-redis.store.ts:27-34`), để `vetRedis` có đúng một `EVALSHA` chứ không thêm `EVAL` khi Redis CI trống. So status, header không volatile, thân, `Set-Cookie`, `vetRedis`, `redisSau`, `dbSau`, audit theo §10.3.
+Replay CI: `cmd/api/golden_auth_test.go` (job `integration`) dựng DB test + `dbTruoc`, đặt `password` của tài khoản seed bằng bcrypt (Go sinh, cost `bcryptRounds` của mục) của mật khẩu lượt thay cho `«matkhau»` (như `BenGo` của authdiff, §12.5.5), nạp `redisTruoc`, `SCRIPT LOAD` Lua token bucket trước request (như `onModuleInit` của `TokenBucketRedisStore`, `token-bucket-redis.store.ts:27-34`), để `vetRedis` có đúng một `EVALSHA` chứ không thêm `EVAL` khi Redis CI trống. So status, header không volatile, thân, `Set-Cookie`, `vetRedis`, `redisSau`, `dbSau`, audit theo §10.3.
 
 #### 12.5.4 DB test, trigger tạm cho `COMMIT` lỗi, đua P2002
 
@@ -1582,9 +1592,10 @@ CREATE CONSTRAINT TRIGGER thu_2b_commit_loi AFTER INSERT ON iam.users
 
   Trigger hoãn chỉ chạy lúc `COMMIT`, nên INSERT qua, Redis đã ghi, rồi `COMMIT` lỗi `P0001`. Dọn bằng `DROP TRIGGER`, `DROP FUNCTION` sau mục. Không dùng `pg_temp` (trigger gọi từ phiên khác).
 - **Đua P2002 (NB-044).** Hai `DangKy` cùng email mới, lịch tất định: A `BEGIN`, `SELECT` (vắng); B `BEGIN`, `SELECT` (vắng, A chưa commit); A INSERT, Redis, `COMMIT`; B INSERT ⇒ 23505 ⇒ `ROLLBACK`, 500. Kỳ vọng: A 201, B 500; chỉ có lệnh Redis của A; một dòng `iam.users`; một dòng `user.registered`; B đã chạy bcrypt.
-  - Oracle: `p-auth-offline.mjs --dua-dangky` giữ query `COMMIT` của A và `INSERT` của B bằng hook trên query của pg (mẫu `--dua`) ⇒ `internal/iam/auth/testdata/dua-dangky.jsonl` (một dòng, sinh có `mkdir -p`).
+  - Oracle: `p-auth-offline.mjs --dua-dangky` giữ query `COMMIT` của A và `INSERT` của B bằng hook trên query của pg (mẫu `--dua`) ⇒ `internal/iam/auth/testdata/dua-dangky.jsonl` (một dòng, sinh có `mkdir -p`). Sinh ở Task 2 (§12.7), trước task cài register; tái tạo bằng `TestProbeAuthOffline_DuaDangKyTaiTaoOracle` (`test/integration/probe_auth_offline_test.go`, dung sai như §18 mục 9).
   - Go: `TestDangKy_DuaP2002_KhopOracle` (`internal/iam/auth`, Postgres DB test + Redis DB 15) chèn điểm dừng qua `txDangKy`. Không đặt `idUserMoi` ở ca này (hai INSERT cùng id sẽ đụng khoá chính trước).
 - `TestDangKy_CommitLoi_PhienMoCoiKhongAudit` (ID-031, NB-045) và `TestDangKy_AuditSauCommit` (thứ tự: audit chỉ được gửi sau khi `commit` trả nil).
+- **Oracle thời hạn tx** (§12.3). `p-auth-offline.mjs --han-tx` chạy register thật của app offline (cấu hình production, 5 s/2 s) qua năm ca: bcrypt trễ `timeout` + 1 s; lệnh Redis đầu của `generateTokens` trễ `timeout` + 1 s; một phiên `pg` riêng giữ INSERT cùng email chưa commit tới `timeout` + 2 s rồi `ROLLBACK`, hay rồi `COMMIT`; 30 tx giữ đủ pool `PrismaPg` tới `maxWait` + 3 s. Mỗi ca một dòng `internal/iam/auth/testdata/han-tx-node.jsonl`: câu tx lỗi, mã (`P2028`/`P2002`), có `ROLLBACK` ở hạn không, status, msg, vết lệnh Redis (chuẩn hoá §10.3), số dòng `iam.users` của email, số dòng audit `user.registered`. Không ghi mốc ms. Sinh ở Task 2 (§12.7); tái tạo bằng `TestProbeAuthOffline_HanTxTaiTaoOracle`.
 
 #### 12.5.5 authdiff (V3)
 
@@ -1613,7 +1624,10 @@ Ca có mã sai khác (`urlencoded`, `khong-xff`, `commit-loi`) và ca độ sâu
 | X7 (thêm) | `user_049985` | `DEL perms:USER` → login@G (Go dựng lại) → login@N; rồi `DEL perms:USER` → login@N → login@G | hai mảng 22 quyền trùng thứ tự; `TYPE`, `OBJECT ENCODING`, TTL như nhau |
 | X8 | xoay vòng `user_049971…049980` | sai@N, sai@G, sai@N, sai@G, sai@N (lượt 5 vẫn `Email hoặc mật khẩu không chính xác`), rồi đúng mật khẩu@G | lượt cuối 401 `Tài khoản bị tạm khóa…`; `login_attempts:email` = 5, TTL ≤ 900 và ≥ 900 − (thời gian từ lần sai đầu) − 3 s; 5 dòng `user.login.failed` (`user_id` NULL, `wrong_password`); `ZCARD` = 0 |
 
-- X8 gửi mỗi request từ một XFF `10.120.9.<n>` riêng: 6 request cùng IP trong 60 s sẽ trúng 429 RateLimit ở lượt 6. XFF chọn theo key còn trống (`rate_limit`, `tb:login`, `login_attempts:ip` vắng hay < 20). Tài khoản chọn là tài khoản đầu tiên của dải có `login_attempts:email:<email>` vắng (GET chỉ đọc). Hết tài khoản rảnh ⇒ Fatal kèm thời điểm khoá hết hạn. Khoá 15 phút để nguyên (không ghi Redis dev ngoài API); `Cleanup` không cần logout vì không có phiên.
+- **XFF mỗi lần login.** Login bị chặn ở lượt 6 trong 60 s cùng IP (RateLimit 5/60 s, đếm cả 400 và 401) và có TokenBucket `login` cap 5, nạp 0,083 token/s; key dùng chung giữa N và G. Lát 2a cấp một XFF cho cả kịch bản (`capXFF`, `auth_xuyen_backend_test.go:433-448`, gọi ở `:516`), nên X5 (12 login) và X7 (3 login cũ ở `:265`, `:279`, `:287` cộng 4 login mới) sẽ ra 429. Luật 2b: **mỗi request login, ở N hay G, đúng hay sai, lấy XFF mới bằng `capXFF` ngay trước khi gửi** (X4 lấy trước `choDauGiay`, để lệnh EXISTS không lấn vào giây `iat`). GET, refresh, logout sau đó dùng XFF của lần login gần nhất. Mỗi XFF vì vậy nhận 1 login (RateLimit 1/5, TokenBucket còn ≥ 4 token), ≤ 2 refresh (ngưỡng 20/60 s) và `login_attempts:ip` ≤ 1 (chỉ X8 sai). `audit_logs.ip_address` và `new_value.ip` so với XFF của chính request login đó.
+- **Đủ XFF.** Số login mỗi lượt: X1 1, X2 1, X3 2, X4 ≤ 10 (≤ 5 lần thử mỗi chiều), X5 12, X6 2, X7 7, X8 6; tổng ≤ 41, cổng `-count=3` ≤ 123. `capXFF` bỏ XFF còn key `rate_limit` (61 s), `tb:login` (120,5 s) hay `login_attempts:ip` (1 giờ, ≤ 5 XFF mỗi lượt, đều do X8), nên dải 254 địa chỉ đủ. Hết XFF sạch ⇒ Fatal như hiện nay.
+- **X8.** Tài khoản chọn là tài khoản đầu tiên của dải có `login_attempts:email:<email>` vắng (GET chỉ đọc). Hết tài khoản rảnh ⇒ Fatal kèm thời điểm khoá hết hạn. Khoá 15 phút để nguyên (không ghi Redis dev ngoài API); `Cleanup` không cần logout vì không có phiên.
+- **Một subtest mỗi mã.** Phần thêm của X4 (login@G → refresh@N, tài khoản `user_049989`) chạy trong thân subtest `X4` sau phần 2a; phần thêm của X7 (4 login) chạy trong thân subtest `X7`; hai tài khoản của X5 cùng trong subtest `X5`. Không `t.Run` con. `TestAuthXuyenBackend` gọi X1…X8 theo thứ tự.
 - `049990` dự trữ; smoke dùng `user_04999x` (§12.6).
 - Lệnh cổng: `go test ./cmd/api -run 'TestAuthXuyenBackend/X[1-8]$' -count=3 -v`. Đạt khi có 24 dòng `--- PASS: TestAuthXuyenBackend/X<n>` (8 × 3), không đếm theo `ok`. **DoD SP2 mục 1 đóng ở đây.**
 
@@ -1623,6 +1637,7 @@ Ca có mã sai khác (`urlencoded`, `khong-xff`, `commit-loi`) và ca độ sâu
 - A37: `TestAuthLogin_RouterThat_ClientNgatTruocGuard_VanDem`, `TestAuthRegister_RouterThat_ClientNgatTruocGuard_VanCommit`.
 - NB-032: `TestDangNhap_RoiLamMoiCungGiay_TrungByte`, `TestDangKy_RoiLamMoiCungGiay_TrungByte` (đồng hồ giả).
 - NB-042: `TestTangDem_ExpireLoi_KeyKhongTTL` (hook Redis làm `EXPIRE` lỗi ⇒ key không TTL, 500).
+- Thời hạn tx (§12.3), Postgres DB test + Redis DB 15, `hanTx` tiêm nhỏ (vd. `cho` 200 ms, `tong` 300 ms), móc `bamMatKhau` chậm, móc Redis chậm, phiên `pg` riêng giữ khoá email, pool cạn: `TestDangKy_HanTx_KhopOracle` (năm ca của `han-tx-node.jsonl`: câu lỗi, status, msg, vết Redis, dòng `iam.users`; audit theo ID-031, Go không có dòng nào), `TestDangKy_HetHan_RollbackDungHan` (`ROLLBACK` tới DB ở hạn, không chờ service: phiên khác chèn được cùng email trong lúc service còn băm), `TestHanTx_TheoEnv` (`production` ⇒ 2 s/5 s; `development`, `test` ⇒ 10 s/300 s).
 - Luật router: `TestRouter_PublicRoutes` và luật (c)/(d) gồm hai route mới; `TestPublicRLTB_ThuTu` (429 RateLimit không chạm TB; 400 handler có `X-RateLimit-*`).
 - Bất biến 2a vẫn áp: token Go phát có `role` hợp lệ, mốc phiên số nguyên ms, `refresh_token` 64 hex thường.
 
@@ -1632,7 +1647,7 @@ Cùng runbook "Route auth POST" của `docs/cutover-log.md`; plan thêm mục "l
 
 1. **PR cắt login** (sau khi PR lát 2b merge):
    - tiền đề như 2a: `dist` đúng tiến trình `:8100`, Node v24.15.0, `SEED_USER_PASSWORD`, target Prometheus `flash-sale-api-go` UP, Go api `:8180` chạy lại từ master;
-   - cổng QĐ7 chạy trên đầu master: secret khớp; `TestAuthdiff_2b` (login ≥ 100 cặp) và `TestAuthdiff_2a` (hồi quy), 0 diff, không dòng "SAI KỲ VỌNG"; `TestProbeAuthOffline_{KiemXanh,ChupTaiTaoGolden,DuaTaiTaoOracle,DuaDangKyTaiTaoOracle}` đều `--- PASS`; X1–X8 ×3 (24 dòng PASS); golden CI xanh; `kiemphien` SẠCH;
+   - cổng QĐ7 chạy trên đầu master: secret khớp; `TestAuthdiff_2b` (login ≥ 100 cặp) và `TestAuthdiff_2a` (hồi quy), 0 diff, không dòng "SAI KỲ VỌNG"; `TestProbeAuthOffline_{KiemXanh,ChupTaiTaoGolden,DuaTaiTaoOracle,DuaDangKyTaiTaoOracle,HanTxTaiTaoOracle}` đều `--- PASS`; X1–X8 ×3 (24 dòng PASS); golden CI xanh; `kiemphien` SẠCH;
    - một dòng `routes.yaml`, một dòng bảng cutover-log (cột `match` = số cặp authdiff của login, `diff` = 0, ghi chú "X1–X8 ×3"); merge xong `kill -HUP` proxy.
    - Smoke: trước HUP `POST :8180/api/v1/auth/login` thân `{}` ⇒ 400 `Email không được để trống` + `X-RateLimit-Limit: 5`. Sau HUP qua `:8000` cùng request ⇒ không `ETag` (ID-001). Một vòng login@Go qua `:8000` bằng `user_049991` ⇒ 201, hai `Set-Cookie`, 22 quyền; refresh rồi logout qua `:8000`.
 2. **Quan sát sau cắt login trên dev: phiên tải chủ động** thay 24 giờ (chủ dự án chốt 2026-10-06). 20 tài khoản `user_049901…049920`, mỗi tài khoản một XFF, chạy đồng thời, ≤ 5 login mỗi 60 s mỗi IP. Mỗi tài khoản: một login sai mật khẩu, login đúng (xoá bộ đếm), refresh vài lần, logout. Cộng 10 login email không tồn tại `sp2-khong-co-<n>@flashsale.test` (đường dummy cost 12; để lại `login_attempts:email` ≤ 15 phút và audit `user_not_found`, đều qua API).
@@ -1648,27 +1663,32 @@ Cùng runbook "Route auth POST" của `docs/cutover-log.md`; plan thêm mục "l
 
 ### 12.7 Trình tự task gợi ý và DoD
 
-Thứ tự gợi ý cho plan 2b. Nhãn: `(NODE)` = Node 24.15 + `dist` offline; `(NEST)` = cần Nest `:8100`; `(DB15)` = Redis DB 15 và DB test.
+Thứ tự gợi ý cho plan 2b. Cột "Cần": `NODE` = Node 24.15 + `dist` offline; `NEST` = Nest `:8100` sống; `DB15` = Redis DB 15 và database test (dưới khoá file chung, §18 mục 2). Nguyên tắc: thứ gì đo trên Nest (ngưỡng T, oracle đua, oracle thời hạn tx) được đo ở Task 2, trước task dùng nó.
 
-| # | Task | Phụ thuộc | Track |
-|---|---|---|---|
-| 1 | Nền: M1 config, M2 bucket `login` + subject latin1, M3 `PublicRLTB`, M4 envelope WTF-8, M12 `go.mod` (DB15) | — | giai đoạn 0 |
-| 2 | M5 schema thân + `isEmail` + độ sâu; corpus `p-auth-dto.mjs` (NODE) | 1 (M4) | song song A |
-| 3 | M6 `maskPiiDeep` trong `Bo.Ghi`; corpus `p-pii.mjs` (NODE) | 1 | song song B |
-| 4 | M7 bcrypt + dummy; corpus `p-bcrypt.mjs`, kiểm chiều Go → Node (NODE) | 1 | song song C |
-| 5 | M8 `login_attempts` + `parseIntJS`; corpus `p-login-dem.mjs` (NODE); M9 sqlc `UserTheoEmail`, `TaoUser`, `txDangKy` + integration (DB15) | 1 | song song D |
-| 6 | Login: `dto.go`, `service.DangNhap`, `handler.login`, `Mount`, `wire_iam.go`, `publicRoutes`, `csrfMienGo`, test §12.5.7 (DB15) | 2, 3, 4, 5 | tuyến tính |
-| 7 | Register: `service.DangKy`, `handler.register`, `COMMIT` lỗi, đua P2002 phần Go, thời hạn tx theo `cfg.Env` (DB15) | 6 | tuyến tính |
-| 8 | Golden sống V1: `auth-login-*`, `auth-register-*`, chụp lại `validation-*`, dòng seed `user_049900`, gỡ `notServedYet` (NEST, DB15) | 6, 7 | tuyến tính |
-| 9 | App offline: bước `truoc` mới, `«matkhau»`, `bcryptRounds`, `dbSau`, đặt lại DB, `--kiem` login/register, `--dua-dangky`; golden offline + replay CI; đo hành vi thời hạn tx; đo ngưỡng độ sâu (NODE, DB15) | 8 (`--kiem` cần ≥ 3 golden sống mỗi route) | tuyến tính |
-| 10 | authdiff `TestAuthdiff_2b` + hồi quy `TestAuthdiff_2a` với G = Go (NODE, DB15) | 9 | tuyến tính |
-| 11 | Ma trận X: X2, X4 thêm, X5, X7 thêm, X8; `kiemphien` kiểm `login_attempts` (NEST) | 6, 10 | tuyến tính |
-| 12 | Sổ NB/ID; spec gốc; runbook cutover-log mục 2b; memory (DB15 cho cổng) | mọi task | cuối |
+| # | Task | Phụ thuộc | Cần | Track |
+|---|---|---|---|---|
+| 1 | Nền: M1 config, M2 bucket `login` + subject latin1, M3 `PublicRLTB`, M4 envelope WTF-8, M12 `go.mod` | — | DB15 | giai đoạn 0 |
+| 2 | Probe và oracle Node offline, không cần code Go của 2b (app offline 2a đã có `AuthController` thật với route register): (a) `p-auth-offline.mjs --do-sau`: thân lồng sâu tới login và register, mỗi điểm đo một tiến trình lạnh, mọi hình dạng của corpus ⇒ `internal/platform/jsquery/testdata/do-sau-node.jsonl`, chốt T = ngưỡng nhỏ nhất (§12.8 mục 1); (b) `--dua-dangky` ⇒ `dua-dangky.jsonl` + `TestProbeAuthOffline_DuaDangKyTaiTaoOracle` (§12.5.4); (c) `--han-tx` ⇒ `han-tx-node.jsonl` + `TestProbeAuthOffline_HanTxTaiTaoOracle` (§12.3, §12.5.4) | — | NODE, DB15 | giai đoạn 0, song song với 1 |
+| 3 | M5 schema thân + `isEmail` + độ sâu (T của Task 2); corpus `p-auth-dto.mjs` | 1 (M4), 2 (a) | NODE | song song A |
+| 4 | M6 `maskPiiDeep` trong `Bo.Ghi`; corpus `p-pii.mjs` | 1 | NODE | song song B |
+| 5 | M7 bcrypt + `SinhDummy` (sinh ở `run()`); corpus `p-bcrypt.mjs`, kiểm chiều Go → Node | 1 | NODE | song song C |
+| 6 | M8 `login_attempts` + `parseIntJS`; corpus `p-login-dem.mjs`; M9 sqlc `UserTheoEmail`, `TaoUser`, `txDangKy`, `hanTx` + integration | 1 | NODE, DB15 | song song D |
+| 7 | Login: `dto.go`, `service.DangNhap`, `handler.login`, `Mount`, `wire_iam.go`, `publicRoutes`, `csrfMienGo`, test login của §12.5.7 | 3, 4, 5, 6 | DB15 | tuyến tính |
+| 8 | Register: `service.DangKy`, `handler.register`, `COMMIT` lỗi, đua P2002 phần Go (so `dua-dangky.jsonl`), thời hạn tx (so `han-tx-node.jsonl`), test register của §12.5.7 | 2 (b, c), 7 | DB15 | tuyến tính |
+| 9 | Golden sống V1: `auth-login-*`, `auth-register-*`, chụp lại `validation-*`, dòng seed `user_049900`, gỡ `notServedYet` | 7, 8 | NEST, DB15 | tuyến tính |
+| 10 | App offline: bước `truoc` mới, `«matkhau»`, `bcryptRounds`, `dbSau`, đặt lại DB, `--kiem` login/register; golden offline + replay CI | 2 (cùng file probe), 9 (`--kiem` cần ≥ 3 golden sống mỗi route) | NODE, DB15 | tuyến tính |
+| 11 | authdiff `TestAuthdiff_2b` + hồi quy `TestAuthdiff_2a` với G = Go | 10 | NODE, DB15 | tuyến tính |
+| 12 | Ma trận X: X2, X4 thêm, X5, X7 thêm, X8, luật XFF mỗi lần login (§12.5.6); `kiemphien` kiểm `login_attempts` | 7, 11 | NEST | tuyến tính |
+| 13 | Sổ NB/ID; spec gốc; runbook cutover-log mục 2b; memory | mọi task | DB15 (cổng) | cuối |
+
+- **Song song:** Task 1 và 2 chạy cùng lúc (giai đoạn 0). Sau Task 1, bốn track A–D (Task 3–6) chạy song song; Task 3 chờ thêm T của Task 2. Từ Task 7 trở đi tuyến tính.
+- **Cần Nest `:8100`:** Task 9, 12. **Cần Node offline:** Task 2, 3, 4, 5, 6, 10, 11. Task 2 không gọi `:8100`.
+- **Đo trước khi dùng:** T (Task 2) có trước M5 (Task 3); `dua-dangky.jsonl` và `han-tx-node.jsonl` (Task 2) có trước test register (Task 8). Hành vi thời hạn tx đã đo ở addendum (Node offline mục 9); Task 2 đưa nó thành oracle tái tạo được, Task 8 cài theo §12.3.
 
 Bài học quy trình của 2a áp cho plan 2b:
 - **Workflow tạo worktree từ master, không từ nhánh spec.** Hợp đồng soạn plan ghi GỐC = commit cuối của `sp2b-spec` (spec + addendum). Bước đầu của mỗi track: `git merge --ff-only <GỐC>` (worktree mới) hay `git reset --hard <GỐC>` (worktree tái dùng), rồi kiểm `git merge-base --is-ancestor <GỐC> HEAD`. Thiếu bước này thì track chạy trên cây không có addendum.
-- **Bộ kiểm byte của plan và `ap-khoi.py`.** Plan sinh từ cây thực nghiệm chạy xanh, kiểm bằng bộ kiểm byte (`kiem_plan_ghep.py` của 2a). Implementer áp khối bằng `ap-khoi.py` theo Step, không chép từ cây tham chiếu. Ngoại lệ có chủ đích như ruling Task 11/12 lát 2a: file sinh không tất định (golden `auth-off-login-*`, `auth-off-register-*`, oracle `dua-dangky.jsonl`) lấy từ cây tham chiếu và kiểm theo dung sai, không theo sha256. Khối sinh có `mkdir -p`. Khối cổng không có dòng `cd` vào worktree soạn plan.
-- Task 8 và 11 gọi Nest `:8100`, kiểm secret trước; cổng không nghe thì chờ (30 s/lần, tối đa 30 phút) rồi BLOCKED phần đó.
+- **Bộ kiểm byte của plan và `ap-khoi.py`.** Plan sinh từ cây thực nghiệm chạy xanh, kiểm bằng bộ kiểm byte (`kiem_plan_ghep.py` của 2a). Implementer áp khối bằng `ap-khoi.py` theo Step, không chép từ cây tham chiếu. Ngoại lệ có chủ đích như ruling Task 11/12 lát 2a: file sinh không tất định (golden `auth-off-login-*`, `auth-off-register-*`, oracle `dua-dangky.jsonl`, số đo `do-sau-node.jsonl`) lấy từ cây tham chiếu và kiểm theo dung sai, không theo sha256. Khối sinh có `mkdir -p`. Khối cổng không có dòng `cd` vào worktree soạn plan.
+- Task 9 và 12 gọi Nest `:8100`, kiểm secret trước; cổng không nghe thì chờ (30 s/lần, tối đa 30 phút) rồi BLOCKED phần đó.
 - Mọi `make test-int` chạy `env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF`.
 
 **DoD PR lát 2b:**
@@ -1676,21 +1696,23 @@ Bài học quy trình của 2a áp cho plan 2b:
 2. `test/arch` xanh; router test luật (b), (c), (d) xanh với hai route mới.
 3. authdiff trên đầu nhánh: login ≥ 100 cặp, register ≥ 100 cặp, mỗi biến thể ≥ 5, 0 diff; `TestAuthdiff_2a` hồi quy 0 diff; bảng dán vào PR.
 4. X1–X8 xanh 3 lần liên tiếp (24 dòng PASS); output dán vào PR. DoD SP2 mục 1 đóng.
-5. Sổ `docs/nest-bugs.md`: NB-032 (phần login, register), NB-036 (phần login), NB-039…NB-046. `docs/intentional-diffs.md`: ID-031; mở rộng ID-001 (login, register), ID-005 (`tb:login`, `login_attempts:ip`, `new_value.ip`), ID-023 (hiệu ứng ở login, register); mã theo §12.8 mục 1. Mỗi dòng có test khoá nó (§12.5).
-6. `kiemphien` sạch trên dev trước khi mở PR.
-7. Quét bí mật trên mọi file của diff: giá trị `.env`, regex JWT, regex hash bcrypt ⇒ rỗng.
+5. Sổ `docs/nest-bugs.md`: NB-032 (phần login, register), NB-036 (phần login), NB-039…NB-046. `docs/intentional-diffs.md`: ID-031, ID-034; mở rộng ID-001 (login, register), ID-005 (`rate_limit:<ip>:/api/v1/auth/login`, `rate_limit:<ip>:/api/v1/auth/register`, `tb:login`, `login_attempts:ip`, `ip_address`, `new_value.ip`), ID-008 (login, register: Redis sập), ID-023 (hiệu ứng ở login, register), ID-029 (Phạm vi thêm login, register; cột Test thêm test dựng lại `perms` của 2b, vd. `auth-off-login-perms-vang`, `auth-off-register-perms-vang`, bên cạnh test 2a). Mỗi dòng có test khoá nó (§12.5).
+6. Probe và oracle: `TestProbeAuthOffline_{KiemXanh,ChupTaiTaoGolden,DuaTaiTaoOracle,DuaDangKyTaiTaoOracle,HanTxTaiTaoOracle}` đều `--- PASS`.
+7. Thời hạn tx của register: `TestDangKy_HanTx_KhopOracle`, `TestDangKy_HetHan_RollbackDungHan`, `TestHanTx_TheoEnv` xanh.
+8. `kiemphien` sạch trên dev trước khi mở PR.
+9. Quét bí mật trên mọi file của diff: giá trị `.env`, regex JWT, regex hash bcrypt ⇒ rỗng.
 
 **DoD mỗi PR cắt** (login, rồi register): cổng §10.6 chạy lại trên đầu master; dòng cutover-log; smoke §12.6; phiên tải đạt; `kiemphien` sạch sau cắt.
 
 ### 12.8 Điểm chủ dự án đã chốt (2026-10-06)
 
-1. **Thân request lồng sâu tới login/register ⇒ ID-034 (phương án (a)).** Nest 500 (`RangeError` của `stripProtoKeys`/class-transformer đệ quy) ở độ sâu phụ thuộc hình dạng và trạng thái JIT (tiến trình lạnh: mảng ~1218–1269 tầng, object ~2186; nóng: ~3332–3692; số đo Node offline của addendum). Go: 500 `Internal server error` khi độ sâu thân (số tầng mảng/object, tính cả gốc) ≥ T cố định, kiểm trước whitelist; T = ngưỡng lạnh nhỏ nhất đo bằng app offline trên các hình dạng của corpus (plan đo, dự kiến ~1200). Corpus khoá T − 1 (400 như Nest lạnh) và ≥ 4000, 50000 (500); dải giữa ghi `khongTatDinh`, không so. Dòng ID-034 vào sổ cùng test ở plan 2b.
+1. **Thân request lồng sâu tới login/register ⇒ ID-034 (phương án (a)).** Nest 500 (`RangeError` của `stripProtoKeys`/class-transformer đệ quy) ở độ sâu phụ thuộc hình dạng và trạng thái JIT (tiến trình lạnh: mảng ~1218–1269 tầng, object ~2186; nóng: ~3332–3692; số đo Node offline của addendum). Go: 500 `Internal server error` khi độ sâu thân (số tầng mảng/object, tính cả gốc) ≥ T cố định, kiểm trước whitelist; T = ngưỡng lạnh nhỏ nhất đo bằng app offline trên các hình dạng của corpus (đo ở Task 2 của §12.7, trước task cài M5; dự kiến ~1200). Corpus khoá T − 1 (400 như Nest lạnh) và ≥ 4000, 50000 (500); dải giữa ghi `khongTatDinh`, không so. Dòng ID-034 vào sổ cùng test ở plan 2b.
 2. **Phiên tải chủ động sau khi cắt register KHÔNG tạo user trên DB dev (phương án (a), giữ QĐ2/A32).** Chỉ chạy đường không ghi DB: 400 (DTO), 409 (email seed có sẵn, vd. `user_049900@flashsale.com`), 429, cộng login/refresh/logout như phiên tải login. Đường 201 có bằng chứng ở golden offline V2 và authdiff V3 (Nest thật chạy offline trên DB test) cùng bcrypt chéo; register 201 thật đầu tiên trên Go là lần người dùng thật đăng ký.
 
 Các điểm còn lại addendum tự quyết vì chỉ sửa Go cho khớp Nest hay chi tiết hoá (không chạm QĐ/A):
 - subject IP theo latin1 của RateLimit/TokenBucket (M2);
 - envelope WTF-8 (M4);
-- thời hạn transaction theo `cfg.Env` (§12.3), sẽ đo ở Task 9 và dừng theo luật 3 nếu không mô phỏng được;
+- thời hạn transaction theo `cfg.Env` (§12.3): đã đo bằng Node offline (mục 9 đầu §12), Go mô phỏng đủ năm ca; riêng chỗ rò kết nối của Prisma khi bỏ tx vì `maxWait` không mô phỏng, ghi ở §14 chờ chủ dự án;
 - dummy tiêm cho test (M7);
 - Joi `0.001` (sửa mô tả 1).
 
@@ -1720,8 +1742,9 @@ Addendum chi tiết viết trước plan 2c, theo §0.
 | Điều chưa biết / rủi ro | Lát | Cách xử lý |
 |---|---|---|
 | `net/http` có phân biệt "không có thân" với `Content-Length: 0` không (Nest: `Undefined` và `{}`; chỉ lộ ở anonymize: 500 và 201) | 2a (đo), 2c (dùng) | plan 2a đo; không phân biệt được thì đăng ký thêm vào ID-023 trước 2c |
-| JSON lồng rất sâu tới login/register: `stripProtoKeys` và class-transformer của Nest đệ quy, có thể `RangeError` ⇒ 500 | 2b | corpus `p-auth-dto.mjs` có ca 1 000 và 50 000 tầng; Go làm theo corpus |
-| `name` chứa surrogate lẻ khi register thành công: Prisma/pg ghi gì (KS2 R15) | 2b | app offline + dump DB; Go ghi `ChuoiUTF8()` |
+| JSON lồng rất sâu tới login/register: `stripProtoKeys` và class-transformer của Nest đệ quy ⇒ `RangeError` ⇒ 500, ngưỡng phụ thuộc hình dạng và trạng thái JIT | 2b | **đã chốt:** ID-034, §12.8 mục 1 (Go 500 từ độ sâu T cố định, T đo ở Task 2 của §12.7; corpus khoá T − 1 và ≥ 4000, dải giữa `khongTatDinh`) |
+| `name` chứa surrogate lẻ khi register thành công (KS2 R15) | 2b | **đã xác minh ở tầng pg** (Node offline mục 7 của §12): byte gửi đi là `EF BF BD` (U+FFFD); Go ghi `ChuoiUTF8()`; golden offline `auth-off-register-ten-surrogate` khoá đầu-cuối (§12.5.3) |
+| Prisma 7.8 ở production (`maxWait` 2 s nhỏ hơn `connectionTimeoutMillis` 10 s): tx bị bỏ vì `maxWait` vẫn nằm trong hàng chờ của pool; khi có kết nối thì chạy `BEGIN` rồi trả kết nối về pool mà không `ROLLBACK` (`@prisma/client` 7.8.0 `runtime/client.js`: `o.then(s => s.rollback())`; `@prisma/adapter-pg` `PgTransaction.rollback()` chỉ `release()`). Node offline mục 9 của §12: sau ca pool cạn, pool còn `idle in transaction=1`. Câu lệnh sau dùng kết nối đó chạy trong transaction đang mở (không tự commit). Dev (`maxWait` = `connectionTimeoutMillis` = 10 s) không rò: pool hết hạn chờ cùng lúc | 2b | Go không mô phỏng: `Acquire` quá hạn thì không `BEGIN`. Hệ quả ở Nest chưa đo. Ghi sổ hay không cần mã mới, chờ chủ dự án (luật dừng 3) |
 | Template V8 đổi khi Nest nâng Node | khi nâng | sinh lại corpus §10.1 (`p-jsbody.mjs`), như S37 |
 | `Secure` của cookie ở production chưa probe sống | 2a | golden offline `NODE_ENV=production` (§11.5) |
 | Khoá email/IP, `User không tồn tại`, register 201, anonymize 201 chưa probe sống | 2a–2c | golden offline + authdiff (QĐ2) |
