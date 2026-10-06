@@ -2,8 +2,9 @@
 // NestJS đăng ký cho mọi request (spec SP2 §5.3; A4, A5, A16, A17):
 // middleware cấp mux, parser mô phỏng JSON.parse của V8 (không đệ quy), thông
 // điệp SyntaxError theo V8, kiểm strict của body-parser, charset, BOM,
-// gzip/deflate và trần 100 kB sau giải nén. Kết quả nằm trong context:
-// From(ctx) trả Value (Undefined khi không parse).
+// gzip/deflate và trần 100 kB sau giải nén. Middleware chỉ kiểm cú pháp (không
+// dựng cây) và để byte thân vào context; From(ctx) dựng Value ở lần gọi đầu
+// (Undefined khi không parse).
 //
 // Nest: express.json() rồi express.urlencoded({extended: true})
 // (express-adapter.js:188-200, main.ts không bật rawBody). Go chỉ port phần
@@ -26,7 +27,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
@@ -76,21 +79,37 @@ var (
 //     createStrictSyntaxError; còn lại JSON.parse ⇒ Value hoặc *LoiCuPhap.
 //
 // Doc không xét method: Middleware bỏ qua GET/HEAD (ID-020). Doc đọc hết
-// r.Body khi parse; khi không parse thì không chạm r.Body.
+// r.Body khi parse; khi không parse thì không chạm r.Body. Middleware chạy
+// đúng các bước này nhưng bước 6 chỉ kiểm cú pháp (phanTichThan).
 func Doc(r *http.Request) (Value, error) {
+	b, co, err := docThan(r)
+	if err != nil || !co {
+		return Undefined, err
+	}
+	return phanTichThan(b, false)
+}
+
+// docThan: bước 1–4 của Doc — byte thân sau giải nén. co = false khi không có
+// thân hay không phải JSON (r.Body không bị chạm).
+//
+// identity có Content-Length (≤ TranByte): thân đọc thẳng vào slice cấp đúng
+// cỡ (gioiHan.docHet), không qua bộ đệm 32 KB của io.Copy — trước đây mọi POST
+// JSON, kể cả 65 byte, cấp 32 KB. chunked (Content-Length chưa biết), gzip và
+// deflate giữ io.Copy vào gioiHan.
+func docThan(r *http.Request) (b []byte, co bool, err error) {
 	if !coThan(r) {
-		return Undefined, nil
+		return nil, false, nil
 	}
 	loai, thamSo, ok := phanTichContentType(r.Header.Get("Content-Type"))
 	if !ok || loai != "application/json" {
-		return Undefined, nil
+		return nil, false, nil
 	}
 	cs := thuongASCII(thamSo["charset"])
 	if cs == "" {
 		cs = "utf-8"
 	}
 	if !laCharsetUTF8(cs) {
-		return Undefined, fmt.Errorf("%w: %q", errCharset, cs)
+		return nil, false, fmt.Errorf("%w: %q", errCharset, cs)
 	}
 	ce := thuongASCII(strings.Join(r.Header.Values("Content-Encoding"), ", "))
 	if ce == "" {
@@ -104,36 +123,50 @@ func Doc(r *http.Request) (Value, error) {
 	body = thanDanhDau{r: body}
 	switch ce {
 	case "identity":
-		if r.ContentLength > TranByte {
-			return Undefined, errQuaLon
-		}
-		if _, err := io.Copy(&buf, body); err != nil {
-			return Undefined, loiDoc(err)
+		switch {
+		case r.ContentLength > TranByte:
+			return nil, false, errQuaLon
+		case r.ContentLength >= 0:
+			buf.b = make([]byte, 0, r.ContentLength+1)
+			err = buf.docHet(body)
+		default: // chunked
+			_, err = io.Copy(&buf, body)
 		}
 	case "gzip":
-		if err := docGzip(body, &buf); err != nil {
-			return Undefined, loiDoc(err)
-		}
+		err = docGzip(body, &buf)
 	case "deflate":
-		if err := docDeflate(body, &buf); err != nil {
-			return Undefined, loiDoc(err)
-		}
+		err = docDeflate(body, &buf)
 	default:
-		return Undefined, fmt.Errorf("%w: %q", errEncoding, ce)
+		return nil, false, fmt.Errorf("%w: %q", errEncoding, ce)
 	}
-	s := giaiUTF8(buf.b)
+	if err != nil {
+		return nil, false, loiDoc(err)
+	}
+	return buf.b, true, nil
+}
+
+// phanTichThan: bước 5–6 của Doc trên byte thân đã đọc — giải UTF-8, bỏ một
+// BOM, chuỗi rỗng ⇒ object rỗng, kiểm strict, JSON.parse. chiKiem
+// (Middleware): cùng các bước và cùng máy trạng thái giaTri nhưng không dựng
+// Value; lỗi trùng từng byte với chế độ dựng, Value luôn là Undefined.
+func phanTichThan(b []byte, chiKiem bool) (Value, error) {
+	s := giaiUTF8(b)
 	if len(s) > 0 && s[0] == 0xFEFF {
 		s = s[1:] // StripBOM của iconv-lite: đúng một BOM
 	}
 	if len(s) == 0 {
+		if chiKiem {
+			return Undefined, nil
+		}
 		return objectRong(), nil
 	}
 	if i := kyTuDau(s); i < 0 || (s[i] != '{' && s[i] != '[') {
 		return Undefined, &LoiCuPhap{Msg: wtf8(loiStrict(s, i))}
 	}
-	v, msg := phanTich(s)
-	if msg != nil {
-		return Undefined, &LoiCuPhap{Msg: wtf8(msg)}
+	p := &boPhanTich{s: s, chiKiem: chiKiem}
+	v, ok := p.giaTri()
+	if !ok {
+		return Undefined, &LoiCuPhap{Msg: wtf8(p.msg)}
 	}
 	return v, nil
 }
@@ -196,15 +229,50 @@ func (g *gioiHan) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// docHet = io.Copy(g, r) không bộ đệm trung gian: Read ghi thẳng vào phần
+// trống của g.b, hết chỗ thì nới như append. Với g.b cấp sẵn Content-Length +
+// 1 byte, cả thân nằm trong một lần cấp và byte dư cho lần Read cuối chỗ để
+// thấy io.EOF mà không nới. Như io.Copy: đọc tới io.EOF chứ không dừng ở
+// Content-Length — body của net/http tự cắt ở đó và trả io.ErrUnexpectedEOF
+// khi client gửi thiếu; request dựng tay có thể dài hơn hay ngắn hơn khai báo.
+// Cùng thứ tự lỗi với io.Copy + Write: vượt TranByte (errQuaLon) trước lỗi đọc
+// của cùng lần Read. Không bao giờ gọi Read với slice rỗng.
+func (g *gioiHan) docHet(r io.Reader) error {
+	for {
+		if len(g.b) == cap(g.b) {
+			g.b = slices.Grow(g.b, 512)
+		}
+		n, err := r.Read(g.b[len(g.b):cap(g.b)])
+		g.b = g.b[:len(g.b)+n]
+		if len(g.b) > TranByte {
+			return errQuaLon
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
 type khoaCtx struct{}
 
 // Middleware chạy body-parser cho mọi request có method khác GET và HEAD
 // (GET giữ ID-020; OPTIONS đã được CORS trả 204 trước). Lỗi ⇒ gỡ
 // X-Correlation-ID (CorrelationID của Base đã đặt) rồi *LoiCuPhap ⇒ 400 Msg,
 // lỗi khác ⇒ 500 "Internal server error"; không gọi next nên không khớp route,
-// không guard, không RateLimit. Thành công ⇒ next với ctx mang Value. Đứng
-// trước DecodeSegments ở buildMux (A16): Nest chạy body-parser trước lớp
-// forRoutes('*').
+// không guard, không RateLimit. Thành công ⇒ next với ctx mang byte thân đã
+// kiểm; From dựng Value khi handler cần. Đứng trước DecodeSegments ở buildMux
+// (A16): Nest chạy body-parser trước lớp forRoutes('*').
+//
+// Middleware chỉ kiểm cú pháp, không dựng cây (chủ dự án chốt 2026-10-06,
+// spec SP2 §18 mục 11): nó chạy trước auth và RateLimit cho mọi request khác
+// GET/HEAD, kể cả path 404, mà cây Value của một thân 100 KB tốn tới 13 MB và
+// 7 ms CPU; N request đồng thời giữ N cây dở dang. Bộ kiểm chỉ cấp byte thân
+// cộng chuỗi UTF-16 tạm (≤ 3,5× cỡ thân, TestMiddleware_CapPhat_ChanHoiQuy).
+// Lỗi 400/500 không đổi: bộ kiểm và parser dựng cây là một máy trạng thái
+// (kiemCuPhap).
 //
 // Mỗi 500 log MỘT dòng Warn qua log (nil ⇒ slog.Default()) với loai
 // (qua-tran, charset, encoding, zlib, doc — loaiLoi) và chuỗi lỗi ngắn
@@ -220,7 +288,10 @@ func Middleware(log *slog.Logger) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			v, err := Doc(r)
+			b, co, err := docThan(r)
+			if err == nil && co {
+				_, err = phanTichThan(b, true)
+			}
 			if err != nil {
 				w.Header().Del("X-Correlation-ID")
 				var cp *LoiCuPhap
@@ -233,7 +304,10 @@ func Middleware(log *slog.Logger) func(http.Handler) http.Handler {
 				}
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), khoaCtx{}, v)))
+			if co {
+				r = r.WithContext(context.WithValue(r.Context(), khoaCtx{}, &thanLuoi{b: b}))
+			}
+			next.ServeHTTP(w, r)
 		})
 	}
 }
@@ -273,11 +347,45 @@ func loiNgan(err error) string {
 	return s
 }
 
-// From trả giá trị Middleware đã parse; Undefined khi middleware không chạy
-// (GET/HEAD) hay thân không được parse.
+// From trả Value của thân mà Middleware đã kiểm; Undefined khi middleware
+// không chạy (GET/HEAD) hay thân không được parse (không có thân, không phải
+// JSON). Value dựng ở lần gọi đầu trong request rồi được nhớ: các lần sau, kể
+// cả từ goroutine khác, trả đúng cây đó mà không parse lại.
+//
+// Thân trong ctx đã qua bộ kiểm cùng máy trạng thái với parser dựng cây, nên
+// dựng không thể lỗi. Nếu lỗi thì bất biến đó đã vỡ: From panic errBatBien
+// (middleware.Recover ⇒ 500 và log Error có stack) ở mọi lần gọi, chứ không
+// trả Undefined — Undefined biến một thân JSON hợp lệ thành "không có thân",
+// handler trả response khác Nest (vd. lỗi validation) mà không ai thấy.
 func From(ctx context.Context) Value {
-	v, _ := ctx.Value(khoaCtx{}).(Value)
-	return v
+	t, _ := ctx.Value(khoaCtx{}).(*thanLuoi)
+	if t == nil {
+		return Undefined
+	}
+	return t.giaTri()
+}
+
+// errBatBien: thân đã qua kiểm cú pháp ở Middleware mà dựng Value lỗi. Không
+// mang thông điệp V8 (ngữ cảnh của nó là byte thân).
+var errBatBien = errors.New("jsbody: thân đã qua kiểm cú pháp nhưng dựng Value lỗi (bộ kiểm lệch parser dựng cây)")
+
+// thanLuoi là thân đã qua kiểm cú pháp, nằm trong ctx của request.
+type thanLuoi struct {
+	once sync.Once
+	b    []byte // byte thân sau giải nén; bỏ sau khi dựng (Value không trỏ vào nó)
+	v    Value
+	hong bool // dựng lỗi: bất biến bị vỡ
+}
+
+func (t *thanLuoi) giaTri() Value {
+	t.once.Do(func() {
+		v, err := phanTichThan(t.b, false)
+		t.v, t.hong, t.b = v, err != nil, nil
+	})
+	if t.hong {
+		panic(errBatBien)
+	}
+	return t.v
 }
 
 // ghiLoi ghi envelope lỗi. Msg là UTF-8 hợp lệ ⇒ httpx.WriteErr như mọi lỗi

@@ -160,6 +160,7 @@ func dongCot(s []uint16, pos int) (int, int) {
 // trong message bằng str.substring(i, i + độ dài dãy) — luôn tính từ i, kể cả
 // dãy '#' của ngữ cảnh đã cắt. Thân chỉ khoảng trắng: firstchar là undefined,
 // indexOf(undefined) = -1 ⇒ JSON.parse("") ⇒ "Unexpected end of JSON input".
+// Chỉ cần thông điệp nên parse partial bằng bộ kiểm (lỗi ở ngay '#' đầu).
 func loiStrict(s []uint16, i int) []uint16 {
 	if i < 0 {
 		return utf16Tu(msgHetInput)
@@ -169,7 +170,7 @@ func loiStrict(s []uint16, i int) []uint16 {
 	for k := i; k < len(s); k++ {
 		partial[k] = '#'
 	}
-	_, msg := phanTich(partial)
+	msg := kiemCuPhap(partial)
 	ra := make([]uint16, 0, len(msg))
 	for k := 0; k < len(msg); {
 		if msg[k] != '#' {
