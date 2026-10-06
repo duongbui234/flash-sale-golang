@@ -175,6 +175,7 @@
 # file ghi đè golden cũ bằng response của môi trường thiếu phụ thuộc. Chủ ý chụp
 # TOÀN BỘ thì đặt cờ rõ ràng CHUP_TOAN_BO=1 (đúng chuỗi "1"):
 #   CHUP_TOAN_BO=1 NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
+# Có cả hai thì CHI_MUC thắng (chỉ chụp các mục khớp tiền tố).
 # (test/integration/capture_golden_chi_muc_test.go khoá ba ca.)
 #
 # GOLDEN_DIR (mặc định test/golden): thư mục chứa requests.yaml, responses/ và
