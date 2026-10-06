@@ -144,5 +144,12 @@
 #     cb_state hai phía). Go-mirror bỏ cache nên gọi breaker ở MỌI request.
 - match: "GET /api/v1/search"
   mode: go
+# SP2 lát 2a (spec SP2 §11.6, cổng QĐ7 A7): POST /api/v1/auth/refresh cắt
+# trước logout. Route ghi không có pha shadow (A46): bằng chứng là authdiff
+# (Nest offline ↔ Go), ma trận X với Nest sống và golden CI (docs/cutover-log.md
+# "Route auth POST"). Chỉ POST: OPTIONS (CORS, ID-004) và GET/HEAD của path
+# (404 ở cả hai) vẫn về "*".
+- match: "POST /api/v1/auth/refresh"
+  mode: go
 - match: "*"
   mode: nest
