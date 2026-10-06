@@ -367,7 +367,11 @@ async function docAudit(corr) {
 
 function tuyChonRedis() {
   if (!process.env.REDIS_HOST) throw new Error('thiếu REDIS_HOST (nạp .env)');
-  if (process.env.REDIS_DB === '15') throw new Error('REDIS_DB = 15 trùng DB thử — không FLUSHDB DB của Nest/Go dev');
+  if (process.env.REDIS_DB === '15') {
+    // exit 2 (đối số/môi trường sai) ngay lúc nạp module: trước mọi kết nối.
+    console.error('p-auth-offline: REDIS_DB = 15 trùng DB thử — không FLUSHDB DB của Nest/Go dev');
+    process.exit(2);
+  }
   return {
     host: process.env.REDIS_HOST,
     port: Number(process.env.REDIS_PORT || 6379),
@@ -798,12 +802,20 @@ async function chayBuoc(port, muc, buoc, i, tt) {
   throw new Error(`truoc[${i}]: bước rỗng`);
 }
 
-async function chup(port, muc) {
-  const prod = muc.id.startsWith('auth-off-prod-');
+// NODE_ENV phải khớp tiền tố id: auth-off-prod-* ⇔ production. Lệch ⇒ exit 2.
+// main() gọi trước khi dựng database/Redis, nên lệch không chạm I/O.
+function kiemNodeEnvMuc(id) {
+  const prod = String(id).startsWith('auth-off-prod-');
   if ((process.env.NODE_ENV === 'production') !== prod) {
     const ne = process.env.NODE_ENV ?? '';
-    throw new Error(`mục ${muc.id}: NODE_ENV=${ne} — chỉ mục auth-off-prod-* chạy với NODE_ENV=production`);
+    console.error(`p-auth-offline: mục ${id}: NODE_ENV=${ne} — chỉ mục auth-off-prod-* chạy với NODE_ENV=production`);
+    process.exit(2);
   }
+}
+
+async function chup(port, muc) {
+  const prod = String(muc.id).startsWith('auth-off-prod-');
+  kiemNodeEnvMuc(muc.id);
   if (muc.probe !== 'auth-offline' || !(muc.dongHo > 0)) {
     throw new Error(`mục ${muc.id}: không phải mục probe auth-offline`);
   }
@@ -1270,11 +1282,18 @@ async function main() {
     );
     process.exit(2);
   }
+  if (iChup >= 0) {
+    // Đọc mục trước khi dựng database/Redis để chốt NODE_ENV chạy trước mọi I/O.
+    kiemNodeEnvMuc(JSON.parse(fs.readFileSync(ts[iChup + 1], 'utf8')).muc?.id);
+  }
   let db = null;
   let url = process.env.PROBE_DATABASE_URL;
   if (url) {
     if (!MAU_TEN_DB.test(tenDB(url))) {
-      throw new Error(`PROBE_DATABASE_URL trỏ vào database "${tenDB(url)}" — chỉ nhận database test schema_selftest_<12 hex>`);
+      console.error(
+        `p-auth-offline: PROBE_DATABASE_URL trỏ vào database "${tenDB(url)}" — chỉ nhận database test schema_selftest_<12 hex>`,
+      );
+      process.exit(2);
     }
   } else {
     db = await taoDBThu();
