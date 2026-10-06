@@ -121,8 +121,8 @@ func TestMiddleware_KhongMatchDungSentinelKhongPhaiURL(t *testing.T) {
 	// phân biệt để quan sát được). Điều test này bảo vệ là: route KHÔNG BAO
 	// GIỜ chứa URL thật ở cả hai dòng, cả hai đều dùng đúng sentinel.
 	wantLines := []string{
-		`http_requests_total{method="GET",mirror="false",route="` + noRouteLabel + `",status="404"} 1`,
-		`http_requests_total{method="POST",mirror="false",route="` + noRouteLabel + `",status="405"} 1`,
+		`http_requests_total{method="GET",mirror="false",route="` + noRouteLabel + `",status_code="404"} 1`,
+		`http_requests_total{method="POST",mirror="false",route="` + noRouteLabel + `",status_code="405"} 1`,
 	}
 	for _, want := range wantLines {
 		if !strings.Contains(body, want) {
@@ -153,10 +153,10 @@ func TestMiddleware_NhanMirror(t *testing.T) {
 	body := rec.Body.String()
 
 	for _, want := range []string{
-		`http_requests_total{method="GET",mirror="false",route="/api/v1/categories/tree",status="200"} 1`,
-		`http_requests_total{method="GET",mirror="true",route="/api/v1/categories/tree",status="200"} 2`,
-		`http_request_duration_seconds_count{method="GET",mirror="false",route="/api/v1/categories/tree",status="200"} 1`,
-		`http_request_duration_seconds_count{method="GET",mirror="true",route="/api/v1/categories/tree",status="200"} 2`,
+		`http_requests_total{method="GET",mirror="false",route="/api/v1/categories/tree",status_code="200"} 1`,
+		`http_requests_total{method="GET",mirror="true",route="/api/v1/categories/tree",status_code="200"} 2`,
+		`http_request_duration_seconds_count{method="GET",mirror="false",route="/api/v1/categories/tree",status_code="200"} 1`,
+		`http_request_duration_seconds_count{method="GET",mirror="true",route="/api/v1/categories/tree",status_code="200"} 2`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("thiếu dòng %q trong:\n%s", want, body)
