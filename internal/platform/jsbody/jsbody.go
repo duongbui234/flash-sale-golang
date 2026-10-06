@@ -379,6 +379,10 @@ type thanLuoi struct {
 
 func (t *thanLuoi) giaTri() Value {
 	t.once.Do(func() {
+		// hong đặt TRƯỚC khi dựng: nếu phanTichThan panic thì Once vẫn coi
+		// là xong, và mọi lần gọi sau (kể cả goroutine đang chờ) phải panic
+		// errBatBien chứ không lặng lẽ nhận Undefined.
+		t.hong = true
 		v, err := phanTichThan(t.b, false)
 		t.v, t.hong, t.b = v, err != nil, nil
 	})

@@ -595,9 +595,9 @@ Spec SP2 §10.6 (cổng QĐ7, A7), §11.6 (thứ tự cắt, quan sát, rollback
 - **Quyết định bộ nhớ của `jsbody`** (review cuối lát 2a): cây `Value` tốn khoảng 80× cỡ thân (đo: mảng số 100 kB ⇒ 8,1 MB; 102 399 dấu `[` ⇒ 12,9 MB), dựng TRƯỚC auth và rate limit, cho mọi request non-GET. Chọn một và ghi vào PR: đo dưới tải so với Node; chỉ kiểm cú pháp (không dựng cây) cho route không đọc thân; hay `Value` lười. — **ĐÃ LÀM**: phương án (b), chủ dự án chốt 2026-10-06; PR "jsbody: Middleware chỉ kiểm cú pháp, Value dựng lười, đọc thân theo Content-Length" (nhánh `jsbody-luoi`).
   - `Middleware` chỉ kiểm cú pháp, dùng chung máy trạng thái và code báo lỗi với parser dựng cây (cờ `chiKiem`), nên 400/500 không đổi. `From(ctx)` dựng `Value` ở lần gọi đầu, tức là trong handler, sau guard và RateLimit. Thân identity có Content-Length được đọc vào slice đúng cỡ, không còn bộ đệm 32 KB mỗi POST. Spec SP2 §18 mục 11.
   - Số đo sau sửa, một request qua `Middleware` với handler không đọc thân (`BenchmarkMiddleware`, `-cpu 1`, ghim lõi, median 3 lượt; trước ⇒ sau):
-    - mảng số 100 KB: 8,0 MB, 51 239 alloc, 4,2 ms ⇒ 305 KB, 11 alloc, 0,45 ms;
+    - mảng số 100 KB: 8,0 MB, 51 239 alloc, 4,2 ms ⇒ 305 KB, 11 alloc, 0,45 ms (số "8,1 MB" ở câu trên là lượt đo của review, cùng đại lượng);
     - lồng sâu 51 200 tầng: 12,3 MB, 153 635 alloc, 7,3 ms ⇒ 319 KB, 21 alloc, 0,42 ms;
-    - 102 399 dấu `[` (400): 12,5 MB, 6,9 ms ⇒ 343 KB, 0,45 ms;
+    - 102 399 dấu `[` (400): 12,5 MB, 6,9 ms ⇒ 343 KiB (≈ 351 000 byte), 0,45 ms;
     - thân login 65 byte: 34 KB, 5,5 µs ⇒ 0,8 KB, 0,7 µs.
   - Handler gọi `From` (login, register) vẫn dựng cây như trước, cộng thêm lượt kiểm: mảng số 4,9 ms, chuỗi dài 0,46 ms (trước 0,30 ms).
   - Khoá bằng `TestMiddleware_CapPhat_ChanHoiQuy` (trần 3,5× cỡ thân + 4 KB, ≤ 40 alloc; đỏ trên master 7550a3a) và fuzz vi sai `FuzzKiemCuPhap_KhopParse` (job `unit` của CI, 30 s).
