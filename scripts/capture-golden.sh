@@ -169,9 +169,14 @@
 # CHO_CACHE_NEST_TOI_DA (giây, mặc định 310) là mức chờ tối đa cho một key
 # cache của Nest.
 #
-# Chạy: NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
-# Chỉ một nhóm mục (id bắt đầu bằng tiền tố):
+# Chạy MỘT nhóm mục (id bắt đầu bằng tiền tố) — cách chạy thường dùng:
 #   CHI_MUC=categories-tree NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
+# Thiếu CHI_MUC (vắng hay rỗng) ⇒ exit 2 trước mọi request mạng: chụp lại cả
+# file ghi đè golden cũ bằng response của môi trường thiếu phụ thuộc. Chủ ý chụp
+# TOÀN BỘ thì đặt cờ rõ ràng CHUP_TOAN_BO=1 (đúng chuỗi "1"):
+#   CHUP_TOAN_BO=1 NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
+# Có cả hai thì CHI_MUC thắng (chỉ chụp các mục khớp tiền tố).
+# (test/integration/capture_golden_chi_muc_test.go khoá ba ca.)
 #
 # GOLDEN_DIR (mặc định test/golden): thư mục chứa requests.yaml, responses/ và
 # fixtures/. Chỉ test/integration/capture_golden_test.go đổi biến này, để chạy
@@ -1499,6 +1504,13 @@ SPECIAL_CASES = {
 # ngoài lượt vẫn là hai mục chung một bucket RateLimit.
 kiem_xff(reqs)
 chi_muc = os.environ.get('CHI_MUC', '')
+# Thiếu CHI_MUC (vắng hay rỗng) = chụp CẢ file: chỉ khi có cờ rõ ràng
+# CHUP_TOAN_BO=1 (đúng chuỗi "1"). Không thì exit 2, trước mọi request mạng.
+if not chi_muc and os.environ.get('CHUP_TOAN_BO') != '1':
+    loi('thiếu CHI_MUC=<tiền tố id>: chụp lại CẢ requests.yaml sẽ ghi đè golden cũ bằng response '
+        'của môi trường thiếu phụ thuộc (vd health-ready thành 503). Chụp một nhóm: CHI_MUC=<tiền tố>; '
+        'chụp toàn bộ chủ ý: CHUP_TOAN_BO=1')
+    sys.exit(2)
 if chi_muc:
     reqs = [r for r in reqs if r['id'].startswith(chi_muc)]
     if not reqs:
