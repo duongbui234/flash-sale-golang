@@ -38,6 +38,12 @@ jobs:
       # shell (/bin/sh = dash trên ubuntu-latest) mà người dùng chạy ở local.
       - run: make lint
       - run: make test   # go test ./... -short
+      # Fuzz vi sai của jsbody: bộ kiểm cú pháp (Middleware) và parser dựng cây
+      # (From) là một máy trạng thái, From dựa vào việc chúng không bao giờ ra
+      # lỗi khác nhau. Seed (mọi vector parse của corpus V8) đã chạy trong make
+      # test; bước này đột biến thêm 30 s. Thân làm lệch được in trong log
+      # (lechKiemDung ghi %q).
+      - run: go test -run='^$' -fuzz=FuzzKiemCuPhap_KhopParse -fuzztime=30s ./internal/platform/jsbody/
 
   integration:
     runs-on: ubuntu-latest
