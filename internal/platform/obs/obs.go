@@ -57,7 +57,7 @@ func New() *Obs {
 		reg: reg,
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "http_requests_total",
-			Help: "Tổng số HTTP request theo method/route/status/mirror",
+			Help: "Tổng số HTTP request theo method/route/status_code/mirror",
 		}, labels),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "http_request_duration_seconds",
