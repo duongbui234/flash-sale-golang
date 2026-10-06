@@ -151,5 +151,10 @@
 # (404 ở cả hai) vẫn về "*".
 - match: "POST /api/v1/auth/refresh"
   mode: go
+# POST /api/v1/auth/logout: cắt sau refresh (spec SP2 §11.6), cùng cổng QĐ7.
+# Guard JWT → RateLimit → CSRF → JWT lượt hai chạy ở Go (ADR-001). Chỉ POST:
+# OPTIONS, GET, HEAD của path vẫn về "*".
+- match: "POST /api/v1/auth/logout"
+  mode: go
 - match: "*"
   mode: nest
