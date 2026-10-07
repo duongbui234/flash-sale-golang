@@ -59,8 +59,8 @@ var (
 )
 
 // matKhauDangNhapThu trả (mật khẩu, hash cost 4 chữ phụ 2b) sinh một lần mỗi
-// tiến trình test: "P" + 32 hex + "1" (qua matKhauHopLe, không trùng
-// SaiMatKhau1).
+// tiến trình test: "P" + 64 hex (authn.Hex32NgauNhien: 32 byte) + "1" — 66 ký
+// tự, qua matKhauHopLe, không trùng SaiMatKhau1.
 func matKhauDangNhapThu(t testing.TB) (string, string) {
 	t.Helper()
 	onceMatKhauDangNhap.Do(func() {
@@ -388,6 +388,7 @@ func TestDangNhap_LoiTungBuoc_500(t *testing.T) {
 		{"incr-email", saiMatKhauThu, "incr " + keyEmailThu, "redis incr " + keyEmailThu, 5, 0},
 		{"expire-email", saiMatKhauThu, "expire " + keyEmailThu, "redis expire " + keyEmailThu, 6, 0},
 		{"incr-ip", saiMatKhauThu, "incr " + keyIPThu, "redis incr " + keyIPThu, 7, 0},
+		{"expire-ip", saiMatKhauThu, "expire " + keyIPThu, "redis expire " + keyIPThu, 8, 0},
 		{"del", pw, "del " + keyEmailThu, "redis del " + keyEmailThu, 5, 0},
 		{"set-session", pw, "set session:" + sidThu, "redis set session:" + sidThu, 7, 1},
 		{"zcard", pw, "zcard user_sessions:" + uidThu, "redis zcard user_sessions:" + uidThu, 10, 1},

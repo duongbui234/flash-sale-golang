@@ -445,6 +445,61 @@ func TestYeuCauGoldenSong_Urlencoded_TheoDanhSach(t *testing.T) {
 	})
 }
 
+// laUrlencoded nhận diện theo media type của MỌI header Content-Type (khai
+// tên header khác hoa thường): bỏ tham số và khoảng trắng, không phân biệt hoa
+// thường. Nhận thừa an toàn (mục bị đỏ cho tới khi khai thanUrlencoded), nhận
+// thiếu thì một thân urlencoded tới DTO của Nest trên dev.
+func TestLaUrlencoded_NhanDien(t *testing.T) {
+	for _, c := range []struct {
+		ten     string
+		headers map[string]string
+		muon    bool
+	}{
+		{"đúng chữ", map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, true},
+		{"hoa thường lẫn", map[string]string{"Content-Type": "Application/X-WWW-Form-URLEncoded"}, true},
+		{"có charset", map[string]string{"Content-Type": "application/x-www-form-urlencoded; charset=latin1"}, true},
+		{"charset không khoảng trắng", map[string]string{"Content-Type": "application/x-www-form-urlencoded;charset=utf-8"}, true},
+		{"khoảng trắng hai đầu", map[string]string{"Content-Type": " \tapplication/x-www-form-urlencoded \t; charset=utf-8"}, true},
+		{"tên header chữ thường", map[string]string{"content-type": "application/x-www-form-urlencoded"}, true},
+		{"nhiều key: một json, một urlencoded", map[string]string{"Content-Type": "application/json",
+			"content-type": "application/x-www-form-urlencoded", "X-Forwarded-For": "10.120.5.250"}, true},
+		{"nhiều key: không key nào urlencoded", map[string]string{"Content-Type": "application/json",
+			"CONTENT-TYPE": "text/plain", "Accept": "application/x-www-form-urlencoded"}, false},
+		{"json", map[string]string{"Content-Type": "application/json; charset=utf-8"}, false},
+		{"tiền tố dài hơn", map[string]string{"Content-Type": "application/x-www-form-urlencodedx"}, false},
+		{"urlencoded nằm ở tham số", map[string]string{"Content-Type": "text/plain; application/x-www-form-urlencoded"}, false},
+		{"không Content-Type", map[string]string{"X-Forwarded-For": "10.120.5.250"}, false},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			if got := laUrlencoded(golden.Request{ID: "thu", Method: http.MethodPost, Headers: c.headers}); got != c.muon {
+				t.Errorf("laUrlencoded(%q) = %v, muốn %v", c.headers, got, c.muon)
+			}
+		})
+	}
+}
+
+// Mục urlencoded trong thanUrlencoded, đúng byte thân, nhưng có
+// Content-Encoding (bất kể giá trị hay hoa thường của tên header): đỏ — thân
+// đã khẳng định là byte KHÔNG nén, body-parser của Nest giải nén trước khi qs
+// parse nên thân Nest thấy có thể khác.
+func TestYeuCauGoldenSong_Urlencoded_CoContentEncoding(t *testing.T) {
+	for _, h := range []map[string]string{
+		{"Content-Encoding": "gzip"},
+		{"content-encoding": "identity"},
+		{"CONTENT-ENCODING": "br"},
+	} {
+		headers := map[string]string{"Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-For": "10.120.5.250"}
+		for k, v := range h {
+			headers[k] = v
+		}
+		r := golden.Request{ID: "auth-login-urlencoded", Method: http.MethodPost, Path: "/api/v1/auth/login",
+			Body: thanUrlencoded["auth-login-urlencoded"].Than, Headers: headers}
+		if err := kiemMucGoldenSong(t, r, routeGhiAuth(r)); err == nil || !strings.Contains(err.Error(), "Content-Encoding") {
+			t.Errorf("%v: kiemMucGoldenSong = %v, muốn lỗi Content-Encoding", h, err)
+		}
+	}
+}
+
 // utf16LE: s mã hoá UTF-16LE (thân charset=utf-16le mà iconv-lite của Nest giải).
 func utf16LE(s string) []byte {
 	var b []byte
