@@ -3,14 +3,21 @@
 // Golden sống của route auth (spec SP2 §10.2(a), §11.5 bảng "Golden sống"; hợp
 // đồng 2a Task 10): id auth-refresh-*, auth-logout-*, auth-chung-*, chụp từ
 // Nest :8100 bằng scripts/capture-golden.sh, chỉ ca không đổi trạng thái
-// nghiệp vụ. Hai nơi replay trên router Go:
-//   - ở đây, -short: golden KHÔNG có `auth` — không cần hạ tầng (refresh không
-//     cookie hay cookie rác hỏng ở handler/DocRefresh trước mọi lệnh Redis;
-//     logout không token hay Bearer rác bị Verifier từ chối trước Redis; lỗi
-//     body-parser và 404 đứng trước mọi guard; Limiter với rdb nil cho qua);
+// nghiệp vụ. Lát 2b (spec SP2 §12.5.2; hợp đồng 2b §2 Task 9) thêm
+// auth-login-*, auth-register-* và chụp lại validation-* của SP0 (golden sống
+// auth theo luật path /api/v1/auth/*). Hai nơi replay trên router Go:
+//   - ở đây, -short: golden KHÔNG cần hạ tầng (refresh không cookie hay cookie
+//     rác hỏng ở handler/DocRefresh trước mọi lệnh Redis; logout không token
+//     hay Bearer rác bị Verifier từ chối trước Redis; lỗi body-parser và 404
+//     đứng trước mọi guard; Limiter với rdb nil cho qua; DTO register 400/500
+//     trước mọi câu SQL). Bỏ qua: golden có `auth` (phiên tạm), golden có
+//     header X-RateLimit-Limit (TokenBucket login cần Redis), auth-register-409
+//     (database test có user_049900) và golden của lechCoChuY (Go cố ý khác,
+//     so với golden `giong`);
 //   - TestGoldenFixture_ReplayRouterThat (golden_fixture_test.go): MỌI golden
-//     sống auth (golden.Request.ReplayOCmdAPI), trên Redis DB 15 — gồm golden
-//     `auth: golden` (logout 403 CSRF: phiên tạm của taoPhienGolden).
+//     sống auth (golden.Request.ReplayOCmdAPI), trên Redis DB 15 và database
+//     test nạp rbac.sql + auth-seed.sql — gồm golden `auth: golden` (logout 403
+//     CSRF: phiên tạm của taoPhienGolden).
 package main
 
 import (
@@ -30,8 +37,9 @@ import (
 // 110 kB đi đúng như lúc chụp): status; thân so BYTE với envelope dựng lại theo
 // thứ tự key của Nest (byteNestJS), trừ khi msg có ký tự mà ID-009 escape thì
 // so có cấu trúc; header hai chiều trừ volatile. Chốt: mỗi route refresh,
-// logout có ≥ 3 golden sống (Task 11 --kiem cần), golden có `auth` chỉ là
-// `golden` (phiên thật lúc chụp), và ít nhất một golden được replay ở đây.
+// logout, login, register có ≥ 3 golden sống (--kiem của app offline cần: Task
+// 11 lát 2a, Task 10 lát 2b), golden có `auth` chỉ là `golden` (phiên thật lúc
+// chụp), và ít nhất một golden được replay ở đây.
 func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 	ids, err := golden.IDs()
 	if err != nil {
@@ -58,6 +66,14 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 			}
 			continue // cần Redis: TestGoldenFixture_ReplayRouterThat
 		}
+		// Hợp đồng 2b §2 Task 9: TokenBucket login (X-RateLimit-*) cần Redis; 409
+		// cần database test có user_049900; lechCoChuY so với golden khác.
+		if _, coTB := rec.Headers["x-ratelimit-limit"]; coTB || id == "auth-register-409" {
+			continue // cần hạ tầng: TestGoldenFixture_ReplayRouterThat
+		}
+		if _, lech := lechCoChuY[id]; lech {
+			continue // Go cố ý khác Nest: TestGoldenFixture_ReplayRouterThat so với golden `giong`
+		}
 		daReplay++
 		t.Run(id, func(t *testing.T) {
 			resp, body := replayQuaServer(t, srv, r)
@@ -77,9 +93,10 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 			soSanhHeaderGolden(t, rec, resp.Header)
 		})
 	}
-	for _, route := range []string{"POST /api/v1/auth/refresh", "POST /api/v1/auth/logout"} {
+	for _, route := range []string{"POST /api/v1/auth/refresh", "POST /api/v1/auth/logout",
+		"POST /api/v1/auth/login", "POST /api/v1/auth/register"} {
 		if theoRoute[route] < 3 {
-			t.Errorf("%s có %d golden sống, muốn ≥ 3 (spec SP2 §10.2(b): --kiem của app offline cần ≥ 3 mỗi route)", route, theoRoute[route])
+			t.Errorf("%s có %d golden sống, muốn ≥ 3 (spec SP2 §10.2(b), §12.5.2: --kiem của app offline cần ≥ 3 mỗi route)", route, theoRoute[route])
 		}
 	}
 	if daReplay == 0 {

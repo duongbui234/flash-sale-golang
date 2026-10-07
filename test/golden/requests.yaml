@@ -21,8 +21,9 @@
 #            Cookie chứa "eyJ" bị từ chối (token thật không vào git); Cookie hay
 #            X-XSRF-TOKEN chứa dãy 64 hex thường (dạng XSRF-TOKEN do server
 #            phát) cũng vậy. X-Forwarded-For: không hai mục nào cùng một IP;
-#            dải 10.120.5.<n> chỉ của golden sống auth (id auth-*, SP2 lát 2a),
-#            và mỗi mục đó khai đúng một IP trong dải.
+#            dải 10.120.5.<n> chỉ của golden sống auth (id auth-* hay path
+#            /api/v1/auth/* không probe; SP2 lát 2a, 2b), và mỗi mục đó khai
+#            đúng một IP trong dải.
 #   special: đánh dấu request KHÔNG đơn giản — capture-golden.sh xử lý bằng
 #            một hàm riêng thay vì gọi HTTP 1 phát (xem SPECIAL_CASES trong
 #            script). Giá trị hiện có: "login-logout-reuse".
@@ -140,14 +141,20 @@
   method: POST
   path: /api/v1/auth/login
   body: '{"email":"a@b.c","password":"x","hacker":"y"}'
+  headers:
+    X-Forwarded-For: '10.120.5.72'
   note: >
     Đường "key lạ" (forbidNonWhitelisted) của ValidationPipe — kiểm
     unknownFieldName() trong internal/platform/httpx/decode.go.
+    SP2 lát 2b (hợp đồng 2b §2 Task 9): golden sống auth theo luật path
+    /api/v1/auth/*, chụp lại với X-Forwarded-For riêng, cùng thân.
 
 - id: validation-missing-required
   method: POST
   path: /api/v1/auth/login
   body: '{"password":"Fakepass456!"}'
+  headers:
+    X-Forwarded-For: '10.120.5.73'
   note: >
     Thiếu hẳn field "email" (LoginDto = OmitType(RegisterDto, ['name'])).
     Mật khẩu trong body là chuỗi GIẢ cùng dạng (qua @MinLength(8) và
@@ -157,17 +164,23 @@
     — reconstruction hiện tại đoán "<field> should not be empty", nhưng
     RegisterDto.email dùng @IsNotEmpty({ message: 'Email không được để
     trống' }) tuỳ biến, nên message thật KHÔNG phải dạng đoán đó.
+    SP2 lát 2b (hợp đồng 2b §2 Task 9): golden sống auth theo luật path
+    /api/v1/auth/*, chụp lại với X-Forwarded-For riêng, cùng thân.
 
 - id: validation-bad-format
   method: POST
   path: /api/v1/auth/login
   body: '{"email":"not-an-email","password":"Fakepass456!"}'
+  headers:
+    X-Forwarded-For: '10.120.5.74'
   note: >
     Email sai định dạng (password hợp lệ để cô lập lỗi còn lại về email;
     chuỗi GIẢ cùng dạng, không phải mật khẩu seed — spec SP2 A31).
     Kiểm nhánh "email" của describe() — reconstruction hiện tại đoán
     "<field> must be an email", nhưng RegisterDto.email dùng
     @IsEmail({}, { message: 'Email không hợp lệ' }) tuỳ biến.
+    SP2 lát 2b (hợp đồng 2b §2 Task 9): golden sống auth theo luật path
+    /api/v1/auth/*, chụp lại với X-Forwarded-For riêng, cùng thân.
 
 - id: authn-401-bad-token
   method: GET
@@ -4340,6 +4353,357 @@
     X-Forwarded-For: '10.120.5.39'
   note: >
     Sai method trên route logout ⇒ 404 "Cannot DELETE /api/v1/auth/logout".
+
+# ── SP2 lát 2b: golden sống của POST /api/v1/auth/login, /auth/register ──
+# (spec SP2 §12.5.2; hợp đồng 2b §2 Task 9). Chỉ ca KHÔNG đổi trạng thái
+# nghiệp vụ: không ca nào sai mật khẩu, email chưa có hay đăng ký thành công;
+# tác dụng phụ chấp nhận: ZADD rate_limit, Lua tb:login. Ba lượt CHI_MUC:
+# auth-login-, auth-register-, validation- (KHÔNG BAO GIỜ CHI_MUC=auth-).
+#   - Mỗi mục một X-Forwarded-For 10.120.5.<n> (n từ 40 theo thứ tự id của hợp
+#     đồng; ba mục validation-* ở đầu file nhận 72–74): RateLimit và TokenBucket
+#     login của Nest theo IP đó.
+#   - Hai lớp chốt "không đổi trạng thái": trước chụp
+#     TestYeuCauGoldenSong_KhongDoiTrangThai (internal/iam/auth: mọi mục lỗi ở
+#     body-parser hay DTO thật; auth-register-409 qua DTO với email
+#     user_049900); sau từng request, capture-golden.sh dừng (exit 1, "ĐỔI
+#     TRẠNG THÁI TRÊN DEV") khi login ra status ngoài 400/429/500 hay register
+#     ngoài 400/409/429/500.
+#   - Thân chứa escape (surrogate lẻ) khai bằng bodyB64; mật khẩu hợp lệ là
+#     chuỗi GIẢ "Fakepass456!" (không phải mật khẩu seed); email hợp lệ của mục
+#     register là user_049900 (có trên dev ⇒ lỡ qua DTO thì 409).
+#   - Replay: TestRouter_KhopGoldenAuthSong_KhongCanHaTang (-short: golden không
+#     có X-RateLimit-Limit, trừ auth-register-409 và lechCoChuY);
+#     TestGoldenFixture_ReplayRouterThat (mọi golden, Redis DB 15, database test
+#     nạp rbac.sql + auth-seed.sql). lechCoChuY: auth-login-urlencoded,
+#     auth-register-urlencoded (ID-023).
+
+- id: auth-login-than-object-rong
+  method: POST
+  path: /api/v1/auth/login
+  body: '{}'
+  headers:
+    X-Forwarded-For: '10.120.5.40'
+  note: >
+    Thân {} ⇒ LoginDto: 400 "Email không được để trống" (field đầu), qua
+    RateLimit 5/60 s và TokenBucket login (X-RateLimit-Limit 5).
+
+- id: auth-login-than-mang-rong
+  method: POST
+  path: /api/v1/auth/login
+  body: '[]'
+  headers:
+    X-Forwarded-For: '10.120.5.41'
+  note: >
+    Thân mảng gốc [] ⇒ mọi field coi như undefined (spec SP2 §12.1 M5) ⇒ 400
+    "Email không được để trống".
+
+- id: auth-login-khong-than
+  method: POST
+  path: /api/v1/auth/login
+  headers:
+    X-Forwarded-For: '10.120.5.42'
+  note: >
+    Không thân, không Content-Type ⇒ body-parser bỏ qua, req.body undefined ⇒
+    ValidationPipe coi như {} ⇒ 400 "Email không được để trống".
+
+- id: auth-login-text-plain
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"a@b.co"}'
+  headers:
+    Content-Type: 'text/plain'
+    X-Forwarded-For: '10.120.5.43'
+  note: >
+    Content-Type text/plain: express.json() và urlencoded() đều bỏ qua ⇒ thân
+    undefined ⇒ 400 "Email không được để trống" (thân cũng thiếu password: lỡ
+    được parse vẫn 400).
+
+- id: auth-login-thieu-password
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"a@b.co"}'
+  headers:
+    X-Forwarded-For: '10.120.5.44'
+  note: >
+    Thiếu password ⇒ 400 "Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn
+    số" (check báo lỗi đầu của password là Matches).
+
+- id: auth-login-email-so
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":123,"password":"Fakepass456!"}'
+  headers:
+    X-Forwarded-For: '10.120.5.45'
+  note: >
+    email là số 123 ⇒ IsEmail (không phải chuỗi) ⇒ 400 "Email không hợp lệ".
+    Mật khẩu là chuỗi GIẢ cùng dạng (qua Matches), không phải mật khẩu seed.
+
+- id: auth-login-email-khoang-trang
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":" a@b.co","password":"Fakepass456!"}'
+  headers:
+    X-Forwarded-For: '10.120.5.46'
+  note: >
+    Email có khoảng trắng đầu (không trim) ⇒ isEmail false ⇒ 400 "Email không
+    hợp lệ".
+
+- id: auth-login-password-7
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"a@b.co","password":"Abcde12"}'
+  headers:
+    X-Forwarded-For: '10.120.5.47'
+  note: >
+    Mật khẩu 7 ký tự ⇒ Matches và MinLength(8) trượt ⇒ 400 "Mật khẩu phải có ít
+    nhất 8 ký tự, chứa cả chữ lẫn số".
+
+- id: auth-login-password-unicode
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"a@b.co","password":"Mậtkhẩu123"}'
+  headers:
+    X-Forwarded-For: '10.120.5.48'
+  note: >
+    Mật khẩu có ký tự ngoài ASCII ⇒ lớp ký tự của Matches chỉ có ASCII ⇒ 400
+    "Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn số".
+
+- id: auth-login-key-foo
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"a@b.co","password":"Fakepass456!","foo":1}'
+  headers:
+    X-Forwarded-For: '10.120.5.49'
+  note: >
+    Key lạ foo, hai field hợp lệ ⇒ forbidNonWhitelisted ⇒ 400 "property foo
+    should not exist".
+
+- id: auth-login-key-name
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"a@b.co","password":"Fakepass456!","name":"X"}'
+  headers:
+    X-Forwarded-For: '10.120.5.50'
+  note: >
+    Key name: LoginDto = OmitType(RegisterDto, ['name']) ⇒ name không thuộc
+    whitelist ⇒ 400 "property name should not exist".
+
+- id: auth-login-key-so
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"b":1,"10":2,"2":3}'
+  headers:
+    X-Forwarded-For: '10.120.5.51'
+  note: >
+    Ba key lạ: Object.keys xếp key số nguyên trước (tăng dần) rồi key chuỗi
+    theo thứ tự chèn ⇒ "2", "10", "b" ⇒ lỗi whitelist ĐẦU thắng.
+
+- id: auth-login-proto
+  method: POST
+  path: /api/v1/auth/login
+  body: '{"email":"a@b.co","password":"Ab1","__proto__":{"role":"ADMIN"}}'
+  headers:
+    X-Forwarded-For: '10.120.5.52'
+  note: >
+    __proto__ (stripProtoKeys của ValidationPipe xoá, không phải lỗi whitelist)
+    và mật khẩu "Ab1" không qua DTO ⇒ 400 "Mật khẩu phải có ít nhất 8 ký tự,
+    chứa cả chữ lẫn số" (như KS2: không tới login_attempts, không audit).
+
+- id: auth-login-email-surrogate
+  method: POST
+  path: /api/v1/auth/login
+  bodyB64: 'eyJlbWFpbCI6ImFcdWQ4MDBAYi5jbyIsInBhc3N3b3JkIjoiRmFrZXBhc3M0NTYhIn0='
+  headers:
+    X-Forwarded-For: '10.120.5.53'
+  note: >
+    Thân là văn bản JSON có escape surrogate lẻ D800 trong email (khai bằng
+    bodyB64, hợp đồng 2b §0): isEmail ném URIError ⇒ 500 "Internal server
+    error" (NB-046), sau TokenBucket ⇒ có X-RateLimit-*.
+
+- id: auth-login-urlencoded
+  method: POST
+  path: /api/v1/auth/login
+  body: 'email[]=a'
+  headers:
+    Content-Type: 'application/x-www-form-urlencoded'
+    X-Forwarded-For: '10.120.5.54'
+  note: >
+    urlencoded email[]=a: Nest parse thành {email: ['a']} ⇒ 400 "Email không hợp
+    lệ"; Go không parse urlencoded ⇒ 400 "Email không được để trống" (ID-023;
+    lechCoChuY của cmd/api/golden_fixture_test.go).
+
+- id: auth-login-than-ngoac
+  method: POST
+  path: /api/v1/auth/login
+  body: '{'
+  headers:
+    X-Forwarded-For: '10.120.5.55'
+  note: >
+    Thân "{" ⇒ SyntaxError của body-parser ⇒ 400 thông điệp V8, trước khớp route
+    và mọi guard: không X-Correlation-ID, không X-RateLimit-*.
+
+- id: auth-login-than-null
+  method: POST
+  path: /api/v1/auth/login
+  body: 'null'
+  headers:
+    X-Forwarded-For: '10.120.5.56'
+  note: >
+    Thân null ⇒ strict của body-parser (createStrictSyntaxError) ⇒ 400, trước
+    mọi guard.
+
+- id: auth-login-110kb
+  method: POST
+  path: /api/v1/auth/login
+  bodyLap:
+    mau: '0123456789'
+    lan: 11264
+  headers:
+    X-Forwarded-For: '10.120.5.57'
+  note: >
+    Thân 112640 byte (110 KiB) > trần 102400 ⇒ 413 của raw-body ⇒ 500 (NB-038),
+    trước mọi guard.
+
+- id: auth-login-charset-latin1
+  method: POST
+  path: /api/v1/auth/login
+  body: '{}'
+  headers:
+    Content-Type: 'application/json; charset=latin1'
+    X-Forwarded-For: '10.120.5.58'
+  note: >
+    charset=latin1 (không bắt đầu bằng utf-) ⇒ 415 ⇒ 500 (NB-038), trước mọi
+    guard.
+
+- id: auth-login-gzip-object-rong
+  method: POST
+  path: /api/v1/auth/login
+  bodyB64: 'H4sIAAAAAAACA6uuBQBDv6ajAgAAAA=='
+  headers:
+    Content-Encoding: 'gzip'
+    X-Forwarded-For: '10.120.5.59'
+  note: >
+    gzip hợp lệ của {} (mtime 0, cùng byte với auth-refresh-gzip) ⇒ body-parser
+    giải nén ⇒ route chạy ⇒ 400 "Email không được để trống".
+
+- id: auth-register-than-object-rong
+  method: POST
+  path: /api/v1/auth/register
+  body: '{}'
+  headers:
+    X-Forwarded-For: '10.120.5.60'
+  note: >
+    Thân {} ⇒ RegisterDto: 400 "Email không được để trống" (field đầu); register
+    chỉ có RateLimit 10/60 s (không TokenBucket ⇒ không X-RateLimit-*).
+
+- id: auth-register-thieu-name
+  method: POST
+  path: /api/v1/auth/register
+  body: '{"email":"user_049900@flashsale.com","password":"Fakepass456!"}'
+  headers:
+    X-Forwarded-For: '10.120.5.61'
+  note: >
+    Thiếu name ⇒ 400 "Tên không được để trống". Email hợp lệ của mọi mục register
+    là user_049900 (có trên dev): lỡ qua DTO thì 409, không tạo user.
+
+- id: auth-register-name-so
+  method: POST
+  path: /api/v1/auth/register
+  body: '{"email":"user_049900@flashsale.com","password":"Fakepass456!","name":5}'
+  headers:
+    X-Forwarded-For: '10.120.5.62'
+  note: >
+    name là số 5 ⇒ IsNotEmpty qua, IsString trượt ⇒ 400 "name must be a string".
+
+- id: auth-register-name-rong
+  method: POST
+  path: /api/v1/auth/register
+  body: '{"email":"user_049900@flashsale.com","password":"Fakepass456!","name":""}'
+  headers:
+    X-Forwarded-For: '10.120.5.63'
+  note: >
+    name "" ⇒ 400 "Tên không được để trống".
+
+- id: auth-register-email-sai
+  method: POST
+  path: /api/v1/auth/register
+  body: '{"email":"khong-phai-email","password":"Fakepass456!","name":"Golden"}'
+  headers:
+    X-Forwarded-For: '10.120.5.64'
+  note: >
+    Email sai định dạng ⇒ 400 "Email không hợp lệ".
+
+- id: auth-register-key-role
+  method: POST
+  path: /api/v1/auth/register
+  body: '{"email":"user_049900@flashsale.com","password":"Fakepass456!","name":"Golden","role":"ADMIN"}'
+  headers:
+    X-Forwarded-For: '10.120.5.65'
+  note: >
+    Key role (không có trong RegisterDto) ⇒ 400 "property role should not exist".
+
+- id: auth-register-password-khong-so
+  method: POST
+  path: /api/v1/auth/register
+  body: '{"email":"user_049900@flashsale.com","password":"Fakepassword!","name":"Golden"}'
+  headers:
+    X-Forwarded-For: '10.120.5.66'
+  note: >
+    Mật khẩu không có chữ số ⇒ Matches trượt ⇒ 400 "Mật khẩu phải có ít nhất 8
+    ký tự, chứa cả chữ lẫn số".
+
+- id: auth-register-email-surrogate
+  method: POST
+  path: /api/v1/auth/register
+  bodyB64: 'eyJlbWFpbCI6ImFcdWQ4MDBAYi5jbyIsInBhc3N3b3JkIjoiRmFrZXBhc3M0NTYhIiwibmFtZSI6IkdvbGRlbiJ9'
+  headers:
+    X-Forwarded-For: '10.120.5.67'
+  note: >
+    Như auth-login-email-surrogate cho RegisterDto: isEmail ném URIError ⇒ 500
+    "Internal server error" (NB-046), không tới transaction.
+
+- id: auth-register-409
+  method: POST
+  path: /api/v1/auth/register
+  body: '{"email":"user_049900@flashsale.com","password":"Fakepass456!","name":"Golden 409"}'
+  headers:
+    X-Forwarded-For: '10.120.5.68'
+  note: >
+    Email user_049900 đã có ⇒ trong transaction: SELECT thấy user ⇒ 409 "Email đã
+    tồn tại", ROLLBACK, không bcrypt, không Redis ngoài ZADD rate_limit (spec SP2
+    §12.3). Replay cần database test có dòng user_049900 (test/testdb/seed/
+    auth-seed.sql); kiểm trước khi chụp: email có trên DB dev (chỉ đọc).
+
+- id: auth-register-urlencoded
+  method: POST
+  path: /api/v1/auth/register
+  body: 'email[]=a'
+  headers:
+    Content-Type: 'application/x-www-form-urlencoded'
+    X-Forwarded-For: '10.120.5.69'
+  note: >
+    urlencoded email[]=a ⇒ Nest 400 "Email không hợp lệ"; Go 400 "Email không
+    được để trống" (ID-023; lechCoChuY).
+
+- id: auth-register-than-ngoac
+  method: POST
+  path: /api/v1/auth/register
+  body: '{'
+  headers:
+    X-Forwarded-For: '10.120.5.70'
+  note: >
+    Thân "{" ⇒ 400 thông điệp V8 của body-parser, trước mọi guard.
+
+- id: auth-register-110kb
+  method: POST
+  path: /api/v1/auth/register
+  bodyLap:
+    mau: '0123456789'
+    lan: 11264
+  headers:
+    X-Forwarded-For: '10.120.5.71'
+  note: >
+    Thân 112640 byte > trần 102400 ⇒ 500 (NB-038), trước mọi guard.
 
 # ── SP2 lát 2a: golden OFFLINE của POST /api/v1/auth/refresh, /auth/logout ──
 # (spec SP2 §10.2(b), §11.5 bảng "Golden offline"; hợp đồng 2a Task 11). Chụp

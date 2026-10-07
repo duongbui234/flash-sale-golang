@@ -46,9 +46,10 @@ var notServedYet = map[string]string{
 	"authn-401-session-revoked": "Go chưa mount /api/v1/cart (SP1), VÀ bản chụp này là special " +
 		"`login-logout-reuse` — không replay lại được bằng một lệnh gọi HTTP đơn " +
 		"(cần login/logout thật trên NestJS để lấy một token đã bị thu hồi)",
-	"validation-key-la":           "Go chưa mount /api/v1/auth/login (SP1 — module iam)",
-	"validation-missing-required": "Go chưa mount /api/v1/auth/login (SP1 — module iam)",
-	"validation-bad-format":       "Go chưa mount /api/v1/auth/login (SP1 — module iam)",
+	// validation-key-la, validation-missing-required, validation-bad-format:
+	// từ lát 2b (hợp đồng 2b §2 Task 9) là golden sống auth của /auth/login
+	// (golden.Request.LaGoldenAuthSong, luật path), replay ở
+	// cmd/api/golden_fixture_test.go trên Redis DB 15 (ReplayOCmdAPI).
 }
 
 // TestGolden_ReplaySangGo là NGƯỜI TIÊU THỤ của test/golden/responses/.

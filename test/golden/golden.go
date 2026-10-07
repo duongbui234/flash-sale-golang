@@ -193,9 +193,16 @@ func kiemThan(r Request) error {
 // 15 (ReplayOCmdAPI), ca không cần hạ tầng còn replay ở -short.
 const TienToAuthSong = "auth-"
 
-// LaGoldenAuthSong: r là golden sống của route auth (TienToAuthSong).
+// mauPathAuthSong: luật path của golden sống auth (SP2 lát 2b; hợp đồng 2b §2
+// Task 9): mục Nest sống tới /api/v1/auth/* cũng là golden sống auth dù id
+// không có TienToAuthSong — validation-* của SP0 tới /auth/login. Cùng biểu
+// thức với MAU_PATH_AUTH_SONG của scripts/capture-golden.sh.
+var mauPathAuthSong = regexp.MustCompile(`^/api/v1/auth/`)
+
+// LaGoldenAuthSong: r là golden sống của route auth — không probe, và id có
+// TienToAuthSong hay path khớp mauPathAuthSong.
 func (r Request) LaGoldenAuthSong() bool {
-	return strings.HasPrefix(r.ID, TienToAuthSong) && r.Probe == ""
+	return r.Probe == "" && (strings.HasPrefix(r.ID, TienToAuthSong) || mauPathAuthSong.MatchString(r.Path))
 }
 
 // mauXFFAuth: X-Forwarded-For của golden sống auth — một IP 10.120.5.<n>, n từ
@@ -205,9 +212,11 @@ var mauXFFAuth = regexp.MustCompile(`^10\.120\.5\.([1-9][0-9]?|1[0-9]{2}|2[0-4][
 
 // kiemXFF: luật X-Forwarded-For trên CẢ requests.yaml (cùng luật với kiem_xff
 // của scripts/capture-golden.sh, chạy trên cả file trước khi lọc CHI_MUC):
-//   - golden sống auth khai đúng một header X-Forwarded-For (tên mọi hoa/thường)
-//     dạng mauXFFAuth: Nest `trust proxy 1` lấy IP đó làm subject RateLimit, nên
-//     mỗi mục một bucket rate_limit:<ip>:<path> riêng;
+//   - golden sống auth (LaGoldenAuthSong: id auth-* hay path /api/v1/auth/*)
+//     khai đúng một header X-Forwarded-For (tên mọi hoa/thường) dạng
+//     mauXFFAuth: Nest `trust proxy 1` lấy IP đó làm subject RateLimit và
+//     TokenBucket login, nên mỗi mục một bucket rate_limit:<ip>:<path> (và
+//     tb:login:<ip>) riêng;
 //   - dải 10.120.5.0/24 chỉ dành cho golden sống auth;
 //   - golden offline auth (probe auth-offline) khai đúng một header
 //     X-Forwarded-For dạng mauXFFAuthOff (10.121.0.<n>), và dải 10.121.0.0/24 chỉ
@@ -231,7 +240,8 @@ func kiemXFF(reqs []Request) error {
 		}
 		for _, v := range xff {
 			if !r.LaGoldenAuthSong() && strings.HasPrefix(v, "10.120.5.") {
-				return fmt.Errorf("mục %q: X-Forwarded-For %q thuộc dải 10.120.5.0/24 của golden sống auth (id %s*)", r.ID, v, TienToAuthSong)
+				return fmt.Errorf("mục %q: X-Forwarded-For %q thuộc dải 10.120.5.0/24 của golden sống auth (id %s* hay path %s)",
+					r.ID, v, TienToAuthSong, mauPathAuthSong)
 			}
 			if !r.LaGoldenAuthOffline() && strings.HasPrefix(v, "10.121.0.") {
 				return fmt.Errorf("mục %q: X-Forwarded-For %q thuộc dải 10.121.0.0/24 của golden offline auth (probe %s)", r.ID, v, ProbeAuthOffline)
@@ -585,10 +595,11 @@ func (r Request) LaGoldenSearch() bool {
 //     HSET rồi gửi MỘT request — special khác vẫn không replay được;
 //   - là golden probe authn-blocklist (authnprobe.go, spec SP2 §11.1): 401 của
 //     guard trước mọi truy vấn, replay trên DB trắng với phiên tạm theo `auth`;
-//   - là golden sống auth (LaGoldenAuthSong, spec SP2 §10.2(a)): key RateLimit
-//     theo X-Forwarded-For của golden và phiên tạm của `auth: golden` phải nằm
-//     trên Redis DB 15 của replay, không trên Redis mà GO_UPSTREAM dùng chung
-//     với Nest.
+//   - là golden sống auth (LaGoldenAuthSong, spec SP2 §10.2(a), §12.5.2): key
+//     RateLimit, TokenBucket login theo X-Forwarded-For của golden và phiên tạm
+//     của `auth: golden` phải nằm trên Redis DB 15 của replay, không trên Redis
+//     mà GO_UPSTREAM dùng chung với Nest; auth-register-409 cần database test
+//     có user_049900 (auth-seed.sql).
 //
 // Golden offline auth (LaGoldenAuthOffline, spec SP2 §10.2(b)) KHÔNG thuộc
 // nhóm này: replay riêng ở cmd/api/golden_auth_test.go (database test +
