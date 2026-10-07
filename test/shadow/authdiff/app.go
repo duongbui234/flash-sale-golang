@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -52,16 +53,17 @@ func (w *boDemKhoa) String() string {
 // MoAppNest chạy `node scripts/probe/p-auth-offline.mjs --phuc-vu 0
 // --dieu-khien 0` ở gocRepo trên database test dbURL (testdb, tên
 // schema_selftest_<12 hex>), secret CI, NODE_ENV=development,
-// PROBE_MAT_KHAU=matKhau và PROBE_KHOA_DB15=da-giu — bên gọi PHẢI đang giữ
-// khoá Redis DB 15 (testredis.DB15). Chờ dòng sẵn sàng (≤ 2 phút), trả URL của
-// app và của cổng điều khiển. Cleanup đóng stdin (app dọn dẹp rồi thoát); quá
-// 30 s thì kill.
+// PROBE_MAT_KHAU=matKhau, PROBE_BCRYPT_ROUNDS=CostMatKhauSeed và
+// PROBE_KHOA_DB15=da-giu — bên gọi PHẢI đang giữ khoá Redis DB 15
+// (testredis.DB15). Chờ dòng sẵn sàng (≤ 2 phút), trả URL của app và của cổng
+// điều khiển. Cleanup đóng stdin (app dọn dẹp rồi thoát); quá 30 s thì kill.
 func MoAppNest(t testing.TB, ten, gocRepo, dbURL, matKhau string) (url, urlDieuKhien string) {
 	t.Helper()
 	cmd := exec.Command("node", ScriptAuthOffline, "--phuc-vu", "0", "--dieu-khien", "0")
 	cmd.Dir = gocRepo
 	cmd.Env = append(os.Environ(), "PROBE_DATABASE_URL="+dbURL, "JWT_SECRET="+SecretCIAccess,
-		"JWT_REFRESH_SECRET="+SecretCIRefresh, "NODE_ENV=development", "PROBE_KHOA_DB15=da-giu", "PROBE_MAT_KHAU="+matKhau)
+		"JWT_REFRESH_SECRET="+SecretCIRefresh, "NODE_ENV=development", "PROBE_KHOA_DB15=da-giu", "PROBE_MAT_KHAU="+matKhau,
+		"PROBE_BCRYPT_ROUNDS="+strconv.Itoa(CostMatKhauSeed))
 	vao, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

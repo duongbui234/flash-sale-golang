@@ -81,6 +81,34 @@ func TestKiemRefreshTokenVaDiem(t *testing.T) {
 	}
 }
 
+// Giá trị bộ đếm login_attempts (lát 2b): đúng dạng INCR ghi — thập phân, ≥ 1,
+// không dấu, không số 0 đầu, vừa int64. Lý do vi phạm không chứa giá trị.
+func TestKiemGiaTriDem(t *testing.T) {
+	for _, tc := range []struct {
+		v    string
+		muon []string
+	}{
+		{"1", nil}, {"5", nil}, {"20", nil}, {"9223372036854775807", nil},
+		{"0", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"-1", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"+1", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"01", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{" 1", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"1 ", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"0x14", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"5abc", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"abc", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"1.0", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"1e3", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"", []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}},
+		{"9223372036854775808", []string{"vượt int64 (INCR sẽ lỗi)"}},
+	} {
+		if got := kiemGiaTriDem(tc.v); !slices.Equal(got, tc.muon) {
+			t.Errorf("kiemGiaTriDem(%q) = %q, muốn %q", tc.v, got, tc.muon)
+		}
+	}
+}
+
 // Cờ hay env sai ⇒ exit 2 trước khi mở client Redis; -thu-hoi đòi -uid và
 // -xac-nhan-db bằng đúng DB đang nối.
 func TestChay_CoSai_Exit2KhongMoRedis(t *testing.T) {
@@ -177,7 +205,8 @@ func TestKiemPhien_RedisThat_SachVaViPham(t *testing.T) {
 	if code := chay(ctx, nil, getenv, &out, &loi); code != 0 {
 		t.Fatalf("state sạch: exit %d\n%s%s", code, out.String(), loi.String())
 	}
-	muon := "session:*: 1 key, 0 vi phạm\nrefresh_token:*: 1 key, 0 vi phạm\nuser_sessions:*: 1 key, 0 vi phạm\nSẠCH\n"
+	muon := "session:*: 1 key, 0 vi phạm\nrefresh_token:*: 1 key, 0 vi phạm\nuser_sessions:*: 1 key, 0 vi phạm\n" +
+		"login_attempts:email:*: 0 key, 0 vi phạm\nlogin_attempts:ip:*: 0 key, 0 vi phạm\nSẠCH\n"
 	if !strings.HasSuffix(out.String(), muon) || !strings.HasPrefix(out.String(), "kiemphien: Redis ") || !strings.Contains(out.String(), " DB 15, chỉ đọc\n") {
 		t.Errorf("output state sạch:\n%s\nmuốn kết thúc bằng:\n%s", out.String(), muon)
 	}
@@ -215,6 +244,70 @@ func TestKiemPhien_RedisThat_SachVaViPham(t *testing.T) {
 	}
 	if strings.Contains(out.String(), hexHoa) || strings.Contains(out.String(), "1791170430250") {
 		t.Errorf("output lộ giá trị key:\n%s", out.String())
+	}
+	docDuoc := map[string]bool{"SCAN": true, "TYPE": true, "GET": true, "PTTL": true, "ZRANGE": true}
+	for _, l := range layVet() {
+		if !docDuoc[l[0]] {
+			t.Errorf("chế độ kiểm gửi lệnh không phải đọc: %q", l)
+		}
+	}
+}
+
+// login_attempts trên Redis DB 15 (lát 2b, spec §12.6 bước 2): bộ đếm đúng
+// dạng ⇒ SẠCH; giá trị không do INCR ghi, không TTL (NB-042), TTL quá trần
+// (900 s email, 3600 s ip), sai kiểu ⇒ từng vi phạm, exit 1; output không chứa
+// giá trị; công cụ chỉ gửi lệnh đọc.
+func TestKiemPhien_RedisThat_LoginAttempts(t *testing.T) {
+	rdb, getenv, layVet := moTrenDB15(t)
+	ctx := context.Background()
+	const e, ip = "login_attempts:email:", "login_attempts:ip:"
+	datChuoi(t, rdb, e+"dung@x.test", "5", 900*time.Second)
+	datChuoi(t, rdb, ip+"10.120.9.7", "1", time.Hour)
+	var out, loi bytes.Buffer
+	if code := chay(ctx, nil, getenv, &out, &loi); code != 0 {
+		t.Fatalf("bộ đếm sạch: exit %d\n%s%s", code, out.String(), loi.String())
+	}
+	if muon := "login_attempts:email:*: 1 key, 0 vi phạm\nlogin_attempts:ip:*: 1 key, 0 vi phạm\nSẠCH\n"; !strings.HasSuffix(out.String(), muon) {
+		t.Errorf("output bộ đếm sạch:\n%s\nmuốn kết thúc bằng:\n%s", out.String(), muon)
+	}
+
+	datChuoi(t, rdb, e+"chu@x.test", "abc", 900*time.Second)
+	datChuoi(t, rdb, e+"hex@x.test", "0x14", time.Minute)
+	datChuoi(t, rdb, e+"khong-ttl@x.test", "3", 0)
+	datChuoi(t, rdb, e+"ttl-dai@x.test", "2", 901*time.Second)
+	datChuoi(t, rdb, ip+"10.0.0.2", "0", time.Minute)
+	datChuoi(t, rdb, ip+"10.0.0.3", "99999999999999999999", time.Minute)
+	datChuoi(t, rdb, ip+"10.0.0.4", "1", 3601*time.Second)
+	if err := rdb.HSet(ctx, ip+"10.0.0.5", "tokens", "1").Err(); err != nil {
+		t.Fatal(err)
+	}
+	layVet()
+	out.Reset()
+	loi.Reset()
+	if code := chay(ctx, nil, getenv, &out, &loi); code != 1 {
+		t.Fatalf("bộ đếm hỏng: exit %d, muốn 1\n%s%s", code, out.String(), loi.String())
+	}
+	for _, d := range []string{
+		"login_attempts:email:*: 5 key, 4 vi phạm",
+		"login_attempts:ip:*: 5 key, 4 vi phạm",
+		"VI PHẠM " + e + "chu@x.test: không phải số nguyên ≥ 1 dạng INCR ghi",
+		"VI PHẠM " + e + "hex@x.test: không phải số nguyên ≥ 1 dạng INCR ghi",
+		"VI PHẠM " + e + "khong-ttl@x.test: không có TTL (EXPIRE chỉ chạy khi INCR = 1; NB-042)",
+		"VI PHẠM " + e + "ttl-dai@x.test: TTL vượt 900 s",
+		"VI PHẠM " + ip + "10.0.0.2: không phải số nguyên ≥ 1 dạng INCR ghi",
+		"VI PHẠM " + ip + "10.0.0.3: vượt int64 (INCR sẽ lỗi)",
+		"VI PHẠM " + ip + "10.0.0.4: TTL vượt 3600 s",
+		"VI PHẠM " + ip + "10.0.0.5: kiểu hash, muốn string",
+		"CÓ 8 VI PHẠM",
+	} {
+		if !strings.Contains(out.String(), d+"\n") {
+			t.Errorf("output thiếu dòng %q:\n%s", d, out.String())
+		}
+	}
+	for _, gt := range []string{"abc", "0x14", "99999999999999999999"} {
+		if strings.Contains(out.String(), gt) {
+			t.Errorf("output lộ giá trị %q:\n%s", gt, out.String())
+		}
 	}
 	docDuoc := map[string]bool{"SCAN": true, "TYPE": true, "GET": true, "PTTL": true, "ZRANGE": true}
 	for _, l := range layVet() {

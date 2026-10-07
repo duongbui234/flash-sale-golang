@@ -1,0 +1,189 @@
+{
+  "audit": [],
+  "bcryptRounds": 10,
+  "body": {
+    "data": null,
+    "msg": "Tài khoản bị tạm khóa do sai quá 5 lần. Vui lòng thử lại sau 15 phút.",
+    "success": false
+  },
+  "bodyRaw": null,
+  "dbSau": [
+    {
+      "createdAt": "2026-10-05T00:00:00.000Z",
+      "deleted": 0,
+      "email": "user_049954@flashsale.com",
+      "id": "5b2c0000-0000-7000-8000-000000049954",
+      "matKhau": {
+        "cost": 10,
+        "khop72Dau": true,
+        "khopMatKhauThu": true,
+        "phienBan": "2b"
+      },
+      "name": "sp2 authdiff 049954",
+      "role": "USER",
+      "status": 1,
+      "updatedAt": "2026-10-05T00:00:00.000Z"
+    }
+  ],
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "5",
+    "x-ratelimit-remaining": "4",
+    "x-ratelimit-reset": "1791260015",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": "5",
+      "key": "login_attempts:email:user_049954@flashsale.com",
+      "kieu": "string",
+      "ttlMs": 899895
+    },
+    {
+      "giaTri": "20",
+      "key": "login_attempts:ip:10.121.0.41",
+      "kieu": "string",
+      "ttlMs": 3599896
+    },
+    {
+      "giaTri": [
+        [
+          "1791260014250-xvn9eb",
+          1791260014250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.41:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60910
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791260014250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.41",
+      "kieu": "hash",
+      "ttlMs": 120392
+    }
+  ],
+  "redisTruoc": [
+    {
+      "giaTri": "5",
+      "key": "login_attempts:email:user_049954@flashsale.com",
+      "kieu": "string",
+      "ttlMs": 899998
+    },
+    {
+      "giaTri": "20",
+      "key": "login_attempts:ip:10.121.0.41",
+      "kieu": "string",
+      "ttlMs": 3599999
+    }
+  ],
+  "request": {
+    "body": "{\"email\":\"user_049954@flashsale.com\",\"password\":\"«matkhau»\"}",
+    "dongHo": 1791260014250,
+    "headers": {
+      "X-Correlation-ID": "golden-off-41-login-khoa-ca-hai",
+      "X-Forwarded-For": "10.121.0.41"
+    },
+    "id": "auth-off-login-khoa-ca-hai",
+    "method": "POST",
+    "note": "Khoá cả email (5) lẫn ip (20) ⇒ 401 thông điệp khoá EMAIL (email xét trước).\n",
+    "path": "/api/v1/auth/login",
+    "probe": "auth-offline",
+    "truoc": [
+      {
+        "redisLenh": [
+          "SET",
+          "login_attempts:email:user_049954@flashsale.com",
+          "5",
+          "EX",
+          "900"
+        ]
+      },
+      {
+        "redisLenh": [
+          "SET",
+          "login_attempts:ip:10.121.0.41",
+          "20",
+          "EX",
+          "3600"
+        ]
+      }
+    ]
+  },
+  "setCookie": [],
+  "status": 401,
+  "thanSha256": "6ac45ad936c05d1b445ee34d0d2a986a7bebd0afdb7f5b2755f977b04172d4f1",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.41:/api/v1/auth/login",
+      "0",
+      "1791259954250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.41:/api/v1/auth/login"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.41:/api/v1/auth/login",
+      "1791260014250",
+      "1791260014250-xvn9eb"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.41:/api/v1/auth/login",
+      "61"
+    ],
+    [
+      "EVALSHA",
+      "aaf85aa75566f0f94d53665f884e56bb96504181",
+      "1",
+      "tb:login:10.121.0.41",
+      "5",
+      "0.083",
+      "1",
+      "1791260014250"
+    ],
+    [
+      "GET",
+      "login_attempts:email:user_049954@flashsale.com"
+    ],
+    [
+      "GET",
+      "login_attempts:ip:10.121.0.41"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

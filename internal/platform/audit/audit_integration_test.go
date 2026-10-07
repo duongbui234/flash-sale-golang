@@ -200,9 +200,12 @@ func TestBoGhi_KhopNestTheoCorpus(t *testing.T) {
 			t.Errorf("%s: dòng (Go, Nest) = %v, muốn hai dòng trùng mọi cột trừ id", c.Ca, got)
 		}
 	}
-	muonWarn := []string{`AuditLog write failed: ERROR: invalid input syntax for type uuid: "khong-phai-uuid" (SQLSTATE 22P02)`}
+	muonWarn := []string{"AuditLog write failed action=" + theoCa["uid-khong-phai-uuid"].Muc.Action + " sqlstate=22P02"}
 	if w := canhBao(t, buf); !slices.Equal(w, muonWarn) {
 		t.Errorf("warn = %q, muốn %q", w, muonWarn)
+	}
+	if strings.Contains(buf.String(), "khong-phai-uuid") {
+		t.Errorf("warn lộ user_id: %s", buf.String())
 	}
 	if n := strings.Count(buf.String(), "\n"); n != 1 {
 		t.Errorf("có %d dòng log, muốn 1:\n%s", n, buf.String())
@@ -251,10 +254,13 @@ func TestBoGhi_KhopNestTheoCorpus(t *testing.T) {
 	}
 }
 
-// Lỗi INSERT bị nuốt, mỗi lần đúng một warn `AuditLog write failed: <msg>`
-// với chữ của pgx; lần ghi hợp lệ cùng lượt vẫn vào DB; Cho trả nil. Lỗi:
-// user_id không phải uuid (22P02 — refresh với `sub` lạ ghi audit reuse sau
-// GETDEL), new_value không phải JSON (22P02), pool đã đóng (DB sập).
+// Lỗi INSERT bị nuốt, mỗi lần đúng một warn `AuditLog write failed` mang
+// action và SQLSTATE (không chữ lỗi của pgx); lần ghi hợp lệ cùng lượt vẫn vào
+// DB; Cho trả nil. Lỗi: user_id không phải uuid (22P02 — refresh với `sub` lạ
+// ghi audit reuse sau GETDEL), pool đã đóng (DB sập, SQLSTATE rỗng, nhãn loai
+// là kiểu lỗi "closed pool" của puddle: *errors.errorString). new_value
+// không phải JSON thì MaskPiiDeep từ chối trước khi INSERT: warn `AuditLog mask
+// failed`, dòng vẫn ghi với new_value NULL (không bao giờ ghi bản chưa mask).
 func TestBoGhi_DBThat_LoiNuotVaCanhBao(t *testing.T) {
 	pool := poolAudit(t, nil)
 	b, buf := boThat(pool, nil)
@@ -270,29 +276,42 @@ func TestBoGhi_DBThat_LoiNuotVaCanhBao(t *testing.T) {
 	got := canhBao(t, buf)
 	slices.Sort(got)
 	muon := []string{
-		`AuditLog write failed: ERROR: invalid input syntax for type json (SQLSTATE 22P02)`,
-		`AuditLog write failed: ERROR: invalid input syntax for type uuid: "abc" (SQLSTATE 22P02)`,
+		"AuditLog mask failed action=user.logout loi=audit: new_value không phải JSON",
+		"AuditLog write failed action=user.refresh_token.reuse_detected sqlstate=22P02",
 	}
 	if !slices.Equal(got, muon) {
 		t.Errorf("warn = %q, muốn %q", got, muon)
 	}
-	if ds := docDong(t, pool, "WHERE correlation_id = 'corr-loi'"); len(ds) != 1 || ds[0].newValue == nil ||
-		*ds[0].newValue != `{"sid": "s"}` {
-		t.Errorf("dòng = %v, muốn đúng một dòng hợp lệ", ds)
+	if strings.Contains(buf.String(), `"abc"`) {
+		t.Errorf("warn lộ user_id: %s", buf.String())
+	}
+	ds := docDong(t, pool, "WHERE correlation_id = 'corr-loi'")
+	var nv []string
+	for _, d := range ds {
+		if d.newValue == nil {
+			nv = append(nv, "<NULL>")
+		} else {
+			nv = append(nv, *d.newValue)
+		}
+	}
+	slices.Sort(nv)
+	if !slices.Equal(nv, []string{"<NULL>", `{"sid": "s"}`}) {
+		t.Errorf("new_value của các dòng = %q, muốn [<NULL> {\"sid\": \"s\"}]", nv)
 	}
 
 	pool.Close()
 	b2, buf2 := boThat(pool, nil)
 	b2.Ghi(context.Background(), Muc{UserID: uidThu, Action: "user.logout", Nguon: ng})
 	choXong(t, b2)
-	if got := canhBao(t, buf2); len(got) != 1 || got[0] != "AuditLog write failed: closed pool" {
-		t.Errorf("pool đã đóng: warn = %q, muốn [AuditLog write failed: closed pool]", got)
+	const muonDong = "AuditLog write failed action=user.logout sqlstate= loai=*errors.errorString"
+	if got := canhBao(t, buf2); len(got) != 1 || got[0] != muonDong {
+		t.Errorf("pool đã đóng: warn = %q, muốn [%s]", got, muonDong)
 	}
 }
 
 // Pool cạn (kết nối duy nhất bị giữ): lần ghi chờ tới hết hạn của nó (hạn 5 s
-// bọc cả lấy kết nối; test rút còn 300 ms) rồi log warn và nuốt; Cho trả sau
-// khoảng đó. Nhả kết nối ⇒ lần ghi sau vào DB.
+// bọc cả lấy kết nối; test rút còn 300 ms) rồi log warn mang nhãn loai=het_han
+// và nuốt; Cho trả sau khoảng đó. Nhả kết nối ⇒ lần ghi sau vào DB.
 func TestBoGhi_DBThat_PoolCan_HetHan(t *testing.T) {
 	pool := poolAudit(t, url.Values{"pool_max_conns": {"1"}})
 	giu, err := pool.Acquire(context.Background())
@@ -311,8 +330,9 @@ func TestBoGhi_DBThat_PoolCan_HetHan(t *testing.T) {
 		choXong(t, b)
 		return struct{}{}
 	})
-	if got := canhBao(t, buf); len(got) != 1 || got[0] != "AuditLog write failed: context deadline exceeded" {
-		t.Errorf("warn = %q, muốn [AuditLog write failed: context deadline exceeded]", got)
+	const muonHetHan = "AuditLog write failed action=user.logout sqlstate= loai=het_han"
+	if got := canhBao(t, buf); len(got) != 1 || got[0] != muonHetHan {
+		t.Errorf("warn = %q, muốn [%s]", got, muonHetHan)
 	}
 	if troi < b.han || troi > 2*time.Second {
 		t.Errorf("Cho trả sau %v, muốn khoảng %v", troi, b.han)

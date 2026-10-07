@@ -115,17 +115,28 @@ func TestDocYeuCauChup_ThanSaiLuat(t *testing.T) {
 }
 
 // Luật X-Forwarded-For (spec SP2 §10.7; hợp đồng 2a Task 10) trên cả file.
+// Từ lát 2b (hợp đồng 2b §2 Task 9) golden sống auth nhận theo cả path
+// /api/v1/auth/* (luật path): mục id khác tiền tố auth- trên path đó (như
+// validation-* của SP0 tới /auth/login) cũng cần XFF 10.120.5.<n>.
 func TestDocYeuCauChup_XFF(t *testing.T) {
-	muc := func(id, xff string) string {
-		s := "- id: " + id + "\n  method: POST\n  path: /api/v1/auth/refresh\n"
+	mucPath := func(id, path, xff string) string {
+		s := "- id: " + id + "\n  method: POST\n  path: " + path + "\n"
 		if xff != "" {
 			s += "  headers:\n    " + xff + "\n"
 		}
 		return s
 	}
+	// muc: mục auth-* tới /api/v1/auth/refresh, mục khác tới path ngoài /api/v1/auth/.
+	muc := func(id, xff string) string {
+		if strings.HasPrefix(id, TienToAuthSong) {
+			return mucPath(id, "/api/v1/auth/refresh", xff)
+		}
+		return mucPath(id, "/api/v1/x", xff)
+	}
 	if _, err := docYeuCauChup([]byte(muc("auth-refresh-a", "X-Forwarded-For: '10.120.5.1'") +
 		muc("auth-refresh-b", "x-forwarded-for: '10.120.5.254'") + muc("search-tb", "X-Forwarded-For: '10.77.10.31'") +
-		muc("khong-xff", ""))); err != nil {
+		muc("khong-xff", "") + mucPath("validation-a", "/api/v1/auth/login", "X-Forwarded-For: '10.120.5.40'") +
+		mucPath("dang-ky-b", "/api/v1/auth/register?x=1", "X-Forwarded-For: '10.120.5.41'"))); err != nil {
 		t.Fatalf("file hợp lệ bị từ chối: %v", err)
 	}
 	for _, tc := range []struct{ ten, yaml, loi string }{
@@ -142,6 +153,10 @@ func TestDocYeuCauChup_XFF(t *testing.T) {
 			`đã dùng ở mục "auth-refresh-a"`},
 		{"trùng giữa hai mục khác", muc("tb-a", "X-Forwarded-For: '10.77.10.31'") + muc("tb-b", "x-forwarded-for: '10.77.10.31'"),
 			`đã dùng ở mục "tb-a"`},
+		{"luật path: validation thiếu XFF", mucPath("validation-a", "/api/v1/auth/login", ""), "cần đúng một header X-Forwarded-For"},
+		{"luật path: XFF ngoài dải", mucPath("validation-a", "/api/v1/auth/login", "X-Forwarded-For: '10.77.10.31'"),
+			"cần đúng một header X-Forwarded-For"},
+		{"dải auth ở path gần giống", mucPath("x", "/api/v1/authx/login", "X-Forwarded-For: '10.120.5.9'"), "thuộc dải 10.120.5.0/24"},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
 			reqs, err := docYeuCauChup([]byte(tc.yaml))
@@ -155,7 +170,8 @@ func TestDocYeuCauChup_XFF(t *testing.T) {
 	}
 }
 
-// Golden sống auth: id tiền tố auth- không probe; replay ở cmd/api (Redis DB 15).
+// Golden sống auth: id tiền tố auth- hay path /api/v1/auth/* (luật path, lát
+// 2b), không probe; replay ở cmd/api (Redis DB 15).
 func TestLaGoldenAuthSong_VaReplayOCmdAPI(t *testing.T) {
 	for _, tc := range []struct {
 		r      Request
@@ -168,6 +184,12 @@ func TestLaGoldenAuthSong_VaReplayOCmdAPI(t *testing.T) {
 		{Request{ID: "auth-off-refresh-ok", Probe: "auth-offline"}, false, false},
 		{Request{ID: "authn-401-bad-token"}, false, false},
 		{Request{ID: "health-live"}, false, false},
+		// Luật path (hợp đồng 2b §2 Task 9): mục Nest sống tới /api/v1/auth/*.
+		{Request{ID: "validation-key-la", Method: "POST", Path: "/api/v1/auth/login"}, true, true},
+		{Request{ID: "x", Method: "POST", Path: "/api/v1/auth/register?a=1"}, true, true},
+		{Request{ID: "auth-off-login-ok", Path: "/api/v1/auth/login", Probe: "auth-offline"}, false, false},
+		{Request{ID: "x", Path: "/api/v1/authx"}, false, false},
+		{Request{ID: "x", Path: "/api/v1/products/auth/login"}, false, false},
 	} {
 		if got := tc.r.LaGoldenAuthSong(); got != tc.auth {
 			t.Errorf("%s: LaGoldenAuthSong = %v, muốn %v", tc.r.ID, got, tc.auth)

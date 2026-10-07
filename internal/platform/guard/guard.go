@@ -11,12 +11,15 @@
 //   - 403 CSRF thắng mọi lỗi của guard cục bộ (lượt JWT thứ hai; Policies ở
 //     2c).
 //
-// Go gắn guard theo route, không toàn cục. Năm bộ, mỗi bộ ứng với một cách
+// Go gắn guard theo route, không toàn cục. Sáu bộ, mỗi bộ ứng với một cách
 // khai của Nest:
 //   - Public(): @Public() — RateLimit mặc định.
 //   - PublicTB(tên): @Public() @TokenBucket({name}) — RateLimit → TokenBucket.
 //   - PublicRL(max, window): @Public() @CsrfExempt() @RateLimit({max,
 //     windowMs}) — RateLimit với ngưỡng của route.
+//   - PublicRLTB(max, window, tên): @Public() @CsrfExempt() @RateLimit({max,
+//     windowMs}) @TokenBucket({name}) — RateLimit với ngưỡng của route →
+//     TokenBucket.
 //   - Protected(): route đọc cần JWT — JWT → RateLimit.
 //   - ProtectedCSRF(bước…): route ghi cần JWT — JWT → RateLimit → CSRF →
 //     guard cục bộ.
@@ -100,6 +103,25 @@ func (s Set) PublicRL(max int, window time.Duration) func(http.Handler) http.Han
 	rl := s.Limiter.Voi(max, window)
 	return func(next http.Handler) http.Handler {
 		return middleware.DecodePathParams(rl(next))
+	}
+}
+
+// PublicRLTB cho route @Public() @CsrfExempt() @RateLimit({ max, windowMs })
+// @TokenBucket({ name }) (spec SP2 §12.1 M3; login: 5/60 s, bucket "login",
+// auth.controller.ts:60-64): DecodePathParams → Limiter.Voi(max, window) →
+// TB.Middleware(ten) → handler. Không JWT (kể cả request có Bearer: subject
+// luôn là IP, như Public()), không CSRF (@CsrfExempt). RateLimit chạy trước
+// TokenBucket (ADR-001, như PublicTB): 429 của RateLimit không tới
+// TokenBucket — không EVALSHA, không X-RateLimit-*; 400, 401, 500 của handler
+// có X-RateLimit-* vì TokenBucket gắn header trước khi gọi next. RateLimit
+// đếm cả request 400 nên với ngưỡng mặc định TokenBucket gần như không bao
+// giờ chặn trước (NB-043). ten phải có trong TokenBucketConfig, không thì
+// panic lúc dựng route (như PublicTB).
+func (s Set) PublicRLTB(max int, window time.Duration, ten string) func(http.Handler) http.Handler {
+	rl := s.Limiter.Voi(max, window)
+	tb := s.TB.Middleware(ten)
+	return func(next http.Handler) http.Handler {
+		return middleware.DecodePathParams(rl(tb(next)))
 	}
 }
 

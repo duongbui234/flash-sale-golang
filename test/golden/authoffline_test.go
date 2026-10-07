@@ -1,13 +1,17 @@
 package golden
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
 )
 
 // mucOffHopLe: một mục probe auth-offline đủ trường, hợp lệ (phần sau
@@ -51,6 +55,32 @@ const mucOffHopLe = `  method: POST
     exp: 1791775230
 `
 
+// mucOff2bHopLe: một mục probe auth-offline lát 2b (login) đủ năm bước mới,
+// hợp lệ (phần sau "- id: auth-off-login-thu\n").
+const mucOff2bHopLe = `  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.99'
+    X-Correlation-ID: golden-off-login-thu
+  body: '{"email":"user_049941@flashsale.com","password":"«matkhau»","x":"«matkhau-dai»"}'
+  dongHo: 1791260060250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-000000002b01'], hex32: [b001b001b001b001b001b001b001b001b001b001b001b001b001b001b001b001]}
+  truoc:
+    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']
+    - suaUser:
+        id: 5b2c0000-0000-7000-8000-000000049941
+        status: 0
+        deleted: 1
+        password: giu-cho-khong-phai-bcrypt
+    - idUserMoi: 5b2c0000-0000-7000-8000-00000000b201
+    - commitLoi: true
+    - tienDongHo: 1791260000250
+    - loginSai:
+        email: user_049941@flashsale.com
+        lap: 5
+`
+
 func TestDocYeuCauChup_AuthOfflineHopLe(t *testing.T) {
 	reqs, err := docYeuCauChup([]byte("- id: auth-off-thu\n" + mucOffHopLe))
 	if err != nil {
@@ -72,6 +102,31 @@ func TestDocYeuCauChup_AuthOfflineHopLe(t *testing.T) {
 	if err != nil || !prod[0].MoiTruongProduction() {
 		t.Errorf("auth-off-prod-thu: %v, MoiTruongProduction = %v", err, err == nil && prod[0].MoiTruongProduction())
 	}
+
+	// Lát 2b: login/register, năm bước mới, dấu thay mật khẩu trong body.
+	r2b, err := docYeuCauChup([]byte("- id: auth-off-login-thu\n" + mucOff2bHopLe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := r2b[0].Truoc
+	if !r2b[0].LaRouteLat2b() || r2b[0].KhongXFF() || len(b) != 6 || !slices.Equal(b[0].RedisLenh, []string{"HSET", "tb:login:10.121.0.99",
+		"tokens", "0", "updated", "1791260000250"}) || b[1].SuaUser.ID != "5b2c0000-0000-7000-8000-000000049941" ||
+		*b[1].SuaUser.Status != 0 || *b[1].SuaUser.Deleted != 1 || *b[1].SuaUser.Password != "giu-cho-khong-phai-bcrypt" ||
+		b[2].IDUserMoi != "5b2c0000-0000-7000-8000-00000000b201" || !b[3].CommitLoi || b[4].TienDongHo != 1791260000250 ||
+		b[5].LoginSai.Email != "user_049941@flashsale.com" || b[5].LoginSai.Lap != 5 {
+		t.Errorf("đọc sai mục 2b: %+v", r2b[0])
+	}
+	for _, p := range []string{PathAuthRegister, PathAuthRefresh, PathAuthLogout} {
+		if _, err := docYeuCauChup([]byte("- id: auth-off-login-thu\n" + strings.Replace(mucOff2bHopLe, PathAuthLogin, p, 1))); err != nil {
+			t.Errorf("path %s: %v", p, err)
+		}
+	}
+	// Hậu tố -khong-xff: mục duy nhất gửi không X-Forwarded-For.
+	kx, err := docYeuCauChup([]byte("- id: auth-off-login-khong-xff\n" +
+		strings.Replace(strings.Replace(mucOff2bHopLe, "    X-Forwarded-For: '10.121.0.99'\n", "", 1), "10.121.0.99", "khong-xff", -1)))
+	if err != nil || !kx[0].KhongXFF() {
+		t.Errorf("auth-off-login-khong-xff không XFF: %v", err)
+	}
 }
 
 func TestDocYeuCauChup_AuthOfflineSaiLuat(t *testing.T) {
@@ -91,7 +146,7 @@ func TestDocYeuCauChup_AuthOfflineSaiLuat(t *testing.T) {
 		{"tiền tố auth-off- không probe", "auth-off-thu", thay("  probe: auth-offline\n", ""),
 			`id tiền tố "auth-off-" cần probe "auth-offline"`},
 		{"GET", "auth-off-thu", thay("method: POST", "method: GET"), "chỉ chụp POST"},
-		{"path khác", "auth-off-thu", thay("path: /api/v1/auth/refresh", "path: /api/v1/auth/login"), "chỉ chụp POST"},
+		{"path khác", "auth-off-thu", thay("path: /api/v1/auth/refresh", "path: /api/v1/auth/me"), "chỉ chụp POST"},
 		{"dongHo vắng", "auth-off-thu", thay("  dongHo: 1791170432250\n", ""), "dongHo"},
 		{"kèm auth", "auth-off-thu", thay("  probe: auth-offline\n", "  probe: auth-offline\n  auth: golden\n"), "không được kèm auth"},
 		{"kèm fixture", "auth-off-thu", thay("  probe: auth-offline\n", "  probe: auth-offline\n  fixture: [iam.users]\n"),
@@ -130,6 +185,60 @@ func TestDocYeuCauChup_AuthOfflineSaiLuat(t *testing.T) {
 		{"token không probe", "khac", "  method: POST\n  path: /x\n  token: {noi: cookie}\n", `token chỉ đi cùng probe "auth-offline"`},
 		{"XFF 10.121.0 ở mục không probe", "khac", "  method: GET\n  path: /x\n  headers:\n    X-Forwarded-For: 10.121.0.5\n",
 			"thuộc dải 10.121.0.0/24"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reqs, err := docYeuCauChup([]byte("- id: " + tc.id + "\n" + tc.muc))
+			if err == nil {
+				t.Fatalf("không báo lỗi; đọc được %+v", reqs)
+			}
+			if !strings.Contains(err.Error(), tc.loi) {
+				t.Errorf("lỗi = %v; muốn chứa %q", err, tc.loi)
+			}
+		})
+	}
+	thay2b := func(cu, moi string) string {
+		if strings.Count(mucOff2bHopLe, cu) != 1 {
+			t.Fatalf("mẫu thay %q không khớp đúng một lần", cu)
+		}
+		return strings.Replace(mucOff2bHopLe, cu, moi, 1)
+	}
+	for _, tc := range []struct{ name, id, muc, loi string }{
+		{"redisLenh rỗng", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: ['']\n"), "redisLenh: cần [tên lệnh"},
+		{"redisLenh FLUSHDB", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: [FLUSHDB]\n"), `redisLenh: lệnh "FLUSHDB" không thuộc`},
+		{"redisLenh SELECT", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: [SELECT, '0']\n"), `redisLenh: lệnh "SELECT" không thuộc`},
+		{"redisLenh EVAL", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: [EVAL, 'return 1', '0']\n"), `redisLenh: lệnh "EVAL" không thuộc`},
+		{"redisLenh chữ thường", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: [hset, 'tb:login:10.121.0.99', tokens, '0']\n"), `redisLenh: lệnh "hset" không thuộc`},
+		{"suaUser không cột", "auth-off-login-thu", thay2b("        status: 0\n        deleted: 1\n        password: giu-cho-khong-phai-bcrypt\n", ""),
+			"suaUser: cần ít nhất một cột"},
+		{"suaUser password có khoảng trắng", "auth-off-login-thu", thay2b("password: giu-cho-khong-phai-bcrypt", "password: 'a b'"),
+			"suaUser: password chỉ nhận chuỗi giữ chỗ"},
+		{"suaUser password mở đầu $", "auth-off-login-thu", thay2b("password: giu-cho-khong-phai-bcrypt", "password: '$x'"),
+			"suaUser: password chỉ nhận chuỗi giữ chỗ"},
+		{"suaUser id sai", "auth-off-login-thu", thay2b("        id: 5b2c0000-0000-7000-8000-000000049941\n", "        id: abc\n"),
+			"suaUser: id"},
+		{"idUserMoi hoa", "auth-off-login-thu", thay2b("idUserMoi: 5b2c0000-0000-7000-8000-00000000b201", "idUserMoi: 5B2C0000-0000-7000-8000-00000000B201"),
+			"idUserMoi"},
+		{"loginSai lap âm", "auth-off-login-thu", thay2b("        lap: 5\n", "        lap: -1\n"), "loginSai: cần email và lap ≥ 0"},
+		{"loginSai thiếu email", "auth-off-login-thu", thay2b("        email: user_049941@flashsale.com\n        lap: 5\n", "        lap: 5\n"),
+			"loginSai: cần email"},
+		{"loginSai khi đồng hồ chưa đặt", "auth-off-login-thu", "  method: POST\n  path: /api/v1/auth/login\n  probe: auth-offline\n" +
+			"  headers:\n    X-Forwarded-For: '10.121.0.98'\n    X-Correlation-ID: g\n  dongHo: 5\n" +
+			"  truoc:\n    - loginSai: {email: a@b.co}\n", "phải > 0"},
+		{"bước hai trường 2b", "auth-off-login-thu", thay2b("    - commitLoi: true\n", "    - {commitLoi: true, loginSai: {email: a}}\n"),
+			"cần đúng một trường"},
+		{"dấu mật khẩu trong header", "auth-off-login-thu", thay2b("    X-Correlation-ID: golden-off-login-thu\n",
+			"    X-Correlation-ID: golden-off-login-thu\n    X-Thu: '«matkhau»'\n"), "chỉ được nằm trong body văn bản, có trong header"},
+		{"dấu mật khẩu trong bodyB64", "auth-off-login-thu", thay2b(`  body: '{"email":"user_049941@flashsale.com","password":"«matkhau»","x":"«matkhau-dai»"}'`,
+			"  bodyB64: "+base64.StdEncoding.EncodeToString([]byte(`{"password":"«matkhau»"}`))), "có trong bodyB64"},
+		{"dấu mật khẩu trong bước dựng", "auth-off-login-thu", thay2b("        email: user_049941@flashsale.com\n        lap: 5\n",
+			"        email: '«matkhau-dai»'\n        lap: 5\n"), "có trong truoc"},
+		{"khong-xff mà có XFF", "auth-off-login-khong-xff", mucOff2bHopLe, `không được khai X-Forwarded-For`},
+		{"không hậu tố khong-xff mà thiếu XFF", "auth-off-login-thu", thay2b("    X-Forwarded-For: '10.121.0.99'\n", ""), "10.121.0.<n>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reqs, err := docYeuCauChup([]byte("- id: " + tc.id + "\n" + tc.muc))
@@ -225,6 +334,20 @@ func TestDocAuthOffline_LuatBanGhi(t *testing.T) {
 		{"201 không Set-Cookie", "", func(m map[string]any) { m["setCookie"] = []any{} }, "chỉ response 201 có Set-Cookie"},
 		{"request sai luật", "", func(m map[string]any) { req(m)["method"] = "GET" }, "chỉ chụp POST"},
 		{"probe khác", "", func(m map[string]any) { req(m)["probe"] = "search-offline" }, "probe"},
+		{"dbTruoc suaUser trơn", "", func(m map[string]any) { m["dbTruoc"] = []any{"suaUser 5b2c0000-0000-7000-8000-000000049941"} }, "dbTruoc"},
+		{"dbTruoc suaUser cột lạ", "", func(m map[string]any) {
+			m["dbTruoc"] = []any{"suaUser 5b2c0000-0000-7000-8000-000000049941 name=x"}
+		}, "dbTruoc"},
+		{"dbTruoc suaUser sai thứ tự cột", "", func(m map[string]any) {
+			m["dbTruoc"] = []any{"suaUser 5b2c0000-0000-7000-8000-000000049941 deleted=1 status=0"}
+		}, "dbTruoc"},
+		{"dbTruoc idUserMoi sai", "", func(m map[string]any) { m["dbTruoc"] = []any{"idUserMoi abc"} }, "dbTruoc"},
+		{"bcryptRounds âm", "", func(m map[string]any) { m["bcryptRounds"] = -1 }, "bcryptRounds -1 < 0"},
+		{"login thiếu bcryptRounds", "", func(m map[string]any) { req(m)["path"] = PathAuthLogin }, "bcryptRounds 0"},
+		{"trường lạ trong dbSau", "", func(m map[string]any) { m["dbSau"] = []any{map[string]any{"phone": "x"}} }, `unknown field "phone"`},
+		{"trường lạ trong dbSau.matKhau", "", func(m map[string]any) {
+			m["dbSau"] = []any{map[string]any{"matKhau": map[string]any{"hash": "x"}}}
+		}, `unknown field "hash"`},
 	} {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(banGhiHopLe), &m); err != nil {
@@ -244,7 +367,35 @@ func TestDocAuthOffline_LuatBanGhi(t *testing.T) {
 
 func req(m map[string]any) map[string]any { return m["request"].(map[string]any) }
 
-// KhoaKyKhac (secret của token.ky "khac") có hai bản: ở đây và ở
+// Bản ghi lát 2b: login có bcryptRounds > 0, dbTruoc bốn dạng mới, dbSau đọc
+// STRICT ra authdiff.DongUser.
+func TestDocAuthOffline_LuatBanGhi2b(t *testing.T) {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(banGhiHopLe), &m); err != nil {
+		t.Fatal(err)
+	}
+	req(m)["path"] = PathAuthLogin
+	delete(req(m), "token")
+	m["bcryptRounds"] = 10
+	m["dbTruoc"] = []any{"suaUser 5b2c0000-0000-7000-8000-000000049941 status=0 deleted=1",
+		"suaUser 5b2c0000-0000-7000-8000-000000049941 password=giu-cho", "idUserMoi 5b2c0000-0000-7000-8000-00000000b201", "commitLoi",
+		"xoaUser 5b2c0000-0000-7000-8000-000000049942"}
+	m["dbSau"] = []any{map[string]any{"id": "u", "email": "a@b.co", "name": nil, "role": "USER", "status": 0, "deleted": 1,
+		"matKhau":   map[string]any{"phienBan": "2b", "cost": 10, "khopMatKhauThu": true, "khop72Dau": true},
+		"createdAt": "2026-10-05T00:00:00.000Z", "updatedAt": "2026-10-05T00:00:00.000Z"}}
+	raw, _ := json.Marshal(m)
+	rec, err := docAuthOffline(raw, "auth-off-thu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.BcryptRounds != 10 || len(rec.DbSau) != 1 || rec.DbSau[0].Status != 0 || rec.DbSau[0].MatKhau.Cost != 10 ||
+		rec.DbSau[0].Name != nil || !rec.DbSau[0].CreatedAt.Equal(time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)) || len(rec.DbTruoc) != 5 {
+		t.Errorf("đọc sai: %+v", rec)
+	}
+}
+
+// KhoaKyKhac (secret của token.ky "khac"), MatKhauSai (bước loginSai) và hai
+// dấu thay mật khẩu có hai bản: ở đây (dấu ở test/shadow/authdiff) và ở
 // scripts/probe/p-auth-offline.mjs. Sửa một bên mà quên bên kia là đỏ.
 func TestHangAuthOffline_KhopProbe(t *testing.T) {
 	p := filepath.Join(filepath.Dir(RequestsPath()), "..", "..", "scripts", "probe", "p-auth-offline.mjs")
@@ -256,9 +407,49 @@ func TestHangAuthOffline_KhopProbe(t *testing.T) {
 	for _, muon := range []string{
 		"const KHOA_KY_KHAC = '" + KhoaKyKhac + "';",
 		"const MAU_TEN_DB = /^schema_selftest_[0-9a-f]{12}$/;",
+		"const MAT_KHAU_SAI = '" + MatKhauSai + "';",
+		"const DAU_MAT_KHAU = '" + authdiff.DauMatKhau + "';",
+		"const DAU_MAT_KHAU_DAI = '" + authdiff.DauMatKhauDai + "';",
+		"const DO_DAI_MAT_KHAU_DAI = " + strconv.Itoa(authdiff.DoDaiMatKhauDai) + ";",
+		"const LENH_REDIS_DUOC = ['" + strings.Join(LenhRedisDuoc, "', '") + "'];",
 	} {
 		if !slices.Contains(dong, muon) {
 			t.Errorf("%s không có dòng %q — hằng hai bên đã lệch", p, muon)
 		}
+	}
+}
+
+// NhomChupAuthOffline: tiền tố CHI_MUC của đúng một nhóm route — chụp lại một
+// golden offline không bao giờ là CHI_MUC=auth-off- hay auth-off-prod- trơn
+// (chụp lại golden của cả hai lát).
+func TestNhomChupAuthOffline(t *testing.T) {
+	for id, muon := range map[string]string{
+		"auth-off-refresh-ok":            "auth-off-refresh-",
+		"auth-off-logout-cookie-j":       "auth-off-logout-",
+		"auth-off-login-khong-xff":       "auth-off-login-",
+		"auth-off-register-commit-loi":   "auth-off-register-",
+		"auth-off-prod-refresh-ok":       "auth-off-prod-refresh-",
+		"auth-off-prod-register-ok":      "auth-off-prod-register-",
+		"auth-off-me-ok":                 "",
+		"auth-off-login":                 "",
+		"auth-login-sai":                 "",
+		"auth-off-prod-":                 "",
+		"auth-off-prod-logoutx-ok":       "",
+		"auth-off-registerlogin-ok-thua": "",
+	} {
+		if got := NhomChupAuthOffline(id); got != muon {
+			t.Errorf("NhomChupAuthOffline(%q) = %q, muốn %q", id, got, muon)
+		}
+	}
+}
+
+// golden.LenhRedisDuoc là CHÍNH authdiff.LenhRedisDuoc (nguồn duy nhất của
+// allowlist bước redisLenh của golden offline và bước dựng RedisLenh của
+// authdiff): cùng phần tử, cùng mảng nền — một bên đổi thành literal riêng là
+// đỏ.
+func TestLenhRedisDuoc_TroAuthdiff(t *testing.T) {
+	if !slices.Equal(LenhRedisDuoc, authdiff.LenhRedisDuoc) || len(LenhRedisDuoc) == 0 ||
+		&LenhRedisDuoc[0] != &authdiff.LenhRedisDuoc[0] {
+		t.Errorf("golden.LenhRedisDuoc %q không trỏ authdiff.LenhRedisDuoc %q", LenhRedisDuoc, authdiff.LenhRedisDuoc)
 	}
 }

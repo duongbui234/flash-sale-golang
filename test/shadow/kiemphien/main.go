@@ -15,6 +15,11 @@
 //   - refresh_token:<sid>: string; 64 hex thường (sha256); có TTL.
 //   - user_sessions:<uid>: zset; mọi điểm là số nguyên ms ≥ 10^12 (điểm giây
 //     làm phiên Go tạo luôn bị coi là cũ nhất và bị đuổi trước).
+//   - login_attempts:email:<email>, login_attempts:ip:<ip> (lát 2b, spec §6.2,
+//     §12.6 bước 2; auth.service.ts:130-137): string; số nguyên ≥ 1 đúng dạng
+//     INCR ghi (thập phân, không dấu, không số 0 đầu, vừa int64); có TTL, ≤ 900
+//     s với email, ≤ 3600 s với ip (EXPIRE chỉ chạy khi INCR = 1: EXPIRE lỗi để
+//     lại key không TTL, NB-042).
 //
 // In số key và từng vi phạm (key và lý do, KHÔNG in giá trị). Exit 0: sạch;
 // 1: có vi phạm; 2: dùng sai cờ, thiếu env hay Redis lỗi.
@@ -41,6 +46,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
@@ -176,6 +182,8 @@ var nhomPhien = []nhomKhoa{
 	{"session:*", "string", kiemKhoaChuoi(kiemGiaTriPhien)},
 	{"refresh_token:*", "string", kiemKhoaChuoi(kiemRefreshToken)},
 	{"user_sessions:*", "zset", kiemZset},
+	{"login_attempts:email:*", "string", kiemDem(900 * time.Second)},
+	{"login_attempts:ip:*", "string", kiemDem(3600 * time.Second)},
 }
 
 // kiemPhien: SCAN từng mẫu, kiểm từng key, in tóm tắt và vi phạm.
@@ -261,6 +269,49 @@ func kiemKhoaChuoi(kiemGT func(string) []string) func(context.Context, *goredis.
 		}
 		return lyDo, nil
 	}
+}
+
+// kiemDem: bộ đếm login_attempts (auth.service.ts:130-137): GET rồi kiểm giá
+// trị; PTTL phải có và không quá tran (EXPIRE 900/3600 một lần lúc INCR = 1,
+// INCR sau không gia hạn). Lý do vi phạm không chứa giá trị hay TTL.
+func kiemDem(tran time.Duration) func(context.Context, *goredis.Client, string) ([]string, error) {
+	return func(ctx context.Context, rdb *goredis.Client, key string) ([]string, error) {
+		v, err := rdb.Get(ctx, key).Result()
+		if errors.Is(err, goredis.Nil) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		lyDo := kiemGiaTriDem(v)
+		ttl, err := rdb.PTTL(ctx, key).Result()
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case ttl == -1: // go-redis trả -1 nguyên văn khi key không hạn
+			lyDo = append(lyDo, "không có TTL (EXPIRE chỉ chạy khi INCR = 1; NB-042)")
+		case ttl > tran:
+			lyDo = append(lyDo, fmt.Sprintf("TTL vượt %d s", int64(tran/time.Second)))
+		}
+		return lyDo, nil
+	}
+}
+
+// mauDem: dạng INCR ghi — thập phân, không dấu, không số 0 đầu, ≥ 1.
+var mauDem = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+// kiemGiaTriDem: giá trị bộ đếm login_attempts phải là số nguyên ≥ 1 đúng dạng
+// INCR ghi và vừa int64 (giá trị khác làm INCR của lượt sai sau lỗi, login 500;
+// "0x14", "5abc" thì parseInt của Nest vẫn đọc ra số — state không do INCR ghi).
+func kiemGiaTriDem(v string) []string {
+	if !mauDem.MatchString(v) {
+		return []string{"không phải số nguyên ≥ 1 dạng INCR ghi"}
+	}
+	if _, err := strconv.ParseInt(v, 10, 64); err != nil {
+		return []string{"vượt int64 (INCR sẽ lỗi)"}
+	}
+	return nil
 }
 
 func kiemZset(ctx context.Context, rdb *goredis.Client, key string) ([]string, error) {

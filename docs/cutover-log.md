@@ -583,7 +583,9 @@ Từ 2026-10-01T00:00Z, partition `search_log_2026_10` nhận INSERT. Mỗi lầ
 
 ## Route auth POST (lát 2a: refresh rồi logout)
 
-Spec SP2 §10.6 (cổng QĐ7, A7), §11.6 (thứ tự cắt, quan sát, rollback; A15, A47). Thứ tự cắt: `POST /api/v1/auth/refresh` trước, `POST /api/v1/auth/logout` sau khi refresh đã chạy ổn. Login, register (2b) và anonymize (2c) theo cùng runbook, cổng đủ X1–X8.
+Spec SP2 §10.6 (cổng QĐ7, A7), §11.6 (thứ tự cắt, quan sát, rollback; A15, A47). Thứ tự cắt: `POST /api/v1/auth/refresh` trước, `POST /api/v1/auth/logout` sau khi refresh đã chạy ổn. Login, register (lát 2b): mục "Lát 2b: login rồi register" cuối phần này. Anonymize (2c) theo cùng runbook, cổng đủ X1–X8.
+
+**Luật an toàn hạ tầng (mọi lát của route auth; sau sự cố 2026-10-07: một ca đỏ gửi `SWAPDB 15 0` lên Redis dùng chung và xoá dữ liệu dev DB 0):** Redis DB 15 của test nằm CHUNG instance với dev DB 0/1 (và một dự án khác). Không gửi lệnh Redis nào ngoài API lên dev: phiên tải, smoke và ma trận X chỉ đi qua request HTTP; Redis dev chỉ đọc. Ghi Redis dev ngoài API chỉ được ở ba chỗ: `DEL perms:USER` của X7 (bốn lần mỗi lượt); đường dự phòng `authn.BoPhien.ThuHoi` của harness X trong `t.Cleanup` — chỉ phiên của chính tài khoản X, chỉ khi dọn qua API (logout, refresh cũ) thất bại, cùng chuỗi lệnh với logout; `kiemphien -thu-hoi` khi rollback, chỉ khi chủ dự án duyệt lúc sự cố (spec SP2 §0 luật dừng 2). Lệnh xuyên DB hay toàn server (`SWAPDB`, `MOVE`, `FLUSHALL`, `SELECT` khác 15, `CONFIG SET`, `DEBUG`, `EVAL` lạ…) cấm với Redis thật, kể cả dạng tưởng vô hại; bước dựng của golden offline và authdiff chỉ nhận 8 lệnh của `authdiff.LenhRedisDuoc`. Ca đỏ của chốt an toàn (lệnh cấm, DB sai, tên database sai) không chạm hạ tầng thật: kiểm ở hàm thuần hay trỏ Redis/Postgres vào địa chỉ chết `127.0.0.1:9`. Nghi đã chạm dev: dừng, chỉ đọc để xác nhận (`INFO commandstats`, `INFO keyspace`, `SCAN`), báo chủ dự án; không tự khôi phục. Lưu ý `redis-cli` (7.4): ở chế độ một lệnh, AUTH lỗi (`AUTH failed` trên stderr, vd. `REDISCLI_AUTH` có giá trị mà server không đặt mật khẩu) thì nó vẫn chạy lệnh nhưng BỎ QUA `-n` — lệnh tới DB 0. Thấy `AUTH failed` thì kết quả không phải của DB đã chọn; không dùng `redis-cli -n 15` cho lệnh ghi.
 
 **Tiền đề trước PR cắt** — kiểm từng mục, ghi kết quả vào PR; mục nào chưa đạt thì chưa mở PR cắt:
 
@@ -638,6 +640,83 @@ và thêm đúng một dòng vào bảng dưới: Mode `nest → go`; cột `mat
 **PR cắt logout:** cùng quy trình sau khi refresh chạy ổn (deploy: 24 giờ quan sát; dev: phiên tải chủ động đạt; `kiemphien` sạch). Smoke logout: trước HUP `POST :8180/api/v1/auth/logout` không token ⇒ 401 `Token không tồn tại` (trùng Nest); sau HUP qua `:8000` ⇒ không `ETag`; login@Nest → refresh@Go → logout@Go 201, rồi access token cũ gọi một route GET có guard (vd. `GET /api/v1/notifications/unread-count`, Nest) ⇒ 401.
 
 **Rollback:** revert đúng dòng `routes.yaml` + `kill -HUP`, thêm dòng `go → nest` kèm lý do. State **không** hoàn tác: phiên Go tạo sống 7 ngày, blocklist ≤ 15 phút, audit vĩnh viễn, cookie trình duyệt 7 ngày. State tương thích byte (spec SP2 §4) nên Nest đọc tiếp được. Thuộc tính cookie sai (`Path`, `SameSite`) sẽ để lại cookie trùng tên 7 ngày, nên golden khoá thuộc tính đúng y trước khi cắt. Nếu Go từng ghi state hỏng: lấy sid từ log `auth.phat_phien` và thu hồi bằng `go run ./test/shadow/kiemphien -thu-hoi <sid,…> -uid <uid> -xac-nhan-db <REDIS_DB>` (đúng chuỗi lệnh `revokeSession`: `DEL session refresh_token`, `ZREM`, `SET blocklist 1 EX 900`). Mỗi lệnh nhận đúng **một** `-uid`: gom sid theo `userId` của log rồi chạy một lệnh cho mỗi uid. Đối chiếu uid ↔ sid bằng audit, chỉ đọc: `BEGIN READ ONLY; SET LOCAL statement_timeout = '5s'; SELECT user_id, new_value->>'sid' AS sid, action, created_at FROM platform.audit_logs WHERE new_value->>'sid' IN ('<sid1>', '<sid2>') ORDER BY created_at; ROLLBACK;`. Lệnh này **ghi Redis dev**: chỉ chạy khi chủ dự án duyệt lúc sự cố (spec SP2 §0 luật dừng 2). Người dùng bị thu hồi phải đăng nhập lại.
+
+### Lát 2b: login rồi register
+
+Spec SP2 §12.6 (thứ tự cắt, quan sát, rollback), §12.8 mục 2, §10.6 (cổng QĐ7, A7). Cắt `POST /api/v1/auth/login` trước (sau khi PR lát 2b merge), `POST /api/v1/auth/register` sau khi login chạy ổn. Mọi mục của lát 2a ở trên vẫn áp (tiền đề, secret, smoke chạm Go api thật, tín hiệu theo dõi, `kiemphien -thu-hoi`); dưới đây là phần thêm hay khác.
+
+**Tiền đề thêm:**
+
+- `backend/dist` đúng tiến trình `:8100` như 2a: probe offline và authdiff của 2b nạp `AuthController`, `AuthService` (login, register) của dist đó; Node `v24.15.0`.
+- `.env` có `SEED_USER_PASSWORD` (tài khoản X `user_049971…049989`, smoke `user_04999x`, phiên tải `user_049901…049920`).
+- Go api `:8180` chạy lại từ master (bản có route login, register): `run()` sinh hash dummy bcrypt cost 12 trước khi dựng router, lỗi thì không boot. Chủ dự án khởi động lại tiến trình sau khi PR lát 2b merge. Refresh và logout đang ở mode `go`, nên lúc khởi động lại hai route đó gián đoạn ngắn: làm lúc dev vắng, rồi chạy lại smoke refresh của 2a.
+- **Cấu hình login, register khớp Nest** (CHỈ ĐỌC; không phải bí mật nên in tên và giá trị): `BCRYPT_ROUNDS`, `THROTTLER_LOGIN_RATE`, `THROTTLER_LOGIN_CAP` của `.env` Go và `backend/.env` Nest phải có giá trị hiệu lực bằng nhau. Vắng ở bên nào thì bên đó dùng mặc định chung 12, 0.083, 5 (Joi của Nest `env.validation.ts`, `config.Load` của Go). Lệch thì dừng. Lệnh (in `<TÊN>: go=<giá trị|vắng> nest=<giá trị|vắng>`):
+
+  ```bash
+  for k in BCRYPT_ROUNDS THROTTLER_LOGIN_RATE THROTTLER_LOGIN_CAP; do g=$(sed -n "s/^${k}=//p" .env | tr -d '\r"' | tail -1); n=$(sed -n "s/^${k}=//p" /home/ddevtk/code/flash-sale/backend/.env | tr -d '\r"' | tail -1); echo "$k: go=${g:-vắng} nest=${n:-vắng}"; done
+  ```
+
+**Cổng QĐ7** — mọi bước chạy trên **đầu master**, output dán vào PR cắt:
+
+1. **Secret khớp Nest** như bước 1 của 2a.
+2. **authdiff** (Node 24.15 + `dist` Nest, Redis DB 15, database test; không chạm dev): `set -a && . ./.env && set +a && env -u RUN_CROSS_BACKEND RUN_AUTHDIFF=1 go test -count=1 -timeout 60m ./cmd/api/ -v -run '^TestAuthdiff_2[ab]$'`. Đạt khi `TestAuthdiff_2b` có login 21 biến thể × 7 = **147 cặp**, register 16 × 7 = **112 cặp**, mọi biến thể ≥ 5 cặp, cột Diff toàn 0, không dòng "SAI KỲ VỌNG"; và `TestAuthdiff_2a` (hồi quy, phía G toàn Go kể cả bước login dựng phiên) refresh 133, logout 112 cặp, 0 diff. Dán hai bảng Markdown.
+3. **Probe offline** (Node 24.15 + `dist` Nest, Redis DB 15, database test): `set -a && . ./.env && set +a && env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF go test ./test/integration -count=1 -timeout 30m -v -run 'TestProbeAuthOffline_(KiemXanh|ChupTaiTaoGolden|DuaTaiTaoOracle|DuaDangKyTaiTaoOracle|HanTxTaiTaoOracle)$'`. Đạt khi CẢ NĂM có `--- PASS` (`--- SKIP` báo to: không đạt). Hai oracle mới của 2b: đua P2002 của register (NB-044) và thời hạn transaction (NB-045, NB-056).
+4. **Ma trận X** (NestJS sống `:8100`, `.env` dev): `set -a && . ./.env && set +a && RUN_CROSS_BACKEND=1 go test ./cmd/api -run 'TestAuthXuyenBackend/X[1-8]$' -count=3 -v`. Đạt khi output có đúng **24 dòng** `--- PASS: TestAuthXuyenBackend/X<n>` (X1…X8, mỗi mã ba lượt) và không `FAIL`; không đếm theo `ok`. Tài khoản: X1 `user_049981`, X2 `user_049986`, X3 `user_049982`, X4 `user_049983` (thêm `user_049989` cho login ở Go), X5 `user_049987`, `user_049988`, X6 `user_049984`, X7 `user_049985`, X8 xoay vòng `user_049971…049980`; XFF `10.120.9.<n>`, mỗi request login (Nest hay Go, đúng hay sai mật khẩu) một XFF mới. **Giới hạn của X8:** mỗi lượt X8 khoá một tài khoản của `user_049971…049980` trong 15 phút (khoá để nguyên, không ghi Redis dev tay), nên chạy tối đa ba cổng `-count=3` mỗi 15 phút; hết tài khoản rảnh thì X8 Fatal kèm giờ rảnh sớm nhất — chờ tới giờ đó rồi chạy lại. Trước MỖI lượt `-count=3`, kiểm CHỈ ĐỌC còn ≥ 3 tài khoản X8 rảnh (`EXISTS login_attempts:email:<email>` = 0 trên `REDIS_DB` của dev; lệnh in từng key kèm 0/1 rồi `rảnh: N`, exit 1 khi N < 3 — khi đó chờ, không chạy):
+
+   ```bash
+   set -a && . ./.env && set +a && export REDISCLI_AUTH="$REDIS_PASSWORD" && for i in $(seq 71 80); do k="login_attempts:email:user_0499${i}@flashsale.com"; printf '%s %s\n' "$k" "$(docker exec ${REDIS_PASSWORD:+-e REDISCLI_AUTH} flashsale_redis redis-cli --no-auth-warning -n "${REDIS_DB:-0}" EXISTS "$k")"; done | awk '{print} $2=="0"{r++} END{print "rảnh:", r+0; exit (r+0 < 3)}'
+   ```
+
+   Tác dụng phụ trên dev, ngoài phần của 2a: `login_attempts:email` của tài khoản X8 (≤ 900 s), `login_attempts:ip` của năm XFF lượt sai (≤ 3600 s), `tb:login:*` (≤ 120,5 s), audit `user.login.*` do Go ghi, `DEL perms:USER` bốn lần mỗi lượt (X7). Không register nào trên dev.
+5. **Golden CI** xanh: golden sống `auth-login-*`, `auth-register-*`, `validation-*` (job `unit`: `TestRouter_KhopGoldenAuthSong_KhongCanHaTang` cho mục không cần hạ tầng; job `integration`: `TestGoldenFixture_ReplayRouterThat` trên Redis DB 15 và database test nạp `rbac.sql` + `auth-seed.sql`); 43 golden offline `auth-off-login-*`, `auth-off-register-*`, `auth-off-prod-login-ok`, `auth-off-prod-register-ok` (job `integration`: `TestGoldenAuthOffline_ReplayRouterThat`).
+6. **`kiemphien` sạch** trên dev (chỉ đọc): `set -a && . ./.env && set +a && go run ./test/shadow/kiemphien` ra `SẠCH`, exit 0. Từ lát 2b công cụ kiểm thêm `login_attempts:email:*` và `login_attempts:ip:*`: giá trị là số nguyên ≥ 1 đúng dạng `INCR` ghi, có TTL (≤ 900 s với email, ≤ 3600 s với ip); key không TTL (NB-042) là vi phạm.
+
+**PR cắt login** đổi đúng một dòng `routes.yaml` (rule đứng trước `*`):
+
+```yaml
+- match: "POST /api/v1/auth/login"
+  mode: go
+```
+
+và thêm đúng một dòng vào bảng dưới: Mode `nest → go`; cột `match` ghi số cặp authdiff của login (**147**); `diff` 0; `diff_volatile`, `skip`, `go_error` ghi `—`; "Ghi chú" ghi HEAD đã chạy, `X1–X8 ×3`, số golden CI và kết quả `kiemphien`. Merge xong: `kill -HUP <pid shadowproxy>`. OPTIONS của path vẫn đi Nest (ID-004); GET, HEAD, `PATCH`, `DELETE` của path đi Nest và ra 404 ở cả hai.
+
+**Smoke login** (ghi vào dòng bảng hay PR):
+
+- Trước HUP: `POST :8180/api/v1/auth/login` thân `{}` ⇒ 400 `Email không được để trống` kèm `X-RateLimit-Limit: 5`.
+- Sau HUP: cùng request qua `:8000` ⇒ không `ETag` (ID-001).
+- Một vòng login ở Go qua `:8000` bằng `user_049991` (dự trữ; không bao giờ dùng tài khoản SMOKE) ⇒ 201, hai `Set-Cookie` (`refreshToken` rồi `XSRF-TOKEN`), 22 quyền; rồi refresh và logout qua `:8000`.
+
+**Phiên tải chủ động sau cắt login** (dev, thay 24 giờ như 2a): 20 tài khoản `user_049901…049920`, mỗi tài khoản một XFF riêng, chạy đồng thời, ≤ 5 login mỗi 60 s mỗi IP (RateLimit 5/60 s đếm cả 400, 401). Mỗi tài khoản: một login sai mật khẩu, login đúng (xoá bộ đếm), refresh vài lần, logout. Cộng 10 login email không tồn tại `sp2-khong-co-<n>@flashsale.test`, MỖI login một XFF mới, ngoài 20 XFF của tài khoản (RateLimit, `tb:login` và `login_attempts:ip` đếm theo IP: dùng lại XFF của tài khoản thì đẩy bộ đếm IP của tài khoản đó). Đường dummy cost 12; để lại `login_attempts:email` ≤ 15 phút, `login_attempts:ip:<XFF>` ≤ 1 giờ (3600 s) và audit `user_not_found`, đều qua API. (Login sai của 20 tài khoản thì login đúng ngay sau xoá cả bộ đếm email lẫn IP.) Script phiên tải nằm ngoài repo; đường dẫn và nội dung (không bí mật) dán vào PR cắt.
+
+- Đạt khi: 0 lỗi 5xx; mọi response login không `ETag`; counter `http_requests_total` của Go khớp số request; audit `user.login.success` = số login đúng, `user.login.failed` = số login sai, `ip_address` là XFF; `login_attempts:email` của 20 tài khoản vắng sau login đúng; `ZCARD user_sessions:<uid>` = 0 sau logout; `kiemphien` SẠCH.
+- Ghi p50/p95 của login (bcrypt cost 10 của user seed, cost 12 của dummy) và CPU của Go api: Go không giới hạn số phép băm song song như threadpool 4 luồng của Node (spec SP2 §14).
+- Tín hiệu theo dõi thêm (cùng cách của 2a): log `auth.phat_phien` của login và register; audit `user.login.*`, `user.registered` theo `correlation_id`; metric `http_requests_total` của hai route. **Ngưỡng rollback:** bất kỳ 5xx nào không giải thích được; hay 401 `Email hoặc mật khẩu không chính xác`, `Tài khoản bị tạm khóa…`, `IP bị tạm khóa…` tăng bất thường so với baseline Nest ⇒ rollback ngay, điều tra sau.
+
+**PR cắt register** sau khi login chạy ổn (phiên tải đạt, `kiemphien` SẠCH): cùng cổng QĐ7 (`TestAuthdiff_2b` register 112 cặp; X1–X8 ×3 chạy lại làm hồi quy), một dòng `routes.yaml`:
+
+```yaml
+- match: "POST /api/v1/auth/register"
+  mode: go
+```
+
+và một dòng bảng với `match` **112**.
+
+- **Chốt chỉ đọc trước request register đầu tiên có thân qua DTO** (smoke sau HUP, mỗi đợt của phiên tải register): `user_049900@flashsale.com` phải có đúng một dòng chưa anonymize trên DB dev — cùng câu với `kiem_user_409` của `scripts/capture-golden.sh`, giao dịch `READ ONLY` có `SET LOCAL statement_timeout`:
+
+  ```bash
+  docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5s' flashsale_postgres psql -X -q -At -v ON_ERROR_STOP=1 -U root -d flashsale -c 'BEGIN READ ONLY' -c "SET LOCAL statement_timeout = '5s'" -c "SELECT count(*), count(*) FILTER (WHERE password = '__anonymized__' OR deleted <> 0) FROM iam.users WHERE email = 'user_049900@flashsale.com'" -c 'COMMIT'
+  ```
+
+  Đạt khi in đúng `1|0`. Khác (`0|0`: user vắng, hay đã anonymize — anonymize đổi cả email; `1|1`: đã anonymize hay xoá mềm; lỗi) ⇒ DỪNG, không gửi request register nào: 409 không còn ra, register qua DTO sẽ TẠO user, phiên và audit trên dev. Báo chủ dự án. Phiên tải dùng email seed khác cho đường 409 thì chạy cùng lệnh cho từng email đó.
+- Smoke: trước HUP `POST :8180/api/v1/auth/register` thân `{}` ⇒ 400 `Email không được để trống` (không `X-RateLimit-*`: register không có TokenBucket); sau HUP register qua `:8000` bằng `user_049900@flashsale.com` (mật khẩu giả hợp lệ, có `name`) ⇒ 409 `Email đã tồn tại`, không `ETag`, không ghi DB (409 xét trước bcrypt rồi `ROLLBACK`).
+- **Phiên tải sau cắt register KHÔNG tạo user trên DB dev** (chủ dự án chốt 2026-10-06, spec SP2 §12.8 mục 2; giữ QĐ2/A32): chỉ chạy đường không ghi DB — 400 (DTO), 409 (email seed có sẵn, vd. `user_049900@flashsale.com`), 429 (lượt 11 trong 60 s cùng IP) — cộng login, refresh, logout như phiên tải login. Không request register nào mang email mới. Đường 201 đã có bằng chứng ở golden offline V2, authdiff V3 (Nest thật chạy offline trên database test) và bcrypt chéo; register 201 thật đầu tiên trên Go là lần người dùng thật đăng ký. Đạt khi: 0 lỗi 5xx; không `ETag`; số dòng `iam.users` và số dòng audit `user.registered` không đổi (đếm trong giao dịch `READ ONLY` có `SET LOCAL statement_timeout`, trước và sau phiên); `kiemphien` SẠCH.
+
+**Rollback** (như 2a: revert đúng dòng `routes.yaml` + `kill -HUP`, thêm dòng `go → nest` kèm lý do). State **không** hoàn tác, thêm cho 2b:
+
+- phiên Go tạo sống 7 ngày; blocklist ≤ 15 phút; `login_attempts:*` ≤ 1 giờ; `tb:login:*` ≤ 2 phút; audit vĩnh viễn; cookie trình duyệt 7 ngày;
+- **user do Go đăng ký ở lại `iam.users`**: `password` tiền tố `$2b$`, cost `BCRYPT_ROUNDS`, `created_at` = `updated_at` cắt ms. Nest đăng nhập được user đó (bcrypt chéo Go → Node đã khoá, spec SP2 §12.5.1);
+- phiên mồ côi của register `COMMIT` lỗi (NB-045): sid có trong log `auth.phat_phien` (Go log ngay sau `PhatHanh`, trước `COMMIT`); thu hồi bằng `kiemphien -thu-hoi` như 2a, chỉ khi chủ dự án duyệt (ghi Redis dev, spec SP2 §0 luật dừng 2);
+- Go từng ghi dòng `iam.users` hỏng thì sửa cần ghi DB dev ⇒ dừng hỏi chủ dự án. Golden khoá đúng dạng cột trước khi cắt (`dbSau` của golden offline register, `TestAuthRegister_RouterThat_DuLieuDBVaMask`, `TestStore_TaoUser_CotVaMoc`).
 
 ## Bảng
 

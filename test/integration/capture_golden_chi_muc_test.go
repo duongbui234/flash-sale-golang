@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
 const reqsChiMuc = `
@@ -76,4 +78,56 @@ func TestCaptureGolden_ChiMuc(t *testing.T) {
 		docGoldenTam(t, dir, "mo")
 		khongCoGolden(t, dir, "kia")
 	})
+}
+
+// CHI_MUC trải nhiều nhóm (B1-3, đợt sửa cuối lát 2b): chặn CỨNG, exit 2 trước
+// mọi request mạng và trước probe — CHI_MUC đúng "auth-", "auth-off-",
+// "auth-off-prod-"; tập sau lọc lẫn mục probe auth-offline với mục khác, hay
+// lẫn golden sống auth với mục probe; hay mục auth-offline thuộc hơn một nhóm
+// NhomChupAuthOffline (auth-off-<route>-, auth-off-prod-<route>-).
+// CHUP_TOAN_BO=1 (không CHI_MUC) không đổi.
+func TestCaptureGolden_ChiMucNhieuNhom_Exit2(t *testing.T) {
+	canPythonYAML(t)
+	yaml := mucThuStatus("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1") +
+		mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1", "") +
+		mucAuthOff("auth-off-login-b", golden.PathAuthLogin, "10.121.0.2", "") +
+		mucAuthOff("auth-off-register-c", golden.PathAuthRegister, "10.121.0.3", "") +
+		mucAuthOff("auth-off-logout-d", golden.PathAuthLogout, "10.121.0.4", "") +
+		mucAuthOff("auth-off-prod-login-e", golden.PathAuthLogin, "10.121.0.5", "") +
+		mucAuthOff("auth-off-prod-register-f", golden.PathAuthRegister, "10.121.0.6", "")
+	for _, cm := range []string{"auth-", "auth-off-", "auth-off-prod-", "auth", "a", "auth-off-l"} {
+		t.Run("CHI_MUC="+cm+" → exit 2, không gọi mạng hay probe", func(t *testing.T) {
+			t.Parallel()
+			m := taoMoiTruongAuthOff(t)
+			out, code, dir := m.chay(t, yaml, "CHUP_TOAN_BO=", "CHI_MUC="+cm)
+			if code != 2 || !strings.Contains(out, "CHI_MUC='"+cm+"'") {
+				t.Fatalf("exit=%d, muốn 2 và nêu CHI_MUC='%s':\n%s", code, cm, out)
+			}
+			if got := m.n.cacSuKien(); len(got) != 0 {
+				t.Errorf("NestJS giả nhận %q", got)
+			}
+			if l := m.nhatKyStub(t); len(l) != 0 {
+				t.Errorf("probe bị gọi: %q", l)
+			}
+			khongCoGolden(t, dir, "auth-login-a", "auth-off-login-a", "auth-off-login-b")
+		})
+	}
+	for cm, muon := range map[string][]string{
+		"auth-off-login-":         {"auth-off-login-a", "auth-off-login-b"},
+		"auth-off-prod-register-": {"auth-off-prod-register-f"},
+		"auth-login-":             {"auth-login-a"},
+	} {
+		t.Run("CHI_MUC="+cm+" (một nhóm) → chụp", func(t *testing.T) {
+			t.Parallel()
+			m := taoMoiTruongAuthOff(t)
+			m.n.traLoi = traStatusThu
+			out, code, dir := m.chay(t, yaml, "CHUP_TOAN_BO=", "CHI_MUC="+cm)
+			if code != 0 {
+				t.Fatalf("exit=%d:\n%s", code, out)
+			}
+			for _, id := range muon {
+				docGoldenTam(t, dir, id)
+			}
+		})
+	}
 }

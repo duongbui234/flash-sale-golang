@@ -26,9 +26,12 @@
   },
   "request": {
     "body": "{\"password\":\"Fakepass456!\"}",
+    "headers": {
+      "X-Forwarded-For": "10.120.5.73"
+    },
     "id": "validation-missing-required",
     "method": "POST",
-    "note": "Thiếu hẳn field \"email\" (LoginDto = OmitType(RegisterDto, ['name'])). Mật khẩu trong body là chuỗi GIẢ cùng dạng (qua @MinLength(8) và @Matches của RegisterDto.password), không phải mật khẩu seed (spec SP2 A31); response không phụ thuộc giá trị đó. Kiểm nhánh \"required\" của describe() (internal/platform/httpx/decode.go) — reconstruction hiện tại đoán \"<field> should not be empty\", nhưng RegisterDto.email dùng @IsNotEmpty({ message: 'Email không được để trống' }) tuỳ biến, nên message thật KHÔNG phải dạng đoán đó.\n",
+    "note": "Thiếu hẳn field \"email\" (LoginDto = OmitType(RegisterDto, ['name'])). Mật khẩu trong body là chuỗi GIẢ cùng dạng (qua @MinLength(8) và @Matches của RegisterDto.password), không phải mật khẩu seed (spec SP2 A31); response không phụ thuộc giá trị đó. Kiểm nhánh \"required\" của describe() (internal/platform/httpx/decode.go) — reconstruction hiện tại đoán \"<field> should not be empty\", nhưng RegisterDto.email dùng @IsNotEmpty({ message: 'Email không được để trống' }) tuỳ biến, nên message thật KHÔNG phải dạng đoán đó. SP2 lát 2b (hợp đồng 2b §2 Task 9): golden sống auth theo luật path /api/v1/auth/*, chụp lại với X-Forwarded-For riêng, cùng thân.\n",
     "path": "/api/v1/auth/login"
   },
   "status": 400,

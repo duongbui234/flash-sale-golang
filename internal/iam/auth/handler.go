@@ -10,11 +10,12 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 )
 
 // Cookie refreshToken của setRefreshTokenCookie (auth.controller.ts:35-43) và
 // clearCookie ở logout (:108-113): HttpOnly, SameSite Lax, Path chỉ route
-// refresh, hạn 7 ngày.
+// refresh, hạn 7 ngày. refresh, login và register đặt nó qua ghiPhat.
 const (
 	tenCookieRefresh   = "refreshToken"
 	pathCookieRefresh  = "/api/v1/auth/refresh"
@@ -26,10 +27,11 @@ const (
 // req.user.id của undefined ⇒ TypeError ⇒ 500.
 var errKhongCoUser = errors.New("auth: logout không có user trong context")
 
-// handler chỉ làm HTTP (spec SP2 §11.3): đọc cookie, gọi service, ghi cookie
-// và envelope. Lỗi đi qua httpx.Fail: loiAuth ⇒ 401 với chuỗi đã chụp, lỗi
-// khác ⇒ 500 "Internal server error". Response lỗi không có Set-Cookie (KS2
-// CS-C1): cookie chỉ ghi sau khi service xong.
+// handler chỉ làm HTTP (spec SP2 §11.3, §12.4): đọc cookie hay thân (jsbody,
+// schema thân của dto.go), gọi service, ghi cookie và envelope. Lỗi đi qua
+// httpx.Fail: loiAuth ⇒ 401 với chuỗi đã chụp, lỗi 400 của schema thân ⇒ 400,
+// lỗi khác ⇒ 500 "Internal server error". Response lỗi không có Set-Cookie
+// (KS2 CS-C1): cookie chỉ ghi sau khi service xong.
 type handler struct {
 	svc       *service
 	now       func() time.Time
@@ -60,6 +62,65 @@ func (h *handler) refresh(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
+	h.ghiPhat(w, kq, msgLamMoi)
+}
+
+// login = AuthController.login (auth.controller.ts:60-74; spec SP2 §12.2
+// bước 3–11): thân của jsbody.From (dựng lười, SAU chuỗi guard) qua
+// schemaDangNhap — lỗi ⇒ httpx.Fail: 400 với msg[0] của ValidationPipe (có thể
+// WTF-8, envelope như JSON.stringify), ErrEmailURI hay ErrThanQuaSau ⇒ 500 —
+// trước mọi lệnh Redis của service. audit.NguonTu đọc TRƯỚC khi service chạy
+// dưới context.WithoutCancel (A37). email, password lấy bằng ChuoiUTF8: đã qua
+// IsEmail và Matches nên không có surrogate lẻ (password chỉ ASCII). 201 qua
+// ghiPhat với "Đăng nhập thành công". Response lỗi không có Set-Cookie.
+func (h *handler) login(w http.ResponseWriter, r *http.Request) {
+	than, err := schemaDangNhap.Validate(jsbody.From(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	ng := audit.NguonTu(r)
+	kq, err := h.svc.DangNhap(context.WithoutCancel(r.Context()), than.Lay("email").ChuoiUTF8(),
+		than.Lay("password").ChuoiUTF8(), ng)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	h.ghiPhat(w, kq, msgDangNhap)
+}
+
+// register = AuthController.register (auth.controller.ts:45-58; spec SP2
+// §12.3 bước 2–13): thân của jsbody.From qua schemaDangKy (thứ tự field email
+// → password → name) — lỗi ⇒ httpx.Fail: 400 với msg[0] của ValidationPipe,
+// ErrEmailURI hay ErrThanQuaSau ⇒ 500 — trước mọi câu SQL. audit.NguonTu đọc
+// TRƯỚC khi service chạy dưới context.WithoutCancel (A37: client ngắt không
+// cắt ngang transaction, vẫn COMMIT). email, password, name lấy bằng
+// ChuoiUTF8: email, password đã qua IsEmail và Matches nên không có surrogate
+// lẻ; name có thể có, ghi DB thành U+FFFD như pg của Nest. 409 "Email đã tồn
+// tại" là loiXungDot. 201 qua ghiPhat với "Đăng ký thành công" (tự đăng nhập).
+// Response lỗi không có Set-Cookie.
+func (h *handler) register(w http.ResponseWriter, r *http.Request) {
+	than, err := schemaDangKy.Validate(jsbody.From(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	ng := audit.NguonTu(r)
+	kq, err := h.svc.DangKy(context.WithoutCancel(r.Context()), than.Lay("email").ChuoiUTF8(),
+		than.Lay("password").ChuoiUTF8(), than.Lay("name").ChuoiUTF8(), ng)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	h.ghiPhat(w, kq, msgDangKy)
+}
+
+// ghiPhat là phần 201 chung của refresh, login và register: Set-Cookie
+// refreshToken (httpx.DatCookie, Expires từ MỘT lần đọc đồng hồ) rồi
+// XSRF-TOKEN mới (authn.PhatCSRF, một lần đọc nữa) — đúng thứ tự
+// setRefreshTokenCookie rồi csrf.issueToken của controller, sau mọi lần đọc
+// của service — rồi {"success":true,"data":{"accessToken","permissions"},"msg":msg}.
+func (h *handler) ghiPhat(w http.ResponseWriter, kq ketQuaPhat, msg string) {
 	httpx.DatCookie(w, tenCookieRefresh, kq.Refresh, httpx.TuyChonCookie{
 		MaxAgeMs: hanCookieRefreshMs,
 		Path:     pathCookieRefresh,
@@ -68,7 +129,7 @@ func (h *handler) refresh(w http.ResponseWriter, r *http.Request) {
 		SameSite: "Lax",
 	}, h.now())
 	authn.PhatCSRF(w, h.secure, h.now(), h.sinhHex32)
-	httpx.WriteCreated(w, duLieuPhat{AccessToken: kq.Access, Permissions: kq.Permissions}, msgLamMoi)
+	httpx.WriteCreated(w, duLieuPhat{AccessToken: kq.Access, Permissions: kq.Permissions}, msg)
 }
 
 // logout = AuthController.logout (auth.controller.ts:101-117; spec SP2 §5.5):
