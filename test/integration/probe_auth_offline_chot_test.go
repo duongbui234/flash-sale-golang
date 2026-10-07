@@ -6,6 +6,10 @@ package integration
 //   - PROBE_DATABASE_URL không phải database schema_selftest_<12 hex>;
 //   - REDIS_DB=15 (trùng DB thử, FLUSHDB sẽ xoá state dev);
 //   - NODE_ENV lệch tiền tố id golden (auth-off-prod-* ⇔ production).
+// Lát 2b, Task 2 thêm (cùng luật exit 2 trước I/O): cha --do-sau chạy dưới khoá
+// DB 15 (PROBE_KHOA_DB15=da-giu — tiến trình con sẽ chờ khoá mãi); chế độ mới
+// (--do-sau-mot, --dua-dangky, --han-tx) với NODE_ENV=production; đối số sai
+// của --do-sau-mot, --han-tx.
 // "Không I/O" được chứng minh bằng địa chỉ chết: Redis ở 127.0.0.1:9 và
 // database ở 127.0.0.1:9 — chạm vào thì probe chết ECONNREFUSED với exit 1,
 // không phải exit 2 kèm thông điệp của chốt. Test không dùng testdb/testredis
@@ -57,6 +61,13 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 		{"redis_db_15", envChotProbe("REDIS_DB=15"), []string{"--kiem"}, "REDIS_DB = 15"},
 		{"node_env_dev_voi_muc_prod", envChotProbe("NODE_ENV=development"), []string{"--chup", mucFile("auth-off-prod-x")}, "chỉ mục auth-off-prod-* chạy với NODE_ENV=production"},
 		{"node_env_prod_voi_muc_dev", envChotProbe("NODE_ENV=production"), []string{"--chup", mucFile("auth-off-dev-x")}, "chỉ mục auth-off-prod-* chạy với NODE_ENV=production"},
+		{"do_sau_cha_duoi_khoa", envChotProbe(), []string{"--do-sau"}, "--do-sau không chạy dưới khoá DB 15"},
+		{"node_env_prod_do_sau_mot", envChotProbe("NODE_ENV=production"), []string{"--do-sau-mot", "login", "mang", "10", "1"}, "chạy với NODE_ENV khác production"},
+		{"node_env_prod_dua_dangky", envChotProbe("NODE_ENV=production"), []string{"--dua-dangky"}, "chạy với NODE_ENV khác production"},
+		{"node_env_prod_han_tx", envChotProbe("NODE_ENV=production"), []string{"--han-tx"}, "chạy với NODE_ENV khác production"},
+		{"do_sau_mot_hinh_la", envChotProbe(), []string{"--do-sau-mot", "login", "tron", "10", "1"}, "dùng: p-auth-offline.mjs"},
+		{"do_sau_mot_qua_sau", envChotProbe(), []string{"--do-sau-mot", "register", "mang", "50001", "1"}, "dùng: p-auth-offline.mjs"},
+		{"han_tx_ca_la", envChotProbe(), []string{"--han-tx", "--ca", "khong-co"}, "dùng: p-auth-offline.mjs"},
 	}
 	for _, c := range cases {
 		t.Run(c.ten, func(t *testing.T) {

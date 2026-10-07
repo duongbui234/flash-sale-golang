@@ -1,0 +1,452 @@
+{"_dau":{"node":"v24.15.0","script":"scripts/probe/p-auth-offline.mjs","ghiChu":"Sinh từ Node — KHÔNG sửa tay"}}
+{"loai":"diem","route":"login","hinh":"mang","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1375,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1375,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1375,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":937,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":937,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":937,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1156,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1156,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1156,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1266,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1266,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1266,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1321,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1321,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1321,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1294,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1294,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1294,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1280,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1280,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1280,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1273,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1273,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1273,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1270,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1270,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1270,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1272,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1272,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1272,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1271,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1271,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1271,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"nguong","route":"login","hinh":"mang","nguong":1272}
+{"loai":"diem","route":"login","hinh":"object","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1375,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1375,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1375,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1813,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1813,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1813,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2032,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2032,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2032,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2141,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2141,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2141,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2196,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2196,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2196,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2169,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2169,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2169,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2183,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2183,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2183,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2190,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2190,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2190,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2187,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2187,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2187,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2189,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2189,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2189,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2188,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2188,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":2188,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"nguong","route":"login","hinh":"object","nguong":2189}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1375,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1375,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1375,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":937,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":937,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":937,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1156,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1156,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1156,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1266,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1266,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1266,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1321,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1321,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1321,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1294,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1294,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1294,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1280,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1280,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1280,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1273,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1273,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1273,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1270,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1270,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1270,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1272,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1272,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1272,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1271,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1271,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1271,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"nguong","route":"login","hinh":"mang-trong-email","nguong":1272}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1375,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1375,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1375,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1813,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1813,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1813,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2032,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2032,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2032,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2141,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2141,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2141,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2196,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2196,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2196,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2169,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2169,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2169,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2183,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2183,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2183,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2190,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2190,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2190,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2187,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2187,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2187,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2189,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2189,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2189,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2188,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2188,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":2188,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"nguong","route":"login","hinh":"object-trong-key-la","nguong":2189}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1375,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1375,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1375,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1813,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1813,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1813,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1594,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1594,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1594,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1485,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1485,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1485,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1540,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1540,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1540,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1567,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1567,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1567,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1554,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1554,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1554,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1561,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1561,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1561,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1564,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1564,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1564,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1566,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1566,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1566,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"nguong","route":"login","hinh":"xen-ke","nguong":1567}
+{"loai":"diem","route":"register","hinh":"mang","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1375,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1375,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1375,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":937,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":937,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":937,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1156,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1156,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1156,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1266,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1266,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1266,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1321,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1321,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1321,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1294,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1294,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1294,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1280,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1280,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1280,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1273,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1273,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1273,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1270,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1270,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1270,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1272,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1272,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1272,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1271,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1271,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1271,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"nguong","route":"register","hinh":"mang","nguong":1272}
+{"loai":"diem","route":"register","hinh":"object","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1375,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1375,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1375,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1813,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1813,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1813,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2032,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2032,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2032,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2141,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2141,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2141,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2196,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2196,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2196,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2169,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2169,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2169,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2183,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2183,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2183,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2190,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2190,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2190,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2187,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2187,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2187,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2189,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2189,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2189,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2188,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2188,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":2188,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"nguong","route":"register","hinh":"object","nguong":2189}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1375,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1375,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1375,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":937,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":937,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":937,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1156,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1156,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1156,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1266,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1266,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1266,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1321,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1321,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1321,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1294,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1294,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1294,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1280,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1280,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1280,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1273,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1273,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1273,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1270,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1270,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1270,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1272,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1272,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1272,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1271,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1271,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1271,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"nguong","route":"register","hinh":"mang-trong-email","nguong":1272}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1375,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1375,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1375,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1813,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1813,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1813,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2032,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2032,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2032,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2141,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2141,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2141,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2196,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2196,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2196,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2169,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2169,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2169,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2183,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2183,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2183,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2190,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2190,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2190,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2187,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2187,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2187,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2189,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2189,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2189,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2188,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2188,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":2188,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"nguong","route":"register","hinh":"object-trong-key-la","nguong":2189}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":2250,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":2250,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":2250,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1375,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1375,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1375,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1813,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1813,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1813,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1594,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1594,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1594,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1485,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1485,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1485,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1540,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1540,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1540,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1567,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1567,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1567,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1554,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1554,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1554,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1561,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1561,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1561,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1564,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1564,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1564,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1566,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1566,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1566,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"nguong","route":"register","hinh":"xen-ke","nguong":1567}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1271,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1271,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1271,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1271,"lan":4,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":1271,"lan":5,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1271,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1271,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1271,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1271,"lan":4,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"object","doSau":1271,"lan":5,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1271,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1271,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1271,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1271,"lan":4,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":1271,"lan":5,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1271,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1271,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1271,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1271,"lan":4,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":1271,"lan":5,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1271,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1271,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1271,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1271,"lan":4,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":1271,"lan":5,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1271,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1271,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1271,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1271,"lan":4,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":1271,"lan":5,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1271,"lan":1,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1271,"lan":2,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1271,"lan":3,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1271,"lan":4,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"object","doSau":1271,"lan":5,"status":400,"msg":"property a should not exist"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1271,"lan":1,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1271,"lan":2,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1271,"lan":3,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1271,"lan":4,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":1271,"lan":5,"status":400,"msg":"Email không hợp lệ"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1271,"lan":1,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1271,"lan":2,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1271,"lan":3,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1271,"lan":4,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":1271,"lan":5,"status":400,"msg":"property x should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1271,"lan":1,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1271,"lan":2,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1271,"lan":3,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1271,"lan":4,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":1271,"lan":5,"status":400,"msg":"property 0 should not exist"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang-trong-email","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"object-trong-key-la","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"xen-ke","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang-trong-email","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"object-trong-key-la","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":4000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":4000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"xen-ke","doSau":4000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":50000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":50000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"login","hinh":"mang","doSau":50000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":50000,"lan":1,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":50000,"lan":2,"status":500,"msg":"Internal server error"}
+{"loai":"diem","route":"register","hinh":"mang","doSau":50000,"lan":3,"status":500,"msg":"Internal server error"}
+{"loai":"tomTat","T":1272,"kiemT1":{"lan":5,"tatCa400":true},"kiem4000":true,"kiem50000":true}
