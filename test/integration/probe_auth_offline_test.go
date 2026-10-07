@@ -18,18 +18,26 @@ package integration
 //     đợi, xoá, trả vết; hàng đợi dùng thiếu hay thừa thì báo;
 //   - --dua (Task 12) TÁI TẠO oracle race NB-031 đã commit
 //     (internal/iam/auth/testdata/dua-nb031.jsonl): kết quả hai luồng, vết lệnh
-//     Redis, audit, Verifier sau đua trùng; redisTruoc/redisSau SoDump ±3 s.
+//     Redis, audit, Verifier sau đua trùng; redisTruoc/redisSau SoDump ±3 s;
+//   - lát 2b, Task 2 (spec SP2 §12.3, §12.5.4, §12.8 mục 1): --dua-dangky và
+//     --han-tx TÁI TẠO oracle đua P2002 (dua-dangky.jsonl) và thời hạn
+//     transaction (han-tx-node.jsonl) của internal/iam/auth/testdata, và oracle
+//     phải mang đúng hành vi đã đo ở addendum; --do-sau-mot ở biên T của
+//     internal/platform/jsquery/testdata/do-sau-node.jsonl (T−1 ⇒ 400 như Nest
+//     lạnh, 4000 ⇒ 500). Không tái tạo cả --do-sau (≈ 450 tiến trình).
 
 import (
 	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -386,5 +394,303 @@ func TestProbeAuthOffline_PhucVu(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("dong-ho với ms không phải số = %d, muốn 400", resp.StatusCode)
+	}
+}
+
+// ── Lát 2b, Task 2: oracle --dua-dangky, --han-tx, --do-sau ──────────────────
+
+// Oracle của lát 2b Task 2 (cmd.Dir của test là test/integration).
+const (
+	fileOracleDuaDangKy = "../../internal/iam/auth/testdata/dua-dangky.jsonl"
+	fileOracleHanTx     = "../../internal/iam/auth/testdata/han-tx-node.jsonl"
+	fileDoSauNode       = "../../internal/platform/jsquery/testdata/do-sau-node.jsonl"
+)
+
+// dauOracleAuthOff: dòng đầu mà p-auth-offline.mjs in cho mọi oracle (hợp đồng
+// 2b "Cách viết phần plan"), đúng từng byte.
+const dauOracleAuthOff = `{"_dau":{"node":"v24.15.0","script":"scripts/probe/p-auth-offline.mjs","ghiChu":"Sinh từ Node — KHÔNG sửa tay"}}`
+
+// dongOracle tách văn bản jsonl: dòng đầu phải đúng dauOracleAuthOff; trả các
+// dòng sau đã parse (strict: mỗi dòng một object JSON).
+func dongOracle(t *testing.T, nguon, vanBan string) []map[string]any {
+	t.Helper()
+	dong := strings.Split(strings.TrimRight(vanBan, "\n"), "\n")
+	if len(dong) < 2 || dong[0] != dauOracleAuthOff {
+		t.Fatalf("%s: dòng đầu phải là %s (có %d dòng)", nguon, dauOracleAuthOff, len(dong))
+	}
+	var ra []map[string]any
+	for i, d := range dong[1:] {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(d), &m); err != nil {
+			t.Fatalf("%s dòng %d: %v", nguon, i+2, err)
+		}
+		ra = append(ra, m)
+	}
+	return ra
+}
+
+func docOracle(t *testing.T, file string) []map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dongOracle(t, file, string(raw))
+}
+
+// soTruong so mọi trường của hai dòng (hợp các key) trừ boQua; trả mô tả lệch.
+func soTruong(moi, oracle map[string]any, boQua ...string) []string {
+	var lech []string
+	keys := map[string]bool{}
+	for k := range moi {
+		keys[k] = true
+	}
+	for k := range oracle {
+		keys[k] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if slices.Contains(boQua, k) || reflect.DeepEqual(moi[k], oracle[k]) {
+			continue
+		}
+		a, _ := json.Marshal(moi[k])
+		b, _ := json.Marshal(oracle[k])
+		lech = append(lech, fmt.Sprintf("%s:\n    chạy lại: %.600s\n    oracle:   %.600s", k, a, b))
+	}
+	return lech
+}
+
+// soDumpTruong so trường dump Redis (mảng KhoaRedis) bằng SoDump ±3 s.
+func soDumpTruong(moi, oracle any, ten string) []string {
+	var a, b []authdiff.KhoaRedis
+	ra, _ := json.Marshal(moi)
+	rb, _ := json.Marshal(oracle)
+	if json.Unmarshal(ra, &a) != nil || json.Unmarshal(rb, &b) != nil {
+		return []string{ten + ": không đọc được"}
+	}
+	var lech []string
+	for _, l := range authdiff.SoDump(b, a, 3*time.Second) {
+		lech = append(lech, ten+": "+l)
+	}
+	return lech
+}
+
+func jsonGon(v any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+// kiemDuaDangKyNhuAddendum: dòng oracle --dua-dangky phải mang đúng hành vi
+// NB-044 (spec SP2 §12.5.4): lịch tất định A BEGIN, A SELECT; B BEGIN, B
+// SELECT; A INSERT, COMMIT; B INSERT 23505, ROLLBACK; A 201, B 500; bên thua
+// đã băm nhưng không gửi lệnh Redis nào; một dòng iam.users, một audit
+// user.registered; id user và hash refresh token đã thay bằng dấu.
+func kiemDuaDangKyNhuAddendum(d map[string]any) []string {
+	var lech []string
+	muon := func(ten string, co, muon any) {
+		if jsonGon(co) != jsonGon(muon) {
+			lech = append(lech, fmt.Sprintf("%s = %s, muốn %s", ten, jsonGon(co), jsonGon(muon)))
+		}
+	}
+	muon("ketQua", d["ketQua"], map[string]any{
+		"A": map[string]any{"status": 201, "msg": "Đăng ký thành công"},
+		"B": map[string]any{"status": 500, "msg": "Internal server error"},
+	})
+	var sql []map[string]string
+	for _, c := range [][3]string{{"A", "BEGIN", ""}, {"A", "userTheoEmail", ""}, {"B", "BEGIN", ""}, {"B", "userTheoEmail", ""},
+		{"A", "taoUser", ""}, {"A", "COMMIT", ""}, {"B", "taoUser", "23505"}, {"B", "ROLLBACK", ""}} {
+		sql = append(sql, map[string]string{"luong": c[0], "cau": c[1], "loi": c[2]})
+	}
+	muon("sql", d["sql"], sql)
+	muon("bcrypt", d["bcrypt"], map[string]int{"A": 1, "B": 1})
+	muon("soUser", d["soUser"], 1)
+	muon("auditRegistered", d["auditRegistered"], 1)
+	vet, _ := d["vet"].([]any)
+	coA := 0
+	for _, v := range vet {
+		if m, _ := v.(map[string]any); m["luong"] != "A" {
+			lech = append(lech, "vet có lệnh không phải của A: "+jsonGon(v))
+		} else {
+			coA++
+		}
+	}
+	if coA == 0 {
+		lech = append(lech, "vet không có lệnh nào của A")
+	}
+	vetJSON := jsonGon(d["vet"])
+	for _, dau := range []string{"«uidA»", "«hashRefreshA»"} {
+		if !strings.Contains(vetJSON, dau) {
+			lech = append(lech, "vet thiếu dấu "+dau)
+		}
+	}
+	return lech
+}
+
+// TestProbeAuthOffline_DuaDangKyTaiTaoOracle: --dua-dangky chạy lại trên
+// database test do Go dựng phải ra đúng dòng oracle đã commit — mọi trường so
+// trùng, riêng redisSau so bằng SoDump ±3 s (TTL đếm theo đồng hồ thật, hậu
+// tố Math.random của member rate_limit) — và oracle phải mang đúng hành vi
+// NB-044. Lệch ⇒ dist Nest đổi hành vi hay probe đổi: sinh lại oracle (lệnh ở
+// plan 2b Task 2) rồi chạy TestDangKy_DuaP2002_KhopOracle (internal/iam/auth).
+func TestProbeAuthOffline_DuaDangKyTaiTaoOracle(t *testing.T) {
+	canNestDistAuth(t)
+	oracle := docOracle(t, fileOracleDuaDangKy)
+	if len(oracle) != 1 {
+		t.Fatalf("%s: cần đúng 1 dòng sau _dau, có %d", fileOracleDuaDangKy, len(oracle))
+	}
+	if lech := kiemDuaDangKyNhuAddendum(oracle[0]); len(lech) > 0 {
+		t.Errorf("oracle %s không mang hành vi NB-044:\n  %s", fileOracleDuaDangKy, strings.Join(lech, "\n  "))
+	}
+	out, loi, code := chayNode(t, envProbeAuthOff(t, "development"), probeAuthOff, "--dua-dangky")
+	if code != 0 {
+		t.Fatalf("--dua-dangky exit %d: %s", code, loi)
+	}
+	moi := dongOracle(t, "stdout --dua-dangky", out)
+	if len(moi) != 1 {
+		t.Fatalf("--dua-dangky in %d dòng sau _dau, muốn 1", len(moi))
+	}
+	lech := soTruong(moi[0], oracle[0], "redisSau")
+	lech = append(lech, soDumpTruong(moi[0]["redisSau"], oracle[0]["redisSau"], "redisSau")...)
+	if len(lech) > 0 {
+		t.Errorf("--dua-dangky không tái tạo oracle:\n  %s", strings.Join(lech, "\n  "))
+	}
+}
+
+// muonHanTx: hành vi của năm ca đã đo ở addendum (spec SP2 §12.3 bảng "Thời
+// hạn transaction"; hợp đồng 2b §2 Task 2): câu lỗi, mã Prisma, ROLLBACK gửi ở
+// hạn hay không, số lệnh Redis của request, dòng iam.users của email, audit
+// user.registered (Nest ghi trước COMMIT, trên kết nối khác), kết nối "idle in
+// transaction" còn lại sau ca (NB-056: chỉ pool-can).
+var muonHanTx = []struct {
+	ca                                      string
+	cauLoi, ma                              string
+	rollbackOHan                            bool
+	soLenhRedis, soUser, soAudit, idleSauTx int
+}{
+	{"het-han-luc-bam", "taoUser", "P2028", true, 0, 0, 0, 0},
+	{"het-han-sau-insert", "commit", "P2028", true, 9, 0, 1, 0},
+	{"insert-cho-khoa-rollback", "commit", "P2028", true, 9, 0, 1, 0},
+	{"insert-cho-khoa-commit", "taoUser", "P2002", true, 0, 1, 0, 0},
+	{"pool-can", "batDau", "P2028", false, 0, 0, 0, 1},
+}
+
+func kiemHanTxNhuAddendum(ds []map[string]any) []string {
+	if len(ds) != len(muonHanTx) {
+		return []string{fmt.Sprintf("%d ca, muốn %d", len(ds), len(muonHanTx))}
+	}
+	var lech []string
+	for i, m := range muonHanTx {
+		d := ds[i]
+		vet, _ := d["vetRedis"].([]any)
+		co := map[string]any{"ca": d["ca"], "cauLoi": d["cauLoi"], "ma": d["ma"], "rollbackOHan": d["rollbackOHan"],
+			"status": d["status"], "msg": d["msg"], "setCookie": d["setCookie"], "soLenhRedis": len(vet), "soUser": d["soUser"],
+			"soAuditRegistered": d["soAuditRegistered"], "idleInTransactionSau": d["idleInTransactionSau"],
+			"hanTx": d["hanTx"]}
+		muon := map[string]any{"ca": m.ca, "cauLoi": m.cauLoi, "ma": m.ma, "rollbackOHan": m.rollbackOHan,
+			"status": 500, "msg": "Internal server error", "setCookie": 0, "soLenhRedis": m.soLenhRedis, "soUser": m.soUser,
+			"soAuditRegistered": m.soAudit, "idleInTransactionSau": m.idleSauTx,
+			"hanTx": map[string]int{"cho": 2000, "tong": 5000}}
+		if jsonGon(co) != jsonGon(muon) {
+			lech = append(lech, fmt.Sprintf("ca %d:\n    có   %s\n    muốn %s", i+1, jsonGon(co), jsonGon(muon)))
+		}
+	}
+	return lech
+}
+
+// TestProbeAuthOffline_HanTxTaiTaoOracle: --han-tx chạy lại năm ca trên
+// database test do Go dựng (Prisma production: timeout 5 s, maxWait 2 s; thời
+// gian thật, ≈ 40 s) phải ra đúng từng dòng oracle đã commit — mọi trường so
+// trùng (oracle không có mốc ms, id audit hay dump Redis) — và oracle phải
+// mang đúng hành vi của addendum (muonHanTx). Lệch ⇒ sinh lại oracle rồi chạy
+// TestDangKy_HanTx_KhopOracle (internal/iam/auth).
+func TestProbeAuthOffline_HanTxTaiTaoOracle(t *testing.T) {
+	canNestDistAuth(t)
+	oracle := docOracle(t, fileOracleHanTx)
+	if lech := kiemHanTxNhuAddendum(oracle); len(lech) > 0 {
+		t.Fatalf("oracle %s không mang hành vi đã đo ở addendum:\n  %s", fileOracleHanTx, strings.Join(lech, "\n  "))
+	}
+	out, loi, code := chayNode(t, envProbeAuthOff(t, "development"), probeAuthOff, "--han-tx")
+	if code != 0 {
+		t.Fatalf("--han-tx exit %d: %s", code, loi)
+	}
+	moi := dongOracle(t, "stdout --han-tx", out)
+	if len(moi) != len(oracle) {
+		t.Fatalf("--han-tx in %d ca, oracle có %d", len(moi), len(oracle))
+	}
+	for i := range oracle {
+		if lech := soTruong(moi[i], oracle[i]); len(lech) > 0 {
+			t.Errorf("--han-tx ca %v không tái tạo oracle:\n  %s", oracle[i]["ca"], strings.Join(lech, "\n  "))
+		}
+	}
+}
+
+// docDoSau đọc do-sau-node.jsonl: T của dòng tomTat (duy nhất, mọi kiểm đạt)
+// và msg của các điểm (login, mang, T−1) — mọi điểm đó phải 400 cùng msg.
+func docDoSau(t *testing.T) (int, string) {
+	t.Helper()
+	T, nguongMin, soNguong := -1, 1<<30, 0
+	var msgT1 []string
+	ds := docOracle(t, fileDoSauNode)
+	for _, d := range ds {
+		switch d["loai"] {
+		case "tomTat":
+			if T >= 0 {
+				t.Fatal("do-sau-node.jsonl có hơn một dòng tomTat")
+			}
+			if jsonGon(d["kiemT1"]) != `{"lan":5,"tatCa400":true}` || d["kiem4000"] != true || d["kiem50000"] != true {
+				t.Fatalf("tomTat có kiểm không đạt: %s", jsonGon(d))
+			}
+			T = int(d["T"].(float64))
+		case "nguong":
+			soNguong++
+			nguongMin = min(nguongMin, int(d["nguong"].(float64)))
+		}
+	}
+	if T < 0 || soNguong != 10 || T > nguongMin {
+		t.Fatalf("do-sau-node.jsonl: T %d, %d dòng nguong (muốn 10: 2 route × 5 hình), ngưỡng nhỏ nhất %d", T, soNguong, nguongMin)
+	}
+	for _, d := range ds {
+		if d["loai"] == "diem" && d["route"] == "login" && d["hinh"] == "mang" && int(d["doSau"].(float64)) == T-1 {
+			if d["status"] != float64(400) {
+				t.Fatalf("điểm login mang %d trong oracle ra %v, muốn 400", T-1, d["status"])
+			}
+			msg, _ := d["msg"].(string)
+			msgT1 = append(msgT1, msg)
+		}
+	}
+	if len(msgT1) < 5 || slices.ContainsFunc(msgT1, func(m string) bool { return m != msgT1[0] }) {
+		t.Fatalf("điểm login mang %d trong oracle: %q, muốn ≥ 5 điểm cùng msg", T-1, msgT1)
+	}
+	return T, msgT1[0]
+}
+
+// TestProbeAuthOffline_DoSauMot_BienT: một tiến trình lạnh --do-sau-mot ở biên
+// T đọc từ dòng tomTat của do-sau-node.jsonl (ID-034, spec SP2 §12.8 mục 1):
+// login thân mảng T−1 tầng ⇒ 400 đúng msg của oracle; 4000 tầng ⇒ 500.
+func TestProbeAuthOffline_DoSauMot_BienT(t *testing.T) {
+	canNestDistAuth(t)
+	T, msgT1 := docDoSau(t)
+	env := envProbeAuthOff(t, "development")
+	for _, ca := range []struct {
+		doSau, status int
+		msg           string
+	}{
+		{T - 1, http.StatusBadRequest, msgT1},
+		{4000, http.StatusInternalServerError, "Internal server error"},
+	} {
+		out, loi, code := chayNode(t, env, probeAuthOff, "--do-sau-mot", "login", "mang", strconv.Itoa(ca.doSau), "1")
+		if code != 0 {
+			t.Fatalf("--do-sau-mot login mang %d exit %d: %s", ca.doSau, code, loi)
+		}
+		dong := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		var kq struct {
+			Status int    `json:"status"`
+			Msg    string `json:"msg"`
+		}
+		if err := json.Unmarshal([]byte(dong[len(dong)-1]), &kq); err != nil {
+			t.Fatalf("dòng JSON cuối hỏng: %v", err)
+		}
+		if kq.Status != ca.status || kq.Msg != ca.msg {
+			t.Errorf("--do-sau-mot login mang %d (T = %d) = %d %q, muốn %d %q", ca.doSau, T, kq.Status, kq.Msg, ca.status, ca.msg)
+		}
 	}
 }
