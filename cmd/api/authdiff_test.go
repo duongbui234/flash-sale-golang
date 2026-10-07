@@ -1,15 +1,18 @@
 // cmd/api/authdiff_test.go
 //
-// authdiff V3 của lát 2a (spec SP2 §10.4, §10.6 cổng QĐ7, §11.5 bảng
-// "authdiff"; A7, A44; hợp đồng 2a §2 "Task 12"): mọi biến thể của
-// authdiff.KichBan2a, soCapAuthdiff cặp mỗi biến thể.
+// authdiff V3 (spec SP2 §10.4, §10.6 cổng QĐ7, §11.5 bảng "authdiff",
+// §12.5.5; A7, A44; hợp đồng 2a §2 "Task 12", hợp đồng 2b §2 "Task 11"): mọi
+// biến thể của authdiff.KichBan2a (TestAuthdiff_2a — hồi quy), soCapAuthdiff
+// cặp mỗi biến thể.
 //   - N: app Nest offline `scripts/probe/p-auth-offline.mjs --phuc-vu
 //     --dieu-khien` (dist THẬT) trên database test N;
 //   - G: buildRouter THẬT trên database test G (đồng hồ, SinhSID, SinhHex32
-//     tiêm theo bước), cộng một app Nest offline thứ hai trên database G cho
-//     login — route chưa cắt ở lát 2a (A44);
+//     tiêm theo bước) cho MỌI route — kể cả bước login của kịch bản 2a: từ lát
+//     2b login có ở Go và RouteChuaCat rỗng (BenGo.RouteNest nil, không app
+//     Nest thứ hai); password seed của G là bcrypt do Go sinh (BenGo.Xoa),
+//     cfg.BcryptRounds = PROBE_BCRYPT_ROUNDS của N (authdiff.CostMatKhauSeed);
 //   - chung: Redis DB 15 (khoá file giữ cả lượt; FLUSHDB đầu mỗi lượt của mỗi
-//     cặp), secret CI, mật khẩu ngẫu nhiên của lượt cho cả hai app (không in).
+//     cặp), secret CI, mật khẩu ngẫu nhiên của lượt cho cả hai bên (không in).
 //
 // In bảng BaoCao.Markdown() (dán vào PR cắt) và đỏ khi BaoCao.Dat(100, 5) lỗi.
 // Bật bằng RUN_AUTHDIFF=1; tắt thì Skip báo to. CI không bật (cần Node và dist
@@ -38,11 +41,15 @@ import (
 	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
-// soCapAuthdiff: cặp mỗi biến thể. 16 biến thể logout × 7 = 112 ≥ 100 cặp
-// (spec §10.6); 19 × 7 = 133 của refresh.
+// soCapAuthdiff: cặp mỗi biến thể (spec §12.5.5: 7). 16 biến thể logout × 7 =
+// 112 ≥ 100 cặp (spec §10.6); 19 × 7 = 133 của refresh.
 const soCapAuthdiff = 7
 
-func TestAuthdiff_2a(t *testing.T) {
+func TestAuthdiff_2a(t *testing.T) { chayAuthdiff(t, authdiff.KichBan2a()) }
+
+// chayAuthdiff chạy soCapAuthdiff cặp mỗi biến thể của ds giữa app Nest offline
+// (N) và router Go (G, mọi route), in bảng và đòi Dat(100, 5).
+func chayAuthdiff(t *testing.T, ds []authdiff.KichBan) {
 	if os.Getenv("RUN_AUTHDIFF") != "1" {
 		t.Skip("KHÔNG CHẠY — authdiff V3 (spec SP2 §10.4) chỉ chạy khi RUN_AUTHDIFF=1: cần Node v24.15.0 + dist " +
 			"NestJS, Redis DB 15, Postgres. Cổng QĐ7 của PR cắt route auth cần bảng của lượt chạy này.")
@@ -57,15 +64,17 @@ func TestAuthdiff_2a(t *testing.T) {
 	}
 	rdbDump := testredis.DB15(t) // giữ khoá DB 15 cho cả lượt; app Node chạy với PROBE_KHOA_DB15=da-giu
 	rdbGo := testredis.DB15(t)
+	// Lua TokenBucket nạp sẵn như onModuleInit của Nest: vết login của G có
+	// đúng MỘT EVALSHA (cache script chung cả server, FLUSHDB không xoá).
+	napLuaTB(t, rdbGo)
 	vet := testredis.GhiVet(rdbGo)
 	dbN, poolN := moDatabaseAuthdiff(t)
-	dbG, poolG := moDatabaseAuthdiff(t)
+	_, poolG := moDatabaseAuthdiff(t)
 	matKhau, err := authdiff.MatKhauNgauNhien()
 	if err != nil {
 		t.Fatal(err)
 	}
 	urlN, dkN := authdiff.MoAppNest(t, "N", "../..", dbN.URL, matKhau)
-	urlG, dkG := authdiff.MoAppNest(t, "G", "../..", dbG.URL, matKhau)
 
 	var ms atomic.Int64
 	sid := &hangDoiGo{ten: "SinhSID"}
@@ -74,6 +83,7 @@ func TestAuthdiff_2a(t *testing.T) {
 	d := voiObsMoi(testDeps())
 	cfg := *d.Cfg
 	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	cfg.BcryptRounds = float64(authdiff.CostMatKhauSeed)
 	d.Cfg, d.Pool, d.Redis = &cfg, poolG, rdbGo
 	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
 	d.SinhSID, d.SinhHex32 = sid.sinh, hex32.sinh
@@ -85,7 +95,6 @@ func TestAuthdiff_2a(t *testing.T) {
 	n := &authdiff.BenNest{URL: urlN, URLDieuKhien: dkN, Redis: rdbDump, Pool: poolN, MatKhau: matKhau}
 	g := &authdiff.BenGo{
 		URL:     srv.URL,
-		Nest:    &authdiff.BenNest{URL: urlG, URLDieuKhien: dkG, Redis: rdbDump, Pool: poolG, MatKhau: matKhau},
 		Redis:   rdbDump,
 		Pool:    poolG,
 		MatKhau: matKhau,
@@ -113,7 +122,7 @@ func TestAuthdiff_2a(t *testing.T) {
 	batDau := time.Now()
 	var bc authdiff.BaoCao
 	soCap := 0
-	for _, kb := range authdiff.KichBan2a() {
+	for _, kb := range ds {
 		for c := range soCapAuthdiff {
 			kq, err := authdiff.ChayCap(ctx, kb, c, n, g)
 			if err != nil {
