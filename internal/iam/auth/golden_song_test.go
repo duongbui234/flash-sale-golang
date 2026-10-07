@@ -11,12 +11,18 @@ package auth
 // với email đúng của tài khoản golden (đã có trên dev ⇒ 409 trước bcrypt, không
 // tạo user). Thân application/x-www-form-urlencoded thì Nest parse (qs) rồi mới
 // chạy DTO, Go không parse: chỉ các mục của thanUrlencoded (thân đã khẳng
-// định) được gửi. Status Go dự đoán phải nằm trong statusKhongDoi của route.
-// Lớp 2 (sau từng request sống) ở scripts/capture-golden.sh
-// (hau_kiem_trang_thai; kiem_user_409 trước mọi request của lượt register).
+// định) được gửi. Charset utf-16/32/7 và Content-Encoding br (ID-026) thì Go
+// trả 500 còn Nest giải mã rồi chạy DTO: chỉ các mục của thanGiaiMa được gửi.
+// Status Go dự đoán phải nằm trong statusKhongDoi của route, và 500 chỉ được
+// nhận với mục của id500KhongDoi. Lớp 2 (sau từng request sống) ở
+// scripts/capture-golden.sh (hau_kiem_trang_thai; kiem_user_409 trước mọi
+// request của lượt register); script chạy chính các test TestYeuCauGoldenSong_*
+// này trước mọi request của lượt có POST sống tới login hay register.
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -30,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
@@ -60,15 +67,27 @@ const (
 	emailGolden409 = "user_049900@flashsale.com" // tài khoản golden (spec SP2 §10.7): có trên dev và trong auth-seed.sql
 )
 
-// mauRouteGhiAuth: path (bỏ query) mà Express của Nest khớp vào route login
-// hay register — không phân biệt hoa thường, nhận "/" cuối (router của
-// Express 5: caseSensitive và strict đều tắt). Cùng luật với
-// MAU_ROUTE_GHI_AUTH của scripts/capture-golden.sh.
+// mauRouteGhiAuth: path (cắt ở "?" hay "#" đầu tiên, như parseurl của
+// Express) mà Express của Nest khớp vào route login hay register — không phân
+// biệt hoa thường, nhận "/" cuối (router của Express 5: caseSensitive và
+// strict đều tắt). Cùng luật với MAU_ROUTE_GHI_AUTH của
+// scripts/capture-golden.sh.
 var mauRouteGhiAuth = regexp.MustCompile(`(?i)^/api/v1/auth/(login|register)/*$`)
 
 // statusKhongDoi: status mà route trả được khi KHÔNG đổi trạng thái dev —
 // STATUS_KHONG_DOI của scripts/capture-golden.sh (lớp 2 dừng ở status khác).
+// 500 thêm điều kiện id500KhongDoi.
 var statusKhongDoi = map[string][]int{"login": {400, 429, 500}, "register": {400, 409, 429, 500}}
+
+// id500KhongDoi: mục golden sống DUY NHẤT được nhận 500 là "không đổi trạng
+// thái" — ID_500_KHONG_DOI của scripts/capture-golden.sh, sắp theo chữ. 500
+// của login, register có thể đến SAU bước đổi trạng thái (INCR login_attempts
+// rồi Redis lỗi; user đã INSERT, phiên đã ghi rồi COMMIT hay audit lỗi), nên
+// chỉ các mục 500 đã biết đến từ body-parser (thân 110 KiB, charset latin1:
+// NB-038) hay isEmail ném (email surrogate: NB-046) được nhận; mục 500 khác ⇒
+// đỏ ở đây, và lớp 2 coi như đổi trạng thái.
+var id500KhongDoi = []string{"auth-login-110kb", "auth-login-charset-latin1", "auth-login-email-surrogate",
+	"auth-register-110kb", "auth-register-email-surrogate"}
 
 // thanDaKhang: thân urlencoded đúng byte (Than) và object Nest thấy sau qs
 // (extended: true) của express.urlencoded — NestThay, JSON.
@@ -87,6 +106,16 @@ var thanUrlencoded = map[string]thanDaKhang{
 	"auth-register-urlencoded": {Than: "email[]=a", NestThay: `{"email":["a"]}`},
 }
 
+// thanGiaiMa: mục golden sống DUY NHẤT được gửi thân mà Go trả 500 ở
+// body-parser còn body-parser 2.2.2 của Nest GIẢI MÃ được rồi JSON.parse và
+// chạy DTO (ID-026): charset utf-* khác UTF-8 mà iconv-lite biết (utf-16*,
+// utf-32*, utf-7*) hay Content-Encoding br (zlib.createBrotliDecompress của
+// lib/read.js). Than là byte gửi đi (đúng byte, kể cả byte nén); NestThay là
+// văn bản JSON sau giải mã — DTO Go phải trượt trên nó với đúng msg golden
+// Nest đã trả. Chưa có mục nào: mục mới dạng này mặc định ĐỎ (một request sống
+// tới DTO, vd register UTF-16 email mới, sẽ tạo user trên dev).
+var thanGiaiMa = map[string]thanDaKhang{}
+
 // laUrlencoded: Nest parse thân của r bằng express.urlencoded — Content-Type
 // (bỏ tham số, khoảng trắng, không phân biệt hoa thường) là
 // application/x-www-form-urlencoded. Xét MỌI header Content-Type của mục (khai
@@ -103,11 +132,17 @@ func laUrlencoded(r golden.Request) bool {
 	return false
 }
 
-// trongTapKhongDoi: lỗi khi status ma (Go dự đoán ở buoc) ngoài statusKhongDoi
-// của route — lớp 2 sẽ dừng lượt chụp ở mục này.
-func trongTapKhongDoi(route string, ma int, buoc string) error {
+// trongTapKhongDoi: lỗi khi status ma (Go dự đoán ở buoc cho mục id) ngoài
+// statusKhongDoi của route, hay là 500 mà id ngoài id500KhongDoi — lớp 2 sẽ
+// dừng lượt chụp ở mục này.
+func trongTapKhongDoi(id, route string, ma int, buoc string) error {
 	if !slices.Contains(statusKhongDoi[route], ma) {
 		return fmt.Errorf("%s ra %d, ngoài statusKhongDoi[%q] %v", buoc, ma, route, statusKhongDoi[route])
+	}
+	if ma == http.StatusInternalServerError && !slices.Contains(id500KhongDoi, id) {
+		return fmt.Errorf("%s ra 500 nhưng %q ngoài id500KhongDoi: 500 của route có thể đến SAU bước đổi trạng thái "+
+			"(lớp 2 sẽ dừng) — chỉ thêm id vào id500KhongDoi (và ID_500_KHONG_DOI của scripts/capture-golden.sh) "+
+			"khi 500 đến từ body-parser hay DTO", buoc, id)
 	}
 	return nil
 }
@@ -121,21 +156,28 @@ func kiemUrlencoded(r golden.Request, route string, schema jsquery.SchemaThan) e
 		return errors.New("thân application/x-www-form-urlencoded ngoài thanUrlencoded: Nest parse (qs) RỒI mới chạy DTO, " +
 			"jsbody.Doc của Go thì không — không suy được mục có trượt DTO; thêm vào thanUrlencoded kèm thân Nest thấy")
 	}
-	than, err := r.ThanByte()
-	if err != nil {
-		return err
-	}
-	if string(than) != k.Than {
-		return fmt.Errorf("thân urlencoded %q khác thân đã khẳng định %q", than, k.Than)
-	}
 	for h := range r.Headers {
 		if strings.EqualFold(h, "Content-Encoding") {
 			return errors.New("thân urlencoded có Content-Encoding: thân đã khẳng định là byte KHÔNG nén")
 		}
 	}
+	return kiemNestThay(r, route, schema, k, "thanUrlencoded")
+}
+
+// kiemNestThay: thân của r đúng byte k.Than, và DTO Go trượt trên thân Nest
+// thấy k.NestThay (msg trùng golden Nest đã chụp, nếu có; status trong tập
+// không đổi). nguon là tên danh sách khai k, cho thông báo lỗi.
+func kiemNestThay(r golden.Request, route string, schema jsquery.SchemaThan, k thanDaKhang, nguon string) error {
+	than, err := r.ThanByte()
+	if err != nil {
+		return err
+	}
+	if string(than) != k.Than {
+		return fmt.Errorf("%s[%q]: thân %q khác thân đã khẳng định %q", nguon, r.ID, than, k.Than)
+	}
 	v, err := jsbody.Parse([]byte(k.NestThay))
 	if err != nil {
-		return fmt.Errorf("thanUrlencoded[%q].NestThay không phải JSON: %v", r.ID, err)
+		return fmt.Errorf("%s[%q].NestThay không phải JSON: %v", nguon, r.ID, err)
 	}
 	if _, err = schema.Validate(v); err == nil {
 		return fmt.Errorf("Nest thấy %s ⇒ QUA DTO %s — request sống sẽ tới bước đổi trạng thái của Nest dev", k.NestThay, route)
@@ -155,12 +197,58 @@ func kiemUrlencoded(r golden.Request, route string, schema jsquery.SchemaThan) e
 			return fmt.Errorf("DTO Go trên thân Nest thấy %s báo %q, golden Nest báo %q — thân Nest thấy khai sai", k.NestThay, msg, nestMsg)
 		}
 	}
-	return trongTapKhongDoi(route, ma, "DTO trên thân Nest thấy")
+	return trongTapKhongDoi(r.ID, route, ma, "DTO trên thân Nest thấy")
+}
+
+// nestGiaiDuoc: Doc của r lỗi errGoc, không phải SyntaxError (Go ⇒ 500). Trả
+// lý do khi lỗi đó có thể là charset hay Content-Encoding mà body-parser của
+// Nest GIẢI ĐƯỢC rồi chạy DTO (ID-026); "" khi Nest cũng dừng ở body-parser.
+// Nguyên nhân lấy từ chính Doc: dựng lại request với Content-Type chỉ
+// "application/json" (bỏ charset), rồi không Content-Encoding — lỗi khác errGoc
+// thì header đó gây lỗi. Nest giải được — xét rộng tay: Content-Type có
+// "utf-" (charset utf-* mà Go không coi là UTF-8; tên utf-* iconv không biết
+// thì Nest 415, đỏ vẫn an toàn), Content-Encoding có "br".
+func nestGiaiDuoc(t *testing.T, r golden.Request, errGoc error) string {
+	t.Helper()
+	loiKhi := func(ten string, thay ...string) string {
+		h := map[string]string{}
+		for k, v := range r.Headers {
+			if !strings.EqualFold(k, ten) {
+				h[k] = v
+			}
+		}
+		if len(thay) > 0 {
+			h[ten] = thay[0]
+		}
+		r2 := r
+		r2.Headers = h
+		_, err := jsbody.Doc(requestGoldenSong(t, r2))
+		return fmt.Sprint(err)
+	}
+	giaTri := func(ten string) string {
+		var ds []string
+		for k, v := range r.Headers {
+			if strings.EqualFold(k, ten) {
+				ds = append(ds, strings.ToLower(v))
+			}
+		}
+		return strings.Join(ds, ", ")
+	}
+	goc := fmt.Sprint(errGoc)
+	if ct := giaTri("Content-Type"); strings.Contains(ct, "utf-") && loiKhi("Content-Type", "application/json") != goc {
+		return fmt.Sprintf("charset của Content-Type %q (iconv-lite của Nest giải utf-16*/utf-32*/utf-7*)", ct)
+	}
+	if ce := giaTri("Content-Encoding"); strings.Contains(ce, "br") && loiKhi("Content-Encoding") != goc {
+		return fmt.Sprintf("Content-Encoding %q (body-parser của Nest giải br)", ce)
+	}
+	return ""
 }
 
 // kiemMucGoldenSong: nil khi mục r (POST tới route) không tới bước đổi trạng
-// thái của Nest dev: lỗi ở body-parser hay DTO thật (400/500), hay đúng mục
-// 409 (qua DTO với email tài khoản golden); urlencoded theo kiemUrlencoded.
+// thái của Nest dev: lỗi ở body-parser hay DTO thật (400; 500 chỉ với mục của
+// id500KhongDoi), hay đúng mục 409 (qua DTO với email tài khoản golden);
+// urlencoded theo kiemUrlencoded; thân Nest giải mã được mà Go không
+// (nestGiaiDuoc) theo thanGiaiMa.
 func kiemMucGoldenSong(t *testing.T, r golden.Request, route string) error {
 	t.Helper()
 	schema := schemaDangNhap
@@ -175,12 +263,20 @@ func kiemMucGoldenSong(t *testing.T, r golden.Request, route string) error {
 		if r.ID == idDangKy409 {
 			return fmt.Errorf("body-parser lỗi (%v): mục 409 phải tới DTO", err)
 		}
-		ma := http.StatusInternalServerError // như jsbody.Middleware: *LoiCuPhap ⇒ 400, còn lại 500
+		// như jsbody.Middleware: *LoiCuPhap ⇒ 400, còn lại 500
 		var cp *jsbody.LoiCuPhap
 		if errors.As(err, &cp) {
-			ma = http.StatusBadRequest
+			return trongTapKhongDoi(r.ID, route, http.StatusBadRequest, "body-parser")
 		}
-		return trongTapKhongDoi(route, ma, "body-parser")
+		if lyDo := nestGiaiDuoc(t, r, err); lyDo != "" {
+			k, ok := thanGiaiMa[r.ID]
+			if !ok {
+				return fmt.Errorf("Go trả 500 ở body-parser (%v) nhưng %s RỒI chạy DTO — không suy được mục có trượt DTO; "+
+					"thêm vào thanGiaiMa kèm thân Nest thấy", err, lyDo)
+			}
+			return kiemNestThay(r, route, schema, k, "thanGiaiMa")
+		}
+		return trongTapKhongDoi(r.ID, route, http.StatusInternalServerError, "body-parser")
 	}
 	than, err := schema.Validate(v)
 	if r.ID == idDangKy409 {
@@ -190,13 +286,13 @@ func kiemMucGoldenSong(t *testing.T, r golden.Request, route string) error {
 		if e := than.Lay("email"); e.Kieu() != jsbody.KieuChuoi || e.ChuoiWTF8() != emailGolden409 {
 			return fmt.Errorf("mục 409 gửi email %q, muốn đúng %q (có trên dev ⇒ 409, không tạo user)", e.ChuoiWTF8(), emailGolden409)
 		}
-		return trongTapKhongDoi(route, http.StatusConflict, "mục 409")
+		return trongTapKhongDoi(r.ID, route, http.StatusConflict, "mục 409")
 	}
 	if err == nil {
 		return fmt.Errorf("qua DTO %s — request sống sẽ tới bước đổi trạng thái của Nest dev (login_attempts, audit, phiên, user mới)", route)
 	}
 	ma, _ := httpx.StatusFor(err)
-	return trongTapKhongDoi(route, ma, "DTO")
+	return trongTapKhongDoi(r.ID, route, ma, "DTO")
 }
 
 // routeGhiAuth: "login" | "register" khi r là POST tới route đó, "" còn lại.
@@ -204,7 +300,11 @@ func routeGhiAuth(r golden.Request) string {
 	if !strings.EqualFold(r.Method, http.MethodPost) {
 		return ""
 	}
-	m := mauRouteGhiAuth.FindStringSubmatch(strings.SplitN(r.Path, "?", 2)[0])
+	path := r.Path
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	m := mauRouteGhiAuth.FindStringSubmatch(path)
 	if m == nil {
 		return ""
 	}
@@ -345,9 +445,171 @@ func TestYeuCauGoldenSong_Urlencoded_TheoDanhSach(t *testing.T) {
 	})
 }
 
+// utf16LE: s mã hoá UTF-16LE (thân charset=utf-16le mà iconv-lite của Nest giải).
+func utf16LE(s string) []byte {
+	var b []byte
+	for _, u := range utf16.Encode([]rune(s)) {
+		b = binary.LittleEndian.AppendUint16(b, u)
+	}
+	return b
+}
+
+// Charset utf-16/32/7 và Content-Encoding br (ID-026): Go trả 500 ở
+// body-parser, nhưng body-parser 2.2.2 của Nest GIẢI MÃ được (iconv-lite,
+// zlib.createBrotliDecompress) rồi JSON.parse và chạy DTO — nên lớp chốt 1
+// không được suy "dừng ở body-parser" từ lỗi của Go. Mục giả dưới (register
+// UTF-16 email mới) là ca Nest TẠO user, phiên, audit trên dev. Chỉ mục trong
+// thanGiaiMa (id cố định, đúng byte thân, thân Nest thấy trượt DTO) được qua.
+// Charset không bắt đầu bằng "utf-" (latin1) thì Nest cũng 415 ⇒ 500 trước
+// DTO, kể cả khi kèm br (charset xét trước Content-Encoding).
+func TestYeuCauGoldenSong_GiaiMaNest_TheoDanhSach(t *testing.T) {
+	const thanDangKy = `{"name":"Moi","email":"moi_utf16_b11@flashsale.test","password":"Fakepass456!"}`
+	const thanDangNhap = `{"email":"a@b.co","password":"Fakepass456!"}`
+	b64 := base64.StdEncoding.EncodeToString
+	muc := func(id, path, ct, ce string, than []byte) golden.Request {
+		h := map[string]string{"Content-Type": ct, "X-Forwarded-For": "10.120.5.251"}
+		if ce != "" {
+			h["Content-Encoding"] = ce
+		}
+		return golden.Request{ID: id, Method: http.MethodPost, Path: path, BodyB64: b64(than), Headers: h}
+	}
+	for _, tc := range []struct {
+		ten string
+		r   golden.Request
+	}{
+		{"register UTF-16LE email mới", muc("auth-register-utf16-gia", "/api/v1/auth/register",
+			"application/json; charset=utf-16le", "", utf16LE(thanDangKy))},
+		{"register charset UTF-16 viết hoa", muc("auth-register-utf16-hoa-gia", "/api/v1/auth/register",
+			"application/json; charset=UTF-16", "", utf16LE(thanDangKy))},
+		{"login Content-Encoding br", muc("auth-login-br-gia", "/api/v1/auth/login",
+			"application/json", "br", []byte{0x0b, 0x02, 0x80})},
+		{"login Content-Encoding BR hoa", muc("auth-login-br-hoa-gia", "/api/v1/auth/login",
+			"application/json", "BR", []byte{0x0b, 0x02, 0x80})},
+		{"login charset utf-32", muc("auth-login-utf32-gia", "/api/v1/auth/login",
+			"application/json; charset=utf-32", "", []byte(thanDangNhap))},
+		{"login charset utf-7", muc("auth-login-utf7-gia", "/api/v1/auth/login",
+			"application/json; charset=utf-7", "", []byte(thanDangNhap))},
+		// id trong id500KhongDoi: chỉ chốt giải mã chặn được.
+		{"id trong id500KhongDoi, charset utf-16", muc("auth-login-charset-latin1", "/api/v1/auth/login",
+			"application/json; charset=utf-16", "", utf16LE(thanDangNhap))},
+	} {
+		t.Run("đỏ: "+tc.ten, func(t *testing.T) {
+			err := kiemMucGoldenSong(t, tc.r, routeGhiAuth(tc.r))
+			if err == nil || !strings.Contains(err.Error(), "thanGiaiMa") {
+				t.Fatalf("kiemMucGoldenSong = %v, muốn lỗi nêu thanGiaiMa — Nest giải thân rồi tới DTO, sẽ đổi trạng thái dev", err)
+			}
+		})
+	}
+	t.Run("qua: latin1 kèm br (Nest 415 ở charset, trước Content-Encoding)", func(t *testing.T) {
+		r := muc("auth-login-charset-latin1", "/api/v1/auth/login", "application/json; charset=latin1", "br", []byte("{}"))
+		if err := kiemMucGoldenSong(t, r, "login"); err != nil {
+			t.Fatalf("kiemMucGoldenSong = %v, muốn qua", err)
+		}
+	})
+	t.Run("qua: gzip hỏng (Nest cũng lỗi zlib)", func(t *testing.T) {
+		r := muc("auth-login-110kb", "/api/v1/auth/login", "application/json", "gzip", []byte("khong-phai-gzip"))
+		if err := kiemMucGoldenSong(t, r, "login"); err != nil {
+			t.Fatalf("kiemMucGoldenSong = %v, muốn qua", err)
+		}
+	})
+
+	const id = "auth-register-utf16-gia"
+	than := utf16LE(`{"email":"x"}`)
+	r := muc(id, "/api/v1/auth/register", "application/json; charset=utf-16le", "", than)
+	khai := func(t *testing.T, k thanDaKhang) {
+		thanGiaiMa[id] = k
+		t.Cleanup(func() { delete(thanGiaiMa, id) })
+	}
+	t.Run("qua: id trong thanGiaiMa, thân Nest thấy trượt DTO", func(t *testing.T) {
+		khai(t, thanDaKhang{Than: string(than), NestThay: `{"email":"x"}`})
+		if err := kiemMucGoldenSong(t, r, "register"); err != nil {
+			t.Fatalf("kiemMucGoldenSong = %v, muốn qua", err)
+		}
+	})
+	t.Run("đỏ: id trong thanGiaiMa, thân khác thân đã khẳng định", func(t *testing.T) {
+		khai(t, thanDaKhang{Than: string(utf16LE(`{"email":"y"}`)), NestThay: `{"email":"x"}`})
+		if err := kiemMucGoldenSong(t, r, "register"); err == nil {
+			t.Fatal("kiemMucGoldenSong qua dù thân khác thân đã khẳng định")
+		}
+	})
+	t.Run("đỏ: id trong thanGiaiMa nhưng thân Nest thấy qua DTO", func(t *testing.T) {
+		khai(t, thanDaKhang{Than: string(than), NestThay: thanDangKy})
+		if err := kiemMucGoldenSong(t, r, "register"); err == nil || !strings.Contains(err.Error(), "QUA DTO") {
+			t.Fatalf("kiemMucGoldenSong = %v, muốn lỗi QUA DTO", err)
+		}
+	})
+}
+
+// 500 của login, register có thể đến SAU bước đổi trạng thái (INCR
+// login_attempts rồi Redis lỗi, user đã INSERT rồi audit lỗi…), nên chỉ mục
+// trong id500KhongDoi — 500 đã biết đến từ body-parser hay isEmail ném — được
+// coi là "không đổi trạng thái" (lớp 2: ID_500_KHONG_DOI của
+// scripts/capture-golden.sh). Mục khác mà Go dự đoán 500 ⇒ đỏ.
+func TestYeuCauGoldenSong_500ChiTheoDanhSach(t *testing.T) {
+	muc := func(id, ct, than string) golden.Request {
+		return golden.Request{ID: id, Method: http.MethodPost, Path: "/api/v1/auth/login", Body: than,
+			Headers: map[string]string{"Content-Type": ct, "X-Forwarded-For": "10.120.5.252"}}
+	}
+	for _, tc := range []struct {
+		ten string
+		r   golden.Request
+	}{
+		{"charset latin1, id ngoài danh sách", muc("auth-login-latin1-gia", "application/json; charset=latin1", "{}")},
+		{"email surrogate (isEmail ném), id ngoài danh sách", muc("auth-login-surrogate-gia", "application/json",
+			`{"email":"a\ud800@b.co","password":"Fakepass456!"}`)},
+	} {
+		t.Run("đỏ: "+tc.ten, func(t *testing.T) {
+			err := kiemMucGoldenSong(t, tc.r, "login")
+			if err == nil || !strings.Contains(err.Error(), "id500KhongDoi") {
+				t.Fatalf("kiemMucGoldenSong = %v, muốn lỗi nêu id500KhongDoi", err)
+			}
+		})
+	}
+	t.Run("qua: cùng thân, id trong danh sách", func(t *testing.T) {
+		if err := kiemMucGoldenSong(t, muc("auth-login-charset-latin1", "application/json; charset=latin1", "{}"), "login"); err != nil {
+			t.Fatalf("kiemMucGoldenSong = %v, muốn qua", err)
+		}
+	})
+	t.Run("danh sách đúng năm mục 500 của golden sống", func(t *testing.T) {
+		var co []string
+		for _, id := range goldenSongLoginRegister {
+			rec, err := golden.Load(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.Status == http.StatusInternalServerError {
+				co = append(co, id)
+			}
+		}
+		if slices.Sort(co); !slices.Equal(co, id500KhongDoi) {
+			t.Errorf("golden sống 500: %q, id500KhongDoi: %q", co, id500KhongDoi)
+		}
+	})
+}
+
+// routeGhiAuth cắt path ở "?" hay "#" đầu tiên như parseurl của Express (mục
+// "/api/v1/auth/login#x" vẫn tới route login); docYeuCauChup của test/golden
+// và kiem_muc của script từ chối path absolute-form hay có "#" ở mục ghi.
+func TestRouteGhiAuth_CatQueryVaFragment(t *testing.T) {
+	for path, muon := range map[string]string{
+		"/api/v1/auth/login":        "login",
+		"/api/v1/auth/login#x":      "login",
+		"/api/v1/auth/Register/#?a": "register",
+		"/api/v1/auth/login?a#b":    "login",
+		"/api/v1/auth/login?a/#":    "login",
+		"/api/v1/auth/loginx#":      "",
+		"/api/v1/auth/refresh#":     "",
+	} {
+		if got := routeGhiAuth(golden.Request{Method: http.MethodPost, Path: path}); got != muon {
+			t.Errorf("routeGhiAuth(POST %q) = %q, muốn %q", path, got, muon)
+		}
+	}
+}
+
 // Hằng của lớp chốt 2 có hai bản: ở đây (mauRouteGhiAuth, statusKhongDoi,
-// emailGolden409) và ở scripts/capture-golden.sh (MAU_ROUTE_GHI_AUTH,
-// STATUS_KHONG_DOI, EMAIL_GOLDEN_409). Test so đúng văn bản các dòng đó của
+// id500KhongDoi, emailGolden409) và ở scripts/capture-golden.sh
+// (MAU_ROUTE_GHI_AUTH, STATUS_KHONG_DOI, ID_500_KHONG_DOI, EMAIL_GOLDEN_409).
+// Test so đúng văn bản các dòng đó của
 // script (như TestHangSearch_KhopCaptureGoldenSh của test/golden), để sửa một
 // bên mà quên bên kia là đỏ.
 func TestHangGhiAuth_KhopCaptureGoldenSh(t *testing.T) {
@@ -368,10 +630,15 @@ func TestHangGhiAuth_KhopCaptureGoldenSh(t *testing.T) {
 		}
 		tap = append(tap, "'"+route+"': ("+strings.Join(so, ", ")+")")
 	}
+	ds500 := make([]string, 0, len(id500KhongDoi))
+	for _, id := range id500KhongDoi {
+		ds500 = append(ds500, "'"+id+"'")
+	}
 	dong := strings.Split(string(raw), "\n")
 	for _, muon := range []string{
 		"MAU_ROUTE_GHI_AUTH = re.compile(r'" + mau + "', re.IGNORECASE)",
 		"STATUS_KHONG_DOI = {" + strings.Join(tap, ", ") + "}",
+		"ID_500_KHONG_DOI = (" + strings.Join(ds500, ", ") + ")",
 		"EMAIL_GOLDEN_409 = '" + emailGolden409 + "'",
 	} {
 		if !slices.Contains(dong, muon) {

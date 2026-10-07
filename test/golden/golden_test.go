@@ -437,3 +437,35 @@ func TestRegexFixture_KhopVoiDumpFixtureSh(t *testing.T) {
 		}
 	}
 }
+
+// kiemPath (cùng luật với kiem_muc của scripts/capture-golden.sh): path mở
+// đầu bằng "/" — absolute-form ("http://…/api/v1/auth/login") thì Express vẫn
+// khớp route mà luật theo path của golden không thấy; mục method ghi (khác
+// GET/HEAD) không có "#" (parseurl của Express cắt ở "#"). GET có "#" vẫn nhận
+// (products-reviews-thang).
+func TestDocYeuCauChup_Path(t *testing.T) {
+	for _, tc := range []struct {
+		ten, method, path string
+		hopLe             bool
+	}{
+		{"absolute-form", "POST", "http://localhost:8100/api/v1/auth/login", false},
+		{"không mở đầu bằng /", "POST", "api/v1/auth/register", false},
+		{"rỗng", "GET", "", false},
+		{"GET absolute-form", "GET", "http://x/api/v1/categories/tree", false},
+		{"POST có #", "POST", "/api/v1/x#y", false},
+		{"PATCH có #", "PATCH", "/api/v1/x?a#b", false},
+		{"GET có #", "GET", "/api/v1/products/x/reviews?limit=5#&x=1", true},
+		{"HEAD có #", "HEAD", "/api/v1/x#y", true},
+		{"POST thường", "POST", "/api/v1/x?x=1", true},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			_, err := docYeuCauChup([]byte("- id: a\n  method: " + tc.method + "\n  path: '" + tc.path + "'\n"))
+			if tc.hopLe && err != nil {
+				t.Fatalf("path %q bị từ chối: %v", tc.path, err)
+			}
+			if !tc.hopLe && (err == nil || !strings.Contains(err.Error(), "path")) {
+				t.Fatalf("docYeuCauChup(%s %q) = %v, muốn lỗi nêu path", tc.method, tc.path, err)
+			}
+		})
+	}
+}
