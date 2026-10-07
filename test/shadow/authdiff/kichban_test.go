@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,6 +27,18 @@ var bienThe2a = map[string][]string{
 	"logout": {"ok 201", "token-cu 201", "khong-token 401", "bearer-rac 401", "refresh-lam-bearer 401", "lan-hai 401",
 		"phien-ma 401", "thieu-csrf 403", "cookie-khac-header 403", "chi-header 403", "cap-phan-tram 403",
 		"hai-header-xsrf 201", "cap-tu-sinh 201", "than-hong 400", "429 429", "token-khong-exp 201"},
+}
+
+// Biến thể authdiff của spec SP2 §12.5.5 (bảng "authdiff"), đúng thứ tự
+// KichBan2b trả, kèm status Nest của bước đích.
+var bienThe2b = map[string][]string{
+	"login": {"ok 201", "ok-seller 201", "ok-admin 201", "ok-perms-vang 201", "ok-dem-cu 201", "ok-duoi-phien 201",
+		"ok-user-khoa 201", "sai-mat-khau 401", "sai-dem-4 401", "khong-co-user 401", "email-khac-hoa 401", "khoa-email 401",
+		"khoa-ip 401", "khoa-ca-hai 401", "dem-hex 401", "dem-la-500 500", "dto-400 400", "email-surrogate-500 500",
+		"than-ngoac 400", "429 429", "tb-can 429"},
+	"register": {"ok 201", "ok-mat-khau-dai 201", "ok-perms-vang 201", "ok-ten-surrogate 201", "ok-ten-khoang-trang 201",
+		"ok-email-hoa 201", "ok-email-quoted 201", "trung-email 409", "dto-thieu-ten 400", "dto-email-sai 400",
+		"dto-key-la 400", "dto-mang 400", "email-surrogate-500 500", "ten-nul-500 500", "than-ngoac 400", "429 429"},
 }
 
 var tenDauHopLe = map[string]bool{"email": true, "matkhau": true, "uid": true, "sid": true, "access": true,
@@ -56,6 +69,49 @@ var pathRoute = map[string]string{"refresh": pathRefresh, "logout": pathLogout, 
 // status, mỗi kịch bản hợp lệ (kiemKichBan).
 func TestKichBan2a_DuBienTheVaHopLe(t *testing.T) {
 	kiemKichBan(t, KichBan2a(), bienThe2a)
+}
+
+// KichBan2b đủ 37 biến thể của §12.5.5 (21 login, 16 register) đúng thứ tự
+// và status, mỗi kịch bản hợp lệ (kiemKichBan); thêm: bước đích 201 dùng đúng
+// một sid và một XSRF, bước đích khác không dùng hàng đợi; register 201 có
+// bước IDUserMoi «uid-moi» trước đích (id user tất định); EmailSeed chỉ ở
+// trung-email, ok-email-hoa; thân của mọi bước HTTP là JSON hợp lệ (dấu thay
+// bằng chữ) trừ than-ngoac; mã nguồn không chứa escape unicode dạng văn bản.
+func TestKichBan2b_DuBienTheVaHopLe(t *testing.T) {
+	ds := KichBan2b()
+	kiemKichBan(t, ds, bienThe2b)
+	if len(ds) != 37 {
+		t.Errorf("KichBan2b có %d biến thể, muốn 37", len(ds))
+	}
+	for _, kb := range ds {
+		dich := kb.Buoc[len(kb.Buoc)-1]
+		phat := kb.MuonStatus == 201
+		if phat && (dich.SoUUID != 1 || dich.SoHex32 != 1) || !phat && (dich.SoUUID != 0 || dich.SoHex32 != 0) {
+			t.Errorf("%s/%s: bước đích hàng đợi uuid %d, hex32 %d", kb.Route, kb.BienThe, dich.SoUUID, dich.SoHex32)
+		}
+		if kb.Route == "register" && phat && !slices.ContainsFunc(kb.Buoc, func(b Buoc) bool { return b.IDUserMoi == "«uid-moi»" }) {
+			t.Errorf("register/%s: 201 mà không có bước IDUserMoi «uid-moi»", kb.BienThe)
+		}
+		if kb.EmailSeed != (kb.Route == "register" && (kb.BienThe == "trung-email" || kb.BienThe == "ok-email-hoa")) {
+			t.Errorf("%s/%s: EmailSeed %v", kb.Route, kb.BienThe, kb.EmailSeed)
+		}
+		for _, b := range kb.Buoc {
+			if b.YeuCau.Method == "" || kb.BienThe == "than-ngoac" && b.Dich {
+				continue
+			}
+			than := mauDau.ReplaceAllString(string(b.YeuCau.Than), "x")
+			if !json.Valid([]byte(than)) {
+				t.Errorf("%s/%s bước %s: thân không phải JSON: %s", kb.Route, kb.BienThe, b.Ten, b.YeuCau.Than)
+			}
+		}
+	}
+	nguon, err := os.ReadFile("kichban2b.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if regexp.MustCompile(`\\u[0-9a-fA-F]{4}`).Match(nguon) {
+		t.Error("kichban2b.go chứa escape unicode dạng văn bản (hợp đồng 2b §0)")
+	}
 }
 
 // kiemKichBan: ds có đúng các biến thể của muon (route ⇒ "biến thể status",
@@ -182,19 +238,8 @@ func TestThongSoCap(t *testing.T) {
 	}
 }
 
-// kichBanThongSo: mọi kịch bản có XFF riêng — 2a, cộng 21 route login và 16
-// route register (đúng số biến thể của spec SP2 §12.5.5; biến thể 3 của
-// register dùng email seed).
-func kichBanThongSo() []KichBan {
-	ds := KichBan2a()
-	for i := 1; i <= 21; i++ {
-		ds = append(ds, KichBan{Route: "login", BienThe: fmt.Sprintf("l%d", i), ThuTu: i})
-	}
-	for i := 1; i <= 16; i++ {
-		ds = append(ds, KichBan{Route: "register", BienThe: fmt.Sprintf("r%d", i), ThuTu: i, EmailSeed: i == 3})
-	}
-	return ds
-}
+// kichBanThongSo: mọi kịch bản có XFF riêng — 2a và 2b.
+func kichBanThongSo() []KichBan { return slices.Concat(KichBan2a(), KichBan2b()) }
 
 // IDUserMoiCap: uuid hợp lệ, tất định, khác nhau theo (route, biến thể, cặp)
 // trên mọi kịch bản, không trùng dải id seed 5b2c0000-0000-….
