@@ -47,6 +47,10 @@ const soCapAuthdiff = 7
 
 func TestAuthdiff_2a(t *testing.T) { chayAuthdiff(t, authdiff.KichBan2a()) }
 
+// TestAuthdiff_2b: cổng QĐ7 của PR cắt login và register (spec SP2 §12.5.5,
+// §12.6): 21 × 7 = 147 cặp login, 16 × 7 = 112 cặp register, 0 diff.
+func TestAuthdiff_2b(t *testing.T) { chayAuthdiff(t, authdiff.KichBan2b()) }
+
 // chayAuthdiff chạy soCapAuthdiff cặp mỗi biến thể của ds giữa app Nest offline
 // (N) và router Go (G, mọi route), in bảng và đòi Dat(100, 5).
 func chayAuthdiff(t *testing.T, ds []authdiff.KichBan) {
