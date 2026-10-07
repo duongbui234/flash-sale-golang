@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -26,6 +27,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
@@ -84,7 +87,10 @@ func choXong(t *testing.T, b *Bo) {
 	}
 }
 
-// canhBao trả msg của mọi dòng log mức WARN.
+// canhBao trả mỗi dòng log mức WARN dạng "<msg> action=<a> sqlstate=<s>" (warn
+// của mask: "<msg> action=<a> loi=<l>"), theo thứ tự ghi. Warn của Bo chỉ được
+// mang action, SQLSTATE và chữ lỗi cố định của MaskPiiDeep, không bao giờ chữ
+// lỗi của pgx (spec SP2 §12.1 M6): dòng WARN có thuộc tính khác ⇒ Fatal.
 func canhBao(t *testing.T, buf *bytes.Buffer) []string {
 	t.Helper()
 	var out []string
@@ -92,13 +98,25 @@ func canhBao(t *testing.T, buf *bytes.Buffer) []string {
 		if len(dong) == 0 {
 			continue
 		}
-		var m struct{ Level, Msg string }
+		var m map[string]any
 		if err := json.Unmarshal(dong, &m); err != nil {
 			t.Fatalf("dòng log không phải JSON: %s", dong)
 		}
-		if m.Level == "WARN" {
-			out = append(out, m.Msg)
+		if m["level"] != "WARN" {
+			continue
 		}
+		s := fmt.Sprint(m["msg"])
+		for _, k := range []string{"action", "sqlstate", "loi"} {
+			if v, co := m[k]; co {
+				s += " " + k + "=" + fmt.Sprint(v)
+			}
+		}
+		for k := range m {
+			if !slices.Contains([]string{"time", "level", "msg", "action", "sqlstate", "loi"}, k) {
+				t.Fatalf("warn mang thuộc tính %q ngoài action, sqlstate, loi: %s", k, dong)
+			}
+		}
+		out = append(out, s)
 	}
 	return out
 }
@@ -316,22 +334,44 @@ func TestBoGhi_CtxTachKhoiRequest(t *testing.T) {
 }
 
 // Lỗi INSERT (uuid hỏng, DB sập, hết hạn) bị nuốt: đúng một warn
-// `AuditLog write failed: <msg>` cho mỗi lần, cùng chữ với Nest
-// (audit.service.ts:54-57), không log nào khác.
+// `AuditLog write failed` cho mỗi lần (Nest log error cùng chữ,
+// audit.service.ts:54-57), mang action và SQLSTATE của *pgconn.PgError (kể cả
+// khi bị bọc), "" với lỗi khác; không log nào khác. Chữ lỗi (ở đây trích
+// user_id và email) không vào log (spec SP2 §12.1 M6).
 func TestBoGhi_LoiNuotVaCanhBao(t *testing.T) {
-	const msg = `ERROR: invalid input syntax for type uuid: "abc" (SQLSTATE 22P02)`
-	kho := &khoGia{loi: errors.New(msg)}
-	b, buf := moiBoThu(kho, dongHoCoDinh(time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)))
-	b.Ghi(context.Background(), Muc{UserID: "abc", Action: "user.refresh_token.reuse_detected"})
-	b.Ghi(context.Background(), Muc{UserID: "abc", Action: "user.logout"})
-	choXong(t, b)
+	gio := dongHoCoDinh(time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC))
+	for _, c := range []struct {
+		ten, sqlstate string
+		loi           error
+	}{
+		{"PgError", "22P02", &pgconn.PgError{Severity: "ERROR", Code: "22P02",
+			Message: `invalid input syntax for type uuid: "bi.mat@x.com"`}},
+		{"PgError bị bọc", "P0001", fmt.Errorf("ghi: %w", &pgconn.PgError{Severity: "ERROR", Code: "P0001",
+			Message: "tu choi bi.mat@x.com"})},
+		{"lỗi khác", "", errors.New("mất kết nối khi gửi bi.mat@x.com")},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			kho := &khoGia{loi: c.loi}
+			b, buf := moiBoThu(kho, gio)
+			b.Ghi(context.Background(), Muc{UserID: "bi.mat@x.com", Action: "user.refresh_token.reuse_detected",
+				EntityID: "bi.mat@x.com"})
+			b.Ghi(context.Background(), Muc{UserID: "bi.mat@x.com", Action: "user.logout", EntityID: "bi.mat@x.com"})
+			choXong(t, b)
 
-	muon := []string{"AuditLog write failed: " + msg, "AuditLog write failed: " + msg}
-	if got := canhBao(t, buf); !slices.Equal(got, muon) {
-		t.Errorf("warn = %q, muốn %q", got, muon)
-	}
-	if got := strings.Count(buf.String(), "\n"); got != 2 {
-		t.Errorf("có %d dòng log, muốn 2 (chỉ hai warn):\n%s", got, buf.String())
+			got := canhBao(t, buf)
+			slices.Sort(got)
+			muon := []string{"AuditLog write failed action=user.logout sqlstate=" + c.sqlstate,
+				"AuditLog write failed action=user.refresh_token.reuse_detected sqlstate=" + c.sqlstate}
+			if !slices.Equal(got, muon) {
+				t.Errorf("warn = %q, muốn %q", got, muon)
+			}
+			if n := strings.Count(buf.String(), "\n"); n != 2 {
+				t.Errorf("có %d dòng log, muốn 2 (chỉ hai warn):\n%s", n, buf.String())
+			}
+			if strings.Contains(buf.String(), "bi.mat") {
+				t.Errorf("log lộ giá trị cột:\n%s", buf.String())
+			}
+		})
 	}
 }
 
@@ -739,46 +779,6 @@ func TestNguonTu_KhopNestTheoCorpus(t *testing.T) {
 		if got, muon := <-kq, Nguon(c.Nguon); got != muon {
 			t.Errorf("%s: NguonTu = %+q, Nest = %+q", c.Ca, got, muon)
 		}
-	}
-}
-
-// piiFieldNames chép PII_FIELD_NAMES của Nest (common/pii/pii.constants.ts),
-// danh sách khoá mà maskPiiDeep mask trong new_value.
-var piiFieldNames = []string{
-	"email", "phone", "phoneNumber", "phone_number", "idNumber", "id_number", "cmnd", "cccd",
-	"password", "passwordHash", "password_hash", "refreshToken", "refresh_token", "accessToken",
-	"access_token", "token", "jwt", "apiKey", "api_key", "secret",
-	"address", "streetAddress", "street_address",
-}
-
-// maskPiiDeep không làm ở 2a (hợp đồng 2a §2 Task 7): payload của ba action
-// 2a chỉ có khoá sid, reason — không khoá nào thuộc PII_FIELD_NAMES, nên Nest
-// lưu nguyên. Bo cũng ghi nguyên byte bên gọi đưa.
-func TestGhi_PayloadAuth2a_KhongCoKhoaPII(t *testing.T) {
-	for _, k := range []string{"sid", "reason"} {
-		if slices.Contains(piiFieldNames, k) {
-			t.Fatalf("khoá %q thuộc PII_FIELD_NAMES: 2a phải port maskPiiDeep", k)
-		}
-	}
-	payload := []string{
-		`{"sid":"` + sidThu + `"}`,
-		`{"sid":"` + sidThu + `","reason":"missing_session"}`,
-		`{"sid":"` + sidThu + `","reason":"refresh_token_reuse_detected"}`,
-	}
-	kho := &khoGia{}
-	b, _ := moiBoThu(kho, dongHoCoDinh(time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)))
-	for _, p := range payload {
-		b.Ghi(context.Background(), Muc{Action: "user.refresh_token.reuse_detected", NewValue: json.RawMessage(p)})
-	}
-	choXong(t, b)
-	var got []string
-	for _, p := range kho.tham {
-		got = append(got, string(p.NewValue))
-	}
-	slices.Sort(got)
-	slices.Sort(payload)
-	if !slices.Equal(got, payload) {
-		t.Errorf("new_value = %q, muốn nguyên byte %q", got, payload)
 	}
 }
 
