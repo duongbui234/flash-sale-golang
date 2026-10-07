@@ -21,11 +21,15 @@ package integration
 // (không dựng DB, không giữ khoá DB 15) vì không có I/O nào để bảo vệ.
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -118,4 +122,100 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 			}
 		})
 	}
+}
+
+// chayNodeHan: như chayNode nhưng có hạn (probe chờ khoá mãi thì test Fatal
+// thay vì treo) và gộp stdout với stderr.
+func chayNodeHan(t *testing.T, han time.Duration, env []string, thamSo ...string) (string, int) {
+	t.Helper()
+	ctx, huy := context.WithTimeout(context.Background(), han)
+	defer huy()
+	cmd := exec.CommandContext(ctx, "node", thamSo...)
+	cmd.Dir = "../.."
+	cmd.Env = append(os.Environ(), env...)
+	cmd.WaitDelay = 2 * time.Second
+	var ra strings.Builder
+	cmd.Stdout, cmd.Stderr = &ra, &ra
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		t.Fatalf("probe chưa xong sau %v (chờ khoá DB 15 không hạn?):\n%s", han, ra.String())
+	}
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return ra.String(), 0
+	case errors.As(err, &ee):
+		return ra.String(), ee.ExitCode()
+	}
+	t.Fatalf("không chạy được node %v: %v", thamSo, err)
+	return "", -1
+}
+
+// Khoá DB 15 của probe khi bên gọi không giữ (PROBE_KHOA_DB15 khác da-giu;
+// B1-4, B1-5 của đợt sửa cuối lát 2b): đường khoá là $TMPDIR (vắng hay rỗng
+// thì /tmp) + /flash-sale-golang-redis-db15.lock — như testredis.DuongDanKhoa
+// (os.TempDir của Go) và KHOA_DB15 của scripts/capture-golden.sh, KHÔNG theo
+// TMP/TEMP như os.tmpdir() của Node; thử khoá không chờ trước, phải chờ thì in
+// "chờ khoá DB 15 <đường>" và chờ tối đa CHO_KHOA_DB15_TOI_DA giây (hết ⇒ exit
+// 2). Tiến trình con chạy dưới khoá dừng ở chốt secret (exit 2 trước I/O);
+// Redis và DB là địa chỉ chết.
+func TestProbeAuthOffline_KhoaDB15_TheoTMPDIR_ChoCoHan(t *testing.T) {
+	canNestDistAuth(t)
+	const tenKhoa = "flash-sale-golang-redis-db15.lock"
+	envKhoa := func(tmpdir string, them ...string) []string {
+		return envChotProbe(append([]string{"PROBE_KHOA_DB15=", "TMPDIR=" + tmpdir}, them...)...)
+	}
+	khongIO := func(t *testing.T, ra string) {
+		t.Helper()
+		for _, dau := range []string{"ECONNREFUSED", "127.0.0.1:9", "connect "} {
+			if strings.Contains(ra, dau) {
+				t.Errorf("output có dấu vết I/O %q:\n%s", dau, ra)
+			}
+		}
+	}
+
+	t.Run("khoá bận suốt: in chờ khoá, hết CHO_KHOA_DB15_TOI_DA thì exit 2", func(t *testing.T) {
+		tmp := t.TempDir()
+		giuKhoaThu(t, filepath.Join(tmp, tenKhoa))
+		ra, code := chayNodeHan(t, 30*time.Second, envKhoa(tmp, "CHO_KHOA_DB15_TOI_DA=1"), probeAuthOff, "--kiem")
+		if code != 2 || !strings.Contains(ra, "chờ khoá DB 15 "+filepath.Join(tmp, tenKhoa)) ||
+			!strings.Contains(ra, "hết 1 s chờ khoá DB 15") {
+			t.Fatalf("exit %d, muốn 2, in chờ khoá ở TMPDIR rồi hết giờ:\n%s", code, ra)
+		}
+		khongIO(t, ra)
+	})
+
+	t.Run("khoá nhả sau 1 s: chạy tiếp dưới khoá", func(t *testing.T) {
+		tmp := t.TempDir()
+		nha := giuKhoaThu(t, filepath.Join(tmp, tenKhoa))
+		go func() { time.Sleep(time.Second); nha() }()
+		ra, code := chayNodeHan(t, 60*time.Second, envKhoa(tmp, "CHO_KHOA_DB15_TOI_DA=30", "JWT_SECRET=secret-dev-khong-phai-ci"),
+			probeAuthOff, "--kiem")
+		if code != 2 || !strings.Contains(ra, "chờ khoá DB 15") || !strings.Contains(ra, "chỉ chạy với secret CI công khai") {
+			t.Fatalf("exit %d, muốn 2: chờ khoá rồi tiến trình con dừng ở chốt secret:\n%s", code, ra)
+		}
+		khongIO(t, ra)
+	})
+
+	t.Run("TMPDIR rỗng: khoá ở /tmp, không theo TMP, TEMP", func(t *testing.T) {
+		khac := t.TempDir()
+		giuKhoaThu(t, filepath.Join(khac, tenKhoa))
+		ra, code := chayNodeHan(t, 30*time.Second, envKhoa("", "TMP="+khac, "TEMP="+khac, "CHO_KHOA_DB15_TOI_DA=2",
+			"JWT_SECRET=secret-dev-khong-phai-ci"), probeAuthOff, "--kiem")
+		// /tmp có thể đang bận (test Go giữ khoá thật): khi đó probe chờ 2 s rồi
+		// exit 2 — vẫn đúng, miễn không đụng khoá của TMP.
+		if code != 2 || strings.Contains(ra, khac) {
+			t.Fatalf("exit %d, muốn 2 và không dùng khoá ở TMP %s:\n%s", code, khac, ra)
+		}
+		khongIO(t, ra)
+	})
+
+	t.Run("CHO_KHOA_DB15_TOI_DA sai dạng: exit 2 trước khi khoá", func(t *testing.T) {
+		tmp := t.TempDir()
+		ra, code := chayNodeHan(t, 30*time.Second, envKhoa(tmp, "CHO_KHOA_DB15_TOI_DA=abc"), probeAuthOff, "--kiem")
+		if code != 2 || !strings.Contains(ra, "CHO_KHOA_DB15_TOI_DA") {
+			t.Fatalf("exit %d, muốn 2 và nêu CHO_KHOA_DB15_TOI_DA:\n%s", code, ra)
+		}
+		khongIO(t, ra)
+	})
 }
