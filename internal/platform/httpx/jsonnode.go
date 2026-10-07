@@ -6,7 +6,8 @@ import (
 )
 
 // ChuoiJSONNode ghi s kèm nháy kép, đúng byte JSON.stringify của Node
-// (QuoteJSONString của V8; spec SP2 §12.1 M4). s là chuỗi JS dạng WTF-8:
+// (QuoteJSONString của V8; spec SP2 §12.1 M4). s PHẢI là chuỗi JS dạng WTF-8
+// (tiền điều kiện của laSurrogateWTF8):
 // UTF-8 cộng surrogate lẻ mã hoá 3 byte ED A0..BF xx (cặp surrogate hợp lệ
 // đã là 4 byte UTF-8, như jsbody.Value giữ chuỗi). Escape `"` và `\`; \b \f
 // \n \r \t dạng ngắn; byte điều khiển khác (< 0x20) và surrogate lẻ dạng gạch
@@ -57,6 +58,13 @@ func ChuoiJSONNode(b *bytes.Buffer, s string) {
 
 // laSurrogateWTF8: s[i:i+3] là một surrogate (U+D800…U+DFFF) mã hoá 3 byte —
 // cùng phép kiểm với jsbody (httpx không import jsbody: jsbody import httpx).
+//
+// Tiền điều kiện: s là WTF-8. Chỉ xét hai byte đầu (ED A0..BF) vì trong WTF-8
+// byte thứ ba luôn là byte nối 80..BF; với chuỗi khác (ED A0 41) nó vẫn trả
+// true và ChuoiJSONNode sẽ nuốt byte 41. Mọi bên gọi giữ tiền điều kiện:
+// WriteErr chỉ gọi ChuoiJSONNode khi laWTF8(msg) (laWTF8 tự kiểm byte thứ ba),
+// mask.go chỉ đưa chuỗi của jsbody.Value. Test khoá:
+// TestLaSurrogateWTF8_TienDieuKienWTF8.
 func laSurrogateWTF8(s string, i int) bool {
 	return i+2 < len(s) && s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xBF
 }

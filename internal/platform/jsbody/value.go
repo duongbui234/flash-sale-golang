@@ -143,6 +143,9 @@ func (v Value) Lay(key string) (Value, bool) {
 }
 
 // laSurrogateWTF8: s[i:i+3] là một surrogate (U+D800…U+DFFF) mã hoá 3 byte.
+// Tiền điều kiện: s là WTF-8 (chuỗi của Value luôn thoả: bộ phân tích chỉ
+// sinh UTF-8 cộng surrogate lẻ 3 byte), nên không kiểm byte thứ ba — như bản
+// của httpx (jsonnode.go).
 func laSurrogateWTF8(s string, i int) bool {
 	return i+2 < len(s) && s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xBF
 }

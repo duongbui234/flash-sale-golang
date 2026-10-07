@@ -1714,11 +1714,16 @@ func TestGuards_DungTuConfigVaRedisCuaDeps(t *testing.T) {
 	}
 }
 
-// guards() dựng TokenBucket từ config + Redis của routerDeps (spec §13.2, SP2
-// §12.1 M2): đủ bốn bucket search/suggest/popular/login (tên lạ thì PublicTB
-// panic lúc dựng route), và dùng d.Redis. Redis đã đóng ⇒ go-redis "connection refused",
-// không thuộc ba chuỗi fail-open ⇒ 500 (S52); Limiter (ngưỡng 100) fail-open
-// cho qua trước đó. TokenBucket dựng với Redis nil thì cho qua (200).
+// guards() dựng TokenBucket từ config + Redis của routerDeps (spec SP1 §13.2,
+// SP2 §12.1 M2): đủ bốn bucket search/suggest/popular/login (tên lạ thì
+// PublicTB panic lúc dựng route), và dùng d.Redis. Tên test giữ chữ "BaBucket"
+// của lát 1d (sổ NB-025, ID-008 dẫn tên này); lát 2b thêm login vào vòng.
+//
+// Redis sập (redisDaDong: client trỏ địa chỉ chết, không thử lại) ⇒ go-redis
+// "connection refused", không thuộc ba chuỗi fail-open của TokenBucket ⇒ 500
+// (S52); Limiter (ngưỡng 100) fail-open cho qua trước đó. Phải là client trỏ
+// địa chỉ chết, không phải nil: TokenBucket dựng với Redis nil thì cho qua
+// (200), nên Redis nil không chứng minh guards() truyền đúng d.Redis.
 func TestGuards_TokenBucketBaBucketVaRedisCuaDeps(t *testing.T) {
 	d := testDeps()
 	d.Cfg.ThrottlerFailOpen = true
