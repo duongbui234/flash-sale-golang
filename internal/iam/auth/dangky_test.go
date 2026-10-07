@@ -398,7 +398,7 @@ func TestDangKy_AuditSauCommit(t *testing.T) {
 // New (spec SP2 §12.1 M1, §12.3, §12.4): cost băm = phần nguyên của
 // BCRYPT_ROUNDS như node-bcrypt (10.9 ⇒ 10, 14.9 ⇒ 14); hạn tx theo Cfg.Env
 // (production ⇒ 2 s/5 s, khác ⇒ 10 s/300 s), Deps.HanTx khác zero thì đè;
-// phép băm production là bamMatKhau (service.bam nil).
+// phép băm production là bamMatKhau (service.bam nil); store dùng Deps.Logger.
 func TestNew_CostVaHanTx(t *testing.T) {
 	rdb, _ := moiRedisThu(t, camRedis)
 	gs := guard.Set{
@@ -427,6 +427,12 @@ func TestNew_CostVaHanTx(t *testing.T) {
 		if ca.cost != int(math.Trunc(ca.rounds)) {
 			t.Errorf("bảng ca sai: cost %d ≠ trunc(%v)", ca.cost, ca.rounds)
 		}
+	}
+	// store nhận CÙNG logger với service (warn ROLLBACK lỗi của tx đăng ký).
+	log := slog.New(slog.DiscardHandler)
+	m := New(Deps{Redis: rdb, Cfg: cfgThu("test"), Guards: gs, DummyBcrypt: dummyThu(t), Logger: log})
+	if kho, ok := m.h.svc.kho.(*store); !ok || kho.log != log || m.h.svc.log != log {
+		t.Errorf("store.log chưa nhận Deps.Logger (kho %T)", m.h.svc.kho)
 	}
 }
 

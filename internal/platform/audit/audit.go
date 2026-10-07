@@ -13,7 +13,6 @@ package audit
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,12 +20,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/platformdb"
 )
 
@@ -122,10 +121,12 @@ func New(pool *pgxpool.Pool, now func() time.Time, logger *slog.Logger) *Bo {
 // giữ giá trị của request nhưng không bị huỷ khi client ngắt hay handler trả
 // về. Lỗi (uuid hỏng 22P02, DB sập, hết hạn) ⇒ log warn `AuditLog write
 // failed` rồi nuốt (Nest log error, audit.service.ts:54-57; A36 chọn warn).
-// Warn chỉ mang action và SQLSTATE (sqlState): chữ lỗi của pgx có thể trích
-// giá trị cột — entity_id của user.login.failed là email, user_id không phải
-// uuid nằm nguyên trong thông điệp 22P02. Panic trong goroutine được bắt và
-// log Error kèm stack; bộ đếm vẫn giảm nên Cho không treo.
+// Warn chỉ mang action và nhãn cố định của pg.NhanLoi: SQLSTATE của lỗi
+// Postgres; lỗi khác thêm loai — het_han, huy hay kiểu lỗi %T. Chữ lỗi của pgx
+// có thể trích giá trị cột — entity_id của user.login.failed là email, user_id
+// không phải uuid nằm nguyên trong thông điệp 22P02. Panic trong goroutine
+// được bắt và log Error kèm KIỂU giá trị panic (%T: giá trị có thể trích tham
+// số của câu) và stack; bộ đếm vẫn giảm nên Cho không treo.
 func (b *Bo) Ghi(ctx context.Context, m Muc) {
 	ng := m.Nguon
 	tham := platformdb.GhiAuditParams{
@@ -145,15 +146,19 @@ func (b *Bo) Ghi(ctx context.Context, m Muc) {
 		defer func() {
 			if r := recover(); r != nil {
 				b.logger.ErrorContext(ctx, "audit: lần ghi panic",
-					slog.String("panic", fmt.Sprint(r)),
+					slog.String("panic", fmt.Sprintf("%T", r)),
 					slog.String("stack", string(debug.Stack())))
 			}
 		}()
 		ctxGhi, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.han)
 		defer cancel()
 		if err := b.kho.GhiAudit(ctxGhi, tham); err != nil {
-			b.logger.WarnContext(ctxGhi, "AuditLog write failed",
-				slog.String("action", tham.Action), slog.String("sqlstate", sqlState(err)))
+			sqlstate, loai := pg.NhanLoi(err)
+			thuocTinh := []any{slog.String("action", tham.Action), slog.String("sqlstate", sqlstate)}
+			if loai != "" {
+				thuocTinh = append(thuocTinh, slog.String("loai", loai))
+			}
+			b.logger.WarnContext(ctxGhi, "AuditLog write failed", thuocTinh...)
 		}
 	}()
 }
@@ -182,16 +187,6 @@ func (b *Bo) maskNewValue(ctx context.Context, m Muc) []byte {
 		return nil
 	}
 	return nv
-}
-
-// sqlState trả SQLSTATE của lỗi Postgres (*pgconn.PgError); lỗi khác (pool
-// đã đóng, hết hạn, mất kết nối) ⇒ "".
-func sqlState(err error) string {
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) {
-		return pe.Code
-	}
-	return ""
 }
 
 // Cho chờ mọi lần Ghi đang chạy xong, kể cả lần bắt đầu trong lúc đang chờ,

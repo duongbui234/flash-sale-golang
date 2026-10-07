@@ -13,6 +13,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/iam/internal/iamdb"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 )
 
 // khoUser là phần iam.users mà service dùng — interface nhỏ không export
@@ -54,7 +56,8 @@ type nguoiDungMK struct {
 //   - taoUser ghi luc (đổi UTC, cắt ms) vào created_at và updated_at.
 //   - commit: COMMIT rồi trả kết nối; sau hạn ⇒ errTxHetHan, không gửi SQL.
 //   - rollback: ROLLBACK rồi trả kết nối; idempotent — sau commit, sau
-//     rollback hay sau hạn thì không làm gì, trả nil.
+//     rollback hay sau hạn thì không làm gì, trả nil. ROLLBACK lỗi ⇒ trả lỗi
+//     VÀ warn msgRollbackLoi (bên gọi được phép bỏ lỗi).
 //
 // Lỗi PG trả nguyên (23505 khi đua — NB-044, không map 409; 22021 khi name có
 // NUL…): bên gọi rollback.
@@ -105,12 +108,20 @@ func henThatTx(d time.Duration, f func()) henTx { return time.AfterFunc(d, f) }
 // §13.A2).
 //
 // hen là bộ hẹn giờ của tx đăng ký: nil ⇒ henThatTx (production); test tiêm
-// bộ hẹn giờ giả để hạn chạy theo thời gian ảo.
+// bộ hẹn giờ giả để hạn chạy theo thời gian ảo. log nhận warn ROLLBACK lỗi của
+// tx đăng ký (msgRollbackLoi): nil ⇒ slog.Default().
 type store struct {
 	pool *pgxpool.Pool
 	han  time.Duration
 	hen  func(d time.Duration, f func()) henTx
+	log  *slog.Logger
 }
+
+// msgRollbackLoi: warn khi ROLLBACK của tx đăng ký lỗi — ở hạn (nguon
+// hen_gio) hay do bên gọi (nguon ben_goi: defer của DangKy bỏ giá trị trả về,
+// nên lỗi chỉ còn thấy qua warn này). Lỗi đó không đổi kết quả của request:
+// pgx đã đóng kết nối và Release huỷ nó, transaction chết theo phiên.
+const msgRollbackLoi = "auth: ROLLBACK tx đăng ký lỗi"
 
 var _ khoUser = (*store)(nil)
 
@@ -162,9 +173,14 @@ func userTheoEmailKho(ctx context.Context, q *iamdb.Queries, email string) (nguo
 // batDauDangKy mở transaction của register (spec SP2 §12.3 bước 4; ID-035):
 //  1. Acquire với hạn h.cho (maxWait). Quá hạn ⇒ trả lỗi, KHÔNG câu SQL nào:
 //     Prisma 7.8 vẫn BEGIN muộn trên kết nối tới sau rồi trả nó về pool mà
-//     không ROLLBACK (NB-056) — Go không port (ID-035).
+//     không ROLLBACK (NB-056) — Go không port (ID-035). h.cho chỉ bao Acquire:
+//     BEGIN chạy dưới ctx gốc, không hạn. Prisma đua maxWait với cả lấy kết
+//     nối lẫn BEGIN (hẹn giờ maxWait chỉ dừng khi BEGIN xong), nên BEGIN treo
+//     sau khi đã có kết nối thì Prisma ném P2028 ở maxWait, Go chờ BEGIN — lệch
+//     đã chấp nhận: BEGIN không chờ khoá, chỉ treo khi Postgres treo.
 //  2. BEGIN — không đặt isolation, như Prisma: READ COMMITTED mặc định của PG.
-//     Lỗi ⇒ trả kết nối, trả lỗi.
+//     Lỗi ⇒ trả kết nối (kết nối hỏng thì pool huỷ), trả lỗi; không log (lỗi
+//     về bên gọi ⇒ 500).
 //  3. Hẹn giờ h.tong tính từ lúc BEGIN xong (s.hen; nil ⇒ time.AfterFunc).
 func (s *store) batDauDangKy(ctx context.Context, h hanTx) (txDangKy, error) {
 	ctxCho, huy := context.WithTimeout(ctx, h.cho)
@@ -178,7 +194,11 @@ func (s *store) batDauDangKy(ctx context.Context, h hanTx) (txDangKy, error) {
 		c.Release()
 		return nil, err
 	}
-	t := &txDK{c: c, tx: tx, q: iamdb.New(tx), ctxHan: context.WithoutCancel(ctx)}
+	log := s.log
+	if log == nil {
+		log = slog.Default()
+	}
+	t := &txDK{c: c, tx: tx, q: iamdb.New(tx), ctxHan: context.WithoutCancel(ctx), log: log}
 	hen := s.hen
 	if hen == nil {
 		hen = henThatTx
@@ -206,6 +226,7 @@ type txDK struct {
 	q      *iamdb.Queries
 	hen    henTx
 	ctxHan context.Context // ctx của ROLLBACK ở hạn (WithoutCancel của ctx lúc mở)
+	log    *slog.Logger    // warn ROLLBACK lỗi (canhBaoRollback)
 	dong   bool            // đã COMMIT/ROLLBACK, kết nối đã trả
 	// toiHan: bộ hẹn giờ đã nổ (đặt trước khi chờ mu).
 	toiHan atomic.Bool
@@ -227,15 +248,29 @@ func (t *txDK) toiHanTx() {
 
 // xuLyHanTx (gọi dưới mu): đã tới hạn mà tx còn mở ⇒ ROLLBACK rồi trả kết nối.
 // ROLLBACK lỗi thì pgx đóng kết nối, Release huỷ nó (không trả kết nối kẹt
-// trong transaction về pool — ID-035).
+// trong transaction về pool — ID-035), kèm warn nguon=hen_gio.
 func (t *txDK) xuLyHanTx() {
 	if !t.toiHan.Load() || t.dong {
 		return
 	}
 	t.dong = true
-	_ = t.tx.Rollback(t.ctxHan)
+	if err := t.tx.Rollback(t.ctxHan); err != nil {
+		t.canhBaoRollback(t.ctxHan, "hen_gio", err)
+	}
 	t.c.Release()
 	t.hetHan.Store(true)
+}
+
+// canhBaoRollback: warn msgRollbackLoi chỉ mang nhãn cố định — nguon, SQLSTATE
+// và loai của pg.NhanLoi (het_han, huy hay kiểu lỗi %T) — không chữ lỗi của
+// pgx, không email hay đối số câu nào.
+func (t *txDK) canhBaoRollback(ctx context.Context, nguon string, err error) {
+	sqlstate, loai := pg.NhanLoi(err)
+	thuocTinh := []any{slog.String("nguon", nguon), slog.String("sqlstate", sqlstate)}
+	if loai != "" {
+		thuocTinh = append(thuocTinh, slog.String("loai", loai))
+	}
+	t.log.WarnContext(ctx, msgRollbackLoi, thuocTinh...)
 }
 
 // moTx (gọi dưới mu, trước mọi câu): hạn đã tới ⇒ errTxHetHan; tx đã đóng ⇒
@@ -301,6 +336,9 @@ func (t *txDK) rollback(ctx context.Context) error {
 	t.dong = true
 	t.hen.Stop()
 	err := t.tx.Rollback(ctx)
+	if err != nil {
+		t.canhBaoRollback(ctx, "ben_goi", err)
+	}
 	t.c.Release()
 	return err
 }

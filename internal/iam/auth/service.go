@@ -316,7 +316,9 @@ func (s *service) DangNhap(ctx context.Context, email, matKhau string, ng audit.
 //  1. batDauDangKy(s.hanTx): lấy kết nối với hạn maxWait (quá ⇒ 500, không
 //     SQL, không Redis — ID-035), BEGIN, hẹn giờ timeout. Mọi lỗi sau đó ⇒
 //     tx.rollback (ROLLBACK rồi trả kết nối; đã COMMIT hay đã hết hạn thì
-//     không làm gì) trước khi trả.
+//     không làm gì) trước khi trả. defer bỏ lỗi của rollback: store tự warn
+//     msgRollbackLoi (nhãn cố định), kết nối hỏng bị huỷ, request vẫn trả lỗi
+//     gốc.
 //  2. tx.userTheoEmail (so phân biệt hoa thường — NB-041): có ⇒ 409 "Email đã
 //     tồn tại", CHƯA băm, không lệnh Redis nào.
 //  3. Băm (s.bam, nil ⇒ bamMatKhau) với cost của BCRYPT_ROUNDS, giữ kết nối

@@ -64,7 +64,8 @@ type Module struct {
 
 // New dựng service trên authn.NewBoPhien(d.Redis, d.Cfg, now, d.SinhSID),
 // store (UserTheoID, UserTheoEmail trên d.Pool, chờ lấy kết nối tối đa
-// pg.HanLayKetNoi), d.Audit, d.Quyen và d.DummyBcrypt. Một đồng hồ chung cho
+// pg.HanLayKetNoi; warn ROLLBACK lỗi của tx đăng ký vào cùng logger),
+// d.Audit, d.Quyen và d.DummyBcrypt. Một đồng hồ chung cho
 // mọi lần đọc của route (DocRefresh, ba lần của PhatHanh, Expires của hai
 // cookie). Không đọc Redis hay DB lúc dựng. New không trả error, nên
 // DummyBcrypt rỗng (lỗi nối dây: run() quên SinhDummy) ⇒ panic.
@@ -96,7 +97,7 @@ func New(d Deps) *Module {
 	svc := &service{
 		phien:         authn.NewBoPhien(d.Redis, d.Cfg, now, d.SinhSID),
 		rdb:           d.Redis,
-		kho:           &store{pool: d.Pool, han: pg.HanLayKetNoi},
+		kho:           &store{pool: d.Pool, han: pg.HanLayKetNoi, log: log},
 		audit:         d.Audit,
 		quyen:         d.Quyen,
 		secretRefresh: d.Cfg.JWTRefreshSecret,

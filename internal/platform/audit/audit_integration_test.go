@@ -257,7 +257,8 @@ func TestBoGhi_KhopNestTheoCorpus(t *testing.T) {
 // Lỗi INSERT bị nuốt, mỗi lần đúng một warn `AuditLog write failed` mang
 // action và SQLSTATE (không chữ lỗi của pgx); lần ghi hợp lệ cùng lượt vẫn vào
 // DB; Cho trả nil. Lỗi: user_id không phải uuid (22P02 — refresh với `sub` lạ
-// ghi audit reuse sau GETDEL), pool đã đóng (DB sập, SQLSTATE rỗng). new_value
+// ghi audit reuse sau GETDEL), pool đã đóng (DB sập, SQLSTATE rỗng, nhãn loai
+// là kiểu lỗi "closed pool" của puddle: *errors.errorString). new_value
 // không phải JSON thì MaskPiiDeep từ chối trước khi INSERT: warn `AuditLog mask
 // failed`, dòng vẫn ghi với new_value NULL (không bao giờ ghi bản chưa mask).
 func TestBoGhi_DBThat_LoiNuotVaCanhBao(t *testing.T) {
@@ -302,14 +303,15 @@ func TestBoGhi_DBThat_LoiNuotVaCanhBao(t *testing.T) {
 	b2, buf2 := boThat(pool, nil)
 	b2.Ghi(context.Background(), Muc{UserID: uidThu, Action: "user.logout", Nguon: ng})
 	choXong(t, b2)
-	if got := canhBao(t, buf2); len(got) != 1 || got[0] != "AuditLog write failed action=user.logout sqlstate=" {
-		t.Errorf("pool đã đóng: warn = %q, muốn [AuditLog write failed action=user.logout sqlstate=]", got)
+	const muonDong = "AuditLog write failed action=user.logout sqlstate= loai=*errors.errorString"
+	if got := canhBao(t, buf2); len(got) != 1 || got[0] != muonDong {
+		t.Errorf("pool đã đóng: warn = %q, muốn [%s]", got, muonDong)
 	}
 }
 
 // Pool cạn (kết nối duy nhất bị giữ): lần ghi chờ tới hết hạn của nó (hạn 5 s
-// bọc cả lấy kết nối; test rút còn 300 ms) rồi log warn và nuốt; Cho trả sau
-// khoảng đó. Nhả kết nối ⇒ lần ghi sau vào DB.
+// bọc cả lấy kết nối; test rút còn 300 ms) rồi log warn mang nhãn loai=het_han
+// và nuốt; Cho trả sau khoảng đó. Nhả kết nối ⇒ lần ghi sau vào DB.
 func TestBoGhi_DBThat_PoolCan_HetHan(t *testing.T) {
 	pool := poolAudit(t, url.Values{"pool_max_conns": {"1"}})
 	giu, err := pool.Acquire(context.Background())
@@ -328,8 +330,9 @@ func TestBoGhi_DBThat_PoolCan_HetHan(t *testing.T) {
 		choXong(t, b)
 		return struct{}{}
 	})
-	if got := canhBao(t, buf); len(got) != 1 || got[0] != "AuditLog write failed action=user.logout sqlstate=" {
-		t.Errorf("warn = %q, muốn [AuditLog write failed action=user.logout sqlstate=]", got)
+	const muonHetHan = "AuditLog write failed action=user.logout sqlstate= loai=het_han"
+	if got := canhBao(t, buf); len(got) != 1 || got[0] != muonHetHan {
+		t.Errorf("warn = %q, muốn [%s]", got, muonHetHan)
 	}
 	if troi < b.han || troi > 2*time.Second {
 		t.Errorf("Cho trả sau %v, muốn khoảng %v", troi, b.han)

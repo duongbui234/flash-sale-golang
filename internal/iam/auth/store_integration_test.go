@@ -16,7 +16,11 @@ package auth
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"maps"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -477,8 +481,9 @@ func TestStore_UserTheoEmail_PhanBietHoaThuong(t *testing.T) {
 }
 
 // TaoUser trong tx (spec SP2 §12.1 M9, §4.4; KS2 M1 §9): BEGIN → SELECT →
-// INSERT → COMMIT trên MỘT kết nối; role USER, status 1, deleted 0, phone và
-// avatar NULL gửi tường minh; created_at = updated_at = luc đổi sang UTC rồi
+// INSERT → COMMIT trên MỘT kết nối; role USER, status 1, deleted 0 gửi tường
+// minh; phone và avatar không gửi (cột mặc định NULL, như Prisma bỏ field
+// vắng); created_at = updated_at = luc đổi sang UTC rồi
 // CẮT ms (không làm tròn: .123999999 ⇒ .123, PG timestamp(3) tự làm thì ra
 // .124); id do DB sinh (uuid v7, dạng chuẩn). Bộ hẹn giờ hẹn đúng tong và bị
 // dừng khi COMMIT; sau COMMIT mọi thao tác không gửi SQL.
@@ -1013,5 +1018,228 @@ func TestBatDauDangKy_HetHanThat_SauTong(t *testing.T) {
 	kiemKetNoiDaTraTx(t, pool)
 	if _, _, err := tx.userTheoEmail(ctx, "x@store.test"); !errors.Is(err, errTxHetHan) {
 		t.Errorf("userTheoEmail sau hạn: %v, muốn errTxHetHan", err)
+	}
+}
+
+// ── BEGIN lỗi, ROLLBACK lỗi, ctx huỷ (mức store) ────────────────────────────
+
+// mauTenDBThuStore: tên database test của test/testdb.
+var mauTenDBThuStore = regexp.MustCompile(`^schema_selftest_[0-9a-f]{12}$`)
+
+// gietKetNoiTx kết thúc phiên Postgres pid — CHỈ khi phiên đó thuộc database
+// test db.Ten (kiểm cả tên database trước) — và chờ tới khi phiên thật sự
+// thoát (pg_terminate_backend có hạn 5 s). Dựng "kết nối chết giữa chừng" mà
+// không móc vào code sản phẩm.
+func gietKetNoiTx(t *testing.T, db *testdb.DB, pid uint32) {
+	t.Helper()
+	if !mauTenDBThuStore.MatchString(db.Ten) {
+		t.Fatalf("database %q không phải database test — không kết thúc phiên nào", db.Ten)
+	}
+	var xong bool
+	if err := db.Conn.QueryRow(context.Background(), `SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity `+
+		`WHERE pid = $1 AND datname = $2`, int32(pid), db.Ten).Scan(&xong); err != nil || !xong {
+		t.Fatalf("kết thúc phiên %d của database test: (%v, %v)", pid, xong, err)
+	}
+}
+
+// choKetNoiHuyXong: kết nối chết mà store trả (Release) bị pool huỷ BẤT ĐỒNG
+// BỘ (puddle Resource.Destroy chạy goroutine; trong lúc đóng kết nối nó vẫn
+// tính là đang mượn) — chờ tới khi pool không còn kết nối đang mượn, tối đa 5 s.
+func choKetNoiHuyXong(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for dau := time.Now(); pool.Stat().AcquiredConns() != 0 && time.Since(dau) < 5*time.Second; {
+		time.Sleep(5 * time.Millisecond)
+	}
+	kiemKetNoiDaTraTx(t, pool)
+}
+
+// layKetNoiCoHan: Acquire có hạn 5 s — kết nối bị giữ (đột biến bỏ Release)
+// thì test đỏ thay vì treo.
+func layKetNoiCoHan(pool *pgxpool.Pool) (*pgxpool.Conn, error) {
+	ctx, huy := context.WithTimeout(context.Background(), 5*time.Second)
+	defer huy()
+	return pool.Acquire(ctx)
+}
+
+// canhBaoRollbackThu: các dòng log của nk, đòi mỗi dòng là warn ROLLBACK của tx
+// đăng ký (msgRollbackLoi) chỉ mang nhãn cố định nguon, sqlstate, loai (loai
+// vắng khi có SQLSTATE); trả nhãn của từng dòng.
+func canhBaoRollbackThu(t *testing.T, nk *ghiLog) []map[string]string {
+	t.Helper()
+	var ra []map[string]string
+	for _, d := range nk.lay() {
+		khoa := slices.Sorted(maps.Keys(d.attr))
+		if d.msg != msgRollbackLoi || (!slices.Equal(khoa, []string{"loai", "nguon", "sqlstate"}) &&
+			!slices.Equal(khoa, []string{"nguon", "sqlstate"})) {
+			t.Errorf("log %q %v, muốn warn %q chỉ mang nguon, sqlstate, loai", d.msg, d.attr, msgRollbackLoi)
+			continue
+		}
+		if (d.attr["sqlstate"] == "") == (d.attr["loai"] == "") {
+			t.Errorf("warn ROLLBACK %v: muốn đúng một trong sqlstate (lỗi PG) và loai (lỗi khác)", d.attr)
+		}
+		ra = append(ra, d.attr)
+	}
+	return ra
+}
+
+// BEGIN lỗi (kết nối chết ngay trước BEGIN): batDauDangKy trả lỗi, không hẹn
+// giờ, trả kết nối — pool huỷ kết nối hỏng, lần lấy sau là kết nối mới chạy
+// được. Lỗi về bên gọi (service ⇒ 500), store không log.
+func TestBatDauDangKy_BeginLoi_TraKetNoi(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cần Postgres")
+	}
+	ctx := context.Background()
+	db, pool, vet := poolTx(t, 1)
+	c, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := c.Conn().PgConn().PID()
+	c.Release()
+	vet.mu.Lock()
+	vet.khiBatDau = func(nhan string) {
+		if nhan == "begin" {
+			gietKetNoiTx(t, db, pid)
+		}
+	}
+	vet.mu.Unlock()
+	g := &henGiaTx{}
+	nk := &ghiLog{}
+	s := &store{pool: pool, han: pg.HanLayKetNoi, hen: g.hen, log: slog.New(nk)}
+	tx, err := s.batDauDangKy(ctx, hanTxThu)
+	vet.xoa()
+	if err == nil || tx != nil {
+		t.Fatalf("batDauDangKy khi BEGIN lỗi = (%v, %v), muốn lỗi", tx, err)
+	}
+	if len(g.han) != 0 {
+		t.Errorf("hẹn %v, muốn không hẹn giờ khi BEGIN lỗi", g.han)
+	}
+	choKetNoiHuyXong(t, pool)
+	c2, err := layKetNoiCoHan(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Release()
+	if c2.Conn().PgConn().PID() == pid {
+		t.Error("pool trả lại kết nối đã chết, muốn kết nối mới")
+	}
+	if _, err := c2.Exec(ctx, "SELECT 1"); err != nil {
+		t.Errorf("kết nối mới không chạy được: %v", err)
+	}
+	if d := nk.lay(); len(d) != 0 {
+		t.Errorf("store log %v khi BEGIN lỗi, muốn không (lỗi về bên gọi)", d)
+	}
+}
+
+// ROLLBACK ở hạn lỗi (phiên chết trong lúc tx mở): pgx đóng kết nối, Release
+// huỷ nó; tx vẫn đánh dấu hết hạn (câu sau ⇒ errTxHetHan, rollback của bên gọi
+// không làm gì); đúng một warn nguon=hen_gio chỉ mang nhãn cố định.
+func TestTxDangKy_RollbackOHanLoi_CanhBao(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cần Postgres")
+	}
+	ctx := context.Background()
+	db, pool, vet := poolTx(t, 1)
+	g := &henGiaTx{}
+	nk := &ghiLog{}
+	s := &store{pool: pool, han: pg.HanLayKetNoi, hen: g.hen, log: slog.New(nk)}
+	tx, err := s.batDauDangKy(ctx, hanTxThu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txdk := tx.(*txDK)
+	gietKetNoiTx(t, db, txdk.c.Conn().PgConn().PID())
+	vet.xoa()
+	if !g.no(0) {
+		t.Fatal("bộ hẹn giờ không nổ")
+	}
+	if !txdk.hetHan.Load() {
+		t.Error("ROLLBACK ở hạn lỗi: tx chưa đánh dấu hết hạn")
+	}
+	if got := vet.lay(); len(got) != 1 || !strings.HasPrefix(got[0], "rollback") {
+		t.Errorf("câu SQL %q, muốn đúng một ROLLBACK (lỗi)", got)
+	}
+	choKetNoiHuyXong(t, pool)
+	if _, _, err := tx.userTheoEmail(ctx, "x@store.test"); !errors.Is(err, errTxHetHan) {
+		t.Errorf("userTheoEmail sau hạn: %v, muốn errTxHetHan", err)
+	}
+	if err := tx.rollback(ctx); err != nil {
+		t.Errorf("rollback của bên gọi sau hạn: %v, muốn nil (không làm gì)", err)
+	}
+	cb := canhBaoRollbackThu(t, nk)
+	if len(cb) != 1 || cb[0]["nguon"] != "hen_gio" {
+		t.Errorf("warn %v, muốn đúng một warn nguon=hen_gio", cb)
+	}
+	c, err := layKetNoiCoHan(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Release()
+	if _, err := c.Exec(ctx, "SELECT 1"); err != nil {
+		t.Errorf("pool sau khi huỷ kết nối chết: %v", err)
+	}
+}
+
+// ctx huỷ (service chạy dưới WithoutCancel nên production không gặp; store
+// vẫn phải an toàn): huỷ trước khi mở ⇒ Acquire trả context.Canceled, không câu
+// SQL, không hẹn giờ; huỷ khi tx đang mở ⇒ câu sau trả lỗi huỷ, ROLLBACK của
+// bên gọi với ctx đó lỗi ⇒ pgx đóng kết nối, Release huỷ nó (không kết nối nào
+// về pool trong transaction — ID-035), dừng hẹn giờ, đúng một warn
+// nguon=ben_goi loai=huy.
+func TestTxDangKy_CtxHuy_KhongKetNoiKetTrongTx(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cần Postgres")
+	}
+	ctx := context.Background()
+	db, pool, vet := poolTx(t, 1)
+	g := &henGiaTx{}
+	nk := &ghiLog{}
+	s := &store{pool: pool, han: pg.HanLayKetNoi, hen: g.hen, log: slog.New(nk)}
+
+	daHuy, huy := context.WithCancel(ctx)
+	huy()
+	if tx, err := s.batDauDangKy(daHuy, hanTxThu); !errors.Is(err, context.Canceled) || tx != nil {
+		t.Fatalf("batDauDangKy với ctx đã huỷ = (%v, %v), muốn context.Canceled", tx, err)
+	}
+	kiemVetTx(t, vet)
+	kiemKetNoiDaTraTx(t, pool)
+	if len(g.han) != 0 {
+		t.Errorf("hẹn %v, muốn không hẹn giờ", g.han)
+	}
+
+	ctxTx, huyTx := context.WithCancel(ctx)
+	tx, err := s.batDauDangKy(ctxTx, hanTxThu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	huyTx()
+	if _, _, err := tx.userTheoEmail(ctxTx, "x@store.test"); !errors.Is(err, context.Canceled) {
+		t.Errorf("userTheoEmail sau khi huỷ: %v, muốn context.Canceled", err)
+	}
+	if err := tx.rollback(ctxTx); !errors.Is(err, context.Canceled) {
+		t.Errorf("rollback với ctx đã huỷ: %v, muốn context.Canceled", err)
+	}
+	if !g.daDung(0) {
+		t.Error("rollback phải dừng bộ hẹn giờ")
+	}
+	choKetNoiHuyXong(t, pool)
+	if err := tx.rollback(ctx); err != nil {
+		t.Errorf("rollback lần hai: %v, muốn nil", err)
+	}
+	cb := canhBaoRollbackThu(t, nk)
+	if len(cb) != 1 || cb[0]["nguon"] != "ben_goi" || cb[0]["loai"] != "huy" {
+		t.Errorf("warn %v, muốn đúng một warn nguon=ben_goi loai=huy", cb)
+	}
+	c, err := layKetNoiCoHan(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Release()
+	if st := c.Conn().PgConn().TxStatus(); st != 'I' {
+		t.Errorf("kết nối của pool ở trạng thái tx %q, muốn 'I'", st)
+	}
+	if n := soIdleTrongTxDK(t, db); n != 0 {
+		t.Errorf("%d phiên idle in transaction, muốn 0 (ID-035)", n)
 	}
 }
