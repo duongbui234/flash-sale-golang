@@ -22,6 +22,8 @@ package integration
 import (
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -300,5 +302,67 @@ func TestCaptureGolden_ChotUser409(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit=%d, muốn 0 (lượt không có POST register không cần DB):\n%s", code, out)
 		}
+	})
+}
+
+// Lớp chốt 1 chạy TRONG script (B1-6, đợt sửa cuối lát 2b): lượt có POST sống
+// tới login hay register (route_ghi_auth, sau lọc CHI_MUC) chạy LENH_KIEM_LOP1
+// — mặc định `go test -short -count=1 -run '^TestYeuCauGoldenSong_'
+// ./internal/iam/auth` — TRƯỚC mọi request mạng và trước khi đọc DB
+// (kiem_user_409); đỏ hay không chạy được ⇒ exit 2, NestJS giả không nhận gì.
+// lenhCapture đặt LENH_KIEM_LOP1=true cho các test khác; ca "lệnh mặc định"
+// chạy go test thật trên requests.yaml của repo.
+func TestCaptureGolden_Lop1TruocMoiRequest(t *testing.T) {
+	canPythonYAML(t)
+	lenhDo := func(t *testing.T) (string, string) {
+		dau := filepath.Join(t.TempDir(), "lop1-da-chay")
+		return "LENH_KIEM_LOP1=python3 -c \"import sys; open('" + dau + "', 'w').close(); print('FAIL giả của lớp 1'); sys.exit(1)\"", dau
+	}
+	for _, tc := range []struct{ ten, yaml string }{
+		{"POST login", mucThuStatus("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1")},
+		{"POST register (trước cả chốt DB của 409)", mucThuStatus("auth-register-a", "POST", "/api/v1/auth/register", "400", "2")},
+		{"POST login path biến thể có query", mucThuStatus("auth-login-b", "POST", "/API/v1/auth/login/?x=1", "400", "3")},
+	} {
+		t.Run(tc.ten+": lớp 1 đỏ → exit 2, không gửi request nào", func(t *testing.T) {
+			t.Parallel()
+			n := taoNestGia(t)
+			n.traLoi = traStatusThu
+			env, dau := lenhDo(t)
+			out, code, dir := chayCapture(t, n, tc.yaml, env)
+			if code != 2 || !strings.Contains(out, "lớp chốt 1") || !strings.Contains(out, "FAIL giả của lớp 1") {
+				t.Fatalf("exit=%d, muốn 2 và báo lớp chốt 1 đỏ:\n%s", code, out)
+			}
+			if _, err := os.Stat(dau); err != nil {
+				t.Errorf("LENH_KIEM_LOP1 không chạy: %v", err)
+			}
+			if got := n.cacSuKien(); len(got) != 0 {
+				t.Errorf("NestJS giả nhận %q — lớp 1 phải chạy trước mọi request", got)
+			}
+			khongCoGolden(t, dir, "auth-login-a", "auth-register-a", "auth-login-b")
+		})
+	}
+	t.Run("lượt không có POST login/register: không chạy lớp 1", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		n.traLoi = traStatusThu
+		env, dau := lenhDo(t)
+		out, code, _ := chayCapture(t, n, mucThuStatus("auth-refresh-a", "POST", "/api/v1/auth/refresh", "401", "4")+
+			mucThuStatus("auth-chung-get-login", "GET", "/api/v1/auth/login", "404", "5"), env)
+		if code != 0 {
+			t.Fatalf("exit=%d, muốn 0:\n%s", code, out)
+		}
+		if _, err := os.Stat(dau); err == nil {
+			t.Error("lượt không có POST login/register mà vẫn chạy LENH_KIEM_LOP1")
+		}
+	})
+	t.Run("lệnh mặc định (go test thật) xanh → chụp", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		n.traLoi = traStatusThu
+		out, code, dir := chayCapture(t, n, mucThuStatus("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1"), "LENH_KIEM_LOP1=")
+		if code != 0 || !strings.Contains(out, "lớp chốt 1 xanh") || !strings.Contains(out, "TestYeuCauGoldenSong_") {
+			t.Fatalf("exit=%d, muốn 0 và báo lớp chốt 1 xanh (go test thật):\n%s", code, out)
+		}
+		docGoldenTam(t, dir, "auth-login-a")
 	})
 }

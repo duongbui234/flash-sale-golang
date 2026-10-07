@@ -22,16 +22,21 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
 // Probe auth-offline giả: ghi mỗi lần gọi (kèm môi trường nó nhận) vào
 // STUB_LOG; --chup trả một bản ghi đủ trường như p-auth-offline.mjs.
-const stubAuthOff = `import json, os, sys
+const stubAuthOff = `import json, os, sys, time
 log = open(os.environ['STUB_LOG'], 'a', encoding='utf-8')
 moi = ' '.join(f"{k}={os.environ.get(k, '')}" for k in ('JWT_SECRET', 'JWT_REFRESH_SECRET', 'NODE_ENV', 'PROBE_KHOA_DB15'))
+# STUB_AUTHOFF_NGU_KIEM, STUB_AUTHOFF_NGU_CHUP: ngủ (giây) trước khi làm — cho hạn subprocess của script.
+time.sleep(float(os.environ.get('STUB_AUTHOFF_NGU_' + sys.argv[1].lstrip('-').upper(), '0')))
 if sys.argv[1] == '--kiem':
     log.write('authoff-kiem GOLDEN_DIR=' + os.environ.get('GOLDEN_DIR', '') + ' ' + moi + '\n')
     print('KHỚP (giả)')
@@ -299,6 +304,80 @@ func TestCaptureGolden_ProbeAuthOffline(t *testing.T) {
 			if len(entries) > 0 {
 				t.Errorf("khai sai mà vẫn ghi %d golden", len(entries))
 			}
+		})
+	}
+}
+
+// giuKhoaThu giữ flock LOCK_EX trên duong (khoá DB 15 của một TMPDIR riêng của
+// test) cho tới khi gọi nha() hay test xong.
+func giuKhoaThu(t *testing.T, duong string) (nha func()) {
+	t.Helper()
+	f, err := os.OpenFile(duong, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	var mot sync.Once
+	nha = func() {
+		mot.Do(func() {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = f.Close()
+		})
+	}
+	t.Cleanup(nha)
+	return nha
+}
+
+// Khoá DB 15 và hạn của probe (B1-5, đợt sửa cuối lát 2b): script thử khoá
+// không chờ trước, phải chờ thì in "chờ khoá DB 15" và chờ tối đa
+// CHO_KHOA_DB15_TOI_DA giây (hết ⇒ exit 1, không gọi probe); mỗi lần chạy
+// probe auth-offline có hạn HAN_PROBE_AUTH_OFF giây (quá ⇒ dừng probe, exit 1,
+// không ghi). TMPDIR riêng của test: khoá thật của test Go không liên quan.
+func TestCaptureGolden_AuthOff_KhoaVaHan(t *testing.T) {
+	canPythonYAML(t)
+	muc := mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1", "")
+
+	t.Run("khoá bận rồi nhả: in chờ khoá, chụp", func(t *testing.T) {
+		t.Parallel()
+		m := taoMoiTruongAuthOff(t)
+		nha := giuKhoaThu(t, filepath.Join(m.tmpdir, "flash-sale-golang-redis-db15.lock"))
+		go func() { time.Sleep(1500 * time.Millisecond); nha() }()
+		out, code, dir := m.chay(t, muc, "CHO_KHOA_DB15_TOI_DA=60")
+		if code != 0 || !strings.Contains(out, "chờ khoá DB 15") {
+			t.Fatalf("exit=%d, muốn 0 và in chờ khoá DB 15:\n%s", code, out)
+		}
+		docGoldenTam(t, dir, "auth-off-login-a")
+	})
+
+	t.Run("khoá bận quá CHO_KHOA_DB15_TOI_DA: exit 1, không gọi probe", func(t *testing.T) {
+		t.Parallel()
+		m := taoMoiTruongAuthOff(t)
+		giuKhoaThu(t, filepath.Join(m.tmpdir, "flash-sale-golang-redis-db15.lock"))
+		out, code, dir := m.chay(t, muc, "CHO_KHOA_DB15_TOI_DA=1")
+		if code != 1 || !strings.Contains(out, "chờ khoá DB 15") || !strings.Contains(out, "hết 1 s chờ khoá DB 15") {
+			t.Fatalf("exit=%d, muốn 1 và báo hết giờ chờ khoá:\n%s", code, out)
+		}
+		if l := m.nhatKyStub(t); len(l) != 0 {
+			t.Errorf("không giữ được khoá mà vẫn gọi probe: %q", l)
+		}
+		khongCoGolden(t, dir, "auth-off-login-a")
+	})
+
+	for _, buoc := range []string{"KIEM", "CHUP"} {
+		t.Run("--"+strings.ToLower(buoc)+" quá HAN_PROBE_AUTH_OFF: dừng probe, exit 1, không ghi", func(t *testing.T) {
+			t.Parallel()
+			m := taoMoiTruongAuthOff(t)
+			bat := time.Now()
+			out, code, dir := m.chay(t, muc, "HAN_PROBE_AUTH_OFF=1", "STUB_AUTHOFF_NGU_"+buoc+"=20")
+			if code != 1 || !strings.Contains(out, "quá hạn 1 s") {
+				t.Fatalf("exit=%d, muốn 1 và báo quá hạn:\n%s", code, out)
+			}
+			if d := time.Since(bat); d > 15*time.Second {
+				t.Errorf("script chờ probe %v — hạn 1 s không áp", d)
+			}
+			khongCoGolden(t, dir, "auth-off-login-a")
 		})
 	}
 }

@@ -219,7 +219,7 @@ func lenhCapture(t *testing.T, n *nestGia, dir string, env ...string) *exec.Cmd 
 	cmd := exec.Command(captureGoldenSh)
 	cmd.Dir = "../.."
 	boQua := []string{"SEED_USER_PASSWORD=", "SMOKE_USER_PASSWORD=", "SMOKE_USER_EMAIL=",
-		"GOLDEN_USER_EMAIL=", "CHI_MUC=", "CHUP_TOAN_BO=", "NEST_UPSTREAM=", "GOLDEN_DIR="}
+		"GOLDEN_USER_EMAIL=", "CHI_MUC=", "CHUP_TOAN_BO=", "NEST_UPSTREAM=", "GOLDEN_DIR=", "LENH_KIEM_LOP1="}
 	for _, kv := range os.Environ() {
 		if !slices.ContainsFunc(boQua, func(p string) bool { return strings.HasPrefix(kv, p) }) {
 			cmd.Env = append(cmd.Env, kv)
@@ -233,6 +233,10 @@ func lenhCapture(t *testing.T, n *nestGia, dir string, env ...string) *exec.Cmd 
 	// user_049900 của lượt có POST register, dump fixture ⇒ không đọc được).
 	// Test cần DB thì truyền envDB(t, <database test>) — biến sau đè biến trước.
 	cmd.Env = append(cmd.Env, "PG_DB="+pgDBKhongCo)
+	// Lớp chốt 1 (go test TestYeuCauGoldenSong_* trên requests.yaml của repo)
+	// chạy trước lượt có POST login/register: test dùng lệnh giả, trừ test của
+	// chính chốt đó (capture_golden_trang_thai_test.go) ghi đè ở env.
+	cmd.Env = append(cmd.Env, "LENH_KIEM_LOP1=true")
 	cmd.Env = append(cmd.Env, env...)
 	return cmd
 }

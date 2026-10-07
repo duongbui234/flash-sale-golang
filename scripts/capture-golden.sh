@@ -162,9 +162,19 @@
 #     của Nest đổi cả email ⇒ 0 dòng). Không đạt, hay không đọc được ⇒ exit 2,
 #     chưa gửi request nào: thiếu user thì POST register qua DTO sẽ TẠO user,
 #     phiên và audit trên dev;
+#   - lớp chốt 1 trong script (kiem_lop1): lượt có POST sống tới login hay
+#     register chạy LENH_KIEM_LOP1 (mặc định `go test -short -count=1 -run
+#     '^TestYeuCauGoldenSong_' ./internal/iam/auth`, trên requests.yaml của
+#     repo) TRƯỚC mọi request mạng và trước kiem_user_409; đỏ ⇒ exit 2;
 #   - chụp bằng ba lượt CHI_MUC=auth-login-, CHI_MUC=auth-register-,
 #     CHI_MUC=validation- — KHÔNG BAO GIỜ CHI_MUC=auth- (khớp cả golden sống 2a
 #     và golden offline auth-off-*).
+#
+# CHI_MUC trải nhiều nhóm golden auth ⇒ exit 2 trước mọi request mạng và probe
+# (kiem_chi_muc_mot_nhom): CHI_MUC đúng auth-, auth-off- hay auth-off-prod-;
+# lượt (sau lọc) lẫn mục probe auth-offline với mục khác, hay lẫn golden sống
+# auth với mục probe; mục auth-offline thuộc hơn một nhóm auth-off-<route>- /
+# auth-off-prod-<route>-. CHUP_TOAN_BO=1 (không CHI_MUC) không áp luật này.
 #
 # Mục `probe: auth-offline` (SP2 lát 2a Task 11, spec SP2 §10.2(b), §11.5 bảng
 # "Golden offline"; id `auth-off-*`): ca thành công và ca có tác dụng phụ của
@@ -187,7 +197,11 @@
 # auth-off-prod-refresh-, auth-off-prod-logout- (lát 2b thêm bốn nhóm login,
 # register ở dưới) — KHÔNG CHI_MUC=auth-off- hay auth-off-prod- trơn (chụp lại
 # golden của mọi nhóm, cả của lát khác), không CHI_MUC=auth- (khớp cả golden
-# sống, lượt sẽ login Nest sống). LENH_AUTH_OFF thay lệnh chạy probe
+# sống, lượt sẽ login Nest sống) — ba dạng đó script chặn (exit 2). Khoá DB 15:
+# thử không chờ trước, bận thì in "chờ khoá DB 15" và chờ tối đa
+# CHO_KHOA_DB15_TOI_DA giây (mặc định 1800; hết ⇒ exit 1); mỗi lần chạy probe
+# có hạn HAN_PROBE_AUTH_OFF giây (mặc định 900; quá ⇒ dừng probe, exit 1,
+# không ghi). LENH_AUTH_OFF thay lệnh chạy probe
 # (test/integration/capture_golden_auth_off_test.go dùng bản giả).
 # Chụp lại golden offline sẽ khác bản đã commit ở ttlMs (PTTL thật) và hậu tố
 # Math.random của member rate_limit — không phải Nest đổi; replay
@@ -325,6 +339,18 @@ LENH_OFFLINE = shlex.split(os.environ.get('LENH_OFFLINE') or 'node scripts/probe
 LENH_AUTHN = shlex.split(os.environ.get('LENH_AUTHN') or 'node scripts/probe/p-authn-blocklist.mjs')
 LENH_AUTH_OFF = shlex.split(os.environ.get('LENH_AUTH_OFF') or 'node scripts/probe/p-auth-offline.mjs')
 CHO_CACHE_NEST_TOI_DA = float(os.environ.get('CHO_CACHE_NEST_TOI_DA') or '310')
+# Lớp chốt 1 của golden sống login, register (kiem_lop1): chạy trước mọi request
+# mạng của lượt có POST sống tới hai route đó. Kiểm requests.yaml CỦA REPO
+# (test/golden) — đúng file của lượt chụp thật; test của script (GOLDEN_DIR tạm)
+# thay lệnh.
+LENH_KIEM_LOP1 = shlex.split(os.environ.get('LENH_KIEM_LOP1')
+                             or "go test -short -count=1 -run '^TestYeuCauGoldenSong_' ./internal/iam/auth")
+HAN_KIEM_LOP1 = 600
+# Giây: chờ khoá DB 15 tối đa (giu_khoa_db15; cùng tên biến với probe
+# p-auth-offline.mjs), và hạn của MỖI lần chạy probe auth-offline (--kiem,
+# --chup). Quá hạn ⇒ exit 1, không ghi golden của mục đó.
+CHO_KHOA_DB15_TOI_DA = float(os.environ.get('CHO_KHOA_DB15_TOI_DA') or '1800')
+HAN_PROBE_AUTH_OFF = float(os.environ.get('HAN_PROBE_AUTH_OFF') or '900')
 
 # Header đổi theo từng request, HOẶC là chi tiết tầng transport không do
 # tầng ứng dụng quyết định — ghi lại NHƯNG đánh dấu bỏ qua khi so sánh với
@@ -737,6 +763,29 @@ def kiem_user_409(ds):
         sys.exit(2)
 
 
+def kiem_lop1(ds):
+    """Lớp chốt 1 TRƯỚC mọi request mạng (và trước kiem_user_409) của lượt có
+    POST sống tới login hay register (route_ghi_auth, không probe): chạy
+    LENH_KIEM_LOP1 — mặc định TestYeuCauGoldenSong_* của internal/iam/auth
+    (mỗi mục dừng ở body-parser hay DTO, 409 đúng tài khoản golden; thân Nest
+    giải mã được hay urlencoded theo danh sách; 500 theo id). Đỏ, quá
+    HAN_KIEM_LOP1 hay không chạy được ⇒ exit 2."""
+    if not any(not r.get('probe') and route_ghi_auth(r) for r in ds):
+        return
+    lenh = shlex.join(LENH_KIEM_LOP1)
+    try:
+        kq = subprocess.run(LENH_KIEM_LOP1, capture_output=True, text=True, timeout=HAN_KIEM_LOP1)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        loi(f'lớp chốt 1 ({lenh}) không chạy được hay quá {HAN_KIEM_LOP1} s: {e}. KHÔNG gửi request nào.')
+        sys.exit(2)
+    if kq.returncode != 0:
+        duoi = '\n'.join((kq.stdout + kq.stderr).strip().splitlines()[-40:])
+        loi(f'lớp chốt 1 ({lenh}) exit {kq.returncode}: có mục POST login/register có thể tới bước đổi trạng thái '
+            f'của Nest dev. KHÔNG gửi request nào.\n{duoi}')
+        sys.exit(2)
+    print(f'lớp chốt 1 xanh: {lenh}')
+
+
 def hau_kiem_trang_thai(r, status):
     """Sau request sống của mục r: POST login/register ra status ngoài
     STATUS_KHONG_DOI, hay 500 mà id ngoài ID_500_KHONG_DOI ⇒ Nest dev đã (hay
@@ -928,6 +977,47 @@ def kiem_muc(r):
     if hdr_authz:
         loi(f"{r['id']}: mục có auth không được tự khai header Authorization")
         sys.exit(2)
+
+
+# CHI_MUC trải nhiều nhóm golden auth ⇒ exit 2 trước mọi request mạng và probe
+# (kiem_chi_muc_mot_nhom). CHI_MUC_CAM: tiền tố trơn khớp golden của mọi nhóm,
+# cả của lát khác.
+CHI_MUC_CAM = (TIEN_TO_AUTH_SONG, TIEN_TO_AUTH_OFF, TIEN_TO_AUTH_OFF_PROD)
+ROUTE_AUTH_OFF = tuple(p.rsplit('/', 1)[1] for p in PATH_AUTH_OFF)
+
+
+def nhom_chup_auth_off(id_):
+    """Tiền tố CHI_MUC của nhóm route mục auth-offline id_ (auth-off-<route>- hay
+    auth-off-prod-<route>-, route theo PATH_AUTH_OFF); '' khi id không theo dạng
+    đó — NhomChupAuthOffline của test/golden/authoffline.go."""
+    goc = TIEN_TO_AUTH_OFF_PROD if id_.startswith(TIEN_TO_AUTH_OFF_PROD) else TIEN_TO_AUTH_OFF
+    if not id_.startswith(goc):
+        return ''
+    route, gach, _ = id_[len(goc):].partition('-')
+    return goc + route + '-' if gach and route in ROUTE_AUTH_OFF else ''
+
+
+def kiem_chi_muc_mot_nhom(chi_muc, ds):
+    """Lượt CHI_MUC (đã lọc) chỉ được chụp MỘT nhóm golden auth: không CHI_MUC
+    trơn của CHI_MUC_CAM; mục probe auth-offline không đi cùng mục nào khác (mục
+    sống hay probe khác), và cùng một nhom_chup_auth_off; golden sống auth không
+    đi cùng mục probe. Sai ⇒ exit 2 (chụp lại golden của nhóm khác — offline thì
+    ttlMs, hậu tố rate_limit, muối bcrypt đổi; sống thì lượt login Nest dev)."""
+    def sai(ly_do):
+        loi(f'CHI_MUC={chi_muc!r} {ly_do} — mỗi lượt chụp đúng một nhóm (golden sống: auth-login-, auth-register-, '
+            'validation-…; offline: auth-off-<route>-, auth-off-prod-<route>-). KHÔNG gửi request nào.')
+        sys.exit(2)
+    if chi_muc in CHI_MUC_CAM:
+        sai('là tiền tố trơn khớp golden của mọi nhóm auth')
+    off = [r['id'] for r in ds if r.get('probe') == PROBE_AUTH_OFF]
+    khac = [r['id'] for r in ds if r.get('probe') != PROBE_AUTH_OFF]
+    if off and khac:
+        sai(f'lẫn mục probe {PROBE_AUTH_OFF} ({off[0]}…) với mục khác ({khac[0]}…)')
+    if any(la_auth_song(r) for r in ds) and any(r.get('probe') for r in ds):
+        sai('lẫn golden sống auth với mục probe')
+    nhom = sorted({nhom_chup_auth_off(i) for i in off})
+    if len(nhom) > 1:
+        sai(f'trải {len(nhom)} nhóm golden offline {nhom}')
 
 
 def kiem_thu_tu(reqs):
@@ -1497,17 +1587,48 @@ def chup_probe_authn(r):
 
 
 # Khoá file chung của Redis DB 15 (test/testredis.DuongDanKhoa: os.TempDir()
-# của Go = $TMPDIR, vắng thì /tmp). Giữ từ lần --kiem đầu tiên của probe
-# auth-offline tới khi script thoát; probe nhận PROBE_KHOA_DB15=da-giu.
+# của Go = $TMPDIR, vắng hay rỗng thì /tmp; DUONG_KHOA của p-auth-offline.mjs
+# cùng luật). Giữ từ lần --kiem đầu tiên của probe auth-offline tới khi script
+# thoát; probe nhận PROBE_KHOA_DB15=da-giu.
 KHOA_DB15 = os.path.join(os.environ.get('TMPDIR') or '/tmp', 'flash-sale-golang-redis-db15.lock')
 khoa_db15 = []
 
 
 def giu_khoa_db15():
-    if not khoa_db15:
-        f = open(KHOA_DB15, 'a')
-        fcntl.flock(f, fcntl.LOCK_EX)
-        khoa_db15.append(f)
+    """flock LOCK_EX trên KHOA_DB15: thử không chờ trước; bận thì in "chờ khoá
+    DB 15" và thử lại tới CHO_KHOA_DB15_TOI_DA giây (hết ⇒ exit 1, chưa gọi
+    probe)."""
+    if khoa_db15:
+        return
+    f = open(KHOA_DB15, 'a')
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        canh_bao(f'chờ khoá DB 15 {KHOA_DB15} (tiến trình khác đang dùng Redis DB 15; tối đa '
+                 f'{CHO_KHOA_DB15_TOI_DA:g} s)…')
+        han = time.monotonic() + CHO_KHOA_DB15_TOI_DA
+        while True:
+            time.sleep(0.2)
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= han:
+                    loi(f'hết {CHO_KHOA_DB15_TOI_DA:g} s chờ khoá DB 15 {KHOA_DB15} — KHÔNG chạy probe '
+                        f'{PROBE_AUTH_OFF}; chạy lại khi test Go hay lượt chụp khác dùng DB 15 đã xong')
+                    sys.exit(1)
+    khoa_db15.append(f)
+
+
+def chay_probe_auth_off(lenh, env, nhan):
+    """subprocess.run probe auth-offline có hạn HAN_PROBE_AUTH_OFF: quá hạn thì
+    probe bị dừng (SIGKILL), exit 1, không ghi golden nào của lần chạy đó."""
+    try:
+        return subprocess.run(lenh, capture_output=True, text=True, env=env, timeout=HAN_PROBE_AUTH_OFF)
+    except subprocess.TimeoutExpired:
+        loi(f'{nhan}: {shlex.join(lenh)} quá hạn {HAN_PROBE_AUTH_OFF:g} s (HAN_PROBE_AUTH_OFF) — đã dừng probe, '
+            'KHÔNG ghi golden')
+        sys.exit(1)
 
 
 def env_auth_off(prod):
@@ -1523,7 +1644,7 @@ def kiem_auth_off():
     đầu tiên: --kiem replay golden SỐNG auth-* của GOLDEN_DIR (kể cả golden vừa
     chụp trong lượt này)."""
     lenh = [*LENH_AUTH_OFF, '--kiem']
-    kq = subprocess.run(lenh, capture_output=True, text=True, env=env_auth_off(False))
+    kq = chay_probe_auth_off(lenh, env_auth_off(False), '--kiem')
     print(kq.stdout, end='')
     if kq.returncode != 0:
         loi(f'{shlex.join(lenh)} exit {kq.returncode}: app Nest offline auth chưa trung thực — KHÔNG ghi golden '
@@ -1539,8 +1660,8 @@ def chup_probe_auth_off(r):
     with tempfile.TemporaryDirectory(prefix='capture-golden-') as tam:
         f = Path(tam) / 'chup.json'
         f.write_text(json.dumps({'muc': r}, ensure_ascii=False), encoding='utf-8')
-        kq = subprocess.run([*LENH_AUTH_OFF, '--chup', str(f)], capture_output=True, text=True,
-                            env=env_auth_off(r['id'].startswith(TIEN_TO_AUTH_OFF_PROD)))
+        kq = chay_probe_auth_off([*LENH_AUTH_OFF, '--chup', str(f)], env_auth_off(r['id'].startswith(TIEN_TO_AUTH_OFF_PROD)),
+                                 r['id'])
     if kq.returncode != 0:
         loi(f"{r['id']}: {shlex.join(LENH_AUTH_OFF)} --chup exit {kq.returncode}: {kq.stderr.strip()}")
         sys.exit(1)
@@ -1726,6 +1847,7 @@ if chi_muc:
     if not reqs:
         loi(f'CHI_MUC={chi_muc!r} không khớp mục nào trong {REQS_FILE}')
         sys.exit(1)
+    kiem_chi_muc_mot_nhom(chi_muc, reqs)
 
 # Kiểm mọi mục của lượt và mọi biến môi trường cần tới TRƯỚC khi gọi mạng: một
 # lượt chụp không được hỏng giữa chừng (sau khi đã login, đã ghi đè vài golden)
@@ -1736,6 +1858,7 @@ for r in reqs:
         loi(f"{r['id']}: special case không rõ: {r['special']!r}")
         sys.exit(2)
 kiem_thu_tu(reqs)
+kiem_lop1(reqs)
 kiem_user_409(reqs)
 # Chỉ phiên THẬT (AUTH_HOP_LE) cần login; trạng thái phiên của probe
 # authn-blocklist (AUTH_PROBE) do probe tự dựng.

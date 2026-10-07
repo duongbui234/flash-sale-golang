@@ -37,10 +37,13 @@
 //     Client của app được bọc sendCommand: ghi MỌI lệnh (kể cả lệnh trong
 //     pipeline) của request đích, tên viết hoa, tham số String(x). FLUSHDB đầu
 //     mỗi mục, sau khi CLIENT INFO của chính kết nối đó có db=15. Mọi người
-//     dùng DB 15 đi dưới CÙNG khoá file os.tmpdir()/flash-sale-golang-redis-db15.lock
+//     dùng DB 15 đi dưới CÙNG khoá file
+//     ${TMPDIR:-/tmp}/flash-sale-golang-redis-db15.lock
 //     (test/testredis.DuongDanKhoa): bên gọi giữ khoá thì đặt
 //     PROBE_KHOA_DB15=da-giu; không thì probe tự chạy lại chính nó dưới
-//     `flock <khoá>`.
+//     `flock <khoá>` (chờ tối đa CHO_KHOA_DB15_TOI_DA giây). Redis DB 15 nằm
+//     CHUNG instance với dev DB 0/1 của Nest (và dự án khác): app offline chỉ
+//     gửi lệnh qua client DB 15, bước redisLenh chỉ lệnh của LENH_REDIS_DUOC.
 //   - Đồng hồ: Date toàn cục thay bằng đồng hồ ảo — Date.now() và new Date()
 //     không tham số trả msAo (đứng yên trong một request; Prisma ghi created_at
 //     theo nó). crypto.randomUUID (sid) và crypto.randomBytes(32) (XSRF) lấy từ
@@ -191,7 +194,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -204,20 +206,42 @@ if (process.version !== NODE_CAN) {
   process.exit(2);
 }
 
-// Khoá file chung của Redis DB 15 (test/testredis.DuongDanKhoa). Cha của
-// --do-sau không giữ khoá (mỗi tiến trình con tự chạy dưới flock); cha chạy
-// dưới khoá thì con chờ khoá mãi ⇒ exit 2.
-const DUONG_KHOA = path.join(os.tmpdir(), 'flash-sale-golang-redis-db15.lock');
+// Khoá file chung của Redis DB 15: $TMPDIR (vắng hay rỗng thì /tmp) +
+// /flash-sale-golang-redis-db15.lock — đúng test/testredis.DuongDanKhoa
+// (os.TempDir của Go) và KHOA_DB15 của scripts/capture-golden.sh. KHÔNG dùng
+// os.tmpdir(): Node lùi về TMP, TEMP khi vắng TMPDIR, ra khoá khác Go/Python.
+// Cha của --do-sau không giữ khoá (mỗi tiến trình con tự chạy dưới flock); cha
+// chạy dưới khoá thì con chờ khoá mãi ⇒ exit 2. Tự giữ khoá: thử `flock -n`
+// trước; bận thì in "chờ khoá DB 15" rồi `flock -w CHO_KHOA_DB15_TOI_DA` (giây,
+// mặc định 1800; hết ⇒ exit 2).
+const DUONG_KHOA = path.join(process.env.TMPDIR || '/tmp', 'flash-sale-golang-redis-db15.lock');
 const LA_CHA_DO_SAU = process.argv.slice(2).includes('--do-sau');
 if (LA_CHA_DO_SAU && process.env.PROBE_KHOA_DB15 === 'da-giu') {
   console.error('p-auth-offline: --do-sau không chạy dưới khoá DB 15 (PROBE_KHOA_DB15=da-giu) — mỗi tiến trình con tự giữ khoá');
   process.exit(2);
 }
 if (!LA_CHA_DO_SAU && process.env.PROBE_KHOA_DB15 !== 'da-giu') {
-  const r = spawnSync('flock', [DUONG_KHOA, process.execPath, ...process.argv.slice(1)], {
-    stdio: 'inherit',
-    env: { ...process.env, PROBE_KHOA_DB15: 'da-giu' },
-  });
+  const choToiDa = process.env.CHO_KHOA_DB15_TOI_DA || '1800';
+  if (!/^[1-9][0-9]{0,5}$/.test(choToiDa)) {
+    console.error(`p-auth-offline: CHO_KHOA_DB15_TOI_DA phải là số giây nguyên 1–999999, có ${JSON.stringify(choToiDa)}`);
+    process.exit(2);
+  }
+  // flock -E: mã thoát khi khoá bận (-n) hay hết -w — khác mọi mã probe trả.
+  const MA_BAN = 75;
+  const chay = (cho) =>
+    spawnSync('flock', [...cho, '-E', String(MA_BAN), DUONG_KHOA, process.execPath, ...process.argv.slice(1)], {
+      stdio: 'inherit',
+      env: { ...process.env, PROBE_KHOA_DB15: 'da-giu' },
+    });
+  let r = chay(['-n']);
+  if (!r.error && r.status === MA_BAN) {
+    console.error(`p-auth-offline: chờ khoá DB 15 ${DUONG_KHOA} (tiến trình khác đang dùng Redis DB 15; tối đa ${choToiDa} s)…`);
+    r = chay(['-w', choToiDa]);
+    if (!r.error && r.status === MA_BAN) {
+      console.error(`p-auth-offline: hết ${choToiDa} s chờ khoá DB 15 ${DUONG_KHOA} — chạy lại khi test Go hay lượt chụp khác dùng DB 15 đã xong`);
+      process.exit(2);
+    }
+  }
   if (r.error) console.error(`p-auth-offline: không chạy được flock ${DUONG_KHOA}: ${r.error.message}`);
   process.exit(r.status ?? 1);
 }
