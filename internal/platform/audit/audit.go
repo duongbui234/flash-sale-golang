@@ -2,19 +2,18 @@
 // cho bảng platform.audit_logs (spec SP2 §4.5, A36; hợp đồng 2a §2 Task 7):
 // mỗi lần gọi ghi một dòng, fire-and-forget, lỗi INSERT bị nuốt.
 //
-// Lát 2a chỉ có ba action của iam/auth (user.token.refreshed,
-// user.refresh_token.reuse_detected, user.logout) với new_value {"sid"} hay
-// {"sid","reason"}. Hai khoá này không thuộc PII_FIELD_NAMES
-// (common/pii/pii.constants.ts) nên maskPiiDeep của Nest để nguyên; Bo ghi
-// nguyên byte bên gọi đưa. Bản port maskPiiDeep (mask.go) ra đời ở 2b cùng
-// user.registered. Audit của anonymize (2c) không đi qua đây: iam/auth ghi
-// thẳng trong transaction (A22).
+// new_value đi qua MaskPiiDeep (mask.go, bản port maskPiiDeep của
+// common/pii/pii.masker.ts; spec SP2 §12.1 M6) lúc gọi, như Nest. Chỉ
+// user.registered (2b, {"email"}) có key PII; new_value của 2a ({"sid"},
+// {"sid","reason"}) và của user.login.* ({"ip"}, {"ip","reason"}) không có
+// key nào thuộc PII_FIELD_NAMES nên đi ra trùng từng byte. Audit của anonymize
+// (2c) không đi qua đây: iam/auth ghi thẳng trong transaction (A22).
 package audit
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
@@ -75,10 +75,10 @@ func NguonTu(r *http.Request) Nguon {
 // NULL).
 type Muc struct {
 	UserID     string // "" ⇒ NULL (2b login.failed); bind dạng text, PG tự parse uuid như Prisma
-	Action     string // "user.token.refreshed" | "user.refresh_token.reuse_detected" | "user.logout" (2a)
+	Action     string // "user.token.refreshed" | "user.refresh_token.reuse_detected" | "user.logout" (2a); "user.login.*", "user.registered" (2b)
 	EntityType string // "User"
 	EntityID   string
-	NewValue   json.RawMessage // byte JSON.stringify ({"sid":…} / {"sid":…,"reason":…}); nil ⇒ NULL
+	NewValue   json.RawMessage // văn bản JSON CHƯA mask (Ghi tự mask); nil ⇒ NULL
 	Nguon      Nguon
 }
 
@@ -114,15 +114,17 @@ func New(pool *pgxpool.Pool, now func() time.Time, logger *slog.Logger) *Bo {
 //   - created_at = now() đọc đúng một lần, đồng bộ, đổi sang UTC rồi cắt về
 //     mili giây như Date của JS (pgx gửi giờ treo tường của time.Time cho cột
 //     timestamp; cột timestamp(3) tự làm TRÒN nên phải cắt trước);
-//   - user_id "" ⇒ NULL; new_value nil ⇒ NULL, khác nil thì chép byte (bên gọi
-//     sửa slice sau khi Ghi trả về không đổi dòng); ip_address, user_agent,
-//     correlation_id luôn có giá trị, kể cả "".
+//   - user_id "" ⇒ NULL; new_value = maskNewValue (mask đồng bộ, kết quả là
+//     vùng nhớ mới: bên gọi sửa slice sau khi Ghi trả về không đổi dòng);
+//     ip_address, user_agent, correlation_id luôn có giá trị, kể cả "".
 //
 // Goroutine chạy dưới context.WithTimeout(context.WithoutCancel(ctx), 5 s):
 // giữ giá trị của request nhưng không bị huỷ khi client ngắt hay handler trả
-// về. Lỗi (uuid hỏng 22P02, DB sập, hết hạn) ⇒ log warn
-// `AuditLog write failed: <msg>` rồi nuốt (Nest log error cùng chữ,
-// audit.service.ts:54-57; A36 chọn warn). Panic trong goroutine được bắt và
+// về. Lỗi (uuid hỏng 22P02, DB sập, hết hạn) ⇒ log warn `AuditLog write
+// failed` rồi nuốt (Nest log error, audit.service.ts:54-57; A36 chọn warn).
+// Warn chỉ mang action và SQLSTATE (sqlState): chữ lỗi của pgx có thể trích
+// giá trị cột — entity_id của user.login.failed là email, user_id không phải
+// uuid nằm nguyên trong thông điệp 22P02. Panic trong goroutine được bắt và
 // log Error kèm stack; bộ đếm vẫn giảm nên Cho không treo.
 func (b *Bo) Ghi(ctx context.Context, m Muc) {
 	ng := m.Nguon
@@ -131,7 +133,7 @@ func (b *Bo) Ghi(ctx context.Context, m Muc) {
 		Action:        m.Action,
 		EntityType:    m.EntityType,
 		EntityID:      m.EntityID,
-		NewValue:      bytes.Clone(m.NewValue),
+		NewValue:      b.maskNewValue(ctx, m),
 		IpAddress:     &ng.IP,
 		UserAgent:     &ng.UserAgent,
 		CorrelationID: &ng.CorrelationID,
@@ -150,9 +152,46 @@ func (b *Bo) Ghi(ctx context.Context, m Muc) {
 		ctxGhi, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.han)
 		defer cancel()
 		if err := b.kho.GhiAudit(ctxGhi, tham); err != nil {
-			b.logger.WarnContext(ctxGhi, "AuditLog write failed: "+err.Error())
+			b.logger.WarnContext(ctxGhi, "AuditLog write failed",
+				slog.String("action", tham.Action), slog.String("sqlstate", sqlState(err)))
 		}
 	}()
+}
+
+// maskNewValue là hai dòng của AuditService.log (audit.service.ts:37-38, :48):
+// `entry.newValue !== undefined ? maskPiiDeep(entry.newValue) : undefined` rồi
+// `newValue: cleanedNew ?? undefined`. Chạy ĐỒNG BỘ lúc gọi như Nest:
+//   - nil ⇒ nil (NULL);
+//   - kết quả là null của JSON ⇒ nil: `?? undefined` làm Prisma bỏ cột, nên
+//     cột là NULL chứ không phải jsonb null;
+//   - MaskPiiDeep lỗi (văn bản không phải JSON, lồng quá sâu — lỗi của bên
+//     gọi) ⇒ nil kèm warn `AuditLog mask failed` (action và chữ lỗi cố định
+//     của MaskPiiDeep, không trích giá trị); dòng vẫn được ghi, new_value
+//     NULL. Không bao giờ ghi bản chưa mask.
+func (b *Bo) maskNewValue(ctx context.Context, m Muc) []byte {
+	if m.NewValue == nil {
+		return nil
+	}
+	nv, err := MaskPiiDeep(m.NewValue)
+	if err != nil {
+		b.logger.WarnContext(ctx, "AuditLog mask failed",
+			slog.String("action", m.Action), slog.String("loi", err.Error()))
+		return nil
+	}
+	if string(nv) == "null" {
+		return nil
+	}
+	return nv
+}
+
+// sqlState trả SQLSTATE của lỗi Postgres (*pgconn.PgError); lỗi khác (pool
+// đã đóng, hết hạn, mất kết nối) ⇒ "".
+func sqlState(err error) string {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		return pe.Code
+	}
+	return ""
 }
 
 // Cho chờ mọi lần Ghi đang chạy xong, kể cả lần bắt đầu trong lúc đang chờ,
