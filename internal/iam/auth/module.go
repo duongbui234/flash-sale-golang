@@ -44,20 +44,29 @@ type Deps struct {
 	SinhHex32 func() string
 	// Logger: nil ⇒ slog.Default().
 	Logger *slog.Logger
+	// DummyBcrypt: hash bcrypt hợp lệ cost 12 mà login so mật khẩu khi email
+	// không có user (spec SP2 §12.1 M7, NB-040). run() sinh một lần lúc boot
+	// bằng SinhDummy (khoảng 180 ms); test dùng bản cost 4. Rỗng ⇒ New panic.
+	DummyBcrypt string
 }
 
-// Module là route POST /auth/refresh và POST /auth/logout của AuthController.
+// Module là route POST /auth/refresh, POST /auth/logout và POST /auth/login
+// của AuthController.
 type Module struct {
 	g guard.Set
 	h *handler
 }
 
 // New dựng service trên authn.NewBoPhien(d.Redis, d.Cfg, now, d.SinhSID),
-// store (UserTheoID trên d.Pool, chờ lấy kết nối tối đa pg.HanLayKetNoi),
-// d.Audit và d.Quyen. Một đồng hồ chung cho mọi lần đọc của route (DocRefresh,
-// ba lần của PhatHanh, Expires của hai cookie). Không đọc Redis hay DB lúc
-// dựng.
+// store (UserTheoID, UserTheoEmail trên d.Pool, chờ lấy kết nối tối đa
+// pg.HanLayKetNoi), d.Audit, d.Quyen và d.DummyBcrypt. Một đồng hồ chung cho
+// mọi lần đọc của route (DocRefresh, ba lần của PhatHanh, Expires của hai
+// cookie). Không đọc Redis hay DB lúc dựng. New không trả error, nên
+// DummyBcrypt rỗng (lỗi nối dây: run() quên SinhDummy) ⇒ panic.
 func New(d Deps) *Module {
+	if d.DummyBcrypt == "" {
+		panic("auth: Deps.DummyBcrypt rỗng — run() phải gọi auth.SinhDummy")
+	}
 	now := d.Now
 	if now == nil {
 		now = clock.NowUTC
@@ -79,6 +88,7 @@ func New(d Deps) *Module {
 		secretRefresh: d.Cfg.JWTRefreshSecret,
 		now:           now,
 		log:           log,
+		dummy:         d.DummyBcrypt,
 	}
 	return &Module{g: d.Guards, h: &handler{svc: svc, now: now, sinhHex32: sinhHex32, secure: d.Cfg.Env == "production"}}
 }
@@ -89,13 +99,18 @@ func New(d Deps) *Module {
 //     không JWT, không CSRF (spec SP2 §5.4, §6.4);
 //   - logout (:95-96 @UseGuards(JwtAuthGuard), không @Public): JWT → RateLimit
 //     mặc định theo uid → CSRF → JWT lượt hai (guard.JWTLai; spec SP2 §5.5,
-//     A35).
+//     A35);
+//   - login (:60-64 @Public() @CsrfExempt() @RateLimit({ max: 5, windowMs:
+//     60_000 }) @TokenBucket({ name: 'login' })): PublicRLTB(5, 1 phút,
+//     "login") — RateLimit theo IP rồi TokenBucket login, không JWT, không
+//     CSRF (spec SP2 §12.2, §12.4).
 //
-// Cả hai route bọc khongHuyCtx NGOÀI chuỗi guard (A37 mức guard, spec SP2
-// §18 mục 10).
+// Mọi route bọc khongHuyCtx NGOÀI chuỗi guard (A37 mức guard, spec SP2 §18
+// mục 10).
 func (m *Module) Mount(r chi.Router) {
 	r.With(khongHuyCtx, m.g.PublicRL(20, time.Minute)).Post("/auth/refresh", m.h.refresh)
 	r.With(khongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai())).Post("/auth/logout", m.h.logout)
+	r.With(khongHuyCtx, m.g.PublicRLTB(5, time.Minute, "login")).Post("/auth/login", m.h.login)
 }
 
 // khongHuyCtx thay ctx của request bằng context.WithoutCancel(r.Context())

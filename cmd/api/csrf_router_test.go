@@ -59,10 +59,12 @@ var csrfMienNest = map[string]string{
 }
 
 // csrfMienGo: route Go có method khác GET/HEAD được phép KHÔNG qua CSRF (bọc
-// guard.PublicRL thay vì ProtectedCSRF). Mỗi mục phải có trong csrfMienNest
-// (luật (d)) và phải còn route trên router thật (không để mục thừa).
+// guard.PublicRL hay guard.PublicRLTB thay vì ProtectedCSRF). Mỗi mục phải có
+// trong csrfMienNest (luật (d)) và phải còn route trên router thật (không để
+// mục thừa).
 var csrfMienGo = map[string]string{
 	"POST /api/v1/auth/refresh": "internal/iam/auth/module.go Mount: guard.PublicRL(20, time.Minute) — Nest @CsrfExempt() (csrfMienNest)",
+	"POST /api/v1/auth/login":   "internal/iam/auth/module.go Mount: guard.PublicRLTB(5, time.Minute, \"login\") — Nest @CsrfExempt() (csrfMienNest)",
 }
 
 // Danh tính và đồng hồ của luật (c): token ký bằng secretLuatCSRF ở mốc
@@ -317,10 +319,10 @@ func TestRouter_RouteGhiThieuCSRF_BatDuocRouteThieuCSRF(t *testing.T) {
 		t.Errorf("số route đã xét = %d, muốn 7 (mọi route khác GET/HEAD, trừ một route miễn)", n)
 	}
 
-	// Hàm với csrfMienGo thật (chỉ miễn route refresh) cho cùng kết quả với
-	// danh sách miễn tổng hợp ở trên.
-	if bad, n := routeGhiThieuCSRF(t, walked, mux, mux); len(bad) != 5 || n != 7 {
-		t.Errorf("routeGhiThieuCSRF (csrfMienGo thật) = %d vi phạm, %d route; muốn 5, 7:\n%s", len(bad), n, strings.Join(bad, "\n"))
+	// Hàm với csrfMienGo thật (miễn refresh và login — lát 2b) bỏ thêm route
+	// login: còn 4 vi phạm trên 6 route.
+	if bad, n := routeGhiThieuCSRF(t, walked, mux, mux); len(bad) != 4 || n != 6 {
+		t.Errorf("routeGhiThieuCSRF (csrfMienGo thật) = %d vi phạm, %d route; muốn 4, 6:\n%s", len(bad), n, strings.Join(bad, "\n"))
 	}
 }
 

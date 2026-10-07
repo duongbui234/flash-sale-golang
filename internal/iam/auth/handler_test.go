@@ -625,16 +625,17 @@ func TestJsonJS_NhuJSONStringify(t *testing.T) {
 }
 
 // New: đồng hồ, bộ sinh, logger nil ⇒ mặc định; secure theo cfg.Env ==
-// "production"; Mount gắn đúng hai route POST bằng đường dẫn đầy đủ. Không
-// gửi lệnh Redis nào lúc dựng.
+// "production"; Mount gắn đúng ba route POST (refresh, logout, login) bằng
+// đường dẫn đầy đủ. Không gửi lệnh Redis nào lúc dựng.
 func TestNew_MacDinhVaMount(t *testing.T) {
 	rdb, g := moiRedisThu(t, camRedis)
 	gs := guard.Set{
 		Verifier: authn.NewVerifier(cfgThu("test"), rdb, nil),
 		Limiter:  ratelimit.New(nil, 100, time.Minute, slog.New(slog.DiscardHandler), nil),
+		TB:       ratelimit.NewTokenBucket(nil, ratelimit.CauHinhTokenBucket(cfgThu("test")), slog.New(slog.DiscardHandler), nil),
 	}
 	for env, secure := range map[string]bool{"production": true, "development": false, "test": false} {
-		m := New(Deps{Redis: rdb, Cfg: cfgThu(env), Guards: gs})
+		m := New(Deps{Redis: rdb, Cfg: cfgThu(env), Guards: gs, DummyBcrypt: dummyThu(t)})
 		if m.h.now == nil || m.h.sinhHex32 == nil || m.h.svc.now == nil || m.h.svc.log != slog.Default() || m.h.secure != secure {
 			t.Errorf("%s: mặc định chưa đặt đủ (secure=%v, muốn %v)", env, m.h.secure, secure)
 		}
@@ -646,7 +647,8 @@ func TestNew_MacDinhVaMount(t *testing.T) {
 		}
 	}
 	lg := slog.New(slog.DiscardHandler)
-	m := New(Deps{Redis: rdb, Cfg: cfgThu("test"), Guards: gs, Logger: lg, Now: dongHoThu, SinhHex32: func() string { return "x" }})
+	m := New(Deps{Redis: rdb, Cfg: cfgThu("test"), Guards: gs, Logger: lg, Now: dongHoThu, SinhHex32: func() string { return "x" },
+		DummyBcrypt: dummyThu(t)})
 	if m.h.svc.log != lg || !m.h.now().Equal(dongHoThu()) || m.h.sinhHex32() != "x" {
 		t.Errorf("New không giữ Logger, Now, SinhHex32 của Deps")
 	}
@@ -658,7 +660,7 @@ func TestNew_MacDinhVaMount(t *testing.T) {
 		return nil
 	})
 	slices.Sort(routes)
-	if !slices.Equal(routes, []string{"POST /auth/logout", "POST /auth/refresh"}) {
+	if !slices.Equal(routes, []string{"POST /auth/login", "POST /auth/logout", "POST /auth/refresh"}) {
 		t.Errorf("Mount = %v", routes)
 	}
 	if v := g.vet(); len(v) != 0 {

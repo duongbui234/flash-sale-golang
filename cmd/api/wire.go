@@ -66,6 +66,12 @@ type routerDeps struct {
 	Now       func() time.Time // nil ⇒ clock.NowUTC
 	SinhSID   func() string    // nil ⇒ authn.SIDNgauNhien
 	SinhHex32 func() string    // nil ⇒ authn.Hex32NgauNhien
+
+	// DummyBcrypt: hash bcrypt hợp lệ cost 12 mà login so mật khẩu khi email
+	// không có user (spec SP2 §12.1 M7, M11; NB-040). run() sinh một lần lúc
+	// boot bằng auth.SinhDummy, trước buildRouter; test dùng dummyBcryptThu
+	// (cost 4). mountIAM đưa vào auth.Deps; rỗng ⇒ auth.New panic.
+	DummyBcrypt string
 }
 
 // choSauHTTP trả hàm đăng ký một việc chờ ở pha 2 của sd, chạy SAU khi
@@ -88,8 +94,9 @@ func choSauHTTP(sd *lifecycle.Shutdown, drain *lifecycle.DrainTracker) func(stri
 // Verifier, Limiter và TokenBucket dùng CÙNG Redis client (cùng DB index với
 // NestJS) và config của routerDeps. Module domain nhận guard.Set qua
 // wire_<ctx>.go và bọc MỖI route trong Mount bằng đúng một trong
-// Public()/PublicTB(tên)/PublicRL(max, window)/Protected()/ProtectedCSRF(bước…)
-// (spec SP2 §5.4, §5.5: route ghi của iam/auth dùng hai bộ sau).
+// Public()/PublicTB(tên)/PublicRL(max, window)/PublicRLTB(max, window,
+// tên)/Protected()/ProtectedCSRF(bước…) (spec SP2 §5.4, §5.5, §12.4: route
+// ghi của iam/auth dùng PublicRL, PublicRLTB và ProtectedCSRF).
 //
 // Dựng không dial gì: d.Redis nil (router_test) thì Limiter và TokenBucket
 // cho qua. Cả ba đọc đồng hồ d.Now (nil ⇒ clock.NowUTC, mỗi constructor tự

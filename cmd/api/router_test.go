@@ -56,6 +56,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	goredis "github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -94,6 +95,7 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/search/popular": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :64-69 @Get('popular') @TokenBucket({ name: 'popular' }) getPopular()",
 
 	"POST /api/v1/auth/refresh": "modules/auth/auth.controller.ts:76-93 @Post('refresh') @Public() @CsrfExempt() @RateLimit({ max: 20, windowMs: 60_000 }) refreshTokens()",
+	"POST /api/v1/auth/login":   "modules/auth/auth.controller.ts:60-74 @Post('login') @Public() @CsrfExempt() @RateLimit({ max: 5, windowMs: 60_000 }) @TokenBucket({ name: 'login' }) login()",
 }
 
 // msgThieuTokenNest: 401 của JwtAuthGuard khi request không có Bearer
@@ -116,15 +118,47 @@ var sampleParamValues = []string{"1", "00000000-0000-4000-8000-000000000001", "x
 // health và /metrics đi qua Limiter, nên test nào gắn Redis THẬT hay Redis
 // chết (fail-open, ZCARD = 0) vào deps này phải thấy ngưỡng thật — với 0,
 // "0 >= 0" là 429 cho mọi request.
+//
+// Lát 2b (spec SP2 §12.1 M1, M7, M11): ThrottlerLoginRate/Cap = mặc định của
+// Joi (0.083, 5) — bucket login rate 0 làm Lua chia cho 0 và PEXPIRE lỗi ⇒
+// TokenBucket 500; BcryptRounds 4 (chỉ test, dưới min 10 của Joi có chủ đích:
+// băm nhanh); DummyBcrypt = dummyBcryptThu() (auth.New panic khi rỗng).
 func testDeps() routerDeps {
 	return routerDeps{
 		Cfg: &config.Config{Env: "test", FrontendURL: "http://localhost:3000",
-			RateLimitMax: 100, RateLimitWindowMS: 60000},
-		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Drain:     lifecycle.NewDrainTracker(),
-		Obs:       obs.New(),
-		Readiness: lifecycle.NewReadiness(),
+			RateLimitMax: 100, RateLimitWindowMS: 60000,
+			ThrottlerLoginRate: 0.083, ThrottlerLoginCap: 5, BcryptRounds: 4},
+		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Drain:       lifecycle.NewDrainTracker(),
+		Obs:         obs.New(),
+		Readiness:   lifecycle.NewReadiness(),
+		DummyBcrypt: dummyBcryptThu(),
 	}
+}
+
+// bcrypt2bThu: bcrypt cost 4 của pw bằng golang.org/x/crypto/bcrypt trực tiếp
+// (cmd/api không gọi được bamMatKhau của iam/auth), chữ phụ "2a" đổi thành
+// "2b" như bcrypt của Node. Chỉ cho test; lỗi ⇒ panic.
+func bcrypt2bThu(pw string) string {
+	b, err := bcrypt.GenerateFromPassword([]byte(pw), 4)
+	if err != nil {
+		panic(err)
+	}
+	b[2] = 'b'
+	return string(b)
+}
+
+var (
+	onceDummyBcryptThu   sync.Once
+	giaTriDummyBcryptThu string
+)
+
+// dummyBcryptThu: hash dummy của routerDeps.DummyBcrypt cho test — hợp lệ như
+// auth.SinhDummy (60 ký tự, chữ phụ 2b) nhưng cost 4, của 32 byte ngẫu nhiên
+// dạng hex; sinh một lần mỗi tiến trình test. Không ghi vào repo, không in.
+func dummyBcryptThu() string {
+	onceDummyBcryptThu.Do(func() { giaTriDummyBcryptThu = bcrypt2bThu(authn.Hex32NgauNhien()) })
+	return giaTriDummyBcryptThu
 }
 
 // voiObsMoi: bản sao của d với Obs mới. Dựng router lần hai (buildMux rồi
