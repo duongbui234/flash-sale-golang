@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -146,6 +147,22 @@ func (r Request) ThanByte() ([]byte, error) {
 		return []byte(r.Body), nil
 	}
 	return nil, nil
+}
+
+// kiemPath: path của mục mở đầu bằng "/" — absolute-form
+// ("http://…/api/v1/auth/login") thì Express của Nest vẫn khớp route theo
+// pathname, còn mọi luật theo path ở đây và ở script (golden sống auth, route
+// ghi login/register) không thấy; mục method ghi (khác GET/HEAD; vắng là GET)
+// không có "#": parseurl của Express cắt ở "#". Cùng luật với kiem_muc của
+// scripts/capture-golden.sh.
+func kiemPath(r Request) error {
+	if !strings.HasPrefix(r.Path, "/") {
+		return fmt.Errorf("path %q phải mở đầu bằng \"/\" (không absolute-form)", r.Path)
+	}
+	if m := strings.ToUpper(r.Method); m != "" && m != http.MethodGet && m != http.MethodHead && strings.Contains(r.Path, "#") {
+		return fmt.Errorf("path %q của mục %s không được có \"#\"", r.Path, r.Method)
+	}
+	return nil
 }
 
 // kiemThan: luật của body, bodyB64, bodyLap (hợp đồng 2a Task 10) cho MỘT
@@ -485,6 +502,9 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 	for _, r := range reqs {
 		if truoc[r.ID] {
 			return nil, fmt.Errorf("mục %q khai hơn một lần", r.ID)
+		}
+		if err := kiemPath(r); err != nil {
+			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
 		if err := kiemFixture(r.Fixture); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)

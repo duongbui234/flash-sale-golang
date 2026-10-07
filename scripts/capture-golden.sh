@@ -143,13 +143,16 @@
 #     có tiền tố auth- (la_auth_song, MAU_PATH_AUTH_SONG) — cùng luật XFF;
 #   - hậu kiểm "không đổi trạng thái" (hau_kiem_trang_thai): sau TỪNG request
 #     sống POST tới route login hay register (path không phân biệt hoa thường,
-#     bỏ query, nhận "/" cuối như router Express), status ngoài STATUS_KHONG_DOI
-#     (login 400/429/500, register 400/409/429/500) là Nest dev đã đổi trạng
-#     thái (phiên, login_attempts, audit, user mới): in "ĐỔI TRẠNG THÁI TRÊN
-#     DEV", không ghi golden của mục đó, không gửi mục sau, exit 1 — dừng báo
-#     chủ dự án. Chốt theo status chứ không theo Set-Cookie: 401 sai mật khẩu
-#     không có Set-Cookie mà vẫn ghi login_attempts và audit. Lớp 1 (trước khi
-#     chụp) là TestYeuCauGoldenSong_KhongDoiTrangThai của internal/iam/auth;
+#     cắt ở "?" hay "#", nhận "/" cuối như router Express), status ngoài
+#     STATUS_KHONG_DOI (login 400/429/500, register 400/409/429/500), hay 500 mà
+#     id ngoài ID_500_KHONG_DOI (500 có thể đến sau INCR login_attempts hay
+#     INSERT user), là Nest dev đã đổi trạng thái (phiên, login_attempts, audit,
+#     user mới): in "ĐỔI TRẠNG THÁI TRÊN DEV", không ghi golden của mục đó,
+#     không gửi mục sau, exit 1 — dừng báo chủ dự án. Chốt theo status chứ
+#     không theo Set-Cookie: 401 sai mật khẩu không có Set-Cookie mà vẫn ghi
+#     login_attempts và audit. Path của mọi mục mở đầu bằng "/" (không
+#     absolute-form), mục method ghi không có "#" (kiem_path, exit 2). Lớp 1
+#     (trước khi chụp) là TestYeuCauGoldenSong_* của internal/iam/auth;
 #   - chốt tài khoản golden của auth-register-409 (kiem_user_409): lượt có POST
 #     sống tới register (sau lọc CHI_MUC) đọc DB dev MỘT lần, TRƯỚC mọi request
 #     mạng — giao dịch READ ONLY có statement_timeout, docker exec psql như
@@ -658,23 +661,28 @@ def la_auth_song(r):
 
 
 # Hậu kiểm "không đổi trạng thái" của golden sống login, register (SP2 lát 2b;
-# hợp đồng 2b §2 Task 9, lớp 2). MAU_ROUTE_GHI_AUTH: path (bỏ query) mà router
-# Express của Nest khớp vào route login hay register (không phân biệt hoa
-# thường, nhận "/" cuối) — cùng luật với mauRouteGhiAuth của
-# internal/iam/auth/golden_song_test.go. STATUS_KHONG_DOI: status mà route trả
-# được khi KHÔNG đổi trạng thái dev — 400 (body-parser, DTO), 429 (RateLimit,
-# TokenBucket), 500 (body-parser, isEmail ném), 409 của register (email đã có,
-# ROLLBACK trước bcrypt). 201 (phiên/user mới), 401 (sai mật khẩu: INCR
-# login_attempts + audit) và mọi status khác ⇒ dừng.
+# hợp đồng 2b §2 Task 9, lớp 2). MAU_ROUTE_GHI_AUTH: path (cắt ở "?" hay "#"
+# đầu tiên, như parseurl của Express) mà router Express của Nest khớp vào route
+# login hay register (không phân biệt hoa thường, nhận "/" cuối) — cùng luật
+# với mauRouteGhiAuth của internal/iam/auth/golden_song_test.go.
+# STATUS_KHONG_DOI: status mà route trả được khi KHÔNG đổi trạng thái dev — 400
+# (body-parser, DTO), 429 (RateLimit, TokenBucket), 500 (body-parser, isEmail
+# ném), 409 của register (email đã có, ROLLBACK trước bcrypt). 201 (phiên/user
+# mới), 401 (sai mật khẩu: INCR login_attempts + audit) và mọi status khác ⇒
+# dừng. 500 thì chỉ với id của ID_500_KHONG_DOI (id500KhongDoi của
+# golden_song_test.go): 500 của route có thể đến SAU bước đổi trạng thái (INCR
+# login_attempts rồi Redis lỗi, user đã INSERT rồi COMMIT hay audit lỗi), nên
+# 500 của id khác coi như đổi trạng thái.
 MAU_ROUTE_GHI_AUTH = re.compile(r'^/api/v1/auth/(login|register)/*$', re.IGNORECASE)
 STATUS_KHONG_DOI = {'login': (400, 429, 500), 'register': (400, 409, 429, 500)}
+ID_500_KHONG_DOI = ('auth-login-110kb', 'auth-login-charset-latin1', 'auth-login-email-surrogate', 'auth-register-110kb', 'auth-register-email-surrogate')
 
 
 def route_ghi_auth(r):
     """'login' | 'register' khi mục là POST tới route đó của Nest, None còn lại."""
     if str(r.get('method', 'GET')).upper() != 'POST':
         return None
-    m = MAU_ROUTE_GHI_AUTH.match(str(r['path']).split('?', 1)[0])
+    m = MAU_ROUTE_GHI_AUTH.match(re.split(r'[?#]', str(r['path']), maxsplit=1)[0])
     return m.group(1).lower() if m else None
 
 
@@ -731,13 +739,22 @@ def kiem_user_409(ds):
 
 def hau_kiem_trang_thai(r, status):
     """Sau request sống của mục r: POST login/register ra status ngoài
-    STATUS_KHONG_DOI ⇒ Nest dev đã đổi trạng thái — dừng (exit 1), không ghi."""
+    STATUS_KHONG_DOI, hay 500 mà id ngoài ID_500_KHONG_DOI ⇒ Nest dev đã (hay
+    có thể đã) đổi trạng thái — dừng (exit 1), không ghi."""
     route = route_ghi_auth(r)
-    if route and status not in STATUS_KHONG_DOI[route]:
-        loi(f"{r['id']}: ĐỔI TRẠNG THÁI TRÊN DEV — POST {r['path']} (route {route}) trả {status}, chỉ nhận "
-            f"{', '.join(map(str, STATUS_KHONG_DOI[route]))}. KHÔNG ghi golden, dừng lượt chụp — báo chủ dự án "
-            '(Nest đã đổi phiên, login_attempts, audit hay tạo user trên dev).')
-        sys.exit(1)
+    if not route:
+        return
+    if status not in STATUS_KHONG_DOI[route]:
+        ly_do = f"chỉ nhận {', '.join(map(str, STATUS_KHONG_DOI[route]))}"
+    elif status == 500 and r['id'] not in ID_500_KHONG_DOI:
+        ly_do = ('500 chỉ nhận với id của ID_500_KHONG_DOI (500 của route có thể đến sau INCR login_attempts '
+                 'hay INSERT user)')
+    else:
+        return
+    loi(f"{r['id']}: ĐỔI TRẠNG THÁI TRÊN DEV — POST {r['path']} (route {route}) trả {status}, {ly_do}. "
+        'KHÔNG ghi golden, dừng lượt chụp — báo chủ dự án (Nest đã đổi phiên, login_attempts, audit hay tạo '
+        'user trên dev).')
+    sys.exit(1)
 
 
 def kiem_than(r):
@@ -857,7 +874,23 @@ def kiem_tb_het(r):
             sys.exit(2)
 
 
+def kiem_path(r):
+    """Path mở đầu bằng "/" — absolute-form ("http://…/api/v1/auth/login") thì
+    Express của Nest vẫn khớp route theo pathname, còn mọi luật theo path của
+    script (golden sống auth, route_ghi_auth) không thấy; mục method ghi (khác
+    GET/HEAD) không có "#" (parseurl của Express cắt ở "#"). Cùng luật với
+    kiemPath của test/golden/golden.go."""
+    path = r.get('path')
+    if not isinstance(path, str) or not path.startswith('/'):
+        loi(f"{r['id']}: path phải mở đầu bằng '/' (không absolute-form), có {path!r}")
+        sys.exit(2)
+    if str(r.get('method') or 'GET').upper() not in ('GET', 'HEAD') and '#' in path:
+        loi(f"{r['id']}: path {path!r} của mục {r.get('method')} không được có '#'")
+        sys.exit(2)
+
+
 def kiem_muc(r):
+    kiem_path(r)
     if MAU_JWT.search(json.dumps(r, ensure_ascii=False, sort_keys=True, default=str)):
         loi(f"{r['id']}: mục chứa chuỗi dạng JWT — token thật không được vào git "
             '(mục cần token thì khai `auth: golden`)')

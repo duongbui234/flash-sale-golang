@@ -5,7 +5,8 @@ package integration
 // §10.7): sau TỪNG request sống tới POST /api/v1/auth/login hay /register (path
 // không phân biệt hoa thường, bỏ query, nhận "/" cuối — như router Express của
 // Nest), status ngoài tập được phép (login {400, 429, 500}, register {400, 409,
-// 429, 500}) nghĩa là Nest dev đã đổi trạng thái (phiên, login_attempts, audit,
+// 429, 500}; 500 chỉ với id của ID_500_KHONG_DOI — 500 có thể đến sau bước đổi
+// trạng thái) nghĩa là Nest dev đã đổi trạng thái (phiên, login_attempts, audit,
 // user mới): script in "ĐỔI TRẠNG THÁI TRÊN DEV", không ghi golden của mục đó,
 // không gửi mục sau, exit 1. Chốt theo status, không theo Set-Cookie: 401 sai
 // mật khẩu không có Set-Cookie mà vẫn ghi login_attempts và audit. Chạy CHÍNH
@@ -78,6 +79,10 @@ func TestCaptureGolden_HauKiemTrangThai(t *testing.T) {
 		{"register 201", "POST", "/api/v1/auth/register", "201"},
 		{"register 401", "POST", "/api/v1/auth/register/?a=b", "401"},
 		{"register 403", "POST", "/api/v1/auth/REGISTER", "403"},
+		// 500 của id ngoài ID_500_KHONG_DOI: có thể đến sau INCR login_attempts
+		// hay INSERT user (Redis, audit, COMMIT lỗi) ⇒ coi như đổi trạng thái.
+		{"login 500, id ngoài ID_500_KHONG_DOI", "POST", "/api/v1/auth/login/", "500"},
+		{"register 500, id ngoài ID_500_KHONG_DOI", "POST", "/api/v1/auth/Register", "500"},
 	} {
 		t.Run(tc.ten+" → ĐỔI TRẠNG THÁI, exit 1, không ghi", func(t *testing.T) {
 			t.Parallel()
@@ -98,11 +103,12 @@ func TestCaptureGolden_HauKiemTrangThai(t *testing.T) {
 		t.Parallel()
 		n := taoNestGia(t)
 		n.traLoi = traStatusThu
+		// 500 chỉ với id của ID_500_KHONG_DOI (500 đến từ body-parser, isEmail ném).
 		yaml := muc("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1") +
-			muc("auth-login-b", "POST", "/api/v1/auth/login/", "500", "2") +
+			muc("auth-login-110kb", "POST", "/api/v1/auth/login/", "500", "2") +
 			muc("auth-register-a", "POST", "/api/v1/auth/register", "400", "3") +
 			muc("auth-register-b", "POST", "/api/v1/auth/register?x=1", "409", "4") +
-			muc("auth-register-c", "POST", "/api/v1/auth/REGISTER", "500", "5") +
+			muc("auth-register-email-surrogate", "POST", "/api/v1/auth/REGISTER", "500", "5") +
 			// Ngoài hai route ghi: status nào cũng ghi (chốt Set-Cookie của 2a vẫn giữ).
 			muc("auth-chung-get-login", "GET", "/api/v1/auth/login", "201", "6") +
 			muc("auth-chung-loginx", "POST", "/api/v1/auth/loginx", "201", "7") +
@@ -111,8 +117,8 @@ func TestCaptureGolden_HauKiemTrangThai(t *testing.T) {
 		if code != 0 || strings.Contains(out, "ĐỔI TRẠNG THÁI") {
 			t.Fatalf("exit=%d, muốn 0 và không báo đổi trạng thái:\n%s", code, out)
 		}
-		for id, muon := range map[string]int{"auth-login-a": 400, "auth-login-b": 500, "auth-register-a": 400,
-			"auth-register-b": 409, "auth-register-c": 500, "auth-chung-get-login": 201, "auth-chung-loginx": 201,
+		for id, muon := range map[string]int{"auth-login-a": 400, "auth-login-110kb": 500, "auth-register-a": 400,
+			"auth-register-b": 409, "auth-register-email-surrogate": 500, "auth-chung-get-login": 201, "auth-chung-loginx": 201,
 			"auth-refresh-201": 201} {
 			if rec := docGoldenTam(t, dir, id); rec.Status != muon {
 				t.Errorf("%s: golden ghi status %d, muốn %d", id, rec.Status, muon)
@@ -131,6 +137,45 @@ func TestCaptureGolden_HauKiemTrangThai(t *testing.T) {
 		khongCoGolden(t, dir, "auth-login-a", "auth-chung-sau")
 		if got := n.cacSuKien(); !slices.Equal(got, []string{"POST /api/v1/auth/LOGIN"}) {
 			t.Errorf("NestJS giả nhận %q", got)
+		}
+	})
+}
+
+// Path của mục (kiem_muc, cùng luật với kiemPath của test/golden): phải mở đầu
+// bằng "/" (absolute-form "http://…/api/v1/auth/login" thì Express vẫn khớp
+// route login mà MAU_ROUTE_GHI_AUTH không thấy), và mục method ghi (khác
+// GET/HEAD) không được có "#" (parseurl của Express cắt ở "#": route login vẫn
+// khớp). Sai ⇒ exit 2 trước khi gọi mạng.
+func TestCaptureGolden_PathLa_Exit2(t *testing.T) {
+	canPythonYAML(t)
+	for _, tc := range []struct{ ten, method, path, thongDiep string }{
+		{"absolute-form tới login", "POST", "http://localhost:8100/api/v1/auth/login", "path phải mở đầu bằng"},
+		{"không mở đầu bằng /", "POST", "api/v1/auth/register", "path phải mở đầu bằng"},
+		{"POST login có #", "POST", "/api/v1/auth/login#x", "không được có '#'"},
+		{"POST register có ?#", "POST", "/api/v1/auth/register?a#b", "không được có '#'"},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			t.Parallel()
+			n := taoNestGia(t)
+			n.traLoi = traStatusThu
+			out, code, dir := chayCapture(t, n, mucThuStatus("auth-login-a", tc.method, tc.path, "400", "1"))
+			if code != 2 || !strings.Contains(out, tc.thongDiep) {
+				t.Fatalf("exit=%d, muốn 2 và báo %q:\n%s", code, tc.thongDiep, out)
+			}
+			if got := n.cacSuKien(); len(got) != 0 {
+				t.Errorf("NestJS giả nhận %q — chốt path phải chạy trước mọi request", got)
+			}
+			khongCoGolden(t, dir, "auth-login-a")
+		})
+	}
+	t.Run("GET có # vẫn chụp (products-reviews-thang)", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		n.traLoi = traStatusThu
+		out, code, _ := chayCapture(t, n, "- id: get-thang\n  method: GET\n  path: /api/v1/thu/x?limit=5#&x=1\n"+
+			"  headers:\n    X-Thu-Status: '200'\n")
+		if code != 0 {
+			t.Fatalf("exit=%d, muốn 0:\n%s", code, out)
 		}
 	})
 }
