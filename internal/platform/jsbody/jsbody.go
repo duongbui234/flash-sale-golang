@@ -20,7 +20,6 @@
 package jsbody
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -296,7 +295,7 @@ func Middleware(log *slog.Logger) func(http.Handler) http.Handler {
 				w.Header().Del("X-Correlation-ID")
 				var cp *LoiCuPhap
 				if errors.As(err, &cp) {
-					ghiLoi(w, http.StatusBadRequest, cp.Msg)
+					httpx.WriteErr(w, http.StatusBadRequest, cp.Msg)
 				} else {
 					log.WarnContext(r.Context(), "jsbody: body-parser lỗi ⇒ 500",
 						slog.String("loai", loaiLoi(err)), slog.String("loi", loiNgan(err)))
@@ -390,62 +389,4 @@ func (t *thanLuoi) giaTri() Value {
 		panic(errBatBien)
 	}
 	return t.v
-}
-
-// ghiLoi ghi envelope lỗi. Msg là UTF-8 hợp lệ ⇒ httpx.WriteErr như mọi lỗi
-// khác. Msg có surrogate lẻ (WTF-8) ⇒ json.Marshal sẽ thay mỗi byte bằng
-// U+FFFD, còn Express ghi bằng JSON.stringify ("\udXXX"): ghi tay cùng
-// envelope để client parse ra đúng chuỗi của Nest.
-func ghiLoi(w http.ResponseWriter, status int, msg string) {
-	if utf8.ValidString(msg) {
-		httpx.WriteErr(w, status, msg)
-		return
-	}
-	var b bytes.Buffer
-	b.WriteString(`{"success":false,"data":null,"msg":`)
-	chuoiJSON(&b, msg)
-	b.WriteByte('}')
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_, _ = w.Write(b.Bytes())
-}
-
-// chuoiJSON ghi s (WTF-8) theo QuoteJSONString của JSON.stringify: escape ",
-// \, ký tự điều khiển và surrogate lẻ (chữ hex thường); còn lại nguyên byte.
-func chuoiJSON(b *bytes.Buffer, s string) {
-	const hex = "0123456789abcdef"
-	b.WriteByte('"')
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == '"' || c == '\\':
-			b.WriteByte('\\')
-			b.WriteByte(c)
-		case c == '\b':
-			b.WriteString(`\b`)
-		case c == '\f':
-			b.WriteString(`\f`)
-		case c == '\n':
-			b.WriteString(`\n`)
-		case c == '\r':
-			b.WriteString(`\r`)
-		case c == '\t':
-			b.WriteString(`\t`)
-		case c < 0x20:
-			b.WriteString(`\u00`)
-			b.WriteByte(hex[c>>4])
-			b.WriteByte(hex[c&0xF])
-		case laSurrogateWTF8(s, i):
-			u := 0xD000 | uint16(s[i+1]&0x3F)<<6 | uint16(s[i+2]&0x3F)
-			b.WriteString(`\u`)
-			b.WriteByte(hex[u>>12])
-			b.WriteByte(hex[u>>8&0xF])
-			b.WriteByte(hex[u>>4&0xF])
-			b.WriteByte(hex[u&0xF])
-			i += 2
-		default:
-			b.WriteByte(c)
-		}
-	}
-	b.WriteByte('"')
 }

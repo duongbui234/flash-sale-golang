@@ -1679,9 +1679,9 @@ func TestGuards_DungTuConfigVaRedisCuaDeps(t *testing.T) {
 	}
 }
 
-// guards() dựng TokenBucket từ config + Redis của routerDeps (spec §13.2): đủ
-// ba bucket search/suggest/popular (tên lạ thì PublicTB panic lúc dựng
-// route), và dùng d.Redis. Redis đã đóng ⇒ go-redis "connection refused",
+// guards() dựng TokenBucket từ config + Redis của routerDeps (spec §13.2, SP2
+// §12.1 M2): đủ bốn bucket search/suggest/popular/login (tên lạ thì PublicTB
+// panic lúc dựng route), và dùng d.Redis. Redis đã đóng ⇒ go-redis "connection refused",
 // không thuộc ba chuỗi fail-open ⇒ 500 (S52); Limiter (ngưỡng 100) fail-open
 // cho qua trước đó. TokenBucket dựng với Redis nil thì cho qua (200).
 func TestGuards_TokenBucketBaBucketVaRedisCuaDeps(t *testing.T) {
@@ -1691,7 +1691,7 @@ func TestGuards_TokenBucketBaBucketVaRedisCuaDeps(t *testing.T) {
 	g := guards(d)
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	want := `{"success":false,"data":null,"msg":"Internal server error"}`
-	for _, name := range []string{"search", "suggest", "popular"} {
+	for _, name := range []string{"search", "suggest", "popular", "login"} {
 		rec := goiRouter(g.PublicTB(name)(ok), http.MethodGet, "/x")
 		if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 			t.Errorf("PublicTB(%q) = %d %s\nmuốn 500 %s", name, rec.Code, rec.Body.String(), want)

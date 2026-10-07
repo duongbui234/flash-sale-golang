@@ -90,9 +90,12 @@ func (l *Limiter) Middleware() func(http.Handler) http.Handler {
 // register 10/60 s, login 5/60 s). Không đổi l: một Limiter phục vụ mọi
 // route, mỗi route một ngưỡng. Ngưỡng chỉ quyết định so ZCARD, mốc
 // ZREMRANGEBYSCORE, EXPIRE và số giây của message 429; key không mang ngưỡng.
-//   - Subject: authn.UserFrom có user thì user.ID, không thì httpx.ClientIP.
-//     Route public không qua authn nên luôn dùng IP, giống jwt-auth.guard.ts:35
-//     return trước khi gán req.user.
+//   - Subject: authn.UserFrom có user thì user.ID, không thì req.ip của Node:
+//     httpx.ClientIP đọc theo latin1 (httpx.ChuoiHeaderNode; spec SP2 §12.1
+//     M2): Node đọc byte header theo latin1 rồi ioredis ghi key bằng UTF-8,
+//     nên byte E9 của XFF thành C3 A9 trong key. Route public không qua authn
+//     nên luôn dùng IP, giống jwt-auth.guard.ts:35 return trước khi gán
+//     req.user.
 //   - Key: redis.Keys.RateLimit(subject, r.URL.EscapedPath()) — req.path thô
 //     của Express. middleware.RoutePath không đổi r.URL nên "/x/" có key riêng.
 //   - MỘT pipeline (không MULTI, như ioredis pipeline()): ZREMRANGEBYSCORE key
@@ -114,7 +117,7 @@ func (l *Limiter) Voi(max int, window time.Duration) func(http.Handler) http.Han
 				return
 			}
 
-			subject := httpx.ClientIP(r)
+			subject := httpx.ChuoiHeaderNode(httpx.ClientIP(r))
 			if u, ok := authn.UserFrom(ctx); ok {
 				subject = u.ID
 			}
