@@ -168,16 +168,28 @@ func suaUser(ctx context.Context, pool *pgxpool.Pool, s SuaUser) error {
 }
 
 // kiemDBThu: pool đang ở database test schema_selftest_<12 hex> (hợp đồng 2b
-// §0 "Postgres") — trước mọi thao tác dựng trên database của bên.
+// §0 "Postgres") — trước mọi thao tác ghi trên database của bên: thaoTac
+// (XoaUser, SuaUser, IDUserMoi), datLaiDB, DatMatKhauSeed. Tên đọc qua
+// docTenDB.
 func kiemDBThu(ctx context.Context, pool *pgxpool.Pool) error {
-	var ten string
-	if err := pool.QueryRow(ctx, "SELECT current_database()").Scan(&ten); err != nil {
+	ten, err := docTenDB(ctx, pool)
+	if err != nil {
 		return err
 	}
 	if !mauTenDBThu.MatchString(ten) {
 		return fmt.Errorf("database %q không phải database test schema_selftest_<12 hex>", ten)
 	}
 	return nil
+}
+
+// docTenDB đọc current_database() của pool. Biến của gói để test thuần
+// (TestKiemDBThu_TruocMoiThaoTacGhi) thay bằng bản giả trả tên database dev
+// trên pool trỏ địa chỉ chết: khoá việc mọi thao tác ghi gọi kiemDBThu mà không
+// chạm Postgres thật.
+var docTenDB = func(ctx context.Context, pool *pgxpool.Pool) (string, error) {
+	var ten string
+	err := pool.QueryRow(ctx, "SELECT current_database()").Scan(&ten)
+	return ten, err
 }
 
 // datLaiDB đặt lại database test của G như datLaiDB của app Nest offline

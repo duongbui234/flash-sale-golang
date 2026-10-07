@@ -659,4 +659,32 @@ func TestBaoCao_MarkdownVaDat(t *testing.T) {
 	if err := khongUser.Dat(1, 1); err == nil || !strings.Contains(err.Error(), "dòng iam.users 0") {
 		t.Errorf("Dat khi không so dòng iam.users nào = %v", err)
 	}
+	// login, register: route có dòng iam.users (bước đích ghi hay đọc user) ⇒
+	// MỖI route phải so được ≥ 1 dòng, không chỉ tổng của báo cáo.
+	coUser := DaSo{Buoc: 1, Request: 1, LenhRedis: 1, KhoaRedis: 1, DongAudit: 1, DongUser: 1}
+	khongDong := DaSo{Buoc: 1, Request: 1, LenhRedis: 1, KhoaRedis: 1, DongAudit: 1}
+	for _, ca := range []struct {
+		ten       string
+		login, dk DaSo
+		muonLoi   string
+	}{
+		{"register không dòng", coUser, khongDong, "register: không so được dòng iam.users nào"},
+		{"login không dòng", khongDong, coUser, "login: không so được dòng iam.users nào"},
+		{"cả hai có dòng", coUser, coUser, ""},
+	} {
+		var b BaoCao
+		b.Them(KetQuaCap{Route: "login", BienThe: "ok", MuonStatus: 201, StatusNest: 201, DaSo: ca.login})
+		b.Them(KetQuaCap{Route: "register", BienThe: "ok", MuonStatus: 201, StatusNest: 201, DaSo: ca.dk})
+		err := b.Dat(1, 1)
+		if ca.muonLoi == "" && err != nil || ca.muonLoi != "" && (err == nil || !strings.Contains(err.Error(), ca.muonLoi)) {
+			t.Errorf("%s: Dat = %v, muốn lỗi chứa %q", ca.ten, err, ca.muonLoi)
+		}
+	}
+	// refresh, logout (2a) không đòi theo route: tổng của báo cáo vẫn đòi > 0.
+	var b2a BaoCao
+	b2a.Them(KetQuaCap{Route: "refresh", BienThe: "ok", MuonStatus: 201, StatusNest: 201, DaSo: coUser})
+	b2a.Them(KetQuaCap{Route: "logout", BienThe: "ok", MuonStatus: 201, StatusNest: 201, DaSo: khongDong})
+	if err := b2a.Dat(1, 1); err != nil {
+		t.Errorf("2a: Dat = %v, muốn nil", err)
+	}
 }

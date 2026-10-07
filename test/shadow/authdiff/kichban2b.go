@@ -105,9 +105,12 @@ func kichBanLogin() []KichBan {
 		// Email seed viết hoa chữ đầu ⇒ không user, key bộ đếm riêng (NB-041).
 		{BienThe: "email-khac-hoa", MuonStatus: 401, Buoc: []Buoc{
 			dich(0, thanJSON("email", "«email-hoa»", "password", DauMatKhau), false)}},
-		// Khoá xét SAU bcrypt: đúng mật khẩu vẫn 401, không DEL, không audit.
+		// Khoá xét SAU bcrypt và thắng mật khẩu đúng (auth.service.ts:91-97):
+		// đúng mật khẩu vẫn 401 chữ khoá, không DEL, không audit. Cả hai biến
+		// thể dùng mật khẩu ĐÚNG nên 401 chỉ có thể đến từ nhánh khoá (sai mật
+		// khẩu thì nhánh "Email hoặc mật khẩu…" cũng 401, không tự chứng minh).
 		{BienThe: "khoa-email", MuonStatus: 401, Buoc: []Buoc{demEmail("5"), dich(0, dung, false)}},
-		{BienThe: "khoa-ip", MuonStatus: 401, Buoc: []Buoc{demIP("20"), dich(0, sai, false)}},
+		{BienThe: "khoa-ip", MuonStatus: 401, Buoc: []Buoc{demIP("20"), dich(0, dung, false)}},
 		{BienThe: "khoa-ca-hai", MuonStatus: 401, Buoc: []Buoc{demEmail("5"), demIP("20"), dich(0, dung, false)}},
 		// parseInt không radix: "0x14" = 20 ⇒ khoá IP.
 		{BienThe: "dem-hex", MuonStatus: 401, Buoc: []Buoc{demIP("0x14"), dich(0, dung, false)}},

@@ -162,15 +162,11 @@ var mauTenDBThu = regexp.MustCompile(`^schema_selftest_[0-9a-f]{12}$`)
 // DatMatKhauSeed đặt cột password của MỌI dòng iam.users là MỘT hash bcrypt
 // (golang.org/x/crypto/bcrypt, cost, chữ phụ "2b" như bcrypt của Node) của
 // matKhau — như datLaiDB của app Nest offline. Chỉ chạy trên database test
-// schema_selftest_<12 hex> (kiểm current_database() trước khi ghi). matKhau và
-// hash không in, không trả ra.
+// schema_selftest_<12 hex> (kiemDBThu trước khi ghi, cùng chốt với thaoTac và
+// datLaiDB). matKhau và hash không in, không trả ra.
 func DatMatKhauSeed(ctx context.Context, pool *pgxpool.Pool, matKhau string, cost int) error {
-	var ten string
-	if err := pool.QueryRow(ctx, "SELECT current_database()").Scan(&ten); err != nil {
-		return err
-	}
-	if !mauTenDBThu.MatchString(ten) {
-		return fmt.Errorf("DatMatKhauSeed: database %q không phải database test schema_selftest_<12 hex>", ten)
+	if err := kiemDBThu(ctx, pool); err != nil {
+		return fmt.Errorf("DatMatKhauSeed: %w", err)
 	}
 	h, err := bcrypt.GenerateFromPassword([]byte(matKhau), cost)
 	if err != nil {

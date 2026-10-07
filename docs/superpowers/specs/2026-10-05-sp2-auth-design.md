@@ -1609,7 +1609,7 @@ CREATE CONSTRAINT TRIGGER thu_2b_commit_loi AFTER INSERT ON iam.users
 
 | Route | Biến thể (≥ 5 cặp mỗi biến thể) | Cặp |
 |---|---|---|
-| login | `ok`, `ok-seller`, `ok-admin`, `ok-perms-vang`, `ok-dem-cu`, `ok-duoi-phien`, `ok-user-khoa`, `sai-mat-khau`, `sai-dem-4`, `khong-co-user`, `email-khac-hoa`, `khoa-email` (đúng mật khẩu), `khoa-ip`, `khoa-ca-hai`, `dem-hex`, `dem-la-500`, `dto-400`, `email-surrogate-500`, `than-ngoac`, `429`, `tb-can` | 21 × 7 = 147 |
+| login | `ok`, `ok-seller`, `ok-admin`, `ok-perms-vang`, `ok-dem-cu`, `ok-duoi-phien`, `ok-user-khoa`, `sai-mat-khau`, `sai-dem-4`, `khong-co-user`, `email-khac-hoa`, `khoa-email` (đúng mật khẩu), `khoa-ip` (đúng mật khẩu), `khoa-ca-hai`, `dem-hex`, `dem-la-500`, `dto-400`, `email-surrogate-500`, `than-ngoac`, `429`, `tb-can` | 21 × 7 = 147 |
 | register | `ok`, `ok-mat-khau-dai`, `ok-perms-vang`, `ok-ten-surrogate`, `ok-ten-khoang-trang`, `ok-email-hoa`, `ok-email-quoted`, `trung-email`, `dto-thieu-ten`, `dto-email-sai`, `dto-key-la`, `dto-mang`, `email-surrogate-500`, `ten-nul-500`, `than-ngoac`, `429` | 16 × 7 = 112 |
 
 Ca có mã sai khác (`urlencoded`, `khong-xff`, `commit-loi`) và ca độ sâu không nằm trong authdiff: chúng khoá ở golden offline với `lechCoChuY`. Đua P2002 khoá bằng test lịch tất định (§12.5.4).

@@ -55,7 +55,9 @@ func TestDumpRedisNapRedis_KhuHoiQuaJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &quaJSON); err != nil {
 		t.Fatal(err)
 	}
-	if err := rdb.FlushDB(ctx).Err(); err != nil {
+	// FLUSHDB chỉ qua flushDB15: CLIENT INFO db=15 rồi FLUSHDB trên CÙNG kết
+	// nối (Redis DB 15 chung instance với dev DB 0/1).
+	if err := flushDB15(ctx, rdb); err != nil {
 		t.Fatal(err)
 	}
 	if err := NapRedis(ctx, rdb, quaJSON); err != nil {
