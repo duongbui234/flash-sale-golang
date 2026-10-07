@@ -65,9 +65,10 @@ type TokenBucketConfig struct {
 	Buckets  map[string]Bucket
 }
 
-// CauHinhTokenBucket dựng ba bucket của search từ config
-// (throttler.config.ts:27-38): search có tier auth riêng; suggest và popular
-// có hai tier cùng một cặp env nên chỉ cần Anon.
+// CauHinhTokenBucket dựng bốn bucket từ config (throttler.config.ts:27-41):
+// search có tier auth riêng; suggest và popular có hai tier cùng một cặp env
+// nên chỉ cần Anon; login (spec SP2 §6.3, §12.1 M2) chỉ khai anon ở Nest và
+// route login là @Public (không req.user), nên key luôn tb:login:<ip>.
 func CauHinhTokenBucket(c *config.Config) TokenBucketConfig {
 	return TokenBucketConfig{
 		FailOpen: c.ThrottlerFailOpen,
@@ -78,6 +79,7 @@ func CauHinhTokenBucket(c *config.Config) TokenBucketConfig {
 			},
 			"suggest": {Anon: HanMuc{Capacity: c.ThrottlerSuggestCap, Rate: c.ThrottlerSuggestRate}},
 			"popular": {Anon: HanMuc{Capacity: c.ThrottlerPopularCap, Rate: c.ThrottlerPopularRate}},
+			"login":   {Anon: HanMuc{Capacity: c.ThrottlerLoginCap, Rate: c.ThrottlerLoginRate}},
 		},
 	}
 }
@@ -121,10 +123,11 @@ func chiaTran(a, b int64) int64 {
 	return q
 }
 
-// soJS in số như String(number) của JS. Joi của Nest giữ rate >= 0.01 và
-// capacity trong [1, 2^53−1] (config.docSoJoi), tức trong [1e-6, 1e21): ở
-// đó dạng 'f' ngắn nhất của Go trùng Number.prototype.toString ("60", "1",
-// "0.5", "0.083").
+// soJS in số như String(number) của JS. Joi của Nest giữ rate >= 0.001
+// (THROTTLER_LOGIN_RATE; các bucket khác >= 0.01) và capacity trong [1,
+// 2^53−1] (config.docSoJoi), tức trong [1e-6, 1e21): ở đó dạng 'f' ngắn nhất
+// của Go trùng Number.prototype.toString ("60", "1", "0.5", "0.083",
+// "0.001").
 func soJS(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
 // loiRedisChoQua: đúng ba chuỗi con của token-bucket-redis.store.ts:60, so
@@ -166,11 +169,13 @@ func (tb *TokenBucket) tieu(ctx context.Context, key string, han HanMuc) (ketQua
 // Middleware port canActivate của TokenBucketGuard cho bucket name:
 //   - mirror.Is (S3) hay rdb nil: gọi thẳng next — không chạm Redis, không
 //     header.
-//   - Subject: authn.UserFrom có user thì user.ID, không thì httpx.ClientIP
-//     (token-bucket.guard.ts:38-39). Route public không qua authn nên luôn là
-//     IP, kể cả khi có Bearer rác. Tier: có user và bucket có Auth thì Auth,
-//     không thì Anon (pickTier, :66-83). Key không chứa path: HEAD, "/" cuối
-//     và biến thể hoa thường dùng chung một bucket.
+//   - Subject: authn.UserFrom có user thì user.ID, không thì req.ip của Node
+//     (token-bucket.guard.ts:38-39): httpx.ClientIP đọc theo latin1
+//     (httpx.ChuoiHeaderNode, như Limiter; spec SP2 §12.1 M2). Route public
+//     không qua authn nên luôn là IP, kể cả khi có Bearer rác. Tier: có user
+//     và bucket có Auth thì Auth, không thì Anon (pickTier, :66-83). Key
+//     không chứa path: HEAD, "/" cuối và biến thể hoa thường dùng chung một
+//     bucket.
 //   - Header (attachHeaders, :85-93) gắn TRƯỚC khi quyết định, nên có trên
 //     200, 400/500 của handler và 429 này. Ghi thẳng vào map để giữ đúng chữ
 //     X-RateLimit-* (Header().Set canonical hoá thành X-Ratelimit-*).
@@ -196,7 +201,7 @@ func (tb *TokenBucket) Middleware(name string) func(http.Handler) http.Handler {
 				return
 			}
 
-			subject, han := httpx.ClientIP(r), b.Anon
+			subject, han := httpx.ChuoiHeaderNode(httpx.ClientIP(r)), b.Anon
 			if u, ok := authn.UserFrom(ctx); ok {
 				subject = u.ID
 				if u.ID != "" && b.Auth != nil {
