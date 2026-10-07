@@ -585,6 +585,8 @@ Từ 2026-10-01T00:00Z, partition `search_log_2026_10` nhận INSERT. Mỗi lầ
 
 Spec SP2 §10.6 (cổng QĐ7, A7), §11.6 (thứ tự cắt, quan sát, rollback; A15, A47). Thứ tự cắt: `POST /api/v1/auth/refresh` trước, `POST /api/v1/auth/logout` sau khi refresh đã chạy ổn. Login, register (lát 2b): mục "Lát 2b: login rồi register" cuối phần này. Anonymize (2c) theo cùng runbook, cổng đủ X1–X8.
 
+**Luật an toàn hạ tầng (mọi lát của route auth; sau sự cố 2026-10-07: một ca đỏ gửi `SWAPDB 15 0` lên Redis dùng chung và xoá dữ liệu dev DB 0):** Redis DB 15 của test nằm CHUNG instance với dev DB 0/1 (và một dự án khác). Không gửi lệnh Redis nào ngoài API lên dev: phiên tải, smoke và ma trận X chỉ đi qua request HTTP; Redis dev chỉ đọc, trừ `DEL perms:USER` của X7. Lệnh xuyên DB hay toàn server (`SWAPDB`, `MOVE`, `FLUSHALL`, `SELECT` khác 15, `CONFIG SET`, `DEBUG`, `EVAL` lạ…) cấm với Redis thật, kể cả dạng tưởng vô hại; bước dựng của golden offline và authdiff chỉ nhận 8 lệnh của `authdiff.LenhRedisDuoc`. Ca đỏ của chốt an toàn (lệnh cấm, DB sai, tên database sai) không chạm hạ tầng thật: kiểm ở hàm thuần hay trỏ Redis/Postgres vào địa chỉ chết `127.0.0.1:9`. Nghi đã chạm dev: dừng, chỉ đọc để xác nhận (`INFO commandstats`, `INFO keyspace`, `SCAN`), báo chủ dự án; không tự khôi phục.
+
 **Tiền đề trước PR cắt** — kiểm từng mục, ghi kết quả vào PR; mục nào chưa đạt thì chưa mở PR cắt:
 
 - `backend/dist` build từ **đúng commit** Nest đang chạy ở `:8100`, bằng Node `v24.15.0` (probe offline, authdiff và oracle nạp class từ dist đó). Ghi commit Nest vào PR.
@@ -688,9 +690,15 @@ và thêm đúng một dòng vào bảng dưới: Mode `nest → go`; cột `mat
 
 và một dòng bảng với `match` **112**.
 
+- **Chốt chỉ đọc trước request register đầu tiên có thân qua DTO** (smoke sau HUP, mỗi đợt của phiên tải register): `user_049900@flashsale.com` phải có đúng một dòng chưa anonymize trên DB dev — cùng câu với `kiem_user_409` của `scripts/capture-golden.sh`, giao dịch `READ ONLY` có `SET LOCAL statement_timeout`:
+
+  ```bash
+  docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5s' flashsale_postgres psql -X -q -At -v ON_ERROR_STOP=1 -U root -d flashsale -c 'BEGIN READ ONLY' -c "SET LOCAL statement_timeout = '5s'" -c "SELECT count(*), count(*) FILTER (WHERE password = '__anonymized__' OR deleted <> 0) FROM iam.users WHERE email = 'user_049900@flashsale.com'" -c 'COMMIT'
+  ```
+
+  Đạt khi in đúng `1|0`. Khác (`0|0`: user vắng, hay đã anonymize — anonymize đổi cả email; `1|1`: đã anonymize hay xoá mềm; lỗi) ⇒ DỪNG, không gửi request register nào: 409 không còn ra, register qua DTO sẽ TẠO user, phiên và audit trên dev. Báo chủ dự án. Phiên tải dùng email seed khác cho đường 409 thì chạy cùng lệnh cho từng email đó.
 - Smoke: trước HUP `POST :8180/api/v1/auth/register` thân `{}` ⇒ 400 `Email không được để trống` (không `X-RateLimit-*`: register không có TokenBucket); sau HUP register qua `:8000` bằng `user_049900@flashsale.com` (mật khẩu giả hợp lệ, có `name`) ⇒ 409 `Email đã tồn tại`, không `ETag`, không ghi DB (409 xét trước bcrypt rồi `ROLLBACK`).
 - **Phiên tải sau cắt register KHÔNG tạo user trên DB dev** (chủ dự án chốt 2026-10-06, spec SP2 §12.8 mục 2; giữ QĐ2/A32): chỉ chạy đường không ghi DB — 400 (DTO), 409 (email seed có sẵn, vd. `user_049900@flashsale.com`), 429 (lượt 11 trong 60 s cùng IP) — cộng login, refresh, logout như phiên tải login. Không request register nào mang email mới. Đường 201 đã có bằng chứng ở golden offline V2, authdiff V3 (Nest thật chạy offline trên database test) và bcrypt chéo; register 201 thật đầu tiên trên Go là lần người dùng thật đăng ký. Đạt khi: 0 lỗi 5xx; không `ETag`; số dòng `iam.users` và số dòng audit `user.registered` không đổi (đếm trong giao dịch `READ ONLY` có `SET LOCAL statement_timeout`, trước và sau phiên); `kiemphien` SẠCH.
-- **Luật an toàn hạ tầng (sau sự cố 2026-10-07):** không gửi lệnh Redis nào ngoài API lên dev (phiên tải, smoke và ma trận X chỉ đi qua request HTTP; Redis dev chỉ đọc, trừ `DEL perms:USER` của X7). Ca đỏ của chốt an toàn (lệnh cấm, DB sai) không chạm hạ tầng thật: kiểm ở hàm thuần hay trỏ địa chỉ chết `127.0.0.1:9`.
 
 **Rollback** (như 2a: revert đúng dòng `routes.yaml` + `kill -HUP`, thêm dòng `go → nest` kèm lý do). State **không** hoàn tác, thêm cho 2b:
 
