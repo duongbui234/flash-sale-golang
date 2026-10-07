@@ -70,6 +70,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
@@ -100,6 +101,27 @@ var lechCoChuYAuth = map[string]struct {
 		goMsg: "Đăng xuất thành công",
 		goVet: vetDangXuatAuth("5b2c0000-0000-7000-8000-000000049962", "5b2c51d0-0000-4000-8000-000000001800",
 			1791170431250, "899")},
+	// Lát 2b (hợp đồng 2b §2 Task 10). Thân urlencoded: Nest parse (qs) ra
+	// email, password ⇒ 201 và phát phiên; Go chỉ đọc JSON ⇒ thân Undefined ⇒
+	// 400 lỗi field đầu — vết chỉ có RateLimit (và Lua TokenBucket với login).
+	"auth-off-login-urlencoded": {ma: "ID-023", nestStatus: http.StatusCreated, goStatus: http.StatusBadRequest,
+		goMsg: "Email không được để trống",
+		goVet: slices.Concat(vetRateLimitAuth("10.121.0.52", "/api/v1/auth/login", 1791260025250),
+			vetTBLoginAuth("10.121.0.52", 1791260025250))},
+	"auth-off-register-urlencoded": {ma: "ID-023", nestStatus: http.StatusCreated, goStatus: http.StatusBadRequest,
+		goMsg: "Email không được để trống", goVet: vetRateLimitAuth("10.121.0.66", "/api/v1/auth/register", 1791260039250)},
+	// Không X-Forwarded-For: Nest (nghe hai ngăn xếp) có req.ip ::ffff:127.0.0.1,
+	// Go lấy host của socket 127.0.0.1 — khác ở key rate_limit, tb:login,
+	// login_attempts:ip, cột ip_address và new_value.ip của audit; status, msg
+	// như nhau (spec SP2 §12.2).
+	"auth-off-login-khong-xff": {ma: "ID-005", nestStatus: http.StatusUnauthorized, goStatus: http.StatusUnauthorized,
+		goMsg: "Email hoặc mật khẩu không chính xác",
+		goVet: vetLoginSaiAuth("127.0.0.1", "user_049960@flashsale.com", 1791260026250)},
+	// COMMIT lỗi (trigger hoãn): vết Redis như Nest (phiên ghi trước COMMIT,
+	// NB-045); Nest ghi audit user.registered TRƯỚC COMMIT nên có dòng, Go chỉ
+	// ghi sau COMMIT thành công nên không (spec SP2 §12.3 bước 12).
+	"auth-off-register-commit-loi": {ma: "ID-031", nestStatus: http.StatusInternalServerError,
+		goStatus: http.StatusInternalServerError, goMsg: "Internal server error", vetNhuNest: true, goAudit: soNguyen(0)},
 }
 
 // vetRateLimitAuth: pipeline RateLimit (60 s) của một request lúc ms, dạng
@@ -111,6 +133,23 @@ func vetRateLimitAuth(chuThe, path string, ms int64) [][]string {
 		{"ZADD", k, fmt.Sprint(ms), fmt.Sprint(ms) + "-"}, {"EXPIRE", k, "61"},
 	}
 }
+
+// vetTBLoginAuth: lệnh Lua TokenBucket "login" (cap 5, rate 0.083, chi phí 1)
+// của một request lúc ms, subject ip (spec SP2 §4.3 khối LOGIN).
+func vetTBLoginAuth(ip string, ms int64) [][]string {
+	return [][]string{{"EVALSHA", ratelimit.ShaLuaTokenBucket, "1", "tb:login:" + ip, "5", "0.083", "1", fmt.Sprint(ms)}}
+}
+
+// vetLoginSaiAuth: vết login sai mật khẩu (spec SP2 §4.3 "LOGIN SAI") khi hai
+// bộ đếm còn vắng: RateLimit, Lua, GET email, GET ip, INCR + EXPIRE mỗi key.
+func vetLoginSaiAuth(ip, email string, ms int64) [][]string {
+	ke, ki := "login_attempts:email:"+email, "login_attempts:ip:"+ip
+	return slices.Concat(vetRateLimitAuth(ip, "/api/v1/auth/login", ms), vetTBLoginAuth(ip, ms), [][]string{
+		{"GET", ke}, {"GET", ki}, {"INCR", ke}, {"EXPIRE", ke, "900"}, {"INCR", ki}, {"EXPIRE", ki, "3600"}})
+}
+
+// soNguyen: con trỏ tới n (goAudit của lechCoChuYAuth).
+func soNguyen(n int) *int { return &n }
 
 // vetDangXuatAuth: vết logout thành công (spec SP2 §4.3 "LOGOUT"): Verifier,
 // RateLimit theo uid, Verifier lượt hai, DEL, ZREM, blocklist EX ttl.
@@ -141,8 +180,9 @@ func idGoldenAuthOffline(t *testing.T) []string {
 	return ra
 }
 
-// mucAuthOfflineSpec: mục golden offline của spec SP2 §11.5 bảng "Golden
-// offline" (tên id do plan 2a Task 11 chốt). Thiếu một mục là đỏ.
+// mucAuthOfflineSpec: mục golden offline của spec SP2 §11.5 và §12.5.3 bảng
+// "Golden offline" (tên id do plan 2a Task 11 và hợp đồng 2b Task 10 chốt).
+// Thiếu một mục là đỏ.
 var mucAuthOfflineSpec = []string{
 	"auth-off-refresh-ok", "auth-off-refresh-cung-giay", "auth-off-refresh-dung-lai", "auth-off-refresh-sau-logout",
 	"auth-off-refresh-user-xoa", "auth-off-refresh-hs512-access", "auth-off-refresh-thieu-sid",
@@ -152,6 +192,20 @@ var mucAuthOfflineSpec = []string{
 	"auth-off-logout-ok", "auth-off-logout-token-cu", "auth-off-logout-phien-ma", "auth-off-logout-lan-hai",
 	"auth-off-logout-429", "auth-off-logout-khong-exp", "auth-off-logout-csrf-tu-sinh", "auth-off-logout-cookie-j",
 	"auth-off-prod-refresh-ok", "auth-off-prod-logout-ok",
+	// Lát 2b: spec SP2 §12.5.3 bảng "Golden offline", tên chốt ở hợp đồng 2b §2
+	// Task 10 (27 login, 14 register, 2 production).
+	"auth-off-login-ok", "auth-off-login-seller", "auth-off-login-admin", "auth-off-login-perms-vang", "auth-off-login-dem-cu",
+	"auth-off-login-duoi-phien", "auth-off-login-user-khoa", "auth-off-login-sai-mat-khau", "auth-off-login-sai-dem-4",
+	"auth-off-login-khong-co-user", "auth-off-login-email-hoa", "auth-off-login-khoa-email-that", "auth-off-login-khoa-email",
+	"auth-off-login-khoa-ip", "auth-off-login-khoa-ca-hai", "auth-off-login-dem-hex", "auth-off-login-dem-la",
+	"auth-off-login-429", "auth-off-login-tb-can", "auth-off-login-dto", "auth-off-login-email-surrogate",
+	"auth-off-login-sau-mang-t1", "auth-off-login-sau-object-t1", "auth-off-login-sau-4000", "auth-off-login-sau-50000",
+	"auth-off-login-urlencoded", "auth-off-login-khong-xff",
+	"auth-off-register-ok", "auth-off-register-mat-khau-dai", "auth-off-register-perms-vang", "auth-off-register-ten-surrogate",
+	"auth-off-register-email-quoted", "auth-off-register-email-unicode", "auth-off-register-email-hoa", "auth-off-register-trung",
+	"auth-off-register-ten-nul", "auth-off-register-commit-loi", "auth-off-register-429", "auth-off-register-dto",
+	"auth-off-register-email-surrogate", "auth-off-register-urlencoded",
+	"auth-off-prod-login-ok", "auth-off-prod-register-ok",
 }
 
 // Chạy cả ở -short (chỉ đọc file): requests.yaml và golden offline khớp nhau
@@ -206,7 +260,12 @@ func TestGoldenAuthOffline_KhopRequestsYAMLVaToken(t *testing.T) {
 	}
 	for _, id := range mucAuthOfflineSpec {
 		if !slices.Contains(ids, id) {
-			t.Errorf("thiếu golden offline %q của spec SP2 §11.5", id)
+			t.Errorf("thiếu golden offline %q của spec SP2 §11.5, §12.5.3", id)
+		}
+	}
+	for _, id := range ids {
+		if !slices.Contains(mucAuthOfflineSpec, id) {
+			t.Errorf("golden offline %q không thuộc bảng của spec (mucAuthOfflineSpec) — thêm tên hay bỏ golden", id)
 		}
 	}
 	for id, l := range lechCoChuYAuth {
