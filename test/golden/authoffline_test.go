@@ -442,3 +442,14 @@ func TestNhomChupAuthOffline(t *testing.T) {
 		}
 	}
 }
+
+// golden.LenhRedisDuoc là CHÍNH authdiff.LenhRedisDuoc (nguồn duy nhất của
+// allowlist bước redisLenh của golden offline và bước dựng RedisLenh của
+// authdiff): cùng phần tử, cùng mảng nền — một bên đổi thành literal riêng là
+// đỏ.
+func TestLenhRedisDuoc_TroAuthdiff(t *testing.T) {
+	if !slices.Equal(LenhRedisDuoc, authdiff.LenhRedisDuoc) || len(LenhRedisDuoc) == 0 ||
+		&LenhRedisDuoc[0] != &authdiff.LenhRedisDuoc[0] {
+		t.Errorf("golden.LenhRedisDuoc %q không trỏ authdiff.LenhRedisDuoc %q", LenhRedisDuoc, authdiff.LenhRedisDuoc)
+	}
+}

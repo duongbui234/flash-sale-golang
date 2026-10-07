@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -28,7 +29,8 @@ var bienThe2a = map[string][]string{
 }
 
 var tenDauHopLe = map[string]bool{"email": true, "matkhau": true, "uid": true, "sid": true, "access": true,
-	"refresh": true, "xsrf": true, "refresh-loai-access": true, "access-khong-exp": true}
+	"refresh": true, "xsrf": true, "refresh-loai-access": true, "access-khong-exp": true,
+	"matkhau-dai": true, "email-seed": true, "email-hoa": true, "email-quoted": true, "ip": true, "ms": true, "uid-moi": true}
 
 // cacChuoiCua: mọi chuỗi có thể mang dấu thay của một bước.
 func cacChuoiCua(b Buoc) []string {
@@ -36,27 +38,41 @@ func cacChuoiCua(b Buoc) []string {
 	for _, vs := range b.YeuCau.Header {
 		ra = append(ra, vs...)
 	}
-	ra = append(ra, string(b.YeuCau.Than), b.RedisDel, b.XoaUser)
+	ra = append(ra, string(b.YeuCau.Than), b.RedisDel, b.XoaUser, b.IDUserMoi)
+	ra = append(ra, b.RedisLenh...)
 	if b.RedisSet != nil {
 		ra = append(ra, b.RedisSet.Key, b.RedisSet.Value)
+	}
+	if b.SuaUser != nil {
+		ra = append(ra, b.SuaUser.ID)
 	}
 	return ra
 }
 
+// pathRoute: path của bước đích theo route.
+var pathRoute = map[string]string{"refresh": pathRefresh, "logout": pathLogout, "login": pathLogin, "register": pathRegister}
+
 // KichBan2a đủ biến thể của §11.5 (19 refresh, 16 logout) đúng thứ tự và
-// status; mỗi kịch bản: đúng một bước đích, cuối cùng, đúng path của route;
-// tên bước không trùng; bước không HTTP có đúng một thao tác; dấu thay đều
-// có tên hợp lệ và "@bước" trỏ bước HTTP đứng trước; hàng đợi chỉ ở login
-// (uuid) và login/refresh (hex32).
+// status, mỗi kịch bản hợp lệ (kiemKichBan).
 func TestKichBan2a_DuBienTheVaHopLe(t *testing.T) {
-	ds := KichBan2a()
+	kiemKichBan(t, KichBan2a(), bienThe2a)
+}
+
+// kiemKichBan: ds có đúng các biến thể của muon (route ⇒ "biến thể status",
+// đúng thứ tự); mỗi kịch bản: ThuTu liên tục từ 1; đúng một bước đích, cuối
+// cùng, đúng path của route; tên bước không trùng; bước không HTTP có đúng
+// một thao tác; dấu thay đều có tên hợp lệ và "@bước" trỏ bước HTTP đứng
+// trước; bước RedisLenh chỉ dùng lệnh của LenhRedisDuoc; hàng đợi chỉ ở
+// login, register (uuid) và login/refresh/register (hex32).
+func kiemKichBan(t *testing.T, ds []KichBan, muon map[string][]string) {
+	t.Helper()
 	theoRoute := map[string][]string{}
 	for _, kb := range ds {
 		theoRoute[kb.Route] = append(theoRoute[kb.Route], fmt.Sprintf("%s %d", kb.BienThe, kb.MuonStatus))
 		if kb.ThuTu != len(theoRoute[kb.Route]) {
 			t.Errorf("%s/%s: ThuTu %d, muốn %d", kb.Route, kb.BienThe, kb.ThuTu, len(theoRoute[kb.Route]))
 		}
-		path := map[string]string{"refresh": pathRefresh, "logout": pathLogout}[kb.Route]
+		path := pathRoute[kb.Route]
 		ten := map[string]int{}
 		soDich := 0
 		for i, b := range kb.Buoc {
@@ -72,7 +88,8 @@ func TestKichBan2a_DuBienTheVaHopLe(t *testing.T) {
 			}
 			if b.YeuCau.Method == "" {
 				n := 0
-				for _, co := range []bool{b.RedisSet != nil, b.RedisDel != "", b.XoaUser != ""} {
+				for _, co := range []bool{b.RedisSet != nil, b.RedisDel != "", b.XoaUser != "", len(b.RedisLenh) > 0,
+					b.SuaUser != nil, b.IDUserMoi != ""} {
 					if co {
 						n++
 					}
@@ -80,10 +97,17 @@ func TestKichBan2a_DuBienTheVaHopLe(t *testing.T) {
 				if n != 1 || b.Dich {
 					t.Errorf("%s/%s bước %s: bước dựng phải có đúng một thao tác và không là đích", kb.Route, kb.BienThe, b.Ten)
 				}
+				// Bước RedisLenh chỉ dùng lệnh của LenhRedisDuoc (thaoTac chặn
+				// lệnh khác trước khi gửi; ở đây kịch bản không dựa vào chốt đó).
+				if len(b.RedisLenh) > 0 && !slices.Contains(LenhRedisDuoc, b.RedisLenh[0]) {
+					t.Errorf("%s/%s bước %s: redisLenh %q không thuộc LenhRedisDuoc %q", kb.Route, kb.BienThe, b.Ten,
+						b.RedisLenh[0], LenhRedisDuoc)
+				}
 			}
-			if (b.SoUUID > 0 && b.YeuCau.Path != pathLogin) ||
-				(b.SoHex32 > 0 && b.YeuCau.Path != pathLogin && b.YeuCau.Path != pathRefresh) {
-				t.Errorf("%s/%s bước %s: hàng đợi chỉ cho login (uuid) và login/refresh (hex32)", kb.Route, kb.BienThe, b.Ten)
+			phat := b.YeuCau.Path == pathLogin || b.YeuCau.Path == pathRegister
+			if (b.SoUUID > 0 && !phat) || (b.SoHex32 > 0 && !phat && b.YeuCau.Path != pathRefresh) {
+				t.Errorf("%s/%s bước %s: hàng đợi chỉ cho login, register (uuid) và login/refresh/register (hex32)",
+					kb.Route, kb.BienThe, b.Ten)
 			}
 			for _, s := range cacChuoiCua(b) {
 				for _, m := range mauDau.FindAllStringSubmatch(s, -1) {
@@ -100,13 +124,13 @@ func TestKichBan2a_DuBienTheVaHopLe(t *testing.T) {
 			t.Errorf("%s/%s: %d bước đích, muốn 1", kb.Route, kb.BienThe, soDich)
 		}
 	}
-	for r, muon := range bienThe2a {
-		if !slices.Equal(theoRoute[r], muon) {
-			t.Errorf("biến thể %s:\n  có  %q\n  muốn %q", r, theoRoute[r], muon)
+	for r, m := range muon {
+		if !slices.Equal(theoRoute[r], m) {
+			t.Errorf("biến thể %s:\n  có  %q\n  muốn %q", r, theoRoute[r], m)
 		}
 	}
-	if len(theoRoute) != len(bienThe2a) {
-		t.Errorf("route của KichBan2a: %v", theoRoute)
+	if len(theoRoute) != len(muon) {
+		t.Errorf("route của kịch bản: %v", theoRoute)
 	}
 }
 
@@ -117,14 +141,21 @@ func TestThongSoCap(t *testing.T) {
 	xff := map[string]string{}
 	lech := map[int64]bool{}
 	mauEmail := regexp.MustCompile(`^user_0499(4[1-9]|5[0-9]|6[0-9]|70)@flashsale\.com$`)
-	for _, kb := range KichBan2a() {
+	mauEmailMoi := regexp.MustCompile(`^sp2-dk-(14[1-9]|15[0-6])-[0-7]@flashsale\.test$`)
+	// Dải octet thứ ba của XFF theo route (hợp đồng 2b §0 "XFF").
+	dai := map[string][2]int{"refresh": {1, 19}, "logout": {101, 116}, "login": {41, 61}, "register": {141, 156}}
+	for _, kb := range kichBanThongSo() {
 		for c := range 8 {
 			email, x, ms := ThongSoCap(kb, c)
-			if kb.Email != "" && email != kb.Email || kb.Email == "" && !mauEmail.MatchString(email) {
+			moi := kb.Route == "register" && !kb.EmailSeed && kb.Email == ""
+			if kb.Email != "" && email != kb.Email || kb.Email == "" && !moi && !mauEmail.MatchString(email) ||
+				moi && !mauEmailMoi.MatchString(email) {
 				t.Errorf("%s/%s cặp %d: email %q", kb.Route, kb.BienThe, c, email)
 			}
-			if !strings.HasPrefix(x, "10.121.") || strings.HasPrefix(x, "10.121.0.") {
-				t.Errorf("%s/%s cặp %d: XFF %q ngoài 10.121.<a ≥ 1>.<b>", kb.Route, kb.BienThe, c, x)
+			var a, b int
+			if _, err := fmt.Sscanf(x, "10.121.%d.%d", &a, &b); err != nil || a < dai[kb.Route][0] || a > dai[kb.Route][1] ||
+				b != c+1 {
+				t.Errorf("%s/%s cặp %d: XFF %q ngoài 10.121.<a ∈ %v>.<cặp + 1>", kb.Route, kb.BienThe, c, x, dai[kb.Route])
 			}
 			if k, co := xff[x]; co {
 				t.Errorf("XFF %s dùng hai lần: %s và %s/%s cặp %d", x, k, kb.Route, kb.BienThe, c)
@@ -138,6 +169,52 @@ func TestThongSoCap(t *testing.T) {
 	}
 	if e, _, _ := ThongSoCap(KichBan{Route: "refresh", ThuTu: 1}, 0); e != "user_049948@flashsale.com" {
 		t.Errorf("ThongSoCap(refresh 1, cặp 0) email %q", e)
+	}
+	if e, x, _ := ThongSoCap(KichBan{Route: "register", ThuTu: 3}, 5); e != "sp2-dk-143-5@flashsale.test" || x != "10.121.143.6" {
+		t.Errorf("ThongSoCap(register 3, cặp 5) = %q, %q", e, x)
+	}
+	if e, x, _ := ThongSoCap(KichBan{Route: "register", ThuTu: 3, EmailSeed: true}, 5); e != "user_049967@flashsale.com" ||
+		x != "10.121.143.6" {
+		t.Errorf("ThongSoCap(register 3 EmailSeed, cặp 5) = %q, %q", e, x)
+	}
+	if e, x, _ := ThongSoCap(KichBan{Route: "login", ThuTu: 21}, 6); e != "user_049944@flashsale.com" || x != "10.121.61.7" {
+		t.Errorf("ThongSoCap(login 21, cặp 6) = %q, %q", e, x)
+	}
+}
+
+// kichBanThongSo: mọi kịch bản có XFF riêng — 2a, cộng 21 route login và 16
+// route register (đúng số biến thể của spec SP2 §12.5.5; biến thể 3 của
+// register dùng email seed).
+func kichBanThongSo() []KichBan {
+	ds := KichBan2a()
+	for i := 1; i <= 21; i++ {
+		ds = append(ds, KichBan{Route: "login", BienThe: fmt.Sprintf("l%d", i), ThuTu: i})
+	}
+	for i := 1; i <= 16; i++ {
+		ds = append(ds, KichBan{Route: "register", BienThe: fmt.Sprintf("r%d", i), ThuTu: i, EmailSeed: i == 3})
+	}
+	return ds
+}
+
+// IDUserMoiCap: uuid hợp lệ, tất định, khác nhau theo (route, biến thể, cặp)
+// trên mọi kịch bản, không trùng dải id seed 5b2c0000-0000-….
+func TestIDUserMoiCap(t *testing.T) {
+	mau := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$`)
+	da := map[string]string{}
+	for _, kb := range kichBanThongSo() {
+		for c := range 8 {
+			id := IDUserMoiCap(kb, c)
+			if !mau.MatchString(id) || strings.HasPrefix(id, "5b2c0000-0000-") || id != IDUserMoiCap(kb, c) {
+				t.Errorf("%s/%s cặp %d: IDUserMoiCap %q", kb.Route, kb.BienThe, c, id)
+			}
+			if k, co := da[id]; co {
+				t.Errorf("IDUserMoiCap %s trùng: %s và %s/%s cặp %d", id, k, kb.Route, kb.BienThe, c)
+			}
+			da[id] = fmt.Sprintf("%s/%s cặp %d", kb.Route, kb.BienThe, c)
+		}
+	}
+	if got := IDUserMoiCap(KichBan{Route: "register", ThuTu: 1}, 2); got != "5b2c008d-0002-7000-8000-ad1f00000000" {
+		t.Errorf("IDUserMoiCap(register 1, cặp 2) = %q", got)
 	}
 }
 
@@ -243,20 +320,64 @@ func TestThayDau(t *testing.T) {
 	}
 }
 
+// Dấu của lát 2b: «email-seed», «email-hoa», «email-quoted» (nháy kép escape
+// cho chuỗi JSON), «ip», «ms», «uid-moi»; «matkhau-dai» để Ben thay; dấu
+// không cần lần phát nào. Thân JSON có «email-quoted» đọc ra đúng email mà
+// isEmail nhận (phần user trong nháy kép).
+func TestThayDau_DauLat2b(t *testing.T) {
+	nc := &nguCanh{email: "sp2-dk-141-0@flashsale.test", emailSeed: "user_049948@flashsale.com", xff: "10.121.141.1",
+		idMoi: "5b2c008d-0000-7000-8000-ad1f00000000"}
+	s, err := nc.thayDau("«email»|«email-seed»|«email-hoa»|«ip»|«ms»|«uid-moi»|«matkhau-dai»|«matkhau»", 1791180000137)
+	if err != nil || s != "sp2-dk-141-0@flashsale.test|user_049948@flashsale.com|Sp2-dk-141-0@flashsale.test|10.121.141.1|"+
+		"1791180000137|5b2c008d-0000-7000-8000-ad1f00000000|«matkhau-dai»|«matkhau»" {
+		t.Errorf("thayDau = %q, %v", s, err)
+	}
+	than, err := nc.thayDau(`{"email":"«email-quoted»","password":"«matkhau»","name":"Q"}`, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct{ Email string }
+	if err := json.Unmarshal([]byte(than), &v); err != nil || v.Email != `"a@sp2-dk-141-0"@flashsale.test` {
+		t.Errorf("thân %s ⇒ email %q, %v", than, v.Email, err)
+	}
+}
+
+// emailDump: email của cặp, rồi email (chuỗi) của thân JSON object nếu khác;
+// mật khẩu thử = password (chuỗi) của thân, không có ⇒ «matkhau».
+func TestEmailDump(t *testing.T) {
+	for _, ca := range []struct {
+		than string
+		muon [][2]string
+	}{
+		{`{"email":"a@x.co","password":"«matkhau-dai»"}`, [][2]string{{"a@x.co", DauMatKhauDai}}},
+		{`{"email":"User_a@x.co","password":"SaiMatKhau1"}`, [][2]string{{"a@x.co", "SaiMatKhau1"}, {"User_a@x.co", "SaiMatKhau1"}}},
+		{`{"email":5,"password":["x"]}`, [][2]string{{"a@x.co", DauMatKhau}}},
+		{`[1,2]`, [][2]string{{"a@x.co", DauMatKhau}}},
+		{`{`, [][2]string{{"a@x.co", DauMatKhau}}},
+		{``, [][2]string{{"a@x.co", DauMatKhau}}},
+	} {
+		if got := emailDump("a@x.co", []byte(ca.than)); !slices.Equal(got, ca.muon) {
+			t.Errorf("emailDump(%q) = %q, muốn %q", ca.than, got, ca.muon)
+		}
+	}
+}
+
 // ── Bên giả ─────────────────────────────────────────────────────────────────
 
-// benGia: bên trong bộ nhớ — login phát phiên từ hàng đợi, refresh 201 khi
-// cookie đúng refresh đang có, còn lại 401; vết, dump, audit tổng hợp. sua
-// cho phép một bên lệch ở một chỗ.
+// benGia: bên trong bộ nhớ — login và register phát phiên từ hàng đợi,
+// refresh 201 khi cookie đúng refresh đang có, còn lại 401; vết, dump, audit,
+// dòng iam.users tổng hợp. sua, suaUser cho phép một bên lệch ở một chỗ.
 type benGia struct {
 	ms          int64
 	uuid, hex32 []string
 	vet         [][]string
 	refresh     string
 	sua         func(y YeuCau, ph *PhanHoi, tt *TrangThai, vet *[][]string)
+	suaUser     func(d *DongUser)
 	loiHa       error
 	daXoa       int
 	tt          TrangThai
+	hoiUser     []string // "email|mật khẩu thử" của mỗi lần UserTheoEmail
 }
 
 func (b *benGia) DatDongHo(ms int64)              { b.ms = ms }
@@ -279,7 +400,7 @@ func (b *benGia) Gui(_ context.Context, y YeuCau) (PhanHoi, error) {
 		Audit: []DongAudit{{Action: "a", CreatedAt: time.UnixMilli(b.ms)}}}
 	b.vet = append(b.vet, []string{"GET", "session:s"})
 	switch {
-	case y.Path == pathLogin && len(b.uuid) == 1 && len(b.hex32) == 1:
+	case (y.Path == pathLogin || y.Path == pathRegister) && len(b.uuid) == 1 && len(b.hex32) == 1:
 		b.refresh = "R-" + b.hex32[0][:6]
 		ph = phatThu("u-1", "USER", b.uuid[0], b.refresh, b.hex32[0])
 		b.uuid, b.hex32 = nil, nil
@@ -301,6 +422,16 @@ func (b *benGia) TrangThai(context.Context, string) (TrangThai, error) {
 	return tt, nil
 }
 
+func (b *benGia) UserTheoEmail(_ context.Context, email, thu string) ([]DongUser, error) {
+	b.hoiUser = append(b.hoiUser, email+"|"+thu)
+	d := DongUser{ID: "u-1", Email: email, Role: "USER", Status: 1,
+		MatKhau: MatKhauChuan{PhienBan: "2b", Cost: 10, KhopMatKhauThu: true, Khop72Dau: true}}
+	if b.suaUser != nil {
+		b.suaUser(&d)
+	}
+	return []DongUser{d}, nil
+}
+
 func kichBanThu() KichBan {
 	return KichBan{Route: "refresh", BienThe: "thu", ThuTu: 1, MuonStatus: 201, Buoc: []Buoc{
 		buocLogin("login"),
@@ -316,12 +447,18 @@ func kichBanThu() KichBan {
 // ⇒ lệch chứ không lỗi; hạ tầng hỏng ⇒ lỗi.
 func TestChayCap_KhopVaLech(t *testing.T) {
 	ctx := context.Background()
-	kq, err := ChayCap(ctx, kichBanThu(), 2, &benGia{}, &benGia{})
+	n0, g0 := &benGia{}, &benGia{}
+	kq, err := ChayCap(ctx, kichBanThu(), 2, n0, g0)
 	if err != nil || len(kq.Lech) != 0 || kq.SaiKyVong != "" || kq.StatusNest != 201 || kq.StatusGo != 201 {
 		t.Fatalf("hai bên giống nhau: %+v, %v", kq, err)
 	}
-	if kq.DaSo != (DaSo{Buoc: 3, Request: 2, LenhRedis: 2, KhoaRedis: 3, DongAudit: 3}) {
+	if kq.DaSo != (DaSo{Buoc: 3, Request: 2, LenhRedis: 2, KhoaRedis: 3, DongAudit: 3, DongUser: 1}) {
 		t.Errorf("DaSo = %+v", kq.DaSo)
+	}
+	// Dòng iam.users chỉ đọc sau bước đích: email của cặp, mật khẩu thử «matkhau» (thân không có password).
+	email, _, _ := ThongSoCap(kichBanThu(), 2)
+	if muon := []string{email + "|" + DauMatKhau}; !slices.Equal(n0.hoiUser, muon) || !slices.Equal(g0.hoiUser, muon) {
+		t.Errorf("UserTheoEmail: N %q, G %q, muốn %q", n0.hoiUser, g0.hoiUser, muon)
 	}
 	for _, ca := range []struct {
 		ten  string
@@ -367,6 +504,23 @@ func TestChayCap_KhopVaLech(t *testing.T) {
 			}
 		})
 	}
+	t.Run("dong-user", func(t *testing.T) {
+		kq, err := ChayCap(ctx, kichBanThu(), 0, &benGia{}, &benGia{suaUser: func(d *DongUser) { d.MatKhau.Cost = 4 }})
+		if err != nil || !slices.ContainsFunc(kq.Lech, func(l string) bool {
+			return strings.HasPrefix(l, "bước 2 dich: iam.users[0] password: Nest {PhienBan:2b Cost:10")
+		}) {
+			t.Errorf("lệch = %q, %v", kq.Lech, err)
+		}
+	})
+	// Register 201 phát phiên như login: dấu «uid», «refresh» của bước sau lấy từ nó.
+	t.Run("register-phat", func(t *testing.T) {
+		kb := kichBanThu()
+		kb.Buoc[0].YeuCau.Path = pathRegister
+		kq, err := ChayCap(ctx, kb, 0, &benGia{}, &benGia{})
+		if err != nil || len(kq.Lech) != 0 || kq.StatusNest != 201 {
+			t.Errorf("%+v, %v", kq, err)
+		}
+	})
 	t.Run("hang-doi", func(t *testing.T) {
 		g := &benGia{}
 		g.sua = func(y YeuCau, _ *PhanHoi, _ *TrangThai, _ *[][]string) {
@@ -411,7 +565,7 @@ func TestChayCap_KhopVaLech(t *testing.T) {
 // cặp lệch; Dat đỏ khi thiếu cặp (route, biến thể), có diff, sai kỳ vọng, hay
 // không so được gì.
 func TestBaoCao_MarkdownVaDat(t *testing.T) {
-	daSo := DaSo{Buoc: 2, Request: 2, LenhRedis: 5, KhoaRedis: 3, DongAudit: 1}
+	daSo := DaSo{Buoc: 2, Request: 2, LenhRedis: 5, KhoaRedis: 3, DongAudit: 1, DongUser: 2}
 	var b BaoCao
 	for c := range 5 {
 		b.Them(KetQuaCap{Route: "refresh", BienThe: "ok", Cap: c, MuonStatus: 201, StatusNest: 201, StatusGo: 201, DaSo: daSo})
@@ -422,7 +576,8 @@ func TestBaoCao_MarkdownVaDat(t *testing.T) {
 		"| Route | Biến thể | Status Nest | Số cặp | Diff |\n|---|---|---:|---:|---:|\n",
 		"| refresh | ok | 201 | 5 | 0 |\n",
 		"| **logout** | **1 biến thể** | | **5** | **0** |\n",
-		"Đã so (lượt N, mỗi bước của mọi cặp): 20 bước, 20 request, 50 lệnh Redis (sau ChuanVet), 30 key Redis (dump sau bước), 10 dòng audit.",
+		"Đã so (lượt N, mỗi bước của mọi cặp): 20 bước, 20 request, 50 lệnh Redis (sau ChuanVet), 30 key Redis (dump sau bước), " +
+			"10 dòng audit, 20 dòng iam.users (sau bước đích).",
 	} {
 		if !strings.Contains(md, muon) {
 			t.Errorf("Markdown thiếu %q:\n%s", muon, md)
@@ -452,5 +607,11 @@ func TestBaoCao_MarkdownVaDat(t *testing.T) {
 	rong.Them(KetQuaCap{Route: "refresh", BienThe: "ok", MuonStatus: 201, StatusNest: 201})
 	if err := rong.Dat(1, 1); err == nil || !strings.Contains(err.Error(), "không so được gì") {
 		t.Errorf("Dat khi không so gì = %v", err)
+	}
+	var khongUser BaoCao
+	khongUser.Them(KetQuaCap{Route: "refresh", BienThe: "ok", MuonStatus: 201, StatusNest: 201,
+		DaSo: DaSo{Buoc: 1, Request: 1, LenhRedis: 1, KhoaRedis: 1, DongAudit: 1}})
+	if err := khongUser.Dat(1, 1); err == nil || !strings.Contains(err.Error(), "dòng iam.users 0") {
+		t.Errorf("Dat khi không so dòng iam.users nào = %v", err)
 	}
 }
