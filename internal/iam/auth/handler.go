@@ -15,8 +15,7 @@ import (
 
 // Cookie refreshToken của setRefreshTokenCookie (auth.controller.ts:35-43) và
 // clearCookie ở logout (:108-113): HttpOnly, SameSite Lax, Path chỉ route
-// refresh, hạn 7 ngày. refresh, login (và register, lát 2b) đặt nó qua
-// ghiPhat.
+// refresh, hạn 7 ngày. refresh, login và register đặt nó qua ghiPhat.
 const (
 	tenCookieRefresh   = "refreshToken"
 	pathCookieRefresh  = "/api/v1/auth/refresh"
@@ -90,7 +89,33 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 	h.ghiPhat(w, kq, msgDangNhap)
 }
 
-// ghiPhat là phần 201 chung của refresh, login (và register): Set-Cookie
+// register = AuthController.register (auth.controller.ts:45-58; spec SP2
+// §12.3 bước 2–13): thân của jsbody.From qua schemaDangKy (thứ tự field email
+// → password → name) — lỗi ⇒ httpx.Fail: 400 với msg[0] của ValidationPipe,
+// ErrEmailURI hay ErrThanQuaSau ⇒ 500 — trước mọi câu SQL. audit.NguonTu đọc
+// TRƯỚC khi service chạy dưới context.WithoutCancel (A37: client ngắt không
+// cắt ngang transaction, vẫn COMMIT). email, password, name lấy bằng
+// ChuoiUTF8: email, password đã qua IsEmail và Matches nên không có surrogate
+// lẻ; name có thể có, ghi DB thành U+FFFD như pg của Nest. 409 "Email đã tồn
+// tại" là loiXungDot. 201 qua ghiPhat với "Đăng ký thành công" (tự đăng nhập).
+// Response lỗi không có Set-Cookie.
+func (h *handler) register(w http.ResponseWriter, r *http.Request) {
+	than, err := schemaDangKy.Validate(jsbody.From(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	ng := audit.NguonTu(r)
+	kq, err := h.svc.DangKy(context.WithoutCancel(r.Context()), than.Lay("email").ChuoiUTF8(),
+		than.Lay("password").ChuoiUTF8(), than.Lay("name").ChuoiUTF8(), ng)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	h.ghiPhat(w, kq, msgDangKy)
+}
+
+// ghiPhat là phần 201 chung của refresh, login và register: Set-Cookie
 // refreshToken (httpx.DatCookie, Expires từ MỘT lần đọc đồng hồ) rồi
 // XSRF-TOKEN mới (authn.PhatCSRF, một lần đọc nữa) — đúng thứ tự
 // setRefreshTokenCookie rồi csrf.issueToken của controller, sau mọi lần đọc

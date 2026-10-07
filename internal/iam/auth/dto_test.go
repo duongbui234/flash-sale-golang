@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
@@ -164,5 +165,21 @@ func TestSchemaDangNhap_KhopCorpusNode(t *testing.T) {
 	kiemSchemaCorpusDTO(t, schemaDangNhap, "login", 200)
 	if len(schemaDangNhap.Fields) != 2 || schemaDangNhap.Fields[0].Name != "email" || schemaDangNhap.Fields[1].Name != "password" {
 		t.Errorf("schemaDangNhap = %+v, muốn đúng hai field email, password", schemaDangNhap.Fields)
+	}
+}
+
+// RegisterDto THẬT của route (spec §12.1 M5; hợp đồng 2b §2 Task 8):
+// schemaDangKy — email, password như LoginDto, rồi name (IsNotEmpty,
+// IsString: "Tên không được để trống", "name must be a string") — trên mọi
+// dòng "register" của nhóm dto (thiếu name, name 0/false/[]/5/"", key role,
+// email sai, surrogate…) và nhóm sau.
+func TestSchemaDangKy_KhopCorpusNode(t *testing.T) {
+	kiemSchemaCorpusDTO(t, schemaDangKy, "register", 100)
+	var ten []string
+	for _, f := range schemaDangKy.Fields {
+		ten = append(ten, f.Name)
+	}
+	if strings.Join(ten, ",") != "email,password,name" {
+		t.Errorf("schemaDangKy có field %v, muốn đúng email, password, name", ten)
 	}
 }

@@ -22,6 +22,13 @@
 // RateLimit, 429 TokenBucket, IP latin1, không XFF), A37 trước guard, role và
 // trạng thái user từ DB, đuổi phiên. Mật khẩu của user mẫu là bcrypt cost 4
 // của một mật khẩu sinh mỗi lượt (datMatKhauAuth), không vào repo.
+//
+// Register (lát 2b, spec SP2 §12.3, §4.3 các khối REGISTER; hợp đồng 2b §4):
+// vết lệnh và TÁM lần đọc đồng hồ của 201, câu SQL của router (tracer
+// vetSQLAuth trên pool: BEGIN, tra email, INSERT, COMMIT/ROLLBACK), 409 không
+// băm, name có NUL ⇒ 22021 ⇒ ROLLBACK, nhánh lỗi DTO/429/body-parser, cột
+// iam.users và audit đã mask, A37 trước guard (vẫn COMMIT). Thời hạn tx, đua
+// P2002 và COMMIT lỗi ở internal/iam/auth (dangky_integration_test.go).
 package main
 
 import (
@@ -30,6 +37,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -43,8 +51,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -186,6 +197,7 @@ type moiTruongAuth struct {
 	h      http.Handler
 	rdb    *goredis.Client
 	vet    *testredis.Vet
+	sql    *vetSQLAuth
 	pool   *pgxpool.Pool
 	dongHo *dongHoAuth
 	sid    *sinhSIDAuth
@@ -195,6 +207,14 @@ type moiTruongAuth struct {
 
 // moAuth dựng môi trường với cfg.Env = env (production ⇒ cookie Secure).
 func moAuth(t *testing.T, env string) *moiTruongAuth {
+	t.Helper()
+	return moAuthVoi(t, env, nil)
+}
+
+// moAuthVoi như moAuth; sua (nếu có) sửa routerDeps — Cfg đã là bản sao riêng
+// của lượt — ngay trước buildRouter. Pool có tracer vetSQLAuth (m.sql: câu
+// SQL của router theo thứ tự xong; lát 2b).
+func moAuthVoi(t *testing.T, env string, sua func(*routerDeps)) *moiTruongAuth {
 	t.Helper()
 	ctx := context.Background()
 	db := testdb.TaoDatabaseCoSchema(t)
@@ -208,14 +228,24 @@ func moAuth(t *testing.T, env string) *moiTruongAuth {
 			t.Fatal(err)
 		}
 	}
-	pool, err := pg.New(ctx, &config.Config{DatabaseURL: db.URL})
+	goc, err := pg.New(ctx, &config.Config{DatabaseURL: db.URL})
 	if err != nil {
 		t.Fatalf("pg.New(%s): %v", db.Ten, err)
+	}
+	// Cùng cấu hình pg.New (AfterConnect nạp enum, CacheDescribe, hạn nối),
+	// thêm tracer.
+	pcfg := goc.Config()
+	goc.Close()
+	sql := &vetSQLAuth{}
+	pcfg.ConnConfig.Tracer = sql
+	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
+	if err != nil {
+		t.Fatal(err)
 	}
 	// Đăng ký SAU cleanup DROP của testdb ⇒ chạy TRƯỚC nó.
 	t.Cleanup(pool.Close)
 	rdb := testredis.DB15(t)
-	m := &moiTruongAuth{rdb: rdb, pool: pool, dongHo: &dongHoAuth{}, sid: &sinhSIDAuth{}, log: &logAuth{}}
+	m := &moiTruongAuth{rdb: rdb, sql: sql, pool: pool, dongHo: &dongHoAuth{}, sid: &sinhSIDAuth{}, log: &logAuth{}}
 	d := testDeps()
 	cfg := *d.Cfg
 	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = env, secretCIAccess, secretCIRefresh
@@ -223,6 +253,9 @@ func moAuth(t *testing.T, env string) *moiTruongAuth {
 	d.SinhHex32 = func() string { return hexAuth }
 	d.Logger = slog.New(m.log)
 	d.ChoPha2 = func(_ string, f func(context.Context) error) { m.cho = append(m.cho, f) }
+	if sua != nil {
+		sua(&d)
+	}
 	m.h = buildRouter(d)
 	m.vet = testredis.GhiVet(rdb)
 	return m
@@ -1832,5 +1865,539 @@ func TestAuthLogin_RouterThat_DuoiPhien(t *testing.T) {
 	}
 	if n := m.ttl(t, "blocklist:sid:"+khac[0]); n < 895 || n > 900 {
 		t.Errorf("TTL blocklist:sid:%s = %d, muốn 900", khac[0], n)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Register (lát 2b)
+
+const (
+	pathRegisterAuth   = "/api/v1/auth/register"
+	msgEmailTonTaiNest = "Email đã tồn tại"
+)
+
+// khoaNhanSQLAuth: khoá ctx mang nhãn câu từ TraceQueryStart sang
+// TraceQueryEnd.
+type khoaNhanSQLAuth struct{}
+
+// vetSQLAuth: pgx.QueryTracer của pool router (moAuthVoi) — ghi câu theo thứ
+// tự XONG: "begin", "commit", "rollback" (lệnh của pgx.Tx) và tên câu sqlc
+// (dòng "-- name: X"); câu lỗi PG thêm "/<SQLSTATE>". Câu khác (nạp kiểu của
+// kết nối mới, câu dựng trạng thái của test) bỏ.
+type vetSQLAuth struct {
+	mu  sync.Mutex
+	cau []string
+}
+
+func nhanSQLAuth(sql string) string {
+	s := strings.TrimSpace(sql)
+	switch l := strings.ToLower(s); {
+	case l == "begin" || l == "commit" || l == "rollback":
+		return l
+	case strings.HasPrefix(s, "-- name: "):
+		return strings.Fields(strings.TrimPrefix(s, "-- name: "))[0]
+	}
+	return ""
+}
+
+func (v *vetSQLAuth) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, khoaNhanSQLAuth{}, nhanSQLAuth(d.SQL))
+}
+
+func (v *vetSQLAuth) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryEndData) {
+	nhan, _ := ctx.Value(khoaNhanSQLAuth{}).(string)
+	if nhan == "" {
+		return
+	}
+	var pe *pgconn.PgError
+	if errors.As(d.Err, &pe) {
+		nhan += "/" + pe.Code
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.cau = append(v.cau, nhan)
+}
+
+// Lay trả bản sao các câu đã ghi; Xoa bỏ hết.
+func (v *vetSQLAuth) Lay() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Clone(v.cau)
+}
+
+func (v *vetSQLAuth) Xoa() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.cau = nil
+}
+
+func thanRegister(email, pw, ten string) string {
+	return fmt.Sprintf(`{"email":%q,"password":%q,"name":%q}`, email, pw, ten)
+}
+
+// goiRegister gửi POST /api/v1/auth/register với thân than, Content-Type
+// application/json (hdr đè được) và header hdr.
+func (m *moiTruongAuth) goiRegister(t *testing.T, ctx context.Context, than string, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, pathRegisterAuth, strings.NewReader(than))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	m.h.ServeHTTP(rec, req)
+	return rec
+}
+
+// khoaRLRegister: key RateLimit của register theo subject IP.
+func khoaRLRegister(ip string) string { return "rate_limit:" + ip + ":" + pathRegisterAuth }
+
+// matKhauRegister: mật khẩu sinh mỗi lượt ("P" + 64 hex + "1", qua Matches);
+// không in, không ghi ra ngoài database test.
+func matKhauRegister() string { return "P" + authn.Hex32NgauNhien() + "1" }
+
+// dongUserAuth: một dòng iam.users đọc theo email (password giữ để so, không
+// in).
+type dongUserAuth struct {
+	id, role        string
+	ten             *string
+	status, deleted int
+	taoLuc, suaLuc  time.Time
+	matKhau         string
+}
+
+func (m *moiTruongAuth) userTheoEmailAuth(t *testing.T, email string) (dongUserAuth, bool) {
+	t.Helper()
+	var u dongUserAuth
+	err := m.pool.QueryRow(context.Background(), `SELECT id::text, role::text, name, status, deleted, created_at, `+
+		`updated_at, password FROM iam.users WHERE email = $1`, email).
+		Scan(&u.id, &u.role, &u.ten, &u.status, &u.deleted, &u.taoLuc, &u.suaLuc, &u.matKhau)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return u, false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u, true
+}
+
+func (m *moiTruongAuth) soUserAuth(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM iam.users`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// kiemMatKhauRegister: cột password là bcrypt chữ phụ 2b, cost 4 (BCRYPT_ROUNDS
+// của testDeps), khớp pw. Không in hash.
+func kiemMatKhauRegister(t *testing.T, hash, pw string) {
+	t.Helper()
+	cost, err := bcrypt.Cost([]byte(hash))
+	if len(hash) != 60 || hash[:4] != "$2b"+"$" || err != nil || cost != 4 ||
+		bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) != nil {
+		t.Errorf("password: dài %d, chữ phụ 2b %v, cost %d (%v), khớp mật khẩu %v; muốn 60, 2b, 4, khớp", len(hash),
+			len(hash) > 4 && hash[:4] == "$2b"+"$", cost, err, bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil)
+	}
+}
+
+// Register thành công trên router thật (spec SP2 §12.3, §4.3 "REGISTER (thành
+// công)", §5.2; A34, A48; hợp đồng 2b §4 dòng 3, 4, 5): vết lệnh — pipeline
+// RateLimit 10/60 s theo IP, SET session (sid MỚI), ZADD, SET refresh_token,
+// ZCARD (= 1), rồi perms:USER vắng ⇒ dựng lại bằng MULTI (ID-029) —, câu SQL
+// của router — BEGIN, UserTheoEmail, TaoUser, KhoaQuyenCuaRole (kết nối khác,
+// TRƯỚC COMMIT), COMMIT, rồi GhiAudit — và TÁM lần đọc đồng hồ đúng thứ tự:
+// RateLimit, luc của TaoUser, ký access, ký refresh, mốc phiên, audit
+// user.registered (SAU COMMIT), Expires refreshToken, Expires XSRF-TOKEN. 201
+// không có X-RateLimit-* (register không có TokenBucket); Set-Cookie
+// refreshToken rồi XSRF-TOKEN (production: Secure). Dòng iam.users: email, name
+// như gửi, USER, status 1, deleted 0, created_at = updated_at = lần đọc thứ hai
+// (ms, UTC), password bcrypt 2b cost BCRYPT_ROUNDS khớp mật khẩu. Audit
+// new_value đã mask ({"email": "da***@auth.test"}). Bất biến 2a của phiên; log
+// auth.phat_phien.
+func TestAuthRegister_RouterThat_VetVaDongHo(t *testing.T) {
+	for i, env := range []string{"test", "production"} {
+		t.Run(env, func(t *testing.T) {
+			m := moAuth(t, env)
+			ctx := context.Background()
+			pw := matKhauRegister()
+			ip, sidMoi := fmt.Sprintf("10.121.225.%d", i+1), fmt.Sprintf("0199f9c0-0000-4000-8000-0000000007a%d", i)
+			email := "dang-ky-moi-" + env + "@auth.test"
+			m.sid.dat(sidMoi)
+			m.vet.Xoa()
+			m.sql.Xoa()
+			moc := make([]time.Time, 8)
+			for i := range moc {
+				moc[i] = msAuthCong(i)
+			}
+			m.dongHo.dat(moc...)
+			corr := "auth-it-register-" + env
+			rec := m.goiRegister(t, ctx, thanRegister(email, pw, "Người Mới"), map[string]string{"X-Correlation-ID": corr,
+				"X-Forwarded-For": ip, "User-Agent": "ua-auth-it"})
+			u, co := m.userTheoEmailAuth(t, email)
+			if !co {
+				t.Fatalf("= %d %s; không có dòng iam.users của %s", rec.Code, rec.Body, email)
+			}
+			access := accessAuth(t, u.id, "USER", sidMoi, moc[2], 900*time.Second)
+			refresh := refreshAuth(t, u.id, sidMoi, moc[3], hanTuan)
+			than := `{"success":true,"data":{"accessToken":"` + access + `","permissions":["` + strings.Join(quyenUSERNest, `","`) +
+				`"]},"msg":"Đăng ký thành công"}`
+			if rec.Code != http.StatusCreated || rec.Body.String() != than {
+				t.Fatalf("= %d %s\nmuốn 201 %s", rec.Code, rec.Body, than)
+			}
+			secure := ""
+			if env == "production" {
+				secure = "; Secure"
+			}
+			muonCookie := []string{
+				"refreshToken=" + refresh + "; Max-Age=604800; Path=/api/v1/auth/refresh; Expires=" + moc[6].Add(hanTuan).Format(http.TimeFormat) +
+					"; HttpOnly" + secure + "; SameSite=Lax",
+				"XSRF-TOKEN=" + hexAuth + "; Max-Age=604800; Path=/; Expires=" + moc[7].Add(hanTuan).Format(http.TimeFormat) + secure + "; SameSite=Strict",
+			}
+			if sc := rec.Header().Values("Set-Cookie"); !slices.Equal(sc, muonCookie) {
+				t.Errorf("Set-Cookie =\n  %q\nmuốn\n  %q", sc, muonCookie)
+			}
+			kiemHeaderTB(t, rec.Header(), "", 0, "")
+			ts := moc[4].UnixMilli()
+			soVetAuth(t, m.vetAuth(), ghep(
+				vetRL(khoaRLRegister(ip), moc[0].UnixMilli()),
+				vetPhatMoi(u.id, sidMoi, phienLogin(u.id, "USER", ts), ts, refresh),
+				vetDungLaiPerms("USER", quyenUSERNest)))
+			if n := m.dongHo.soLan(); n != 8 {
+				t.Errorf("số lần đọc đồng hồ = %d, muốn 8", n)
+			}
+			if got, muon := m.dongAudit(t, corr), []string{"user.registered|" + u.id + "|" + u.id +
+				`|{"email": "da***@auth.test"}|` + ip + "|ua-auth-it|" + gioAudit(moc[5])}; !slices.Equal(got, muon) {
+				t.Errorf("audit = %q\nmuốn %q", got, muon)
+			}
+			if got, muon := m.sql.Lay(), []string{"begin", "UserTheoEmail", "TaoUser", "KhoaQuyenCuaRole", "commit",
+				"GhiAudit"}; !slices.Equal(got, muon) {
+				t.Errorf("câu SQL = %q, muốn %q", got, muon)
+			}
+			luc := moc[1].Truncate(time.Millisecond)
+			if u.role != "USER" || u.ten == nil || *u.ten != "Người Mới" || u.status != 1 || u.deleted != 0 ||
+				!u.taoLuc.Equal(luc) || !u.suaLuc.Equal(luc) {
+				t.Errorf("dòng iam.users: role %s, name %v, status %d, deleted %d, created_at %v, updated_at %v; muốn USER, "+
+					"Người Mới, 1, 0, %v", u.role, u.ten, u.status, u.deleted, u.taoLuc, u.suaLuc, luc)
+			}
+			kiemMatKhauRegister(t, u.matKhau, pw)
+			for _, k := range []string{"session:" + sidMoi, "refresh_token:" + sidMoi} {
+				if n := m.ttl(t, k); n < 604795 || n > 604800 {
+					t.Errorf("TTL %s = %d, muốn 604800", k, n)
+				}
+			}
+			m.kiemBatBien(t, u.id, sidMoi, access, refresh)
+			logs := m.log.theoMsg("auth.phat_phien")
+			if len(logs) != 1 || logs[0].corr != corr ||
+				fmt.Sprint(logs[0].attr) != fmt.Sprint(map[string]string{"sid": sidMoi, "userId": u.id}) {
+				t.Errorf("log auth.phat_phien = %+v, muốn một dòng {sid, userId} với correlation của request", logs)
+			}
+		})
+	}
+}
+
+// 409 không băm (spec SP2 §12.3 bước 5, §4.3 "REGISTER 409"; hợp đồng 2b §4
+// dòng 3): router dựng với BCRYPT_ROUNDS 32 — ngoài khoảng của bcrypt, nên
+// MỌI phép băm lỗi ngay ⇒ 500. Email của user mẫu ⇒ 409 "Email đã tồn tại"
+// (tức là không băm), câu SQL BEGIN, UserTheoEmail, ROLLBACK, vết chỉ
+// pipeline RateLimit (không lệnh Redis nào nữa), MỘT lần đọc đồng hồ, không
+// Set-Cookie, không X-RateLimit-*, không audit, không dòng mới. Đối chứng trên
+// cùng router: email mới ⇒ băm lỗi ⇒ 500 sau UserTheoEmail, ROLLBACK, vẫn một
+// lần đọc (luc đọc SAU băm).
+func TestAuthRegister_RouterThat_409KhongBcrypt(t *testing.T) {
+	m := moAuthVoi(t, "test", func(d *routerDeps) { d.Cfg.BcryptRounds = 32 })
+	ctx := context.Background()
+	pw := matKhauRegister()
+	for _, c := range []struct {
+		ten, email, ip string
+		status         int
+		msg            string
+	}{
+		{"409", emailAuth(uidAuthUser), "10.121.226.1", http.StatusConflict, msgEmailTonTaiNest},
+		{"doi-chung-email-moi", "doi-chung-409@auth.test", "10.121.226.2", http.StatusInternalServerError, "Internal server error"},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			m.vet.Xoa()
+			m.sql.Xoa()
+			m.dongHo.dat(msAuthCong(0))
+			corr := "auth-it-register-" + c.ten
+			rec := m.goiRegister(t, ctx, thanRegister(c.email, pw, "Trùng"), map[string]string{"X-Correlation-ID": corr,
+				"X-Forwarded-For": c.ip})
+			if rec.Code != c.status || rec.Body.String() != thanLoiAuth(c.msg) {
+				t.Errorf("= %d %s, muốn %d %s", rec.Code, rec.Body, c.status, thanLoiAuth(c.msg))
+			}
+			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+				t.Errorf("Set-Cookie = %q, muốn không có", sc)
+			}
+			kiemHeaderTB(t, rec.Header(), "", 0, "")
+			soVetAuth(t, m.vetAuth(), vetRL(khoaRLRegister(c.ip), msAuth))
+			if n := m.dongHo.soLan(); n != 1 {
+				t.Errorf("số lần đọc đồng hồ = %d, muốn 1", n)
+			}
+			if got, muon := m.sql.Lay(), []string{"begin", "UserTheoEmail", "rollback"}; !slices.Equal(got, muon) {
+				t.Errorf("câu SQL = %q, muốn %q", got, muon)
+			}
+			if ds := m.dongAudit(t, corr); len(ds) != 0 {
+				t.Errorf("audit = %q, muốn không có", ds)
+			}
+			if n := m.soUserAuth(t); n != 3 {
+				t.Errorf("iam.users có %d dòng, muốn 3 (không dòng mới)", n)
+			}
+		})
+	}
+}
+
+// A37 mức guard (spec SP2 §12.5 "Bài học 2a", §18 mục 10; hợp đồng 2b §4
+// dòng 5): client ngắt TRƯỚC chuỗi guard (ctx đã huỷ) thì register vẫn chạy
+// hết như Nest — RateLimit ZADD, BEGIN … COMMIT, lệnh phiên, audit — cùng vết
+// lệnh như khi client không ngắt.
+func TestAuthRegister_RouterThat_ClientNgatTruocGuard_VanCommit(t *testing.T) {
+	m := moAuth(t, "test")
+	pw := matKhauRegister()
+	const ip, sidMoi, email = "10.121.227.1", "0199f9c0-0000-4000-8000-0000000008a1", "ngat-truoc-guard@auth.test"
+	m.sid.dat(sidMoi)
+	m.vet.Xoa()
+	m.sql.Xoa()
+	m.dongHo.dat(msAuthCong(0))
+	corr := "auth-it-ngat-truoc-guard-register"
+	rec := m.goiRegister(t, ctxDaHuy(), thanRegister(email, pw, "Ngắt"), map[string]string{"X-Forwarded-For": ip,
+		"X-Correlation-ID": corr})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("= %d %s, muốn 201 dù client ngắt trước guard", rec.Code, rec.Body)
+	}
+	u, co := m.userTheoEmailAuth(t, email)
+	if !co {
+		t.Fatal("không có dòng iam.users: transaction không COMMIT")
+	}
+	refresh := refreshAuth(t, u.id, sidMoi, msAuthCong(0), hanTuan)
+	soVetAuth(t, m.vetAuth(), ghep(vetRL(khoaRLRegister(ip), msAuth),
+		vetPhatMoi(u.id, sidMoi, phienLogin(u.id, "USER", msAuth), msAuth, refresh), vetDungLaiPerms("USER", quyenUSERNest)))
+	if ds := m.dongAudit(t, corr); len(ds) != 1 || !strings.HasPrefix(ds[0], "user.registered|"+u.id+"|") {
+		t.Errorf("audit = %q, muốn một dòng user.registered", ds)
+	}
+	if got := m.sql.Lay(); !slices.Contains(got, "commit") {
+		t.Errorf("câu SQL = %q, muốn có COMMIT", got)
+	}
+	if n, err := m.rdb.ZCard(context.Background(), khoaRLRegister(ip)).Result(); err != nil || n != 1 {
+		t.Errorf("ZCARD %s = (%d, %v), muốn 1 (RateLimit đã ZADD)", khoaRLRegister(ip), n, err)
+	}
+}
+
+// name có NUL (spec SP2 §12.3 bước 7, bảng lỗi "name chứa NUL"; hợp đồng 2b §4
+// dòng 3): DTO cho qua (IsString, IsNotEmpty), INSERT ⇒ 22021 ⇒ ROLLBACK, 500
+// "Internal server error". Câu SQL BEGIN, UserTheoEmail, TaoUser/22021,
+// ROLLBACK; vết chỉ RateLimit (không lệnh phiên); HAI lần đọc đồng hồ
+// (RateLimit, luc); không audit, không dòng mới, không Set-Cookie.
+func TestAuthRegister_TenNul_500Rollback(t *testing.T) {
+	m := moAuth(t, "test")
+	pw := matKhauRegister()
+	nul := fmt.Sprintf("%cu0000", '\\') // escape của U+0000 trong văn bản JSON
+	const ip, email = "10.121.228.1", "ten-nul@auth.test"
+	m.vet.Xoa()
+	m.sql.Xoa()
+	m.dongHo.dat(msAuthCong(0))
+	corr := "auth-it-register-ten-nul"
+	rec := m.goiRegister(t, context.Background(), `{"email":"`+email+`","password":"`+pw+`","name":"a`+nul+`b"}`,
+		map[string]string{"X-Forwarded-For": ip, "X-Correlation-ID": corr})
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != thanLoiAuth("Internal server error") {
+		t.Errorf("= %d %s, muốn 500", rec.Code, rec.Body)
+	}
+	if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+		t.Errorf("Set-Cookie = %q, muốn không có", sc)
+	}
+	if got, muon := m.sql.Lay(), []string{"begin", "UserTheoEmail", "TaoUser/22021", "rollback"}; !slices.Equal(got, muon) {
+		t.Errorf("câu SQL = %q, muốn %q", got, muon)
+	}
+	soVetAuth(t, m.vetAuth(), vetRL(khoaRLRegister(ip), msAuth))
+	if n := m.dongHo.soLan(); n != 2 {
+		t.Errorf("số lần đọc đồng hồ = %d, muốn 2 (RateLimit, luc)", n)
+	}
+	if ds := m.dongAudit(t, corr); len(ds) != 0 {
+		t.Errorf("audit = %q, muốn không có", ds)
+	}
+	if _, co := m.userTheoEmailAuth(t, email); co {
+		t.Error("có dòng iam.users sau INSERT lỗi")
+	}
+}
+
+// Nhánh lỗi trước transaction (spec SP2 §12.3 bảng lỗi, bước 1–2; §4.3
+// "REGISTER 400 / 500 DTO"; hợp đồng 2b §4 dòng 1, 5): mỗi ca một IP.
+//   - DTO (thứ tự field email → password → name; name thiếu/rỗng/số, key lạ,
+//     email sai, password không số, mảng sâu T−1) ⇒ 400 msg của
+//     ValidationPipe; email có surrogate lẻ, thân sâu T ⇒ 500; urlencoded ⇒
+//     400 "Email không được để trống" (ID-023): vết chỉ pipeline RateLimit,
+//     MỘT lần đọc đồng hồ, không câu SQL nào (không BEGIN).
+//   - Lượt 10 cùng IP vẫn qua RateLimit (ngưỡng 10/60 s, không phải 5 của
+//     login); lượt 11 ⇒ 429 RateLimit (ZADD vẫn ghi, ZCARD 11).
+//   - Thân "{" ⇒ 400 thông điệp V8 của body-parser TRƯỚC guard: không lệnh
+//     Redis, không đọc đồng hồ, không X-Correlation-ID.
+//   - Không XFF (ID-005): key RateLimit theo RemoteAddr (Go 192.0.2.1 của
+//     httptest; Nest ::ffff:127.0.0.1).
+//
+// Không ca nào có X-RateLimit-* (register không có TokenBucket), Set-Cookie,
+// audit hay dòng iam.users mới.
+func TestAuthRegister_RouterThat_NhanhLoi(t *testing.T) {
+	m := moAuth(t, "test")
+	ctx := context.Background()
+	pw := matKhauRegister()
+	tron := fmt.Sprintf("%cud800", '\\') // escape của surrogate lẻ trong văn bản JSON
+	const email = "nhanh-loi@auth.test"
+	ip := func(n int) string { return fmt.Sprintf("10.121.229.%d", n) }
+	// daCo: ZADD n lượt trước (trong 60 s) vào key RateLimit của IP thứ ca.
+	daCo := func(ca, n int) []any {
+		l := []any{"ZADD", khoaRLRegister(ip(ca))}
+		for i := range n {
+			l = append(l, msAuth-int64(n-i)*1000, fmt.Sprintf("m%d", i))
+		}
+		return l
+	}
+	for i, c := range []struct {
+		ten, than, ct string
+		truocGuard    bool
+		khongXFF      bool
+		truoc         []any
+		status        int
+		thanRa        string
+	}{
+		{ten: "dto-400", than: "{}", status: 400, thanRa: thanLoiAuth("Email không được để trống")},
+		{ten: "thieu-name", than: `{"email":"` + email + `","password":"` + pw + `"}`, status: 400,
+			thanRa: thanLoiAuth("Tên không được để trống")},
+		{ten: "name-rong", than: thanRegister(email, pw, ""), status: 400, thanRa: thanLoiAuth("Tên không được để trống")},
+		{ten: "name-so", than: `{"email":"` + email + `","password":"` + pw + `","name":5}`, status: 400,
+			thanRa: thanLoiAuth("name must be a string")},
+		{ten: "key-role", than: `{"email":"` + email + `","password":"` + pw + `","name":"x","role":"ADMIN"}`, status: 400,
+			thanRa: thanLoiAuth("property role should not exist")},
+		{ten: "email-sai", than: thanRegister("khong-phai-email", pw, "x"), status: 400, thanRa: thanLoiAuth("Email không hợp lệ")},
+		{ten: "password-khong-so", than: thanRegister(email, "abcdefgh", "x"), status: 400,
+			thanRa: thanLoiAuth("Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn số")},
+		{ten: "email-surrogate-500", than: `{"email":"a` + tron + `@x.co","password":"` + pw + `","name":"x"}`, status: 500,
+			thanRa: thanLoiAuth("Internal server error")},
+		{ten: "sau-T-1", than: mangSauLogin(jsquery.DoSauToiDa - 1), status: 400, thanRa: thanLoiAuth("property 0 should not exist")},
+		{ten: "sau-T", than: mangSauLogin(jsquery.DoSauToiDa), status: 500, thanRa: thanLoiAuth("Internal server error")},
+		{ten: "urlencoded", than: "email=" + email + "&password=" + pw + "&name=x", ct: "application/x-www-form-urlencoded",
+			status: 400, thanRa: thanLoiAuth("Email không được để trống")},
+		{ten: "luot-10-van-qua", than: "{}", truoc: daCo(12, 9), status: 400, thanRa: thanLoiAuth("Email không được để trống")},
+		{ten: "429-luot-11", than: thanRegister(email, pw, "x"), truoc: daCo(13, 10), status: 429, thanRa: thanLoiAuth(msgRLNest)},
+		{ten: "than-ngoac", than: "{", truocGuard: true, status: 400,
+			thanRa: `{"success":false,"data":null,"msg":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}`},
+		{ten: "khong-xff", than: "{}", khongXFF: true, status: 400, thanRa: thanLoiAuth("Email không được để trống")},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			n := i + 1
+			if c.truoc != nil {
+				m.lenhAuth(t, c.truoc...)
+			}
+			m.vet.Xoa()
+			m.sql.Xoa()
+			m.dongHo.dat(msAuthCong(0))
+			corr := "auth-it-register-" + c.ten
+			hdr := map[string]string{"X-Correlation-ID": corr, "X-Forwarded-For": ip(n)}
+			subject := ip(n)
+			if c.khongXFF {
+				delete(hdr, "X-Forwarded-For")
+				subject = "192.0.2.1"
+			}
+			if c.ct != "" {
+				hdr["Content-Type"] = c.ct
+			}
+			rec := m.goiRegister(t, ctx, c.than, hdr)
+			if rec.Code != c.status || rec.Body.String() != c.thanRa {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body, c.status, c.thanRa)
+			}
+			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+				t.Errorf("Set-Cookie = %q, muốn không có", sc)
+			}
+			kiemHeaderTB(t, rec.Header(), "", 0, "")
+			muonCorr, muonVet, muonDoc := corr, vetRL(khoaRLRegister(subject), msAuth), 1
+			if c.truocGuard {
+				muonCorr, muonVet, muonDoc = "", nil, 0
+			}
+			if got := rec.Header().Get("X-Correlation-ID"); got != muonCorr {
+				t.Errorf("X-Correlation-ID = %q, muốn %q", got, muonCorr)
+			}
+			soVetAuth(t, m.vetAuth(), muonVet)
+			if got := m.dongHo.soLan(); got != muonDoc {
+				t.Errorf("số lần đọc đồng hồ = %d, muốn %d", got, muonDoc)
+			}
+			if got := m.sql.Lay(); len(got) != 0 {
+				t.Errorf("câu SQL = %q, muốn không câu nào", got)
+			}
+			if ds := m.dongAudit(t, corr); len(ds) != 0 {
+				t.Errorf("audit = %q, muốn không có", ds)
+			}
+			if got := m.soUserAuth(t); got != 3 {
+				t.Errorf("iam.users có %d dòng, muốn 3", got)
+			}
+			if c.truoc != nil {
+				muon := int64(len(c.truoc)-2)/2 + 1
+				if got, err := m.rdb.ZCard(ctx, khoaRLRegister(ip(n))).Result(); err != nil || got != muon {
+					t.Errorf("ZCARD %s = (%d, %v), muốn %d (lượt này vẫn ZADD)", khoaRLRegister(ip(n)), got, err, muon)
+				}
+			}
+		})
+	}
+}
+
+// Cột iam.users và audit đã mask của register 201 trên router thật (spec SP2
+// §12.3 "email và name ghi DB bằng ChuoiUTF8", §12.1 M6, §4.5; NB-041; hợp
+// đồng 2b §4 dòng 1, 3): name có surrogate lẻ ⇒ DB nhận U+FFFD (EF BF BD) như
+// pg của Nest; name "   " hợp lệ, không trim; email có user trong nháy kép
+// chứa @ ⇒ mask "\"a***@b\""; email unicode ⇒ 2 đơn vị UTF-16 đầu; email có
+// cặp surrogate ở domain ⇒ 4 byte UTF-8; email của user mẫu viết HOA ⇒ 201,
+// dòng mới (so phân biệt hoa thường, NB-041); không XFF ⇒ ip_address là
+// RemoteAddr (ID-005: Go 192.0.2.1 của httptest, Nest ::ffff:127.0.0.1).
+func TestAuthRegister_RouterThat_DuLieuDBVaMask(t *testing.T) {
+	m := moAuth(t, "test")
+	ctx := context.Background()
+	pw := matKhauRegister()
+	tron := fmt.Sprintf("%cud800", '\\')
+	emoji := string(rune(0x1f600))
+	hoa := strings.ToUpper(emailAuth(uidAuthUser))
+	for i, c := range []struct {
+		ten, emailJSON, tenJSON string // giá trị JSON (đã có nháy) trong thân
+		email, tenDB, mask      string
+		khongXFF                bool
+	}{
+		{"ten-surrogate", `"ten-surrogate@auth.test"`, `"a` + tron + `b"`, "ten-surrogate@auth.test", "a\xef\xbf\xbdb",
+			`"te***@auth.test"`, false},
+		{"ten-khoang-trang", `"ten-trang@auth.test"`, `"   "`, "ten-trang@auth.test", "   ", `"te***@auth.test"`, false},
+		{"email-quoted", `"\"a@b\"@auth.test"`, `"Nháy"`, `"a@b"@auth.test`, "Nháy", `"\"a***@b\""`, false},
+		{"email-unicode", `"nguyễn@auth.test"`, `"Nguyễn"`, "nguyễn@auth.test", "Nguyễn", `"ng***@auth.test"`, false},
+		{"email-emoji-domain", `"a@` + emoji + `.com"`, `"Emoji"`, "a@" + emoji + ".com", "Emoji", `"a***@` + emoji + `.com"`,
+			false},
+		{"email-hoa-seed", `"` + hoa + `"`, `"Hoa"`, hoa, "Hoa", `"01***@AUTH.TEST"`, false},
+		{"khong-xff", `"khong-xff@auth.test"`, `"Không XFF"`, "khong-xff@auth.test", "Không XFF", `"kh***@auth.test"`, true},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			m.dongHo.dat(msAuthCong(0))
+			corr := "auth-it-register-db-" + c.ten
+			ip := fmt.Sprintf("10.121.230.%d", i+1)
+			hdr := map[string]string{"X-Forwarded-For": ip, "X-Correlation-ID": corr, "User-Agent": "ua"}
+			if c.khongXFF {
+				delete(hdr, "X-Forwarded-For")
+				ip = "192.0.2.1"
+			}
+			rec := m.goiRegister(t, ctx, `{"email":`+c.emailJSON+`,"password":"`+pw+`","name":`+c.tenJSON+`}`, hdr)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("= %d %s, muốn 201", rec.Code, rec.Body)
+			}
+			u, co := m.userTheoEmailAuth(t, c.email)
+			if !co || u.ten == nil || *u.ten != c.tenDB {
+				ten := "<NULL>"
+				if u.ten != nil {
+					ten = *u.ten
+				}
+				t.Fatalf("dòng iam.users theo email %q: có %v, name %q; muốn name %q", c.email, co, ten, c.tenDB)
+			}
+			kiemMatKhauRegister(t, u.matKhau, pw)
+			if got, muon := m.dongAudit(t, corr), []string{"user.registered|" + u.id + "|" + u.id + `|{"email": ` + c.mask +
+				"}|" + ip + "|ua|" + gioAudit(msAuthCong(0))}; !slices.Equal(got, muon) {
+				t.Errorf("audit = %q\nmuốn %q", got, muon)
+			}
+		})
+	}
+	if n := m.soUserAuth(t); n != 3+7 {
+		t.Errorf("iam.users có %d dòng, muốn 10 (3 mẫu + 7 mới; email HOA là dòng riêng)", n)
 	}
 }
