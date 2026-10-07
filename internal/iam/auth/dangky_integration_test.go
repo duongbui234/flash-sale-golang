@@ -68,6 +68,26 @@ const (
 
 // ── Hạ tầng thử: vết SQL, vết Redis, pool, kho bọc ──────────────────────────
 
+// thayDauDumpDK thay chuỗi (id mới, hash refresh) bằng dấu trong mọi key và
+// giá trị của dump, như thayDau của p-auth-offline.mjs (JSON.stringify rồi
+// split/join).
+func thayDauDumpDK(t *testing.T, ds []authdiff.KhoaRedis, thay map[string]string) []authdiff.KhoaRedis {
+	t.Helper()
+	raw, err := json.Marshal(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := string(raw)
+	for tu, dau := range thay {
+		v = strings.ReplaceAll(v, tu, dau)
+	}
+	var ra []authdiff.KhoaRedis
+	if err := json.Unmarshal([]byte(v), &ra); err != nil {
+		t.Fatal(err)
+	}
+	return ra
+}
+
 func luongDK(ctx context.Context) string {
 	l, _ := ctx.Value(khoaLuong{}).(string)
 	return l
@@ -682,9 +702,10 @@ var tenCauOracleDK = map[string]string{"begin": "BEGIN", "UserTheoEmail": "userT
 // và quyền, COMMIT; B INSERT ⇒ 23505 ⇒ ROLLBACK ⇒ 500. So với oracle của
 // Nest (register thật của dist): kết quả hai bên, chuỗi câu SQL (luồng, câu,
 // SQLSTATE), vết Redis (chỉ của A; id mới ⇒ «uidA», hash refresh ⇒
-// «hashRefreshA», bỏ MULTI/EXEC — ID-029), số lần bcrypt mỗi bên (bên thua
-// vẫn băm), số dòng iam.users; hàng đợi sid/hex của mỗi bên dùng đúng như
-// oracle. Audit: Go đúng một dòng user.registered của A, gửi SAU COMMIT của A
+// «hashRefreshA», bỏ MULTI/EXEC — ID-029), dump Redis DB 15 sau đua (redisSau,
+// cùng dấu thay; bỏ key rate_limit:* — route dựng tay không có RateLimit, vết
+// của oracle cũng bỏ chúng), số lần bcrypt mỗi bên (bên thua vẫn băm), số dòng
+// iam.users; hàng đợi sid/hex của mỗi bên dùng đúng như oracle. Audit: Go đúng một dòng user.registered của A, gửi SAU COMMIT của A
 // (ID-031; oracle cũng một dòng).
 func TestDangKy_DuaP2002_KhopOracle(t *testing.T) {
 	if testing.Short() {
@@ -772,6 +793,23 @@ func TestDangKy_DuaP2002_KhopOracle(t *testing.T) {
 	if v := hk.lay("B"); len(v) != 0 {
 		t.Errorf("luồng B gửi lệnh Redis %q, muốn không lệnh nào (thua ở INSERT)", v)
 	}
+	var redisNest []authdiff.KhoaRedis
+	for _, k := range o.RedisSau {
+		if !strings.HasPrefix(k.Key, "rate_limit:") {
+			redisNest = append(redisNest, k)
+		}
+	}
+	dumpGo, err := authdiff.DumpRedis(ctx, rdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dumpGo = thayDauDumpDK(t, dumpGo, map[string]string{uidA: "«uidA»", bamHexDua(cookieA): "«hashRefreshA»"})
+	if len(redisNest) == 0 {
+		t.Error("redisSau của oracle (trừ rate_limit:*) rỗng — không so được gì")
+	}
+	if lech := authdiff.SoDump(redisNest, dumpGo, 3*time.Second); len(lech) > 0 {
+		t.Errorf("Redis DB 15 sau đua lệch oracle:\n  %s", strings.Join(lech, "\n  "))
+	}
 
 	for _, l := range []string{"A", "B"} {
 		if n := int(ben[l].soBam.Load()); n != o.Bcrypt[l] {
@@ -852,8 +890,10 @@ var caHanTxChot = []struct {
 // So mọi trường của oracle: cauLoi (thao tác lỗi đầu tiên của tx), ma (P2028
 // ⇔ errTxHetHan hay Acquire quá hạn; P2002 ⇔ 23505), rollbackOHan
 // (txDK.hetHan), status, msg, số Set-Cookie, vetRedis (id mới ⇒ «uid», hash
-// refresh ⇒ «hashRefresh»), số dòng iam.users; audit Go 0 ở mọi ca (ID-031),
-// không kết nối nào kẹt trong transaction (ID-035). Hạn của oracle là của
+// refresh ⇒ «hashRefresh»), số dòng iam.users, hàng đợi sid/hex Go dùng đúng
+// phần Nest dùng (suy từ vetRedis và Set-Cookie: hangDoi của oracle là hàng
+// cấp) và không lấy thừa; audit Go 0 ở mọi ca (ID-031), không kết nối nào kẹt
+// trong transaction (ID-035). Hạn của oracle là của
 // production: đúng hanTxTheoEnv("production").
 func TestDangKy_HanTx_KhopOracle(t *testing.T) {
 	if testing.Short() {
@@ -1008,6 +1048,28 @@ func chayCaHanTxDK(t *testing.T, db *testdb.DB, pool *pgxpool.Pool, sql *vetSQLD
 	}
 	if ds := ad.lay(); len(ds) != 0 {
 		t.Errorf("audit Go = %+v, muốn không dòng nào (ID-031: chỉ ghi sau COMMIT thành công)", ds)
+	}
+	// hangDoi của --han-tx là hàng CẤP (probe chỉ đòi không lấy quá, không đòi
+	// dùng hết); phần Nest dùng suy từ oracle: sid ⇔ vetRedis có lệnh mang sid
+	// (PhatHanh đã chạy), hex XSRF ⇔ có Set-Cookie.
+	soSidNest, soHexNest := 0, 0
+	for _, l := range o.VetRedis {
+		if len(o.HangDoi.UUID) > 0 && strings.Contains(strings.Join(l, " "), o.HangDoi.UUID[0]) {
+			soSidNest = 1
+			break
+		}
+	}
+	if o.SetCookie > 0 {
+		soHexNest = 1
+	}
+	for _, q := range []struct {
+		ten       string
+		h         *hangDK
+		cap, dung int
+	}{{"sid", ben.sid, len(o.HangDoi.UUID), soSidNest}, {"hex", ben.hex, len(o.HangDoi.Hex32), soHexNest}} {
+		if con, thua := q.h.conLai(); con != q.cap-q.dung || thua != 0 {
+			t.Errorf("hàng đợi %s: Go còn %d, lấy thừa %d; Nest dùng %d trên %d cấp", q.ten, con, thua, q.dung, q.cap)
+		}
 	}
 	kiemKetNoiDaTraTx(t, pool)
 	if n := soIdleTrongTxDK(t, db); n != 0 {

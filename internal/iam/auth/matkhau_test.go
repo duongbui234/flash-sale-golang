@@ -41,17 +41,31 @@ var mauHashBcrypt = regexp.MustCompile(`\$2[aby]` + `\$[0-9]{2}\$`)
 // caBcrypt là một dòng corpus: hash Node của MatKhau ở Cost với muối của ID,
 // tách trường (hợp đồng 2b §2 Task 5). Ca biến thể thêm BienThe (phép đổi
 // chuỗi hash, apBienTheBcrypt) và KhopNode = bcrypt.compare của Node trên
-// chuỗi đã đổi.
+// chuỗi đã đổi. Ca biên (đợt sửa cuối, T5-1) thêm SoKhac: mật khẩu khác và
+// bcrypt.compare của Node với hash của ca — MatKhau ngoài lớp của DTO (đa
+// byte cắt ở byte 72, NUL giữa chuỗi), khoá luật "cắt theo byte UTF-8" của
+// catMatKhau ở hai phía.
 type caBcrypt struct {
-	ID       string `json:"id"`
-	MatKhau  string `json:"matKhau"`
-	PhienBan string `json:"phienBan"`
-	Cost     int    `json:"cost"`
-	Muoi22   string `json:"muoi22"`
-	Bam31    string `json:"bam31"`
-	BienThe  string `json:"bienThe,omitempty"`
-	KhopNode *bool  `json:"khopNode,omitempty"`
+	ID       string         `json:"id"`
+	MatKhau  string         `json:"matKhau"`
+	PhienBan string         `json:"phienBan"`
+	Cost     int            `json:"cost"`
+	Muoi22   string         `json:"muoi22"`
+	Bam31    string         `json:"bam31"`
+	BienThe  string         `json:"bienThe,omitempty"`
+	KhopNode *bool          `json:"khopNode,omitempty"`
+	SoKhac   []soKhacBcrypt `json:"soKhac,omitempty"`
 }
+
+// soKhacBcrypt: một mật khẩu khác và kết quả bcrypt.compare(MatKhau, hash của
+// ca) của Node.
+type soKhacBcrypt struct {
+	MatKhau string `json:"matKhau"`
+	Khop    bool   `json:"khop"`
+}
+
+// caBienBcrypt: id các ca biên mà corpus phải có.
+var caBienBcrypt = []string{"cost4-bien72-giua-rune", "cost4-nul-giua"}
 
 // hashTuCaBcrypt ghép lại chuỗi hash: "$" + phienBan + "$" + cost hai chữ số +
 // "$" + muoi22 + bam31.
@@ -156,9 +170,10 @@ func dummyThu(t testing.TB) string {
 }
 
 // TestCorpusBcrypt_DauVaPhuLop: corpus có dòng _dau, đủ mười ca gốc (dài 8,
-// 71, 72, 73, 100; cost 4, 10), đủ mười một biến thể, muối là 16 byte đầu
-// sha256(id) (tất định), mật khẩu ASCII trong lớp của RegisterDto, và không
-// dòng nào chứa chuỗi hash liền.
+// 71, 72, 73, 100; cost 4, 10), đủ mười một biến thể, đủ ca biên
+// (caBienBcrypt), muối là 16 byte đầu sha256(id) (tất định), mật khẩu ASCII
+// trong lớp của RegisterDto (trừ ca biên), và không dòng nào chứa chuỗi hash
+// liền.
 func TestCorpusBcrypt_DauVaPhuLop(t *testing.T) {
 	ca := docCorpusBcrypt(t)
 	tho, err := os.ReadFile(fileCorpusBcrypt)
@@ -173,6 +188,7 @@ func TestCorpusBcrypt_DauVaPhuLop(t *testing.T) {
 	coSo := regexp.MustCompile(`[0-9]`)
 	goc := map[string]caBcrypt{}
 	bienThe := map[string]int{}
+	bien := map[string]bool{}
 	for _, c := range ca {
 		tong := sha256.Sum256([]byte(c.ID))
 		if c.Muoi22 != maBcrypt.EncodeToString(tong[:16]) {
@@ -181,17 +197,32 @@ func TestCorpusBcrypt_DauVaPhuLop(t *testing.T) {
 		if c.PhienBan != "2b" || len(c.Muoi22) != 22 || len(c.Bam31) != 31 {
 			t.Errorf("%s: phienBan/muoi22/bam31 sai dạng", c.ID)
 		}
-		if !lopDTO.MatchString(c.MatKhau) || !coChu.MatchString(c.MatKhau) || !coSo.MatchString(c.MatKhau) {
-			t.Errorf("%s: mật khẩu thử không thuộc lớp của RegisterDto", c.ID)
-		}
 		if (c.BienThe == "") != (c.KhopNode == nil) {
 			t.Errorf("%s: bienThe và khopNode phải cùng có hay cùng vắng", c.ID)
+		}
+		if c.SoKhac != nil {
+			if c.BienThe != "" || len(c.SoKhac) == 0 {
+				t.Errorf("%s: ca biên phải có soKhac, không bienThe", c.ID)
+			}
+			bien[c.ID] = true
+			continue
+		}
+		if !lopDTO.MatchString(c.MatKhau) || !coChu.MatchString(c.MatKhau) || !coSo.MatchString(c.MatKhau) {
+			t.Errorf("%s: mật khẩu thử không thuộc lớp của RegisterDto", c.ID)
 		}
 		if c.BienThe == "" {
 			goc[c.ID] = c
 		} else {
 			bienThe[c.BienThe]++
 		}
+	}
+	for _, id := range caBienBcrypt {
+		if !bien[id] {
+			t.Errorf("thiếu ca biên %s", id)
+		}
+	}
+	if len(bien) != len(caBienBcrypt) {
+		t.Errorf("có %d ca biên, muốn %d", len(bien), len(caBienBcrypt))
 	}
 	for _, cost := range []int{4, 10} {
 		for _, n := range []int{8, 71, 72, 73, 100} {
@@ -221,7 +252,7 @@ func TestCorpusBcrypt_DauVaPhuLop(t *testing.T) {
 func TestKhopMatKhau_HashNode(t *testing.T) {
 	soCa := 0
 	for _, c := range docCorpusBcrypt(t) {
-		if c.BienThe != "" {
+		if c.BienThe != "" || c.SoKhac != nil {
 			continue
 		}
 		soCa++
@@ -272,6 +303,44 @@ func TestKhopMatKhau_BienTheNhuNode(t *testing.T) {
 	}
 	if soCa != 17 {
 		t.Fatalf("so %d ca biến thể, muốn 17", soCa)
+	}
+}
+
+// TestKhopMatKhau_CaBienNhuNode (T5-1): mật khẩu ngoài lớp của DTO — đa byte
+// vắt qua byte 72, NUL giữa chuỗi. Hash Node khớp mật khẩu của nó, và mọi
+// mật khẩu khác cho đúng kết quả bcrypt.compare của Node: cắt ở byte 72 kể cả
+// giữa một rune (é và è cùng byte đầu C3 ⇒ khớp; ā bắt đầu bằng C4 ⇒ không),
+// NUL không cắt chuỗi (tiền tố trước NUL không khớp). Hash Go (bamMatKhau)
+// cho cùng các kết quả đó.
+func TestKhopMatKhau_CaBienNhuNode(t *testing.T) {
+	soCa := 0
+	for _, c := range docCorpusBcrypt(t) {
+		if c.SoKhac == nil {
+			continue
+		}
+		soCa++
+		h := hashTuCaBcrypt(c)
+		if !khopMatKhau(h, c.MatKhau) {
+			t.Errorf("%s: hash Node không khớp mật khẩu của nó", c.ID)
+		}
+		hGo, err := bamMatKhau(c.MatKhau, c.Cost)
+		if err != nil {
+			t.Fatalf("%s: bamMatKhau: %v", c.ID, err)
+		}
+		if !khopMatKhau(hGo, c.MatKhau) {
+			t.Errorf("%s: hash Go không khớp mật khẩu của nó", c.ID)
+		}
+		for i, k := range c.SoKhac {
+			if got := khopMatKhau(h, k.MatKhau); got != k.Khop {
+				t.Errorf("%s soKhac[%d]: khopMatKhau(hash Node) = %v, Node = %v", c.ID, i, got, k.Khop)
+			}
+			if got := khopMatKhau(hGo, k.MatKhau); got != k.Khop {
+				t.Errorf("%s soKhac[%d]: khopMatKhau(hash Go) = %v, Node = %v", c.ID, i, got, k.Khop)
+			}
+		}
+	}
+	if soCa != len(caBienBcrypt) {
+		t.Fatalf("so %d ca biên, muốn %d", soCa, len(caBienBcrypt))
 	}
 }
 
@@ -394,8 +463,8 @@ func TestKhopMatKhau_HashLaLaSai(t *testing.T) {
 
 // TestBamMatKhau_GhiChoNodeKiem: chiều Go → Node của bcrypt chéo (spec
 // §12.5.1). Chỉ chạy khi BCRYPT_GO_RA là đường tuyệt đối: băm mật khẩu của
-// mọi ca gốc của corpus bằng bamMatKhau (cùng cost) rồi ghi ra file đó, mỗi ca
-// một dòng cùng định dạng ca gốc (hash tách trường), để
+// mọi ca gốc và ca biên của corpus bằng bamMatKhau (cùng cost) rồi ghi ra file
+// đó, mỗi ca một dòng cùng định dạng ca gốc (hash tách trường; soKhac bỏ), để
 // `node scripts/probe/p-bcrypt.mjs --kiem <file>` cho bcrypt của Node so. File
 // nằm ngoài repo; không in hash.
 func TestBamMatKhau_GhiChoNodeKiem(t *testing.T) {

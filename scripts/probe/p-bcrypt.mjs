@@ -49,6 +49,14 @@
 //     thay-dummy-nest   (DUMMY_HASH 55 ký tự của auth.service.ts:15, dựng bằng
 //                       công thức mà probe kiểm trùng hằng trong dist)
 //                       — năm phép "thay-" thay cả chuỗi, bỏ hash gốc.
+//   ca biên    (đợt sửa cuối lát 2b, T5-1) như ca gốc, thêm "soKhac": mảng
+//               {"matKhau","khop"} — mật khẩu khác và bcrypt.compare của nó
+//               với hash của ca. Mật khẩu NGOÀI lớp của DTO (không tới bcrypt
+//               qua API), chỉ khoá luật cắt của hai phía:
+//     cost4-bien72-giua-rune  71 ASCII rồi é (C3 A9): byte thứ 72 là C3 ⇒ cắt
+//                             72 byte giữa rune (è = C3 A8 khớp, ā = C4 81 không)
+//     cost4-nul-giua          NUL giữa chuỗi: băm cả NUL và phần sau (tiền tố
+//                             trước NUL không khớp)
 // khop71: so với 71 ký tự đầu; mật khẩu ngắn hơn 72 ký tự thì bỏ ký tự cuối
 // (để "khop71 = false" có nghĩa ở mọi độ dài).
 //
@@ -294,6 +302,43 @@ async function caBienThe(n, ten) {
 for (const n of [8, 100]) for (const ten of BIEN_THE_HASH) ra.push(await caBienThe(n, ten));
 for (const ten of BIEN_THE_THAY) ra.push(await caBienThe(8, ten));
 
+// Ca biên: ký tự dựng bằng mã số (file nguồn không chứa escape unicode dạng
+// văn bản). Mỗi soKhac là [mật khẩu khác, kết quả compare kỳ vọng]; tự kiểm.
+const kyTu = (n) => String.fromCharCode(n);
+const CA_BIEN = [
+  {
+    id: 'cost4-bien72-giua-rune',
+    matKhau: matKhauThu(71) + kyTu(0xe9) + 'Zz9',
+    soKhac: [
+      [matKhauThu(71) + kyTu(0xe8) + 'Qq8', true],
+      [matKhauThu(71) + kyTu(0x101) + 'Zz9', false],
+      [matKhauThu(71), false],
+    ],
+  },
+  {
+    id: 'cost4-nul-giua',
+    matKhau: 'Ab1@Cd2$' + kyTu(0) + 'Ef3!Gh4%',
+    soKhac: [
+      ['Ab1@Cd2$', false],
+      ['Ab1@Cd2$' + kyTu(0), false],
+      ['Ab1@Cd2$' + kyTu(0) + 'Ef3!Gh4%X', false],
+    ],
+  },
+];
+const b72 = Buffer.from(CA_BIEN[0].matKhau, 'utf8');
+kiem(b72.length === 76 && b72[71] === 0xc3 && b72[72] === 0xa9, 'cost4-bien72-giua-rune: byte 72 không phải nửa đầu của é');
+async function caBien(b) {
+  const c = await caGoc(b.id, b.matKhau, 4);
+  const soKhac = [];
+  for (const [matKhau, kyVong] of b.soKhac) {
+    const khop = await bcrypt.compare(matKhau, ghep(c));
+    kiem(khop === kyVong, `${b.id}: compare(soKhac) = ${khop}, muốn ${kyVong}`);
+    soKhac.push({ matKhau, khop });
+  }
+  return { ...c, soKhac };
+}
+for (const b of CA_BIEN) ra.push(await caBien(b));
+
 const dong = ra.map((d) => JSON.stringify(d));
 kiem(new Set(ra.slice(1).map((d) => d.id)).size === ra.length - 1, 'trùng id');
 kiem(!dong.some((d) => MAU_HASH.test(d)), 'dòng ra chứa chuỗi dạng hash bcrypt liền');
@@ -302,4 +347,4 @@ if (loi.length) {
   process.exit(1);
 }
 process.stdout.write(dong.join('\n') + '\n');
-console.error(`p-bcrypt: ${ra.length - 1} ca (gốc ${COST.length * DO_DAI.length}, biến thể ${ra.length - 1 - COST.length * DO_DAI.length}); bcrypt ${bcryptPhienBan}, Node ${process.version}; tự kiểm xanh`);
+console.error(`p-bcrypt: ${ra.length - 1} ca (gốc ${COST.length * DO_DAI.length}, biến thể ${ra.length - 1 - COST.length * DO_DAI.length - CA_BIEN.length}, biên ${CA_BIEN.length}); bcrypt ${bcryptPhienBan}, Node ${process.version}; tự kiểm xanh`);
