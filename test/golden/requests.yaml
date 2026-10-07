@@ -4717,7 +4717,9 @@
 # từ app Nest offline scripts/probe/p-auth-offline.mjs — database test (probe
 # dựng theo luật test/testdb, nạp test/testdb/seed/auth-seed.sql), Redis DB 15,
 # đồng hồ ảo, hàng đợi uuid/hex32 — KHÔNG từ Nest sống, không login Nest sống:
-#   CHI_MUC=auth-off- ./scripts/capture-golden.sh
+#   CHI_MUC=auth-off-refresh-, auth-off-logout-, auth-off-prod-refresh-,
+#   auth-off-prod-logout- ./scripts/capture-golden.sh (bốn lượt; KHÔNG
+#   CHI_MUC=auth-off- hay auth-off-prod- trơn: chụp lại cả golden lát 2b)
 #   - Mốc chung T0 = 1791170430250 (2026-10-05T03:20:30.250Z); mỗi mục một tài
 #     khoản của auth-seed.sql, sid 5b2c51d0-0000-4000-8000-00000000<nn><k>, một
 #     X-Forwarded-For 10.121.0.<n> và một X-Correlation-ID golden-off-<nn>-<tên>.

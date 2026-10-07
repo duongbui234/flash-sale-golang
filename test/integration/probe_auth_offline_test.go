@@ -198,8 +198,8 @@ func chupLaiAuthOff(t *testing.T, env []string, rec golden.Record) {
 		lech = append(lech, "dbSau: "+l)
 	}
 	if len(lech) > 0 {
-		t.Errorf("probe không tái tạo golden %s (dist đổi? chụp lại bằng CHI_MUC=auth-off- ./scripts/capture-golden.sh):\n  %s",
-			rec.Request.ID, strings.Join(lech, "\n  "))
+		t.Errorf("probe không tái tạo golden %s (dist đổi? chụp lại bằng CHI_MUC=%s ./scripts/capture-golden.sh):\n  %s",
+			rec.Request.ID, golden.NhomChupAuthOffline(rec.Request.ID), strings.Join(lech, "\n  "))
 	}
 }
 
@@ -370,6 +370,34 @@ func TestProbeAuthOffline_Chup2b(t *testing.T) {
 			}
 		})
 	}
+
+	// datLaiDB xoá user ngoài seed TRƯỚC khi nạp lại auth-seed.sql: user ngoài
+	// seed mang email của một dòng seed đã xoá (vd register lại email đó) không
+	// được chặn INSERT của seed (unique email) — dòng seed về đúng id.
+	t.Run("datLaiDB: user ngoài seed mang email seed đã xoá", func(t *testing.T) {
+		db := testdb.TaoDatabaseCoSchema(t)
+		testdb.NapSeed(t, db, "rbac.sql")
+		testdb.NapSeed(t, db, "auth-seed.sql")
+		ctx := context.Background()
+		for _, cau := range []string{
+			"DELETE FROM iam.users WHERE id = '5b2c0000-0000-7000-8000-000000049946'",
+			"INSERT INTO iam.users (id, email, password, name, role, status, deleted, created_at, updated_at) VALUES " +
+				"('5b2c0000-0000-7000-8000-00000000d4a1', 'user_049946@flashsale.com', 'giu-cho', 'ngoai seed', 'USER', 1, 0, now(), now())",
+		} {
+			if _, err := db.Conn.Exec(ctx, cau); err != nil {
+				t.Fatalf("%s: %v", cau, err)
+			}
+		}
+		envDB := slices.DeleteFunc(slices.Clone(env), func(s string) bool { return strings.HasPrefix(s, "PROBE_DATABASE_URL=") })
+		kq, loi, code := chupMucAuthOff(t, append(envDB, "PROBE_DATABASE_URL="+db.URL), mucThu2b("login-thu-dat-lai",
+			"/api/v1/auth/login", 6, `{"email":"user_049946@flashsale.com","password":"«matkhau»"}`, true))
+		if code != 0 {
+			t.Fatalf("--chup exit %d: %s", code, loi)
+		}
+		if kq.Status != 201 || len(kq.DbSau) != 1 || kq.DbSau[0].ID != "5b2c0000-0000-7000-8000-000000049946" {
+			t.Errorf("sau datLaiDB: status %d, dbSau %+v — muốn 201 và đúng dòng seed", kq.Status, kq.DbSau)
+		}
+	})
 
 	t.Run("exit 2: PROBE_BCRYPT_ROUNDS sai dạng", func(t *testing.T) {
 		_, loi, code := chupMucAuthOff(t, append(slices.Clone(env), "PROBE_BCRYPT_ROUNDS=10.5"),

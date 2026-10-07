@@ -179,9 +179,12 @@
 # Golden ghi thêm redisTruoc, redisSau, dbTruoc, vetRedis, audit, setCookie,
 # thanSha256 và token.sha256 (sha256 của token Nest đã nhận); thân và
 # Set-Cookie không mang token (dạng {header, payload, sha256}). Luật chặn
-# Set-Cookie của golden sống không áp (mục có nguon). Chụp bằng
-# CHI_MUC=auth-off- (đừng dùng CHI_MUC=auth-: khớp cả golden sống, lượt sẽ
-# login Nest sống). LENH_AUTH_OFF thay lệnh chạy probe
+# Set-Cookie của golden sống không áp (mục có nguon). Chụp theo nhóm route,
+# mỗi lượt một tiền tố: CHI_MUC=auth-off-refresh-, auth-off-logout-,
+# auth-off-prod-refresh-, auth-off-prod-logout- (lát 2b thêm bốn nhóm login,
+# register ở dưới) — KHÔNG CHI_MUC=auth-off- hay auth-off-prod- trơn (chụp lại
+# golden của mọi nhóm, cả của lát khác), không CHI_MUC=auth- (khớp cả golden
+# sống, lượt sẽ login Nest sống). LENH_AUTH_OFF thay lệnh chạy probe
 # (test/integration/capture_golden_auth_off_test.go dùng bản giả).
 # Chụp lại golden offline sẽ khác bản đã commit ở ttlMs (PTTL thật) và hậu tố
 # Math.random của member rate_limit — không phải Nest đổi; replay
@@ -480,6 +483,12 @@ SECRET_CI = {'JWT_SECRET': 'ci-secret', 'JWT_REFRESH_SECRET': 'ci-refresh-secret
 TRUONG_AUTH_OFF = ('dongHo', 'hangDoi', 'truoc', 'token')
 BUOC_AUTH_OFF = ('login', 'refresh', 'logout', 'redisSet', 'redisDel', 'xoaUser', 'tienDongHo',
                  'redisLenh', 'suaUser', 'idUserMoi', 'commitLoi', 'loginSai')
+# Lệnh mà bước redisLenh được gửi: lệnh ghi đơn giản trên một key, chữ hoa,
+# đúng như liệt kê (golden.LenhRedisDuoc, LENH_REDIS_DUOC của
+# p-auth-offline.mjs). Redis DB 15 nằm chung instance với dev: lệnh xuyên DB
+# hay toàn server (SELECT, SWAPDB, MOVE, FLUSHALL, FLUSHDB, CONFIG, EVAL…) ⇒
+# exit 2 trước khi gọi mạng (sự cố 2026-10-07: SWAPDB 15 0 xoá dữ liệu dev).
+LENH_REDIS_DUOC = ('SET', 'HSET', 'ZADD', 'SADD', 'INCR', 'EXPIRE', 'PEXPIRE', 'DEL')
 # Header mà golden offline auth giữ TUYỆT ĐỐI (lát 2b, hợp đồng 2b §2 Task 10):
 # bỏ khỏi VOLATILE khi ghi mục probe auth-offline. Dấu thay mật khẩu (chỉ trong
 # body văn bản) có phần chung DAU_MAT_KHAU.
@@ -590,7 +599,8 @@ def kiem_probe_auth_off(r):
     chạy): id tiền tố TIEN_TO_AUTH_OFF; POST một path của PATH_AUTH_OFF; dongHo
     là số nguyên > 0; không special, auth, etagFrom, cursorFrom, es, redis,
     fixture; đúng một X-Correlation-ID khác rỗng; mỗi bước `truoc` đúng một
-    trường của BUOC_AUTH_OFF; token: noi, loai, ky, alg hợp lệ, không sha256
+    trường của BUOC_AUTH_OFF, bước redisLenh chỉ lệnh của LENH_REDIS_DUOC;
+    token: noi, loai, ky, alg hợp lệ, không sha256
     (lượt chụp ghi), không trùng header Cookie (noi cookie) hay Authorization
     (noi bearer); dấu thay mật khẩu chỉ trong body văn bản (không bodyB64,
     bodyLap, header, bước dựng)."""
@@ -614,6 +624,13 @@ def kiem_probe_auth_off(r):
     for i, b in enumerate(r.get('truoc') or []):
         if not isinstance(b, dict) or len(b) != 1 or next(iter(b)) not in BUOC_AUTH_OFF:
             sai(f'truoc[{i}]: cần đúng một trường trong {BUOC_AUTH_OFF}, có {b!r}')
+        if 'redisLenh' in b:
+            lenh = b['redisLenh']
+            if not isinstance(lenh, list) or not lenh or not isinstance(lenh[0], str) or not lenh[0]:
+                sai(f'truoc[{i}].redisLenh: cần [tên lệnh, đối số…], có {lenh!r}')
+            if lenh[0] not in LENH_REDIS_DUOC:
+                sai(f'truoc[{i}].redisLenh: lệnh {lenh[0]!r} không thuộc {LENH_REDIS_DUOC} '
+                    '(chỉ lệnh ghi đơn giản trên một key)')
     cho = {'bodyB64': base64.b64decode(r.get('bodyB64') or '').decode('utf-8', 'replace'),
            'bodyLap': str((r.get('bodyLap') or {}).get('mau', '')),
            'header': json.dumps(headers, ensure_ascii=False), 'truoc': json.dumps(r.get('truoc'), ensure_ascii=False)}

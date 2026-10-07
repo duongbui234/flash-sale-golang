@@ -10,12 +10,18 @@ package integration
 // DB 15 (PROBE_KHOA_DB15=da-giu — tiến trình con sẽ chờ khoá mãi); chế độ mới
 // (--do-sau-mot, --dua-dangky, --han-tx) với NODE_ENV=production; đối số sai
 // của --do-sau-mot, --han-tx.
+// Lượt sửa 1 Task 10 (sau sự cố 2026-10-07: một bước redisLenh SWAPDB 15 0 đã
+// tới Redis dùng chung): mọi bước redisLenh của mục --chup phải dùng lệnh của
+// LENH_REDIS_DUOC — kiểm cả danh sách bước TRƯỚC khi mở database/Redis. Ca lệnh
+// cấm chỉ chạy ở đây, với địa chỉ chết: chốt thiếu thì probe chết vì kết nối,
+// không bao giờ tới Redis thật.
 // "Không I/O" được chứng minh bằng địa chỉ chết: Redis ở 127.0.0.1:9 và
 // database ở 127.0.0.1:9 — chạm vào thì probe chết ECONNREFUSED với exit 1,
 // không phải exit 2 kèm thông điệp của chốt. Test không dùng testdb/testredis
 // (không dựng DB, không giữ khoá DB 15) vì không có I/O nào để bảo vệ.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +53,20 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 		}
 		return f
 	}
+	// mucLenh: mục --chup có bước đầu hợp lệ, rồi bước redisLenh lenh (JSON) —
+	// chốt phải xét cả danh sách bước, không chỉ bước đầu.
+	soMuc := 0
+	mucLenh := func(lenh string) string {
+		soMuc++
+		f := filepath.Join(tmp, fmt.Sprintf("lenh-%d.json", soMuc))
+		raw := `{"muc":{"id":"auth-off-login-thu","method":"POST","path":"/api/v1/auth/login","probe":"auth-offline",` +
+			`"headers":{"X-Forwarded-For":"10.121.0.250","X-Correlation-ID":"thu"},"body":"{}","dongHo":1791263000250,` +
+			`"truoc":[{"redisLenh":["SET","k","1"]},{"redisLenh":` + lenh + `}]}}`
+		if err := os.WriteFile(f, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
 	cases := []struct {
 		ten       string
 		env       []string
@@ -68,6 +88,18 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 		{"do_sau_mot_hinh_la", envChotProbe(), []string{"--do-sau-mot", "login", "tron", "10", "1"}, "dùng: p-auth-offline.mjs"},
 		{"do_sau_mot_qua_sau", envChotProbe(), []string{"--do-sau-mot", "register", "mang", "50001", "1"}, "dùng: p-auth-offline.mjs"},
 		{"han_tx_ca_la", envChotProbe(), []string{"--han-tx", "--ca", "khong-co"}, "dùng: p-auth-offline.mjs"},
+		// Bước redisLenh ngoài LENH_REDIS_DUOC (dạng nguy hiểm thật — chỉ an toàn
+		// vì mọi địa chỉ ở đây đều chết).
+		{"redis_lenh_swapdb", envChotProbe(), []string{"--chup", mucLenh(`["SWAPDB","15","0"]`)}, "truoc[1].redisLenh: lệnh SWAPDB không thuộc"},
+		{"redis_lenh_select", envChotProbe(), []string{"--chup", mucLenh(`["SELECT","0"]`)}, "truoc[1].redisLenh: lệnh SELECT không thuộc"},
+		{"redis_lenh_move", envChotProbe(), []string{"--chup", mucLenh(`["MOVE","k","0"]`)}, "truoc[1].redisLenh: lệnh MOVE không thuộc"},
+		{"redis_lenh_flushall", envChotProbe(), []string{"--chup", mucLenh(`["FLUSHALL"]`)}, "truoc[1].redisLenh: lệnh FLUSHALL không thuộc"},
+		{"redis_lenh_flushdb", envChotProbe(), []string{"--chup", mucLenh(`["FLUSHDB"]`)}, "truoc[1].redisLenh: lệnh FLUSHDB không thuộc"},
+		{"redis_lenh_config_set", envChotProbe(), []string{"--chup", mucLenh(`["CONFIG","SET","dir","/tmp"]`)}, "truoc[1].redisLenh: lệnh CONFIG không thuộc"},
+		{"redis_lenh_eval", envChotProbe(), []string{"--chup", mucLenh(`["EVAL","return 1","0"]`)}, "truoc[1].redisLenh: lệnh EVAL không thuộc"},
+		{"redis_lenh_chu_thuong", envChotProbe(), []string{"--chup", mucLenh(`["swapdb","15","0"]`)}, "truoc[1].redisLenh: lệnh swapdb không thuộc"},
+		{"redis_lenh_rong", envChotProbe(), []string{"--chup", mucLenh(`[]`)}, "truoc[1].redisLenh: cần [tên lệnh, đối số…]"},
+		{"redis_lenh_khong_phai_mang", envChotProbe(), []string{"--chup", mucLenh(`"FLUSHALL"`)}, "truoc[1].redisLenh: cần [tên lệnh, đối số…]"},
 	}
 	for _, c := range cases {
 		t.Run(c.ten, func(t *testing.T) {

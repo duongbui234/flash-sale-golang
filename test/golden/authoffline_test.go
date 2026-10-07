@@ -205,6 +205,14 @@ func TestDocYeuCauChup_AuthOfflineSaiLuat(t *testing.T) {
 	for _, tc := range []struct{ name, id, muc, loi string }{
 		{"redisLenh rỗng", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
 			"    - redisLenh: ['']\n"), "redisLenh: cần [tên lệnh"},
+		{"redisLenh FLUSHDB", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: [FLUSHDB]\n"), `redisLenh: lệnh "FLUSHDB" không thuộc`},
+		{"redisLenh SELECT", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: [SELECT, '0']\n"), `redisLenh: lệnh "SELECT" không thuộc`},
+		{"redisLenh EVAL", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: [EVAL, 'return 1', '0']\n"), `redisLenh: lệnh "EVAL" không thuộc`},
+		{"redisLenh chữ thường", "auth-off-login-thu", thay2b("    - redisLenh: [HSET, 'tb:login:10.121.0.99', tokens, '0', updated, '1791260000250']\n",
+			"    - redisLenh: [hset, 'tb:login:10.121.0.99', tokens, '0']\n"), `redisLenh: lệnh "hset" không thuộc`},
 		{"suaUser không cột", "auth-off-login-thu", thay2b("        status: 0\n        deleted: 1\n        password: giu-cho-khong-phai-bcrypt\n", ""),
 			"suaUser: cần ít nhất một cột"},
 		{"suaUser password có khoảng trắng", "auth-off-login-thu", thay2b("password: giu-cho-khong-phai-bcrypt", "password: 'a b'"),
@@ -403,9 +411,34 @@ func TestHangAuthOffline_KhopProbe(t *testing.T) {
 		"const DAU_MAT_KHAU = '" + authdiff.DauMatKhau + "';",
 		"const DAU_MAT_KHAU_DAI = '" + authdiff.DauMatKhauDai + "';",
 		"const DO_DAI_MAT_KHAU_DAI = " + strconv.Itoa(authdiff.DoDaiMatKhauDai) + ";",
+		"const LENH_REDIS_DUOC = ['" + strings.Join(LenhRedisDuoc, "', '") + "'];",
 	} {
 		if !slices.Contains(dong, muon) {
 			t.Errorf("%s không có dòng %q — hằng hai bên đã lệch", p, muon)
+		}
+	}
+}
+
+// NhomChupAuthOffline: tiền tố CHI_MUC của đúng một nhóm route — chụp lại một
+// golden offline không bao giờ là CHI_MUC=auth-off- hay auth-off-prod- trơn
+// (chụp lại golden của cả hai lát).
+func TestNhomChupAuthOffline(t *testing.T) {
+	for id, muon := range map[string]string{
+		"auth-off-refresh-ok":            "auth-off-refresh-",
+		"auth-off-logout-cookie-j":       "auth-off-logout-",
+		"auth-off-login-khong-xff":       "auth-off-login-",
+		"auth-off-register-commit-loi":   "auth-off-register-",
+		"auth-off-prod-refresh-ok":       "auth-off-prod-refresh-",
+		"auth-off-prod-register-ok":      "auth-off-prod-register-",
+		"auth-off-me-ok":                 "",
+		"auth-off-login":                 "",
+		"auth-login-sai":                 "",
+		"auth-off-prod-":                 "",
+		"auth-off-prod-logoutx-ok":       "",
+		"auth-off-registerlogin-ok-thua": "",
+	} {
+		if got := NhomChupAuthOffline(id); got != muon {
+			t.Errorf("NhomChupAuthOffline(%q) = %q, muốn %q", id, got, muon)
 		}
 	}
 }
