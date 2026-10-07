@@ -2,9 +2,9 @@
 //
 // Wiring của context iam (ADR-004 §5: "cmd/api/wire_<ctx>.go"; spec SP2
 // §11.3, §12.4). iam là context nhiều module: iam/rbac (đọc quyền, không
-// route) và iam/auth (route refresh, logout, login) dùng chung pool và Redis
-// của routerDeps; cmd/api không import được internal/iam/internal/iamdb, nên
-// chỉ truyền pool.
+// route) và iam/auth (route refresh, logout, login, register) dùng chung pool
+// và Redis của routerDeps; cmd/api không import được
+// internal/iam/internal/iamdb, nên chỉ truyền pool.
 package main
 
 import (

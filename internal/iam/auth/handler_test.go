@@ -625,8 +625,8 @@ func TestJsonJS_NhuJSONStringify(t *testing.T) {
 }
 
 // New: đồng hồ, bộ sinh, logger nil ⇒ mặc định; secure theo cfg.Env ==
-// "production"; Mount gắn đúng ba route POST (refresh, logout, login) bằng
-// đường dẫn đầy đủ. Không gửi lệnh Redis nào lúc dựng.
+// "production"; Mount gắn đúng bốn route POST (refresh, logout, login,
+// register) bằng đường dẫn đầy đủ. Không gửi lệnh Redis nào lúc dựng.
 func TestNew_MacDinhVaMount(t *testing.T) {
 	rdb, g := moiRedisThu(t, camRedis)
 	gs := guard.Set{
@@ -660,7 +660,7 @@ func TestNew_MacDinhVaMount(t *testing.T) {
 		return nil
 	})
 	slices.Sort(routes)
-	if !slices.Equal(routes, []string{"POST /auth/login", "POST /auth/logout", "POST /auth/refresh"}) {
+	if !slices.Equal(routes, []string{"POST /auth/login", "POST /auth/logout", "POST /auth/refresh", "POST /auth/register"}) {
 		t.Errorf("Mount = %v", routes)
 	}
 	if v := g.vet(); len(v) != 0 {

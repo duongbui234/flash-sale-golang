@@ -37,6 +37,13 @@ const (
 	msgKhoaIP     = "IP bị tạm khóa do sai quá nhiều lần. Vui lòng thử lại sau 1 giờ."
 )
 
+// Thông điệp của register (spec SP2 §12.3 bảng lỗi; auth.controller.ts:50
+// @ResponseMessage, auth.service.ts:51 ConflictException).
+const (
+	msgDangKy      = "Đăng ký thành công"
+	msgEmailTonTai = "Email đã tồn tại"
+)
+
 // Lý do thu hồi ghi vào new_value của audit reuse_detected (auth.service.ts:173, 180).
 const (
 	lyDoMatPhien = "missing_session"
@@ -60,6 +67,17 @@ func (e *loiAuth) UserMessage() string { return e.msg }
 
 func loi401(msg string) error { return &loiAuth{msg: msg} }
 
+// loiXungDot là ConflictException(msg) của Nest: httpx.Fail ra 409 với đúng
+// chuỗi đã chụp (Is(httpx.ErrConflict) + UserMessage). Chỉ register dùng
+// ("Email đã tồn tại"); 23505 khi đua KHÔNG đi qua đây (NB-044: 500).
+type loiXungDot struct{ msg string }
+
+func (e *loiXungDot) Error() string       { return e.msg }
+func (e *loiXungDot) Is(muc error) bool   { return muc == httpx.ErrConflict }
+func (e *loiXungDot) UserMessage() string { return e.msg }
+
+func loi409(msg string) error { return &loiXungDot{msg: msg} }
+
 // ghiAudit là phần platform/audit mà service dùng (*audit.Bo ở production).
 type ghiAudit interface {
 	Ghi(ctx context.Context, m audit.Muc)
@@ -71,8 +89,8 @@ type quyen interface {
 	QuyenCuaRole(ctx context.Context, role string) ([]string, error)
 }
 
-// ketQuaPhat là kết quả một lượt phát phiên (refresh, login): hai token mới
-// và permissions của role lấy từ DB.
+// ketQuaPhat là kết quả một lượt phát phiên (refresh, login, register): hai
+// token mới và permissions của role lấy từ DB.
 type ketQuaPhat struct {
 	Access, Refresh string
 	Permissions     []string
@@ -90,6 +108,11 @@ type ketQuaPhat struct {
 // login so mật khẩu với nó khi email không có user (NB-040). khop là phép so
 // mật khẩu: nil ⇒ khopMatKhau (production); test chèn bản ghi nhật ký để thấy
 // bcrypt LUÔN chạy.
+//
+// cost, hanTx, bam là của register (lát 2b): cost băm = phần nguyên của
+// BCRYPT_ROUNDS (New), hanTx = hạn của transaction đăng ký (maxWait, timeout),
+// bam là phép băm: nil ⇒ bamMatKhau (production); test chèn bản chậm hay bản
+// đếm.
 type service struct {
 	phien         *authn.BoPhien
 	rdb           *goredis.Client
@@ -101,6 +124,9 @@ type service struct {
 	log           *slog.Logger
 	dummy         string
 	khop          func(hash, pw string) bool
+	cost          int
+	hanTx         hanTx
+	bam           func(pw string, cost int) (string, error)
 }
 
 // LamMoi = refreshTokens (auth.service.ts:158-197) rồi generateTokens với sid
@@ -282,6 +308,72 @@ func (s *service) DangNhap(ctx context.Context, email, matKhau string, ng audit.
 	return ketQuaPhat{Access: tok.Access, Refresh: tok.Refresh, Permissions: ds}, nil
 }
 
+// DangKy = AuthService.register (auth.service.ts:48-72) rồi generateTokens với
+// sid mới (:199-249), spec SP2 §12.3 bước 4–12. email, matKhau, ten đã qua
+// schemaDangKy (handler, ChuoiUTF8: surrogate lẻ của name thành U+FFFD như pg
+// của Nest); ng là cột chung của audit, handler đọc trước WithoutCancel.
+//
+//  1. batDauDangKy(s.hanTx): lấy kết nối với hạn maxWait (quá ⇒ 500, không
+//     SQL, không Redis — ID-035), BEGIN, hẹn giờ timeout. Mọi lỗi sau đó ⇒
+//     tx.rollback (ROLLBACK rồi trả kết nối; đã COMMIT hay đã hết hạn thì
+//     không làm gì) trước khi trả.
+//  2. tx.userTheoEmail (so phân biệt hoa thường — NB-041): có ⇒ 409 "Email đã
+//     tồn tại", CHƯA băm, không lệnh Redis nào.
+//  3. Băm (s.bam, nil ⇒ bamMatKhau) với cost của BCRYPT_ROUNDS, giữ kết nối
+//     trong lúc băm như Nest.
+//  4. luc := now() (một lần đọc cho created_at và updated_at), tx.taoUser —
+//     lỗi (23505 khi đua — NB-044; 22021 khi name có NUL; errTxHetHan khi đã
+//     quá hạn) ⇒ 500.
+//  5. PhatHanh(user mới, "") (sid mới) rồi log info auth.phat_phien (sid,
+//     userId; A47: sid của phiên có thể mồ côi vẫn có trong log), rồi
+//     QuyenCuaRole(role từ INSERT … RETURNING) — cả hai TRƯỚC COMMIT, như
+//     generateTokens chạy trong callback $transaction (NB-045). Lỗi ⇒ 500;
+//     lệnh Redis đã gửi giữ nguyên.
+//  6. tx.commit: lỗi (P0001 của trigger hoãn, errTxHetHan khi đã quá hạn —
+//     không gửi COMMIT) ⇒ 500, phiên Redis mồ côi như Nest, KHÔNG audit.
+//  7. Audit user.registered (user_id = entity_id = id mới, new_value
+//     {"email"} — Bo.Ghi tự mask) SAU khi commit trả nil (ID-031: Nest gửi
+//     trước generateTokens, trên kết nối khác).
+func (s *service) DangKy(ctx context.Context, email, matKhau, ten string, ng audit.Nguon) (ketQuaPhat, error) {
+	tx, err := s.kho.batDauDangKy(ctx, s.hanTx)
+	if err != nil {
+		return ketQuaPhat{}, err
+	}
+	defer func() { _ = tx.rollback(ctx) }()
+	if _, co, err := tx.userTheoEmail(ctx, email); err != nil {
+		return ketQuaPhat{}, err
+	} else if co {
+		return ketQuaPhat{}, loi409(msgEmailTonTai)
+	}
+	bam := s.bam
+	if bam == nil {
+		bam = bamMatKhau
+	}
+	hash, err := bam(matKhau, s.cost)
+	if err != nil {
+		return ketQuaPhat{}, err
+	}
+	luc := s.now()
+	u, err := tx.taoUser(ctx, email, hash, ten, luc)
+	if err != nil {
+		return ketQuaPhat{}, err
+	}
+	tok, err := s.phien.PhatHanh(ctx, u, "")
+	if err != nil {
+		return ketQuaPhat{}, err
+	}
+	s.log.InfoContext(ctx, "auth.phat_phien", slog.String("sid", tok.SID), slog.String("userId", u.ID))
+	ds, err := s.quyen.QuyenCuaRole(ctx, u.Role)
+	if err != nil {
+		return ketQuaPhat{}, err
+	}
+	if err := tx.commit(ctx); err != nil {
+		return ketQuaPhat{}, err
+	}
+	s.ghi(ctx, "user.registered", u.ID, giaTriEmail{Email: email}, ng)
+	return ketQuaPhat{Access: tok.Access, Refresh: tok.Refresh, Permissions: ds}, nil
+}
+
 // giaTriSID, giaTriSIDLyDo: newValue của AuditService.log ({ sid } và
 // { sid, reason }), đúng thứ tự key của object literal bên Nest.
 type giaTriSID struct {
@@ -302,6 +394,12 @@ type giaTriIP struct {
 type giaTriIPLyDo struct {
 	IP     string `json:"ip"`
 	Reason string `json:"reason"`
+}
+
+// giaTriEmail: newValue của user.registered ({ email: dto.email },
+// auth.service.ts:67) — bản chưa mask; Bo.Ghi chạy MaskPiiDeep trước khi ghi.
+type giaTriEmail struct {
+	Email string `json:"email"`
 }
 
 // ghi gửi một dòng audit (fire-and-forget, platform/audit): entity_type

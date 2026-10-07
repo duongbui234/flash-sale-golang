@@ -3,10 +3,10 @@ package auth
 
 import "github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 
-// duLieuPhat là data của 201 refresh, login (auth.controller.ts:73, :92:
-// `return { accessToken, permissions }`), đúng thứ tự key. Permissions không
-// bao giờ nil (rbac.QuyenCuaRole trả []string{} khi rỗng) nên JSON luôn là
-// mảng.
+// duLieuPhat là data của 201 refresh, login, register (auth.controller.ts:57,
+// :73, :92: `return { accessToken, permissions }`), đúng thứ tự key.
+// Permissions không bao giờ nil (rbac.QuyenCuaRole trả []string{} khi rỗng)
+// nên JSON luôn là mảng.
 type duLieuPhat struct {
 	AccessToken string   `json:"accessToken"`
 	Permissions []string `json:"permissions"`
@@ -20,6 +20,8 @@ const (
 	msgMatKhauYeu   = "Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn số"
 	msgMatKhauTrong = "Mật khẩu không được để trống"
 	msgMatKhauChuoi = "password must be a string"
+	msgTenTrong     = "Tên không được để trống"
+	msgTenChuoi     = "name must be a string"
 )
 
 // truongEmail, truongMatKhau là hai field chung của LoginDto và RegisterDto
@@ -40,6 +42,20 @@ var (
 // ../../platform/jsquery/testdata/auth-dto.jsonl (dòng dto "login") khoá từng
 // byte msg (TestSchemaDangNhap_KhopCorpusNode).
 var schemaDangNhap = jsquery.SchemaThan{Fields: []jsquery.FieldThan{truongEmail, truongMatKhau}}
+
+// truongTen là name của RegisterDto (register.dto.ts:20-22: @IsString() rồi
+// @IsNotEmpty — thứ tự báo lỗi IsNotEmpty trước). Không trim, không trần độ
+// dài: "   " hợp lệ; 0, false, [] ⇒ "name must be a string"; surrogate lẻ
+// qua (spec SP2 §12.1 M5).
+var truongTen = jsquery.FieldThan{Name: "name", Checks: []jsquery.CheckThan{
+	jsquery.IsNotEmptyThan(msgTenTrong), jsquery.IsStringThan(msgTenChuoi),
+}}
+
+// schemaDangKy là RegisterDto dưới ValidationPipe toàn cục: email, password
+// (như LoginDto) rồi name — thứ tự field là thứ tự báo lỗi field đầu. Corpus
+// ../../platform/jsquery/testdata/auth-dto.jsonl (dòng dto "register") khoá
+// từng byte msg (TestSchemaDangKy_KhopCorpusNode).
+var schemaDangKy = jsquery.SchemaThan{Fields: []jsquery.FieldThan{truongEmail, truongMatKhau, truongTen}}
 
 // matKhauHopLe thay regex /^(?=.*[a-zA-Z])(?=.*\d)[A-Za-z\d@$!%*?&]{8,}$/ của
 // @Matches (register.dto.ts:12; không cờ u, RE2 không có lookahead) trên đơn

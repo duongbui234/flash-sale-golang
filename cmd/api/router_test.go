@@ -94,8 +94,9 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
 	"GET /api/v1/search/popular": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :64-69 @Get('popular') @TokenBucket({ name: 'popular' }) getPopular()",
 
-	"POST /api/v1/auth/refresh": "modules/auth/auth.controller.ts:76-93 @Post('refresh') @Public() @CsrfExempt() @RateLimit({ max: 20, windowMs: 60_000 }) refreshTokens()",
-	"POST /api/v1/auth/login":   "modules/auth/auth.controller.ts:60-74 @Post('login') @Public() @CsrfExempt() @RateLimit({ max: 5, windowMs: 60_000 }) @TokenBucket({ name: 'login' }) login()",
+	"POST /api/v1/auth/refresh":  "modules/auth/auth.controller.ts:76-93 @Post('refresh') @Public() @CsrfExempt() @RateLimit({ max: 20, windowMs: 60_000 }) refreshTokens()",
+	"POST /api/v1/auth/login":    "modules/auth/auth.controller.ts:60-74 @Post('login') @Public() @CsrfExempt() @RateLimit({ max: 5, windowMs: 60_000 }) @TokenBucket({ name: 'login' }) login()",
+	"POST /api/v1/auth/register": "modules/auth/auth.controller.ts:45-58 @Post('register') @Public() @CsrfExempt() @RateLimit({ max: 10, windowMs: 60_000 }) register()",
 }
 
 // msgThieuTokenNest: 401 của JwtAuthGuard khi request không có Bearer
