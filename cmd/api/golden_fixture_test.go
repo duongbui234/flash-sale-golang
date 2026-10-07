@@ -87,17 +87,25 @@ import (
 // lechCoChuY: golden replay ở đây (goldenReplay: có fixture, có es, hay golden
 // search không special) mà Go CỐ Ý trả khác NestJS (sai khác đã đăng ký ở
 // docs/intentional-diffs.md). Test không bỏ qua chúng: nó khoá (1) golden
-// vẫn đúng status Nest đã ghi ở đây — Nest đổi hành vi thì đỏ để xem lại — và
-// (2) Go trả ĐÚNG như golden `giong` (status, body, header).
+// vẫn đúng status (và msg, khi khai) Nest đã ghi ở đây — Nest đổi hành vi thì
+// đỏ để xem lại — và (2) Go trả ĐÚNG như golden `giong` (status, body, header).
 var lechCoChuY = map[string]struct {
 	ma         string // mã trong docs/intentional-diffs.md
 	nestStatus int    // status golden NestJS phải có
+	nestMsg    string // msg golden NestJS phải có ("" ⇒ không so)
 	giong      string // golden mà response Go phải khớp
 }{
 	"categories-tree-if-none-match": {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "categories-tree"},
 	"search-suggest-if-none-match":  {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "search-suggest-zzqx"},
 	"search-popular-if-none-match":  {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "search-popular-rong"},
 	"search-tk-if-none-match":       {ma: "ID-001", nestStatus: http.StatusNotModified, giong: "search-tk-zzqx"},
+	// ID-023 (hợp đồng 2b §2 Task 9): Nest parse thân urlencoded `email[]=a`
+	// thành {email: ['a']} ⇒ 400 "Email không hợp lệ"; Go không parse urlencoded
+	// (thân Undefined ⇒ {}) ⇒ 400 "Email không được để trống" như thân {}.
+	"auth-login-urlencoded": {ma: "ID-023", nestStatus: http.StatusBadRequest, nestMsg: "Email không hợp lệ",
+		giong: "auth-login-than-object-rong"},
+	"auth-register-urlencoded": {ma: "ID-023", nestStatus: http.StatusBadRequest, nestMsg: "Email không hợp lệ",
+		giong: "auth-register-than-object-rong"},
 }
 
 // goldenCoFixture: id các golden có request.fixture, đã sắp xếp.
@@ -628,7 +636,8 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 	// db/schema.sql chiếm gần hết thời gian của test này, trong khi 106 golden
 	// chỉ dùng 5 file fixture. Phiên Redis tạm và key rate limit vẫn riêng từng
 	// golden (replayGoldenFixture). Golden không kèm fixture (golden search,
-	// spec SP1 §13.2) chung một nhóm "" — DB trắng chỉ có schema.
+	// spec SP1 §13.2) chung một nhóm "" — DB trắng chỉ có schema; golden sống
+	// auth chung nhóm nhomAuthSeed — schema + rbac.sql + auth-seed.sql.
 	nhom, err := nhomTheoFixture(ids)
 	if err != nil {
 		t.Fatal(err)
@@ -647,9 +656,17 @@ func TestGoldenFixture_ReplayRouterThat(t *testing.T) {
 	}
 }
 
+// nhomAuthSeed: tên nhóm (không phải file fixture: tên file là <12 hex>.sql)
+// của golden sống auth (golden.Request.LaGoldenAuthSong) — database test nạp
+// test/testdb/seed/rbac.sql + auth-seed.sql, không dump dev (spec SP2 §12.5.2:
+// auth-register-409 cần dòng user_049900 của auth-seed.sql; hợp đồng 2b §2 Task
+// 9). Golden sống auth không kèm fixture.
+const nhomAuthSeed = "auth-seed"
+
 // nhomTheoFixture: file fixture → id các golden trỏ tới nó theo chỉ mục
 // fixtures/chi-muc.yaml, giữ thứ tự của ids. Golden không kèm fixture (golden
-// search, spec SP1 §13.2) vào nhóm "" (DB trắng).
+// search, spec SP1 §13.2) vào nhóm "" (DB trắng); golden sống auth không kèm
+// fixture vào nhóm nhomAuthSeed.
 func nhomTheoFixture(ids []string) (map[string][]string, error) {
 	chiMuc, err := golden.ChiMucFixture()
 	if err != nil {
@@ -660,6 +677,10 @@ func nhomTheoFixture(ids []string) (map[string][]string, error) {
 		rec, err := golden.Load(id)
 		if err != nil {
 			return nil, err
+		}
+		if len(rec.Request.Fixture) == 0 && rec.Request.LaGoldenAuthSong() {
+			nhom[nhomAuthSeed] = append(nhom[nhomAuthSeed], id)
+			continue
 		}
 		if len(rec.Request.Fixture) == 0 {
 			nhom[""] = append(nhom[""], id)
@@ -675,16 +696,20 @@ func nhomTheoFixture(ids []string) (map[string][]string, error) {
 }
 
 // poolFixtureChiDoc dựng DB trắng từ db/schema.sql + fixtures/<fx> (fx "" ⇒
-// chỉ schema), rồi mở pool bằng pg.New như binary thật. Mọi golden của nhóm
-// dùng CHUNG DB này, nên nó ở chế độ CHỈ ĐỌC: golden đều là GET/HEAD, và route
-// nào lỡ ghi thì Postgres từ chối (SQLSTATE 25006) ⇒ Go trả 500 ⇒ golden đó đỏ
-// — thay vì golden sau trong nhóm lặng lẽ đọc dữ liệu mà golden trước đã sửa.
-// DB và pool dọn khi t xong.
+// chỉ schema; fx nhomAuthSeed ⇒ seed rbac.sql + auth-seed.sql của test/testdb),
+// rồi mở pool bằng pg.New như binary thật. Mọi golden của nhóm dùng CHUNG DB
+// này, nên nó ở chế độ CHỈ ĐỌC: golden đều là GET/HEAD hay request không được
+// đổi trạng thái (golden sống auth), và route nào lỡ ghi thì Postgres từ chối
+// (SQLSTATE 25006) ⇒ Go trả 500 ⇒ golden đó đỏ — thay vì golden sau trong nhóm
+// lặng lẽ đọc dữ liệu mà golden trước đã sửa. DB và pool dọn khi t xong.
 func poolFixtureChiDoc(t *testing.T, fx string) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
 	db := testdb.TaoDatabaseCoSchema(t)
-	if fx != "" {
+	if fx == nhomAuthSeed {
+		testdb.NapSeed(t, db, "rbac.sql")
+		testdb.NapSeed(t, db, "auth-seed.sql")
+	} else if fx != "" {
 		fixture, err := golden.DocFixture(fx)
 		if err != nil {
 			t.Fatal(err)
@@ -712,8 +737,9 @@ func poolFixtureChiDoc(t *testing.T, fx string) *pgxpool.Pool {
 
 // redisChoGolden chọn client Redis cho một golden: probe authn (auth
 // golden-blocklist, golden-phien-rong) ghi phiên tạm, và golden sống auth
-// (golden.Request.LaGoldenAuthSong, spec SP2 §10.2(a)) ghi key RateLimit theo
-// X-Forwarded-For cố định của golden cùng phiên tạm của `auth: golden` — cả hai
+// (golden.Request.LaGoldenAuthSong, spec SP2 §10.2(a), §12.5.2) ghi key
+// RateLimit và TokenBucket login theo X-Forwarded-For cố định của golden cùng
+// phiên tạm của `auth: golden` — cả hai
 // nhận client DB riêng dbRedisGoldenSearch (redisGoldenSearch: khoá file DB 15
 // tới hết t, FLUSHDB đầu và cuối); golden khác dùng client của môi trường.
 func redisChoGolden(t *testing.T, cfg *config.Config, moiTruong *goredis.Client, r golden.Request) *goredis.Client {
@@ -734,6 +760,7 @@ func TestGoldenFixture_RedisChoGolden_ChonDB15(t *testing.T) {
 		{golden.Request{ID: "a", Auth: golden.AuthGoldenPhienRong}, true},
 		{golden.Request{ID: "auth-refresh-a"}, true},
 		{golden.Request{ID: "auth-logout-a", Auth: golden.AuthGolden}, true},
+		{golden.Request{ID: "validation-a", Method: http.MethodPost, Path: "/api/v1/auth/login"}, true},
 		{golden.Request{ID: "a"}, false},
 		{golden.Request{ID: "a", Auth: golden.AuthGolden}, false},
 		{golden.Request{ID: "a", Auth: golden.AuthGoldenThua}, false},
@@ -805,6 +832,10 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 		if rec.Status != l.nestStatus {
 			t.Fatalf("golden %q: NestJS trả %d, lechCoChuY (%s) ghi %d — Nest đổi hành vi? xem lại sai khác đã đăng ký",
 				id, rec.Status, l.ma, l.nestStatus)
+		}
+		if msg, _ := rec.Msg(); l.nestMsg != "" && msg != l.nestMsg {
+			t.Fatalf("golden %q: NestJS trả msg %q, lechCoChuY (%s) ghi %q — Nest đổi hành vi? xem lại sai khác đã đăng ký",
+				id, msg, l.ma, l.nestMsg)
 		}
 		t.Logf("%s: NestJS %d; Go cố ý trả như golden %q", l.ma, rec.Status, l.giong)
 		if muon, err = golden.Load(l.giong); err != nil {

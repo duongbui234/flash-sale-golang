@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ddevtk/flash-sale-golang/internal/iam/auth"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
@@ -94,12 +95,20 @@ func run() error {
 	// (bộ ghi search_log — routerDeps.ChoPha2).
 	sd := lifecycle.NewShutdown(logger)
 
+	// Hash dummy của login (spec SP2 §12.1 M7, NB-040): bcrypt cost 12 hợp lệ
+	// của 32 byte ngẫu nhiên, sinh MỘT lần trước khi dựng router (khoảng
+	// 180 ms). auth.New không trả error nên lỗi được bắt ở đây: không boot.
+	dummy, err := auth.SinhDummy()
+	if err != nil {
+		return fmt.Errorf("bcrypt dummy: %w", err)
+	}
+
 	// Dựng router ở cmd/api/wire.go (ADR-004 §5) — kiến trúc router (obs qua
 	// r.Use, Base qua Apply, 404/405 → envelope) được giải thích tại đó.
 	handler := buildRouter(routerDeps{
 		Cfg: cfg, Logger: logger, Drain: drain, Obs: observability,
 		Pool: pool, Redis: rdb, MQ: amqpConn, ES: esClient, Readiness: readiness,
-		ChoPha2: choSauHTTP(sd, drain),
+		ChoPha2: choSauHTTP(sd, drain), DummyBcrypt: dummy,
 	})
 
 	srv := serverAPI(fmt.Sprintf(":%d", cfg.Port), handler)

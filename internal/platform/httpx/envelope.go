@@ -2,8 +2,10 @@
 package httpx
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
+	"unicode/utf8"
 )
 
 // DefaultOKMessage khớp giá trị mặc định của TransformInterceptor bên NestJS
@@ -50,8 +52,26 @@ func WriteCreatedKhongData(w http.ResponseWriter, msg string) {
 	writeJSON(w, http.StatusCreated, envelopeKhongData{Success: true, Msg: msg})
 }
 
+// WriteErr ghi envelope lỗi {"success":false,"data":null,"msg":<msg>} của
+// HttpExceptionFilter. msg là UTF-8 hợp lệ ⇒ json.Marshal như mọi envelope
+// (ID-009). msg là chuỗi JS dạng WTF-8 có surrogate lẻ — thông điệp V8 cắt
+// đôi một cặp, lỗi whitelist mang nguyên key có surrogate lẻ (spec SP2 §12.1
+// M4) — ⇒ ghi tay cùng envelope, msg qua ChuoiJSONNode như JSON.stringify của
+// Express: json.Marshal sẽ đổi từng byte của surrogate thành U+FFFD. Chuỗi có
+// byte hỏng khác (không phải WTF-8: byte thô ≥ 0x80 của request-line, ID-010)
+// giữ đường json.Marshal như cũ. Status và Content-Type như nhau ở mọi nhánh.
 func WriteErr(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, envelope{Success: false, Data: nil, Msg: msg})
+	if utf8.ValidString(msg) || !laWTF8(msg) {
+		writeJSON(w, status, envelope{Success: false, Data: nil, Msg: msg})
+		return
+	}
+	var b bytes.Buffer
+	b.WriteString(`{"success":false,"data":null,"msg":`)
+	ChuoiJSONNode(&b, msg)
+	b.WriteByte('}')
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(b.Bytes())
 }
 
 // WriteRouteNotFound ghi 404 của NestJS cho request không khớp route nào:

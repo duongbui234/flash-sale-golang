@@ -49,10 +49,18 @@ type Config struct {
 	RateLimitMax      int
 	RateLimitWindowMS int
 
-	// Throttler* là cấu hình TokenBucket (spec SP1 §13.2): cùng tên env và
-	// cùng mặc định với NestJS (throttler/throttler.config.ts:25-38). Số là
-	// float64 vì Joi của Nest nhận số lẻ cho cả CAP (chỉ có min(1)). Tier
-	// auth của search chưa route nào dùng (route search là @Public, §13.6).
+	// BcryptRounds là BCRYPT_ROUNDS của Nest (config/env.validation.ts:43:
+	// Joi.number().min(10).max(14).default(12)), cost băm mật khẩu khi
+	// register (auth.service.ts:54). Lưu nguyên số Joi trả ("10.9" ⇒ 10.9);
+	// iam/auth lấy cost = int(math.Trunc(BcryptRounds)) như node-bcrypt ép
+	// rounds về số nguyên (spec SP2 §12.1 M1).
+	BcryptRounds float64
+
+	// Throttler* là cấu hình TokenBucket (spec SP1 §13.2, SP2 §6.3): cùng tên
+	// env và cùng mặc định với NestJS (throttler/throttler.config.ts:25-41).
+	// Số là float64 vì Joi của Nest nhận số lẻ cho cả CAP (chỉ có min(1)).
+	// Tier auth của search chưa route nào dùng (route search là @Public,
+	// §13.6); bucket login chỉ có tier anon.
 	ThrottlerFailOpen       bool
 	ThrottlerSearchAnonRate float64
 	ThrottlerSearchAnonCap  float64
@@ -62,6 +70,8 @@ type Config struct {
 	ThrottlerSuggestCap     float64
 	ThrottlerPopularRate    float64
 	ThrottlerPopularCap     float64
+	ThrottlerLoginRate      float64
+	ThrottlerLoginCap       float64
 }
 
 // MinShadowMirrorSecretLen là độ dài tối thiểu (byte) của SHADOW_MIRROR_SECRET,
@@ -109,10 +119,11 @@ func loadFrom(env map[string]string) (*Config, error) {
 		}
 		return n
 	}
-	// soJoi đọc số THROTTLER_* như Nest: Joi.number().min(min) của
-	// env.validation.ts:95-102 kiểm lúc boot, rồi num() của
-	// throttler.config.ts:15 đọc. Khác num ở trên: chuỗi RỖNG là có mặt
-	// (Joi báo "must be a number"), không phải vắng.
+	// soJoi đọc số THROTTLER_* và BCRYPT_ROUNDS như Nest: Joi.number().min(min)
+	// của env.validation.ts:43, :95-104 kiểm lúc boot, rồi num() của
+	// throttler.config.ts:15 (hay ConfigService của auth.service.ts:54) đọc.
+	// Khác num ở trên: chuỗi RỖNG là có mặt (Joi báo "must be a number"),
+	// không phải vắng.
 	soJoi := func(key string, def, min float64) float64 {
 		v, co := env[key]
 		if !co {
@@ -184,6 +195,7 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ShadowMirrorSecret: str("SHADOW_MIRROR_SECRET", true),
 		RateLimitMax:       num("RATE_LIMIT_MAX", 100, false),
 		RateLimitWindowMS:  num("RATE_LIMIT_WINDOW_MS", 60000, false),
+		BcryptRounds:       soJoi("BCRYPT_ROUNDS", 12, 10),
 
 		ThrottlerFailOpen:       boolJoi("THROTTLER_FAIL_OPEN", true),
 		ThrottlerSearchAnonRate: soJoi("THROTTLER_SEARCH_ANON_RATE", 1, 0.01),
@@ -194,6 +206,15 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ThrottlerSuggestCap:     soJoi("THROTTLER_SUGGEST_CAP", 300, 1),
 		ThrottlerPopularRate:    soJoi("THROTTLER_POPULAR_RATE", 0.5, 0.01),
 		ThrottlerPopularCap:     soJoi("THROTTLER_POPULAR_CAP", 30, 1),
+		ThrottlerLoginRate:      soJoi("THROTTLER_LOGIN_RATE", 0.083, 0.001),
+		ThrottlerLoginCap:       soJoi("THROTTLER_LOGIN_CAP", 5, 1),
+	}
+
+	// BCRYPT_ROUNDS còn có max(14) (env.validation.ts:43): lớn hơn thì Nest
+	// không boot, Go cũng vậy. Giá trị lỗi ở soJoi đã về mặc định 12 nên
+	// không báo hai lần.
+	if c.BcryptRounds > 14 {
+		missing = append(missing, "BCRYPT_ROUNDS (lớn hơn 14)")
 	}
 
 	// Có mà ngắn quá cũng không boot. Chỉ nêu độ dài tối thiểu, KHÔNG in giá

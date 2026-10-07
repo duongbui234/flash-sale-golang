@@ -1,24 +1,29 @@
 package authdiff
 
-// Hai bên của authdiff (spec SP2 §10.4; A44): BenNest — app Nest offline
-// `scripts/probe/p-auth-offline.mjs --phuc-vu --dieu-khien` qua HTTP; BenGo —
-// server của router Go, cộng một BenNest trên database của G cho route chưa
-// cắt (login). Hai bên dùng chung Redis DB 15 (FLUSHDB đầu mỗi lượt) nhưng
-// mỗi bên một database test.
+// Hai bên của authdiff (spec SP2 §10.4, §12.5.5; A44): BenNest — app Nest
+// offline `scripts/probe/p-auth-offline.mjs --phuc-vu --dieu-khien` qua HTTP;
+// BenGo — server của router Go, cộng một BenNest trên database của G cho route
+// chưa cắt (RouteNest; lát 2b rỗng: mọi route đi Go). Hai bên dùng chung Redis
+// DB 15 (FLUSHDB đầu mỗi lượt) nhưng mỗi bên một database test.
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
 
 // moiClient: không nén (Transport không tự thêm Accept-Encoding), không giữ
@@ -28,12 +33,12 @@ func moiClient() *http.Client {
 }
 
 // GuiHTTP gửi y tới goc (http://127.0.0.1:<cổng>) đúng header và thân của
-// kịch bản; «matkhau» trong thân thay bằng matKhau. Header nhiều giá trị gửi
-// thành nhiều dòng.
+// kịch bản; «matkhau-dai», «matkhau» trong thân thay bằng mật khẩu của lượt
+// (ThayDauMatKhau). Header nhiều giá trị gửi thành nhiều dòng.
 func GuiHTTP(ctx context.Context, c *http.Client, goc string, y YeuCau, matKhau string) (PhanHoi, error) {
 	var than io.Reader = http.NoBody
 	if y.Than != nil {
-		than = bytes.NewReader(bytes.ReplaceAll(y.Than, []byte(DauMatKhau), []byte(matKhau)))
+		than = bytes.NewReader(ThayDauMatKhau(y.Than, matKhau))
 	}
 	req, err := http.NewRequestWithContext(ctx, y.Method, goc+y.Path, than)
 	if err != nil {
@@ -56,8 +61,33 @@ func GuiHTTP(ctx context.Context, c *http.Client, goc string, y YeuCau, matKhau 
 	return PhanHoi{Status: resp.StatusCode, Header: resp.Header, Than: b}, nil
 }
 
-// thaoTac chạy một bước dựng không HTTP: SET/DEL thẳng trên Redis DB 15, xoá
-// user trên database của bên.
+// LenhRedisDuoc: lệnh mà bước dựng RedisLenh được gửi — lệnh ghi đơn giản
+// trên một key (chữ hoa, so phân biệt hoa thường). Không bao giờ lệnh đổi
+// database, xoá cả database, đổi cấu hình hay chạy script (SELECT, SWAPDB,
+// MOVE, COPY … DB, FLUSHDB, FLUSHALL, CONFIG, EVAL…): Redis DB 15 của test
+// nằm chung instance với dev (sự cố SWAPDB 15 0 ngày 2026-10-07). Nguồn duy
+// nhất: golden.LenhRedisDuoc (bước redisLenh của golden offline) trỏ vào biến
+// này; LENH_REDIS_DUOC của scripts/capture-golden.sh và p-auth-offline.mjs
+// cùng danh sách (golden khoá văn bản hai script).
+var LenhRedisDuoc = []string{"SET", "HSET", "ZADD", "SADD", "INCR", "EXPIRE", "PEXPIRE", "DEL"}
+
+// kiemLenhRedis: lenh có tên (phần tử đầu) thuộc LenhRedisDuoc — xét TRƯỚC
+// khi gửi bất cứ gì tới Redis.
+func kiemLenhRedis(lenh []string) error {
+	if len(lenh) == 0 {
+		return errors.New("redisLenh: cần [tên lệnh, đối số…]")
+	}
+	if !slices.Contains(LenhRedisDuoc, lenh[0]) {
+		return fmt.Errorf("redisLenh %q: lệnh không thuộc LenhRedisDuoc %q (chỉ lệnh ghi đơn giản trên một key)",
+			lenh[0], LenhRedisDuoc)
+	}
+	return nil
+}
+
+// thaoTac chạy một bước dựng không HTTP: SET/DEL hay một lệnh thuộc
+// LenhRedisDuoc (kiểm trước khi gửi) thẳng trên Redis DB 15, xoá hay sửa user,
+// đổi default cột id trên database của bên (ba thao tác DB sau chỉ trên
+// database test schema_selftest_<12 hex>).
 func thaoTac(ctx context.Context, rdb *goredis.Client, pool *pgxpool.Pool, b Buoc) error {
 	switch {
 	case b.RedisSet != nil && b.RedisSet.Ex > 0:
@@ -66,14 +96,158 @@ func thaoTac(ctx context.Context, rdb *goredis.Client, pool *pgxpool.Pool, b Buo
 		return rdb.Do(ctx, "SET", b.RedisSet.Key, b.RedisSet.Value).Err()
 	case b.RedisDel != "":
 		return rdb.Del(ctx, b.RedisDel).Err()
+	case len(b.RedisLenh) > 0:
+		if err := kiemLenhRedis(b.RedisLenh); err != nil {
+			return err
+		}
+		lenh := make([]any, len(b.RedisLenh))
+		for i, s := range b.RedisLenh {
+			lenh[i] = s
+		}
+		if err := rdb.Do(ctx, lenh...).Err(); err != nil && !errors.Is(err, goredis.Nil) {
+			return fmt.Errorf("redisLenh %s: %w", b.RedisLenh[0], err)
+		}
+		return nil
+	}
+	if err := kiemDBThu(ctx, pool); err != nil {
+		return err
+	}
+	switch {
 	case b.XoaUser != "":
 		tag, err := pool.Exec(ctx, "DELETE FROM iam.users WHERE id = $1::text::uuid", b.XoaUser)
 		if err == nil && tag.RowsAffected() != 1 {
 			err = fmt.Errorf("xoá user %s: %d dòng", b.XoaUser, tag.RowsAffected())
 		}
 		return err
+	case b.SuaUser != nil:
+		return suaUser(ctx, pool, *b.SuaUser)
+	case b.IDUserMoi != "":
+		if !mauUUID.MatchString(b.IDUserMoi) {
+			return fmt.Errorf("idUserMoi %q không phải uuid", b.IDUserMoi)
+		}
+		_, err := pool.Exec(ctx, "ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT '"+b.IDUserMoi+"'::uuid")
+		return err
 	}
 	return fmt.Errorf("bước %s: không có thao tác", b.Ten)
+}
+
+var (
+	mauUUID   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	mauGiuCho = regexp.MustCompile(`^[!-~]+$`)
+	mauIDSeed = regexp.MustCompile(`(?m)^\s*\('([0-9a-f-]{36})',`)
+)
+
+// suaUser: UPDATE iam.users theo s (ít nhất một cột; password chỉ chuỗi giữ
+// chỗ ASCII không khoảng trắng, không phải hash bcrypt), đúng một dòng.
+func suaUser(ctx context.Context, pool *pgxpool.Pool, s SuaUser) error {
+	var cot []string
+	ts := []any{s.ID}
+	if s.Status != nil {
+		ts = append(ts, *s.Status)
+		cot = append(cot, fmt.Sprintf("status = $%d", len(ts)))
+	}
+	if s.Deleted != nil {
+		ts = append(ts, *s.Deleted)
+		cot = append(cot, fmt.Sprintf("deleted = $%d", len(ts)))
+	}
+	if s.Password != nil {
+		if !mauGiuCho.MatchString(*s.Password) || ChuanMatKhau(*s.Password, "").PhienBan != "khac" {
+			return fmt.Errorf("suaUser %s: password phải là chuỗi giữ chỗ ASCII không khoảng trắng, không phải bcrypt", s.ID)
+		}
+		ts = append(ts, *s.Password)
+		cot = append(cot, fmt.Sprintf("password = $%d", len(ts)))
+	}
+	if len(cot) == 0 {
+		return fmt.Errorf("suaUser %s: không có cột nào", s.ID)
+	}
+	tag, err := pool.Exec(ctx, "UPDATE iam.users SET "+strings.Join(cot, ", ")+" WHERE id = $1::text::uuid", ts...)
+	if err == nil && tag.RowsAffected() != 1 {
+		err = fmt.Errorf("suaUser %s: %d dòng", s.ID, tag.RowsAffected())
+	}
+	return err
+}
+
+// kiemDBThu: pool đang ở database test schema_selftest_<12 hex> (hợp đồng 2b
+// §0 "Postgres") — trước mọi thao tác ghi trên database của bên: thaoTac
+// (XoaUser, SuaUser, IDUserMoi), datLaiDB, DatMatKhauSeed. Tên đọc qua
+// docTenDB.
+func kiemDBThu(ctx context.Context, pool *pgxpool.Pool) error {
+	ten, err := docTenDB(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if !mauTenDBThu.MatchString(ten) {
+		return fmt.Errorf("database %q không phải database test schema_selftest_<12 hex>", ten)
+	}
+	return nil
+}
+
+// docTenDB đọc current_database() của pool. Biến của gói để test thuần
+// (TestKiemDBThu_TruocMoiThaoTacGhi) thay bằng bản giả trả tên database dev
+// trên pool trỏ địa chỉ chết: khoá việc mọi thao tác ghi gọi kiemDBThu mà không
+// chạm Postgres thật.
+var docTenDB = func(ctx context.Context, pool *pgxpool.Pool) (string, error) {
+	var ten string
+	err := pool.QueryRow(ctx, "SELECT current_database()").Scan(&ten)
+	return ten, err
+}
+
+// datLaiDB đặt lại database test của G như datLaiDB của app Nest offline
+// (p-auth-offline.mjs; hợp đồng 2b §2 Task 10, Task 11): kiểm tên database,
+// xoá trigger thử của commitLoi, trả default cột id về
+// public.uuid_generate_v7(), xoá mọi user không có trong seed, nạp lại
+// test/testdb/seed/auth-seed.sql (idempotent), rồi DatMatKhauSeed(matKhau,
+// cost). Xoá TRƯỚC khi nạp (như app offline sau lượt sửa 1 của Task 10): user
+// ngoài seed mang email của một dòng seed đã xoá sẽ chặn INSERT của seed
+// (23505).
+func datLaiDB(ctx context.Context, pool *pgxpool.Pool, matKhau string, cost int) error {
+	if err := kiemDBThu(ctx, pool); err != nil {
+		return err
+	}
+	for _, cau := range []string{
+		"DROP TRIGGER IF EXISTS thu_2b_commit_loi ON iam.users",
+		"DROP FUNCTION IF EXISTS public.thu_2b_commit_loi()",
+		"ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT public.uuid_generate_v7()",
+	} {
+		if _, err := pool.Exec(ctx, cau); err != nil {
+			return fmt.Errorf("%s: %w", cau, err)
+		}
+	}
+	seed, err := os.ReadFile(testdb.DuongDanSeed("auth-seed.sql"))
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, m := range mauIDSeed.FindAllStringSubmatch(string(seed), -1) {
+		ids = append(ids, m[1])
+	}
+	if len(ids) == 0 {
+		return errors.New("không đọc được id nào trong auth-seed.sql")
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM iam.users WHERE NOT (id = ANY($1::text[]::uuid[]))", ids); err != nil {
+		return fmt.Errorf("xoá user ngoài seed: %w", err)
+	}
+	// Không tham số ⇒ pgx gửi bằng simple protocol: cả file một lần (như testdb.NapSeed).
+	if _, err := pool.Exec(ctx, string(seed)); err != nil {
+		return fmt.Errorf("nạp lại auth-seed.sql: %w", err)
+	}
+	return DatMatKhauSeed(ctx, pool, matKhau, cost)
+}
+
+// flushDB15: FLUSHDB sau khi CLIENT INFO báo db=15 (hợp đồng 2b §0 "Redis DB
+// 15"), cả hai lệnh trên CÙNG một kết nối (như testredis.DB15): FLUSHDB chỉ
+// đi trên kết nối mà chính nó đã kiểm.
+func flushDB15(ctx context.Context, rdb *goredis.Client) error {
+	cn := rdb.Conn()
+	defer cn.Close()
+	info, err := cn.Do(ctx, "CLIENT", "INFO").Text()
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(strings.Fields(info), "db=15") {
+		return fmt.Errorf("kết nối Redis không ở DB 15: %s", info)
+	}
+	return cn.FlushDB(ctx).Err()
 }
 
 // trangThai: dump Redis DB 15 và dòng audit của correlation id (bên gọi đã
@@ -248,17 +422,27 @@ func (b *BenNest) TrangThai(ctx context.Context, corr string) (TrangThai, error)
 	return tt, err
 }
 
+// UserTheoEmail: DocUser trên database của app; dấu mật khẩu của matKhauThu
+// thay bằng mật khẩu của lượt.
+func (b *BenNest) UserTheoEmail(ctx context.Context, email, matKhauThu string) ([]DongUser, error) {
+	return DocUser(ctx, b.Pool, email, string(ThayDauMatKhau([]byte(matKhauThu), b.MatKhau)))
+}
+
 // ── BenGo ───────────────────────────────────────────────────────────────────
 
 // BenGo là router Go (URL của httptest.NewServer(buildRouter(d))) với đồng
-// hồ, hàng đợi, vết và bộ ghi audit do bên gọi (cmd/api) nối vào; request của
-// RouteChuaCat2a đi Nest (app offline trên database của G).
+// hồ, hàng đợi, vết và bộ ghi audit do bên gọi (cmd/api) nối vào; request có
+// path thuộc RouteNest đi Nest (app offline trên database của G).
 type BenGo struct {
-	URL     string
-	Nest    *BenNest
-	Redis   *goredis.Client // DB 15, client KHÔNG gắn vết (dump, bước dựng)
-	Pool    *pgxpool.Pool   // database của G
-	MatKhau string
+	URL string
+	// RouteNest: path của route chưa cắt ở lát đang xét — gửi app Nest offline
+	// trên database của G (A44). nil ⇒ mọi route đi router Go (lát 2b:
+	// RouteChuaCat rỗng, spec §12.5.5; hồi quy 2a cũng vậy).
+	RouteNest []string
+	Nest      *BenNest        // nil được khi RouteNest rỗng
+	Redis     *goredis.Client // DB 15, client KHÔNG gắn vết (dump, bước dựng)
+	Pool      *pgxpool.Pool   // database của G
+	MatKhau   string
 
 	DatNow   func(ms int64)              // đồng hồ của router
 	DatHang  func(uuid, hex32 []string)  // hàng đợi SinhSID, SinhHex32
@@ -272,14 +456,17 @@ type BenGo struct {
 	dungGo, dungNest bool
 }
 
-func laRouteNest(path string) bool {
-	return slices.ContainsFunc(RouteChuaCat2a, func(p string) bool { return path == p || strings.HasPrefix(path, p+"?") })
+func (b *BenGo) laRouteNest(path string) bool {
+	return slices.ContainsFunc(b.RouteNest, func(p string) bool { return path == p || strings.HasPrefix(path, p+"?") })
 }
 
-// Gui: route chưa cắt ⇒ Nest; còn lại ⇒ router Go. Hàng đợi ghi nhớ đi tới
-// đúng backend nhận request, một lần.
+// Gui: path thuộc RouteNest ⇒ Nest; còn lại ⇒ router Go. Hàng đợi ghi nhớ đi
+// tới đúng backend nhận request, một lần.
 func (b *BenGo) Gui(ctx context.Context, y YeuCau) (PhanHoi, error) {
-	if laRouteNest(y.Path) {
+	if b.laRouteNest(y.Path) {
+		if b.Nest == nil {
+			return PhanHoi{}, fmt.Errorf("BenGo: %s thuộc RouteNest mà Nest nil", y.Path)
+		}
 		if b.hangCho {
 			b.Nest.DatHangDoi(b.uuid, b.hex32)
 			b.hangCho = false
@@ -298,10 +485,12 @@ func (b *BenGo) Gui(ctx context.Context, y YeuCau) (PhanHoi, error) {
 	return GuiHTTP(ctx, b.client, b.URL, y, b.MatKhau)
 }
 
-// DatDongHo đặt đồng hồ của router và ghi nhớ cho app Nest.
+// DatDongHo đặt đồng hồ của router và ghi nhớ cho app Nest (nếu có).
 func (b *BenGo) DatDongHo(ms int64) {
 	b.DatNow(ms)
-	b.Nest.DatDongHo(ms)
+	if b.Nest != nil {
+		b.Nest.DatDongHo(ms)
+	}
 }
 
 // DatHangDoi ghi nhớ hàng đợi cho request kế.
@@ -310,15 +499,30 @@ func (b *BenGo) DatHangDoi(uuid, hex32 []string) {
 }
 
 // Vet: vết của router Go rồi của app Nest (một bước chỉ chạm một trong hai).
-func (b *BenGo) Vet() [][]string { return append(b.LayVet(), b.Nest.Vet()...) }
+func (b *BenGo) Vet() [][]string {
+	if b.Nest == nil {
+		return b.LayVet()
+	}
+	return append(b.LayVet(), b.Nest.Vet()...)
+}
 
-// Xoa: chờ audit của router, app Nest FLUSHDB và nạp lại database của G, xoá
-// vết và hàng đợi của router.
+// Xoa: chờ audit của router; app Nest (nếu có) tự đặt lại; rồi FLUSHDB Redis
+// DB 15 (kiểm db=15), đặt lại database của G như app Nest offline và
+// DatMatKhauSeed(MatKhau, CostMatKhauSeed) — hash bcrypt do Go sinh (spec
+// §12.5.5); xoá vết và hàng đợi của router.
 func (b *BenGo) Xoa(ctx context.Context) error {
 	if err := b.ChoAudit(ctx); err != nil {
 		return err
 	}
-	if err := b.Nest.Xoa(ctx); err != nil {
+	if b.Nest != nil {
+		if err := b.Nest.Xoa(ctx); err != nil {
+			return err
+		}
+	}
+	if err := flushDB15(ctx, b.Redis); err != nil {
+		return err
+	}
+	if err := datLaiDB(ctx, b.Pool, b.MatKhau, CostMatKhauSeed); err != nil {
 		return err
 	}
 	b.LayVet()
@@ -340,13 +544,21 @@ func (b *BenGo) TrangThai(ctx context.Context, corr string) (TrangThai, error) {
 	if b.dungGo {
 		tt.LoiHang = append(tt.LoiHang, b.HangLoi()...)
 	}
-	nest := b.Nest.loiHang()
-	if b.dungNest {
-		tt.LoiHang = append(tt.LoiHang, nest...)
+	if b.Nest != nil {
+		nest := b.Nest.loiHang()
+		if b.dungNest {
+			tt.LoiHang = append(tt.LoiHang, nest...)
+		}
+		b.Nest.daGui, b.Nest.conLai = false, hangConLai{}
 	}
-	b.Nest.daGui, b.Nest.conLai = false, hangConLai{}
 	b.dungGo, b.dungNest = false, false
 	return tt, err
+}
+
+// UserTheoEmail: DocUser trên database của G; dấu mật khẩu của matKhauThu thay
+// bằng mật khẩu của lượt.
+func (b *BenGo) UserTheoEmail(ctx context.Context, email, matKhauThu string) ([]DongUser, error) {
+	return DocUser(ctx, b.Pool, email, string(ThayDauMatKhau([]byte(matKhauThu), b.MatKhau)))
 }
 
 var (

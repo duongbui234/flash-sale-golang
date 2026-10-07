@@ -39,6 +39,9 @@ import (
 
 const captureGoldenSh = "scripts/capture-golden.sh" // chạy với cmd.Dir = gốc repo
 
+// pgDBKhongCo: PG_DB mặc định của lenhCapture — tên không khớp database nào.
+const pgDBKhongCo = "khong_co_database_cua_test_capture"
+
 // nestGia: NestJS giả, ghi lại mọi request theo thứ tự nhận. Ba trường cấu
 // hình đặt TRƯỚC khi chạy script (server chưa nhận request nào), đọc trong
 // handler.
@@ -216,7 +219,7 @@ func lenhCapture(t *testing.T, n *nestGia, dir string, env ...string) *exec.Cmd 
 	cmd := exec.Command(captureGoldenSh)
 	cmd.Dir = "../.."
 	boQua := []string{"SEED_USER_PASSWORD=", "SMOKE_USER_PASSWORD=", "SMOKE_USER_EMAIL=",
-		"GOLDEN_USER_EMAIL=", "CHI_MUC=", "CHUP_TOAN_BO=", "NEST_UPSTREAM=", "GOLDEN_DIR="}
+		"GOLDEN_USER_EMAIL=", "CHI_MUC=", "CHUP_TOAN_BO=", "NEST_UPSTREAM=", "GOLDEN_DIR=", "LENH_KIEM_LOP1="}
 	for _, kv := range os.Environ() {
 		if !slices.ContainsFunc(boQua, func(p string) bool { return strings.HasPrefix(kv, p) }) {
 			cmd.Env = append(cmd.Env, kv)
@@ -226,6 +229,14 @@ func lenhCapture(t *testing.T, n *nestGia, dir string, env ...string) *exec.Cmd 
 	// có cờ này. Test của chính chốt đó (capture_golden_chi_muc_test.go) ghi đè
 	// "CHUP_TOAN_BO=" ở env.
 	cmd.Env = append(cmd.Env, "NEST_UPSTREAM="+n.srv.URL, "GOLDEN_DIR="+dir, "CHUP_TOAN_BO=1")
+	// Test không bao giờ đọc DB dev: mặc định PG_DB là database không có (chốt
+	// user_049900 của lượt có POST register, dump fixture ⇒ không đọc được).
+	// Test cần DB thì truyền envDB(t, <database test>) — biến sau đè biến trước.
+	cmd.Env = append(cmd.Env, "PG_DB="+pgDBKhongCo)
+	// Lớp chốt 1 (go test TestYeuCauGoldenSong_* trên requests.yaml của repo)
+	// chạy trước lượt có POST login/register: test dùng lệnh giả, trừ test của
+	// chính chốt đó (capture_golden_trang_thai_test.go) ghi đè ở env.
+	cmd.Env = append(cmd.Env, "LENH_KIEM_LOP1=true")
 	cmd.Env = append(cmd.Env, env...)
 	return cmd
 }

@@ -1,0 +1,172 @@
+{
+  "audit": [
+    {
+      "action": "user.login.failed",
+      "correlationId": "golden-off-36-login-khong-co-user",
+      "createdAt": "2026-10-06T04:13:29.250Z",
+      "entityId": "sp2-khong-co-user@flashsale.test",
+      "entityType": "User",
+      "ipAddress": "10.121.0.36",
+      "newValue": {
+        "ip": "10.121.0.36",
+        "reason": "user_not_found"
+      },
+      "userAgent": "unknown",
+      "userId": null
+    }
+  ],
+  "bcryptRounds": 10,
+  "body": {
+    "data": null,
+    "msg": "Email hoặc mật khẩu không chính xác",
+    "success": false
+  },
+  "bodyRaw": null,
+  "dbSau": [],
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "5",
+    "x-ratelimit-remaining": "4",
+    "x-ratelimit-reset": "1791260010",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": "1",
+      "key": "login_attempts:email:sp2-khong-co-user@flashsale.test",
+      "kieu": "string",
+      "ttlMs": 899980
+    },
+    {
+      "giaTri": "1",
+      "key": "login_attempts:ip:10.121.0.36",
+      "kieu": "string",
+      "ttlMs": 3599980
+    },
+    {
+      "giaTri": [
+        [
+          "1791260009250-a79m34",
+          1791260009250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.36:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60761
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791260009250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.36",
+      "kieu": "hash",
+      "ttlMs": 120244
+    }
+  ],
+  "redisTruoc": [],
+  "request": {
+    "body": "{\"email\":\"sp2-khong-co-user@flashsale.test\",\"password\":\"«matkhau»\"}",
+    "dongHo": 1791260009250,
+    "headers": {
+      "X-Correlation-ID": "golden-off-36-login-khong-co-user",
+      "X-Forwarded-For": "10.121.0.36"
+    },
+    "id": "auth-off-login-khong-co-user",
+    "method": "POST",
+    "note": "Email không có user ⇒ so dummy, 401; audit reason user_not_found, entity_id = email lạ; INCR hai bộ đếm.\n",
+    "path": "/api/v1/auth/login",
+    "probe": "auth-offline"
+  },
+  "setCookie": [],
+  "status": 401,
+  "thanSha256": "57dbbac9f740c68ed9c60af4695819a94124f8f828702f8538acf773ed3cf828",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.36:/api/v1/auth/login",
+      "0",
+      "1791259949250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.36:/api/v1/auth/login"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.36:/api/v1/auth/login",
+      "1791260009250",
+      "1791260009250-a79m34"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.36:/api/v1/auth/login",
+      "61"
+    ],
+    [
+      "EVALSHA",
+      "aaf85aa75566f0f94d53665f884e56bb96504181",
+      "1",
+      "tb:login:10.121.0.36",
+      "5",
+      "0.083",
+      "1",
+      "1791260009250"
+    ],
+    [
+      "GET",
+      "login_attempts:email:sp2-khong-co-user@flashsale.test"
+    ],
+    [
+      "GET",
+      "login_attempts:ip:10.121.0.36"
+    ],
+    [
+      "INCR",
+      "login_attempts:email:sp2-khong-co-user@flashsale.test"
+    ],
+    [
+      "EXPIRE",
+      "login_attempts:email:sp2-khong-co-user@flashsale.test",
+      "900"
+    ],
+    [
+      "INCR",
+      "login_attempts:ip:10.121.0.36"
+    ],
+    [
+      "EXPIRE",
+      "login_attempts:ip:10.121.0.36",
+      "3600"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

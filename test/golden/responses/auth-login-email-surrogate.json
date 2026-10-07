@@ -1,0 +1,48 @@
+{
+  "body": {
+    "data": null,
+    "msg": "Internal server error",
+    "success": false
+  },
+  "bodyRaw": null,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "5",
+    "x-xss-protection": "0"
+  },
+  "request": {
+    "bodyB64": "eyJlbWFpbCI6ImFcdWQ4MDBAYi5jbyIsInBhc3N3b3JkIjoiRmFrZXBhc3M0NTYhIn0=",
+    "headers": {
+      "X-Forwarded-For": "10.120.5.53"
+    },
+    "id": "auth-login-email-surrogate",
+    "method": "POST",
+    "note": "Thân là văn bản JSON có escape surrogate lẻ D800 trong email (khai bằng bodyB64, hợp đồng 2b §0): isEmail ném URIError ⇒ 500 \"Internal server error\" (NB-046), sau TokenBucket ⇒ có X-RateLimit-*.\n",
+    "path": "/api/v1/auth/login"
+  },
+  "status": 500,
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "x-correlation-id",
+    "x-ratelimit-remaining",
+    "x-ratelimit-reset"
+  ]
+}

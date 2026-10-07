@@ -12,6 +12,23 @@
 //
 // Cùng mẫu với test/testdb: file không phải _test.go nhưng chỉ file test
 // import; chỉ phụ thuộc go-redis và stdlib.
+//
+// An toàn hạ tầng (sau sự cố 2026-10-07: một ca đỏ gửi SWAPDB 15 0 lên Redis
+// dùng chung và xoá dữ liệu dev DB 0):
+//   - DB 15 nằm CHUNG instance với DB 0/1 mà NestJS và Go dev dùng, và với
+//     một dự án khác (Laravel). FLUSHDB chỉ đi trên kết nối mà CLIENT INFO báo
+//     db=15 (kiemRoiFlush).
+//   - Lệnh xuyên DB hay toàn server — SWAPDB, MOVE, FLUSHALL, SELECT khác 15,
+//     CONFIG SET, DEBUG, SHUTDOWN, REPLICAOF, MIGRATE, COPY … DB, EVAL lạ — CẤM
+//     gửi tới Redis thật, kể cả dạng tưởng vô hại (SELECT 15, SWAPDB 15 15,
+//     CONFIG GET). Bước dựng tuỳ ý của golden offline và authdiff chỉ nhận 8
+//     lệnh ghi đơn giản trên một key của authdiff.LenhRedisDuoc.
+//   - Ca đỏ của chốt an toàn (lệnh cấm, DB sai, tên database sai) KHÔNG BAO GIỜ
+//     chạm hạ tầng thật: kiểm ở hàm thuần, hay chạy với Redis/Postgres trỏ địa
+//     chỉ chết 127.0.0.1:9 — thiếu chốt thì chỉ lỗi kết nối, không phá dữ liệu.
+//     "Thấy đỏ trước" trên Redis thật khi chưa có chốt là cấm.
+//   - Nghi đã chạm dev: dừng, chỉ đọc để xác nhận (INFO commandstats, INFO
+//     keyspace, SCAN), báo chủ dự án; không tự khôi phục.
 package testredis
 
 import (
@@ -40,8 +57,10 @@ const soDB = 15
 
 // DuongDanKhoa trả đường dẫn khoá file chung của mọi người dùng Redis DB 15:
 // os.TempDir()/flash-sale-golang-redis-db15.lock. os.TempDir() theo TMPDIR
-// (vắng thì /tmp), như os.tmpdir() của Node và tempfile.gettempdir() của
-// Python: mọi tiến trình dùng chung DB 15 phải chạy với cùng TMPDIR.
+// (vắng hay rỗng thì /tmp); scripts/probe/p-auth-offline.mjs (DUONG_KHOA) và
+// scripts/capture-golden.sh (KHOA_DB15) tính đúng luật đó (không os.tmpdir()
+// của Node hay tempfile.gettempdir() của Python: hai hàm đó lùi về TMP, TEMP):
+// mọi tiến trình dùng chung DB 15 phải chạy với cùng TMPDIR.
 func DuongDanKhoa() string {
 	return filepath.Join(os.TempDir(), "flash-sale-golang-redis-db15.lock")
 }

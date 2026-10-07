@@ -320,8 +320,8 @@ func TestLua_Sha1KhopNest(t *testing.T) {
 	}
 }
 
-// Ba bucket lấy từ config (throttler.config.ts:27-38): search có tier auth
-// riêng, suggest và popular chỉ Anon.
+// Bốn bucket lấy từ config (throttler.config.ts:27-41): search có tier auth
+// riêng, suggest, popular và login chỉ Anon (login: TestCauHinhTokenBucket_Login).
 func TestCauHinhTokenBucket_TuConfig(t *testing.T) {
 	c := &config.Config{
 		ThrottlerFailOpen:       true,
@@ -331,8 +331,8 @@ func TestCauHinhTokenBucket_TuConfig(t *testing.T) {
 		ThrottlerPopularRate: 0.5, ThrottlerPopularCap: 30,
 	}
 	got := CauHinhTokenBucket(c)
-	if !got.FailOpen || len(got.Buckets) != 3 {
-		t.Fatalf("FailOpen=%v, %d bucket; muốn true và 3", got.FailOpen, len(got.Buckets))
+	if !got.FailOpen || len(got.Buckets) != 4 {
+		t.Fatalf("FailOpen=%v, %d bucket; muốn true và 4", got.FailOpen, len(got.Buckets))
 	}
 	for name, want := range map[string]HanMuc{"search": {60, 1}, "suggest": {300, 5}, "popular": {30, 0.5}} {
 		if b := got.Buckets[name]; b.Anon != want {
@@ -344,6 +344,48 @@ func TestCauHinhTokenBucket_TuConfig(t *testing.T) {
 	}
 	if got.Buckets["suggest"].Auth != nil || got.Buckets["popular"].Auth != nil {
 		t.Error("suggest/popular không có tier auth riêng")
+	}
+}
+
+// Bucket login (spec SP2 §6.3, §12.1 M2; throttler.config.ts:39-41): chỉ tier
+// anon {THROTTLER_LOGIN_CAP, THROTTLER_LOGIN_RATE}, không Auth — route login
+// là @Public nên không có req.user, key luôn tb:login:<ip>. ARGV của EVALSHA
+// in số như String(number): mặc định "5", "0.083"; min Joi của LOGIN_RATE là
+// 0.001 (nhỏ hơn min 0.01 của search) và soJS vẫn in dạng thập phân như JS.
+// PEXPIRE ceil(5/0.083·2000) = 120482 do Lua chung tính (đo trên Redis thật ở
+// TestRateLimit_SubjectLatin1).
+func TestCauHinhTokenBucket_Login(t *testing.T) {
+	for _, tc := range []struct {
+		cap, rate       float64
+		argCap, argRate string
+	}{
+		{5, 0.083, "5", "0.083"},
+		{1, 0.001, "1", "0.001"},
+		{2.5, 0.0015, "2.5", "0.0015"},
+	} {
+		cfg := CauHinhTokenBucket(&config.Config{ThrottlerLoginCap: tc.cap, ThrottlerLoginRate: tc.rate})
+		b, ok := cfg.Buckets["login"]
+		if !ok || b.Anon != (HanMuc{Capacity: tc.cap, Rate: tc.rate}) || b.Auth != nil {
+			t.Errorf("cap %v rate %v: bucket login = %+v (có: %v), muốn Anon {%v %v}, Auth nil", tc.cap, tc.rate, b, ok, tc.cap, tc.rate)
+			continue
+		}
+		g, rdb := moRedisGia(t, traVe(traMang(1, 4, 0)))
+		tb := NewTokenBucket(rdb, cfg, nil, dongHoDay(1790675283159, 1790675283999))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		req.RemoteAddr = "10.0.0.1:5555"
+		req.Header.Set("X-Forwarded-For", "203.0.113.9")
+		req.Header.Set("Authorization", "Bearer rac")
+		rec, goi := goiTB(tb, "login", req, nil)
+		if rec.Code != http.StatusOK || !goi {
+			t.Fatalf("cap %v: status=%d goi=%v, muốn 200 và gọi handler", tc.cap, rec.Code, goi)
+		}
+		want := []string{"evalsha", ShaLuaTokenBucket, "1", "tb:login:203.0.113.9", tc.argCap, tc.argRate, "1", "1790675283159"}
+		if lenh := g.cacLenh(); len(lenh) != 1 || strings.Join(lenh[0], " ") != strings.Join(want, " ") {
+			t.Errorf("cap %v: lệnh Redis = %q, muốn đúng một %q", tc.cap, lenh, want)
+		}
+		if got := rec.Header()["X-RateLimit-Limit"]; len(got) != 1 || got[0] != tc.argCap {
+			t.Errorf("cap %v: X-RateLimit-Limit = %q, muốn [%q]", tc.cap, got, tc.argCap)
+		}
 	}
 }
 
