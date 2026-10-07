@@ -459,8 +459,10 @@ func (e *moiTruongX) x7(t *testing.T) {
 // X8 (lát 2b, spec §12.5.6): tài khoản đầu tiên của dải user_049971…049980
 // chưa có login_attempts:email. sai@N, sai@G, sai@N, sai@G, sai@N — lượt 5 vẫn
 // 401 Email hoặc mật khẩu… (khoá xét TRƯỚC khi đếm lượt đó) — rồi đúng mật
-// khẩu@G ⇒ 401 Tài khoản bị tạm khóa… (khoá xét sau bcrypt, thắng mật khẩu
-// đúng; không INCR, không audit). Sau mỗi lượt sai: login_attempts:email = số
+// khẩu@G ⇒ 401 Tài khoản bị tạm khóa…: khoá thắng mật khẩu đúng (không DEL,
+// không INCR, không audit). Thứ tự bcrypt rồi mới xét khoá khoá ở
+// TestDangNhap_DummyLuonChay (iam/auth), không ở đây: lượt sống chỉ thấy
+// status, thân và state. Sau mỗi lượt sai: login_attempts:email = số
 // lượt, TTL tính từ lần sai đầu (EXPIRE 900 chỉ khi INCR = 1, INCR sau không
 // gia hạn: các lượt cách nhau ≥ 1,1 s để việc gia hạn lộ ra); key ip của XFF
 // lượt đó = 1, TTL 3600; đúng một dòng audit user.login.failed (user_id NULL,
@@ -1299,7 +1301,12 @@ func (k *kichBanX) kiemVetDungPerms(quyen []string, dung bool) {
 // trước login đó). ben = G: các lệnh G gửi chạm user_sessions:<uid> hay sid,
 // trừ ZADD của phiên mới, đúng chuỗi đuổi của generateTokens — ZCARD, ZRANGE
 // 0 0, ZREM, DEL session refresh_token, SET blocklist "1" EX 900. ben = N: G
-// không gửi lệnh nào như vậy (Nest đuổi).
+// không gửi lệnh nào như vậy — kiểm này luôn rỗng khi login thứ 6 đi tới N
+// (vết chỉ ghi lệnh của G), nên KHÔNG chứng minh Nest đuổi đúng phiên. Kết
+// luận đó lấy từ bước trước ở vongX5: soPhienMat (session, refresh_token
+// vắng; blocklist "1" với TTL ≈ 900 s tính từ login thứ 6; sid không còn
+// trong user_sessions) và ZRANGE của sidTrongZset (đúng 5 phiên của login
+// 2…6, đúng thứ tự).
 func (k *kichBanX) kiemVetDuoi(ben, sid string) {
 	k.t.Helper()
 	key := appredis.Keys.UserSessions(k.uid)
@@ -1684,11 +1691,13 @@ func soNgauNhien(t *testing.T, tran int64) int64 {
 
 // chonTaiKhoanX8: tài khoản đầu tiên của dải user_049971…049980 chưa có
 // login_attempts:email (GET; chỉ đọc trên Redis dev, spec §12.5.6) — key còn
-// thì bỏ, kể cả khi chưa tới ngưỡng khoá. Hết tài khoản ⇒ lỗi kèm giờ tài
-// khoản rảnh sớm nhất (bay + PTTL nhỏ nhất); key không TTL thì không bao giờ
-// tự rảnh (không tự xoá key trên dev).
+// thì bỏ, kể cả khi chưa tới ngưỡng khoá. PTTL −2 (key hết hạn giữa GET và
+// PTTL) ⇒ tài khoản đó rảnh. Hết tài khoản ⇒ lỗi kèm giờ tài khoản rảnh sớm
+// nhất (bay + PTTL nhỏ nhất) và danh sách key không TTL: key không TTL không
+// bao giờ tự rảnh — báo chủ dự án (không tự xoá key trên dev).
 func chonTaiKhoanX8(ctx context.Context, rdb *goredis.Client, bay time.Time) (string, error) {
 	var som time.Time
+	var khongTTL []string
 	for so := soDauX8; so <= soCuoiX8; so++ {
 		email := fmt.Sprintf("user_%06d@flashsale.com", so)
 		key := appredis.Keys.LoginAttemptsEmail(email)
@@ -1699,11 +1708,17 @@ func chonTaiKhoanX8(ctx context.Context, rdb *goredis.Client, bay time.Time) (st
 		if err != nil {
 			return "", fmt.Errorf("GET %s: %w", key, err)
 		}
+		// go-redis trả nguyên −2 (key vắng), −1 (không TTL): time.Duration(-2), (-1).
 		ttl, err := rdb.PTTL(ctx, key).Result()
 		if err != nil {
 			return "", fmt.Errorf("PTTL %s: %w", key, err)
 		}
-		if ttl > 0 && (som.IsZero() || bay.Add(ttl).Before(som)) {
+		switch {
+		case ttl == -2:
+			return email, nil
+		case ttl < 0:
+			khongTTL = append(khongTTL, email)
+		case som.IsZero() || bay.Add(ttl).Before(som):
 			som = bay.Add(ttl)
 		}
 	}
@@ -1711,8 +1726,13 @@ func chonTaiKhoanX8(ctx context.Context, rdb *goredis.Client, bay time.Time) (st
 		return "", fmt.Errorf("cả %d tài khoản user_%06d…%06d đều còn login_attempts:email không TTL — báo chủ dự án (không tự xoá key trên dev)",
 			soCuoiX8-soDauX8+1, soDauX8, soCuoiX8)
 	}
-	return "", fmt.Errorf("cả %d tài khoản user_%06d…%06d đều còn login_attempts:email (khoá 15 phút sau mỗi lượt X8); tài khoản rảnh sớm nhất lúc %s",
-		soCuoiX8-soDauX8+1, soDauX8, soCuoiX8, som.Format(time.RFC3339))
+	baoKhongTTL := ""
+	if len(khongTTL) > 0 {
+		baoKhongTTL = fmt.Sprintf("; %d key login_attempts:email không TTL (%s) không bao giờ tự rảnh — báo chủ dự án "+
+			"(không tự xoá key trên dev)", len(khongTTL), strings.Join(khongTTL, ", "))
+	}
+	return "", fmt.Errorf("cả %d tài khoản user_%06d…%06d đều còn login_attempts:email (khoá 15 phút sau mỗi lượt X8)%s; "+
+		"tài khoản rảnh sớm nhất lúc %s", soCuoiX8-soDauX8+1, soDauX8, soCuoiX8, baoKhongTTL, som.Format(time.RFC3339))
 }
 
 // chonTaiKhoanX8 trên Redis DB 15: chọn tài khoản đầu tiên của dải chưa có
@@ -1767,5 +1787,67 @@ func TestChonTaiKhoanX8_RedisDB15(t *testing.T) {
 	}
 	if _, err := chon(); err == nil || !strings.Contains(err.Error(), "không TTL") {
 		t.Fatalf("hết tài khoản, mọi key không TTL: lỗi %v, muốn nêu không TTL", err)
+	}
+}
+
+// hookXoaSauGet: ngay sau GET key thì xoá key đó MỘT lần (giả key hết hạn
+// giữa GET và PTTL). Gắn SAU testredis.GhiVet: DEL đi thẳng xuống lớp gửi
+// (next của hook trong), vết của test không thấy nó.
+type hookXoaSauGet struct {
+	key string
+	mot sync.Once
+}
+
+func (h *hookXoaSauGet) DialHook(next goredis.DialHook) goredis.DialHook { return next }
+
+func (h *hookXoaSauGet) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
+	return func(ctx context.Context, cmd goredis.Cmder) error {
+		err := next(ctx, cmd)
+		if a := cmd.Args(); strings.EqualFold(cmd.Name(), "get") && len(a) > 1 && a[1] == h.key {
+			h.mot.Do(func() { _ = next(ctx, goredis.NewIntCmd(ctx, "DEL", h.key)) })
+		}
+		return err
+	}
+}
+
+func (h *hookXoaSauGet) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
+	return next
+}
+
+// chonTaiKhoanX8 trên Redis DB 15, hai ca biên: (1) dải cạn lẫn key có TTL và
+// key không TTL ⇒ lỗi nêu giờ rảnh sớm nhất VÀ liệt kê key không TTL (không
+// bao giờ tự rảnh — báo chủ dự án); (2) key hết hạn giữa GET và PTTL (PTTL
+// −2) ⇒ tài khoản đó rảnh, được chọn. Chỉ gửi GET và PTTL.
+func TestChonTaiKhoanX8_KhongTTLVaHetHanGiuaChung_RedisDB15(t *testing.T) {
+	rdb := testredis.DB15(t)
+	ctx := context.Background()
+	bay := time.Date(2026, 10, 7, 9, 0, 0, 0, time.UTC)
+	vet := testredis.GhiVet(rdb)
+	email := func(so int) string { return fmt.Sprintf("user_%06d@flashsale.com", so) }
+	dat := func(so int, ttl time.Duration) {
+		t.Helper()
+		if err := rdb.Set(ctx, "login_attempts:email:"+email(so), "5", ttl).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for so := 49971; so <= 49980; so++ {
+		dat(so, 900*time.Second)
+	}
+	dat(49972, 0)
+	dat(49975, 0)
+	dat(49978, 120*time.Second)
+	_, err := chonTaiKhoanX8(ctx, rdb, bay)
+	if err == nil || !strings.Contains(err.Error(), "2 key login_attempts:email không TTL ("+email(49972)+", "+email(49975)+")") ||
+		!strings.Contains(err.Error(), "báo chủ dự án") || !regexp.MustCompile(`rảnh sớm nhất lúc 2026-10-07T09:0[12]:\d\dZ$`).MatchString(err.Error()) {
+		t.Fatalf("dải cạn lẫn TTL và không TTL: lỗi %v; muốn nêu hai key không TTL và giờ rảnh ≈ 09:02:00Z", err)
+	}
+
+	rdb.AddHook(&hookXoaSauGet{key: "login_attempts:email:" + email(49971)})
+	vet.Xoa()
+	if got, err := chonTaiKhoanX8(ctx, rdb, bay); err != nil || got != email(49971) {
+		t.Fatalf("key của 049971 hết hạn giữa GET và PTTL: (%q, %v), muốn %s (PTTL −2 ⇒ rảnh)", got, err, email(49971))
+	}
+	if v := authdiff.ChuanVet(vet.Lay()); len(v) != 2 || v[0][0] != "GET" || v[1][0] != "PTTL" {
+		t.Errorf("vết %q, muốn đúng GET rồi PTTL của 049971", v)
 	}
 }

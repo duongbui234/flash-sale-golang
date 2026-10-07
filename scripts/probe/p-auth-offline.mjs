@@ -1874,6 +1874,8 @@ async function duaDangKy(port) {
     }
   };
   let res;
+  let loiHang = [];
+  let bcryptDem = null;
   try {
     const gui = (L) => dangKyHTTP(port, EMAIL_DUA_DANGKY, 'Dua', LUONG_DUA_DANGKY[L].xff, LUONG_DUA_DANGKY[L].corr);
     const pA = gui('A');
@@ -1882,17 +1884,21 @@ async function duaDangKy(port) {
     res = { A: await pA, B: await pB };
     await Promise.all([...choAudit]);
   } finally {
+    // Dọn MỌI trạng thái toàn cục của lượt đua cả ở đường lỗi (cổng quá hạn,
+    // request lỗi): móc SQL và HTTP, hàng đợi theo luồng, bộ đếm bcrypt, bảng
+    // luồng theo correlation id — không để lượt sau (hay finally của main)
+    // thấy móc của lượt này.
     mocSQL = null;
     vetHTTP = null;
+    loiHang = Object.entries(hangLuong ?? {}).flatMap(([L, h]) => [
+      ...h.loi.map((l) => `${L}: ${l}`),
+      ...(h.uuid.length || h.hex32.length ? [`${L}: hàng đợi còn thừa`] : []),
+    ]);
+    bcryptDem = demBam;
+    hangLuong = null;
+    demBam = null;
+    luongTheoCorr.clear();
   }
-  const loiHang = Object.entries(hangLuong).flatMap(([L, h]) => [
-    ...h.loi.map((l) => `${L}: ${l}`),
-    ...(h.uuid.length || h.hex32.length ? [`${L}: hàng đợi còn thừa`] : []),
-  ]);
-  const bcryptDem = demBam;
-  hangLuong = null;
-  demBam = null;
-  luongTheoCorr.clear();
   if (loiLich.length || loiHang.length) throw new Error(`--dua-dangky: ${[...loiLich, ...loiHang].join('; ')}`);
 
   const corrs = Object.values(LUONG_DUA_DANGKY).map((l) => l.corr);
