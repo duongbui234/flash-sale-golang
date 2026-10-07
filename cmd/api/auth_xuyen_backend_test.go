@@ -61,6 +61,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -896,21 +897,31 @@ func (k *kichBanX) get(ben, access string) phanHoiX {
 func (k *kichBanX) kiemGet(p phanHoiX, nhan string) {
 	k.t.Helper()
 	if p.status != http.StatusOK || !bytes.HasPrefix(p.than, []byte(`{"success":true,`)) {
-		k.t.Errorf("%s: %d %s, muốn 200 success", nhan, p.status, p.than)
+		k.t.Errorf("%s: %d %s, muốn 200 success", nhan, p.status, moTaThanX(p.status, p.than))
 	}
 }
 
 // kiemLoi: status, envelope lỗi đúng byte, không Set-Cookie.
 func (k *kichBanX) kiemLoi(p phanHoiX, status int, msg, nhan string) {
 	k.t.Helper()
-	m, _ := json.Marshal(msg)
-	muon := `{"success":false,"data":null,"msg":` + string(m) + `}`
-	if p.status != status || string(p.than) != muon {
-		k.t.Errorf("%s (%s): %d %s, muốn %d %s", nhan, p.nhanBuoc, p.status, p.than, status, muon)
+	if s := lechLoiX(p, status, msg, nhan); s != "" {
+		k.t.Error(s)
 	}
 	if sc := p.setCookie(); len(sc) > 0 {
 		k.t.Errorf("%s: response lỗi có %d dòng Set-Cookie", nhan, len(sc))
 	}
+}
+
+// lechLoiX: "" khi p đúng status và đúng byte envelope lỗi msg; còn lại thông
+// báo lệch của kiemLoi — thân qua moTaThanX (lượt hồi quy ra 201 thì không in
+// token dev).
+func lechLoiX(p phanHoiX, status int, msg, nhan string) string {
+	m, _ := json.Marshal(msg)
+	muon := `{"success":false,"data":null,"msg":` + string(m) + `}`
+	if p.status == status && string(p.than) == muon {
+		return ""
+	}
+	return fmt.Sprintf("%s (%s): %d %s, muốn %d %s", nhan, p.nhanBuoc, p.status, moTaThanX(p.status, p.than), status, muon)
 }
 
 // dangNhap: login@ben đúng mật khẩu với XFF MỚI (capXFF ngay trước khi gửi,
@@ -931,7 +942,8 @@ func (k *kichBanX) dangNhapCungXFF(ben string) (*phienX, phanHoiX) {
 	p := k.goiLogin(ben, k.e.matKhau)
 	if p.status != http.StatusCreated {
 		k.e.loginHong = true
-		k.t.Fatalf("login@%s %s: %d %s — dừng (không thử lại: 5 lần sai khoá email 15 phút)", ben, k.email, p.status, p.than)
+		k.t.Fatalf("login@%s %s: %d %s — dừng (không thử lại: 5 lần sai khoá email 15 phút)", ben, k.email, p.status,
+			moTaThanX(p.status, p.than))
 	}
 	m := k.kiemPhat(p, msgDangNhapX, "")
 	ph := &phienX{sid: m.sid, refreshDau: m.refresh}
@@ -952,7 +964,7 @@ func (k *kichBanX) dangNhapCungXFF(ben string) (*phienX, phanHoiX) {
 func (k *kichBanX) kiemPhat(p phanHoiX, msg, sid string) tokenPhat {
 	k.t.Helper()
 	if p.status != http.StatusCreated {
-		k.t.Fatalf("%s: %d %s, muốn 201", p.nhanBuoc, p.status, p.than)
+		k.t.Fatalf("%s: %d %s, muốn 201", p.nhanBuoc, p.status, moTaThanX(p.status, p.than))
 	}
 	var env struct {
 		Data struct {
@@ -1116,7 +1128,7 @@ func (k *kichBanX) kiemDangXuat(p phanHoiX, ph *phienX) {
 	k.phatCuoi = p.den
 	muon := `{"success":true,"msg":"` + msgDangXuatX + `"}`
 	if p.status != http.StatusCreated || string(p.than) != muon {
-		k.t.Fatalf("%s: %d %s, muốn 201 %s", p.nhanBuoc, p.status, p.than, muon)
+		k.t.Fatalf("%s: %d %s, muốn 201 %s", p.nhanBuoc, p.status, moTaThanX(p.status, p.than), muon)
 	}
 	k.daSo.setCookie++
 	if lech := authdiff.SoSetCookie(authdiff.ChuanSetCookie(setCookieXoaNest), authdiff.ChuanSetCookie(p.setCookie()), false, time.Time{}); len(lech) > 0 {
@@ -1555,6 +1567,99 @@ func (g *ghiLogX) canhBao() []string {
 func ngan(s string) string {
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:6])
+}
+
+// moTaThanX: thân response để in trong thông báo lệch của ma trận X (output
+// dán vào PR). Thân 2xx (login, refresh 201 mang access token dev; GET 200 mang
+// dữ liệu user) hay thân có accessToken, refreshToken, eyJ ⇒ chỉ độ dài và tên
+// key cấp 1, 2 của JSON (sắp theo chữ), không giá trị, không mảnh token; còn lại
+// (envelope lỗi) in nguyên văn.
+func moTaThanX(status int, than []byte) string {
+	nhay := bytes.Contains(than, []byte("accessToken")) || bytes.Contains(than, []byte("refreshToken")) ||
+		bytes.Contains(than, []byte("eyJ"))
+	if !nhay && (status < 200 || status > 299) {
+		return string(than)
+	}
+	var goc any
+	if err := json.Unmarshal(than, &goc); err != nil {
+		return fmt.Sprintf("<thân %d byte, không phải JSON>", len(than))
+	}
+	return fmt.Sprintf("<thân %d byte, JSON %s>", len(than), dangKeyX(goc, 2))
+}
+
+// dangKeyX: tên key tới tang cấp của v (object: "k1, k2{c1, c2}"; mảng: "mảng
+// <n>"; giá trị vô hướng: "giá trị"), không giá trị nào.
+func dangKeyX(v any, tang int) string {
+	switch x := v.(type) {
+	case map[string]any:
+		keys := slices.Sorted(maps.Keys(x))
+		ds := make([]string, 0, len(keys))
+		for _, k := range keys {
+			if con, la := x[k].(map[string]any); la && tang > 1 {
+				k += "{" + dangKeyX(con, tang-1) + "}"
+			}
+			ds = append(ds, k)
+		}
+		return strings.Join(ds, ", ")
+	case []any:
+		return fmt.Sprintf("mảng %d", len(x))
+	}
+	return "giá trị"
+}
+
+// Thông báo lệch của ma trận X dán vào PR: thân 2xx (login, refresh 201 mang
+// access token dev; GET 200 mang dữ liệu user) hay thân có accessToken,
+// refreshToken, eyJ ⇒ chỉ độ dài và tên key cấp 1, 2 — không giá trị, không
+// mảnh token. Envelope lỗi không token thì in nguyên văn (để chẩn đoán).
+func TestMoTaThanX_KhongInGiaTri(t *testing.T) {
+	t.Run("lechLoiX (kiemLoi): Go hồi quy 201 thay 401 — chỉ status, độ dài, key", func(t *testing.T) {
+		jwt := "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJ" + "zdWIiOiJ1In0x.c2lnbmF0dXJlMDEy"
+		p := phanHoiX{nhanBuoc: "login@G", status: 201,
+			than: []byte(`{"success":true,"data":{"accessToken":"` + jwt + `","permissions":[]},"msg":"ok"}`)}
+		got := lechLoiX(p, http.StatusUnauthorized, msgSaiMatKhauX, "sai@G lượt 6")
+		if got == "" || !strings.Contains(got, "201") || !strings.Contains(got, "data{accessToken, permissions}") || strings.Contains(got, "eyJ") {
+			t.Errorf("lechLoiX = %q, muốn báo 201 kèm tên key, không token", got)
+		}
+		p.status, p.than = 401, []byte(`{"success":false,"data":null,"msg":"`+msgSaiMatKhauX+`"}`)
+		if got := lechLoiX(p, http.StatusUnauthorized, msgSaiMatKhauX, "sai@G"); got != "" {
+			t.Errorf("lechLoiX trên response đúng = %q, muốn rỗng", got)
+		}
+	})
+	jwt := "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJ" + "zdWIiOiJ1In0x.c2lnbmF0dXJlMDEy"
+	for _, tc := range []struct {
+		ten    string
+		status int
+		than   string
+		co     []string // phải có
+		khong  []string // không được có
+	}{
+		{"201 login mang access token", 201, `{"success":true,"data":{"accessToken":"` + jwt + `","permissions":["a:b"]},"msg":"Đăng nhập thành công"}`,
+			[]string{"byte", "success", "data{accessToken, permissions}", "msg"}, []string{jwt, "eyJ", "a:b", "Đăng nhập thành công", "true"}},
+		{"200 GET dữ liệu user", 200, `{"success":true,"data":{"email":"user_049981@flashsale.com"}}`,
+			[]string{"data{email}"}, []string{"user_049981", "flashsale"}},
+		{"401 thân có refreshToken", 401, `{"success":false,"data":{"refreshToken":"bi-mat-r"},"msg":"x"}`,
+			[]string{"data{refreshToken}"}, []string{"bi-mat-r"}},
+		{"400 thân có eyJ", 400, `{"success":false,"data":null,"msg":"` + jwt + `"}`,
+			[]string{"msg"}, []string{"eyJ"}},
+		{"201 không phải JSON", 201, "abc " + jwt, []string{"không phải JSON"}, []string{"eyJ", "abc"}},
+		{"201 mảng", 201, `["` + jwt + `"]`, []string{"mảng 1"}, []string{"eyJ"}},
+		{"401 envelope lỗi: in nguyên văn", 401, `{"success":false,"data":null,"msg":"Phiên đăng nhập đã bị thu hồi"}`,
+			[]string{`"msg":"Phiên đăng nhập đã bị thu hồi"`}, nil},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			got := moTaThanX(tc.status, []byte(tc.than))
+			for _, c := range tc.co {
+				if !strings.Contains(got, c) {
+					t.Errorf("moTaThanX = %q, thiếu %q", got, c)
+				}
+			}
+			for _, k := range tc.khong {
+				if strings.Contains(got, k) {
+					t.Errorf("moTaThanX in %q — giá trị/mảnh token không được lọt", k)
+				}
+			}
+		})
+	}
 }
 
 func ngauNhien(t *testing.T, n int) []byte {
