@@ -333,7 +333,8 @@ func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
 		"TIEN_TO_AUTH_OFF = '" + TienToAuthOffline + "'",
 		"TIEN_TO_AUTH_OFF_PROD = '" + TienToAuthOfflineProd + "'",
 		"MAU_XFF_AUTH_OFF = re.compile(r'" + mauXFFAuthOff.String() + "')",
-		"PATH_AUTH_OFF = ('" + PathAuthRefresh + "', '" + PathAuthLogout + "')",
+		"PATH_AUTH_OFF = ('" + PathAuthRefresh + "', '" + PathAuthLogout + "', '" + PathAuthLogin + "', '" + PathAuthRegister + "')",
+		"HAU_TO_KHONG_XFF = '" + HauToKhongXFF + "'",
 	} {
 		if !slices.Contains(dong, muon) {
 			t.Errorf("scripts/capture-golden.sh không có dòng %q — hằng hai bên đã lệch", muon)

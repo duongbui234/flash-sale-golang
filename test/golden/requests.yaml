@@ -75,12 +75,16 @@
 #            authn-blocklist (scripts/probe/p-authn-blocklist.mjs): chỉ GET
 #            /api/v1/products/{idOrSlug} kèm auth golden-blocklist hoặc
 #            golden-phien-rong, không kèm trường nào khác.
-#            auth-offline (scripts/probe/p-auth-offline.mjs, SP2 lát 2a, spec
-#            SP2 §10.2(b)): id auth-off-*, POST /api/v1/auth/refresh hay
-#            /auth/logout trên app Nest offline (database test, Redis DB 15);
-#            headers có X-Correlation-ID và X-Forwarded-For 10.121.0.<n>; golden
-#            ghi thêm redisTruoc, redisSau, dbTruoc, vetRedis, audit, setCookie,
-#            thanSha256. Bốn trường chỉ đi cùng probe này
+#            auth-offline (scripts/probe/p-auth-offline.mjs, SP2 lát 2a, 2b,
+#            spec SP2 §10.2(b), §12.5.3): id auth-off-*, POST /api/v1/auth/
+#            refresh, /auth/logout, /auth/login hay /auth/register trên app
+#            Nest offline (database test, Redis DB 15); headers có
+#            X-Correlation-ID và X-Forwarded-For 10.121.0.<n> (id hậu tố
+#            -khong-xff: không X-Forwarded-For); `body` văn bản được mang dấu
+#            thay «matkhau» (mật khẩu của lượt) và «matkhau-dai» (mật khẩu lượt
+#            đệm "x" tới 100 ký tự) — chỗ khác thì không; golden ghi thêm
+#            redisTruoc, redisSau, dbTruoc, vetRedis, audit, setCookie,
+#            thanSha256, bcryptRounds, dbSau. Bốn trường chỉ đi cùng probe này
 #            (test/golden/authoffline.go):
 #     dongHo:  ms của đồng hồ ảo lúc gửi request đích (bắt buộc).
 #     hangDoi: {uuid: [...], hex32: [...]} — crypto.randomUUID (sid) và
@@ -88,7 +92,10 @@
 #     truoc:   bước dựng chạy trước request đích, mỗi bước đúng một trường:
 #              login {email, hangDoi, dongHo}, refresh {dongHo, lap},
 #              logout {dongHo, lap, khongCSRF}, redisSet {key, value, ex},
-#              redisDel {key}, xoaUser {id}, tienDongHo <ms>.
+#              redisDel {key}, xoaUser {id}, tienDongHo <ms>; lát 2b:
+#              redisLenh [lệnh, đối số…], suaUser {id, status, deleted,
+#              password}, idUserMoi <uuid>, commitLoi true, loginSai {email,
+#              lap} (mật khẩu SaiMatKhau1, mỗi lần phải 401).
 #     token:   thay cookie refreshToken (noi: cookie) hay Bearer (noi: bearer)
 #              thật: {noi, loai, sub, role, sid, tokenType, ky, alg, iat, exp};
 #              chuỗi rỗng/vắng ⇒ claim vắng; ký lại bằng secret CI theo ky

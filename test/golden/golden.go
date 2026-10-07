@@ -220,7 +220,9 @@ var mauXFFAuth = regexp.MustCompile(`^10\.120\.5\.([1-9][0-9]?|1[0-9]{2}|2[0-4][
 //   - dải 10.120.5.0/24 chỉ dành cho golden sống auth;
 //   - golden offline auth (probe auth-offline) khai đúng một header
 //     X-Forwarded-For dạng mauXFFAuthOff (10.121.0.<n>), và dải 10.121.0.0/24 chỉ
-//     dành cho chúng (hợp đồng 2a §0 "XFF");
+//     dành cho chúng (hợp đồng 2a §0 "XFF"); riêng id hậu tố HauToKhongXFF
+//     (KhongXFF) KHÔNG khai X-Forwarded-For nào (ca ID-005, hợp đồng 2b §2
+//     Task 10);
 //   - không hai mục nào khai cùng một giá trị X-Forwarded-For (mục tb-het của
 //     search cũng cần bucket riêng).
 func kiemXFF(reqs []Request) error {
@@ -235,7 +237,10 @@ func kiemXFF(reqs []Request) error {
 		if r.LaGoldenAuthSong() && (len(xff) != 1 || !mauXFFAuth.MatchString(xff[0])) {
 			return fmt.Errorf("mục %q: golden sống auth cần đúng một header X-Forwarded-For dạng 10.120.5.<n> (n 1–254), có %q", r.ID, xff)
 		}
-		if r.LaGoldenAuthOffline() && (len(xff) != 1 || !mauXFFAuthOff.MatchString(xff[0])) {
+		if r.KhongXFF() && len(xff) != 0 {
+			return fmt.Errorf("mục %q: golden offline auth hậu tố %q không được khai X-Forwarded-For, có %q", r.ID, HauToKhongXFF, xff)
+		}
+		if r.LaGoldenAuthOffline() && !r.KhongXFF() && (len(xff) != 1 || !mauXFFAuthOff.MatchString(xff[0])) {
 			return fmt.Errorf("mục %q: golden offline auth cần đúng một header X-Forwarded-For dạng 10.121.0.<n> (n 1–254), có %q", r.ID, xff)
 		}
 		for _, v := range xff {
@@ -325,13 +330,21 @@ type Record struct {
 	//   SetCookie: dòng Set-Cookie đã chuẩn hoá (ChuanSetCookie);
 	//   ThanSha256: sha256 thân response thô của Nest (token trùng byte nên thân
 	//               Go phải trùng từng byte).
-	RedisTruoc []authdiff.KhoaRedis   `json:"redisTruoc"`
-	RedisSau   []authdiff.KhoaRedis   `json:"redisSau"`
-	DbTruoc    []string               `json:"dbTruoc"`
-	VetRedis   [][]string             `json:"vetRedis"`
-	Audit      []authdiff.DongAudit   `json:"audit"`
-	SetCookie  []authdiff.CookieChuan `json:"setCookie"`
-	ThanSha256 string                 `json:"thanSha256"`
+	// Lát 2b (hợp đồng 2b §2 Task 10):
+	//   BcryptRounds: BCRYPT_ROUNDS của app lúc chụp (PROBE_BCRYPT_ROUNDS);
+	//                 replay đặt cfg.BcryptRounds và cost băm mật khẩu seed theo
+	//                 nó; bắt buộc > 0 ở golden login/register;
+	//   DbSau: dòng iam.users của email trong thân sau request đích, password ở
+	//          dạng MatKhauChuan (authdiff.DocUser).
+	RedisTruoc   []authdiff.KhoaRedis   `json:"redisTruoc"`
+	RedisSau     []authdiff.KhoaRedis   `json:"redisSau"`
+	DbTruoc      []string               `json:"dbTruoc"`
+	VetRedis     [][]string             `json:"vetRedis"`
+	Audit        []authdiff.DongAudit   `json:"audit"`
+	SetCookie    []authdiff.CookieChuan `json:"setCookie"`
+	ThanSha256   string                 `json:"thanSha256"`
+	BcryptRounds int                    `json:"bcryptRounds"`
+	DbSau        []authdiff.DongUser    `json:"dbSau"`
 }
 
 // Msg trả về trường `msg` của envelope. Lỗi nếu body không phải envelope —
