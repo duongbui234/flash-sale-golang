@@ -1,0 +1,172 @@
+{
+  "audit": [],
+  "bcryptRounds": 10,
+  "body": {
+    "data": null,
+    "msg": "Internal server error",
+    "success": false
+  },
+  "bodyRaw": null,
+  "dbSau": [
+    {
+      "createdAt": "2026-10-05T00:00:00.000Z",
+      "deleted": 0,
+      "email": "user_049956@flashsale.com",
+      "id": "5b2c0000-0000-7000-8000-000000049956",
+      "matKhau": {
+        "cost": 10,
+        "khop72Dau": false,
+        "khopMatKhauThu": false,
+        "phienBan": "2b"
+      },
+      "name": "sp2 authdiff 049956",
+      "role": "USER",
+      "status": 1,
+      "updatedAt": "2026-10-05T00:00:00.000Z"
+    }
+  ],
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "5",
+    "x-ratelimit-remaining": "4",
+    "x-ratelimit-reset": "1791260017",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": "abc",
+      "key": "login_attempts:email:user_049956@flashsale.com",
+      "kieu": "string",
+      "ttlMs": 899887
+    },
+    {
+      "giaTri": [
+        [
+          "1791260016250-q4kfhy",
+          1791260016250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.43:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60902
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791260016250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.43",
+      "kieu": "hash",
+      "ttlMs": 120384
+    }
+  ],
+  "redisTruoc": [
+    {
+      "giaTri": "abc",
+      "key": "login_attempts:email:user_049956@flashsale.com",
+      "kieu": "string",
+      "ttlMs": 899998
+    }
+  ],
+  "request": {
+    "body": "{\"email\":\"user_049956@flashsale.com\",\"password\":\"SaiMatKhau1\"}",
+    "dongHo": 1791260016250,
+    "headers": {
+      "X-Correlation-ID": "golden-off-43-login-dem-la",
+      "X-Forwarded-For": "10.121.0.43"
+    },
+    "id": "auth-off-login-dem-la",
+    "method": "POST",
+    "note": "Bộ đếm email = \"abc\" (không khoá: parseInt NaN), sai mật khẩu ⇒ INCR lỗi Redis ⇒ 500, không audit.\n",
+    "path": "/api/v1/auth/login",
+    "probe": "auth-offline",
+    "truoc": [
+      {
+        "redisLenh": [
+          "SET",
+          "login_attempts:email:user_049956@flashsale.com",
+          "abc",
+          "EX",
+          "900"
+        ]
+      }
+    ]
+  },
+  "setCookie": [],
+  "status": 500,
+  "thanSha256": "7758d31cba929f04637dd771046fca44e0e2c32ad1d3e6c883da6bc1b2922486",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.43:/api/v1/auth/login",
+      "0",
+      "1791259956250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.43:/api/v1/auth/login"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.43:/api/v1/auth/login",
+      "1791260016250",
+      "1791260016250-q4kfhy"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.43:/api/v1/auth/login",
+      "61"
+    ],
+    [
+      "EVALSHA",
+      "aaf85aa75566f0f94d53665f884e56bb96504181",
+      "1",
+      "tb:login:10.121.0.43",
+      "5",
+      "0.083",
+      "1",
+      "1791260016250"
+    ],
+    [
+      "GET",
+      "login_attempts:email:user_049956@flashsale.com"
+    ],
+    [
+      "GET",
+      "login_attempts:ip:10.121.0.43"
+    ],
+    [
+      "INCR",
+      "login_attempts:email:user_049956@flashsale.com"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

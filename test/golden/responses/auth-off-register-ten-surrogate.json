@@ -1,0 +1,321 @@
+{
+  "audit": [
+    {
+      "action": "user.registered",
+      "correlationId": "golden-off-56-register-ten-surrogate",
+      "createdAt": "2026-10-06T04:13:49.250Z",
+      "entityId": "5b2c0000-0000-7000-8000-00002b000056",
+      "entityType": "User",
+      "ipAddress": "10.121.0.56",
+      "newValue": {
+        "email": "sp***@flashsale.test"
+      },
+      "userAgent": "unknown",
+      "userId": "5b2c0000-0000-7000-8000-00002b000056"
+    }
+  ],
+  "bcryptRounds": 10,
+  "body": {
+    "data": {
+      "accessToken": {
+        "$jwt": {
+          "header": {
+            "alg": "HS256",
+            "typ": "JWT"
+          },
+          "payload": {
+            "exp": 1791260929,
+            "iat": 1791260029,
+            "role": "USER",
+            "sid": "5b2c51d0-0000-4000-8000-00002b005600",
+            "sub": "5b2c0000-0000-7000-8000-00002b000056",
+            "tokenType": "access"
+          },
+          "sha256": "7b6cb8e8d25893be91a0118ec998116e18baf38ed98292adef0476891474c187"
+        }
+      },
+      "permissions": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ]
+    },
+    "msg": "Đăng ký thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "dbSau": [
+    {
+      "createdAt": "2026-10-06T04:13:49.250Z",
+      "deleted": 0,
+      "email": "sp2-dk-ten-surrogate@flashsale.test",
+      "id": "5b2c0000-0000-7000-8000-00002b000056",
+      "matKhau": {
+        "cost": 10,
+        "khop72Dau": true,
+        "khopMatKhauThu": true,
+        "phienBan": "2b"
+      },
+      "name": "T�n",
+      "role": "USER",
+      "status": 1,
+      "updatedAt": "2026-10-06T04:13:49.250Z"
+    }
+  ],
+  "dbTruoc": [
+    "idUserMoi 5b2c0000-0000-7000-8000-00002b000056"
+  ],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599994
+    },
+    {
+      "giaTri": [
+        [
+          "1791260029250-hekb9p",
+          1791260029250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.56:/api/v1/auth/register",
+      "kieu": "zset",
+      "ttlMs": 60879
+    },
+    {
+      "giaTri": "b185641cb9d1fb118d65b5f2ca549f15b9784ccfdef665b9f7a16d0754755fa7",
+      "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b005600",
+      "kieu": "string",
+      "ttlMs": 604799980
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-00002b000056\",\"role\":\"USER\",\"createdAt\":1791260029250,\"lastAuthAt\":1791260029250,\"lastSeenAt\":1791260029250}",
+      "key": "session:5b2c51d0-0000-4000-8000-00002b005600",
+      "kieu": "string",
+      "ttlMs": 604799977
+    },
+    {
+      "giaTri": [
+        [
+          "5b2c51d0-0000-4000-8000-00002b005600",
+          1791260029250
+        ]
+      ],
+      "key": "user_sessions:5b2c0000-0000-7000-8000-00002b000056",
+      "kieu": "zset",
+      "ttlMs": -1
+    }
+  ],
+  "redisTruoc": [],
+  "request": {
+    "bodyB64": "eyJlbWFpbCI6InNwMi1kay10ZW4tc3Vycm9nYXRlQGZsYXNoc2FsZS50ZXN0IiwicGFzc3dvcmQiOiJGYWtlcGFzczQ1NiEiLCJuYW1lIjoiVFx1ZDgwMG4ifQ==",
+    "dongHo": 1791260029250,
+    "hangDoi": {
+      "hex32": [
+        "b056b056b056b056b056b056b056b056b056b056b056b056b056b056b056b056"
+      ],
+      "uuid": [
+        "5b2c51d0-0000-4000-8000-00002b005600"
+      ]
+    },
+    "headers": {
+      "X-Correlation-ID": "golden-off-56-register-ten-surrogate",
+      "X-Forwarded-For": "10.121.0.56"
+    },
+    "id": "auth-off-register-ten-surrogate",
+    "method": "POST",
+    "note": "name có surrogate lẻ (escape D800) qua DTO ⇒ 201; DB nhận U+FFFD như pg của Nest (spec SP2 §14).\n",
+    "path": "/api/v1/auth/register",
+    "probe": "auth-offline",
+    "truoc": [
+      {
+        "idUserMoi": "5b2c0000-0000-7000-8000-00002b000056"
+      }
+    ]
+  },
+  "setCookie": [
+    {
+      "giaTri": "jwt:refresh:b185641cb9d1fb118d65b5f2ca549f15b9784ccfdef665b9f7a16d0754755fa7",
+      "ten": "refreshToken",
+      "thuocTinh": [
+        "Max-Age=604800",
+        "Path=/api/v1/auth/refresh",
+        "Expires=Tue, 13 Oct 2026 04:13:49 GMT",
+        "HttpOnly",
+        "SameSite=Lax"
+      ]
+    },
+    {
+      "giaTri": "hex64:3df1eaf49c16a56386def5a9c82c0c8e067937adddba36bf995ed43ba94abb72",
+      "ten": "XSRF-TOKEN",
+      "thuocTinh": [
+        "Max-Age=604800",
+        "Path=/",
+        "Expires=Tue, 13 Oct 2026 04:13:49 GMT",
+        "SameSite=Strict"
+      ]
+    }
+  ],
+  "status": 201,
+  "thanSha256": "9d4f4ab28aa9bbdd618624fb602f7e903f07412b91ad016fefc77e2eda02756d",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.56:/api/v1/auth/register",
+      "0",
+      "1791259969250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.56:/api/v1/auth/register"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.56:/api/v1/auth/register",
+      "1791260029250",
+      "1791260029250-hekb9p"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.56:/api/v1/auth/register",
+      "61"
+    ],
+    [
+      "SET",
+      "session:5b2c51d0-0000-4000-8000-00002b005600",
+      "{\"userId\":\"5b2c0000-0000-7000-8000-00002b000056\",\"role\":\"USER\",\"createdAt\":1791260029250,\"lastAuthAt\":1791260029250,\"lastSeenAt\":1791260029250}",
+      "EX",
+      "604800"
+    ],
+    [
+      "ZADD",
+      "user_sessions:5b2c0000-0000-7000-8000-00002b000056",
+      "1791260029250",
+      "5b2c51d0-0000-4000-8000-00002b005600"
+    ],
+    [
+      "SET",
+      "refresh_token:5b2c51d0-0000-4000-8000-00002b005600",
+      "b185641cb9d1fb118d65b5f2ca549f15b9784ccfdef665b9f7a16d0754755fa7",
+      "EX",
+      "604800"
+    ],
+    [
+      "ZCARD",
+      "user_sessions:5b2c0000-0000-7000-8000-00002b000056"
+    ],
+    [
+      "SMEMBERS",
+      "perms:USER"
+    ],
+    [
+      "DEL",
+      "perms:USER"
+    ],
+    [
+      "SADD",
+      "perms:USER",
+      "product:read",
+      "cart:read",
+      "cart:create",
+      "cart:update",
+      "cart:delete",
+      "order:read",
+      "order:create",
+      "payment:read",
+      "payment:create",
+      "flash-sale:join",
+      "flash-sale:purchase",
+      "notification:read",
+      "notification:update",
+      "notification_preference:manage",
+      "review:create",
+      "review:read:own",
+      "review:update:own",
+      "review:delete:own",
+      "review:vote",
+      "review:report",
+      "voucher:read",
+      "voucher:claim"
+    ],
+    [
+      "EXPIRE",
+      "perms:USER",
+      "3600"
+    ],
+    [
+      "SMEMBERS",
+      "perms:USER"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "set-cookie",
+    "x-correlation-id"
+  ]
+}

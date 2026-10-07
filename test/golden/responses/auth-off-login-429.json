@@ -1,0 +1,221 @@
+{
+  "audit": [],
+  "bcryptRounds": 10,
+  "body": {
+    "data": null,
+    "msg": "Quá nhiều request. Vui lòng thử lại sau 60 giây.",
+    "success": false
+  },
+  "bodyRaw": null,
+  "dbSau": [
+    {
+      "createdAt": "2026-10-05T00:00:00.000Z",
+      "deleted": 0,
+      "email": "user_049957@flashsale.com",
+      "id": "5b2c0000-0000-7000-8000-000000049957",
+      "matKhau": {
+        "cost": 10,
+        "khop72Dau": true,
+        "khopMatKhauThu": true,
+        "phienBan": "2b"
+      },
+      "name": "sp2 authdiff 049957",
+      "role": "USER",
+      "status": 1,
+      "updatedAt": "2026-10-05T00:00:00.000Z"
+    }
+  ],
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": "5",
+      "key": "login_attempts:email:user_049957@flashsale.com",
+      "kieu": "string",
+      "ttlMs": 899784
+    },
+    {
+      "giaTri": "5",
+      "key": "login_attempts:ip:10.121.0.44",
+      "kieu": "string",
+      "ttlMs": 3599785
+    },
+    {
+      "giaTri": [
+        [
+          "1791260016250-7ebq8w",
+          1791260016250
+        ],
+        [
+          "1791260016250-8cokj7",
+          1791260016250
+        ],
+        [
+          "1791260016250-d7uio0",
+          1791260016250
+        ],
+        [
+          "1791260016250-nnddfo",
+          1791260016250
+        ],
+        [
+          "1791260016250-xip3hs",
+          1791260016250
+        ],
+        [
+          "1791260017250-45nngi",
+          1791260017250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.44:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60997
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "0"
+        ],
+        [
+          "updated",
+          "1791260016250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.44",
+      "kieu": "hash",
+      "ttlMs": 120425
+    }
+  ],
+  "redisTruoc": [
+    {
+      "giaTri": "5",
+      "key": "login_attempts:email:user_049957@flashsale.com",
+      "kieu": "string",
+      "ttlMs": 899790
+    },
+    {
+      "giaTri": "5",
+      "key": "login_attempts:ip:10.121.0.44",
+      "kieu": "string",
+      "ttlMs": 3599791
+    },
+    {
+      "giaTri": [
+        [
+          "1791260016250-7ebq8w",
+          1791260016250
+        ],
+        [
+          "1791260016250-8cokj7",
+          1791260016250
+        ],
+        [
+          "1791260016250-d7uio0",
+          1791260016250
+        ],
+        [
+          "1791260016250-nnddfo",
+          1791260016250
+        ],
+        [
+          "1791260016250-xip3hs",
+          1791260016250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.44:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60949
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "0"
+        ],
+        [
+          "updated",
+          "1791260016250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.44",
+      "kieu": "hash",
+      "ttlMs": 120432
+    }
+  ],
+  "request": {
+    "body": "{\"email\":\"user_049957@flashsale.com\",\"password\":\"«matkhau»\"}",
+    "dongHo": 1791260017250,
+    "headers": {
+      "X-Correlation-ID": "golden-off-44-login-429",
+      "X-Forwarded-For": "10.121.0.44"
+    },
+    "id": "auth-off-login-429",
+    "method": "POST",
+    "note": "Năm login (sai) trong 60 s cùng IP, lượt sáu ⇒ 429 RateLimit \"Quá nhiều request…\": vẫn ZADD, KHÔNG EVALSHA, không X-RateLimit-*.\n",
+    "path": "/api/v1/auth/login",
+    "probe": "auth-offline",
+    "truoc": [
+      {
+        "tienDongHo": 1791260016250
+      },
+      {
+        "loginSai": {
+          "email": "user_049957@flashsale.com",
+          "lap": 5
+        }
+      }
+    ]
+  },
+  "setCookie": [],
+  "status": 429,
+  "thanSha256": "abb909b0a57e6c52dfdf0e09f22e681ac88318f0db29892e454317916196ef74",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.44:/api/v1/auth/login",
+      "0",
+      "1791259957250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.44:/api/v1/auth/login"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.44:/api/v1/auth/login",
+      "1791260017250",
+      "1791260017250-45nngi"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.44:/api/v1/auth/login",
+      "61"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

@@ -5521,3 +5521,670 @@
   note: >
     Như auth-off-logout-ok ở production: xoá refreshToken có Secure; xoá XSRF-TOKEN không
     Secure, không SameSite (csrf.service.ts:24-26).
+
+# ── SP2 lát 2b: golden OFFLINE của POST /api/v1/auth/login, /auth/register ──
+# (spec SP2 §12.5.3 bảng "Golden offline"; hợp đồng 2b §2 Task 10). Chụp từ app
+# Nest offline scripts/probe/p-auth-offline.mjs như golden offline 2a — KHÔNG từ
+# Nest sống — bằng bốn lượt (KHÔNG CHI_MUC=auth-off- hay auth-off-prod-: chụp
+# lại golden 2a):
+#   CHI_MUC=auth-off-login- ./scripts/capture-golden.sh
+#   CHI_MUC=auth-off-register- ./scripts/capture-golden.sh
+#   CHI_MUC=auth-off-prod-login- ./scripts/capture-golden.sh
+#   CHI_MUC=auth-off-prod-register- ./scripts/capture-golden.sh
+#   - Mốc T1 = 1791260000250 (2026-10-06T04:13:20.250Z), mục thứ n (XFF
+#     10.121.0.<n>, n từ 27) ở T1 + (n − 27) s; sid 5b2c51d0-0000-4000-8000-00002b00<n><k>
+#     (k = 00 request đích, 01… bước login), id user mới của idUserMoi
+#     5b2c0000-0000-7000-8000-00002b0000<n>.
+#   - «matkhau» / «matkhau-dai» trong body: app offline và replay thay bằng mật
+#     khẩu của lượt (không mật khẩu thật nào trong golden); thân có escape (surrogate
+#     lẻ, NUL) khai bằng bodyB64 với mật khẩu giả công khai.
+#   - Thân lồng T − 1 tầng (T = 1272, internal/platform/jsquery/testdata/do-sau-node.jsonl)
+#     ghi nguyên văn; 4000 và 50000 tầng gửi gzip (Content-Encoding) để mục ngắn.
+#   - Replay: cmd/api/golden_auth_test.go. Lệch có chủ đích (lechCoChuYAuth):
+#     auth-off-login-urlencoded, auth-off-register-urlencoded (ID-023),
+#     auth-off-login-khong-xff (ID-005), auth-off-register-commit-loi (ID-031).
+#   - Chụp lại khác bản đã commit ở ttlMs, hậu tố Math.random của member
+#     rate_limit, muối bcrypt (dbSau so {phienBan, cost, khopMatKhauThu,
+#     khop72Dau}) và id audit; replay và tái tạo so dung sai ở các chỗ đó.
+
+- id: auth-off-login-ok
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.27'
+    X-Correlation-ID: golden-off-27-login-ok
+  body: '{"email":"user_049941@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260000250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b002700'], hex32: [b027b027b027b027b027b027b027b027b027b027b027b027b027b027b027b027]}
+  truoc:
+    - login:
+        email: user_049942@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b002701'], hex32: [a127a127a127a127a127a127a127a127a127a127a127a127a127a127a127a127]}
+        dongHo: 1791259998250
+  note: >
+    Login đúng mật khẩu (Nest offline) sau một login khác cùng XFF dựng sẵn perms:USER ⇒ 201: GET hai bộ
+    đếm (vắng), DEL email ip, audit user.login.success {ip}, phiên mới (sid của hàng đợi), SMEMBERS
+    perms:USER có sẵn (22 quyền), Set-Cookie refreshToken rồi XSRF-TOKEN; X-RateLimit-Remaining 3 (lượt
+    2 của RateLimit và TokenBucket).
+
+- id: auth-off-login-seller
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.28'
+    X-Correlation-ID: golden-off-28-login-seller
+  body: '{"email":"sp2-seller@flashsale.test","password":"«matkhau»"}'
+  dongHo: 1791260001250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b002800'], hex32: [b028b028b028b028b028b028b028b028b028b028b028b028b028b028b028b028]}
+  note: >
+    Login SELLER, Redis trống ⇒ dựng lại perms:SELLER (34 quyền, thứ tự ORDER BY rp.id + BFS; Go thêm MULTI, ID-029).
+
+- id: auth-off-login-admin
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.29'
+    X-Correlation-ID: golden-off-29-login-admin
+  body: '{"email":"sp2-admin@flashsale.test","password":"«matkhau»"}'
+  dongHo: 1791260002250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b002900'], hex32: [b029b029b029b029b029b029b029b029b029b029b029b029b029b029b029b029]}
+  note: >
+    Login ADMIN, Redis trống ⇒ dựng lại perms:ADMIN (62 quyền); role lấy từ DB.
+
+- id: auth-off-login-perms-vang
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.30'
+    X-Correlation-ID: golden-off-30-login-perms-vang
+  body: '{"email":"user_049943@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260003250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003000'], hex32: [b030b030b030b030b030b030b030b030b030b030b030b030b030b030b030b030]}
+  truoc:
+    - login:
+        email: user_049944@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003001'], hex32: [a130a130a130a130a130a130a130a130a130a130a130a130a130a130a130a130]}
+        dongHo: 1791260001250
+    - redisDel: {key: perms:USER}
+  note: >
+    Login khi perms:USER bị xoá giữa chừng (sau một login khác) ⇒ SMEMBERS rỗng ⇒ dựng lại (Nest DEL,
+    SADD, EXPIRE, SMEMBERS; Go bọc MULTI/EXEC, ID-029 — ChuanVet bỏ).
+
+- id: auth-off-login-dem-cu
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.31'
+    X-Correlation-ID: golden-off-31-login-dem-cu
+  body: '{"email":"user_049945@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260004250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003100'], hex32: [b031b031b031b031b031b031b031b031b031b031b031b031b031b031b031b031]}
+  truoc:
+    - redisLenh: ['SET', 'login_attempts:email:user_049945@flashsale.com', '3', 'EX', '900']
+    - redisLenh: ['SET', 'login_attempts:ip:10.121.0.31', '7', 'EX', '3600']
+  note: >
+    Bộ đếm cũ email = 3, ip = 7 (chưa khoá) ⇒ login đúng 201, MỘT lệnh DEL hai key (trả 2).
+
+- id: auth-off-login-duoi-phien
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.32'
+    X-Correlation-ID: golden-off-32-login-duoi-phien
+  body: '{"email":"user_049946@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260005250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003200'], hex32: [b032b032b032b032b032b032b032b032b032b032b032b032b032b032b032b032]}
+  truoc:
+    - login:
+        email: user_049946@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003201'], hex32: [a132a132a132a132a132a132a132a132a132a132a132a132a132a132a132a132]}
+        dongHo: 1791259944849
+    - login:
+        email: user_049946@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003202'], hex32: [a232a232a232a232a232a232a232a232a232a232a232a232a232a232a232a232]}
+        dongHo: 1791259944949
+    - login:
+        email: user_049946@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003203'], hex32: [a332a332a332a332a332a332a332a332a332a332a332a332a332a332a332a332]}
+        dongHo: 1791259945049
+    - login:
+        email: user_049946@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003204'], hex32: [a432a432a432a432a432a432a432a432a432a432a432a432a432a432a432a432]}
+        dongHo: 1791259945149
+    - login:
+        email: user_049946@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003205'], hex32: [a532a532a532a532a532a532a532a532a532a532a532a532a532a532a532a532]}
+        dongHo: 1791259945249
+    - tienDongHo: 60001
+  note: >
+    Năm login trước (5 phiên, cùng XFF), tienDongHo 60001 (RateLimit 5/60 s và TokenBucket hồi), login
+    thứ sáu ⇒ ZCARD 6 ⇒ ZRANGE 0 0, đuổi phiên cũ nhất (ZREM, DEL, blocklist 900).
+
+- id: auth-off-login-user-khoa
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.33'
+    X-Correlation-ID: golden-off-33-login-user-khoa
+  body: '{"email":"user_049947@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260006250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b003300'], hex32: [b033b033b033b033b033b033b033b033b033b033b033b033b033b033b033b033]}
+  truoc:
+    - suaUser:
+        id: 5b2c0000-0000-7000-8000-000000049947
+        status: 0
+        deleted: 1
+  note: >
+    User status 0, deleted 1 vẫn login được ⇒ 201 (NB-036: Nest không xét hai cột này).
+
+- id: auth-off-login-sai-mat-khau
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.34'
+    X-Correlation-ID: golden-off-34-login-sai-mat-khau
+  body: '{"email":"user_049948@flashsale.com","password":"SaiMatKhau1"}'
+  dongHo: 1791260007250
+  note: >
+    Sai mật khẩu ⇒ 401 "Email hoặc mật khẩu không chính xác": INCR email = 1 ⇒ EXPIRE 900, INCR ip = 1
+    ⇒ EXPIRE 3600, audit user.login.failed {ip, reason: wrong_password}, user_id NULL, entity_id = email.
+
+- id: auth-off-login-sai-dem-4
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.35'
+    X-Correlation-ID: golden-off-35-login-sai-dem-4
+  body: '{"email":"user_049949@flashsale.com","password":"SaiMatKhau1"}'
+  dongHo: 1791260008250
+  truoc:
+    - redisLenh: ['SET', 'login_attempts:email:user_049949@flashsale.com', '4', 'EX', '900']
+  note: >
+    Bộ đếm email = 4, sai mật khẩu ⇒ INCR = 5 KHÔNG EXPIRE (giữ TTL cũ), INCR ip = 1 ⇒ EXPIRE 3600; 401.
+
+- id: auth-off-login-khong-co-user
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.36'
+    X-Correlation-ID: golden-off-36-login-khong-co-user
+  body: '{"email":"sp2-khong-co-user@flashsale.test","password":"«matkhau»"}'
+  dongHo: 1791260009250
+  note: >
+    Email không có user ⇒ so dummy, 401; audit reason user_not_found, entity_id = email lạ; INCR hai bộ đếm.
+
+- id: auth-off-login-email-hoa
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.37'
+    X-Correlation-ID: golden-off-37-login-email-hoa
+  body: '{"email":"User_049950@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260010250
+  note: >
+    Email seed viết hoa chữ đầu ⇒ findUnique phân biệt hoa thường ⇒ không user ⇒ 401, key bộ đếm riêng (NB-041).
+
+- id: auth-off-login-khoa-email-that
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.38'
+    X-Correlation-ID: golden-off-38-login-khoa-email-that
+  body: '{"email":"user_049951@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260011250
+  truoc:
+    - tienDongHo: 1791259951249
+    - loginSai: {email: user_049951@flashsale.com, lap: 5}
+    - tienDongHo: 60001
+  note: >
+    Năm lần sai thật (bộ đếm email = 5, ip = 5), tienDongHo 60001, lần sáu ĐÚNG mật khẩu ⇒ 401 "Tài khoản
+    bị tạm khóa…" (khoá xét sau bcrypt), không INCR, không audit.
+
+- id: auth-off-login-khoa-email
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.39'
+    X-Correlation-ID: golden-off-39-login-khoa-email
+  body: '{"email":"user_049952@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260012250
+  truoc:
+    - redisLenh: ['SET', 'login_attempts:email:user_049952@flashsale.com', '5', 'EX', '900']
+  note: >
+    Bộ đếm email = 5 (ghi thẳng), đúng mật khẩu ⇒ 401 khoá email; không INCR, không audit.
+
+- id: auth-off-login-khoa-ip
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.40'
+    X-Correlation-ID: golden-off-40-login-khoa-ip
+  body: '{"email":"user_049953@flashsale.com","password":"SaiMatKhau1"}'
+  dongHo: 1791260013250
+  truoc:
+    - redisLenh: ['SET', 'login_attempts:ip:10.121.0.40', '20', 'EX', '3600']
+  note: >
+    Bộ đếm ip = 20, sai mật khẩu ⇒ 401 "IP bị tạm khóa…" (trước INCR); không INCR, không audit.
+
+- id: auth-off-login-khoa-ca-hai
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.41'
+    X-Correlation-ID: golden-off-41-login-khoa-ca-hai
+  body: '{"email":"user_049954@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260014250
+  truoc:
+    - redisLenh: ['SET', 'login_attempts:email:user_049954@flashsale.com', '5', 'EX', '900']
+    - redisLenh: ['SET', 'login_attempts:ip:10.121.0.41', '20', 'EX', '3600']
+  note: >
+    Khoá cả email (5) lẫn ip (20) ⇒ 401 thông điệp khoá EMAIL (email xét trước).
+
+- id: auth-off-login-dem-hex
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.42'
+    X-Correlation-ID: golden-off-42-login-dem-hex
+  body: '{"email":"user_049955@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260015250
+  truoc:
+    - redisLenh: ['SET', 'login_attempts:ip:10.121.0.42', '0x14', 'EX', '3600']
+  note: >
+    Bộ đếm ip = "0x14": parseInt không radix đọc hệ 16 = 20 ⇒ 401 khoá IP.
+
+- id: auth-off-login-dem-la
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.43'
+    X-Correlation-ID: golden-off-43-login-dem-la
+  body: '{"email":"user_049956@flashsale.com","password":"SaiMatKhau1"}'
+  dongHo: 1791260016250
+  truoc:
+    - redisLenh: ['SET', 'login_attempts:email:user_049956@flashsale.com', 'abc', 'EX', '900']
+  note: >
+    Bộ đếm email = "abc" (không khoá: parseInt NaN), sai mật khẩu ⇒ INCR lỗi Redis ⇒ 500, không audit.
+
+- id: auth-off-login-429
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.44'
+    X-Correlation-ID: golden-off-44-login-429
+  body: '{"email":"user_049957@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260017250
+  truoc:
+    - tienDongHo: 1791260016250
+    - loginSai: {email: user_049957@flashsale.com, lap: 5}
+  note: >
+    Năm login (sai) trong 60 s cùng IP, lượt sáu ⇒ 429 RateLimit "Quá nhiều request…": vẫn ZADD, KHÔNG EVALSHA, không X-RateLimit-*.
+
+- id: auth-off-login-tb-can
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.45'
+    X-Correlation-ID: golden-off-45-login-tb-can
+  body: '{"email":"user_049958@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260018250
+  truoc:
+    - redisLenh: ['HSET', 'tb:login:10.121.0.45', 'tokens', '0', 'updated', '1791260018250']
+  note: >
+    TokenBucket login cạn (tokens 0 ở đúng mốc) ⇒ 429 "Rate limit exceeded for 'login'…" + Retry-After, có X-RateLimit-*.
+
+- id: auth-off-login-dto
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.46'
+    X-Correlation-ID: golden-off-46-login-dto
+  body: '{}'
+  dongHo: 1791260019250
+  note: >
+    Thân {} ⇒ 400 "Email không được để trống", có X-RateLimit-*; RateLimit và Lua chạy, không GET bộ đếm.
+
+- id: auth-off-login-email-surrogate
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.47'
+    X-Correlation-ID: golden-off-47-login-email-surrogate
+  bodyB64: eyJlbWFpbCI6ImFcdWQ4MDBAeC5jbyIsInBhc3N3b3JkIjoiRmFrZXBhc3M0NTYhIn0=
+  dongHo: 1791260020250
+  note: >
+    Email có surrogate lẻ (escape D800 trong văn bản JSON) ⇒ isEmail ném URIError ⇒ 500, có X-RateLimit-* (NB-046).
+
+- id: auth-off-login-sau-mang-t1
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.48'
+    X-Correlation-ID: golden-off-48-login-sau-mang-t1
+  body: '[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]'
+  dongHo: 1791260021250
+  note: >
+    Thân mảng lồng T − 1 = 1271 tầng (T = 1272) ⇒ 400 DTO như Nest lạnh (ID-034: Go 500 từ T).
+
+- id: auth-off-login-sau-object-t1
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.49'
+    X-Correlation-ID: golden-off-49-login-sau-object-t1
+  body: '{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}'
+  dongHo: 1791260022250
+  note: >
+    Thân object lồng T − 1 = 1271 tầng ⇒ 400 DTO (property a should not exist) như Nest lạnh.
+
+- id: auth-off-login-sau-4000
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.50'
+    X-Correlation-ID: golden-off-50-login-sau-4000
+    Content-Encoding: gzip
+  bodyB64: H4sIAAAAAAACA+3BMQ0AAAACoKDO/jWM4QMkAAAAwFsBAACAuwHmfZ2BQB8AAA==
+  dongHo: 1791260023250
+  note: >
+    Thân mảng 4000 tầng (gzip, 8000 byte sau giải nén) ⇒ 500 (RangeError của Nest; Go ErrThanQuaSau, ID-034).
+
+- id: auth-off-login-sau-50000
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.51'
+    X-Correlation-ID: golden-off-51-login-sau-50000
+    Content-Encoding: gzip
+  bodyB64: H4sIAAAAAAACA+3BAQkAAAACoKHR/xv9CDUBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgSQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALgy/UVNKaCGAQA=
+  dongHo: 1791260024250
+  note: >
+    Thân mảng 50000 tầng (gzip, 100000 byte sau giải nén, dưới trần 102400) ⇒ 500 (ID-034).
+
+- id: auth-off-login-urlencoded
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.52'
+    X-Correlation-ID: golden-off-52-login-urlencoded
+    Content-Type: application/x-www-form-urlencoded
+  body: 'email=user_049959%40flashsale.com&password=«matkhau»'
+  dongHo: 1791260025250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005200'], hex32: [b052b052b052b052b052b052b052b052b052b052b052b052b052b052b052b052]}
+  note: >
+    Thân urlencoded đúng mật khẩu: Nest parse ⇒ 201 + Set-Cookie; Go không đọc urlencoded ⇒ 400 "Email
+    không được để trống" (lechCoChuYAuth, ID-023).
+
+- id: auth-off-login-khong-xff
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Correlation-ID: golden-off-login-khong-xff
+  body: '{"email":"user_049960@flashsale.com","password":"SaiMatKhau1"}'
+  dongHo: 1791260026250
+  note: >
+    Không X-Forwarded-For, sai mật khẩu: Nest req.ip ::ffff:127.0.0.1 (key rate_limit, tb:login,
+    login_attempts:ip, ip_address, new_value.ip); Go 127.0.0.1 (lechCoChuYAuth, ID-005).
+
+- id: auth-off-register-ok
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.53'
+    X-Correlation-ID: golden-off-53-register-ok
+  body: '{"email":"sp2-dk-ok@flashsale.test","password":"«matkhau»","name":"Đăng Ký Ok"}'
+  dongHo: 1791260026250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005300'], hex32: [b053b053b053b053b053b053b053b053b053b053b053b053b053b053b053b053]}
+  truoc:
+    - login:
+        email: user_049961@flashsale.com
+        hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005301'], hex32: [a153a153a153a153a153a153a153a153a153a153a153a153a153a153a153a153]}
+        dongHo: 1791260024250
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000053
+  note: >
+    Đăng ký email mới (id user tất định nhờ idUserMoi), perms:USER có sẵn ⇒ 201: BEGIN, SELECT, bcrypt,
+    INSERT; phiên mới, SMEMBERS; COMMIT; audit user.registered {email: "sp***@flashsale.test"} (Go sau COMMIT,
+    ID-031); dòng iam.users role USER, status 1, created_at = updated_at = đồng hồ ảo.
+
+- id: auth-off-register-mat-khau-dai
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.54'
+    X-Correlation-ID: golden-off-54-register-mat-khau-dai
+  body: '{"email":"sp2-dk-mat-khau-dai@flashsale.test","password":"«matkhau-dai»","name":"Dai"}'
+  dongHo: 1791260027250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005400'], hex32: [b054b054b054b054b054b054b054b054b054b054b054b054b054b054b054b054]}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000054
+  note: >
+    Mật khẩu 100 ký tự ⇒ 201; hash khớp cả 100 ký tự lẫn 72 ký tự đầu (bcrypt cắt 72 byte).
+
+- id: auth-off-register-perms-vang
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.55'
+    X-Correlation-ID: golden-off-55-register-perms-vang
+  body: '{"email":"sp2-dk-perms-vang@flashsale.test","password":"«matkhau»","name":"Perms"}'
+  dongHo: 1791260028250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005500'], hex32: [b055b055b055b055b055b055b055b055b055b055b055b055b055b055b055b055]}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000055
+  note: >
+    Đăng ký khi Redis trống ⇒ dựng lại perms:USER TRƯỚC COMMIT (Go MULTI, ID-029).
+
+- id: auth-off-register-ten-surrogate
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.56'
+    X-Correlation-ID: golden-off-56-register-ten-surrogate
+  bodyB64: eyJlbWFpbCI6InNwMi1kay10ZW4tc3Vycm9nYXRlQGZsYXNoc2FsZS50ZXN0IiwicGFzc3dvcmQiOiJGYWtlcGFzczQ1NiEiLCJuYW1lIjoiVFx1ZDgwMG4ifQ==
+  dongHo: 1791260029250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005600'], hex32: [b056b056b056b056b056b056b056b056b056b056b056b056b056b056b056b056]}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000056
+  note: >
+    name có surrogate lẻ (escape D800) qua DTO ⇒ 201; DB nhận U+FFFD như pg của Nest (spec SP2 §14).
+
+- id: auth-off-register-email-quoted
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.57'
+    X-Correlation-ID: golden-off-57-register-email-quoted
+  body: '{"email":"\"a@b\"@flashsale.test","password":"«matkhau»","name":"Quoted"}'
+  dongHo: 1791260030250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005700'], hex32: [b057b057b057b057b057b057b057b057b057b057b057b057b057b057b057b057]}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000057
+  note: >
+    Email phần user trong nháy kép ⇒ isEmail qua ⇒ 201; audit mask "a***@b" (split('@') lấy hai phần đầu).
+
+- id: auth-off-register-email-unicode
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.58'
+    X-Correlation-ID: golden-off-58-register-email-unicode
+  body: '{"email":"nguyễn@flashsale.test","password":"«matkhau»","name":"Unicode"}'
+  dongHo: 1791260031250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005800'], hex32: [b058b058b058b058b058b058b058b058b058b058b058b058b058b058b058b058]}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000058
+  note: >
+    Email phần user unicode ⇒ 201; audit mask ng***@flashsale.test (2 đơn vị UTF-16 đầu).
+
+- id: auth-off-register-email-hoa
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.59'
+    X-Correlation-ID: golden-off-59-register-email-hoa
+  body: '{"email":"User_049941@flashsale.com","password":"«matkhau»","name":"Hoa"}'
+  dongHo: 1791260032250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b005900'], hex32: [b059b059b059b059b059b059b059b059b059b059b059b059b059b059b059b059]}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000059
+  note: >
+    Email seed viết hoa chữ đầu ⇒ findUnique phân biệt hoa thường ⇒ không trùng ⇒ 201, user thứ hai (NB-041).
+
+- id: auth-off-register-trung
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.60'
+    X-Correlation-ID: golden-off-60-register-trung
+  body: '{"email":"user_049962@flashsale.com","password":"«matkhau»","name":"Trung"}'
+  dongHo: 1791260033250
+  note: >
+    Email seed ⇒ 409 "Email đã tồn tại": BEGIN, SELECT, ROLLBACK; không bcrypt, không lệnh Redis nào sau RateLimit.
+
+- id: auth-off-register-ten-nul
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.61'
+    X-Correlation-ID: golden-off-61-register-ten-nul
+  bodyB64: eyJlbWFpbCI6InNwMi1kay10ZW4tbnVsQGZsYXNoc2FsZS50ZXN0IiwicGFzc3dvcmQiOiJGYWtlcGFzczQ1NiEiLCJuYW1lIjoiVFx1MDAwMG4ifQ==
+  dongHo: 1791260034250
+  note: >
+    name có NUL (escape 0000) qua DTO ⇒ INSERT lỗi 22021 ⇒ ROLLBACK, 500; không lệnh Redis nào, không user.
+
+- id: auth-off-register-commit-loi
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.62'
+    X-Correlation-ID: golden-off-62-register-commit-loi
+  body: '{"email":"sp2-dk-commit-loi@flashsale.test","password":"«matkhau»","name":"Commit"}'
+  dongHo: 1791260035250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b006200']}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000062
+    - commitLoi: true
+  note: >
+    Trigger hoãn làm COMMIT lỗi (P0001) ⇒ 500: phiên Redis đã ghi trước COMMIT (NB-045), không user; Nest
+    có dòng audit (ghi trước COMMIT), Go không (lechCoChuYAuth, ID-031).
+
+- id: auth-off-register-429
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.63'
+    X-Correlation-ID: golden-off-63-register-429
+  body: '{"email":"sp2-dk-429@flashsale.test","password":"«matkhau»","name":"Rl"}'
+  dongHo: 1791260036250
+  truoc:
+    - redisLenh: ['ZADD', 'rate_limit:10.121.0.63:/api/v1/auth/register', '1791260026250', '1791260026250-thu00', '1791260027250', '1791260027250-thu01', '1791260028250', '1791260028250-thu02', '1791260029250', '1791260029250-thu03', '1791260030250', '1791260030250-thu04', '1791260031250', '1791260031250-thu05', '1791260032250', '1791260032250-thu06', '1791260033250', '1791260033250-thu07', '1791260034250', '1791260034250-thu08', '1791260035250', '1791260035250-thu09']
+    - redisLenh: ['EXPIRE', 'rate_limit:10.121.0.63:/api/v1/auth/register', '61']
+  note: >
+    Mười request register trong 60 s cùng IP (ghi thẳng zset rate_limit), lượt 11 ⇒ 429 "Quá nhiều request…", vẫn ZADD.
+
+- id: auth-off-register-dto
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.64'
+    X-Correlation-ID: golden-off-64-register-dto
+  body: '{}'
+  dongHo: 1791260037250
+  note: >
+    Thân {} ⇒ 400 "Email không được để trống"; không X-RateLimit-* (register không TokenBucket).
+
+- id: auth-off-register-email-surrogate
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.65'
+    X-Correlation-ID: golden-off-65-register-email-surrogate
+  bodyB64: eyJlbWFpbCI6ImFcdWQ4MDBAeC5jbyIsInBhc3N3b3JkIjoiRmFrZXBhc3M0NTYhIiwibmFtZSI6IngifQ==
+  dongHo: 1791260038250
+  note: >
+    Email có surrogate lẻ ⇒ isEmail ném ⇒ 500 (NB-046).
+
+- id: auth-off-register-urlencoded
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.66'
+    X-Correlation-ID: golden-off-66-register-urlencoded
+    Content-Type: application/x-www-form-urlencoded
+  body: 'email=sp2-dk-urlencoded%40flashsale.test&password=«matkhau»&name=Url'
+  dongHo: 1791260039250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b006600'], hex32: [b066b066b066b066b066b066b066b066b066b066b066b066b066b066b066b066]}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000066
+  note: >
+    Thân urlencoded hợp lệ: Nest parse ⇒ 201, tạo user; Go không đọc urlencoded ⇒ 400 "Email không được
+    để trống" (lechCoChuYAuth, ID-023).
+
+- id: auth-off-prod-login-ok
+  method: POST
+  path: /api/v1/auth/login
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.67'
+    X-Correlation-ID: golden-off-67-prod-login-ok
+  body: '{"email":"user_049963@flashsale.com","password":"«matkhau»"}'
+  dongHo: 1791260040250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b006700'], hex32: [b067b067b067b067b067b067b067b067b067b067b067b067b067b067b067b067]}
+  note: >
+    Login ở NODE_ENV=production (app offline) / cfg.Env = production (Go): Secure ở cả hai Set-Cookie.
+
+- id: auth-off-prod-register-ok
+  method: POST
+  path: /api/v1/auth/register
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.68'
+    X-Correlation-ID: golden-off-68-prod-register-ok
+  body: '{"email":"sp2-dk-prod@flashsale.test","password":"«matkhau»","name":"Prod"}'
+  dongHo: 1791260041250
+  hangDoi: {uuid: ['5b2c51d0-0000-4000-8000-00002b006800'], hex32: [b068b068b068b068b068b068b068b068b068b068b068b068b068b068b068b068]}
+  truoc:
+    - idUserMoi: 5b2c0000-0000-7000-8000-00002b000068
+  note: >
+    Register ở production: Secure ở cả hai Set-Cookie; transaction production 5 s/2 s.

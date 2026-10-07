@@ -1,0 +1,119 @@
+{
+  "audit": [],
+  "bcryptRounds": 10,
+  "body": {
+    "data": null,
+    "msg": "Email không được để trống",
+    "success": false
+  },
+  "bodyRaw": null,
+  "dbSau": [],
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-ratelimit-limit": "5",
+    "x-ratelimit-remaining": "4",
+    "x-ratelimit-reset": "1791260020",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": [
+        [
+          "1791260019250-igvchj",
+          1791260019250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.46:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60990
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "4"
+        ],
+        [
+          "updated",
+          "1791260019250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.46",
+      "kieu": "hash",
+      "ttlMs": 120473
+    }
+  ],
+  "redisTruoc": [],
+  "request": {
+    "body": "{}",
+    "dongHo": 1791260019250,
+    "headers": {
+      "X-Correlation-ID": "golden-off-46-login-dto",
+      "X-Forwarded-For": "10.121.0.46"
+    },
+    "id": "auth-off-login-dto",
+    "method": "POST",
+    "note": "Thân {} ⇒ 400 \"Email không được để trống\", có X-RateLimit-*; RateLimit và Lua chạy, không GET bộ đếm.\n",
+    "path": "/api/v1/auth/login",
+    "probe": "auth-offline"
+  },
+  "setCookie": [],
+  "status": 400,
+  "thanSha256": "7f0ebe00c8025e77980680bd89c217428530105ef4bec7099232fcfb31bdcc3a",
+  "vetRedis": [
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:10.121.0.46:/api/v1/auth/login",
+      "0",
+      "1791259959250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:10.121.0.46:/api/v1/auth/login"
+    ],
+    [
+      "ZADD",
+      "rate_limit:10.121.0.46:/api/v1/auth/login",
+      "1791260019250",
+      "1791260019250-igvchj"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:10.121.0.46:/api/v1/auth/login",
+      "61"
+    ],
+    [
+      "EVALSHA",
+      "aaf85aa75566f0f94d53665f884e56bb96504181",
+      "1",
+      "tb:login:10.121.0.46",
+      "5",
+      "0.083",
+      "1",
+      "1791260019250"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}
