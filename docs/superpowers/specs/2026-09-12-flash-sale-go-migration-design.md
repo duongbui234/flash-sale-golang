@@ -218,7 +218,7 @@ encodeCursor = base64url( JSON.stringify({ id, createdAt: date.toISOString() }) 
 | `user_sessions:{userId}` | zset | liệt kê/giới hạn phiên |
 | `rate_limit:{userId\|ip}:{path}` | sliding window | rate limit |
 | `tb:{name}:{subject}` | token bucket (Lua) | throttler |
-| `login_attempts:email:{email}` / `:ip:{ip}` | counter | chống brute force |
+| `login_attempts:email:{email}` / `:ip:{ip}` | string (counter, `INCR`) | chống brute force: khoá email khi ≥ 5, IP khi ≥ 20 (`parseInt`); sai mật khẩu ⇒ `INCR`, rồi `EXPIRE` 900 s (email) / 3600 s (ip) chỉ khi `INCR` = 1 — hai lệnh rời (NB-042); đúng ⇒ `DEL` hai key. Chi tiết: [spec SP2](2026-10-05-sp2-auth-design.md) §6.2 |
 
 JWT claims theo đúng thứ tự key của Nest: access `{ sub, role, sid, tokenType, iat, exp }`, refresh `{ sub, sid, tokenType, iat, exp }` (không `role`); header byte `{"alg":"HS256","typ":"JWT"}` — **phải kiểm `tokenType`**, nếu không refresh token dùng được như access token. Chi tiết và bẫy ký trùng byte: [spec SP2](2026-10-05-sp2-auth-design.md) §4.1.
 
@@ -226,7 +226,7 @@ Cookie khớp từng thuộc tính **và thứ tự thuộc tính** của cookie
 
 ### 5.4 Validation
 
-`whitelist + forbidNonWhitelisted` ⇒ **gửi thừa key lạ là 400**, không bỏ qua. Go: query qua `platform/jsquery`; thân request qua `platform/jsbody` + schema thân của `platform/jsquery` (spec SP2 §5.3, từ lát 2b), không `json.Decoder.DisallowUnknownFields()`. `transform: true` tự ép `"1"` → số; Go parse tường minh từng param. Message lỗi phải khớp chuỗi tiếng Việt mà `class-validator` sinh ra.
+`whitelist + forbidNonWhitelisted` ⇒ **gửi thừa key lạ là 400**, không bỏ qua. Go: query qua `platform/jsquery`; thân request qua `platform/jsbody` + schema thân của `platform/jsquery` (spec SP2 §5.3, từ lát 2b), không `json.Decoder.DisallowUnknownFields()`. `transform: true` tự ép `"1"` → số; Go parse tường minh từng param. Message lỗi phải khớp chuỗi tiếng Việt mà `class-validator` sinh ra. Thân lồng sâu: Nest 500 (`RangeError` của `stripProtoKeys`/class-transformer) từ độ sâu phụ thuộc hình dạng và JIT; Go 500 từ độ sâu cố định T = 1272, xét trước whitelist (ID-034, spec SP2 §12.8 mục 1).
 
 ---
 
