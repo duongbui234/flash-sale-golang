@@ -64,15 +64,17 @@
 //                        "tokenSha256", "tokenKhopBuoc", "buocTruoc"}. Hỏng (bước
 //                        login không 201, hàng đợi lệch, token.sha256 lệch) ⇒
 //                        exit 1.
-//   --kiem [--route refresh,logout,chung]
-//                        KIỂM ĐỘ TRUNG THỰC: replay mọi golden SỐNG auth-* (không
-//                        probe) của $GOLDEN_DIR/responses qua app offline — thân
-//                        theo luật ThanByte, Content-Type application/json chỉ
-//                        khi headers chưa khai (mọi hoa/thường), X-Forwarded-For
-//                        của golden; golden `auth: golden` thì login ở app
-//                        offline rồi gửi Bearer — phải ra đúng status, mọi
-//                        header không volatile và thân. Mỗi route refresh,
-//                        logout cần ≥ 3 golden sống. Lệch hay thiếu ⇒ exit 1.
+//   --kiem [--route refresh,logout,login,register,chung]
+//                        KIỂM ĐỘ TRUNG THỰC: replay mọi golden SỐNG auth-* và
+//                        validation-* (không probe) của $GOLDEN_DIR/responses
+//                        qua app offline — thân theo luật ThanByte, Content-Type
+//                        application/json chỉ khi headers chưa khai (mọi
+//                        hoa/thường), X-Forwarded-For của golden; golden `auth:
+//                        golden` thì login ở app offline rồi gửi Bearer — phải
+//                        ra đúng status, mọi header không volatile và thân. Route
+//                        theo path (validation-* tới /auth/login ⇒ login). Mỗi
+//                        route refresh, logout, login, register cần ≥ 3 golden
+//                        sống. Lệch hay thiếu ⇒ exit 1.
 // capture-golden.sh chạy --kiem một lần trước khi ghi golden auth-off-* nào.
 //   --dua <file.json>    ORACLE RACE NB-031 (spec SP2 §10.1 "vết race NB-031",
 //                        §5.4; KS2 PT-C3, DN-C3): file {"ten", "nhanh",
@@ -112,6 +114,28 @@
 //                        lấy quá thì ghi lỗi (randomUUID, randomBytes(32) không
 //                        được rơi về ngẫu nhiên thật mà không ai biết). Dừng khi
 //                        stdin đóng hay nhận SIGTERM/SIGINT.
+//
+// Lát 2b, Task 10 (spec SP2 §12.5.3; hợp đồng 2b §2 Task 10) — --chup thêm:
+//   - request đích POST /api/v1/auth/login, /auth/register;
+//   - thân văn bản (body) mang dấu thay «matkhau» (mật khẩu của lượt) và
+//     «matkhau-dai» (mật khẩu lượt + "x" tới đúng 100 ký tự), thay trước khi
+//     gửi; dấu ở bodyB64, bodyLap, header hay bước dựng ⇒ hỏng;
+//   - PROBE_BCRYPT_ROUNDS (mặc định 10): BCRYPT_ROUNDS của ConfigService giả và
+//     cost băm mật khẩu seed; output ghi bcryptRounds;
+//   - đầu mỗi mục (datLaiDB): xoá trigger thử, trả default cột id về
+//     public.uuid_generate_v7(), nạp lại auth-seed.sql, xoaUserNgoaiSeed(), đặt
+//     password của MỌI dòng iam.users = hash mật khẩu lượt;
+//   - năm bước dựng: redisLenh [lệnh, đối số…] (MỘT lệnh trên DB 15; lỗi Redis
+//     ⇒ hỏng), suaUser {id, status?, deleted?, password?}, idUserMoi <uuid>
+//     (ALTER … SET DEFAULT tới hết request đích), commitLoi (constraint trigger
+//     hoãn của spec SP2 §12.5.4 tới hết request đích), loginSai {email, lap}
+//     (login mật khẩu SaiMatKhau1, mỗi lần phải 401 "Email hoặc mật khẩu không
+//     chính xác"); bước login phải 201. dbTruoc ghi thêm "suaUser <uuid>
+//     <cột>=<giá trị>…", "idUserMoi <uuid>", "commitLoi";
+//   - output thêm "bcryptRounds" và "dbSau": dòng iam.users của email trong
+//     thân (JSON, hay urlencoded khi thân không phải JSON) sau request đích,
+//     password dạng {phienBan, cost, khopMatKhauThu, khop72Dau} với mật khẩu thử
+//     = trường password (chuỗi) của thân, không có ⇒ mật khẩu lượt.
 //
 // Chế độ của lát 2b, Task 2 (spec SP2 §12.3, §12.5.4, §12.7 Task 2, §12.8 mục
 // 1; hợp đồng 2b §2 "Task 2", §3 mục 4, 5). Mọi dòng JSON ra stdout; oracle mở
@@ -159,7 +183,8 @@
 //     node scripts/probe/p-auth-offline.mjs --kiem
 // Biến môi trường: NEST_BACKEND (mặc định /home/ddevtk/code/flash-sale/backend),
 // GOLDEN_DIR (mặc định test/golden), PROBE_DATABASE_URL, PROBE_NEST_LOG=1,
-// PROBE_MAT_KHAU (authdiff: cùng mật khẩu của lượt cho app N và app G).
+// PROBE_MAT_KHAU (authdiff: cùng mật khẩu của lượt cho app N và app G),
+// PROBE_BCRYPT_ROUNDS (số nguyên 4–31, mặc định 10).
 'use strict';
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -209,6 +234,23 @@ if (process.env.JWT_SECRET !== KHOA_ACCESS || process.env.JWT_REFRESH_SECRET !==
   );
   process.exit(2);
 }
+
+// BCRYPT_ROUNDS của ConfigService giả (AuthService.register băm theo nó) và
+// cost băm mật khẩu seed; golden ghi bcryptRounds, replay Go đặt
+// cfg.BcryptRounds theo nó. Sai dạng ⇒ exit 2 trước mọi I/O.
+const BCRYPT_ROUNDS = process.env.PROBE_BCRYPT_ROUNDS === undefined ? 10 : Number(process.env.PROBE_BCRYPT_ROUNDS);
+if (!/^[0-9]+$/.test(process.env.PROBE_BCRYPT_ROUNDS ?? '10') || BCRYPT_ROUNDS < 4 || BCRYPT_ROUNDS > 31) {
+  console.error('p-auth-offline: PROBE_BCRYPT_ROUNDS phải là số nguyên 4–31');
+  process.exit(2);
+}
+// Lát 2b: mật khẩu sai cố định của bước loginSai (golden.MatKhauSai; hợp đồng
+// 2b §0 "Tài khoản"), thông điệp 401 mà bước đó phải nhận, và hai dấu thay mật
+// khẩu của thân (authdiff.DauMatKhau, DauMatKhauDai, DoDaiMatKhauDai).
+const MAT_KHAU_SAI = 'SaiMatKhau1';
+const MSG_SAI_MAT_KHAU = 'Email hoặc mật khẩu không chính xác';
+const DAU_MAT_KHAU = '«matkhau»';
+const DAU_MAT_KHAU_DAI = '«matkhau-dai»';
+const DO_DAI_MAT_KHAU_DAI = 100;
 
 const REPO_GO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const NEST_BACKEND = process.env.NEST_BACKEND ?? '/home/ddevtk/code/flash-sale/backend';
@@ -342,7 +384,13 @@ if (!MAU_MAT_KHAU.test(MAT_KHAU)) {
   console.error('p-auth-offline: PROBE_MAT_KHAU không qua LoginDto (≥ 8 ký tự [A-Za-z0-9@$!%*?&], có chữ và số)');
   process.exit(2);
 }
-const HASH_MAT_KHAU = bcrypt.hashSync(MAT_KHAU, 10);
+if (MAT_KHAU.length > DO_DAI_MAT_KHAU_DAI) {
+  console.error(`p-auth-offline: PROBE_MAT_KHAU dài hơn ${DO_DAI_MAT_KHAU_DAI} ký tự`);
+  process.exit(2);
+}
+// «matkhau-dai»: mật khẩu lượt + "x" tới đúng 100 ký tự (authdiff.MatKhauDai).
+const MAT_KHAU_DAI = MAT_KHAU + 'x'.repeat(DO_DAI_MAT_KHAU_DAI - MAT_KHAU.length);
+const HASH_MAT_KHAU = bcrypt.hashSync(MAT_KHAU, BCRYPT_ROUNDS);
 
 // ---------------------------------------------------------------------------
 // Database test
@@ -386,22 +434,76 @@ async function taoDBThu() {
 
 let poolDB = null;
 
-// Đầu mỗi mục: nạp lại auth-seed.sql (idempotent) và đặt mật khẩu của lượt.
+// Kiểm poolDB đang ở database test schema_selftest_<12 hex> trước một thao tác
+// chỉ được chạy ở đó (trigger thử, ALTER default cột id, xoá user ngoài seed).
+async function kiemDBThu(viec) {
+  const ten = (await poolDB.query('SELECT current_database() AS ten')).rows[0].ten;
+  if (!MAU_TEN_DB.test(ten)) throw new Error(`${viec}: database "${ten}" không phải database test`);
+}
+
+// Đầu mỗi mục (lát 2b, hợp đồng 2b §2 Task 10): xoá trigger thử của commitLoi,
+// trả default cột id về public.uuid_generate_v7() (idUserMoi), nạp lại
+// auth-seed.sql (idempotent), xoá user ngoài seed, rồi đặt password của MỌI
+// dòng iam.users là hash mật khẩu của lượt (như authdiff.DatMatKhauSeed).
 async function datLaiDB() {
+  await kiemDBThu('datLaiDB');
+  await poolDB.query('DROP TRIGGER IF EXISTS thu_2b_commit_loi ON iam.users');
+  await poolDB.query('DROP FUNCTION IF EXISTS public.thu_2b_commit_loi()');
+  await poolDB.query('ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT public.uuid_generate_v7()');
   await poolDB.query(fs.readFileSync(path.join(DIR_SEED, 'auth-seed.sql'), 'utf8'));
-  await poolDB.query('UPDATE iam.users SET password = $1 WHERE email = ANY($2::text[])', [HASH_MAT_KHAU, EMAIL_SEED]);
+  await xoaUserNgoaiSeed();
+  await poolDB.query('UPDATE iam.users SET password = $1', [HASH_MAT_KHAU]);
 }
 
 // Xoá mọi dòng iam.users không có trong test/testdb/seed/auth-seed.sql (so
 // theo id của file seed); chỉ trên database test schema_selftest_<12 hex> —
 // kiểm tên trước. Trả số dòng đã xoá. Đầu mỗi ca của --dua-dangky, --han-tx.
 async function xoaUserNgoaiSeed() {
-  const ten = (await poolDB.query('SELECT current_database() AS ten')).rows[0].ten;
-  if (!MAU_TEN_DB.test(ten)) throw new Error(`xoaUserNgoaiSeed: database "${ten}" không phải database test`);
+  await kiemDBThu('xoaUserNgoaiSeed');
   const seed = fs.readFileSync(path.join(DIR_SEED, 'auth-seed.sql'), 'utf8');
   const ids = [...seed.matchAll(/^\s*\('([0-9a-f-]{36})',/gm)].map((m) => m[1]);
   if (ids.length === 0) throw new Error('xoaUserNgoaiSeed: không đọc được id nào trong auth-seed.sql');
   return (await poolDB.query('DELETE FROM iam.users WHERE NOT (id = ANY($1::uuid[]))', [ids])).rowCount;
+}
+
+// password ở dạng so được — cùng luật với authdiff.ChuanMatKhau: hash bcrypt
+// (60 ký tự, "$2" + a|b|y + "$" + hai chữ số + "$") ⇒ {phienBan, cost,
+// khopMatKhauThu, khop72Dau}; khác ⇒ {phienBan: "khac", cost 0, false, false}.
+// Không ghi hash.
+function chuanMatKhau(hash, thu) {
+  const la =
+    typeof hash === 'string' && hash.length === 60 && hash.startsWith('$' + '2') && 'aby'.includes(hash[2]) &&
+    hash[3] === '$' && hash[6] === '$' && /^[0-9]{2}$/.test(hash.slice(4, 6));
+  if (!la) return { phienBan: 'khac', cost: 0, khopMatKhauThu: false, khop72Dau: false };
+  return {
+    phienBan: hash.slice(1, 3),
+    cost: Number(hash.slice(4, 6)),
+    khopMatKhauThu: bcrypt.compareSync(thu, hash),
+    khop72Dau: bcrypt.compareSync(Buffer.from(thu, 'utf8').subarray(0, 72), hash),
+  };
+}
+
+// Dòng iam.users của một email (so phân biệt hoa thường) — cùng cột và thứ tự
+// với authdiff.DocUser.
+async function docUser(email, thu) {
+  const { rows } = await poolDB.query(
+    `SELECT id::text AS id, email, name, role::text AS role, status, deleted, password,
+       to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+       to_char(updated_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt"
+     FROM iam.users WHERE email = $1 ORDER BY id`,
+    [email],
+  );
+  return rows.map(({ password, ...d }) => ({
+    id: d.id,
+    email: d.email,
+    name: d.name,
+    role: d.role,
+    status: d.status,
+    deleted: d.deleted,
+    matKhau: chuanMatKhau(password, thu),
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+  }));
 }
 
 // Dòng audit của một correlation_id — cùng cột và thứ tự với authdiff.DocAudit.
@@ -717,7 +819,7 @@ function dungToken(t) {
 // App
 
 const configGia = {
-  get: (k) => ({ BCRYPT_ROUNDS: 10 })[k], // RateLimitGuard/LoggingInterceptor rơi về mặc định (100/60 s)
+  get: (k) => ({ BCRYPT_ROUNDS })[k], // RateLimitGuard/LoggingInterceptor rơi về mặc định (100/60 s)
   getOrThrow: (k) => {
     if (k === 'JWT_REFRESH_SECRET') return KHOA_REFRESH;
     throw new Error(`probe: ConfigService giả không có ${k}`);
@@ -832,7 +934,11 @@ async function dungApp(cong = 0) {
   app.use(apiHelmet);
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
-  await app.listen(cong, '127.0.0.1');
+  // main.ts gọi app.listen(port) không host ⇒ Node nghe '::' (hai ngăn xếp), kết
+  // nối IPv4 hiện ra dạng ::ffff:<ip> (req.ip khi không X-Forwarded-For, ID-005).
+  // Probe giữ dạng đó mà chỉ nghe loopback: '::ffff:127.0.0.1' (client gọi
+  // 127.0.0.1 như cũ).
+  await app.listen(cong, '::ffff:127.0.0.1');
   return app;
 }
 
@@ -854,12 +960,34 @@ function goi(port, method, duong, headers, than) {
   });
 }
 
-// Thân của mục theo luật golden.Request.ThanByte.
+// Thay dấu mật khẩu trong thân văn bản (authdiff.ThayDauMatKhau).
+function thayDauMatKhau(s) {
+  return s.split(DAU_MAT_KHAU_DAI).join(MAT_KHAU_DAI).split(DAU_MAT_KHAU).join(MAT_KHAU);
+}
+
+// Thân của mục theo luật golden.Request.ThanByte; dấu mật khẩu chỉ thay trong
+// body văn bản (golden sống không có dấu nào).
 function thanByte(r) {
   if (r.bodyB64) return Buffer.from(r.bodyB64, 'base64');
   if (r.bodyLap) return Buffer.from(r.bodyLap.mau.repeat(r.bodyLap.lan), 'utf8');
-  if (r.body) return Buffer.from(r.body, 'utf8');
+  if (r.body) return Buffer.from(thayDauMatKhau(r.body), 'utf8');
   return null;
+}
+
+// Trường chuỗi `ten` của thân request (đã thay dấu): thân JSON object ⇒
+// v[ten] khi là chuỗi; thân không phải JSON ⇒ tham số đầu tiên của dạng
+// urlencoded; không có ⇒ undefined. Cùng luật với truongThan của
+// cmd/api/golden_auth_test.go.
+function truongThan(than, ten) {
+  if (!than) return undefined;
+  const s = than.toString('utf8');
+  let v;
+  try {
+    v = JSON.parse(s);
+  } catch {
+    return new URLSearchParams(s).get(ten) ?? undefined;
+  }
+  return v !== null && typeof v === 'object' && !Array.isArray(v) && typeof v[ten] === 'string' ? v[ten] : undefined;
 }
 
 function coHeader(h, ten) {
@@ -983,6 +1111,65 @@ async function chayBuoc(port, muc, buoc, i, tt) {
     tt.dongHo += buoc.tienDongHo;
     return `tienDongHo ${buoc.tienDongHo}`;
   }
+  if (buoc.redisLenh) {
+    // Lỗi Redis (ReplyError) ném ⇒ lượt chụp hỏng (hợp đồng 2b §2 Task 10).
+    await redisQuanTri.call(...buoc.redisLenh.map(String));
+    return `redisLenh ${buoc.redisLenh.slice(0, 2).join(' ')}`;
+  }
+  if (buoc.suaUser) {
+    const s = buoc.suaUser;
+    const cot = [];
+    const ts = [s.id];
+    for (const k of ['status', 'deleted', 'password']) {
+      if (s[k] === undefined || s[k] === null) continue;
+      ts.push(s[k]);
+      cot.push([k, ts.length]);
+    }
+    if (cot.length === 0) throw new Error(`truoc[${i}] suaUser: không có cột nào`);
+    const { rowCount } = await poolDB.query(
+      `UPDATE iam.users SET ${cot.map(([k, n]) => `${k} = $${n}`).join(', ')} WHERE id = $1::uuid`,
+      ts,
+    );
+    if (rowCount !== 1) throw new Error(`truoc[${i}] suaUser ${s.id}: sửa ${rowCount} dòng`);
+    const d = `suaUser ${s.id}` + cot.map(([k]) => ` ${k}=${s[k]}`).join('');
+    tt.dbTruoc.push(d);
+    return d;
+  }
+  if (buoc.idUserMoi) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(buoc.idUserMoi)) {
+      throw new Error(`truoc[${i}] idUserMoi: ${buoc.idUserMoi} không phải uuid chữ thường`);
+    }
+    await kiemDBThu('idUserMoi');
+    await poolDB.query(`ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT '${buoc.idUserMoi}'::uuid`);
+    tt.dbTruoc.push(`idUserMoi ${buoc.idUserMoi}`);
+    return `idUserMoi ${buoc.idUserMoi}`;
+  }
+  if (buoc.commitLoi) {
+    // Constraint trigger hoãn của spec SP2 §12.5.4: INSERT qua, COMMIT lỗi P0001.
+    await kiemDBThu('commitLoi');
+    await poolDB.query(`CREATE FUNCTION public.thu_2b_commit_loi() RETURNS trigger LANGUAGE plpgsql
+  AS $$ BEGIN RAISE EXCEPTION 'thu 2b: commit loi'; END $$`);
+    await poolDB.query(`CREATE CONSTRAINT TRIGGER thu_2b_commit_loi AFTER INSERT ON iam.users
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.thu_2b_commit_loi()`);
+    tt.dbTruoc.push('commitLoi');
+    return 'commitLoi';
+  }
+  if (buoc.loginSai) {
+    datDongHo(0);
+    const lap = buoc.loginSai.lap || 1;
+    for (let n = 0; n < lap; n++) {
+      datHang({});
+      const than = Buffer.from(JSON.stringify({ email: buoc.loginSai.email, password: MAT_KHAU_SAI }));
+      const h = { ...hCoBan, 'Content-Type': 'application/json', 'Content-Length': String(than.length) };
+      const res = await goi(port, 'POST', '/api/v1/auth/login', h, than);
+      const loi = [...hang.loi, ...(hang.uuid.length || hang.hex32.length ? ['hàng đợi còn thừa'] : [])];
+      hang = null;
+      if (res.status !== 401 || msgCua(res) !== MSG_SAI_MAT_KHAU || loi.length) {
+        throw new Error(`truoc[${i}] loginSai ${buoc.loginSai.email} lần ${n + 1}: status ${res.status} ${msgCua(res)} ${loi.join('; ')}`);
+      }
+    }
+    return `loginSai ${buoc.loginSai.email} 401×${lap}`;
+  }
   throw new Error(`truoc[${i}]: bước rỗng`);
 }
 
@@ -1002,6 +1189,14 @@ async function chup(port, muc) {
   kiemNodeEnvMuc(muc.id);
   if (muc.probe !== 'auth-offline' || !(muc.dongHo > 0)) {
     throw new Error(`mục ${muc.id}: không phải mục probe auth-offline`);
+  }
+  if (!['/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/login', '/api/v1/auth/register'].includes(muc.path)) {
+    throw new Error(`mục ${muc.id}: path ${muc.path} không phải refresh, logout, login, register`);
+  }
+  const ngoaiBody = [muc.bodyB64 ? Buffer.from(muc.bodyB64, 'base64').toString('utf8') : '', muc.bodyLap?.mau ?? '',
+    JSON.stringify(muc.headers ?? {}), JSON.stringify(muc.truoc ?? [])];
+  if (ngoaiBody.some((x) => x.includes('«matkhau'))) {
+    throw new Error(`mục ${muc.id}: dấu thay mật khẩu chỉ được nằm trong body văn bản`);
   }
   await flushDB15();
   await datLaiDB();
@@ -1044,9 +1239,15 @@ async function chup(port, muc) {
   hang = null;
   if (loiHang.length) throw new Error(`mục ${muc.id}: hàng đợi của request đích lệch: ${loiHang.join('; ')}`);
   await Promise.all([...choAudit]);
+  // idUserMoi, commitLoi chỉ sống tới hết request đích.
+  await poolDB.query('DROP TRIGGER IF EXISTS thu_2b_commit_loi ON iam.users');
+  await poolDB.query('DROP FUNCTION IF EXISTS public.thu_2b_commit_loi()');
+  await poolDB.query('ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT public.uuid_generate_v7()');
   const vetRedis = vet.map((l) => [...l]);
   const redisSau = await dumpRedis();
   const audit = await docAudit(headerCua(muc, 'X-Correlation-ID'));
+  const emailThan = truongThan(than, 'email');
+  const dbSau = emailThan === undefined ? [] : await docUser(emailThan, truongThan(than, 'password') ?? MAT_KHAU);
 
   const thanTho = res.raw.toString('utf8');
   let body = thanTho;
@@ -1069,16 +1270,20 @@ async function chup(port, muc) {
     tokenSha256,
     tokenKhopBuoc,
     buocTruoc,
+    bcryptRounds: BCRYPT_ROUNDS,
+    dbSau,
   };
 }
 
 // ---------------------------------------------------------------------------
 // --kiem
 
+// Route của golden sống theo path (lát 2b: validation-* tới /auth/login ⇒
+// login); path khác bốn route ⇒ chung.
+const ROUTE_KIEM = ['refresh', 'logout', 'login', 'register', 'chung'];
 function routeCua(p) {
   const duong = p.split('?')[0];
-  if (duong === '/api/v1/auth/refresh') return 'refresh';
-  if (duong === '/api/v1/auth/logout') return 'logout';
+  for (const r of ['refresh', 'logout', 'login', 'register']) if (duong === `/api/v1/auth/${r}`) return r;
   return 'chung';
 }
 
@@ -1118,7 +1323,7 @@ async function kiem(port, cacRoute) {
   const thuMuc = path.join(GOLDEN_DIR, 'responses');
   const theoRoute = Object.fromEntries(cacRoute.map((r) => [r, []]));
   for (const ten of fs.readdirSync(thuMuc).sort()) {
-    if (!ten.startsWith('auth-') || !ten.endsWith('.json')) continue;
+    if (!(ten.startsWith('auth-') || ten.startsWith('validation-')) || !ten.endsWith('.json')) continue;
     const g = JSON.parse(fs.readFileSync(path.join(thuMuc, ten), 'utf8'));
     if (g.request.probe) continue;
     const r = routeCua(g.request.path);
@@ -1127,7 +1332,7 @@ async function kiem(port, cacRoute) {
   let hong = 0;
   for (const r of cacRoute) {
     const ds = theoRoute[r];
-    if ((r === 'refresh' || r === 'logout') && ds.length < 3) {
+    if (r !== 'chung' && ds.length < 3) {
       console.log(`THIẾU  ${r}: ${ds.length} golden sống, cần ≥ 3 để kiểm độ trung thực`);
       hong++;
       continue;
@@ -1916,7 +2121,7 @@ async function main() {
     (cheDoHanTx && caHanTx !== undefined && !CA_HAN_TX.includes(caHanTx))
   ) {
     console.error(
-      'dùng: p-auth-offline.mjs --chup <file.json> | --kiem [--route refresh,logout,chung] | --dua <file.json>' +
+      'dùng: p-auth-offline.mjs --chup <file.json> | --kiem [--route refresh,logout,login,register,chung] | --dua <file.json>' +
         ' | --phuc-vu <cổng> --dieu-khien <cổng>' +
         ` | --do-sau [--route ${ROUTE_DO_SAU.join(',')}] [--hinh ${HINH_DO_SAU.join(',')}]` +
         ` | --do-sau-mot <${ROUTE_DO_SAU.join('|')}> <${HINH_DO_SAU.join('|')}> <độ sâu 2…${DO_SAU_RAT_LON}> <lần>` +
@@ -1998,8 +2203,8 @@ async function main() {
         throw new Error('--kiem chạy với NODE_ENV khác production (golden sống chụp ở dev)');
       }
       const i = ts.indexOf('--route');
-      const cacRoute = i >= 0 ? ts[i + 1].split(',') : ['refresh', 'logout', 'chung'];
-      for (const r of cacRoute) if (!['refresh', 'logout', 'chung'].includes(r)) throw new Error(`route lạ: ${r}`);
+      const cacRoute = i >= 0 ? ts[i + 1].split(',') : ROUTE_KIEM;
+      for (const r of cacRoute) if (!ROUTE_KIEM.includes(r)) throw new Error(`route lạ: ${r}`);
       const { hong, dem } = await kiem(port, cacRoute);
       const tom = Object.entries(dem).map(([r, n]) => `${r} ${n}`).join(', ');
       if (hong > 0) {

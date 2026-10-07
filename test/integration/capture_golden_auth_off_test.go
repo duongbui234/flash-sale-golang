@@ -11,7 +11,11 @@ package integration
 //     production chỉ cho auth-off-prod-*, PROBE_KHOA_DB15=da-giu (script giữ
 //     khoá file chung ở $TMPDIR);
 //   - --kiem hay --chup hỏng, hay thân còn chuỗi dạng JWT ⇒ không ghi;
-//   - khai sai ⇒ exit 2 trước khi gọi mạng hay probe.
+//   - khai sai ⇒ exit 2 trước khi gọi mạng hay probe;
+//   - lát 2b: mục login, register, năm bước dựng mới, id hậu tố -khong-xff
+//     không XFF; golden ghi bcryptRounds, dbSau và GIỮ x-ratelimit-remaining,
+//     x-ratelimit-reset, retry-after (không volatile); probe thiếu trường ⇒
+//     không ghi; dấu thay mật khẩu ngoài body ⇒ exit 2.
 
 import (
 	"os"
@@ -44,14 +48,22 @@ if os.environ.get('STUB_AUTHOFF_JWT_THO'):
     tok = 'eyJ' + 'hbGciOiJIUzI1NiJ9.' + 'eyJ' + 'zdWIiOiJ1In0x.c2lnbmF0dXJlMDEy'
 body = json.dumps({'success': True, 'data': {'accessToken': tok, 'permissions': []}, 'msg': 'ok'}, ensure_ascii=False)
 print('dòng log trước dòng JSON cuối')
-print(json.dumps({'status': 201, 'body': body, 'thanSha256': 'cd' * 32,
+ra = {'status': 201, 'body': body, 'thanSha256': 'cd' * 32,
                   'headers': [['Content-Type', 'application/json; charset=utf-8'], ['X-Correlation-ID', 'x'],
-                              ['Set-Cookie', '<setCookie>'], ['Set-Cookie', '<setCookie>'], ['Vary', 'Origin']],
+                              ['Set-Cookie', '<setCookie>'], ['Set-Cookie', '<setCookie>'], ['Vary', 'Origin'],
+                              ['X-RateLimit-Limit', '5'], ['X-RateLimit-Remaining', '4'], ['X-RateLimit-Reset', '1791170553'],
+                              ['Retry-After', '12'], ['Date', 'x']],
                   'setCookie': [{'ten': 'refreshToken', 'giaTri': 'jwt:refresh:' + 'ef' * 32, 'thuocTinh': ['Path=/']}],
                   'vetRedis': [['GET', 'session:s']], 'redisTruoc': [], 'dbTruoc': ['xoaUser 5b2c0000-0000-7000-8000-000000049941'],
                   'redisSau': [{'key': 'session:s', 'kieu': 'string', 'giaTri': '{}', 'ttlMs': -1}],
-                  'audit': [], 'tokenSha256': '12' * 32, 'tokenKhopBuoc': 0, 'buocTruoc': ['login giả 201']},
-                 ensure_ascii=False))
+                  'audit': [], 'tokenSha256': '12' * 32, 'tokenKhopBuoc': 0, 'buocTruoc': ['login giả 201'],
+                  'bcryptRounds': 10,
+                  'dbSau': [{'id': 'u', 'email': 'a@b.co', 'name': None, 'role': 'USER', 'status': 1, 'deleted': 0,
+                             'matKhau': {'phienBan': '2b', 'cost': 10, 'khopMatKhauThu': True, 'khop72Dau': True},
+                             'createdAt': '2026-10-05T00:00:00.000Z', 'updatedAt': '2026-10-05T00:00:00.000Z'}]}
+if os.environ.get('STUB_AUTHOFF_THIEU'):
+    del ra[os.environ['STUB_AUTHOFF_THIEU']]
+print(json.dumps(ra, ensure_ascii=False))
 `
 
 type moiTruongAuthOff struct {
@@ -138,12 +150,54 @@ func TestCaptureGolden_ProbeAuthOffline(t *testing.T) {
 		if !slices.Contains(g.VolatileHeaders, "set-cookie") || g.Headers["vary"] != "Origin" {
 			t.Errorf("headers %v, volatile %v", g.Headers, g.VolatileHeaders)
 		}
+		// Lát 2b: ba header TokenBucket giữ tuyệt đối ở golden offline; bcryptRounds,
+		// dbSau của probe vào golden.
+		if g.Headers["x-ratelimit-remaining"] != "4" || g.Headers["x-ratelimit-reset"] != "1791170553" || g.Headers["retry-after"] != "12" ||
+			!slices.Equal(g.VolatileHeaders, []string{"date", "set-cookie", "x-correlation-id"}) {
+			t.Errorf("golden offline phải giữ X-RateLimit-Remaining, -Reset, Retry-After: headers %v, volatile %v", g.Headers, g.VolatileHeaders)
+		}
+		if g.BcryptRounds != 10 || len(g.DbSau) != 1 || g.DbSau[0].MatKhau.Cost != 10 {
+			t.Errorf("golden ghi bcryptRounds %d, dbSau %+v", g.BcryptRounds, g.DbSau)
+		}
 		if b := docGoldenTam(t, dir, "auth-off-prod-logout-b"); b.Request.Token != nil || b.Status != 201 {
 			t.Errorf("golden auth-off-prod-logout-b: %+v", b)
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, "responses", "auth-off-refresh-a.json"))
 		if err != nil || strings.Contains(string(raw), "secret") {
 			t.Errorf("golden chứa secret hay không đọc được: %v", err)
+		}
+	})
+
+	t.Run("lát 2b: login, register, bước mới, -khong-xff không XFF", func(t *testing.T) {
+		t.Parallel()
+		m := taoMoiTruongAuthOff(t)
+		buoc := "  body: '{\"email\":\"user_049941@flashsale.com\",\"password\":\"«matkhau»\"}'\n  truoc:\n" +
+			"    - redisLenh: [SET, k, '5']\n    - suaUser: {id: 5b2c0000-0000-7000-8000-000000049941, status: 0}\n" +
+			"    - idUserMoi: 5b2c0000-0000-7000-8000-00000000b201\n    - commitLoi: true\n" +
+			"    - loginSai: {email: user_049941@flashsale.com, lap: 2}\n"
+		khongXFF := strings.Replace(mucAuthOff("auth-off-login-khong-xff", golden.PathAuthLogin, "10.121.0.9", ""),
+			"    X-Forwarded-For: '10.121.0.9'\n", "", 1)
+		out, code, dir := m.chay(t, mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1", buoc)+
+			mucAuthOff("auth-off-register-b", golden.PathAuthRegister, "10.121.0.2", "")+khongXFF)
+		if code != 0 {
+			t.Fatalf("exit=%d:\n%s", code, out)
+		}
+		for _, id := range []string{"auth-off-login-a", "auth-off-register-b", "auth-off-login-khong-xff"} {
+			if g := docGoldenTam(t, dir, id); g.BcryptRounds != 10 || g.Request.Path == "" {
+				t.Errorf("golden %s: %+v", id, g)
+			}
+		}
+	})
+
+	t.Run("probe thiếu bcryptRounds hay dbSau: không ghi", func(t *testing.T) {
+		t.Parallel()
+		for _, thieu := range []string{"bcryptRounds", "dbSau"} {
+			m := taoMoiTruongAuthOff(t)
+			out, code, dir := m.chay(t, mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1", ""), "STUB_AUTHOFF_THIEU="+thieu)
+			if code != 1 || !strings.Contains(out, "--chup không trả ['"+thieu+"']") {
+				t.Fatalf("thiếu %s: exit=%d, muốn 1:\n%s", thieu, code, out)
+			}
+			khongCoGolden(t, dir, "auth-off-login-a")
 		}
 	})
 
@@ -191,7 +245,17 @@ func TestCaptureGolden_ProbeAuthOffline(t *testing.T) {
 			"id tiền tố 'auth-off-' cần probe 'auth-offline'"},
 		{"probe không tiền tố", strings.Replace(mucAuthOff("auth-off-a", golden.PathAuthRefresh, "10.121.0.1", ""), "auth-off-a", "auth-a", 1),
 			"id phải bắt đầu bằng 'auth-off-'"},
-		{"path ngoài refresh/logout", mucAuthOff("auth-off-a", "/api/v1/auth/login", "10.121.0.1", ""), "chỉ chụp POST"},
+		{"path ngoài bốn route auth", mucAuthOff("auth-off-a", "/api/v1/auth/me", "10.121.0.1", ""), "chỉ chụp POST"},
+		{"-khong-xff mà có XFF", mucAuthOff("auth-off-login-khong-xff", golden.PathAuthLogin, "10.121.0.1", ""),
+			"hậu tố '-khong-xff' không được khai X-Forwarded-For"},
+		{"thiếu XFF mà không hậu tố -khong-xff", strings.Replace(mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1", ""),
+			"    X-Forwarded-For: '10.121.0.1'\n", "", 1), "10.121.0.<n>"},
+		{"dấu mật khẩu trong header", strings.Replace(mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1", ""),
+			"  headers:\n", "  headers:\n    X-Thu: '«matkhau»'\n", 1), "dấu thay mật khẩu chỉ được nằm trong body văn bản, có trong header"},
+		{"dấu mật khẩu trong bước dựng", mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1",
+			"  truoc:\n    - loginSai: {email: '«matkhau-dai»'}\n"), "có trong truoc"},
+		{"bước lạ", mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1", "  truoc:\n    - dangKy: {email: a}\n"),
+			"truoc[0]: cần đúng một trường"},
 		{"thiếu dongHo", strings.Replace(mucAuthOff("auth-off-a", golden.PathAuthRefresh, "10.121.0.1", ""), "  dongHo: 1791170432250\n", "", 1),
 			"dongHo"},
 		{"thiếu X-Correlation-ID", strings.Replace(mucAuthOff("auth-off-a", golden.PathAuthRefresh, "10.121.0.1", ""),

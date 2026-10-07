@@ -178,6 +178,19 @@
 # Math.random của member rate_limit — không phải Nest đổi; replay
 # (cmd/api/golden_auth_test.go) và tái tạo (TestProbeAuthOffline_*) so có dung
 # sai ở hai chỗ đó (spec SP2 §18 mục 9).
+# Lát 2b (spec SP2 §12.5.3; hợp đồng 2b §2 Task 10): mục probe auth-offline
+# gửi thêm tới POST /api/v1/auth/login, /auth/register (PATH_AUTH_OFF); năm
+# bước dựng mới (redisLenh, suaUser, idUserMoi, commitLoi, loginSai); thân văn
+# bản mang dấu thay «matkhau», «matkhau-dai» (probe thay bằng mật khẩu của lượt
+# — dấu ở chỗ khác là lỗi); id hậu tố HAU_TO_KHONG_XFF là mục duy nhất gửi không
+# X-Forwarded-For (ID-005). Golden ghi thêm bcryptRounds và dbSau, và GIỮ
+# x-ratelimit-remaining, x-ratelimit-reset, retry-after (TUYET_DOI_AUTH_OFF:
+# đồng hồ ảo, Redis DB 15 trống đầu mục ⇒ tuyệt đối, spec SP2 §10.3). Chụp bằng
+# bốn lượt CHI_MUC=auth-off-login-, auth-off-register-, auth-off-prod-login-,
+# auth-off-prod-register- — KHÔNG CHI_MUC=auth-off- hay auth-off-prod- (chụp
+# lại golden 2a). Chụp lại khác bản đã commit thêm ở muối bcrypt (dbSau so dạng
+# {phienBan, cost, khopMatKhauThu, khop72Dau}), PTTL login_attempts:*,
+# tb:login:* và id audit_logs.
 #
 # Redis đọc qua client RESP chỉ đọc (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD,
 # REDIS_DB như .env); ES qua ES_URL (mặc định ELASTICSEARCH_NODE rồi
@@ -448,10 +461,18 @@ THAN_LAP_TOI_DA = 1048576
 TIEN_TO_AUTH_OFF = 'auth-off-'
 TIEN_TO_AUTH_OFF_PROD = 'auth-off-prod-'
 MAU_XFF_AUTH_OFF = re.compile(r'^10\.121\.0\.([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4])$')
-PATH_AUTH_OFF = ('/api/v1/auth/refresh', '/api/v1/auth/logout')
+PATH_AUTH_OFF = ('/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/login', '/api/v1/auth/register')
+HAU_TO_KHONG_XFF = '-khong-xff'
 SECRET_CI = {'JWT_SECRET': 'ci-secret', 'JWT_REFRESH_SECRET': 'ci-refresh-secret'}
 TRUONG_AUTH_OFF = ('dongHo', 'hangDoi', 'truoc', 'token')
-BUOC_AUTH_OFF = ('login', 'refresh', 'logout', 'redisSet', 'redisDel', 'xoaUser', 'tienDongHo')
+BUOC_AUTH_OFF = ('login', 'refresh', 'logout', 'redisSet', 'redisDel', 'xoaUser', 'tienDongHo',
+                 'redisLenh', 'suaUser', 'idUserMoi', 'commitLoi', 'loginSai')
+# Header mà golden offline auth giữ TUYỆT ĐỐI (lát 2b, hợp đồng 2b §2 Task 10):
+# bỏ khỏi VOLATILE khi ghi mục probe auth-offline. Dấu thay mật khẩu (chỉ trong
+# body văn bản) có phần chung DAU_MAT_KHAU.
+TUYET_DOI_AUTH_OFF = ('x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after')
+DAU_MAT_KHAU = '«matkhau'
+
 # Mục special tb-het (spec SP1 §13.A2; /search từ lát 1d.2). Cùng giá trị với
 # SpecialTbHet và mauPathTbHet của test/golden/tbhet.go
 # (TestHangSearch_KhopCaptureGoldenSh so văn bản hai dòng này). Nhóm 1 của biểu
@@ -558,7 +579,8 @@ def kiem_probe_auth_off(r):
     fixture; đúng một X-Correlation-ID khác rỗng; mỗi bước `truoc` đúng một
     trường của BUOC_AUTH_OFF; token: noi, loai, ky, alg hợp lệ, không sha256
     (lượt chụp ghi), không trùng header Cookie (noi cookie) hay Authorization
-    (noi bearer)."""
+    (noi bearer); dấu thay mật khẩu chỉ trong body văn bản (không bodyB64,
+    bodyLap, header, bước dựng)."""
     def sai(msg):
         loi(f"{r['id']}: probe {PROBE_AUTH_OFF!r}: {msg}")
         sys.exit(2)
@@ -579,6 +601,12 @@ def kiem_probe_auth_off(r):
     for i, b in enumerate(r.get('truoc') or []):
         if not isinstance(b, dict) or len(b) != 1 or next(iter(b)) not in BUOC_AUTH_OFF:
             sai(f'truoc[{i}]: cần đúng một trường trong {BUOC_AUTH_OFF}, có {b!r}')
+    cho = {'bodyB64': base64.b64decode(r.get('bodyB64') or '').decode('utf-8', 'replace'),
+           'bodyLap': str((r.get('bodyLap') or {}).get('mau', '')),
+           'header': json.dumps(headers, ensure_ascii=False), 'truoc': json.dumps(r.get('truoc'), ensure_ascii=False)}
+    for ten, gt in cho.items():
+        if DAU_MAT_KHAU in gt:
+            sai(f'dấu thay mật khẩu chỉ được nằm trong body văn bản, có trong {ten}')
     t = r.get('token')
     if t is not None:
         if (not isinstance(t, dict) or t.get('noi') not in ('cookie', 'bearer') or t.get('loai') not in ('access', 'refresh')
@@ -682,16 +710,21 @@ def kiem_xff(ds):
     """Luật X-Forwarded-For trên CẢ requests.yaml, trước khi lọc CHI_MUC — cùng
     luật với kiemXFF của test/golden/golden.go: mục auth sống khai đúng một
     X-Forwarded-For dạng MAU_XFF_AUTH; dải 10.120.5.0/24 chỉ của mục auth sống;
-    mục probe auth-offline khai đúng một X-Forwarded-For dạng MAU_XFF_AUTH_OFF;
-    dải 10.121.0.0/24 chỉ của chúng; không hai mục nào cùng một giá trị."""
+    mục probe auth-offline khai đúng một X-Forwarded-For dạng MAU_XFF_AUTH_OFF,
+    riêng id hậu tố HAU_TO_KHONG_XFF không khai cái nào; dải 10.121.0.0/24 chỉ
+    của chúng; không hai mục nào cùng một giá trị."""
     da_dung = {}
     for r in ds:
         xff = xff_cua(r)
         la_off = r.get('probe') == PROBE_AUTH_OFF
+        khong_xff = la_off and r['id'].endswith(HAU_TO_KHONG_XFF)
         if la_auth_song(r) and (len(xff) != 1 or not MAU_XFF_AUTH.match(xff[0])):
             loi(f"{r['id']}: golden sống auth cần đúng một header X-Forwarded-For dạng 10.120.5.<n> (n 1–254), có {xff!r}")
             sys.exit(2)
-        if la_off and (len(xff) != 1 or not MAU_XFF_AUTH_OFF.match(xff[0])):
+        if khong_xff and xff:
+            loi(f"{r['id']}: golden offline auth hậu tố {HAU_TO_KHONG_XFF!r} không được khai X-Forwarded-For, có {xff!r}")
+            sys.exit(2)
+        if la_off and not khong_xff and (len(xff) != 1 or not MAU_XFF_AUTH_OFF.match(xff[0])):
             loi(f"{r['id']}: golden offline auth cần đúng một header X-Forwarded-For dạng 10.121.0.<n> (n 1–254), có {xff!r}")
             sys.exit(2)
         for v in xff:
@@ -865,13 +898,15 @@ def guard_against_rate_limit(req_id, status, body_text):
         sys.exit(1)
 
 
-def write_record(req_id, request_meta, status, raw_headers, body_text, vcr=None, nguon=None, them=None):
+def write_record(req_id, request_meta, status, raw_headers, body_text, vcr=None, nguon=None, them=None, volatile=None):
     """Ghi golden; vcr (mục `es: vcr`) ghi cùng bước vào es/<id>.json, mục
     không có vcr thì bỏ es/<id>.json cũ (chot_vcr); nguon (mục probe) thành
     trường "nguon" của golden; them (mục probe auth-offline) là các trường ghi
     thêm (redisTruoc, redisSau, dbTruoc, vetRedis, audit, setCookie,
-    thanSha256)."""
+    thanSha256, bcryptRounds, dbSau); volatile thay tập VOLATILE (mục probe
+    auth-offline: VOLATILE trừ TUYET_DOI_AUTH_OFF)."""
     headers = fold_headers(raw_headers)
+    volatile = VOLATILE if volatile is None else volatile
     try:
         parsed_body = json.loads(body_text)
     except json.JSONDecodeError:
@@ -888,8 +923,8 @@ def write_record(req_id, request_meta, status, raw_headers, body_text, vcr=None,
     rec = {
         'request': request_meta,
         'status': status,
-        'headers': {k: v for k, v in sorted(headers.items()) if k not in VOLATILE},
-        'volatileHeaders': sorted(k for k in headers if k in VOLATILE),
+        'headers': {k: v for k, v in sorted(headers.items()) if k not in volatile},
+        'volatileHeaders': sorted(k for k in headers if k in volatile),
         'body': parsed_body,
         'bodyRaw': None if parsed_body is not None else body_text,
     }
@@ -1396,13 +1431,19 @@ def chup_probe_auth_off(r):
         loi(f"{r['id']}: {shlex.join(LENH_AUTH_OFF)} --chup exit {kq.returncode}: {kq.stderr.strip()}")
         sys.exit(1)
     out = dong_json_cuoi(kq.stdout)
+    thieu = [k for k in ('status', 'headers', 'body', 'redisTruoc', 'redisSau', 'dbTruoc', 'vetRedis', 'audit', 'setCookie',
+                         'thanSha256', 'bcryptRounds', 'dbSau') if k not in out]
+    if thieu:
+        loi(f"{r['id']}: {shlex.join(LENH_AUTH_OFF)} --chup không trả {thieu} — KHÔNG ghi")
+        sys.exit(1)
     meta = dict(r)
     if r.get('token'):
         meta['token'] = {**r['token'], 'sha256': out['tokenSha256']}
     print(f"{r['id']}: bước dựng {out.get('buocTruoc')}; token trùng token phát ở bước {out.get('tokenKhopBuoc')}")
     write_record(r['id'], meta, out['status'], out['headers'], out['body'], nguon='probe:p-' + r['probe'],
                  them={k: out[k] for k in ('redisTruoc', 'redisSau', 'dbTruoc', 'vetRedis', 'audit', 'setCookie',
-                                            'thanSha256')})
+                                            'thanSha256', 'bcryptRounds', 'dbSau')},
+                 volatile=VOLATILE - set(TUYET_DOI_AUTH_OFF))
 
 
 def dang_nhap(email, mat_khau):
