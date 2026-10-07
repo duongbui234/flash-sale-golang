@@ -299,12 +299,13 @@ func TestKiemNguon(t *testing.T) {
 }
 
 // Hằng của trường search (spec SP1 §13.2), của `auth`/probe authn-blocklist
-// (spec SP2 §11.1), của golden sống auth (spec SP2 §10.2(a): tiền tố id, dải
-// X-Forwarded-For, dạng XSRF thật, trần thân lặp) và của golden offline auth
-// (spec SP2 §10.2(b): tiền tố id, dải X-Forwarded-For, path) có hai bản: ở đây
-// và ở scripts/capture-golden.sh (kiem_truong_search, kiem_muc, kiem_xff,
-// kiem_than, kiem_probe_auth_off, KHOA_V1). Test so đúng văn bản các dòng đó của
-// script, để sửa một bên mà quên bên kia là đỏ.
+// (spec SP2 §11.1), của golden sống auth (spec SP2 §10.2(a): tiền tố id, path
+// /api/v1/auth/* của lát 2b, dải X-Forwarded-For, dạng XSRF thật, trần thân
+// lặp) và của golden offline auth (spec SP2 §10.2(b): tiền tố id, dải
+// X-Forwarded-For, path) có hai bản: ở đây và ở scripts/capture-golden.sh
+// (kiem_truong_search, kiem_muc, kiem_xff, kiem_than, kiem_probe_auth_off,
+// KHOA_V1). Test so đúng văn bản các dòng đó của script, để sửa một bên mà
+// quên bên kia là đỏ.
 func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
 	sh := filepath.Join(filepath.Dir(RequestsPath()), "..", "..", "scripts", "capture-golden.sh")
 	raw, err := os.ReadFile(sh)
@@ -325,6 +326,7 @@ func TestHangSearch_KhopCaptureGoldenSh(t *testing.T) {
 		"TB_HET = '" + SpecialTbHet + "'",
 		"MAU_PATH_TB_HET = re.compile(r'" + mauPathTbHet.String() + "')",
 		"TIEN_TO_AUTH_SONG = '" + TienToAuthSong + "'",
+		"MAU_PATH_AUTH_SONG = re.compile(r'" + mauPathAuthSong.String() + "')",
 		"MAU_XFF_AUTH = re.compile(r'" + mauXFFAuth.String() + "')",
 		"MAU_XSRF_THAT = re.compile(r'" + mauXSRFThat.String() + "')",
 		"THAN_LAP_TOI_DA = " + strconv.Itoa(ThanLapToiDa),

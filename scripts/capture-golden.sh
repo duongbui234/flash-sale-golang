@@ -137,6 +137,23 @@
 # `auth: golden` lỡ qua CSRF là phiên golden đã bị huỷ: logout cuối lượt sẽ báo
 # lỗi.
 #
+# Golden sống của login, register (SP2 lát 2b, spec SP2 §12.5.2; hợp đồng 2b §2
+# Task 9; id auth-login-*, auth-register-*, cùng validation-* của SP0 chụp lại):
+#   - luật path: mục Nest sống tới /api/v1/auth/* là golden sống auth dù id không
+#     có tiền tố auth- (la_auth_song, MAU_PATH_AUTH_SONG) — cùng luật XFF;
+#   - hậu kiểm "không đổi trạng thái" (hau_kiem_trang_thai): sau TỪNG request
+#     sống POST tới route login hay register (path không phân biệt hoa thường,
+#     bỏ query, nhận "/" cuối như router Express), status ngoài STATUS_KHONG_DOI
+#     (login 400/429/500, register 400/409/429/500) là Nest dev đã đổi trạng
+#     thái (phiên, login_attempts, audit, user mới): in "ĐỔI TRẠNG THÁI TRÊN
+#     DEV", không ghi golden của mục đó, không gửi mục sau, exit 1 — dừng báo
+#     chủ dự án. Chốt theo status chứ không theo Set-Cookie: 401 sai mật khẩu
+#     không có Set-Cookie mà vẫn ghi login_attempts và audit. Lớp 1 (trước khi
+#     chụp) là TestYeuCauGoldenSong_KhongDoiTrangThai của internal/iam/auth;
+#   - chụp bằng ba lượt CHI_MUC=auth-login-, CHI_MUC=auth-register-,
+#     CHI_MUC=validation- — KHÔNG BAO GIỜ CHI_MUC=auth- (khớp cả golden sống 2a
+#     và golden offline auth-off-*).
+#
 # Mục `probe: auth-offline` (SP2 lát 2a Task 11, spec SP2 §10.2(b), §11.5 bảng
 # "Golden offline"; id `auth-off-*`): ca thành công và ca có tác dụng phụ của
 # POST /api/v1/auth/refresh, /auth/logout, chụp từ app Nest OFFLINE
@@ -414,10 +431,12 @@ GOLDEN_USER_EMAIL_MAC_DINH = 'user_049900@flashsale.com'
 # lọt (M0). Giữ cả hai: neo `^Bearer eyJ` bắt được token giả/cắt ngắn ở đúng
 # chỗ nó phải nằm, còn quét này bắt token thật ở mọi chỗ.
 MAU_JWT = re.compile(r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}')
-# Golden sống auth (SP2 §10.2(a)). Cùng giá trị với TienToAuthSong, mauXFFAuth,
-# mauXSRFThat, ThanLapToiDa của test/golden/golden.go
-# (TestHangSearch_KhopCaptureGoldenSh so văn bản bốn dòng này).
+# Golden sống auth (SP2 §10.2(a), §12.5.2). Cùng giá trị với TienToAuthSong,
+# mauPathAuthSong, mauXFFAuth, mauXSRFThat, ThanLapToiDa của
+# test/golden/golden.go (TestHangSearch_KhopCaptureGoldenSh so văn bản năm dòng
+# này).
 TIEN_TO_AUTH_SONG = 'auth-'
+MAU_PATH_AUTH_SONG = re.compile(r'^/api/v1/auth/')
 MAU_XFF_AUTH = re.compile(r'^10\.120\.5\.([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4])$')
 MAU_XSRF_THAT = re.compile(r'(^|[^0-9a-f])[0-9a-f]{64}([^0-9a-f]|$)')
 THAN_LAP_TOI_DA = 1048576
@@ -573,9 +592,43 @@ def kiem_probe_auth_off(r):
 
 
 def la_auth_song(r):
-    """Golden sống của route auth: id bắt đầu bằng TIEN_TO_AUTH_SONG, không probe
+    """Golden sống của route auth: không probe, và id bắt đầu bằng
+    TIEN_TO_AUTH_SONG hay path khớp MAU_PATH_AUTH_SONG — luật path của lát 2b
     (LaGoldenAuthSong của test/golden/golden.go)."""
-    return r['id'].startswith(TIEN_TO_AUTH_SONG) and not r.get('probe')
+    return not r.get('probe') and (r['id'].startswith(TIEN_TO_AUTH_SONG)
+                                   or bool(MAU_PATH_AUTH_SONG.match(str(r.get('path', '')))))
+
+
+# Hậu kiểm "không đổi trạng thái" của golden sống login, register (SP2 lát 2b;
+# hợp đồng 2b §2 Task 9, lớp 2). MAU_ROUTE_GHI_AUTH: path (bỏ query) mà router
+# Express của Nest khớp vào route login hay register (không phân biệt hoa
+# thường, nhận "/" cuối) — cùng luật với mauRouteGhiAuth của
+# internal/iam/auth/golden_song_test.go. STATUS_KHONG_DOI: status mà route trả
+# được khi KHÔNG đổi trạng thái dev — 400 (body-parser, DTO), 429 (RateLimit,
+# TokenBucket), 500 (body-parser, isEmail ném), 409 của register (email đã có,
+# ROLLBACK trước bcrypt). 201 (phiên/user mới), 401 (sai mật khẩu: INCR
+# login_attempts + audit) và mọi status khác ⇒ dừng.
+MAU_ROUTE_GHI_AUTH = re.compile(r'^/api/v1/auth/(login|register)/*$', re.IGNORECASE)
+STATUS_KHONG_DOI = {'login': (400, 429, 500), 'register': (400, 409, 429, 500)}
+
+
+def route_ghi_auth(r):
+    """'login' | 'register' khi mục là POST tới route đó của Nest, None còn lại."""
+    if str(r.get('method', 'GET')).upper() != 'POST':
+        return None
+    m = MAU_ROUTE_GHI_AUTH.match(str(r['path']).split('?', 1)[0])
+    return m.group(1).lower() if m else None
+
+
+def hau_kiem_trang_thai(r, status):
+    """Sau request sống của mục r: POST login/register ra status ngoài
+    STATUS_KHONG_DOI ⇒ Nest dev đã đổi trạng thái — dừng (exit 1), không ghi."""
+    route = route_ghi_auth(r)
+    if route and status not in STATUS_KHONG_DOI[route]:
+        loi(f"{r['id']}: ĐỔI TRẠNG THÁI TRÊN DEV — POST {r['path']} (route {route}) trả {status}, chỉ nhận "
+            f"{', '.join(map(str, STATUS_KHONG_DOI[route]))}. KHÔNG ghi golden, dừng lượt chụp — báo chủ dự án "
+            '(Nest đã đổi phiên, login_attempts, audit hay tạo user trên dev).')
+        sys.exit(1)
 
 
 def kiem_than(r):
@@ -643,7 +696,8 @@ def kiem_xff(ds):
             sys.exit(2)
         for v in xff:
             if not la_auth_song(r) and v.startswith('10.120.5.'):
-                loi(f"{r['id']}: X-Forwarded-For {v!r} thuộc dải 10.120.5.0/24 của golden sống auth (id {TIEN_TO_AUTH_SONG}*)")
+                loi(f"{r['id']}: X-Forwarded-For {v!r} thuộc dải 10.120.5.0/24 của golden sống auth "
+                    f"(id {TIEN_TO_AUTH_SONG}* hay path {MAU_PATH_AUTH_SONG.pattern})")
                 sys.exit(2)
             if not la_off and v.startswith('10.121.0.'):
                 loi(f"{r['id']}: X-Forwarded-For {v!r} thuộc dải 10.121.0.0/24 của golden offline auth (probe {PROBE_AUTH_OFF})")
@@ -1001,6 +1055,7 @@ def goi_nest(r, headers):
     status, raw_headers, body_text = http_request(
         r.get('method', 'GET'), r['path'], than_byte(r), gui,
     )
+    hau_kiem_trang_thai(r, status)
     guard_against_rate_limit(r['id'], status, body_text)
     # Mục CÓ `auth` không bao giờ hợp lệ ở 401: chốt §11.6 miễn `auth` cho
     # status 401, và replay của Go sẽ tự ký token nên luôn ra khác. 401 ở đây
@@ -1565,9 +1620,10 @@ try:
             else:
                 kiem_authn()
         # Nhịp nhẹ giữa các request — /auth/login bị throttle 2 tầng (xem
-        # guard_against_rate_limit). Một lượt ĐẦY ĐỦ gọi /auth/login 5 lần (3
-        # mục validation-*, 1 special, 1 login của các mục `auth`) = đúng
-        # capacity 5; lần thứ 6 trong 60 s là 429 và script dừng. Khoảng nghỉ
+        # guard_against_rate_limit). Mục login của golden sống (auth-login-*,
+        # validation-*) mỗi mục một X-Forwarded-For riêng, nên mỗi mục một
+        # bucket; login của lượt `auth` và special dùng IP của máy chụp
+        # (capacity 5 trong 60 s, lần thứ 6 là 429 và script dừng). Khoảng nghỉ
         # nhỏ cho an toàn, không đổi hành vi các request khác.
         time.sleep(0.3)
 
