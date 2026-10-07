@@ -13,7 +13,10 @@ package integration
 // "/" cuối) đi vào route "/" của NestJS giả — POST /api/v1/auth/login đúng chữ
 // là route login giả của lượt `auth` — và traLoi trả status theo header
 // X-Thu-Status của mục. Cộng luật path của golden sống auth trong script
-// (TestCaptureGolden_LuatPathAuthSong).
+// (TestCaptureGolden_LuatPathAuthSong) và chốt tài khoản golden của
+// auth-register-409 trước mọi request (TestCaptureGolden_ChotUser409). Lượt có
+// POST register đọc database test nạp auth-seed.sql (envDB, như
+// TestCaptureGolden_FixtureTheoHash) — không bao giờ đọc DB dev.
 
 import (
 	"io"
@@ -22,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
 
 // traStatusThu: NestJS giả trả status của header X-Thu-Status (không Set-Cookie)
@@ -41,12 +46,26 @@ func traStatusThu(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// mucThuStatus: một mục requests.yaml thân {} mà NestJS giả trả status (qua
+// X-Thu-Status), XFF 10.120.5.<xff>.
+func mucThuStatus(id, method, path, status, xff string) string {
+	return "- id: " + id + "\n  method: " + method + "\n  path: " + path + "\n  body: '{}'\n  headers:\n" +
+		"    X-Thu-Status: '" + status + "'\n    X-Forwarded-For: '10.120.5." + xff + "'\n"
+}
+
+// dbAuthSeed: database test (schema + auth-seed.sql, có user_049900) cho chốt
+// tài khoản golden của script ở lượt có POST register.
+func dbAuthSeed(t *testing.T) *testdb.DB {
+	t.Helper()
+	db := testdb.TaoDatabaseCoSchema(t)
+	testdb.NapSeed(t, db, "auth-seed.sql")
+	return db
+}
+
 func TestCaptureGolden_HauKiemTrangThai(t *testing.T) {
 	canPythonYAML(t)
-	muc := func(id, method, path, status, xff string) string {
-		return "- id: " + id + "\n  method: " + method + "\n  path: " + path + "\n  body: '{}'\n  headers:\n" +
-			"    X-Thu-Status: '" + status + "'\n    X-Forwarded-For: '10.120.5." + xff + "'\n"
-	}
+	muc := mucThuStatus
+	envSeed := envDB(t, dbAuthSeed(t).Ten)
 	const sau = "- id: auth-chung-sau\n  method: GET\n  path: /api/v1/thu/sau\n  headers:\n    X-Forwarded-For: '10.120.5.99'\n"
 
 	for _, tc := range []struct {
@@ -64,7 +83,7 @@ func TestCaptureGolden_HauKiemTrangThai(t *testing.T) {
 			t.Parallel()
 			n := taoNestGia(t)
 			n.traLoi = traStatusThu
-			out, code, dir := chayCapture(t, n, muc("auth-login-thu", tc.method, tc.path, tc.status, "1")+sau)
+			out, code, dir := chayCapture(t, n, muc("auth-login-thu", tc.method, tc.path, tc.status, "1")+sau, envSeed...)
 			if code != 1 || !strings.Contains(out, "ĐỔI TRẠNG THÁI TRÊN DEV") || !strings.Contains(out, "auth-login-thu") {
 				t.Fatalf("exit=%d, muốn 1 và báo ĐỔI TRẠNG THÁI TRÊN DEV cho auth-login-thu:\n%s", code, out)
 			}
@@ -88,7 +107,7 @@ func TestCaptureGolden_HauKiemTrangThai(t *testing.T) {
 			muc("auth-chung-get-login", "GET", "/api/v1/auth/login", "201", "6") +
 			muc("auth-chung-loginx", "POST", "/api/v1/auth/loginx", "201", "7") +
 			muc("auth-refresh-201", "POST", "/api/v1/auth/refresh", "201", "8")
-		out, code, dir := chayCapture(t, n, yaml)
+		out, code, dir := chayCapture(t, n, yaml, envSeed...)
 		if code != 0 || strings.Contains(out, "ĐỔI TRẠNG THÁI") {
 			t.Fatalf("exit=%d, muốn 0 và không báo đổi trạng thái:\n%s", code, out)
 		}
@@ -122,6 +141,7 @@ func TestCaptureGolden_HauKiemTrangThai(t *testing.T) {
 // được dùng dải đó; kiểm trên cả file trước khi gọi mạng (exit 2).
 func TestCaptureGolden_LuatPathAuthSong(t *testing.T) {
 	canPythonYAML(t)
+	envSeed := envDB(t, dbAuthSeed(t).Ten)
 	t.Run("validation-* tới /auth/login thiếu XFF → exit 2 trước khi gọi mạng", func(t *testing.T) {
 		t.Parallel()
 		n := taoNestGia(t)
@@ -138,12 +158,102 @@ func TestCaptureGolden_LuatPathAuthSong(t *testing.T) {
 		n := taoNestGia(t)
 		n.traLoi = traStatusThu
 		out, code, dir := chayCapture(t, n, "- id: validation-b\n  method: POST\n  path: /api/v1/auth/register\n  body: '{}'\n"+
-			"  headers:\n    X-Thu-Status: '400'\n    X-Forwarded-For: '10.120.5.7'\n")
+			"  headers:\n    X-Thu-Status: '400'\n    X-Forwarded-For: '10.120.5.7'\n", envSeed...)
 		if code != 0 {
 			t.Fatalf("exit=%d, muốn 0:\n%s", code, out)
 		}
 		if rec := docGoldenTam(t, dir, "validation-b"); rec.Status != http.StatusBadRequest {
 			t.Errorf("golden ghi status %d, muốn 400", rec.Status)
+		}
+	})
+}
+
+// Chốt tài khoản golden của auth-register-409 (hợp đồng 2b §2 Task 9; spec SP2
+// §10.7): 409 chỉ ra khi user_049900@flashsale.com đã có trên dev — vắng (bị
+// xoá, hay anonymize: email thành deleted-…@anonymized.local) thì POST register
+// sống TẠO user, phiên và audit. Lượt có POST sống tới register (sau lọc
+// CHI_MUC) đọc DB một lần, CHỈ ĐỌC, TRƯỚC mọi request: không đúng một dòng
+// chưa anonymize (password '__anonymized__' hay deleted khác 0), hay không đọc
+// được ⇒ exit 2, NestJS giả không nhận request nào. Database test đóng vai DB
+// dev (envDB: PG_USER, PG_DB).
+func TestCaptureGolden_ChotUser409(t *testing.T) {
+	canPythonYAML(t)
+	const email = "user_049900@flashsale.com"
+	// /auth/Login (không phải /auth/login đúng chữ: route login giả của lượt
+	// `auth`) tới route "/" của NestJS giả, như TestCaptureGolden_HauKiemTrangThai.
+	yaml := mucThuStatus("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1") +
+		mucThuStatus("auth-register-409", "POST", "/api/v1/auth/register", "409", "2")
+	dbSua := func(sql string) *testdb.DB {
+		t.Helper()
+		db := dbAuthSeed(t)
+		if !strings.HasPrefix(db.Ten, "schema_selftest_") {
+			t.Fatalf("database %q không phải database test — không sửa", db.Ten)
+		}
+		execSQL(t, db.Conn, sql)
+		return db
+	}
+	vang := testdb.TaoDatabaseCoSchema(t)
+	anDanh := dbSua(`UPDATE iam.users SET email = 'deleted-0123456789abcdef@anonymized.local', name = 'Deleted User',
+  phone = NULL, avatar = NULL, password = '__anonymized__', deleted = 1, status = 0 WHERE email = '` + email + `'`)
+	danhDau := dbSua(`UPDATE iam.users SET password = '__anonymized__', deleted = 1 WHERE email = '` + email + `'`)
+	xoaMem := dbSua(`UPDATE iam.users SET deleted = 1 WHERE email = '` + email + `'`)
+
+	for _, tc := range []struct {
+		ten  string
+		env  []string
+		muon []string // chuỗi phải có trong output
+	}{
+		{"user vắng", envDB(t, vang.Ten), []string{email, "0 dòng"}},
+		{"anonymize như UserAnonymizationService (email đổi)", envDB(t, anDanh.Ten), []string{email, "0 dòng"}},
+		{"còn email nhưng đã anonymize", envDB(t, danhDau.Ten), []string{email, "1 dòng", "1 dòng đã anonymize"}},
+		{"còn email nhưng deleted = 1", envDB(t, xoaMem.Ten), []string{email, "1 dòng đã anonymize"}},
+		{"không đọc được DB (database không có)", nil, []string{email, "không đọc được"}},
+	} {
+		t.Run(tc.ten+" → exit 2, không gửi request nào", func(t *testing.T) {
+			t.Parallel()
+			n := taoNestGia(t)
+			n.traLoi = traStatusThu
+			out, code, dir := chayCapture(t, n, yaml, tc.env...)
+			if code != 2 {
+				t.Fatalf("exit=%d, muốn 2:\n%s", code, out)
+			}
+			for _, m := range tc.muon {
+				if !strings.Contains(out, m) {
+					t.Errorf("output không có %q:\n%s", m, out)
+				}
+			}
+			if got := n.cacSuKien(); len(got) != 0 {
+				t.Errorf("NestJS giả nhận %q — chốt phải chạy TRƯỚC mọi request", got)
+			}
+			khongCoGolden(t, dir, "auth-login-a", "auth-register-409")
+		})
+	}
+
+	t.Run("user có (auth-seed.sql) → chụp, exit 0", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		n.traLoi = traStatusThu
+		out, code, dir := chayCapture(t, n, yaml, envDB(t, dbAuthSeed(t).Ten)...)
+		if code != 0 {
+			t.Fatalf("exit=%d, muốn 0:\n%s", code, out)
+		}
+		if rec := docGoldenTam(t, dir, "auth-register-409"); rec.Status != http.StatusConflict {
+			t.Errorf("golden ghi status %d, muốn 409", rec.Status)
+		}
+		if got := n.cacSuKien(); len(got) != 2 {
+			t.Errorf("NestJS giả nhận %q, muốn 2 request", got)
+		}
+	})
+
+	t.Run("lượt không có POST register → không đọc DB", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		n.traLoi = traStatusThu
+		yamlLogin := mucThuStatus("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1") +
+			mucThuStatus("auth-chung-get-register", "GET", "/api/v1/auth/register", "200", "3")
+		out, code, _ := chayCapture(t, n, yamlLogin) // PG_DB mặc định của lenhCapture: database không có
+		if code != 0 {
+			t.Fatalf("exit=%d, muốn 0 (lượt không có POST register không cần DB):\n%s", code, out)
 		}
 	})
 }

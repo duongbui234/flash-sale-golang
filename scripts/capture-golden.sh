@@ -150,6 +150,15 @@
 #     chủ dự án. Chốt theo status chứ không theo Set-Cookie: 401 sai mật khẩu
 #     không có Set-Cookie mà vẫn ghi login_attempts và audit. Lớp 1 (trước khi
 #     chụp) là TestYeuCauGoldenSong_KhongDoiTrangThai của internal/iam/auth;
+#   - chốt tài khoản golden của auth-register-409 (kiem_user_409): lượt có POST
+#     sống tới register (sau lọc CHI_MUC) đọc DB dev MỘT lần, TRƯỚC mọi request
+#     mạng — giao dịch READ ONLY có statement_timeout, docker exec psql như
+#     scripts/dump-fixture.sh (PG_CONTAINER, PG_USER, PG_DB cùng mặc định):
+#     EMAIL_GOLDEN_409 phải có đúng một dòng chưa anonymize (password
+#     '__anonymized__' hay deleted khác 0 là đã anonymize/xoá mềm; anonymize
+#     của Nest đổi cả email ⇒ 0 dòng). Không đạt, hay không đọc được ⇒ exit 2,
+#     chưa gửi request nào: thiếu user thì POST register qua DTO sẽ TẠO user,
+#     phiên và audit trên dev;
 #   - chụp bằng ba lượt CHI_MUC=auth-login-, CHI_MUC=auth-register-,
 #     CHI_MUC=validation- — KHÔNG BAO GIỜ CHI_MUC=auth- (khớp cả golden sống 2a
 #     và golden offline auth-off-*).
@@ -198,6 +207,10 @@
 # (test/integration/capture_golden_search_test.go dùng bản giả);
 # CHO_CACHE_NEST_TOI_DA (giây, mặc định 310) là mức chờ tối đa cho một key
 # cache của Nest.
+# DB dev (dump fixture, chốt user_049900 của lượt có POST register) đọc qua
+# docker exec psql, CHỈ ĐỌC: PG_CONTAINER (mặc định flashsale_postgres), PG_USER
+# (root), PG_DB (flashsale) — như scripts/dump-fixture.sh; test trỏ PG_DB vào
+# database test.
 #
 # Chạy MỘT nhóm mục (id bắt đầu bằng tiền tố) — cách chạy thường dùng:
 #   CHI_MUC=categories-tree NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh
@@ -646,6 +659,57 @@ def route_ghi_auth(r):
         return None
     m = MAU_ROUTE_GHI_AUTH.match(str(r['path']).split('?', 1)[0])
     return m.group(1).lower() if m else None
+
+
+# Tài khoản golden của auth-register-409 (spec SP2 §10.7; hợp đồng 2b §2 Task
+# 9): email đã có trên dev ⇒ register 409 trước bcrypt, không tạo user. Cùng
+# giá trị với emailGolden409 của internal/iam/auth/golden_song_test.go
+# (TestHangGhiAuth_KhopCaptureGoldenSh so văn bản dòng này).
+EMAIL_GOLDEN_409 = 'user_049900@flashsale.com'
+HAN_DOC_USER_409 = '5s'
+
+
+def kiem_user_409(ds):
+    """Chốt TRƯỚC mọi request mạng của lượt có POST sống tới register (route_ghi_auth,
+    không probe): EMAIL_GOLDEN_409 có đúng một dòng chưa anonymize trên DB dev.
+    Đọc bằng docker exec psql trong container như scripts/dump-fixture.sh
+    (default_transaction_read_only=on, statement_timeout; câu lệnh trong BEGIN
+    READ ONLY), chỉ đếm — không đọc cột nào khác. Không đạt hay không đọc được
+    ⇒ exit 2."""
+    if not any(not r.get('probe') and route_ghi_auth(r) == 'register' for r in ds):
+        return
+    container = os.environ.get('PG_CONTAINER') or 'flashsale_postgres'
+    user = os.environ.get('PG_USER') or 'root'
+    db = os.environ.get('PG_DB') or 'flashsale'
+    sql = ('BEGIN READ ONLY;\n'
+           f"SET LOCAL statement_timeout = '{HAN_DOC_USER_409}';\n"
+           "SELECT count(*), count(*) FILTER (WHERE password = '__anonymized__' OR deleted <> 0) "
+           f"FROM iam.users WHERE email = '{EMAIL_GOLDEN_409}';\n"
+           'COMMIT;\n')
+    lenh = ['docker', 'exec', '-i', '-e',
+            f'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout={HAN_DOC_USER_409}', container,
+            'psql', '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-U', user, '-d', db]
+    try:
+        kq = subprocess.run(lenh, input=sql, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        kq, loi_chay = None, str(e)
+    dem = None
+    if kq is not None and kq.returncode == 0:
+        m = re.fullmatch(r'(\d+)\|(\d+)', kq.stdout.strip())
+        dem = (int(m.group(1)), int(m.group(2))) if m else None
+        loi_chay = f'output lạ {kq.stdout.strip()!r}'
+    elif kq is not None:
+        loi_chay = f'psql exit {kq.returncode}: {kq.stderr.strip()}'
+    if dem is None:
+        loi(f'không đọc được DB {db!r} (container {container!r}) để kiểm {EMAIL_GOLDEN_409} trước POST register '
+            f'({loi_chay}). KHÔNG gửi request nào.')
+        sys.exit(2)
+    so_dong, an_danh = dem
+    if so_dong != 1 or an_danh:
+        loi(f'{EMAIL_GOLDEN_409} trên DB {db!r}: {so_dong} dòng, {an_danh} dòng đã anonymize/xoá mềm — cần đúng 1 '
+            'dòng chưa anonymize (auth-register-409 chỉ ra 409 khi email đã có; vắng thì POST register qua DTO TẠO '
+            'user, phiên, audit trên dev). KHÔNG gửi request nào — báo chủ dự án.')
+        sys.exit(2)
 
 
 def hau_kiem_trang_thai(r, status):
@@ -1622,6 +1686,7 @@ for r in reqs:
         loi(f"{r['id']}: special case không rõ: {r['special']!r}")
         sys.exit(2)
 kiem_thu_tu(reqs)
+kiem_user_409(reqs)
 # Chỉ phiên THẬT (AUTH_HOP_LE) cần login; trạng thái phiên của probe
 # authn-blocklist (AUTH_PROBE) do probe tự dựng.
 # Mục special login-logout-reuse login bằng cùng tài khoản golden (phiên riêng).
