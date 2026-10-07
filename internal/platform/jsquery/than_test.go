@@ -212,6 +212,7 @@ func TestCorpusAuthDTO_DauVaPhuLop(t *testing.T) {
 			if d.ThanB64 == nil || d.KhongTatDinh == nil || (d.Dto != "login" && d.Dto != "register") ||
 				!strings.HasPrefix(d.ID, d.Dto+"-") {
 				t.Errorf("dòng %d (%s): thiếu thanB64/khongTatDinh hay dto sai", d.dong, d.ID)
+				continue // các kiểm sau đọc *d.KhongTatDinh
 			}
 			if (kq == "400") != (d.MsgJSON != nil) || (kq == "500") != (d.Nem != "") ||
 				(kq != "qua" && kq != "400" && kq != "500") {
@@ -219,6 +220,7 @@ func TestCorpusAuthDTO_DauVaPhuLop(t *testing.T) {
 			}
 			if (d.Nhom == "sau") != (d.DoSau != nil && d.Hinh != "") {
 				t.Errorf("dòng %d (%s): hinh/doSau chỉ có (và luôn có) ở nhóm sau", d.dong, d.ID)
+				continue // kiểm sau đọc *d.DoSau
 			}
 			if *d.KhongTatDinh && (d.Nhom != "sau" || *d.DoSau < DoSauToiDa) {
 				t.Errorf("dòng %d (%s): khongTatDinh chỉ ở nhóm sau với doSau ≥ DoSauToiDa", d.dong, d.ID)
@@ -317,6 +319,10 @@ func TestSchemaThan_KhopCorpusNode(t *testing.T) {
 			continue
 		}
 		soDong++
+		if d.ThanB64 == nil || d.KhongTatDinh == nil {
+			t.Errorf("dòng %d (%s): thiếu thanB64/khongTatDinh", d.dong, d.ID)
+			continue
+		}
 		v := giaTriThan(t, d)
 		than, err := schemaThuCua(t, d).Validate(v)
 		kq := ketQuaChuoi(t, d)
@@ -510,6 +516,10 @@ func TestDoSau_BoCayConBiXoa(t *testing.T) {
 			continue
 		}
 		soSau++
+		if d.ThanB64 == nil || d.DoSau == nil || d.KhongTatDinh == nil {
+			t.Errorf("dòng %d (%s): nhóm sau thiếu thanB64/doSau/khongTatDinh", d.dong, d.ID)
+			continue
+		}
 		if got := DoSau(giaTriThan(t, d)); got != *d.DoSau {
 			t.Errorf("dòng %d (%s): DoSau = %d, probe ghi %d", d.dong, d.ID, got, *d.DoSau)
 		}

@@ -159,6 +159,45 @@ func TestChuoiJSONNode_NhuQuoteJSONString(t *testing.T) {
 	}
 }
 
+// laSurrogateWTF8 chỉ xét hai byte đầu (ED A0..BF): tiền điều kiện là s
+// WTF-8, nơi byte thứ ba luôn là byte nối 80..BF. Khoá tiền điều kiện ở bên
+// gọi duy nhất nhận chuỗi lạ (WriteErr; mask.go nhận chuỗi của jsbody.Value,
+// luôn WTF-8): (1) mọi ED b1 b2 (kể cả có byte theo sau) mà laWTF8 nhận và
+// laSurrogateWTF8 đúng thì b2 là byte nối; (2) mọi surrogate D800…DFFF dạng 3
+// byte là surrogate, U+D7FF, U+E000 và ED cụt thì không; (3) WriteErr với
+// surrogate cụt (ED A0 rồi byte ASCII) đi đường json.Marshal và GIỮ byte ASCII
+// đó — ChuoiJSONNode gọi thẳng trên chuỗi này sẽ nuốt nó.
+func TestLaSurrogateWTF8_TienDieuKienWTF8(t *testing.T) {
+	for b1 := range 256 {
+		for b2 := range 256 {
+			for _, duoi := range []string{"", "a", "\x80"} {
+				s := string([]byte{0xED, byte(b1), byte(b2)}) + duoi
+				if laWTF8(s) && laSurrogateWTF8(s, 0) && (b2 < 0x80 || b2 > 0xBF) {
+					t.Fatalf("laWTF8(% x) đúng mà byte thứ ba không phải byte nối", s)
+				}
+			}
+		}
+	}
+	for u := 0xD800; u <= 0xDFFF; u++ {
+		s := string([]byte{0xED, byte(0x80 | (u>>6)&0x3F), byte(0x80 | u&0x3F)})
+		if !laSurrogateWTF8(s, 0) || !laWTF8(s) {
+			t.Fatalf("U+%04X (% x): laSurrogateWTF8 %v, laWTF8 %v; muốn cả hai đúng", u, s, laSurrogateWTF8(s, 0), laWTF8(s))
+		}
+	}
+	for _, s := range []string{"\xed\x9f\xbf", "\xee\x80\x80", "\xed\xa0", "\xed", "x\xed\xa0"} {
+		for i := range len(s) {
+			if laSurrogateWTF8(s, i) {
+				t.Errorf("laSurrogateWTF8(% x, %d) đúng, muốn sai", s, i)
+			}
+		}
+	}
+	w := httptest.NewRecorder()
+	WriteErr(w, http.StatusBadRequest, "x\xed\xa0Ay")
+	if muon := `{"success":false,"data":null,"msg":"x` + esc(0xFFFD) + esc(0xFFFD) + `Ay"}`; w.Body.String() != muon {
+		t.Errorf("WriteErr(surrogate cụt) = %s, muốn %s (json.Marshal, giữ byte A)", w.Body.String(), muon)
+	}
+}
+
 // WriteErr (spec SP2 §12.1 M4): msg UTF-8 hợp lệ ⇒ json.Marshal như mọi
 // envelope (ID-009: <, >, &, U+2028 thành escape); msg WTF-8 có surrogate lẻ
 // (lỗi whitelist mang key có surrogate lẻ, thông điệp V8 cắt đôi cặp) ⇒
