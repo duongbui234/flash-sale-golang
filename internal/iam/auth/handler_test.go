@@ -171,6 +171,16 @@ func (k *khoGia) userTheoID(_ context.Context, id string) (authn.NguoiDung, bool
 	return k.u, k.co, k.err
 }
 
+// userTheoEmail, batDauDangKy (khoUser lát 2b): route refresh, logout không
+// gọi; test 2a gọi nhầm thì nhận lỗi.
+func (k *khoGia) userTheoEmail(context.Context, string) (nguoiDungMK, bool, error) {
+	return nguoiDungMK{}, false, errors.New("khoGia: route 2a không dùng userTheoEmail")
+}
+
+func (k *khoGia) batDauDangKy(context.Context, hanTx) (txDangKy, error) {
+	return nil, errors.New("khoGia: route 2a không dùng batDauDangKy")
+}
+
 type auditGia struct {
 	mu  sync.Mutex
 	muc []audit.Muc

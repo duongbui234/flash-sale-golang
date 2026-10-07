@@ -7,9 +7,61 @@ package iamdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const taoUser = `-- name: TaoUser :one
+INSERT INTO iam.users (email, password, name, role, status, deleted, created_at, updated_at)
+VALUES ($1, $2, $3, 'USER', 1, 0, $4, $4)
+RETURNING id, role::text AS role
+`
+
+type TaoUserParams struct {
+	Email    string
+	Password string
+	Name     *string
+	Luc      time.Time
+}
+
+type TaoUserRow struct {
+	ID   uuid.UUID
+	Role string
+}
+
+// user.create (auth.service.ts:57-59): role, status, deleted gửi tường minh như Prisma;
+// created_at = updated_at = đồng hồ app cắt ms UTC (KS2 M1 §9). id do DB sinh.
+func (q *Queries) TaoUser(ctx context.Context, arg TaoUserParams) (TaoUserRow, error) {
+	row := q.db.QueryRow(ctx, taoUser,
+		arg.Email,
+		arg.Password,
+		arg.Name,
+		arg.Luc,
+	)
+	var i TaoUserRow
+	err := row.Scan(&i.ID, &i.Role)
+	return i, err
+}
+
+const userTheoEmail = `-- name: UserTheoEmail :one
+SELECT id, role::text AS role, password FROM iam.users WHERE email = $1
+`
+
+type UserTheoEmailRow struct {
+	ID       uuid.UUID
+	Role     string
+	Password string
+}
+
+// findUnique({ where: { email } }) (auth.service.ts:50, :85): so phân biệt hoa thường,
+// không trim (NB-041), không lọc status/deleted (NB-036).
+func (q *Queries) UserTheoEmail(ctx context.Context, email string) (UserTheoEmailRow, error) {
+	row := q.db.QueryRow(ctx, userTheoEmail, email)
+	var i UserTheoEmailRow
+	err := row.Scan(&i.ID, &i.Role, &i.Password)
+	return i, err
+}
 
 const userTheoID = `-- name: UserTheoID :one
 
@@ -23,7 +75,7 @@ type UserTheoIDRow struct {
 
 // db/query/iam/auth.sql
 // Module iam/auth (chủ bảng iam.users, db/ownership.yaml), lát 2a: refresh
-// (spec SP2 §4.4, §5.4 bước 6).
+// (spec SP2 §4.4, §5.4 bước 6); lát 2b: login, register (spec SP2 §12.1 M9).
 // User theo id cho refresh: thay prisma.user.findUnique({ where: { id:
 // user_id } }) (auth.service.ts:184), chỉ lấy hai cột mà generateTokens dùng
 // (user.id, user.role).
