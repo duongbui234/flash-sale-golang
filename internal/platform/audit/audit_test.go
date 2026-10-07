@@ -87,10 +87,12 @@ func choXong(t *testing.T, b *Bo) {
 	}
 }
 
-// canhBao trả mỗi dòng log mức WARN dạng "<msg> action=<a> sqlstate=<s>" (warn
-// của mask: "<msg> action=<a> loi=<l>"), theo thứ tự ghi. Warn của Bo chỉ được
-// mang action, SQLSTATE và chữ lỗi cố định của MaskPiiDeep, không bao giờ chữ
-// lỗi của pgx (spec SP2 §12.1 M6): dòng WARN có thuộc tính khác ⇒ Fatal.
+// canhBao trả mỗi dòng log mức WARN dạng "<msg> action=<a> sqlstate=<s>"
+// (lỗi không phải PgError thêm " loai=<nhãn>"; warn của mask: "<msg>
+// action=<a> loi=<l>"), theo thứ tự ghi. Warn của Bo chỉ được mang action,
+// SQLSTATE, nhãn cố định của pg.NhanLoi và chữ lỗi cố định của MaskPiiDeep,
+// không bao giờ chữ lỗi của pgx (spec SP2 §12.1 M6): dòng WARN có thuộc tính
+// khác ⇒ Fatal.
 func canhBao(t *testing.T, buf *bytes.Buffer) []string {
 	t.Helper()
 	var out []string
@@ -106,14 +108,14 @@ func canhBao(t *testing.T, buf *bytes.Buffer) []string {
 			continue
 		}
 		s := fmt.Sprint(m["msg"])
-		for _, k := range []string{"action", "sqlstate", "loi"} {
+		for _, k := range []string{"action", "sqlstate", "loai", "loi"} {
 			if v, co := m[k]; co {
 				s += " " + k + "=" + fmt.Sprint(v)
 			}
 		}
 		for k := range m {
-			if !slices.Contains([]string{"time", "level", "msg", "action", "sqlstate", "loi"}, k) {
-				t.Fatalf("warn mang thuộc tính %q ngoài action, sqlstate, loi: %s", k, dong)
+			if !slices.Contains([]string{"time", "level", "msg", "action", "sqlstate", "loai", "loi"}, k) {
+				t.Fatalf("warn mang thuộc tính %q ngoài action, sqlstate, loai, loi: %s", k, dong)
 			}
 		}
 		out = append(out, s)
@@ -336,19 +338,22 @@ func TestBoGhi_CtxTachKhoiRequest(t *testing.T) {
 // Lỗi INSERT (uuid hỏng, DB sập, hết hạn) bị nuốt: đúng một warn
 // `AuditLog write failed` cho mỗi lần (Nest log error cùng chữ,
 // audit.service.ts:54-57), mang action và SQLSTATE của *pgconn.PgError (kể cả
-// khi bị bọc), "" với lỗi khác; không log nào khác. Chữ lỗi (ở đây trích
-// user_id và email) không vào log (spec SP2 §12.1 M6).
+// khi bị bọc), "" với lỗi khác; lỗi khác thêm nhãn cố định loai (pg.NhanLoi:
+// het_han, huy hay kiểu lỗi %T) để còn chẩn đoán được; không log nào khác. Chữ
+// lỗi (ở đây trích user_id và email) không vào log (spec SP2 §12.1 M6).
 func TestBoGhi_LoiNuotVaCanhBao(t *testing.T) {
 	gio := dongHoCoDinh(time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC))
 	for _, c := range []struct {
-		ten, sqlstate string
+		ten, sqlstate string // sqlstate: phần sau "sqlstate=" (kể cả " loai=…")
 		loi           error
 	}{
 		{"PgError", "22P02", &pgconn.PgError{Severity: "ERROR", Code: "22P02",
 			Message: `invalid input syntax for type uuid: "bi.mat@x.com"`}},
 		{"PgError bị bọc", "P0001", fmt.Errorf("ghi: %w", &pgconn.PgError{Severity: "ERROR", Code: "P0001",
 			Message: "tu choi bi.mat@x.com"})},
-		{"lỗi khác", "", errors.New("mất kết nối khi gửi bi.mat@x.com")},
+		{"lỗi khác", " loai=*errors.errorString", errors.New("mất kết nối khi gửi bi.mat@x.com")},
+		{"hết hạn", " loai=het_han", fmt.Errorf("acquire bi.mat@x.com: %w", context.DeadlineExceeded)},
+		{"huỷ", " loai=huy", fmt.Errorf("gửi bi.mat@x.com: %w", context.Canceled)},
 	} {
 		t.Run(c.ten, func(t *testing.T) {
 			kho := &khoGia{loi: c.loi}
@@ -375,18 +380,23 @@ func TestBoGhi_LoiNuotVaCanhBao(t *testing.T) {
 	}
 }
 
-// khoPanic: GhiAudit panic (lỗi lập trình trong driver, pool nil).
-type khoPanic struct{ soLan atomic.Int32 }
+// khoPanic: GhiAudit panic (lỗi lập trình trong driver, pool nil) với giá trị
+// gt — giá trị có thể trích tham số của câu (ở đây email).
+type khoPanic struct {
+	soLan atomic.Int32
+	gt    any
+}
 
 func (k *khoPanic) GhiAudit(context.Context, platformdb.GhiAuditParams) error {
 	k.soLan.Add(1)
-	panic("pg nổ")
+	panic(k.gt)
 }
 
-// Goroutine ghi panic: không sập tiến trình, log Error kèm stack cho từng lần,
-// bộ đếm vẫn giảm nên Cho trả nil; Bo dùng tiếp được.
+// Goroutine ghi panic: không sập tiến trình, log Error kèm KIỂU giá trị panic
+// (%T, không trích giá trị) và stack cho từng lần, bộ đếm vẫn giảm nên Cho trả
+// nil; Bo dùng tiếp được.
 func TestBoGhi_PanicKhongSapTienTrinh(t *testing.T) {
-	kho := &khoPanic{}
+	kho := &khoPanic{gt: "pg nổ khi ghi bi.mat@x.com"}
 	b, buf := moiBoThu(kho, dongHoCoDinh(time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)))
 	b.Ghi(context.Background(), Muc{Action: "user.token.refreshed"})
 	b.Ghi(context.Background(), Muc{Action: "user.logout"})
@@ -402,15 +412,18 @@ func TestBoGhi_PanicKhongSapTienTrinh(t *testing.T) {
 		if err := json.Unmarshal([]byte(d), &r); err != nil {
 			t.Fatalf("dòng log không phải JSON: %s", d)
 		}
-		if r.Level != "ERROR" || r.Msg != "audit: lần ghi panic" || r.Panic != "pg nổ" ||
+		if r.Level != "ERROR" || r.Msg != "audit: lần ghi panic" || r.Panic != "string" ||
 			!strings.Contains(r.Stack, "GhiAudit") {
-			t.Errorf("log = %s, muốn ERROR `audit: lần ghi panic` kèm panic và stack", d)
+			t.Errorf("log = %s, muốn ERROR `audit: lần ghi panic` kèm kiểu panic (string) và stack", d)
 			continue
 		}
 		soLoi++
 	}
 	if soLoi != 2 {
 		t.Errorf("có %d dòng log Error hợp lệ, muốn 2:\n%s", soLoi, buf.String())
+	}
+	if strings.Contains(buf.String(), "bi.mat") {
+		t.Errorf("log panic lộ giá trị:\n%s", buf.String())
 	}
 	if b.dem.n != 0 {
 		t.Errorf("bộ đếm = %d sau khi mọi lần ghi panic, muốn 0", b.dem.n)

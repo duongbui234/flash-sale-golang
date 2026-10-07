@@ -35,6 +35,13 @@ const (
 // gửi khi lệnh một lỗi; lỗi xét sau khi cả hai trả, lỗi của lệnh một thắng
 // (Promise.all bị từ chối bởi lời hứa trả lời trước, mà trả lời về theo thứ tự
 // gửi). Key vắng ⇒ không khoá.
+//
+// Cái giá của tuần tự (đã chấp nhận, spec M8): ioredis gửi hai GET liền nhau
+// rồi chờ cả hai trả (một vòng), Go chờ GET email xong mới gửi GET ip — thêm
+// một RTT mỗi login. Khi Redis sập hay treo, GET ip còn chờ hết hạn (dial,
+// đọc, thử lại của go-redis) của riêng nó sau khi GET email đã lỗi, nên thời
+// gian tới 500 dài gấp đôi một lệnh (ID-008 đã ghi Go/Nest khác độ trễ khi
+// Redis sập; status, thân không đổi).
 func (s *service) docDem(ctx context.Context, keyEmail, keyIP string) (khoaEmail, khoaIP bool, err error) {
 	vEmail, errEmail := s.rdb.Get(ctx, keyEmail).Result()
 	vIP, errIP := s.rdb.Get(ctx, keyIP).Result()
