@@ -251,6 +251,38 @@ const MSG_SAI_MAT_KHAU = 'Email hoặc mật khẩu không chính xác';
 const DAU_MAT_KHAU = '«matkhau»';
 const DAU_MAT_KHAU_DAI = '«matkhau-dai»';
 const DO_DAI_MAT_KHAU_DAI = 100;
+// Lệnh mà bước redisLenh được gửi: lệnh ghi đơn giản trên một key, chữ hoa,
+// đúng như liệt kê (golden.LenhRedisDuoc; LENH_REDIS_DUOC của
+// capture-golden.sh). Redis DB 15 nằm chung instance với dev: lệnh xuyên DB
+// hay toàn server (SELECT, SWAPDB, MOVE, FLUSHALL, FLUSHDB, CONFIG, EVAL…)
+// không bao giờ được gửi (sự cố 2026-10-07: SWAPDB 15 0 xoá dữ liệu dev).
+const LENH_REDIS_DUOC = ['SET', 'HSET', 'ZADD', 'SADD', 'INCR', 'EXPIRE', 'PEXPIRE', 'DEL'];
+
+// loiLenhRedis: thông điệp lỗi của bước redisLenh thứ i, null khi hợp lệ.
+// Hàm thuần — main() gọi cho CẢ danh sách bước trước khi mở database/Redis
+// (exit 2), chayBuoc gọi lại ngay trước khi gửi.
+function loiLenhRedis(lenh, i) {
+  if (!Array.isArray(lenh) || lenh.length === 0 || typeof lenh[0] !== 'string' || lenh[0] === '') {
+    return `truoc[${i}].redisLenh: cần [tên lệnh, đối số…]`;
+  }
+  if (!LENH_REDIS_DUOC.includes(lenh[0])) {
+    return `truoc[${i}].redisLenh: lệnh ${lenh[0]} không thuộc ${LENH_REDIS_DUOC.join(', ')} (chỉ lệnh ghi đơn giản trên một key)`;
+  }
+  return null;
+}
+
+// loiLenhRedisMuc: lỗi đầu tiên trong mọi bước redisLenh của mục, null khi
+// không có. redisLenh null/vắng = không phải bước redisLenh (golden do Go ghi
+// có mọi trường của BuocTruoc, trường không dùng là null).
+function loiLenhRedisMuc(muc) {
+  for (const [i, b] of (Array.isArray(muc?.truoc) ? muc.truoc : []).entries()) {
+    if (b && typeof b === 'object' && b.redisLenh !== undefined && b.redisLenh !== null) {
+      const loi = loiLenhRedis(b.redisLenh, i);
+      if (loi) return loi;
+    }
+  }
+  return null;
+}
 
 const REPO_GO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const NEST_BACKEND = process.env.NEST_BACKEND ?? '/home/ddevtk/code/flash-sale/backend';
@@ -442,16 +474,18 @@ async function kiemDBThu(viec) {
 }
 
 // Đầu mỗi mục (lát 2b, hợp đồng 2b §2 Task 10): xoá trigger thử của commitLoi,
-// trả default cột id về public.uuid_generate_v7() (idUserMoi), nạp lại
-// auth-seed.sql (idempotent), xoá user ngoài seed, rồi đặt password của MỌI
-// dòng iam.users là hash mật khẩu của lượt (như authdiff.DatMatKhauSeed).
+// trả default cột id về public.uuid_generate_v7() (idUserMoi), xoá user ngoài
+// seed, nạp lại auth-seed.sql (idempotent; sau khi xoá: user ngoài seed mang
+// email của một dòng seed đã xoá sẽ chặn INSERT của seed — unique email), rồi
+// đặt password của MỌI dòng iam.users là hash mật khẩu của lượt (như
+// authdiff.DatMatKhauSeed).
 async function datLaiDB() {
   await kiemDBThu('datLaiDB');
   await poolDB.query('DROP TRIGGER IF EXISTS thu_2b_commit_loi ON iam.users');
   await poolDB.query('DROP FUNCTION IF EXISTS public.thu_2b_commit_loi()');
   await poolDB.query('ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT public.uuid_generate_v7()');
-  await poolDB.query(fs.readFileSync(path.join(DIR_SEED, 'auth-seed.sql'), 'utf8'));
   await xoaUserNgoaiSeed();
+  await poolDB.query(fs.readFileSync(path.join(DIR_SEED, 'auth-seed.sql'), 'utf8'));
   await poolDB.query('UPDATE iam.users SET password = $1', [HASH_MAT_KHAU]);
 }
 
@@ -1112,6 +1146,10 @@ async function chayBuoc(port, muc, buoc, i, tt) {
     return `tienDongHo ${buoc.tienDongHo}`;
   }
   if (buoc.redisLenh) {
+    // Chốt lần hai (main đã xét cả mục trước mọi I/O): lệnh ngoài
+    // LENH_REDIS_DUOC không bao giờ tới Redis.
+    const loi = loiLenhRedis(buoc.redisLenh, i);
+    if (loi) throw new Error(loi);
     // Lỗi Redis (ReplyError) ném ⇒ lượt chụp hỏng (hợp đồng 2b §2 Task 10).
     await redisQuanTri.call(...buoc.redisLenh.map(String));
     return `redisLenh ${buoc.redisLenh.slice(0, 2).join(' ')}`;
@@ -2139,8 +2177,15 @@ async function main() {
     console.log = (...a) => console.error(...a);
   }
   if (iChup >= 0) {
-    // Đọc mục trước khi dựng database/Redis để chốt NODE_ENV chạy trước mọi I/O.
-    kiemNodeEnvMuc(JSON.parse(fs.readFileSync(ts[iChup + 1], 'utf8')).muc?.id);
+    // Đọc mục trước khi dựng database/Redis để chốt NODE_ENV và lệnh của mọi
+    // bước redisLenh chạy trước mọi I/O.
+    const muc = JSON.parse(fs.readFileSync(ts[iChup + 1], 'utf8')).muc;
+    kiemNodeEnvMuc(muc?.id);
+    const loi = loiLenhRedisMuc(muc);
+    if (loi) {
+      console.error(`p-auth-offline: ${loi}`);
+      process.exit(2);
+    }
   }
   let db = null;
   let url = process.env.PROBE_DATABASE_URL;

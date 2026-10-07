@@ -265,6 +265,17 @@ func TestCaptureGolden_ProbeAuthOffline(t *testing.T) {
 			"thuộc dải 10.121.0.0/24"},
 		{"bước hai trường", mucAuthOff("auth-off-a", golden.PathAuthRefresh, "10.121.0.1",
 			"  truoc:\n    - {redisDel: {key: a}, tienDongHo: 5}\n"), "truoc[0]: cần đúng một trường"},
+		// Lệnh cấm dạng nguy hiểm thật: an toàn chỉ vì môi trường này không có
+		// Redis thật (probe giả, REDIS 127.0.0.1:9) — chốt thiếu thì probe giả
+		// được gọi và ca đỏ vì exit 0.
+		{"redisLenh SWAPDB", mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1",
+			"  truoc:\n    - redisLenh: [SET, k, '1']\n    - redisLenh: [SWAPDB, '15', '0']\n"), "truoc[1].redisLenh: lệnh 'SWAPDB' không thuộc"},
+		{"redisLenh FLUSHALL", mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1",
+			"  truoc:\n    - redisLenh: [FLUSHALL]\n"), "truoc[0].redisLenh: lệnh 'FLUSHALL' không thuộc"},
+		{"redisLenh CONFIG", mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1",
+			"  truoc:\n    - redisLenh: [CONFIG, SET, dir, /tmp]\n"), "truoc[0].redisLenh: lệnh 'CONFIG' không thuộc"},
+		{"redisLenh rỗng", mucAuthOff("auth-off-login-a", golden.PathAuthLogin, "10.121.0.1",
+			"  truoc:\n    - redisLenh: []\n"), "truoc[0].redisLenh: cần [tên lệnh"},
 		{"token khai sha256", mucAuthOff("auth-off-a", golden.PathAuthRefresh, "10.121.0.1", tokenAuthOffThu+"    sha256: abc\n"),
 			"token.sha256 do lượt chụp ghi"},
 		{"token cookie kèm header Cookie", strings.Replace(mucAuthOff("auth-off-a", golden.PathAuthRefresh, "10.121.0.1", tokenAuthOffThu),

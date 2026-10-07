@@ -11,8 +11,10 @@
 //   - database test: db/schema.sql + test/testdb/seed/rbac.sql +
 //     test/testdb/seed/auth-seed.sql, một database cho mọi golden; đầu mỗi
 //     golden đặt lại như app offline (datLaiDBAuthOffline: xoá trigger thử,
-//     trả default cột id, nạp lại auth-seed.sql — idempotent —, xoá user ngoài
-//     seed, authdiff.DatMatKhauSeed với mật khẩu của lượt và cost bcryptRounds)
+//     trả default cột id, xoá user ngoài seed, nạp lại auth-seed.sql —
+//     idempotent; xoá trước để user ngoài seed mang email của một dòng seed đã
+//     xoá không chặn INSERT của seed —, authdiff.DatMatKhauSeed với mật khẩu
+//     của lượt và cost bcryptRounds)
 //     rồi áp dbTruoc ("xoaUser <id>", "suaUser <id> <cột>=<giá trị>…",
 //     "idUserMoi <uuid>", "commitLoi");
 //   - Redis DB 15 (testredis.DB15: khoá file, FLUSHDB đầu và cuối mỗi golden),
@@ -38,11 +40,16 @@
 // authdiff.SoDongUser — password dạng MatKhauChuan với mật khẩu thử là trường
 // password của thân, không có ⇒ mật khẩu lượt).
 //
-// Lệch có chủ đích (lechCoChuYAuth): Go cố ý khác Nest (docs/intentional-diffs.md).
-// Test khoá (1) golden vẫn là hành vi Nest đã đăng ký (nestStatus) và (2) Go trả
-// đúng goStatus, goMsg và — khi khai — đúng vết goVet hay vết của golden
-// (vetNhuNest), cộng số dòng audit Go (goAudit); dump, dbSau và Set-Cookie
-// không so.
+// Lệch có chủ đích (lechCoChuYAuth, kiểu lechAuth): Go cố ý khác Nest
+// (docs/intentional-diffs.md). Test khoá (1) golden vẫn mang đúng sai khác đã
+// đăng ký (TestGoldenAuthOffline_KhopRequestsYAMLVaToken: nestStatus, và với
+// mục status như nhau: IP của doiIP có trong golden, key goBoKhoa có trong
+// redisSau, số dòng audit Nest, vết golden khác goVet) và (2) Go trả đúng
+// goStatus, goMsg. Mục status như nhau đi đường so ĐẦY ĐỦ ở trên, chỉ phần
+// khai được thay (goVet, doiIP, goBoKhoa, audit). Mục status khác nhau chỉ so
+// goVet và hàng đợi: Go đi nhánh khác hẳn Nest nên thân, header, Set-Cookie,
+// dump, audit, dbSau của golden không phải kỳ vọng của Go. Hàng đợi kiểm ở
+// mọi mục trừ khongHangDoi.
 package main
 
 import (
@@ -78,22 +85,43 @@ import (
 	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
+// lechAuth: một golden offline auth mà Go CỐ Ý trả khác Nest. Hai dạng:
+//   - goStatus khác nestStatus (ID-023, ID-027): Go đi nhánh khác hẳn ⇒ chỉ so
+//     goStatus, goMsg, goVet (bắt buộc) và hàng đợi (trừ khongHangDoi);
+//   - goStatus bằng nestStatus (ID-005, ID-028, ID-031): đường so đầy đủ như
+//     golden thường (thân, header kể cả X-RateLimit-* tuyệt đối, Set-Cookie,
+//     vết, redisSau, audit, dbSau, hàng đợi); chỉ các trường khai dưới đây
+//     thay phép so tương ứng. Phải khai ít nhất một.
+type lechAuth struct {
+	ma         string // mã trong docs/intentional-diffs.md
+	nestStatus int    // status golden Nest phải có
+	goStatus   int    // status Go phải trả
+	goMsg      string // msg Go phải trả
+	// goVet: vết Go (sau ChuanVet) thay vết của golden; nil ⇒ so vết golden.
+	goVet [][]string
+	// doiIP {IP Nest, IP Go}: thay trong vết, key redisSau và audit của golden
+	// trước khi so; golden phải còn IP Nest trong vết hay key.
+	doiIP [2]string
+	// goBoKhoa: key của redisSau golden mà Go không ghi (bỏ khỏi phép so dump);
+	// golden phải còn các key đó.
+	goBoKhoa []string
+	// audit {số dòng Nest, số dòng Go} theo correlation_id: thay SoAudit bằng
+	// phép đếm; golden phải có đúng số dòng Nest. nil ⇒ SoAudit.
+	audit *[2]int
+	// khongHangDoi: không kiểm hàng đợi (Go không phát phiên ở chỗ Nest phát).
+	khongHangDoi bool
+}
+
 // lechCoChuYAuth: golden offline auth mà Go CỐ Ý trả khác Nest.
-var lechCoChuYAuth = map[string]struct {
-	ma         string     // mã trong docs/intentional-diffs.md
-	nestStatus int        // status golden Nest phải có
-	goStatus   int        // status Go phải trả
-	goMsg      string     // msg Go phải trả
-	goVet      [][]string // vết Go kỳ vọng sau ChuanVet; nil ⇒ không so vết
-	vetNhuNest bool       // so vết Go với vetRedis của golden (sau ChuanVet)
-	goAudit    *int       // số dòng audit Go phải có theo correlation_id; nil ⇒ không so
-}{
+var lechCoChuYAuth = map[string]lechAuth{
 	// Refresh token ký đúng mà thiếu sid: Nest ghép "undefined" vào key và thu
 	// hồi sid undefined (+ audit); Go trả cùng 401 mà không chạm key phiên —
-	// chỉ pipeline RateLimit đứng trước handler (spec SP2 §4.2).
+	// chỉ pipeline RateLimit đứng trước handler (spec SP2 §4.2). Thân, header,
+	// không Set-Cookie, phần còn lại của redisSau, hàng đợi rỗng: như Nest.
 	"auth-off-refresh-thieu-sid": {ma: "ID-028", nestStatus: http.StatusUnauthorized, goStatus: http.StatusUnauthorized,
-		goMsg: "Phiên đăng nhập đã bị thu hồi",
-		goVet: vetRateLimitAuth("10.121.0.7", "/api/v1/auth/refresh", 1791170430250)},
+		goMsg:    "Phiên đăng nhập đã bị thu hồi",
+		goVet:    vetRateLimitAuth("10.121.0.7", "/api/v1/auth/refresh", 1791170430250),
+		goBoKhoa: []string{"blocklist:sid:undefined"}, audit: &[2]int{1, 0}},
 	// Cookie XSRF-TOKEN=j:"x" với header j:"x": cookie-parser đổi cookie thành
 	// x ⇒ Nest 403; Go giữ chuỗi j: nguyên văn ⇒ bằng header ⇒ logout chạy hết
 	// (spec SP2 §7.3, A24).
@@ -103,25 +131,89 @@ var lechCoChuYAuth = map[string]struct {
 			1791170431250, "899")},
 	// Lát 2b (hợp đồng 2b §2 Task 10). Thân urlencoded: Nest parse (qs) ra
 	// email, password ⇒ 201 và phát phiên; Go chỉ đọc JSON ⇒ thân Undefined ⇒
-	// 400 lỗi field đầu — vết chỉ có RateLimit (và Lua TokenBucket với login).
+	// 400 lỗi field đầu — vết chỉ có RateLimit (và Lua TokenBucket với login);
+	// Go không lấy sid, hex32 của hàng đợi.
 	"auth-off-login-urlencoded": {ma: "ID-023", nestStatus: http.StatusCreated, goStatus: http.StatusBadRequest,
 		goMsg: "Email không được để trống",
 		goVet: slices.Concat(vetRateLimitAuth("10.121.0.52", "/api/v1/auth/login", 1791260025250),
-			vetTBLoginAuth("10.121.0.52", 1791260025250))},
+			vetTBLoginAuth("10.121.0.52", 1791260025250)), khongHangDoi: true},
 	"auth-off-register-urlencoded": {ma: "ID-023", nestStatus: http.StatusCreated, goStatus: http.StatusBadRequest,
-		goMsg: "Email không được để trống", goVet: vetRateLimitAuth("10.121.0.66", "/api/v1/auth/register", 1791260039250)},
+		goMsg: "Email không được để trống", goVet: vetRateLimitAuth("10.121.0.66", "/api/v1/auth/register", 1791260039250),
+		khongHangDoi: true},
 	// Không X-Forwarded-For: Nest (nghe hai ngăn xếp) có req.ip ::ffff:127.0.0.1,
 	// Go lấy host của socket 127.0.0.1 — khác ở key rate_limit, tb:login,
-	// login_attempts:ip, cột ip_address và new_value.ip của audit; status, msg
-	// như nhau (spec SP2 §12.2).
+	// login_attempts:ip, cột ip_address và new_value.ip của audit; thân, header,
+	// dbSau và mọi thứ khác như nhau (spec SP2 §12.2).
 	"auth-off-login-khong-xff": {ma: "ID-005", nestStatus: http.StatusUnauthorized, goStatus: http.StatusUnauthorized,
-		goMsg: "Email hoặc mật khẩu không chính xác",
-		goVet: vetLoginSaiAuth("127.0.0.1", "user_049960@flashsale.com", 1791260026250)},
-	// COMMIT lỗi (trigger hoãn): vết Redis như Nest (phiên ghi trước COMMIT,
-	// NB-045); Nest ghi audit user.registered TRƯỚC COMMIT nên có dòng, Go chỉ
-	// ghi sau COMMIT thành công nên không (spec SP2 §12.3 bước 12).
+		goMsg: "Email hoặc mật khẩu không chính xác", doiIP: [2]string{"::ffff:127.0.0.1", "127.0.0.1"}},
+	// COMMIT lỗi (trigger hoãn): vết Redis, phiên mồ côi trong redisSau, không
+	// user (dbSau rỗng), thân, header như Nest (NB-045); Nest ghi audit
+	// user.registered TRƯỚC COMMIT nên có dòng, Go chỉ ghi sau COMMIT thành công
+	// nên không (spec SP2 §12.3 bước 12).
 	"auth-off-register-commit-loi": {ma: "ID-031", nestStatus: http.StatusInternalServerError,
-		goStatus: http.StatusInternalServerError, goMsg: "Internal server error", vetNhuNest: true, goAudit: soNguyen(0)},
+		goStatus: http.StatusInternalServerError, goMsg: "Internal server error", audit: &[2]int{1, 0}},
+}
+
+// thayIP: bản sao v (vết, dump hay audit của golden) với mọi chuỗi con cu
+// thay bằng moi — đi qua JSON nên chạm cả key, đối số lệnh và new_value.
+func thayIP[T any](t *testing.T, v T, cu, moi string) T {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ra T
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(raw), cu, moi)), &ra); err != nil {
+		t.Fatal(err)
+	}
+	return ra
+}
+
+// coChuoiCon: chuỗi s có trong một phần tử của vết hay một key của dump.
+func coChuoiCon(vet [][]string, dump []authdiff.KhoaRedis, s string) bool {
+	for _, l := range vet {
+		if slices.ContainsFunc(l, func(x string) bool { return strings.Contains(x, s) }) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(dump, func(k authdiff.KhoaRedis) bool { return strings.Contains(k.Key, s) })
+}
+
+// kiemLechAuth: golden còn mang đúng sai khác mà l đăng ký (chạy ở -short):
+// status Nest; mục status khác nhau khai goVet và chỉ goVet, khongHangDoi;
+// mục status như nhau khai ít nhất một phần thay, mỗi phần còn thấy trong
+// golden — IP Nest của doiIP trong vết hay key, key goBoKhoa trong redisSau,
+// đúng số dòng audit Nest, vết golden (sau ChuanVet) khác goVet. App offline
+// đổi cách nghe, hay Nest thôi audit, thì đỏ ở đây thay vì xanh câm.
+func kiemLechAuth(l lechAuth, rec golden.Record) []string {
+	var ra []string
+	if rec.Status != l.nestStatus {
+		ra = append(ra, fmt.Sprintf("golden Nest %d, khai %d — Nest đổi hành vi? xem lại sai khác đã đăng ký", rec.Status, l.nestStatus))
+	}
+	if l.goStatus != l.nestStatus {
+		if l.goVet == nil || l.doiIP != [2]string{} || l.goBoKhoa != nil || l.audit != nil {
+			ra = append(ra, "status Go khác Nest: khai goVet, và chỉ goVet, khongHangDoi (doiIP, goBoKhoa, audit không dùng)")
+		}
+		return ra
+	}
+	if l.goVet == nil && l.doiIP == [2]string{} && l.goBoKhoa == nil && l.audit == nil {
+		ra = append(ra, "status như nhau mà không khai phần nào thay phép so — không phải lệch, bỏ khỏi lechCoChuYAuth")
+	}
+	if l.doiIP != [2]string{} && !coChuoiCon(rec.VetRedis, rec.RedisSau, l.doiIP[0]) {
+		ra = append(ra, fmt.Sprintf("doiIP: golden không còn %q trong vết hay key redisSau — sai khác đã mất?", l.doiIP[0]))
+	}
+	for _, k := range l.goBoKhoa {
+		if !slices.ContainsFunc(rec.RedisSau, func(x authdiff.KhoaRedis) bool { return x.Key == k }) {
+			ra = append(ra, fmt.Sprintf("goBoKhoa: redisSau của golden không có key %q", k))
+		}
+	}
+	if l.audit != nil && len(rec.Audit) != l.audit[0] {
+		ra = append(ra, fmt.Sprintf("audit: golden Nest có %d dòng, khai %d", len(rec.Audit), l.audit[0]))
+	}
+	if l.goVet != nil && reflect.DeepEqual(authdiff.ChuanVet(rec.VetRedis), l.goVet) {
+		ra = append(ra, "goVet trùng vết của golden — không còn lệch vết")
+	}
+	return ra
 }
 
 // vetRateLimitAuth: pipeline RateLimit (60 s) của một request lúc ms, dạng
@@ -139,17 +231,6 @@ func vetRateLimitAuth(chuThe, path string, ms int64) [][]string {
 func vetTBLoginAuth(ip string, ms int64) [][]string {
 	return [][]string{{"EVALSHA", ratelimit.ShaLuaTokenBucket, "1", "tb:login:" + ip, "5", "0.083", "1", fmt.Sprint(ms)}}
 }
-
-// vetLoginSaiAuth: vết login sai mật khẩu (spec SP2 §4.3 "LOGIN SAI") khi hai
-// bộ đếm còn vắng: RateLimit, Lua, GET email, GET ip, INCR + EXPIRE mỗi key.
-func vetLoginSaiAuth(ip, email string, ms int64) [][]string {
-	ke, ki := "login_attempts:email:"+email, "login_attempts:ip:"+ip
-	return slices.Concat(vetRateLimitAuth(ip, "/api/v1/auth/login", ms), vetTBLoginAuth(ip, ms), [][]string{
-		{"GET", ke}, {"GET", ki}, {"INCR", ke}, {"EXPIRE", ke, "900"}, {"INCR", ki}, {"EXPIRE", ki, "3600"}})
-}
-
-// soNguyen: con trỏ tới n (goAudit của lechCoChuYAuth).
-func soNguyen(n int) *int { return &n }
 
 // vetDangXuatAuth: vết logout thành công (spec SP2 §4.3 "LOGOUT"): Verifier,
 // RateLimit theo uid, Verifier lượt hai, DEL, ZREM, blocklist EX ttl.
@@ -228,7 +309,8 @@ func TestGoldenAuthOffline_KhopRequestsYAMLVaToken(t *testing.T) {
 	ids := idGoldenAuthOffline(t)
 	for _, id := range slices.Sorted(maps.Keys(khai)) {
 		if !slices.Contains(ids, id) {
-			t.Errorf("requests.yaml khai %q nhưng chưa có golden — chụp bằng CHI_MUC=auth-off- ./scripts/capture-golden.sh", id)
+			t.Errorf("requests.yaml khai %q nhưng chưa có golden — chụp bằng CHI_MUC=%s ./scripts/capture-golden.sh", id,
+				golden.NhomChupAuthOffline(id))
 		}
 	}
 	for _, id := range ids {
@@ -275,9 +357,10 @@ func TestGoldenAuthOffline_KhopRequestsYAMLVaToken(t *testing.T) {
 			t.Errorf("lechCoChuYAuth[%q] (%s): %v", id, l.ma, err)
 		case !rec.Request.LaGoldenAuthOffline():
 			t.Errorf("lechCoChuYAuth[%q] (%s) không phải golden offline auth", id, l.ma)
-		case rec.Status != l.nestStatus:
-			t.Errorf("lechCoChuYAuth[%q] (%s): golden Nest %d, khai %d — Nest đổi hành vi? xem lại sai khác đã đăng ký",
-				id, l.ma, rec.Status, l.nestStatus)
+		default:
+			for _, s := range kiemLechAuth(l, rec) {
+				t.Errorf("lechCoChuYAuth[%q] (%s): %s", id, l.ma, s)
+			}
 		}
 	}
 }
@@ -389,7 +472,8 @@ func idSeedAuth(t *testing.T) []string {
 
 // datLaiDBAuthOffline: đầu mỗi golden, như datLaiDB của app offline — xoá
 // trigger thử của commitLoi, trả default cột id về public.uuid_generate_v7()
-// (idUserMoi), nạp lại auth-seed.sql, xoá user ngoài seed, rồi
+// (idUserMoi), xoá user ngoài seed, nạp lại auth-seed.sql (sau khi xoá: user
+// ngoài seed mang email của dòng seed đã xoá sẽ chặn INSERT của seed), rồi
 // DatMatKhauSeed(mật khẩu lượt, cost).
 func datLaiDBAuthOffline(t *testing.T, m *moiTruongAuthOffline, cost int) {
 	t.Helper()
@@ -406,12 +490,42 @@ func datLaiDBAuthOffline(t *testing.T, m *moiTruongAuthOffline, cost int) {
 			t.Fatalf("%s: %v", cau, err)
 		}
 	}
-	testdb.NapSeed(t, m.db, "auth-seed.sql")
 	if _, err := m.db.Conn.Exec(ctx, "DELETE FROM iam.users WHERE NOT (id = ANY($1::text[]::uuid[]))", idSeedAuth(t)); err != nil {
 		t.Fatalf("xoá user ngoài seed: %v", err)
 	}
+	testdb.NapSeed(t, m.db, "auth-seed.sql")
 	if err := authdiff.DatMatKhauSeed(ctx, m.pool, m.matKhau, cost); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// datLaiDBAuthOffline xoá user ngoài seed TRƯỚC khi nạp lại auth-seed.sql
+// (như datLaiDB của app offline): user ngoài seed mang email của một dòng
+// seed đã xoá không được chặn INSERT của seed (unique email); sau đặt lại,
+// dòng seed về đúng id, user ngoài seed không còn.
+func TestDatLaiDBAuthOffline_XoaUserNgoaiSeedTruoc(t *testing.T) {
+	m := moAuthOffline(t)
+	ctx := context.Background()
+	for _, cau := range []string{
+		"DELETE FROM iam.users WHERE id = '5b2c0000-0000-7000-8000-000000049946'",
+		"INSERT INTO iam.users (id, email, password, name, role, status, deleted, created_at, updated_at) VALUES " +
+			"('5b2c0000-0000-7000-8000-00000000d4a1', 'user_049946@flashsale.com', 'giu-cho', 'ngoai seed', 'USER', 1, 0, now(), now())",
+	} {
+		if _, err := m.db.Conn.Exec(ctx, cau); err != nil {
+			t.Fatalf("%s: %v", cau, err)
+		}
+	}
+	datLaiDBAuthOffline(t, m, 4)
+	var id string
+	if err := m.db.Conn.QueryRow(ctx, "SELECT id::text FROM iam.users WHERE email = 'user_049946@flashsale.com'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	var thua int
+	if err := m.db.Conn.QueryRow(ctx, "SELECT count(*) FROM iam.users WHERE id = '5b2c0000-0000-7000-8000-00000000d4a1'").Scan(&thua); err != nil {
+		t.Fatal(err)
+	}
+	if id != "5b2c0000-0000-7000-8000-000000049946" || thua != 0 {
+		t.Errorf("sau datLaiDBAuthOffline: email seed có id %s (muốn …049946), user ngoài seed còn %d dòng", id, thua)
 	}
 }
 
@@ -490,7 +604,8 @@ func TestGoldenAuthOffline_ReplayRouterThat(t *testing.T) {
 	if len(ids) == 0 {
 		// Fatal, không Skip: SKIP ở job integration trông như xanh trong khi không
 		// golden nào được replay.
-		t.Fatal("không có golden offline auth nào — chụp bằng CHI_MUC=auth-off- ./scripts/capture-golden.sh")
+		t.Fatal("không có golden offline auth nào — chụp từng nhóm: CHI_MUC=auth-off-{refresh,logout,login,register}- và " +
+			"auth-off-prod-{refresh,logout,login,register}- ./scripts/capture-golden.sh (không CHI_MUC=auth-off- trơn)")
 	}
 	m := moAuthOffline(t)
 	for _, id := range ids {
@@ -585,11 +700,12 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 		}
 	}
 	vetGo := vet.Lay()
-	// Hàng đợi phải dùng đúng hết — trừ lệch có chủ đích (Go có thể không phát
-	// phiên ở chỗ Nest phát, vd urlencoded của ID-023).
-	if _, lech := lechCoChuYAuth[id]; !lech {
-		for _, l := range slices.Concat(sid.kiem(), hex32.kiem()) {
-			t.Errorf("hàng đợi: %s", l)
+	l, lech := lechCoChuYAuth[id]
+	// Hàng đợi phải dùng đúng hết — kể cả mục lechCoChuYAuth, trừ mục khai
+	// khongHangDoi (Go không phát phiên ở chỗ Nest phát: urlencoded, ID-023).
+	if !l.khongHangDoi {
+		for _, s := range slices.Concat(sid.kiem(), hex32.kiem()) {
+			t.Errorf("hàng đợi: %s", s)
 		}
 	}
 	goBody := w.Body.Bytes()
@@ -604,33 +720,28 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 		}
 	}
 
-	if l, co := lechCoChuYAuth[id]; co {
+	if lech {
 		t.Logf("%s: Nest %d; Go cố ý trả %d %q", l.ma, rec.Status, l.goStatus, l.goMsg)
 		var env struct{ Msg string }
 		_ = json.Unmarshal(goBody, &env)
 		if w.Code != l.goStatus || env.Msg != l.goMsg {
 			t.Errorf("Go trả %d %q, lechCoChuYAuth (%s) muốn %d %q; thân: %s", w.Code, env.Msg, l.ma, l.goStatus, l.goMsg, goBody)
 		}
-		if l.goVet != nil {
+		if l.goStatus != l.nestStatus {
+			// Go đi nhánh khác hẳn Nest: thân, header, Set-Cookie, dump, audit,
+			// dbSau của golden không phải kỳ vọng của Go — chỉ vết goVet.
 			if got := authdiff.ChuanVet(vetGo); !reflect.DeepEqual(got, l.goVet) {
 				t.Errorf("vết Go (%s):\n  có:  %q\n  muốn: %q", l.ma, got, l.goVet)
 			}
+			return
 		}
-		if l.vetNhuNest {
-			if n, g := authdiff.ChuanVet(rec.VetRedis), authdiff.ChuanVet(vetGo); !reflect.DeepEqual(n, g) {
-				t.Errorf("vết Go (%s) phải như Nest:\n%s", l.ma, soVetDong(n, g))
-			}
+		// Status như nhau: so đầy đủ dưới đây, chỉ phần khai được thay.
+		if l.doiIP != [2]string{} {
+			rec.VetRedis = thayIP(t, rec.VetRedis, l.doiIP[0], l.doiIP[1])
+			rec.RedisSau = thayIP(t, rec.RedisSau, l.doiIP[0], l.doiIP[1])
+			rec.Audit = thayIP(t, rec.Audit, l.doiIP[0], l.doiIP[1])
 		}
-		if l.goAudit != nil {
-			ds, err := authdiff.DocAudit(ctx, m.pool, headerGolden(r, "X-Correlation-ID"), 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(ds) != *l.goAudit {
-				t.Errorf("audit Go (%s): %d dòng, muốn %d (golden Nest %d)", l.ma, len(ds), *l.goAudit, len(rec.Audit))
-			}
-		}
-		return
+		rec.RedisSau = slices.DeleteFunc(rec.RedisSau, func(k authdiff.KhoaRedis) bool { return slices.Contains(l.goBoKhoa, k.Key) })
 	}
 
 	if w.Code != rec.Status {
@@ -657,25 +768,35 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 		}
 	}
 	soSanhHeaderGolden(t, rec, hdr)
-	for _, l := range authdiff.SoSetCookie(rec.SetCookie, authdiff.ChuanSetCookie(w.Header().Values("Set-Cookie")), false, time.Time{}) {
-		t.Error(l)
+	for _, s := range authdiff.SoSetCookie(rec.SetCookie, authdiff.ChuanSetCookie(w.Header().Values("Set-Cookie")), false, time.Time{}) {
+		t.Error(s)
 	}
-	if n, g := authdiff.ChuanVet(rec.VetRedis), authdiff.ChuanVet(vetGo); !reflect.DeepEqual(n, g) {
-		t.Errorf("vết lệnh Redis (sau ChuanVet) lệch:\n%s", soVetDong(n, g))
+	muonVet := authdiff.ChuanVet(rec.VetRedis)
+	if l.goVet != nil {
+		muonVet = l.goVet
+	}
+	if g := authdiff.ChuanVet(vetGo); !reflect.DeepEqual(muonVet, g) {
+		t.Errorf("vết lệnh Redis (sau ChuanVet) lệch:\n%s", soVetDong(muonVet, g))
 	}
 	sau, err := authdiff.DumpRedis(ctx, rdb)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, l := range authdiff.SoDump(rec.RedisSau, sau, 3*time.Second) {
-		t.Errorf("redisSau: %s", l)
+	for _, s := range authdiff.SoDump(rec.RedisSau, sau, 3*time.Second) {
+		t.Errorf("redisSau: %s", s)
 	}
 	ds, err := authdiff.DocAudit(ctx, m.pool, headerGolden(r, "X-Correlation-ID"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, l := range authdiff.SoAudit(rec.Audit, ds) {
-		t.Error(l)
+	if l.audit != nil {
+		if len(ds) != l.audit[1] {
+			t.Errorf("audit Go (%s): %d dòng, muốn %d (golden Nest %d)", l.ma, len(ds), l.audit[1], len(rec.Audit))
+		}
+	} else {
+		for _, s := range authdiff.SoAudit(rec.Audit, ds) {
+			t.Error(s)
+		}
 	}
 	// dbSau: dòng iam.users của email trong thân (golden 2a không ghi ⇒ thân
 	// không có email ⇒ cả hai rỗng).
@@ -689,8 +810,8 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 			t.Fatal(err)
 		}
 	}
-	for _, l := range authdiff.SoDongUser(rec.DbSau, dongGo) {
-		t.Errorf("dbSau: %s", l)
+	for _, s := range authdiff.SoDongUser(rec.DbSau, dongGo) {
+		t.Errorf("dbSau: %s", s)
 	}
 }
 

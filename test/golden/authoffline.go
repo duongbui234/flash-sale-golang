@@ -72,6 +72,36 @@ const (
 	PathAuthRegister = "/api/v1/auth/register"
 )
 
+// LenhRedisDuoc: lệnh mà bước redisLenh được gửi — lệnh ghi đơn giản trên
+// một key (chữ hoa, đúng như liệt kê): đủ cho 43 mục của lát 2b (SET, HSET,
+// ZADD, EXPIRE) và test (INCR), cộng vài lệnh cùng loại. Không bao giờ lệnh
+// đổi database, xoá cả database, đổi cấu hình hay chạy script (SELECT,
+// FLUSHDB, FLUSHALL, SWAPDB, MOVE, CONFIG, EVAL…). Cùng danh sách với
+// LENH_REDIS_DUOC của scripts/capture-golden.sh và p-auth-offline.mjs
+// (TestHangSearch_KhopCaptureGoldenSh, TestHangAuthOffline_KhopProbe).
+var LenhRedisDuoc = []string{"SET", "HSET", "ZADD", "SADD", "INCR", "EXPIRE", "PEXPIRE", "DEL"}
+
+// NhomChupAuthOffline: tiền tố CHI_MUC để chụp lại golden offline id — đúng
+// nhóm route của nó (auth-off-<route>- hay auth-off-prod-<route>-, route ∈
+// refresh, logout, login, register); "" khi id không theo dạng đó. Không bao
+// giờ CHI_MUC=auth-off- hay auth-off-prod- trơn: lượt đó chụp lại golden của
+// mọi nhóm, cả của lát khác (ttlMs, hậu tố rate_limit đổi ở mọi file).
+func NhomChupAuthOffline(id string) string {
+	goc := TienToAuthOffline
+	if strings.HasPrefix(id, TienToAuthOfflineProd) {
+		goc = TienToAuthOfflineProd
+	}
+	sau, ok := strings.CutPrefix(id, goc)
+	if !ok {
+		return ""
+	}
+	route, _, co := strings.Cut(sau, "-")
+	if !co || !slices.Contains([]string{"refresh", "logout", "login", "register"}, route) {
+		return ""
+	}
+	return goc + route + "-"
+}
+
 // HangDoi: giá trị crypto.randomUUID (sid) và crypto.randomBytes(32) (XSRF, hex)
 // cấp lần lượt cho một request — routerDeps.SinhSID, SinhHex32 ở phía Go.
 type HangDoi struct {
@@ -466,6 +496,9 @@ func kiemBuoc(i int, b BuocTruoc, dongHo int64) (int64, error) {
 	case b.RedisLenh != nil:
 		if len(b.RedisLenh) == 0 || b.RedisLenh[0] == "" {
 			return 0, fmt.Errorf("%s.redisLenh: cần [tên lệnh, đối số…]", ten)
+		}
+		if !slices.Contains(LenhRedisDuoc, b.RedisLenh[0]) {
+			return 0, fmt.Errorf("%s.redisLenh: lệnh %q không thuộc %q (chỉ lệnh ghi đơn giản trên một key)", ten, b.RedisLenh[0], LenhRedisDuoc)
 		}
 	case b.SuaUser != nil:
 		s := b.SuaUser
