@@ -5,11 +5,13 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,4 +115,31 @@ func TestGuards_DongHoTiem(t *testing.T) {
 			t.Errorf("score ZADD = %s, muốn trong [%d, %d] (giờ thật)", lenh[2][2], truoc, sau)
 		}
 	})
+}
+
+// routerDeps.DummyBcrypt đi qua mountIAM vào auth.Deps.DummyBcrypt (spec SP2
+// §12.1 M7, §12.4; hợp đồng 2b §3 mục 2): rỗng ⇒ buildRouter panic với thông
+// điệp của auth.New — lỗi nối dây lộ ngay lúc boot, không đợi request login
+// đầu tiên; có giá trị (testDeps: dummyBcryptThu) ⇒ dựng được và route login
+// phục vụ (thân {} ⇒ 400 DTO trước mọi lệnh Redis; testDeps không Redis nên
+// RateLimit, TokenBucket cho qua).
+func TestBuildRouter_DummyBcryptVaoAuth(t *testing.T) {
+	d := testDeps()
+	d.DummyBcrypt = ""
+	func() {
+		defer func() {
+			if r := recover(); fmt.Sprint(r) != "auth: Deps.DummyBcrypt rỗng — run() phải gọi auth.SinhDummy" {
+				t.Errorf("buildRouter với DummyBcrypt rỗng: recover = %v, muốn panic của auth.New", r)
+			}
+		}()
+		buildRouter(d)
+	}()
+	h := buildRouter(voiObsMoi(testDeps()))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if muon := `{"success":false,"data":null,"msg":"Email không được để trống"}`; rec.Code != http.StatusBadRequest || rec.Body.String() != muon {
+		t.Errorf("POST /api/v1/auth/login {} = %d %s, muốn 400 %s", rec.Code, rec.Body, muon)
+	}
 }

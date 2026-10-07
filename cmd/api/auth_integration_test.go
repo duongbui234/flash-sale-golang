@@ -1,7 +1,7 @@
 // cmd/api/auth_integration_test.go
 //
-// Integration test của POST /api/v1/auth/refresh và POST /api/v1/auth/logout
-// trên router THẬT (buildRouter: middleware.Base, jsbody, guard, module
+// Integration test của POST /api/v1/auth/refresh, POST /api/v1/auth/logout và
+// (lát 2b) POST /api/v1/auth/login trên router THẬT (buildRouter: middleware.Base, jsbody, guard, module
 // iam/auth, audit, rbac), Postgres thật (database test: schema + fixture RBAC
 // + ba user mẫu) và Redis thật logical DB 15 (testredis.DB15: khoá file,
 // FLUSHDB đầu và cuối; vết bằng testredis.GhiVet). Đồng hồ và bộ sinh tiêm
@@ -15,6 +15,13 @@
 // ma, phiên JSON lạ (A38), hex hoa, user bị xoá, sub không phải uuid,
 // context.WithoutCancel (A37). Hai refresh đồng thời (NB-031, bốn nhánh
 // (a)–(d)) ở Task 12 (internal/iam/auth/dua_test.go).
+//
+// Login (lát 2b, spec SP2 §12.2, §4.3 các khối LOGIN; hợp đồng 2b §4): vết
+// lệnh và CHÍN lần đọc đồng hồ của 201, vết và số lần đọc của từng nhánh lỗi
+// (khoá, sai, không user, DTO, surrogate, độ sâu, urlencoded, INCR lỗi, 429
+// RateLimit, 429 TokenBucket, IP latin1, không XFF), A37 trước guard, role và
+// trạng thái user từ DB, đuổi phiên. Mật khẩu của user mẫu là bcrypt cost 4
+// của một mật khẩu sinh mỗi lượt (datMatKhauAuth), không vào repo.
 package main
 
 import (
@@ -27,6 +34,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -38,9 +46,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 	"github.com/ddevtk/flash-sale-golang/test/testredis"
@@ -145,6 +156,31 @@ func (g *logAuth) theoMsg(msg string) []dongLogAuth {
 	return ra
 }
 
+// sinhSIDAuth: bộ sinh sid tiêm vào routerDeps.SinhSID (login, lát 2b) — trả
+// lần lượt các sid đã đặt, hết thì sid ngẫu nhiên như production. Refresh giữ
+// sid cũ nên không gọi.
+type sinhSIDAuth struct {
+	mu sync.Mutex
+	ds []string
+}
+
+func (s *sinhSIDAuth) sinh() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ds) == 0 {
+		return authn.SIDNgauNhien()
+	}
+	sid := s.ds[0]
+	s.ds = s.ds[1:]
+	return sid
+}
+
+func (s *sinhSIDAuth) dat(ds ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ds = ds
+}
+
 // moiTruongAuth: router thật trên database test và Redis DB 15.
 type moiTruongAuth struct {
 	h      http.Handler
@@ -152,6 +188,7 @@ type moiTruongAuth struct {
 	vet    *testredis.Vet
 	pool   *pgxpool.Pool
 	dongHo *dongHoAuth
+	sid    *sinhSIDAuth
 	log    *logAuth
 	cho    []func(context.Context) error
 }
@@ -178,11 +215,11 @@ func moAuth(t *testing.T, env string) *moiTruongAuth {
 	// Đăng ký SAU cleanup DROP của testdb ⇒ chạy TRƯỚC nó.
 	t.Cleanup(pool.Close)
 	rdb := testredis.DB15(t)
-	m := &moiTruongAuth{rdb: rdb, pool: pool, dongHo: &dongHoAuth{}, log: &logAuth{}}
+	m := &moiTruongAuth{rdb: rdb, pool: pool, dongHo: &dongHoAuth{}, sid: &sinhSIDAuth{}, log: &logAuth{}}
 	d := testDeps()
 	cfg := *d.Cfg
 	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = env, secretCIAccess, secretCIRefresh
-	d.Cfg, d.Pool, d.Redis, d.Now = &cfg, pool, rdb, m.dongHo.now
+	d.Cfg, d.Pool, d.Redis, d.Now, d.SinhSID = &cfg, pool, rdb, m.dongHo.now, m.sid.sinh
 	d.SinhHex32 = func() string { return hexAuth }
 	d.Logger = slog.New(m.log)
 	d.ChoPha2 = func(_ string, f func(context.Context) error) { m.cho = append(m.cho, f) }
@@ -1242,5 +1279,558 @@ func TestAuthLogout_RouterThat_PhienBiXoaGiuaHaiLuot(t *testing.T) {
 	}
 	if ds := m.dongAudit(t, "auth-it-xoa-giua"); len(ds) != 0 {
 		t.Errorf("audit = %q, muốn không có", ds)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Login (lát 2b)
+
+const (
+	pathLoginAuth = "/api/v1/auth/login"
+	// saiMatKhauAuth: mật khẩu sai cố định (hợp đồng 2b §0) — công khai, qua
+	// Matches của DTO, không thể trùng mật khẩu lượt "P<64 hex>1".
+	saiMatKhauAuth    = "SaiMatKhau1"
+	msgSaiMatKhauNest = "Email hoặc mật khẩu không chính xác"
+	msgKhoaEmailNest  = "Tài khoản bị tạm khóa do sai quá 5 lần. Vui lòng thử lại sau 15 phút."
+	msgKhoaIPNest     = "IP bị tạm khóa do sai quá nhiều lần. Vui lòng thử lại sau 1 giờ."
+	msgTBLoginNest    = "Rate limit exceeded for 'login'. Retry after 13s."
+)
+
+// napLuaTB nạp token_bucket.lua (SCRIPT LOAD) như onModuleInit của
+// TokenBucketRedisStore (token-bucket-redis.store.ts:27-34) và kiểm SHA =
+// ratelimit.ShaLuaTokenBucket: vết của request có đúng MỘT EVALSHA, không
+// thêm EVAL khi Redis (CI) chưa có script. Script cache sống qua FLUSHDB.
+// Task 10 (replay golden offline) dùng lại.
+func napLuaTB(t *testing.T, rdb *goredis.Client) {
+	t.Helper()
+	b, err := os.ReadFile("../../internal/platform/ratelimit/token_bucket.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, err := rdb.ScriptLoad(context.Background(), string(b)).Result()
+	if err != nil || sha != ratelimit.ShaLuaTokenBucket {
+		t.Fatalf("SCRIPT LOAD = (%s, %v), muốn %s", sha, err, ratelimit.ShaLuaTokenBucket)
+	}
+}
+
+// emailAuth: email của user mẫu uid (moAuth).
+func emailAuth(uid string) string { return uid + "@auth.test" }
+
+// datMatKhauAuth: cột password của ba user mẫu = bcrypt cost 4 (chữ phụ 2b)
+// của MỘT mật khẩu sinh mỗi lượt ("P" + 64 hex + "1", qua Matches); trả mật
+// khẩu đó. Không in, không ghi ra ngoài database test.
+func (m *moiTruongAuth) datMatKhauAuth(t *testing.T) string {
+	t.Helper()
+	pw := "P" + authn.Hex32NgauNhien() + "1"
+	if _, err := m.pool.Exec(context.Background(), `UPDATE iam.users SET password = $1`, bcrypt2bThu(pw)); err != nil {
+		t.Fatal(err)
+	}
+	return pw
+}
+
+func thanLogin(email, pw string) string { return fmt.Sprintf(`{"email":%q,"password":%q}`, email, pw) }
+
+// goiLogin gửi POST /api/v1/auth/login với thân than, Content-Type
+// application/json (hdr đè được) và header hdr.
+func (m *moiTruongAuth) goiLogin(t *testing.T, ctx context.Context, than string, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, pathLoginAuth, strings.NewReader(than))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	m.h.ServeHTTP(rec, req)
+	return rec
+}
+
+// khoaRLLogin: key RateLimit của login theo subject IP.
+func khoaRLLogin(ip string) string { return "rate_limit:" + ip + ":" + pathLoginAuth }
+
+// vetLuaLogin: lệnh TokenBucket login (spec SP2 §4.3): KEYS tb:login:<ip>,
+// ARGV capacity 5, rate 0.083, cost 1, mốc ms.
+func vetLuaLogin(ip string, ms int64) string {
+	return fmt.Sprintf("EVALSHA %s 1 tb:login:%s 5 0.083 1 %d", ratelimit.ShaLuaTokenBucket, ip, ms)
+}
+
+// vetGuardLogin: pipeline RateLimit 5/60 s rồi EVALSHA, cùng mốc ms.
+func vetGuardLogin(ip string, ms int64) []string {
+	return ghep(vetRL(khoaRLLogin(ip), ms), []string{vetLuaLogin(ip, ms)})
+}
+
+// vetGetDem: hai GET của docDem (email rồi ip).
+func vetGetDem(email, ip string) []string {
+	return []string{"GET login_attempts:email:" + email, "GET login_attempts:ip:" + ip}
+}
+
+// vetTangDem: tangDem — INCR email, EXPIRE 900 khi INCR = 1, INCR ip, EXPIRE
+// 3600 khi INCR = 1.
+func vetTangDem(email, ip string, expireEmail, expireIP bool) []string {
+	ra := []string{"INCR login_attempts:email:" + email}
+	if expireEmail {
+		ra = append(ra, "EXPIRE login_attempts:email:"+email+" 900")
+	}
+	ra = append(ra, "INCR login_attempts:ip:"+ip)
+	if expireIP {
+		ra = append(ra, "EXPIRE login_attempts:ip:"+ip+" 3600")
+	}
+	return ra
+}
+
+// vetPhatMoi: phần BoPhien của login (sid mới, không đọc phiên cũ): SET
+// session, ZADD, SET refresh_token, ZCARD.
+func vetPhatMoi(uid, sid, phien string, ts int64, refresh string) []string {
+	return []string{
+		"SET session:" + sid + " " + phien + " EX 604800",
+		fmt.Sprintf("ZADD user_sessions:%s %d %s", uid, ts, sid),
+		"SET refresh_token:" + sid + " " + bamHex(refresh) + " EX 604800",
+		"ZCARD user_sessions:" + uid,
+	}
+}
+
+// phienLogin: JSON phiên mới của login — ba mốc cùng là ts (số nguyên ms).
+func phienLogin(uid, role string, ts int64) string {
+	return fmt.Sprintf(`{"userId":%q,"role":%q,"createdAt":%d,"lastAuthAt":%d,"lastSeenAt":%d}`, uid, role, ts, ts, ts)
+}
+
+// kiemHeaderTB: header của TokenBucket login — conLai "" ⇒ không có
+// X-RateLimit-* nào (429 của RateLimit, lỗi body-parser); retry "" ⇒ không có
+// Retry-After.
+func kiemHeaderTB(t *testing.T, h http.Header, conLai string, reset int64, retry string) {
+	t.Helper()
+	muon := map[string][]string{}
+	if conLai != "" {
+		muon["X-RateLimit-Limit"] = []string{"5"}
+		muon["X-RateLimit-Remaining"] = []string{conLai}
+		muon["X-RateLimit-Reset"] = []string{strconv.FormatInt(reset, 10)}
+	}
+	if retry != "" {
+		muon["Retry-After"] = []string{retry}
+	}
+	for _, k := range []string{"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After"} {
+		if got := h[k]; !slices.Equal(got, muon[k]) {
+			t.Errorf("header %s = %q, muốn %q", k, got, muon[k])
+		}
+	}
+}
+
+// Login thành công trên router thật (spec SP2 §12.2, §4.3 "LOGIN (thành
+// công)", §5.2; A34; hợp đồng 2b §4 dòng 5): vết lệnh đầy đủ — pipeline
+// RateLimit 5/60 s theo IP, EVALSHA tb:login, GET email, GET ip, DEL hai key
+// của request (bộ đếm cũ email = 3, ip = 7), SET session (sid MỚI), ZADD, SET
+// refresh_token, ZCARD, rồi perms:USER vắng ⇒ dựng lại bằng MULTI (ID-029) —
+// và CHÍN lần đọc đồng hồ đúng thứ tự: RateLimit, TokenBucket (ARGV Lua),
+// TokenBucket (X-RateLimit-Reset), audit login.success (created_at, TRƯỚC
+// PhatHanh), ký access, ký refresh, mốc phiên, Expires refreshToken, Expires
+// XSRF-TOKEN (mỗi lần một giây khác, nên mỗi lần đọc lộ ra ở đúng chỗ của
+// nó). 201 có X-RateLimit-* (Remaining 4), không Retry-After; Set-Cookie
+// refreshToken rồi XSRF-TOKEN (production: Secure). Bất biến 2a: token có
+// role hợp lệ, mốc phiên số nguyên ms, refresh_token 64 hex thường. Log
+// auth.phat_phien.
+func TestAuthLogin_RouterThat_VetVaDongHo(t *testing.T) {
+	for _, env := range []string{"test", "production"} {
+		t.Run(env, func(t *testing.T) {
+			m := moAuth(t, env)
+			ctx := context.Background()
+			pw := m.datMatKhauAuth(t)
+			napLuaTB(t, m.rdb)
+			const ip, sidMoi = "10.121.220.1", "0199f9c0-0000-4000-8000-0000000004a1"
+			email := emailAuth(uidAuthUser)
+			kE, kI := "login_attempts:email:"+email, "login_attempts:ip:"+ip
+			m.lenhAuth(t, "SET", kE, "3", "EX", "900")
+			m.lenhAuth(t, "SET", kI, "7", "EX", "3600")
+			m.sid.dat(sidMoi)
+			m.vet.Xoa()
+			moc := make([]time.Time, 9)
+			for i := range moc {
+				moc[i] = msAuthCong(i)
+			}
+			m.dongHo.dat(moc...)
+			corr := "auth-it-login-" + env
+			rec := m.goiLogin(t, ctx, thanLogin(email, pw), map[string]string{"X-Correlation-ID": corr,
+				"X-Forwarded-For": ip, "User-Agent": "ua-auth-it"})
+
+			access := accessAuth(t, uidAuthUser, "USER", sidMoi, moc[4], 900*time.Second)
+			refresh := refreshAuth(t, uidAuthUser, sidMoi, moc[5], hanTuan)
+			than := `{"success":true,"data":{"accessToken":"` + access + `","permissions":["` + strings.Join(quyenUSERNest, `","`) +
+				`"]},"msg":"Đăng nhập thành công"}`
+			if rec.Code != http.StatusCreated || rec.Body.String() != than {
+				t.Fatalf("= %d %s\nmuốn 201 %s", rec.Code, rec.Body, than)
+			}
+			secure := ""
+			if env == "production" {
+				secure = "; Secure"
+			}
+			muonCookie := []string{
+				"refreshToken=" + refresh + "; Max-Age=604800; Path=/api/v1/auth/refresh; Expires=" + moc[7].Add(hanTuan).Format(http.TimeFormat) +
+					"; HttpOnly" + secure + "; SameSite=Lax",
+				"XSRF-TOKEN=" + hexAuth + "; Max-Age=604800; Path=/; Expires=" + moc[8].Add(hanTuan).Format(http.TimeFormat) + secure + "; SameSite=Strict",
+			}
+			if sc := rec.Header().Values("Set-Cookie"); !slices.Equal(sc, muonCookie) {
+				t.Errorf("Set-Cookie =\n  %q\nmuốn\n  %q", sc, muonCookie)
+			}
+			kiemHeaderTB(t, rec.Header(), "4", (moc[2].UnixMilli()+999)/1000, "")
+			ts := moc[6].UnixMilli()
+			soVetAuth(t, m.vetAuth(), ghep(
+				vetRL(khoaRLLogin(ip), moc[0].UnixMilli()),
+				[]string{vetLuaLogin(ip, moc[1].UnixMilli())},
+				vetGetDem(email, ip),
+				[]string{"DEL " + kE + " " + kI},
+				vetPhatMoi(uidAuthUser, sidMoi, phienLogin(uidAuthUser, "USER", ts), ts, refresh),
+				vetDungLaiPerms("USER", quyenUSERNest)))
+			if n := m.dongHo.soLan(); n != 9 {
+				t.Errorf("số lần đọc đồng hồ = %d, muốn 9", n)
+			}
+			if got, muon := m.dongAudit(t, corr), []string{"user.login.success|" + uidAuthUser + "|" + uidAuthUser +
+				`|{"ip": "` + ip + `"}|` + ip + "|ua-auth-it|" + gioAudit(moc[3])}; !slices.Equal(got, muon) {
+				t.Errorf("audit = %q\nmuốn %q", got, muon)
+			}
+			for _, k := range []string{kE, kI} {
+				if _, co := m.gia(t, k); co {
+					t.Errorf("%s còn sau login đúng", k)
+				}
+			}
+			for _, k := range []string{"session:" + sidMoi, "refresh_token:" + sidMoi} {
+				if n := m.ttl(t, k); n < 604795 || n > 604800 {
+					t.Errorf("TTL %s = %d, muốn 604800", k, n)
+				}
+			}
+			m.kiemBatBien(t, uidAuthUser, sidMoi, access, refresh)
+			logs := m.log.theoMsg("auth.phat_phien")
+			if len(logs) != 1 || logs[0].corr != corr ||
+				fmt.Sprint(logs[0].attr) != fmt.Sprint(map[string]string{"sid": sidMoi, "userId": uidAuthUser}) {
+				t.Errorf("log auth.phat_phien = %+v, muốn một dòng {sid, userId} với correlation của request", logs)
+			}
+		})
+	}
+}
+
+// mangSauLogin, objectSauLogin: thân lồng n tầng (tính cả gốc), như mangSau,
+// objectSau của jsquery.
+func mangSauLogin(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", n) }
+func objectSauLogin(n int) string {
+	return strings.Repeat(`{"a":`, n-1) + "{}" + strings.Repeat("}", n-1)
+}
+
+// Nhánh lỗi của login trên router thật (spec SP2 §12.2 bảng lỗi, bảng "Mốc
+// đồng hồ", §4.3 các khối LOGIN SAI / BỊ KHOÁ / 400-500 DTO / 429; hợp đồng
+// 2b §4 dòng 1, 2, 5): mỗi ca một IP (XFF), Redis DB 15 thật, Lua đã nạp.
+//   - Bị khoá (email ≥ 5, ip ≥ 20, ip "0x14", cả hai ⇒ thắng email): vết dừng
+//     sau hai GET (bcrypt chạy nhưng không lệnh nào nữa), 3 lần đọc đồng hồ,
+//     không INCR, không audit, bộ đếm giữ nguyên.
+//   - Sai mật khẩu, không có user, email khác hoa (NB-041), IP latin1 (byte
+//     E9 ⇒ C3 A9 ở mọi key và cột audit), không XFF (ID-005: Go lấy RemoteAddr),
+//     thân có __proto__ lồng 4000 tầng (stripProtoKeys xoá, qua DTO): INCR,
+//     EXPIRE khi = 1 (sai-dem-4: INCR = 5 không EXPIRE, giữ TTL), audit
+//     user.login.failed (user_id NULL, entity_id = email như gửi), 4 lần đọc.
+//   - INCR lên "abc" ⇒ 500, không audit, 3 lần đọc.
+//   - DTO: {} ⇒ 400, key surrogate lẻ ⇒ 400 msg ghi như JSON.stringify, email
+//     surrogate kèm key lạ ⇒ 500 (đè lỗi whitelist), T−1 ⇒ 400, T ⇒ 500, 4000
+//     tầng ⇒ 500 trước whitelist, urlencoded ⇒ 400 "Email không được để trống"
+//     (ID-023): vết chỉ RateLimit + EVALSHA (không GET), 3 lần đọc, có
+//     X-RateLimit-*.
+//   - Lượt 6 cùng IP ⇒ 429 RateLimit: chỉ pipeline (ZADD vẫn ghi), không
+//     EVALSHA, không X-RateLimit-*, 1 lần đọc. TokenBucket cạn ⇒ 429 + Retry-After
+//     13, Remaining 0, 3 lần đọc.
+//   - Thân "{" ⇒ 400 thông điệp V8 của body-parser TRƯỚC mọi guard: không lệnh
+//     Redis nào, 0 lần đọc, không X-RateLimit-*, không X-Correlation-ID.
+//
+// Mọi response lỗi không có Set-Cookie và không tạo phiên; X-Correlation-ID
+// của client được echo (trừ lỗi body-parser).
+func TestAuthLogin_RouterThat_NhanhLoi(t *testing.T) {
+	m := moAuth(t, "test")
+	ctx := context.Background()
+	pw := m.datMatKhauAuth(t)
+	napLuaTB(t, m.rdb)
+	email := emailAuth(uidAuthUser)
+	kE := "login_attempts:email:" + email
+	tron := fmt.Sprintf("%cud800", '\\') // escape của surrogate lẻ trong văn bản JSON
+	resetCho := (msAuth + 999) / 1000
+	type ca struct {
+		ten         string
+		truocGuard  bool   // lỗi body-parser: không guard nào chạy
+		xff, ip     string // xff: header gửi ("" ⇒ không gửi); ip: subject Go thấy
+		email       string // email trong key login_attempts và audit
+		than, ct    string
+		truoc       [][]any
+		status      int
+		thanRa      string
+		vetSau      []string // sau pipeline RateLimit (nil ⇒ chỉ pipeline: 429 RateLimit)
+		soDoc       int
+		conLai      string // X-RateLimit-Remaining; "" ⇒ không header TokenBucket
+		retry       string
+		lyDo        string // reason của audit user.login.failed; "" ⇒ không audit
+		giuNguyen   map[string]string
+		kiemTTLMail [2]int64 // khoảng TTL của key email sau request; {0,0} ⇒ không kiểm
+	}
+	ip := func(n int) string { return fmt.Sprintf("10.121.221.%d", n) }
+	kI := func(ip string) string { return "login_attempts:ip:" + ip }
+	luaVa := func(ip string, sau ...[]string) []string {
+		return ghep(append([][]string{{vetLuaLogin(ip, msAuth)}}, sau...)...)
+	}
+	sai := func(ip, email string) []string {
+		return luaVa(ip, vetGetDem(email, ip), vetTangDem(email, ip, true, true))
+	}
+	khoa := func(ip, email string) []string { return luaVa(ip, vetGetDem(email, ip)) }
+	ipLatin1 := "10.121.221.20" + "\xc3\xa9"
+	emailHoa := strings.ToUpper(email)
+	cas := []ca{
+		{ten: "khoa-email", xff: ip(1), ip: ip(1), email: email, than: thanLogin(email, pw), truoc: [][]any{{"SET", kE, "5", "EX", "900"}},
+			status: 401, thanRa: thanLoiAuth(msgKhoaEmailNest), vetSau: khoa(ip(1), email), soDoc: 3, conLai: "4",
+			giuNguyen: map[string]string{kE: "5"}},
+		{ten: "khoa-ip", xff: ip(2), ip: ip(2), email: email, than: thanLogin(email, saiMatKhauAuth), truoc: [][]any{{"SET", kI(ip(2)), "20", "EX", "3600"}},
+			status: 401, thanRa: thanLoiAuth(msgKhoaIPNest), vetSau: khoa(ip(2), email), soDoc: 3, conLai: "4",
+			giuNguyen: map[string]string{kI(ip(2)): "20"}},
+		{ten: "khoa-ip-hex", xff: ip(3), ip: ip(3), email: email, than: thanLogin(email, pw), truoc: [][]any{{"SET", kI(ip(3)), "0x14"}},
+			status: 401, thanRa: thanLoiAuth(msgKhoaIPNest), vetSau: khoa(ip(3), email), soDoc: 3, conLai: "4",
+			giuNguyen: map[string]string{kI(ip(3)): "0x14"}},
+		{ten: "khoa-ca-hai", xff: ip(4), ip: ip(4), email: email, than: thanLogin(email, pw),
+			truoc:  [][]any{{"SET", kE, "5", "EX", "900"}, {"SET", kI(ip(4)), "20", "EX", "3600"}},
+			status: 401, thanRa: thanLoiAuth(msgKhoaEmailNest), vetSau: khoa(ip(4), email), soDoc: 3, conLai: "4",
+			giuNguyen: map[string]string{kE: "5", kI(ip(4)): "20"}},
+		{ten: "sai-mat-khau", xff: ip(5), ip: ip(5), email: email, than: thanLogin(email, saiMatKhauAuth),
+			status: 401, thanRa: thanLoiAuth(msgSaiMatKhauNest), vetSau: sai(ip(5), email), soDoc: 4, conLai: "4", lyDo: "wrong_password",
+			giuNguyen: map[string]string{kE: "1", kI(ip(5)): "1"}, kiemTTLMail: [2]int64{895, 900}},
+		{ten: "sai-dem-4", xff: ip(6), ip: ip(6), email: email, than: thanLogin(email, saiMatKhauAuth), truoc: [][]any{{"SET", kE, "4", "EX", "500"}},
+			status: 401, thanRa: thanLoiAuth(msgSaiMatKhauNest), vetSau: luaVa(ip(6), vetGetDem(email, ip(6)), vetTangDem(email, ip(6), false, true)),
+			soDoc: 4, conLai: "4", lyDo: "wrong_password", giuNguyen: map[string]string{kE: "5", kI(ip(6)): "1"}, kiemTTLMail: [2]int64{490, 500}},
+		{ten: "khong-co-user", xff: ip(7), ip: ip(7), email: "khong-co-user@auth.test", than: thanLogin("khong-co-user@auth.test", pw),
+			status: 401, thanRa: thanLoiAuth(msgSaiMatKhauNest), vetSau: sai(ip(7), "khong-co-user@auth.test"), soDoc: 4, conLai: "4", lyDo: "user_not_found"},
+		{ten: "email-khac-hoa", xff: ip(8), ip: ip(8), email: emailHoa, than: thanLogin(emailHoa, pw),
+			status: 401, thanRa: thanLoiAuth(msgSaiMatKhauNest), vetSau: sai(ip(8), emailHoa), soDoc: 4, conLai: "4", lyDo: "user_not_found",
+			giuNguyen: map[string]string{"login_attempts:email:" + emailHoa: "1"}},
+		{ten: "dem-la-500", xff: ip(9), ip: ip(9), email: email, than: thanLogin(email, saiMatKhauAuth), truoc: [][]any{{"SET", kE, "abc"}},
+			status: 500, thanRa: thanLoiAuth("Internal server error"), vetSau: luaVa(ip(9), vetGetDem(email, ip(9)), []string{"INCR " + kE}),
+			soDoc: 3, conLai: "4", giuNguyen: map[string]string{kE: "abc"}},
+		{ten: "dto-400", xff: ip(10), ip: ip(10), than: "{}",
+			status: 400, thanRa: thanLoiAuth("Email không được để trống"), vetSau: luaVa(ip(10)), soDoc: 3, conLai: "4"},
+		{ten: "dto-key-surrogate-400", xff: ip(11), ip: ip(11), than: `{"` + tron + `":1,"email":"` + email + `","password":"` + pw + `"}`,
+			status: 400, thanRa: `{"success":false,"data":null,"msg":"property ` + tron + ` should not exist"}`, vetSau: luaVa(ip(11)), soDoc: 3, conLai: "4"},
+		{ten: "email-surrogate-500", xff: ip(12), ip: ip(12), than: `{"x":1,"email":"a` + tron + `@x.co","password":"` + pw + `"}`,
+			status: 500, thanRa: thanLoiAuth("Internal server error"), vetSau: luaVa(ip(12)), soDoc: 3, conLai: "4"},
+		{ten: "sau-T-1", xff: ip(13), ip: ip(13), than: mangSauLogin(jsquery.DoSauToiDa - 1),
+			status: 400, thanRa: thanLoiAuth("property 0 should not exist"), vetSau: luaVa(ip(13)), soDoc: 3, conLai: "4"},
+		{ten: "sau-T", xff: ip(14), ip: ip(14), than: mangSauLogin(jsquery.DoSauToiDa),
+			status: 500, thanRa: thanLoiAuth("Internal server error"), vetSau: luaVa(ip(14)), soDoc: 3, conLai: "4"},
+		{ten: "sau-4000-truoc-whitelist", xff: ip(15), ip: ip(15), than: `{"x":` + objectSauLogin(3999) + `}`,
+			status: 500, thanRa: thanLoiAuth("Internal server error"), vetSau: luaVa(ip(15)), soDoc: 3, conLai: "4"},
+		{ten: "proto-sau-qua-dto", xff: ip(16), ip: ip(16), email: email,
+			than:   `{"__proto__":` + mangSauLogin(4000) + `,"email":"` + email + `","password":"` + saiMatKhauAuth + `"}`,
+			status: 401, thanRa: thanLoiAuth(msgSaiMatKhauNest), vetSau: sai(ip(16), email), soDoc: 4, conLai: "4", lyDo: "wrong_password"},
+		{ten: "urlencoded", xff: ip(17), ip: ip(17), than: "email=" + email + "&password=" + pw, ct: "application/x-www-form-urlencoded",
+			status: 400, thanRa: thanLoiAuth("Email không được để trống"), vetSau: luaVa(ip(17)), soDoc: 3, conLai: "4"},
+		{ten: "429-ratelimit", xff: ip(18), ip: ip(18), email: email, than: thanLogin(email, pw),
+			truoc:  [][]any{{"ZADD", khoaRLLogin(ip(18)), msAuth - 5000, "a", msAuth - 4000, "b", msAuth - 3000, "c", msAuth - 2000, "d", msAuth - 1000, "e"}},
+			status: 429, thanRa: thanLoiAuth(msgRLNest), soDoc: 1},
+		{ten: "429-tokenbucket", xff: ip(19), ip: ip(19), email: email, than: thanLogin(email, pw),
+			truoc:  [][]any{{"HSET", "tb:login:" + ip(19), "tokens", "0", "updated", strconv.FormatInt(msAuth, 10)}},
+			status: 429, thanRa: thanLoiAuth(msgTBLoginNest), vetSau: luaVa(ip(19)), soDoc: 3, conLai: "0", retry: "13"},
+		{ten: "ip-latin1", xff: "10.121.221.20\xe9", ip: ipLatin1, email: email, than: thanLogin(email, saiMatKhauAuth),
+			status: 401, thanRa: thanLoiAuth(msgSaiMatKhauNest), vetSau: sai(ipLatin1, email), soDoc: 4, conLai: "4", lyDo: "wrong_password",
+			giuNguyen: map[string]string{kI(ipLatin1): "1"}},
+		{ten: "khong-xff", ip: "192.0.2.1", email: email, than: thanLogin(email, saiMatKhauAuth),
+			status: 401, thanRa: thanLoiAuth(msgSaiMatKhauNest), vetSau: sai("192.0.2.1", email), soDoc: 4, conLai: "4", lyDo: "wrong_password",
+			giuNguyen: map[string]string{kI("192.0.2.1"): "1"}},
+		{ten: "than-ngoac", truocGuard: true, xff: ip(21), ip: ip(21), than: "{",
+			status: 400, thanRa: `{"success":false,"data":null,"msg":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}`},
+	}
+	for _, c := range cas {
+		t.Run(c.ten, func(t *testing.T) {
+			for _, k := range []string{kE, "login_attempts:email:" + emailHoa, "login_attempts:email:khong-co-user@auth.test"} {
+				m.lenhAuth(t, "DEL", k)
+			}
+			for _, l := range c.truoc {
+				m.lenhAuth(t, l...)
+			}
+			m.vet.Xoa()
+			m.dongHo.dat(msAuthCong(0))
+			corr := "auth-it-login-" + c.ten
+			hdr := map[string]string{"X-Correlation-ID": corr, "User-Agent": "ua-login"}
+			if c.xff != "" {
+				hdr["X-Forwarded-For"] = c.xff
+			}
+			if c.ct != "" {
+				hdr["Content-Type"] = c.ct
+			}
+			rec := m.goiLogin(t, ctx, c.than, hdr)
+			if rec.Code != c.status || rec.Body.String() != c.thanRa {
+				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body, c.status, c.thanRa)
+			}
+			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+				t.Errorf("Set-Cookie = %q, muốn không có", sc)
+			}
+			reset := resetCho
+			if c.retry != "" {
+				reset = (msAuth + 12049 + 999) / 1000
+			}
+			kiemHeaderTB(t, rec.Header(), c.conLai, reset, c.retry)
+			muonCorr, muonVet := corr, ghep(vetRL(khoaRLLogin(c.ip), msAuth), c.vetSau)
+			if c.truocGuard {
+				muonCorr, muonVet = "", nil
+			}
+			if got := rec.Header().Get("X-Correlation-ID"); got != muonCorr {
+				t.Errorf("X-Correlation-ID = %q, muốn %q", got, muonCorr)
+			}
+			soVetAuth(t, m.vetAuth(), muonVet)
+			if n := m.dongHo.soLan(); n != c.soDoc {
+				t.Errorf("số lần đọc đồng hồ = %d, muốn %d", n, c.soDoc)
+			}
+			var muonAudit []string
+			if c.lyDo != "" {
+				muonAudit = []string{"user.login.failed|NULL|" + c.email + `|{"ip": "` + c.ip + `", "reason": "` + c.lyDo + `"}|` +
+					c.ip + "|ua-login|" + gioAudit(msAuthCong(0))}
+			}
+			if got := m.dongAudit(t, corr); !slices.Equal(got, muonAudit) {
+				t.Errorf("audit = %q\nmuốn %q", got, muonAudit)
+			}
+			for k, v := range c.giuNguyen {
+				if got, _ := m.gia(t, k); got != v {
+					t.Errorf("%s = %q, muốn %q", k, got, v)
+				}
+			}
+			if c.kiemTTLMail != [2]int64{} {
+				if n := m.ttl(t, kE); n < c.kiemTTLMail[0] || n > c.kiemTTLMail[1] {
+					t.Errorf("TTL %s = %d, muốn trong [%d, %d]", kE, n, c.kiemTTLMail[0], c.kiemTTLMail[1])
+				}
+			}
+			if n, err := m.rdb.ZCard(ctx, "user_sessions:"+uidAuthUser).Result(); err != nil || n != 0 {
+				t.Errorf("ZCARD user_sessions = (%d, %v), muốn 0 (lỗi không tạo phiên)", n, err)
+			}
+			if c.status == http.StatusTooManyRequests && c.retry == "" {
+				if n, err := m.rdb.ZCard(ctx, khoaRLLogin(c.ip)).Result(); err != nil || n != 6 {
+					t.Errorf("ZCARD %s = (%d, %v), muốn 6 (lượt 429 vẫn ZADD)", khoaRLLogin(c.ip), n, err)
+				}
+				if n, err := m.rdb.Exists(ctx, "tb:login:"+c.ip).Result(); err != nil || n != 0 {
+					t.Errorf("tb:login:%s có (%d, %v), muốn vắng (429 RateLimit không chạm TokenBucket)", c.ip, n, err)
+				}
+			}
+		})
+	}
+}
+
+// A37 mức guard (spec SP2 §12.5 "Bài học 2a", §18 mục 10; hợp đồng 2b §4
+// dòng 5): client ngắt TRƯỚC chuỗi guard (ctx đã huỷ) thì login vẫn chạy hết
+// như Nest — RateLimit ZADD, Lua TokenBucket, GET, sai mật khẩu vẫn INCR và
+// EXPIRE, audit user.login.failed vẫn ghi — cùng vết lệnh như khi client
+// không ngắt.
+func TestAuthLogin_RouterThat_ClientNgatTruocGuard_VanDem(t *testing.T) {
+	m := moAuth(t, "test")
+	m.datMatKhauAuth(t)
+	napLuaTB(t, m.rdb)
+	const ip = "10.121.222.1"
+	email := emailAuth(uidAuthUser)
+	m.vet.Xoa()
+	m.dongHo.dat(msAuthCong(0))
+	rec := m.goiLogin(t, ctxDaHuy(), thanLogin(email, saiMatKhauAuth), map[string]string{"X-Forwarded-For": ip,
+		"X-Correlation-ID": "auth-it-ngat-truoc-guard-login"})
+	if rec.Code != http.StatusUnauthorized || rec.Body.String() != thanLoiAuth(msgSaiMatKhauNest) {
+		t.Fatalf("= %d %s, muốn 401 %s dù client ngắt trước guard", rec.Code, rec.Body, msgSaiMatKhauNest)
+	}
+	soVetAuth(t, m.vetAuth(), ghep(vetGuardLogin(ip, msAuth), vetGetDem(email, ip), vetTangDem(email, ip, true, true)))
+	ctx := context.Background()
+	if n, err := m.rdb.ZCard(ctx, khoaRLLogin(ip)).Result(); err != nil || n != 1 {
+		t.Errorf("ZCARD %s = (%d, %v), muốn 1 (RateLimit đã ZADD)", khoaRLLogin(ip), n, err)
+	}
+	if v, err := m.rdb.HGet(ctx, "tb:login:"+ip, "tokens").Result(); err != nil || v == "" {
+		t.Errorf("tb:login:%s tokens = (%q, %v), muốn Lua đã ghi", ip, v, err)
+	}
+	for _, k := range []string{"login_attempts:email:" + email, "login_attempts:ip:" + ip} {
+		if v, _ := m.gia(t, k); v != "1" {
+			t.Errorf("%s = %q, muốn 1 (vẫn INCR)", k, v)
+		}
+	}
+	if ds := m.dongAudit(t, "auth-it-ngat-truoc-guard-login"); len(ds) != 1 || !strings.HasPrefix(ds[0], "user.login.failed|NULL|") {
+		t.Errorf("audit = %q, muốn một dòng user.login.failed", ds)
+	}
+}
+
+// Role và trạng thái user lấy từ DB (spec SP2 §12.2 bước 10, A21; NB-036;
+// hợp đồng 2b §4 dòng 5): SELLER ⇒ 34 quyền, ADMIN ⇒ 62 (dựng lại perms:<role>
+// từ rbac.sql), user có status 0, deleted 1 vẫn 201 (login không kiểm hai cột
+// đó). Token, JSON phiên và mảng permissions mang role của DB; bất biến 2a
+// của phiên giữ.
+func TestAuthLogin_RouterThat_RoleVaTrangThaiUser(t *testing.T) {
+	m := moAuth(t, "test")
+	ctx := context.Background()
+	pw := m.datMatKhauAuth(t)
+	napLuaTB(t, m.rdb)
+	if _, err := m.pool.Exec(ctx, `UPDATE iam.users SET status = 0, deleted = 1 WHERE id = $1::text::uuid`, uidAuthUser); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		uid, role string
+		soQuyen   int
+	}{{uidAuthSeller, "SELLER", 34}, {uidAuthAdmin, "ADMIN", 62}, {uidAuthUser, "USER", 22}} {
+		t.Run(c.role, func(t *testing.T) {
+			sid := fmt.Sprintf("0199f9c0-0000-4000-8000-0000000006%02d", i)
+			m.sid.dat(sid)
+			moc := msAuthCong(10 * i)
+			m.dongHo.dat(moc)
+			rec := m.goiLogin(t, ctx, thanLogin(emailAuth(c.uid), pw), map[string]string{"X-Forwarded-For": fmt.Sprintf("10.121.223.%d", i+1)})
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("= %d %s, muốn 201", rec.Code, rec.Body)
+			}
+			var tp thanPhat
+			if err := json.Unmarshal(rec.Body.Bytes(), &tp); err != nil || !tp.Success || tp.Msg != "Đăng nhập thành công" {
+				t.Fatalf("thân = %s (%v)", rec.Body, err)
+			}
+			if len(tp.Data.Permissions) != c.soQuyen {
+				t.Errorf("permissions có %d quyền, muốn %d của %s", len(tp.Data.Permissions), c.soQuyen, c.role)
+			}
+			if r, _ := payloadJWT(t, tp.Data.AccessToken)["role"].(string); r != c.role {
+				t.Errorf("access token role = %q, muốn %q", r, c.role)
+			}
+			if ph, _ := m.gia(t, "session:"+sid); ph != phienLogin(c.uid, c.role, moc.UnixMilli()) {
+				t.Errorf("session:%s = %s, muốn %s", sid, ph, phienLogin(c.uid, c.role, moc.UnixMilli()))
+			}
+			refresh, _, _ := strings.Cut(strings.TrimPrefix(rec.Header().Values("Set-Cookie")[0], "refreshToken="), ";")
+			m.kiemBatBien(t, c.uid, sid, tp.Data.AccessToken, refresh)
+			if n, err := m.rdb.SCard(ctx, "perms:"+c.role).Result(); err != nil || n != int64(c.soQuyen) {
+				t.Errorf("SCARD perms:%s = (%d, %v), muốn %d (đã dựng lại)", c.role, n, err, c.soQuyen)
+			}
+		})
+	}
+}
+
+// Đuổi phiên ở login thứ 6 (spec SP2 §4.3 "LOGIN (thành công)", TranPhien 5;
+// NB-037; hợp đồng 2b §4 dòng 5): zset đã có 5 phiên ⇒ login thêm sid MỚI
+// (khác mọi sid cũ), ZCARD = 6 ⇒ ZRANGE 0 0, ZREM sid cũ nhất, DEL session +
+// refresh_token của nó, SET blocklist 1 EX 900 — tuần tự, sau ZCARD, trước
+// SMEMBERS perms (perms:USER có sẵn: không dựng lại, permissions là đúng tập
+// đang cache).
+func TestAuthLogin_RouterThat_DuoiPhien(t *testing.T) {
+	m := moAuth(t, "test")
+	ctx := context.Background()
+	pw := m.datMatKhauAuth(t)
+	napLuaTB(t, m.rdb)
+	khac := make([]string, 5)
+	for i := range khac {
+		khac[i] = fmt.Sprintf("0199f9c0-0000-4000-8000-0000000005%02d", i)
+		m.phienNest(t, uidAuthUser, "USER", khac[i], "r"+khac[i], msAuth-90000+int64(i)*1000)
+	}
+	m.lenhAuth(t, "SADD", "perms:USER", "product:read")
+	const ip, sidMoi = "10.121.224.1", "0199f9c0-0000-4000-8000-0000000005a1"
+	email := emailAuth(uidAuthUser)
+	m.sid.dat(sidMoi)
+	m.vet.Xoa()
+	m.dongHo.dat(msAuthCong(0))
+	rec := m.goiLogin(t, ctx, thanLogin(email, pw), map[string]string{"X-Forwarded-For": ip})
+	access := accessAuth(t, uidAuthUser, "USER", sidMoi, msAuthCong(0), 900*time.Second)
+	if than := `{"success":true,"data":{"accessToken":"` + access + `","permissions":["product:read"]},"msg":"Đăng nhập thành công"}`; rec.Code != http.StatusCreated || rec.Body.String() != than {
+		t.Fatalf("= %d %s\nmuốn 201 %s", rec.Code, rec.Body, than)
+	}
+	refresh := refreshAuth(t, uidAuthUser, sidMoi, msAuthCong(0), hanTuan)
+	soVetAuth(t, m.vetAuth(), ghep(
+		vetGuardLogin(ip, msAuth), vetGetDem(email, ip),
+		[]string{"DEL login_attempts:email:" + email + " login_attempts:ip:" + ip},
+		vetPhatMoi(uidAuthUser, sidMoi, phienLogin(uidAuthUser, "USER", msAuth), msAuth, refresh),
+		[]string{"ZRANGE user_sessions:" + uidAuthUser + " 0 0", "ZREM user_sessions:" + uidAuthUser + " " + khac[0],
+			"DEL session:" + khac[0] + " refresh_token:" + khac[0], "SET blocklist:sid:" + khac[0] + " 1 EX 900",
+			"SMEMBERS perms:USER"}))
+	if n, err := m.rdb.ZCard(ctx, "user_sessions:"+uidAuthUser).Result(); err != nil || n != 5 {
+		t.Errorf("ZCARD sau = (%d, %v), muốn 5", n, err)
+	}
+	if n := m.ttl(t, "blocklist:sid:"+khac[0]); n < 895 || n > 900 {
+		t.Errorf("TTL blocklist:sid:%s = %d, muốn 900", khac[0], n)
 	}
 }
