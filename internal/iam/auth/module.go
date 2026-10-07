@@ -26,7 +26,8 @@ type Deps struct {
 	// Pool: đọc iam.users (UserTheoID). Module tự dựng iamdb.Queries trên
 	// kết nối lấy từ nó: cmd/api không import được internal/iam/internal/iamdb.
 	Pool *pgxpool.Pool
-	// Redis: phiên, refresh_token, blocklist, user_sessions — CÙNG DB với Nest.
+	// Redis: phiên, refresh_token, blocklist, user_sessions, login_attempts
+	// (lát 2b) — CÙNG DB với Nest.
 	Redis  *goredis.Client
 	Guards guard.Set
 	// Audit: bộ ghi platform.audit_logs dùng chung (cmd/api chờ nó ở pha 2).
@@ -71,6 +72,7 @@ func New(d Deps) *Module {
 	}
 	svc := &service{
 		phien:         authn.NewBoPhien(d.Redis, d.Cfg, now, d.SinhSID),
+		rdb:           d.Redis,
 		kho:           &store{pool: d.Pool, han: pg.HanLayKetNoi},
 		audit:         d.Audit,
 		quyen:         d.Quyen,

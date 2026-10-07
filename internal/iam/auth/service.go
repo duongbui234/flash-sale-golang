@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
+
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
@@ -63,8 +65,12 @@ type ketQuaPhat struct {
 // store theo đúng luồng AuthService (auth.service.ts:136-249). Mọi hàm chạy
 // dưới ctx mà handler đã bọc context.WithoutCancel (spec SP2 A37): client
 // ngắt không cắt ngang chuỗi lệnh Redis, câu SQL hay audit, như Node.
+//
+// rdb là client Redis của bộ đếm login_attempts (dem.go, lát 2b): CÙNG client
+// với phien (Deps.Redis), giữ riêng vì BoPhien chỉ lo key của phiên.
 type service struct {
 	phien         *authn.BoPhien
+	rdb           *goredis.Client
 	kho           khoUser
 	audit         ghiAudit
 	quyen         quyen
