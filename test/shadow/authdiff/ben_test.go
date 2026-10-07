@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/test/testredis"
@@ -253,6 +254,54 @@ func TestThaoTac_RedisLenhNgoaiDanhSach_LoiTruocKhiGui(t *testing.T) {
 	}
 	if err := kiemLenhRedis(nil); err == nil {
 		t.Error("kiemLenhRedis(nil) = nil")
+	}
+}
+
+// kiemDBThu chạy TRƯỚC mọi thao tác ghi trên database của bên — thaoTac
+// (XoaUser, SuaUser, IDUserMoi), datLaiDB, DatMatKhauSeed (hợp đồng 2b §0
+// "Postgres"). docTenDB thay bằng bản giả trả tên database dev "flashsale";
+// pool trỏ địa chỉ chết 127.0.0.1:9 (pgxpool nối lười): thiếu lời gọi
+// kiemDBThu thì thao tác chỉ gặp lỗi kết nối — không chạm Postgres thật — và
+// test đỏ vì lỗi không phải lỗi chốt. Đối chứng: tên database test ⇒ qua chốt,
+// tới pool (lỗi kết nối). Không cần hạ tầng.
+func TestKiemDBThu_TruocMoiThaoTacGhi(t *testing.T) {
+	ctx, huy := context.WithTimeout(context.Background(), 30*time.Second)
+	defer huy()
+	pool, err := pgxpool.New(ctx, "postgres://khong-co@127.0.0.1:9/flashsale?connect_timeout=1&pool_max_conns=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var tenGia string
+	soLanDoc := 0
+	cu := docTenDB
+	docTenDB = func(context.Context, *pgxpool.Pool) (string, error) {
+		soLanDoc++
+		return tenGia, nil
+	}
+	t.Cleanup(func() { docTenDB = cu })
+	const id = "5b2c0000-0000-7000-8000-000000000001"
+	khong := 0
+	for _, c := range []struct {
+		ten string
+		f   func() error
+	}{
+		{"thaoTac XoaUser", func() error { return thaoTac(ctx, nil, pool, Buoc{Ten: "x", XoaUser: id}) }},
+		{"thaoTac SuaUser", func() error {
+			return thaoTac(ctx, nil, pool, Buoc{Ten: "x", SuaUser: &SuaUser{ID: id, Status: &khong}})
+		}},
+		{"thaoTac IDUserMoi", func() error { return thaoTac(ctx, nil, pool, Buoc{Ten: "x", IDUserMoi: id}) }},
+		{"datLaiDB", func() error { return datLaiDB(ctx, pool, "Thu12345678", 4) }},
+		{"DatMatKhauSeed", func() error { return DatMatKhauSeed(ctx, pool, "Thu12345678", 4) }},
+	} {
+		tenGia, soLanDoc = "flashsale", 0
+		if err := c.f(); err == nil || !strings.Contains(err.Error(), "không phải database test") || soLanDoc == 0 {
+			t.Errorf("%s trên database %q = %v (đọc tên %d lần); muốn lỗi chốt trước khi gửi", c.ten, tenGia, err, soLanDoc)
+		}
+		tenGia = "schema_selftest_0123456789ab"
+		if err := c.f(); err == nil || strings.Contains(err.Error(), "không phải database test") {
+			t.Errorf("%s trên database test = %v; muốn qua chốt rồi lỗi kết nối", c.ten, err)
+		}
 	}
 }
 

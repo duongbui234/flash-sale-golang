@@ -899,7 +899,13 @@ type dongBaoCao struct {
 	route, bienThe             string
 	muonStatus                 int
 	soCap, soDiff, soSaiKyVong int
+	daSo                       DaSo // cộng DaSo của các cặp (Dat xét DongUser theo route)
 }
+
+// routeCoDongUser: route mà bước đích ghi hay đọc iam.users của email trong
+// thân (login, register; spec SP2 §12.5.5 "Dump DB") — Dat đòi MỖI route này
+// so được ≥ 1 dòng, để một route không lọt cổng nhờ dòng của route kia.
+var routeCoDongUser = []string{"login", "register"}
 
 // BaoCao gom KetQuaCap theo route × biến thể × số cặp × số cặp có diff.
 type BaoCao struct {
@@ -924,6 +930,7 @@ func (b *BaoCao) Them(k KetQuaCap) {
 		b.dong = append(b.dong, d)
 	}
 	d.soCap++
+	d.daSo.cong(k.DaSo)
 	b.daSo.cong(k.DaSo)
 	if len(k.Lech) > 0 {
 		d.soDiff++
@@ -980,16 +987,20 @@ func (b BaoCao) Markdown() string {
 }
 
 // Dat: cổng QĐ7 (spec SP2 §10.6) — mỗi route ≥ nguongRoute cặp, mỗi biến thể
-// ≥ nguongBienThe cặp, không cặp nào có diff hay sai kỳ vọng.
+// ≥ nguongBienThe cặp, không cặp nào có diff hay sai kỳ vọng; cả báo cáo so
+// được lệnh Redis, key Redis, dòng audit, dòng iam.users; mỗi route của
+// routeCoDongUser so được dòng iam.users.
 func (b BaoCao) Dat(nguongRoute, nguongBienThe int) error {
 	var loi []string
 	tong := map[string]int{}
+	dongUser := map[string]int{}
 	var routes []string
 	for _, d := range b.dong {
 		if _, co := tong[d.route]; !co {
 			routes = append(routes, d.route)
 		}
 		tong[d.route] += d.soCap
+		dongUser[d.route] += d.daSo.DongUser
 		if d.soCap < nguongBienThe {
 			loi = append(loi, fmt.Sprintf("%s/%s: %d cặp < %d", d.route, d.bienThe, d.soCap, nguongBienThe))
 		}
@@ -1010,6 +1021,9 @@ func (b BaoCao) Dat(nguongRoute, nguongBienThe int) error {
 	for _, r := range routes {
 		if tong[r] < nguongRoute {
 			loi = append(loi, fmt.Sprintf("%s: %d cặp < %d", r, tong[r], nguongRoute))
+		}
+		if slices.Contains(routeCoDongUser, r) && dongUser[r] == 0 {
+			loi = append(loi, fmt.Sprintf("%s: không so được dòng iam.users nào", r))
 		}
 	}
 	if len(loi) > 0 {
