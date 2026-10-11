@@ -156,5 +156,11 @@
 # OPTIONS, GET, HEAD của path vẫn về "*".
 - match: "POST /api/v1/auth/logout"
   mode: go
+# SP2 lát 2b (spec SP2 §12.6, cổng QĐ7 A7): POST /api/v1/auth/login cắt trước
+# register. Guard PublicRL + TokenBucket "login" chạy ở Go; bcrypt, bộ đếm
+# login_attempts, phát phiên như Nest (docs/cutover-log.md "Lát 2b"). Chỉ POST:
+# OPTIONS, GET, HEAD, PATCH, DELETE của path vẫn về "*".
+- match: "POST /api/v1/auth/login"
+  mode: go
 - match: "*"
   mode: nest
