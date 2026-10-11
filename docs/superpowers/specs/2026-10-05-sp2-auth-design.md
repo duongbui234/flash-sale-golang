@@ -216,6 +216,7 @@ Cạnh mới (mọi context luôn được import `platform/*`; platform không 
 |---|---|---|---|
 | `iam/auth` | `iam/rbac` | 2a | **cạnh chéo module**, phải khai trong `allowlistADR004` với lý do: refresh/login/register trả `permissions`, như `AuthService` gọi `AuthzService.getPermissionsForRole` (`auth.service.ts:247`) |
 | `iam/auth` | `platform/{authn, audit, httpx, jsbody, jsquery, clock, redis}` | 2a–2c | platform, luôn được |
+| `iam/auth`, `iam/rbac` | `platform/authz` | 2c | `iam/auth` gắn `guard.Perm(authz.UserAnonymize)` khi `Mount`; `iam/rbac.CoQuyen` nhận `authz.Permission` (§13.1 M1–M3) |
 | `platform/jsquery` | `platform/jsbody` | 2b | schema thân request đọc `jsbody.Value`; `jsbody` không import `jsquery` |
 | `platform/jsbody` | `platform/httpx`, `platform/jsjson` | 2a | `jsjson.ChiSoMang` cho thứ tự `Object.keys` |
 | `platform/authn` | `platform/httpx` | 2a | cookie |
@@ -844,7 +845,7 @@ SELLER = 17 key của SELLER theo `rp.id`, rồi 17 key USER chưa có, theo th�
 - Thông điệp: thiếu quyền ⇒ 403 `Permission denied: <role trong token> lacks '<perm>'`; có metadata mà không có user ⇒ 403 `User not authenticated` (không route nào đạt được); lỗi Redis/DB ⇒ 500.
 - Vị trí: sau CSRF và sau JWT lượt hai (bước cục bộ). Route bị 403 vẫn đã `ZADD` RateLimit. HEAD bị từ chối ⇒ 403 thân rỗng: câu này dành cho route GET có Policies (SP3), không áp cho anonymize; `HEAD`/`GET` path anonymize ⇒ 404, không qua guard (d15, d22, z31).
 - Role lấy từ token, không từ DB (NB-055).
-- `guard.Perm(ps…)` là một bước kiểu `guard.Buoc` của `ProtectedCSRF`, nhận nhiều permission (§13.1 M3). 2c thêm test hợp đồng route↔guard: so mọi route Go ở mode `go`/`shadow` với `test/contract/testdata/nest-route-guards.json` (sinh bằng `scripts/probe/p-route-guard.cjs` từ `trich-route-guard.cjs` của KS2) và với thứ tự 5 `APP_GUARD` (AZ-C1).
+- `guard.Perm(ps…)` là một bước kiểu `guard.Buoc` của `ProtectedCSRF`, nhận nhiều permission (§13.1 M3). 2c thêm test hợp đồng route↔guard: so mọi route của `chi.Walk(buildMux)` (kể cả route chưa có rule trong `routes.yaml`, §13.4.6) với `test/contract/testdata/nest-route-guards.json` (sinh bằng `scripts/probe/p-route-guard.cjs` từ `trich-route-guard.cjs` của KS2) và với thứ tự 5 `APP_GUARD` (AZ-C1).
 
 ### 8.3 Role khuyết hay lạ (A21, ID-025)
 
@@ -1018,7 +1019,7 @@ Mọi corpus sinh bằng script trong `scripts/probe/` chạy Node v24.15.0 vớ
 | `truoc` | danh sách bước dựng chạy trên app offline: `login` (2a: Nest phát phiên), `refresh`, `logout`, `redisSet` / `redisDel` (ghi hay xoá thẳng một key, như dựng phiên ma hay xoá `perms:USER`), `xoaUser <id>`, `tienDongHo <ms>` |
 | `token` | thay cho cookie/Bearer thật: `{noi: cookie\|bearer, loai: access\|refresh, sub, role?, sid, iat, exp, tokenType, ky: access\|refresh\|khac, alg}`; replay ký lại bằng `testauth` với secret CI, và **kiểm sha256 trùng** giá trị Nest đã dùng (ghi lúc chụp) trước khi gửi |
 
-Golden ghi thêm: `redisTruoc` (dump sau các bước dựng), `dbTruoc` (thao tác DB của bước dựng, chỉ `xoaUser`), `vetRedis` (lệnh của request đích), `redisSau`, `audit` (dòng có `correlation_id` của request đích). Token trong response và `Set-Cookie` ghi dạng `{header, payload, sha256}` (A42); XSRF ghi `{hex64, sha256}`.
+Golden ghi thêm: `redisTruoc` (dump sau các bước dựng), `dbTruoc` (thao tác DB của bước dựng, chỉ `xoaUser`), `vetRedis` (lệnh của request đích), `redisSau`, `audit` (dòng có `correlation_id` của request đích; anonymize ghi `correlation_id` NULL nên tìm theo `(action, entity_id)`, §13.2). Token trong response và `Set-Cookie` ghi dạng `{header, payload, sha256}` (A42); XSRF ghi `{hex64, sha256}`.
 
 **Replay trên CI** (`cmd/api/golden_auth_test.go`, skip ở `-short`): dựng DB test từ schema + `auth-seed.sql` + `dbTruoc`, nạp `redisTruoc` vào Redis DB 15 (service `redis:7` của CI), dựng `buildRouter` với `Now`, `SinhSID`, `SinhHex32` lấy từ golden, gửi request, rồi so: status; header không volatile; thân (cấu trúc + lá tuyệt đối, token so theo biểu diễn); `Set-Cookie` theo §10.3; `vetRedis` (hook go-redis); `redisSau`; `audit` (chờ ≤ 2 s). Mục nào Go cố ý khác (ID) thì khai trong `lechCoChuY` với kỳ vọng lệch, như SP1.
 
