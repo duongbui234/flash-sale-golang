@@ -162,5 +162,11 @@
 # OPTIONS, GET, HEAD, PATCH, DELETE của path vẫn về "*".
 - match: "POST /api/v1/auth/login"
   mode: go
+# POST /api/v1/auth/register: cắt sau login (spec SP2 §12.6), cùng cổng QĐ7.
+# Guard PublicRL(10/phút), không TokenBucket; 409 xét trước bcrypt, transaction
+# đăng ký có thời hạn như Prisma. Chỉ POST: OPTIONS, GET, HEAD, PATCH, DELETE
+# của path vẫn về "*".
+- match: "POST /api/v1/auth/register"
+  mode: go
 - match: "*"
   mode: nest
