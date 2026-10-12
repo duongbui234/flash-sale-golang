@@ -968,7 +968,7 @@ func TestGoldenFixture_AuthGolden_QuaProtectedVaDonKey(t *testing.T) {
 	ctx := context.Background()
 	const path = "/api/v1/golden-auth-thu/x"
 
-	h := guards(d).Protected()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := guards(d, d.Quyen).Protected()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, _ := authn.UserFrom(r.Context())
 		_ = json.NewEncoder(w).Encode(u)
 	}))
@@ -1035,7 +1035,7 @@ func TestGoldenFixture_AuthProbe_TrangThaiPhien(t *testing.T) {
 			dd := d
 			dd.Redis = rdb
 			goi := false
-			srv := httptest.NewServer(guards(dd).Protected()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { goi = true })))
+			srv := httptest.NewServer(guards(dd, dd.Quyen).Protected()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { goi = true })))
 			defer srv.Close()
 
 			goc := golden.Request{ID: "thu", Method: http.MethodGet, Path: path, Auth: tc.auth}

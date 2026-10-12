@@ -18,7 +18,7 @@ import (
 )
 
 // mountCatalog gắn các module của catalog vào r (đã ở dưới /api/v1). g là bộ
-// guard dùng chung do buildMux dựng một lần (guards(d)).
+// guard dùng chung do buildMux dựng một lần (guards(d, ck)).
 func mountCatalog(r chi.Router, d routerDeps, g guard.Set) {
 	category.New(category.Deps{DB: d.Pool, Guards: g}).Mount(r)
 	shop.New(shop.Deps{DB: d.Pool, Guards: g}).Mount(r)

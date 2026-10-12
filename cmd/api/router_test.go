@@ -58,6 +58,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/ddevtk/flash-sale-golang/internal/iam/rbac"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
@@ -124,6 +125,11 @@ var sampleParamValues = []string{"1", "00000000-0000-4000-8000-000000000001", "x
 // Joi (0.083, 5) — bucket login rate 0 làm Lua chia cho 0 và PEXPIRE lỗi ⇒
 // TokenBucket 500; BcryptRounds 4 (chỉ test, dưới min 10 của Joi có chủ đích:
 // băm nhanh); DummyBcrypt = dummyBcryptThu() (auth.New panic khi rỗng).
+//
+// Lát 2c (spec SP2 §13.1 M4): Quyen = moiCheckerGia() (checker_gia_test.go):
+// bước guard.Perm tra bảng quyền của snapshot shared-types, không cần Redis
+// hay Postgres. Test integration cần rbac.Module thật thì đặt Quyen = nil
+// (buildMux dùng rbac.Module khi nil).
 func testDeps() routerDeps {
 	return routerDeps{
 		Cfg: &config.Config{Env: "test", FrontendURL: "http://localhost:3000",
@@ -134,6 +140,7 @@ func testDeps() routerDeps {
 		Obs:         obs.New(),
 		Readiness:   lifecycle.NewReadiness(),
 		DummyBcrypt: dummyBcryptThu(),
+		Quyen:       moiCheckerGia(),
 	}
 }
 
@@ -919,7 +926,7 @@ func TestRouter_ParamTongHop_DecodeMotLanTruocGuard(t *testing.T) {
 	d.Redis = redisDaDong(t)
 	d.Logger = slog.New(slog.NewJSONHandler(&log, nil))
 	mux := buildMux(d)
-	g := guards(d)
+	g := guards(d, d.Quyen)
 	tra := func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(chi.URLParam(r, "id"))) }
 	api := subrouterAPI(t, mux)
 	api.With(g.Public()).Get("/__tong-hop/{id}/x", tra)
@@ -1587,7 +1594,7 @@ func TestMountSearch_DangKyChoPha2(t *testing.T) {
 		ten = append(ten, tn)
 		cho = append(cho, f)
 	}
-	mountSearch(chi.NewRouter(), d, guards(d))
+	mountSearch(chi.NewRouter(), d, guards(d, d.Quyen))
 	if !slices.Equal(ten, []string{"drain-search-log"}) {
 		t.Fatalf("ChoPha2 nhận %q, muốn [drain-search-log]", ten)
 	}
@@ -1610,7 +1617,7 @@ func TestMountIAM_DangKyChoPha2(t *testing.T) {
 		ten = append(ten, tn)
 		cho = append(cho, f)
 	}
-	mountIAM(chi.NewRouter(), d, guards(d))
+	mountIAM(chi.NewRouter(), d, guards(d, d.Quyen), rbac.New(rbac.Deps{Pool: d.Pool, Redis: d.Redis, Logger: d.Logger}))
 	if !slices.Equal(ten, []string{"drain-audit"}) {
 		t.Fatalf("ChoPha2 nhận %q, muốn [drain-audit]", ten)
 	}
@@ -1699,7 +1706,7 @@ func TestGuards_DungTuConfigVaRedisCuaDeps(t *testing.T) {
 	d.Cfg.RateLimitMax = 0
 	d.Cfg.RateLimitWindowMS = 1500
 	d.Redis = redisDaDong(t)
-	g := guards(d)
+	g := guards(d, d.Quyen)
 
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
@@ -1728,7 +1735,7 @@ func TestGuards_TokenBucketBaBucketVaRedisCuaDeps(t *testing.T) {
 	d := testDeps()
 	d.Cfg.ThrottlerFailOpen = true
 	d.Redis = redisDaDong(t)
-	g := guards(d)
+	g := guards(d, d.Quyen)
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	want := `{"success":false,"data":null,"msg":"Internal server error"}`
 	for _, name := range []string{"search", "suggest", "popular", "login"} {
