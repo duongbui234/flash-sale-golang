@@ -63,6 +63,33 @@
 // logNem (String(reason) của dòng log ném sau khi xong), treo; scrub = dòng nạn
 // nhân deleted = 1 sau request; audit = số dòng user.anonymized theo entity_id.
 //
+// Task 2(c) (spec §13.4.1 dòng "độ sâu reason", §13.7 điểm 2; hợp đồng 2c §2
+// Task 2(c)) — NGƯỠNG ĐỘ SÂU reason (ID-034 mở rộng, T_a):
+//   --do-sau [--hinh mang,…]
+//                        Cha giữ database thử, KHÔNG nạp app. Mỗi điểm đo là MỘT
+//                        tiến trình con lạnh mới (--do-sau-mot), không request nào
+//                        chạy trước. Với mỗi hình (HINH_DO_SAU, độ sâu theo định
+//                        nghĩa M7, reason ở tầng 1): tìm nhị phân trên [2000, 5000]
+//                        ([2000, 12000] với proto) độ sâu nhỏ nhất mà ít nhất một
+//                        trong 3 tiến trình ra 500 ⇒ dòng nguong; T_a = min các
+//                        ngưỡng; kiểm T_a−1 cho MỌI hình bằng 5 tiến trình (có 500
+//                        ⇒ T_a := T_a−1, kiểm lại); ghi T_a mỗi hình 5 tiến trình;
+//                        5000 (mọi hình trừ proto) và 12000 (proto) ×3 phải 500;
+//                        bốn ca cây không duyệt x05, x06, x07, x09 (40 000 tầng,
+//                        thân như corpus) phải 201. In _dau, rồi (khi xong, theo
+//                        thứ tự đo) {"loai":"diem","hinh","doSau","lan","status",
+//                        "loi"?,"khongTatDinh"} | {"loai":"nguong","hinh","nguong"}
+//                        | {"loai":"khongDuyet","ca","doSau":40000,"status"}, rồi
+//                        {"loai":"tomTat","Ta","kiemTa1":{"lan":5,"tatCa201"},
+//                        "kiem5000","kiem12000Proto","khongDuyet40000"};
+//                        khongTatDinh = T_a ≤ doSau < 5000 (proto: < 12000). Một
+//                        kiểm không đạt ⇒ vẫn in tomTat, exit 1. Tiến độ ra stderr.
+//   --do-sau-mot <hình | x05…x09> <độ sâu> <lần>
+//                        Một điểm: đặt lại nạn nhân 5b2c0000-0000-7000-8000-0000000c9999,
+//                        dựng app, cắm phiên admin vào Redis giả và ký access bằng
+//                        secret CI (KHÔNG login: không request nào trước), gửi đúng
+//                        MỘT POST anonymize (XFF 10.122.2.2), in {"status","loi"?}.
+//
 // AN TOÀN (exit 2 trước mọi I/O): Node khác v24.15.0; secret khác secret CI
 // công khai (JWT_SECRET=ci-secret, JWT_REFRESH_SECRET=ci-refresh-secret); TZ
 // khác UTC (DateTime của Prisma theo TZ; tiến trình con chạy TZ=UTC);
@@ -403,6 +430,38 @@ function dungCa() {
 const CA = dungCa();
 const CA_THEO_ID = new Map(CA.map((c) => [c.id, c]));
 
+// Chín hình độ sâu (hợp đồng 2c §2 Task 2(c), chốt ở hợp đồng): d = độ sâu
+// theo định nghĩa M7, reason ở tầng 1; thân = {"reason":R}.
+const HINH_DO_SAU = ['mang', 'object', 'xen', 'type', 'raw', 'proto', 'giu', 'enum', 'json'];
+// Bốn ca cây Prisma không duyệt (40 000 tầng), thân đúng corpus (addendum
+// k2c-anonymize-offline.mjs dòng 867–871).
+const KHONG_DUYET = ['x05-kc-key-thua-sau', 'x06-tagged-key-thua-sau', 'x07-key-trung-ghi-de-sau', 'x09-kc-proto-kc-mang-sau'];
+function lyDoHinh(hinh, d) {
+  switch (hinh) {
+    case 'mang':
+      return sau(d);
+    case 'object':
+      return '{"a":'.repeat(d) + '1' + '}'.repeat(d);
+    case 'xen': {
+      const k = Math.floor(d / 2);
+      return '[{"a":'.repeat(k) + (d % 2 === 1 ? '[]' : '1') + '}]'.repeat(k);
+    }
+    case 'type':
+      return '{"$type":"x","a":' + sau(d - 1) + '}';
+    case 'raw':
+      return '{"__prismaRawParameters__":true,"values":' + sau(d) + '}';
+    case 'proto':
+      return '{"__proto__":' + sau(d - 1) + '}';
+    case 'giu':
+      return '{"constructor":5,"a":' + sau(d - 1) + '}';
+    case 'enum':
+      return '{"__prismaRawParameters__":true,"values":{"$type":"Enum","value":' + sau(d) + '}}';
+    case 'json':
+      return '{"__prismaRawParameters__":true,"values":{"$type":"Json","value":"' + sau(d) + '"}}';
+  }
+  throw new Error(`hình lạ: ${hinh}`);
+}
+
 // ---------------------------------------------------------------------------
 // Đối số (exit 2 khi sai — trước mọi I/O).
 
@@ -412,11 +471,29 @@ const giaTriSau = (co) => {
   return i >= 0 ? (ts[i + 1] ?? '') : undefined;
 };
 const DUNG =
-  'dùng: p-anonymize-ly-do.mjs [--ca <id,…>] [--han-treo <giây 1–600, mặc định 20>]';
+  'dùng: p-anonymize-ly-do.mjs [--ca <id,…>] [--han-treo <giây 1–600, mặc định 20>]' +
+  ` | --do-sau [--hinh ${HINH_DO_SAU.join(',')}]` +
+  ` | --do-sau-mot <${HINH_DO_SAU.join('|')}|${KHONG_DUYET.join('|')}> <độ sâu 2…50000; ca x: 40000> <lần 1…1000>`;
 const cheDoCon = ts[0] === '--con';
+const cheDoDoSau = ts[0] === '--do-sau';
+const cheDoDoSauMot = ts[0] === '--do-sau-mot';
 let chonCa = CA;
 let hanTreo = 20;
-if (cheDoCon) {
+let hinhDoSau = HINH_DO_SAU;
+let diemMot = null;
+const laSoNguyen = (x, tu, den) => /^[0-9]{1,6}$/.test(x ?? '') && Number(x) >= tu && Number(x) <= den;
+if (cheDoDoSau) {
+  if (!(ts.length === 1 || (ts.length === 3 && ts[1] === '--hinh'))) dung(DUNG);
+  if (ts.length === 3) {
+    hinhDoSau = ts[2].split(',');
+    if (hinhDoSau.some((h) => !HINH_DO_SAU.includes(h)) || new Set(hinhDoSau).size !== hinhDoSau.length) dung(DUNG);
+  }
+} else if (cheDoDoSauMot) {
+  const [h, d, l] = ts.slice(1);
+  const dungDoSau = HINH_DO_SAU.includes(h) ? laSoNguyen(d, 2, 50000) : KHONG_DUYET.includes(h) && d === '40000';
+  if (ts.length !== 4 || !dungDoSau || !laSoNguyen(l, 1, 1000)) dung(DUNG);
+  diemMot = { hinh: h, doSau: Number(d), lan: Number(l) };
+} else if (cheDoCon) {
   const ids = (ts[1] ?? '').split(',');
   if (ts.length !== 2 || ids.some((id) => !CA_THEO_ID.has(id))) dung(DUNG);
   chonCa = ids.map((id) => CA_THEO_ID.get(id));
@@ -447,6 +524,9 @@ const DAU = { _dau: { node: NODE_CAN, script: 'scripts/probe/p-anonymize-ly-do.m
 // Đồng hồ ảo của mọi request (ms lẻ để thấy ba chữ số của toISOString).
 const DONG_HO = Date.UTC(2026, 9, 12, 3, 4, 5, 678);
 const XFF = '10.122.2.1';
+const XFF_DO_SAU = '10.122.2.2';
+// Nạn nhân của --do-sau-mot (ngoài dải số của danh sách ca).
+const SO_DO_SAU = 9999;
 const ID_ADMIN = '5b2c0000-0000-7000-8000-000000000a01';
 const EMAIL_ADMIN = 'sp2-admin@flashsale.test';
 const HAN_CA_MS = 10000;
@@ -1090,7 +1170,7 @@ async function dangNhapAdmin(poolQT) {
 }
 
 // Gửi đúng một POST anonymize của ca tới nạn nhân của nó, phân loại kết quả.
-async function chayCa(poolQT, phien, c) {
+async function chayCa(poolQT, phien, c, xff = XFF) {
   msAo = DONG_HO;
   quanSat = { id: c.id, id036: false };
   theoDoi = { insert: false, newValue: undefined, loiPG: null, loiDV: null };
@@ -1100,7 +1180,7 @@ async function chayCa(poolQT, phien, c) {
     'X-XSRF-TOKEN': phien.xsrf,
     'Content-Type': 'application/json',
     'Content-Length': String(c.than.length),
-    'X-Forwarded-For': XFF,
+    'X-Forwarded-For': xff,
     'X-Correlation-ID': `ly-do-${c.id}`,
   }, c.than);
   const td = theoDoi;
@@ -1152,8 +1232,138 @@ async function chinhCon() {
   }
 }
 
-(cheDoCon ? chinhCon() : chinhCha())
-  .then(() => process.exit(0))
+// ---------------------------------------------------------------------------
+// Task 2(c): --do-sau (cha), --do-sau-mot (một điểm, tiến trình lạnh).
+
+// Phiên admin cắm thẳng vào Redis giả (như JwtAuthGuard đọc) + perms:ADMIN ấm,
+// access ký bằng secret CI ở đồng hồ ảo — không request login nào chạy trước.
+function phienCam(redisGia) {
+  const { JwtService } = req('@nestjs/jwt');
+  const sid = crypto.randomUUID();
+  redisGia.m.set(`session:${sid}`, {
+    kieu: 'string',
+    gt: JSON.stringify({ userId: ID_ADMIN, role: 'ADMIN', createdAt: DONG_HO, lastAuthAt: DONG_HO, lastSeenAt: DONG_HO }),
+  });
+  redisGia.m.set('perms:ADMIN', { kieu: 'set', gt: ['user:anonymize'] });
+  const access = new JwtService({ secret: KHOA_ACCESS }).sign({ sub: ID_ADMIN, role: 'ADMIN', sid, tokenType: 'access' }, { expiresIn: '15m' });
+  return { access, xsrf: crypto.randomBytes(32).toString('hex') };
+}
+
+async function chinhDoSauMot() {
+  const url = process.env.PROBE_DATABASE_URL;
+  if (!url) throw new Error('--do-sau-mot cần PROBE_DATABASE_URL (database thử có rbac.sql, auth-seed.sql)');
+  console.log = (...a) => console.error(...a);
+  caiMoc();
+  const poolQT = new pg.Pool({ connectionString: url, max: 2 });
+  poolQT.on('connect', (cl) => (cl.__laQuanTri = true));
+  const redisGia = new RedisGia();
+  let app = null;
+  let prisma = null;
+  try {
+    await datNanNhan(poolQT, [SO_DO_SAU]);
+    ({ app, prisma } = await dungAppCon(url, redisGia));
+    const { hinh, doSau, lan } = diemMot;
+    const than = KHONG_DUYET.includes(hinh) ? CA_THEO_ID.get(hinh).than : Buffer.from(lyDo(lyDoHinh(hinh, doSau)), 'utf8');
+    const dong = await chayCa(poolQT, phienCam(redisGia), { id: `do-sau-${hinh}-${doSau}-${lan}`, so: SO_DO_SAU, than }, XFF_DO_SAU);
+    ghiDong({ status: dong.status, ...(dong.loi ? { loi: dong.loi } : {}) });
+  } finally {
+    await app?.close().catch(() => {});
+    await prisma?.$disconnect().catch(() => {});
+    await poolQT.end().catch(() => {});
+  }
+}
+
+// Cha của --do-sau: mỗi điểm một tiến trình con (spawnSync, tuần tự). Trả mã
+// thoát: 0 khi mọi kiểm đạt, 1 khi không (vẫn in tomTat).
+async function chinhDoSau() {
+  let db = null;
+  let url = process.env.PROBE_DATABASE_URL;
+  if (!url) {
+    db = await taoDBThu();
+    url = db.url;
+  }
+  try {
+    const env = envCon(url);
+    const ghi = [];
+    const mot = (hinh, d, lan) => {
+      const r = spawnSync(process.execPath, [SCRIPT, '--do-sau-mot', hinh, String(d), String(lan)], {
+        env,
+        encoding: 'utf8',
+        maxBuffer: 1 << 26,
+        timeout: 120000,
+        killSignal: 'SIGKILL',
+      });
+      const dong = (r.stdout ?? '').trim().split('\n').pop();
+      if (r.status !== 0 || !dong) {
+        throw new Error(`--do-sau-mot ${hinh} ${d} ${lan}: exit ${r.status} ${r.signal ?? ''}\n${(r.stderr ?? '').slice(-3000)}`);
+      }
+      const kq = JSON.parse(dong);
+      console.error(`${TEN}: --do-sau ${hinh} ${d} lần ${lan}: ${kq.status}${kq.loi ? ' ' + kq.loi : ''}`);
+      return kq;
+    };
+    const diem = (hinh, d, lan) => {
+      const { status, loi } = mot(hinh, d, lan);
+      ghi.push({ loai: 'diem', hinh, doSau: d, lan, status, ...(loi ? { loi } : {}) });
+      return status;
+    };
+    // n tiến trình ở độ sâu d; dungKhi500 ⇒ dừng ở lần 500 đầu.
+    const loat = (hinh, d, n, dungKhi500) => {
+      const ra = [];
+      for (let lan = 1; lan <= n; lan++) {
+        ra.push(diem(hinh, d, lan));
+        if (dungKhi500 && ra.at(-1) === 500) break;
+      }
+      return ra;
+    };
+    const tran = (hinh) => (hinh === 'proto' ? 12000 : 5000);
+    let Ta = Infinity;
+    for (const hinh of hinhDoSau) {
+      let lo = 2000;
+      let hi = tran(hinh);
+      while (lo < hi) {
+        const giua = Math.floor((lo + hi) / 2);
+        if (loat(hinh, giua, 3, false).includes(500)) hi = giua;
+        else lo = giua + 1;
+      }
+      ghi.push({ loai: 'nguong', hinh, nguong: hi });
+      Ta = Math.min(Ta, hi);
+    }
+    let tatCa201 = false;
+    for (;;) {
+      let co500 = false;
+      tatCa201 = true;
+      for (const hinh of hinhDoSau) {
+        const st = loat(hinh, Ta - 1, 5, true);
+        if (st.some((x) => x !== 201)) tatCa201 = false;
+        if (st.includes(500)) {
+          co500 = true;
+          break;
+        }
+      }
+      if (!co500) break;
+      Ta -= 1;
+    }
+    for (const hinh of hinhDoSau) loat(hinh, Ta, 5, false);
+    let kiem5000 = true;
+    for (const hinh of hinhDoSau.filter((h) => h !== 'proto')) if (!loat(hinh, 5000, 3, false).every((x) => x === 500)) kiem5000 = false;
+    const kiem12000Proto = !hinhDoSau.includes('proto') || loat('proto', 12000, 3, false).every((x) => x === 500);
+    let khongDuyet40000 = true;
+    for (const ca of KHONG_DUYET) {
+      const { status } = mot(ca, 40000, 1);
+      ghi.push({ loai: 'khongDuyet', ca, doSau: 40000, status });
+      if (status !== 201) khongDuyet40000 = false;
+    }
+    ghiDong(DAU);
+    for (const x of ghi) ghiDong(x.loai === 'diem' ? { ...x, khongTatDinh: Ta <= x.doSau && x.doSau < tran(x.hinh) } : x);
+    ghiDong({ loai: 'tomTat', Ta, kiemTa1: { lan: 5, tatCa201 }, kiem5000, kiem12000Proto, khongDuyet40000 });
+    return tatCa201 && kiem5000 && kiem12000Proto && khongDuyet40000 ? 0 : 1;
+  } finally {
+    await db?.xoa();
+  }
+}
+
+(cheDoCon ? chinhCon() : cheDoDoSau ? chinhDoSau() : cheDoDoSauMot ? chinhDoSauMot() : chinhCha())
+  .then((ma) => process.exit(ma ?? 0))
   .catch((e) => {
     console.error('LỖI', e && e.stack ? e.stack : e);
     process.exit(1);
