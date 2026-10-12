@@ -15,7 +15,12 @@ package integration
 //     UTC, PROBE_CONG_APP là cổng sống, đối số sai) — chứng minh "không I/O"
 //     bằng địa chỉ chết 127.0.0.1:9 như TestProbeAuthOffline_ChotAnToanExit2TruocIO;
 //   - ca treo NB-058 bị giết ở hạn cứng (3 s) trong khi đối chứng Decimal hợp
-//     lệ cùng hạn ra 201; probe vẫn thoát 0 và DROP database thử nó tạo.
+//     lệ cùng hạn ra 201; probe vẫn thoát 0 và DROP database thử nó tạo;
+//   - Task 2(c) (spec §13.7 điểm 2, ID-034 mở rộng): một tiến trình lạnh
+//     --do-sau-mot ở biên T_a đọc từ dòng tomTat của
+//     internal/iam/auth/testdata/do-sau-ly-do-node.jsonl: reason mảng T_a−1 tầng
+//     ⇒ 201, 5000 tầng ⇒ 500 quaSau. Không tái tạo cả --do-sau (≈ 460 tiến
+//     trình; file không tất định ở dải giữa).
 
 import (
 	"context"
@@ -24,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,8 +40,9 @@ import (
 )
 
 const (
-	probeLyDo    = "scripts/probe/p-anonymize-ly-do.mjs"               // chạy với cmd.Dir = gốc repo
-	fileLyDoNode = "../../internal/iam/auth/testdata/ly-do-node.jsonl" // từ test/integration
+	probeLyDo     = "scripts/probe/p-anonymize-ly-do.mjs"                      // chạy với cmd.Dir = gốc repo
+	fileLyDoNode  = "../../internal/iam/auth/testdata/ly-do-node.jsonl"        // từ test/integration
+	fileDoSauLyDo = "../../internal/iam/auth/testdata/do-sau-ly-do-node.jsonl" // từ test/integration
 )
 
 // dauLyDo: dòng đầu mà p-anonymize-ly-do.mjs in cho mọi oracle, đúng từng byte.
@@ -251,6 +258,12 @@ func TestProbeAnonymizeLyDo_ChotAnToanExit2TruocIO(t *testing.T) {
 		{"han_treo_0", env(), []string{"--han-treo", "0"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"co_la", env(), []string{"--chup", "x"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"con_ca_la", env(), []string{"--con", "khong-co"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"do_sau_hinh_la", env(), []string{"--do-sau", "--hinh", "mang,tron"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"do_sau_mot_hinh_la", env(), []string{"--do-sau-mot", "tron", "10", "1"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"do_sau_mot_qua_sau", env(), []string{"--do-sau-mot", "mang", "50001", "1"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"do_sau_mot_khong_duyet_sai_do_sau", env(), []string{"--do-sau-mot", "x05-kc-key-thua-sau", "3000", "1"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"do_sau_mot_tz", env("TZ=Asia/Ho_Chi_Minh"), []string{"--do-sau-mot", "mang", "10", "1"}, "TZ phải là UTC"},
+		{"do_sau_cong_8180", env("PROBE_CONG_APP=8180"), []string{"--do-sau"}, "không bao giờ 8000, 8100, 8180"},
 	}
 	for _, c := range cases {
 		t.Run(c.ten, func(t *testing.T) {
@@ -359,4 +372,118 @@ func chayNodeEnv(t *testing.T, env []string, thamSo ...string) (string, string, 
 	}
 	t.Fatalf("không chạy được node %v: %v", thamSo, err)
 	return "", "", -1
+}
+
+// hinhDoSauLyDo: chín hình của hợp đồng 2c §2 Task 2(c), đúng thứ tự đo.
+var hinhDoSauLyDo = []string{"mang", "object", "xen", "type", "raw", "proto", "giu", "enum", "json"}
+
+// docDoSauLyDo đọc do-sau-ly-do-node.jsonl (dòng _dau đúng byte): T_a của dòng
+// tomTat duy nhất (mọi kiểm đạt), chín dòng nguong đúng thứ tự hình với T_a ≤
+// ngưỡng nhỏ nhất, mỗi hình có ≥ 5 điểm ở T_a−1 đều 201, bốn ca khongDuyet 201.
+func docDoSauLyDo(t *testing.T) int {
+	t.Helper()
+	raw, err := os.ReadFile(fileDoSauLyDo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dong := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	if len(dong) < 2 || dong[0] != dauLyDo {
+		t.Fatalf("%s: dòng đầu phải là %s", fileDoSauLyDo, dauLyDo)
+	}
+	type dongDoSau struct {
+		Loai, Hinh, Ca, Loi            string
+		DoSau, Lan, Nguong, Ta, Status int
+		KhongTatDinh                   *bool
+	}
+	var ds []dongDoSau
+	Ta := -1
+	for i, d := range dong[1:] {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(d), &m); err != nil {
+			t.Fatalf("%s dòng %d: %v", fileDoSauLyDo, i+2, err)
+		}
+		var x dongDoSau
+		if err := json.Unmarshal([]byte(d), &x); err != nil {
+			t.Fatalf("%s dòng %d: %v", fileDoSauLyDo, i+2, err)
+		}
+		if x.Loai == "tomTat" {
+			if Ta >= 0 {
+				t.Fatalf("%s có hơn một dòng tomTat", fileDoSauLyDo)
+			}
+			if jsonGon(m["kiemTa1"]) != `{"lan":5,"tatCa201":true}` || m["kiem5000"] != true || m["kiem12000Proto"] != true ||
+				m["khongDuyet40000"] != true {
+				t.Fatalf("tomTat có kiểm không đạt: %s", d)
+			}
+			Ta = x.Ta
+		}
+		ds = append(ds, x)
+	}
+	var nguong []string
+	nhoNhat := 1 << 30
+	diemT1 := map[string]int{}
+	khongDuyet := 0
+	for _, x := range ds {
+		switch x.Loai {
+		case "nguong":
+			nguong = append(nguong, x.Hinh)
+			nhoNhat = min(nhoNhat, x.Nguong)
+		case "diem":
+			if x.KhongTatDinh == nil {
+				t.Fatalf("điểm %s %d thiếu khongTatDinh", x.Hinh, x.DoSau)
+			}
+			if x.DoSau == Ta-1 {
+				if x.Status != 201 {
+					t.Fatalf("điểm %s %d (T_a−1) ra %d, muốn 201", x.Hinh, x.DoSau, x.Status)
+				}
+				diemT1[x.Hinh]++
+			}
+		case "khongDuyet":
+			if x.DoSau != 40000 || x.Status != 201 {
+				t.Fatalf("ca không duyệt %s: %d tầng ra %d, muốn 40000 tầng ra 201", x.Ca, x.DoSau, x.Status)
+			}
+			khongDuyet++
+		}
+	}
+	if Ta < 2 || jsonGon(nguong) != jsonGon(hinhDoSauLyDo) || Ta > nhoNhat || khongDuyet != 4 {
+		t.Fatalf("%s: T_a %d, nguong %q (muốn đúng chín hình %q), ngưỡng nhỏ nhất %d, %d ca không duyệt (muốn 4)",
+			fileDoSauLyDo, Ta, nguong, hinhDoSauLyDo, nhoNhat, khongDuyet)
+	}
+	for _, h := range hinhDoSauLyDo {
+		if diemT1[h] < 5 {
+			t.Fatalf("hình %s có %d điểm ở T_a−1 = %d, muốn ≥ 5", h, diemT1[h], Ta-1)
+		}
+	}
+	return Ta
+}
+
+// TestProbeAnonymizeLyDo_DoSauMot_BienTa: một tiến trình lạnh --do-sau-mot ở biên
+// T_a (ID-034 mở rộng, spec §13.7 điểm 2): reason mảng T_a−1 tầng ⇒ 201; 5000
+// tầng ⇒ 500 quaSau (RangeError của bộ tuần tự Prisma, sau UPDATE).
+func TestProbeAnonymizeLyDo_DoSauMot_BienTa(t *testing.T) {
+	canNestDistLyDo(t)
+	Ta := docDoSauLyDo(t)
+	env := envProbeLyDo(t)
+	for _, ca := range []struct {
+		doSau, status int
+		loi           string
+	}{
+		{Ta - 1, 201, ""},
+		{5000, 500, "quaSau"},
+	} {
+		out, loi, code := chayNode(t, env, probeLyDo, "--do-sau-mot", "mang", strconv.Itoa(ca.doSau), "1")
+		if code != 0 {
+			t.Fatalf("--do-sau-mot mang %d exit %d: %s", ca.doSau, code, loi)
+		}
+		var kq struct {
+			Status int    `json:"status"`
+			Loi    string `json:"loi"`
+		}
+		dong := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		if err := json.Unmarshal([]byte(dong[len(dong)-1]), &kq); err != nil {
+			t.Fatalf("dòng JSON cuối hỏng: %v", err)
+		}
+		if kq.Status != ca.status || kq.Loi != ca.loi {
+			t.Errorf("--do-sau-mot mang %d (T_a = %d) = %d %q, muốn %d %q", ca.doSau, Ta, kq.Status, kq.Loi, ca.status, ca.loi)
+		}
+	}
 }
