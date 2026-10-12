@@ -173,6 +173,8 @@ type service struct {
 	cost          int
 	hanTx         hanTx
 	bam           func(pw string, cost int) (string, error)
+	// lyDo tuần tự reason của anonymize; nil ⇒ jsonLyDo (test thay để đếm và định vị lời gọi).
+	lyDo func(reason jsbody.Value) ([]byte, error)
 }
 
 // LamMoi = refreshTokens (auth.service.ts:158-197) rồi generateTokens với sid
@@ -428,19 +430,24 @@ func (s *service) DangKy(ctx context.Context, email, matKhau, ten string, ng aud
 // Redis và msg 404. than là thân đã parse, khác Undefined (handler đã trả 500):
 // object ⇒ reason = giá trị key "reason" (vắng ⇒ Undefined); mảng ⇒ Undefined.
 //
+//  0. lyDo, loiLyDo := jsonLyDo(reason) — ĐÚNG MỘT lần, TRƯỚC khi mở
+//     transaction: hàm thuần, không đọc đồng hồ, không I/O, nên thân xấu nhất
+//     (vài chục ms CPU) không giữ kết nối hay khoá dòng (đợt sửa cuối 2c, A-1).
+//     Lỗi của nó chỉ trả ở bước 3.
 //  1. batDauAnDanh (Acquire hạn pg.HanLayKetNoi — quá ⇒ 500, không SQL; ID-035),
 //     rồi defer rollback: mọi nhánh lỗi hay trả sớm ROLLBACK rồi mới trả kết
 //     nối; sau COMMIT thì không gửi gì.
 //  2. userChoAnDanh: lỗi (22P02 khi idTho không phải uuid…) ⇒ 500; không có ⇒
 //     404 "User <idTho> not found"; deleted = 1 ⇒ nil (201 idempotent). Ba nhánh
-//     này không xét reason, không đọc đồng hồ, không Redis.
-//  3. jsonLyDo(reason): errLyDoQuaSau, errLyDoNem, errLyDoID036 ⇒ 500 SAU
-//     SELECT, TRƯỚC UPDATE (ID-024, ID-034, ID-036): không scrub.
+//     này thắng lỗi của reason, không đọc đồng hồ, không Redis.
+//  3. loiLyDo (errLyDoQuaSau, errLyDoNem, errLyDoID036) ⇒ 500 SAU SELECT, TRƯỚC
+//     UPDATE (ID-024, ID-034, ID-036): không scrub.
 //  4. luc1 := now(); anDanhUser(idTho, emailAnDanh(email đọc từ DB), luc1): lỗi
 //     (23505 — NB-057) ⇒ 500; 0 dòng ⇒ errAnDanhKhongDong (500).
-//  5. luc2 := now(); new_value = newValueAnDanh(reason, luc2) (anonymizedAt);
-//     luc3 := now(); ghiAuditAnDanh(idTho, new_value, luc3) (created_at): lỗi PG
-//     (22P05 NUL, 22P02 surrogate lẻ, trigger…) ⇒ 500, ROLLBACK cả UPDATE.
+//  5. luc2 := now(); new_value = newValueAnDanh(lyDo, luc2) (byte của bước 0,
+//     không tuần tự reason lần hai; anonymizedAt); luc3 := now();
+//     ghiAuditAnDanh(idTho, new_value, luc3) (created_at): lỗi PG (22P05 NUL,
+//     22P02 surrogate lẻ, trigger…) ⇒ 500, ROLLBACK cả UPDATE.
 //  6. commit: lỗi ⇒ 500, KHÔNG lệnh Redis nào.
 //  7. huyPhienAnDanh (best-effort, không bao giờ làm request lỗi).
 //  8. chuoiJSNem(reason) ⇒ errAnDanhLogNem (500 sau mọi tác dụng phụ, như dòng
@@ -453,6 +460,7 @@ func (s *service) DangKy(ctx context.Context, email, matKhau, ten string, ng aud
 // đổi UTC và cắt ms.
 func (s *service) AnDanh(ctx context.Context, idTho string, than jsbody.Value) error {
 	reason, _ := than.Lay("reason")
+	lyDo, loiLyDo := s.tinhLyDo(reason)
 	tx, err := s.kho.batDauAnDanh(ctx)
 	if err != nil {
 		return err
@@ -468,8 +476,8 @@ func (s *service) AnDanh(ctx context.Context, idTho string, than jsbody.Value) e
 	if deleted == 1 {
 		return nil
 	}
-	if _, err := jsonLyDo(reason); err != nil {
-		return err
+	if loiLyDo != nil {
+		return loiLyDo
 	}
 	luc1 := s.now()
 	n, err := tx.anDanhUser(ctx, idTho, emailAnDanh(email), luc1)
@@ -480,10 +488,7 @@ func (s *service) AnDanh(ctx context.Context, idTho string, than jsbody.Value) e
 		return errAnDanhKhongDong
 	}
 	luc2 := s.now()
-	nv, err := newValueAnDanh(reason, luc2)
-	if err != nil {
-		return err
-	}
+	nv := newValueAnDanh(lyDo, luc2)
 	luc3 := s.now()
 	if err := tx.ghiAuditAnDanh(ctx, idTho, nv, luc3); err != nil {
 		return err
@@ -497,6 +502,14 @@ func (s *service) AnDanh(ctx context.Context, idTho string, than jsbody.Value) e
 	}
 	s.log.InfoContext(ctx, "auth.an_danh", slog.String("userId", idTho), slog.Int("soPhienHuy", soPhien))
 	return nil
+}
+
+// tinhLyDo là jsonLyDo(reason), hay s.lyDo khi test đặt.
+func (s *service) tinhLyDo(reason jsbody.Value) ([]byte, error) {
+	if s.lyDo != nil {
+		return s.lyDo(reason)
+	}
+	return jsonLyDo(reason)
 }
 
 // huyPhienAnDanh là khối try/catch huỷ phiên của anonymize
