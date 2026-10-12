@@ -105,7 +105,8 @@ func sinhDummy(cost int) (string, error) {
 }
 
 // SinhDummy sinh hash dummy cost 12 (khoảng 180 ms) cho nhánh "không có user"
-// của login: khopMatKhau(dummy, pw) chạy đủ cost 12 như bcrypt.compare(pw,
+// của login và nhánh "user có, hash không phải bcrypt chuẩn" (ID-037):
+// khopMatKhau(dummy, pw) chạy đủ cost 12 như bcrypt.compare(pw,
 // DUMMY_HASH) của Nest (khoảng 171–190 ms), giữ hồ sơ thời gian (NB-040). Không
 // chép DUMMY_HASH của Nest: chuỗi đó chỉ 55 ký tự, x/crypto trả
 // ErrHashTooShort sau vài chục ns. run() (cmd/api/main.go) gọi một lần lúc boot,
