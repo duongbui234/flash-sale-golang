@@ -7,7 +7,8 @@
 // permissions ở iam/rbac; module này nối chúng theo đúng luồng của
 // AuthService/AuthController.
 //
-// File này bọc code sqlc của db/query/iam/auth.sql (ADR-004 §5 "store.go").
+// File này bọc code sqlc của db/query/iam/auth.sql và auth_anonymize.sql
+// (ADR-004 §5 "store.go").
 package auth
 
 import (
@@ -32,11 +33,13 @@ import (
 // userTheoID, userTheoEmail trả (user, true, nil) khi có dòng, (_, false,
 // nil) khi không có; lỗi khác — kể cả 22P02 khi id không phải uuid, hết hạn
 // lấy kết nối — trả nguyên cho service (Nest: lỗi Prisma không ai bắt ⇒ 500).
-// batDauDangKy mở transaction của register (lát 2b).
+// batDauDangKy mở transaction của register (lát 2b); batDauAnDanh mở
+// transaction của anonymize (lát 2c).
 type khoUser interface {
 	userTheoID(ctx context.Context, id string) (authn.NguoiDung, bool, error)
 	userTheoEmail(ctx context.Context, email string) (nguoiDungMK, bool, error)
 	batDauDangKy(ctx context.Context, h hanTx) (txDangKy, error)
+	batDauAnDanh(ctx context.Context) (txAnDanh, error)
 }
 
 // nguoiDungMK là user cho login, register: id, role và cột password nguyên
@@ -109,12 +112,17 @@ func henThatTx(d time.Duration, f func()) henTx { return time.AfterFunc(d, f) }
 //
 // hen là bộ hẹn giờ của tx đăng ký: nil ⇒ henThatTx (production); test tiêm
 // bộ hẹn giờ giả để hạn chạy theo thời gian ảo. log nhận warn ROLLBACK lỗi của
-// tx đăng ký (msgRollbackLoi): nil ⇒ slog.Default().
+// tx đăng ký (msgRollbackLoi) và tx anonymize (msgRollbackLoiAD): nil ⇒
+// slog.Default().
+//
+// hanLayAnDanh là hạn Acquire của tx anonymize: 0 ⇒ pg.HanLayKetNoi
+// (production, module.go không đặt); chỉ test đặt để pool cạn không chờ 10 s.
 type store struct {
-	pool *pgxpool.Pool
-	han  time.Duration
-	hen  func(d time.Duration, f func()) henTx
-	log  *slog.Logger
+	pool         *pgxpool.Pool
+	han          time.Duration
+	hen          func(d time.Duration, f func()) henTx
+	log          *slog.Logger
+	hanLayAnDanh time.Duration
 }
 
 // msgRollbackLoi: warn khi ROLLBACK của tx đăng ký lỗi — ở hạn (nguon
@@ -338,6 +346,156 @@ func (t *txDK) rollback(ctx context.Context) error {
 	err := t.tx.Rollback(ctx)
 	if err != nil {
 		t.canhBaoRollback(ctx, "ben_goi", err)
+	}
+	t.c.Release()
+	return err
+}
+
+// txAnDanh là transaction của anonymize (spec SP2 §13.1 M6, §13.2 bước 3–7):
+// SELECT, UPDATE, INSERT audit trên MỘT kết nối, giữa BEGIN và COMMIT. Nest gửi
+// ba câu rời không transaction (user-anonymization.service.ts:28-60); Go gộp để
+// lỗi sau UPDATE (INSERT audit lỗi, COMMIT lỗi) không để lại user đã scrub mà
+// không có audit (ID-024).
+//   - userChoAnDanh: (email, deleted, true, nil) khi có dòng, (_, _, false, nil)
+//     khi không; lỗi PG trả nguyên (22P02 khi idTho không phải uuid).
+//   - anDanhUser, ghiAuditAnDanh: luc đổi sang UTC rồi CẮT về ms (cột
+//     timestamp(3) của PG tự LÀM TRÒN phần dư; Prisma gửi Date đã là ms).
+//     anDanhUser trả số dòng UPDATE (0 ⇒ bên gọi coi là lỗi, như P2025).
+//   - commit: COMMIT rồi trả kết nối (cả khi COMMIT lỗi: PG đã kết thúc
+//     transaction).
+//   - rollback: ROLLBACK rồi mới trả kết nối (ID-035); idempotent — sau commit
+//     hay sau rollback thì không làm gì, trả nil.
+//
+// Sau commit/rollback, ba câu và commit trả errTxADDaDong, không gửi SQL. Không
+// FOR UPDATE, không hẹn giờ tổng (Nest không mở interactive transaction).
+// Mọi lỗi PG trả nguyên; bên gọi rollback.
+type txAnDanh interface {
+	userChoAnDanh(ctx context.Context, idTho string) (email string, deleted int32, co bool, err error)
+	anDanhUser(ctx context.Context, idTho, emailMoi string, luc time.Time) (soDong int64, err error)
+	ghiAuditAnDanh(ctx context.Context, idTho string, newValue []byte, luc time.Time) error
+	commit(ctx context.Context) error
+	rollback(ctx context.Context) error
+}
+
+// errTxADDaDong: câu tx hay COMMIT sau khi bên gọi đã commit/rollback (lỗi lập
+// trình). Không có nó thì gọi nhầm sẽ chạy trên kết nối đã trả về pool.
+var errTxADDaDong = errors.New("auth: transaction anonymize đã đóng")
+
+// msgRollbackLoiAD: warn khi ROLLBACK của tx anonymize lỗi. Bên gọi (service,
+// defer) bỏ giá trị trả về, nên lỗi chỉ còn thấy qua warn này. pgx đã đóng kết
+// nối và Release huỷ nó: không kết nối nào về pool trong transaction.
+const msgRollbackLoiAD = "auth: ROLLBACK tx anonymize lỗi"
+
+// batDauAnDanh mở transaction của anonymize (spec SP2 §13.1 M6; ID-024, ID-035):
+//  1. Acquire với hạn s.hanLayAnDanh (0 ⇒ pg.HanLayKetNoi = 10 s, như
+//     connectionTimeoutMillis của pool PrismaPg mà mỗi câu rời của Nest chờ).
+//     Quá hạn ⇒ trả lỗi, KHÔNG câu SQL nào. Hạn chỉ bọc Acquire: BEGIN và các
+//     câu chạy dưới ctx gốc (service chạy dưới context.WithoutCancel).
+//  2. BEGIN — không đặt isolation: READ COMMITTED mặc định của PG. Lỗi ⇒ trả
+//     kết nối (kết nối hỏng thì pool huỷ), trả lỗi; không log (lỗi về bên gọi
+//     ⇒ 500).
+//
+// Không hẹn giờ tổng: Nest không có timeout/maxWait của interactive
+// transaction.
+func (s *store) batDauAnDanh(ctx context.Context) (txAnDanh, error) {
+	han := s.hanLayAnDanh
+	if han == 0 {
+		han = pg.HanLayKetNoi
+	}
+	ctxHan, huy := context.WithTimeout(ctx, han)
+	c, err := s.pool.Acquire(ctxHan)
+	huy()
+	if err != nil {
+		return nil, err
+	}
+	tx, err := c.Begin(ctx)
+	if err != nil {
+		c.Release()
+		return nil, err
+	}
+	log := s.log
+	if log == nil {
+		log = slog.Default()
+	}
+	return &txAD{c: c, tx: tx, q: iamdb.New(tx), log: log}, nil
+}
+
+// txAD cài txAnDanh trên một kết nối của pool. Chỉ một goroutine (service) dùng
+// một txAD, và không có bộ hẹn giờ, nên không cần mutex (khác txDK).
+type txAD struct {
+	c    *pgxpool.Conn
+	tx   pgx.Tx
+	q    *iamdb.Queries
+	log  *slog.Logger
+	dong bool // đã COMMIT/ROLLBACK, kết nối đã trả
+}
+
+var _ txAnDanh = (*txAD)(nil)
+
+// userChoAnDanh chạy UserChoAnDanh (db/query/iam/auth_anonymize.sql).
+func (t *txAD) userChoAnDanh(ctx context.Context, idTho string) (string, int32, bool, error) {
+	if t.dong {
+		return "", 0, false, errTxADDaDong
+	}
+	row, err := t.q.UserChoAnDanh(ctx, idTho)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	if err != nil {
+		return "", 0, false, err
+	}
+	return row.Email, row.Deleted, true, nil
+}
+
+// anDanhUser chạy AnDanhUser: email ẩn danh, name 'Deleted User', phone và
+// avatar NULL, password '__anonymized__', deleted 1, status 0, updated_at =
+// luc (UTC, cắt ms) — đủ tám cột của user.update (spec SP2 §4.4).
+func (t *txAD) anDanhUser(ctx context.Context, idTho, emailMoi string, luc time.Time) (int64, error) {
+	if t.dong {
+		return 0, errTxADDaDong
+	}
+	return t.q.AnDanhUser(ctx, iamdb.AnDanhUserParams{
+		Email: emailMoi, Luc: luc.UTC().Truncate(time.Millisecond), ID: idTho,
+	})
+}
+
+// ghiAuditAnDanh chạy GhiAuditAnDanh: user_id = idTho PG tự chuẩn hoá,
+// entity_id = idTho nguyên văn, new_value = newValue dạng text (PG parse
+// jsonb), created_at = luc (UTC, cắt ms).
+func (t *txAD) ghiAuditAnDanh(ctx context.Context, idTho string, newValue []byte, luc time.Time) error {
+	if t.dong {
+		return errTxADDaDong
+	}
+	return t.q.GhiAuditAnDanh(ctx, iamdb.GhiAuditAnDanhParams{
+		ID: idTho, IDTho: idTho, NewValue: string(newValue), Luc: luc.UTC().Truncate(time.Millisecond),
+	})
+}
+
+func (t *txAD) commit(ctx context.Context) error {
+	if t.dong {
+		return errTxADDaDong
+	}
+	t.dong = true
+	err := t.tx.Commit(ctx)
+	t.c.Release()
+	return err
+}
+
+// rollback: ROLLBACK lỗi ⇒ pgx đóng kết nối, Release huỷ nó, kèm warn
+// msgRollbackLoiAD chỉ mang nhãn cố định (sqlstate, loai của pg.NhanLoi).
+func (t *txAD) rollback(ctx context.Context) error {
+	if t.dong {
+		return nil
+	}
+	t.dong = true
+	err := t.tx.Rollback(ctx)
+	if err != nil {
+		sqlstate, loai := pg.NhanLoi(err)
+		thuocTinh := []any{slog.String("sqlstate", sqlstate)}
+		if loai != "" {
+			thuocTinh = append(thuocTinh, slog.String("loai", loai))
+		}
+		t.log.WarnContext(ctx, msgRollbackLoiAD, thuocTinh...)
 	}
 	t.c.Release()
 	return err
