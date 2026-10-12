@@ -1,0 +1,742 @@
+package auth
+
+// Test của lydo.go (spec SP2 §13.1 M7, §13.4.1; §13.7 điểm 2, 5; hợp đồng 2c §2 Task 6) — -short, không hạ
+// tầng. Oracle là hai file Task 2 sinh từ app Nest offline thật (scripts/probe/p-anonymize-ly-do.mjs):
+// ly-do-node.jsonl (corpus reason) và do-sau-ly-do-node.jsonl (ngưỡng độ sâu). Hai bảng bangTaggedLyDo,
+// bangProtoUint8ArrayJS lấy kỳ vọng từ Ro/Z/K THẬT của @prisma/client 7.8.0 (runtime/client.js của repo Nest,
+// Node v24.15.0) chạy lúc soạn plan.
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
+)
+
+const (
+	fileCorpusLyDo = "testdata/ly-do-node.jsonl"
+	fileDoSauLyDo  = "testdata/do-sau-ly-do-node.jsonl"
+	dauCorpusLyDo  = `{"_dau":{"node":"v24.15.0","script":"scripts/probe/p-anonymize-ly-do.mjs","ghiChu":"Sinh từ Node — KHÔNG sửa tay"}}`
+	// bsULyDo là gạch chéo ngược + u: văn bản JSON cần escape unicode dựng bằng ghép chuỗi (hợp đồng 2c §0).
+	bsULyDo = "\\" + "u"
+)
+
+// dongCorpusLyDo: một ca của ly-do-node.jsonl. Status nil khi treo; NewValue (text tham số new_value Prisma
+// gửi PG) có mặt khi Prisma tuần tự xong (201, pg22P05, pg22P02, logNem); ID036: probe quan sát được lời gọi
+// yp giải DateTime/Decimal hay BigInt/Bytes/Json có value không phải chuỗi.
+type dongCorpusLyDo struct {
+	ID       string  `json:"id"`
+	ThanB64  string  `json:"thanB64"`
+	DongHo   int64   `json:"dongHo"`
+	Status   *int    `json:"status"`
+	NewValue *string `json:"newValue"`
+	Loi      string  `json:"loi"`
+	Scrub    bool    `json:"scrub"`
+	Audit    int     `json:"audit"`
+	ID036    bool    `json:"id036"`
+
+	dong int
+}
+
+// docCorpusLyDo đọc ly-do-node.jsonl (kiểm dòng _dau, id không trùng, dạng dòng nhất quán).
+func docCorpusLyDo(t *testing.T) []dongCorpusLyDo {
+	t.Helper()
+	raw, err := os.ReadFile(fileCorpusLyDo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	var ra []dongCorpusLyDo
+	daCo := map[string]bool{}
+	for n := 1; sc.Scan(); n++ {
+		if n == 1 {
+			if sc.Text() != dauCorpusLyDo {
+				t.Fatalf("%s: dòng đầu = %s, muốn %s", fileCorpusLyDo, sc.Text(), dauCorpusLyDo)
+			}
+			continue
+		}
+		dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
+		dec.DisallowUnknownFields()
+		var d dongCorpusLyDo
+		if err := dec.Decode(&d); err != nil {
+			t.Fatalf("%s:%d: %v", fileCorpusLyDo, n, err)
+		}
+		if d.ID == "" || daCo[d.ID] {
+			t.Fatalf("%s:%d: id rỗng hay trùng: %q", fileCorpusLyDo, n, d.ID)
+		}
+		daCo[d.ID] = true
+		coNV := d.NewValue != nil
+		switch {
+		case d.Loi == "" && (d.Status == nil || *d.Status != 201 || !coNV),
+			(d.Loi == "nem" || d.Loi == "quaSau") && (d.Status == nil || *d.Status != 500 || coNV),
+			(d.Loi == "pg22P05" || d.Loi == "pg22P02" || d.Loi == "logNem") && (d.Status == nil || *d.Status != 500 || !coNV),
+			d.Loi == "treo" && (d.Status != nil || coNV || !d.ID036):
+			t.Fatalf("%s:%d (%s): dạng dòng lạ (status %v, loi %q, newValue %v, id036 %v)", fileCorpusLyDo, n, d.ID, d.Status, d.Loi, coNV, d.ID036)
+		}
+		switch d.Loi {
+		case "", "nem", "quaSau", "pg22P05", "pg22P02", "logNem", "treo":
+		default:
+			t.Fatalf("%s:%d (%s): loi lạ %q", fileCorpusLyDo, n, d.ID, d.Loi)
+		}
+		d.dong = n
+		ra = append(ra, d)
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(ra) == 0 {
+		t.Fatalf("%s: không có ca nào", fileCorpusLyDo)
+	}
+	return ra
+}
+
+// lyDoTuThanJS là dto.reason của Nest: thân là object ⇒ giá trị key "reason" (vắng ⇒ Undefined); mảng hay
+// nguyên thuỷ ⇒ Undefined (spec §13.2 bước 2).
+func lyDoTuThanJS(t *testing.T, than []byte) jsbody.Value {
+	t.Helper()
+	v, err := jsbody.Parse(than)
+	if err != nil {
+		t.Fatalf("thân không phải JSON: %v", err)
+	}
+	if v.Kieu() != jsbody.KieuObject {
+		return jsbody.Undefined
+	}
+	r, _ := v.Lay("reason")
+	return r
+}
+
+func layLyDoCuaCa(t *testing.T, d dongCorpusLyDo) jsbody.Value {
+	t.Helper()
+	than, err := base64.StdEncoding.DecodeString(d.ThanB64)
+	if err != nil {
+		t.Fatalf("%s: thanB64: %v", d.ID, err)
+	}
+	return lyDoTuThanJS(t, than)
+}
+
+func lucCaLyDo(d dongCorpusLyDo) time.Time { return time.UnixMilli(d.DongHo).UTC() }
+
+// caHongTruyenLyDo: ca mà newValue trong corpus bị hỏng ở đường truyền dòng con → cha của probe, không
+// phải hành vi Nest. p-anonymize-ly-do.mjs (Task 2) giải từng mảnh stdout của tiến trình con bằng
+// `b.toString('utf8')` riêng lẻ, nên ký tự UTF-8 nhiều byte bị cắt ở ranh giới mảnh thành U+FFFD. Dòng dài
+// 210 kB của s7-chuoi-90kb-ba-byte (30 000 ký tự 3 byte) có năm U+FFFD ở hai chỗ; Ro/Z/K thật ra chuỗi sạch
+// (Kiểm chứng phần plan Task 6). Test nhận bản sạch, hay bản hỏng đúng dạng cắt mảnh (khopHongTruyenLyDo).
+var caHongTruyenLyDo = map[string]bool{"s7-chuoi-90kb-ba-byte": true}
+
+// khopHongTruyenLyDo: hong là sach (UTF-8) sau khi bị cắt thành mảnh ở ít nhất một chỗ giữa một ký tự nhiều
+// byte rồi giải từng mảnh riêng: mỗi ký tự n byte (n ≥ 2) bị cắt sau k byte (1 ≤ k < n) thành 1 + (n − k)
+// ký tự U+FFFD (một cho phần đầu dở, một cho mỗi byte nối lẻ), tức 2…n ký tự; phần còn lại trùng từng byte.
+func khopHongTruyenLyDo(sach, hong string) bool {
+	if !utf8.ValidString(sach) || sach == hong {
+		return false
+	}
+	i, j, hongCho := 0, 0, 0
+	for i < len(sach) && j < len(hong) {
+		r, n := utf8.DecodeRuneInString(sach[i:])
+		if strings.HasPrefix(hong[j:], sach[i:i+n]) {
+			i, j = i+n, j+n
+			continue
+		}
+		c := 0
+		for strings.HasPrefix(hong[j:], "\xef\xbf\xbd") {
+			c, j = c+1, j+3
+		}
+		if n < 2 || r == utf8.RuneError || c < 2 || c > n {
+			return false
+		}
+		i += n
+		hongCho++
+	}
+	return i == len(sach) && j == len(hong) && hongCho > 0
+}
+
+// TestJsonLyDo_KhopCorpusNode: mọi ca của ly-do-node.jsonl (Review Focus 2c dòng 1). reason =
+// jsbody.Parse(thanB64) rồi Lay("reason") khi thân là object; newValueAnDanh(reason, dongHo):
+//   - id036 (kể cả treo, kể cả Nest ném sau đó) ⇒ errLyDoID036 (§13.7 điểm 5);
+//   - nem ⇒ errLyDoNem; quaSau ⇒ errLyDoQuaSau (ID-024, ID-034);
+//   - 201, pg22P05, pg22P02, logNem ⇒ không lỗi, trùng từng byte newValue (PG từ chối NUL/surrogate lẻ và
+//     dòng log ném là việc sau jsonLyDo).
+func TestJsonLyDo_KhopCorpusNode(t *testing.T) {
+	ds := docCorpusLyDo(t)
+	dem := map[string]int{}
+	for _, d := range ds {
+		reason := layLyDoCuaCa(t, d)
+		nv, err := newValueAnDanh(reason, lucCaLyDo(d))
+		switch {
+		case d.ID036:
+			dem["id036"]++
+			if !errors.Is(err, errLyDoID036) || nv != nil {
+				t.Errorf("dòng %d (%s, id036, loi %q): = %q, %v; muốn errLyDoID036", d.dong, d.ID, d.Loi, nv, err)
+			}
+		case d.Loi == "nem":
+			dem["nem"]++
+			if !errors.Is(err, errLyDoNem) || nv != nil {
+				t.Errorf("dòng %d (%s, nem): = %q, %v; muốn errLyDoNem", d.dong, d.ID, nv, err)
+			}
+		case d.Loi == "quaSau":
+			dem["quaSau"]++
+			if !errors.Is(err, errLyDoQuaSau) || nv != nil {
+				t.Errorf("dòng %d (%s, quaSau): = %q, %v; muốn errLyDoQuaSau", d.dong, d.ID, nv, err)
+			}
+		default:
+			dem["newValue"]++
+			if d.Loi != "" {
+				dem[d.Loi]++
+			}
+			switch {
+			case err != nil:
+				t.Errorf("dòng %d (%s, loi %q): lỗi %v; muốn newValue %.200s", d.dong, d.ID, d.Loi, err, *d.NewValue)
+			case string(nv) == *d.NewValue:
+			case caHongTruyenLyDo[d.ID] && khopHongTruyenLyDo(string(nv), *d.NewValue):
+				dem["hongTruyen"]++
+				t.Logf("dòng %d (%s): newValue của corpus hỏng ở đường truyền con → cha của probe (U+FFFD ở ranh giới mảnh UTF-8); Go ra bản sạch", d.dong, d.ID)
+			default:
+				t.Errorf("dòng %d (%s, loi %q):\n  go   %.300s\n  nest %.300s", d.dong, d.ID, d.Loi, nv, *d.NewValue)
+			}
+		}
+		if reason.Kieu() != jsbody.KieuUndefined {
+			b, e := jsonLyDo(reason)
+			if !errors.Is(e, err) || err == nil && !bytes.Contains(nv, b) {
+				t.Errorf("dòng %d (%s): jsonLyDo = %.100q, %v lệch newValueAnDanh (%v)", d.dong, d.ID, b, e, err)
+			}
+		}
+	}
+	for _, k := range []string{"newValue", "id036", "nem", "quaSau", "pg22P05", "pg22P02", "logNem"} {
+		if dem[k] == 0 {
+			t.Errorf("corpus không có ca %s", k)
+		}
+	}
+	if dem["hongTruyen"] > len(caHongTruyenLyDo) {
+		t.Errorf("%d ca dùng ngoại lệ hỏng đường truyền, danh sách chỉ có %d", dem["hongTruyen"], len(caHongTruyenLyDo))
+	}
+	t.Logf("%d ca: %v", len(ds), dem)
+}
+
+// dongDoSauLyDo: một dòng của do-sau-ly-do-node.jsonl (bốn loại: diem, nguong, khongDuyet, tomTat).
+type dongDoSauLyDo struct {
+	Loai         string `json:"loai"`
+	Hinh         string `json:"hinh"`
+	DoSau        int    `json:"doSau"`
+	Lan          int    `json:"lan"`
+	Status       int    `json:"status"`
+	Loi          string `json:"loi"`
+	KhongTatDinh *bool  `json:"khongTatDinh"`
+	Nguong       int    `json:"nguong"`
+	Ca           string `json:"ca"`
+	Ta           int    `json:"Ta"`
+	KiemTa1      *struct {
+		Lan      int  `json:"lan"`
+		TatCa201 bool `json:"tatCa201"`
+	} `json:"kiemTa1"`
+	Kiem5000        bool `json:"kiem5000"`
+	Kiem12000Proto  bool `json:"kiem12000Proto"`
+	KhongDuyet40000 bool `json:"khongDuyet40000"`
+
+	dong int
+}
+
+func docDoSauLyDo(t *testing.T) []dongDoSauLyDo {
+	t.Helper()
+	raw, err := os.ReadFile(fileDoSauLyDo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dong := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if dong[0] != dauCorpusLyDo {
+		t.Fatalf("%s: dòng đầu = %s, muốn %s", fileDoSauLyDo, dong[0], dauCorpusLyDo)
+	}
+	var ra []dongDoSauLyDo
+	for i, s := range dong[1:] {
+		dec := json.NewDecoder(strings.NewReader(s))
+		dec.DisallowUnknownFields()
+		var d dongDoSauLyDo
+		if err := dec.Decode(&d); err != nil {
+			t.Fatalf("%s:%d: %v", fileDoSauLyDo, i+2, err)
+		}
+		d.dong = i + 2
+		ra = append(ra, d)
+	}
+	return ra
+}
+
+// hinhDoSauLyDo là chín hình độ sâu (hợp đồng 2c §2 Task 2(c); lyDoHinh của p-anonymize-ly-do.mjs): d = độ
+// sâu theo định nghĩa M7, reason ở tầng 1.
+var hinhDoSauLyDo = []string{"mang", "object", "xen", "type", "raw", "proto", "giu", "enum", "json"}
+
+func mangSauLyDo(d int) string { return strings.Repeat("[", d) + strings.Repeat("]", d) }
+
+// thanDoSauLyDo dựng thân {"reason":R} của hình hinh ở độ sâu d, đúng bộ dựng lyDoHinh của probe.
+func thanDoSauLyDo(t *testing.T, hinh string, d int) []byte {
+	t.Helper()
+	var r string
+	switch hinh {
+	case "mang":
+		r = mangSauLyDo(d)
+	case "object":
+		r = strings.Repeat(`{"a":`, d) + "1" + strings.Repeat("}", d)
+	case "xen":
+		k, giua := d/2, "1"
+		if d%2 == 1 {
+			giua = "[]"
+		}
+		r = strings.Repeat(`[{"a":`, k) + giua + strings.Repeat("}]", k)
+	case "type":
+		r = `{"$type":"x","a":` + mangSauLyDo(d-1) + `}`
+	case "raw":
+		r = `{"__prismaRawParameters__":true,"values":` + mangSauLyDo(d) + `}`
+	case "proto":
+		r = `{"__proto__":` + mangSauLyDo(d-1) + `}`
+	case "giu":
+		r = `{"constructor":5,"a":` + mangSauLyDo(d-1) + `}`
+	case "enum":
+		r = `{"__prismaRawParameters__":true,"values":{"$type":"Enum","value":` + mangSauLyDo(d) + `}}`
+	case "json":
+		r = `{"__prismaRawParameters__":true,"values":{"$type":"Json","value":"` + mangSauLyDo(d) + `"}}`
+	default:
+		t.Fatalf("hình lạ %q", hinh)
+	}
+	return []byte(`{"reason":` + r + `}`)
+}
+
+// TestJsonLyDo_DoSau_KhopCorpusNode: nguongSauLyDo = Ta của dòng tomTat (= 2272, §13.7 điểm 2); mọi điểm đo
+// của chín hình: doSau < T_a ⇒ không lỗi, ≥ T_a ⇒ errLyDoQuaSau; Nest lạnh 201 ở T_a − 1 (5/5) mọi hình, 500 ở
+// ≥ 5000 (≥ 12 000 với proto); ngưỡng Nest của mỗi hình ≥ T_a (chiều lệch duy nhất là Nest 201, Go 500); bốn
+// cây Prisma không duyệt ở 40 000 tầng (x05, x06, x07, x09, thân lấy từ ly-do-node.jsonl) ⇒ không lỗi.
+func TestJsonLyDo_DoSau_KhopCorpusNode(t *testing.T) {
+	ds := docDoSauLyDo(t)
+	var tomTat *dongDoSauLyDo
+	for i := range ds {
+		if ds[i].Loai == "tomTat" {
+			tomTat = &ds[i]
+		}
+	}
+	if tomTat == nil {
+		t.Fatalf("%s: không có dòng tomTat", fileDoSauLyDo)
+	}
+	if tomTat.Ta != nguongSauLyDo {
+		t.Fatalf("nguongSauLyDo = %d, Ta của tomTat = %d", nguongSauLyDo, tomTat.Ta)
+	}
+	if nguongSauLyDo != 2272 {
+		t.Fatalf("nguongSauLyDo = %d, chủ dự án chốt T_a = 2272 (§13.7 điểm 2)", nguongSauLyDo)
+	}
+	if tomTat.KiemTa1 == nil || tomTat.KiemTa1.Lan != 5 || !tomTat.KiemTa1.TatCa201 || !tomTat.Kiem5000 || !tomTat.Kiem12000Proto || !tomTat.KhongDuyet40000 {
+		t.Fatalf("tomTat chưa đạt mọi kiểm: %+v", *tomTat)
+	}
+	Ta := tomTat.Ta
+	tran := func(hinh string) int {
+		if hinh == "proto" {
+			return 12000
+		}
+		return 5000
+	}
+	theoCa := map[string]dongCorpusLyDo{}
+	for _, d := range docCorpusLyDo(t) {
+		theoCa[d.ID] = d
+	}
+	type diemHinh struct{ ta1, ta, tren int }
+	soDiem := map[string]*diemHinh{}
+	for _, h := range hinhDoSauLyDo {
+		soDiem[h] = &diemHinh{}
+	}
+	nguong, khongDuyet := map[string]int{}, 0
+	for _, d := range ds {
+		switch d.Loai {
+		case "diem":
+			sd, ok := soDiem[d.Hinh]
+			if !ok || d.KhongTatDinh == nil {
+				t.Fatalf("dòng %d: điểm lạ %+v", d.dong, d)
+			}
+			if *d.KhongTatDinh != (Ta <= d.DoSau && d.DoSau < tran(d.Hinh)) {
+				t.Errorf("dòng %d (%s %d): khongTatDinh = %v lệch dải [T_a, %d)", d.dong, d.Hinh, d.DoSau, *d.KhongTatDinh, tran(d.Hinh))
+			}
+			_, err := jsonLyDo(lyDoTuThanJS(t, thanDoSauLyDo(t, d.Hinh, d.DoSau)))
+			if d.DoSau < Ta {
+				if err != nil {
+					t.Errorf("dòng %d (%s %d < T_a): lỗi %v, muốn không lỗi", d.dong, d.Hinh, d.DoSau, err)
+				}
+				if d.Status != 201 {
+					t.Errorf("dòng %d (%s %d < T_a): Nest lạnh %d, muốn 201", d.dong, d.Hinh, d.DoSau, d.Status)
+				}
+			} else if !errors.Is(err, errLyDoQuaSau) {
+				t.Errorf("dòng %d (%s %d ≥ T_a): lỗi %v, muốn errLyDoQuaSau", d.dong, d.Hinh, d.DoSau, err)
+			}
+			if d.DoSau >= tran(d.Hinh) && (d.Status != 500 || d.Loi != "quaSau") {
+				t.Errorf("dòng %d (%s %d): Nest lạnh %d %q, muốn 500 quaSau", d.dong, d.Hinh, d.DoSau, d.Status, d.Loi)
+			}
+			switch {
+			case d.DoSau == Ta-1:
+				sd.ta1++
+			case d.DoSau == Ta:
+				sd.ta++
+			case d.DoSau >= tran(d.Hinh):
+				sd.tren++
+			}
+		case "nguong":
+			nguong[d.Hinh] = d.Nguong
+			if d.Nguong < Ta {
+				t.Errorf("dòng %d: ngưỡng Nest của %s = %d < T_a: Go sẽ 201 ở độ sâu Nest 500", d.dong, d.Hinh, d.Nguong)
+			}
+		case "khongDuyet":
+			khongDuyet++
+			c, ok := theoCa[d.Ca]
+			if !ok || d.DoSau != 40000 || d.Status != 201 {
+				t.Fatalf("dòng %d: khongDuyet lạ %+v (có trong ly-do-node.jsonl: %v)", d.dong, d, ok)
+			}
+			if b, err := jsonLyDo(layLyDoCuaCa(t, c)); err != nil {
+				t.Errorf("dòng %d (%s, 40 000 tầng Prisma không duyệt): lỗi %v, muốn không lỗi", d.dong, d.Ca, err)
+			} else if c.NewValue == nil || !strings.Contains(*c.NewValue, `"reason":`+string(b)+`,`) {
+				t.Errorf("dòng %d (%s): jsonLyDo = %.200s, newValue Nest %.200v", d.dong, d.Ca, b, c.NewValue)
+			}
+		case "tomTat":
+		default:
+			t.Fatalf("dòng %d: loai lạ %q", d.dong, d.Loai)
+		}
+	}
+	for _, h := range hinhDoSauLyDo {
+		sd := soDiem[h]
+		if sd.ta1 < 5 || sd.ta < 5 || sd.tren < 3 {
+			t.Errorf("hình %s: corpus có %d điểm T_a−1, %d điểm T_a, %d điểm ≥ %d; muốn ≥ 5, 5, 3", h, sd.ta1, sd.ta, sd.tren, tran(h))
+		}
+		if _, ok := nguong[h]; !ok {
+			t.Errorf("hình %s: thiếu dòng nguong", h)
+		}
+	}
+	if khongDuyet != 4 {
+		t.Errorf("khongDuyet: %d dòng, muốn 4 (x05, x06, x07, x09)", khongDuyet)
+	}
+	t.Logf("T_a = %d; ngưỡng Nest lạnh: %v (dải lệch Nest 201, Go 500 = [T_a, ngưỡng))", Ta, nguong)
+}
+
+// TestJsonLyDo_DoSauTheoLuotJS khoá định nghĩa độ sâu M7 ở những chỗ chín hình không phân biệt: K đếm bọc Raw
+// chưa mở là một tầng riêng (object giữ nguyên chứa object $type truthy); kết quả tagged nằm cùng tầng với
+// object tagged; Z đếm cả giá trị __proto__ của object trong cây values thô (gp gán nó) dù K không in; Ro đếm
+// mảng và object thường dưới __proto__ (chỉ Ro đi vào, Z và K không thấy prototype).
+func TestJsonLyDo_DoSauTheoLuotJS(t *testing.T) {
+	for _, tc := range []struct {
+		ten    string
+		lyDo   func(n int) string
+		nToiDa int // n lớn nhất còn qua; n + 1 ⇒ errLyDoQuaSau
+	}{
+		{"boc-raw-chua-mo-them-tang", func(n int) string { return `{"constructor":5,"a":{"$type":"x","b":` + mangSauLyDo(n) + `}}` }, nguongSauLyDo - 4},
+		{"tagged-cung-tang", func(n int) string {
+			return `{"__prismaRawParameters__":true,"values":[{"$type":"Enum","value":` + mangSauLyDo(n) + `}]}`
+		}, nguongSauLyDo - 2},
+		{"z-dem-proto-trong-values", func(n int) string {
+			return `{"__prismaRawParameters__":true,"values":{"__proto__":` + mangSauLyDo(n) + `}}`
+		}, nguongSauLyDo - 2},
+		{"ro-dem-proto", func(n int) string { return `{"__proto__":` + mangSauLyDo(n) + `}` }, nguongSauLyDo - 2},
+		{"ro-dem-object-duoi-proto", func(n int) string {
+			return `{"__proto__":` + strings.Repeat(`{"a":`, n) + "1" + strings.Repeat("}", n) + `}`
+		}, nguongSauLyDo - 2},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			for _, n := range []int{tc.nToiDa, tc.nToiDa + 1} {
+				_, err := jsonLyDo(lyDoTuThanJS(t, []byte(`{"reason":`+tc.lyDo(n)+`}`)))
+				if n == tc.nToiDa && err != nil || n > tc.nToiDa && !errors.Is(err, errLyDoQuaSau) {
+					t.Errorf("n = %d: lỗi %v", n, err)
+				}
+			}
+		})
+	}
+}
+
+// TestChuoiJSNem_KhopCorpusNode: `${reason}` ở dòng log :76 — ca logNem của corpus (Nest 500 sau khi đã scrub,
+// audit, huỷ phiên; NB-054) ⇒ true; mọi ca 201 (kể cả i02 valueOf lẻ, i06 mảng có null) ⇒ false. Ca 500 khác
+// không tới dòng log nên không cho thông tin.
+func TestChuoiJSNem_KhopCorpusNode(t *testing.T) {
+	soNem, co := 0, map[string]bool{}
+	for _, d := range docCorpusLyDo(t) {
+		co[d.ID] = true
+		reason := layLyDoCuaCa(t, d)
+		switch {
+		case d.Loi == "logNem":
+			soNem++
+			if !chuoiJSNem(reason) {
+				t.Errorf("dòng %d (%s, logNem): chuoiJSNem = false", d.dong, d.ID)
+			}
+		case d.Status != nil && *d.Status == 201:
+			if chuoiJSNem(reason) {
+				t.Errorf("dòng %d (%s, 201): chuoiJSNem = true", d.dong, d.ID)
+			}
+		}
+	}
+	for _, id := range []string{"i01-tostring-so", "i03-mang-tostring", "i04-tostring-valueof", "i05-mang-long-tostring", "z14-type-tostring", "i02-valueof-so", "i06-mang-null"} {
+		if !co[id] {
+			t.Errorf("corpus thiếu ca %s", id)
+		}
+	}
+	if soNem < 5 {
+		t.Errorf("corpus chỉ có %d ca logNem", soNem)
+	}
+	for _, tc := range []struct {
+		lyDo string
+		nem  bool
+	}{
+		{`{"a":{"toString":1}}`, false},
+		{`{"__proto__":{"toString":1}}`, false},
+		{`[1,[2,[{"valueOf":1},{"toString":null}]]]`, true},
+		{`[1,{"a":{"toString":1}}]`, false},
+		{`"toString"`, false},
+		{`null`, false},
+	} {
+		if g := chuoiJSNem(lyDoTuThanJS(t, []byte(`{"reason":`+tc.lyDo+`}`))); g != tc.nem {
+			t.Errorf("chuoiJSNem(%s) = %v, muốn %v", tc.lyDo, g, tc.nem)
+		}
+	}
+	if chuoiJSNem(jsbody.Undefined) {
+		t.Error("chuoiJSNem(Undefined) = true")
+	}
+}
+
+// TestNewValueAnDanh_VangNullGiaTri: reason vắng (a10 key lạ, a03 object rỗng, a09 mảng) hay Ro ra undefined
+// (z17 kc không có values) ⇒ bỏ key reason; null (a11) ⇒ "reason":null. anonymizedAt là toISOString của đồng
+// hồ (UTC, ba chữ số ms, cắt phần dưới ms).
+func TestNewValueAnDanh_VangNullGiaTri(t *testing.T) {
+	const vang = `{"anonymizedAt":"2026-10-12T03:04:05.678Z"}`
+	muon := map[string]string{
+		"a10-reason-vang-key-la":      vang,
+		"a03-object-rong":             vang,
+		"a09-mang":                    vang,
+		"z17-raw-params-khong-values": vang,
+		"a11-reason-null":             `{"reason":null,"anonymizedAt":"2026-10-12T03:04:05.678Z"}`,
+		"s4-values-vang":              vang,
+		"y25-kc-null":                 `{"reason":null,"anonymizedAt":"2026-10-12T03:04:05.678Z"}`,
+	}
+	gap := 0
+	for _, d := range docCorpusLyDo(t) {
+		m, ok := muon[d.ID]
+		if !ok {
+			continue
+		}
+		gap++
+		if d.NewValue == nil || *d.NewValue != m {
+			t.Errorf("corpus %s: newValue %v, muốn %s", d.ID, d.NewValue, m)
+		}
+		if nv, err := newValueAnDanh(layLyDoCuaCa(t, d), lucCaLyDo(d)); err != nil || string(nv) != m {
+			t.Errorf("%s: newValueAnDanh = %s, %v; muốn %s", d.ID, nv, err, m)
+		}
+	}
+	if gap != len(muon) {
+		t.Errorf("corpus có %d/%d ca của bảng", gap, len(muon))
+	}
+	hcm := time.FixedZone("ICT", 7*3600)
+	for _, tc := range []struct {
+		luc  time.Time
+		muon string
+	}{
+		{time.Date(2026, 10, 12, 10, 4, 5, 678999999, hcm), vang},
+		{time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), `{"anonymizedAt":"2026-01-02T03:04:05.000Z"}`},
+	} {
+		if nv, err := newValueAnDanh(jsbody.Undefined, tc.luc); err != nil || string(nv) != tc.muon {
+			t.Errorf("newValueAnDanh(Undefined, %v) = %s, %v; muốn %s", tc.luc, nv, err, tc.muon)
+		}
+	}
+	for _, lyDo := range []string{`{"__prismaRawParameters__":true}`, `{"__prismaRawParameters__":true,"values":{"$type":"Enum"}}`} {
+		if b, err := jsonLyDo(lyDoTuThanJS(t, []byte(`{"reason":`+lyDo+`}`))); b != nil || err != nil {
+			t.Errorf("jsonLyDo(%s) = %q, %v; muốn (nil, nil)", lyDo, b, err)
+		}
+	}
+	if b, err := jsonLyDo(jsbody.Undefined); b != nil || err != nil {
+		t.Errorf("jsonLyDo(Undefined) = %q, %v; muốn (nil, nil)", b, err)
+	}
+}
+
+// TestEmailAnDanh_Sha256Dau16: "deleted-" + 16 hex thường đầu của sha256(UTF-8 của email) + "@anonymized.local";
+// kỳ vọng là createHash('sha256').update(email).digest('hex').substring(0, 16) của Node v24.15.0
+// (user-anonymization.service.ts:33). Phân biệt hoa thường, không chuẩn hoá email.
+func TestEmailAnDanh_Sha256Dau16(t *testing.T) {
+	for _, tc := range []struct{ email, muon string }{
+		{"user_049900@flashsale.com", "deleted-e2c234afff7fbb77@anonymized.local"},
+		{"sp2-anon-120@flashsale.test", "deleted-9808bfd061e1afa1@anonymized.local"},
+		{"", "deleted-e3b0c44298fc1c14@anonymized.local"},
+		{"A@B.C", "deleted-5f00c6375c810409@anonymized.local"},
+		{"a@b.c", "deleted-d648b243a3e817ea@anonymized.local"},
+		{"Ünïcode@ví.dụ", "deleted-82bd05361be134a8@anonymized.local"},
+	} {
+		if g := emailAnDanh(tc.email); g != tc.muon {
+			t.Errorf("emailAnDanh(%q) = %q, muốn %q", tc.email, g, tc.muon)
+		}
+	}
+}
+
+// TestJsonLyDo_KhongPhaiID036_InTho: tag DateTime/Decimal mà Z không đi tới — trong cây Raw (g01, g07, g11,
+// s8 cây Raw chứa kc), dưới object giữ nguyên (s8 giu), trong value của Enum, Raw (s8) — port như Nest: không
+// lỗi, in thô; đối chứng y10, y12, x08, x10 (Z giải thật) ⇒ errLyDoID036 (§13.7 điểm 5, review-3 m1).
+func TestJsonLyDo_KhongPhaiID036_InTho(t *testing.T) {
+	inTho := map[string]string{
+		"g01-type-datetime":                  `"$type":"DateTime"`,
+		"g07-type-decimal":                   `"$type":"Decimal"`,
+		"g11-mang-type":                      `"$type":"DateTime"`,
+		"s8-khong-id036-giu-kc-datetime":     `"$type":"DateTime"`,
+		"s8-khong-id036-enum-chua-datetime":  `"$type":"DateTime"`,
+		"s8-khong-id036-raw-chua-decimal":    `"$type":"Decimal"`,
+		"s8-khong-id036-cay-raw-kc-datetime": `"$type":"DateTime"`,
+	}
+	id036 := map[string]bool{"y10-kc-datetime-hong": true, "y12-kc-decimal": true, "x08-proto-kc-datetime": true, "x10-kc-datetime-iso": true}
+	gap := 0
+	for _, d := range docCorpusLyDo(t) {
+		nv, err := newValueAnDanh(layLyDoCuaCa(t, d), lucCaLyDo(d))
+		if tag, ok := inTho[d.ID]; ok {
+			gap++
+			if d.ID036 || d.Status == nil || *d.Status != 201 || d.NewValue == nil {
+				t.Fatalf("corpus %s: id036 %v, status %v — muốn Nest 201 không ID-036", d.ID, d.ID036, d.Status)
+			}
+			if err != nil || string(nv) != *d.NewValue || !strings.Contains(string(nv), tag) {
+				t.Errorf("%s: = %s, %v; muốn %s (in thô %s)", d.ID, nv, err, *d.NewValue, tag)
+			}
+		}
+		if id036[d.ID] {
+			gap++
+			if !d.ID036 || !errors.Is(err, errLyDoID036) {
+				t.Errorf("%s: corpus id036 %v, Go %v; muốn errLyDoID036", d.ID, d.ID036, err)
+			}
+		}
+	}
+	if gap != len(inTho)+len(id036) {
+		t.Errorf("corpus có %d/%d ca", gap, len(inTho)+len(id036))
+	}
+}
+
+// soKhopLyDo so jsonLyDo(lyDo) với kỳ vọng: "nem" ⇒ errLyDoNem, "id036" ⇒ errLyDoID036, "vang" ⇒ (nil, nil),
+// còn lại ⇒ đúng byte K(Z(Ro(reason))).
+func soKhopLyDo(t *testing.T, lyDo, muon string) {
+	t.Helper()
+	b, err := jsonLyDo(lyDoTuThanJS(t, []byte(`{"reason":`+lyDo+`}`)))
+	switch muon {
+	case "nem":
+		if !errors.Is(err, errLyDoNem) {
+			t.Errorf("= %.200q, %v; muốn errLyDoNem", b, err)
+		}
+	case "id036":
+		if !errors.Is(err, errLyDoID036) {
+			t.Errorf("= %.200q, %v; muốn errLyDoID036", b, err)
+		}
+	case "vang":
+		if b != nil || err != nil {
+			t.Errorf("= %.200q, %v; muốn (nil, nil)", b, err)
+		}
+	default:
+		if err != nil || string(b) != muon {
+			t.Errorf("= %.200s, %v; muốn %.200s", b, err, muon)
+		}
+	}
+}
+
+// kcTaggedLyDo: {"__prismaRawParameters__":true,"values":{"$type":t,"value":v}}.
+func kcTaggedLyDo(t, v string) string {
+	return `{"__prismaRawParameters__":true,"values":{"$type":"` + t + `","value":` + v + `}}`
+}
+
+// bangTaggedLyDo: giải tagged (BigInt: StringToBigInt; Bytes: Buffer.from base64 của Node v24.15.0 — bỏ ký tự
+// lạ, cắt đơn vị UTF-16 còn byte thấp, '=' dừng; Json: JSON.parse của V8 kể cả surrogate lẻ), thứ tự lỗi
+// (Ro trước Z; trong Z theo thứ tự duyệt), thừa kế $type/value qua prototype, constructor theo chuỗi
+// prototype. Cột muon là kết quả Ro/Z/K thật của @prisma/client 7.8.0 (reason trong newValue).
+var bangTaggedLyDo = []struct{ ten, lyDo, muon string }{
+	{"bigint-hex-khoang-trang", kcTaggedLyDo("BigInt", `" 0x1F "`), `"31"`},
+	{"bigint-khoang-trang-js", kcTaggedLyDo("BigInt", `"`+bsULyDo+`00a0`+bsULyDo+`feff-12345678901234567890`+bsULyDo+`3000"`), `"-12345678901234567890"`},
+	{"bigint-rong", kcTaggedLyDo("BigInt", `""`), `"0"`},
+	{"bigint-nhi-phan", kcTaggedLyDo("BigInt", `"0b101"`), `"5"`},
+	{"bigint-bat-phan", kcTaggedLyDo("BigInt", `"0O17"`), `"15"`},
+	{"bigint-dau-truoc-hex", kcTaggedLyDo("BigInt", `"-0x1"`), "nem"},
+	{"bigint-thap-phan", kcTaggedLyDo("BigInt", `"1.5"`), "nem"},
+	{"bigint-mu", kcTaggedLyDo("BigInt", `"1e3"`), "nem"},
+	{"bigint-chu-so-toan-khoang", kcTaggedLyDo("BigInt", `"`+bsULyDo+`ff11"`), "nem"},
+	{"bigint-dong-ls-ps", kcTaggedLyDo("BigInt", `"`+bsULyDo+`2028 7 `+bsULyDo+`2029"`), `"7"`},
+	{"bigint-zwsp", kcTaggedLyDo("BigInt", `"`+bsULyDo+`200b5"`), "nem"},
+	{"bigint-mvs", kcTaggedLyDo("BigInt", `"`+bsULyDo+`180e5"`), "nem"},
+	{"bigint-so", kcTaggedLyDo("BigInt", `5`), "id036"},
+	{"bigint-mang", kcTaggedLyDo("BigInt", `[7]`), "id036"},
+	{"bigint-vang-value", `{"__prismaRawParameters__":true,"values":{"$type":"BigInt"}}`, "id036"},
+	{"bytes-chuan", kcTaggedLyDo("Bytes", `"AAE="`), `"AAE="`},
+	{"bytes-thieu-dem", kcTaggedLyDo("Bytes", `"AAE"`), `"AAE="`},
+	{"bytes-ky-tu-la", kcTaggedLyDo("Bytes", `"!!AA"`), `"AA=="`},
+	{"bytes-url", kcTaggedLyDo("Bytes", `"-_-_"`), `"+/+/"`},
+	{"bytes-dem-giua", kcTaggedLyDo("Bytes", `"AA==AA"`), `"AA=="`},
+	{"bytes-cat-byte-thap", kcTaggedLyDo("Bytes", `"ŁŁŁŁ"`), `"AAAA"`},
+	{"bytes-cap-surrogate", kcTaggedLyDo("Bytes", `"😀AAA"`), `""`},
+	{"bytes-khoang-trang", kcTaggedLyDo("Bytes", `" A A E = "`), `"AAE="`},
+	{"bytes-dai-1401", kcTaggedLyDo("Bytes", `"`+strings.Repeat("QU", 700)+`="`), `"` + strings.Repeat("QU", 700) + `"`},
+	{"bytes-so", kcTaggedLyDo("Bytes", `5`), "id036"},
+	{"json-giu-proto-va-tag", kcTaggedLyDo("Json", `"{\"b\":2,\"__proto__\":{\"$type\":\"DateTime\"}}"`), `{"b":2,"__proto__":{"$type":"DateTime"}}`},
+	{"json-surrogate-trong-chuoi", kcTaggedLyDo("Json", `"\"`+bsULyDo+`d800\""`), `"` + bsULyDo + `d800"`},
+	{"json-surrogate-ngoai-chuoi", kcTaggedLyDo("Json", `"`+bsULyDo+`d800"`), "nem"},
+	{"json-surrogate-sau-gach", kcTaggedLyDo("Json", `"\"\\`+bsULyDo+`d800\""`), "nem"},
+	{"json-hong", kcTaggedLyDo("Json", `"[1,\"x\""`), "nem"},
+	{"json-bom", kcTaggedLyDo("Json", `"`+bsULyDo+`feff1"`), "nem"},
+	{"json-object", kcTaggedLyDo("Json", `{"a":1}`), "id036"},
+	{"enum-chua-datetime", kcTaggedLyDo("Enum", `{"$type":"DateTime","value":"2020"}`), `{"$type":"DateTime","value":"2020"}`},
+	{"raw-vang-value", `{"__prismaRawParameters__":true,"values":{"$type":"Raw"}}`, "vang"},
+	{"thu-tu-id036-truoc-nem", `{"__prismaRawParameters__":true,"values":[{"$type":"DateTime","value":"x"},{"$type":"FieldRef","value":1}]}`, "id036"},
+	{"thu-tu-nem-truoc-id036", `{"__prismaRawParameters__":true,"values":[{"$type":"FieldRef","value":1},{"$type":"DateTime","value":"x"}]}`, "nem"},
+	{"thu-tu-ro-nem-truoc-z", `{"b":` + kcTaggedLyDo("Decimal", `"1"`) + `,"a":{"toStringTag":"[object Decimal]"}}`, "nem"},
+	{"thu-tu-z-id036-truoc-proto-null", `{"b":` + kcTaggedLyDo("Decimal", `"1"`) + `,"a":{"__proto__":null}}`, "id036"},
+	{"thu-tu-z-proto-null-truoc-id036", `{"a":{"__proto__":null},"b":` + kcTaggedLyDo("Decimal", `"1"`) + `}`, "nem"},
+	{"thua-ke-enum-tu-kc", `{"__proto__":` + kcTaggedLyDo("Enum", `"E"`) + `,"a":1}`, `"E"`},
+	{"thua-ke-bigint-tu-kc", `{"__proto__":` + kcTaggedLyDo("BigInt", `"0x10"`) + `,"a":1}`, `"16"`},
+	{"thua-ke-type-rong", `{"__proto__":{"$type":"","y":1},"a":1}`, "nem"},
+	{"thua-ke-raw-qua-hai-tang", `{"__proto__":{"__proto__":{"$type":"x"}},"a":1}`, `{"$type":"x"}`},
+	{"value-rieng-che-raw", `{"value":5,"__proto__":{"$type":"x"}}`, `5`},
+	{"constructor-name-thua-ke", `{"constructor":{"__proto__":{"name":"Object"}},"a":{"$type":""}}`, "nem"},
+	{"constructor-name-x", `{"constructor":{"name":"X"},"a":{"$type":""}}`, `{"constructor":{"name":"X"},"a":{"$type":""}}`},
+	{"constructor-undefined", `{"constructor":{"__prismaRawParameters__":true},"a":1}`, "nem"},
+	{"constructor-null-tu-kc", `{"constructor":{"__prismaRawParameters__":true,"values":null},"a":1}`, `{"constructor":null,"a":1}`},
+}
+
+func TestJsonLyDo_TaggedNhuPrismaThat(t *testing.T) {
+	for _, tc := range bangTaggedLyDo {
+		t.Run(tc.ten, func(t *testing.T) { soKhopLyDo(t, tc.lyDo, tc.muon) })
+	}
+}
+
+// bangProtoUint8ArrayJS: tag Bytes làm __proto__ của object trong cây values thô ⇒ gp đặt prototype là một
+// Uint8Array (dài 2), rồi `r[k] = …` (strict mode) theo [[Set]] của TypedArray: chỉ số số chuẩn ngoài [0, 2),
+// không nguyên hay -0 ⇒ bỏ qua; length, byteLength, byteOffset, buffer (getter), BYTES_PER_ELEMENT (chỉ đọc) ⇒
+// TypeError; key khác ⇒ thuộc tính riêng. Ở lượt một (ngoài values) tag chỉ là bọc Raw. Cột muon là Ro/Z/K thật.
+var bangProtoUint8ArrayJS = func() (ra []struct{ ten, lyDo, muon string }) {
+	tag := `{"$type":"Bytes","value":"AAE="}`
+	kc := func(v string) string { return `{"__prismaRawParameters__":true,"values":` + v + `}` }
+	for _, c := range []struct{ k, muon string }{
+		{"0", `{"0":7}`}, {"1", `{"1":7}`}, {"2", `{"2":7}`}, {"-0", `{}`}, {"1.5", `{}`}, {"Infinity", `{}`},
+		{"NaN", `{}`}, {"1e21", `{"1e21":7}`}, {"01", `{"01":7}`}, {"-1", `{}`}, {"4294967295", `{}`},
+		{"length", "nem"}, {"byteLength", "nem"}, {"byteOffset", "nem"}, {"buffer", "nem"}, {"BYTES_PER_ELEMENT", "nem"},
+		{"constructor", `{"__proto__":` + tag + `,"constructor":7}`}, {"map", `{"map":7}`}, {"a", `{"a":7}`},
+	} {
+		ra = append(ra, struct{ ten, lyDo, muon string }{"proto-byte-" + c.k, kc(`{"__proto__":` + tag + `,"` + c.k + `":7}`), c.muon})
+	}
+	return append(ra,
+		struct{ ten, lyDo, muon string }{"proto-byte-qua-object", kc(`{"__proto__":{"__proto__":` + tag + `,"a":1},"length":7}`), "nem"},
+		struct{ ten, lyDo, muon string }{"proto-byte-key-rieng-che", kc(`{"__proto__":{"__proto__":` + tag + `,"length":1},"length":7}`), "nem"},
+		struct{ ten, lyDo, muon string }{"proto-byte-ro-khong-anh-huong", `{"__proto__":` + tag + `,"length":7}`, tag},
+	)
+}()
+
+func TestJsonLyDo_ProtoUint8ArrayJS(t *testing.T) {
+	for _, tc := range bangProtoUint8ArrayJS {
+		t.Run(tc.ten, func(t *testing.T) { soKhopLyDo(t, tc.lyDo, tc.muon) })
+	}
+}
+
+// TestJsonLyDo_KhongMangNoiDungLyDo: ba lỗi có chữ cố định (log của Task 7 ghi lỗi, không được mang reason).
+func TestJsonLyDo_KhongMangNoiDungLyDo(t *testing.T) {
+	const bi = "bi-mat-trong-reason"
+	for _, lyDo := range []string{
+		`{"$type":"","x":"` + bi + `"}`,
+		kcTaggedLyDo("DateTime", `"`+bi+`"`),
+		`{"x":"` + bi + `","a":` + mangSauLyDo(nguongSauLyDo) + `}`,
+	} {
+		_, err := jsonLyDo(lyDoTuThanJS(t, []byte(`{"reason":`+lyDo+`}`)))
+		if err == nil || strings.Contains(fmt.Sprint(err), bi) {
+			t.Errorf("jsonLyDo(%.60s…) lỗi %v", lyDo, err)
+		}
+	}
+}
