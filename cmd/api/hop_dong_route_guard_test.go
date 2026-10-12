@@ -426,8 +426,10 @@ func kiemHopDongRouteGuard(t *testing.T, mt moiTruongHD, rules []proxy.Rule, ban
 // Hợp đồng route↔guard trên router THẬT (buildMux, testDeps có checkerGia;
 // Redis là redisPhienGia có bộ đếm), với hai JSON chụp từ dist và routes.yaml
 // thật. Sàn: mỗi luật xét ít nhất một route; (i) có route ở cả ba mức 0, 1, 2
-// lượt JWT. Không route public nào của JSON có permissions (nên (h) không phải
-// định nghĩa lời gọi của PoliciesGuard khi không có user).
+// lượt JWT; (h) có ít nhất một route Go mang permissions (từ lát 2c: POST
+// /auth/{userId}/anonymize với user:anonymize — spec SP2 §13.4.6). Không route
+// public nào của JSON có permissions (nên (h) không phải định nghĩa lời gọi
+// của PoliciesGuard khi không có user).
 func TestHopDongRouteGuard_KhopNest(t *testing.T) {
 	bang, app := docBangNest(t), docAppGuards(t)
 	for _, m := range bang {
@@ -446,8 +448,9 @@ func TestHopDongRouteGuard_KhopNest(t *testing.T) {
 	for _, v := range bad {
 		t.Error(v)
 	}
-	if so.e < 1 || so.f < 1 || so.g < 1 || so.h < 1 || so.i[0] < 1 || so.i[1] < 1 || so.i[2] < 1 {
-		t.Errorf("số phép kiểm = %+v, muốn mỗi luật ≥ 1 và (i) có cả ba mức 0, 1, 2 lượt JWT (sàn chống xanh rỗng)", so)
+	if so.e < 1 || so.f < 1 || so.g < 1 || so.h < 1 || so.hQuyen < 1 || so.i[0] < 1 || so.i[1] < 1 || so.i[2] < 1 {
+		t.Errorf("số phép kiểm = %+v, muốn mỗi luật ≥ 1, (h) có route mang permissions và (i) có cả ba mức 0, 1, 2 "+
+			"lượt JWT (sàn chống xanh rỗng)", so)
 	}
 	t.Logf("%d mục JSON; (e) %d rule; (f) %d route; (g) %d route ghi; (h) %d route × ADMIN, USER (%d route có permissions); (i) 0/1/2 lượt JWT: %d/%d/%d route",
 		len(bang), so.e, so.f, so.g, so.h, so.hQuyen, so.i[0], so.i[1], so.i[2])
