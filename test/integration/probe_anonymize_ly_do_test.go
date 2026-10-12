@@ -1,0 +1,362 @@
+package integration
+
+// Corpus `reason` của POST /api/v1/auth/:userId/anonymize (SP2 lát 2c Task 2(b);
+// spec SP2 §13.1 M7, §13.4.1, §13.7 điểm 5): scripts/probe/p-anonymize-ly-do.mjs
+// chạy anonymize THẬT của app Nest offline (dist + Prisma 7.8.0 + adapter-pg)
+// trên database thử, Redis giả trong bộ nhớ, mỗi ca một nạn nhân riêng; ghi
+// internal/iam/auth/testdata/ly-do-node.jsonl mà TestJsonLyDo_KhopCorpusNode
+// (internal/iam/auth, Task 6) so từng dòng. Máy không có repo NestJS đã build
+// (CI) thì Skip báo to. Khoá:
+//   - chạy lại (hạn treo 5 s) ra ĐÚNG từng byte file đã commit, và file mang
+//     đúng hành vi addendum đã đo (muonLyDo: NUL ⇒ 22P05, surrogate ⇒ 22P02,
+//     String(reason) ném sau khi xong, bộ tuần tự ném, lồng sâu, ID-036 ở
+//     y10/y12/x08/x10, ba ca không phải ID-036, NB-058 treo sau UPDATE);
+//   - chốt an toàn exit 2 TRƯỚC mọi I/O (secret dev, tên database sai, TZ khác
+//     UTC, PROBE_CONG_APP là cổng sống, đối số sai) — chứng minh "không I/O"
+//     bằng địa chỉ chết 127.0.0.1:9 như TestProbeAuthOffline_ChotAnToanExit2TruocIO;
+//   - ca treo NB-058 bị giết ở hạn cứng (3 s) trong khi đối chứng Decimal hợp
+//     lệ cùng hạn ra 201; probe vẫn thoát 0 và DROP database thử nó tạo.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
+)
+
+const (
+	probeLyDo    = "scripts/probe/p-anonymize-ly-do.mjs"               // chạy với cmd.Dir = gốc repo
+	fileLyDoNode = "../../internal/iam/auth/testdata/ly-do-node.jsonl" // từ test/integration
+)
+
+// dauLyDo: dòng đầu mà p-anonymize-ly-do.mjs in cho mọi oracle, đúng từng byte.
+const dauLyDo = `{"_dau":{"node":"v24.15.0","script":"scripts/probe/p-anonymize-ly-do.mjs","ghiChu":"Sinh từ Node — KHÔNG sửa tay"}}`
+
+// dongLyDo: một dòng ca của ly-do-node.jsonl.
+type dongLyDo struct {
+	ID       string  `json:"id"`
+	ThanB64  string  `json:"thanB64"`
+	DongHo   int64   `json:"dongHo"`
+	Status   *int    `json:"status"`
+	NewValue *string `json:"newValue"`
+	Loi      string  `json:"loi"`
+	Scrub    bool    `json:"scrub"`
+	Audit    int     `json:"audit"`
+	ID036    bool    `json:"id036"`
+}
+
+func canNestDistLyDo(t *testing.T) {
+	t.Helper()
+	canNestDistCo(t, "probe anonymize-ly-do", "Build lại backend/dist từ commit Nest đang chạy ở :8100 rồi chạy lại.",
+		"modules/auth/auth.controller.js", "modules/auth/services/user-anonymization.service.js",
+		"modules/authz/guards/policies.guard.js", "core/database/prisma.service.js")
+}
+
+// docDongLyDo tách văn bản jsonl: dòng đầu phải đúng dauLyDo; các dòng sau
+// strict (không trường lạ).
+func docDongLyDo(t *testing.T, nguon, vanBan string) []dongLyDo {
+	t.Helper()
+	dong := strings.Split(strings.TrimRight(vanBan, "\n"), "\n")
+	if len(dong) < 2 || dong[0] != dauLyDo {
+		t.Fatalf("%s: dòng đầu phải là %s (có %d dòng)", nguon, dauLyDo, len(dong))
+	}
+	var ra []dongLyDo
+	for i, d := range dong[1:] {
+		dec := json.NewDecoder(strings.NewReader(d))
+		dec.DisallowUnknownFields()
+		var x dongLyDo
+		if err := dec.Decode(&x); err != nil {
+			t.Fatalf("%s dòng %d: %v", nguon, i+2, err)
+		}
+		ra = append(ra, x)
+	}
+	return ra
+}
+
+// muonLyDo: hành vi đã đo ở addendum (Node offline mục 1, 10; spec §13.1 M7,
+// §13.7 điểm 5) mà oracle phải mang: status (0 = treo), loi, có newValue,
+// scrub, audit, id036.
+var muonLyDo = []struct {
+	id         string
+	status     int
+	loi        string
+	coNewValue bool
+	scrub      bool
+	audit      int
+	id036      bool
+}{
+	{"a03-object-rong", 201, "", true, true, 1, false},
+	{"a11-reason-null", 201, "", true, true, 1, false},
+	{"a18-reason-nul", 500, "pg22P05", true, true, 0, false},
+	{"a19-reason-surrogate", 500, "pg22P02", true, true, 0, false},
+	{"g14-reason-nul-trong-key", 500, "pg22P05", true, true, 0, false},
+	{"a25-reason-sau-mang-5000", 500, "quaSau", false, true, 0, false},
+	{"a27-reason-sau-object-3000", 500, "quaSau", false, true, 0, false},
+	{"z03-type-sau-3000", 500, "quaSau", false, true, 0, false},
+	{"z28-raw-params-top-sau", 500, "quaSau", false, true, 0, false},
+	{"h02-proto-null", 500, "nem", false, true, 0, false},
+	{"y01-type-rong", 500, "nem", false, true, 0, false},
+	{"y09-kc-type-la", 500, "nem", false, true, 0, false},
+	{"y13-kc-bigint-hong", 500, "nem", false, true, 0, false},
+	{"y15-kc-fieldref", 500, "nem", false, true, 0, false},
+	{"z07-type-rong-proto-null", 500, "nem", false, true, 0, false},
+	{"z15-decimal-tag", 500, "nem", false, true, 0, false},
+	{"i01-tostring-so", 500, "logNem", true, true, 1, false},
+	{"z14-type-tostring", 500, "logNem", true, true, 1, false},
+	{"i02-valueof-so", 201, "", true, true, 1, false},
+	{"i06-mang-null", 201, "", true, true, 1, false},
+	{"y10-kc-datetime-hong", 201, "", true, true, 1, true},
+	{"y12-kc-decimal", 201, "", true, true, 1, true},
+	{"x08-proto-kc-datetime", 201, "", true, true, 1, true},
+	{"x10-kc-datetime-iso", 201, "", true, true, 1, true},
+	{"y07-kc-bigint", 201, "", true, true, 1, false},
+	{"y08-kc-json", 201, "", true, true, 1, false},
+	{"y11-kc-bytes", 201, "", true, true, 1, false},
+	{"g01-type-datetime", 201, "", true, true, 1, false},
+	{"g07-type-decimal", 201, "", true, true, 1, false},
+	{"g11-mang-type", 201, "", true, true, 1, false},
+	{"s8-khong-id036-giu-kc-datetime", 201, "", true, true, 1, false},
+	{"s8-khong-id036-enum-chua-datetime", 201, "", true, true, 1, false},
+	{"x05-kc-key-thua-sau", 201, "", true, true, 1, false},
+	{"x06-tagged-key-thua-sau", 201, "", true, true, 1, false},
+	{"x07-key-trung-ghi-de-sau", 201, "", true, true, 1, false},
+	{"x09-kc-proto-kc-mang-sau", 201, "", true, true, 1, false},
+	{"t01-doi-chung-decimal-hop-le", 201, "", true, true, 1, true},
+	{"t02-decimal-gia-d-1-0", 0, "treo", false, true, 0, true},
+	{"t03-decimal-gia-d-null", 0, "treo", false, true, 0, true},
+	{"t04-decimal-gia-d-false", 0, "treo", false, true, 0, true},
+}
+
+// kiemLyDoNhuAddendum: dòng của các ca trong muonLyDo đúng hành vi đã đo;
+// mọi dòng cùng đồng hồ, id không trùng, luật có/vắng newValue của hợp đồng.
+func kiemLyDoNhuAddendum(t *testing.T, ds []dongLyDo) {
+	t.Helper()
+	theoID := map[string]dongLyDo{}
+	for _, d := range ds {
+		if _, co := theoID[d.ID]; co {
+			t.Errorf("id trùng: %s", d.ID)
+		}
+		theoID[d.ID] = d
+		if d.DongHo != ds[0].DongHo {
+			t.Errorf("%s: dongHo %d khác dòng đầu %d", d.ID, d.DongHo, ds[0].DongHo)
+		}
+		vang := d.Loi == "nem" || d.Loi == "quaSau" || d.Loi == "treo"
+		if (d.NewValue == nil) != vang {
+			t.Errorf("%s: loi %q mà newValue có = %v", d.ID, d.Loi, d.NewValue != nil)
+		}
+		if (d.Status == nil) != (d.Loi == "treo") || (d.Status != nil && (*d.Status == 201) != (d.Loi == "")) {
+			t.Errorf("%s: status %v không khớp loi %q", d.ID, d.Status, d.Loi)
+		}
+	}
+	for _, m := range muonLyDo {
+		d, co := theoID[m.id]
+		if !co {
+			t.Errorf("oracle thiếu ca %s", m.id)
+			continue
+		}
+		st := 0
+		if d.Status != nil {
+			st = *d.Status
+		}
+		if st != m.status || d.Loi != m.loi || (d.NewValue != nil) != m.coNewValue || d.Scrub != m.scrub ||
+			d.Audit != m.audit || d.ID036 != m.id036 {
+			t.Errorf("%s = status %d loi %q newValue %v scrub %v audit %d id036 %v; muốn %d %q %v %v %d %v", m.id, st, d.Loi,
+				d.NewValue != nil, d.Scrub, d.Audit, d.ID036, m.status, m.loi, m.coNewValue, m.scrub, m.audit, m.id036)
+		}
+	}
+}
+
+// envProbeLyDo: database thử do Go dựng (schema + rbac.sql + auth-seed.sql),
+// secret CI, TZ=UTC. Không Redis (probe dùng Redis giả).
+func envProbeLyDo(t *testing.T) []string {
+	t.Helper()
+	db := testdb.TaoDatabaseCoSchema(t)
+	testdb.NapSeed(t, db, "rbac.sql")
+	testdb.NapSeed(t, db, "auth-seed.sql")
+	return []string{"PROBE_DATABASE_URL=" + db.URL, "JWT_SECRET=ci-secret", "JWT_REFRESH_SECRET=ci-refresh-secret",
+		"NODE_ENV=development", "TZ=UTC", "PROBE_CONG_APP=0"}
+}
+
+func TestProbeAnonymizeLyDo_TaiTaoCorpus(t *testing.T) {
+	canNestDistLyDo(t)
+	raw, err := os.ReadFile(fileLyDoNode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kiemLyDoNhuAddendum(t, docDongLyDo(t, fileLyDoNode, string(raw)))
+	out, loi, code := chayNode(t, envProbeLyDo(t), probeLyDo, "--han-treo", "5")
+	if code != 0 {
+		t.Fatalf("probe exit %d:\n%s", code, loi)
+	}
+	if out == string(raw) {
+		return
+	}
+	// Chỉ ra dòng lệch đầu tiên.
+	moi := strings.Split(out, "\n")
+	cu := strings.Split(string(raw), "\n")
+	for i := range max(len(moi), len(cu)) {
+		var a, b string
+		if i < len(moi) {
+			a = moi[i]
+		}
+		if i < len(cu) {
+			b = cu[i]
+		}
+		if a != b {
+			t.Fatalf("chạy lại khác %s ở dòng %d (dist Nest hay probe đổi — sinh lại bằng lệnh của plan rồi chạy "+
+				"TestJsonLyDo_KhopCorpusNode):\n  chạy lại: %.400s\n  oracle:   %.400s", fileLyDoNode, i+1, a, b)
+		}
+	}
+}
+
+func TestProbeAnonymizeLyDo_ChotAnToanExit2TruocIO(t *testing.T) {
+	canNestDistLyDo(t)
+	env := func(ghiDe ...string) []string {
+		return append([]string{
+			"JWT_SECRET=ci-secret", "JWT_REFRESH_SECRET=ci-refresh-secret", "NODE_ENV=development", "TZ=UTC",
+			"PROBE_DATABASE_URL=" + urlDBChetHopLe, "DIRECT_URL=postgres://probe:probe@127.0.0.1:9/flashsale",
+			"PROBE_CONG_APP=0", "REDIS_HOST=127.0.0.1", "REDIS_PORT=9",
+		}, ghiDe...)
+	}
+	cases := []struct {
+		ten       string
+		env       []string
+		args      []string
+		thongDiep string
+	}{
+		{"secret_dev_access", env("JWT_SECRET=secret-dev-khong-phai-ci"), nil, "chỉ chạy với secret CI công khai"},
+		{"secret_dev_refresh", env("JWT_REFRESH_SECRET=refresh-dev-khong-phai-ci"), nil, "chỉ chạy với secret CI công khai"},
+		{"secret_thieu", env("JWT_SECRET="), nil, "chỉ chạy với secret CI công khai"},
+		{"db_ten_sai", env("PROBE_DATABASE_URL=" + urlDBTenSai), nil, "chỉ nhận database test schema_selftest_<12 hex>"},
+		{"db_ten_dev", env("PROBE_DATABASE_URL=postgres://probe:probe@127.0.0.1:9/flashsale"), nil, "chỉ nhận database test schema_selftest_<12 hex>"},
+		{"db_ten_hex_ngan", env("PROBE_DATABASE_URL=postgres://probe:probe@127.0.0.1:9/schema_selftest_0123"), nil, "chỉ nhận database test schema_selftest_<12 hex>"},
+		{"tz_ho_chi_minh", env("TZ=Asia/Ho_Chi_Minh"), nil, "TZ phải là UTC"},
+		{"tz_rong", env("TZ="), nil, "TZ phải là UTC"},
+		{"cong_8100", env("PROBE_CONG_APP=8100"), nil, "không bao giờ 8000, 8100, 8180"},
+		{"cong_8000", env("PROBE_CONG_APP=8000"), nil, "không bao giờ 8000, 8100, 8180"},
+		{"cong_8180", env("PROBE_CONG_APP=8180"), nil, "không bao giờ 8000, 8100, 8180"},
+		{"cong_08100", env("PROBE_CONG_APP=08100"), nil, "không bao giờ 8000, 8100, 8180"},
+		{"cong_khong_so", env("PROBE_CONG_APP=abc"), nil, "không bao giờ 8000, 8100, 8180"},
+		{"cong_qua_lon", env("PROBE_CONG_APP=70000"), nil, "không bao giờ 8000, 8100, 8180"},
+		{"ca_la", env(), []string{"--ca", "a03-object-rong,khong-co"}, "ca lạ: khong-co"},
+		{"han_treo_0", env(), []string{"--han-treo", "0"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"co_la", env(), []string{"--chup", "x"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"con_ca_la", env(), []string{"--con", "khong-co"}, "dùng: p-anonymize-ly-do.mjs"},
+	}
+	for _, c := range cases {
+		t.Run(c.ten, func(t *testing.T) {
+			_, loi, code := chayNode(t, c.env, append([]string{probeLyDo}, c.args...)...)
+			if code != 2 {
+				t.Errorf("exit %d, muốn 2:\n%s", code, loi)
+			}
+			if !strings.Contains(loi, c.thongDiep) {
+				t.Errorf("stderr thiếu %q:\n%s", c.thongDiep, loi)
+			}
+			for _, dau := range []string{"ECONNREFUSED", "127.0.0.1:9", "connect ", "database thử"} {
+				if strings.Contains(loi, dau) {
+					t.Errorf("stderr có dấu vết I/O %q:\n%s", dau, loi)
+				}
+			}
+		})
+	}
+}
+
+// TestProbeAnonymizeLyDo_CaTreoBiGiet: ca NB-058 (Decimal giả d:[1,0]) và đối
+// chứng Decimal "1.50", cùng hạn cứng 3 s, mỗi ca một tiến trình con. Probe tự
+// dựng database thử (không PROBE_DATABASE_URL) để kiểm cả đường DROP.
+func TestProbeAnonymizeLyDo_CaTreoBiGiet(t *testing.T) {
+	canNestDistLyDo(t)
+	goc := os.Getenv("DIRECT_URL")
+	if goc == "" {
+		t.Fatal("DIRECT_URL chưa set — chạy: set -a && . .env && set +a && make test-int")
+	}
+	// Bỏ hẳn PROBE_DATABASE_URL (đặt rỗng là "có đặt" ⇒ exit 2): probe tự dựng
+	// database thử trên DIRECT_URL rồi DROP.
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PROBE_DATABASE_URL=") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "JWT_SECRET=ci-secret", "JWT_REFRESH_SECRET=ci-refresh-secret", "NODE_ENV=development", "TZ=UTC",
+		"PROBE_CONG_APP=0")
+	bat := time.Now()
+	out, loi, code := chayNodeEnv(t, env, probeLyDo, "--ca", "t01-doi-chung-decimal-hop-le,t02-decimal-gia-d-1-0",
+		"--han-treo", "3")
+	if code != 0 {
+		t.Fatalf("probe exit %d (muốn 0 dù ca bị giết):\n%s", code, loi)
+	}
+	ds := docDongLyDo(t, "stdout", out)
+	if len(ds) != 2 || ds[0].ID != "t01-doi-chung-decimal-hop-le" || ds[1].ID != "t02-decimal-gia-d-1-0" {
+		t.Fatalf("stdout có %d ca, muốn đối chứng rồi NB-058:\n%s", len(ds), out)
+	}
+	if ds[0].Status == nil || *ds[0].Status != 201 {
+		t.Fatalf("máy quá chậm cho hạn 3 s: đối chứng Decimal hợp lệ không ra 201 (%+v) — không kết luận được ca treo", ds[0])
+	}
+	if d := ds[1]; d.Status != nil || d.Loi != "treo" || d.NewValue != nil || !d.Scrub || d.Audit != 0 || !d.ID036 {
+		t.Errorf("ca NB-058 = %+v, muốn status null, loi treo, không newValue, đã scrub, 0 audit, id036", d)
+	}
+	if !strings.Contains(loi, "ca t02-decimal-gia-d-1-0 không trả sau 3 s — SIGKILL") {
+		t.Errorf("stderr thiếu dòng giết ca treo:\n%s", loi)
+	}
+	if d := time.Since(bat); d > 60*time.Second {
+		t.Errorf("probe chạy %v — hạn cứng 3 s không có tác dụng?", d)
+	}
+	m := regexp.MustCompile(`database thử (schema_selftest_[0-9a-f]{12})\n`).FindStringSubmatch(loi)
+	if m == nil || !strings.Contains(loi, "đã DROP "+m[1]+", còn 0") {
+		t.Fatalf("stderr thiếu dòng tạo/DROP database thử:\n%s", loi)
+	}
+	// Kiểm độc lập (chỉ đọc catalog pg_database): database thử không còn.
+	ctx, huy := context.WithTimeout(context.Background(), 10*time.Second)
+	defer huy()
+	conn, err := pgx.Connect(ctx, goc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = '5s'"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM pg_database WHERE datname = $1", m[1]).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("database thử %s còn %d dòng trong pg_database sau khi probe thoát", m[1], n)
+	}
+}
+
+// chayNodeEnv: như chayNode nhưng env là TOÀN BỘ môi trường (không nối vào
+// os.Environ), để bỏ hẳn một biến.
+func chayNodeEnv(t *testing.T, env []string, thamSo ...string) (string, string, int) {
+	t.Helper()
+	cmd := exec.Command("node", thamSo...)
+	cmd.Dir = "../.."
+	cmd.Env = env
+	var out, loi strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &loi
+	err := cmd.Run()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return out.String(), loi.String(), 0
+	case errors.As(err, &ee):
+		return out.String(), loi.String(), ee.ExitCode()
+	}
+	t.Fatalf("không chạy được node %v: %v", thamSo, err)
+	return "", "", -1
+}
