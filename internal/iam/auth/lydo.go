@@ -35,10 +35,19 @@ import (
 // nguongSauLyDo là T_a của ID-034 mở rộng sang anonymize (§13.7 điểm 2): ngưỡng lạnh nhỏ nhất của chín hình
 // gốc mà Task 2(c) đo trên Nest (do-sau-ly-do-node.jsonl, dòng tomTat). Độ sâu đếm theo định nghĩa M7: reason ở
 // tầng 1, mỗi mảng hay object mà một lượt THẬT SỰ đi vào là một tầng; riêng lượt K, mỗi giá trị nó thăm (lá
-// nguyên thuỷ, BigInt, Uint8Array, cả thuộc tính undefined mà K rồi bỏ) cũng chiếm tầng của nó — replacer của K
-// được gọi cho cả lá, tốn thêm một tầng stack (đợt sửa cuối 2c, T6-I1: Nest lạnh 500 ở T_a − 1 mảng có lá số).
-// Chạm tầng nguongSauLyDo ⇒ errLyDoQuaSau.
+// nguyên thuỷ, BigInt, cả thuộc tính undefined mà K rồi bỏ) cũng chiếm tầng của nó — replacer của K được gọi cho
+// cả lá, tốn thêm một tầng stack (đợt sửa cuối 2c, T6-I1: Nest lạnh 500 ở T_a − 1 mảng có lá số); lá Uint8Array
+// chiếm tangLaByteLyDo tầng. Chạm tầng nguongSauLyDo ⇒ errLyDoQuaSau.
 const nguongSauLyDo = 2272
+
+// tangLaByteLyDo là số tầng một lá Uint8Array (kết quả tag Bytes) chiếm ở lượt K: replacer của K gọi
+// Buffer.from(r.buffer, r.byteOffset, r.byteLength).toString("base64") cho lá đó, chồng nhiều khung stack hơn
+// một lá thường. Re-review F1 đo Ro/Z/K thật của @prisma/client 7.8.0 trên Node v24.15.0 thuần, 6 mức đệm stack
+// (bang-chung-review-cuoi/rr-f1-t6): tiến trình lạnh mảng rỗng qua tới 2314 tầng, mảng có lá Bytes chỉ tới 2217
+// container ⇒ Δ 96–97 tầng (ấm Δ 3–5), lỗi RangeError trong K — Nest 500 sau UPDATE. Lấy 128 (> 97, bảo thủ,
+// không đo thêm trên app): lá Bytes ở tầng t ⇒ errLyDoQuaSau khi t + 127 ≥ nguongSauLyDo. Chỉ làm Go 500 sớm hơn
+// Nest (đúng chiều §13.7 điểm 2), không bao giờ Nest 500/Go 201.
+const tangLaByteLyDo = 128
 
 // Ba lỗi của jsonLyDo. Cả ba ⇒ 500 TRƯỚC UPDATE (kiểm ngay sau SELECT, không scrub). Chữ cố định, không mang
 // nội dung reason (log không ghi reason, §13.7 phần tự quyết).
@@ -453,8 +462,8 @@ func ypPrisma(t string, v giaTriJS) (giaTriJS, error) {
 // ⇒ chuỗi base64; object in thuộc tính riêng theo thứ tự (undefined ⇒ bỏ key, không in prototype), mảng in
 // undefined thành null. K thăm mọi giá trị của kết quả cuối (cây Raw, bọc Raw chưa mở, object giữ nguyên, kết
 // quả Enum/Raw/Json) và gọi replacer cho từng giá trị, kể cả lá và thuộc tính undefined sẽ bị bỏ: mỗi giá trị
-// nằm ở một tầng (mảng, object: tầng của nó; con: tầng + 1). toJSON không bao giờ là hàm (dữ liệu JSON), nên
-// không gọi. x undefined (JSON.stringify trả undefined) do bên gọi xử lý; ở đây in null như phần tử mảng.
+// nằm ở một tầng (mảng, object: tầng của nó; con: tầng + 1); lá Uint8Array chiếm tangLaByteLyDo tầng (tang …
+// tang + tangLaByteLyDo − 1). toJSON không bao giờ là hàm (dữ liệu JSON), nên không gọi. x undefined (JSON.stringify trả undefined) do bên gọi xử lý; ở đây in null như phần tử mảng.
 func ghiK(b *bytes.Buffer, x giaTriJS) error { return ghiKPrismaTang(b, x, 1) }
 
 func ghiKPrismaTang(b *bytes.Buffer, x giaTriJS, tang int) error {
@@ -469,6 +478,10 @@ func ghiKPrismaTang(b *bytes.Buffer, x giaTriJS, tang int) error {
 	case loaiJSChuoi, loaiJSBigInt:
 		httpx.ChuoiJSONNode(b, x.chuoi)
 	case loaiJSByte:
+		// Replacer của K đổi Uint8Array sang base64 ngay ở tầng này: tốn tangLaByteLyDo tầng stack.
+		if err := kiemSauLyDo(tang + tangLaByteLyDo - 1); err != nil {
+			return err
+		}
 		httpx.ChuoiJSONNode(b, base64.StdEncoding.EncodeToString(x.mangByte))
 	case loaiJSMang:
 		b.WriteByte('[')
