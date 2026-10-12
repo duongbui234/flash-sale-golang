@@ -263,11 +263,16 @@
 #
 # GOLDEN_DIR (mặc định test/golden): thư mục chứa requests.yaml, responses/ và
 # fixtures/. Chỉ test/integration/capture_golden_test.go đổi biến này, để chạy
-# script thật với một NestJS giả mà không đụng golden của repo.
+# script thật với một NestJS giả mà không đụng golden của repo. Lượt có POST
+# sống tới login, register hay anonymize mà GOLDEN_DIR khác test/golden của
+# repo ⇒ exit 2 trước mọi I/O (kiem_golden_dir_lop1: lớp chốt 1 mặc định kiểm
+# requests.yaml của repo), trừ test của script (LENH_KIEM_LOP1 ghi đè, NestJS
+# không ở cổng sống 8000, 8100, 8180).
 set -euo pipefail
 
 NEST=${NEST_UPSTREAM:-http://localhost:8100}
 GOLDEN_DIR=${GOLDEN_DIR:-test/golden}
+GOC_REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 mkdir -p "$GOLDEN_DIR/responses"
 
 # exec: python THAY tiến trình bash, nên tín hiệu gửi vào PID của script
@@ -275,7 +280,7 @@ mkdir -p "$GOLDEN_DIR/responses"
 # tới thẳng python và khối finally bên dưới vẫn logout. Không có exec thì bash
 # chết còn python mồ côi chạy tiếp tới hết lượt, ghi đè golden (M1); cùng lý do
 # với scripts/rebuild-product-view.sh.
-exec python3 - "$NEST" "$GOLDEN_DIR" <<'PY'
+exec python3 - "$NEST" "$GOLDEN_DIR" "$GOC_REPO" <<'PY'
 import base64
 import fcntl
 import hashlib
@@ -297,7 +302,7 @@ from pathlib import Path
 
 import yaml
 
-nest_url, golden_dir = sys.argv[1], Path(sys.argv[2])
+nest_url, golden_dir, goc_repo = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 out_dir = golden_dir / 'responses'
 parsed = urllib.parse.urlsplit(nest_url)
 HOST = parsed.hostname
@@ -887,6 +892,33 @@ def kiem_anon_song(ds):
             '(Nest sẽ anonymize dòng đó nếu Policies lỡ cho qua). KHÔNG gửi request nào — báo chủ dự án.')
         sys.exit(2)
     print(f'lớp chốt 2 anonymize xanh: {EMAIL_GOLDEN_409} USER chưa anonymize, UUID_DICH_ANON 0 dòng (DB {db!r})')
+
+
+# Cổng của dịch vụ sống trên máy dev (Nest :8100, proxy :8000, Go api :8180):
+# test của script không bao giờ trỏ NestJS vào đó (kiem_golden_dir_lop1).
+CONG_SONG = (8000, 8100, 8180)
+
+
+def kiem_golden_dir_lop1(ds):
+    """T8-3 của review lát 2c (từ 2b): lớp chốt 1 mặc định (LENH_KIEM_LOP1 vắng:
+    go test TestYeuCauGoldenSong_*) kiểm requests.yaml CỦA REPO (test/golden),
+    không phải GOLDEN_DIR. Lượt có POST sống tới login, register hay anonymize
+    (route_ghi_auth, không probe) mà GOLDEN_DIR khác test/golden của repo (so
+    đường thật) ⇒ exit 2 TRƯỚC mọi I/O (trước lớp 1, chốt DB, request mạng). Chỉ
+    test của script được dùng GOLDEN_DIR tạm: LENH_KIEM_LOP1 ghi đè VÀ cổng của
+    NEST_UPSTREAM ngoài CONG_SONG."""
+    if not any(not r.get('probe') and route_ghi_auth(r) for r in ds):
+        return
+    golden_repo = (goc_repo / 'test' / 'golden').resolve()
+    if golden_dir.resolve() == golden_repo:
+        return
+    if os.environ.get('LENH_KIEM_LOP1') and PORT not in CONG_SONG:
+        return
+    loi(f'GOLDEN_DIR={str(golden_dir)!r} khác {str(golden_repo)!r}: lượt có POST sống tới login, register hay '
+        'anonymize, mà lớp chốt 1 mặc định kiểm requests.yaml của repo — không phải file của lượt này '
+        f'(chỉ test của script, LENH_KIEM_LOP1 ghi đè và NestJS ngoài cổng {", ".join(map(str, CONG_SONG))}, '
+        'mới được dùng GOLDEN_DIR khác). KHÔNG gửi request nào.')
+    sys.exit(2)
 
 
 def kiem_lop1(ds):
@@ -2000,6 +2032,7 @@ for r in reqs:
         loi(f"{r['id']}: special case không rõ: {r['special']!r}")
         sys.exit(2)
 kiem_thu_tu(reqs)
+kiem_golden_dir_lop1(reqs)
 kiem_lop1(reqs)
 kiem_user_409(reqs)
 kiem_anon_song(reqs)
