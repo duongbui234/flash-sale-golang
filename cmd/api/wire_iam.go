@@ -17,18 +17,18 @@ import (
 )
 
 // mountIAM gắn module iam/auth vào r (đã ở dưới /api/v1). g là bộ guard dùng
-// chung do buildMux dựng một lần (guards(d)). Bộ ghi audit (platform/audit,
-// spec SP2 A36) dựng ở đây — một bộ cho cả app, đồng hồ d.Now — và được chờ
-// ở pha 2 của lifecycle qua d.ChoPha2 ("drain-audit"), trước khi pool
-// Postgres đóng ở pha 3, như bộ ghi search_log. iam/rbac nhận cùng pool,
-// Redis và logger; iam/auth nhận cả hai cùng đồng hồ, bộ sinh (nil ⇒ mặc định
-// của constructor) và hash dummy của routerDeps (rỗng ⇒ auth.New panic).
-func mountIAM(r chi.Router, d routerDeps, g guard.Set) {
+// chung và q là iam/rbac, cả hai do buildMux dựng một lần (guards(d, ck),
+// rbac.New; spec SP2 §13.1 M4): mountIAM không dựng rbac.Module. Bộ ghi audit
+// (platform/audit, spec SP2 A36) dựng ở đây — một bộ cho cả app, đồng hồ
+// d.Now — và được chờ ở pha 2 của lifecycle qua d.ChoPha2 ("drain-audit"),
+// trước khi pool Postgres đóng ở pha 3, như bộ ghi search_log. iam/auth nhận
+// bộ ghi, q (auth.Deps.Quyen), đồng hồ, bộ sinh (nil ⇒ mặc định của
+// constructor) và hash dummy của routerDeps (rỗng ⇒ auth.New panic).
+func mountIAM(r chi.Router, d routerDeps, g guard.Set, q *rbac.Module) {
 	bo := audit.New(d.Pool, d.Now, d.Logger)
 	if d.ChoPha2 != nil {
 		d.ChoPha2("drain-audit", bo.Cho)
 	}
-	q := rbac.New(rbac.Deps{Pool: d.Pool, Redis: d.Redis, Logger: d.Logger})
 	auth.New(auth.Deps{
 		Pool:        d.Pool,
 		Redis:       d.Redis,
