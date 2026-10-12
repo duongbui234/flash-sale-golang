@@ -43,6 +43,11 @@
 // rồi kiểm ZCARD user_sessions:<uid> = 0 và không còn session:/refresh_token:
 // của sid đã tạo.
 //
+// Chốt anonymize (lát 2c, spec §13.4.5): harness cầm secret dev nên ký được
+// token ADMIN, mà anonymize KHÔNG BAO GIỜ chạy trên DB dev (QĐ2, A32). Mọi
+// request tới N hay G đi qua kiemPathKhongAnonymize trước khi gửi: path tới
+// :userId/anonymize ⇒ t.Fatal, không gửi. Không thêm mã X cho anonymize.
+//
 // Bật bằng RUN_CROSS_BACKEND=1 (CI không bật: cần Nest sống). Cổng QĐ7: chạy
 // 3 lần liên tiếp `go test ./cmd/api -run 'TestAuthXuyenBackend/X[1-8]$'
 // -count=3 -v` — đạt khi có đúng 24 dòng `--- PASS: TestAuthXuyenBackend/X<n>`
@@ -59,6 +64,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"io"
 	"log/slog"
 	"maps"
@@ -122,7 +131,9 @@ const (
 	// pathGetGoX: sản phẩm seed SP1 (golden products-detail-seed-du-bien-the).
 	pathGetGoX   = "/api/v1/products/5b1b0000-0000-7000-8000-000000000205"
 	pathGetNestX = "/api/v1/notifications/unread-count"
-	uaX          = "flash-sale-golang ma-tran-x"
+	// pathSongNestX: kiểm Nest sống trước khi chạy (moTruongX).
+	pathSongNestX = "/api/v1/health/live"
+	uaX           = "flash-sale-golang ma-tran-x"
 	// cachPhatX: hai lượt phát cách nhau ít nhất chừng này ⇒ iat khác giây.
 	cachPhatX   = 1100 * time.Millisecond
 	dungSaiTTLX = 3 * time.Second
@@ -571,7 +582,10 @@ func moTruongX(t *testing.T) *moiTruongX {
 	e.lan = hex.EncodeToString(ngauNhien(t, 4))
 	e.nXFF = int(soNgauNhien(t, 254))
 
-	if resp, err := e.hc.Get(nest + "/api/v1/health/live"); err != nil {
+	if err := kiemPathKhongAnonymize(http.MethodGet, pathSongNestX); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := e.hc.Get(nest + pathSongNestX); err != nil {
 		t.Fatalf("NestJS ở %s không trả lời (%v) — %s=1 cần Nest sống", nest, err, batXuyenBackend)
 	} else {
 		_ = resp.Body.Close()
@@ -823,9 +837,13 @@ func (p phanHoiX) giaTriCookie(ten string) (string, bool) {
 }
 
 // goi gửi một request tới N hay G với XFF, User-Agent và X-Correlation-ID của
-// bước.
+// bước. Chốt anonymize chạy trước mọi thứ: path tới :userId/anonymize ⇒
+// t.Fatal, không gửi (cả trong đường dọn).
 func (k *kichBanX) goi(ben, nhan, method, path string, hdr http.Header, than []byte) phanHoiX {
 	k.t.Helper()
+	if err := kiemPathKhongAnonymize(method, path); err != nil {
+		k.t.Fatal(err)
+	}
 	k.buoc++
 	goc := k.e.nest
 	if ben == "G" {
@@ -1849,5 +1867,162 @@ func TestChonTaiKhoanX8_KhongTTLVaHetHanGiuaChung_RedisDB15(t *testing.T) {
 	}
 	if v := authdiff.ChuanVet(vet.Lay()); len(v) != 2 || v[0][0] != "GET" || v[1][0] != "PTTL" {
 		t.Errorf("vết %q, muốn đúng GET rồi PTTL của 049971", v)
+	}
+}
+
+// ── Chốt anonymize (lát 2c) ─────────────────────────────────────────────────
+
+// mauPathAnonymizeX: path (đã cắt ở "?" hay "#" đầu tiên) mà Express của Nest
+// hay router Go khớp vào :userId/anonymize — không phân biệt hoa thường
+// (router Express 5: caseSensitive tắt), nhận "/" cuối; userId là một segment
+// THÔ khác rỗng, "%2F" trong đó không phải dấu phân cách (cả hai bên so route
+// trên path thô). Nhận cả nhiều "/" cuối như mauRouteGhiAuth của lớp chốt 1
+// golden sống (rộng hơn chữ hợp đồng "/?$": an toàn hơn).
+var mauPathAnonymizeX = regexp.MustCompile(`(?i)^/api/v1/auth/[^/]+/anonymize/*$`)
+
+// kiemPathKhongAnonymize: chốt anonymize của harness X (spec SP2 §13.4.5; hợp
+// đồng 2c §2 Task 11; review-1 Minor 18). Lỗi khi path (cắt ở "?" hay "#")
+// khớp mauPathAnonymizeX, với MỌI method; path không mở bằng "/" (URL đầy đủ,
+// rỗng) cũng lỗi — chốt đóng khi không đọc được path. Gọi trước MỌI request
+// gửi tới N hay G (goi, kiểm Nest sống ở moTruongX); lỗi ⇒ t.Fatal, không gửi.
+func kiemPathKhongAnonymize(method, path string) error {
+	if !strings.HasPrefix(path, "/") {
+		return fmt.Errorf("chốt anonymize của ma trận X: %s %q không mở bằng \"/\" — không xác định được route; không gửi", method, path)
+	}
+	p := path
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	if mauPathAnonymizeX.MatchString(p) {
+		return fmt.Errorf("chốt anonymize của ma trận X: %s %s tới route :userId/anonymize — anonymize không bao giờ chạy "+
+			"trên DB dev (QĐ2, A32), harness X không gửi tới N hay G; không gửi", method, path)
+	}
+	return nil
+}
+
+// Chốt anonymize của harness X (spec SP2 §13.4.5; hợp đồng 2c §2 Task 11):
+// hàm thuần, không mạng. Chặn: mọi path mà Express của Nest hay router Go
+// khớp vào :userId/anonymize — không phân biệt hoa thường, "/" cuối, sau khi
+// cắt "?"/"#"; userId là một segment THÔ ("%2F" không phải dấu phân cách); mọi
+// method; path không mở bằng "/" (URL đầy đủ, rỗng) thì chặn luôn. Qua: mọi
+// path harness X gửi, và các path gần giống mà không route nào khớp.
+func TestKiemPathKhongAnonymize(t *testing.T) {
+	const dich = "/api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize"
+	for _, tc := range []struct {
+		ten, method, path string
+		muonChan          bool
+	}{
+		{"uuid đích", http.MethodPost, dich, true},
+		{"userId của tài khoản X", http.MethodPost, "/api/v1/auth/5b2c0000-0000-7000-8000-000000049981/anonymize", true},
+		{"khong-phai-uuid", http.MethodPost, "/api/v1/auth/khong-phai-uuid/anonymize", true},
+		{"hoa toàn bộ", http.MethodPost, strings.ToUpper(dich), true},
+		{"hoa một phần", http.MethodPost, "/Api/v1/AUTH/x/AnOnYmIzE", true},
+		{"/ cuối", http.MethodPost, dich + "/", true},
+		{"hai / cuối", http.MethodPost, dich + "//", true},
+		{"?x", http.MethodPost, dich + "?x=1", true},
+		{"?x với path hoa và / cuối", http.MethodPost, strings.ToUpper(dich) + "/?a=b", true},
+		{"#", http.MethodPost, dich + "#x", true},
+		{"? rỗng", http.MethodPost, dich + "?", true},
+		{"# chứa ?", http.MethodPost, dich + "#a?b", true},
+		{"%2F trong userId không tính là dấu phân cách", http.MethodPost, "/api/v1/auth/a%2Fb/anonymize", true},
+		{"%2f thường trong userId", http.MethodPost, "/api/v1/auth/%2f/anonymize", true},
+		{"userId dạng %xx", http.MethodPost, "/api/v1/auth/%35b2c0000-0000-7000-8000-00000000dead/anonymize", true},
+		{"GET cũng chặn", http.MethodGet, dich, true},
+		{"HEAD cũng chặn", http.MethodHead, dich, true},
+		{"method rỗng", "", dich, true},
+		{"URL đầy đủ (không mở bằng /)", http.MethodPost, "http://127.0.0.1:8100" + dich, true},
+		{"path rỗng", http.MethodGet, "", true},
+		{"path tương đối", http.MethodPost, "api/v1/auth/x/anonymize", true},
+		{"login", http.MethodPost, pathLoginX, false},
+		{"refresh", http.MethodPost, pathRefreshX, false},
+		{"logout", http.MethodPost, pathLogoutX, false},
+		{"GET ở Go", http.MethodGet, pathGetGoX, false},
+		{"GET ở Nest", http.MethodGet, pathGetNestX, false},
+		{"health của Nest", http.MethodGet, "/api/v1/health/live", false},
+		{"anonymize chỉ trong query", http.MethodPost, pathLoginX + "?next=" + dich, false},
+		{"anonymize chỉ sau #", http.MethodPost, pathLoginX + "#" + dich, false},
+		{"thiếu segment userId", http.MethodPost, "/api/v1/auth/anonymize", false},
+		{"segment userId rỗng", http.MethodPost, "/api/v1/auth//anonymize", false},
+		{"hai segment trước anonymize", http.MethodPost, "/api/v1/auth/a/b/anonymize", false},
+		{"%2F sau anonymize (không phải /)", http.MethodPost, dich + "%2F", false},
+		{"đuôi anonymized", http.MethodPost, dich + "d", false},
+		{"tiền tố v2", http.MethodPost, "/api/v2/auth/x/anonymize", false},
+		{"thêm tiền tố", http.MethodPost, "/x/api/v1/auth/y/anonymize", false},
+	} {
+		err := kiemPathKhongAnonymize(tc.method, tc.path)
+		if (err != nil) != tc.muonChan {
+			t.Errorf("%s: kiemPathKhongAnonymize(%q, %q) = %v, muốn chặn = %v", tc.ten, tc.method, tc.path, err, tc.muonChan)
+			continue
+		}
+		if err != nil && (!strings.Contains(err.Error(), "anonymize") || !strings.Contains(err.Error(), "không gửi")) {
+			t.Errorf("%s: lỗi %q, muốn nêu anonymize và \"không gửi\"", tc.ten, err)
+		}
+	}
+}
+
+// Mọi chỗ harness X gửi request (client e.hc: Do, Get, Head, Post, PostForm)
+// nằm trong hàm đã gọi kiemPathKhongAnonymize TRƯỚC lời gửi (theo vị trí
+// trong mã nguồn); client không bị truyền đi nơi khác; không gửi qua client
+// mặc định của net/http. Danh sách lời gửi chốt cứng: thêm đường gửi mới thì
+// phải đặt chốt rồi sửa danh sách ở đây. Cây cú pháp của chính file này,
+// không mạng.
+func TestXuyenBackend_MoiRequestQuaChotAnonymize(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "auth_xuyen_backend_test.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(n ast.Node) string {
+		var b bytes.Buffer
+		if err := printer.Fprint(&b, fset, n); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	mauGui := regexp.MustCompile(`(^|\.)hc\.(Do|Get|Head|Post|PostForm)$`)
+	macDinh := []string{"Get", "Head", "Post", "PostForm", "DefaultClient", "DefaultTransport"}
+	var gui []string
+	for _, dc := range f.Decls {
+		fd, la := dc.(*ast.FuncDecl)
+		if !la || fd.Body == nil {
+			continue
+		}
+		var chot []token.Pos
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if c, la := n.(*ast.CallExpr); la && in(c.Fun) == "kiemPathKhongAnonymize" {
+				chot = append(chot, c.Pos())
+			}
+			return true
+		})
+		client := map[ast.Node]bool{}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			c, la := n.(*ast.CallExpr)
+			if !la || !mauGui.MatchString(in(c.Fun)) {
+				return true
+			}
+			client[c.Fun.(*ast.SelectorExpr).X] = true
+			gui = append(gui, fd.Name.Name+": "+in(c.Fun))
+			if !slices.ContainsFunc(chot, func(p token.Pos) bool { return p < c.Pos() }) {
+				t.Errorf("%s: %s gửi request mà trước đó trong %s không gọi kiemPathKhongAnonymize",
+					fset.Position(c.Pos()), in(c.Fun), fd.Name.Name)
+			}
+			return true
+		})
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			s, la := n.(*ast.SelectorExpr)
+			switch {
+			case !la:
+			case s.Sel.Name == "hc" && !client[s]:
+				t.Errorf("%s: client %s dùng ngoài lời gửi Do/Get/Head/Post/PostForm — truyền đi nơi khác thì chốt anonymize không theo được",
+					fset.Position(s.Pos()), in(s))
+			case in(s.X) == "http" && slices.Contains(macDinh, s.Sel.Name):
+				t.Errorf("%s: %s gửi qua client mặc định của net/http, ngoài chốt anonymize", fset.Position(s.Pos()), in(s))
+			}
+			return true
+		})
+	}
+	if muon := []string{"moTruongX: e.hc.Get", "goi: k.e.hc.Do"}; !slices.Equal(gui, muon) {
+		t.Errorf("lời gửi request của harness X (hàm: lời gọi) = %q, muốn %q — đường gửi mới phải đặt chốt "+
+			"kiemPathKhongAnonymize rồi mới thêm vào danh sách", gui, muon)
 	}
 }
