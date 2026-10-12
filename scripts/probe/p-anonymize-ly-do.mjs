@@ -45,6 +45,13 @@
 //     trình con riêng, spawnSync hạn --han-treo giây, killSignal SIGKILL; hết
 //     hạn ⇒ cha ghi "treo", tự đọc dòng nạn nhân và audit, chờ kết nối của tiến
 //     trình bị giết đóng hẳn rồi chạy ca kế. Không ca nào tới Nest sống.
+//   - Cha giải stdout/stderr của con bằng StringDecoder (setEncoding('utf8')):
+//     ký tự nhiều byte bị cắt ở ranh giới mảnh pipe được ghép lại, không thành
+//     U+FFFD. Dòng giao thức không phải JSON ⇒ cha giết con, báo lỗi, vẫn DROP
+//     database thử (finally). Môi trường của con bỏ mọi REDIS_* (con chỉ dùng
+//     Redis giả); --con thấy REDIS_* ⇒ exit 2 trước mọi I/O.
+//   - Móc test PROBE_THU_DONG_HONG=1 (chỉ --con đọc): con in một dòng không phải
+//     JSON trước ca đầu (TestProbeAnonymizeLyDo_DongGiaoThucHong_DropDB).
 //
 // Cờ id036 lấy bằng QUAN SÁT lời gọi yp thật của Prisma (không dò chữ trên
 // thân): con bọc Date, Decimal của @prisma/client-runtime-utils, BigInt,
@@ -384,6 +391,10 @@ function dungCa() {
   }
   them('s4-tagged-trong-mang', kc('[' + tag('BigInt', '"5"') + ',' + tag('Bytes', '"AAE="') + ']'));
   them('s4-tagged-trong-object-con', kc('{"a":' + tag('DateTime', '"2020"') + '}'));
+  // ID-036 dương qua nhánh Array.map của Z (yp gọi từ e.map(Z) trong values):
+  // DateTime, và BigInt có value không phải chuỗi, nằm trong mảng.
+  them('s4-tagged-trong-mang-datetime', kc('[' + tag('DateTime', '"2020"') + ']'));
+  them('s4-khong-chuoi-trong-mang-bigint-so', kc('[' + tag('BigInt', '5') + ']'));
 
   // s5: toStringTag, constructor (số, null, object có hay không có name).
   them('s5-tostringtag-decimal-va-key', lyDo('{"toStringTag":"[object Decimal]","a":1}'));
@@ -497,6 +508,9 @@ if (cheDoDoSau) {
   const ids = (ts[1] ?? '').split(',');
   if (ts.length !== 2 || ids.some((id) => !CA_THEO_ID.has(id))) dung(DUNG);
   chonCa = ids.map((id) => CA_THEO_ID.get(id));
+  // Con chỉ dùng Redis giả: không bao giờ thừa kế REDIS_* của dev (cha xoá trong envCon).
+  const redis = Object.keys(process.env).filter((k) => k.startsWith('REDIS_'));
+  if (redis.length) dung(`--con: môi trường có ${redis.sort().join(', ')} — cha phải xoá REDIS_* (con chỉ dùng Redis giả)`);
 } else {
   const biet = new Set(['--ca', '--han-treo']);
   for (let i = 0; i < ts.length; i += 2) if (!biet.has(ts[i]) || ts[i + 1] === undefined) dung(DUNG);
@@ -630,8 +644,12 @@ async function trangThaiNan(pool, so) {
 // ---------------------------------------------------------------------------
 // CHA: điều phối tiến trình con, không nạp app.
 
+// Môi trường của tiến trình con: như cha, trừ mọi REDIS_* (con chỉ dùng Redis giả,
+// không bao giờ cần địa chỉ hay mật khẩu Redis dev).
 function envCon(url) {
-  return { ...process.env, PROBE_DATABASE_URL: url, TZ: 'UTC' };
+  const env = { ...process.env, PROBE_DATABASE_URL: url, TZ: 'UTC' };
+  for (const k of Object.keys(env)) if (k.startsWith('REDIS_')) delete env[k];
+  return env;
 }
 
 // Chờ mọi kết nối khác của database thử đóng (tiến trình con bị giết để lại
@@ -666,21 +684,37 @@ async function chayLo(ds, url, pool, kq) {
       let dangChay = null;
       let henGio = null;
       let biGiet = false;
+      let hong = null;
       let loi = '';
       let du = '';
       const henKhoiDong = setTimeout(() => {
         biGiet = true;
         con.kill('SIGKILL');
       }, 120000);
-      con.stderr.on('data', (b) => (loi = (loi + b.toString('utf8')).slice(-6000)));
+      // StringDecoder: mảnh pipe (64 KiB) có thể cắt giữa một ký tự UTF-8 nhiều byte.
+      con.stdout.setEncoding('utf8');
+      con.stderr.setEncoding('utf8');
+      con.stderr.on('data', (b) => (loi = (loi + b).slice(-6000)));
       con.stdout.on('data', (b) => {
-        du += b.toString('utf8');
+        if (hong) return;
+        du += b;
         let i;
         while ((i = du.indexOf('\n')) >= 0) {
           const dong = du.slice(0, i);
           du = du.slice(i + 1);
           if (!dong) continue;
-          const o = JSON.parse(dong);
+          let o;
+          try {
+            o = JSON.parse(dong);
+          } catch (e) {
+            // Không ném trong handler (uncaught ⇒ bỏ qua finally ⇒ sót database
+            // thử): giết con, để 'close' reject.
+            hong = `dòng giao thức hỏng (${dong.length} ký tự): ${e.message.slice(0, 200)}`;
+            clearTimeout(henGio);
+            clearTimeout(henKhoiDong);
+            con.kill('SIGKILL');
+            return;
+          }
           if (o.batDau) {
             clearTimeout(henKhoiDong);
             dangChay = o.batDau;
@@ -701,6 +735,7 @@ async function chayLo(ds, url, pool, kq) {
       con.on('close', (ma, tinHieu) => {
         clearTimeout(henGio);
         clearTimeout(henKhoiDong);
+        if (hong) return reject(new Error(`tiến trình con: ${hong}`));
         if (biGiet && dangChay) return resolve({ xong, treo: dangChay, quanSat });
         if (ma === 0 && xong.size === conLai.length) return resolve({ xong, treo: null, quanSat });
         reject(new Error(`tiến trình con exit ${ma} ${tinHieu ?? ''} (xong ${xong.size}/${conLai.length}):\n${loi}`));
@@ -1196,7 +1231,7 @@ async function chayCa(poolQT, phien, c, xff = XFF) {
     else if (td.insert && td.loiPG === '22P02') dong.loi = 'pg22P02';
     else if (td.insert && td.loiPG === null && tt.audit === 1 && e instanceof TypeError) dong.loi = 'logNem';
     else if (!td.insert && e && (e instanceof RangeError || /Maximum call stack size exceeded/.test(String(e.message)))) dong.loi = 'quaSau';
-    else if (!td.insert && e) dong.loi = 'nem';
+    else if (!td.insert && e && tt.scrub === true) dong.loi = 'nem';
     else throw new Error(`ca ${c.id}: 500 không phân loại được (insert ${td.insert}, PG ${td.loiPG}, audit ${tt.audit}, lỗi ${e?.constructor?.name})`);
   } else if (res.status !== 201 || !td.insert || td.loiPG !== null || tt.audit !== 1) {
     throw new Error(`ca ${c.id}: status ${res.status}, insert ${td.insert}, PG ${td.loiPG}, audit ${tt.audit}`);
@@ -1221,6 +1256,8 @@ async function chinhCon() {
     await kiemDBThu(poolQT, 'con');
     ({ app, prisma } = await dungAppCon(url, redisGia));
     const phien = await dangNhapAdmin(poolQT);
+    // Móc test (TestProbeAnonymizeLyDo_DongGiaoThucHong_DropDB): một dòng không phải JSON.
+    if (process.env.PROBE_THU_DONG_HONG === '1') fs.writeSync(1, '{hỏng\n');
     for (const c of chonCa) {
       ghiDong({ batDau: c.id });
       ghiDong({ ketQua: await chayCa(poolQT, phien, c) });

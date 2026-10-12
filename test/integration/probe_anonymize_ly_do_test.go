@@ -16,6 +16,9 @@ package integration
 //     bằng địa chỉ chết 127.0.0.1:9 như TestProbeAuthOffline_ChotAnToanExit2TruocIO;
 //   - ca treo NB-058 bị giết ở hạn cứng (3 s) trong khi đối chứng Decimal hợp
 //     lệ cùng hạn ra 201; probe vẫn thoát 0 và DROP database thử nó tạo;
+//   - đường truyền con → cha (đợt sửa cuối 2c): dòng dài nhiều byte không hỏng
+//     ở ranh giới mảnh pipe (StringDecoder), con không thừa kế REDIS_*, dòng
+//     giao thức hỏng ⇒ exit 1 mà vẫn DROP database thử;
 //   - Task 2(c) (spec §13.7 điểm 2, ID-034 mở rộng): một tiến trình lạnh
 //     --do-sau-mot ở biên T_a đọc từ dòng tomTat của
 //     internal/iam/auth/testdata/do-sau-ly-do-node.jsonl: reason mảng T_a−1 tầng
@@ -125,6 +128,8 @@ var muonLyDo = []struct {
 	{"y12-kc-decimal", 201, "", true, true, 1, true},
 	{"x08-proto-kc-datetime", 201, "", true, true, 1, true},
 	{"x10-kc-datetime-iso", 201, "", true, true, 1, true},
+	{"s4-tagged-trong-mang-datetime", 201, "", true, true, 1, true},
+	{"s4-khong-chuoi-trong-mang-bigint-so", 201, "", true, true, 1, true},
 	{"y07-kc-bigint", 201, "", true, true, 1, false},
 	{"y08-kc-json", 201, "", true, true, 1, false},
 	{"y11-kc-bytes", 201, "", true, true, 1, false},
@@ -258,6 +263,7 @@ func TestProbeAnonymizeLyDo_ChotAnToanExit2TruocIO(t *testing.T) {
 		{"han_treo_0", env(), []string{"--han-treo", "0"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"co_la", env(), []string{"--chup", "x"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"con_ca_la", env(), []string{"--con", "khong-co"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"con_thua_ke_redis", env(), []string{"--con", "a03-object-rong"}, "--con: môi trường có REDIS_"},
 		{"do_sau_hinh_la", env(), []string{"--do-sau", "--hinh", "mang,tron"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"do_sau_mot_hinh_la", env(), []string{"--do-sau-mot", "tron", "10", "1"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"do_sau_mot_qua_sau", env(), []string{"--do-sau-mot", "mang", "50001", "1"}, "dùng: p-anonymize-ly-do.mjs"},
@@ -346,6 +352,99 @@ func TestProbeAnonymizeLyDo_CaTreoBiGiet(t *testing.T) {
 	}
 	var n int
 	if err := tx.QueryRow(ctx, "SELECT count(*) FROM pg_database WHERE datname = $1", m[1]).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("database thử %s còn %d dòng trong pg_database sau khi probe thoát", m[1], n)
+	}
+}
+
+// TestProbeAnonymizeLyDo_ConKhongThuaKeRedis (đợt sửa cuối 2c, T2-m5, T2-I1):
+// cha chạy với REDIS_* (địa chỉ chết 127.0.0.1:9) mà tiến trình con không thấy
+// chúng (con --con exit 2 khi thấy REDIS_*: chỉ dùng Redis giả); dòng dài nhiều
+// byte (s7, 90 kB ký tự 3 byte, dòng ≈ 210 kB qua pipe 64 KiB) ra đúng từng byte
+// dòng của oracle, không U+FFFD ở ranh giới mảnh (cha giải stdout bằng
+// StringDecoder).
+func TestProbeAnonymizeLyDo_ConKhongThuaKeRedis(t *testing.T) {
+	canNestDistLyDo(t)
+	raw, err := os.ReadFile(fileLyDoNode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := []string{"a03-object-rong", "s7-chuoi-90kb-ba-byte"}
+	muon := map[string]string{}
+	for _, d := range strings.Split(string(raw), "\n") {
+		for _, id := range ca {
+			if strings.HasPrefix(d, `{"id":"`+id+`",`) {
+				muon[id] = d
+			}
+		}
+	}
+	if len(muon) != len(ca) {
+		t.Fatalf("oracle thiếu ca: có %d/%d", len(muon), len(ca))
+	}
+	env := append(envProbeLyDo(t), "REDIS_HOST=127.0.0.1", "REDIS_PORT=9", "REDIS_PASSWORD=khong-dung", "REDIS_DB=0")
+	out, loi, code := chayNode(t, env, probeLyDo, "--ca", strings.Join(ca, ","))
+	if code != 0 {
+		t.Fatalf("probe exit %d (con thừa kế REDIS_*?):\n%s", code, loi)
+	}
+	dong := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(dong) != 1+len(ca) || dong[0] != dauLyDo {
+		t.Fatalf("stdout có %d dòng, muốn _dau + %d ca", len(dong), len(ca))
+	}
+	for i, id := range ca {
+		if dong[1+i] != muon[id] {
+			t.Errorf("ca %s: dòng chạy lại (%d byte, %d U+FFFD) khác oracle (%d byte)", id, len(dong[1+i]),
+				strings.Count(dong[1+i], "\xef\xbf\xbd"), len(muon[id]))
+		}
+	}
+}
+
+// TestProbeAnonymizeLyDo_DongGiaoThucHong_DropDB (đợt sửa cuối 2c, T2-m4): dòng
+// giao thức hỏng từ tiến trình con (PROBE_THU_DONG_HONG=1 — móc test: con in
+// một dòng không phải JSON trước ca đầu) ⇒ cha giết con, exit 1 có lỗi rõ, và
+// vẫn DROP database thử nó tạo (JSON.parse ném trong handler "data" không được
+// thoát khỏi finally).
+func TestProbeAnonymizeLyDo_DongGiaoThucHong_DropDB(t *testing.T) {
+	canNestDistLyDo(t)
+	goc := os.Getenv("DIRECT_URL")
+	if goc == "" {
+		t.Fatal("DIRECT_URL chưa set — chạy: set -a && . .env && set +a && make test-int")
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PROBE_DATABASE_URL=") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "JWT_SECRET=ci-secret", "JWT_REFRESH_SECRET=ci-refresh-secret", "NODE_ENV=development", "TZ=UTC",
+		"PROBE_CONG_APP=0", "PROBE_THU_DONG_HONG=1")
+	_, loi, code := chayNodeEnv(t, env, probeLyDo, "--ca", "a03-object-rong")
+	m := regexp.MustCompile(`database thử (schema_selftest_[0-9a-f]{12})\n`).FindStringSubmatch(loi)
+	if m == nil {
+		t.Fatalf("stderr thiếu dòng tạo database thử (exit %d):\n%s", code, loi)
+	}
+	ctx, huy := context.WithTimeout(context.Background(), 30*time.Second)
+	defer huy()
+	conn, err := pgx.Connect(ctx, goc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	// Dọn database thử nếu probe để sót (lượt đỏ): tên đã khớp schema_selftest_<12 hex>.
+	defer func() {
+		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+m[1]+" WITH (FORCE)"); err != nil {
+			t.Errorf("dọn database thử %s: %v", m[1], err)
+		}
+	}()
+	if code != 1 || !strings.Contains(loi, "dòng giao thức hỏng") {
+		t.Errorf("exit %d, muốn 1 với lỗi \"dòng giao thức hỏng\":\n%s", code, loi)
+	}
+	if !strings.Contains(loi, "đã DROP "+m[1]+", còn 0") {
+		t.Errorf("stderr thiếu dòng DROP database thử %s:\n%s", m[1], loi)
+	}
+	var n int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_database WHERE datname = $1", m[1]).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
