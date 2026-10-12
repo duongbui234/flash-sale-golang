@@ -616,7 +616,7 @@ func TestCaptureGolden_GoldenDirKhacRepo_Exit2(t *testing.T) {
 		{"lệnh ghi đè nhưng NEST_UPSTREAM cổng sống 8100", mucThuStatus("auth-anonymize-a", "POST", pathAnonThu, "403", "4"),
 			func(t *testing.T) ([]string, string) {
 				l, dau := lenhDanhDau(t, 1)
-				return []string{l, "NEST_UPSTREAM=http://127.0.0.1:8100"}, dau
+				return []string{l, "NEST_UPSTREAM=http://192.0.2.1:8100"}, dau
 			}},
 	} {
 		t.Run(tc.ten+" → exit 2 trước mọi I/O", func(t *testing.T) {

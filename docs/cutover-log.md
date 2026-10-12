@@ -859,7 +859,7 @@ docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeo
 
 **Rollback** (như 2a: revert đúng dòng `routes.yaml` + `kill -HUP`, thêm dòng `go → nest` kèm lý do). State **không** hoàn tác, thêm cho 2c:
 
-- user Go đã scrub ở lại `iam.users`, cùng dạng cột Nest ghi: email `deleted-<sha256(email)[:16]>@anonymized.local`, `name` `Deleted User`, `phone`, `avatar` NULL, `password` `__anonymized__`, `deleted = 1`, `status = 0` (khoá ở V2 bằng `dbSauAnDanh` của golden offline, ở V3 bằng dòng nạn nhân của authdiff; `DongUserAD.Password` nhận riêng sentinel `__anonymized__` thành `PhienBan:"anonymized"`, chuỗi không bcrypt khác vẫn `khac`, không lộ plaintext — nên V2/V3 phân biệt được password đã ẩn danh). Nest gặp `deleted = 1` thì trả 201 idempotent, không ghi gì;
+- user Go đã scrub ở lại `iam.users`, cùng dạng cột Nest ghi: email `deleted-<sha256(email)[:16]>@anonymized.local`, `name` `Deleted User`, `phone`, `avatar` NULL, `password` `__anonymized__`, `deleted = 1`, `status = 0` (khoá ở V2 bằng `dbSauAnDanh` của golden offline, ở V3 bằng dòng nạn nhân của authdiff; `DongUserAD.MatKhau` (qua `authdiff.ChuanMatKhauAD`) nhận riêng sentinel `__anonymized__` thành `PhienBan:"anonymized"`, chuỗi không bcrypt khác vẫn `khac`, không lộ plaintext — nên V2/V3 phân biệt được password đã ẩn danh). Nest gặp `deleted = 1` thì trả 201 idempotent, không ghi gì;
 - audit `user.anonymized` vĩnh viễn; `blocklist:sid:<sid>` giá trị `anonymized` ≤ 15 phút; không cookie nào (route không phát cookie);
 - Go từng ghi dòng `iam.users` hỏng thì sửa cần ghi DB dev ⇒ dừng hỏi chủ dự án (spec SP2 §0 luật dừng 2).
 
