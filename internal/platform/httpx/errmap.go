@@ -17,6 +17,11 @@ var (
 	// ("Refresh token không hợp lệ", "Phiên đăng nhập đã bị thu hồi"…; spec SP2
 	// §11.3); chuỗi mặc định chỉ là phao cứu sinh như ba sentinel kia.
 	ErrUnauthorized = errors.New("chưa xác thực")
+	// ErrForbidden ⇒ 403, msg mặc định "Forbidden" (ForbiddenException() không
+	// tham số của Nest; spec SP2 §13.1 M3). guard.Perm luôn kèm UserMessager
+	// mang chuỗi đã chụp ("Permission denied: <role> lacks '<p>'", "User not
+	// authenticated"); chuỗi mặc định chỉ là phao cứu sinh.
+	ErrForbidden = errors.New("cấm")
 )
 
 // UserMessager là lỗi mang sẵn thông báo dành cho người dùng cuối.
@@ -84,6 +89,8 @@ func classify(err error) (int, string) {
 		return http.StatusBadRequest, "Yêu cầu không hợp lệ"
 	case errors.Is(err, ErrUnauthorized):
 		return http.StatusUnauthorized, "Unauthorized"
+	case errors.Is(err, ErrForbidden):
+		return http.StatusForbidden, "Forbidden"
 	}
 
 	// Không bao giờ lộ chi tiết lỗi nội bộ — khớp HttpExceptionFilter.

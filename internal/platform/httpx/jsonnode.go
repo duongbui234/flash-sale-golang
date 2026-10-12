@@ -2,6 +2,9 @@ package httpx
 
 import (
 	"bytes"
+	"math"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -85,4 +88,30 @@ func laWTF8(s string) bool {
 		i += n
 	}
 	return true
+}
+
+// SoJSNode in f như String(number) của JS (Number::toString, ECMA-262
+// §6.1.6.1.20): dạng thập phân ngắn nhất đọc lại ra cùng double; dạng mũ khi
+// |f| < 1e-6 hay |f| ≥ 1e21 ("1e+21", "1e-7"); -0 ⇒ "0"; NaN, ±Infinity như
+// JS. Chuyển nguyên từ soJS của platform/audit (cùng thân hàm, cùng byte ra;
+// spec SP2 §13.1 M7: "không chép code") để audit.MaskPiiDeep và new_value
+// của anonymize (iam/auth, lát 2c) dùng chung một bản. JSON.stringify của số
+// hữu hạn là chuỗi này; ±Infinity, NaN ⇒ null là việc của bên gọi.
+func SoJSNode(f float64) string {
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case math.IsInf(f, 1):
+		return "Infinity"
+	case math.IsInf(f, -1):
+		return "-Infinity"
+	case f == 0:
+		return "0"
+	}
+	if a := math.Abs(f); a >= 1e-6 && a < 1e21 {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	// Go in mũ ít nhất 2 chữ số ("1e-07"), JS thì không ("1e-7").
+	mu, soMu, _ := strings.Cut(strconv.FormatFloat(f, 'e', -1, 64), "e")
+	return mu + "e" + soMu[:1] + strings.TrimLeft(soMu[1:], "0")
 }

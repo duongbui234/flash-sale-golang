@@ -70,3 +70,38 @@ func TestFail_KhongCoSlot(t *testing.T) {
 		t.Errorf("ErrFrom = %v, muốn nil khi ctx không có slot", got)
 	}
 }
+
+// ErrForbidden ⇒ 403 (spec SP2 §13.1 M3; hợp đồng 2c §2 Task 1), msg mặc định
+// "Forbidden" như ForbiddenException() không tham số của Nest; lỗi kèm
+// UserMessager (cách guard.Perm trả "Permission denied: …") ⇒ msg đó, status
+// vẫn 403; bọc qua %w vẫn nhận ra. Dưới 500: không cất vào slot.
+func TestFail_ErrForbidden403(t *testing.T) {
+	const (
+		thieu  = "Permission denied: USER lacks 'user:anonymize'"
+		khongU = "User not authenticated"
+	)
+	for _, tc := range []struct {
+		ten string
+		err error
+		msg string
+	}{
+		{"trần", ErrForbidden, "Forbidden"},
+		{"bọc %w", fmt.Errorf("perm: %w", ErrForbidden), "Forbidden"},
+		{"kèm chuỗi đã chụp", loiNguoiDungThu{ErrForbidden, thieu}, thieu},
+		{"chuỗi đã chụp bọc %w", fmt.Errorf("x: %w", loiNguoiDungThu{ErrForbidden, khongU}), khongU},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			rec, req := goiFail(true, tc.err)
+			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			if rec.Code != http.StatusForbidden || rec.Body.String() != want {
+				t.Errorf("= %d %s\nmuốn 403 %s", rec.Code, rec.Body.String(), want)
+			}
+			if got := ErrFrom(req.Context()); got != nil {
+				t.Errorf("ErrFrom = %v, muốn nil cho 403", got)
+			}
+		})
+	}
+	if ErrForbidden.Error() != "cấm" {
+		t.Errorf("ErrForbidden.Error() = %q", ErrForbidden.Error())
+	}
+}
