@@ -70,7 +70,8 @@ type routerDeps struct {
 	SinhHex32 func() string    // nil ⇒ authn.Hex32NgauNhien
 
 	// DummyBcrypt: hash bcrypt hợp lệ cost 12 mà login so mật khẩu khi email
-	// không có user (spec SP2 §12.1 M7, M11; NB-040). run() sinh một lần lúc
+	// không có user (spec SP2 §12.1 M7, M11; NB-040) và so thêm khi hash của
+	// user không phải bcrypt chuẩn (ID-037). run() sinh một lần lúc
 	// boot bằng auth.SinhDummy, trước buildRouter; test dùng dummyBcryptThu
 	// (cost 4). mountIAM đưa vào auth.Deps; rỗng ⇒ auth.New panic.
 	DummyBcrypt string

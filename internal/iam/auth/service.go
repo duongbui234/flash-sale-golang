@@ -151,9 +151,10 @@ type ketQuaPhat struct {
 // (Deps.Redis), giữ riêng vì BoPhien chỉ lo key của phiên.
 //
 // dummy là hash bcrypt hợp lệ cost 12 sinh lúc boot (Deps.DummyBcrypt, M7):
-// login so mật khẩu với nó khi email không có user (NB-040). khop là phép so
-// mật khẩu: nil ⇒ khopMatKhau (production); test chèn bản ghi nhật ký để thấy
-// bcrypt LUÔN chạy.
+// login so mật khẩu với nó khi email không có user (NB-040), và so thêm khi
+// hash của user không phải bcrypt chuẩn (ID-037). khop là phép so mật khẩu:
+// nil ⇒ khopMatKhau (production); test chèn bản ghi nhật ký để thấy bcrypt
+// LUÔN chạy và đếm lời gọi với dummy.
 //
 // cost, hanTx, bam là của register (lát 2b): cost băm = phần nguyên của
 // BCRYPT_ROUNDS (New), hanTx = hạn của transaction đăng ký (maxWait, timeout),
@@ -290,7 +291,12 @@ func (s *service) DangXuat(ctx context.Context, u *authn.User, ng audit.Nguon) e
 //  2. userTheoEmail (so phân biệt hoa thường, không lọc status/deleted —
 //     NB-041, NB-036).
 //  3. So mật khẩu LUÔN chạy, kể cả khi đã bị khoá: hash của user, không có
-//     user thì s.dummy (H-05 của Nest; A11, NB-040).
+//     user thì s.dummy (H-05 của Nest; A11, NB-040). User có mà hash không
+//     phải bcrypt chuẩn (laHashBcryptChuan false: "__anonymized__", rỗng, hash
+//     lạ) ⇒ so hash đó (false tức thì như Nest) rồi so THÊM với s.dummy, bỏ
+//     kết quả (ID-037, NB-040 "kênh hai": Nest trả false gần như tức thì nên
+//     dò được email đã anonymize qua thời gian). Mỗi login vẫn đúng một phép
+//     bcrypt chạy đủ cost; chỉ thời gian khác Nest, HTTP và state giữ.
 //  4. Khoá email ⇒ 401 msgKhoaEmail; không thì khoá IP ⇒ 401 msgKhoaIP.
 //     Không INCR, không audit.
 //  5. Không có user hay sai mật khẩu ⇒ tangDem (lỗi ⇒ trả lỗi, không audit),
@@ -323,6 +329,9 @@ func (s *service) DangNhap(ctx context.Context, email, matKhau string, ng audit.
 		hash = u.MatKhau
 	}
 	dung := khop(hash, matKhau)
+	if co && !laHashBcryptChuan(hash) {
+		khop(s.dummy, matKhau) // ID-037: kết quả bỏ đi, dung giữ false như Nest
+	}
 	if khoaEmail {
 		return ketQuaPhat{}, loi401(msgKhoaEmail)
 	}

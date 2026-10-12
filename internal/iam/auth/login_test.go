@@ -92,6 +92,7 @@ type giaDangNhap struct {
 	muc      []audit.Muc
 	kv       map[string]string // giá trị Redis: GET đọc, INCR/SET ghi, DEL xoá
 	loiRedis map[string]error  // "<lệnh> <key>" ⇒ lệnh đó lỗi
+	daSo     []string          // hash của từng lời gọi khop, theo thứ tự (ID-037)
 }
 
 func (g *giaDangNhap) ghiNK(s string) {
@@ -150,6 +151,9 @@ func (g *giaDangNhap) QuyenCuaRole(_ context.Context, role string) ([]string, er
 
 // khop là service.khop: ghi hash nào được so (dummy hay của user) rồi so THẬT.
 func (g *giaDangNhap) khop(hash, pw string) bool {
+	g.mu.Lock()
+	g.daSo = append(g.daSo, hash)
+	g.mu.Unlock()
 	if hash == g.dummy {
 		g.ghiNK("bcrypt dummy")
 	} else {
@@ -296,6 +300,106 @@ func TestDangNhap_DummyLuonChay(t *testing.T) {
 				}
 			}
 			for k, v := range ca.kv {
+				if g.kv[k] != v {
+					t.Errorf("%s = %q sau request, muốn giữ %q (bị khoá: không INCR, không DEL)", k, g.kv[k], v)
+				}
+			}
+		})
+	}
+}
+
+// ID-037 (NB-040 "kênh hai"; chủ dự án chốt 2026-10-12): đếm lời gọi so mật
+// khẩu (khop), KHÔNG đo thời gian. Email vắng ⇒ đúng một lần với dummy; user có
+// hash bcrypt chuẩn ⇒ đúng một lần với hash user, không lần nào với dummy;
+// user có hash KHÔNG phải bcrypt chuẩn (laHashBcryptChuan false: "__anonymized__"
+// của user đã anonymize, rỗng, chữ phụ "$2y$", hash cắt cụt) ⇒ so hash user
+// (false tức thì như Nest) rồi THÊM đúng một lần với dummy (kết quả bỏ đi), kể
+// cả khi đã bị khoá. HTTP và state giữ như Nest: 401 cùng thân, không
+// Set-Cookie, cùng vết Redis/SQL/audit (reason wrong_password) như user sai mật
+// khẩu; bị khoá thì không INCR, không audit. Mật khẩu gửi là mật khẩu ĐÚNG của
+// hash gốc: "$2y$" và hash cắt cụt vẫn không khớp.
+func TestDangNhap_ID037_HashLaSoThemDummy(t *testing.T) {
+	pw, h := matKhauDangNhapThu(t)
+	dau := []string{"redis get " + keyEmailThu, "redis get " + keyIPThu, "sql userTheoEmail"}
+	tang := []string{"redis incr " + keyEmailThu, "redis expire " + keyEmailThu, "redis incr " + keyIPThu,
+		"redis expire " + keyIPThu, "audit user.login.failed"}
+	dummy := dummyThu(t)
+	type ca struct {
+		ten     string
+		coUser  bool
+		hash    string
+		kv      map[string]string
+		pw, msg string
+		daSo    func(u string) []string // hash được so, theo thứ tự (u = hash của user)
+		bcrypt  []string
+		phanSau []string
+		lyDo    string
+	}
+	chiDummy := func(string) []string { return []string{dummy} }
+	chiUser := func(u string) []string { return []string{u} }
+	userRoiDummy := func(u string) []string { return []string{u, dummy} }
+	cas := []ca{
+		{"email-vang", false, h, nil, pw, msgSaiMatKhau, chiDummy, []string{"bcrypt dummy"}, tang, lyDoKhongCoUser},
+		{"bcrypt-sai", true, h, nil, saiMatKhauThu, msgSaiMatKhau, chiUser, []string{"bcrypt user"}, tang, lyDoSaiMatKhau},
+		{"bcrypt-sai-khoa-email", true, h, map[string]string{keyEmailThu: "5"}, saiMatKhauThu, msgKhoaEmail, chiUser,
+			[]string{"bcrypt user"}, nil, ""},
+	}
+	for _, hl := range []struct{ ten, hash string }{
+		{"anonymized", "__anonymized__"},
+		{"rong", ""},
+		{"2y", "$2y$" + h[4:]},
+		{"cat-cut", h[:59]},
+	} {
+		cas = append(cas,
+			ca{"la-" + hl.ten, true, hl.hash, nil, pw, msgSaiMatKhau, userRoiDummy, []string{"bcrypt user", "bcrypt dummy"},
+				tang, lyDoSaiMatKhau},
+			ca{"la-" + hl.ten + "-khoa-email", true, hl.hash, map[string]string{keyEmailThu: "5"}, pw, msgKhoaEmail, userRoiDummy,
+				[]string{"bcrypt user", "bcrypt dummy"}, nil, ""},
+			ca{"la-" + hl.ten + "-khoa-ip", true, hl.hash, map[string]string{keyIPThu: "20"}, pw, msgKhoaIP, userRoiDummy,
+				[]string{"bcrypt user", "bcrypt dummy"}, nil, ""},
+		)
+	}
+	for _, c := range cas {
+		t.Run(c.ten, func(t *testing.T) {
+			if c.coUser && c.hash != h && laHashBcryptChuan(c.hash) {
+				t.Fatalf("hash %q của ca lạ lại là bcrypt chuẩn", c.hash)
+			}
+			g := moiGiaDangNhap(t)
+			g.coUser, g.u.MatKhau = c.coUser, c.hash
+			for k, v := range c.kv {
+				g.kv[k] = v
+			}
+			r, _ := moiRouteDangNhap(t, g, "test")
+			rec := goiDangNhap(r, emailDangNhapThu, c.pw)
+			if rec.Code != http.StatusUnauthorized || rec.Body.String() != thanLoi(c.msg) {
+				t.Errorf("= %d %s, muốn 401 %s", rec.Code, rec.Body, thanLoi(c.msg))
+			}
+			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+				t.Errorf("Set-Cookie = %q, muốn không có", sc)
+			}
+			g.mu.Lock()
+			daSo := slices.Clone(g.daSo)
+			g.mu.Unlock()
+			if muon := c.daSo(c.hash); !slices.Equal(daSo, muon) {
+				t.Errorf("khop đã so %q, muốn %q", daSo, muon)
+			}
+			if muon := slices.Concat(dau, c.bcrypt, c.phanSau); !slices.Equal(g.nhatKy(), muon) {
+				t.Errorf("nhật ký =\n  %s\nmuốn\n  %s", strings.Join(g.nhatKy(), "\n  "), strings.Join(muon, "\n  "))
+			}
+			ms := g.lay()
+			if c.lyDo == "" {
+				if len(ms) != 0 {
+					t.Errorf("audit = %+v, muốn không dòng nào (bị khoá)", ms)
+				}
+			} else {
+				muon := audit.Muc{UserID: "", Action: "user.login.failed", EntityType: "User", EntityID: emailDangNhapThu,
+					NewValue: []byte(`{"ip":"` + ipDangNhapThu + `","reason":"` + c.lyDo + `"}`),
+					Nguon:    audit.Nguon{IP: ipDangNhapThu, UserAgent: "ua-thu-login", CorrelationID: "corr-thu-login"}}
+				if len(ms) != 1 || fmt.Sprint(ms[0]) != fmt.Sprint(muon) {
+					t.Errorf("audit = %+v\nmuốn [%+v]", ms, muon)
+				}
+			}
+			for k, v := range c.kv {
 				if g.kv[k] != v {
 					t.Errorf("%s = %q sau request, muốn giữ %q (bị khoá: không INCR, không DEL)", k, g.kv[k], v)
 				}
