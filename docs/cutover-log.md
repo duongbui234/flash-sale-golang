@@ -722,7 +722,7 @@ và một dòng bảng với `match` **112**.
 
 Spec SP2 §13.5 (thứ tự cắt, quan sát, rollback), §13.7 điểm 1 (kiểm sau cắt chỉ đi đường không ghi DB, không request ADMIN), §10.6 (cổng QĐ7, A7). Cắt `POST /api/v1/auth/{userId}/anonymize` sau khi PR lát 2c merge. Đây là route cuối của SP2: SP2 xong khi 5 route ở mode `go` (spec SP2 §1.3). Mọi mục của lát 2a, 2b ở trên vẫn áp (luật an toàn hạ tầng, secret, smoke chạm Go api thật, tín hiệu theo dõi); dưới đây là phần thêm hay khác.
 
-**Anonymize không bao giờ chạy thành công trên DB dev** (QĐ2, A32; chủ dự án chốt 2026-10-12, spec SP2 §13.7 điểm 1). Đường 201, 404, 500 chỉ có bằng chứng ở golden offline V2 và authdiff V3, nơi Nest thật chạy offline trên database test `schema_selftest_<12 hex>`. Smoke và phiên tải chỉ đi đường không ghi DB: 401, 403 CSRF, 403 Policies của USER tới uuid không tồn tại, sau chốt chỉ đọc. **Không có request ADMIN nào** tới dev, kể cả khi thử lệnh. Không ký token bằng secret dev: mọi token đến từ login thật của tài khoản USER đã qua chốt chỉ đọc. Script smoke và phiên tải nằm ngoài repo; đường dẫn và nội dung (không bí mật) dán vào PR cắt. Script dừng ngay khi gặp status khác 401, 403 (ngưỡng rollback dưới).
+**Anonymize không bao giờ chạy thành công trên DB dev** (QĐ2, A32; chủ dự án chốt 2026-10-12, spec SP2 §13.7 điểm 1). Đường 201, 404, 500 chỉ có bằng chứng ở golden offline V2 và authdiff V3, nơi Nest thật chạy offline trên database test `schema_selftest_<12 hex>`. Smoke và phiên tải chỉ đi đường không ghi DB: 401, 403 CSRF, 403 Policies của USER tới uuid không tồn tại, sau chốt chỉ đọc. **Không có request ADMIN nào** tới dev, kể cả khi thử lệnh. Không ký token bằng secret dev: mọi token đến từ login thật của tài khoản USER đã qua chốt chỉ đọc. Script smoke và phiên tải nằm ngoài repo; đường dẫn và nội dung (không bí mật) dán vào PR cắt. Script dừng ngay khi gặp status của request anonymize khác 401, 403 (ngưỡng rollback dưới).
 
 **Tiền đề thêm:**
 
@@ -731,7 +731,7 @@ Spec SP2 §13.5 (thứ tự cắt, quan sát, rollback), §13.7 điểm 1 (kiể
 - Target Prometheus `flash-sale-api-go` còn UP.
 - Go api `:8180` chạy lại từ master (bản có route anonymize). Refresh, logout, login, register đang ở mode `go`, nên lúc khởi động lại bốn route đó gián đoạn ngắn: làm lúc dev vắng, rồi chạy lại smoke của bốn route (2a, 2b).
 
-**Cổng QĐ7** — mọi bước chạy trên **đầu master**, output dán vào PR cắt:
+**Cổng QĐ7** — mọi bước chạy trên **đầu master**, cwd là gốc repo (checkout chính `/home/ddevtk/code/flash-sale-golang`; các lệnh dùng đường dẫn tương đối `./.env`, `./cmd/api`, `./test/…`), output dán vào PR cắt:
 
 1. **Secret khớp Nest** như bước 1 của 2a.
 2. **authdiff** (Node 24.15 + `dist` Nest, Redis DB 15, database test; không chạm dev): `set -a && . ./.env && set +a && env -u RUN_CROSS_BACKEND RUN_AUTHDIFF=1 go test -count=1 -timeout 90m ./cmd/api/ -v -run '^TestAuthdiff_2[abc]$'`. Đạt khi `TestAuthdiff_2c` có anonymize 29 biến thể × 7 = **203 cặp** (16 biến thể ghi DB, mỗi cặp một nạn nhân `sp2-anon-NNN`; 13 biến thể không ghi), mọi biến thể ≥ 5 cặp, cột Diff toàn 0, không dòng "SAI KỲ VỌNG"; hồi quy `TestAuthdiff_2a` (refresh 133, logout 112 cặp) và `TestAuthdiff_2b` (login 147, register 112 cặp), phía G toàn Go: 0 diff. Dán ba bảng Markdown.
@@ -773,6 +773,7 @@ EOF
 # §13.4.5): đạt khi có đúng 24 dòng "--- PASS: TestAuthXuyenBackend/X<n>". Thời gian chạy bỏ bằng sed; dòng
 # cuối đếm dòng PASS của subtest. Một lượt chính thức: X8 khoá một tài khoản 049971…049980 15 phút mỗi lượt.
 set -o pipefail
+cd /home/ddevtk/code/flash-sale-golang   # cwd = gốc repo (./cmd/api tương đối)
 set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a
 RUN_CROSS_BACKEND=1 go test ./cmd/api -run 'TestAuthXuyenBackend/X[1-8]$' -count=3 -v 2>&1 \
   | sed -E 's/ \([0-9.]+s\)$//; s/^((ok|FAIL)[ \t]+[^ \t]+)\t[0-9.]+s$/\1/' \
@@ -785,34 +786,58 @@ RUN_CROSS_BACKEND=1 go test ./cmd/api -run 'TestAuthXuyenBackend/X[1-8]$' -count
 ```bash
 # (DB DEV CHỈ ĐỌC) kiemphien mặc định chỉ đọc Redis dev theo .env (REDIS_DB của Nest): SCAN, TYPE, GET, PTTL,
 # ZRANGE; thêm blocklist:sid:* từ Task 11. Không in giá trị key.
-(set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && go run ./test/shadow/kiemphien)
+# cwd = gốc repo (./test/shadow/kiemphien tương đối): subshell cd vào checkout chính.
+(cd /home/ddevtk/code/flash-sale-golang && set -a && . /home/ddevtk/code/flash-sale-golang/.env && set +a && go run ./test/shadow/kiemphien)
 ```
 
-**PR cắt anonymize** đổi đúng một dòng `routes.yaml` (rule đứng trước `*`):
+**Trình tự cắt** (đánh số theo thứ tự chạy; bước sau chỉ chạy khi bước trước đạt; cwd gốc repo như cổng):
+
+1. **Cổng QĐ7** ở trên đạt đủ sáu bước; output dán vào PR cắt.
+2. **Chốt chỉ đọc trước smoke** (giao dịch `READ ONLY` có `SET LOCAL statement_timeout`, mẫu `kiem_user_409`): uuid đích `5b2c0000-0000-7000-8000-00000000dead` có 0 dòng trong `iam.users` dev; tài khoản smoke `user_049991@flashsale.com` (dự trữ; không bao giờ dùng tài khoản SMOKE) có đúng một dòng `role = 'USER'`, chưa anonymize:
+
+```bash
+docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5s' flashsale_postgres psql -X -q -At -v ON_ERROR_STOP=1 -U root -d flashsale -c 'BEGIN READ ONLY' -c "SET LOCAL statement_timeout = '5s'" -c "SELECT count(*) FROM iam.users WHERE id = '5b2c0000-0000-7000-8000-00000000dead'::uuid" -c "SELECT count(*), count(*) FILTER (WHERE role::text = 'USER' AND password <> '__anonymized__' AND deleted = 0) FROM iam.users WHERE email = 'user_049991@flashsale.com'" -c 'COMMIT'
+```
+
+   Đạt khi in đúng `0` rồi `1|1`. Khác (uuid đích có dòng; tài khoản vắng, không phải USER, đã anonymize hay xoá mềm; lỗi) ⇒ DỪNG, không gửi request nào; báo chủ dự án.
+
+3. **Smoke trước HUP** (ghi vào dòng bảng hay PR; mỗi request smoke một XFF `10.128.0.<n>`): `POST :8180/api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize` không token, thân `{}` ⇒ 401 `Token không tồn tại` (Go api đang chạy đúng bản có route).
+4. **Merge PR cắt anonymize.** PR đổi đúng một dòng `routes.yaml` (rule đứng trước `*`):
 
 ```yaml
 - match: "POST /api/v1/auth/{userId}/anonymize"
   mode: go
 ```
 
-và thêm đúng một dòng vào bảng dưới: Mode `nest → go`; cột `match` ghi số cặp authdiff của anonymize (**203**); `diff` 0; `diff_volatile`, `skip`, `go_error` ghi `—`; "Ghi chú" ghi HEAD đã chạy, `X1–X8 ×3`, số golden CI và kết quả `kiemphien`. Merge xong: `kill -HUP <pid shadowproxy>`. Proxy so trên path escape; placeholder khớp mọi segment khác rỗng; rule `go` phân biệt hoa thường (ID-003: `/AUTH/…/ANONYMIZE` về Nest). OPTIONS của path vẫn đi Nest (ID-004); GET, HEAD, `PATCH`, `DELETE` đi Nest và ra 404 ở cả hai. Không bao giờ khai `shadow` (A46).
+   và thêm đúng một dòng vào bảng dưới: Mode `nest → go`; cột `match` ghi số cặp authdiff của anonymize (**203**); `diff` 0; `diff_volatile`, `skip`, `go_error` ghi `—`; "Ghi chú" ghi HEAD đã chạy, `X1–X8 ×3`, số golden CI và kết quả `kiemphien`. Proxy so trên path escape; placeholder khớp mọi segment khác rỗng; rule `go` phân biệt hoa thường (ID-003: `/AUTH/…/ANONYMIZE` về Nest). OPTIONS của path vẫn đi Nest (ID-004); GET, HEAD, `PATCH`, `DELETE` đi Nest và ra 404 ở cả hai. Không bao giờ khai `shadow` (A46).
 
-**Chốt chỉ đọc trước smoke** (giao dịch `READ ONLY` có `SET LOCAL statement_timeout`, mẫu `kiem_user_409`): uuid đích `5b2c0000-0000-7000-8000-00000000dead` có 0 dòng trong `iam.users` dev; tài khoản smoke `user_049991@flashsale.com` (dự trữ; không bao giờ dùng tài khoản SMOKE) có đúng một dòng `role = 'USER'`, chưa anonymize:
+5. **Cập nhật checkout chính và kiểm rule** (proxy nạp `routes.yaml` của checkout chính):
 
 ```bash
-docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5s' flashsale_postgres psql -X -q -At -v ON_ERROR_STOP=1 -U root -d flashsale -c 'BEGIN READ ONLY' -c "SET LOCAL statement_timeout = '5s'" -c "SELECT count(*) FROM iam.users WHERE id = '5b2c0000-0000-7000-8000-00000000dead'::uuid" -c "SELECT count(*), count(*) FILTER (WHERE role::text = 'USER' AND password <> '__anonymized__' AND deleted = 0) FROM iam.users WHERE email = 'user_049991@flashsale.com'" -c 'COMMIT'
+git -C /home/ddevtk/code/flash-sale-golang pull --ff-only && grep -n 'auth/{userId}/anonymize' /home/ddevtk/code/flash-sale-golang/routes.yaml
 ```
 
-Đạt khi in đúng `0` rồi `1|1`. Khác (uuid đích có dòng; tài khoản vắng, không phải USER, đã anonymize hay xoá mềm; lỗi) ⇒ DỪNG, không gửi request nào; báo chủ dự án.
+   Đạt khi pull fast-forward và `grep` in đúng một dòng `match` của rule trên. Khác ⇒ DỪNG, không HUP.
 
-**Smoke anonymize** (ghi vào dòng bảng hay PR; mỗi request một XFF `10.128.0.<n>`):
+6. **HUP đúng tiến trình proxy** (pid lấy từ socket nghe `:8000`, không đoán):
 
-- Trước HUP: `POST :8180/api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize` không token, thân `{}` ⇒ 401 `Token không tồn tại` (Go api đang chạy đúng bản có route).
-- Sau HUP: cùng request qua `:8000` ⇒ 401, không `ETag` (ID-001: proxy đã chuyển route sang Go).
+```bash
+P=$(ss -ltnpH 'sport = :8000' | grep -oP 'pid=\K[0-9]+' | head -1); ps -o pid=,args= -p "$P"
+```
+
+   Xác nhận `args` là binary shadowproxy (không phải tiến trình `go run` cha, không rỗng); đúng thì trong cùng shell:
+
+```bash
+kill -HUP "$P"
+```
+
+7. **Log proxy** có dòng `đã nạp lại routes.yaml` ngay sau HUP. Không thấy (hay thấy lỗi nạp) ⇒ DỪNG: proxy vẫn chạy bảng cũ.
+8. **Smoke sau HUP** (XFF `10.128.0.<n>`):
+- Cùng request bước 3 qua `:8000` ⇒ 401, không `ETag` (ID-001: proxy đã chuyển route sang Go).
 - Login ở Go qua `:8000` bằng `user_049991`, rồi anonymize tới uuid đích với Bearer và cặp CSRF do login phát, thân `{}` ⇒ 403 `Permission denied: USER lacks 'user:anonymize'` (thân 84 byte), không `ETag`. Cùng request thiếu cặp CSRF ⇒ 403 `CSRF token invalid or missing`. Rồi logout dọn phiên. Tác dụng phụ: `ZADD rate_limit:<uid>:…`, Go dựng lại `perms:USER` (`MULTI`, ID-029), audit login, logout. Không ghi `iam.users`.
 - Không kiểm 404 hay 201 trên dev: cần token ADMIN (chủ dự án chốt 2026-10-12 không làm).
 
-**Phiên tải chủ động sau cắt** (dev, thay 24 giờ quan sát; FE không gọi route này, KS2 M3 §5.1, nên không có traffic tự nhiên):
+9. **Phiên tải chủ động sau cắt** (dev, thay 24 giờ quan sát; FE không gọi route này, KS2 M3 §5.1, nên không có traffic tự nhiên):
 
 - **Chốt chỉ đọc trước phiên** (cùng mẫu với smoke): uuid đích 0 dòng; 20 tài khoản `user_049901…049920` đều `role = 'USER'`, chưa anonymize. Lệnh in thêm số dòng `iam.users` và số dòng audit `user.anonymized` để so sau phiên. Hai dòng đầu khác `0` và `20|20` ⇒ dừng, không gửi request nào:
 
@@ -826,13 +851,15 @@ docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeo
   - counter `http_requests_total` của Go khớp số request;
   - số dòng `iam.users` và số dòng audit `user.anonymized` trên dev không đổi (chạy lại lệnh chốt sau phiên: hai dòng đầu vẫn `0`, `20|20`, hai số sau bằng lúc trước);
   - `ZCARD user_sessions:<uid>` = 0 sau logout;
-  - `kiemphien` SẠCH (kể cả `blocklist:sid:*`).
+  - `kiemphien` SẠCH ở bước 10.
 - Tín hiệu theo dõi (cùng cách của 2a): log Go `auth.an_danh` phải vắng (không anonymize nào chạy tới service); audit `user.anonymized` tìm theo `(action, entity_id)` vì `correlation_id` NULL; metric `http_requests_total` của route anonymize theo `status_code`.
-- **Ngưỡng rollback:** bất kỳ 5xx nào không giải thích được; bất kỳ status nào khác 401, 403 ở phiên tải (mọi request là USER hay không token); bất kỳ dòng `user.anonymized` mới trên dev ⇒ rollback ngay, điều tra sau.
+- **Ngưỡng rollback:** bất kỳ 5xx nào không giải thích được; bất kỳ status của request anonymize khác 401, 403 ở phiên tải (mọi request anonymize là USER hay không token); bất kỳ dòng `user.anonymized` mới trên dev ⇒ rollback ngay, điều tra sau.
+
+10. **`kiemphien`** sau phiên tải (chỉ đọc, lệnh như bước 6 của cổng, cwd gốc repo): `SẠCH`, exit 0, kể cả `blocklist:sid:*`.
 
 **Rollback** (như 2a: revert đúng dòng `routes.yaml` + `kill -HUP`, thêm dòng `go → nest` kèm lý do). State **không** hoàn tác, thêm cho 2c:
 
-- user Go đã scrub ở lại `iam.users`, cùng dạng cột Nest ghi: email `deleted-<sha256(email)[:16]>@anonymized.local`, `name` `Deleted User`, `phone`, `avatar` NULL, `password` `__anonymized__`, `deleted = 1`, `status = 0` (khoá bằng `dbSauAnDanh` của golden offline và authdiff). Nest gặp `deleted = 1` thì trả 201 idempotent, không ghi gì;
+- user Go đã scrub ở lại `iam.users`, cùng dạng cột Nest ghi: email `deleted-<sha256(email)[:16]>@anonymized.local`, `name` `Deleted User`, `phone`, `avatar` NULL, `password` `__anonymized__`, `deleted = 1`, `status = 0` (khoá ở V2 bằng `dbSauAnDanh` của golden offline, ở V3 bằng dòng nạn nhân của authdiff; `DongUserAD.Password` nhận riêng sentinel `__anonymized__` thành `PhienBan:"anonymized"`, chuỗi không bcrypt khác vẫn `khac`, không lộ plaintext — nên V2/V3 phân biệt được password đã ẩn danh). Nest gặp `deleted = 1` thì trả 201 idempotent, không ghi gì;
 - audit `user.anonymized` vĩnh viễn; `blocklist:sid:<sid>` giá trị `anonymized` ≤ 15 phút; không cookie nào (route không phát cookie);
 - Go từng ghi dòng `iam.users` hỏng thì sửa cần ghi DB dev ⇒ dừng hỏi chủ dự án (spec SP2 §0 luật dừng 2).
 
