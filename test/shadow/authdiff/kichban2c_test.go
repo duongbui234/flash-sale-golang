@@ -2,6 +2,7 @@ package authdiff
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
@@ -225,6 +227,15 @@ func TestKichBan2c_TuChoiCaTreo(t *testing.T) {
 	treo := `{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":` + decimalGia + `}}}`
 	proto := `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":` +
 		decimalGia + `}}}}`
+	ghepProto := `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal"}},` +
+		`"value":{"__prismaRawParameters__":true,"values":` + decimalGia + `}}}`
+	zlibCo := func(s string) []byte {
+		var b bytes.Buffer
+		w := zlib.NewWriter(&b)
+		_, _ = w.Write([]byte(s))
+		_ = w.Close()
+		return b.Bytes()
+	}
 	ctx := context.Background()
 	for _, ca := range []struct {
 		ten string
@@ -240,6 +251,41 @@ func TestKichBan2c_TuChoiCaTreo(t *testing.T) {
 			kb := KichBan2c()[0]
 			d := &kb.Buoc[len(kb.Buoc)-1].YeuCau
 			d.Header, d.Than = ghep(d.Header, hdr("Content-Encoding", "gzip")), gzipCo(treo)
+			return kb
+		}},
+		// T10-1 (+ T8-1, T9-3), B1-I1 của review lát 2c: chốt chung
+		// ChotThanNB058 — ghép prototype, deflate, UTF-16, br, mã lạ.
+		{"đích ghép prototype (B1-I1)", func() KichBan {
+			kb := KichBan2c()[0]
+			kb.Buoc[len(kb.Buoc)-1].YeuCau.Than = []byte(ghepProto)
+			return kb
+		}},
+		{"đích nén deflate", func() KichBan {
+			kb := KichBan2c()[0]
+			d := &kb.Buoc[len(kb.Buoc)-1].YeuCau
+			d.Header, d.Than = ghep(d.Header, hdr("Content-Encoding", "deflate")), zlibCo(treo)
+			return kb
+		}},
+		{"đích UTF-16 (charset)", func() KichBan {
+			kb := KichBan2c()[0]
+			d := &kb.Buoc[len(kb.Buoc)-1].YeuCau
+			d.Header = hdr("Authorization", "Bearer «access@login»", "Content-Type", "application/json; charset=utf-16le")
+			d.Than = nil
+			for _, x := range utf16.Encode([]rune(treo)) {
+				d.Than = append(d.Than, byte(x), byte(x>>8))
+			}
+			return kb
+		}},
+		{"đích br (Go không giải được: từ chối)", func() KichBan {
+			kb := KichBan2c()[0]
+			d := &kb.Buoc[len(kb.Buoc)-1].YeuCau
+			d.Header, d.Than = ghep(d.Header, hdr("Content-Encoding", "br")), []byte(`{}`)
+			return kb
+		}},
+		{"đích mã lạ (từ chối)", func() KichBan {
+			kb := KichBan2c()[0]
+			d := &kb.Buoc[len(kb.Buoc)-1].YeuCau
+			d.Header, d.Than = ghep(d.Header, hdr("Content-Encoding", "compress")), []byte(`{}`)
 			return kb
 		}},
 		{"bước login dựng", func() KichBan { kb := KichBan2c()[2]; kb.Buoc[0].YeuCau.Than = []byte(proto); return kb }},

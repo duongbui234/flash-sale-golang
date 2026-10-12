@@ -217,6 +217,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import zlib from 'node:zlib';
 
 const NODE_CAN = 'v24.15.0';
 if (process.version !== NODE_CAN) {
@@ -317,13 +318,21 @@ const DO_DAI_MAT_KHAU_DAI = 100;
 // không bao giờ được gửi (sự cố 2026-10-07: SWAPDB 15 0 xoá dữ liệu dev).
 const LENH_REDIS_DUOC = ['SET', 'HSET', 'ZADD', 'SADD', 'INCR', 'EXPIRE', 'PEXPIRE', 'DEL'];
 
+// ---- chốt NB-058: đầu (test/integration trích đoạn này chạy như hàm thuần) ----
+
 // laCaTreoNB058 (lát 2c, spec SP2 §13.7 điểm 5; hợp đồng 2c §2 Task 8, §0 mục
 // 6): cùng định nghĩa với authdiff.LaCaTreoNB058 (test/shadow/authdiff/treo.go).
-// Thân (văn bản JSON) có, ở bất kỳ tầng nào (kể cả dưới "__proto__", kể cả key
-// trùng), một object mà trong đó có key "$type" mang chuỗi đúng chữ "Decimal"
-// VÀ key "value" mở bằng "{" hay "[". Bỏ MỘT BOM UTF-8 đầu; đúng MỘT giá trị
-// gốc (giá trị thứ hai hay rác phía sau ⇒ false); JSON không hợp lệ ⇒ false.
-// Ca treo Nest sau UPDATE (decimal.js lặp vô hạn) — không bao giờ gửi tới Nest.
+// Thân (văn bản JSON) khớp MỘT trong hai luật (OR):
+//   - luật object: ở bất kỳ tầng nào (kể cả dưới "__proto__", kể cả key trùng),
+//     một object mà trong đó có key "$type" mang chuỗi đúng chữ "Decimal" VÀ key
+//     "value" mở bằng "{" hay "[";
+//   - luật ghép (B1-I1 của review lát 2c): sau giải escape, có token chuỗi (key
+//     hay giá trị) đúng chữ "[object Decimal]" ở bất kỳ đâu VÀ key "$type" mang
+//     chuỗi đúng chữ "Decimal" ở bất kỳ đâu — Ro của Prisma 7.8.0 ghép object
+//     qua prototype nên hai key không cần chung một object.
+// Bỏ MỘT BOM UTF-8 đầu; đúng MỘT giá trị gốc (giá trị thứ hai hay rác phía sau
+// ⇒ false); JSON không hợp lệ ⇒ false. Nhận Buffer hay chuỗi. Ca treo Nest sau
+// UPDATE (decimal.js lặp vô hạn) — không bao giờ gửi tới Nest.
 function laCaTreoNB058(than) {
   let s = Buffer.isBuffer(than) ? than.toString('utf8') : String(than);
   if (s.charCodeAt(0) === 0xfeff) s = s.slice(1); // bỏ một BOM
@@ -375,16 +384,21 @@ function laCaTreoNB058(than) {
   const ngan = [];
   let co = false;
   let xongGoc = false;
+  // Luật ghép: coTag ("[object Decimal]" ở bất kỳ đâu), coType ("$type":
+  // "Decimal" ở bất kỳ đâu).
+  let coTag = false;
+  let coType = false;
   for (;;) {
     const t = token();
     if (!t) return false;
-    if (t.eof) return co && xongGoc;
+    if (t.eof) return xongGoc && (co || (coTag && coType));
     if (xongGoc) return false; // thêm giá trị sau giá trị gốc
     if (t.d === '}' || t.d === ']') {
       ngan.pop();
       xongGoc = ngan.length === 0;
       continue;
     }
+    if (t.str === '[object Decimal]') coTag = true; // key hay giá trị
     const tren = ngan.length > 0 ? ngan[ngan.length - 1] : null;
     if (tren && tren.object && tren.choKhoa) {
       tren.khoa = t.str ?? null;
@@ -392,7 +406,10 @@ function laCaTreoNB058(than) {
       continue;
     }
     if (tren && tren.object) {
-      if (typeof t.str === 'string' && tren.khoa === '$type' && t.str === 'Decimal') tren.decimal = true;
+      if (typeof t.str === 'string' && tren.khoa === '$type' && t.str === 'Decimal') {
+        tren.decimal = true;
+        coType = true;
+      }
       if ((t.d === '{' || t.d === '[') && tren.khoa === 'value') tren.valueMo = true;
       co = co || (tren.decimal && tren.valueMo);
       tren.choKhoa = true;
@@ -402,6 +419,86 @@ function laCaTreoNB058(than) {
     else if (ngan.length === 0) xongGoc = true; // giá trị gốc là scalar
   }
 }
+
+// TRAN_GIAI_NEN: trần byte sau giải nén mà chốt quét (như tranGiaiNen của Go)
+// — lớn hơn nhiều trần 100 KB của body-parser.
+const TRAN_GIAI_NEN = 8 << 20;
+
+// giaiUTF16, giaiUTF32: Buffer đọc như UTF-16/UTF-32 (be: big-endian) ra
+// chuỗi; byte thừa cuối bỏ; giá trị ngoài Unicode hay surrogate (UTF-32) ⇒
+// U+FFFD. BOM giữ — laCaTreoNB058 bỏ một BOM.
+function giaiUTF16(b, be) {
+  const c = Buffer.from(b.subarray(0, b.length - (b.length % 2)));
+  if (be) c.swap16();
+  return c.toString('utf16le');
+}
+function giaiUTF32(b, be) {
+  let s = '';
+  for (let i = 0; i + 4 <= b.length; i += 4) {
+    const v = be ? b.readUInt32BE(i) : b.readUInt32LE(i);
+    s += v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff) ? String.fromCharCode(0xfffd) : String.fromCodePoint(v);
+  }
+  return s;
+}
+
+// loiChotNB058 (T9-3, B1-I1 của review lát 2c): thông điệp lỗi (luôn nhắc
+// "NB-058") khi thân than (Buffer) gửi với header h (object tên ⇒ giá trị, tên
+// không phân biệt hoa thường) là — hay có thể là — ca treo NB-058 theo văn bản
+// mà body-parser của Nest đưa tới JSON.parse; null khi qua. Cùng luật với
+// authdiff.ChotThanNB058, trừ hai chỗ JS dùng chính zlib của Node như
+// body-parser: br được giải (Go từ chối), và giải nén lỗi (vd rác sau member
+// gzip — body-parser 400) ⇒ chỉ byte thô (Go quét thêm phần đã giải).
+//   - Content-Encoding (tách dấu phẩy, bỏ khoảng trắng, chữ thường; identity
+//     và rỗng bỏ qua): gzip, x-gzip ⇒ gunzip; deflate ⇒ inflate (zlib); br ⇒
+//     brotliDecompress; mã khác hay hơn một mã ⇒ từ chối.
+//   - Charset (mọi Content-Type; chuẩn hoá như iconv-lite: chữ thường, bỏ ký tự
+//     ngoài [0-9a-z]): utf16/ucs2 ⇒ quét thêm UTF-16 LE và BE; utf32/ucs4 ⇒ thêm
+//     UTF-32 LE và BE; utf7 ⇒ từ chối; charset khác ⇒ chỉ byte thô.
+function loiChotNB058(than, h) {
+  if (!than || than.length === 0) return null;
+  const dong = (ten) =>
+    Object.entries(h ?? {})
+      .filter(([k]) => k.toLowerCase() === ten)
+      .map(([, v]) => String(v));
+  const ma = dong('content-encoding')
+    .flatMap((v) => v.split(','))
+    .map((m) => m.trim().toLowerCase())
+    .filter((m) => m !== '' && m !== 'identity');
+  const ungVien = [than];
+  if (ma.length > 1) {
+    return `chốt NB-058: Content-Encoding hơn một mã ${JSON.stringify(ma)} — không suy được văn bản Nest thấy, từ chối`;
+  }
+  if (ma.length === 1) {
+    const giai = { gzip: zlib.gunzipSync, 'x-gzip': zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync }[ma[0]];
+    if (!giai) return `chốt NB-058: Content-Encoding lạ ${JSON.stringify(ma[0])} — không giải được để quét ca treo, từ chối`;
+    try {
+      ungVien.push(giai(than, { maxOutputLength: TRAN_GIAI_NEN }));
+    } catch {
+      // body-parser cũng lỗi (400/413) trước JSON.parse: chỉ byte thô.
+    }
+  }
+  let u16 = false;
+  let u32 = false;
+  for (const v of dong('content-type')) {
+    const ten = v.toLowerCase().replace(/[^0-9a-z]/g, '');
+    if (ten.includes('utf7')) {
+      return `chốt NB-058: charset utf-7 (Content-Type ${JSON.stringify(v)}) — iconv-lite của Nest giải được, chốt không giải để quét ca treo, từ chối`;
+    }
+    u16 = u16 || ten.includes('utf16') || ten.includes('ucs2');
+    u32 = u32 || ten.includes('utf32') || ten.includes('ucs4');
+  }
+  for (const b of ungVien) {
+    const vb = [b];
+    if (u16) vb.push(giaiUTF16(b, false), giaiUTF16(b, true));
+    if (u32) vb.push(giaiUTF32(b, false), giaiUTF32(b, true));
+    if (vb.some((x) => laCaTreoNB058(x))) {
+      return 'chốt NB-058: thân là ca treo NB-058 (Decimal giả trong values: decimal.js của Nest lặp vô hạn sau UPDATE) — không bao giờ gửi';
+    }
+  }
+  return null;
+}
+
+// ---- chốt NB-058: cuối ----
 
 // loiLenhRedis: thông điệp lỗi của bước redisLenh thứ i, null khi hợp lệ.
 // Hàm thuần — main() gọi cho CẢ danh sách bước trước khi mở database/Redis
@@ -2520,10 +2617,11 @@ async function main() {
       process.exit(2);
     }
     // Lát 2c: ca treo NB-058 không bao giờ gửi (treo Nest sau UPDATE). Kiểm
-    // thân (sau thay dấu) TRƯỚC khi mở database/Redis.
-    const thanChot = thanByte(muc);
-    if (thanChot && laCaTreoNB058(thanChot)) {
-      console.error(`p-auth-offline: mục ${muc?.id}: thân là ca treo NB-058 (Decimal giả trong values) — không gửi`);
+    // thân (sau thay dấu; giải nén, giải mã như body-parser — loiChotNB058)
+    // TRƯỚC khi mở database/Redis.
+    const loiChot = loiChotNB058(thanByte(muc), muc?.headers);
+    if (loiChot) {
+      console.error(`p-auth-offline: mục ${muc?.id}: ${loiChot} — không gửi`);
       process.exit(2);
     }
   }

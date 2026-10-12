@@ -13,20 +13,15 @@ package authdiff
 // Prisma ném, độ sâu, role lạ hay không phải chuỗi, ID-036) không nằm ở đây:
 // golden offline khoá chúng với lechCoChuYAuth. Ca treo NB-058 không bao giờ
 // có: kiemTruocCap (gọi đầu ChayCap) và dungYeuCau từ chối mọi thân mà
-// LaCaTreoNB058 nhận ra, trước mọi request.
+// ChotThanNB058 nhận ra hay không giải được, trước mọi request.
 
 import (
-	"bytes"
-	"compress/gzip"
-	"compress/zlib"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 )
 
 // routeAnDanh: tên route anonymize trong KichBan.Route.
@@ -136,40 +131,12 @@ func docAnDanh(ctx context.Context, b Ben, nanNhan, path string, tt *TrangThai) 
 // p-anonymize-ly-do.mjs.
 var errCaTreoNB058 = errors.New("thân là ca treo NB-058 (Decimal giả, LaCaTreoNB058) — authdiff không bao giờ gửi")
 
-// thanTreoNB058: thân của y là ca treo NB-058 — xét văn bản thô, và văn bản
-// sau giải nén khi Content-Encoding có gzip hay deflate (body-parser giải nén
-// trước JSON.parse). Giải nén lỗi ⇒ chỉ xét văn bản thô (app trả 400 trước
-// handler).
+// thanTreoNB058: thân của y là — hay có thể là — ca treo NB-058 theo
+// ChotThanNB058 (văn bản body-parser của Nest đưa tới JSON.parse: giải
+// Content-Encoding gzip, x-gzip, deflate và charset UTF-16/32; br, mã lạ, hơn
+// một mã, utf-7 ⇒ từ chối).
 func thanTreoNB058(y YeuCau) bool {
-	if LaCaTreoNB058(y.Than) {
-		return true
-	}
-	for k, vs := range y.Header {
-		if !strings.EqualFold(k, "Content-Encoding") {
-			continue
-		}
-		for _, v := range vs {
-			for _, ma := range strings.Split(strings.ToLower(v), ",") {
-				var r io.Reader
-				var err error
-				switch strings.TrimSpace(ma) {
-				case "gzip", "x-gzip":
-					r, err = gzip.NewReader(bytes.NewReader(y.Than))
-				case "deflate":
-					r, err = zlib.NewReader(bytes.NewReader(y.Than))
-				default:
-					continue
-				}
-				if err != nil {
-					continue
-				}
-				if b, err := io.ReadAll(io.LimitReader(r, 8<<20)); err == nil && LaCaTreoNB058(b) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return ChotThanNB058(y.Than, y.Header) != nil
 }
 
 // kiemTruocCap: chốt của bộ dựng kịch bản, chạy đầu ChayCap TRƯỚC mọi thao tác

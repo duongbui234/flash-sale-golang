@@ -538,10 +538,8 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 		if err := kiemThan(r); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
 		}
-		if than, err := r.ThanByte(); err != nil {
+		if err := r.ChotNB058(); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
-		} else if authdiff.LaCaTreoNB058(than) {
-			return nil, fmt.Errorf("mục %q: thân là ca treo NB-058 (Decimal giả trong values) — treo Nest sau UPDATE, không bao giờ gửi", r.ID)
 		}
 		if err := kiemYAMLAuthOffline(r); err != nil {
 			return nil, fmt.Errorf("mục %q: %w", r.ID, err)
@@ -837,4 +835,19 @@ func IDs() ([]string, error) {
 	}
 	sort.Strings(ids)
 	return ids, nil
+}
+
+// ChotNB058: chốt ca treo NB-058 (authdiff.ChotThanNB058) trên thân và header
+// của mục — thân nén hay mã hoá được giải như body-parser của Nest trước khi
+// quét (T8-1, T9-3 của review lát 2c).
+func (r Request) ChotNB058() error {
+	than, err := r.ThanByte()
+	if err != nil {
+		return err
+	}
+	h := make(map[string][]string, len(r.Headers))
+	for k, v := range r.Headers {
+		h[k] = append(h[k], v)
+	}
+	return authdiff.ChotThanNB058(than, h)
 }

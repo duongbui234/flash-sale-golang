@@ -24,7 +24,10 @@ package integration
 // (không dựng DB, không giữ khoá DB 15) vì không có I/O nào để bảo vệ.
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -90,7 +93,29 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 		}
 		return f
 	}
+	// mucThanGzip (B1-I1, T9-3 của review lát 2c): như mucThan nhưng thân nén
+	// gzip (bodyB64, Content-Encoding gzip) — main phải gọi loiChotNB058 (giải
+	// nén như body-parser) chứ không quét byte thô.
+	mucThanGzip := func(than string) string {
+		soThan++
+		var gz bytes.Buffer
+		w := gzip.NewWriter(&gz)
+		_, _ = w.Write([]byte(than))
+		_ = w.Close()
+		f := filepath.Join(tmp, fmt.Sprintf("than-%d.json", soThan))
+		raw := `{"muc":{"id":"auth-off-anonymize-thu","method":"POST",` +
+			`"path":"/api/v1/auth/5b2c0000-0000-7000-8000-00000000b001/anonymize","probe":"auth-offline",` +
+			`"headers":{"X-Forwarded-For":"10.121.0.250","X-Correlation-ID":"thu","Content-Encoding":"gzip"},"bodyB64":` +
+			strconv.Quote(base64.StdEncoding.EncodeToString(gz.Bytes())) +
+			`,"dongHo":1791263000250,"nanNhan":"5b2c0000-0000-7000-8000-00000000b001","soAuditAnDanh":0}}`
+		if err := os.WriteFile(f, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
 	decGia := `{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}`
+	thanGhep := `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal"}},` +
+		`"value":{"__prismaRawParameters__":true,"values":` + decGia + `}}}`
 	thanNB058 := `{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":` + decGia + `}}}`
 	thanNB058Proto := `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":` + decGia + `}}}}`
 	cases := []struct {
@@ -103,6 +128,8 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 		// trước khi mở database/Redis (địa chỉ chết ⇒ không dấu I/O).
 		{"nb058_chup", envChotProbe(), []string{"--chup", mucThan(thanNB058)}, "ca treo NB-058"},
 		{"nb058_chup_proto", envChotProbe(), []string{"--chup", mucThan(thanNB058Proto)}, "ca treo NB-058"},
+		{"nb058_chup_ghep_prototype", envChotProbe(), []string{"--chup", mucThan(thanGhep)}, "ca treo NB-058"},
+		{"nb058_chup_gzip", envChotProbe(), []string{"--chup", mucThanGzip(thanNB058)}, "ca treo NB-058"},
 		{"secret_dev_access", envChotProbe("JWT_SECRET=secret-dev-khong-phai-ci"), []string{"--kiem"}, "chỉ chạy với secret CI công khai"},
 		{"secret_dev_refresh", envChotProbe("JWT_REFRESH_SECRET=refresh-dev-khong-phai-ci"), []string{"--kiem"}, "chỉ chạy với secret CI công khai"},
 		{"secret_thieu", envChotProbe("JWT_SECRET="), []string{"--kiem"}, "chỉ chạy với secret CI công khai"},

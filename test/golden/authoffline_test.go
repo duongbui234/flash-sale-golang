@@ -1,6 +1,8 @@
 package golden
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
 )
@@ -502,4 +505,114 @@ func TestLenhRedisDuoc_TroAuthdiff(t *testing.T) {
 		&LenhRedisDuoc[0] != &authdiff.LenhRedisDuoc[0] {
 		t.Errorf("golden.LenhRedisDuoc %q không trỏ authdiff.LenhRedisDuoc %q", LenhRedisDuoc, authdiff.LenhRedisDuoc)
 	}
+}
+
+// Lời gọi chốt NB-058 ở hai loader (T9-m3 của review lát 2c; T8-1, T9-3):
+// docYeuCauChup (requests.yaml) và docAuthOffline (golden offline đã ghi)
+// phải từ chối thân ca treo — thô, ghép prototype (B1-I1), nén gzip/deflate,
+// UTF-16/32 — và Content-Encoding br, mã lạ, charset utf-7, qua
+// Request.ChotNB058 (authdiff.ChotThanNB058). Xoá lời gọi ở một loader ⇒ đỏ.
+// Hàm thuần, không mạng.
+func TestChotNB058_LoiGoiOLoader(t *testing.T) {
+	const treo = `{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":` +
+		`{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}}}}`
+	const ghep = `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal"}},` +
+		`"value":{"__prismaRawParameters__":true,"values":{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}}}}`
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	_, _ = w.Write([]byte(treo))
+	_ = w.Close()
+	u16 := []byte{0xff, 0xfe}
+	for _, x := range utf16.Encode([]rune(treo)) {
+		u16 = append(u16, byte(x), byte(x>>8))
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	for _, c := range []struct {
+		ten, than string // than: bodyB64
+		h         map[string]string
+		loi       string
+	}{
+		{"thô", b64([]byte(treo)), nil, "ca treo NB-058"},
+		{"ghép prototype (B1-I1)", b64([]byte(ghep)), nil, "ca treo NB-058"},
+		{"gzip", b64(gz.Bytes()), map[string]string{"Content-Encoding": "gzip"}, "ca treo NB-058"},
+		{"utf-16", b64(u16), map[string]string{"Content-Type": "application/json; charset=utf-16"}, "ca treo NB-058"},
+		{"br", b64([]byte(`{}`)), map[string]string{"Content-Encoding": "br"}, "Content-Encoding br"},
+		{"mã lạ", b64([]byte(`{}`)), map[string]string{"Content-Encoding": "compress"}, "Content-Encoding lạ"},
+		{"utf-7", b64([]byte(`{}`)), map[string]string{"Content-Type": "application/json; charset=utf-7"}, "utf-7"},
+	} {
+		t.Run("requests.yaml: "+c.ten, func(t *testing.T) {
+			y := "- id: x\n  method: POST\n  path: /api/v1/x\n  bodyB64: '" + c.than + "'\n"
+			if len(c.h) > 0 {
+				y += "  headers:\n"
+				for k, v := range c.h {
+					y += "    " + k + ": '" + v + "'\n"
+				}
+			}
+			_, err := docYeuCauChup([]byte(y))
+			if err == nil || !strings.Contains(err.Error(), c.loi) || !strings.Contains(err.Error(), "NB-058") {
+				t.Fatalf("docYeuCauChup = %v, muốn lỗi chốt NB-058 chứa %q", err, c.loi)
+			}
+		})
+		t.Run("golden offline: "+c.ten, func(t *testing.T) {
+			var m map[string]any
+			if err := json.Unmarshal([]byte(banGhiHopLe), &m); err != nil {
+				t.Fatal(err)
+			}
+			req(m)["bodyB64"] = c.than
+			for k, v := range c.h {
+				req(m)["headers"].(map[string]any)[k] = v
+			}
+			raw, _ := json.Marshal(m)
+			_, err := docAuthOffline(raw, "auth-off-thu")
+			if err == nil || !strings.Contains(err.Error(), c.loi) || !strings.Contains(err.Error(), "NB-058") {
+				t.Fatalf("docAuthOffline = %v, muốn lỗi chốt NB-058 chứa %q", err, c.loi)
+			}
+		})
+	}
+	// Đối chứng: thân sạch cùng dạng (gzip, utf-16) qua cả hai loader.
+	t.Run("đối chứng: bản ghi hợp lệ có thân gzip sạch", func(t *testing.T) {
+		var sach bytes.Buffer
+		w := gzip.NewWriter(&sach)
+		_, _ = w.Write([]byte(`{}`))
+		_ = w.Close()
+		var m map[string]any
+		if err := json.Unmarshal([]byte(banGhiHopLe), &m); err != nil {
+			t.Fatal(err)
+		}
+		req(m)["bodyB64"] = b64(sach.Bytes())
+		req(m)["headers"].(map[string]any)["Content-Encoding"] = "gzip"
+		raw, _ := json.Marshal(m)
+		if _, err := docAuthOffline(raw, "auth-off-thu"); err != nil {
+			t.Fatalf("docAuthOffline = %v, muốn qua", err)
+		}
+	})
+}
+
+// Golden hiện có mang thân nén hay mã hoá (Content-Encoding gzip, charset
+// utf-16) nạp được và không bị chốt NB-058 đánh dấu nhầm; chốt thật sự giải
+// chúng (bản giải là JSON hợp lệ). Đếm để thấy phủ: ≥ 8 mục gzip, ≥ 1 mục
+// utf-16 (requests.yaml lúc viết: 10 gzip — một là gzip hỏng — và 1 utf-16).
+func TestChotNB058_GoldenNenVaMaHoaKhongNhamLan(t *testing.T) {
+	reqs, err := YeuCauChup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	soGzip, soU16 := 0, 0
+	for _, r := range reqs {
+		if err := r.ChotNB058(); err != nil {
+			t.Errorf("%s: %v", r.ID, err)
+		}
+		for k, v := range r.Headers {
+			switch {
+			case strings.EqualFold(k, "Content-Encoding") && strings.EqualFold(strings.TrimSpace(v), "gzip"):
+				soGzip++
+			case strings.EqualFold(k, "Content-Type") && strings.Contains(strings.ToLower(v), "utf-16"):
+				soU16++
+			}
+		}
+	}
+	if soGzip < 8 || soU16 < 1 {
+		t.Fatalf("requests.yaml có %d mục gzip, %d mục utf-16 — muốn ≥ 8 và ≥ 1 (đọc sai file?)", soGzip, soU16)
+	}
+	t.Logf("%d mục, %d gzip, %d utf-16: không mục nào bị chốt NB-058", len(reqs), soGzip, soU16)
 }

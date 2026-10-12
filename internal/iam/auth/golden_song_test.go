@@ -24,7 +24,7 @@ package auth
 // nó là TestYeuCauGoldenSong_Anonymize: mục tới route đó chỉ qua khi không có
 // phiên thật, hay có phiên golden mà cặp CSRF chắc chắn trượt hoặc userId là
 // uuid đích không tồn tại (uuidDichAnon) hay khong-phai-uuid; không mục sống
-// nào (mọi route) mang thân ca treo NB-058 (authdiff.LaCaTreoNB058). Lớp 2
+// nào (mọi route) mang thân ca treo NB-058 (authdiff.ChotThanNB058). Lớp 2
 // (kiem_anon_song: tài khoản golden là USER chưa anonymize, uuid đích 0 dòng —
 // chỉ đọc DB dev) và hậu kiểm (anonymize chỉ nhận 401, 403) ở
 // scripts/capture-golden.sh; kiem_lop1 của script đòi dòng "--- PASS" của
@@ -32,6 +32,7 @@ package auth
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -54,7 +55,6 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
-	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
 )
 
 // goldenSongLoginRegister: id golden sống của POST /api/v1/auth/login,
@@ -506,18 +506,16 @@ func kiemMucAnonymize(t *testing.T, r golden.Request, id string) error {
 	return nil
 }
 
-// kiemMucSongAnon: lớp 1 của lát 2c cho MỘT mục sống r: thân là ca treo NB-058
-// (mọi route) ⇒ lỗi; POST tới :userId/anonymize ⇒ kiemMucAnonymize; còn lại
-// nil (login, register do TestYeuCauGoldenSong_KhongDoiTrangThai xét).
+// kiemMucSongAnon: lớp 1 của lát 2c cho MỘT mục sống r: thân là — hay có thể
+// là — ca treo NB-058 (mọi route; golden.Request.ChotNB058: giải nén, giải mã
+// như body-parser; br, utf-7, mã lạ ⇒ từ chối) ⇒ lỗi; POST tới
+// :userId/anonymize ⇒ kiemMucAnonymize; còn lại nil (login, register do
+// TestYeuCauGoldenSong_KhongDoiTrangThai xét).
 func kiemMucSongAnon(t *testing.T, r golden.Request) error {
 	t.Helper()
-	than, err := r.ThanByte()
-	if err != nil {
-		return err
-	}
-	if than != nil && authdiff.LaCaTreoNB058(than) {
-		return errors.New("thân là ca treo NB-058 (Decimal giả trong values: decimal.js của Nest lặp vô hạn sau " +
-			"UPDATE) — chỉ chạy trong tiến trình con có hạn giờ của p-anonymize-ly-do.mjs, không bao giờ tới Nest sống")
+	if err := r.ChotNB058(); err != nil {
+		return fmt.Errorf("%w — ca treo chỉ chạy trong tiến trình con có hạn giờ của p-anonymize-ly-do.mjs, "+
+			"không bao giờ tới Nest sống", err)
 	}
 	if m := khopRouteGhiAuth(r); m != nil && m[3] != "" {
 		return kiemMucAnonymize(t, r, m[2])
@@ -575,12 +573,27 @@ func TestYeuCauGoldenSong_Anonymize(t *testing.T) {
 		capX1   = "gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000001"
 		treo    = `{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}}}}`
 		treoGoc = `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":{"d":[1,0]}}}}}`
+		// treoGhep: thân B1-I1 — "$type" ở prototype, "value" ở key riêng.
+		treoGhep = `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal"}},` +
+			`"value":{"__prismaRawParameters__":true,"values":{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}}}}`
 	)
 	khop := map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX}
 	muc := func(auth, method, path, than string, h map[string]string) golden.Request {
 		hh := map[string]string{"X-Forwarded-For": "10.120.5.253"}
 		maps.Copy(hh, h)
 		return golden.Request{ID: "auth-anonymize-gia", Method: method, Path: path, Body: than, Auth: auth, Headers: hh}
+	}
+	mucB64 := func(auth, path string, than []byte, h map[string]string) golden.Request {
+		r := muc(auth, "POST", path, "", h)
+		r.BodyB64 = base64.StdEncoding.EncodeToString(than)
+		return r
+	}
+	gzipThan := func(s string) []byte {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		_, _ = w.Write([]byte(s))
+		_ = w.Close()
+		return b.Bytes()
 	}
 	for _, tc := range []struct {
 		ten string
@@ -607,6 +620,17 @@ func TestYeuCauGoldenSong_Anonymize(t *testing.T) {
 		{"đỏ: thân NB-058 d:[1,0] tới anonymize (uuid đích)", muc("golden", "POST", dich, treo, nil), false},
 		{"đỏ: thân NB-058 dạng __proto__ tới anonymize", muc("", "POST", dich, treoGoc, nil), false},
 		{"đỏ: thân NB-058 tới route khác (login)", muc("", "POST", "/api/v1/auth/login", treo, nil), false},
+		// B1-I1, T8-1 của review lát 2c: ghép prototype; thân nén hay mã hoá
+		// (chốt giải như body-parser); br, utf-7 (Go không giải được).
+		{"đỏ: thân NB-058 ghép prototype (B1-I1)", muc("", "POST", dich, treoGhep, nil), false},
+		{"đỏ: thân NB-058 nén gzip", mucB64("", dich, gzipThan(treo), map[string]string{"Content-Encoding": "gzip"}), false},
+		{"đỏ: thân NB-058 UTF-16", mucB64("", dich, utf16LE(treo),
+			map[string]string{"Content-Type": "application/json; charset=utf-16le"}), false},
+		{"đỏ: Content-Encoding br (Go không giải được)", mucB64("", dich, []byte("{}"),
+			map[string]string{"Content-Encoding": "br"}), false},
+		{"đỏ: charset utf-7 (Go không giải được)", mucB64("", dich, []byte("{}"),
+			map[string]string{"Content-Type": "application/json; charset=utf-7"}), false},
+		{"qua: thân sạch nén gzip, không auth", mucB64("", dich, gzipThan("{}"), map[string]string{"Content-Encoding": "gzip"}), true},
 		{"qua: không auth, uuid ngoài danh sách", muc("", "POST", la, "{}", khop), true},
 		{"qua: golden-blocklist", muc("golden-blocklist", "POST", la, "{}", khop), true},
 		{"qua: golden, uuid ngoài, không cặp CSRF", muc("golden", "POST", la, "{}", nil), true},
