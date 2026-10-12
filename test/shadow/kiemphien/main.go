@@ -6,7 +6,7 @@
 //
 // Mặc định CHỈ ĐỌC Redis theo .env (REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, DB
 // REDIS_DB — cùng DB với Nest): SCAN, TYPE, GET, PTTL, ZRANGE … WITHSCORES.
-// Kiểm (spec §4.3):
+// Kiểm (spec §4.3; lát 2c thêm blocklist, §13.5 bước 3):
 //   - session:<sid>: string; JSON object đúng 5 key theo thứ tự userId, role,
 //     createdAt, lastAuthAt, lastSeenAt, đúng byte JSON.stringify (không
 //     khoảng trắng); userId là UUID chữ thường; role ∈ {ADMIN, SELLER, USER};
@@ -15,6 +15,10 @@
 //   - refresh_token:<sid>: string; 64 hex thường (sha256); có TTL.
 //   - user_sessions:<uid>: zset; mọi điểm là số nguyên ms ≥ 10^12 (điểm giây
 //     làm phiên Go tạo luôn bị coi là cũ nhất và bị đuổi trước).
+//   - blocklist:sid:<sid> (lát 2c): string; giá trị đúng chữ "1" (logout, thu
+//     hồi, đuổi phiên) hay "anonymized" (SETEX của anonymize,
+//     user-anonymization.service.ts:62-74); có TTL, ≤ 900 s (logout ghi exp −
+//     now của access token 900 s; thu hồi, đuổi phiên, anonymize ghi 900).
 //   - login_attempts:email:<email>, login_attempts:ip:<ip> (lát 2b, spec §6.2,
 //     §12.6 bước 2; auth.service.ts:130-137): string; số nguyên ≥ 1 đúng dạng
 //     INCR ghi (thập phân, không dấu, không số 0 đầu, vừa int64); có TTL, ≤ 900
@@ -182,6 +186,8 @@ var nhomPhien = []nhomKhoa{
 	{"session:*", "string", kiemKhoaChuoi(kiemGiaTriPhien)},
 	{"refresh_token:*", "string", kiemKhoaChuoi(kiemRefreshToken)},
 	{"user_sessions:*", "zset", kiemZset},
+	{"blocklist:sid:*", "string", kiemCoTran(kiemGiaTriBlocklist, time.Duration(authn.HanBlocklistGiay)*time.Second,
+		"không có TTL (Nest luôn ghi kèm hạn ≤ 900 s)")},
 	{"login_attempts:email:*", "string", kiemDem(900 * time.Second)},
 	{"login_attempts:ip:*", "string", kiemDem(3600 * time.Second)},
 }
@@ -275,6 +281,12 @@ func kiemKhoaChuoi(kiemGT func(string) []string) func(context.Context, *goredis.
 // trị; PTTL phải có và không quá tran (EXPIRE 900/3600 một lần lúc INCR = 1,
 // INCR sau không gia hạn). Lý do vi phạm không chứa giá trị hay TTL.
 func kiemDem(tran time.Duration) func(context.Context, *goredis.Client, string) ([]string, error) {
+	return kiemCoTran(kiemGiaTriDem, tran, "không có TTL (EXPIRE chỉ chạy khi INCR = 1; NB-042)")
+}
+
+// kiemCoTran: key string có hạn trần — GET rồi kiemGT; PTTL phải có (vắng ⇒
+// lyDoKhongTTL) và không quá tran. Lý do vi phạm không chứa giá trị hay TTL.
+func kiemCoTran(kiemGT func(string) []string, tran time.Duration, lyDoKhongTTL string) func(context.Context, *goredis.Client, string) ([]string, error) {
 	return func(ctx context.Context, rdb *goredis.Client, key string) ([]string, error) {
 		v, err := rdb.Get(ctx, key).Result()
 		if errors.Is(err, goredis.Nil) {
@@ -283,19 +295,34 @@ func kiemDem(tran time.Duration) func(context.Context, *goredis.Client, string) 
 		if err != nil {
 			return nil, err
 		}
-		lyDo := kiemGiaTriDem(v)
+		lyDo := kiemGT(v)
 		ttl, err := rdb.PTTL(ctx, key).Result()
 		if err != nil {
 			return nil, err
 		}
 		switch {
 		case ttl == -1: // go-redis trả -1 nguyên văn khi key không hạn
-			lyDo = append(lyDo, "không có TTL (EXPIRE chỉ chạy khi INCR = 1; NB-042)")
+			lyDo = append(lyDo, lyDoKhongTTL)
 		case ttl > tran:
 			lyDo = append(lyDo, fmt.Sprintf("TTL vượt %d s", int64(tran/time.Second)))
 		}
 		return lyDo, nil
 	}
+}
+
+// giaTriBlocklist: giá trị Nest ghi vào blocklist:sid:<sid> — "1" (logout,
+// revokeSession, đuổi phiên) hay "anonymized" (anonymize). Verifier chỉ xét
+// key có hay không; giá trị khác là state không do Nest (hay Go port nguyên)
+// ghi.
+var giaTriBlocklist = []string{"1", "anonymized"}
+
+// kiemGiaTriBlocklist: giá trị blocklist:sid:<sid> phải đúng chữ "1" hay
+// "anonymized" (spec §4.3, §13.5 bước 3). Lý do vi phạm không chứa giá trị.
+func kiemGiaTriBlocklist(v string) []string {
+	if !slices.Contains(giaTriBlocklist, v) {
+		return []string{`giá trị không phải "1" hay "anonymized"`}
+	}
+	return nil
 }
 
 // mauDem: dạng INCR ghi — thập phân, không dấu, không số 0 đầu, ≥ 1.

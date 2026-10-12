@@ -20,7 +20,7 @@ SP2 chia **3 lát** (QĐ6). Mỗi lát một plan, một PR lát, rồi **một 
 | **2b** | login, register (bcrypt, `login_attempts`, TokenBucket `login`, validator thân request), test xuyên backend chiều ngược | `POST /auth/login` → `POST /auth/register` |
 | **2c** | RBAC/policies (`platform/authz`, `iam/rbac` phần kiểm quyền), anonymize | `POST /auth/:userId/anonymize` |
 
-Spec này thiết kế **chi tiết lát 2a.0 và 2a** (§11) và **lát 2b** (§12, addendum 2026-10-06). Lát 2c chỉ có phạm vi, quyết định đã chốt và DoD (§13).
+Spec này thiết kế **chi tiết lát 2a.0 và 2a** (§11), **lát 2b** (§12, addendum 2026-10-06) và **lát 2c** (§13, addendum 2026-10-12).
 
 **Trình tự mỗi lát** (theo memory "Tự chạy tới PR", "Plan xong thì chạy SDD luôn"):
 1. **Addendum spec.** Lát 2b, 2c: bổ sung chi tiết ngay trong file này (§12, §13), dựa trên bài học của lát trước và khảo sát bổ sung nếu cần. Addendum chỉ được **chi tiết hoá**, không đổi QĐ1–QĐ7 hay dòng A nào. Lát 2a.0 và 2a không cần addendum.
@@ -183,13 +183,13 @@ Cơ chế đi kèm: phát và xoay JWT (trùng byte Nest), ghi allowlist `sessio
 | `internal/platform/httpx` (mở rộng) | 2a | `cookie.go`: đọc cookie theo cookie@0.7.2 + cookie-parser, ghi `Set-Cookie` theo `res.cookie`/`res.clearCookie` của Express 5; `WriteCreatedKhongData` (logout); `ChuoiHeaderNode` (latin1 → UTF-8) | — |
 | `internal/platform/authn` (mở rộng) | 2a.0, 2a | sửa Verifier (A19, A34, `User.Exp`); `token.go`: ký access/refresh trùng byte, verify refresh (A40); `phien.go`: một định nghĩa `SessionMeta`, ghi phiên (`generateTokens` phần Redis), xoay `GETDEL`, thu hồi (`revokeSession`), đăng xuất, đuổi phiên; `csrf.go`: kiểm theo A24, phát và xoá cookie `XSRF-TOKEN` | không gọi DB, không ghi audit, không trả `permissions` |
 | `internal/platform/ratelimit` (mở rộng) | 2a, 2b | `Limiter.Voi(max, window)` override theo route; bucket `login` (2b); nhận `now` qua constructor | — |
-| `internal/platform/guard` (mở rộng) | 2a, 2b, 2c | `PublicRL(max, window)`, `PublicRLTB(max, window, tên)` (2b), `ProtectedCSRF(bước…)` với bước `JWTLai()` (2a), `Perm(p)` (2c) | — |
+| `internal/platform/guard` (mở rộng) | 2a, 2b, 2c | `PublicRL(max, window)`, `PublicRLTB(max, window, tên)` (2b), `ProtectedCSRF(bước…)` với bước `JWTLai()` (2a), `Perm(ps…)` (2c, PoliciesGuard cục bộ kiểu `guard.Buoc`) | — |
 | `internal/platform/audit` (mới, đã có trong danh sách module đóng) | 2a | `Bo.Ghi(ctx, Muc)` fire-and-forget (A36), mask `maskPiiDeep`, sqlc `db/query/platform/audit.sql` → `platformdb`; `Cho(ctx)` cho pha 2 shutdown | không ghi audit của anonymize (iam/auth ghi thẳng trong tx, A22) |
-| `internal/platform/authz` (mới, đã có trong danh sách module đóng) | 2c | PoliciesGuard: `Permission` + 62 hằng (D14), `Checker`, bước `Perm` | không SQL, không import context |
+| `internal/platform/authz` (mới, đã có trong danh sách module đóng) | 2c | phần dữ liệu của PoliciesGuard: `Permission` + 62 hằng (D14), `TatCa`, `RoleHopLe`, `Checker`, thông điệp (§13.1 M1); bước `Perm` nằm ở `platform/guard` | không SQL, không import context |
 | `internal/iam/rbac` (mới) | 2a, 2c | `QuyenCuaRole(ctx, role)` (2a, A25); `CoQuyen(ctx, role, perm)` (2c); cache `perms:<role>` (A29); sqlc `db/query/iam/rbac.sql` | không đồng bộ RBAC (A28), không route |
 | `internal/iam/auth` (mới) | 2a, 2b, 2c | `module.go` (Mount đường dẫn đầy đủ), `handler.go`, `service.go` (refresh, logout; login, register; anonymize), `store.go` (sqlc `db/query/iam/auth.sql`, `auth_anonymize.sql`) | không ký JWT trực tiếp (gọi `authn`) |
 | `internal/iam/internal/iamdb` (sinh) | 2a | sqlc của context `iam` (`sqlc.yaml` thêm mục `iamdb`) | — |
-| `cmd/api/wire_iam.go` (mới) | 2a | `mountIAM(r, d, g)`: dựng `rbac`, `audit`, `auth` | — |
+| `cmd/api/wire_iam.go` (mới) | 2a, 2c | `mountIAM(r, d, g)`: dựng `rbac`, `audit`, `auth` (2a). Từ 2c, `rbac.Module` dựng một lần trong `buildMux` và truyền vào `mountIAM(r, d, g, q)`; cùng `q` làm `guard.Set.Quyen` khi `routerDeps.Quyen` nil (§13.1 M4) | — |
 
 Cây thư mục sau 2a (chỉ phần mới):
 
@@ -216,6 +216,7 @@ Cạnh mới (mọi context luôn được import `platform/*`; platform không 
 |---|---|---|---|
 | `iam/auth` | `iam/rbac` | 2a | **cạnh chéo module**, phải khai trong `allowlistADR004` với lý do: refresh/login/register trả `permissions`, như `AuthService` gọi `AuthzService.getPermissionsForRole` (`auth.service.ts:247`) |
 | `iam/auth` | `platform/{authn, audit, httpx, jsbody, jsquery, clock, redis}` | 2a–2c | platform, luôn được |
+| `iam/auth`, `iam/rbac` | `platform/authz` | 2c | `iam/auth` gắn `guard.Perm(authz.UserAnonymize)` khi `Mount`; `iam/rbac.CoQuyen` nhận `authz.Permission` (§13.1 M1–M3) |
 | `platform/jsquery` | `platform/jsbody` | 2b | schema thân request đọc `jsbody.Value`; `jsbody` không import `jsquery` |
 | `platform/jsbody` | `platform/httpx`, `platform/jsjson` | 2a | `jsjson.ChiSoMang` cho thứ tự `Object.keys` |
 | `platform/authn` | `platform/httpx` | 2a | cookie |
@@ -395,7 +396,37 @@ REGISTER hết hạn tx sau INSERT: lệnh Redis như thành công (kể cả d�
                                 COMMIT không gửi; 500; Go không audit, Nest có (ID-031)
 REGISTER pool cạn (maxWait):    [RL]                                     ← không SQL, không Redis; 500
 REGISTER 400 / 500 DTO:         [RL]
-ANONYMIZE (2c): xem §8.4.
+
+ANONYMIZE (2c, 201; RL = pipeline RateLimit mặc định 100/60 s, subject adminId, path THÔ)
+  GET session:<sidA>; GET blocklist:sid:<sidA>                        ← JwtAuthGuard toàn cục
+  ZREMRANGEBYSCORE rate_limit:<adminId>:/api/v1/auth/<userId thô>/anonymize 0 <now−60000>
+  ZCARD …; ZADD … <now> <now>-<6 ký tự>; EXPIRE … 61
+  GET session:<sidA>; GET blocklist:sid:<sidA>                        ← JwtAuthGuard cục bộ (A35)
+  SISMEMBER perms:ADMIN user:anonymize                                ← Policies
+  [= 0: SQL nạp quyền ADMIN, SELLER, USER; MULTI; DEL perms:ADMIN; SADD perms:ADMIN k1 … k62;
+        EXPIRE perms:ADMIN 3600; EXEC; SISMEMBER perms:ADMIN user:anonymize]   ← Nest ba lệnh rời (ID-029)
+  [SQL: BEGIN; SELECT email, deleted; UPDATE; INSERT audit; COMMIT]   ← Nest ba câu rời, không BEGIN/COMMIT trong vết pg (ID-024)
+  ZRANGE user_sessions:<userId thô> 0 -1
+  [với từng sid: DEL session:<sid> refresh_token:<sid>; SETEX blocklist:sid:<sid> 900 anonymized]
+  DEL user_sessions:<userId thô>                                      ← cả khi zset vắng
+  [lệnh Redis lỗi: dừng khối, warn, vẫn 201]
+
+ANONYMIZE 201 deleted = 1:   [guard]; [BEGIN; SELECT; ROLLBACK]              ← không Redis
+ANONYMIZE 404:               [guard]; [BEGIN; SELECT (vắng); ROLLBACK]
+ANONYMIZE 500 userId ≠ uuid: [guard]; [BEGIN; SELECT lỗi 22P02; ROLLBACK]
+ANONYMIZE 500 thân Undefined:[guard]                                         ← kể cả dựng lại perms; không SQL ghi
+ANONYMIZE 500 jsonLyDo lỗi (ném / quá sâu / ID-036): [guard]; [BEGIN; SELECT; ROLLBACK] ← Nest: SELECT; UPDATE; lỗi JS (ID-024),
+                             hay 201 có Redis (ID-036), hay treo sau UPDATE (NB-058)
+ANONYMIZE 500 UPDATE lỗi:    [guard]; [BEGIN; SELECT; UPDATE lỗi; ROLLBACK]   ← Nest: SELECT; UPDATE lỗi
+ANONYMIZE 500 INSERT lỗi:    [guard]; [BEGIN; SELECT; UPDATE; INSERT lỗi; ROLLBACK] ← Nest: đã scrub (ID-024)
+ANONYMIZE 500 String(reason) ném: như 201 tới DEL user_sessions, rồi 500
+ANONYMIZE 403 Policies (USER, SELLER): GET×2; RL; GET×2; SISMEMBER perms:<role> user:anonymize;
+                             [SQL]; MULTI; DEL; SADD (22 / 34); EXPIRE 3600; EXEC; SISMEMBER   ← mỗi 403 (NB-049)
+ANONYMIZE 403 CSRF:          GET×2; RL                                       ← không chạm perms
+ANONYMIZE 429:               GET×2; RL (ZADD vẫn ghi)
+ANONYMIZE 401:               không lệnh (thiếu hay rác Bearer) | GET session (phiên mất) | GET×2 (blocklist)
+ANONYMIZE 500 role khuyết / "" / null / ngoài enum (Go, ID-025): GET×2; RL; GET×2
+                             ← Nest thêm SISMEMBER perms:<chuỗi>; khuyết ⇒ dựng perms:undefined (62) và chạy tiếp
 ```
 
 ### 4.4 SQL
@@ -425,6 +456,15 @@ SELECT "iam"."role_permissions"."id", "iam"."role_permissions"."role"::text, "ia
 FROM "iam"."role_permissions" WHERE "iam"."role_permissions"."role" = CAST($1::text AS "iam"."Role") OFFSET $2
 SELECT "iam"."permissions"."id", "iam"."permissions"."key", "iam"."permissions"."description", "iam"."permissions"."created_at"
 FROM "iam"."permissions" WHERE "iam"."permissions"."id" IN ($1,…,$n) OFFSET $m
+
+-- anonymize (2c; KS2 M3 §5.2; Node offline với PG thật): ba câu rời, không BEGIN/COMMIT
+-- findUnique({ where: { id } }): cùng câu SELECT của refresh, params ["<userId thô>","1","0"]
+UPDATE "iam"."users" SET "email" = $1, "name" = $2, "phone" = $3, "avatar" = $4, "password" = $5,
+  "deleted" = $6, "status" = $7, "updated_at" = $8 WHERE ("iam"."users"."id" = $9 AND 1=1) RETURNING …
+-- params: email ẩn danh, 'Deleted User', null, null, '__anonymized__', 1, 0, <ms UTC>, <userId thô>
+INSERT INTO "platform"."audit_logs" ("user_id","action","entity_type","entity_id","new_value","created_at")
+VALUES ($1,$2,$3,$4,$5,$6) RETURNING …
+-- params: <userId thô>, 'user.anonymized', 'User', <userId thô>, <text của K(Z(Ro(…))), §13.1 M7>, <ms UTC>
 ```
 
 Câu sqlc của Go (2a):
@@ -448,6 +488,8 @@ INSERT INTO platform.audit_logs (user_id, action, entity_type, entity_id, new_va
 VALUES (sqlc.narg(user_id), $2, $3, $4, $5, $6, $7, $8, $9);
 ```
 
+Câu sqlc của Go (2c) ở `db/query/iam/auth_anonymize.sql`: `UserChoAnDanh :one`, `AnDanhUser :execrows`, `GhiAuditAnDanh :exec`, chạy trong một transaction (ID-024); văn bản và luật bind ở §13.1 M6.
+
 `created_at`, `updated_at` luôn là `clock` của app, cắt về ms, UTC (spec gốc §5.2 ①, S46).
 
 ### 4.5 `platform.audit_logs`
@@ -462,7 +504,7 @@ Bảng không có FK. `id` do DB sinh (`uuid_generate_v7()`). `old_value` luôn 
 | `user.login.success` | uid | `User` | uid | `{"ip"}` | 2b |
 | `user.login.failed` | **NULL** | `User` | **email như gửi** | `{"ip","reason":"wrong_password"\|"user_not_found"}` | 2b |
 | `user.registered` | uid | `User` | uid | `{"email":<maskPiiDeep>}` | 2b |
-| `user.anonymized` | uid | `User` | `userId` thô | `{"reason"?,"anonymizedAt"}`; `ip_address`, `user_agent`, `correlation_id` **NULL**; không mask | 2c |
+| `user.anonymized` | uid | `User` | `userId` thô | `{"reason"?,"anonymizedAt"}`, `reason` tuần tự theo Prisma (§13.1 M7); `ip_address`, `user_agent`, `correlation_id` **NULL**, nên tìm dòng theo `(action, entity_id)`; không mask | 2c |
 
 Cột chung (`AuditService.log`, `common/middleware/correlation-id.middleware.ts:10-21`):
 - `ip_address` = `req.ip` (phần tử phải nhất của XFF; không XFF thì ID-005);
@@ -472,7 +514,7 @@ Cột chung (`AuditService.log`, `common/middleware/correlation-id.middleware.ts
 
 Mask `maskPiiDeep` cho `new_value` (`pii.masker.ts:24-27`): `split('@')` chỉ lấy hai phần đầu, giữ 2 **đơn vị UTF-16** đầu của phần trước `@`. `log.MaskValue` của Go lệch (SplitN, cắt byte) nên `platform/audit` có bản port riêng, kiểm bằng corpus Node (2b, vì chỉ `user.registered` có email).
 
-Fire-and-forget (A36): lỗi INSERT bị nuốt ở cả hai bên. Test và authdiff tìm dòng audit theo `correlation_id`, chờ tối đa 2 s.
+Fire-and-forget (A36): lỗi INSERT bị nuốt ở cả hai bên. Test và authdiff tìm dòng audit theo `correlation_id`, chờ tối đa 2 s. Câu này không áp cho anonymize: `user.anonymized` ghi đồng bộ trong transaction (ID-024, §13.2), không qua `platform/audit`; test và authdiff tìm theo `(action, entity_id)`, không chờ.
 
 ## 5. Hợp đồng HTTP
 
@@ -491,7 +533,7 @@ Fire-and-forget (A36): lỗi INSERT bị nuốt ở cả hai bên. Test và auth
 | 9 | thành công: `TransformInterceptor` ⇒ `{success:true,data,msg}`; lỗi: `HttpExceptionFilter` `@Catch()` ⇒ `{success:false,data:null,msg}`, lỗi không phải HttpException ⇒ 500 `Internal server error` | `httpx.WriteCreated`, `WriteCreatedKhongData`, `WriteErr`, `Fail` |
 | 10 | Express gắn `ETag: W/"…"` cho **mọi** response JSON, kể cả POST và lỗi | không phát (A10, ID-001) |
 
-Header mọi response route auth (golden SP0 đã khoá phần CORS và helmet): CORS, helmet, `Content-Type: application/json; charset=utf-8`, `X-Correlation-ID` (trừ lỗi body-parser). `X-RateLimit-*` chỉ có ở login (TokenBucket, §6.3).
+Header mọi response route auth (golden SP0 đã khoá phần CORS và helmet): CORS, helmet, `Content-Type: application/json; charset=utf-8`, `X-Correlation-ID` (trừ lỗi body-parser). `X-RateLimit-*` chỉ có ở login (TokenBucket, §6.3). Anonymize: 401/403/404/500 có `X-Correlation-ID`, không `X-RateLimit-*`; 403 USER dài 84 byte (Node offline d01, §13.1 M3); Nest gắn `ETag` ở mọi response (ID-001).
 
 ### 5.2 Cookie
 
@@ -796,24 +838,25 @@ SELLER = 17 key của SELLER theo `rp.id`, rồi 17 key USER chưa có, theo th�
 
 **Race của Nest:** `DEL` → `SADD` không nguyên tử có thể làm request có quyền nhận 403 giả (tái hiện offline, chưa tái hiện sống; NB-049). Go dùng `MULTI` nên Go không tự sinh race; Nest vẫn có thể làm Go thấy key rỗng trong khe `DEL`→`SADD`, khi đó `QuyenCuaRole` dựng lại (đúng, chỉ tốn thêm SQL).
 
-### 8.2 PoliciesGuard (`platform/authz`, 2c)
+### 8.2 PoliciesGuard (`platform/authz` + `platform/guard` + `iam/rbac`, 2c)
 
 - `@RequirePermissions(...perms)` (tên file là `check-policies.decorator.ts`): metadata method thay metadata class; AND theo thứ tự, dừng ở quyền thiếu đầu tiên. 109/142 route có đúng một permission (AZ-C2).
-- `CoQuyen(ctx, role, perm)` = `enforcePermission`: `SISMEMBER perms:<role> <perm>`; = 1 ⇒ có; = 0 (thiếu quyền **hoặc** key hết hạn) ⇒ dựng lại (§8.1) rồi `SISMEMBER` lần nữa. **Mỗi 403 đều dựng lại cache** (2 câu SQL với USER, 4 với SELLER) và đặt TTL về 3600 (NB-049).
+- `CoQuyen(ctx, role, perm)` = `enforcePermission`: `SISMEMBER perms:<role> <perm>`; = 1 ⇒ có; = 0 (thiếu quyền **hoặc** key hết hạn) ⇒ dựng lại (§8.1) rồi `SISMEMBER` lần nữa. **Mỗi 403 đều dựng lại cache** (Nest: 2 câu SQL với USER, 4 với SELLER, Node offline d01, d03; ADMIN lạnh 6 câu, d04) và đặt TTL về 3600 (NB-049). Go dựng bằng một câu JOIN mỗi role (`KhoaQuyenCuaRole`); số câu SQL không phải hợp đồng.
 - Thông điệp: thiếu quyền ⇒ 403 `Permission denied: <role trong token> lacks '<perm>'`; có metadata mà không có user ⇒ 403 `User not authenticated` (không route nào đạt được); lỗi Redis/DB ⇒ 500.
-- Vị trí: sau CSRF và sau JWT lượt hai (bước cục bộ). Route bị 403 vẫn đã `ZADD` RateLimit. HEAD bị từ chối ⇒ 403 thân rỗng.
+- Vị trí: sau CSRF và sau JWT lượt hai (bước cục bộ). Route bị 403 vẫn đã `ZADD` RateLimit. HEAD bị từ chối ⇒ 403 thân rỗng: câu này dành cho route GET có Policies (SP3), không áp cho anonymize; `HEAD`/`GET` path anonymize ⇒ 404, không qua guard (d15, d22, z31).
 - Role lấy từ token, không từ DB (NB-055).
-- `guard.Perm(p)` là một `Step` của `ProtectedCSRF`. 2c thêm test hợp đồng route↔guard: so mọi route Go ở mode `go`/`shadow` với `test/contract/testdata/nest-route-guards.json` (sinh bằng `scripts/probe/p-route-guard.cjs` từ `trich-route-guard.cjs` của KS2) và với thứ tự 5 `APP_GUARD` (AZ-C1).
+- `guard.Perm(ps…)` là một bước kiểu `guard.Buoc` của `ProtectedCSRF`, nhận nhiều permission (§13.1 M3). 2c thêm test hợp đồng route↔guard: so mọi route của `chi.Walk(buildMux)` (kể cả route chưa có rule trong `routes.yaml`, §13.4.6) với `test/contract/testdata/nest-route-guards.json` (sinh bằng `scripts/probe/p-route-guard.cjs` từ `trich-route-guard.cjs` của KS2) và với thứ tự 5 `APP_GUARD` (AZ-C1).
 
 ### 8.3 Role khuyết hay lạ (A21, ID-025)
 
 | `role` trong JWT hợp lệ | Nest | Go |
 |---|---|---|
 | ADMIN, SELLER, USER | bình thường | bình thường |
-| claim vắng | Prisma bỏ điều kiện ⇒ `perms:undefined` có 62 key ⇒ **mọi quyền** | **500** `Internal server error` ở bước Policies, không chạm Redis/DB |
-| `null`, `""`, `admin`, `"ADMIN "`, chuỗi lạ | hụt cache ⇒ `PrismaClientValidationError` ⇒ 500 | 500, không chạm Redis/DB |
+| claim vắng | Prisma bỏ điều kiện (câu `role_permissions` không có điều kiện `role`) ⇒ `perms:undefined` có 62 key ⇒ **mọi quyền**; anonymize chạy thật: 201, scrub (d06) | **500** `Internal server error` ở bước Policies, không chạm Redis/DB |
+| `null`, `""`, `admin`, `"ADMIN "`, chuỗi lạ | gửi một `SISMEMBER perms:<chuỗi>`, hụt cache ⇒ `PrismaClientValidationError` ⇒ 500 (d07–d10, d14) | 500, không chạm Redis/DB, không `SISMEMBER` (golden ghi lệch vết) |
+| không phải chuỗi (số, bool, object, mảng) | số (d11), bool (z29), object (z30) ⇒ 500 ở Policies, sau `ZADD`; `["ADMIN"]` ⇒ key `perms:ADMIN`: qua Policies khi cache ấm (d12, anonymize chạy thật), 500 khi lạnh (d13) | **401** `Token không hợp lệ` ở Verifier lượt một, trước `ZADD` (ID-028; §13.7 điểm 3) |
 
-Chỉ đạt được khi có `JWT_SECRET`. Bất biến (test từ 2a): mọi access token Go phát có `role` lấy từ `iam.users.role` (enum), không bao giờ vắng hay rỗng. Struct claim không dùng `omitempty`.
+Chỉ đạt được khi có `JWT_SECRET`. Bất biến (test từ 2a): mọi access token Go phát có `role` lấy từ `iam.users.role` (enum), không bao giờ vắng hay rỗng. Struct claim không dùng `omitempty`. "Không chạm Redis/DB" ở bảng trên và ở ID-025 nghĩa là ở bước Policies: `ZADD` của RateLimit và `GET` của hai lượt JWT đã chạy trước.
 
 ### 8.4 `POST /api/v1/auth/:userId/anonymize` (2c; A22)
 
@@ -821,23 +864,25 @@ Chỉ đạt được khi có `JWT_SECRET`. Bất biến (test từ 2a): mọi a
 
 | Mục | Giá trị |
 |---|---|
-| Guard | JWT → RateLimit (mặc định, `rate_limit:<adminId>:/api/v1/auth/<userId>/anonymize`) → CSRF → JWT lượt hai → Policies(`user:anonymize`, chỉ ADMIN). **Không** RequireRecentAuth, không chặn tự anonymize hay anonymize ADMIN khác (NB-054) |
+| Guard | JWT → RateLimit (mặc định, `rate_limit:<adminId>:/api/v1/auth/<userId>/anonymize` với path **thô** `req.path`: `%7B…%7D`, `%62` giữ nguyên (f03, b14), như `EscapedPath`; mỗi path một bucket) → CSRF → JWT lượt hai → Policies(`user:anonymize`, chỉ ADMIN). **Không** RequireRecentAuth, không chặn tự anonymize hay anonymize ADMIN khác (NB-054) |
 | `userId` | không `ParseUUIDPipe`; chuỗi sau khi Express decode (`DecodePathParams`) |
-| Thân | kiểu inline `{ reason: string }` ⇒ `ValidationPipe` bỏ qua: key lạ, `reason` mọi kiểu JSON, thiếu `reason` đều nhận. Thân `Undefined` (không gửi, hay loại không parse kể cả urlencoded) ⇒ `TypeError` ⇒ **500** trước khi ghi gì |
+| Thân | kiểu inline `{ reason: string }` ⇒ `ValidationPipe` bỏ qua: key lạ, `reason` mọi kiểu JSON, thiếu `reason` đều nhận. Thân `Undefined` (không thân thật: không `Content-Length`, không `Transfer-Encoding`; `Content-Type` khác JSON/urlencoded; hay không `Content-Type`; a01, a06, a07) ⇒ `TypeError` ⇒ **500** sau mọi guard (đã `ZADD`, đã dựng lại `perms:ADMIN` nếu lạnh), trước SQL. Urlencoded: Nest parse bằng qs ⇒ 201 và ghi thật (a04 `reason=abc` ⇒ `new_value.reason = "abc"`; a05 urlencoded rỗng ⇒ 201); 500 ở urlencoded là của Go (ID-023) |
 | 201 | `{"success":true,"data":{"message":"User <userId thô> anonymized"},"msg":"Thao tác thành công"}`; user đã `deleted = 1` ⇒ 201 như vậy, không ghi gì |
 | 404 | `User <userId thô> not found` |
-| 500 | `userId` không parse được thành uuid (22P02); thân `Undefined`; lỗi DB |
+| 500 | `userId` không parse được thành uuid (22P02); thân `Undefined`; lỗi DB; `reason` có `\u0000` hay surrogate lẻ ⇒ INSERT audit lỗi (22P05, 22P02) sau UPDATE (a18, a19, g14); `reason` làm bộ tuần tự Prisma ném ⇒ 500 sau UPDATE (§13.1 M7: h02, y01, y05, y09, y13, y15, z07, z15); `reason` lồng sâu ⇒ `RangeError` sau UPDATE (a25–a27, z03, z28); UPDATE trùng email ẩn danh ⇒ 23505, không ghi (c02, NB-057); `String(reason)` ném ở dòng log `user-anonymization.service.ts:76` ⇒ 500 **sau** khi đã scrub, audit, huỷ phiên (i01, i03–i05, z14). Ba ca `reason` đầu: Nest đã scrub, không audit, phiên còn; Go ROLLBACK, không scrub (ID-024, ID-034) |
 | 401 / 403 | `Token không tồn tại`, `Token không hợp lệ`; `CSRF token invalid or missing`; `Permission denied: USER lacks 'user:anonymize'` |
+| Header | 401/403/404/500 có `X-Correlation-ID`, không `X-RateLimit-*`; 403 USER dài 84 byte (d01); Nest gắn `ETag` ở mọi response, Go không (ID-001) |
 
-**Luồng Go** (Nest: ba câu rời, không transaction; Go: một transaction, ID-024):
-1. `BEGIN`; `SELECT email, deleted FROM iam.users WHERE id = $1::text::uuid`. Không có ⇒ `ROLLBACK`, 404. `deleted = 1` ⇒ `ROLLBACK`, 201.
+**Luồng Go** (đủ bước và thứ tự ở §13.2; Nest: ba câu rời, không transaction; Go: một transaction, ID-024):
+1. `BEGIN`; `SELECT email, deleted FROM iam.users WHERE id = $1::text::uuid`. Không có ⇒ `ROLLBACK`, 404. `deleted = 1` ⇒ `ROLLBACK`, 201. Không `FOR UPDATE` (port: hai anonymize đồng thời ⇒ hai UPDATE, hai dòng audit).
+   - Trước UPDATE: `jsonLyDo(reason)` (§13.1 M7) lỗi (`errLyDoQuaSau`, `errLyDoNem`, `errLyDoID036`) ⇒ `ROLLBACK`, 500, không scrub, không audit, không Redis (ID-024, ID-034, ID-036). `jsonLyDo` tính một lần trước `BEGIN` (hàm thuần, không đọc đồng hồ); lỗi chỉ trả ở đây, sau ba nhánh SELECT, nên thứ tự 404 → 201 idempotent → 500 trùng Nest (§13.2 bước 3–4; §20 mục 21).
 2. `UPDATE iam.users SET email = 'deleted-<sha256(email từ DB)[:16]>@anonymized.local', name = 'Deleted User', phone = NULL, avatar = NULL, password = '__anonymized__', deleted = 1, status = 0, updated_at = <clock ms>`.
-3. `INSERT platform.audit_logs (user_id = <uuid chuẩn hoá>, action 'user.anonymized', entity_type 'User', entity_id = <userId thô>, new_value = {"reason":<giá trị JSON nguyên dạng, vắng thì bỏ key>,"anonymizedAt":"<toISOString()>"}, created_at = <clock ms>)`; `ip_address`, `user_agent`, `correlation_id` NULL; không mask.
+3. `INSERT platform.audit_logs (user_id = <uuid chuẩn hoá>, action 'user.anonymized', entity_type 'User', entity_id = <userId thô>, new_value = {"reason":<byte jsonLyDo đã tính, tuần tự như Prisma (§13.1 M7), vắng thì bỏ key>,"anonymizedAt":"<toISOString()>"}, created_at = <clock ms>)`; `ip_address`, `user_agent`, `correlation_id` NULL; không mask.
 4. `COMMIT`.
-5. Redis, best-effort (lỗi chỉ log warn `Failed to invalidate sessions for <id>: <err>`): `ZRANGE user_sessions:<userId thô> 0 -1`; với từng sid: `DEL session:<sid> refresh_token:<sid>`, `SETEX blocklist:sid:<sid> 900 anonymized`; rồi `DEL user_sessions:<userId thô>`.
-6. Log `User <userId> anonymized (reason="<reason>")` như Nest (reason là object thì in `[object Object]`).
+5. Redis, best-effort (lỗi chỉ log warn; Go: `auth: huỷ phiên của anonymize lỗi`, §13.2 bước 8; Nest: `Failed to invalidate sessions for <id>: <err>`): `ZRANGE user_sessions:<userId thô> 0 -1`; với từng sid: `DEL session:<sid> refresh_token:<sid>`, `SETEX blocklist:sid:<sid> 900 anonymized`; rồi `DEL user_sessions:<userId thô>`. Lệnh Redis lỗi ⇒ khối dừng (`ZRANGE` lỗi ⇒ không `DEL` zset), vẫn 201 (e03); zset vắng ⇒ vẫn `DEL` (e01); sid mồ côi (phiên đã mất) ⇒ vẫn `DEL` + `SETEX` (e04). Lệnh là `SETEX`, không `SET … EX`.
+6. Nest log `User <userId> anonymized (reason="<reason>")` sau khối Redis (reason là object thì in `[object Object]`); `String(reason)` có thể ném ⇒ 500 sau khi đã scrub, audit, huỷ phiên (dòng 500 ở trên). Go port nhánh ném (`chuoiJSNem`, §13.1 M7) nhưng log `auth.an_danh` không ghi nội dung `reason` (§13.7, phần tự quyết).
 
-`userId` viết hoa, có `{}` hay không gạch nối: PG khớp được user nên scrub thành công, nhưng key Redis dựng từ chuỗi thô không khớp zset (lưu uuid chữ thường), nên phiên không bị huỷ (NB-053, port nguyên). `reason` giữ bằng `json.RawMessage` để phân biệt vắng, `null` và giá trị.
+`userId` viết hoa, có `{}` hay không gạch nối: PG khớp được user nên scrub thành công, nhưng key Redis dựng từ chuỗi thô không khớp zset (lưu uuid chữ thường), nên phiên không bị huỷ (NB-053, port nguyên). `new_value` **không** phải giá trị JSON nguyên dạng của thân (chữ cũ ở đây và ở KS2 M3 §6.1 sai): Nest ghi `K(Z(Ro(…)))` của Prisma (§13.1 M7), nên số theo double (`1e400` ⇒ `null`, `-0` ⇒ `0`), key trùng lấy cuối, UTF-8 hỏng ⇒ U+FFFD, key `__proto__` bị bỏ ở object thường nhưng giữ nguyên trong cây có `$type` truthy (Raw), `__prismaRawParameters__: true` thay bằng `values`, object có `$type` chuỗi được giải tagged, bọc Raw dưới object giữ nguyên in nguyên. Go tuần tự hoá từ `jsbody.Value` theo M7, trừ giải `DateTime`/`Decimal` (ID-036) (vắng ⇒ bỏ key, `null` ⇒ `null`), không dùng byte thô của thân.
 
 ### 8.5 Dời sang SP3 (A26)
 
@@ -870,13 +915,15 @@ Mã dưới đây **đã giữ chỗ**. Dòng được thêm vào `docs/nest-bug
 | NB-047 | RBAC (2a dữ liệu; route ở SP4) | USER có `payment:read` ⇒ đọc được `GET /admin/payments` (200) và `/admin/payments/:id/transactions`. **Bảo mật, sửa đầu tiên** | port nguyên (dữ liệu `perms` dùng chung) | KS2 M3 §2.1, C8 | gỡ `payment:read` khỏi USER, tách quyền admin |
 | NB-048 | RBAC (route ở SP4) | USER thiếu `order:update` ⇒ người mua nhận 403 ở 4 route FE có gọi (cancel, confirm-delivered, refund-request, huỷ refund) | port nguyên | KS2 M3 §0 ý 11 | thêm quyền hay đổi permission của route |
 | NB-049 | policies (2c) | Mỗi 403 policy dựng lại `perms:<role>` (DEL + SADD + EXPIRE + 2–4 câu SQL), đặt TTL về 3600, khuếch đại tải DB (640 path/1,4 s không 429); dựng lại không nguyên tử ⇒ có thể 403 giả | port phần dựng lại mỗi 403; phần không nguyên tử → ID-029 | AZ-C3, AZ-C4 | chỉ dựng lại khi key vắng; Lua/MULTI |
-| NB-050 | policies (2c) | JWT hợp lệ thiếu `role` ⇒ mọi quyền; `role` lạ ⇒ 500 | **không port** phần thiếu `role` → ID-025 | KS2 M3 §1.5 | từ chối token thiếu role |
+| NB-050 | policies (2c) | JWT hợp lệ thiếu `role` ⇒ mọi quyền (anonymize thực thi với token thiếu `role`, d06); `role: ["ADMIN"]` được quyền ADMIN khi `perms:ADMIN` ấm (d12); `role` lạ ⇒ 500 | **không port** phần thiếu `role` → ID-025; `role` không phải chuỗi ⇒ 401 ở Verifier → ID-028 | KS2 M3 §1.5 | từ chối token thiếu role |
 | NB-051 | RBAC (2a) | Thứ tự `permissions` = thứ tự vật lý của `role_permissions` (không `ORDER BY`): đổi khi heap sắp lại hay planner đổi | **không port** → ID-030 | AZ-C5 | `ORDER BY` |
-| NB-052 | anonymize (2c) | Ba câu rời, không transaction: INSERT audit lỗi thì user đã bị scrub mà phiên sống mãi; gọi lại trả về sớm vì `deleted = 1` | **không port** → ID-024 | KS2 M3 §5.2 | transaction |
+| NB-052 | anonymize (2c) | Ba câu rời, không transaction: INSERT audit lỗi thì user đã bị scrub mà phiên sống mãi; gọi lại trả về sớm vì `deleted = 1`. Đạt được qua HTTP, không cần lỗi hạ tầng: `reason` có NUL, surrogate lẻ, lồng sâu, hay làm bộ tuần tự Prisma ném (`__proto__: null` **ngoài** cây `$type` truthy, `$type: ""`, `toStringTag` Decimal…) (a18, a19, a25, h02, y01, z15); trong cây `$type` truthy, `__proto__: null` không lỗi (z02, z06) | **không port** → ID-024 | KS2 M3 §5.2 | transaction |
 | NB-053 | anonymize (2c) | `userId` viết hoa, có `{}` hay không gạch nối: scrub thành công nhưng không huỷ phiên (key Redis theo chuỗi thô) | port nguyên | KS2 M3 §5.2, C14 | dùng `user.id` từ DB cho key Redis |
-| NB-054 | anonymize (2c) | Thiếu thân ⇒ 500; `reason` không validate, không mask, vào log; không RequireRecentAuth; không chặn tự anonymize hay anonymize ADMIN khác | port nguyên | KS2 M3 §5.1, C13 | DTO, recent-auth, chặn tự anonymize |
+| NB-054 | anonymize (2c) | Thân `Undefined` (không CL/TE, hay `Content-Type` khác JSON/urlencoded) ⇒ 500 (client thật gửi `Content-Length: 0` ⇒ 201); `reason` không validate, không mask, vào log; `reason` có key `toString` ⇒ 500 sau khi đã scrub, audit, huỷ phiên (dòng log `:76`; i01, z14); không RequireRecentAuth; không chặn tự anonymize hay anonymize ADMIN khác | port nguyên (log của Go không ghi nội dung `reason`, §13.7) | KS2 M3 §5.1, C13 | DTO, recent-auth, chặn tự anonymize |
 | NB-055 | policies (2c) | Policies dùng `role` trong access token: đổi role trong DB chỉ có hiệu lực sau refresh hay login (tối đa 15 phút) | port nguyên | KS2 M3 §0 ý 2 | đọc role từ phiên hay DB |
 | NB-056 | register (2b), mọi interactive transaction của Prisma ở production | Prisma 7.8 production (`maxWait` 2 s < `connectionTimeoutMillis` 10 s): transaction bị bỏ vì quá `maxWait` vẫn nằm trong hàng chờ pool; khi có kết nối thì chạy `BEGIN` rồi trả kết nối về pool mà không `ROLLBACK` (`@prisma/client` 7.8.0 `runtime/client.js` `o.then(s => s.rollback())`; `@prisma/adapter-pg` `PgTransaction.rollback()` chỉ `release()`). Kết nối kẹt `idle in transaction`; câu lệnh sau dùng kết nối đó chạy trong transaction đang mở, không tự commit ⇒ có thể mất ghi | **không port** → ID-035 (lỗi an toàn dữ liệu, ngoại lệ QĐ3; chủ dự án chốt 2026-10-06) | §12 mục 9 (Node offline: sau ca pool cạn, pool còn `idle in transaction=1`) | `ROLLBACK` (hay huỷ hẳn) transaction đã bị bỏ trước khi trả kết nối |
+| NB-057 | anonymize (2c) | Email ẩn danh tất định theo email gốc (`deleted-<sha256(email)[:16]>@anonymized.local`). User A anonymize xong, user B đăng ký lại cùng email gốc, anonymize B ⇒ UPDATE 23505 (`users_email_key`) ⇒ 500, không ghi gì, lặp lại mãi | port nguyên (ROLLBACK, 500) | Node offline c02; `db/schema.sql:2116` | thêm hậu tố ngẫu nhiên hay id vào email ẩn danh |
+| NB-058 | anonymize (2c) | `reason` có `{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":{"toStringTag":"[object Decimal]","s":…,"e":…,"d":[1,0]}}}` (hay `d:[null]`, `d:[false]`) ⇒ `Z()` của Prisma gọi `new Decimal(value)`, decimal.js chép `s`/`e`/`d` rồi `toJSON` lặp vô hạn **sau UPDATE**. Request không trả, event loop bị chặn với mọi request khác, user đã scrub, không audit, phiên còn. Chỉ ADMIN gửi được (hay token ký đúng thiếu `role`, hay `role: ["ADMIN"]` khi `perms:ADMIN` ấm: NB-050) | **không port** ⇒ ID-036 (500 trước UPDATE); chủ dự án chốt 2026-10-12 (§13.7 điểm 5) | Node offline mục 10 (`k2c-treo.out`); review-2 §4.1 (`@prisma/client-runtime-utils` `index.js:2151`, `:1248`) | không nhận `__prismaRawParameters__` hay `$type` từ dữ liệu người dùng; validate `reason` là chuỗi |
 
 Thứ tự ưu tiên sửa sau cutover (bổ sung vào thứ tự của spec SP1 §13.6): NB-047 (bảo mật), NB-031 (người dùng kẹt 15 phút), NB-050 (đã chặn ở Go nhưng còn ở Nest tới khi tắt), NB-039.
 
@@ -887,18 +934,19 @@ Thứ tự ưu tiên sửa sau cutover (bổ sung vào thứ tự của spec SP1
 | Mã | Phạm vi (lát) | NestJS | Go | Lý do | Xem lại khi |
 |---|---|---|---|---|---|
 | ID-023 | mọi route Go phục vụ có thân, method ≠ GET/HEAD (2a; quan sát được ở login, register, anonymize) | `application/x-www-form-urlencoded` parse bằng qs extended (mảng, object lồng, trần 1000 tham số và 32 tầng ⇒ 500, charset chỉ `utf-8`/`iso-8859-1`, trần 100 kB ⇒ 500) | không đọc thân, `Undefined`: login/register ra 400 `Email không được để trống`, anonymize ra 500, refresh/logout bỏ qua | QĐ4: đóng lỗ login CSRF (NB-039); FE chỉ gửi JSON | có client cần form |
-| ID-024 | anonymize (2c) | ba câu rời, không transaction | `SELECT`/`UPDATE`/`INSERT audit` trong một transaction, huỷ phiên sau `COMMIT` | QĐ3 (NB-052) | — |
-| ID-025 | Policies (2c) | `role` khuyết ⇒ mọi quyền | `role` khuyết hay ngoài enum ⇒ 500 ở bước Policies, không chạm Redis/DB | QĐ3 (NB-050); chỉ đạt được khi có secret | — |
+| ID-024 | anonymize (2c) | ba câu rời, không transaction | `SELECT`/`UPDATE`/`INSERT audit` trong một transaction, huỷ phiên sau `COMMIT`. Ca đạt được qua HTTP mà Go ROLLBACK (không scrub) còn Nest scrub nửa vời (đã scrub, không audit, phiên còn): `reason` có NUL, surrogate lẻ, làm bộ tuần tự Prisma ném, lồng sâu (độ sâu: Go 500 trước UPDATE, ID-034); cộng INSERT/COMMIT lỗi hạ tầng | QĐ3 (NB-052) | — |
+| ID-025 | Policies (2c) | `role` khuyết ⇒ mọi quyền | `role` khuyết hay chuỗi ngoài enum ⇒ 500 ở bước Policies, không chạm Redis/DB ở bước đó (`ZADD` của RateLimit và `GET` của hai lượt JWT đã chạy trước) | QĐ3 (NB-050); chỉ đạt được khi có secret | — |
 | ID-026 | thân JSON của mọi route Go phục vụ (2a) | charset `utf-16*`, `utf-32*`, `utf-7*` và `Content-Encoding: br` được giải mã rồi parse | 500 `Internal server error` | không có dependency stdlib cho brotli và iconv; FE luôn gửi JSON UTF-8 không nén | có client gửi các dạng này |
 | ID-027 | cookie `XSRF-TOKEN` (logout và mọi route CSRF), cookie `refreshToken` (refresh) (2a) | cookie-parser đổi giá trị `j:<JSON>` thành giá trị JSON (falsy thì giữ chuỗi): `j:"x"` thành `x`, `j:[120]` qua CSRF với header `x`, `j:{}` làm refresh 500 (`jwt must be a string`) | giữ chuỗi `j:…` nguyên văn | kẻ tấn công phải tự đặt được cookie; FE không bao giờ tạo dạng này | — |
-| ID-028 | access token (Verifier) và refresh token ký đúng secret mà claim thiếu hay sai kiểu (2a) | ghép `undefined`/`String(x)` vào key Redis (`session:undefined`…); access thiếu `sub` vẫn qua; `iat` không kiểm | refresh: `sid`/`sub` không phải chuỗi khác rỗng ⇒ 401 `Phiên đăng nhập đã bị thu hồi`, không chạm Redis; access: thiếu `sub` hay `iat` sai kiểu ⇒ 401 `Token không hợp lệ` | chỉ dựng được khi có secret; không ghi key rác vào Redis dùng chung | — |
+| ID-028 | access token (Verifier) và refresh token ký đúng secret mà claim thiếu hay sai kiểu (2a) | ghép `undefined`/`String(x)` vào key Redis (`session:undefined`…); access thiếu `sub` vẫn qua; `iat` không kiểm | refresh: `sid`/`sub` không phải chuỗi khác rỗng ⇒ 401 `Phiên đăng nhập đã bị thu hồi`, không chạm Redis; access: thiếu `sub` hay `iat` sai kiểu ⇒ 401 `Token không hợp lệ`; access: `role` không phải chuỗi (số, bool, mảng, object) ⇒ 401 `Token không hợp lệ` ở Verifier, mọi route Protected; A21 "lạ" = chuỗi ngoài enum (2c, §13.7 điểm 3) | chỉ dựng được khi có secret; không ghi key rác vào Redis dùng chung | — |
 | ID-029 | dựng lại `perms:<role>` (2a: refresh; 2b: login, register; 2c: Policies) | `DEL`, `SADD`, `EXPIRE` ba lệnh rời | `MULTI … EXEC` | xoá race 403 giả do Go tự sinh (NB-049); nội dung và TTL giống | — |
 | ID-030 | thứ tự `permissions` (2a) | thứ tự vật lý `role_permissions` | `ORDER BY rp.id` mỗi role, nối BFS | hết bất định; hôm nay trùng (AZ-C5) | Nest đổi cách nạp |
 | ID-031 | register (2b) | audit `user.registered` ghi trên kết nối khác, trước `COMMIT` | ghi sau `COMMIT` | spec gốc §7.5 ② (tránh deadlock pool), NB-045 | — |
 | ID-032 | echo `X-Correlation-ID` mọi route Go phục vụ (2a, đợt sửa cuối) | hai dòng rỗng (dòng rỗng cuối) ⇒ echo `", "` | net/http cắt OWS hai đầu ⇒ `","`; context và audit vẫn `", "` | RFC 9110 §5.5 (OWS không mang nghĩa), net/http luôn cắt | — |
 | ID-033 | `refresh_token:<sid>` chứa ký tự ngoài ASCII, chỉ khi ghi Redis tay (2a, đợt sửa cuối) | `Buffer.from(s,'hex')` ép từng đơn vị UTF-16 về uint8 ⇒ có thể khớp | giải theo byte UTF-8 ⇒ không khớp (chặt hơn) | không đạt được qua API | — |
-| ID-034 | thân request lồng sâu tới route có DTO (2b: login, register; về sau mọi route `@Body()` DTO) | 500 từ độ sâu phụ thuộc hình dạng và JIT (~1218–3692 tầng) | 500 khi độ sâu ≥ T cố định (ngưỡng lạnh nhỏ nhất đo bằng app offline), trước whitelist | Nest không tất định; chủ dự án chốt 2026-10-06 (§12.8) | Nest đổi ValidationPipe/class-transformer |
+| ID-034 | thân request lồng sâu tới route có DTO (2b: login, register; về sau mọi route `@Body()` DTO); anonymize (2c): độ sâu `reason` theo định nghĩa M7 (§13.1), T_a = 2272 cố định, 500 trước UPDATE | 500 từ độ sâu phụ thuộc hình dạng và JIT (~1218–3692 tầng); anonymize: `RangeError` của bộ tuần tự Prisma sau UPDATE, ngưỡng theo hình và JIT | 500 khi độ sâu ≥ T cố định (ngưỡng lạnh nhỏ nhất đo bằng app offline), trước whitelist | Nest không tất định; chủ dự án chốt 2026-10-06 (§12.8); anonymize chốt 2026-10-12 (§13.7 điểm 2) | Nest đổi ValidationPipe/class-transformer |
 | ID-035 | register (2b); mọi transaction Go về sau | quá `maxWait` ⇒ 500, kết nối vẫn `BEGIN` rồi trả pool không `ROLLBACK` (NB-056) | `Acquire` quá hạn ⇒ 500, không `BEGIN`; transaction lỗi luôn `ROLLBACK` trước khi trả kết nối | an toàn dữ liệu (NB-056), ngoại lệ QĐ3; chủ dự án chốt 2026-10-06 | Prisma sửa lỗi |
+| ID-036 | anonymize (2c): `reason` mà lượt `Z()` của Prisma giải tagged `DateTime`/`Decimal`, hay `BigInt`/`Bytes`/`Json` có `value` không phải chuỗi | `new Date(value)` (phụ thuộc `TZ` của tiến trình), `new Decimal(value)` (có dạng treo, NB-058), ép kiểu `Buffer.from`/`BigInt`/`String`; ghi `new_value` rồi 201, hay ném sau UPDATE, hay treo | 500 `Internal server error` trước UPDATE, ROLLBACK, không scrub, không Redis. Lệch status trong corpus: y10, y12, x08, x10 (Nest 201) | port 1:1 không làm được (treo, `TZ`); tiền lệ ID-034 (Nest không tất định ⇒ Go 500 tất định trước khi ghi); chỉ ADMIN cố tình gửi mới tới được (hay token ký đúng thiếu `role`, hay `role: ["ADMIN"]` khi cache ấm: NB-050); chủ dự án chốt 2026-10-12 (§13.7 điểm 5) | có client hợp lệ cần các tag này |
 
 **Mở rộng dòng có sẵn** (sửa cột Phạm vi/Go của dòng cũ, ghi lát):
 - **ID-001:** thêm "mọi response của route POST đã cắt (refresh, logout từ 2a; login, register 2b; anonymize 2c), kể cả lỗi và lỗi body-parser". POST không bao giờ ra 304, nên chỉ khác header `ETag`.
@@ -938,6 +986,9 @@ Mọi corpus sinh bằng script trong `scripts/probe/` chạy Node v24.15.0 vớ
 | DTO `msg[0]`, `isEmail` | `p-auth-dto.mjs` → `internal/platform/jsquery/testdata/auth-dto.jsonl` | §5.3 | 2b |
 | bcrypt chéo | Node kiểm hash Go sinh (`$2b$`, cắt 72 byte), Go kiểm hash Node; dummy cost 12 | §6.1 | 2b |
 | route↔guard | `p-route-guard.cjs` → `test/contract/testdata/nest-route-guards.json` + thứ tự `APP_GUARD` | §8.2 | 2c |
+| hằng permission | `p-permissions.mjs` → `internal/platform/authz/testdata/permissions-node.json` (snapshot `@flash-sale/shared-types`) | §8.2, §13.1 M1 | 2c |
+| `reason` của anonymize, độ sâu | `p-anonymize-ly-do.mjs` → `internal/iam/auth/testdata/ly-do-node.jsonl`; `--do-sau` → `do-sau-ly-do-node.jsonl` | §8.4, §13.1 M7 | 2c |
+| oracle `CoQuyen` | `p-auth-offline.mjs --vet-policies` → `internal/iam/rbac/testdata/coquyen-nest.jsonl` | §8.2, §13.1 M2 | 2c |
 
 ### 10.2 Golden
 
@@ -969,7 +1020,7 @@ Mọi corpus sinh bằng script trong `scripts/probe/` chạy Node v24.15.0 vớ
 | `truoc` | danh sách bước dựng chạy trên app offline: `login` (2a: Nest phát phiên), `refresh`, `logout`, `redisSet` / `redisDel` (ghi hay xoá thẳng một key, như dựng phiên ma hay xoá `perms:USER`), `xoaUser <id>`, `tienDongHo <ms>` |
 | `token` | thay cho cookie/Bearer thật: `{noi: cookie\|bearer, loai: access\|refresh, sub, role?, sid, iat, exp, tokenType, ky: access\|refresh\|khac, alg}`; replay ký lại bằng `testauth` với secret CI, và **kiểm sha256 trùng** giá trị Nest đã dùng (ghi lúc chụp) trước khi gửi |
 
-Golden ghi thêm: `redisTruoc` (dump sau các bước dựng), `dbTruoc` (thao tác DB của bước dựng, chỉ `xoaUser`), `vetRedis` (lệnh của request đích), `redisSau`, `audit` (dòng có `correlation_id` của request đích). Token trong response và `Set-Cookie` ghi dạng `{header, payload, sha256}` (A42); XSRF ghi `{hex64, sha256}`.
+Golden ghi thêm: `redisTruoc` (dump sau các bước dựng), `dbTruoc` (thao tác DB của bước dựng, chỉ `xoaUser`), `vetRedis` (lệnh của request đích), `redisSau`, `audit` (dòng có `correlation_id` của request đích; anonymize ghi `correlation_id` NULL nên tìm theo `(action, entity_id)`, §13.2). Token trong response và `Set-Cookie` ghi dạng `{header, payload, sha256}` (A42); XSRF ghi `{hex64, sha256}`.
 
 **Replay trên CI** (`cmd/api/golden_auth_test.go`, skip ở `-short`): dựng DB test từ schema + `auth-seed.sql` + `dbTruoc`, nạp `redisTruoc` vào Redis DB 15 (service `redis:7` của CI), dựng `buildRouter` với `Now`, `SinhSID`, `SinhHex32` lấy từ golden, gửi request, rồi so: status; header không volatile; thân (cấu trúc + lá tuyệt đối, token so theo biểu diễn); `Set-Cookie` theo §10.3; `vetRedis` (hook go-redis); `redisSau`; `audit` (chờ ≤ 2 s). Mục nào Go cố ý khác (ID) thì khai trong `lechCoChuY` với kỳ vọng lệch, như SP1.
 
@@ -984,8 +1035,8 @@ Golden ghi thêm: `redisTruoc` (dump sau các bước dựng), `dbTruoc` (thao t
 - **Header:** bỏ `Date`, `Connection`, `Keep-Alive`, `Content-Length` (thân đã so); `ETag` có ở Nest, vắng ở Go (ID-001); `X-Correlation-ID` bằng giá trị gửi đi hoặc vắng (lỗi body-parser); `X-RateLimit-*` tuyệt đối khi mỗi lượt dùng XFF mới, `-Reset` so với đồng hồ.
 - **Vết lệnh Redis:** chỉ lệnh của request đích; bỏ lệnh mức kết nối (`HELLO`, `CLIENT`, `SELECT`, `PING`); tên lệnh và từ khoá tuỳ chọn (`EX`, `NX`) không phân biệt hoa thường; số so theo giá trị; bỏ `MULTI`/`EXEC` quanh dựng lại `perms` (ID-029); member `rate_limit` so phần `<ms>-`, bỏ 6 ký tự ngẫu nhiên.
 - **Dump Redis:** mọi key của DB 15 (golden, authdiff) hay key của tài khoản và sid đang thử (X): kiểu, giá trị (set theo thứ tự `SMEMBERS`, zset theo score), TTL dung sai ±3 s (Redis đếm TTL theo đồng hồ thật). `session` so 5 key đúng thứ tự, số nguyên ms; `refresh_token` = sha256 của cookie.
-- **Audit:** so mọi cột trừ `id`. Golden, authdiff: `created_at` tuyệt đối (đồng hồ ảo). X: trong khoảng thời gian của bước.
-- **DB** (2b, 2c): dump dòng chạm tới của `iam.users` (theo email hay id) và `platform.audit_logs` (theo `correlation_id`). Hash mật khẩu so dạng `$2b$<cost>$` + kiểm bcrypt với mật khẩu thử, không so byte (salt ngẫu nhiên).
+- **Audit:** so mọi cột trừ `id`. Golden, authdiff: `created_at` tuyệt đối (đồng hồ ảo). X: trong khoảng thời gian của bước. Anonymize tìm dòng audit theo `(action, entity_id)` vì `correlation_id` NULL (§13.4).
+- **DB** (2b, 2c): dump dòng chạm tới của `iam.users` (theo email hay id) và `platform.audit_logs` (theo `correlation_id`; anonymize theo `(action, entity_id)`). Anonymize dump dòng `iam.users` của nạn nhân theo id, có `phone`, `avatar` (`authdiff.DocUserTheoID`, §13.4.4). Hash mật khẩu so dạng `$2b$<cost>$` + kiểm bcrypt với mật khẩu thử, không so byte (salt ngẫu nhiên).
 
 ### 10.4 authdiff (V3; A44)
 
@@ -1044,7 +1095,7 @@ Hai refresh đồng thời (thông điệp blocklist) **không** nằm trong ma 
 | `user_049991…049999` | dự trữ | |
 
 - Mật khẩu tài khoản dev đọc từ `SEED_USER_PASSWORD` trong `.env` (gitignore). Tài khoản trong DB test có mật khẩu sinh ngẫu nhiên mỗi lượt, hash lúc chạy; không hash hay mật khẩu nào vào repo.
-- `auth-seed.sql` (idempotent, chỉ cho DB test): tài khoản authdiff (USER), `sp2-seller@flashsale.test` (SELLER), `sp2-admin@flashsale.test` (ADMIN, id `5b2c0000-0000-7000-8000-000000000a01`), nạn nhân anonymize `sp2-anon-NN@flashsale.test` (2c), cột `password` để giá trị giữ chỗ không phải bcrypt cho tới khi harness đặt. Fixture RBAC đi kèm (A50).
+- `auth-seed.sql` (idempotent, chỉ cho DB test): tài khoản authdiff (USER), `sp2-seller@flashsale.test` (SELLER), `sp2-admin@flashsale.test` (ADMIN, id `5b2c0000-0000-7000-8000-000000000a01`), nạn nhân anonymize (2c thêm `sp2-anon-001…120@flashsale.test`, `sp2-admin-2` và dòng trùng email, §13.4.3; hôm nay chưa có), cột `password` để giá trị giữ chỗ không phải bcrypt cho tới khi harness đặt. Fixture RBAC đi kèm (A50). `docUser` của probe và `authdiff.DocUser` hôm nay chưa đọc `phone`, `avatar`; 2c thêm (§13.4.3, §13.4.4).
 - XFF: golden sống `10.120.5.<n>`; X `10.120.9.<n>`; authdiff `10.121.<a>.<b>` (chỉ trong môi trường offline).
 - **Ghi trên dev được phép:** request API thật vào Nest `:8100` và Go trong tiến trình (golden sống, X); `DEL perms:USER` của X7; mọi thao tác trên Redis **DB 15** và database test. Không ghi gì khác vào DB dev hay Redis DB 0.
 
@@ -1719,32 +1770,912 @@ Các điểm còn lại addendum tự quyết vì chỉ sửa Go cho khớp Nest
 - dummy tiêm cho test (M7);
 - Joi `0.001` (sửa mô tả 1).
 
-## 13. Lát 2c: RBAC/policies và anonymize (phạm vi và DoD)
+## 13. Lát 2c: RBAC/policies và anonymize
 
-Addendum chi tiết viết trước plan 2c, theo §0.
+Lát 2c port `POST /api/v1/auth/:userId/anonymize` sang Go cùng phần **kiểm quyền** của RBAC (PoliciesGuard), rồi cắt route đó (A15). Đây là route đầu tiên chạy Policies đầu-cuối ở Go và là route cuối của SP2. Lát 2a, 2b đã merge và đã cắt: refresh (#30), logout (#31), login (#33), register (#34); master `3208c27`. 2c dùng lại nguyên nền đã có: `guard.ProtectedCSRF(guard.JWTLai())` của logout, `iam/rbac` (`QuyenCuaRole`, `dungLai` bằng `MULTI`), `platform/jsbody` (Value lười, §18 mục 11), `httpx.ChuoiJSONNode` và bộ ghi `JSON.stringify` của `platform/audit` (`ghiMask`, `soJS`), `testredis.DB15`, `test/testdb`, app offline `p-auth-offline.mjs`, `test/shadow/authdiff`, ma trận X, `kiemphien`. Mục này thay §13 cũ và chỉ chi tiết hoá §5.8, §8.2–§8.4, §10 cho 2c. Không đổi QĐ1–QĐ7 hay dòng A nào. Các điểm cần mã mới hay chạm chữ một dòng A đã được chủ dự án chốt ngày 2026-10-12, ghi ở §13.7; chỗ chữ spec cũ sai hay thiếu so với bằng chứng nằm ở §13.8.
 
-**Route:** `POST /auth/:userId/anonymize` (route đầu tiên chạy Policies đầu-cuối ở Go).
+**Nguồn.** Nest, đường dẫn từ `backend/src/`: `modules/auth/auth.controller.ts:119-128`; `modules/auth/services/user-anonymization.service.ts:27-77`; `modules/authz/authz.service.ts:31-57`, `:172-236`; `modules/authz/guards/policies.guard.ts:15-33`; `modules/authz/decorators/check-policies.decorator.ts:4`, `:15`; `common/guards/jwt-auth.guard.ts`, `rate-limit.guard.ts:26-45`; `common/csrf/csrf.guard.ts:17-36`; APP_GUARD ở `app.module.ts:133-134`, `throttler/throttler.module.ts:16`, `core/feature-flags/feature-flags.module.ts:21`, `common/csrf/csrf.module.ts:8`; `packages/shared-types/src/permissions.ts:29-283` (repo Nest). Prisma `@prisma/client` 7.8.0 `runtime/client.js`: dòng 2 `Fe` (nhận Decimal), dòng 10 `Ro`/`ko`/`Rc`/`kc` (lượt tuần tự thứ nhất của tham số), dòng 11 `fp`/`gp`/`Z`/`yp`/`K` (lượt hai và `JSON.stringify`); `@prisma/client-runtime-utils` 7.8.0 `dist/index.js:255-257` (`isObjectEnumValue`, khoá Symbol), `:2321-2323` (`isDecimalInstance`). KS2 M3 §0–§2, §5, §6, §8, phần B, H, L, phụ lục "Mảng 3 — authz"; bằng chứng thô `.superpowers/sdd/ks2/bang-chung/{authz,phan-bien-C1,phan-bien-C2,phan-bien-C3,phan-bien-authz-C4,phan-bien-c5}/`. Bài học 2b: ledger `.superpowers/sdd/2026-10-06-sp2b-login-register/progress.md`, §19, `docs/cutover-log.md` mục "Route auth POST" và "Lát 2b".
 
-**Nền mới:**
-- `platform/authz`: `Permission` + 62 hằng, test đối chiếu snapshot sinh từ `packages/shared-types` (D14); `Checker`; message §8.2.
-- `iam/rbac.CoQuyen` (§8.2); role khuyết/lạ (§8.3, ID-025).
-- `guard.Perm(p)` trong `ProtectedCSRF`.
-- Test hợp đồng route↔guard với metadata Nest + fixture thứ tự `APP_GUARD` (A26); sửa ADR-001 phần guard cục bộ (§16).
-- `iam/auth`: anonymize (§8.4) trong transaction (ID-024); sqlc `auth_anonymize.sql`.
+**"Node offline"** trong mục này là phép kiểm chạy lúc soạn addendum (2026-10-11; lượt sửa 1 và 2 ngày 2026-10-12), Node v24.15.0 trên `dist` và `node_modules` của repo Nest. Không gọi `:8100`, không mở kết nối Redis nào (Redis là bản giả trong bộ nhớ, ghi vết từng lệnh), Postgres chỉ là database tạm `schema_selftest_<12 hex>` tạo bằng `CREATE DATABASE … TEMPLATE template0` như `test/testdb` (schema `db/schema.sql`, `test/testdb/seed/rbac.sql`, `auth-seed.sql`, cộng ba dòng nạn nhân), kiểm tên trước mọi lệnh ghi, `DROP … WITH (FORCE)` khi xong. Kịch bản và output nằm ở `.superpowers/sdd/2026-10-11-sp2c-rbac-anonymize/addendum/bang-chung/` (git bỏ qua); plan dựng lại thành probe chính thức. Đã kiểm:
+1. `k2c-anonymize-offline.mjs` → `k2c-anonymize-offline.out`, `k2c.jsonl`, `k2c-g.out`, `k2c-h.out`, `k2c-i.out`, `k2c-z.out`, `k2c-y.out`. App Nest offline dựng như `p-auth-offline.mjs`: `AuthController`, `UserAnonymizationService`, `AuthzService` thật (không `onModuleInit`), `PoliciesGuard`, 5 APP_GUARD theo thứ tự ADR-001, `ValidationPipe` như `main.ts`, `HttpExceptionFilter`, `TransformInterceptor`, middleware `forRoutes('*')`, `cookieParser`, `apiHelmet`, `trust proxy 1`. Prisma 7.8.0 + adapter-pg 7.8.0 thật trên database tạm. Request HTTP gửi thô qua socket để điều khiển `Content-Length`/`Transfer-Encoding`. Mỗi lớp `canActivate` của guard được bọc để ghi thứ tự chạy; câu SQL ghi qua móc `pg.Client.prototype.query`; mỗi lần đọc `Date` ghi kèm khung gọi. Các nhóm ca: (a) thân và `reason`, 29 ca; (b) dạng `userId`, 14 ca; (c) lỗi ghi, 2 ca; (d) Policies, role, CSRF, HEAD/GET, 23 ca; (e) vết Redis, 4 ca; (f) thứ tự guard, key `rate_limit`, 429, 3 ca; (g) `reason` có `$type`, `toJSON`, chuỗi 90 kB, 15 ca; (h) `__proto__` trong `reason`, 10 ca; (i) `String(reason)` ở dòng log, 6 ca; (z) nhánh Raw/`kc`/`Fe` của lượt một, role bool và object, HEAD, 31 ca; (y) lượt hai `Z()`, 25 ca; (x) bọc Raw dưới object giữ nguyên, cây Prisma không duyệt ở 40 000 tầng, giải `DateTime` hợp lệ, 10 ca (`k2c-x.out`).
+2. `k2c-do-sau-cha.mjs` → `k2c-do-sau.out`, `k2c-do-sau-hinh2.out`, `k2c-do-sau-hinh3.out`: ngưỡng độ sâu của `reason` làm anonymize 500, mỗi điểm đo một tiến trình Node lạnh, tìm nhị phân, lặp 3 lần quanh ngưỡng. Cùng file: PG 16.14 (`max_stack_depth` 2MB) tự nhận jsonb mảng/object 10 000 tầng, từ chối 50 000 tầng (`54001 stack depth limit exceeded`).
+3. `k2c-do-sau-nong.mjs` → `k2c-do-sau-nong.out`, `k2c-do-sau-nong2.out`, `k2c-do-sau-nong3.out`, `k2c-do-sau-nong4.out`: như mục 2, mỗi tiến trình chạy trước 0, 30 hay 150 request làm nóng.
+4. `k2c-thu-tu-guard.cjs` → `k2c-thu-tu-guard.out`: `DependenciesScanner` của `@nestjs/core` 11.1.19 trên `AppModule` thật của `dist`, không dựng provider, env giả để Joi qua (không đọc `backend/.env`), mọi `net.connect` bị chặn. Ra thứ tự APP_GUARD và metadata của route anonymize.
+5. `k2c-shared-types.cjs` → `k2c-shared-types.out`: `@flash-sale/shared-types` (dist, qua symlink trong `node_modules` của backend) so với `test/testdb/seed/rbac.sql`.
+6. `k2c-go-proxy-khong-than.go.txt` → `.out` (Go 1.25, chỉ stdlib, loopback): `httputil.ReverseProxy` như `internal/proxy` chuyển POST không thân tới upstream thế nào.
+7. `k2c-go-jwt-role.go.txt` → `.out` (golang-jwt v5.3.1 từ module cache, `GOPROXY=off`): struct `claims` của `platform/authn` (`Role string`) gặp `role` không phải chuỗi.
+8. `k2c-client-cl0.mjs` → `.out` (loopback): Node `http.request` và Python `http.client` gửi POST không thân với `Content-Length: 0`.
+9. `k2c-kiem-db.mjs` → `k2c-kiem-db-con-lai.out`: sau các lượt, đọc `pg_database` trong giao dịch `READ ONLY` có `statement_timeout`: không database thử nào còn lại. Mọi lượt của lần sửa 1 và 2 cũng in "đã DROP … còn: 0" (`*.stderr`).
+10. `k2c-treo.mjs` → `k2c-treo.out` (NB-058). Cha tạo database thử, rồi chạy mỗi ca trong một tiến trình con `k2c-anonymize-offline.mjs` (`K2C_THAN`) với `spawnSync` hạn 20 s, `SIGKILL`; sau đó tự đọc dòng nạn nhân và audit.
+    - Đối chứng `Decimal` `"1.50"`: 201 sau 0,6 s.
+    - `Decimal` giả `toStringTag` với `d:[1,0]` và `d:[null]`: không trả, bị giết ở 20 s. Nạn nhân đã scrub (`deleted = 1`, `password = __anonymized__`), 0 dòng audit.
 
-**Kiểm chứng:**
-- Golden sống: anonymize không token, token rác (401, đã có bằng chứng sống); `auth: golden` (USER) thiếu CSRF (403 CSRF, không chạm `perms`); `auth: golden` (USER) có CSRF (403 `Permission denied: USER lacks 'user:anonymize'`; tác dụng phụ: `ZADD` và Nest dựng lại `perms:USER`, chấp nhận theo §10.7).
-- Golden offline (ADMIN thử `sp2-admin`, nạn nhân `sp2-anon-NN`): 201; 201 lặp lại (idempotent, không ghi); 404; `userId` không phải uuid (500); thân vắng (500); thân urlencoded (500, ID-023); `reason` vắng/`null`/object; `userId` viết hoa (scrub, không huỷ phiên); INSERT audit lỗi (trigger tạm: Nest scrub + phiên sống, Go rollback; ID-024, `lechCoChuY`); SELLER (403); role khuyết (ID-025).
-- authdiff anonymize ≥ 100 cặp; dump DB `iam.users` (dòng nạn nhân, trừ `updated_at` so trong khoảng) + `audit_logs` + Redis.
-- X1–X8 chạy lại làm hồi quy.
+**Quy ước an toàn** (bài học 2b; sự cố 2026-10-07, §19 mục 10; package doc `test/testredis`; mục "An toàn hạ tầng thật" của hướng dẫn SDD):
+- Redis DB 15 nằm chung instance với dev DB 0/1 và một dự án Laravel. Bước dựng tuỳ ý của golden offline và authdiff chỉ nhận 8 lệnh của `authdiff.LenhRedisDuoc`. Ca đỏ của mọi chốt an toàn (lệnh cấm, DB sai, tên database sai, chốt golden sống anonymize ở §13.4.2, chốt anonymize của harness X ở §13.4.5, chốt của probe mới ở §13.4.1) chỉ chạy ở hàm thuần hay với Redis/Postgres trỏ `127.0.0.1:9`.
+- Anonymize **không bao giờ** chạy thành công trên DB dev trong lát này (QĐ2, A32). Đường 201 chỉ có trên database `schema_selftest_<12 hex>`.
+- Mọi lượt gửi request có thể ghi tới dev, dù backend là Nest hay Go (golden sống anonymize, smoke, phiên tải; sau khi cắt, Go ghi vào cùng DB dev), đi sau một chốt **chỉ đọc** (giao dịch `READ ONLY` có `SET LOCAL statement_timeout`) và một hậu kiểm theo status, như `kiem_user_409` của 2b.
+- Addendum, plan, golden, corpus, oracle và báo cáo không chứa chuỗi khớp `\$2[aby]\$[0-9]{2}\$` hay `eyJ…`. Token biểu diễn `{header, payload, sha256}`; mật khẩu trong thân là `«matkhau»`.
 
-**DoD 2c:** như §11.7 với route anonymize; dòng NB-049, NB-050, NB-052…NB-055, ID-024, ID-025; NB-047, NB-048 đã có từ 2a (dữ liệu RBAC). **DoD SP2 xong** khi 5 route ở mode `go`.
+**Điều kiện vào:**
+1. Addendum này đã ghép vào spec trên nhánh `sp2c-spec`; master có PR #34 (`3208c27`).
+2. `.env` Go có `JWT_SECRET`, `JWT_REFRESH_SECRET` khớp Nest và `SEED_USER_PASSWORD` (độ dài + `khop|lech`, không in giá trị).
+3. `dist` Nest khớp tiến trình `:8100`. Lúc soạn, tiến trình `node --enable-source-maps dist/main` khởi động lại 2026-10-11 16:59:53, vẫn chạy `dist` build 2026-10-03 11:25. Plan kiểm lại giờ khởi động và `git log` repo Nest trước task cần `NEST`; build lại thì chụp lại `nest-route-guards.json` (§14).
+4. Redis DB 15 trống hay chỉ có dữ liệu thử (`DBSIZE` trước lần `FLUSHDB` đầu tiên của lát).
+5. Chủ dự án đã trả lời §13.7.
+
+### 13.1 Nền của 2c
+
+| # | Package | Việc |
+|---|---|---|
+| M1 | `platform/authz` (mới, đã có trong `moduleADR004`) | `Permission` + 62 hằng + `TatCa`, `RoleHopLe`, `Checker`, thông điệp; snapshot `p-permissions.mjs` (D14) |
+| M2 | `iam/rbac` | `CoQuyen(ctx, role, p)` = `enforcePermission` (§8.2) + integration so oracle vết của Task 2(d) |
+| M3 | `platform/guard` | `Set.Quyen authz.Checker`; bước `Perm(ps…)` kiểu `guard.Buoc`; ID-025 |
+| M4 | `cmd/api` | `routerDeps.Quyen authz.Checker` (nil ⇒ `rbac.Module`); `guards(d, ck)`; `testDeps()` có `Checker` giả đọc snapshot M1 |
+| M5 | `cmd/api`, `test/contract/testdata` | test hợp đồng route↔guard duyệt `chi.Walk` với `nest-route-guards.json` và `nest-app-guards.json` (A26, AZ-C1) |
+| M6 | `db/query/iam/auth_anonymize.sql`, `iam/auth/store.go` | sqlc `UserChoAnDanh`, `AnDanhUser`, `GhiAuditAnDanh`; transaction `batDauAnDanh` (ID-024) |
+| M7 | `iam/auth/lydo.go` | `new_value` theo hai lượt tuần tự của Prisma (`jsonLyDo`), `String(reason)` ném (`chuoiJSNem`), độ sâu (§13.7 điểm 2); corpus `p-anonymize-ly-do.mjs` |
+| M8 | tài liệu | ADR-001 (tên test của `Perm`); ADR-004 không đổi (cạnh `platform/guard → platform/authz` là platform → platform) |
+
+**M1. `platform/authz`** (A8, A26; "không SQL, không import bounded context").
+
+```go
+// internal/platform/authz/authz.go
+type Permission string
+
+const (
+	ProductRead   Permission = "product:read"
+	// … đủ 62 hằng, tên theo đường dẫn PERMISSIONS (PRODUCT_IMAGE.MANAGE ⇒ ProductImageManage,
+	// REVIEW.READ_OWN ⇒ ReviewReadOwn, FLASH_SALE.JOIN ⇒ FlashSaleJoin)
+	UserAnonymize Permission = "user:anonymize" // permissions.ts:191-196
+)
+
+var TatCa = []Permission{ /* 62, đúng thứ tự PERMISSION_DEFS (= thứ tự id của iam.permissions) */ }
+
+// RoleHopLe: role ∈ enum iam."Role" {ADMIN, SELLER, USER}, so đúng chữ.
+func RoleHopLe(role string) bool
+
+// Checker là phần dữ liệu của PoliciesGuard (= AuthzService.enforcePermission); iam/rbac cài.
+type Checker interface {
+	CoQuyen(ctx context.Context, role string, p Permission) (bool, error)
+}
+
+func MsgThieuQuyen(role string, p Permission) string // "Permission denied: <role> lacks '<p>'" (policies.guard.ts:29)
+const MsgChuaXacThuc = "User not authenticated"        // policies.guard.ts:24 (không route nào đạt được)
+```
+
+- Snapshot (D14: `shared-types` giữ viết tay, Go đối chiếu bằng golden): `scripts/probe/p-permissions.mjs` nạp `@flash-sale/shared-types` của `dist` qua `node_modules` của backend, ghi `internal/platform/authz/testdata/permissions-node.json` (header "Sinh từ Node — KHÔNG sửa tay"): danh sách `[đường dẫn, key]` theo thứ tự `PERMISSIONS`, `ROLE_PERMISSIONS`, `ROLE_HIERARCHY`. Probe không mở kết nối mạng hay DB.
+- Test: `TestPermission_KhopSharedTypes` (62 hằng, tên ↔ đường dẫn, thứ tự `TatCa`, không trùng); `TestRoleHopLe` (`"admin"`, `"ADMIN "`, `""` ⇒ false).
+- Node offline mục 5: 62 khoá, không trùng; thứ tự id của fixture `rbac.sql` trùng thứ tự `PERMISSION_DEFS`; `ROLE_PERMISSIONS` của USER (22), SELLER (17), ADMIN (`__ALL__`, 62) trùng fixture theo `rp.id`; `ROLE_HIERARCHY = [["ADMIN","SELLER"],["SELLER","USER"]]`; key dài nhất 30 byte (listpack ≤ 64 byte, §8.1). `iam/rbac` thêm `TestCapBac_KhopSharedTypes` và `TestFixtureRBAC_KhopSharedTypes` đọc cùng snapshot (đường dẫn testdata tương đối), vì `platform/authz` không import được `iam/rbac`.
+
+**M2. `iam/rbac.CoQuyen`** (§8.2, A25 phần kiểm quyền, A29, NB-049).
+
+```go
+// CoQuyen = enforcePermission (authz.service.ts:31-42): SISMEMBER perms:<role> <p>; = 1 ⇒ true.
+// = 0 (thiếu quyền HAY key vắng) ⇒ dungLai(role) — MULTI; DEL; SADD k1…kn; EXPIRE 3600; EXEC (ID-029) —
+// rồi SISMEMBER lần nữa. Lỗi Redis/SQL ⇒ error (500); lỗi ở dungLai ⇒ không SISMEMBER lần hai.
+// Không cache âm, không cache trong tiến trình. Bên gọi bảo đảm RoleHopLe(role).
+func (m *Module) CoQuyen(ctx context.Context, role string, p authz.Permission) (bool, error)
+```
+
+- Mỗi 403 dựng lại `perms:<role>` và đặt TTL về 3600 (NB-049 port nguyên). Node offline ca d01, d03: Nest gửi `SISMEMBER`, rồi 2 câu SQL (USER) hay 4 (SELLER), `DEL`, một `SADD` (22 hay 34 phần tử), `EXPIRE … 3600`, `SISMEMBER`. ADMIN lạnh: 6 câu (d04). Go dựng bằng `KhoaQuyenCuaRole` một câu JOIN mỗi role (USER 1, SELLER 2, ADMIN 3); số câu SQL không phải hợp đồng.
+- Oracle vết: Task 2(d) chạy `p-auth-offline.mjs --vet-policies` (app offline thật, Redis DB 15 dưới khoá file, database test) cho ADMIN lạnh, ADMIN ấm, USER 403 lạnh và ấm, SELLER 403. Chế độ này **tự đứng**, không qua danh sách path của golden (`p-auth-offline.mjs:1255` hôm nay chỉ nhận bốn route) và không cần code của Task 9: gửi `POST /api/v1/auth/<uuid đích không tồn tại>/anonymize` với cặp CSRF; ADMIN ra 404 (SELECT, không ghi gì), USER/SELLER ra 403. Kết quả ghi `internal/iam/rbac/testdata/coquyen-nest.jsonl` (vết lệnh của `PoliciesGuard`, kết quả, TTL sau). Tái tạo bằng `TestProbeAuthOffline_VetPoliciesTaiTaoOracle`. Vết không viết tay và không chờ golden offline của Task 9.
+- Integration (Redis DB 15 + database test nạp `rbac.sql`): `TestCoQuyen_TrungCache_MotLenh`, `TestCoQuyen_HutCache_DungLaiRoiHoiLai`, `TestCoQuyen_ThieuQuyen_DungLaiMoiLan_TTL3600` (NB-049), `TestCoQuyen_LoiRedis_500`; ba test đầu so vết (sau `ChuanVet`) với `coquyen-nest.jsonl`.
+
+**M3. `guard.Perm`** (§8.2, A21, ID-025).
+
+```go
+type Set struct {
+	Verifier *authn.Verifier
+	Limiter  *ratelimit.Limiter
+	TB       *ratelimit.TokenBucket
+	Quyen    authz.Checker // 2c: PoliciesGuard
+}
+
+// Perm là PoliciesGuard cục bộ (@UseGuards(…, PoliciesGuard) + @RequirePermissions(ps…)), kiểu guard.Buoc:
+// chạy sau CSRF và sau JWTLai trong ProtectedCSRF. User của context (lượt JWT gần nhất) vắng ⇒ 403
+// MsgChuaXacThuc; !authz.RoleHopLe(user.Role) ⇒ 500 Internal server error, không gọi Checker (ID-025); với
+// từng p theo thứ tự: Checker lỗi ⇒ 500; false ⇒ 403 MsgThieuQuyen(user.Role, p), dừng (AND, dừng ở quyền
+// thiếu đầu tiên); đủ ⇒ next.
+func Perm(ps ...authz.Permission) Buoc
+```
+
+- 403 qua `httpx.Fail` (có `X-Correlation-ID`, không `X-RateLimit-*`). Node offline d01: 403 USER dài 84 byte, có `X-Correlation-ID` và `ETag` (Go không phát, ID-001).
+- Lỗi CSRF thắng lỗi quyền vì `Perm` đứng sau `Verifier.CSRF()` (d16, d17: 403 CSRF, không `SISMEMBER`).
+- `Perm` gặp `Set.Quyen == nil` lúc dựng route ⇒ panic (lỗi nối dây, như `DummyBcrypt`). Comment đầu package `guard` cập nhật "2c: Perm(ps…)".
+- M3 chỉ phụ thuộc interface `authz.Checker`; test của Task 1 dùng `Checker` giả tại chỗ. Test: `TestPerm_ThieuQuyen403`, `TestPerm_RoleKhongHopLe500_KhongGoiChecker` (`""`, `"admin"`, `"ADMIN "`, `"GHOST"`), `TestPerm_CheckerLoi500`, `TestPerm_NhieuQuyen_DungOQuyenThieuDau`, `TestProtectedCSRF_PermSauJWTLai` (thứ tự JWT → RateLimit → CSRF → JWT → Perm; ZADD trước 403 policy; CSRF thắng policy).
+
+**M4. Nối dây (`cmd/api`)** (làm sau M2: `rbac.Module` chỉ thoả `authz.Checker` khi có `CoQuyen`).
+
+```go
+// cmd/api/wire.go
+type routerDeps struct {
+	// …
+	// Quyen: Checker của guard.Perm. nil ⇒ rbac.Module dựng trong buildMux (main.go để nil);
+	// testDeps() đặt checkerGia đọc internal/platform/authz/testdata/permissions-node.json.
+	Quyen authz.Checker
+}
+```
+
+- `buildMux` dựng `q := rbac.New(…)` một lần; `ck := d.Quyen`, nil ⇒ `ck = q`; `g := guards(d, ck)` gán `Set.Quyen = ck`; `mountIAM(r, d, g, q)` đưa cùng `q` vào `auth.Deps.Quyen` (`QuyenCuaRole` của refresh, login, register). Không dựng hai `rbac.Module`.
+- `checkerGia` (file test của `cmd/api`): tính tập quyền hiệu lực của ba role từ `ROLE_PERMISSIONS` + BFS `ROLE_HIERARCHY` của snapshot M1, ghi mọi lời gọi `(role, p)` cho luật (h) của M5. Không dùng `quyenNest` của `iam/rbac` (biến trong file test của package khác, `internal/iam/rbac/quyen_nest_test.go:14`).
+- `iam/auth` import `platform/authz` để lấy hằng `authz.UserAnonymize`.
+
+**M5. Test hợp đồng route↔guard** (A26, §8.2, AZ-C1; KS2 M3 §6.2 mục 1).
+- `scripts/probe/p-route-guard.cjs` dựng từ `trich-route-guard.cjs` của KS2 và `k2c-thu-tu-guard.cjs` (Node offline mục 4): `DependenciesScanner` trên `AppModule` của `dist`, env giả, chặn và đếm `net.connect`, **không** đọc `backend/.env`; có lần kết nối nào ⇒ exit 2. Ghi `test/contract/testdata/nest-route-guards.json` (142 route: method, path Express, `public`, `csrfExempt`, `guards`, `permissions`, `rateLimit`, `tokenBucket`, `featureFlag`) và `nest-app-guards.json` (`["JwtAuthGuard","RateLimitGuard","TokenBucketGuard","FeatureFlagGuard","CsrfGuard"]`, Node offline mục 4). Route anonymize trong JSON (KS2 `route-guard.json`, khớp lần chạy mục 4): `guards ["JwtAuthGuard","PoliciesGuard"]` cấp method, `permissions ["user:anonymize"]`, không `public`, không `csrfExempt`, không `rateLimit`, không `@HttpCode`, không `@ResponseMessage`. Test: `TestProbeRouteGuard_TaiTaoJSON`, `TestProbeRouteGuard_KhongKetNoi` (Postgres/Redis trong env trỏ `127.0.0.1:9`; stderr không có dấu kết nối, số lần `net.connect` = 0).
+- `TestHopDongRouteGuard_KhopNest` (`cmd/api`, không hạ tầng; `testDeps()` có `checkerGia`; Redis là `redisPhienGia` của `cmd/api/csrf_router_test.go:175-200` cộng bộ đếm lệnh):
+  - (e) chiều `routes.yaml` ⇒ Go: mỗi rule `go`/`shadow` (trừ `*`) ứng đúng một mục JSON (đổi `:x` ↔ `{x}`, so theo vị trí segment) và một route `chi.Walk`;
+  - (f)–(i) duyệt **`chi.Walk(buildMux)`**, tức mọi route Go dù đã có rule hay chưa. Nhờ vậy anonymize được kiểm ngay ở PR lát. Route Go không có mục JSON ⇒ đỏ;
+  - (f) `public` của JSON ⇔ route Go thiếu token không ra 401 (luật (b) đối chiếu `publicRoutes` với JSON);
+  - (g) `csrfExempt` của JSON ⇔ `csrfMienGo` (luật (c), (d) đối chiếu với JSON thay danh sách tay);
+  - (h) `permissions` khác null ⇒ request JWT hợp lệ **role ADMIN** (`__ALL__`, nên `Perm` không dừng ở quyền thiếu) + cặp CSRF tới route Go làm `checkerGia` nhận đúng **cả dãy** permission theo thứ tự; `null` ⇒ không lời gọi nào. Thêm một lượt role USER kiểm `Perm` dừng ở quyền USER thiếu đầu tiên (review-2 N7);
+  - (i) `guards` có `JwtAuthGuard` cục bộ ⇔ Go chạy Verifier hai lượt: đếm `GET session:<sid>` trên `redisPhienGia` (2 lần, so với 1 ở route chỉ có JWT toàn cục);
+  - (j) `nest-app-guards.json` trùng hằng mới `guard.ThuTuToanCuc` (thứ tự mà comment package và `ProtectedCSRF` theo; test hành vi thứ tự đã có từ 2a).
+- Path có param dùng lại `samplePath`/`sampleParamValues` (`cmd/api/router_test.go:110`, `:275`), như luật (c) đã làm.
+
+**M6. SQL và transaction** (A22, ID-024, ID-035).
+
+```sql
+-- db/query/iam/auth_anonymize.sql
+-- name: UserChoAnDanh :one
+-- findUnique({ where: { id } }) (user-anonymization.service.ts:28): id bind dạng text để PG tự parse như
+-- Prisma — hoa, {…}, không gạch, gạch lạ đều khớp; khác ⇒ 22P02 ⇒ 500. KHÔNG FOR UPDATE (port nguyên:
+-- hai anonymize đồng thời ⇒ hai UPDATE, hai dòng audit, như ba câu rời của Nest).
+SELECT email, deleted FROM iam.users WHERE id = sqlc.arg(id)::text::uuid;
+
+-- name: AnDanhUser :execrows
+-- user.update (:35-46); updated_at = đồng hồ app cắt ms UTC (Prisma @updatedAt). Email trùng ⇒ 23505 ⇒ 500.
+-- 0 dòng ⇒ 500 như P2025 của Prisma (hôm nay không đạt được vì không có xoá cứng).
+UPDATE iam.users SET email = sqlc.arg(email), name = 'Deleted User', phone = NULL, avatar = NULL,
+  password = '__anonymized__', deleted = 1, status = 0, updated_at = sqlc.arg(luc)
+WHERE id = sqlc.arg(id)::text::uuid;
+
+-- name: GhiAuditAnDanh :exec
+-- auditLog.create (:49-60): user_id = uuid CHUẨN HOÁ của id thô, entity_id = id THÔ; ip_address,
+-- user_agent, correlation_id NULL; new_value gửi dạng text cho PG parse jsonb như Prisma (NUL ⇒ 22P05,
+-- surrogate lẻ ⇒ 22P02, như Nest).
+INSERT INTO platform.audit_logs (user_id, action, entity_type, entity_id, new_value, created_at)
+VALUES (sqlc.arg(id)::text::uuid, 'user.anonymized', 'User', sqlc.arg(id_tho),
+        sqlc.arg(new_value)::text::jsonb, sqlc.arg(luc));
+```
+
+```go
+// store.go — khoUser thêm batDauAnDanh; *store và khoGia của test cài.
+type txAnDanh interface {
+	userChoAnDanh(ctx context.Context, idTho string) (email string, deleted int32, co bool, err error)
+	anDanhUser(ctx context.Context, idTho, emailMoi string, luc time.Time) (soDong int64, err error)
+	ghiAuditAnDanh(ctx context.Context, idTho string, newValue []byte, luc time.Time) error
+	commit(ctx context.Context) error
+	rollback(ctx context.Context) error
+}
+// batDauAnDanh: Acquire hạn pg.HanLayKetNoi (10 s = connectionTimeoutMillis của pool PrismaPg mà mỗi câu
+// rời của Nest chờ; quá hạn ⇒ lỗi, không SQL, 500), rồi BEGIN (READ COMMITTED). Không hẹn giờ tổng:
+// Nest không mở interactive transaction nên không có timeout/maxWait của Prisma.
+func (s *store) batDauAnDanh(ctx context.Context) (txAnDanh, error)
+```
+
+- Mọi lỗi trong tx ⇒ `ROLLBACK` rồi mới trả kết nối (ID-035). `COMMIT` lỗi ⇒ 500, không lệnh Redis nào.
+- Integration (database test): dạng `userId` hoa, `{…}`, không gạch, gạch lạ khớp; `khong-phai-uuid`, `%20<uuid>`, 31 hex, `urn:uuid:…` ⇒ 22P02 (Node offline b04, b10, b11, b13; KS2 `pg-uuid-forms.txt`); 23505 ở UPDATE (c02); `new_value` có `\u0000` hay surrogate lẻ ⇒ lỗi PG ⇒ ROLLBACK, dòng user không đổi (a18, a19, g14); constraint trigger hoãn trên `platform.audit_logs` ⇒ `COMMIT` lỗi ⇒ ROLLBACK; UPDATE 0 dòng ⇒ 500.
+
+**M7. `reason` và `new_value`** (`iam/auth/lydo.go`).
+
+Nest ghi `new_value` = `K(Z(Ro({reason, anonymizedAt})))` của Prisma 7.8.0 (`runtime/client.js`), rồi PG parse jsonb. Mọi lần tra thuộc tính dưới đây là tra theo chuỗi prototype của JS; với object từ `JSON.parse` thì chỉ còn thuộc tính riêng (key `__proto__` của JSON là thuộc tính riêng bình thường, không phải prototype).
+
+*Lượt một `Ro(v)`* (dòng 10, `Ro`/`ko`/`Rc`/`kc`; dòng 2, `Fe`), kiểm theo đúng thứ tự:
+1. `null`, bool, số, chuỗi ⇒ giữ. Mảng ⇒ từng phần tử qua `Ro` (`Rc`).
+2. Object có `__prismaRawParameters__ === true` ⇒ thay bằng giá trị `values` **thô** (không qua `Ro`; vắng ⇒ `undefined`: key cha bị bỏ, trong mảng thành `null`) (`kc`; z16–z18, z21; `__prismaRawParameters__: 1` không tính, z24).
+3. Object có `toStringTag === "[object Decimal]"` ⇒ `Decimal.isDecimal` đúng ⇒ `e.toFixed is not a function` (TypeError) (`Fe`; z15, z20, z23). Khoá Symbol của `isObjectEnumValue` và các phép `instanceof` khác không đạt được từ JSON.
+4. Object có `$type` truthy theo JS (chuỗi khác rỗng, số khác 0, `true`, object, mảng) ⇒ bọc Raw: giữ object gốc nguyên vẹn, **không duyệt con** (`ko`: `t.shouldWrapRawValues()&&e.$type`, mặc định true; review-1 C1; z01, z02, z06, z10–z12, z19, z25, z26). `$type` falsy (`0`, `""`, `false`, `null`) đi bước 5 (z05, z07–z09).
+5. Object khác ⇒ object mới `r`, duyệt `for…in` (thứ tự `Object.keys`), gán `r[k] = Ro(con)`. Key `__proto__` theo luật gán của JS: giá trị object hay mảng ⇒ thành prototype của `r` (không ra output); `null` ⇒ prototype null; nguyên thuỷ ⇒ bỏ (g12, h01, h03–h10).
+
+*Lượt hai `Z(x)`* trên kết quả lượt một (dòng 11, `fp`/`gp`/`Z`/`yp`):
+1. `null`, nguyên thuỷ ⇒ giữ. Mảng ⇒ từng phần tử. Bọc Raw mà `Z` **đi tới** ⇒ mở bọc: trả object gốc, dừng (`yp` `case "Raw"`).
+2. Object có `$type` là chuỗi (riêng hay **thừa kế** qua prototype của bước 5) ⇒ giải tagged (`yp`): `Raw`, `Enum` ⇒ `value` thô; `Json` ⇒ `JSON.parse(value)`; `BigInt` ⇒ `BigInt(value)`; `Bytes` ⇒ `Buffer.from(value, "base64")`; `DateTime` ⇒ `new Date(value)`; `Decimal` ⇒ `new Decimal(value)`; `FieldRef` hay chuỗi khác, kể cả `""` ⇒ ném. Năm đường tới đây:
+   - `$type: ""` ở object thường ⇒ `Unknown tagged value` ⇒ 500 (y01, y02, y16, z07);
+   - cây `values` thô của lượt một bước 2 (y07 BigInt ⇒ `"5"`, y08 Json ⇒ `{"b":2}`, y09 lạ ⇒ 500, y10 DateTime hỏng ⇒ `null`, y11 Bytes ⇒ `"AAE="`, y12 Decimal `"1.50"` ⇒ `"1.5"`, y13 BigInt hỏng ⇒ 500, y14 Enum ⇒ `"E"`, y15 FieldRef ⇒ 500);
+   - `__proto__` có `$type` truthy ⇒ prototype là bọc Raw ⇒ cả object cha bị thay bằng object `__proto__` gốc (y17, z13);
+   - `__proto__` mang object `kc` ⇒ prototype là cây `values` thô ⇒ cha thừa kế mọi `$type` của nó và bị giải (x08: `DateTime` `"2020"` ⇒ `"2020-01-01T00:00:00.000Z"`); `values` là mảng ⇒ prototype mảng ⇒ bước 3 (x09);
+   - `__proto__` mang object thường có `$type: ""` ⇒ cha thừa kế `""` ⇒ `Unknown tagged value` (review-2 N6).
+3. `x.constructor` (theo chuỗi prototype; key riêng `constructor` thắng) khác null mà `.name !== "Object"` ⇒ giữ nguyên `x` **đúng như kết quả lượt một**, không duyệt con (y03, y06, y22, y23). Hệ quả (review-2 N1):
+   - bọc Raw của con **không được mở**: `K` in nguyên `{"$type":"Raw","value":<gốc>}` (x01–x03);
+   - cây `values` thô của con in thô, không giải tagged (x04: `{"$type":"BigInt","value":"5"}` giữ nguyên).
+
+   Prototype null ⇒ `constructor` là `undefined` ⇒ `Cannot read properties of undefined (reading 'name')` (h02, y05).
+4. Còn lại ⇒ dựng lại bằng `Object.keys` + gán (`gp`), `__proto__` theo cùng luật gán của bước 5 lượt một (y19, z27).
+
+*Giải tagged ở Go* (chủ dự án chốt 2026-10-12, §13.7 điểm 5; ID-036, NB-058):
+- **Port như Nest:**
+  - `Raw`, `Enum` ⇒ `value` thô;
+  - `FieldRef` và tag lạ ⇒ ném;
+  - `BigInt`, `Bytes`, `Json` khi `value` là **chuỗi JSON**:
+    - `BigInt`: `StringToBigInt`: khoảng trắng JS hai đầu, rỗng ⇒ 0, `0x`/`0o`/`0b`, sai ⇒ ném; `K` in chuỗi thập phân;
+    - `Bytes`: base64 lỏng của `Buffer`; `K` in lại base64 chuẩn;
+    - `Json`: `JSON.parse` đầy đủ của V8, không strict như body-parser; sai ⇒ ném; kết quả không qua `Z` nữa, `K` in lại.
+- **Không port: Go trả 500 trước UPDATE** (`errLyDoID036`; kiểm ngay sau SELECT, cùng chỗ với độ sâu, nên không scrub). Điều kiện xét **đúng theo đường `Z` đi tới `yp`** (bước 2 lượt hai), không theo chữ trên thân. ID-036 áp khi `zPrisma` thật sự giải tagged:
+  - `DateTime`, `Decimal`, ở bất kỳ dạng `value` nào;
+  - `BigInt`, `Bytes`, `Json` có `value` không phải chuỗi.
+- **Không phải ID-036**, Go port như Nest (201, in thô), vì `Z` không đi tới các tag này (review-3 m1):
+  - `$type` `DateTime`/`Decimal` trong cây Raw (g01, g07, g11);
+  - tag nằm dưới object giữ nguyên (bước 3), ví dụ `{"constructor":5,"a":{kc DateTime}}` ⇒ `{"$type":"DateTime","value":"2020"}`;
+  - tag nằm trong `value` của `Enum`/`Raw` (in thô, `Z` không đi vào).
+- **Nest ở các ca không port:**
+  - `DateTime` ⇒ `new Date(value)`. Kết quả phụ thuộc `TZ` của tiến trình: dạng không offset hiểu theo giờ địa phương; máy dev chạy `Asia/Ho_Chi_Minh`, CI chạy UTC (review-2 §4.1).
+  - `Decimal` ⇒ decimal.js. Dạng giả có `toStringTag` làm `digitsToString` lặp vô hạn **sau UPDATE**: request không bao giờ trả, event loop bị chặn (NB-058; Node offline mục 10: user đã scrub, 0 dòng audit, tiến trình con bị giết sau 20 s).
+  - `BigInt`, `Bytes`, `Json` nhận mảng, bool, array-like (review-2 §4.1).
+- **Lệch so với Nest:**
+  - trong corpus lượt 1: y10 (`DateTime` hỏng, Nest 201 ghi `null`) và y12 (`Decimal` `"1.50"`, Nest 201 ghi `"1.5"`), tức 2/105 ca;
+  - lượt 2 thêm x08, x10: Nest 201 ghi chuỗi ISO;
+  - mọi ca khác mà `Z` giải `DateTime`/`Decimal` và Nest không ném.
+- **Ca treo không bao giờ được gửi tới Nest sống**, kể cả `:8100`. Corpus chạy ca treo trong tiến trình con riêng có hạn giờ cứng, như `k2c-treo.mjs` (§13.4.1).
+
+*`K`* = `JSON.stringify` với BigInt ⇒ chuỗi số, mảng byte ⇒ base64; Date ⇒ ISO hay `null`; Decimal ⇒ `toJSON`. Số theo double của JS: `0.1000000000000000055511151231257827` ⇒ `0.1`, `12345678901234567890` ⇒ `12345678901234567000`, `1e400` ⇒ `null`, `-0` ⇒ `0` (a14–a17). Key trùng lấy giá trị cuối (a21); byte UTF-8 hỏng ⇒ U+FFFD (a20); key số đứng trước theo `Object.keys` (a28). Chuỗi WTF-8: surrogate lẻ ⇒ escape `\udXXX` ⇒ PG từ chối (a19); `\u0000` ⇒ PG `22P05 unsupported Unicode escape sequence` (a18, cả trong key: g14); cặp surrogate hợp lệ ⇒ giữ (g15).
+
+*Ném* ở bất kỳ bước nào (TypeError của `Fe` hay `constructor`, `Unknown tagged value`, FieldRef, BigInt hay JSON hỏng) và *lồng sâu* (`RangeError: Maximum call stack size exceeded` trong `Ro`/`Rc`, trong `Z`, hay trong `JSON.stringify` của cây Raw) đều xảy ra **sau UPDATE** ⇒ Nest 500, user đã scrub, không audit, phiên còn.
+
+*Độ sâu* (sửa theo review-2 N3) = số tầng lồng nhau lớn nhất mà Prisma **thật sự đi vào** khi chạy `Ro`, `Z` và `K` trên `reason`, tính vị trí của `reason` là tầng 1:
+- `Ro` đi vào mọi con của mảng và object thường, kể cả giá trị của `__proto__`. Không đi vào cây Raw. Không đi vào object `kc`: trả `values` ngay, và `values` thay chỗ object `kc`.
+- `Z` đi vào mảng, object được dựng lại (`gp`) và cây `values` thô. Dừng ở bọc Raw (mở rồi trả), ở object giữ nguyên (bước 3), và ở object tagged: kết quả `yp` thay chỗ object đó **ở cùng tầng**, `Z` không đi vào `value` (vì vậy hình `enum`, `json` có ngưỡng 2272 như mảng).
+- `K` (`JSON.stringify`) đi vào mọi thuộc tính riêng của kết quả cuối, gồm cây Raw, bọc Raw chưa mở, object giữ nguyên, kết quả `Enum`/`Raw`/`Json`. Không đi vào prototype.
+- Mọi giá trị `K` thăm chiếm một tầng, kể cả lá nguyên thuỷ (số, chuỗi, `null`, bool) và BigInt: mảng d tầng có lá số ở trong cùng sâu d + 1 (đo: hình `mang-la` Nest lạnh 500 ở d = 2271 = T_a − 1). Riêng lá Bytes (Uint8Array — kết quả tag `Bytes` được `Z` giải) chiếm **128 tầng** (`tangLaByteLyDo`): replacer của `K` đổi nó sang base64 bằng `Buffer.from(…).toString("base64")` ngay tại tầng đó, tốn thêm stack (đo `Ro`/`Z`/`K` thật của Prisma 7.8.0 trên Node v24.15.0 thuần, lạnh: Δ 96–97 tầng; ấm 3–5); Bytes ở tầng t ⇒ lỗi khi t + 127 ≥ T_a. Tag `Bytes` không được giải (trong cây Raw, dưới object giữ nguyên) chỉ là object thường. Thuộc tính `undefined` hay hàm mà `K` bỏ vẫn tính ở tầng + 1 (`K` gọi replacer cho nó trước khi bỏ; cách đếm thận trọng, chỉ làm Go 500 sớm hơn). Sửa ở đợt sửa cuối lát 2c (§20 mục 17).
+
+Không tính:
+- key khác `values` của object `kc` (x05);
+- key khác `$type`/`value` của object tagged (x06);
+- giá trị bị key trùng ghi đè (x07; `jsbody.Value` vốn chỉ giữ giá trị cuối);
+- cây `values` gắn làm prototype mà không ai in (x09).
+
+Cả bốn ca trên: Nest 201 ở 40 000 tầng (Node offline mục 1, nhóm x).
+
+Go đếm tầng ngay trong ba lượt mô phỏng (mỗi lượt đệ quy mang biến tầng), chạm T_a ⇒ `errLyDoQuaSau`. `jsonLyDo` **không** dùng lại `jsquery.DoSau` (`internal/platform/jsquery/than.go:223`), vì hàm đó bỏ cây con mà `stripProtoKeys` xoá, còn anonymize không qua bước đó.
+
+Ngưỡng 500 theo định nghĩa này, đo ở tiến trình lạnh, lặp 3/3 quanh ngưỡng (Node offline mục 2):
+
+| Hình | Dựng | Ngưỡng |
+|---|---|---|
+| mảng | — | 2272 |
+| object | — | 2507 |
+| xen kẽ mảng-object | — | 2642 (độ sâu chẵn; 2641 chưa đo) |
+| `type` | object `$type` truthy chứa mảng | 2273 |
+| `raw` | `values` là mảng; `values` thay chỗ object `kc`, nên độ sâu = N − 1 của cách dựng | 2272 |
+| `proto` | mảng dưới `__proto__` | 2791 |
+| `giu` | object giữ nguyên do `constructor` chứa mảng | 2273 |
+| `enum` | `values` là `{"$type":"Enum","value":<mảng>}` | 2272 |
+| `json` | `values` là `{"$type":"Json","value":"<mảng>"}` | 2272 |
+
+Nóng (Node offline mục 3, 150 request trước):
+- mảng 2272 ⇒ 201, 3000 ⇒ 500;
+- object 3500 ⇒ 201, 5000 ⇒ 500;
+- xen 4000 ⇒ 500;
+- `type` 2273 ⇒ 201, 3500 ⇒ 500; `raw` ở độ sâu định nghĩa 2272 (N = 2273 của cách dựng) ⇒ 201, 3500 ⇒ 500;
+- `giu`, `enum`, `json` ở ngưỡng lạnh ⇒ 201, 3500 ⇒ 500;
+- `proto` 8000 ⇒ 201, 12 000 ⇒ 500 (lạnh: 6000…50 000 ⇒ 500).
+
+Ngưỡng phụ thuộc hình và JIT như ID-034 (§13.7 điểm 2). Ngưỡng lạnh nhỏ nhất vẫn là **2272**, nên T_a không đổi.
+
+Số trong bảng là số container d của bộ dựng `--do-sau` (ngưỡng lạnh của Nest). Chín hình "-la" (cùng d container, trong cùng thêm lá số `0`), ngưỡng Go theo định nghĩa trên và dải lệch mới (object [2271, 2507)): §20 mục 17. `mang-la` ở d = 2271 có độ sâu 2272 = T_a theo định nghĩa trên, nên T_a vẫn không đổi.
+
+**Hình chưa đo:** bọc Raw dưới object giữ nguyên, chỉ `Z` duyệt (`__proto__` trong `values`), object dưới Raw. Các hình này chỉ có thể lệch theo chiều Nest 201, Go 500, trong khoảng từ 2272 tới ngưỡng thật của hình. Không có chiều ngược (Nest 500, Go 201): ngưỡng từng lượt với mảng thuần đều ≥ 2272 (`K` = 2272 ở hình `json`, `Z` ≥ 2272 ở hình `raw`, `Ro` ≥ 2272), với object thuần đều ≥ 2507, và hình trộn nằm giữa hai mức (review-3 §3). Task 2(c) có thể thêm hai hình H1 (bọc Raw dưới object giữ) và H3 (chỉ `Z` duyệt) vào `--do-sau`.
+
+```go
+// lydo.go
+// giaTriJS: mô hình object JS tối thiểu cho hai lượt: null | bool | số | chuỗi (WTF-8) | mảng | object (key theo
+// thứ tự chèn, prototype: mặc định | null | *giaTriJS) | bocRaw (jsbody.Value gốc CHƯA mở: K in
+// {"$type":"Raw","value":<gốc>}) | goc (jsbody.Value gốc đã mở hay values thô: K in nguyên) | undefined |
+// tagged đã giải (BigInt, byte). Không có dạng Date, Decimal: gặp ⇒ errLyDoID036.
+func roPrisma(v jsbody.Value) (giaTriJS, error) // lượt một, đúng thứ tự bước 1–5
+func zPrisma(x giaTriJS) (giaTriJS, error)      // lượt hai, tra $type và constructor theo chuỗi prototype
+func ghiK(b *bytes.Buffer, x giaTriJS) error    // JSON.stringify + replacer K
+
+// jsonLyDo = ghiK(zPrisma(roPrisma(v))). Ba lượt đếm tầng; chạm nguongSauLyDo ⇒ errLyDoQuaSau (§13.7 điểm 2).
+// Mọi chỗ Nest ném ⇒ errLyDoNem. Giải DateTime/Decimal, hay BigInt/Bytes/Json có value không phải chuỗi
+// ⇒ errLyDoID036 (§13.7 điểm 5). Cả ba lỗi ⇒ 500 trước UPDATE.
+func jsonLyDo(v jsbody.Value) ([]byte, error)
+
+// newValueAnDanh: {"reason":<jsonLyDo>,"anonymizedAt":"<toISOString>"}; reason Undefined, hay Ro trả
+// undefined (kc không có values) ⇒ bỏ key (a10, a03, z17); null ⇒ "reason":null (a11).
+func newValueAnDanh(reason jsbody.Value, luc time.Time) ([]byte, error)
+
+// chuoiJSNem: String(reason) của dòng log user-anonymization.service.ts:76 có ném TypeError không, xét trên
+// object GỐC của JSON.parse (Prisma không đổi biến reason). Object có key "toString" (không bao giờ gọi
+// được vì từ JSON) ⇒ ném; mảng ⇒ ném khi một phần tử (đệ quy qua mảng) ném; còn lại không (object lồng
+// trong object in "[object Object]", không duyệt con).
+func chuoiJSNem(reason jsbody.Value) bool
+```
+
+- Bộ ghi chuỗi và số dùng chung với `audit.ghiMask` (`platform/audit/mask.go:84-140`): `httpx.ChuoiJSONNode`, `soJS` (`Number::toString`). Plan tách phần ghi thành hàm xuất (`platform/jsbody` hay `platform/httpx`) để `audit` và `iam/auth` cùng gọi; không chép code.
+- `chuoiJSNem`: Node offline i01, i03–i05, z14 ⇒ 500 SAU khi đã scrub, ghi audit và huỷ phiên; i02 (`valueOf` lẻ), i06 (mảng có `null`) ⇒ 201. Go port nguyên: kiểm sau khối Redis, ném ⇒ 500 (NB-054 mở rộng chữ, §13.8).
+- Corpus `scripts/probe/p-anonymize-ly-do.mjs` chạy anonymize thật của app offline trên danh sách `reason`, với Redis giả trong bộ nhớ (cách đọc A43 ở mục tự quyết §13.7) và database test. Danh sách gồm nhóm a, g, h, i, x, y, z ở trên cộng ca sinh:
+  - mọi kiểu ở mọi tầng;
+  - `__proto__` với mọi kiểu giá trị, lồng trong `__proto__`;
+  - `$type` truthy và falsy × (`__proto__` object, null, nguyên thuỷ) ở mọi tầng;
+  - `__prismaRawParameters__` × `values` mọi kiểu, gồm mọi `$type` tagged;
+  - `toStringTag`, `constructor` (số, null, object có hay không có `name`);
+  - `toString` ở object con;
+  - chuỗi 90 kB;
+  - bọc Raw và `values` thô dưới object giữ nguyên (x01–x04);
+  - cây Prisma không duyệt ở độ sâu 40 000 (x05–x07, x09);
+  - `DateTime`/`Decimal` hợp lệ và `BigInt`/`Bytes`/`Json` có `value` không phải chuỗi (Nest kết quả gì, Go `errLyDoID036`);
+  - ca treo NB-058 (Decimal giả `d:[1,0]`, `d:[null]`), mỗi ca một tiến trình con riêng có hạn giờ cứng: hết hạn ⇒ giết, ghi `loi: "treo"`, cha tự đọc dòng nạn nhân và audit rồi đặt lại DB.
+
+  Các ca khác chạy trong một tiến trình con với hạn mỗi request 10 s; hết hạn thì cha giết tiến trình đó, đánh dấu ca `treo` và chạy tiếp bằng tiến trình mới. Probe không bao giờ gửi ca nào tới `:8100`.
+  Kết quả ghi `internal/iam/auth/testdata/ly-do-node.jsonl`, mỗi dòng `{than, status, newValue | loi: "nem"|"quaSau"|"pg22P05"|"pg22P02"|"logNem"|"treo", scrub, audit, id036}`; `newValue` là text tham số gửi PG; `id036: true` đánh dấu ca Go phải trả 500 trước UPDATE dù Nest 201 hay treo. **Cờ `id036` lấy bằng cách quan sát lời gọi `yp` thật**, không dò chữ trên thân (review-3 m1). Probe móc hàm giải tagged của Prisma trong app offline: bọc `Date`, `Decimal` của runtime-utils, `BigInt`, `Buffer.from`, `JSON.parse` toàn cục, rồi chỉ tính lời gọi có khung `yp` trong stack. Lời gọi `yp` với `DateTime`/`Decimal`, hay với `BigInt`/`Bytes`/`Json` mà `value` không phải chuỗi ⇒ `id036: true`. Ba ca "không phải ID-036" của M7 (tag trong cây Raw g01/g07/g11, tag dưới object giữ nguyên, tag trong `value` của `Enum`) có trong corpus với `id036: false`. Tiến trình con của probe chạy với **`TZ=UTC`** (review-3 m2), nên `newValue` của mọi ca `DateTime` không phụ thuộc máy chạy; probe từ chối chạy khi `TZ` khác `UTC`. Probe **tự đứng** (review-2 N4): tự `INSERT` các dòng nạn nhân của nó vào database thử như `k2c` (không chờ seed `sp2-anon-NNN` của Task 9). Độ sâu tách ra Task 2(c), mỗi điểm một tiến trình lạnh không có bước nào chạy trước. Test: `TestJsonLyDo_KhopCorpusNode`, `TestChuoiJSNem_KhopCorpusNode`.
+
+**M8. Tài liệu.** ADR-001 mục "Hệ quả" đã có đoạn guard cục bộ từ 2a (`docs/adr/001-thu-tu-middleware-chain.md:272-286`); 2c thêm tên test của `Perm` và câu "lỗi CSRF thắng lỗi quyền" trỏ `TestProtectedCSRF_PermSauJWTLai`. ADR-004 và `test/arch` không đổi: `platform/authz` đã trong `moduleADR004`, cạnh mới đều là platform → platform hay context → platform.
+
+### 13.2 Luồng anonymize
+
+**Guard** (`auth.controller.ts:119-121`; Node offline f01, mục 4): `khongHuyCtx` (A37) → `guard.ProtectedCSRF(guard.JWTLai(), guard.Perm(authz.UserAnonymize))` = `DecodePathParams → JWT → RateLimit (mặc định 100/60 s, subject uid) → CSRF → JWT lượt hai → Perm`. Trace thật của Nest: `JwtAuthGuard > RateLimitGuard > TokenBucketGuard > FeatureFlagGuard > CsrfGuard > JwtAuthGuard > PoliciesGuard`; TokenBucket, FeatureFlag no-op. Key `rate_limit:<adminId>:<path thô>`: đúng `adminId` (`sub` của token) như §8.4 ghi (f01, d01 cho USER), và path chưa decode (`rate-limit.guard.ts:28`, `:41`: `req.path`; f03: `…/%7B<uuid>%7D/anonymize`), như `EscapedPath` của Go. Mỗi path một bucket riêng: 100 lượt mỗi nạn nhân, không phải 100 anonymize mỗi admin.
+
+**Luồng Go** (`handler.anonymize`, `service.AnDanh`; Nest `auth.controller.ts:125-127`, `user-anonymization.service.ts:27-77`):
+0. `jsbody.Middleware` (A16): lỗi cú pháp ⇒ 400 V8, quá 100 kB hay charset lạ ⇒ 500, trước mọi guard (a29).
+1. Guard như trên. 401 trước 429 trước 403 CSRF trước Policies.
+2. Handler: `idTho := chi.URLParam(r, "userId")` (đã decode một lần bởi `DecodePathParams`, b14). `v := jsbody.From(ctx)`: `Undefined` (không thân thật, `Content-Type` không phải JSON, urlencoded theo ID-023) ⇒ 500 `Internal server error` như `TypeError` của `dto.reason`, sau mọi guard, không SQL (a01, a06, a07). Mảng ⇒ `reason` vắng (a09). Object ⇒ `reason` = giá trị của key `"reason"` nếu có (key trùng lấy cuối; `{"__proto__":{"reason":…}}` ⇒ vắng, a22).
+3. Service chạy dưới `context.WithoutCancel`. `batDauAnDanh`; `userChoAnDanh(idTho)`: lỗi (22P02…) ⇒ ROLLBACK, 500; không có ⇒ ROLLBACK, 404 `User <idTho> not found`; `deleted = 1` ⇒ ROLLBACK, 201 (b05: Nest chỉ một câu SELECT, không Redis). Ba nhánh này trả ngay, bỏ bước 4–9: `reason` lạ hay sâu không đổi kết quả của chúng, vì Nest `return` trước khi chạm `reason` (`:29-30`). Ngược lại, thân `Undefined` (bước 2) thắng cả 404: `TypeError` ném ở controller trước khi gọi service.
+4. `jsonLyDo(reason)` (M7): `errLyDoQuaSau`, `errLyDoNem` hay `errLyDoID036` ⇒ ROLLBACK, 500. Nest: lỗi JS sau UPDATE (đã scrub; ID-024), hay 201/treo ở nhánh `DateTime`/`Decimal` (ID-036, NB-058). Go không scrub. Làm sau SELECT để thứ tự 404 / 201-idempotent / 500 trùng Nest.
+5. `emailMoi = "deleted-" + hex(sha256(email từ DB))[:16] + "@anonymized.local"`; `anDanhUser(idTho, emailMoi, luc1)`. Lỗi (23505, NB-057) hay 0 dòng ⇒ ROLLBACK, 500.
+6. `ghiAuditAnDanh(idTho, newValueAnDanh(reason, luc2), luc3)`. Lỗi PG ⇒ ROLLBACK, 500 (Nest: đã scrub, không audit, phiên còn; ID-024).
+7. `COMMIT`; lỗi ⇒ 500, không Redis.
+8. Redis best-effort (`:62-74`): `ZRANGE user_sessions:<idTho> 0 -1`; với từng sid theo thứ tự trả về: `DEL session:<sid> refresh_token:<sid>`, `SETEX blocklist:sid:<sid> 900 anonymized` (lệnh `SETEX`, không `SET … EX`); rồi `DEL user_sessions:<idTho>`. Lỗi ở lệnh nào ⇒ dừng khối, log warn, đi tiếp (e03: `ZRANGE` lỗi ⇒ không `DEL` zset, vẫn 201). Zset vắng ⇒ vẫn `DEL` (e01). Sid trong zset mà phiên đã mất ⇒ vẫn `DEL` + `SETEX` (e04). Key theo `idTho` nên dạng hoa, `{…}`, không gạch không khớp zset (lưu uuid thường) ⇒ phiên không bị huỷ (NB-053; b01–b03, b07, b12).
+9. `chuoiJSNem(reason)` ⇒ 500 (mọi tác dụng phụ đã xong, như Nest; i01, z14). Không ⇒ 201 `{"success":true,"data":{"message":"User <idTho> anonymized"},"msg":"Thao tác thành công"}` (`transform.interceptor.ts:21`: không `@ResponseMessage`; không `@HttpCode` ⇒ 201). Không `Set-Cookie`, không `X-RateLimit-*`.
+10. Log info `auth.an_danh` (`userId` thô, `correlationId`, số phiên đã huỷ), không ghi nội dung `reason` (§13.7, phần tự quyết).
+
+**Vết Redis và SQL** (ghép vào §4.3 thay dòng "ANONYMIZE (2c): xem §8.4"):
+
+```
+ANONYMIZE (2c, 201; RL = pipeline RateLimit mặc định 100/60 s, subject adminId, path THÔ)
+  GET session:<sidA>; GET blocklist:sid:<sidA>                        ← JwtAuthGuard toàn cục
+  ZREMRANGEBYSCORE rate_limit:<adminId>:/api/v1/auth/<userId thô>/anonymize 0 <now−60000>
+  ZCARD …; ZADD … <now> <now>-<6 ký tự>; EXPIRE … 61
+  GET session:<sidA>; GET blocklist:sid:<sidA>                        ← JwtAuthGuard cục bộ (A35)
+  SISMEMBER perms:ADMIN user:anonymize                                ← Policies
+  [= 0: SQL nạp quyền ADMIN, SELLER, USER; MULTI; DEL perms:ADMIN; SADD perms:ADMIN k1 … k62;
+        EXPIRE perms:ADMIN 3600; EXEC; SISMEMBER perms:ADMIN user:anonymize]   ← Nest ba lệnh rời (ID-029)
+  [SQL: BEGIN; SELECT email, deleted; UPDATE; INSERT audit; COMMIT]   ← Nest ba câu rời, không BEGIN/COMMIT trong vết pg (ID-024)
+  ZRANGE user_sessions:<userId thô> 0 -1
+  [với từng sid: DEL session:<sid> refresh_token:<sid>; SETEX blocklist:sid:<sid> 900 anonymized]
+  DEL user_sessions:<userId thô>                                      ← cả khi zset vắng
+  [lệnh Redis lỗi: dừng khối, warn, vẫn 201]
+
+ANONYMIZE 201 deleted = 1:   [guard]; [BEGIN; SELECT; ROLLBACK]              ← không Redis
+ANONYMIZE 404:               [guard]; [BEGIN; SELECT (vắng); ROLLBACK]
+ANONYMIZE 500 userId ≠ uuid: [guard]; [BEGIN; SELECT lỗi 22P02; ROLLBACK]
+ANONYMIZE 500 thân Undefined:[guard]                                         ← kể cả dựng lại perms; không SQL ghi
+ANONYMIZE 500 jsonLyDo lỗi (ném / quá sâu / ID-036): [guard]; [BEGIN; SELECT; ROLLBACK] ← Nest: SELECT; UPDATE; lỗi JS (ID-024),
+                             hay 201 có Redis (ID-036), hay treo sau UPDATE (NB-058)
+ANONYMIZE 500 UPDATE lỗi:    [guard]; [BEGIN; SELECT; UPDATE lỗi; ROLLBACK]   ← Nest: SELECT; UPDATE lỗi
+ANONYMIZE 500 INSERT lỗi:    [guard]; [BEGIN; SELECT; UPDATE; INSERT lỗi; ROLLBACK] ← Nest: đã scrub (ID-024)
+ANONYMIZE 500 String(reason) ném: như 201 tới DEL user_sessions, rồi 500
+ANONYMIZE 403 Policies (USER, SELLER): GET×2; RL; GET×2; SISMEMBER perms:<role> user:anonymize;
+                             [SQL]; MULTI; DEL; SADD (22 / 34); EXPIRE 3600; EXEC; SISMEMBER   ← mỗi 403 (NB-049)
+ANONYMIZE 403 CSRF:          GET×2; RL                                       ← không chạm perms
+ANONYMIZE 429:               GET×2; RL (ZADD vẫn ghi)
+ANONYMIZE 401:               không lệnh (thiếu hay rác Bearer) | GET session (phiên mất) | GET×2 (blocklist)
+ANONYMIZE 500 role khuyết / "" / null / ngoài enum (Go, ID-025): GET×2; RL; GET×2
+                             ← Nest thêm SISMEMBER perms:<chuỗi>; khuyết ⇒ dựng perms:undefined (62) và chạy tiếp
+```
+
+**Mốc đồng hồ** (A34). 201 đọc 6 lần, đúng thứ tự Nest (Node offline d04 ghi khung gọi của từng lần đọc; khung trong thư viện ở `node_modules` gốc của repo Nest, tức `jsonwebtoken` và Prisma, hiện là `?`): Verifier lượt một (`exp`; `jsonwebtoken` đọc `Date.now()`), RateLimit (`rate-limit.guard.js:42`), Verifier lượt hai, `updated_at` (Prisma `@updatedAt`, `new Date()`), `anonymizedAt` (`user-anonymization.service.js:53`), `created_at` của audit (Prisma, `new Date()`). Ba mốc cuối lấy riêng (`luc1`, `luc2`, `luc3`). Golden offline và authdiff giữ đồng hồ ảo đứng yên trong một request (§18 mục 5). `updated_at`, `created_at` cắt ms, UTC; `anonymizedAt` theo `toISOString()` (ms ba chữ số, `Z`). 403 Policies đọc 3 lần (JWT, RateLimit, JWT); 403 CSRF và 429 đọc 2 lần; 401 đọc 0–1 lần (Verifier).
+
+**Transaction và thời hạn** (ID-024, ID-035). Một transaction `READ COMMITTED` cho SELECT, UPDATE, INSERT audit; huỷ phiên Redis sau `COMMIT`. Không hẹn giờ tổng (Nest không có interactive transaction, ba câu rời không giới hạn thời gian); hạn duy nhất là `Acquire` ≤ `pg.HanLayKetNoi` (10 s). Không `FOR UPDATE`, `UPDATE … WHERE id` không thêm `deleted = 0`: hai anonymize đồng thời cùng nạn nhân ⇒ cả hai 201, hai dòng audit, như Nest (suy từ code `:28-60`; row lock của UPDATE thứ nhất chỉ làm câu thứ hai chờ tới `COMMIT`). Khoá dòng giữ trong vài ms giữa UPDATE và COMMIT; SELECT của refresh/login không bị chặn (MVCC). Audit ghi đồng bộ trong transaction, không qua `platform/audit` (không fire-and-forget, không "chờ tối đa 2 s" của §4.5).
+
+**Bảng lỗi** (envelope `{"success":false,"data":null,"msg":…}`, không `Set-Cookie`, không `X-RateLimit-*`):
+
+| Ca | Status | msg | Tác dụng phụ Nest | Go | Nguồn |
+|---|---|---|---|---|---|
+| thân JSON hỏng / strict / quá 100 kB / charset lạ | 400 / 400 / 500 / 500 | V8 / V8 / `Internal server error` | không (trước guard) | như Nest | a29, §5.3 |
+| thân `utf-16*`, `utf-32*`, `utf-7*`, `Content-Encoding: br` | Nest 201 (giải mã rồi ghi; suy từ §5.3, golden `utf16` đo) | | ghi | 500 trước guard (ID-026) | §5.3 |
+| không Bearer; Bearer rác, refresh, hết hạn | 401 | `Token không tồn tại`; `Token không hợp lệ` | không `ZADD` | như Nest | d18, d19; KS2 A1–A4 |
+| phiên mất / bị thu hồi / phiên ma | 401 | `Phiên đăng nhập đã bị thu hồi`; `Token / Phiên…` | | như Nest | b08 (gọi lại sau tự anonymize), A19 |
+| lượt 101 trong 60 s cùng adminId, cùng path | 429 | `Quá nhiều request. Vui lòng thử lại sau 60 giây.` | `ZADD` | như Nest | f02 |
+| thiếu hay lệch CSRF | 403 | `CSRF token invalid or missing` | `ZADD`; không chạm `perms` | như Nest; cookie `j:<JSON>` theo ID-027 | d16, d17, d20 |
+| JWT lượt hai từ chối | 401 | như lượt một | sau `ZADD` | như Nest | A35 |
+| role USER, SELLER | 403 | `Permission denied: <role> lacks 'user:anonymize'` | `ZADD`; dựng lại `perms:<role>` | như Nest (`MULTI`, ID-029) | d01–d03, d21, d23 |
+| role khuyết | Nest 201 | — | `perms:undefined` 62 key, **anonymize chạy thật** | 500, không `SISMEMBER` (ID-025) | d06 |
+| role `null`, `""`, `admin`, `"ADMIN "`, `GHOST` | 500 | `Internal server error` | `SISMEMBER perms:<chuỗi>` | 500, không `SISMEMBER` (ID-025) | d07–d10, d14 |
+| role không phải chuỗi | Nest 500 (số d11, bool z29, object z30); mảng `["ADMIN"]`: 201 khi `perms:ADMIN` ấm (d12), 500 khi lạnh (d13) | | sau `ZADD` | 401 `Token không hợp lệ` ở Verifier, trước `ZADD` (§13.7 điểm 3) | Node offline mục 7 |
+| thân `Undefined` (không thân thật, `text/plain`, không `Content-Type`) | 500 | `Internal server error` | sau guard; không SQL ghi | như Nest | a01, a06, a07 |
+| urlencoded | Nest 201 (ghi) | | `reason` từ qs | 500 (ID-023) | a04, a05 |
+| `userId` không parse thành uuid | 500 | `Internal server error` | SELECT 22P02 | như Nest | b04, b10, b11, b13 |
+| user không tồn tại | 404 | `User <userId thô> not found` | SELECT | như Nest | b06 |
+| `deleted = 1` | 201 | — | chỉ SELECT | như Nest | b05 |
+| `reason` làm bộ tuần tự Prisma ném (M7: `__proto__: null` ngoài cây Raw, `$type: ""`, `toStringTag` Decimal, `constructor` hỏng, tagged lạ hay hỏng trong `values`) | 500 | `Internal server error` | đã scrub, không audit, phiên còn | ROLLBACK, không scrub (ID-024) | h02, y01, y05, y09, y13, y15, z07, z15 |
+| `reason` lồng sâu | 500 | `Internal server error` | như dòng trên (RangeError) | 500 trước UPDATE từ T_a (ID-034 mở rộng, §13.7 điểm 2) | a25–a27, z03, z04, z28; Node offline mục 2, 3 |
+| giải `DateTime`/`Decimal` hợp lệ; `BigInt`/`Bytes`/`Json` có `value` không phải chuỗi | Nest 201 (hay 500 nếu ném) | — | ghi và huỷ phiên như 201 | 500 trước UPDATE, không scrub (ID-036) | y10, y12, x08, x10 |
+| `Decimal` giả có `toStringTag` trong `values` | Nest không trả (treo) | — | đã scrub, không audit, event loop bị chặn (NB-058) | 500 trước UPDATE (ID-036) | Node offline mục 10 |
+| `reason` có `\u0000` hay surrogate lẻ (giá trị hay key) | 500 | `Internal server error` | như dòng trên (PG từ chối jsonb) | ROLLBACK, không scrub (ID-024) | a18, a19, g14 |
+| INSERT audit lỗi (hạ tầng) | 500 | `Internal server error` | như dòng trên; gọi lại ⇒ 201 không huỷ phiên | ROLLBACK (ID-024) | c01; NB-052 |
+| UPDATE trùng email ẩn danh (23505) | 500 | `Internal server error` | không ghi (NB-057) | ROLLBACK | c02; §13.7 điểm 4 |
+| lệnh Redis lỗi sau ghi | 201 | — | warn, khối Redis dừng | như Nest | e03 |
+| `String(reason)` ném | 500 | `Internal server error` | đã scrub, audit, huỷ phiên | như Nest | i01, i03–i05, z14 |
+| `userId` hoa, `{…}`, không gạch, gạch lạ | 201 | `User <userId thô> anonymized` | scrub; phiên không bị huỷ (NB-053) | như Nest | b01–b03, b07, b12 |
+| tự anonymize; ADMIN khác | 201 | — | phiên của admin bị huỷ (request sau 401); không chặn (NB-054) | như Nest | b08, b09 |
+| Redis lỗi ở bước JWT | Nest 401, Go 500 | Nest `Token không hợp lệ`, Go `Internal server error` | | ID-006 | §5.5 |
+| Redis sập, PG lỗi khác | 500 | `Internal server error` | tuỳ bước | 500 (ID-008: Go trả nhanh hơn) | |
+| `GET` path anonymize | 404 | `Cannot GET …` | không qua guard | proxy đưa về Nest; router Go cũng 404 | d22 |
+| `HEAD` path anonymize | 404 | thân rỗng, `Content-Length: 109` (thân dựng là `Cannot HEAD …`) | không qua guard | như trên | d15, z31 |
+
+Sai khác có chủ đích áp vào: ID-001 (`ETag`), ID-006, ID-008, ID-023 (urlencoded), ID-024, ID-025, ID-026 (`utf-16*`, `br`), ID-027 (cookie `j:` ở CSRF), ID-028 (role không phải chuỗi), ID-029, ID-034 (độ sâu `reason`), ID-036 (giải `DateTime`/`Decimal`); chủ dự án chốt 2026-10-12 (§13.7).
+
+### 13.3 Module, route, proxy và sqlc
+
+```go
+// internal/iam/auth/module.go
+func (m *Module) Mount(r chi.Router) {
+	r.With(khongHuyCtx, m.g.PublicRL(20, time.Minute)).Post("/auth/refresh", m.h.refresh)
+	r.With(khongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai())).Post("/auth/logout", m.h.logout)
+	r.With(khongHuyCtx, m.g.PublicRLTB(5, time.Minute, "login")).Post("/auth/login", m.h.login)
+	r.With(khongHuyCtx, m.g.PublicRL(10, time.Minute)).Post("/auth/register", m.h.register)
+	r.With(khongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai(), guard.Perm(authz.UserAnonymize))).
+		Post("/auth/{userId}/anonymize", m.h.anonymize)
+}
+```
+
+- `Deps.Quyen` giữ `*rbac.Module` (M4 truyền cùng `q`; `guard.Set.Quyen` là `routerDeps.Quyen` hay `q`). `service` thêm `AnDanh(ctx, idTho string, than jsbody.Value) error`; lỗi qua sentinel + `UserMessager` (`User <id> not found`). `handler.anonymize` chỉ làm HTTP; thông điệp là hằng có trích nguồn (`user-anonymization.service.ts:29`, `auth.controller.ts:127`, `transform.interceptor.ts:21`).
+- `routes.yaml`: PR lát không thêm rule. PR cắt thêm đúng một dòng trước `*`:
+
+```yaml
+- match: "POST /api/v1/auth/{userId}/anonymize"
+  mode: go
+```
+
+  Proxy so trên path escape, placeholder khớp mọi segment khác rỗng, rule `go` phân biệt hoa thường (ID-003: `/AUTH/…/ANONYMIZE` về Nest). `OPTIONS`, `GET`, `HEAD`, `PATCH`, `DELETE` của path đi Nest. Không bao giờ khai `shadow` (A46).
+- `cmd/api/csrf_router_test.go`: anonymize không thuộc `csrfMienGo`; luật (c) bắt route này. `publicRoutes` không đổi (luật (b): thiếu token ⇒ 401).
+- `db/ownership.yaml` không đổi: `platform.audit_logs` đã có writer `iam/auth insert` cho anonymize; `iam.users` thuộc `iam/auth`.
+
+### 13.4 Kiểm chứng của lát 2c
+
+Bài học 2a, 2b áp nguyên:
+- golden offline và oracle không tất định ở `ttlMs`, hậu tố `Math.random` của member `rate_limit`, `id` của `audit_logs`; replay và tái tạo so có dung sai ở đó;
+- mọi người dùng Redis DB 15 đi dưới khoá file chung (§18 mục 2); khối sinh tự `mkdir -p`;
+- `lechCoChuYAuth`: mục lệch cố ý **so đầy đủ khi status hai bên bằng nhau, chỉ bỏ trường đã khai** (ledger 2b Task 10 Important 1);
+- golden gửi `X-Correlation-ID` thì replay đòi echo đúng;
+- A37 bọc cả chuỗi guard: `TestAuthAnonymize_RouterThat_ClientNgatTruocGuard_VanCommit`.
+
+Ba điều riêng của 2c:
+- **Audit anonymize không có `correlation_id`** (NULL, a02…; KS2 M3 §5.2). Golden offline, replay và test tìm dòng audit theo `action = 'user.anonymized' AND entity_id = <userId thô>`, và đầu mỗi mục golden xoá sạch `platform.audit_logs` (§13.4.3), nên dòng của mục trước không lẫn vào.
+- **POST không thân.** Python `http.client`, Node `http.request` và `net/http` client đều gửi `Content-Length: 0` cho POST không thân; proxy `:8000` cũng vậy (Node offline mục 6, 8). Replay golden của Go dựng request bằng `httptest.NewRequest(…, nil)` (`cmd/api/golden_auth_test.go:671-673`), không có header nào ⇒ `jsbody` coi là không thân ⇒ `Undefined`. Anonymize là route đầu tiên mà khác biệt này đổi kết quả (500 thay 201), nên replay đặt `Content-Length: 0` cho POST/PUT/PATCH không thân. "Không thân thật" chỉ kiểm bằng test router gửi request thô (§13.4.6).
+- **Không `Content-Type`.** Probe (`p-auth-offline.mjs:1062`) và replay Go (`cmd/api/golden_auth_test.go:679-681`) tự thêm `Content-Type: application/json` khi có thân. Định dạng mục golden thêm cờ `khongContentType: true` để cả hai bên gửi thân mà không có header đó (mục `than-khong-ct`); cờ loại trừ với header `Content-Type` khai tay.
+
+#### 13.4.1 Corpus Node và test nền (V0)
+
+| Corpus | Script → file | Nội dung tối thiểu |
+|---|---|---|
+| hằng permission | `scripts/probe/p-permissions.mjs` → `internal/platform/authz/testdata/permissions-node.json` | `PERMISSIONS` (đường dẫn, key, thứ tự), `ROLE_PERMISSIONS`, `ROLE_HIERARCHY` (M1) |
+| route↔guard | `scripts/probe/p-route-guard.cjs` → `test/contract/testdata/nest-route-guards.json`, `nest-app-guards.json` | 142 route, 5 APP_GUARD (M5) |
+| `reason` | `scripts/probe/p-anonymize-ly-do.mjs` → `internal/iam/auth/testdata/ly-do-node.jsonl` | M7, mọi nhóm đã liệt kê |
+| độ sâu `reason` | `p-anonymize-ly-do.mjs --do-sau` → `internal/iam/auth/testdata/do-sau-ly-do-node.jsonl` | chín hình của M7 (mảng, object, xen, `type`, `raw`, `proto`, `giu`, `enum`, `json`), độ sâu theo định nghĩa M7; T_a − 1 và T_a mỗi hình (5 tiến trình lạnh, không bước nào chạy trước); ≥ 5000 (mọi hình trừ `proto`) và ≥ 12 000 (`proto`) ⇒ 500; dải giữa `khongTatDinh`; bốn ca cây không duyệt ở 40 000 tầng ⇒ 201 (x05–x07, x09) |
+| vết `CoQuyen` | `p-auth-offline.mjs --vet-policies` → `internal/iam/rbac/testdata/coquyen-nest.jsonl` | M2 |
+
+**Chốt an toàn của probe mới** (như `p-auth-offline.mjs`, `TestProbeAuthOffline_ChotAnToanExit2TruocIO`):
+- `p-anonymize-ly-do.mjs` chỉ chạy với secret CI công khai (exit 2 với secret khác);
+- database: nhận `PROBE_DATABASE_URL` có tên `schema_selftest_<12 hex>` hay tự tạo database cùng luật, kiểm `current_database()` trước mọi lệnh ghi, `DROP` khi xong;
+- không mở kết nối Redis nào (Redis giả), bỏ qua `REDIS_*`;
+- không có địa chỉ Nest sống nào: app offline nghe loopback cổng ngẫu nhiên, probe từ chối biến môi trường trỏ `:8100`/`:8180`;
+- **ca treo** (NB-058, mẫu `k2c-treo.mjs`):
+  - tiến trình cha giữ database và không nạp app;
+  - mỗi ca có thể treo chạy trong một tiến trình con riêng, `spawnSync` có `timeout` (mặc định 20 s) và `killSignal: 'SIGKILL'`;
+  - hết hạn ⇒ cha ghi `loi: "treo"`, tự đọc dòng nạn nhân và audit, đặt lại DB rồi chạy ca kế;
+  - các ca thường chạy theo lô trong một tiến trình con, mỗi request có hạn 10 s; hết hạn thì cha giết lô và chạy tiếp bằng tiến trình mới.
+
+Ca đỏ: `TestProbeAnonymizeLyDo_ChotAnToanExit2TruocIO` (`test/integration`; secret dev, tên database sai, `DIRECT_URL` trỏ `127.0.0.1:9`), exit 2 trước mọi I/O, stderr không có dấu kết nối. `TestProbeAnonymizeLyDo_CaTreoBiGiet` (database test, hạn 3 s): chạy **cùng hạn** ca đối chứng `Decimal` `"1.50"` và ca NB-058. Đối chứng phải ra 201 (nếu không, test báo "máy quá chậm cho hạn 3 s", không kết luận treo); ca NB-058 ra `loi: "treo"`; probe vẫn thoát 0 và database thử bị DROP (review-3 m6). `p-route-guard.cjs`: `TestProbeRouteGuard_KhongKetNoi` (M5). `p-permissions.mjs` không I/O mạng.
+
+Test nền Go:
+- `TestPermission_KhopSharedTypes`, `TestRoleHopLe`, `TestCapBac_KhopSharedTypes`, `TestFixtureRBAC_KhopSharedTypes`;
+- `TestJsonLyDo_KhopCorpusNode`, `TestJsonLyDo_DoSau_KhopCorpusNode`, `TestChuoiJSNem_KhopCorpusNode`, `TestNewValueAnDanh_VangNullGiaTri`, `TestEmailAnDanh_Sha256Dau16`.
+
+Tái tạo (đưa vào regex cổng của cutover-log, §13.5): `TestProbePermissions_TaiTaoSnapshot`, `TestProbeRouteGuard_TaiTaoJSON`, `TestProbeAnonymizeLyDo_TaiTaoCorpus`, `TestProbeAuthOffline_VetPoliciesTaiTaoOracle`. File độ sâu không tất định ở dải giữa nên không có test tái tạo, như `do-sau-node.jsonl` của 2b.
+
+#### 13.4.2 Golden sống (V1)
+
+Chụp từ Nest `:8100` bằng `scripts/capture-golden.sh` với `CHI_MUC=auth-anonymize-` (không bao giờ `auth-`). Chỉ 401 và 403, tức ca dừng ở guard và không đổi trạng thái nghiệp vụ. Tác dụng phụ chấp nhận được: `ZADD rate_limit:<uid>`, và ở 403 policy Nest dựng lại `perms:USER` (`DEL`, `SADD`, `EXPIRE` qua API, §10.7). Mỗi mục một XFF `10.120.5.<n>` chưa dùng. Cặp CSRF là cặp giả cố định đã có (`gia-xsrf-golden-song-sp2a-khong-do-server-phat-…`), không 64 hex.
+
+| id | Request | Kỳ vọng |
+|---|---|---|
+| `auth-anonymize-khong-token` | không Bearer | 401 `Token không tồn tại` |
+| `auth-anonymize-bearer-rac` | `Bearer abc.def.ghi` | 401 `Token không hợp lệ` |
+| `auth-anonymize-csrf-thieu` | `auth: golden`, không cặp CSRF | 403 CSRF |
+| `auth-anonymize-csrf-lech` | `auth: golden`, cookie X, header X' | 403 CSRF |
+| `auth-anonymize-user-403` | `auth: golden` + cặp CSRF khớp, thân `{}`, `userId` = uuid đích không tồn tại | 403 `Permission denied: USER lacks 'user:anonymize'` |
+| `auth-anonymize-user-403-khong-uuid` | như trên, `userId` = `khong-phai-uuid` | 403 (Policies đứng trước handler) |
+| `auth-anonymize-user-403-text-plain` | như trên, thân `text/plain` | 403 (Policies trước `TypeError` của thân) |
+
+**Luật không đổi trạng thái** (thêm vào `capture-golden.sh`, cùng ba lớp như 2b):
+- Lớp chốt 1, trước mọi request mạng: `TestYeuCauGoldenSong_Anonymize` (`internal/iam/auth`). Xét mọi mục sống tới `POST /api/v1/auth/<x>/anonymize` (không phân biệt hoa thường, nhận "/" cuối). Mục chỉ được qua khi thuộc một trong các dạng sau:
+  - không có `auth` (dừng ở JWT hay body-parser);
+  - `auth: golden-blocklist` hay `auth: golden-phien-rong` (dừng ở JWT, 401);
+  - `auth: golden` mà cặp CSRF thiếu hay lệch;
+  - `auth: golden` với `userId` thuộc `UUID_DICH_ANON` (danh sách uuid đích không tồn tại, vd `5b2c0000-0000-7000-8000-00000000dead`) hay là chuỗi `khong-phai-uuid`.
+
+  Chế độ `auth:` khác ⇒ đỏ. Vì vậy kể cả khi Policies lỡ cho qua, Nest chỉ ra 404 hay 500 trước mọi câu ghi.
+- Lớp chốt 2 (`kiem_anon_song`, chỉ đọc, `docker exec … psql` trong `BEGIN READ ONLY` có `SET LOCAL statement_timeout`, như `kiem_user_409`): `user_049900@flashsale.com` đúng một dòng, `role = 'USER'`, chưa anonymize; mỗi uuid của `UUID_DICH_ANON` có 0 dòng trong `iam.users`. Không đạt hay không đọc được ⇒ exit 2, không gửi request nào.
+- Hậu kiểm (`hau_kiem_trang_thai` mở rộng): `route_ghi_auth` nhận `anonymize`; `STATUS_KHONG_DOI['anonymize'] = (401, 403)`; status khác (404, 500, 201…) ⇒ "ĐỔI TRẠNG THÁI TRÊN DEV (có thể)", không ghi golden, dừng, exit 1, báo chủ dự án.
+- Mục `auth: golden` của anonymize được phép qua CSRF (khác logout, nơi qua CSRF là huỷ phiên golden).
+- Ca đỏ của ba lớp chạy ở hàm thuần hay Nest giả/`127.0.0.1:9` (`test/integration/capture_golden_*_test.go`).
+- `--kiem` mở rộng `--route anonymize` (≥ 3 golden sống, đủ với 7 mục trên).
+- **Replay:**
+  - 401 và 403 CSRF chạy ở job `unit` (`TestRouter_KhopGoldenAuthSong_KhongCanHaTang`, phiên giả);
+  - 403 Policies chạy ở hai nơi: job `unit` với `checkerGia`, và job `integration` (`TestGoldenFixture_ReplayRouterThat`) với `rbac` thật trên Redis DB 15 và database test nạp `rbac.sql` + `auth-seed.sql`, như §12.5.2.
+- 400 của body-parser và 404 của `GET`/`HEAD` path anonymize không cần golden sống riêng: golden offline `than-ngoac` và test router `TestAuthAnonymize_RouterThat_GetHead404` khoá chúng (Node offline a29, d15, d22, z31).
+
+#### 13.4.3 Golden offline (V2)
+
+Chụp bằng `p-auth-offline.mjs --chup`, id tiền tố `auth-off-anonymize-`, `"nguon": "probe:p-auth-offline"`. Không có biến thể production (route không ghi cookie).
+
+**Mở rộng app offline và định dạng mục:**
+- `PATH_AUTH_OFF` nhận `/api/v1/auth/<segment>/anonymize`.
+- Phiên admin: bước `login` với `sp2-admin@flashsale.test` (login dựng `perms:ADMIN` ấm); `token` của request đích là access của phiên đó. Nạn nhân có phiên: một hay nhiều bước `login` nạn nhân.
+- **Token có `role` lạ** (review-1 I4). `golden.TokenGia.Role string` dùng `""` cho "claim vắng" (`test/golden/authoffline.go:223-251`), nên không dựng được `role` rỗng, `null`, số. Thêm trường `roleJSON` (`json.RawMessage`, mặc định vắng):
+  - vắng ⇒ luật cũ: `Role` khác rỗng ⇒ claim chuỗi, rỗng ⇒ không có claim;
+  - có ⇒ đúng byte JSON đó ở vị trí claim `role` (`""`, `null`, `5`, `true`, `["ADMIN"]`), và `Role` phải rỗng.
+
+  Probe (`dungToken`), `TokenGia.HeaderPayload` và `kiemTokenGia` cùng đọc luật này. `roleJSON` phải là một giá trị JSON hợp lệ, không chứa `"` hay `\` ngoài cặp nháy của chuỗi rỗng, để giữ cùng byte ở hai bên.
+- **`khongContentType: true`** (§13.4): gửi thân không có `Content-Type` ở cả probe lẫn replay.
+- **Nạn nhân và audit theo mục** (review-1 I6):
+  - mục khai `nanNhan: <uuid>` (dạng chuẩn); `dbSau` đọc dòng `iam.users` theo id đó, kể cả khi path dùng dạng hoa hay không parse được;
+  - đầu mỗi mục, `datLaiDB` của probe (`p-auth-offline.mjs:506`) và bước đặt lại của replay chạy thêm `DELETE FROM platform.audit_logs`, chỉ trên database thử (kiểm `current_database()` khớp `schema_selftest_<12 hex>` trước câu xoá);
+  - `audit` đọc theo `(action, entity_id)`, và kỳ vọng số dòng khai trong mục.
+- Bước mới `auditLoi: true`: trigger `BEFORE INSERT ON platform.audit_logs` `RAISE EXCEPTION`, chỉ trên database thử (kiểm tên trước), dọn ở `datLaiDB` đầu mục. `suaUser` thêm `role?` (ADMIN/SELLER/USER, ghi bằng `::iam."Role"`).
+- `dbSau` của anonymize thêm cột `phone`, `avatar` (`docUser` hiện thiếu hai cột này).
+- Seed (`test/testdb/seed/auth-seed.sql`, sinh bằng máy, chỉ DB test):
+  - `sp2-anon-001…sp2-anon-120@flashsale.test`: USER, id `5b2c0000-0000-7000-8000-00000000b001…b120`, `phone` `0900000NNN`, `avatar` `https://anh.test/NNN.png`, `name` `sp2 nạn nhân NNN`;
+  - dòng id `5b2c0000-0000-7000-8000-00000000bfff`, `name` `sp2 trùng email`, email = `deleted-<sha256("sp2-anon-120@flashsale.test")[:16]>@anonymized.local`, để `sp2-anon-120` luôn ra 23505;
+  - `sp2-admin-2@flashsale.test` (ADMIN, id `…000000000a03`).
+
+  Cột `password` giữ chỗ như cũ.
+- Replay CI (`TestGoldenAuthOffline_ReplayRouterThat`): như 2b, cộng `Content-Length: 0` cho POST không thân, `khongContentType`, `roleJSON`, xoá audit đầu mục và so `dbSau`/`audit` theo `nanNhan`.
+
+| Nhóm | Mục |
+|---|---|
+| 201 | `ok` (2 phiên nạn nhân, `perms:ADMIN` ấm); `perms-lanh` (`redisDel perms:ADMIN`; vết bỏ `MULTI`/`EXEC`); `khong-phien`; `ba-phien`; `sid-mo-coi` (`redisDel session:<sid>` trước); `reason-vang` (`{}`); `reason-null`; `reason-object`; `reason-so-js` (`[0.1000000000000000055511151231257827, 12345678901234567890, 1e400, -0, 1e21, 5e-324]`); `reason-chuoi-la` (`bodyB64`: byte FF, U+2028, `<`, emoji); `reason-proto` (`{"__proto__":{"y":1},"a":1}` ⇒ `{"a":1}`); `reason-type-proto` (z01: Raw giữ `__proto__`); `reason-type-proto-null` (z02); `reason-proto-type` (y17: object cha bị thay); `reason-constructor` (y03: giữ nguyên, không giải `$type: ""` con); `reason-raw-params` (z16); `reason-raw-params-tagged` (y07 BigInt, y08 Json, y11 Bytes); `reason-giu-raw` (x01: bọc Raw in nguyên); `reason-cay-khong-duyet` (x05: 40 000 tầng ngoài `values`, 201); `reason-mang-null` (`[null,1,"a",[2,[3]]]`); `cl0` (`Content-Length: 0`); `than-mang` (`[]`); `userid-hoa`, `userid-ngoac`, `userid-khong-gach`, `userid-gach-la` (scrub, phiên còn; NB-053); `tu-anonymize` (admin tự xoá: phiên admin bị huỷ); `admin-khac` (`sp2-admin-2`); `da-xoa` (`suaUser deleted 1`: chỉ SELECT) |
+| 4xx/5xx | `than-ngoac` (400, trước guard); `khong-ton-tai` (404); `userid-khong-uuid`, `userid-cach-dau` (500 ở SELECT); `than-text-plain`, `than-khong-ct` (`khongContentType`; 500 sau guard); `trung-email` (`sp2-anon-120`, 23505); `log-tostring` (500 sau khi xong); `user-403`, `seller-403` (vết dựng lại `perms`); `thieu-csrf`; `sau-logout` (401); `429` (`redisLenh ZADD` 100 member + `EXPIRE 61`) |
+| `lechCoChuY` | `urlencoded` (ID-023: Nest 201 ghi, Go 500); `utf16` (ID-026: Nest 201 ghi, Go 500 trước guard); `audit-loi` (`auditLoi`; ID-024: Nest scrub + phiên còn, Go không scrub); `reason-nul`, `reason-surrogate`, `reason-proto-null`, `reason-type-rong`, `reason-decimal-tag` (thân đúng z15 `{"reason":{"toStringTag":"[object Decimal]"}}`: `Fe` ném ở lượt một, không phải dạng NB-058) (ID-024); `reason-sau-mang-50000`, `reason-sau-proto-50000` (ID-024: cả hai bên 500 ở mọi trạng thái JIT đã đo, Nest đã scrub); `role-vang` (ID-025: Nest 201 ghi + `perms:undefined`, Go 500); `role-rong`, `role-null`, `role-thuong` (ID-025: cùng 500, Nest có `SISMEMBER`; `roleJSON`); `role-so` (`roleJSON: 5`; ID-028, §13.7 điểm 3: Nest 500 sau `ZADD`, Go 401 trước `ZADD`); `reason-datetime`, `reason-decimal` (x10, y12; ID-036: Nest 201 ghi, Go 500 trước UPDATE) |
+
+- Mục `lechCoChuY` khai đúng trường lệch (`boQua`); status bằng nhau thì so đầy đủ phần còn lại.
+- Ca treo NB-058 **không** có golden: `--chup` sẽ treo. Nó chỉ nằm trong corpus Task 2(b), chạy ở tiến trình con có hạn giờ.
+- **Chốt cơ học** (review-3 m5): hàm thuần `laCaTreoNB058(than)` trả true khi thân có object `$type: "Decimal"` với `value` là object, nằm ở `values` của `kc` hay mang qua `__proto__`. Hàm được gọi trước khi gửi ở `--chup` của `p-auth-offline.mjs` (exit 2), ở `golden.Request` khi nạp `requests.yaml` (lỗi), và ở bộ dựng kịch bản authdiff (lỗi). Test bảng thuần: `TestLaCaTreoNB058` (Go) và ca tương ứng trong test exit 2 của probe; gồm z15 (`false`), y12 (`false`), NB-058 `d:[1,0]` (`true`), dạng mang qua `__proto__` (`true`).
+- Golden **không** đặt mục ở sát ngưỡng độ sâu (review-1 I7). T_a − 1 và T_a nằm ở corpus `do-sau-ly-do-node.jsonl` (Task 2(c)), đo bằng tiến trình lạnh không có bước dựng nào chạy trước. Lý do: `--chup` chạy các bước `login` trước request đích, tức là đã làm nóng.
+
+#### 13.4.4 authdiff (V3)
+
+`TestAuthdiff_2c` (`cmd/api/authdiff_test.go`, `RUN_AUTHDIFF=1`). Phía G là Go cho mọi route (refresh, logout, login, register đã cắt; anonymize là route của lát); `RouteChuaCat` rỗng. Mỗi biến thể 7 cặp.
+
+- **Database và nạn nhân.** Mỗi bên một database cho cả lượt, và nạn nhân không dùng lại:
+  - biến thể ghi lấy `sp2-anon-NNN` theo cặp (`001…112`);
+  - `trung-email` dùng `sp2-anon-120` (không ghi);
+  - tài khoản USER của `user-403`, `da-xoa` xoay vòng `user_049941…049970`.
+- **Dump mỗi bước:**
+  - response;
+  - Redis DB 15;
+  - dòng `iam.users` của nạn nhân **theo id** (`authdiff.DocUserTheoID`, thêm `phone`, `avatar`; password dạng `{phienBan, cost, …}` hay `khac`);
+  - dòng audit theo `(action, entity_id)`. Mỗi cặp một nạn nhân và một chuỗi `userId` thô riêng, nên các cặp không lẫn nhau. Số dòng audit kỳ vọng khai theo biến thể.
+- `TestAuthdiff_2a`, `TestAuthdiff_2b` chạy lại làm hồi quy.
+
+| Biến thể | Ghi DB | Cặp |
+|---|---|---|
+| `ok`, `ok-perms-lanh`, `ok-khong-phien`, `ok-ba-phien`, `ok-reason-vang`, `ok-reason-null`, `ok-reason-object`, `ok-reason-so-js`, `ok-reason-chuoi-la`, `ok-reason-proto`, `ok-reason-type-proto`, `ok-reason-raw-params`, `ok-than-mang`, `ok-userid-hoa`, `ok-userid-ngoac`, `xong-500-tostring` | có (16 × 7 = 112 nạn nhân) | 112 |
+| `da-xoa`, `khong-ton-tai`, `userid-khong-uuid`, `than-text-plain`, `trung-email`, `user-403`, `seller-403`, `thieu-csrf`, `khong-token`, `token-rac`, `sau-logout`, `than-ngoac`, `429` | không | 13 × 7 = 91 |
+| **Tổng anonymize** | | **203** |
+
+Ca có mã sai khác không nằm trong authdiff; golden offline khoá chúng với `lechCoChuY`. Đó là các ca urlencoded, `utf16`, `audit-loi`, NUL, surrogate, bộ tuần tự Prisma ném, độ sâu, role khuyết, lạ hay không phải chuỗi, và ID-036. Ca treo NB-058 không có ở cả golden lẫn authdiff; bộ dựng kịch bản gọi `laCaTreoNB058` và từ chối nó. Thân vắng thật khoá bằng test router (§13.4.6).
+
+#### 13.4.5 Ma trận xuyên backend (V4)
+
+Không thêm mã X. Lý do:
+- anonymize 201/404 trên dev cần tài khoản ADMIN và ghi DB dev, trái QĐ2/A32;
+- state dùng chung mà Policies đọc chỉ là `perms:<role>`. `CoQuyen` gọi đúng `dungLai` mà X7 đã khoá hai chiều (Go dựng, Nest đọc và ngược lại, cùng 22 phần tử, cùng thứ tự, `TYPE`, `OBJECT ENCODING`, TTL); `SISMEMBER` trên cùng tập không thêm gì để thử;
+- 403 USER không đổi state ngoài `ZADD` và dựng lại `perms`: golden sống, test router và smoke §13.5 đã đủ.
+
+**Chốt anonymize trong harness X** (review-1 Minor 18). Harness `cmd/api/auth_xuyen_backend_test.go` cầm secret dev nên ký được token ADMIN. Thêm hàm thuần `kiemPathKhongAnonymize(method, path)`, gọi trước mọi request gửi tới N hay G: path khớp `^/api/v1/auth/[^/]+/anonymize/?$` (không phân biệt hoa thường, sau khi cắt `?`/`#`) ⇒ `t.Fatal`, không gửi. Ca đỏ: `TestKiemPathKhongAnonymize` (hàm thuần, không mạng).
+
+Cổng: `go test ./cmd/api -run 'TestAuthXuyenBackend/X[1-8]$' -count=3 -v` chạy lại làm hồi quy, đạt khi có 24 dòng `--- PASS` (luật XFF mỗi lần login và giới hạn X8 như §12.5.6, runbook 2b).
+
+#### 13.4.6 Test Go của route (trọng tâm review)
+
+- Vết, SQL và đồng hồ trên router thật (Redis DB 15, database test): `TestAuthAnonymize_RouterThat_VetVaDongHo` (201, 6 lần đọc, vết khớp khối §13.2, `BEGIN … COMMIT`), `TestAuthAnonymize_RouterThat_NhanhLoi` (404, 500 ở SELECT, 23505, NUL, surrogate, bộ tuần tự ném, độ sâu, `String(reason)` ném sau khi xong, `deleted = 1`, 403 USER/SELLER với vết dựng lại `perms`, 403 CSRF, 429).
+- `TestAuthAnonymize_RouterThat_ThanVangThat_500`: request thô qua socket, không `Content-Length`, không `Transfer-Encoding`, `Content-Type: application/json` ⇒ 500; cùng request có `Content-Length: 0` ⇒ 201 (Node offline a01, a02; `TestDoc_ContentLength0VaKhongThan_ServerThat` của 2a đã khoá tầng `jsbody`).
+- ID-024: `TestAnDanh_InsertLoi_RollbackKhongScrubKhongRedis`, `TestAnDanh_LyDoNem_RollbackKhongScrub`, `TestAnDanh_CommitLoi_KhongRedis`, `TestAnDanh_RedisLoiSauCommit_Van201`, `TestAnDanh_UpdateKhongDong_500`.
+- ID-036: `TestAnDanh_LyDoID036_RollbackKhongScrub` (y10, y12, x08, x10 ⇒ 500, không UPDATE, không Redis) và `TestJsonLyDo_KhongPhaiID036_InTho` (tag trong cây Raw, dưới object giữ nguyên, trong `value` của `Enum` ⇒ 201, in thô); ID-036 cũng nằm trong danh sách nhánh của `TestAuthAnonymize_RouterThat_NhanhLoi` (review-3 m11).
+- NB-053: `TestAnDanh_UserIdHoa_ScrubMaKhongHuyPhien`. NB-054: `TestAnDanh_TuAnonymize_HuyPhienChinhMinh`.
+- A37: `TestAuthAnonymize_RouterThat_ClientNgatTruocGuard_VanCommit`.
+- Đua: `TestAnDanh_HaiRequestDongThoi_HaiAudit` (không `FOR UPDATE`, như Nest).
+- ID-025: `TestAuthAnonymize_RouterThat_RoleKhongHopLe_500_KhongSISMEMBER`. ID-028 (theo §13.7 điểm 3): `TestAuthAnonymize_RouterThat_RoleKhongPhaiChuoi_401` (token ký bằng `testauth.KyTho`).
+- Luật router:
+  - (b), (c), (d) với route mới;
+  - `TestHopDongRouteGuard_KhopNest` (M5): xanh với route anonymize từ Task 7, luật (h) phủ `user:anonymize`;
+  - `TestAuthAnonymize_RouterThat_GetHead404`: `GET` ⇒ 404 `Cannot GET …`; `HEAD` ⇒ 404 thân rỗng, như `Content-Length: 109` của Nest với thân dựng `Cannot HEAD …`; không qua guard.
+- Bất biến 2a vẫn áp: token Go phát có `role` hợp lệ; mốc phiên số nguyên ms; `refresh_token` 64 hex thường.
+
+### 13.5 Thứ tự cắt, quan sát, rollback
+
+Cùng runbook "Route auth POST" của `docs/cutover-log.md`; plan thêm mục "Lát 2c: anonymize".
+
+1. **PR cắt anonymize** (sau khi PR lát 2c merge):
+   - tiền đề như 2b: `dist` đúng tiến trình `:8100` (điều kiện vào mục 3), Node v24.15.0, `SEED_USER_PASSWORD`, target Prometheus `flash-sale-api-go` UP, Go api `:8180` chạy lại từ master (refresh, logout, login, register gián đoạn ngắn: làm lúc dev vắng rồi chạy lại smoke của bốn route);
+   - cổng QĐ7 trên đầu master:
+     - secret khớp;
+     - `TestAuthdiff_2c` (anonymize ≥ 100 cặp, 203 dự kiến) và hồi quy `TestAuthdiff_2a`, `TestAuthdiff_2b`: 0 diff, không "SAI KỲ VỌNG";
+     - `TestProbeAuthOffline_{KiemXanh,ChupTaiTaoGolden,DuaTaiTaoOracle,DuaDangKyTaiTaoOracle,HanTxTaiTaoOracle,VetPoliciesTaiTaoOracle}`, `TestProbePermissions_TaiTaoSnapshot`, `TestProbeRouteGuard_TaiTaoJSON`, `TestProbeAnonymizeLyDo_TaiTaoCorpus` đều `--- PASS`;
+     - X1–X8 ×3 (24 PASS);
+     - golden CI xanh;
+     - `kiemphien` SẠCH;
+   - một dòng `routes.yaml`, một dòng bảng cutover-log (cột `match` = số cặp authdiff của anonymize, `diff` = 0, ghi chú "X1–X8 ×3"); merge xong `kill -HUP` proxy.
+2. **Smoke, không ghi DB dev** (theo §13.7 điểm 1):
+   - Chốt chỉ đọc trước: mọi uuid đích có 0 dòng trong `iam.users` dev; tài khoản smoke `user_049991` (dự trữ) có `role = 'USER'`.
+   - Trước HUP: `POST :8180/api/v1/auth/<uuid đích>/anonymize` không token ⇒ 401 `Token không tồn tại`.
+   - Sau HUP: cùng request qua `:8000` ⇒ 401, không `ETag` (ID-001).
+   - Login@Go `user_049991` qua `:8000` ⇒ anonymize với Bearer + cặp CSRF do login phát, tới uuid đích ⇒ 403 `Permission denied: USER lacks 'user:anonymize'`, không `ETag`; thiếu CSRF ⇒ 403 CSRF; logout dọn phiên. Tác dụng phụ: `ZADD rate_limit:<uid>`, Go dựng lại `perms:USER` (`MULTI`), audit login/logout.
+   - Không có request ADMIN nào (chủ dự án chốt 2026-10-12, §13.7 điểm 1).
+3. **Quan sát sau cắt.** FE không gọi route này (KS2 M3 §5.1), nên không có traffic tự nhiên.
+   - **Chốt chỉ đọc trước phiên tải** (cùng câu lệnh với smoke): mọi uuid đích có 0 dòng trong `iam.users` dev; 20 tài khoản `user_049901…049920` đều có `role = 'USER'` và chưa anonymize. Không đạt ⇒ dừng, không gửi request nào.
+   - Phiên tải chủ động thay 24 giờ: 20 tài khoản đó, mỗi tài khoản một XFF: login, vài anonymize USER tới uuid đích (403), một lượt thiếu CSRF (403), một lượt không token (401), logout.
+   - Đạt khi:
+     - 0 lỗi 5xx; không `ETag`;
+     - counter `http_requests_total` của Go khớp số request;
+     - số dòng `iam.users` và số dòng audit `user.anonymized` trên dev không đổi (đếm trong giao dịch `READ ONLY` trước và sau);
+     - `ZCARD user_sessions` = 0 sau logout;
+     - `kiemphien` SẠCH. `kiemphien` mở rộng (chỉ đọc): `blocklist:sid:*` có giá trị `1` hay `anonymized` và có TTL.
+   - **Ngưỡng rollback:** bất kỳ 5xx nào không giải thích được; bất kỳ status nào khác 401/403 ở phiên tải (vì mọi request đều là USER hay không token); bất kỳ dòng `user.anonymized` mới trên dev.
+4. **Rollback:** revert đúng dòng `routes.yaml` + `kill -HUP`, thêm dòng `go → nest`. State không hoàn tác: user Go đã scrub ở lại (cùng dạng cột Nest ghi, khoá bằng `dbSau` và authdiff; Nest gặp `deleted = 1` thì trả 201 idempotent); audit vĩnh viễn; `blocklist:sid:<sid> anonymized` ≤ 15 phút; không cookie nào. Go từng ghi dòng hỏng thì sửa cần ghi DB dev ⇒ dừng hỏi chủ dự án (luật dừng 2).
+
+### 13.6 Trình tự task gợi ý và DoD
+
+Cột "Cần":
+- `NODE` = Node 24.15 + `dist` offline;
+- `DBTHU` = database test `schema_selftest_<12 hex>`;
+- `DB15` = Redis DB 15 dưới khoá file chung;
+- `NEST` = Nest `:8100` sống.
+
+Nguyên tắc như 2b: thứ gì đo trên Nest (snapshot, bảng route↔guard, corpus `reason`, ngưỡng độ sâu, vết `CoQuyen`) được đo ở Task 2, trước task dùng nó. Không task nào phụ thuộc task sau nó (review-1 I1).
+
+| # | Task | Phụ thuộc | Cần | Track |
+|---|---|---|---|---|
+| 1 | Nền platform: M1 `platform/authz` + snapshot `p-permissions.mjs`; M3 `guard.Perm`, `Set.Quyen` trên interface `authz.Checker`, test với `Checker` giả tại chỗ. Không đổi `cmd/api` | — | NODE | giai đoạn 0 |
+| 2 | Probe và oracle Node offline, không cần code Go của 2c, kèm test chốt an toàn: (a) `p-route-guard.cjs` ⇒ hai JSON; (b) `p-anonymize-ly-do.mjs` ⇒ `ly-do-node.jsonl` (tự thêm dòng nạn nhân; ca treo trong tiến trình con có hạn giờ); (c) `--do-sau` ⇒ `do-sau-ly-do-node.jsonl` (mỗi điểm một tiến trình lạnh); (d) `p-auth-offline.mjs --vet-policies` ⇒ `coquyen-nest.jsonl` (tự đứng, gửi tới uuid đích không tồn tại). Cả bốn không cần code Go của 2c và không phụ thuộc Task 9 | — | (a) NODE; (b), (c) NODE, DBTHU; (d) NODE, DBTHU, DB15 | giai đoạn 0, song song 1 |
+| 3 | M2 `rbac.CoQuyen` + integration so `coquyen-nest.jsonl` | 1, 2 (d) | DB15, DBTHU | track A |
+| 4 | M4 nối dây (`routerDeps.Quyen`, `checkerGia`) + M5 test hợp đồng route↔guard trên các route hiện có | 2 (a), 3 | — | track A, sau 3 |
+| 5 | M6 sqlc `auth_anonymize.sql`, store tx + integration | 1 | DBTHU | track B |
+| 6 | M7 `jsonLyDo`, `newValueAnDanh`, `chuoiJSNem`, độ sâu | 2 (b, c) | — | track C |
+| 7 | Route anonymize: service, handler, `Mount`; test §13.4.6; `TestHopDongRouteGuard_KhopNest` xanh với anonymize | 4, 5, 6 | DB15, DBTHU | tuyến tính |
+| 8 | Golden sống V1 + ba lớp chốt | 7 | NEST, DB15, DBTHU | tuyến tính |
+| 9 | App offline: path, `roleJSON`, `khongContentType`, `nanNhan` + xoá audit đầu mục, `auditLoi`, `suaUser.role`, `dbSau` theo id, seed nạn nhân; golden offline + replay CI (`Content-Length: 0`) | 2, 8 | NODE, DBTHU, DB15 | tuyến tính |
+| 10 | authdiff `TestAuthdiff_2c` (`DocUserTheoID`) + hồi quy 2a, 2b | 9 | NODE, DBTHU, DB15 | tuyến tính |
+| 11 | Ma trận X hồi quy ×3; chốt `kiemPathKhongAnonymize`; `kiemphien` kiểm `blocklist:sid:*` | 7, 10 | NEST | tuyến tính |
+| 12 | Sổ NB/ID; spec gốc (§9 dòng SP2: xong khi 5 route ở `go`); ADR-001 tên test; runbook cutover-log mục 2c (regex cổng gồm các test tái tạo mới); memory | mọi task | DB15 (cổng) | cuối |
+
+- **Song song:**
+  - Task 1 và 2 chạy cùng lúc.
+  - Sau Task 1 có ba track:
+    - A: Task 3 (chờ thêm 2(d)) rồi Task 4 (chờ thêm 2(a));
+    - B: Task 5;
+    - C: Task 6 (chờ thêm 2(b), 2(c)).
+  - Từ Task 7 tuyến tính.
+- **Cần Nest `:8100`:** Task 8, 11. Task 2 không gọi `:8100`.
+
+Bài học quy trình của 2a, 2b áp nguyên:
+- worktree tạo từ master rồi `merge --ff-only <GỐC>` (GỐC = commit cuối của `sp2c-spec`), và kiểm `merge-base --is-ancestor`;
+- plan sinh từ cây thực nghiệm chạy xanh, kiểm bằng bộ kiểm byte; implementer áp khối bằng `ap-khoi.py`;
+- file sinh không tất định (golden `auth-off-anonymize-*`, ngưỡng độ sâu) lấy từ cây tham chiếu và kiểm theo dung sai;
+- khối cổng không `cd` vào worktree soạn plan;
+- mọi `make test-int` chạy `env -u RUN_CROSS_BACKEND -u RUN_AUTHDIFF`;
+- Task 8, 11 kiểm secret trước; cổng không nghe thì chờ (30 s/lần, tối đa 30 phút) rồi BLOCKED.
+
+**DoD PR lát 2c:**
+1. CI xanh 3 job; golden sống và offline của anonymize xanh; corpus §13.4.1 xanh.
+2. `test/arch` xanh; router test luật (b), (c), (d) và `TestHopDongRouteGuard_KhopNest` (gồm anonymize) xanh.
+3. authdiff trên đầu nhánh: anonymize ≥ 100 cặp, mỗi biến thể ≥ 5, 0 diff; `TestAuthdiff_2a`, `TestAuthdiff_2b` hồi quy 0 diff; bảng dán vào PR.
+4. X1–X8 ×3 (24 dòng PASS); output dán vào PR.
+5. **Sổ:**
+   - `docs/nest-bugs.md`:
+     - NB-049, NB-053, NB-055;
+     - NB-050, kèm `["ADMIN"]` cache ấm;
+     - NB-052, kèm "đạt được qua HTTP";
+     - NB-054, kèm `String(reason)` và chữ "thân Undefined";
+     - NB-057 (email ẩn danh trùng; golden và authdiff `trung-email`), NB-058 (`Decimal` giả treo Nest; khoá ở corpus, ca treo trong tiến trình con có hạn giờ).
+   - `docs/intentional-diffs.md`:
+     - ID-024 (cột Go ghi các ca đạt qua HTTP), ID-025;
+     - mở rộng ID-001, ID-006, ID-008 (anonymize);
+     - mở rộng ID-023 (anonymize: urlencoded Nest 201, Go 500; golden `auth-off-anonymize-urlencoded`);
+     - mở rộng ID-026 (golden `auth-off-anonymize-utf16`), ID-027 (anonymize dùng chung CSRF), ID-029 (Policies; test `CoQuyen`);
+     - mở rộng ID-028 (`role` không phải chuỗi ⇒ 401 ở Verifier), ID-034 (anonymize, T_a = 2272);
+     - ID-036 (giải `DateTime`/`Decimal`, `BigInt`/`Bytes`/`Json` có `value` không phải chuỗi ⇒ 500 trước UPDATE; golden `reason-datetime`, `reason-decimal`, corpus `id036`).
+
+   Mỗi dòng có test khoá nó (§13.4).
+6. Probe và oracle: các `TestProbeAuthOffline_*` của 2a, 2b, `VetPoliciesTaiTaoOracle`, ba test tái tạo của §13.4.1 và các test chốt an toàn của probe mới đều `--- PASS`.
+7. `kiemphien` sạch trên dev trước khi mở PR.
+8. Quét bí mật trên mọi file của diff: giá trị `.env`, regex JWT, regex hash bcrypt ⇒ rỗng.
+
+**DoD PR cắt anonymize:** cổng §10.6 chạy lại trên đầu master; dòng cutover-log; smoke §13.5; phiên tải đạt; `kiemphien` sạch sau cắt. **DoD SP2 xong** khi 5 route ở mode `go` (§1.3).
+
+### 13.7 Điểm chủ dự án đã chốt (2026-10-12)
+
+Tiêu chí dùng để chấm: (1) khớp Nest 1:1 ở mức quan sát được (status, msg, vết, state); (2) an toàn dữ liệu dev (QĐ2, A32, luật dừng 2); (3) tất định và kiểm được bằng golden/authdiff; (4) rủi ro hồi quy route đã cắt; (5) tiền lệ đã chốt. Phân tích phương án giữ lại làm vết.
+
+1. **Kiểm sau khi cắt anonymize mà không anonymize user dev thật** (luật dừng 2).
+   - (a) **Mặc định theo A32** ("register và anonymize thành công chỉ kiểm trên app offline"), không cần chọn: smoke và phiên tải chỉ đi đường không ghi DB (401, 403 CSRF, 403 Policies của USER qua `:8000` tới uuid không tồn tại, sau chốt chỉ đọc). Đường 201/404/500 dựa trên golden offline và authdiff (Nest thật chạy offline trên database test).
+   - (c) Tạo nạn nhân riêng trên DB dev rồi anonymize thật: **bị A32/QĐ2 loại**, không phải phương án.
+   - (b) Chủ dự án tự gửi **một** request bằng tài khoản ADMIN dev tới một uuid không tồn tại, sau chốt chỉ đọc (lệnh dưới), để nhận 404 mà không ghi `iam.users`.
+
+     ```bash
+     docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5s' flashsale_postgres psql -X -q -At -v ON_ERROR_STOP=1 -U root -d flashsale -c 'BEGIN READ ONLY' -c "SET LOCAL statement_timeout = '5s'" -c "SELECT count(*) FROM iam.users WHERE id = '5b2c0000-0000-7000-8000-00000000dead'::uuid" -c 'COMMIT'
+     ```
+
+   - Khuyến nghị lúc soạn: (a), (b) tuỳ chọn.
+   - **Chủ dự án chốt 2026-10-12:**
+     - kiểm sau cắt chỉ đi đường không ghi DB: 401, 403 CSRF, 403 Policies của USER tới uuid không tồn tại, sau chốt chỉ đọc;
+     - **không có request ADMIN nào**, tức không làm (b);
+     - §13.5 mục 2, 3 theo đúng chốt này.
+
+2. **`reason` lồng sâu** (Node offline mục 2, 3; a25–a27). Nest: `RangeError` trong bộ tuần tự JSON của Prisma **sau UPDATE** ⇒ 500, user đã scrub, không audit, phiên còn. Ngưỡng theo hình và trạng thái JIT ở M7.
+   - (a) Mở rộng ID-034 sang anonymize: Go 500 khi độ sâu `reason` (định nghĩa M7) ≥ T_a cố định, kiểm sau SELECT, trước UPDATE: không scrub, hợp ID-024.
+   - (b) Không mô phỏng: Go ghi tới khi PG từ chối (khoảng > 10 000 tầng); status khác Nest ở dải lớn ⇒ cần mã ID mới.
+   - Khuyến nghị lúc soạn: (a).
+   - **Chủ dự án chốt 2026-10-12: (a).** Cụ thể:
+     - ID-034 mở rộng sang anonymize;
+     - T_a = 2272, cố định, là ngưỡng lạnh nhỏ nhất của corpus, đo lại ở Task 2(c);
+     - kiểm trước UPDATE.
+
+     Cùng tiền lệ T của ID-034 ở lát 2b, nơi T cũng là ngưỡng lạnh nhỏ nhất (§12.8 mục 1, §19 mục 1). Corpus khoá:
+     - T_a − 1 ⇒ 201 ở mọi hình;
+     - ≥ 5000 (mọi hình trừ `proto`) và ≥ 12 000 (`proto`) ⇒ 500;
+     - dải giữa ghi `khongTatDinh`.
+
+     **Dải lệch so với Nest lạnh** (Nest 201, Go 500), theo số đo của M7:
+     - mảng: không lệch;
+     - object: 2272–2506;
+     - xen: 2272–2640 (2641 chưa đo);
+     - `type`: đúng 2272;
+     - `raw`: theo định nghĩa độ sâu của M7, `values` thay chỗ object `kc`, nên ngưỡng là 2272 và không lệch (review-2 §5 ghi "đúng 2272" theo định nghĩa cũ);
+     - `proto`: 2272–2790;
+     - `giu`: đúng 2272;
+     - `enum`, `json`: không lệch.
+
+     Ở trạng thái nóng (150 request trước), Nest 201 xa hơn: mảng < 3000; object < 5000; xen < 4000; `type`, `raw`, `giu`, `enum`, `json` < 3500; `proto` tới 8000 (500 ở 12 000).
+
+     **Hình chưa đo** (bọc Raw dưới object giữ nguyên, chỉ `Z` duyệt, object dưới Raw) chỉ có thể lệch theo chiều Nest 201, Go 500, trong khoảng từ 2272 tới ngưỡng thật; không có chiều ngược (M7, review-3 §3). Các hình review-2 N3 (key ngoài `values`, key thừa của object tagged, key trùng bị ghi đè, cây `values` làm prototype) **không còn lệch** vì định nghĩa độ sâu M7 không đếm chúng: x05–x07, x09 ra 201 ở cả hai bên.
+
+     Định nghĩa độ sâu M7 sửa ở đợt sửa cuối lát 2c (lá nguyên thuỷ mà `K` thăm chiếm một tầng; T_a giữ 2272; dải lệch theo số đo mới): xem §20 mục 17.
+
+3. **`role` không phải chuỗi trong JWT ký đúng** (số, bool, mảng, object; chỉ dựng được khi có secret).
+   - Nest: `perms:${role}` ⇒ số/bool/object ⇒ 500 ở Policies (sau `ZADD`); `["ADMIN"]` ⇒ key `perms:ADMIN` ⇒ qua Policies khi cache ấm (anonymize chạy thật), 500 khi lạnh (d11–d13, z29, z30). NB-050 thêm ý: `role: ["ADMIN"]` được **quyền ADMIN** khi `perms:ADMIN` đang ấm (d12), cùng loại leo thang với `role` khuyết.
+   - Go hôm nay (SP0, mọi route Protected): golang-jwt không giải được `claims.Role string` ⇒ 401 `Token không hợp lệ` ở Verifier lượt một, trước `ZADD` (Node offline mục 7). A21 viết "`role` khuyết hay lạ ⇒ 500 ở bước Policies", nên chữ A21 và hành vi Verifier lệch nhau ở ca này.
+   - (a) Giữ 401 ở Verifier, ghi vào cột Go của ID-028. (b) Verifier nhận `role` mọi kiểu để `Perm` trả 500 (ID-025).
+   - Khuyến nghị lúc soạn: (a).
+   - **Chủ dự án chốt 2026-10-12: (a).**
+     - Giữ 401 ở Verifier.
+     - Ghi vào cột Go của ID-028: "access: `role` không phải chuỗi ⇒ 401 `Token không hợp lệ`, mọi route Protected".
+     - Chữ "lạ" trong A21 hiểu là **chuỗi nằm ngoài enum** (ID-025).
+     - Golden `role-so` (`roleJSON: 5`) và test `TestAuthAnonymize_RouterThat_RoleKhongPhaiChuoi_401` khoá chốt này.
+
+4. **Email ẩn danh trùng ⇒ 500 vĩnh viễn** (c02).
+   - Email ẩn danh tất định theo email gốc (`deleted-<sha256(email)[:16]>@anonymized.local`). User A anonymize xong, email gốc được giải phóng, user B đăng ký lại cùng email, anonymize B ⇒ UPDATE 23505 ⇒ 500, không ghi gì, lặp lại mãi.
+   - (a) Cấp NB mới (ngoài dải giữ chỗ §9.1; luật dừng 3). (b) Gộp vào chữ NB-054.
+   - Khuyến nghị lúc soạn: (a).
+   - **Chủ dự án chốt 2026-10-12: (a), cấp NB-057; Go port nguyên** (23505 ⇒ ROLLBACK ⇒ 500). Đề xuất sửa sau cutover: thêm hậu tố ngẫu nhiên hay id vào email ẩn danh. Golden `trung-email` và authdiff `trung-email` khoá.
+
+5. **Nhánh giải tagged của `Z()` qua `values` của `__prismaRawParameters__`** (review-2 N2, §4). Bằng chứng cho thấy port 1:1 không làm được:
+   - `Decimal` giả (`toStringTag`) làm decimal.js lặp vô hạn **sau UPDATE**: Nest treo event loop, user đã scrub (Node offline mục 10);
+   - `DateTime` theo `new Date` phụ thuộc `TZ` của tiến trình, nên corpus tái tạo khác giữa máy dev và CI;
+   - `BigInt`, `Bytes`, `Json` nhận `value` không phải chuỗi theo luật ép kiểu riêng.
+
+   Các phương án (review-2 §4.3; số ca lệch status trên 105 ca `reason` của corpus lượt 1):
+
+   | Phương án | Ca lệch | Ghi chú |
+   |---|---|---|
+   | (a) port trọn | 0 | không làm được 1:1 ngoài corpus (treo, `TZ`); cỡ 1,5–2 k dòng Go |
+   | (b) port hai lượt, trừ giải `DateTime`/`Decimal` (500 trước UPDATE) | 2 (y10, y12) | — |
+   | (b′) (b), cộng chặn `BigInt`/`Bytes`/`Json` có `value` không phải chuỗi | vẫn 2 | — |
+   | (c) 500 với mọi key đặc biệt | 56 | — |
+   | (d) bỏ hẳn nhánh `kc` | 17 | — |
+
+   - Khuyến nghị lúc soạn: (b′).
+   - **Chủ dự án chốt 2026-10-12: (b′).** Port hai lượt `Ro`/`Z` của Prisma, **trừ** phần giải tagged:
+     - khi `Z` giải tagged (`yp`) `DateTime`/`Decimal` ở bất kỳ dạng `value` nào, hay `BigInt`/`Bytes`/`Json` có `value` không phải chuỗi ⇒ Go 500 **trước UPDATE** (không scrub), kiểm ngay sau SELECT, cùng chỗ với kiểm độ sâu. Tag mà `Z` không đi tới (trong cây Raw, dưới object giữ nguyên, trong `value` của `Enum`/`Raw`) không thuộc ID-036 (M7);
+     - cấp **ID-036** cho lệch này. Hôm nay lệch 2/105 ca so với Nest (y10: `DateTime` hỏng, Nest ghi `null`, 201; y12: `Decimal` `"1.50"`, Nest ghi `"1.5"`, 201), cộng x08, x10 của lượt 2;
+     - cấp **NB-058** cho lỗi Nest treo (`Decimal` giả làm decimal.js lặp vô hạn sau UPDATE, chặn event loop). Go không port;
+     - `BigInt`, `Bytes`, `Json` có `value` là chuỗi, `Enum`, `Raw`, `FieldRef` vẫn port như M7;
+     - ca treo **không bao giờ** được gửi tới Nest sống, kể cả `:8100`. Corpus offline chạy nó trong tiến trình con riêng có hạn giờ cứng (M7, §13.4.1, mẫu `k2c-treo.mjs`).
+
+**Các điểm addendum tự quyết** (chi tiết hoá hay sửa Go cho khớp Nest, không chạm QĐ/A; chủ dự án có thể bác):
+- **Port nguyên hai lượt tuần tự của Prisma cho `reason`** (M7), trừ phần giải tagged đã chốt ở điểm 5. Gồm:
+  - Raw khi `$type` truthy (review-1 C1), kể cả bọc Raw in nguyên dưới object giữ nguyên (review-2 N1);
+  - `__prismaRawParameters__` thay bằng `values`;
+  - `toStringTag` Decimal ném;
+  - kiểm `constructor` của `Z()`.
+
+  Đây là hành vi Nest, không cần mã.
+- **Định nghĩa độ sâu** chỉ đếm phần cây Prisma thật sự duyệt hoặc tuần tự (review-2 N3). Đây là chi tiết hoá của ID-034 mở rộng (điểm 2), không thêm lệch.
+- **Cách đọc A43.** A43 ("app Nest offline dùng Redis thật DB 15") ràng buộc app của golden offline và authdiff, nơi vết lệnh và dump Redis được so. Corpus `reason` (Task 2(b), 2(c)) chạy app offline với Redis giả trong bộ nhớ, vì nó chỉ so `new_value`, status và trạng thái DB, không so vết hay dump Redis. Redis giả cũng giữ probe ngoài instance Redis dùng chung (sự cố 2026-10-07). Oracle vết `CoQuyen` (Task 2(d)) so vết nên chạy trên DB 15 thật.
+- Không mở rộng ID-023 cho "thân vắng": `jsbody` phân biệt được (2a), và qua proxy POST không thân tới cả hai backend thành `Content-Length: 0` (Node offline mục 6). §14 dòng đầu đóng.
+- Kiểm `reason` (`jsonLyDo` ném, độ sâu, ID-036) sau SELECT, trước UPDATE; `String(reason)` ném ⇒ 500 sau khi xong (port nguyên, NB-054 mở rộng chữ).
+- Log của Go không ghi nội dung `reason` (`auth.an_danh` chỉ có `userId`, `correlationId`, số phiên). Log không phải hợp đồng (tiền lệ §12.1 M6); NB-054 đã ghi lỗi "reason vào log" của Nest. Thay chữ §8.4 bước 6 "Log … như Nest".
+- Không `FOR UPDATE`; không hẹn giờ tổng của tx; `Acquire` ≤ `pg.HanLayKetNoi`; `AnDanhUser :execrows`, 0 dòng ⇒ 500.
+- Không thêm mã X (§13.4.5); thêm chốt `kiemPathKhongAnonymize` cho harness X.
+- Định dạng golden: seed nạn nhân, `nanNhan` + xoá audit đầu mục, `roleJSON`, `khongContentType`, bước `auditLoi`, `suaUser.role`, `DocUserTheoID`, replay gửi `Content-Length: 0`.
+- Golden sống 403 Policies làm Nest dựng lại `perms:USER` trên Redis dev qua API (đã chấp nhận ở §13 cũ và §10.7).
+
+### 13.8 Sửa mô tả theo bằng chứng
+
+Không đổi QĐ hay A; áp vào mục gốc khi ghép addendum, danh sách giữ làm vết.
+1. **§8.4 dòng "Thân":** "Thân `Undefined` (không gửi, hay loại không parse kể cả urlencoded) ⇒ `TypeError` ⇒ 500 trước khi ghi gì" sai một nửa. Nest parse urlencoded bằng qs ⇒ 201 và ghi thật (a04 `reason=abc` ⇒ `new_value.reason = "abc"`; a05 urlencoded rỗng ⇒ 201); 500 ở urlencoded là của Go (ID-023). `Undefined` chỉ khi không thân thật (không `Content-Length`, không `Transfer-Encoding`), `Content-Type` khác JSON/urlencoded, hay không `Content-Type` (a01, a06, a07). 500 này đến **sau mọi guard** (đã `ZADD`, đã dựng lại `perms:ADMIN` nếu lạnh), trước SQL.
+2. **§8.4 dòng "500":** thêm các ca sau:
+   - `reason` có `\u0000` hay surrogate lẻ ⇒ INSERT audit lỗi (22P05, 22P02) sau UPDATE (a18, a19, g14);
+   - `reason` làm bộ tuần tự Prisma ném ⇒ 500 sau UPDATE (M7: h02, y01, y05, y09, y13, y15, z07, z15);
+   - `reason` lồng sâu ⇒ `RangeError` sau UPDATE (a25–a27, z03, z28);
+   - UPDATE trùng email ẩn danh ⇒ 23505, không ghi (c02);
+   - `String(reason)` ném ở dòng log `user-anonymization.service.ts:76` ⇒ 500 **sau** khi đã scrub, audit, huỷ phiên (i01, i03–i05, z14).
+3. **§8.4 bước 3 và câu cuối** ("`new_value` = giá trị JSON nguyên dạng", "`reason` giữ bằng `json.RawMessage`"; cả KS2 M3 §6.1): sai. Nest ghi `K(Z(Ro(…)))` của Prisma (M7). Một số hệ quả:
+   - số theo double, `1e400` ⇒ `null`, `-0` ⇒ `0`;
+   - key trùng lấy cuối; UTF-8 hỏng ⇒ U+FFFD;
+   - key `__proto__` bị bỏ **ở object thường**, nhưng giữ nguyên trong cây có `$type` truthy (Raw, review-1 C1);
+   - `__prismaRawParameters__: true` thay bằng `values`;
+   - object có `$type` chuỗi được giải tagged; bọc Raw dưới object giữ nguyên in nguyên (review-2 N1).
+
+   Go tuần tự hoá từ `jsbody.Value` theo M7, trừ giải `DateTime`/`Decimal` (ID-036) (vắng ⇒ bỏ key, `null` ⇒ `null`), không dùng byte thô của thân.
+4. **§8.4 bước 1:** thêm "không `FOR UPDATE`" (port: hai anonymize đồng thời ⇒ hai audit).
+5. **§8.4 bước 5:** thêm: lệnh Redis lỗi ⇒ khối dừng (ZRANGE lỗi ⇒ không `DEL` zset) và vẫn 201 (e03); zset vắng ⇒ vẫn `DEL` (e01); sid mồ côi ⇒ vẫn `DEL` + `SETEX` (e04); lệnh là `SETEX`, không `SET … EX`.
+6. **§8.4 bước 6:** dòng log nằm sau khối Redis và có thể ném (mục 2); Go không ghi nội dung `reason` (§13.7, phần tự quyết).
+7. **§8.4 dòng "Guard":** key `rate_limit:<adminId>:<path>` dùng path **thô** (`req.path`): `%7B…%7D`, `%62` giữ nguyên (f03, b14), như `EscapedPath`. Mỗi path một bucket.
+8. **§8.2:**
+   - Câu "HEAD bị từ chối ⇒ 403 thân rỗng" không áp cho anonymize. `HEAD`/`GET` path anonymize ⇒ 404, không qua guard (d15, d22, z31). Câu này dành cho route GET có Policies (SP3).
+   - "`guard.Perm(p)` là một `Step`" ⇒ `guard.Perm(ps…)` kiểu `guard.Buoc`, nhận nhiều permission.
+   - Tiêu đề "PoliciesGuard (`platform/authz`, 2c)" ⇒ "PoliciesGuard (`platform/authz` + `platform/guard` + `iam/rbac`, 2c)".
+9. **§8.2 "Mỗi 403 đều dựng lại cache (2 câu SQL với USER, 4 với SELLER)":** đúng (d01, d03); thêm ADMIN lạnh 6 câu (d04). Go một câu JOIN mỗi role; số câu SQL không phải hợp đồng.
+10. **§8.3 bảng:**
+    - Dòng "claim vắng": thêm "anonymize chạy thật: 201, scrub, `perms:undefined` 62 key; câu `role_permissions` không có điều kiện `role`" (d06).
+    - Dòng `null`/`""`/lạ: Nest gửi một `SISMEMBER perms:<chuỗi>` rồi mới 500 (d07–d10, d14); Go không gửi (ID-025) ⇒ golden ghi lệch vết.
+    - Thêm dòng "role không phải chuỗi" theo §13.7 điểm 3 (số d11, bool z29, object z30 ⇒ 500; `["ADMIN"]` d12/d13).
+11. **§8.3/ID-025 "không chạm Redis/DB":** hiểu là ở bước Policies; `ZADD` của RateLimit và `GET` của hai lượt JWT đã chạy trước.
+12. **§4.3:** khối "ANONYMIZE (2c): xem §8.4" thay bằng khối vết §13.2.
+13. **§4.4:** thêm SQL Prisma của anonymize (KS2 M3 §5.2; Node offline với PG thật: SELECT `LIMIT $2 OFFSET $3` = `["<id>","1","0"]`, UPDATE 8 cột + `WHERE id`, INSERT 6 cột) và sqlc Go (M6).
+14. **§4.5:**
+    - dòng `user.anonymized`: `new_value` theo M7; tìm dòng audit theo `(action, entity_id)` vì `correlation_id` NULL;
+    - "Test và authdiff tìm dòng audit theo `correlation_id`, chờ tối đa 2 s" không áp cho anonymize: audit ghi đồng bộ trong transaction (§13.2).
+15. **§10.3 mục "Audit"/"DB":** anonymize tìm audit theo `(action, entity_id)`; dump `iam.users` của anonymize theo id, có `phone`, `avatar`.
+16. **§10.7:** `sp2-anon-NNN` chưa có trong `auth-seed.sql` (2c thêm, §13.4.3); `docUser`/`authdiff.DocUser` chưa có `phone`, `avatar`.
+17. **§14 dòng đầu** (`Content-Length: 0`): đã đo ở 2a (`TestDoc_ContentLength0VaKhongThan_ServerThat`, `internal/platform/jsbody/jsbody_test.go:339-358`): Go phân biệt được, không cần mở rộng ID-023. Thêm: qua proxy `:8000` POST không thân thành `Content-Length: 0` ở cả hai backend (Node offline mục 6); replay golden Go phải gửi `Content-Length: 0` (§13.4). Đổi lát xử lý thành "đóng (2a đo; 2c dùng)".
+18. **§14:**
+    - dòng "Bảng route→guard là ảnh chụp dist 2026-10-03": thêm "Nest `:8100` khởi động lại 2026-10-11 16:59:53, vẫn `dist` 2026-10-03 11:25; plan kiểm lại";
+    - thêm dòng **độ sâu `reason`** (lát 2c; ngưỡng phụ thuộc hình và JIT, §13.7 điểm 2);
+    - thêm dòng **nhánh tuần tự đặc biệt của Prisma** (lát 2c; port theo corpus M7, trừ giải `DateTime`/`Decimal` ⇒ ID-036; ca treo NB-058 chỉ chạy offline trong tiến trình con có hạn giờ; sinh lại corpus khi Nest nâng Prisma).
+19. **§13 cũ / §16 "sửa ADR-001 phần guard cục bộ":** đã làm ở 2a (`docs/adr/001-thu-tu-middleware-chain.md:272-286`); 2c chỉ thêm tên test của `Perm`.
+20. **§9.1:**
+    - NB-052: thêm "đạt được qua HTTP, không cần lỗi hạ tầng: `reason` có NUL, surrogate lẻ, lồng sâu, hay làm bộ tuần tự Prisma ném (`__proto__: null` **ngoài** cây `$type` truthy, `$type: ""`, `toStringTag` Decimal…)" (a18, a19, a25, h02, y01, z15). Trong cây `$type` truthy, `__proto__: null` không lỗi (z02, z06).
+    - NB-054: chữ "Thiếu thân ⇒ 500" sửa thành "thân `Undefined` (không CL/TE, hay `Content-Type` khác JSON/urlencoded) ⇒ 500", vì client thật gửi `Content-Length: 0` ⇒ 201. Thêm "`reason` có key `toString` ⇒ 500 sau khi đã scrub, audit, huỷ phiên (dòng log `:76`)" (i01, z14).
+    - NB-050: thêm "anonymize thực thi với token thiếu `role`" (d06) và "`role: ["ADMIN"]` được quyền ADMIN khi `perms:ADMIN` ấm" (d12).
+    - Thêm **NB-057** và **NB-058** vào bảng §9.1 sau NB-056, đúng thứ tự mã (mục 25, 26). Câu "Mã NB-031…NB-056 do spec SP2 §9.1 giữ chỗ" nằm ở `docs/nest-bugs.md:15`, không ở spec: đổi thành "…NB-058" lúc ghi sổ (Task 12), không phải lúc ghép spec.
+21. **§9.2 ID-024 cột Go:** ghi các ca đạt được qua HTTP mà Go ROLLBACK còn Nest scrub nửa vời: NUL, surrogate lẻ, bộ tuần tự Prisma ném, độ sâu; cộng INSERT/COMMIT lỗi hạ tầng.
+22. **§3.1:**
+    - dòng `platform/authz` ("PoliciesGuard: … `Checker`, bước `Perm`"): bước `Perm` nằm ở `platform/guard`; `platform/authz` có `Permission`, `TatCa`, `RoleHopLe`, `Checker`, thông điệp;
+    - dòng `cmd/api/wire_iam.go` ("`mountIAM(r, d, g)`: dựng `rbac`, `audit`, `auth`"): từ 2c, `rbac.Module` dựng trong `buildMux` và truyền vào `mountIAM(r, d, g, q)` (M4).
+23. **§10.1:** thêm dòng `p-permissions.mjs` (snapshot permission, 2c), `p-anonymize-ly-do.mjs` (corpus `reason`, độ sâu; 2c), `p-auth-offline.mjs --vet-policies` (oracle `CoQuyen`, 2c); dòng `p-route-guard.cjs` đã có.
+24. **§5.1, §8.4 header:** 401/403/404/500 của anonymize có `X-Correlation-ID`, không `X-RateLimit-*`; 403 USER dài 84 byte (d01); `ETag` ở mọi response Nest (ID-001).
+25. **§9.1, dòng mới NB-057** (chủ dự án chốt 2026-10-12, §13.7 điểm 4):
+
+    | Mã | Phạm vi (lát) | Hành vi Nest | Go | Bằng chứng | Đề xuất sửa (sau cutover) |
+    |---|---|---|---|---|---|
+    | NB-057 | anonymize (2c) | Email ẩn danh tất định theo email gốc (`deleted-<sha256(email)[:16]>@anonymized.local`). User A anonymize xong, user B đăng ký lại cùng email gốc, anonymize B ⇒ UPDATE 23505 (`users_email_key`) ⇒ 500, không ghi gì, lặp lại mãi | port nguyên (ROLLBACK, 500) | Node offline c02; `db/schema.sql:2116` | thêm hậu tố ngẫu nhiên hay id vào email ẩn danh |
+
+26. **§9.1, dòng mới NB-058** (chủ dự án chốt 2026-10-12, §13.7 điểm 5):
+
+    | Mã | Phạm vi (lát) | Hành vi Nest | Go | Bằng chứng | Đề xuất sửa (sau cutover) |
+    |---|---|---|---|---|---|
+    | NB-058 | anonymize (2c) | `reason` có `{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":{"toStringTag":"[object Decimal]","s":…,"e":…,"d":[1,0]}}}` (hay `d:[null]`, `d:[false]`) ⇒ `Z()` của Prisma gọi `new Decimal(value)`, decimal.js chép `s`/`e`/`d` rồi `toJSON` lặp vô hạn **sau UPDATE**. Request không trả, event loop bị chặn với mọi request khác, user đã scrub, không audit, phiên còn. Chỉ ADMIN gửi được (hay token ký đúng thiếu `role`, hay `role: ["ADMIN"]` khi `perms:ADMIN` ấm: NB-050) | **không port** ⇒ ID-036 (500 trước UPDATE); chủ dự án chốt 2026-10-12 (§13.7 điểm 5) | Node offline mục 10 (`k2c-treo.out`); review-2 §4.1 (`@prisma/client-runtime-utils` `index.js:2151`, `:1248`) | không nhận `__prismaRawParameters__` hay `$type` từ dữ liệu người dùng; validate `reason` là chuỗi |
+
+    Đề xuất của addendum, **không** thuộc quyết định 5 và chưa được chủ dự án chốt: thứ tự ưu tiên sửa sau cutover đặt NB-058 ngay sau NB-047, vì một request làm sập Nest (review-3 m9). Ghi vào sổ chỉ khi chủ dự án đồng ý.
+27. **§9.2, dòng mới ID-036** (chủ dự án chốt 2026-10-12, §13.7 điểm 5), sau ID-035. Câu "`ID-023`…`ID-035` là mã spec SP2 §9.2" nằm ở `docs/intentional-diffs.md:9`, không ở spec: đổi thành "…`ID-036`" lúc ghi sổ (Task 12):
+
+    | Mã | Phạm vi (lát) | NestJS | Go | Lý do | Xem lại khi |
+    |---|---|---|---|---|---|
+    | ID-036 | anonymize (2c): `reason` mà lượt `Z()` của Prisma giải tagged `DateTime`/`Decimal`, hay `BigInt`/`Bytes`/`Json` có `value` không phải chuỗi | `new Date(value)` (phụ thuộc `TZ` của tiến trình), `new Decimal(value)` (có dạng treo, NB-058), ép kiểu `Buffer.from`/`BigInt`/`String`; ghi `new_value` rồi 201, hay ném sau UPDATE, hay treo | 500 `Internal server error` trước UPDATE, ROLLBACK, không scrub, không Redis. Lệch status trong corpus: y10, y12, x08, x10 (Nest 201) | port 1:1 không làm được (treo, `TZ`); tiền lệ ID-034 (Nest không tất định ⇒ Go 500 tất định trước khi ghi); chỉ ADMIN cố tình gửi mới tới được (hay token ký đúng thiếu `role`, hay `role: ["ADMIN"]` khi cache ấm: NB-050); chủ dự án chốt 2026-10-12 (§13.7 điểm 5) | có client hợp lệ cần các tag này |
+
+28. **§9.2, mở rộng dòng có sẵn** (chủ dự án chốt 2026-10-12):
+    - ID-028, cột Go: thêm "access: `role` không phải chuỗi (số, bool, mảng, object) ⇒ 401 `Token không hợp lệ` ở Verifier, mọi route Protected; A21 'lạ' = chuỗi ngoài enum" (§13.7 điểm 3);
+    - ID-034, phạm vi: thêm "anonymize (2c): độ sâu `reason` theo định nghĩa M7, T_a = 2272 cố định, 500 trước UPDATE"; cột Nest thêm "RangeError của bộ tuần tự Prisma sau UPDATE, ngưỡng theo hình và JIT" (§13.7 điểm 2).
 
 ## 14. Chưa xác minh, rủi ro, và lát xử lý
 
 | Điều chưa biết / rủi ro | Lát | Cách xử lý |
 |---|---|---|
-| `net/http` có phân biệt "không có thân" với `Content-Length: 0` không (Nest: `Undefined` và `{}`; chỉ lộ ở anonymize: 500 và 201) | 2a (đo), 2c (dùng) | plan 2a đo; không phân biệt được thì đăng ký thêm vào ID-023 trước 2c |
+| `net/http` có phân biệt "không có thân" với `Content-Length: 0` không (Nest: `Undefined` và `{}`; chỉ lộ ở anonymize: 500 và 201) | đóng (2a đo; 2c dùng) | **đã đo ở 2a** (`TestDoc_ContentLength0VaKhongThan_ServerThat`, `internal/platform/jsbody/jsbody_test.go:339-358`): Go phân biệt được, không cần mở rộng ID-023. Qua proxy `:8000`, POST không thân thành `Content-Length: 0` ở cả hai backend (Node offline mục 6 của §13); replay golden Go phải gửi `Content-Length: 0` (§13.4) |
 | JSON lồng rất sâu tới login/register: `stripProtoKeys` và class-transformer của Nest đệ quy ⇒ `RangeError` ⇒ 500, ngưỡng phụ thuộc hình dạng và trạng thái JIT | 2b | **đã chốt:** ID-034, §12.8 mục 1 (Go 500 từ độ sâu T cố định, T đo ở Task 2 của §12.7; corpus khoá T − 1 và ≥ 4000, dải giữa `khongTatDinh`) |
 | `name` chứa surrogate lẻ khi register thành công (KS2 R15) | 2b | **đã xác minh ở tầng pg** (Node offline mục 7 của §12): byte gửi đi là `EF BF BD` (U+FFFD); Go ghi `ChuoiUTF8()`; golden offline `auth-off-register-ten-surrogate` khoá đầu-cuối (§12.5.3) |
 | Prisma 7.8 ở production (`maxWait` 2 s nhỏ hơn `connectionTimeoutMillis` 10 s): tx bị bỏ vì `maxWait` vẫn nằm trong hàng chờ của pool; khi có kết nối thì chạy `BEGIN` rồi trả kết nối về pool mà không `ROLLBACK` (`@prisma/client` 7.8.0 `runtime/client.js`: `o.then(s => s.rollback())`; `@prisma/adapter-pg` `PgTransaction.rollback()` chỉ `release()`). Node offline mục 9 của §12: sau ca pool cạn, pool còn `idle in transaction=1`. Câu lệnh sau dùng kết nối đó chạy trong transaction đang mở (không tự commit). Dev (`maxWait` = `connectionTimeoutMillis` = 10 s) không rò: pool hết hạn chờ cùng lúc | 2b | Go không mô phỏng: `Acquire` quá hạn thì không `BEGIN`. Hệ quả ở Nest chưa đo. Chủ dự án chốt 2026-10-06: ghi sổ NB-056, Go không port ⇒ ID-035 |
@@ -1758,7 +2689,9 @@ Addendum chi tiết viết trước plan 2c, theo §0.
 | `X-Correlation-ID` gửi hai dòng: Node nối `", "`, Go (SP0) lấy dòng đầu; ảnh hưởng `audit_logs.correlation_id` | 2a | đo trong corpus header; lệch thì đăng ký mở rộng một ID có sẵn hay ID mới (luật dừng 3) |
 | Redis sập ở route auth: độ trễ Nest (ioredis thử lại) khác Go | 2a | mở rộng ID-008, không probe sống |
 | bcrypt ở Go không bị giới hạn bởi threadpool 4 luồng như Node: dưới tải, nhiều phép so chạy song song hơn | 2b | không đổi hợp đồng; theo dõi CPU khi load test |
-| Bảng route→guard là ảnh chụp `dist` 2026-10-03 | 2c | bước sinh JSON chạy lại mỗi khi Nest đổi guard hay permission |
+| Bảng route→guard là ảnh chụp `dist` 2026-10-03; Nest `:8100` khởi động lại 2026-10-11 16:59:53, vẫn `dist` 2026-10-03 11:25 | 2c | plan kiểm lại giờ khởi động và `dist`; bước sinh JSON chạy lại mỗi khi Nest đổi guard hay permission |
+| Độ sâu `reason` của anonymize: Nest `RangeError` sau UPDATE, ngưỡng phụ thuộc hình và trạng thái JIT | 2c | **đã chốt:** ID-034 mở rộng, §13.7 điểm 2 (T_a = 2272 cố định, kiểm trước UPDATE; corpus khoá T_a − 1 và ≥ 5000, ≥ 12 000 với hình `proto`; dải giữa `khongTatDinh`) |
+| Nhánh tuần tự đặc biệt của Prisma cho `reason` (`$type`, `__prismaRawParameters__`, `toStringTag`, `constructor`, `__proto__`) | 2c | port theo corpus M7 (§13.1), trừ giải `DateTime`/`Decimal` (và `BigInt`/`Bytes`/`Json` có `value` không phải chuỗi) ⇒ ID-036; ca treo NB-058 chỉ chạy offline trong tiến trình con có hạn giờ; sinh lại corpus khi Nest nâng Prisma |
 | Cookie sai thuộc tính dính 7 ngày sau rollback (KS2 R5) | 2a | golden khoá thuộc tính đúng y trước PR cắt |
 | Redis DB 15 dùng chung giữa các lượt chạy song song của nhiều tác tử | 2a | khoá tiến trình (file lock) quanh mỗi lượt golden/authdiff; một lượt một lúc |
 | CORS/OPTIONS cho path auth khi tắt Nest (ID-004) | trước tắt Nest | ngoài SP2 |
@@ -1781,7 +2714,7 @@ Addendum chi tiết viết trước plan 2c, theo §0.
 - **Spec gốc §4.3 và §5.4:** dòng `cookieParser()` → `httpx.DocCookie`; dòng `ValidationPipe` → `platform/jsbody` + `platform/jsquery` (không `DecodeStrict` cho thân auth, KS2 M4 §6.1).
 - **Spec gốc §6.6:** bước (2) "≥ 200 request shadow" chỉ cho GET; route POST dùng cổng QĐ7.
 - **ADR-004:** §3.4 của spec này.
-- **ADR-001, mục Hệ quả:** guard cục bộ (`@UseGuards`) chạy **sau** cả 5 guard toàn cục, nên `JwtAuthGuard` chạy hai lượt ở logout và anonymize (AZ-C1); lỗi CSRF luôn thắng lỗi quyền.
+- **ADR-001, mục Hệ quả:** guard cục bộ (`@UseGuards`) chạy **sau** cả 5 guard toàn cục, nên `JwtAuthGuard` chạy hai lượt ở logout và anonymize (AZ-C1); lỗi CSRF luôn thắng lỗi quyền. **Đã làm ở 2a** (`docs/adr/001-thu-tu-middleware-chain.md:272-286`); 2c chỉ thêm tên test của `Perm` (§13.1 M8).
 
 ## 17. Điểm chủ dự án nên xem kỹ
 
@@ -1823,3 +2756,53 @@ Plan: `docs/superpowers/plans/2026-10-06-sp2b-login-register.md` (13 task, soạ
 8. **§12.5.3 golden offline:** app offline nghe `::ffff:127.0.0.1` để `req.ip` không XFF ra như Nest dev (ID-005); replay đặt `DatMatKhauSeed` trước `dbTruoc`; thân 4000/50000 tầng gửi gzip.
 9. **Review Focus dòng 4** thêm Task 8 vào nhóm chủ (hợp đồng §4 ghi Task 5, 1, 7, 10).
 10. **Sự cố 2026-10-07 và luật an toàn hạ tầng.** Lượt sửa của Task 10 chạy một ca đỏ "lệnh cấm" của bước `redisLenh` khi chưa có chốt: `SWAPDB 15 0` tới Redis dev dùng chung (DB 15 của test nằm chung instance với dev DB 0/1 của Nest và một dự án Laravel) và xoá dữ liệu DB 0; chủ dự án khôi phục trực tuyến từ bản RDB trước sự cố (`RESTORE` key không TTL đang vắng). Từ đó: (a) bước dựng tuỳ ý trên Redis (golden offline, authdiff) chỉ nhận allowlist 8 lệnh `authdiff.LenhRedisDuoc` — một nguồn, ba nơi khoá bằng nhau (§12.5.3); (b) lệnh xuyên DB hay toàn server (`SWAPDB`, `MOVE`, `FLUSHALL`, `SELECT` khác 15, `CONFIG SET`, `DEBUG`, `EVAL` lạ…) cấm với Redis thật, kể cả dạng tưởng vô hại; (c) ca đỏ của chốt an toàn (lệnh cấm, DB sai, tên database sai) chỉ ở hàm thuần hay với Redis/Postgres trỏ địa chỉ chết `127.0.0.1:9` — "thấy đỏ trước" trên hạ tầng thật khi chưa có chốt là cấm; (d) nghi đã chạm dev: dừng, chỉ đọc (`INFO commandstats`, `SCAN`), báo chủ dự án. Luật nằm ở package doc `test/testredis` và đầu phần "Route auth POST" của `docs/cutover-log.md` (áp cho mọi lát).
+
+## 20. Ghi chú sau plan 2c (controller, 2026-10-12)
+
+Plan: `docs/superpowers/plans/2026-10-12-sp2c-rbac-anonymize.md` (12 task, soạn bằng workflow dựng code thật; cây tham chiếu `sp2c-exp-lin` 4163e20 → 84e1df9, GỐC1 = `c8abaf5`, **T_a = 2272** đo lại khớp §13.7 điểm 2). Mọi chỗ plan lệch chữ §13 có bằng chứng trong "Quyết định khi soạn" của task, liệt kê ở "Cách đọc plan" → "Chỗ plan lệch chữ spec §13". Không chỗ nào chạm QĐ1–QĐ7, A1–A52 hay quyết định §13.7. Chữ spec theo plan ở các điểm sau:
+
+1. **§13.1 M1:** snapshot `internal/platform/authz/testdata/permissions-node.json` có khoá đầu `_dau`, rồi `permissions`, `rolePermissions` (ADMIN là chuỗi `"__ALL__"` = cả 62 khoá theo thứ tự), `roleHierarchy`; bố cục nhiều dòng (117 dòng, tất định). Tên 62 hằng kiểm bằng `go/parser` trên `authz.go`. `TestCapBac_KhopSharedTypes`, `TestFixtureRBAC_KhopSharedTypes` làm ở Task 1, file riêng `internal/iam/rbac/sharedtypes_test.go`.
+2. **§13.1 M3:** `httpx` thêm sentinel `httpx.ErrForbidden` (⇒ 403, msg mặc định `Forbidden`); `guard.Perm` trả `loiQuyen` (Is `ErrForbidden`, mang msg đã chụp của Nest). `guard.Perm()` không permission panic ngay khi gọi (`guard: Perm cần ít nhất một permission`); `Set.Quyen` nil panic lúc dựng route. `guard.ThuTuToanCuc` kiểu `[5]string` (khoá thêm bằng `TestThuTuToanCuc_KhopCommentPackage`). Role ngoài enum ⇒ 500 bằng lỗi chữ cố định, không đưa role của token vào log.
+3. **§13.1 M5:** `test/contract/testdata/nest-route-guards.json` dạng `{"_dau","routes"}` (giữ `ownership`, `roles` của KS2); `nest-app-guards.json` dạng `{"_dau","appGuards"}` thay mảng trần. `csrfMienNest` của test cmd/api dựng từ `nest-route-guards.json`. Test hợp đồng route↔guard đòi ít nhất một route có permission (`so.hQuyen ≥ 1`, từ Task 7).
+4. **§13.1 M6:** `store.hanLayAnDanh` tiêm được (0 ⇒ `pg.HanLayKetNoi`) để test pool cạn không chờ 10 s; `txAD` không mutex, không hẹn giờ tổng (Nest không mở interactive transaction); helper test `chenNanNhanThu`, `moTxAD`.
+5. **§13.1 M7:** hàm ghi số JS là `httpx.SoJSNode` (chuyển nguyên `audit.soJS` sang `platform/httpx`, làm ở Task 1); `emailAnDanh` và `TestJsonLyDo_KhongPhaiID036_InTho` ở Task 6. Corpus `internal/iam/auth/testdata/ly-do-node.jsonl` (375 dòng) có một ca hỏng do probe, không do Nest: `s7-chuoi-90kb-ba-byte` có U+FFFD vì tiến trình cha giải từng mảnh stdout của tiến trình con bằng `toString('utf8')`; test của Task 6 nhận bản sạch hay bản hỏng đúng dạng cắt mảnh, chỉ cho id này; `TestProbeAnonymizeLyDo_TaiTaoCorpus` có thể lệch đúng dòng đó. Đã sửa ở đợt sửa cuối (mục 16): probe giải bằng `StringDecoder`, corpus sinh lại, test bỏ ngoại lệ s7.
+6. **§13.4.1 oracle Node:** dòng `ly-do-node.jsonl` thêm `id`, `dongHo`, dùng `thanB64` thay `than`, `status` null khi treo, `newValue` có mặt cả ở `pg22P05`/`pg22P02`/`logNem`; corpus bỏ các ca không phải `reason` (a01, a02, a04–a08, a29, z29–z31), thêm t01–t04; cờ `id036` chỉ tính lời gọi `yp` của lượt `Z` tuần tự tham số. `coquyen-nest.jsonl` chốt năm ca, `vet` chỉ lệnh trên `perms:<role>`, `ttlSau` giây (không tất định). Probe thêm `--do-sau-mot`, `--han-treo`, `--ca`, chốt cổng `PROBE_CONG_APP`; bỏ `NEST_UPSTREAM`/`GO_UPSTREAM`; thêm `TestProbeAnonymizeLyDo_DoSauMot_BienTa`; bảng chín hình chốt đúng bộ dựng của addendum, riêng `raw` dựng theo độ sâu định nghĩa và `xen` nhận độ sâu lẻ.
+7. **§13.7 điểm 2, dải lệch hình `xen`:** file đo (`do-sau-ly-do-node.jsonl`) cho **2272–2641**; chữ §13.7 ghi 2272–2640 vì lúc chốt chưa đo 2641. ID-034 trong sổ ghi theo file đo. Các hình khác giữ như §13.7.
+8. **§13.4.2 golden sống:** lớp chốt 2 chặt hơn — ở lượt có POST anonymize, `GOLDEN_USER_EMAIL` phải là `user_049900`. `authdiff.LaCaTreoNB058` (export, `test/shadow/authdiff`) dời từ Task 9 sang Task 8 để lớp chốt 1 chặn ca treo trước mọi request tới `:8100`; định nghĩa rộng hơn §13.4.3 (`$type` = `Decimal` với `value` object/mảng ở bất kỳ tầng nào; bỏ BOM UTF-8 đầu; đòi đúng một giá trị gốc). R1 đọc tên charset từ chính lỗi của `jsbody.Doc`; R1, R2 làm ở Task 8 trước lượt chụp.
+9. **§13.4.3 golden offline:** golden thêm `nanNhan`, `soAuditAnDanh`, `dbSauAnDanh []authdiff.DongUserAD` (thay "`dbSau` thêm `phone`, `avatar`") để byte golden 2b không đổi; `DongUserAD`/`DocUserTheoID`/`SoDongUserAD` làm ở Task 9 (golden offline dùng trước authdiff). `TokenGia.RoleJSON` kiểu `RoleJSONRaw` (yaml.v3 không nạp scalar vào `json.RawMessage`; byte giống hệt) và chỉ nhận `""`, `null`, số, `true`, `false` (ca mảng/object khoá ở `TestAuthAnonymize_RouterThat_RoleKhongPhaiChuoi_401`). Replay anonymize dùng `rbac` thật (`d.Quyen = nil`); `lechCoChuYAuth` thêm `goVetAnon`, `goKhongGhi`, `goKhongEcho` cho 17 ca lệch có mã. Task 9 là một commit gộp phần A và phần B. Đợt sửa cuối (T9-m4): `roleJSON` số chỉ nhận dạng chuẩn của JS (`JSON.stringify(JSON.parse(x)) === x`: `-3.2e4`, `5.0`, `1e3` bị từ chối) và `null` YAML trần bị từ chối (Go, Python, JS).
+10. **§13.4.4 authdiff:** `Ben` thêm `AuditAnDanh`; 10 biến thể không ghi nhắm `NanNhanDuTru` thay uuid đích; `datLaiDB` Go của `BenGo` xoá trigger `thu_2c_audit_loi` và `platform.audit_logs` như app offline; `SoCapMoiBienThe = 7` (29 biến thể, 203 cặp). Octet XFF của authdiff anonymize là `70 + ThuTu`. "Dump mỗi bước" của §13.4.4: response và Redis dump mỗi bước; dòng `iam.users` của nạn nhân và audit `user.anonymized` đọc một lần sau bước đích của cặp, tương đương (review Task 10, m2).
+11. **§13.4.5 ma trận X:** chốt `kiemPathKhongAnonymize` rộng hơn chữ (`/*$` thay `/?$`, mọi method, path không mở bằng `/` ⇒ lỗi), thêm `TestXuyenBackend_MoiRequestQuaChotAnonymize` (cây cú pháp); `kiemphien` kiểm `blocklist:sid:*`; khối kiểm X8 rảnh là bản Python (không `redis-cli -n`).
+12. **§9.2 ID-001:** trỏ golden `auth-anonymize-*` và `headerVolatile` của authdiff (test router `TestAuthAnonymize_RouterThat_NhanhLoi` không kiểm `ETag`).
+13. **Hằng của lát:** uuid đích không tồn tại duy nhất `5b2c0000-0000-7000-8000-00000000dead`; dải XFF 2c theo hợp đồng soạn plan (golden sống `10.120.5.75–81`, offline `10.121.0.69–97`/`100–129`, probe `10.122.1/2.x`, router test `10.121.240–249.x`, PR cắt `10.128.0/1.x`). Kiểm Nest trước bước cần `:8100` bằng HEAD Nest + giờ build `dist` + `args` tiến trình (không so `lstart` với hằng). Quét bí mật và `INFO commandstats` ở cổng mọi task.
+14. **Ngoài plan (controller):** NB-040 "kênh hai" — chủ dự án chốt 2026-10-12: Go chạy thêm so sánh dummy (cost 12) khi hash không phải bcrypt rồi 401 như cũ, cấp **ID-037** (cố ý khác Nest về thời gian; HTTP và state không đổi; test đếm lời gọi so sánh, không đo thời gian); làm ở PR nhỏ riêng sau PR cắt anonymize. Memory cập nhật sau merge.
+15. **§13.1 M2 (review Task 3, m1):** `TestCoQuyen_LoiRedis_500` là test unit với Redis giả (`internal/iam/rbac/coquyen_test.go`), không phải integration; integration chỉ có ba test so vết với `coquyen-nest.jsonl`. Không có ca lỗi của Redis thật (vd `WRONGTYPE`).
+16. **Đợt sửa cuối — probe và corpus `reason` (T2-I1, T2-m2…m5, T6-m1, T6-m2):** `p-anonymize-ly-do.mjs` giải stdout, stderr của tiến trình con bằng `setEncoding('utf8')` (StringDecoder) thay `toString('utf8')` từng mảnh; dòng giao thức hỏng ⇒ giết con, database thử vẫn DROP (`TestProbeAnonymizeLyDo_DongGiaoThucHong_DropDB`); con không thừa kế `REDIS_*` (`TestProbeAnonymizeLyDo_ConKhongThuaKeRedis`); phân loại `nem` đòi `scrub` true. `ly-do-node.jsonl` sinh lại (Node v24.15.0, offline, hai lượt trùng sha256; 377 dòng): `s7-chuoi-90kb-ba-byte` hết U+FFFD (`newValue` = 30 000 `ế`); thêm hai ca id036 trong mảng (`s4-tagged-trong-mang-datetime`, `s4-khong-chuoi-trong-mang-bigint-so`); mọi dòng khác trùng từng byte. Test Task 6 so s7 từng byte như mọi ca (bản sạch tính độc lập từ `thanB64`); `TestProbeAnonymizeLyDo_TaiTaoCorpus` hết chập chờn.
+17. **Đợt sửa cuối — định nghĩa độ sâu (T6-I1 ruling (b), T2-m1; sửa §13.1 M7, ID-034):** đo trên app offline, tiến trình lạnh, thêm chín hình "-la" (cùng d container như hình gốc, trong cùng thêm lá số `0`). `mang-la` = **2271 = T_a − 1** (Nest 500 ở 2271 container + lá, 11/11; 2270 + lá ⇒ 201, 11/11): `K` thăm lá nên lá chiếm một tầng. Định nghĩa M7 sửa theo đó (mọi giá trị `K` thăm chiếm một tầng, kể cả lá nguyên thuỷ và BigInt; lá Bytes chiếm 128 tầng — lượt sửa Bytes sau re-review F1: replacer đổi Uint8Array sang base64 tốn Δ 96–97 tầng khi lạnh (Prisma 7.8.0 thuần, mảng rỗng qua tới 2314, có lá Bytes chỉ tới 2217), nên tính một tầng để Nest 500 sau UPDATE / Go 201 ở dải ~[2175, 2270] container + Bytes; 128 là cận bảo thủ chủ đích (không đo thêm trên app offline), Go 500 từ 2144 container + Bytes, chỉ sớm hơn Nest; thuộc tính `undefined`/hàm mà `K` bỏ tính ở tầng + 1). **T_a giữ 2272** (`nguongSauLyDo`); quyết định §13.7 điểm 2 không đổi. Ngưỡng theo số container d (Go: tìm nhị phân trên `jsonLyDo`):
+
+    | Hình | Nest lạnh | Go | Lệch (Nest 201, Go 500) |
+    |---|---|---|---|
+    | mảng | 2272 | 2272 | — |
+    | object (lá `1` sẵn ở trong cùng) | 2507 | 2271 | [2271, 2507) |
+    | xen | 2642 | 2272 | [2272, 2642) |
+    | `type` | 2273 | 2272 | 2272 |
+    | `raw` | 2272 | 2272 | — |
+    | `proto` | 2791 | 2272 | [2272, 2791) |
+    | `giu` | 2273 | 2272 | 2272 |
+    | `enum` | 2272 | 2272 | — |
+    | `json` | 2272 | 2272 | — |
+    | `mang-la` | 2271 | 2271 | — |
+    | `object-la` | 2507 | 2271 | [2271, 2507) |
+    | `xen-la` | 2642 | 2271 | [2271, 2642) |
+    | `type-la` | 2272 | 2271 | 2271 |
+    | `raw-la` | 2271 | 2271 | — |
+    | `proto-la` (lá dưới `__proto__` chỉ `Ro` thấy) | 2791 | 2272 | [2272, 2791) |
+    | `giu-la` | 2272 | 2271 | 2271 |
+    | `enum-la` | 2271 | 2271 | — |
+    | `json-la` | 2271 | 2271 | — |
+
+    Chín ngưỡng Nest của hình gốc trùng lần đo trước. Dải lệch đổi so với chữ §13.7 điểm 2: object [2271, 2507) (trước 2272–2506), thêm các hình "-la". Bất biến khoá bằng test: mọi hình ngưỡng Go ≤ ngưỡng lạnh Nest (không có chiều Nest 500, Go 201); `mang`, `mang-la` Go = Nest (`TestJsonLyDo_DoSau_KhopCorpusNode`, mười tám hình; `TestJsonLyDo_LaTinhMotTangTrongK`; `TestProbeAnonymizeLyDo_DoSauMot_BienTa` thêm `mang` T_a ⇒ 500 và `mang-la` ngưỡng − 1 ⇒ 201, ngưỡng ⇒ 500). `do-sau-ly-do-node.jsonl` sinh lại (không tất định). Golden offline và authdiff 2c không đổi ca nào.
+18. **Đợt sửa cuối — `soAuditAnDanh` (T9-I1):** nghĩa là số dòng audit `user.anonymized` của Nest trong golden offline; kiểm `len(rec.Audit) == *SoAuditAnDanh` ở `kiemGoldenAuthOffline` (`test/golden/authoffline.go`, chạy cả `-short`), ở `--chup` (JS) và ở `capture-golden.sh`; các mục `requests.yaml` khai sai được sửa theo golden Nest.
+19. **Đợt sửa cuối — so `new_value` theo giá trị số chính xác (T10-I1, B2-I1; V2, V3):** `jsonBang` (`test/shadow/authdiff`) decode `UseNumber` và so số bằng `big.Rat.SetString` (giá trị thập phân chính xác: `1e+21` bằng `1000000000000000000000`; `0.1` khác `0.1000000000000000055511151231257827`), không float64, không so byte; dùng chung cho V3 (`AuditAnDanh`) và V2 (`cmd/api/golden_auth_test.go`). Lý do: probe lưu `newValue` sau `JSON.parse`/`JSON.stringify` (golden ghi `1e+21`, `5e-324`) còn `new_value::text` của PG ở dạng thập phân thường.
+20. **Đợt sửa cuối — chốt NB-058 mở rộng (B1-I1, T8-1, T9-3, T10-1):** `authdiff.LaCaTreoNB058` (Go) và `laCaTreoNB058` (`p-auth-offline.mjs`) thêm luật, OR với luật cũ: sau giải escape, thân có token chuỗi `"[object Decimal]"` ở bất kỳ đâu và key `$type` mang giá trị `"Decimal"` ở bất kỳ đâu ⇒ treo (bắt ca ghép prototype qua `__proto__`, kể cả hai tầng và object ghép trong mảng). Trước khi gọi chốt (lớp 1 golden sống, loader golden, `--chup`, bộ dựng authdiff): giải `Content-Encoding` gzip/deflate (JS giải cả `br`); `br` phía Go (stdlib không có) ⇒ từ chối như treo; mã lạ khác ⇒ từ chối. Charset `utf-16`, `utf-16le`, `utf-16be`, `utf-32*` ⇒ giải rồi quét; `utf-7` và `Content-Encoding` nhiều giá trị ⇒ từ chối (chặt hơn brief, chưa golden/kịch bản nào dùng); charset khác ⇒ quét byte thô. Chưa phủ (để sau): thân urlencoded dựng thành hình Decimal giả (`qs` lồng key) — chỉ có thể treo app offline, không tới dev (lớp 1 khoá 7 mục sống, uuid đích ⇒ 404).
+21. **Đợt sửa cuối — `jsonLyDo` một lần, ngoài transaction (A-1, T7-m2; áp vào §13.2 bước 4, 6 và §8.4):** `service.AnDanh` gọi `jsonLyDo(reason)` một lần trước `batDauAnDanh` (hàm thuần, không đọc đồng hồ); lỗi chỉ trả sau ba nhánh SELECT (lỗi, 404, `deleted = 1`), nên thứ tự 404 → 201 idempotent → 500 và vết SQL/đồng hồ không đổi; `newValueAnDanh(lyDo, luc2)` nhận byte đã tính, không tuần tự lại. Test: `TestAnDanh_JsonLyDoMotLanTruocTx`; test vết của Task 5, 7, 9, 10 xanh không đổi kỳ vọng.
+22. **Đợt sửa cuối — tầng so sánh và chốt lượt sống (T8-3, B2-M2):** `capture-golden.sh` từ chối (exit 2 trước mọi I/O) lượt có POST sống tới login, register hay anonymize mà `GOLDEN_DIR` khác `test/golden` của repo (lớp chốt 1 kiểm `requests.yaml` của repo); chỉ test của script, với `LENH_KIEM_LOP1` ghi đè và NestJS ngoài cổng sống 8000/8100/8180, mới được dùng `GOLDEN_DIR` khác. Số dòng audit: V2 đòi `count(*)` toàn `platform.audit_logs` của Go bằng số dòng audit của golden, V3 so `count(*)` toàn bảng giữa Nest và Go (bắt dòng audit thừa ngoài bộ lọc `(action, entity_id)`).

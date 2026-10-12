@@ -119,3 +119,23 @@ func TestMauTenDBThu(t *testing.T) {
 		}
 	}
 }
+
+// B2-M1 của review lát 2c: password nạn nhân anonymize — đúng chuỗi
+// "__anonymized__" (Nest và Go ghi khi scrub) có dạng riêng PhienBan
+// "anonymized", nên V2/V3 phân biệt được scrub đúng với scrub ghi chuỗi khác;
+// chuỗi khác không phải bcrypt vẫn "khac" (không lộ nguyên văn); bcrypt như
+// ChuanMatKhau. Chỉ dòng nạn nhân (DongUserAD); DongUser (login/register) giữ
+// ChuanMatKhau.
+func TestChuanMatKhauAD_SentinelAnonymized(t *testing.T) {
+	if got := ChuanMatKhauAD("__anonymized__", "x"); got != (MatKhauChuan{PhienBan: "anonymized"}) {
+		t.Errorf("ChuanMatKhauAD(__anonymized__) = %+v, muốn PhienBan anonymized", got)
+	}
+	for _, h := range []string{"__anonymized__ ", "__ANONYMIZED__", "anonymized", "", "giu-cho"} {
+		if got := ChuanMatKhauAD(h, "x"); got != (MatKhauChuan{PhienBan: "khac"}) {
+			t.Errorf("ChuanMatKhauAD(%q) = %+v, muốn PhienBan khac", h, got)
+		}
+	}
+	if got := ChuanMatKhau("__anonymized__", "x"); got.PhienBan != "khac" {
+		t.Errorf("ChuanMatKhau(__anonymized__) = %+v — DongUser (2a/2b) giữ khac", got)
+	}
+}

@@ -105,6 +105,10 @@ func (g *giaDangKy) userTheoEmail(context.Context, string) (nguoiDungMK, bool, e
 	return nguoiDungMK{}, false, errors.New("giaDangKy: register không dùng userTheoEmail ngoài transaction")
 }
 
+func (g *giaDangKy) batDauAnDanh(context.Context) (txAnDanh, error) {
+	return nil, errors.New("giaDangKy: register không dùng batDauAnDanh")
+}
+
 func (g *giaDangKy) batDauDangKy(_ context.Context, h hanTx) (txDangKy, error) {
 	g.ghiNK(fmt.Sprintf("tx batDau %v/%v", h.cho, h.tong))
 	if err := g.loiTai("batDau"); err != nil {
@@ -404,6 +408,7 @@ func TestNew_CostVaHanTx(t *testing.T) {
 	gs := guard.Set{
 		Verifier: authn.NewVerifier(cfgThu("test"), rdb, nil),
 		Limiter:  ratelimit.New(nil, 100, time.Minute, slog.New(slog.DiscardHandler), nil),
+		Quyen:    &checkerThu{},
 	}
 	for _, ca := range []struct {
 		env    string

@@ -162,13 +162,33 @@
 #     của Nest đổi cả email ⇒ 0 dòng). Không đạt, hay không đọc được ⇒ exit 2,
 #     chưa gửi request nào: thiếu user thì POST register qua DTO sẽ TẠO user,
 #     phiên và audit trên dev;
-#   - lớp chốt 1 trong script (kiem_lop1): lượt có POST sống tới login hay
-#     register chạy LENH_KIEM_LOP1 (mặc định `go test -short -count=1 -run
-#     '^TestYeuCauGoldenSong_' ./internal/iam/auth`, trên requests.yaml của
-#     repo) TRƯỚC mọi request mạng và trước kiem_user_409; đỏ ⇒ exit 2;
+#   - lớp chốt 1 trong script (kiem_lop1): lượt có POST sống tới login,
+#     register hay anonymize chạy LENH_KIEM_LOP1 (mặc định `go test -short
+#     -count=1 -v -run '^TestYeuCauGoldenSong_' ./internal/iam/auth`, trên
+#     requests.yaml của repo) TRƯỚC mọi request mạng và trước kiem_user_409,
+#     kiem_anon_song; đỏ, hay output thiếu dòng "--- PASS: <tên> (" của một test
+#     trong DONG_PASS_LOP1 (R2 của lát 2c: -run không khớp test nào thì go test
+#     vẫn exit 0; áp cả khi LENH_KIEM_LOP1 bị ghi đè) ⇒ exit 2;
 #   - chụp bằng ba lượt CHI_MUC=auth-login-, CHI_MUC=auth-register-,
 #     CHI_MUC=validation- — KHÔNG BAO GIỜ CHI_MUC=auth- (khớp cả golden sống 2a
 #     và golden offline auth-off-*).
+#
+# Golden sống của anonymize (SP2 lát 2c, spec SP2 §13.4.2; hợp đồng 2c §2 Task
+# 8; id auth-anonymize-*): POST /api/v1/auth/:userId/anonymize chỉ chụp ca
+# dừng ở guard (401, 403) — không bao giờ tới handler, không bao giờ anonymize
+# user dev. Ba lớp chốt:
+#   - lớp 1 (kiem_lop1, ở trên): TestYeuCauGoldenSong_Anonymize — mục tới route
+#     đó (route_ghi_auth 'anonymize') chỉ qua khi không có phiên thật, hay phiên
+#     golden mà cặp CSRF chắc chắn trượt hoặc userId thuộc UUID_DICH_ANON hay là
+#     khong-phai-uuid; không mục sống nào (mọi route) mang thân ca treo NB-058;
+#   - lớp 2 (kiem_anon_song): lượt có POST sống tới anonymize đọc DB dev MỘT
+#     lần, CHỈ ĐỌC, sau lớp 1 và TRƯỚC mọi request: tài khoản golden (phải là
+#     EMAIL_GOLDEN_409) đúng một dòng, role USER, chưa anonymize; mỗi uuid của
+#     UUID_DICH_ANON 0 dòng. Không đạt hay không đọc được ⇒ exit 2;
+#   - hậu kiểm (hau_kiem_trang_thai): anonymize chỉ nhận 401, 403; status khác
+#     ⇒ "ĐỔI TRẠNG THÁI TRÊN DEV (có thể)", không ghi, exit 1 — báo chủ dự án.
+#   Mục `auth: golden` của anonymize được phép qua CSRF (khác logout): dừng ở
+#   Policies (403 USER). Chụp bằng MỘT lượt CHI_MUC=auth-anonymize-.
 #
 # CHI_MUC trải nhiều nhóm golden auth ⇒ exit 2 trước mọi request mạng và probe
 # (kiem_chi_muc_mot_nhom): CHI_MUC đúng auth-, auth-off- hay auth-off-prod-;
@@ -243,11 +263,16 @@
 #
 # GOLDEN_DIR (mặc định test/golden): thư mục chứa requests.yaml, responses/ và
 # fixtures/. Chỉ test/integration/capture_golden_test.go đổi biến này, để chạy
-# script thật với một NestJS giả mà không đụng golden của repo.
+# script thật với một NestJS giả mà không đụng golden của repo. Lượt có POST
+# sống tới login, register hay anonymize mà GOLDEN_DIR khác test/golden của
+# repo ⇒ exit 2 trước mọi I/O (kiem_golden_dir_lop1: lớp chốt 1 mặc định kiểm
+# requests.yaml của repo), trừ test của script (LENH_KIEM_LOP1 ghi đè, NestJS
+# không ở cổng sống 8000, 8100, 8180).
 set -euo pipefail
 
 NEST=${NEST_UPSTREAM:-http://localhost:8100}
 GOLDEN_DIR=${GOLDEN_DIR:-test/golden}
+GOC_REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 mkdir -p "$GOLDEN_DIR/responses"
 
 # exec: python THAY tiến trình bash, nên tín hiệu gửi vào PID của script
@@ -255,8 +280,9 @@ mkdir -p "$GOLDEN_DIR/responses"
 # tới thẳng python và khối finally bên dưới vẫn logout. Không có exec thì bash
 # chết còn python mồ côi chạy tiếp tới hết lượt, ghi đè golden (M1); cùng lý do
 # với scripts/rebuild-product-view.sh.
-exec python3 - "$NEST" "$GOLDEN_DIR" <<'PY'
+exec python3 - "$NEST" "$GOLDEN_DIR" "$GOC_REPO" <<'PY'
 import base64
+import decimal
 import fcntl
 import hashlib
 import http.client
@@ -277,7 +303,7 @@ from pathlib import Path
 
 import yaml
 
-nest_url, golden_dir = sys.argv[1], Path(sys.argv[2])
+nest_url, golden_dir, goc_repo = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 out_dir = golden_dir / 'responses'
 parsed = urllib.parse.urlsplit(nest_url)
 HOST = parsed.hostname
@@ -339,12 +365,16 @@ LENH_OFFLINE = shlex.split(os.environ.get('LENH_OFFLINE') or 'node scripts/probe
 LENH_AUTHN = shlex.split(os.environ.get('LENH_AUTHN') or 'node scripts/probe/p-authn-blocklist.mjs')
 LENH_AUTH_OFF = shlex.split(os.environ.get('LENH_AUTH_OFF') or 'node scripts/probe/p-auth-offline.mjs')
 CHO_CACHE_NEST_TOI_DA = float(os.environ.get('CHO_CACHE_NEST_TOI_DA') or '310')
-# Lớp chốt 1 của golden sống login, register (kiem_lop1): chạy trước mọi request
-# mạng của lượt có POST sống tới hai route đó. Kiểm requests.yaml CỦA REPO
-# (test/golden) — đúng file của lượt chụp thật; test của script (GOLDEN_DIR tạm)
-# thay lệnh.
+# Lớp chốt 1 của golden sống login, register, anonymize (kiem_lop1): chạy trước
+# mọi request mạng của lượt có POST sống tới ba route đó. Kiểm requests.yaml CỦA
+# REPO (test/golden) — đúng file của lượt chụp thật; test của script
+# (GOLDEN_DIR tạm) thay lệnh. DONG_PASS_LOP1: output của lệnh (go test -v) phải
+# có dòng "--- PASS: <tên> (" của từng test — cùng giá trị với testLop1 của
+# internal/iam/auth/golden_song_test.go (TestHangGhiAuth_KhopCaptureGoldenSh so
+# văn bản dòng này).
 LENH_KIEM_LOP1 = shlex.split(os.environ.get('LENH_KIEM_LOP1')
-                             or "go test -short -count=1 -run '^TestYeuCauGoldenSong_' ./internal/iam/auth")
+                             or "go test -short -count=1 -v -run '^TestYeuCauGoldenSong_' ./internal/iam/auth")
+DONG_PASS_LOP1 = ('TestYeuCauGoldenSong_KhongDoiTrangThai', 'TestYeuCauGoldenSong_Anonymize')
 HAN_KIEM_LOP1 = 600
 # Giây: chờ khoá DB 15 tối đa (giu_khoa_db15; cùng tên biến với probe
 # p-auth-offline.mjs), và hạn của MỖI lần chạy probe auth-offline (--kiem,
@@ -507,11 +537,43 @@ TIEN_TO_AUTH_OFF = 'auth-off-'
 TIEN_TO_AUTH_OFF_PROD = 'auth-off-prod-'
 MAU_XFF_AUTH_OFF = re.compile(r'^10\.121\.0\.([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4])$')
 PATH_AUTH_OFF = ('/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/login', '/api/v1/auth/register')
+# Lát 2c: path của mục probe auth-offline tới anonymize —
+# /api/v1/auth/<segment khác rỗng>/anonymize (segment thô; không phân biệt hoa
+# thường). Cùng luật mauPathAnonOff của test/golden/authoffline.go.
+MAU_PATH_ANON_OFF = re.compile(r'(?i)^/api/v1/auth/[^/?#]+/anonymize$')
+MAU_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+# roleJSON hợp lệ (byte JSON thô của claim role, lát 2c): "" null true false số
+# ở dạng chuẩn của JS (so_js; T9-m4 của review lát 2c).
+MAU_ROLE_JSON_SO = re.compile(r'^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$')
+
+
+def so_js(x):
+    """Number.prototype.toString của JS cho văn bản số JSON x (ECMAScript
+    Number::toString: chữ số ngắn nhất khứ hồi, số mũ khi |x| < 1e-6 hay ≥
+    1e21, -0 ⇒ "0"); None khi x tràn double. Cùng thuật toán với soJS của
+    test/golden/authoffline.go."""
+    f = float(x)
+    if f in (float('inf'), float('-inf')):
+        return None
+    if f == 0:
+        return '0'
+    am = '-' if f < 0 else ''
+    t = decimal.Decimal(repr(abs(f))).normalize().as_tuple()
+    so = ''.join(map(str, t.digits))
+    k, n = len(so), t.exponent + len(so)
+    if k <= n <= 21:
+        return am + so + '0' * (n - k)
+    if 0 < n <= 21:
+        return am + so[:n] + '.' + so[n:]
+    if -6 < n <= 0:
+        return am + '0.' + '0' * (-n) + so
+    e = n - 1
+    return am + so[0] + ('.' + so[1:] if k > 1 else '') + 'e' + ('+' if e >= 0 else '-') + str(abs(e))
 HAU_TO_KHONG_XFF = '-khong-xff'
 SECRET_CI = {'JWT_SECRET': 'ci-secret', 'JWT_REFRESH_SECRET': 'ci-refresh-secret'}
 TRUONG_AUTH_OFF = ('dongHo', 'hangDoi', 'truoc', 'token')
 BUOC_AUTH_OFF = ('login', 'refresh', 'logout', 'redisSet', 'redisDel', 'xoaUser', 'tienDongHo',
-                 'redisLenh', 'suaUser', 'idUserMoi', 'commitLoi', 'loginSai')
+                 'redisLenh', 'suaUser', 'idUserMoi', 'commitLoi', 'loginSai', 'auditLoi')
 # Lệnh mà bước redisLenh được gửi: lệnh ghi đơn giản trên một key, chữ hoa,
 # đúng như liệt kê (golden.LenhRedisDuoc, LENH_REDIS_DUOC của
 # p-auth-offline.mjs). Redis DB 15 nằm chung instance với dev: lệnh xuyên DB
@@ -638,14 +700,30 @@ def kiem_probe_auth_off(r):
         sys.exit(2)
     if not r['id'].startswith(TIEN_TO_AUTH_OFF):
         sai(f'id phải bắt đầu bằng {TIEN_TO_AUTH_OFF!r}')
-    if r.get('method') != 'POST' or r['path'] not in PATH_AUTH_OFF:
-        sai(f"chỉ chụp POST {' hay POST '.join(PATH_AUTH_OFF)} (có {r.get('method')} {r['path']!r})")
+    anon = r.get('method') == 'POST' and bool(MAU_PATH_ANON_OFF.match(str(r.get('path', ''))))
+    if r.get('method') != 'POST' or not (r['path'] in PATH_AUTH_OFF or anon):
+        sai(f"chỉ chụp POST {' hay POST '.join(PATH_AUTH_OFF)} hay /api/v1/auth/<segment>/anonymize "
+            f"(có {r.get('method')} {r['path']!r})")
     dh = r.get('dongHo')
     if not isinstance(dh, int) or isinstance(dh, bool) or dh <= 0:
         sai(f'dongHo (ms của đồng hồ ảo lúc gửi request đích) phải là số nguyên > 0, có {dh!r}')
     for ten in ('special', 'auth', 'etagFrom', 'cursorFrom', 'es', 'redis', 'fixture'):
         if r.get(ten):
             sai(f'không được kèm {ten}')
+    # Lát 2c: mục anonymize cần nanNhan (uuid chuẩn, dbSauAnDanh theo id) và
+    # soAuditAnDanh (int ≥ 0); khongContentType loại trừ header Content-Type.
+    if anon:
+        if not isinstance(r.get('nanNhan'), str) or not MAU_UUID.match(r['nanNhan']):
+            sai(f"mục anonymize cần nanNhan là uuid chuẩn (có {r.get('nanNhan')!r})")
+        sa = r.get('soAuditAnDanh')
+        if not isinstance(sa, int) or isinstance(sa, bool) or sa < 0:
+            sai(f'mục anonymize cần soAuditAnDanh ≥ 0 (có {sa!r})')
+    else:
+        for ten in ('nanNhan', 'soAuditAnDanh'):
+            if r.get(ten) is not None:
+                sai(f'{ten} chỉ đi cùng mục anonymize')
+    if r.get('khongContentType') and any(k.lower() == 'content-type' for k in (r.get('headers') or {})):
+        sai('khongContentType loại trừ với header Content-Type khai tay')
     headers = r.get('headers') or {}
     corr = [v for k, v in headers.items() if k.lower() == 'x-correlation-id']
     if len(corr) != 1 or not corr[0]:
@@ -673,6 +751,20 @@ def kiem_probe_auth_off(r):
             sai(f'token: noi (cookie|bearer), loai (access|refresh), ky (access|refresh|khac), alg (HS256|HS384|HS512) — có {t!r}')
         if t.get('sha256'):
             sai('token.sha256 do lượt chụp ghi vào golden — không khai trong requests.yaml')
+        # Lát 2c: roleJSON (văn bản JSON thô của claim role: "" null true false
+        # số) thắng role; có roleJSON thì role phải rỗng.
+        # null YAML trần (null, ~, bỏ trống) cũng bị từ chối, không thành "không có
+        # roleJSON" (T9-m4).
+        if 'roleJSON' in t:
+            if t.get('role'):
+                sai('token: có roleJSON thì role phải rỗng (một nguồn cho claim role)')
+            rj = t['roleJSON']
+            if not (isinstance(rj, str) and (rj in ('""', 'null', 'true', 'false')
+                                             or (MAU_ROLE_JSON_SO.match(rj) and so_js(rj) == rj))):
+                sai(f'token.roleJSON {rj!r}: chỉ nhận chuỗi văn bản JSON thô "", null, true, false hay số ở dạng '
+                    'chuẩn của JS (không null, số trần)')
+            if t.get('loai') == 'refresh':
+                sai('token: loai refresh không có claim role')
         ten_h = 'cookie' if t['noi'] == 'cookie' else 'authorization'
         if any(k.lower() == ten_h for k in headers):
             sai(f"token noi {t['noi']!r}: headers không được khai {ten_h} (token là nguồn duy nhất của header đó)")
@@ -687,10 +779,12 @@ def la_auth_song(r):
 
 
 # Hậu kiểm "không đổi trạng thái" của golden sống login, register (SP2 lát 2b;
-# hợp đồng 2b §2 Task 9, lớp 2). MAU_ROUTE_GHI_AUTH: path (cắt ở "?" hay "#"
-# đầu tiên, như parseurl của Express) mà router Express của Nest khớp vào route
-# login hay register (không phân biệt hoa thường, nhận "/" cuối) — cùng luật
-# với mauRouteGhiAuth của internal/iam/auth/golden_song_test.go.
+# hợp đồng 2b §2 Task 9, lớp 2) và anonymize (lát 2c; hợp đồng 2c §2 Task 8).
+# MAU_ROUTE_GHI_AUTH: path (cắt ở "?" hay "#" đầu tiên, như parseurl của
+# Express) mà router Express của Nest khớp vào route login, register hay
+# :userId/anonymize (nhóm 2: segment userId thô, một segment khác rỗng; không
+# phân biệt hoa thường, nhận "/" cuối) — cùng luật với mauRouteGhiAuth của
+# internal/iam/auth/golden_song_test.go.
 # STATUS_KHONG_DOI: status mà route trả được khi KHÔNG đổi trạng thái dev — 400
 # (body-parser, DTO), 429 (RateLimit, TokenBucket), 500 (body-parser, isEmail
 # ném), 409 của register (email đã có, ROLLBACK trước bcrypt). 201 (phiên/user
@@ -698,18 +792,20 @@ def la_auth_song(r):
 # dừng. 500 thì chỉ với id của ID_500_KHONG_DOI (id500KhongDoi của
 # golden_song_test.go): 500 của route có thể đến SAU bước đổi trạng thái (INCR
 # login_attempts rồi Redis lỗi, user đã INSERT rồi COMMIT hay audit lỗi), nên
-# 500 của id khác coi như đổi trạng thái.
-MAU_ROUTE_GHI_AUTH = re.compile(r'^/api/v1/auth/(login|register)/*$', re.IGNORECASE)
-STATUS_KHONG_DOI = {'login': (400, 429, 500), 'register': (400, 409, 429, 500)}
+# 500 của id khác coi như đổi trạng thái. Anonymize chỉ nhận 401, 403 (ca dừng ở
+# guard): 404, 500, 201… là Nest đã (hay có thể đã) chạy tới handler.
+MAU_ROUTE_GHI_AUTH = re.compile(r'^/api/v1/auth/(?:(login|register)|([^/]+)/(anonymize))/*$', re.IGNORECASE)
+STATUS_KHONG_DOI = {'anonymize': (401, 403), 'login': (400, 429, 500), 'register': (400, 409, 429, 500)}
 ID_500_KHONG_DOI = ('auth-login-110kb', 'auth-login-charset-latin1', 'auth-login-email-surrogate', 'auth-register-110kb', 'auth-register-email-surrogate')
 
 
 def route_ghi_auth(r):
-    """'login' | 'register' khi mục là POST tới route đó của Nest, None còn lại."""
+    """'login' | 'register' | 'anonymize' khi mục là POST tới route đó của Nest,
+    None còn lại."""
     if str(r.get('method', 'GET')).upper() != 'POST':
         return None
     m = MAU_ROUTE_GHI_AUTH.match(re.split(r'[?#]', str(r['path']), maxsplit=1)[0])
-    return m.group(1).lower() if m else None
+    return (m.group(1) or m.group(3)).lower() if m else None
 
 
 # Tài khoản golden của auth-register-409 (spec SP2 §10.7; hợp đồng 2b §2 Task
@@ -763,13 +859,108 @@ def kiem_user_409(ds):
         sys.exit(2)
 
 
+# Lớp chốt 2 của golden sống anonymize (SP2 lát 2c, spec SP2 §13.4.2; hợp đồng
+# 2c §2 Task 8, §0 "Tài khoản"): UUID_DICH_ANON — uuid đích không tồn tại, cùng
+# giá trị với uuidDichAnon của internal/iam/auth/golden_song_test.go
+# (TestHangGhiAuth_KhopCaptureGoldenSh so văn bản dòng này).
+UUID_DICH_ANON = ('5b2c0000-0000-7000-8000-00000000dead',)
+HAN_DOC_ANON = '5s'
+
+
+def kiem_anon_song(ds):
+    """Chốt TRƯỚC mọi request mạng (sau lớp 1) của lượt có POST sống tới anonymize
+    (route_ghi_auth, không probe): tài khoản golden của lượt phải là
+    EMAIL_GOLDEN_409; trên DB dev nó có đúng một dòng, role USER, chưa
+    anonymize (password '__anonymized__' hay deleted khác 0); mỗi uuid của
+    UUID_DICH_ANON có 0 dòng. Đọc bằng docker exec psql như kiem_user_409
+    (default_transaction_read_only=on, statement_timeout; BEGIN READ ONLY), chỉ
+    đếm. Không đạt hay không đọc được ⇒ exit 2: phiên golden là ADMIN thì
+    Policies cho qua, uuid đích có dòng thì Nest anonymize nó trên dev."""
+    if not any(not r.get('probe') and route_ghi_auth(r) == 'anonymize' for r in ds):
+        return
+    email = os.environ.get('GOLDEN_USER_EMAIL') or GOLDEN_USER_EMAIL_MAC_DINH
+    if email != EMAIL_GOLDEN_409:
+        loi(f'lượt có POST anonymize chỉ dùng tài khoản golden {EMAIL_GOLDEN_409} (USER), GOLDEN_USER_EMAIL '
+            f'đang là {email!r}. KHÔNG gửi request nào.')
+        sys.exit(2)
+    container = os.environ.get('PG_CONTAINER') or 'flashsale_postgres'
+    user = os.environ.get('PG_USER') or 'root'
+    db = os.environ.get('PG_DB') or 'flashsale'
+    ds_uuid = ', '.join(f"'{u}'::uuid" for u in UUID_DICH_ANON)
+    sql = ('BEGIN READ ONLY;\n'
+           f"SET LOCAL statement_timeout = '{HAN_DOC_ANON}';\n"
+           "SELECT count(*), count(*) FILTER (WHERE role::text = 'USER' AND password <> '__anonymized__' AND deleted = 0) "
+           f"FROM iam.users WHERE email = '{EMAIL_GOLDEN_409}';\n"
+           f'SELECT count(*) FROM iam.users WHERE id IN ({ds_uuid});\n'
+           'COMMIT;\n')
+    lenh = ['docker', 'exec', '-i', '-e',
+            f'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout={HAN_DOC_ANON}', container,
+            'psql', '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-U', user, '-d', db]
+    try:
+        kq = subprocess.run(lenh, input=sql, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        kq, loi_chay = None, str(e)
+    dem = None
+    if kq is not None and kq.returncode == 0:
+        m = re.fullmatch(r'(\d+)\|(\d+)\n(\d+)', kq.stdout.strip())
+        dem = tuple(int(x) for x in m.groups()) if m else None
+        loi_chay = f'output lạ {kq.stdout.strip()!r}'
+    elif kq is not None:
+        loi_chay = f'psql exit {kq.returncode}: {kq.stderr.strip()}'
+    if dem is None:
+        loi(f'không đọc được DB {db!r} (container {container!r}) để kiểm {EMAIL_GOLDEN_409} và UUID_DICH_ANON '
+            f'trước POST anonymize ({loi_chay}). KHÔNG gửi request nào.')
+        sys.exit(2)
+    so_dong, user_hop_le, dich = dem
+    if so_dong != 1 or user_hop_le != 1:
+        loi(f'{EMAIL_GOLDEN_409} trên DB {db!r}: {so_dong} dòng, {user_hop_le} dòng USER chưa anonymize — cần đúng 1 '
+            '(phiên golden không phải USER thì Policies cho qua, Nest chạy tới handler anonymize). KHÔNG gửi request '
+            'nào — báo chủ dự án.')
+        sys.exit(2)
+    if dich:
+        loi(f'UUID_DICH_ANON {list(UUID_DICH_ANON)} có {dich} dòng trên DB {db!r} — uuid đích phải không tồn tại '
+            '(Nest sẽ anonymize dòng đó nếu Policies lỡ cho qua). KHÔNG gửi request nào — báo chủ dự án.')
+        sys.exit(2)
+    print(f'lớp chốt 2 anonymize xanh: {EMAIL_GOLDEN_409} USER chưa anonymize, UUID_DICH_ANON 0 dòng (DB {db!r})')
+
+
+# Cổng của dịch vụ sống trên máy dev (Nest :8100, proxy :8000, Go api :8180):
+# test của script không bao giờ trỏ NestJS vào đó (kiem_golden_dir_lop1).
+CONG_SONG = (8000, 8100, 8180)
+
+
+def kiem_golden_dir_lop1(ds):
+    """T8-3 của review lát 2c (từ 2b): lớp chốt 1 mặc định (LENH_KIEM_LOP1 vắng:
+    go test TestYeuCauGoldenSong_*) kiểm requests.yaml CỦA REPO (test/golden),
+    không phải GOLDEN_DIR. Lượt có POST sống tới login, register hay anonymize
+    (route_ghi_auth, không probe) mà GOLDEN_DIR khác test/golden của repo (so
+    đường thật) ⇒ exit 2 TRƯỚC mọi I/O (trước lớp 1, chốt DB, request mạng). Chỉ
+    test của script được dùng GOLDEN_DIR tạm: LENH_KIEM_LOP1 ghi đè VÀ cổng của
+    NEST_UPSTREAM ngoài CONG_SONG."""
+    if not any(not r.get('probe') and route_ghi_auth(r) for r in ds):
+        return
+    golden_repo = (goc_repo / 'test' / 'golden').resolve()
+    if golden_dir.resolve() == golden_repo:
+        return
+    if os.environ.get('LENH_KIEM_LOP1') and PORT not in CONG_SONG:
+        return
+    loi(f'GOLDEN_DIR={str(golden_dir)!r} khác {str(golden_repo)!r}: lượt có POST sống tới login, register hay '
+        'anonymize, mà lớp chốt 1 mặc định kiểm requests.yaml của repo — không phải file của lượt này '
+        f'(chỉ test của script, LENH_KIEM_LOP1 ghi đè và NestJS ngoài cổng {", ".join(map(str, CONG_SONG))}, '
+        'mới được dùng GOLDEN_DIR khác). KHÔNG gửi request nào.')
+    sys.exit(2)
+
+
 def kiem_lop1(ds):
-    """Lớp chốt 1 TRƯỚC mọi request mạng (và trước kiem_user_409) của lượt có
-    POST sống tới login hay register (route_ghi_auth, không probe): chạy
-    LENH_KIEM_LOP1 — mặc định TestYeuCauGoldenSong_* của internal/iam/auth
-    (mỗi mục dừng ở body-parser hay DTO, 409 đúng tài khoản golden; thân Nest
-    giải mã được hay urlencoded theo danh sách; 500 theo id). Đỏ, quá
-    HAN_KIEM_LOP1 hay không chạy được ⇒ exit 2."""
+    """Lớp chốt 1 TRƯỚC mọi request mạng (và trước kiem_user_409, kiem_anon_song)
+    của lượt có POST sống tới login, register hay anonymize (route_ghi_auth,
+    không probe): chạy LENH_KIEM_LOP1 — mặc định TestYeuCauGoldenSong_* của
+    internal/iam/auth (mỗi mục login/register dừng ở body-parser hay DTO, 409
+    đúng tài khoản golden; thân Nest giải mã được hay urlencoded theo danh sách;
+    500 theo id; mục anonymize dừng ở guard; không thân ca treo NB-058). Đỏ, quá
+    HAN_KIEM_LOP1, không chạy được, hay output (go test -v) thiếu dòng
+    "--- PASS: <tên> (" của một test trong DONG_PASS_LOP1 (kể cả khi
+    LENH_KIEM_LOP1 bị ghi đè) ⇒ exit 2."""
     if not any(not r.get('probe') and route_ghi_auth(r) for r in ds):
         return
     lenh = shlex.join(LENH_KIEM_LOP1)
@@ -780,19 +971,31 @@ def kiem_lop1(ds):
         sys.exit(2)
     if kq.returncode != 0:
         duoi = '\n'.join((kq.stdout + kq.stderr).strip().splitlines()[-40:])
-        loi(f'lớp chốt 1 ({lenh}) exit {kq.returncode}: có mục POST login/register có thể tới bước đổi trạng thái '
-            f'của Nest dev. KHÔNG gửi request nào.\n{duoi}')
+        loi(f'lớp chốt 1 ({lenh}) exit {kq.returncode}: có mục POST login/register/anonymize có thể tới bước đổi '
+            f'trạng thái của Nest dev. KHÔNG gửi request nào.\n{duoi}')
+        sys.exit(2)
+    thieu = [t for t in DONG_PASS_LOP1 if not re.search(r'^--- PASS: ' + re.escape(t) + r' \(', kq.stdout, re.M)]
+    if thieu:
+        loi(f'lớp chốt 1 ({lenh}) exit 0 nhưng output thiếu dòng "--- PASS: <tên> (" của {", ".join(thieu)} — '
+            'test không chạy (sai -run, thiếu -v, lệnh khác) thì không có gì được kiểm. KHÔNG gửi request nào.')
         sys.exit(2)
     print(f'lớp chốt 1 xanh: {lenh}')
 
 
 def hau_kiem_trang_thai(r, status):
-    """Sau request sống của mục r: POST login/register ra status ngoài
+    """Sau request sống của mục r: POST login/register/anonymize ra status ngoài
     STATUS_KHONG_DOI, hay 500 mà id ngoài ID_500_KHONG_DOI ⇒ Nest dev đã (hay
     có thể đã) đổi trạng thái — dừng (exit 1), không ghi."""
     route = route_ghi_auth(r)
     if not route:
         return
+    if route == 'anonymize':
+        if status in STATUS_KHONG_DOI[route]:
+            return
+        loi(f"{r['id']}: ĐỔI TRẠNG THÁI TRÊN DEV (có thể) — POST {r['path']} (route anonymize) trả {status}, chỉ nhận "
+            f"{', '.join(map(str, STATUS_KHONG_DOI[route]))} (ca dừng ở guard). KHÔNG ghi golden, dừng lượt chụp — báo "
+            'chủ dự án (Nest có thể đã chạy handler anonymize: scrub user, ghi audit, huỷ phiên trên dev).')
+        sys.exit(1)
     if status not in STATUS_KHONG_DOI[route]:
         ly_do = f"chỉ nhận {', '.join(map(str, STATUS_KHONG_DOI[route]))}"
     elif status == 500 and r['id'] not in ID_500_KHONG_DOI:
@@ -983,7 +1186,8 @@ def kiem_muc(r):
 # (kiem_chi_muc_mot_nhom). CHI_MUC_CAM: tiền tố trơn khớp golden của mọi nhóm,
 # cả của lát khác.
 CHI_MUC_CAM = (TIEN_TO_AUTH_SONG, TIEN_TO_AUTH_OFF, TIEN_TO_AUTH_OFF_PROD)
-ROUTE_AUTH_OFF = tuple(p.rsplit('/', 1)[1] for p in PATH_AUTH_OFF)
+# Lát 2c: anonymize là nhóm route thứ năm (path biến thể, không ở PATH_AUTH_OFF).
+ROUTE_AUTH_OFF = tuple(p.rsplit('/', 1)[1] for p in PATH_AUTH_OFF) + ('anonymize',)
 
 
 def nhom_chup_auth_off(id_):
@@ -1667,17 +1871,31 @@ def chup_probe_auth_off(r):
         sys.exit(1)
     out = dong_json_cuoi(kq.stdout)
     thieu = [k for k in ('status', 'headers', 'body', 'redisTruoc', 'redisSau', 'dbTruoc', 'vetRedis', 'audit', 'setCookie',
-                         'thanSha256', 'bcryptRounds', 'dbSau') if k not in out]
+                         'thanSha256', 'bcryptRounds', 'dbSau', 'dbSauAnDanh') if k not in out]
     if thieu:
         loi(f"{r['id']}: {shlex.join(LENH_AUTH_OFF)} --chup không trả {thieu} — KHÔNG ghi")
         sys.exit(1)
+    # Lát 2c (T9-I1, B2-M3 của review): mục anonymize — số dòng audit
+    # user.anonymized Nest ghi phải bằng soAuditAnDanh; 201 có ghi audit ⇒ đúng
+    # một dòng nạn nhân đã scrub (email deleted-…). Sai ⇒ KHÔNG ghi.
+    if r.get('method') == 'POST' and MAU_PATH_ANON_OFF.match(str(r.get('path', ''))):
+        if len(out['audit']) != r.get('soAuditAnDanh'):
+            loi(f"{r['id']}: Nest ghi {len(out['audit'])} dòng audit user.anonymized, mục khai soAuditAnDanh "
+                f"{r.get('soAuditAnDanh')!r} — sửa requests.yaml theo Nest. KHÔNG ghi")
+            sys.exit(1)
+        nn = out['dbSauAnDanh'] or []
+        if out['status'] == 201 and r.get('soAuditAnDanh') == 1 and (
+                len(nn) != 1 or not str(nn[0].get('email', '')).startswith('deleted-')):
+            loi(f"{r['id']}: anonymize 201 có audit nhưng dbSauAnDanh có {len(nn)} dòng — muốn đúng một dòng nạn "
+                'nhân đã scrub (email deleted-…). KHÔNG ghi')
+            sys.exit(1)
     meta = dict(r)
     if r.get('token'):
         meta['token'] = {**r['token'], 'sha256': out['tokenSha256']}
     print(f"{r['id']}: bước dựng {out.get('buocTruoc')}; token trùng token phát ở bước {out.get('tokenKhopBuoc')}")
     write_record(r['id'], meta, out['status'], out['headers'], out['body'], nguon='probe:p-' + r['probe'],
                  them={k: out[k] for k in ('redisTruoc', 'redisSau', 'dbTruoc', 'vetRedis', 'audit', 'setCookie',
-                                            'thanSha256', 'bcryptRounds', 'dbSau')},
+                                            'thanSha256', 'bcryptRounds', 'dbSau', 'dbSauAnDanh')},
                  volatile=VOLATILE - set(TUYET_DOI_AUTH_OFF))
 
 
@@ -1858,8 +2076,10 @@ for r in reqs:
         loi(f"{r['id']}: special case không rõ: {r['special']!r}")
         sys.exit(2)
 kiem_thu_tu(reqs)
+kiem_golden_dir_lop1(reqs)
 kiem_lop1(reqs)
 kiem_user_409(reqs)
+kiem_anon_song(reqs)
 # Chỉ phiên THẬT (AUTH_HOP_LE) cần login; trạng thái phiên của probe
 # authn-blocklist (AUTH_PROBE) do probe tự dựng.
 # Mục special login-logout-reuse login bằng cùng tài khoản golden (phiên riêng).

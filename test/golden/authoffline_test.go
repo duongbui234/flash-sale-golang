@@ -1,6 +1,8 @@
 package golden
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
 )
@@ -286,6 +289,57 @@ func TestTokenGia_HeaderPayloadVaSecret(t *testing.T) {
 	}
 }
 
+// TestTokenGia_RoleJSON_HeaderPayload: claim role dựng từ RoleJSON (byte JSON
+// thô ""/null/số/true/false, đặt cả khi falsy) đúng vị trí giữa sub và sid;
+// Role (chuỗi) khi không có RoleJSON; vắng cả hai ⇒ không claim role (lát 2c,
+// spec SP2 §13.4.3). RoleJSONRaw mở một lớp chuỗi (YAML/golden lưu "null",
+// "5", "\"\"") ra byte thô; kiemTokenGia giới hạn tập.
+func TestTokenGia_RoleJSON_HeaderPayload(t *testing.T) {
+	base := func(rj string, role string) TokenGia {
+		return TokenGia{Noi: "bearer", Loai: "access", Sub: "u", Role: role, RoleJSON: RoleJSONRaw(rj),
+			SID: "s", TokenType: "access", Ky: "access", Alg: "HS256"}
+	}
+	for _, tc := range []struct {
+		ten     string
+		t       TokenGia
+		payload string
+	}{
+		{"roleJSON rỗng (\"\")", base(`""`, ""), `{"sub":"u","role":"","sid":"s","tokenType":"access"}`},
+		{"roleJSON null", base("null", ""), `{"sub":"u","role":null,"sid":"s","tokenType":"access"}`},
+		{"roleJSON số", base("5", ""), `{"sub":"u","role":5,"sid":"s","tokenType":"access"}`},
+		{"roleJSON true", base("true", ""), `{"sub":"u","role":true,"sid":"s","tokenType":"access"}`},
+		{"role chuỗi (không roleJSON)", base("", "ADMIN"), `{"sub":"u","role":"ADMIN","sid":"s","tokenType":"access"}`},
+		{"vắng cả hai (role-vang)", base("", ""), `{"sub":"u","sid":"s","tokenType":"access"}`},
+	} {
+		if _, p := tc.t.HeaderPayload(); string(p) != tc.payload {
+			t.Errorf("%s: payload %s, muốn %s", tc.ten, p, tc.payload)
+		}
+	}
+	// kiemTokenGia: roleJSON chỉ nhận "", null, số, true, false; có roleJSON ⇒
+	// Role rỗng; refresh không có claim role.
+	hopLe := func(rj, role, loai string) error {
+		r := Request{Probe: ProbeAuthOffline, ID: "auth-off-thu", Method: "POST", Path: PathAuthLogin, DongHo: 1,
+			Headers: map[string]string{"X-Correlation-ID": "c"},
+			Token: &TokenGia{Noi: "bearer", Loai: loai, Sub: "u", Role: role, RoleJSON: RoleJSONRaw(rj),
+				TokenType: "access", Ky: "access", Alg: "HS256"}}
+		return kiemTokenGia(r)
+	}
+	for _, rj := range []string{`""`, "null", "true", "false", "5", "-32000", "1e+21"} {
+		if err := hopLe(rj, "", "access"); err != nil {
+			t.Errorf("roleJSON %q hợp lệ mà báo lỗi: %v", rj, err)
+		}
+	}
+	for _, bad := range []struct{ rj, role, loai, vi string }{
+		{`"ADMIN"`, "", "access", "chuỗi khác rỗng"}, {`[1]`, "", "access", "mảng"}, {`{}`, "", "access", "object"},
+		{"5", "USER", "access", "có cả role"}, {"null", "", "refresh", "refresh có role"},
+		{"-3.2e4", "", "access", "số không ở dạng chuẩn JS (T9-m4: JSON.stringify ra -32000)"},
+	} {
+		if err := hopLe(bad.rj, bad.role, bad.loai); err == nil {
+			t.Errorf("roleJSON %q (%s) phải báo lỗi", bad.rj, bad.vi)
+		}
+	}
+}
+
 // banGhiHopLe: một golden offline auth tổng hợp, đủ trường, hợp lệ.
 const banGhiHopLe = `{
   "request": {"id": "auth-off-thu", "method": "POST", "path": "/api/v1/auth/refresh", "probe": "auth-offline",
@@ -452,4 +506,229 @@ func TestLenhRedisDuoc_TroAuthdiff(t *testing.T) {
 		&LenhRedisDuoc[0] != &authdiff.LenhRedisDuoc[0] {
 		t.Errorf("golden.LenhRedisDuoc %q không trỏ authdiff.LenhRedisDuoc %q", LenhRedisDuoc, authdiff.LenhRedisDuoc)
 	}
+}
+
+// Lời gọi chốt NB-058 ở hai loader (T9-m3 của review lát 2c; T8-1, T9-3):
+// docYeuCauChup (requests.yaml) và docAuthOffline (golden offline đã ghi)
+// phải từ chối thân ca treo — thô, ghép prototype (B1-I1), nén gzip/deflate,
+// UTF-16/32 — và Content-Encoding br, mã lạ, charset utf-7, qua
+// Request.ChotNB058 (authdiff.ChotThanNB058). Xoá lời gọi ở một loader ⇒ đỏ.
+// Hàm thuần, không mạng.
+func TestChotNB058_LoiGoiOLoader(t *testing.T) {
+	const treo = `{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":` +
+		`{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}}}}`
+	const ghep = `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal"}},` +
+		`"value":{"__prismaRawParameters__":true,"values":{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}}}}`
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	_, _ = w.Write([]byte(treo))
+	_ = w.Close()
+	u16 := []byte{0xff, 0xfe}
+	for _, x := range utf16.Encode([]rune(treo)) {
+		u16 = append(u16, byte(x), byte(x>>8))
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	for _, c := range []struct {
+		ten, than string // than: bodyB64
+		h         map[string]string
+		loi       string
+	}{
+		{"thô", b64([]byte(treo)), nil, "ca treo NB-058"},
+		{"ghép prototype (B1-I1)", b64([]byte(ghep)), nil, "ca treo NB-058"},
+		{"gzip", b64(gz.Bytes()), map[string]string{"Content-Encoding": "gzip"}, "ca treo NB-058"},
+		{"utf-16", b64(u16), map[string]string{"Content-Type": "application/json; charset=utf-16"}, "ca treo NB-058"},
+		{"br", b64([]byte(`{}`)), map[string]string{"Content-Encoding": "br"}, "Content-Encoding br"},
+		{"mã lạ", b64([]byte(`{}`)), map[string]string{"Content-Encoding": "compress"}, "Content-Encoding lạ"},
+		{"utf-7", b64([]byte(`{}`)), map[string]string{"Content-Type": "application/json; charset=utf-7"}, "utf-7"},
+	} {
+		t.Run("requests.yaml: "+c.ten, func(t *testing.T) {
+			y := "- id: x\n  method: POST\n  path: /api/v1/x\n  bodyB64: '" + c.than + "'\n"
+			if len(c.h) > 0 {
+				y += "  headers:\n"
+				for k, v := range c.h {
+					y += "    " + k + ": '" + v + "'\n"
+				}
+			}
+			_, err := docYeuCauChup([]byte(y))
+			if err == nil || !strings.Contains(err.Error(), c.loi) || !strings.Contains(err.Error(), "NB-058") {
+				t.Fatalf("docYeuCauChup = %v, muốn lỗi chốt NB-058 chứa %q", err, c.loi)
+			}
+		})
+		t.Run("golden offline: "+c.ten, func(t *testing.T) {
+			var m map[string]any
+			if err := json.Unmarshal([]byte(banGhiHopLe), &m); err != nil {
+				t.Fatal(err)
+			}
+			req(m)["bodyB64"] = c.than
+			for k, v := range c.h {
+				req(m)["headers"].(map[string]any)[k] = v
+			}
+			raw, _ := json.Marshal(m)
+			_, err := docAuthOffline(raw, "auth-off-thu")
+			if err == nil || !strings.Contains(err.Error(), c.loi) || !strings.Contains(err.Error(), "NB-058") {
+				t.Fatalf("docAuthOffline = %v, muốn lỗi chốt NB-058 chứa %q", err, c.loi)
+			}
+		})
+	}
+	// Đối chứng: thân sạch cùng dạng (gzip, utf-16) qua cả hai loader.
+	t.Run("đối chứng: bản ghi hợp lệ có thân gzip sạch", func(t *testing.T) {
+		var sach bytes.Buffer
+		w := gzip.NewWriter(&sach)
+		_, _ = w.Write([]byte(`{}`))
+		_ = w.Close()
+		var m map[string]any
+		if err := json.Unmarshal([]byte(banGhiHopLe), &m); err != nil {
+			t.Fatal(err)
+		}
+		req(m)["bodyB64"] = b64(sach.Bytes())
+		req(m)["headers"].(map[string]any)["Content-Encoding"] = "gzip"
+		raw, _ := json.Marshal(m)
+		if _, err := docAuthOffline(raw, "auth-off-thu"); err != nil {
+			t.Fatalf("docAuthOffline = %v, muốn qua", err)
+		}
+	})
+}
+
+// Golden hiện có mang thân nén hay mã hoá (Content-Encoding gzip, charset
+// utf-16) nạp được và không bị chốt NB-058 đánh dấu nhầm; chốt thật sự giải
+// chúng (bản giải là JSON hợp lệ). Đếm để thấy phủ: ≥ 8 mục gzip, ≥ 1 mục
+// utf-16 (requests.yaml lúc viết: 10 gzip — một là gzip hỏng — và 1 utf-16).
+func TestChotNB058_GoldenNenVaMaHoaKhongNhamLan(t *testing.T) {
+	reqs, err := YeuCauChup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	soGzip, soU16 := 0, 0
+	for _, r := range reqs {
+		if err := r.ChotNB058(); err != nil {
+			t.Errorf("%s: %v", r.ID, err)
+		}
+		for k, v := range r.Headers {
+			switch {
+			case strings.EqualFold(k, "Content-Encoding") && strings.EqualFold(strings.TrimSpace(v), "gzip"):
+				soGzip++
+			case strings.EqualFold(k, "Content-Type") && strings.Contains(strings.ToLower(v), "utf-16"):
+				soU16++
+			}
+		}
+	}
+	if soGzip < 8 || soU16 < 1 {
+		t.Fatalf("requests.yaml có %d mục gzip, %d mục utf-16 — muốn ≥ 8 và ≥ 1 (đọc sai file?)", soGzip, soU16)
+	}
+	t.Logf("%d mục, %d gzip, %d utf-16: không mục nào bị chốt NB-058", len(reqs), soGzip, soU16)
+}
+
+// mucYAMLThat: khối YAML (một mục) của id trong requests.yaml của repo — để
+// dựng ca sai từ một mục thật (thay một dòng).
+func mucYAMLThat(t *testing.T, id string) string {
+	t.Helper()
+	raw, err := os.ReadFile(RequestsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	i := strings.Index(s, "\n- id: "+id+"\n")
+	if i < 0 {
+		t.Fatalf("requests.yaml không có %s", id)
+	}
+	s = s[i+1:]
+	if j := strings.Index(s[1:], "\n- id: "); j >= 0 {
+		s = s[:j+2]
+	}
+	return s
+}
+
+// T9-m4 của review lát 2c: roleJSON số chỉ nhận dạng chuẩn của JS
+// (JSON.stringify(JSON.parse(x)) === x) — byte claim role Go dựng phải trùng
+// byte Nest dựng lại từ cùng giá trị; null YAML trần (null, ~, rỗng) bị từ
+// chối thay vì thành "không có roleJSON"; null JSON trong golden cũng vậy.
+func TestRoleJSON_SoDangChuanVaNullTran(t *testing.T) {
+	for _, c := range []struct {
+		s  string
+		ok bool
+	}{
+		{`""`, true}, {"null", true}, {"true", true}, {"false", true},
+		{"5", true}, {"-5", true}, {"0", true}, {"0.1", true}, {"1000", true}, {"-1.5", true}, {"100", true},
+		{"1e+21", true}, {"1e-7", true}, {"1.5e-7", true}, {"0.000001", true}, {"5e-324", true},
+		{"123456789012345680000", true},
+		{"5.0", false}, {"1e3", false}, {"-0", false}, {"1e21", false}, {"1E+21", false}, {"0.0000001", false},
+		{"1e-6", false}, {"1.0", false}, {"2e0", false}, {"1e400", false}, {"1e-324", false},
+		{"123456789012345678901", false}, {"9007199254740993", false}, {"0.1000000000000000055511151231257827", false},
+		{"01", false}, {"+5", false}, {"NaN", false}, {`"x"`, false}, {"", false},
+	} {
+		if got := roleJSONHopLe(RoleJSONRaw(c.s)); got != c.ok {
+			t.Errorf("roleJSONHopLe(%q) = %v, muốn %v", c.s, got, c.ok)
+		}
+	}
+	goc := mucYAMLThat(t, "auth-off-anonymize-role-null")
+	if !strings.Contains(goc, "    roleJSON: 'null'\n") {
+		t.Fatal("mục role-null không còn dòng roleJSON: 'null'")
+	}
+	if _, err := docYeuCauChup([]byte(goc)); err != nil {
+		t.Fatalf("mục thật role-null bị từ chối: %v", err)
+	}
+	for _, dong := range []string{"    roleJSON: null\n", "    roleJSON: ~\n", "    roleJSON:\n", "    roleJSON: 5.0\n"} {
+		_, err := docYeuCauChup([]byte(strings.Replace(goc, "    roleJSON: 'null'\n", dong, 1)))
+		if err == nil || !strings.Contains(err.Error(), "roleJSON") {
+			t.Errorf("%q: docYeuCauChup = %v, muốn lỗi roleJSON", strings.TrimSpace(dong), err)
+		}
+	}
+	var r RoleJSONRaw
+	if err := json.Unmarshal([]byte(`null`), &r); err == nil {
+		t.Errorf("RoleJSONRaw nhận null JSON (= %q) — phải lỗi, không thành \"không có roleJSON\"", string(r))
+	}
+}
+
+// T9-I1, B2-M3 của review lát 2c (+ T9-m5 khongContentType): luật bản ghi
+// golden offline anonymize — số dòng audit Nest (rec.Audit) bằng
+// request.soAuditAnDanh; mục 201 có soAuditAnDanh 1 ⇒ dbSauAnDanh đúng một dòng
+// và email đã scrub (deleted-…); khongContentType loại trừ header
+// Content-Type ở MỌI mục probe auth-offline (như kiem_probe_auth_off của
+// scripts/capture-golden.sh).
+func TestDocAuthOffline_LuatAnonymize(t *testing.T) {
+	const id = "auth-off-anonymize-ok"
+	raw, err := os.ReadFile(filepath.Join(ResponsesDir(), id+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := docAuthOffline(raw, id); err != nil {
+		t.Fatalf("golden thật %s: %v", id, err)
+	}
+	for _, c := range []struct {
+		ten string
+		sua func(m map[string]any)
+		loi string
+	}{
+		{"audit 0 dòng mà soAuditAnDanh 1", func(m map[string]any) { m["audit"] = []any{} }, "soAuditAnDanh"},
+		{"soAuditAnDanh 0 mà audit 1 dòng", func(m map[string]any) { req(m)["soAuditAnDanh"] = 0 }, "soAuditAnDanh"},
+		{"audit 2 dòng", func(m map[string]any) { m["audit"] = append(m["audit"].([]any), m["audit"].([]any)[0]) }, "soAuditAnDanh"},
+		{"201 mà dbSauAnDanh rỗng", func(m map[string]any) { m["dbSauAnDanh"] = []any{} }, "dbSauAnDanh"},
+		{"201 mà nạn nhân chưa scrub", func(m map[string]any) {
+			m["dbSauAnDanh"].([]any)[0].(map[string]any)["email"] = "sp2-anon-001@flashsale.test"
+		}, "deleted-"},
+		{"roleJSON null JSON", func(m map[string]any) { req(m)["token"].(map[string]any)["roleJSON"] = nil }, "roleJSON"},
+		{"khongContentType kèm Content-Type", func(m map[string]any) {
+			req(m)["khongContentType"] = true
+			req(m)["headers"].(map[string]any)["content-type"] = "text/plain"
+		}, "khongContentType"},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			var m map[string]any
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			c.sua(m)
+			b, _ := json.Marshal(m)
+			if _, err := docAuthOffline(b, id); err == nil || !strings.Contains(err.Error(), c.loi) {
+				t.Errorf("docAuthOffline = %v, muốn lỗi chứa %q", err, c.loi)
+			}
+		})
+	}
+	t.Run("requests.yaml: khongContentType kèm Content-Type ở mục không anonymize", func(t *testing.T) {
+		y := "- id: auth-off-thu\n" + strings.Replace(mucOffHopLe, "    X-Correlation-ID: golden-off-thu\n",
+			"    X-Correlation-ID: golden-off-thu\n    Content-Type: text/plain\n", 1) + "  khongContentType: true\n"
+		if _, err := docYeuCauChup([]byte(y)); err == nil || !strings.Contains(err.Error(), "khongContentType") {
+			t.Errorf("docYeuCauChup = %v, muốn lỗi khongContentType", err)
+		}
+	})
 }

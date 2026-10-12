@@ -805,6 +805,12 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 		rdb = redisChoGolden(t, d.Cfg, rdb, rec.Request)
 		dd.Redis = rdb
 	}
+	// Golden sống auth (lát 2c, spec SP2 §13.4.2; hợp đồng 2c §2 Task 8): PoliciesGuard chạy rbac.Module THẬT
+	// của buildMux (Quyen nil ⇒ rbac.New trên pool chỉ đọc rbac.sql + auth-seed.sql và DB Redis riêng của
+	// replay), không checkerGia của testDeps.
+	if rec.Request.LaGoldenAuthSong() {
+		dd.Quyen = nil
+	}
 	// Golden 429 TokenBucket (special tb-het): bucket của XFF trong golden cạn.
 	if rec.Request.Special == golden.SpecialTbHet {
 		lamCanBucketTbHet(t, rdb, rec.Request, u.EscapedPath())
@@ -860,6 +866,14 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 		t.Errorf("differ: outcome=%s diffs=%q\n  Go body = %s", kq.Outcome, kq.Diffs, goBody)
 	}
 	soSanhHeaderGolden(t, muon, resp.Header)
+	// 403 Policies (lát 2c): rbac thật đã dựng lại perms:USER trên DB Redis của replay (đầu golden FLUSHDB;
+	// thiếu quyền ⇒ dựng lại mỗi lần, NB-049) — checkerGia không chạm Redis.
+	if msg, _ := muon.Msg(); muon.Status == http.StatusForbidden && strings.HasPrefix(msg, "Permission denied: ") {
+		if n, err := rdb.SCard(context.Background(), appredis.Keys.Perms("USER")).Result(); err != nil || n == 0 {
+			t.Errorf("golden %q (403 Policies): SCARD perms:USER = %d (%v) trên DB Redis của replay — Policies không "+
+				"chạy rbac.Module thật", id, n, err)
+		}
+	}
 }
 
 // soCapGolden so golden (nest) với response Go bằng CHÍNH differ của
@@ -968,7 +982,7 @@ func TestGoldenFixture_AuthGolden_QuaProtectedVaDonKey(t *testing.T) {
 	ctx := context.Background()
 	const path = "/api/v1/golden-auth-thu/x"
 
-	h := guards(d).Protected()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := guards(d, d.Quyen).Protected()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, _ := authn.UserFrom(r.Context())
 		_ = json.NewEncoder(w).Encode(u)
 	}))
@@ -1035,7 +1049,7 @@ func TestGoldenFixture_AuthProbe_TrangThaiPhien(t *testing.T) {
 			dd := d
 			dd.Redis = rdb
 			goi := false
-			srv := httptest.NewServer(guards(dd).Protected()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { goi = true })))
+			srv := httptest.NewServer(guards(dd, dd.Quyen).Protected()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { goi = true })))
 			defer srv.Close()
 
 			goc := golden.Request{ID: "thu", Method: http.MethodGet, Path: path, Auth: tc.auth}

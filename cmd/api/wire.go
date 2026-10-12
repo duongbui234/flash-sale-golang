@@ -19,7 +19,9 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/health"
+	"github.com/ddevtk/flash-sale-golang/internal/iam/rbac"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
@@ -72,6 +74,11 @@ type routerDeps struct {
 	// boot bằng auth.SinhDummy, trước buildRouter; test dùng dummyBcryptThu
 	// (cost 4). mountIAM đưa vào auth.Deps; rỗng ⇒ auth.New panic.
 	DummyBcrypt string
+
+	// Quyen: Checker của guard.Perm (spec SP2 §13.1 M4). nil ⇒ rbac.Module
+	// dựng trong buildMux (main.go để nil); testDeps() đặt checkerGia đọc
+	// internal/platform/authz/testdata/permissions-node.json.
+	Quyen authz.Checker
 }
 
 // choSauHTTP trả hàm đăng ký một việc chờ ở pha 2 của sd, chạy SAU khi
@@ -92,7 +99,9 @@ func choSauHTTP(sd *lifecycle.Shutdown, drain *lifecycle.DrainTracker) func(stri
 
 // guards dựng bộ guard dùng chung cho mọi module (spec SP1 §7.4, §13.2):
 // Verifier, Limiter và TokenBucket dùng CÙNG Redis client (cùng DB index với
-// NestJS) và config của routerDeps. Module domain nhận guard.Set qua
+// NestJS) và config của routerDeps; Set.Quyen = ck, Checker của bước
+// guard.Perm (PoliciesGuard; spec SP2 §13.1 M4) — buildMux truyền
+// routerDeps.Quyen hay rbac.Module khi nó nil. Module domain nhận guard.Set qua
 // wire_<ctx>.go và bọc MỖI route trong Mount bằng đúng một trong
 // Public()/PublicTB(tên)/PublicRL(max, window)/PublicRLTB(max, window,
 // tên)/Protected()/ProtectedCSRF(bước…) (spec SP2 §5.4, §5.5, §12.4: route
@@ -100,13 +109,14 @@ func choSauHTTP(sd *lifecycle.Shutdown, drain *lifecycle.DrainTracker) func(stri
 //
 // Dựng không dial gì: d.Redis nil (router_test) thì Limiter và TokenBucket
 // cho qua. Cả ba đọc đồng hồ d.Now (nil ⇒ clock.NowUTC, mỗi constructor tự
-// đặt).
-func guards(d routerDeps) guard.Set {
+// đặt). ck nil ⇒ Set.Quyen nil: route nào bọc guard.Perm thì panic lúc dựng.
+func guards(d routerDeps, ck authz.Checker) guard.Set {
 	return guard.Set{
 		Verifier: authn.NewVerifier(d.Cfg, d.Redis, d.Now),
 		Limiter: ratelimit.New(d.Redis, d.Cfg.RateLimitMax,
 			time.Duration(d.Cfg.RateLimitWindowMS)*time.Millisecond, d.Logger, d.Now),
-		TB: ratelimit.NewTokenBucket(d.Redis, ratelimit.CauHinhTokenBucket(d.Cfg), d.Logger, d.Now),
+		TB:    ratelimit.NewTokenBucket(d.Redis, ratelimit.CauHinhTokenBucket(d.Cfg), d.Logger, d.Now),
+		Quyen: ck,
 	}
 }
 
@@ -165,6 +175,11 @@ func buildRouter(d routerDeps) http.Handler {
 //     và TestRouter_ParamTongHop_DecodeMotLanTruocGuard khoá điều này.
 //   - GetHead: Express chạy handler GET cho HEAD; chi thì không (và 405 bị ép
 //     thành 404) — sửa lỗi SP0 "HEAD /health/* trả 404".
+//
+// iam/rbac dựng ĐÚNG MỘT lần ở đây (spec SP2 §13.1 M4): q là Checker của
+// guard.Perm khi d.Quyen nil (main.go) và là auth.Deps.Quyen (QuyenCuaRole của
+// refresh, login, register) qua mountIAM. Không dựng rbac.Module thứ hai.
+// TestBuildMux_MotRbacModule khoá điều này.
 func buildMux(d routerDeps) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(d.Obs.Middleware(), jsbody.Middleware(d.Logger), middleware.DecodeSegments("/api/v1"), middleware.RoutePath, chimw.GetHead)
@@ -191,7 +206,12 @@ func buildMux(d routerDeps) *chi.Mux {
 	r.NotFound(httpx.WriteRouteNotFound)
 	r.MethodNotAllowed(httpx.WriteRouteNotFound)
 
-	g := guards(d)
+	q := rbac.New(rbac.Deps{Pool: d.Pool, Redis: d.Redis, Logger: d.Logger})
+	ck := d.Quyen
+	if ck == nil {
+		ck = q
+	}
+	g := guards(d, ck)
 	r.Route("/api/v1", func(r chi.Router) {
 		// Mọi module mount bằng ĐƯỜNG DẪN ĐẦY ĐỦ (ADR-004 §3 ý 4), kể cả
 		// health từ khi P5 (RoutePath ở trên) xong.
@@ -209,7 +229,7 @@ func buildMux(d routerDeps) *chi.Mux {
 		// Module domain: mỗi context một wire_<ctx>.go, nhận chung bộ guard.
 		mountCatalog(r, d, g)
 		mountSearch(r, d, g)
-		mountIAM(r, d, g)
+		mountIAM(r, d, g, q)
 	})
 	return r
 }

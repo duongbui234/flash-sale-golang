@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
@@ -30,8 +32,9 @@ var errKhongCoUser = errors.New("auth: logout không có user trong context")
 // handler chỉ làm HTTP (spec SP2 §11.3, §12.4): đọc cookie hay thân (jsbody,
 // schema thân của dto.go), gọi service, ghi cookie và envelope. Lỗi đi qua
 // httpx.Fail: loiAuth ⇒ 401 với chuỗi đã chụp, lỗi 400 của schema thân ⇒ 400,
-// lỗi khác ⇒ 500 "Internal server error". Response lỗi không có Set-Cookie
-// (KS2 CS-C1): cookie chỉ ghi sau khi service xong.
+// loiKhongThay ⇒ 404 (anonymize), lỗi khác ⇒ 500 "Internal server error".
+// Response lỗi không có Set-Cookie (KS2 CS-C1): cookie chỉ ghi sau khi service
+// xong.
 type handler struct {
 	svc       *service
 	now       func() time.Time
@@ -156,4 +159,28 @@ func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
 	})
 	authn.XoaCSRF(w)
 	httpx.WriteCreatedKhongData(w, msgDangXuat)
+}
+
+// anonymize = AuthController.anonymizeUser (auth.controller.ts:118-128; spec SP2
+// §13.2 bước 2–9), sau chuỗi guard ProtectedCSRF(JWTLai, Perm(user:anonymize)):
+// idTho là param userId đã decode đúng một lần (DecodePathParams đầu chuỗi
+// guard). Thân Undefined (không thân thật, Content-Type không phải JSON,
+// urlencoded — ID-023) ⇒ 500 errThanUndefined như TypeError của `dto.reason`:
+// sau mọi guard, trước SQL, thắng cả 404. Không thì service.AnDanh dưới
+// context.WithoutCancel (A37); lỗi ⇒ httpx.Fail (404 loiKhongThay, còn lại
+// 500). nil ⇒ 201 {"success":true,"data":{"message":"User <idTho>
+// anonymized"},"msg":"Thao tác thành công"}. Không Set-Cookie; không
+// X-RateLimit-* (RateLimit mặc định không ghi header).
+func (h *handler) anonymize(w http.ResponseWriter, r *http.Request) {
+	idTho := chi.URLParam(r, "userId")
+	than := jsbody.From(r.Context())
+	if than.Kieu() == jsbody.KieuUndefined {
+		httpx.Fail(w, r, errThanUndefined)
+		return
+	}
+	if err := h.svc.AnDanh(context.WithoutCancel(r.Context()), idTho, than); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.WriteCreated(w, duLieuAnDanh{Message: msgDaAnDanh(idTho)}, httpx.DefaultOKMessage)
 }

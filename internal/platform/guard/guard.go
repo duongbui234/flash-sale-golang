@@ -8,8 +8,10 @@
 // route:
 //   - thiếu hay sai JWT ⇒ 401 trước 429 và trước 403 CSRF, không ZADD;
 //   - 429 của RateLimit đứng trước 403 CSRF, và request bị 403 CSRF đã ZADD;
-//   - 403 CSRF thắng mọi lỗi của guard cục bộ (lượt JWT thứ hai; Policies ở
-//     2c).
+//   - 403 CSRF thắng mọi lỗi của guard cục bộ (lượt JWT thứ hai; Policies).
+//
+// Thứ tự năm APP_GUARD là hằng ThuTuToanCuc; test hợp đồng route↔guard của
+// cmd/api so nó với nest-app-guards.json chụp từ dist (spec SP2 §13.1 M5).
 //
 // Go gắn guard theo route, không toàn cục. Sáu bộ, mỗi bộ ứng với một cách
 // khai của Nest:
@@ -22,7 +24,9 @@
 //     TokenBucket.
 //   - Protected(): route đọc cần JWT — JWT → RateLimit.
 //   - ProtectedCSRF(bước…): route ghi cần JWT — JWT → RateLimit → CSRF →
-//     guard cục bộ.
+//     guard cục bộ. Bước cục bộ: JWTLai() (@UseGuards(JwtAuthGuard)); 2c:
+//     Perm(ps…) (PoliciesGuard + @RequirePermissions(ps…), perm.go), luôn
+//     sau JWTLai.
 //
 // TokenBucket chỉ có ở route khai @TokenBucket; FeatureFlag là no-op ở mọi
 // route của Nest (ADR-001: chưa route nào dùng @FeatureFlag) nên chưa có
@@ -58,14 +62,22 @@ import (
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 )
+
+// ThuTuToanCuc: thứ tự năm APP_GUARD của Nest (app.module.ts:133-134,
+// throttler.module.ts:16, feature-flags.module.ts:21, csrf.module.ts:8;
+// ADR-001, đo bằng DependenciesScanner trên dist: spec SP2 §13 Node offline
+// mục 4) — nguồn của comment đầu package và của thứ tự trong ProtectedCSRF.
+var ThuTuToanCuc = [5]string{"JwtAuthGuard", "RateLimitGuard", "TokenBucketGuard", "FeatureFlagGuard", "CsrfGuard"}
 
 type Set struct {
 	Verifier *authn.Verifier
 	Limiter  *ratelimit.Limiter
 	TB       *ratelimit.TokenBucket
+	Quyen    authz.Checker // 2c: PoliciesGuard (bước Perm)
 }
 
 // Public cho route @Public() của Nest: DecodePathParams rồi chỉ RateLimit.
@@ -139,8 +151,9 @@ func (s Set) Protected() func(http.Handler) http.Handler {
 
 // Buoc là một guard cục bộ — @UseGuards cấp class hay method của Nest — chạy
 // SAU năm guard toàn cục (ADR-001), tức sau CSRF trong ProtectedCSRF. Nhận
-// Set để dùng chính Verifier, Limiter, TB của bộ guard. ProtectedCSRF gọi mỗi
-// Buoc MỘT lần, lúc dựng route. 2c thêm Perm(p) (PoliciesGuard).
+// Set để dùng chính Verifier, Limiter, TB, Quyen của bộ guard. ProtectedCSRF
+// gọi mỗi Buoc MỘT lần, lúc dựng route. Hai bước: JWTLai() và Perm(ps…)
+// (PoliciesGuard, perm.go).
 type Buoc func(s Set) func(http.Handler) http.Handler
 
 // JWTLai là JwtAuthGuard cục bộ (@UseGuards(JwtAuthGuard) của logout,

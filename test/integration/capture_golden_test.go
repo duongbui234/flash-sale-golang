@@ -233,13 +233,20 @@ func lenhCapture(t *testing.T, n *nestGia, dir string, env ...string) *exec.Cmd 
 	// user_049900 của lượt có POST register, dump fixture ⇒ không đọc được).
 	// Test cần DB thì truyền envDB(t, <database test>) — biến sau đè biến trước.
 	cmd.Env = append(cmd.Env, "PG_DB="+pgDBKhongCo)
-	// Lớp chốt 1 (go test TestYeuCauGoldenSong_* trên requests.yaml của repo)
-	// chạy trước lượt có POST login/register: test dùng lệnh giả, trừ test của
-	// chính chốt đó (capture_golden_trang_thai_test.go) ghi đè ở env.
-	cmd.Env = append(cmd.Env, "LENH_KIEM_LOP1=true")
+	// Lớp chốt 1 (go test -v TestYeuCauGoldenSong_* trên requests.yaml của repo)
+	// chạy trước lượt có POST login/register/anonymize: test dùng lệnh giả in
+	// đúng hai dòng PASS mà script đòi (R2, lenhLop1Gia), trừ test của chính
+	// chốt đó (capture_golden_trang_thai_test.go) ghi đè ở env.
+	cmd.Env = append(cmd.Env, lenhLop1Gia)
 	cmd.Env = append(cmd.Env, env...)
 	return cmd
 }
+
+// lenhLop1Gia: LENH_KIEM_LOP1 giả — exit 0 và in hai dòng "--- PASS" mà
+// kiem_lop1 của script đòi (DONG_PASS_LOP1; R2 của lát 2c, hợp đồng 2c §2 Task
+// 8), không chạy go test.
+const lenhLop1Gia = "LENH_KIEM_LOP1=python3 -c \"print('--- PASS: TestYeuCauGoldenSong_KhongDoiTrangThai (0.00s)'); " +
+	"print('--- PASS: TestYeuCauGoldenSong_Anonymize (0.00s)')\""
 
 // khongCoGolden: các id KHÔNG được có file golden trong dir.
 func khongCoGolden(t *testing.T, dir string, ids ...string) {

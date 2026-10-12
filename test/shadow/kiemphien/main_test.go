@@ -109,6 +109,26 @@ func TestKiemGiaTriDem(t *testing.T) {
 	}
 }
 
+// Giá trị blocklist:sid:<sid> (lát 2c, spec §4.3, §13.5 bước 3): đúng chữ "1"
+// (logout, thu hồi, đuổi phiên) hay "anonymized" (anonymize). Lý do vi phạm
+// không chứa giá trị.
+func TestKiemGiaTriBlocklist(t *testing.T) {
+	sai := []string{`giá trị không phải "1" hay "anonymized"`}
+	for _, tc := range []struct {
+		v    string
+		muon []string
+	}{
+		{"1", nil}, {"anonymized", nil},
+		{"", sai}, {"0", sai}, {"2", sai}, {"01", sai}, {"1 ", sai}, {" 1", sai}, {"1.0", sai}, {"true", sai},
+		{"Anonymized", sai}, {"ANONYMIZED", sai}, {"anonymised", sai}, {"anonymized ", sai}, {`"anonymized"`, sai},
+		{"anonymized\n", sai}, {"revoked", sai}, {"1anonymized", sai},
+	} {
+		if got := kiemGiaTriBlocklist(tc.v); !slices.Equal(got, tc.muon) {
+			t.Errorf("kiemGiaTriBlocklist(%q) = %q, muốn %q", tc.v, got, tc.muon)
+		}
+	}
+}
+
 // Cờ hay env sai ⇒ exit 2 trước khi mở client Redis; -thu-hoi đòi -uid và
 // -xac-nhan-db bằng đúng DB đang nối.
 func TestChay_CoSai_Exit2KhongMoRedis(t *testing.T) {
@@ -206,7 +226,7 @@ func TestKiemPhien_RedisThat_SachVaViPham(t *testing.T) {
 		t.Fatalf("state sạch: exit %d\n%s%s", code, out.String(), loi.String())
 	}
 	muon := "session:*: 1 key, 0 vi phạm\nrefresh_token:*: 1 key, 0 vi phạm\nuser_sessions:*: 1 key, 0 vi phạm\n" +
-		"login_attempts:email:*: 0 key, 0 vi phạm\nlogin_attempts:ip:*: 0 key, 0 vi phạm\nSẠCH\n"
+		"blocklist:sid:*: 0 key, 0 vi phạm\nlogin_attempts:email:*: 0 key, 0 vi phạm\nlogin_attempts:ip:*: 0 key, 0 vi phạm\nSẠCH\n"
 	if !strings.HasSuffix(out.String(), muon) || !strings.HasPrefix(out.String(), "kiemphien: Redis ") || !strings.Contains(out.String(), " DB 15, chỉ đọc\n") {
 		t.Errorf("output state sạch:\n%s\nmuốn kết thúc bằng:\n%s", out.String(), muon)
 	}
@@ -305,6 +325,68 @@ func TestKiemPhien_RedisThat_LoginAttempts(t *testing.T) {
 		}
 	}
 	for _, gt := range []string{"abc", "0x14", "99999999999999999999"} {
+		if strings.Contains(out.String(), gt) {
+			t.Errorf("output lộ giá trị %q:\n%s", gt, out.String())
+		}
+	}
+	docDuoc := map[string]bool{"SCAN": true, "TYPE": true, "GET": true, "PTTL": true, "ZRANGE": true}
+	for _, l := range layVet() {
+		if !docDuoc[l[0]] {
+			t.Errorf("chế độ kiểm gửi lệnh không phải đọc: %q", l)
+		}
+	}
+}
+
+// blocklist:sid:* trên Redis DB 15 (lát 2c, spec §4.3, §13.5 bước 3): "1" EX
+// 900 (thu hồi, đuổi phiên), "anonymized" bằng SETEX 900 (anonymize), "1" EX
+// ngắn (logout ghi exp − now của access token) ⇒ SẠCH; giá trị lạ, không TTL,
+// TTL quá 900 s, sai kiểu ⇒ từng vi phạm, exit 1; output không chứa giá trị;
+// công cụ chỉ gửi lệnh đọc.
+func TestKiemPhien_RedisThat_Blocklist(t *testing.T) {
+	rdb, getenv, layVet := moTrenDB15(t)
+	ctx := context.Background()
+	const b = "blocklist:sid:"
+	datChuoi(t, rdb, b+sidA, "1", 900*time.Second)
+	if err := rdb.SetEx(ctx, b+sidB, "anonymized", 900*time.Second).Err(); err != nil {
+		t.Fatal(err)
+	}
+	datChuoi(t, rdb, b+sidC, "1", 37*time.Second)
+	var out, loi bytes.Buffer
+	if code := chay(ctx, nil, getenv, &out, &loi); code != 0 {
+		t.Fatalf("blocklist sạch: exit %d\n%s%s", code, out.String(), loi.String())
+	}
+	if muon := "user_sessions:*: 0 key, 0 vi phạm\nblocklist:sid:*: 3 key, 0 vi phạm\nlogin_attempts:email:*: 0 key, 0 vi phạm\n"; !strings.Contains(out.String(), muon) ||
+		!strings.HasSuffix(out.String(), "\nSẠCH\n") {
+		t.Errorf("output blocklist sạch:\n%s\nmuốn có:\n%s", out.String(), muon)
+	}
+
+	datChuoi(t, rdb, b+"sid-gia-tri-la", "da-thu-hoi", time.Minute)
+	datChuoi(t, rdb, b+"sid-hoa", "ANONYMIZED", time.Minute)
+	datChuoi(t, rdb, b+"sid-khong-ttl", "1", 0)
+	datChuoi(t, rdb, b+"sid-ttl-dai", "anonymized", 901*time.Second)
+	if err := rdb.HSet(ctx, b+"sid-hash", "gia-tri-hash", "1").Err(); err != nil {
+		t.Fatal(err)
+	}
+	layVet()
+	out.Reset()
+	loi.Reset()
+	if code := chay(ctx, nil, getenv, &out, &loi); code != 1 {
+		t.Fatalf("blocklist hỏng: exit %d, muốn 1\n%s%s", code, out.String(), loi.String())
+	}
+	for _, d := range []string{
+		"blocklist:sid:*: 8 key, 5 vi phạm",
+		"VI PHẠM " + b + "sid-gia-tri-la: giá trị không phải \"1\" hay \"anonymized\"",
+		"VI PHẠM " + b + "sid-hoa: giá trị không phải \"1\" hay \"anonymized\"",
+		"VI PHẠM " + b + "sid-khong-ttl: không có TTL (Nest luôn ghi kèm hạn ≤ 900 s)",
+		"VI PHẠM " + b + "sid-ttl-dai: TTL vượt 900 s",
+		"VI PHẠM " + b + "sid-hash: kiểu hash, muốn string",
+		"CÓ 5 VI PHẠM",
+	} {
+		if !strings.Contains(out.String(), d+"\n") {
+			t.Errorf("output thiếu dòng %q:\n%s", d, out.String())
+		}
+	}
+	for _, gt := range []string{"da-thu-hoi", "ANONYMIZED", "gia-tri-hash"} {
 		if strings.Contains(out.String(), gt) {
 			t.Errorf("output lộ giá trị %q:\n%s", gt, out.String())
 		}

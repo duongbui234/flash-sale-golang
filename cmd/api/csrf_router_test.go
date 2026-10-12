@@ -11,7 +11,8 @@
 //	    quên gắn ở Go là lộ route ghi — như luật (b) của router_test.go với
 //	    JWT.
 //	(d) csrfMienGo ⊆ csrfMienNest: Go chỉ được miễn CSRF ở route mà Nest
-//	    cũng miễn.
+//	    cũng miễn. Từ lát 2c, csrfMienNest dựng từ nest-route-guards.json
+//	    (luật (g) của test hợp đồng route↔guard, spec SP2 §13.1 M5).
 //
 // Hai chữ cái (c), (d) theo spec SP2; router_test.go có mục (c), (d) riêng
 // của SP1 (golden, RoutePath + GetHead).
@@ -46,16 +47,21 @@ import (
 // probe sống).
 const msgCSRFNest = "CSRF token invalid or missing"
 
-// csrfMienNest: đúng 5 route @CsrfExempt() của Nest ở dev (KS2 M4 §1.3, grep
-// toàn src; production còn 4 vì webhooks/mock chỉ mount khi NODE_ENV !==
-// 'production'). Khoá theo "METHOD pattern" như chi.Walk in ra; mỗi dòng ghi
-// bằng chứng ở backend/src.
-var csrfMienNest = map[string]string{
-	"POST /api/v1/auth/register":     "modules/auth/auth.controller.ts:45-48 @Post('register') @Public() @CsrfExempt() @RateLimit({ max: 10, windowMs: 60_000 })",
-	"POST /api/v1/auth/login":        "modules/auth/auth.controller.ts:60-64 @Post('login') @Public() @CsrfExempt() @RateLimit({ max: 5, windowMs: 60_000 }) @TokenBucket({ name: 'login' })",
-	"POST /api/v1/auth/refresh":      "modules/auth/auth.controller.ts:76-79 @Post('refresh') @Public() @CsrfExempt() @RateLimit({ max: 20, windowMs: 60_000 })",
-	"POST /api/v1/webhooks/momo/ipn": "modules/payment/webhooks/momo-webhook.controller.ts:16,22-25 @Controller('webhooks/momo') @Public() @CsrfExempt() @Post('ipn')",
-	"POST /api/v1/webhooks/mock/ipn": "modules/payment/webhooks/mock-webhook.controller.ts:12,18-21 @Controller('webhooks/mock') @Public() @CsrfExempt() @Post('ipn'); payment.module.ts:51 chỉ mount khi NODE_ENV !== 'production'",
+// csrfMienNest: route @CsrfExempt() của Nest, dựng từ nest-route-guards.json
+// (p-route-guard.cjs trên dist dev; spec SP2 §13.1 M5 luật (g)) thay danh
+// sách tay của lát 2a. Khoá theo "METHOD pattern" như chi.Walk in ra (":x" ⇒
+// "{x}"), giá trị "<Controller>.<handler>" của Nest. Dev có đúng 5 route (KS2
+// M4 §1.3; production còn 4 vì webhooks/mock chỉ mount khi NODE_ENV !==
+// 'production').
+func csrfMienNest(t *testing.T) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	for _, x := range docBangNest(t) {
+		if x.CsrfExempt {
+			m[x.Method+" "+patternChiNest(x.Path)] = x.Controller + "." + x.Handler
+		}
+	}
+	return m
 }
 
 // csrfMienGo: route Go có method khác GET/HEAD được phép KHÔNG qua CSRF (bọc
@@ -181,10 +187,15 @@ func mienKhongThuocNest(goMien, nestMien map[string]string) []string {
 //     luật báo.
 //
 // Addr là cổng chết 127.0.0.1:9: hook lỡ gọi tiếp thì lệnh lỗi ngay, không
-// chạm Redis thật.
-func redisPhienGia(t *testing.T) *goredis.Client {
+// chạm Redis thật. truoc: hook chạy TRƯỚC hookPhienGia (go-redis gọi hook theo
+// thứ tự thêm; hookPhienGia không gọi tiếp), vd bộ đếm lệnh của test hợp đồng
+// route↔guard.
+func redisPhienGia(t *testing.T, truoc ...goredis.Hook) *goredis.Client {
 	t.Helper()
 	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:9", MaxRetries: -1, DialerRetries: 1, DialTimeout: time.Second})
+	for _, h := range truoc {
+		rdb.AddHook(h)
+	}
 	rdb.AddHook(hookPhienGia{})
 	t.Cleanup(func() { _ = rdb.Close() })
 	return rdb
@@ -289,7 +300,8 @@ func TestRedisPhienGia_TraLoiSanKhongMang(t *testing.T) {
 // route trong danh sách miễn không xét; pattern không dựng được path mẫu thì
 // báo, không im lặng bỏ qua.
 func TestRouter_RouteGhiThieuCSRF_BatDuocRouteThieuCSRF(t *testing.T) {
-	g := guards(depsLuatCSRF(t))
+	d := depsLuatCSRF(t)
+	g := guards(d, d.Quyen)
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	cam := func(w http.ResponseWriter, _ *http.Request) { httpx.WriteErr(w, http.StatusForbidden, "Forbidden") }
 
@@ -364,18 +376,20 @@ func TestRouter_MienCSRF_BatDuocMienNgoaiNest(t *testing.T) {
 		"POST /api/v1/orders":       "tổng hợp",
 		"POST /api/v1/auth/logout":  "tổng hợp",
 	}
-	assertViolations(t, mienKhongThuocNest(goMien, csrfMienNest), []string{
+	assertViolations(t, mienKhongThuocNest(goMien, csrfMienNest(t)), []string{
 		`csrfMienGo có "POST /api/v1/auth/logout"`,
 		`csrfMienGo có "POST /api/v1/orders"`,
 	})
 }
 
-// Luật (d) trên hai danh sách thật; csrfMienNest đúng 5 route của dev.
+// Luật (d) trên hai danh sách thật; csrfMienNest (từ nest-route-guards.json)
+// đúng 5 route của dev.
 func TestRouter_MienCSRFGo_TapConNest(t *testing.T) {
-	for _, v := range mienKhongThuocNest(csrfMienGo, csrfMienNest) {
+	nest := csrfMienNest(t)
+	for _, v := range mienKhongThuocNest(csrfMienGo, nest) {
 		t.Error(v)
 	}
-	if len(csrfMienNest) != 5 {
-		t.Errorf("csrfMienNest có %d route, muốn đúng 5 route @CsrfExempt() của dev (KS2 M4 §1.3)", len(csrfMienNest))
+	if len(nest) != 5 {
+		t.Errorf("csrfMienNest có %d route, muốn đúng 5 route @CsrfExempt() của dev (KS2 M4 §1.3)", len(nest))
 	}
 }
