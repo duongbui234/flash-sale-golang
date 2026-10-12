@@ -74,6 +74,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -560,6 +561,9 @@ func moTruongX(t *testing.T) *moiTruongX {
 	if nest == "" {
 		t.Fatalf("%s=1 nhưng NEST_UPSTREAM chưa set — chạy: set -a && . ./.env && set +a", batXuyenBackend)
 	}
+	if err := kiemNestUpstreamX(nest); err != nil {
+		t.Fatal(err)
+	}
 	matKhau := os.Getenv("SEED_USER_PASSWORD")
 	if matKhau == "" {
 		matKhau = os.Getenv("SMOKE_USER_PASSWORD")
@@ -852,6 +856,11 @@ func (k *kichBanX) goi(ben, nhan, method, path string, hdr http.Header, than []b
 	cid := fmt.Sprintf("xm-%s-%s-%02d", k.e.lan, strings.ToLower(k.ma), k.buoc)
 	req, err := http.NewRequest(method, goc+path, bytes.NewReader(than))
 	if err != nil {
+		k.t.Fatal(err)
+	}
+	// Path thật sau khi ghép gốc (T11-m1): gốc mang path thì path gửi khác path
+	// vừa qua chốt.
+	if err := kiemPathKhongAnonymize(method, req.URL.EscapedPath()); err != nil {
 		k.t.Fatal(err)
 	}
 	if than == nil {
@@ -1900,6 +1909,26 @@ func kiemPathKhongAnonymize(method, path string) error {
 	return nil
 }
 
+// kiemNestUpstreamX: chốt gốc NEST_UPSTREAM của harness X (T11-m1 của review
+// lát 2c) — chỉ nhận scheme://host[:port] (http hay https; path rỗng hay "/",
+// không query, không fragment, không "?" hay "#" trơn). goi gửi tới gốc +
+// path: gốc mang path hay query thì request thật đi tới đường khác path đã qua
+// kiemPathKhongAnonymize. Gọi đầu moTruongX, trước mọi I/O; lỗi ⇒ t.Fatal.
+func kiemNestUpstreamX(nest string) error {
+	u, err := url.Parse(nest)
+	switch {
+	case err != nil:
+		return fmt.Errorf("chốt anonymize của ma trận X: NEST_UPSTREAM %q không đọc được (%v); không gửi", nest, err)
+	case (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Opaque != "":
+		return fmt.Errorf("chốt anonymize của ma trận X: NEST_UPSTREAM %q không phải http(s)://host[:port]; không gửi", nest)
+	case (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		strings.ContainsAny(nest, "?#"):
+		return fmt.Errorf("chốt anonymize của ma trận X: NEST_UPSTREAM %q có path, query hay fragment — harness ghép "+
+			"gốc + path, request thật sẽ đi khác path đã qua chốt; chỉ nhận http(s)://host[:port]; không gửi", nest)
+	}
+	return nil
+}
+
 // Chốt anonymize của harness X (spec SP2 §13.4.5; hợp đồng 2c §2 Task 11):
 // hàm thuần, không mạng. Chặn: mọi path mà Express của Nest hay router Go
 // khớp vào :userId/anonymize — không phân biệt hoa thường, "/" cuối, sau khi
@@ -1938,7 +1967,16 @@ func TestKiemPathKhongAnonymize(t *testing.T) {
 		{"logout", http.MethodPost, pathLogoutX, false},
 		{"GET ở Go", http.MethodGet, pathGetGoX, false},
 		{"GET ở Nest", http.MethodGet, pathGetNestX, false},
-		{"health của Nest", http.MethodGet, "/api/v1/health/live", false},
+		{"health của Nest", http.MethodGet, pathSongNestX, false},
+		// T11-m3 của review lát 2c. userId có ";" vẫn là một segment thô (cả
+		// Express lẫn router Go khớp :userId) ⇒ chặn.
+		{"userId x;y", http.MethodPost, "/api/v1/auth/x;y/anonymize", true},
+		// Cho qua CÓ CHỦ ĐÍCH: router Express 5 (path-to-regexp) và router Go so
+		// route trên path THÔ — "%61nonymize" không phải chữ "anonymize", và
+		// ";x" sau segment cuối làm path khác route (không có quy ước tham số
+		// ";" như matrix URI) ⇒ cả N lẫn G 404, không tới handler anonymize.
+		{"%61nonymize (path thô không khớp)", http.MethodPost, "/api/v1/auth/x/%61nonymize", false},
+		{"anonymize;x (path thô không khớp)", http.MethodPost, dich + ";x", false},
 		{"anonymize chỉ trong query", http.MethodPost, pathLoginX + "?next=" + dich, false},
 		{"anonymize chỉ sau #", http.MethodPost, pathLoginX + "#" + dich, false},
 		{"thiếu segment userId", http.MethodPost, "/api/v1/auth/anonymize", false},
@@ -2024,5 +2062,235 @@ func TestXuyenBackend_MoiRequestQuaChotAnonymize(t *testing.T) {
 	if muon := []string{"moTruongX: e.hc.Get", "goi: k.e.hc.Do"}; !slices.Equal(gui, muon) {
 		t.Errorf("lời gửi request của harness X (hàm: lời gọi) = %q, muốn %q — đường gửi mới phải đặt chốt "+
 			"kiemPathKhongAnonymize rồi mới thêm vào danh sách", gui, muon)
+	}
+}
+
+// T11-m1 của review lát 2c: NEST_UPSTREAM của harness X chỉ là gốc
+// scheme://host[:port] — goi ghép gốc + path, nên path, query hay fragment của
+// gốc (kể cả "?" hay "#" trơn) làm request thật tới đường khác path đã qua chốt
+// anonymize (vd gốc …/api/v1/auth/x + path /anonymize). Hàm thuần, không mạng.
+func TestKiemNestUpstreamX(t *testing.T) {
+	for _, tc := range []struct {
+		nest string
+		qua  bool
+	}{
+		{"http://localhost:8100", true},
+		{"http://127.0.0.1:8100", true},
+		{"https://nest.example", true},
+		{"http://127.0.0.1:8100/", true},
+		{"http://127.0.0.1:8100/api/v1/auth/x", false},
+		{"http://127.0.0.1:8100/x", false},
+		{"http://127.0.0.1:8100/%2F", false},
+		{"http://127.0.0.1:8100?a=1", false},
+		{"http://127.0.0.1:8100?", false},
+		{"http://127.0.0.1:8100#x", false},
+		{"http://127.0.0.1:8100#", false},
+		{"http://127.0.0.1:8100/api/v1/auth/x/anonymize?", false},
+		{"localhost:8100", false},
+		{"127.0.0.1:8100", false},
+		{"ftp://127.0.0.1:8100", false},
+		{"http://", false},
+		{"", false},
+		{"http://[::1", false},
+	} {
+		err := kiemNestUpstreamX(tc.nest)
+		if (err == nil) != tc.qua {
+			t.Errorf("kiemNestUpstreamX(%q) = %v, muốn qua = %v", tc.nest, err, tc.qua)
+		}
+		if err != nil && !strings.Contains(err.Error(), "không gửi") {
+			t.Errorf("kiemNestUpstreamX(%q): lỗi %q, muốn nêu \"không gửi\"", tc.nest, err)
+		}
+	}
+}
+
+// T11-m2 (phần) của review lát 2c: mỗi lời dựng request của harness X
+// (http.NewRequest, http.NewRequestWithContext, hc.Get) đứng sau chốt ở ĐÚNG
+// dạng `if err := kiemPathKhongAnonymize(<method>, <path>); err != nil {
+// ….Fatal(…) }` với CÙNG định danh method và path mà lời dựng dùng (URL là
+// <gốc> + <path>), hai định danh đó không bị gán lại trong hàm; và request dựng
+// bằng NewRequest được kiểm lại trên req.URL.EscapedPath() (path thật sau ghép
+// gốc, T11-m1) trước lời gửi Do. Cây cú pháp của chính file này, không mạng.
+func TestXuyenBackend_ChotDangIfCungDinhDanh(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "auth_xuyen_backend_test.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(n ast.Node) string {
+		var b bytes.Buffer
+		if err := printer.Fprint(&b, fset, n); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	// chot: (method, path) của mọi `if err := kiemPathKhongAnonymize(m, p);
+	// err != nil { …Fatal(…) }` trong thân, kèm vị trí.
+	type chotIf struct {
+		m, p string
+		pos  token.Pos
+	}
+	gan := func(body *ast.BlockStmt) map[string]bool {
+		g := map[string]bool{}
+		ast.Inspect(body, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.AssignStmt:
+				for _, l := range x.Lhs {
+					if id, la := l.(*ast.Ident); la {
+						g[id.Name] = true
+					}
+				}
+			case *ast.IncDecStmt:
+				g[in(x.X)] = true
+			}
+			return true
+		})
+		return g
+	}
+	dem := map[string]int{}
+	for _, dc := range f.Decls {
+		fd, la := dc.(*ast.FuncDecl)
+		if !la || fd.Body == nil {
+			continue
+		}
+		var chot []chotIf
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			is, la := n.(*ast.IfStmt)
+			if !la {
+				return true
+			}
+			as, la := is.Init.(*ast.AssignStmt)
+			if !la || as.Tok != token.DEFINE || len(as.Lhs) != 1 || in(as.Lhs[0]) != "err" || len(as.Rhs) != 1 {
+				return true
+			}
+			c, la := as.Rhs[0].(*ast.CallExpr)
+			if !la || in(c.Fun) != "kiemPathKhongAnonymize" || len(c.Args) != 2 || in(is.Cond) != "err != nil" {
+				return true
+			}
+			fatal := false
+			ast.Inspect(is.Body, func(n ast.Node) bool {
+				if c, la := n.(*ast.CallExpr); la && strings.HasSuffix(in(c.Fun), ".Fatal") {
+					fatal = true
+				}
+				return true
+			})
+			if fatal {
+				chot = append(chot, chotIf{in(c.Args[0]), in(c.Args[1]), is.Pos()})
+			}
+			return true
+		})
+		daGan := gan(fd.Body)
+		coChot := func(m, p string, truoc token.Pos) bool {
+			return slices.ContainsFunc(chot, func(c chotIf) bool { return c.m == m && c.p == p && c.pos < truoc })
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			c, la := n.(*ast.CallExpr)
+			if !la {
+				return true
+			}
+			var m, u ast.Expr
+			switch ten := in(c.Fun); {
+			case ten == "http.NewRequest" && len(c.Args) == 3:
+				m, u = c.Args[0], c.Args[1]
+			case ten == "http.NewRequestWithContext" && len(c.Args) == 4:
+				m, u = c.Args[1], c.Args[2]
+			case regexp.MustCompile(`(^|\.)hc\.Get$`).MatchString(ten) && len(c.Args) == 1:
+				u = c.Args[0]
+			default:
+				return true
+			}
+			dem[fd.Name.Name]++
+			viTri := fset.Position(c.Pos())
+			cong, la := u.(*ast.BinaryExpr)
+			pid, laId := ast.Expr(nil), false
+			if la && cong.Op == token.ADD {
+				pid = cong.Y
+				_, laId = cong.Y.(*ast.Ident)
+			}
+			if !laId {
+				t.Errorf("%s: URL %s của lời dựng request không có dạng <gốc> + <định danh path>", viTri, in(u))
+				return true
+			}
+			ms := "http.MethodGet"
+			if m != nil {
+				ms = in(m)
+			}
+			if !coChot(ms, in(pid), c.Pos()) {
+				t.Errorf("%s: %s(%s, %s…) không đứng sau `if err := kiemPathKhongAnonymize(%s, %s); err != nil "+
+					"{ ….Fatal(…) }` trong %s", viTri, in(c.Fun), ms, in(u), ms, in(pid), fd.Name.Name)
+			}
+			for _, id := range []string{ms, in(pid)} {
+				if daGan[id] {
+					t.Errorf("%s: %s bị gán lại trong %s — giá trị qua chốt có thể khác giá trị gửi", viTri, id, fd.Name.Name)
+				}
+			}
+			if m == nil {
+				return true
+			}
+			// NewRequest: kiểm lại path thật (sau ghép gốc) trước Do.
+			var bienReq string
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if as, la := n.(*ast.AssignStmt); la && len(as.Rhs) == 1 && as.Rhs[0] == c && len(as.Lhs) == 2 {
+					bienReq = in(as.Lhs[0])
+				}
+				return true
+			})
+			var do token.Pos
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if d, la := n.(*ast.CallExpr); la && do == token.NoPos && regexp.MustCompile(`(^|\.)hc\.Do$`).MatchString(in(d.Fun)) {
+					do = d.Pos()
+				}
+				return true
+			})
+			if bienReq == "" || do == token.NoPos || !slices.ContainsFunc(chot, func(k chotIf) bool {
+				return k.m == ms && k.p == bienReq+".URL.EscapedPath()" && k.pos > c.Pos() && k.pos < do
+			}) {
+				t.Errorf("%s: request dựng bằng %s không được kiểm lại `if err := kiemPathKhongAnonymize(%s, "+
+					"%s.URL.EscapedPath()); err != nil { ….Fatal(…) }` giữa lời dựng và hc.Do", viTri, in(c.Fun), ms, bienReq)
+			}
+			return true
+		})
+	}
+	if muon := map[string]int{"moTruongX": 1, "goi": 1}; !maps.Equal(dem, muon) {
+		t.Errorf("lời dựng request theo hàm = %v, muốn %v", dem, muon)
+	}
+	// moTruongX: chốt gốc NEST_UPSTREAM (T11-m1) ở dạng if/Fatal trên chính
+	// biến nest, trước lời gửi đầu tiên.
+	for _, dc := range f.Decls {
+		fd, la := dc.(*ast.FuncDecl)
+		if !la || fd.Name.Name != "moTruongX" {
+			continue
+		}
+		var chotGoc, gui token.Pos
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.IfStmt:
+				if as, la := x.Init.(*ast.AssignStmt); la && len(as.Rhs) == 1 && in(as.Rhs[0]) == "kiemNestUpstreamX(nest)" &&
+					in(x.Cond) == "err != nil" && strings.Contains(in(x.Body), "t.Fatal(") && chotGoc == token.NoPos {
+					chotGoc = x.Pos()
+				}
+			case *ast.CallExpr:
+				if regexp.MustCompile(`(^|\.)hc\.`).MatchString(in(x.Fun)) && gui == token.NoPos {
+					gui = x.Pos()
+				}
+			}
+			return true
+		})
+		if chotGoc == token.NoPos || gui == token.NoPos || chotGoc > gui {
+			t.Errorf("moTruongX: thiếu `if err := kiemNestUpstreamX(nest); err != nil { t.Fatal(…) }` trước lời gửi đầu tiên")
+		}
+		soGanNest := 0
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if as, la := n.(*ast.AssignStmt); la {
+				for _, l := range as.Lhs {
+					if in(l) == "nest" {
+						soGanNest++
+					}
+				}
+			}
+			return true
+		})
+		if soGanNest != 1 {
+			t.Errorf("moTruongX: nest được gán %d lần, muốn đúng một (khai báo) — giá trị qua chốt có thể khác gốc gửi", soGanNest)
+		}
 	}
 }
