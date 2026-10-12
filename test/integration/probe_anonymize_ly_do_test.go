@@ -22,8 +22,9 @@ package integration
 //   - Task 2(c) (spec §13.7 điểm 2, ID-034 mở rộng): một tiến trình lạnh
 //     --do-sau-mot ở biên T_a đọc từ dòng tomTat của
 //     internal/iam/auth/testdata/do-sau-ly-do-node.jsonl: reason mảng T_a−1 tầng
-//     ⇒ 201, 5000 tầng ⇒ 500 quaSau. Không tái tạo cả --do-sau (≈ 460 tiến
-//     trình; file không tất định ở dải giữa).
+//     ⇒ 201, T_a và 5000 tầng ⇒ 500 quaSau; mảng có lá số (mang-la, đợt sửa cuối
+//     2c) ⇒ 201 dưới ngưỡng của nó, 500 quaSau ở ngưỡng. Không tái tạo cả
+//     --do-sau (≈ 900 tiến trình; file không tất định ở dải giữa).
 
 import (
 	"context"
@@ -32,6 +33,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -266,6 +268,7 @@ func TestProbeAnonymizeLyDo_ChotAnToanExit2TruocIO(t *testing.T) {
 		{"con_thua_ke_redis", env(), []string{"--con", "a03-object-rong"}, "--con: môi trường có REDIS_"},
 		{"do_sau_hinh_la", env(), []string{"--do-sau", "--hinh", "mang,tron"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"do_sau_mot_hinh_la", env(), []string{"--do-sau-mot", "tron", "10", "1"}, "dùng: p-anonymize-ly-do.mjs"},
+		{"do_sau_mot_hau_to_la_sai", env(), []string{"--do-sau-mot", "mang-la-la", "10", "1"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"do_sau_mot_qua_sau", env(), []string{"--do-sau-mot", "mang", "50001", "1"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"do_sau_mot_khong_duyet_sai_do_sau", env(), []string{"--do-sau-mot", "x05-kc-key-thua-sau", "3000", "1"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"do_sau_mot_tz", env("TZ=Asia/Ho_Chi_Minh"), []string{"--do-sau-mot", "mang", "10", "1"}, "TZ phải là UTC"},
@@ -473,13 +476,20 @@ func chayNodeEnv(t *testing.T, env []string, thamSo ...string) (string, string, 
 	return "", "", -1
 }
 
-// hinhDoSauLyDo: chín hình của hợp đồng 2c §2 Task 2(c), đúng thứ tự đo.
-var hinhDoSauLyDo = []string{"mang", "object", "xen", "type", "raw", "proto", "giu", "enum", "json"}
+// hinhDoSauLyDo: chín hình của hợp đồng 2c §2 Task 2(c), rồi chín biến thể "-la"
+// (đợt sửa cuối 2c, T6-I1: phần trong cùng có thêm lá số 0), đúng thứ tự đo.
+var (
+	hinhGocLyDo   = []string{"mang", "object", "xen", "type", "raw", "proto", "giu", "enum", "json"}
+	hinhDoSauLyDo = append(append([]string{}, hinhGocLyDo...), "mang-la", "object-la", "xen-la", "type-la", "raw-la",
+		"proto-la", "giu-la", "enum-la", "json-la")
+)
 
 // docDoSauLyDo đọc do-sau-ly-do-node.jsonl (dòng _dau đúng byte): T_a của dòng
-// tomTat duy nhất (mọi kiểm đạt), chín dòng nguong đúng thứ tự hình với T_a ≤
-// ngưỡng nhỏ nhất, mỗi hình có ≥ 5 điểm ở T_a−1 đều 201, bốn ca khongDuyet 201.
-func docDoSauLyDo(t *testing.T) int {
+// tomTat duy nhất (mọi kiểm đạt), mười tám dòng nguong đúng thứ tự hình với T_a
+// ≤ ngưỡng nhỏ nhất của chín hình gốc; mỗi hình gốc có ≥ 5 điểm ở T_a−1 đều
+// 201, mang có ≥ 5 điểm ở T_a đều 500 (T2-m1); mỗi hình "-la" có ≥ 8 điểm ở
+// ngưỡng−1 của nó đều 201; bốn ca khongDuyet 201. Trả T_a và ngưỡng từng hình.
+func docDoSauLyDo(t *testing.T) (int, map[string]int) {
 	t.Helper()
 	raw, err := os.ReadFile(fileDoSauLyDo)
 	if err != nil {
@@ -509,32 +519,49 @@ func docDoSauLyDo(t *testing.T) int {
 			if Ta >= 0 {
 				t.Fatalf("%s có hơn một dòng tomTat", fileDoSauLyDo)
 			}
-			if jsonGon(m["kiemTa1"]) != `{"lan":5,"tatCa201":true}` || m["kiem5000"] != true || m["kiem12000Proto"] != true ||
-				m["khongDuyet40000"] != true {
+			if jsonGon(m["kiemTa1"]) != `{"lan":5,"tatCa201":true}` || jsonGon(m["kiemLa"]) != `{"lan":8,"tatCa201":true}` ||
+				m["kiem5000"] != true || m["kiem12000Proto"] != true || m["khongDuyet40000"] != true {
 				t.Fatalf("tomTat có kiểm không đạt: %s", d)
 			}
 			Ta = x.Ta
 		}
 		ds = append(ds, x)
 	}
-	var nguong []string
+	var thuTu []string
+	nguong := map[string]int{}
 	nhoNhat := 1 << 30
-	diemT1 := map[string]int{}
+	for _, x := range ds {
+		if x.Loai == "nguong" {
+			thuTu = append(thuTu, x.Hinh)
+			nguong[x.Hinh] = x.Nguong
+			if slices.Contains(hinhGocLyDo, x.Hinh) {
+				nhoNhat = min(nhoNhat, x.Nguong)
+			}
+		}
+	}
+	duoi, taiMang := map[string]int{}, 0
 	khongDuyet := 0
 	for _, x := range ds {
 		switch x.Loai {
-		case "nguong":
-			nguong = append(nguong, x.Hinh)
-			nhoNhat = min(nhoNhat, x.Nguong)
 		case "diem":
 			if x.KhongTatDinh == nil {
 				t.Fatalf("điểm %s %d thiếu khongTatDinh", x.Hinh, x.DoSau)
 			}
-			if x.DoSau == Ta-1 {
+			bien := Ta
+			if !slices.Contains(hinhGocLyDo, x.Hinh) {
+				bien = nguong[x.Hinh]
+			}
+			if x.DoSau == bien-1 {
 				if x.Status != 201 {
-					t.Fatalf("điểm %s %d (T_a−1) ra %d, muốn 201", x.Hinh, x.DoSau, x.Status)
+					t.Fatalf("điểm %s %d (biên−1) ra %d, muốn 201", x.Hinh, x.DoSau, x.Status)
 				}
-				diemT1[x.Hinh]++
+				duoi[x.Hinh]++
+			}
+			if x.Hinh == "mang" && x.DoSau == Ta {
+				if x.Status != 500 || x.Loi != "quaSau" {
+					t.Fatalf("điểm mang %d (T_a) ra %d %q, muốn 500 quaSau", x.DoSau, x.Status, x.Loi)
+				}
+				taiMang++
 			}
 		case "khongDuyet":
 			if x.DoSau != 40000 || x.Status != 201 {
@@ -543,35 +570,48 @@ func docDoSauLyDo(t *testing.T) int {
 			khongDuyet++
 		}
 	}
-	if Ta < 2 || jsonGon(nguong) != jsonGon(hinhDoSauLyDo) || Ta > nhoNhat || khongDuyet != 4 {
-		t.Fatalf("%s: T_a %d, nguong %q (muốn đúng chín hình %q), ngưỡng nhỏ nhất %d, %d ca không duyệt (muốn 4)",
-			fileDoSauLyDo, Ta, nguong, hinhDoSauLyDo, nhoNhat, khongDuyet)
+	if Ta < 2 || jsonGon(thuTu) != jsonGon(hinhDoSauLyDo) || Ta > nhoNhat || khongDuyet != 4 {
+		t.Fatalf("%s: T_a %d, nguong %q (muốn đúng mười tám hình %q), ngưỡng nhỏ nhất của hình gốc %d, %d ca không duyệt (muốn 4)",
+			fileDoSauLyDo, Ta, thuTu, hinhDoSauLyDo, nhoNhat, khongDuyet)
 	}
 	for _, h := range hinhDoSauLyDo {
-		if diemT1[h] < 5 {
-			t.Fatalf("hình %s có %d điểm ở T_a−1 = %d, muốn ≥ 5", h, diemT1[h], Ta-1)
+		muon := 5
+		if !slices.Contains(hinhGocLyDo, h) {
+			muon = 8
+		}
+		if duoi[h] < muon {
+			t.Fatalf("hình %s có %d điểm ở biên−1, muốn ≥ %d", h, duoi[h], muon)
 		}
 	}
-	return Ta
+	if taiMang < 5 {
+		t.Fatalf("mang có %d điểm ở T_a = %d, muốn ≥ 5 (đều 500)", taiMang, Ta)
+	}
+	return Ta, nguong
 }
 
-// TestProbeAnonymizeLyDo_DoSauMot_BienTa: một tiến trình lạnh --do-sau-mot ở biên
-// T_a (ID-034 mở rộng, spec §13.7 điểm 2): reason mảng T_a−1 tầng ⇒ 201; 5000
-// tầng ⇒ 500 quaSau (RangeError của bộ tuần tự Prisma, sau UPDATE).
+// TestProbeAnonymizeLyDo_DoSauMot_BienTa: mỗi điểm một tiến trình lạnh
+// --do-sau-mot (ID-034 mở rộng, spec §13.7 điểm 2): reason mảng T_a−1 tầng ⇒
+// 201; T_a (T2-m1) và 5000 tầng ⇒ 500 quaSau (RangeError của bộ tuần tự Prisma,
+// sau UPDATE); mảng có lá số (mang-la) ⇒ 201 ở ngưỡng−1 của nó, 500 quaSau ở
+// ngưỡng (= T_a − 1: lá tốn một tầng của K).
 func TestProbeAnonymizeLyDo_DoSauMot_BienTa(t *testing.T) {
 	canNestDistLyDo(t)
-	Ta := docDoSauLyDo(t)
+	Ta, nguong := docDoSauLyDo(t)
 	env := envProbeLyDo(t)
 	for _, ca := range []struct {
+		hinh          string
 		doSau, status int
 		loi           string
 	}{
-		{Ta - 1, 201, ""},
-		{5000, 500, "quaSau"},
+		{"mang", Ta - 1, 201, ""},
+		{"mang", Ta, 500, "quaSau"},
+		{"mang", 5000, 500, "quaSau"},
+		{"mang-la", nguong["mang-la"] - 1, 201, ""},
+		{"mang-la", nguong["mang-la"], 500, "quaSau"},
 	} {
-		out, loi, code := chayNode(t, env, probeLyDo, "--do-sau-mot", "mang", strconv.Itoa(ca.doSau), "1")
+		out, loi, code := chayNode(t, env, probeLyDo, "--do-sau-mot", ca.hinh, strconv.Itoa(ca.doSau), "1")
 		if code != 0 {
-			t.Fatalf("--do-sau-mot mang %d exit %d: %s", ca.doSau, code, loi)
+			t.Fatalf("--do-sau-mot %s %d exit %d: %s", ca.hinh, ca.doSau, code, loi)
 		}
 		var kq struct {
 			Status int    `json:"status"`
@@ -582,7 +622,7 @@ func TestProbeAnonymizeLyDo_DoSauMot_BienTa(t *testing.T) {
 			t.Fatalf("dòng JSON cuối hỏng: %v", err)
 		}
 		if kq.Status != ca.status || kq.Loi != ca.loi {
-			t.Errorf("--do-sau-mot mang %d (T_a = %d) = %d %q, muốn %d %q", ca.doSau, Ta, kq.Status, kq.Loi, ca.status, ca.loi)
+			t.Errorf("--do-sau-mot %s %d (T_a = %d) = %d %q, muốn %d %q", ca.hinh, ca.doSau, Ta, kq.Status, kq.Loi, ca.status, ca.loi)
 		}
 	}
 }

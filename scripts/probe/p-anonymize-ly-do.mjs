@@ -75,21 +75,27 @@
 //   --do-sau [--hinh mang,…]
 //                        Cha giữ database thử, KHÔNG nạp app. Mỗi điểm đo là MỘT
 //                        tiến trình con lạnh mới (--do-sau-mot), không request nào
-//                        chạy trước. Với mỗi hình (HINH_DO_SAU, độ sâu theo định
-//                        nghĩa M7, reason ở tầng 1): tìm nhị phân trên [2000, 5000]
-//                        ([2000, 12000] với proto) độ sâu nhỏ nhất mà ít nhất một
-//                        trong 3 tiến trình ra 500 ⇒ dòng nguong; T_a = min các
-//                        ngưỡng; kiểm T_a−1 cho MỌI hình bằng 5 tiến trình (có 500
-//                        ⇒ T_a := T_a−1, kiểm lại); ghi T_a mỗi hình 5 tiến trình;
-//                        5000 (mọi hình trừ proto) và 12000 (proto) ×3 phải 500;
-//                        bốn ca cây không duyệt x05, x06, x07, x09 (40 000 tầng,
-//                        thân như corpus) phải 201. In _dau, rồi (khi xong, theo
-//                        thứ tự đo) {"loai":"diem","hinh","doSau","lan","status",
-//                        "loi"?,"khongTatDinh"} | {"loai":"nguong","hinh","nguong"}
-//                        | {"loai":"khongDuyet","ca","doSau":40000,"status"}, rồi
-//                        {"loai":"tomTat","Ta","kiemTa1":{"lan":5,"tatCa201"},
-//                        "kiem5000","kiem12000Proto","khongDuyet40000"};
-//                        khongTatDinh = T_a ≤ doSau < 5000 (proto: < 12000). Một
+//                        chạy trước. Với mỗi hình (HINH_DO_SAU, độ sâu d = số mảng
+//                        hay object theo định nghĩa M7, reason ở tầng 1): tìm nhị
+//                        phân trên [2000, 5000] ([2000, 12000] với proto, proto-la)
+//                        độ sâu nhỏ nhất mà ít nhất một trong 3 tiến trình ra 500
+//                        ⇒ dòng nguong; T_a = min ngưỡng của chín hình gốc
+//                        (HINH_GOC); kiểm T_a−1 cho MỌI hình gốc bằng 5 tiến trình
+//                        (có 500 ⇒ T_a := T_a−1, kiểm lại); ghi T_a mỗi hình gốc 5
+//                        tiến trình. Chín hình "-la" (HINH_LA, đợt sửa cuối 2c,
+//                        T6-I1): cùng d container, phần trong cùng thêm một lá
+//                        nguyên thuỷ (số 0) ở tầng d + 1; mỗi hình chặt quanh
+//                        ngưỡng riêng: ngưỡng−1 ×8 phải 201, ghi ngưỡng ×8. 5000
+//                        (mọi hình trừ proto, proto-la) và 12000 (proto, proto-la)
+//                        ×3 phải 500; bốn ca cây không duyệt x05, x06, x07, x09
+//                        (40 000 tầng, thân như corpus) phải 201. In _dau, rồi
+//                        (khi xong, theo thứ tự đo) {"loai":"diem","hinh","doSau",
+//                        "lan","status","loi"?,"khongTatDinh"} | {"loai":"nguong",
+//                        "hinh","nguong"} | {"loai":"khongDuyet","ca","doSau":40000,
+//                        "status"}, rồi {"loai":"tomTat","Ta","kiemTa1":{"lan":5,
+//                        "tatCa201"},"kiemLa":{"lan":8,"tatCa201"},"kiem5000",
+//                        "kiem12000Proto","khongDuyet40000"}; khongTatDinh = T_a ≤
+//                        doSau < 5000 (proto, proto-la: < 12000). Một
 //                        kiểm không đạt ⇒ vẫn in tomTat, exit 1. Tiến độ ra stderr.
 //   --do-sau-mot <hình | x05…x09> <độ sâu> <lần>
 //                        Một điểm: đặt lại nạn nhân 5b2c0000-0000-7000-8000-0000000c9999,
@@ -442,33 +448,43 @@ const CA = dungCa();
 const CA_THEO_ID = new Map(CA.map((c) => [c.id, c]));
 
 // Chín hình độ sâu (hợp đồng 2c §2 Task 2(c), chốt ở hợp đồng): d = độ sâu
-// theo định nghĩa M7, reason ở tầng 1; thân = {"reason":R}.
-const HINH_DO_SAU = ['mang', 'object', 'xen', 'type', 'raw', 'proto', 'giu', 'enum', 'json'];
+// theo định nghĩa M7 (số mảng hay object), reason ở tầng 1; thân =
+// {"reason":R}. Phần trong cùng là mảng rỗng, trừ object (lá 1) và xen với d
+// chẵn (lá 1).
+const HINH_GOC = ['mang', 'object', 'xen', 'type', 'raw', 'proto', 'giu', 'enum', 'json'];
+// Đợt sửa cuối 2c (T6-I1): biến thể "-la" của mỗi hình — cùng d container, phần
+// trong cùng chứa một lá nguyên thuỷ (số 0) ở tầng d + 1 (K = JSON.stringify
+// với replacer của Prisma gọi replacer cho cả lá: tốn thêm một tầng stack).
+const HINH_LA = HINH_GOC.map((h) => h + '-la');
+const HINH_DO_SAU = [...HINH_GOC, ...HINH_LA];
 // Bốn ca cây Prisma không duyệt (40 000 tầng), thân đúng corpus (addendum
 // k2c-anonymize-offline.mjs dòng 867–871).
 const KHONG_DUYET = ['x05-kc-key-thua-sau', 'x06-tagged-key-thua-sau', 'x07-key-trung-ghi-de-sau', 'x09-kc-proto-kc-mang-sau'];
 function lyDoHinh(hinh, d) {
-  switch (hinh) {
+  const la = HINH_LA.includes(hinh);
+  // n mảng lồng nhau; bản "-la" có số 0 ở trong cùng.
+  const m = (n) => (la ? '['.repeat(n) + '0' + ']'.repeat(n) : sau(n));
+  switch (la ? hinh.slice(0, -3) : hinh) {
     case 'mang':
-      return sau(d);
+      return m(d);
     case 'object':
-      return '{"a":'.repeat(d) + '1' + '}'.repeat(d);
+      return '{"a":'.repeat(d) + (la ? '0' : '1') + '}'.repeat(d);
     case 'xen': {
       const k = Math.floor(d / 2);
-      return '[{"a":'.repeat(k) + (d % 2 === 1 ? '[]' : '1') + '}]'.repeat(k);
+      return '[{"a":'.repeat(k) + (d % 2 === 1 ? m(1) : la ? '0' : '1') + '}]'.repeat(k);
     }
     case 'type':
-      return '{"$type":"x","a":' + sau(d - 1) + '}';
+      return '{"$type":"x","a":' + m(d - 1) + '}';
     case 'raw':
-      return '{"__prismaRawParameters__":true,"values":' + sau(d) + '}';
+      return '{"__prismaRawParameters__":true,"values":' + m(d) + '}';
     case 'proto':
-      return '{"__proto__":' + sau(d - 1) + '}';
+      return '{"__proto__":' + m(d - 1) + '}';
     case 'giu':
-      return '{"constructor":5,"a":' + sau(d - 1) + '}';
+      return '{"constructor":5,"a":' + m(d - 1) + '}';
     case 'enum':
-      return '{"__prismaRawParameters__":true,"values":{"$type":"Enum","value":' + sau(d) + '}}';
+      return '{"__prismaRawParameters__":true,"values":{"$type":"Enum","value":' + m(d) + '}}';
     case 'json':
-      return '{"__prismaRawParameters__":true,"values":{"$type":"Json","value":"' + sau(d) + '"}}';
+      return '{"__prismaRawParameters__":true,"values":{"$type":"Json","value":"' + m(d) + '"}}';
   }
   throw new Error(`hình lạ: ${hinh}`);
 }
@@ -1352,8 +1368,11 @@ async function chinhDoSau() {
       }
       return ra;
     };
-    const tran = (hinh) => (hinh === 'proto' ? 12000 : 5000);
-    let Ta = Infinity;
+    const laProto = (hinh) => hinh === 'proto' || hinh === 'proto-la';
+    const tran = (hinh) => (laProto(hinh) ? 12000 : 5000);
+    const goc = hinhDoSau.filter((h) => HINH_GOC.includes(h));
+    const la = hinhDoSau.filter((h) => HINH_LA.includes(h));
+    const nguong = new Map();
     for (const hinh of hinhDoSau) {
       let lo = 2000;
       let hi = tran(hinh);
@@ -1363,13 +1382,15 @@ async function chinhDoSau() {
         else lo = giua + 1;
       }
       ghi.push({ loai: 'nguong', hinh, nguong: hi });
-      Ta = Math.min(Ta, hi);
+      nguong.set(hinh, hi);
     }
+    // T_a chỉ theo chín hình gốc (định nghĩa chủ dự án chốt, §13.7 điểm 2).
+    let Ta = goc.length ? Math.min(...goc.map((h) => nguong.get(h))) : null;
     let tatCa201 = false;
-    for (;;) {
+    for (; goc.length; ) {
       let co500 = false;
       tatCa201 = true;
-      for (const hinh of hinhDoSau) {
+      for (const hinh of goc) {
         const st = loat(hinh, Ta - 1, 5, true);
         if (st.some((x) => x !== 201)) tatCa201 = false;
         if (st.includes(500)) {
@@ -1380,10 +1401,17 @@ async function chinhDoSau() {
       if (!co500) break;
       Ta -= 1;
     }
-    for (const hinh of hinhDoSau) loat(hinh, Ta, 5, false);
+    for (const hinh of goc) loat(hinh, Ta, 5, false);
+    // Hình "-la": chặt quanh ngưỡng riêng (8 tiến trình mỗi phía).
+    let laTatCa201 = true;
+    for (const hinh of la) {
+      if (loat(hinh, nguong.get(hinh) - 1, 8, false).some((x) => x !== 201)) laTatCa201 = false;
+      loat(hinh, nguong.get(hinh), 8, false);
+    }
     let kiem5000 = true;
-    for (const hinh of hinhDoSau.filter((h) => h !== 'proto')) if (!loat(hinh, 5000, 3, false).every((x) => x === 500)) kiem5000 = false;
-    const kiem12000Proto = !hinhDoSau.includes('proto') || loat('proto', 12000, 3, false).every((x) => x === 500);
+    for (const hinh of hinhDoSau.filter((h) => !laProto(h))) if (!loat(hinh, 5000, 3, false).every((x) => x === 500)) kiem5000 = false;
+    let kiem12000Proto = true;
+    for (const hinh of hinhDoSau.filter(laProto)) if (!loat(hinh, 12000, 3, false).every((x) => x === 500)) kiem12000Proto = false;
     let khongDuyet40000 = true;
     for (const ca of KHONG_DUYET) {
       const { status } = mot(ca, 40000, 1);
@@ -1391,9 +1419,17 @@ async function chinhDoSau() {
       if (status !== 201) khongDuyet40000 = false;
     }
     ghiDong(DAU);
-    for (const x of ghi) ghiDong(x.loai === 'diem' ? { ...x, khongTatDinh: Ta <= x.doSau && x.doSau < tran(x.hinh) } : x);
-    ghiDong({ loai: 'tomTat', Ta, kiemTa1: { lan: 5, tatCa201 }, kiem5000, kiem12000Proto, khongDuyet40000 });
-    return tatCa201 && kiem5000 && kiem12000Proto && khongDuyet40000 ? 0 : 1;
+    for (const x of ghi) ghiDong(x.loai === 'diem' ? { ...x, khongTatDinh: Ta !== null && Ta <= x.doSau && x.doSau < tran(x.hinh) } : x);
+    ghiDong({
+      loai: 'tomTat',
+      Ta,
+      kiemTa1: { lan: 5, tatCa201 },
+      kiemLa: { lan: 8, tatCa201: laTatCa201 },
+      kiem5000,
+      kiem12000Proto,
+      khongDuyet40000,
+    });
+    return (goc.length === 0 || tatCa201) && laTatCa201 && kiem5000 && kiem12000Proto && khongDuyet40000 ? 0 : 1;
   } finally {
     await db?.xoa();
   }

@@ -33,8 +33,11 @@ import (
 )
 
 // nguongSauLyDo là T_a của ID-034 mở rộng sang anonymize (§13.7 điểm 2): ngưỡng lạnh nhỏ nhất của chín hình
-// mà Task 2(c) đo trên Nest (do-sau-ly-do-node.jsonl, dòng tomTat). Độ sâu đếm theo định nghĩa M7: reason ở
-// tầng 1, mỗi mảng hay object mà một lượt THẬT SỰ đi vào là một tầng; chạm tầng nguongSauLyDo ⇒ errLyDoQuaSau.
+// gốc mà Task 2(c) đo trên Nest (do-sau-ly-do-node.jsonl, dòng tomTat). Độ sâu đếm theo định nghĩa M7: reason ở
+// tầng 1, mỗi mảng hay object mà một lượt THẬT SỰ đi vào là một tầng; riêng lượt K, mỗi giá trị nó thăm (lá
+// nguyên thuỷ, BigInt, Uint8Array, cả thuộc tính undefined mà K rồi bỏ) cũng chiếm tầng của nó — replacer của K
+// được gọi cho cả lá, tốn thêm một tầng stack (đợt sửa cuối 2c, T6-I1: Nest lạnh 500 ở T_a − 1 mảng có lá số).
+// Chạm tầng nguongSauLyDo ⇒ errLyDoQuaSau.
 const nguongSauLyDo = 2272
 
 // Ba lỗi của jsonLyDo. Cả ba ⇒ 500 TRƯỚC UPDATE (kiểm ngay sau SELECT, không scrub). Chữ cố định, không mang
@@ -448,12 +451,16 @@ func ypPrisma(t string, v giaTriJS) (giaTriJS, error) {
 // ghiK ghi JSON.stringify(x, replacer K) vào b (runtime/client.js dòng 11), x ở tầng 1: chuỗi qua
 // httpx.ChuoiJSONNode, số hữu hạn qua httpx.SoJSNode (±Infinity ⇒ null), BigInt ⇒ chuỗi thập phân, Uint8Array
 // ⇒ chuỗi base64; object in thuộc tính riêng theo thứ tự (undefined ⇒ bỏ key, không in prototype), mảng in
-// undefined thành null. K đi vào mọi mảng và object của kết quả cuối (cây Raw, bọc Raw chưa mở, object giữ
-// nguyên, kết quả Enum/Raw/Json): mỗi cái một tầng. toJSON không bao giờ là hàm (dữ liệu JSON), nên không gọi.
-// x undefined (JSON.stringify trả undefined) do bên gọi xử lý; ở đây in null như phần tử mảng.
+// undefined thành null. K thăm mọi giá trị của kết quả cuối (cây Raw, bọc Raw chưa mở, object giữ nguyên, kết
+// quả Enum/Raw/Json) và gọi replacer cho từng giá trị, kể cả lá và thuộc tính undefined sẽ bị bỏ: mỗi giá trị
+// nằm ở một tầng (mảng, object: tầng của nó; con: tầng + 1). toJSON không bao giờ là hàm (dữ liệu JSON), nên
+// không gọi. x undefined (JSON.stringify trả undefined) do bên gọi xử lý; ở đây in null như phần tử mảng.
 func ghiK(b *bytes.Buffer, x giaTriJS) error { return ghiKPrismaTang(b, x, 1) }
 
 func ghiKPrismaTang(b *bytes.Buffer, x giaTriJS, tang int) error {
+	if err := kiemSauLyDo(tang); err != nil {
+		return err
+	}
 	switch x.loai {
 	case loaiJSBool:
 		b.WriteString(strconv.FormatBool(x.b))
@@ -464,9 +471,6 @@ func ghiKPrismaTang(b *bytes.Buffer, x giaTriJS, tang int) error {
 	case loaiJSByte:
 		httpx.ChuoiJSONNode(b, base64.StdEncoding.EncodeToString(x.mangByte))
 	case loaiJSMang:
-		if err := kiemSauLyDo(tang); err != nil {
-			return err
-		}
 		b.WriteByte('[')
 		for i, c := range x.mang {
 			if i > 0 {
@@ -478,14 +482,15 @@ func ghiKPrismaTang(b *bytes.Buffer, x giaTriJS, tang int) error {
 		}
 		b.WriteByte(']')
 	case loaiJSObject:
-		if err := kiemSauLyDo(tang); err != nil {
-			return err
-		}
 		b.WriteByte('{')
 		phay := false
 		for i, k := range x.obj.keys {
 			c := x.obj.vals[i]
 			if c.loai == loaiJSUndefined || c.loai == loaiJSHamTao {
+				// K vẫn gọi replacer cho thuộc tính này (tầng + 1) rồi mới bỏ key.
+				if err := kiemSauLyDo(tang + 1); err != nil {
+					return err
+				}
 				continue
 			}
 			if phay {
@@ -500,9 +505,6 @@ func ghiKPrismaTang(b *bytes.Buffer, x giaTriJS, tang int) error {
 		}
 		b.WriteByte('}')
 	case loaiJSBocRaw:
-		if err := kiemSauLyDo(tang); err != nil {
-			return err
-		}
 		b.WriteString(`{"$type":"Raw","value":`)
 		if err := ghiGocKPrisma(b, x.goc, tang+1); err != nil {
 			return err
@@ -516,13 +518,14 @@ func ghiKPrismaTang(b *bytes.Buffer, x giaTriJS, tang int) error {
 	return nil
 }
 
-// ghiGocKPrisma ghi một giá trị của JSON.parse như JSON.stringify (key "__proto__" riêng được in).
+// ghiGocKPrisma ghi một giá trị của JSON.parse như JSON.stringify (key "__proto__" riêng được in); mọi giá trị,
+// kể cả lá, ở tầng tang như ghiKPrismaTang.
 func ghiGocKPrisma(b *bytes.Buffer, v jsbody.Value, tang int) error {
+	if err := kiemSauLyDo(tang); err != nil {
+		return err
+	}
 	switch v.Kieu() {
 	case jsbody.KieuMang:
-		if err := kiemSauLyDo(tang); err != nil {
-			return err
-		}
 		b.WriteByte('[')
 		for i, c := range v.Mang() {
 			if i > 0 {
@@ -534,9 +537,6 @@ func ghiGocKPrisma(b *bytes.Buffer, v jsbody.Value, tang int) error {
 		}
 		b.WriteByte(']')
 	case jsbody.KieuObject:
-		if err := kiemSauLyDo(tang); err != nil {
-			return err
-		}
 		b.WriteByte('{')
 		phay := false
 		for k, c := range v.CacCap() {
@@ -566,7 +566,8 @@ func ghiSoKPrisma(b *bytes.Buffer, f float64) {
 }
 
 // jsonLyDo trả byte K(Z(Ro(v))) của reason v (giá trị của key "reason" trong new_value). Lỗi:
-//   - errLyDoQuaSau: một trong ba lượt đi vào tầng nguongSauLyDo (ID-034 mở rộng, §13.7 điểm 2);
+//   - errLyDoQuaSau: một trong ba lượt đi vào tầng nguongSauLyDo, hay K thăm một giá trị (kể cả lá) ở tầng đó
+//     (ID-034 mở rộng, §13.7 điểm 2);
 //   - errLyDoNem: Nest ném ở lượt một hay hai (Fe, constructor của prototype null, tag lạ/FieldRef/"",
 //     BigInt hay JSON.parse hỏng, gán vào thuộc tính chỉ đọc của Uint8Array) — Nest 500 SAU UPDATE (ID-024);
 //   - errLyDoID036: Z giải DateTime/Decimal, hay BigInt/Bytes/Json có value không phải chuỗi (§13.7 điểm 5).
@@ -724,7 +725,9 @@ func donViUTF16JS(s string) []uint16 {
 	return u
 }
 
-// laSurrogateJS: s[i:i+3] là một surrogate lẻ dạng WTF-8 (chuỗi của jsbody.Value).
+// laSurrogateJS: s[i:i+3] là một surrogate lẻ dạng WTF-8 (chuỗi của jsbody.Value). Bản sao thứ ba của
+// laSurrogateWTF8 ở internal/platform/jsbody/value.go và internal/platform/httpx/jsonnode.go (cùng tiền điều kiện
+// WTF-8, chỉ xét hai byte đầu; không gọi chéo vì cả hai không export) — sửa một bản thì sửa cả ba.
 func laSurrogateJS(s string, i int) bool {
 	return i+2 < len(s) && s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xBF
 }
