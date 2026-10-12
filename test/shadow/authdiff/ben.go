@@ -193,9 +193,11 @@ var docTenDB = func(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 }
 
 // datLaiDB đặt lại database test của G như datLaiDB của app Nest offline
-// (p-auth-offline.mjs; hợp đồng 2b §2 Task 10, Task 11): kiểm tên database,
-// xoá trigger thử của commitLoi, trả default cột id về
-// public.uuid_generate_v7(), xoá mọi user không có trong seed, nạp lại
+// (p-auth-offline.mjs; hợp đồng 2b §2 Task 10, Task 11; hợp đồng 2c §2 Task
+// 9): kiểm tên database, xoá trigger thử của commitLoi và của auditLoi (lát
+// 2c), xoá sạch platform.audit_logs (lát 2c: audit anonymize đọc theo
+// (action, entity_id), dòng của cặp trước không được lẫn), trả default cột id
+// về public.uuid_generate_v7(), xoá mọi user không có trong seed, nạp lại
 // test/testdb/seed/auth-seed.sql (idempotent), rồi DatMatKhauSeed(matKhau,
 // cost). Xoá TRƯỚC khi nạp (như app offline sau lượt sửa 1 của Task 10): user
 // ngoài seed mang email của một dòng seed đã xoá sẽ chặn INSERT của seed
@@ -207,6 +209,9 @@ func datLaiDB(ctx context.Context, pool *pgxpool.Pool, matKhau string, cost int)
 	for _, cau := range []string{
 		"DROP TRIGGER IF EXISTS thu_2b_commit_loi ON iam.users",
 		"DROP FUNCTION IF EXISTS public.thu_2b_commit_loi()",
+		"DROP TRIGGER IF EXISTS thu_2c_audit_loi ON platform.audit_logs",
+		"DROP FUNCTION IF EXISTS public.thu_2c_audit_loi()",
+		"DELETE FROM platform.audit_logs",
 		"ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT public.uuid_generate_v7()",
 	} {
 		if _, err := pool.Exec(ctx, cau); err != nil {
@@ -428,6 +433,18 @@ func (b *BenNest) UserTheoEmail(ctx context.Context, email, matKhauThu string) (
 	return DocUser(ctx, b.Pool, email, string(ThayDauMatKhau([]byte(matKhauThu), b.MatKhau)))
 }
 
+// UserTheoID: DocUserTheoID trên database của app (nạn nhân anonymize); dấu
+// mật khẩu của matKhauThu thay bằng mật khẩu của lượt.
+func (b *BenNest) UserTheoID(ctx context.Context, id, matKhauThu string) ([]DongUserAD, error) {
+	return DocUserTheoID(ctx, b.Pool, id, string(ThayDauMatKhau([]byte(matKhauThu), b.MatKhau)))
+}
+
+// AuditAnDanh: DocAuditAnDanh trên database của app (Nest ghi audit anonymize
+// bằng await trong service, trước response).
+func (b *BenNest) AuditAnDanh(ctx context.Context, entityID string) ([]DongAudit, error) {
+	return DocAuditAnDanh(ctx, b.Pool, entityID)
+}
+
 // ── BenGo ───────────────────────────────────────────────────────────────────
 
 // BenGo là router Go (URL của httptest.NewServer(buildRouter(d))) với đồng
@@ -559,6 +576,18 @@ func (b *BenGo) TrangThai(ctx context.Context, corr string) (TrangThai, error) {
 // bằng mật khẩu của lượt.
 func (b *BenGo) UserTheoEmail(ctx context.Context, email, matKhauThu string) ([]DongUser, error) {
 	return DocUser(ctx, b.Pool, email, string(ThayDauMatKhau([]byte(matKhauThu), b.MatKhau)))
+}
+
+// UserTheoID: DocUserTheoID trên database của G; dấu mật khẩu của matKhauThu
+// thay bằng mật khẩu của lượt.
+func (b *BenGo) UserTheoID(ctx context.Context, id, matKhauThu string) ([]DongUserAD, error) {
+	return DocUserTheoID(ctx, b.Pool, id, string(ThayDauMatKhau([]byte(matKhauThu), b.MatKhau)))
+}
+
+// AuditAnDanh: DocAuditAnDanh trên database của G (Go ghi audit anonymize
+// trong transaction, trước response).
+func (b *BenGo) AuditAnDanh(ctx context.Context, entityID string) ([]DongAudit, error) {
+	return DocAuditAnDanh(ctx, b.Pool, entityID)
 }
 
 var (

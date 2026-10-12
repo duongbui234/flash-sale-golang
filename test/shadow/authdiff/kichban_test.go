@@ -43,11 +43,12 @@ var bienThe2b = map[string][]string{
 
 var tenDauHopLe = map[string]bool{"email": true, "matkhau": true, "uid": true, "sid": true, "access": true,
 	"refresh": true, "xsrf": true, "refresh-loai-access": true, "access-khong-exp": true,
-	"matkhau-dai": true, "email-seed": true, "email-hoa": true, "email-quoted": true, "ip": true, "ms": true, "uid-moi": true}
+	"matkhau-dai": true, "email-seed": true, "email-hoa": true, "email-quoted": true, "ip": true, "ms": true, "uid-moi": true,
+	"nan-nhan": true, "nan-nhan-hoa": true, "email-nan-nhan": true}
 
 // cacChuoiCua: mọi chuỗi có thể mang dấu thay của một bước.
 func cacChuoiCua(b Buoc) []string {
-	var ra []string
+	ra := []string{b.YeuCau.Path}
 	for _, vs := range b.YeuCau.Header {
 		ra = append(ra, vs...)
 	}
@@ -64,6 +65,16 @@ func cacChuoiCua(b Buoc) []string {
 
 // pathRoute: path của bước đích theo route.
 var pathRoute = map[string]string{"refresh": pathRefresh, "logout": pathLogout, "login": pathLogin, "register": pathRegister}
+
+// pathDichDung: path của bước đích đúng route — anonymize (lát 2c): một
+// segment userId bất kỳ (có thể mang dấu thay) giữa /api/v1/auth/ và
+// /anonymize.
+func pathDichDung(route, path string) bool {
+	if route == routeAnDanh {
+		return mauPathAnDanh.MatchString(path)
+	}
+	return path == pathRoute[route]
+}
 
 // KichBan2a đủ biến thể của §11.5 (19 refresh, 16 logout) đúng thứ tự và
 // status, mỗi kịch bản hợp lệ (kiemKichBan).
@@ -128,7 +139,6 @@ func kiemKichBan(t *testing.T, ds []KichBan, muon map[string][]string) {
 		if kb.ThuTu != len(theoRoute[kb.Route]) {
 			t.Errorf("%s/%s: ThuTu %d, muốn %d", kb.Route, kb.BienThe, kb.ThuTu, len(theoRoute[kb.Route]))
 		}
-		path := pathRoute[kb.Route]
 		ten := map[string]int{}
 		soDich := 0
 		for i, b := range kb.Buoc {
@@ -138,8 +148,9 @@ func kiemKichBan(t *testing.T, ds []KichBan, muon map[string][]string) {
 			ten[b.Ten] = i
 			if b.Dich {
 				soDich++
-				if i != len(kb.Buoc)-1 || b.YeuCau.Path != path || b.Lap > 1 {
-					t.Errorf("%s/%s: bước đích %d phải là bước cuối, path %s, không lặp", kb.Route, kb.BienThe, i, path)
+				if i != len(kb.Buoc)-1 || !pathDichDung(kb.Route, b.YeuCau.Path) || b.Lap > 1 {
+					t.Errorf("%s/%s: bước đích %d phải là bước cuối, path của route (có %s), không lặp", kb.Route,
+						kb.BienThe, i, b.YeuCau.Path)
 				}
 			}
 			if b.YeuCau.Method == "" {
@@ -198,8 +209,10 @@ func TestThongSoCap(t *testing.T) {
 	lech := map[int64]bool{}
 	mauEmail := regexp.MustCompile(`^user_0499(4[1-9]|5[0-9]|6[0-9]|70)@flashsale\.com$`)
 	mauEmailMoi := regexp.MustCompile(`^sp2-dk-(14[1-9]|15[0-6])-[0-7]@flashsale\.test$`)
-	// Dải octet thứ ba của XFF theo route (hợp đồng 2b §0 "XFF").
-	dai := map[string][2]int{"refresh": {1, 19}, "logout": {101, 116}, "login": {41, 61}, "register": {141, 156}}
+	// Dải octet thứ ba của XFF theo route (hợp đồng 2b §0 "XFF"; anonymize:
+	// hợp đồng 2c §0 "XFF", 70 + ThuTu).
+	dai := map[string][2]int{"refresh": {1, 19}, "logout": {101, 116}, "login": {41, 61}, "register": {141, 156},
+		"anonymize": {71, 99}}
 	for _, kb := range kichBanThongSo() {
 		for c := range 8 {
 			email, x, ms := ThongSoCap(kb, c)
@@ -238,8 +251,8 @@ func TestThongSoCap(t *testing.T) {
 	}
 }
 
-// kichBanThongSo: mọi kịch bản có XFF riêng — 2a và 2b.
-func kichBanThongSo() []KichBan { return slices.Concat(KichBan2a(), KichBan2b()) }
+// kichBanThongSo: mọi kịch bản có XFF riêng — 2a, 2b và 2c.
+func kichBanThongSo() []KichBan { return slices.Concat(KichBan2a(), KichBan2b(), KichBan2c()) }
 
 // IDUserMoiCap: uuid hợp lệ, tất định, khác nhau theo (route, biến thể, cặp)
 // trên mọi kịch bản, không trùng dải id seed 5b2c0000-0000-….
@@ -423,6 +436,13 @@ type benGia struct {
 	daXoa       int
 	tt          TrangThai
 	hoiUser     []string // "email|mật khẩu thử" của mỗi lần UserTheoEmail
+	// Lát 2c: lần Gui; "id|mật khẩu thử" của mỗi lần UserTheoID; entity_id của
+	// mỗi lần AuditAnDanh; sửa dòng nạn nhân; audit anonymize (nil ⇒ một dòng).
+	soGui     int
+	hoiUserID []string
+	hoiAudit  []string
+	suaUserAD func(d *DongUserAD)
+	auditAD   func(entityID string) []DongAudit
 }
 
 func (b *benGia) DatDongHo(ms int64)              { b.ms = ms }
@@ -437,6 +457,7 @@ func (b *benGia) ThaoTac(_ context.Context, bc Buoc) error {
 }
 
 func (b *benGia) Gui(_ context.Context, y YeuCau) (PhanHoi, error) {
+	b.soGui++
 	if b.loiHa != nil {
 		return PhanHoi{}, b.loiHa
 	}
@@ -475,6 +496,24 @@ func (b *benGia) UserTheoEmail(_ context.Context, email, thu string) ([]DongUser
 		b.suaUser(&d)
 	}
 	return []DongUser{d}, nil
+}
+
+func (b *benGia) UserTheoID(_ context.Context, id, thu string) ([]DongUserAD, error) {
+	b.hoiUserID = append(b.hoiUserID, id+"|"+thu)
+	d := DongUserAD{DongUser: DongUser{ID: id, Email: "sp2-anon-015@flashsale.test", Role: "USER", Status: 1,
+		MatKhau: MatKhauChuan{PhienBan: "2b", Cost: 10, KhopMatKhauThu: true, Khop72Dau: true}}}
+	if b.suaUserAD != nil {
+		b.suaUserAD(&d)
+	}
+	return []DongUserAD{d}, nil
+}
+
+func (b *benGia) AuditAnDanh(_ context.Context, entityID string) ([]DongAudit, error) {
+	b.hoiAudit = append(b.hoiAudit, entityID)
+	if b.auditAD != nil {
+		return b.auditAD(entityID), nil
+	}
+	return []DongAudit{{Action: "user.anonymized", EntityType: "User", EntityID: entityID, CreatedAt: time.UnixMilli(b.ms)}}, nil
 }
 
 func kichBanThu() KichBan {
