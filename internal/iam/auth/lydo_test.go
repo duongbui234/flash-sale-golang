@@ -28,6 +28,8 @@ const (
 	dauCorpusLyDo  = `{"_dau":{"node":"v24.15.0","script":"scripts/probe/p-anonymize-ly-do.mjs","ghiChu":"Sinh từ Node — KHÔNG sửa tay"}}`
 	// bsULyDo là gạch chéo ngược + u: văn bản JSON cần escape unicode dựng bằng ghép chuỗi (hợp đồng 2c §0).
 	bsULyDo = "\\" + "u"
+	// thayTheLyDo là U+FFFD (ký tự thay thế) dạng UTF-8.
+	thayTheLyDo = "\xef\xbf\xbd"
 )
 
 // dongCorpusLyDo: một ca của ly-do-node.jsonl. Status nil khi treo; NewValue (text tham số new_value Prisma
@@ -83,6 +85,16 @@ func docCorpusLyDo(t *testing.T) []dongCorpusLyDo {
 			d.Loi == "treo" && (d.Status != nil || coNV || !d.ID036):
 			t.Fatalf("%s:%d (%s): dạng dòng lạ (status %v, loi %q, newValue %v, id036 %v)", fileCorpusLyDo, n, d.ID, d.Status, d.Loi, coNV, d.ID036)
 		}
+		// Mọi ca của corpus tới UPDATE (nạn nhân có thật, chưa anonymize): scrub luôn true; một dòng audit đúng
+		// khi INSERT audit thành công (201, logNem — log ném SAU COMMIT), 0 dòng khi Prisma ném, PG từ chối jsonb
+		// hay ca treo (hành vi Nest đo ở addendum, spec §13.7 điểm 5, ID-024).
+		muonAudit := 0
+		if d.Loi == "" || d.Loi == "logNem" {
+			muonAudit = 1
+		}
+		if !d.Scrub || d.Audit != muonAudit {
+			t.Fatalf("%s:%d (%s, loi %q): scrub %v, audit %d; muốn scrub true, audit %d", fileCorpusLyDo, n, d.ID, d.Loi, d.Scrub, d.Audit, muonAudit)
+		}
 		switch d.Loi {
 		case "", "nem", "quaSau", "pg22P05", "pg22P02", "logNem", "treo":
 		default:
@@ -126,38 +138,27 @@ func layLyDoCuaCa(t *testing.T, d dongCorpusLyDo) jsbody.Value {
 
 func lucCaLyDo(d dongCorpusLyDo) time.Time { return time.UnixMilli(d.DongHo).UTC() }
 
-// caHongTruyenLyDo: ca mà newValue trong corpus bị hỏng ở đường truyền dòng con → cha của probe, không
-// phải hành vi Nest. p-anonymize-ly-do.mjs (Task 2) giải từng mảnh stdout của tiến trình con bằng
-// `b.toString('utf8')` riêng lẻ, nên ký tự UTF-8 nhiều byte bị cắt ở ranh giới mảnh thành U+FFFD. Dòng dài
-// 210 kB của s7-chuoi-90kb-ba-byte (30 000 ký tự 3 byte) có năm U+FFFD ở hai chỗ; Ro/Z/K thật ra chuỗi sạch
-// (Kiểm chứng phần plan Task 6). Test nhận bản sạch, hay bản hỏng đúng dạng cắt mảnh (khopHongTruyenLyDo).
-var caHongTruyenLyDo = map[string]bool{"s7-chuoi-90kb-ba-byte": true}
-
-// khopHongTruyenLyDo: hong là sach (UTF-8) sau khi bị cắt thành mảnh ở ít nhất một chỗ giữa một ký tự nhiều
-// byte rồi giải từng mảnh riêng: mỗi ký tự n byte (n ≥ 2) bị cắt sau k byte (1 ≤ k < n) thành 1 + (n − k)
-// ký tự U+FFFD (một cho phần đầu dở, một cho mỗi byte nối lẻ), tức 2…n ký tự; phần còn lại trùng từng byte.
-func khopHongTruyenLyDo(sach, hong string) bool {
-	if !utf8.ValidString(sach) || sach == hong {
-		return false
+// newValueSachS7 tính newValue của ca s7-chuoi-90kb-ba-byte ĐỘC LẬP với lydo.go: thân giải bằng
+// encoding/json (không qua jsbody, Ro/Z/K), reason là chuỗi 30 000 ký tự 3 byte không cần escape, nên
+// JSON.stringify in nguyên văn giữa hai dấu nháy; anonymizedAt là toISOString của dongHo. Bản này khoá việc
+// probe giải stdout của tiến trình con bằng StringDecoder (đợt sửa cuối 2c, T2-I1): bản giải từng mảnh
+// riêng lẻ cắt ký tự nhiều byte ở ranh giới mảnh 64 KiB thành U+FFFD.
+func newValueSachS7(t *testing.T, d dongCorpusLyDo) string {
+	t.Helper()
+	than, err := base64.StdEncoding.DecodeString(d.ThanB64)
+	if err != nil {
+		t.Fatalf("%s: thanB64: %v", d.ID, err)
 	}
-	i, j, hongCho := 0, 0, 0
-	for i < len(sach) && j < len(hong) {
-		r, n := utf8.DecodeRuneInString(sach[i:])
-		if strings.HasPrefix(hong[j:], sach[i:i+n]) {
-			i, j = i+n, j+n
-			continue
-		}
-		c := 0
-		for strings.HasPrefix(hong[j:], "\xef\xbf\xbd") {
-			c, j = c+1, j+3
-		}
-		if n < 2 || r == utf8.RuneError || c < 2 || c > n {
-			return false
-		}
-		i += n
-		hongCho++
+	var v struct {
+		Reason string `json:"reason"`
 	}
-	return i == len(sach) && j == len(hong) && hongCho > 0
+	if err := json.Unmarshal(than, &v); err != nil {
+		t.Fatalf("%s: thân: %v", d.ID, err)
+	}
+	if v.Reason != strings.Repeat("ế", 30000) {
+		t.Fatalf("%s: reason không phải 30 000 ký tự ế (dài %d byte)", d.ID, len(v.Reason))
+	}
+	return `{"reason":"` + v.Reason + `","anonymizedAt":"` + lucCaLyDo(d).Format("2006-01-02T15:04:05.000Z") + `"}`
 }
 
 // TestJsonLyDo_KhopCorpusNode: mọi ca của ly-do-node.jsonl (Review Focus 2c dòng 1). reason =
@@ -196,12 +197,21 @@ func TestJsonLyDo_KhopCorpusNode(t *testing.T) {
 			switch {
 			case err != nil:
 				t.Errorf("dòng %d (%s, loi %q): lỗi %v; muốn newValue %.200s", d.dong, d.ID, d.Loi, err, *d.NewValue)
-			case string(nv) == *d.NewValue:
-			case caHongTruyenLyDo[d.ID] && khopHongTruyenLyDo(string(nv), *d.NewValue):
-				dem["hongTruyen"]++
-				t.Logf("dòng %d (%s): newValue của corpus hỏng ở đường truyền con → cha của probe (U+FFFD ở ranh giới mảnh UTF-8); Go ra bản sạch", d.dong, d.ID)
-			default:
+			case string(nv) != *d.NewValue:
 				t.Errorf("dòng %d (%s, loi %q):\n  go   %.300s\n  nest %.300s", d.dong, d.ID, d.Loi, nv, *d.NewValue)
+			}
+			// U+FFFD trong newValue chỉ hợp lệ khi thân đã mang nó (UTF-8 hỏng như a20: body-parser thay
+			// byte hỏng bằng U+FFFD); có thêm ⇒ dòng hỏng ở đường truyền con → cha của probe.
+			if than, _ := base64.StdEncoding.DecodeString(d.ThanB64); utf8.Valid(than) &&
+				strings.Count(*d.NewValue, thayTheLyDo) > strings.Count(string(than), thayTheLyDo) {
+				t.Errorf("dòng %d (%s): newValue có U+FFFD mà thân UTF-8 hợp lệ không có", d.dong, d.ID)
+			}
+			if d.ID == "s7-chuoi-90kb-ba-byte" {
+				dem["s7"]++
+				if sach := newValueSachS7(t, d); *d.NewValue != sach {
+					t.Errorf("dòng %d (%s): newValue của corpus (%d byte, %d U+FFFD) khác bản sạch tính độc lập từ thanB64 (%d byte)",
+						d.dong, d.ID, len(*d.NewValue), strings.Count(*d.NewValue, thayTheLyDo), len(sach))
+				}
 			}
 		}
 		if reason.Kieu() != jsbody.KieuUndefined {
@@ -216,8 +226,8 @@ func TestJsonLyDo_KhopCorpusNode(t *testing.T) {
 			t.Errorf("corpus không có ca %s", k)
 		}
 	}
-	if dem["hongTruyen"] > len(caHongTruyenLyDo) {
-		t.Errorf("%d ca dùng ngoại lệ hỏng đường truyền, danh sách chỉ có %d", dem["hongTruyen"], len(caHongTruyenLyDo))
+	if dem["s7"] != 1 {
+		t.Errorf("corpus có %d dòng s7-chuoi-90kb-ba-byte, muốn 1", dem["s7"])
 	}
 	t.Logf("%d ca: %v", len(ds), dem)
 }
