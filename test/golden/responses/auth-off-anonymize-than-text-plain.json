@@ -116,41 +116,41 @@
       ],
       "key": "perms:ADMIN",
       "kieu": "set",
-      "ttlMs": 3599981
+      "ttlMs": 3599984
     },
     {
       "giaTri": [
         [
-          "1791273300250-auax12",
+          "1791273300250-uyua6d",
           1791273300250
         ]
       ],
       "key": "rate_limit:10.121.0.104:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60860
+      "ttlMs": 60869
     },
     {
       "giaTri": [
         [
-          "1791273350250-33w72d",
+          "1791273350250-ahsf1e",
           1791273350250
         ]
       ],
       "key": "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b031/anonymize",
       "kieu": "zset",
-      "ttlMs": 60994
+      "ttlMs": 60996
     },
     {
       "giaTri": "96fc7a3ee3063771818c4d57080c5297372fec975a510b6d39e7da2fe5ebb804",
       "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca004f",
       "kieu": "string",
-      "ttlMs": 604799955
+      "ttlMs": 604799958
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791273300250,\"lastAuthAt\":1791273300250,\"lastSeenAt\":1791273300250}",
       "key": "session:00005b2c-51d0-0000-4000-800000ca004f",
       "kieu": "string",
-      "ttlMs": 604799950
+      "ttlMs": 604799953
     },
     {
       "giaTri": [
@@ -165,7 +165,7 @@
       ],
       "key": "tb:login:10.121.0.104",
       "kieu": "hash",
-      "ttlMs": 120342
+      "ttlMs": 120351
     },
     {
       "giaTri": [
@@ -252,19 +252,19 @@
     {
       "giaTri": [
         [
-          "1791273300250-auax12",
+          "1791273300250-uyua6d",
           1791273300250
         ]
       ],
       "key": "rate_limit:10.121.0.104:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60873
+      "ttlMs": 60878
     },
     {
       "giaTri": "96fc7a3ee3063771818c4d57080c5297372fec975a510b6d39e7da2fe5ebb804",
       "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca004f",
       "kieu": "string",
-      "ttlMs": 604799968
+      "ttlMs": 604799967
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791273300250,\"lastAuthAt\":1791273300250,\"lastSeenAt\":1791273300250}",
@@ -285,7 +285,7 @@
       ],
       "key": "tb:login:10.121.0.104",
       "kieu": "hash",
-      "ttlMs": 120353
+      "ttlMs": 120359
     },
     {
       "giaTri": [
@@ -371,7 +371,7 @@
       "ZADD",
       "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b031/anonymize",
       "1791273350250",
-      "1791273350250-33w72d"
+      "1791273350250-ahsf1e"
     ],
     [
       "EXPIRE",

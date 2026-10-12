@@ -1049,3 +1049,64 @@ func TestProbeAuthOffline_VetPoliciesTaiTaoOracle(t *testing.T) {
 		}
 	}
 }
+
+// --chup của mục anonymize (lát 2c, đợt sửa cuối F2) trên app offline +
+// database test + Redis DB 15, mục dựng từ golden auth-off-anonymize-ok (thân
+// "{}", không phải ca treo):
+//   - T9-I1: số dòng audit user.anonymized Nest ghi phải bằng soAuditAnDanh của
+//     mục — khai sai ⇒ exit 1, không in kết quả;
+//   - T9-m4: token.roleJSON số không ở dạng chuẩn JS ("5.0") hay null JSON ⇒
+//     exit khác 0 trước khi gửi;
+//   - B2-M1: mục đúng ⇒ dbSauAnDanh mang password dạng "anonymized".
+func TestProbeAuthOffline_ChupKiemAnonymize(t *testing.T) {
+	canNestDistAuth(t)
+	rec, err := golden.LoadAuthOffline("auth-off-anonymize-ok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mucGoc := func(t *testing.T) map[string]any {
+		t.Helper()
+		raw, _ := json.Marshal(rec.Request)
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	env := envProbeAuthOff(t, "development")
+	t.Run("mục đúng: dbSauAnDanh password anonymized", func(t *testing.T) {
+		kq, loi, code := chupMucAuthOff(t, env, mucGoc(t))
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, loi)
+		}
+		if len(kq.DbSauAnDanh) != 1 || kq.DbSauAnDanh[0].MatKhau != (authdiff.MatKhauChuan{PhienBan: "anonymized"}) {
+			t.Errorf("dbSauAnDanh = %+v, muốn một dòng password PhienBan anonymized", kq.DbSauAnDanh)
+		}
+	})
+	for _, c := range []struct {
+		ten, loi string
+		sua      func(m map[string]any)
+	}{
+		{"soAuditAnDanh 0 mà Nest ghi 1 dòng", "soAuditAnDanh", func(m map[string]any) { m["soAuditAnDanh"] = 0 }},
+		{"soAuditAnDanh 2", "soAuditAnDanh", func(m map[string]any) { m["soAuditAnDanh"] = 2 }},
+		{"roleJSON 5.0 (không chuẩn JS)", "roleJSON", func(m map[string]any) {
+			tk := m["token"].(map[string]any)
+			tk["role"], tk["roleJSON"] = "", "5.0"
+			delete(tk, "sha256") // token dựng lại khác token của golden
+		}},
+		{"roleJSON null JSON", "roleJSON", func(m map[string]any) {
+			tk := m["token"].(map[string]any)
+			tk["role"], tk["roleJSON"] = "", nil
+			delete(tk, "sha256") // token dựng lại khác token của golden
+		}},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			m := mucGoc(t)
+			c.sua(m)
+			_, loi, code := chupMucAuthOff(t, env, m)
+			if code == 0 || !strings.Contains(loi, c.loi) {
+				t.Errorf("exit %d, muốn khác 0 với lỗi chứa %q:\n%s", code, c.loi, loi)
+			}
+		})
+	}
+}

@@ -116,12 +116,12 @@
       ],
       "key": "perms:ADMIN",
       "kieu": "set",
-      "ttlMs": 3599974
+      "ttlMs": 3599977
     },
     {
       "giaTri": [
         [
-          "1791273100250-7eukr9",
+          "1791273100250-yn4dkq",
           1791273100250
         ]
       ],
@@ -132,25 +132,25 @@
     {
       "giaTri": [
         [
-          "1791273150250-gvmgaa",
+          "1791273150250-n401i0",
           1791273150250
         ]
       ],
       "key": "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/khong-phai-uuid/anonymize",
       "kieu": "zset",
-      "ttlMs": 60988
+      "ttlMs": 60987
     },
     {
       "giaTri": "cfecfd4b7b6fd7152d9dc97c0985aa3be1e26ebe599f4fca4763e598a4a4bc24",
       "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca004b",
       "kieu": "string",
-      "ttlMs": 604799948
+      "ttlMs": 604799949
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791273100250,\"lastAuthAt\":1791273100250,\"lastSeenAt\":1791273100250}",
       "key": "session:00005b2c-51d0-0000-4000-800000ca004b",
       "kieu": "string",
-      "ttlMs": 604799943
+      "ttlMs": 604799941
     },
     {
       "giaTri": [
@@ -165,7 +165,7 @@
       ],
       "key": "tb:login:10.121.0.102",
       "kieu": "hash",
-      "ttlMs": 120338
+      "ttlMs": 120337
     },
     {
       "giaTri": [
@@ -247,12 +247,12 @@
       ],
       "key": "perms:ADMIN",
       "kieu": "set",
-      "ttlMs": 3599994
+      "ttlMs": 3599996
     },
     {
       "giaTri": [
         [
-          "1791273100250-7eukr9",
+          "1791273100250-yn4dkq",
           1791273100250
         ]
       ],
@@ -264,13 +264,13 @@
       "giaTri": "cfecfd4b7b6fd7152d9dc97c0985aa3be1e26ebe599f4fca4763e598a4a4bc24",
       "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca004b",
       "kieu": "string",
-      "ttlMs": 604799968
+      "ttlMs": 604799967
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791273100250,\"lastAuthAt\":1791273100250,\"lastSeenAt\":1791273100250}",
       "key": "session:00005b2c-51d0-0000-4000-800000ca004b",
       "kieu": "string",
-      "ttlMs": 604799962
+      "ttlMs": 604799960
     },
     {
       "giaTri": [
@@ -285,7 +285,7 @@
       ],
       "key": "tb:login:10.121.0.102",
       "kieu": "hash",
-      "ttlMs": 120356
+      "ttlMs": 120355
     },
     {
       "giaTri": [
@@ -370,7 +370,7 @@
       "ZADD",
       "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/khong-phai-uuid/anonymize",
       "1791273150250",
-      "1791273150250-gvmgaa"
+      "1791273150250-n401i0"
     ],
     [
       "EXPIRE",

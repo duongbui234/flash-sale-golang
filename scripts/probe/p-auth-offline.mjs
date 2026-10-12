@@ -807,12 +807,21 @@ async function docUserAD(id, thu) {
     role: d.role,
     status: d.status,
     deleted: d.deleted,
-    matKhau: chuanMatKhau(password, thu),
+    matKhau: chuanMatKhauAD(password, thu),
     createdAt: d.createdAt,
     updatedAt: d.updatedAt,
     phone: d.phone,
     avatar: d.avatar,
   }));
+}
+
+// password dòng nạn nhân anonymize — cùng luật với authdiff.ChuanMatKhauAD
+// (B2-M1 của review lát 2c): đúng "__anonymized__" ⇒ {phienBan: "anonymized"}
+// (dạng riêng, phân biệt scrub đúng với scrub ghi chuỗi khác); còn lại như
+// chuanMatKhau.
+function chuanMatKhauAD(hash, thu) {
+  if (hash === '__anonymized__') return { phienBan: 'anonymized', cost: 0, khopMatKhauThu: false, khop72Dau: false };
+  return chuanMatKhau(hash, thu);
 }
 
 // Dòng audit user.anonymized theo entity_id (userId THÔ) — anonymize ghi audit
@@ -1135,6 +1144,17 @@ function chuanSetCookie(dong) {
   });
 }
 
+// loiRoleJSON (T9-m4 của review lát 2c): token.roleJSON phải là CHUỖI văn bản
+// JSON thô "", null, true, false hay một số ở dạng chuẩn của JS
+// (JSON.stringify(JSON.parse(x)) === x) — cùng luật với golden.roleJSONHopLe;
+// null JSON (null YAML trần) và số "5.0", "1e3", "-0" bị từ chối. null khi hợp lệ.
+function loiRoleJSON(rj) {
+  if (typeof rj !== 'string') return `roleJSON ${JSON.stringify(rj)} phải là chuỗi văn bản JSON thô (không null, số, bool trần)`;
+  if (['""', 'null', 'true', 'false'].includes(rj)) return null;
+  if (/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$/.test(rj) && JSON.stringify(JSON.parse(rj)) === rj) return null;
+  return `roleJSON ${JSON.stringify(rj)}: chỉ nhận "", null, true, false hay số ở dạng chuẩn của JS`;
+}
+
 // Token của mục: header {"alg","typ":"JWT"}, payload theo thứ tự sub, role, sid,
 // tokenType, iat, exp (rỗng/vắng ⇒ không có claim), HMAC theo alg — cùng byte
 // với golden.TokenGia.HeaderPayload + testauth.KyTho.
@@ -1147,8 +1167,10 @@ function dungToken(t) {
   // Claim role: roleJSON (lát 2c — văn bản JSON thô ""/null/số/true/false, đặt
   // cả khi falsy) thắng role (chuỗi khác rỗng). Thứ tự sub, role, sid,
   // tokenType giữ bằng cách chèn tuần tự.
-  if (t.roleJSON !== undefined && t.roleJSON !== null) {
-    payload.role = typeof t.roleJSON === 'string' ? JSON.parse(t.roleJSON) : t.roleJSON;
+  if (t.roleJSON !== undefined) {
+    const loi = loiRoleJSON(t.roleJSON);
+    if (loi) throw new Error(`token: ${loi}`);
+    payload.role = JSON.parse(t.roleJSON);
   } else if (t.role) {
     payload.role = t.role;
   }
@@ -1622,6 +1644,17 @@ async function chup(port, muc) {
     const idTho = decodeURIComponent(muc.path.split('/')[4] ?? '');
     audit = await docAuditAnDanh(idTho);
     if (muc.nanNhan) dbSauAnDanh = await docUserAD(muc.nanNhan, MAT_KHAU);
+    // T9-I1 của review lát 2c: soAuditAnDanh = số dòng audit user.anonymized
+    // Nest ghi; B2-M3: 201 có ghi audit ⇒ đúng một dòng nạn nhân đã scrub.
+    if (audit.length !== muc.soAuditAnDanh) {
+      throw new Error(`mục ${muc.id}: Nest ghi ${audit.length} dòng audit user.anonymized, mục khai soAuditAnDanh ` +
+        `${muc.soAuditAnDanh} — sửa requests.yaml theo Nest`);
+    }
+    if (res.status === 201 && muc.soAuditAnDanh === 1 &&
+        (dbSauAnDanh.length !== 1 || !String(dbSauAnDanh[0].email).startsWith('deleted-'))) {
+      throw new Error(`mục ${muc.id}: anonymize 201 có audit nhưng dbSauAnDanh có ${dbSauAnDanh.length} dòng — ` +
+        'muốn đúng một dòng nạn nhân đã scrub (email deleted-…)');
+    }
   } else {
     audit = await docAudit(headerCua(muc, 'X-Correlation-ID'));
     const emailThan = truongThan(than, 'email');

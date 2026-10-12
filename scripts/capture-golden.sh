@@ -282,6 +282,7 @@ mkdir -p "$GOLDEN_DIR/responses"
 # với scripts/rebuild-product-view.sh.
 exec python3 - "$NEST" "$GOLDEN_DIR" "$GOC_REPO" <<'PY'
 import base64
+import decimal
 import fcntl
 import hashlib
 import http.client
@@ -541,8 +542,33 @@ PATH_AUTH_OFF = ('/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/lo
 # thường). Cùng luật mauPathAnonOff của test/golden/authoffline.go.
 MAU_PATH_ANON_OFF = re.compile(r'(?i)^/api/v1/auth/[^/?#]+/anonymize$')
 MAU_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-# roleJSON hợp lệ (byte JSON thô của claim role, lát 2c): "" null true false số.
+# roleJSON hợp lệ (byte JSON thô của claim role, lát 2c): "" null true false số
+# ở dạng chuẩn của JS (so_js; T9-m4 của review lát 2c).
 MAU_ROLE_JSON_SO = re.compile(r'^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$')
+
+
+def so_js(x):
+    """Number.prototype.toString của JS cho văn bản số JSON x (ECMAScript
+    Number::toString: chữ số ngắn nhất khứ hồi, số mũ khi |x| < 1e-6 hay ≥
+    1e21, -0 ⇒ "0"); None khi x tràn double. Cùng thuật toán với soJS của
+    test/golden/authoffline.go."""
+    f = float(x)
+    if f in (float('inf'), float('-inf')):
+        return None
+    if f == 0:
+        return '0'
+    am = '-' if f < 0 else ''
+    t = decimal.Decimal(repr(abs(f))).normalize().as_tuple()
+    so = ''.join(map(str, t.digits))
+    k, n = len(so), t.exponent + len(so)
+    if k <= n <= 21:
+        return am + so + '0' * (n - k)
+    if 0 < n <= 21:
+        return am + so[:n] + '.' + so[n:]
+    if -6 < n <= 0:
+        return am + '0.' + '0' * (-n) + so
+    e = n - 1
+    return am + so[0] + ('.' + so[1:] if k > 1 else '') + 'e' + ('+' if e >= 0 else '-') + str(abs(e))
 HAU_TO_KHONG_XFF = '-khong-xff'
 SECRET_CI = {'JWT_SECRET': 'ci-secret', 'JWT_REFRESH_SECRET': 'ci-refresh-secret'}
 TRUONG_AUTH_OFF = ('dongHo', 'hangDoi', 'truoc', 'token')
@@ -727,12 +753,16 @@ def kiem_probe_auth_off(r):
             sai('token.sha256 do lượt chụp ghi vào golden — không khai trong requests.yaml')
         # Lát 2c: roleJSON (văn bản JSON thô của claim role: "" null true false
         # số) thắng role; có roleJSON thì role phải rỗng.
-        if t.get('roleJSON') is not None:
+        # null YAML trần (null, ~, bỏ trống) cũng bị từ chối, không thành "không có
+        # roleJSON" (T9-m4).
+        if 'roleJSON' in t:
             if t.get('role'):
                 sai('token: có roleJSON thì role phải rỗng (một nguồn cho claim role)')
             rj = t['roleJSON']
-            if not (isinstance(rj, str) and (rj in ('""', 'null', 'true', 'false') or MAU_ROLE_JSON_SO.match(rj))):
-                sai(f'token.roleJSON {rj!r}: chỉ nhận "", null, số JSON, true, false (chuỗi văn bản JSON thô)')
+            if not (isinstance(rj, str) and (rj in ('""', 'null', 'true', 'false')
+                                             or (MAU_ROLE_JSON_SO.match(rj) and so_js(rj) == rj))):
+                sai(f'token.roleJSON {rj!r}: chỉ nhận chuỗi văn bản JSON thô "", null, true, false hay số ở dạng '
+                    'chuẩn của JS (không null, số trần)')
             if t.get('loai') == 'refresh':
                 sai('token: loai refresh không có claim role')
         ten_h = 'cookie' if t['noi'] == 'cookie' else 'authorization'
@@ -1845,6 +1875,20 @@ def chup_probe_auth_off(r):
     if thieu:
         loi(f"{r['id']}: {shlex.join(LENH_AUTH_OFF)} --chup không trả {thieu} — KHÔNG ghi")
         sys.exit(1)
+    # Lát 2c (T9-I1, B2-M3 của review): mục anonymize — số dòng audit
+    # user.anonymized Nest ghi phải bằng soAuditAnDanh; 201 có ghi audit ⇒ đúng
+    # một dòng nạn nhân đã scrub (email deleted-…). Sai ⇒ KHÔNG ghi.
+    if r.get('method') == 'POST' and MAU_PATH_ANON_OFF.match(str(r.get('path', ''))):
+        if len(out['audit']) != r.get('soAuditAnDanh'):
+            loi(f"{r['id']}: Nest ghi {len(out['audit'])} dòng audit user.anonymized, mục khai soAuditAnDanh "
+                f"{r.get('soAuditAnDanh')!r} — sửa requests.yaml theo Nest. KHÔNG ghi")
+            sys.exit(1)
+        nn = out['dbSauAnDanh'] or []
+        if out['status'] == 201 and r.get('soAuditAnDanh') == 1 and (
+                len(nn) != 1 or not str(nn[0].get('email', '')).startswith('deleted-')):
+            loi(f"{r['id']}: anonymize 201 có audit nhưng dbSauAnDanh có {len(nn)} dòng — muốn đúng một dòng nạn "
+                'nhân đã scrub (email deleted-…). KHÔNG ghi')
+            sys.exit(1)
     meta = dict(r)
     if r.get('token'):
         meta['token'] = {**r['token'], 'sha256': out['tokenSha256']}
