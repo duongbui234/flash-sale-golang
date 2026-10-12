@@ -28,6 +28,7 @@ package integration
 // giả: không request nào tới Nest sống.
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -402,7 +403,10 @@ func TestCaptureGolden_Lop1TruocMoiRequest(t *testing.T) {
 		t.Parallel()
 		n := taoNestGia(t)
 		n.traLoi = traStatusThu
-		out, code, dir := chayCapture(t, n, mucThuStatus("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1"), "LENH_KIEM_LOP1=")
+		// Lệnh mặc định viết tường minh: LENH_KIEM_LOP1 vắng với GOLDEN_DIR tạm
+		// thì script exit 2 (T8-3, TestCaptureGolden_GoldenDirKhacRepo_Exit2).
+		out, code, dir := chayCapture(t, n, mucThuStatus("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1"),
+			"LENH_KIEM_LOP1=go test -short -count=1 -v -run '^TestYeuCauGoldenSong_' ./internal/iam/auth")
 		if code != 0 || !strings.Contains(out, "lớp chốt 1 xanh") || !strings.Contains(out, "TestYeuCauGoldenSong_") {
 			t.Fatalf("exit=%d, muốn 0 và báo lớp chốt 1 xanh (go test thật):\n%s", code, out)
 		}
@@ -579,6 +583,73 @@ func TestCaptureGolden_ChotAnonSong(t *testing.T) {
 			mucThuStatus("auth-chung-anonymizex", "POST", pathAnonThu+"x", "404", "5")) // PG_DB mặc định: database không có
 		if code != 0 || strings.Contains(out, "lớp chốt 2 anonymize") {
 			t.Fatalf("exit=%d, muốn 0 và không chạy chốt 2 (lượt không có POST anonymize):\n%s", code, out)
+		}
+	})
+}
+
+// T8-3 của review lát 2c (từ 2b): lớp chốt 1 mặc định (go test
+// TestYeuCauGoldenSong_*) kiểm requests.yaml CỦA REPO, không phải GOLDEN_DIR —
+// lượt có POST sống tới login, register hay anonymize mà GOLDEN_DIR khác
+// test/golden của repo ⇒ exit 2 TRƯỚC mọi I/O (không chạy lớp 1, không đọc DB,
+// NestJS giả không nhận gì). Chỉ test của script (LENH_KIEM_LOP1 ghi đè) với
+// NEST_UPSTREAM khác cổng sống 8000, 8100, 8180 được dùng GOLDEN_DIR tạm. Ca
+// cổng sống: lớp 1 giả ĐỎ và PG_DB không có — chốt thiếu thì script vẫn dừng ở
+// lớp 1 (thông điệp khác), không bao giờ gửi request tới :8100.
+func TestCaptureGolden_GoldenDirKhacRepo_Exit2(t *testing.T) {
+	canPythonYAML(t)
+	lenhDanhDau := func(t *testing.T, exit int) (string, string) {
+		dau := filepath.Join(t.TempDir(), "lop1-da-chay")
+		return fmt.Sprintf("LENH_KIEM_LOP1=python3 -c \"import sys; open('%s', 'w').close(); "+
+			"print('--- PASS: TestYeuCauGoldenSong_KhongDoiTrangThai (0.00s)'); "+
+			"print('--- PASS: TestYeuCauGoldenSong_Anonymize (0.00s)'); sys.exit(%d)\"", dau, exit), dau
+	}
+	for _, tc := range []struct {
+		ten, yaml string
+		env       func(t *testing.T) ([]string, string)
+	}{
+		{"lệnh lớp 1 mặc định, POST login", mucThuStatus("auth-login-a", "POST", "/api/v1/auth/Login", "400", "1"),
+			func(*testing.T) ([]string, string) { return []string{"LENH_KIEM_LOP1="}, "" }},
+		{"lệnh lớp 1 mặc định, POST register", mucThuStatus("auth-register-a", "POST", "/api/v1/auth/register", "400", "2"),
+			func(*testing.T) ([]string, string) { return []string{"LENH_KIEM_LOP1="}, "" }},
+		{"lệnh lớp 1 mặc định, POST anonymize", mucThuStatus("auth-anonymize-a", "POST", pathAnonThu, "403", "3"),
+			func(*testing.T) ([]string, string) { return []string{"LENH_KIEM_LOP1="}, "" }},
+		{"lệnh ghi đè nhưng NEST_UPSTREAM cổng sống 8100", mucThuStatus("auth-anonymize-a", "POST", pathAnonThu, "403", "4"),
+			func(t *testing.T) ([]string, string) {
+				l, dau := lenhDanhDau(t, 1)
+				return []string{l, "NEST_UPSTREAM=http://127.0.0.1:8100"}, dau
+			}},
+	} {
+		t.Run(tc.ten+" → exit 2 trước mọi I/O", func(t *testing.T) {
+			t.Parallel()
+			n := taoNestGia(t)
+			n.traLoi = traStatusThu
+			env, dau := tc.env(t)
+			out, code, dir := chayCapture(t, n, tc.yaml, env...)
+			if code != 2 || !strings.Contains(out, "GOLDEN_DIR") || !strings.Contains(out, "requests.yaml của repo") {
+				t.Fatalf("exit=%d, muốn 2 và báo GOLDEN_DIR khác test/golden của repo:\n%s", code, out)
+			}
+			if strings.Contains(out, "lớp chốt 1 (") || strings.Contains(out, "lớp chốt 1 xanh") {
+				t.Errorf("lớp chốt 1 đã chạy — chốt GOLDEN_DIR phải đứng trước:\n%s", out)
+			}
+			if dau != "" {
+				if _, err := os.Stat(dau); err == nil {
+					t.Error("LENH_KIEM_LOP1 đã chạy — chốt GOLDEN_DIR phải đứng trước")
+				}
+			}
+			if got := n.cacSuKien(); len(got) != 0 {
+				t.Errorf("NestJS giả nhận %q — chốt phải chặn trước mọi request", got)
+			}
+			khongCoGolden(t, dir, "auth-login-a", "auth-register-a", "auth-anonymize-a")
+		})
+	}
+	t.Run("lượt không POST login/register/anonymize: GOLDEN_DIR tạm vẫn chạy", func(t *testing.T) {
+		t.Parallel()
+		n := taoNestGia(t)
+		n.traLoi = traStatusThu
+		out, code, _ := chayCapture(t, n, mucThuStatus("auth-refresh-a", "POST", "/api/v1/auth/refresh", "401", "5"),
+			"LENH_KIEM_LOP1=")
+		if code != 0 {
+			t.Fatalf("exit=%d, muốn 0 (lượt không có route ghi auth):\n%s", code, out)
 		}
 	})
 }

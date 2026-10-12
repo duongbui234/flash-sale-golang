@@ -446,8 +446,11 @@ func TestYeuCauGoldenSong_KhongDoiTrangThai(t *testing.T) {
 // cookie qua httpx.DocCookie như cookie-parser) trên request dựng như script
 // gửi, trừ hai chỗ Go không mô phỏng được nên coi như có thể qua: header Cookie
 // hay X-XSRF-TOKEN khai hơn một lần (tên khác hoa thường: script gửi cả hai,
-// Node nối các dòng) và cookie mở bằng "j:" (cookie-parser của Nest JSON.parse,
-// Go giữ thô — ID-027).
+// Node nối các dòng), cookie mở bằng "j:" (cookie-parser của Nest JSON.parse,
+// Go giữ thô — ID-027), và giá trị header X-XSRF-TOKEN hay cookie XSRF-TOKEN
+// có SP/HTAB đầu hay cuối (B1-M2 của review lát 2c: llhttp cắt khoảng trắng
+// quanh giá trị header, cookie@0.7.2 cắt quanh giá trị cookie — Nest so cặp đã
+// cắt, request Go dựng thì không).
 func csrfCoTheQua(t *testing.T, r golden.Request) string {
 	t.Helper()
 	dem := map[string]int{}
@@ -457,6 +460,20 @@ func csrfCoTheQua(t *testing.T, r golden.Request) string {
 	for _, ten := range []string{"cookie", "x-xsrf-token"} {
 		if dem[ten] > 1 {
 			return fmt.Sprintf("header %s khai %d lần (Node nối các dòng) — không suy được cặp CSRF trượt", ten, dem[ten])
+		}
+	}
+	for k, v := range r.Headers {
+		switch {
+		case strings.EqualFold(k, "X-XSRF-TOKEN") && v != strings.Trim(v, " \t"):
+			return fmt.Sprintf("header %s có SP/HTAB đầu hay cuối (llhttp của Nest cắt) — không suy được cặp CSRF trượt", k)
+		case strings.EqualFold(k, "Cookie"):
+			for _, cp := range strings.Split(v, ";") {
+				ten, gt, ok := strings.Cut(cp, "=")
+				if ok && strings.EqualFold(strings.Trim(ten, " \t"), authn.CSRFCookieName) && gt != strings.Trim(gt, " \t") {
+					return fmt.Sprintf("cookie %s có SP/HTAB đầu hay cuối giá trị (cookie-parser của Nest cắt) — không "+
+						"suy được cặp CSRF trượt", authn.CSRFCookieName)
+				}
+			}
 		}
 	}
 	req := requestGoldenSong(t, r)
@@ -631,6 +648,25 @@ func TestYeuCauGoldenSong_Anonymize(t *testing.T) {
 		{"đỏ: charset utf-7 (Go không giải được)", mucB64("", dich, []byte("{}"),
 			map[string]string{"Content-Type": "application/json; charset=utf-7"}), false},
 		{"qua: thân sạch nén gzip, không auth", mucB64("", dich, gzipThan("{}"), map[string]string{"Content-Encoding": "gzip"}), true},
+		// B1-M2 của review lát 2c: llhttp cắt SP/HTAB đầu/cuối giá trị header,
+		// cookie-parser cắt quanh giá trị cookie ⇒ Nest so cặp đã cắt (qua);
+		// Go dựng request giữ nguyên ⇒ không được kết luận "chắc trượt".
+		{"đỏ: header X-XSRF-TOKEN có SP đầu", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": " " + capX}), false},
+		{"đỏ: header X-XSRF-TOKEN có SP cuối", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX + " "}), false},
+		{"đỏ: header X-XSRF-TOKEN có HTAB cuối", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX + "\t"}), false},
+		{"đỏ: header x-xsrf-token có HTAB đầu", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "x-xsrf-token": "\t" + capX}), false},
+		{"đỏ: cookie XSRF-TOKEN có SP đầu giá trị", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN= " + capX, "X-XSRF-TOKEN": capX}), false},
+		{"đỏ: cookie XSRF-TOKEN có SP cuối giá trị", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "a=1; XSRF-TOKEN=" + capX + " ; b=2", "X-XSRF-TOKEN": capX}), false},
+		{"đỏ: cookie XSRF-TOKEN có HTAB cuối (cặp cuối dòng)", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX + "\t", "X-XSRF-TOKEN": capX}), false},
+		{"qua: khoảng trắng chỉ ở cookie khác", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "a= 1 ; XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX1}), true},
 		{"qua: không auth, uuid ngoài danh sách", muc("", "POST", la, "{}", khop), true},
 		{"qua: golden-blocklist", muc("golden-blocklist", "POST", la, "{}", khop), true},
 		{"qua: golden, uuid ngoài, không cặp CSRF", muc("golden", "POST", la, "{}", nil), true},

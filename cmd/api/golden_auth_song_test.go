@@ -33,16 +33,23 @@ import (
 	"maps"
 	"net/http/httptest"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
-// mauPathAnonGolden: path (bỏ query) của golden sống POST
-// /api/v1/auth/:userId/anonymize — một segment userId khác rỗng.
-var mauPathAnonGolden = regexp.MustCompile(`^/api/v1/auth/[^/]+/anonymize$`)
+// tienToAnonGolden: tiền tố id golden sống của POST
+// /api/v1/auth/:userId/anonymize (nhomGoldenSong của internal/iam/auth).
+const tienToAnonGolden = "auth-anonymize-"
+
+// laGoldenAnonSong: golden sống r thuộc route anonymize — theo tiền tố id
+// (T8-m2 của review lát 2c): lớp 1 TestYeuCauGoldenSong_Anonymize khoá mục sống
+// tới route anonymize (Express: không phân biệt hoa thường, nhận "/" cuối) ⇔ id
+// auth-anonymize-*, nên tiền tố đếm đủ mọi dạng path.
+func laGoldenAnonSong(r golden.Request) bool {
+	return strings.HasPrefix(r.ID, tienToAnonGolden)
+}
 
 // routeAnonGolden: khoá đếm golden của route anonymize (path mang userId).
 const routeAnonGolden = "POST /api/v1/auth/{userId}/anonymize"
@@ -80,7 +87,7 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 			continue
 		}
 		path := strings.SplitN(r.Path, "?", 2)[0]
-		laAnon := r.Method == "POST" && mauPathAnonGolden.MatchString(path)
+		laAnon := laGoldenAnonSong(r)
 		if laAnon {
 			theoRoute[routeAnonGolden]++
 		} else {
@@ -145,5 +152,28 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 	}
 	if daReplay == 0 {
 		t.Fatal("không golden sống auth nào được replay — chụp bằng CHI_MUC=auth-refresh- NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh")
+	}
+}
+
+// T8-m2 của review lát 2c: golden sống anonymize đếm theo tiền tố id
+// auth-anonymize- (nhóm mà lớp 1 TestYeuCauGoldenSong_Anonymize khoá route ⇔
+// tiền tố), không theo regex path phân biệt hoa thường, không "/" cuối — Express
+// của Nest khớp cả path hoa và "/" cuối, nên mục như vậy vẫn là golden
+// anonymize và phải được đếm, replay trên srvAnon.
+func TestLaGoldenAnonSong_TheoTienToID(t *testing.T) {
+	for _, c := range []struct {
+		r    golden.Request
+		muon bool
+	}{
+		{golden.Request{ID: "auth-anonymize-401", Method: "POST", Path: "/api/v1/auth/x/anonymize"}, true},
+		{golden.Request{ID: "auth-anonymize-hoa", Method: "POST", Path: "/API/v1/auth/x/Anonymize"}, true},
+		{golden.Request{ID: "auth-anonymize-cuoi", Method: "POST", Path: "/api/v1/auth/x/anonymize/"}, true},
+		{golden.Request{ID: "auth-anonymize-query", Method: "POST", Path: "/api/v1/auth/x/anonymize/?a=1"}, true},
+		{golden.Request{ID: "auth-refresh-a", Method: "POST", Path: "/api/v1/auth/refresh"}, false},
+		{golden.Request{ID: "auth-chung-get-anon", Method: "GET", Path: "/api/v1/auth/x/anonymize"}, false},
+	} {
+		if got := laGoldenAnonSong(c.r); got != c.muon {
+			t.Errorf("%s (%s %s): laGoldenAnonSong = %v, muốn %v", c.r.ID, c.r.Method, c.r.Path, got, c.muon)
+		}
 	}
 }
