@@ -85,9 +85,15 @@ func TestCoQuyen_TrungCache_MotLenh(t *testing.T) {
 	m, rdb, vet, _ := moduleThat(t)
 	ctx := context.Background()
 	datTruocCa(t, m, rdb, c)
-	if err := rdb.Expire(ctx, "perms:ADMIN", 3598*time.Second).Err(); err != nil {
+	const ttlHa = 3598 // giây
+	if err := rdb.Expire(ctx, "perms:ADMIN", ttlHa*time.Second).Err(); err != nil {
 		t.Fatal(err)
 	}
+	// T3-m2: cận dưới tuyệt đối của kiemCaThat (ttlSau − 3 = 3597 s) chỉ hở
+	// khoảng 1 s so với ttlHa ⇒ chập chờn khi máy chậm. Nới về ttlHa − 63 s;
+	// phép kiểm chính vẫn là PTTL không tăng giữa trước/sau mỗi lượt (dưới),
+	// cận trên 3600 s giữ nguyên.
+	c.TTLSau = ttlHa - 60
 	for lan := 1; lan <= 2; lan++ {
 		truoc := rdb.PTTL(ctx, "perms:ADMIN").Val()
 		kiemCaThat(t, m, rdb, vet, c)
