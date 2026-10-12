@@ -278,3 +278,55 @@ func TestSoAudit(t *testing.T) {
 		t.Errorf("SoAudit thiếu dòng = %q", lech)
 	}
 }
+
+// T10-I1, B2-I1 của review lát 2c: new_value so theo GIÁ TRỊ số thập phân
+// chính xác (decode UseNumber, big.Rat.SetString) — không float64 (gộp
+// 0.1 với 0.1000000000000000055511151231257827, 12345678901234567000 với
+// 12345678901234567890), không byte (golden ghi 1e+21, 5e-324 sau
+// JSON.parse/stringify của probe, new_value::text của Postgres ghi dạng thập
+// phân thường). Dùng chung cho V3 (SoAudit: Audit, AuditAnDanh) và V2 (replay
+// golden offline, cmd/api). Hàm thuần.
+func TestJsonBang_SoThapPhanChinhXac(t *testing.T) {
+	daiNho := "0." + strings.Repeat("0", 323) + "5" // 5e-324 viết thập phân
+	for _, c := range []struct {
+		a, b string
+		bang bool
+	}{
+		{`{"r":[0.1]}`, `{"r":[0.1000000000000000055511151231257827]}`, false},
+		{`{"r":[12345678901234567000]}`, `{"r":[12345678901234567890]}`, false},
+		{`{"r":[9007199254740993]}`, `{"r":[9007199254740992]}`, false},
+		{`{"r":1e+21}`, `{"r":1000000000000000000000}`, true},
+		{`{"r":1E21}`, `{"r":1000000000000000000000.000}`, true},
+		{`{"r":5e-324}`, `{"r":` + daiNho + `}`, true},
+		{`{"r":[0.1, 1.0, -0]}`, `{"r":[1e-1, 1, 0]}`, true},
+		{`{"r":1}`, `{"r":"1"}`, false},
+		{`{"r":1,"a":"x"}`, `{"a":"x","r":1}`, true},
+		{`{"r":{"s":[1,{"t":2.50}]}}`, `{"r":{"s":[1,{"t":2.5}]}}`, true},
+		{`{"r":{"s":[1,{"t":2.5}]}}`, `{"r":{"s":[1,{"t":2.5000000000000001}]}}`, false},
+		{`{"r":[1,2]}`, `{"r":[2,1]}`, false},
+		{`{"r":[1]}`, `{"r":[1,1]}`, false},
+		{`{"r":null}`, `{"r":null}`, true},
+		{`{"r":null}`, `{"r":0}`, false},
+		{`{"r":true}`, `{"r":1}`, false},
+		{`{"r":{}}`, `{"r":[]}`, false},
+		{`{"r":1}`, `{"r":1,"x":null}`, false},
+		{``, `null`, true},
+		{`null`, `{}`, false},
+		{`{"r":1} x`, `{"r":1}`, false},
+		{`{"r":1}{}`, `{"r":1}`, false},
+		{`{"r":`, `{"r":1}`, false},
+	} {
+		if got := jsonBang(json.RawMessage(c.a), json.RawMessage(c.b)); got != c.bang {
+			t.Errorf("jsonBang(%.60s, %.60s) = %v, muốn %v", c.a, c.b, got, c.bang)
+		}
+		if got := jsonBang(json.RawMessage(c.b), json.RawMessage(c.a)); got != c.bang {
+			t.Errorf("jsonBang đảo (%.60s, %.60s) = %v, muốn %v", c.b, c.a, got, c.bang)
+		}
+	}
+	// Qua SoAudit (V2, V3): lệch số chính xác thành một dòng lệch new_value.
+	n := []DongAudit{{Action: "user.anonymized", NewValue: json.RawMessage(`{"reason":[0.1]}`)}}
+	g := []DongAudit{{Action: "user.anonymized", NewValue: json.RawMessage(`{"reason":[0.1000000000000000055511151231257827]}`)}}
+	if l := SoAudit(n, g); len(l) != 1 || !strings.Contains(l[0], "new_value") {
+		t.Errorf("SoAudit = %q, muốn đúng một lệch new_value", l)
+	}
+}
