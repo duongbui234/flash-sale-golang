@@ -531,11 +531,18 @@ TIEN_TO_AUTH_OFF = 'auth-off-'
 TIEN_TO_AUTH_OFF_PROD = 'auth-off-prod-'
 MAU_XFF_AUTH_OFF = re.compile(r'^10\.121\.0\.([1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4])$')
 PATH_AUTH_OFF = ('/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/login', '/api/v1/auth/register')
+# Lát 2c: path của mục probe auth-offline tới anonymize —
+# /api/v1/auth/<segment khác rỗng>/anonymize (segment thô; không phân biệt hoa
+# thường). Cùng luật mauPathAnonOff của test/golden/authoffline.go.
+MAU_PATH_ANON_OFF = re.compile(r'(?i)^/api/v1/auth/[^/?#]+/anonymize$')
+MAU_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+# roleJSON hợp lệ (byte JSON thô của claim role, lát 2c): "" null true false số.
+MAU_ROLE_JSON_SO = re.compile(r'^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$')
 HAU_TO_KHONG_XFF = '-khong-xff'
 SECRET_CI = {'JWT_SECRET': 'ci-secret', 'JWT_REFRESH_SECRET': 'ci-refresh-secret'}
 TRUONG_AUTH_OFF = ('dongHo', 'hangDoi', 'truoc', 'token')
 BUOC_AUTH_OFF = ('login', 'refresh', 'logout', 'redisSet', 'redisDel', 'xoaUser', 'tienDongHo',
-                 'redisLenh', 'suaUser', 'idUserMoi', 'commitLoi', 'loginSai')
+                 'redisLenh', 'suaUser', 'idUserMoi', 'commitLoi', 'loginSai', 'auditLoi')
 # Lệnh mà bước redisLenh được gửi: lệnh ghi đơn giản trên một key, chữ hoa,
 # đúng như liệt kê (golden.LenhRedisDuoc, LENH_REDIS_DUOC của
 # p-auth-offline.mjs). Redis DB 15 nằm chung instance với dev: lệnh xuyên DB
@@ -662,14 +669,30 @@ def kiem_probe_auth_off(r):
         sys.exit(2)
     if not r['id'].startswith(TIEN_TO_AUTH_OFF):
         sai(f'id phải bắt đầu bằng {TIEN_TO_AUTH_OFF!r}')
-    if r.get('method') != 'POST' or r['path'] not in PATH_AUTH_OFF:
-        sai(f"chỉ chụp POST {' hay POST '.join(PATH_AUTH_OFF)} (có {r.get('method')} {r['path']!r})")
+    anon = r.get('method') == 'POST' and bool(MAU_PATH_ANON_OFF.match(str(r.get('path', ''))))
+    if r.get('method') != 'POST' or not (r['path'] in PATH_AUTH_OFF or anon):
+        sai(f"chỉ chụp POST {' hay POST '.join(PATH_AUTH_OFF)} hay /api/v1/auth/<segment>/anonymize "
+            f"(có {r.get('method')} {r['path']!r})")
     dh = r.get('dongHo')
     if not isinstance(dh, int) or isinstance(dh, bool) or dh <= 0:
         sai(f'dongHo (ms của đồng hồ ảo lúc gửi request đích) phải là số nguyên > 0, có {dh!r}')
     for ten in ('special', 'auth', 'etagFrom', 'cursorFrom', 'es', 'redis', 'fixture'):
         if r.get(ten):
             sai(f'không được kèm {ten}')
+    # Lát 2c: mục anonymize cần nanNhan (uuid chuẩn, dbSauAnDanh theo id) và
+    # soAuditAnDanh (int ≥ 0); khongContentType loại trừ header Content-Type.
+    if anon:
+        if not isinstance(r.get('nanNhan'), str) or not MAU_UUID.match(r['nanNhan']):
+            sai(f"mục anonymize cần nanNhan là uuid chuẩn (có {r.get('nanNhan')!r})")
+        sa = r.get('soAuditAnDanh')
+        if not isinstance(sa, int) or isinstance(sa, bool) or sa < 0:
+            sai(f'mục anonymize cần soAuditAnDanh ≥ 0 (có {sa!r})')
+    else:
+        for ten in ('nanNhan', 'soAuditAnDanh'):
+            if r.get(ten) is not None:
+                sai(f'{ten} chỉ đi cùng mục anonymize')
+    if r.get('khongContentType') and any(k.lower() == 'content-type' for k in (r.get('headers') or {})):
+        sai('khongContentType loại trừ với header Content-Type khai tay')
     headers = r.get('headers') or {}
     corr = [v for k, v in headers.items() if k.lower() == 'x-correlation-id']
     if len(corr) != 1 or not corr[0]:
@@ -697,6 +720,16 @@ def kiem_probe_auth_off(r):
             sai(f'token: noi (cookie|bearer), loai (access|refresh), ky (access|refresh|khac), alg (HS256|HS384|HS512) — có {t!r}')
         if t.get('sha256'):
             sai('token.sha256 do lượt chụp ghi vào golden — không khai trong requests.yaml')
+        # Lát 2c: roleJSON (văn bản JSON thô của claim role: "" null true false
+        # số) thắng role; có roleJSON thì role phải rỗng.
+        if t.get('roleJSON') is not None:
+            if t.get('role'):
+                sai('token: có roleJSON thì role phải rỗng (một nguồn cho claim role)')
+            rj = t['roleJSON']
+            if not (isinstance(rj, str) and (rj in ('""', 'null', 'true', 'false') or MAU_ROLE_JSON_SO.match(rj))):
+                sai(f'token.roleJSON {rj!r}: chỉ nhận "", null, số JSON, true, false (chuỗi văn bản JSON thô)')
+            if t.get('loai') == 'refresh':
+                sai('token: loai refresh không có claim role')
         ten_h = 'cookie' if t['noi'] == 'cookie' else 'authorization'
         if any(k.lower() == ten_h for k in headers):
             sai(f"token noi {t['noi']!r}: headers không được khai {ten_h} (token là nguồn duy nhất của header đó)")
@@ -1091,7 +1124,8 @@ def kiem_muc(r):
 # (kiem_chi_muc_mot_nhom). CHI_MUC_CAM: tiền tố trơn khớp golden của mọi nhóm,
 # cả của lát khác.
 CHI_MUC_CAM = (TIEN_TO_AUTH_SONG, TIEN_TO_AUTH_OFF, TIEN_TO_AUTH_OFF_PROD)
-ROUTE_AUTH_OFF = tuple(p.rsplit('/', 1)[1] for p in PATH_AUTH_OFF)
+# Lát 2c: anonymize là nhóm route thứ năm (path biến thể, không ở PATH_AUTH_OFF).
+ROUTE_AUTH_OFF = tuple(p.rsplit('/', 1)[1] for p in PATH_AUTH_OFF) + ('anonymize',)
 
 
 def nhom_chup_auth_off(id_):
@@ -1775,7 +1809,7 @@ def chup_probe_auth_off(r):
         sys.exit(1)
     out = dong_json_cuoi(kq.stdout)
     thieu = [k for k in ('status', 'headers', 'body', 'redisTruoc', 'redisSau', 'dbTruoc', 'vetRedis', 'audit', 'setCookie',
-                         'thanSha256', 'bcryptRounds', 'dbSau') if k not in out]
+                         'thanSha256', 'bcryptRounds', 'dbSau', 'dbSauAnDanh') if k not in out]
     if thieu:
         loi(f"{r['id']}: {shlex.join(LENH_AUTH_OFF)} --chup không trả {thieu} — KHÔNG ghi")
         sys.exit(1)
@@ -1785,7 +1819,7 @@ def chup_probe_auth_off(r):
     print(f"{r['id']}: bước dựng {out.get('buocTruoc')}; token trùng token phát ở bước {out.get('tokenKhopBuoc')}")
     write_record(r['id'], meta, out['status'], out['headers'], out['body'], nguon='probe:p-' + r['probe'],
                  them={k: out[k] for k in ('redisTruoc', 'redisSau', 'dbTruoc', 'vetRedis', 'audit', 'setCookie',
-                                            'thanSha256', 'bcryptRounds', 'dbSau')},
+                                            'thanSha256', 'bcryptRounds', 'dbSau', 'dbSauAnDanh')},
                  volatile=VOLATILE - set(TUYET_DOI_AUTH_OFF))
 
 

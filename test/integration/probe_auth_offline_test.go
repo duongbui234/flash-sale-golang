@@ -82,7 +82,8 @@ func TestProbeAuthOffline_KiemXanh(t *testing.T) {
 	}
 	// Mặc định đủ năm route; mỗi route ghi (refresh, logout, login, register)
 	// ≥ 3 golden KHỚP; validation-* (SP0, tới /auth/login) kiểm ở route login.
-	for _, r := range []string{"refresh", "logout", "login", "register"} {
+	// Lát 2c: thêm route anonymize (golden sống auth-anonymize-* của Task 8, ≥ 3).
+	for _, r := range []string{"refresh", "logout", "login", "register", "anonymize"} {
 		if n := strings.Count(out, "KHỚP  "+r+"  "); n < 3 {
 			t.Errorf("--kiem: route %s có %d golden KHỚP, cần ≥ 3:\n%s", r, n, out)
 		}
@@ -111,6 +112,7 @@ type kqChupAuthOff struct {
 	BuocTruoc     []string               `json:"buocTruoc"`
 	BcryptRounds  int                    `json:"bcryptRounds"`
 	DbSau         []authdiff.DongUser    `json:"dbSau"`
+	DbSauAnDanh   []authdiff.DongUserAD  `json:"dbSauAnDanh"`
 }
 
 func TestProbeAuthOffline_ChupTaiTaoGolden(t *testing.T) {
@@ -200,6 +202,10 @@ func chupLaiAuthOff(t *testing.T, env []string, rec golden.Record) {
 	}
 	for _, l := range authdiff.SoDongUser(rec.DbSau, kq.DbSau) {
 		lech = append(lech, "dbSau: "+l)
+	}
+	// Lát 2c: anonymize ghi dbSauAnDanh (DongUserAD theo nanNhan, có phone/avatar).
+	for _, l := range authdiff.SoDongUserAD(rec.DbSauAnDanh, kq.DbSauAnDanh) {
+		lech = append(lech, "dbSauAnDanh: "+l)
 	}
 	if len(lech) > 0 {
 		t.Errorf("probe không tái tạo golden %s (dist đổi? chụp lại bằng CHI_MUC=%s ./scripts/capture-golden.sh):\n  %s",

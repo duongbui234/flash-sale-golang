@@ -1,0 +1,657 @@
+{
+  "audit": [
+    {
+      "action": "user.anonymized",
+      "correlationId": null,
+      "createdAt": "2026-10-06T07:05:50.250Z",
+      "entityId": "5b2c0000-0000-7000-8000-00000000b004",
+      "entityType": "User",
+      "ipAddress": null,
+      "newValue": {
+        "anonymizedAt": "2026-10-06T07:05:50.250Z"
+      },
+      "userAgent": null,
+      "userId": "5b2c0000-0000-7000-8000-00000000b004"
+    }
+  ],
+  "bcryptRounds": 10,
+  "body": {
+    "data": {
+      "message": "User 5b2c0000-0000-7000-8000-00000000b004 anonymized"
+    },
+    "msg": "Thao tác thành công",
+    "success": true
+  },
+  "bodyRaw": null,
+  "dbSau": [],
+  "dbSauAnDanh": [
+    {
+      "avatar": null,
+      "createdAt": "2026-10-05T00:00:00.000Z",
+      "deleted": 1,
+      "email": "deleted-5c5b73d52f45dcc7@anonymized.local",
+      "id": "5b2c0000-0000-7000-8000-00000000b004",
+      "matKhau": {
+        "cost": 0,
+        "khop72Dau": false,
+        "khopMatKhauThu": false,
+        "phienBan": "khac"
+      },
+      "name": "Deleted User",
+      "phone": null,
+      "role": "USER",
+      "status": 0,
+      "updatedAt": "2026-10-06T07:05:50.250Z"
+    }
+  ],
+  "dbTruoc": [],
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "http://localhost:3000",
+    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-site",
+    "origin-agent-cluster": "?1",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "Origin",
+    "x-content-type-options": "nosniff",
+    "x-dns-prefetch-control": "off",
+    "x-download-options": "noopen",
+    "x-frame-options": "DENY",
+    "x-permitted-cross-domain-policies": "none",
+    "x-xss-protection": "0"
+  },
+  "nguon": "probe:p-auth-offline",
+  "redisSau": [
+    {
+      "giaTri": "anonymized",
+      "key": "blocklist:sid:00005b2c-51d0-0000-4000-800000ca000d",
+      "kieu": "string",
+      "ttlMs": 899993
+    },
+    {
+      "giaTri": "anonymized",
+      "key": "blocklist:sid:00005b2c-51d0-0000-4000-800000ca000f",
+      "kieu": "string",
+      "ttlMs": 899994
+    },
+    {
+      "giaTri": "anonymized",
+      "key": "blocklist:sid:00005b2c-51d0-0000-4000-800000ca0011",
+      "kieu": "string",
+      "ttlMs": 899993
+    },
+    {
+      "giaTri": [
+        "product:read",
+        "product:create",
+        "product:update",
+        "product:delete",
+        "product:manage-sub",
+        "product:image:manage",
+        "order:read",
+        "order:create",
+        "order:update",
+        "order:delete",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "shop:read",
+        "shop:create",
+        "shop:update",
+        "shop:delete",
+        "category:read",
+        "category:create",
+        "category:update",
+        "category:delete",
+        "seller_application:read",
+        "seller_application:create",
+        "seller_application:update",
+        "seller_application:delete",
+        "upload:create",
+        "payment:read",
+        "payment:create",
+        "payment:refund",
+        "payment:audit",
+        "refund:manage",
+        "flash-sale:read",
+        "flash-sale:create",
+        "flash-sale:update",
+        "flash-sale:delete",
+        "flash-sale:schedule",
+        "flash-sale:reconcile",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "product-view:rebuild",
+        "search:admin",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:report",
+        "review:moderate",
+        "review:vote",
+        "review:reply",
+        "voucher:read",
+        "voucher:claim",
+        "voucher:create:platform",
+        "voucher:create:shop",
+        "voucher:manage:shop",
+        "voucher:manage:platform",
+        "voucher:audit",
+        "feature_flag:manage",
+        "user:anonymize"
+      ],
+      "key": "perms:ADMIN",
+      "kieu": "set",
+      "ttlMs": 3599804
+    },
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599866
+    },
+    {
+      "giaTri": [
+        [
+          "1791270300250-5nlsuv",
+          1791270300250
+        ],
+        [
+          "1791270301250-b4c9xq",
+          1791270301250
+        ],
+        [
+          "1791270302250-s8s673",
+          1791270302250
+        ],
+        [
+          "1791270303250-7pgkwr",
+          1791270303250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.72:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60919
+    },
+    {
+      "giaTri": [
+        [
+          "1791270350250-7c9gfr",
+          1791270350250
+        ]
+      ],
+      "key": "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b004/anonymize",
+      "kieu": "zset",
+      "ttlMs": 60978
+    },
+    {
+      "giaTri": "c04190881154d925d80d9b32496f3d33dbe7507d5d90a48f5a5a9ac5abe56cd3",
+      "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca000b",
+      "kieu": "string",
+      "ttlMs": 604799778
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791270300250,\"lastAuthAt\":1791270300250,\"lastSeenAt\":1791270300250}",
+      "key": "session:00005b2c-51d0-0000-4000-800000ca000b",
+      "kieu": "string",
+      "ttlMs": 604799772
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "1.2490000000000006"
+        ],
+        [
+          "updated",
+          "1791270303250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.72",
+      "kieu": "hash",
+      "ttlMs": 120401
+    },
+    {
+      "giaTri": [
+        [
+          "00005b2c-51d0-0000-4000-800000ca000b",
+          1791270300250
+        ]
+      ],
+      "key": "user_sessions:5b2c0000-0000-7000-8000-000000000a01",
+      "kieu": "zset",
+      "ttlMs": -1
+    }
+  ],
+  "redisTruoc": [
+    {
+      "giaTri": [
+        "product:read",
+        "product:create",
+        "product:update",
+        "product:delete",
+        "product:manage-sub",
+        "product:image:manage",
+        "order:read",
+        "order:create",
+        "order:update",
+        "order:delete",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "shop:read",
+        "shop:create",
+        "shop:update",
+        "shop:delete",
+        "category:read",
+        "category:create",
+        "category:update",
+        "category:delete",
+        "seller_application:read",
+        "seller_application:create",
+        "seller_application:update",
+        "seller_application:delete",
+        "upload:create",
+        "payment:read",
+        "payment:create",
+        "payment:refund",
+        "payment:audit",
+        "refund:manage",
+        "flash-sale:read",
+        "flash-sale:create",
+        "flash-sale:update",
+        "flash-sale:delete",
+        "flash-sale:schedule",
+        "flash-sale:reconcile",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "product-view:rebuild",
+        "search:admin",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:report",
+        "review:moderate",
+        "review:vote",
+        "review:reply",
+        "voucher:read",
+        "voucher:claim",
+        "voucher:create:platform",
+        "voucher:create:shop",
+        "voucher:manage:shop",
+        "voucher:manage:platform",
+        "voucher:audit",
+        "feature_flag:manage",
+        "user:anonymize"
+      ],
+      "key": "perms:ADMIN",
+      "kieu": "set",
+      "ttlMs": 3599833
+    },
+    {
+      "giaTri": [
+        "product:read",
+        "cart:read",
+        "cart:create",
+        "cart:update",
+        "cart:delete",
+        "order:read",
+        "order:create",
+        "payment:read",
+        "payment:create",
+        "flash-sale:join",
+        "flash-sale:purchase",
+        "notification:read",
+        "notification:update",
+        "notification_preference:manage",
+        "review:create",
+        "review:read:own",
+        "review:update:own",
+        "review:delete:own",
+        "review:vote",
+        "review:report",
+        "voucher:read",
+        "voucher:claim"
+      ],
+      "key": "perms:USER",
+      "kieu": "set",
+      "ttlMs": 3599894
+    },
+    {
+      "giaTri": [
+        [
+          "1791270300250-5nlsuv",
+          1791270300250
+        ],
+        [
+          "1791270301250-b4c9xq",
+          1791270301250
+        ],
+        [
+          "1791270302250-s8s673",
+          1791270302250
+        ],
+        [
+          "1791270303250-7pgkwr",
+          1791270303250
+        ]
+      ],
+      "key": "rate_limit:10.121.0.72:/api/v1/auth/login",
+      "kieu": "zset",
+      "ttlMs": 60948
+    },
+    {
+      "giaTri": "c04190881154d925d80d9b32496f3d33dbe7507d5d90a48f5a5a9ac5abe56cd3",
+      "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca000b",
+      "kieu": "string",
+      "ttlMs": 604799806
+    },
+    {
+      "giaTri": "0c3b7e99bfe4ffb346971663aec3e28ea90e2b0c87b1c51b0fd3c7910c8d3783",
+      "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca000d",
+      "kieu": "string",
+      "ttlMs": 604799887
+    },
+    {
+      "giaTri": "1dfc836cd92df6cb825d9a6fe3b6ecf884ec74af606941f4e096cf785d918d9f",
+      "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca000f",
+      "kieu": "string",
+      "ttlMs": 604799944
+    },
+    {
+      "giaTri": "453c1729d896b3f42b78de66fd18fa4e65b922972cfe138c8cca1b2e917c7676",
+      "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca0011",
+      "kieu": "string",
+      "ttlMs": 604799995
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791270300250,\"lastAuthAt\":1791270300250,\"lastSeenAt\":1791270300250}",
+      "key": "session:00005b2c-51d0-0000-4000-800000ca000b",
+      "kieu": "string",
+      "ttlMs": 604799799
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-00000000b004\",\"role\":\"USER\",\"createdAt\":1791270301250,\"lastAuthAt\":1791270301250,\"lastSeenAt\":1791270301250}",
+      "key": "session:00005b2c-51d0-0000-4000-800000ca000d",
+      "kieu": "string",
+      "ttlMs": 604799885
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-00000000b004\",\"role\":\"USER\",\"createdAt\":1791270302250,\"lastAuthAt\":1791270302250,\"lastSeenAt\":1791270302250}",
+      "key": "session:00005b2c-51d0-0000-4000-800000ca000f",
+      "kieu": "string",
+      "ttlMs": 604799942
+    },
+    {
+      "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-00000000b004\",\"role\":\"USER\",\"createdAt\":1791270303250,\"lastAuthAt\":1791270303250,\"lastSeenAt\":1791270303250}",
+      "key": "session:00005b2c-51d0-0000-4000-800000ca0011",
+      "kieu": "string",
+      "ttlMs": 604799992
+    },
+    {
+      "giaTri": [
+        [
+          "tokens",
+          "1.2490000000000006"
+        ],
+        [
+          "updated",
+          "1791270303250"
+        ]
+      ],
+      "key": "tb:login:10.121.0.72",
+      "kieu": "hash",
+      "ttlMs": 120427
+    },
+    {
+      "giaTri": [
+        [
+          "00005b2c-51d0-0000-4000-800000ca000b",
+          1791270300250
+        ]
+      ],
+      "key": "user_sessions:5b2c0000-0000-7000-8000-000000000a01",
+      "kieu": "zset",
+      "ttlMs": -1
+    },
+    {
+      "giaTri": [
+        [
+          "00005b2c-51d0-0000-4000-800000ca000d",
+          1791270301250
+        ],
+        [
+          "00005b2c-51d0-0000-4000-800000ca000f",
+          1791270302250
+        ],
+        [
+          "00005b2c-51d0-0000-4000-800000ca0011",
+          1791270303250
+        ]
+      ],
+      "key": "user_sessions:5b2c0000-0000-7000-8000-00000000b004",
+      "kieu": "zset",
+      "ttlMs": -1
+    }
+  ],
+  "request": {
+    "body": "{}",
+    "dongHo": 1791270350250,
+    "headers": {
+      "Cookie": "XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000",
+      "X-Correlation-ID": "golden-off-72-anonymize-ba-phien",
+      "X-Forwarded-For": "10.121.0.72",
+      "X-XSRF-TOKEN": "gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000"
+    },
+    "id": "auth-off-anonymize-ba-phien",
+    "method": "POST",
+    "nanNhan": "5b2c0000-0000-7000-8000-00000000b004",
+    "path": "/api/v1/auth/5b2c0000-0000-7000-8000-00000000b004/anonymize",
+    "probe": "auth-offline",
+    "soAuditAnDanh": 1,
+    "token": {
+      "alg": "HS256",
+      "exp": 1791271200,
+      "iat": 1791270300,
+      "ky": "access",
+      "loai": "access",
+      "noi": "bearer",
+      "role": "ADMIN",
+      "sha256": "bef370c2753dbc421014a279829ce0e376e0999ecb4b20b4d29c18c02150648a",
+      "sid": "00005b2c-51d0-0000-4000-800000ca000b",
+      "sub": "5b2c0000-0000-7000-8000-000000000a01",
+      "tokenType": "access"
+    },
+    "truoc": [
+      {
+        "login": {
+          "dongHo": 1791270300250,
+          "email": "sp2-admin@flashsale.test",
+          "hangDoi": {
+            "hex32": [
+              "0000000000000000000000000000000000005b2c51d000004000800000ca000c"
+            ],
+            "uuid": [
+              "00005b2c-51d0-0000-4000-800000ca000b"
+            ]
+          }
+        }
+      },
+      {
+        "login": {
+          "dongHo": 1791270301250,
+          "email": "sp2-anon-004@flashsale.test",
+          "hangDoi": {
+            "hex32": [
+              "0000000000000000000000000000000000005b2c51d000004000800000ca000e"
+            ],
+            "uuid": [
+              "00005b2c-51d0-0000-4000-800000ca000d"
+            ]
+          }
+        }
+      },
+      {
+        "login": {
+          "dongHo": 1791270302250,
+          "email": "sp2-anon-004@flashsale.test",
+          "hangDoi": {
+            "hex32": [
+              "0000000000000000000000000000000000005b2c51d000004000800000ca0010"
+            ],
+            "uuid": [
+              "00005b2c-51d0-0000-4000-800000ca000f"
+            ]
+          }
+        }
+      },
+      {
+        "login": {
+          "dongHo": 1791270303250,
+          "email": "sp2-anon-004@flashsale.test",
+          "hangDoi": {
+            "hex32": [
+              "0000000000000000000000000000000000005b2c51d000004000800000ca0012"
+            ],
+            "uuid": [
+              "00005b2c-51d0-0000-4000-800000ca0011"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "setCookie": [],
+  "status": 201,
+  "thanSha256": "dae2a90a7314fa1ebe3b9e23c0aacfbd446b4539fd0200cbfefbc4d34bd57928",
+  "vetRedis": [
+    [
+      "GET",
+      "session:00005b2c-51d0-0000-4000-800000ca000b"
+    ],
+    [
+      "GET",
+      "blocklist:sid:00005b2c-51d0-0000-4000-800000ca000b"
+    ],
+    [
+      "ZREMRANGEBYSCORE",
+      "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b004/anonymize",
+      "0",
+      "1791270290250"
+    ],
+    [
+      "ZCARD",
+      "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b004/anonymize"
+    ],
+    [
+      "ZADD",
+      "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b004/anonymize",
+      "1791270350250",
+      "1791270350250-7c9gfr"
+    ],
+    [
+      "EXPIRE",
+      "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b004/anonymize",
+      "61"
+    ],
+    [
+      "GET",
+      "session:00005b2c-51d0-0000-4000-800000ca000b"
+    ],
+    [
+      "GET",
+      "blocklist:sid:00005b2c-51d0-0000-4000-800000ca000b"
+    ],
+    [
+      "SISMEMBER",
+      "perms:ADMIN",
+      "user:anonymize"
+    ],
+    [
+      "ZRANGE",
+      "user_sessions:5b2c0000-0000-7000-8000-00000000b004",
+      "0",
+      "-1"
+    ],
+    [
+      "DEL",
+      "session:00005b2c-51d0-0000-4000-800000ca000d",
+      "refresh_token:00005b2c-51d0-0000-4000-800000ca000d"
+    ],
+    [
+      "SETEX",
+      "blocklist:sid:00005b2c-51d0-0000-4000-800000ca000d",
+      "900",
+      "anonymized"
+    ],
+    [
+      "DEL",
+      "session:00005b2c-51d0-0000-4000-800000ca000f",
+      "refresh_token:00005b2c-51d0-0000-4000-800000ca000f"
+    ],
+    [
+      "SETEX",
+      "blocklist:sid:00005b2c-51d0-0000-4000-800000ca000f",
+      "900",
+      "anonymized"
+    ],
+    [
+      "DEL",
+      "session:00005b2c-51d0-0000-4000-800000ca0011",
+      "refresh_token:00005b2c-51d0-0000-4000-800000ca0011"
+    ],
+    [
+      "SETEX",
+      "blocklist:sid:00005b2c-51d0-0000-4000-800000ca0011",
+      "900",
+      "anonymized"
+    ],
+    [
+      "DEL",
+      "user_sessions:5b2c0000-0000-7000-8000-00000000b004"
+    ]
+  ],
+  "volatileHeaders": [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "x-correlation-id"
+  ]
+}

@@ -317,6 +317,92 @@ const DO_DAI_MAT_KHAU_DAI = 100;
 // không bao giờ được gửi (sự cố 2026-10-07: SWAPDB 15 0 xoá dữ liệu dev).
 const LENH_REDIS_DUOC = ['SET', 'HSET', 'ZADD', 'SADD', 'INCR', 'EXPIRE', 'PEXPIRE', 'DEL'];
 
+// laCaTreoNB058 (lát 2c, spec SP2 §13.7 điểm 5; hợp đồng 2c §2 Task 8, §0 mục
+// 6): cùng định nghĩa với authdiff.LaCaTreoNB058 (test/shadow/authdiff/treo.go).
+// Thân (văn bản JSON) có, ở bất kỳ tầng nào (kể cả dưới "__proto__", kể cả key
+// trùng), một object mà trong đó có key "$type" mang chuỗi đúng chữ "Decimal"
+// VÀ key "value" mở bằng "{" hay "[". Bỏ MỘT BOM UTF-8 đầu; đúng MỘT giá trị
+// gốc (giá trị thứ hai hay rác phía sau ⇒ false); JSON không hợp lệ ⇒ false.
+// Ca treo Nest sau UPDATE (decimal.js lặp vô hạn) — không bao giờ gửi tới Nest.
+function laCaTreoNB058(than) {
+  let s = Buffer.isBuffer(than) ? than.toString('utf8') : String(than);
+  if (s.charCodeAt(0) === 0xfeff) s = s.slice(1); // bỏ một BOM
+  const n = s.length;
+  let i = 0;
+  // Bỏ khoảng trắng và dấu phân cách cấu trúc ":" "," (Decoder.Token của Go
+  // trả token giá trị, không trả dấu phân cách).
+  const trang = () => {
+    while (i < n && (s[i] === ' ' || s[i] === '\t' || s[i] === '\n' || s[i] === '\r' || s[i] === ':' || s[i] === ',')) i++;
+  };
+  // Token kế: trả {d} cho delim { } [ ], {str} cho chuỗi, hay {sca:true}; null ⇒ hỏng.
+  const token = () => {
+    trang();
+    if (i >= n) return { eof: true };
+    const c = s[i];
+    if (c === '{' || c === '}' || c === '[' || c === ']') {
+      i++;
+      return { d: c };
+    }
+    if (c === '"') {
+      i++;
+      let out = '';
+      while (i < n) {
+        const ch = s[i++];
+        if (ch === '"') return { str: out };
+        if (ch === '\\') {
+          if (i >= n) return null;
+          const e = s[i++];
+          if (e === 'u') {
+            if (i + 4 > n) return null;
+            out += String.fromCharCode(parseInt(s.slice(i, i + 4), 16));
+            i += 4;
+          } else {
+            out += { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }[e] ?? '\0';
+          }
+        } else {
+          out += ch;
+        }
+      }
+      return null; // chuỗi không đóng
+    }
+    // số, true, false, null — đọc tới dấu phân cách
+    const m = /^(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null)/.exec(s.slice(i));
+    if (!m) return null;
+    i += m[0].length;
+    return { sca: true };
+  };
+  // Mỗi tầng object: choKhoa (token kế là key), khoa, decimal, valueMo.
+  const ngan = [];
+  let co = false;
+  let xongGoc = false;
+  for (;;) {
+    const t = token();
+    if (!t) return false;
+    if (t.eof) return co && xongGoc;
+    if (xongGoc) return false; // thêm giá trị sau giá trị gốc
+    if (t.d === '}' || t.d === ']') {
+      ngan.pop();
+      xongGoc = ngan.length === 0;
+      continue;
+    }
+    const tren = ngan.length > 0 ? ngan[ngan.length - 1] : null;
+    if (tren && tren.object && tren.choKhoa) {
+      tren.khoa = t.str ?? null;
+      tren.choKhoa = false;
+      continue;
+    }
+    if (tren && tren.object) {
+      if (typeof t.str === 'string' && tren.khoa === '$type' && t.str === 'Decimal') tren.decimal = true;
+      if ((t.d === '{' || t.d === '[') && tren.khoa === 'value') tren.valueMo = true;
+      co = co || (tren.decimal && tren.valueMo);
+      tren.choKhoa = true;
+    }
+    if (t.d === '{') ngan.push({ object: true, choKhoa: true, decimal: false, valueMo: false, khoa: '' });
+    else if (t.d === '[') ngan.push({ object: false });
+    else if (ngan.length === 0) xongGoc = true; // giá trị gốc là scalar
+  }
+}
+
 // loiLenhRedis: thông điệp lỗi của bước redisLenh thứ i, null khi hợp lệ.
 // Hàm thuần — main() gọi cho CẢ danh sách bước trước khi mở database/Redis
 // (exit 2), chayBuoc gọi lại ngay trước khi gửi.
@@ -542,6 +628,13 @@ async function datLaiDB() {
   await kiemDBThu('datLaiDB');
   await poolDB.query('DROP TRIGGER IF EXISTS thu_2b_commit_loi ON iam.users');
   await poolDB.query('DROP FUNCTION IF EXISTS public.thu_2b_commit_loi()');
+  // Lát 2c: trigger INSERT audit lỗi (bước auditLoi) chỉ sống tới hết request
+  // đích; dọn đầu mục kế, và xoá sạch audit của mục trước (anonymize đọc audit
+  // theo (action, entity_id), không correlation_id — dòng mục trước không được
+  // lẫn). Chỉ trên database test (kiemDBThu ở trên).
+  await poolDB.query('DROP TRIGGER IF EXISTS thu_2c_audit_loi ON platform.audit_logs');
+  await poolDB.query('DROP FUNCTION IF EXISTS public.thu_2c_audit_loi()');
+  await poolDB.query('DELETE FROM platform.audit_logs');
   await poolDB.query('ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT public.uuid_generate_v7()');
   await xoaUserNgoaiSeed();
   await poolDB.query(fs.readFileSync(path.join(DIR_SEED, 'auth-seed.sql'), 'utf8'));
@@ -596,6 +689,56 @@ async function docUser(email, thu) {
     matKhau: chuanMatKhau(password, thu),
     createdAt: d.createdAt,
     updatedAt: d.updatedAt,
+  }));
+}
+
+// Dòng iam.users của một id (dạng chuẩn) — cùng cột và thứ tự với
+// authdiff.DocUserTheoID (DongUser cộng phone, avatar). Lát 2c: anonymize đọc
+// nạn nhân THEO id (nanNhan), không theo email (email đổi sau scrub).
+async function docUserAD(id, thu) {
+  const { rows } = await poolDB.query(
+    `SELECT id::text AS id, email, name, role::text AS role, status, deleted, password,
+       to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+       to_char(updated_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt", phone, avatar
+     FROM iam.users WHERE id = $1::text::uuid ORDER BY id`,
+    [id],
+  );
+  return rows.map(({ password, ...d }) => ({
+    id: d.id,
+    email: d.email,
+    name: d.name,
+    role: d.role,
+    status: d.status,
+    deleted: d.deleted,
+    matKhau: chuanMatKhau(password, thu),
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    phone: d.phone,
+    avatar: d.avatar,
+  }));
+}
+
+// Dòng audit user.anonymized theo entity_id (userId THÔ) — anonymize ghi audit
+// correlation_id NULL (user-anonymization.service.ts:49-60), nên tra theo
+// (action, entity_id). Cùng cột và thứ tự với authdiff.DocAudit.
+async function docAuditAnDanh(entityId) {
+  const { rows } = await poolDB.query(
+    `SELECT user_id::text AS "userId", action, entity_type AS "entityType", entity_id AS "entityId",
+       new_value::text AS nv, ip_address AS "ipAddress", user_agent AS "userAgent", correlation_id AS "correlationId",
+       to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"
+     FROM platform.audit_logs WHERE action = 'user.anonymized' AND entity_id = $1 ORDER BY created_at, id`,
+    [entityId],
+  );
+  return rows.map(({ nv, ...d }) => ({
+    userId: d.userId,
+    action: d.action,
+    entityType: d.entityType,
+    entityId: d.entityId,
+    newValue: nv === null ? null : JSON.parse(nv),
+    ipAddress: d.ipAddress,
+    userAgent: d.userAgent,
+    correlationId: d.correlationId,
+    createdAt: d.createdAt,
   }));
 }
 
@@ -903,7 +1046,16 @@ function dungToken(t) {
   const thuat = { HS256: 'sha256', HS384: 'sha384', HS512: 'sha512' }[t.alg];
   if (!secret || !thuat) throw new Error(`token: ky ${t.ky} / alg ${t.alg} không hợp lệ`);
   const payload = {};
-  for (const k of ['sub', 'role', 'sid', 'tokenType']) if (t[k]) payload[k] = t[k];
+  if (t.sub) payload.sub = t.sub;
+  // Claim role: roleJSON (lát 2c — văn bản JSON thô ""/null/số/true/false, đặt
+  // cả khi falsy) thắng role (chuỗi khác rỗng). Thứ tự sub, role, sid,
+  // tokenType giữ bằng cách chèn tuần tự.
+  if (t.roleJSON !== undefined && t.roleJSON !== null) {
+    payload.role = typeof t.roleJSON === 'string' ? JSON.parse(t.roleJSON) : t.roleJSON;
+  } else if (t.role) {
+    payload.role = t.role;
+  }
+  for (const k of ['sid', 'tokenType']) if (t[k]) payload[k] = t[k];
   for (const k of ['iat', 'exp']) if (t[k] !== undefined && t[k] !== null) payload[k] = t[k];
   const tren =
     Buffer.from(JSON.stringify({ alg: t.alg, typ: 'JWT' })).toString('base64url') +
@@ -1098,7 +1250,9 @@ function headerCua(muc, ten) {
 
 function headerGui(r, than) {
   const h = { ...(r.headers ?? {}) };
-  if (than && !coHeader(h, 'Content-Type')) h['Content-Type'] = 'application/json';
+  // khongContentType (lát 2c): gửi thân mà KHÔNG tự thêm Content-Type (ca
+  // than-khong-ct); loại trừ với header Content-Type khai tay.
+  if (than && !r.khongContentType && !coHeader(h, 'Content-Type')) h['Content-Type'] = 'application/json';
   if (than) h['Content-Length'] = String(than.length);
   return h;
 }
@@ -1221,20 +1375,33 @@ async function chayBuoc(port, muc, buoc, i, tt) {
     const s = buoc.suaUser;
     const cot = [];
     const ts = [s.id];
-    for (const k of ['status', 'deleted', 'password']) {
+    // status, deleted, password, rồi role (::iam."Role") — thứ tự của dbTruoc.
+    for (const k of ['status', 'deleted', 'password', 'role']) {
       if (s[k] === undefined || s[k] === null) continue;
       ts.push(s[k]);
-      cot.push([k, ts.length]);
+      cot.push([k, ts.length, k === 'role' ? `role = $${ts.length}::iam."Role"` : `${k} = $${ts.length}`]);
     }
     if (cot.length === 0) throw new Error(`truoc[${i}] suaUser: không có cột nào`);
     const { rowCount } = await poolDB.query(
-      `UPDATE iam.users SET ${cot.map(([k, n]) => `${k} = $${n}`).join(', ')} WHERE id = $1::uuid`,
+      `UPDATE iam.users SET ${cot.map(([, , sql]) => sql).join(', ')} WHERE id = $1::uuid`,
       ts,
     );
     if (rowCount !== 1) throw new Error(`truoc[${i}] suaUser ${s.id}: sửa ${rowCount} dòng`);
     const d = `suaUser ${s.id}` + cot.map(([k]) => ` ${k}=${s[k]}`).join('');
     tt.dbTruoc.push(d);
     return d;
+  }
+  if (buoc.auditLoi) {
+    // Lát 2c (spec SP2 §13.4.3): trigger BEFORE INSERT ON platform.audit_logs
+    // RAISE EXCEPTION tới hết request đích — INSERT audit của anonymize lỗi
+    // (ID-024). Chỉ database test; dọn ở datLaiDB đầu mục kế.
+    await kiemDBThu('auditLoi');
+    await poolDB.query(`CREATE FUNCTION public.thu_2c_audit_loi() RETURNS trigger LANGUAGE plpgsql
+  AS $$ BEGIN RAISE EXCEPTION 'thu 2c: audit loi'; END $$`);
+    await poolDB.query(`CREATE TRIGGER thu_2c_audit_loi BEFORE INSERT ON platform.audit_logs
+  FOR EACH ROW EXECUTE FUNCTION public.thu_2c_audit_loi()`);
+    tt.dbTruoc.push('auditLoi');
+    return 'auditLoi';
   }
   if (buoc.idUserMoi) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(buoc.idUserMoi)) {
@@ -1291,8 +1458,9 @@ async function chup(port, muc) {
   if (muc.probe !== 'auth-offline' || !(muc.dongHo > 0)) {
     throw new Error(`mục ${muc.id}: không phải mục probe auth-offline`);
   }
-  if (!['/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/login', '/api/v1/auth/register'].includes(muc.path)) {
-    throw new Error(`mục ${muc.id}: path ${muc.path} không phải refresh, logout, login, register`);
+  const anon = muc.method === 'POST' && /^\/api\/v1\/auth\/[^/?#]+\/anonymize$/i.test(muc.path);
+  if (!['/api/v1/auth/refresh', '/api/v1/auth/logout', '/api/v1/auth/login', '/api/v1/auth/register'].includes(muc.path) && !anon) {
+    throw new Error(`mục ${muc.id}: path ${muc.path} không phải refresh, logout, login, register, anonymize`);
   }
   const ngoaiBody = [muc.bodyB64 ? Buffer.from(muc.bodyB64, 'base64').toString('utf8') : '', muc.bodyLap?.mau ?? '',
     JSON.stringify(muc.headers ?? {}), JSON.stringify(muc.truoc ?? [])];
@@ -1340,15 +1508,28 @@ async function chup(port, muc) {
   hang = null;
   if (loiHang.length) throw new Error(`mục ${muc.id}: hàng đợi của request đích lệch: ${loiHang.join('; ')}`);
   await Promise.all([...choAudit]);
-  // idUserMoi, commitLoi chỉ sống tới hết request đích.
+  // idUserMoi, commitLoi, auditLoi chỉ sống tới hết request đích.
   await poolDB.query('DROP TRIGGER IF EXISTS thu_2b_commit_loi ON iam.users');
   await poolDB.query('DROP FUNCTION IF EXISTS public.thu_2b_commit_loi()');
+  await poolDB.query('DROP TRIGGER IF EXISTS thu_2c_audit_loi ON platform.audit_logs');
+  await poolDB.query('DROP FUNCTION IF EXISTS public.thu_2c_audit_loi()');
   await poolDB.query('ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT public.uuid_generate_v7()');
   const vetRedis = vet.map((l) => [...l]);
   const redisSau = await dumpRedis();
-  const audit = await docAudit(headerCua(muc, 'X-Correlation-ID'));
-  const emailThan = truongThan(than, 'email');
-  const dbSau = emailThan === undefined ? [] : await docUser(emailThan, truongThan(than, 'password') ?? MAT_KHAU);
+  // Anonymize: audit theo (action, entity_id = userId thô), nạn nhân theo
+  // nanNhan (id); login/register: audit theo correlation_id, dbSau theo email.
+  let audit;
+  let dbSau = [];
+  let dbSauAnDanh = [];
+  if (anon) {
+    const idTho = decodeURIComponent(muc.path.split('/')[4] ?? '');
+    audit = await docAuditAnDanh(idTho);
+    if (muc.nanNhan) dbSauAnDanh = await docUserAD(muc.nanNhan, MAT_KHAU);
+  } else {
+    audit = await docAudit(headerCua(muc, 'X-Correlation-ID'));
+    const emailThan = truongThan(than, 'email');
+    dbSau = emailThan === undefined ? [] : await docUser(emailThan, truongThan(than, 'password') ?? MAT_KHAU);
+  }
 
   const thanTho = res.raw.toString('utf8');
   let body = thanTho;
@@ -1373,6 +1554,7 @@ async function chup(port, muc) {
     buocTruoc,
     bcryptRounds: BCRYPT_ROUNDS,
     dbSau,
+    dbSauAnDanh,
   };
 }
 
@@ -1380,11 +1562,12 @@ async function chup(port, muc) {
 // --kiem
 
 // Route của golden sống theo path (lát 2b: validation-* tới /auth/login ⇒
-// login); path khác bốn route ⇒ chung.
-const ROUTE_KIEM = ['refresh', 'logout', 'login', 'register', 'chung'];
+// login; lát 2c: /api/v1/auth/<seg>/anonymize ⇒ anonymize); path khác ⇒ chung.
+const ROUTE_KIEM = ['refresh', 'logout', 'login', 'register', 'anonymize', 'chung'];
 function routeCua(p) {
-  const duong = p.split('?')[0];
+  const duong = p.split('?')[0].split('#')[0];
   for (const r of ['refresh', 'logout', 'login', 'register']) if (duong === `/api/v1/auth/${r}`) return r;
+  if (/^\/api\/v1\/auth\/[^/]+\/anonymize\/?$/i.test(duong)) return 'anonymize';
   return 'chung';
 }
 
@@ -2334,6 +2517,13 @@ async function main() {
     const loi = loiLenhRedisMuc(muc);
     if (loi) {
       console.error(`p-auth-offline: ${loi}`);
+      process.exit(2);
+    }
+    // Lát 2c: ca treo NB-058 không bao giờ gửi (treo Nest sau UPDATE). Kiểm
+    // thân (sau thay dấu) TRƯỚC khi mở database/Redis.
+    const thanChot = thanByte(muc);
+    if (thanChot && laCaTreoNB058(thanChot)) {
+      console.error(`p-auth-offline: mục ${muc?.id}: thân là ca treo NB-058 (Decimal giả trong values) — không gửi`);
       process.exit(2);
     }
   }

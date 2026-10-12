@@ -286,6 +286,56 @@ func TestTokenGia_HeaderPayloadVaSecret(t *testing.T) {
 	}
 }
 
+// TestTokenGia_RoleJSON_HeaderPayload: claim role dựng từ RoleJSON (byte JSON
+// thô ""/null/số/true/false, đặt cả khi falsy) đúng vị trí giữa sub và sid;
+// Role (chuỗi) khi không có RoleJSON; vắng cả hai ⇒ không claim role (lát 2c,
+// spec SP2 §13.4.3). RoleJSONRaw mở một lớp chuỗi (YAML/golden lưu "null",
+// "5", "\"\"") ra byte thô; kiemTokenGia giới hạn tập.
+func TestTokenGia_RoleJSON_HeaderPayload(t *testing.T) {
+	base := func(rj string, role string) TokenGia {
+		return TokenGia{Noi: "bearer", Loai: "access", Sub: "u", Role: role, RoleJSON: RoleJSONRaw(rj),
+			SID: "s", TokenType: "access", Ky: "access", Alg: "HS256"}
+	}
+	for _, tc := range []struct {
+		ten     string
+		t       TokenGia
+		payload string
+	}{
+		{"roleJSON rỗng (\"\")", base(`""`, ""), `{"sub":"u","role":"","sid":"s","tokenType":"access"}`},
+		{"roleJSON null", base("null", ""), `{"sub":"u","role":null,"sid":"s","tokenType":"access"}`},
+		{"roleJSON số", base("5", ""), `{"sub":"u","role":5,"sid":"s","tokenType":"access"}`},
+		{"roleJSON true", base("true", ""), `{"sub":"u","role":true,"sid":"s","tokenType":"access"}`},
+		{"role chuỗi (không roleJSON)", base("", "ADMIN"), `{"sub":"u","role":"ADMIN","sid":"s","tokenType":"access"}`},
+		{"vắng cả hai (role-vang)", base("", ""), `{"sub":"u","sid":"s","tokenType":"access"}`},
+	} {
+		if _, p := tc.t.HeaderPayload(); string(p) != tc.payload {
+			t.Errorf("%s: payload %s, muốn %s", tc.ten, p, tc.payload)
+		}
+	}
+	// kiemTokenGia: roleJSON chỉ nhận "", null, số, true, false; có roleJSON ⇒
+	// Role rỗng; refresh không có claim role.
+	hopLe := func(rj, role, loai string) error {
+		r := Request{Probe: ProbeAuthOffline, ID: "auth-off-thu", Method: "POST", Path: PathAuthLogin, DongHo: 1,
+			Headers: map[string]string{"X-Correlation-ID": "c"},
+			Token: &TokenGia{Noi: "bearer", Loai: loai, Sub: "u", Role: role, RoleJSON: RoleJSONRaw(rj),
+				TokenType: "access", Ky: "access", Alg: "HS256"}}
+		return kiemTokenGia(r)
+	}
+	for _, rj := range []string{`""`, "null", "true", "false", "5", "-3.2e4"} {
+		if err := hopLe(rj, "", "access"); err != nil {
+			t.Errorf("roleJSON %q hợp lệ mà báo lỗi: %v", rj, err)
+		}
+	}
+	for _, bad := range []struct{ rj, role, loai, vi string }{
+		{`"ADMIN"`, "", "access", "chuỗi khác rỗng"}, {`[1]`, "", "access", "mảng"}, {`{}`, "", "access", "object"},
+		{"5", "USER", "access", "có cả role"}, {"null", "", "refresh", "refresh có role"},
+	} {
+		if err := hopLe(bad.rj, bad.role, bad.loai); err == nil {
+			t.Errorf("roleJSON %q (%s) phải báo lỗi", bad.rj, bad.vi)
+		}
+	}
+}
+
 // banGhiHopLe: một golden offline auth tổng hợp, đủ trường, hợp lệ.
 const banGhiHopLe = `{
   "request": {"id": "auth-off-thu", "method": "POST", "path": "/api/v1/auth/refresh", "probe": "auth-offline",
