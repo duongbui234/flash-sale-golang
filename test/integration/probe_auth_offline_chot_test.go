@@ -10,6 +10,9 @@ package integration
 // DB 15 (PROBE_KHOA_DB15=da-giu — tiến trình con sẽ chờ khoá mãi); chế độ mới
 // (--do-sau-mot, --dua-dangky, --han-tx) với NODE_ENV=production; đối số sai
 // của --do-sau-mot, --han-tx.
+// Lát 2c, Task 2(d) thêm: --vet-policies với NODE_ENV=production, với
+// PROBE_CONG_APP là cổng sống (8000, 8100, 8180) hay sai dạng — chốt cổng chạy
+// trước cả khoá DB 15.
 // Lượt sửa 1 Task 10 (sau sự cố 2026-10-07: một bước redisLenh SWAPDB 15 0 đã
 // tới Redis dùng chung): mọi bước redisLenh của mục --chup phải dùng lệnh của
 // LENH_REDIS_DUOC — kiểm cả danh sách bước TRƯỚC khi mở database/Redis. Ca lệnh
@@ -92,6 +95,15 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 		{"do_sau_mot_hinh_la", envChotProbe(), []string{"--do-sau-mot", "login", "tron", "10", "1"}, "dùng: p-auth-offline.mjs"},
 		{"do_sau_mot_qua_sau", envChotProbe(), []string{"--do-sau-mot", "register", "mang", "50001", "1"}, "dùng: p-auth-offline.mjs"},
 		{"han_tx_ca_la", envChotProbe(), []string{"--han-tx", "--ca", "khong-co"}, "dùng: p-auth-offline.mjs"},
+		{"node_env_prod_vet_policies", envChotProbe("NODE_ENV=production"), []string{"--vet-policies"}, "chạy với NODE_ENV khác production"},
+		{"vet_policies_cong_8100", envChotProbe("PROBE_CONG_APP=8100"), []string{"--vet-policies"}, "không bao giờ 8000, 8100, 8180"},
+		{"vet_policies_cong_8000", envChotProbe("PROBE_CONG_APP=8000"), []string{"--vet-policies"}, "không bao giờ 8000, 8100, 8180"},
+		{"vet_policies_cong_8180", envChotProbe("PROBE_CONG_APP=8180"), []string{"--vet-policies"}, "không bao giờ 8000, 8100, 8180"},
+		{"vet_policies_cong_khong_so", envChotProbe("PROBE_CONG_APP=abc"), []string{"--vet-policies"}, "không bao giờ 8000, 8100, 8180"},
+		{"vet_policies_cong_8100_chua_giu_khoa", envChotProbe("PROBE_CONG_APP=8100", "PROBE_KHOA_DB15=", "TMPDIR="+tmp), []string{"--vet-policies"}, "không bao giờ 8000, 8100, 8180"},
+		{"vet_policies_secret_dev", envChotProbe("JWT_SECRET=secret-dev-khong-phai-ci"), []string{"--vet-policies"}, "chỉ chạy với secret CI công khai"},
+		{"vet_policies_db_ten_sai", envChotProbe("PROBE_DATABASE_URL=" + urlDBTenSai), []string{"--vet-policies"}, "chỉ nhận database test schema_selftest_<12 hex>"},
+		{"vet_policies_redis_db_15", envChotProbe("REDIS_DB=15"), []string{"--vet-policies"}, "REDIS_DB = 15"},
 		// Bước redisLenh ngoài LENH_REDIS_DUOC (dạng nguy hiểm thật — chỉ an toàn
 		// vì mọi địa chỉ ở đây đều chết).
 		{"redis_lenh_swapdb", envChotProbe(), []string{"--chup", mucLenh(`["SWAPDB","15","0"]`)}, "truoc[1].redisLenh: lệnh SWAPDB không thuộc"},
