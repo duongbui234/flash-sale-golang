@@ -5,7 +5,9 @@ package auth
 // sẵn — tham số lệnh đi qua đúng đường mã hoá của go-redis nhưng hook không
 // gọi tiếp nên không chạm mạng (mẫu internal/search/cache_test.go) — cộng kho
 // user, audit và quyền giả. Luồng đầy đủ trên Redis DB 15 và Postgres thật,
-// qua buildRouter, ở cmd/api/auth_integration_test.go.
+// qua buildRouter, ở cmd/api/auth_integration_test.go. Anonymize (lát 2c):
+// TestAnonymize_ThanVaThuTu_KhongHaTang ở đây (kho và tx giả); luồng thật ở
+// andanh_integration_test.go và cmd/api/auth_anonymize_integration_test.go.
 
 import (
 	"context"
@@ -28,9 +30,11 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
@@ -211,6 +215,29 @@ type quyenGia struct {
 func (q *quyenGia) QuyenCuaRole(_ context.Context, role string) ([]string, error) {
 	q.goi = append(q.goi, role)
 	return q.ds, q.err
+}
+
+// checkerThu: authz.Checker giả tại chỗ cho mọi guard.Set dựng trong test của
+// package này (lát 2c: Mount bọc anonymize bằng guard.Perm, panic khi
+// Set.Quyen nil). ADMIN có mọi quyền, role khác không có quyền nào; ghi lời
+// gọi "<role> <permission>". Không đọc snapshot permission (checkerGia của
+// cmd/api ở package main, không dùng được ở đây).
+type checkerThu struct {
+	mu  sync.Mutex
+	goi []string
+}
+
+func (c *checkerThu) CoQuyen(_ context.Context, role string, p authz.Permission) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.goi = append(c.goi, role+" "+string(p))
+	return role == "ADMIN", nil
+}
+
+func (c *checkerThu) loiGoi() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.goi)
 }
 
 // ghiLog: slog.Handler giữ message, attr và correlation id của ctx (handler
@@ -603,6 +630,146 @@ func TestLogout_ThanhCongVaLoiRedis(t *testing.T) {
 	})
 }
 
+// txADThu: txAnDanh giả của unit test anonymize — userChoAnDanh trả giá trị
+// đặt sẵn; UPDATE, INSERT, COMMIT trả lỗi (unit test không đi tới đó); ghi
+// thao tác theo thứ tự.
+type txADThu struct {
+	email   string
+	deleted int32
+	co      bool
+	goi     []string
+}
+
+func (x *txADThu) userChoAnDanh(_ context.Context, id string) (string, int32, bool, error) {
+	x.goi = append(x.goi, "userChoAnDanh "+id)
+	return x.email, x.deleted, x.co, nil
+}
+
+func (x *txADThu) anDanhUser(context.Context, string, string, time.Time) (int64, error) {
+	x.goi = append(x.goi, "anDanhUser")
+	return 0, errors.New("txADThu: unit test không UPDATE")
+}
+
+func (x *txADThu) ghiAuditAnDanh(context.Context, string, []byte, time.Time) error {
+	x.goi = append(x.goi, "ghiAuditAnDanh")
+	return errors.New("txADThu: unit test không INSERT")
+}
+
+func (x *txADThu) commit(context.Context) error {
+	x.goi = append(x.goi, "commit")
+	return errors.New("txADThu: unit test không COMMIT")
+}
+
+func (x *txADThu) rollback(context.Context) error {
+	x.goi = append(x.goi, "rollback")
+	return nil
+}
+
+// khoADThu: khoGia cộng batDauAnDanh đếm số lần mở tx và trả tx (nil ⇒ lỗi).
+type khoADThu struct {
+	khoGia
+	tx *txADThu
+	mo int
+}
+
+func (k *khoADThu) batDauAnDanh(context.Context) (txAnDanh, error) {
+	k.mo++
+	if k.tx == nil {
+		return nil, errors.New("khoADThu: không có tx")
+	}
+	return k.tx, nil
+}
+
+// Spec SP2 §13.2 bước 2–4, §13.8 mục 1 (Review Focus dòng 4 của plan 2c), mức
+// handler và service THẬT trên kho, tx giả, đồng hồ đếm, sau
+// jsbody.Middleware, RoutePath và DecodePathParams như router thật:
+//   - thân Undefined — không thân thật, text/plain, không Content-Type,
+//     urlencoded (ID-023) — ⇒ 500 "Internal server error", KHÔNG mở
+//     transaction (kể cả khi user không tồn tại: TypeError của controller
+//     thắng 404);
+//   - thân JSON — Content-Length: 0 (object rỗng), mảng, object — ⇒ vào
+//     service: user vắng ⇒ 404 "User <userId thô> not found" (param decode một
+//     lần: %2541 ⇒ %41); deleted = 1 ⇒ 201 {"message":"User <id> anonymized"},
+//     msg mặc định, không Set-Cookie; reason làm bộ tuần tự Prisma ném ⇒ 500
+//     SAU SELECT, TRƯỚC UPDATE. Ba nhánh đó ROLLBACK, không đọc đồng hồ.
+func TestAnonymize_ThanVaThuTu_KhongHaTang(t *testing.T) {
+	type caAD struct {
+		ten, path, than, ct string
+		coThan              bool
+		tx                  *txADThu
+		status              int
+		body                string
+		goi                 []string
+	}
+	loi500 := thanLoi("Internal server error")
+	for _, ca := range []caAD{
+		{ten: "khong-than", path: "/auth/khong-co/anonymize", status: 500, body: loi500},
+		{ten: "text-plain", path: "/auth/khong-co/anonymize", than: `{"reason":"x"}`, ct: "text/plain", coThan: true,
+			status: 500, body: loi500},
+		{ten: "khong-content-type", path: "/auth/khong-co/anonymize", than: `{"reason":"x"}`, coThan: true, status: 500,
+			body: loi500},
+		{ten: "urlencoded", path: "/auth/khong-co/anonymize", than: "reason=x", ct: "application/x-www-form-urlencoded",
+			coThan: true, status: 500, body: loi500},
+		{ten: "cl0-404", path: "/auth/u%2541/anonymize", ct: "application/json", coThan: true, tx: &txADThu{},
+			status: 404, body: thanLoi("User u%41 not found"), goi: []string{"userChoAnDanh u%41", "rollback"}},
+		{ten: "mang-da-xoa-201", path: "/auth/u-2/anonymize", than: `[]`, ct: "application/json", coThan: true,
+			tx: &txADThu{email: "a@b.c", deleted: 1, co: true}, status: 201,
+			body: `{"success":true,"data":{"message":"User u-2 anonymized"},"msg":"Thao tác thành công"}`,
+			goi:  []string{"userChoAnDanh u-2", "rollback"}},
+		{ten: "reason-nem-truoc-update", path: "/auth/u-3/anonymize", than: `{"reason":{"$type":""}}`,
+			ct: "application/json", coThan: true, tx: &txADThu{email: "a@b.c", co: true}, status: 500, body: loi500,
+			goi: []string{"userChoAnDanh u-3", "rollback"}},
+	} {
+		t.Run(ca.ten, func(t *testing.T) {
+			kho := &khoADThu{tx: ca.tx}
+			doc := 0
+			svc := &service{kho: kho, now: func() time.Time { doc++; return dongHoThu() }, log: slog.New(slog.DiscardHandler)}
+			h := &handler{svc: svc, now: dongHoThu}
+			r := chi.NewRouter()
+			r.Use(jsbody.Middleware(slog.New(slog.DiscardHandler)), middleware.RoutePath)
+			r.With(middleware.DecodePathParams).Post("/auth/{userId}/anonymize", h.anonymize)
+			var req *http.Request
+			if ca.coThan {
+				req = httptest.NewRequest(http.MethodPost, ca.path, strings.NewReader(ca.than))
+				req.Header.Set("Content-Length", strconv.Itoa(len(ca.than)))
+			} else {
+				req = httptest.NewRequest(http.MethodPost, ca.path, nil)
+			}
+			if ca.ct != "" {
+				req.Header.Set("Content-Type", ca.ct)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != ca.status || rec.Body.String() != ca.body {
+				t.Errorf("= %d %s, muốn %d %s", rec.Code, rec.Body, ca.status, ca.body)
+			}
+			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+				t.Errorf("Set-Cookie %q, muốn không có", sc)
+			}
+			muonMo := 0
+			if ca.tx != nil {
+				muonMo = 1
+				if !slices.Equal(ca.tx.goi, ca.goi) {
+					t.Errorf("thao tác tx %q, muốn %q", ca.tx.goi, ca.goi)
+				}
+			}
+			if kho.mo != muonMo || doc != 0 {
+				t.Errorf("mở tx %d lần, đọc đồng hồ %d lần; muốn %d, 0", kho.mo, doc, muonMo)
+			}
+		})
+	}
+	// Lỗi của nhánh 404 và các lỗi 500 riêng của anonymize qua httpx.StatusFor.
+	if st, m := httpx.StatusFor(loi404(msgKhongThayUser("x"))); st != 404 || m != "User x not found" ||
+		!errors.Is(loi404("y"), httpx.ErrNotFound) {
+		t.Errorf("loi404 ⇒ (%d, %q), muốn (404, %q) và Is(httpx.ErrNotFound)", st, m, "User x not found")
+	}
+	for _, err := range []error{errThanUndefined, errAnDanhKhongDong, errAnDanhLogNem} {
+		if st, m := httpx.StatusFor(err); st != 500 || m != "Internal server error" {
+			t.Errorf("%v ⇒ (%d, %q), muốn 500", err, st, m)
+		}
+	}
+}
+
 // loiAuth là UnauthorizedException(msg): httpx.StatusFor ⇒ (401, msg),
 // errors.Is(…, httpx.ErrUnauthorized). Lỗi thường ⇒ 500.
 func TestLoiAuth_401VaThongDiep(t *testing.T) {
@@ -629,22 +796,27 @@ func TestJsonJS_NhuJSONStringify(t *testing.T) {
 }
 
 // New: đồng hồ, bộ sinh, logger nil ⇒ mặc định; secure theo cfg.Env ==
-// "production"; Mount gắn đúng bốn route POST (refresh, logout, login,
-// register) bằng đường dẫn đầy đủ. Không gửi lệnh Redis nào lúc dựng.
+// "production"; store của anonymize dùng hạn Acquire mặc định (hanLayAnDanh
+// zero ⇒ pg.HanLayKetNoi); Mount gắn đúng năm route POST (refresh, logout,
+// login, register, anonymize — lát 2c) bằng đường dẫn đầy đủ. Không gửi lệnh
+// Redis nào, không gọi Checker lúc dựng. Guards.Quyen nil ⇒ Mount panic
+// (guard.Perm của anonymize), New thì không.
 func TestNew_MacDinhVaMount(t *testing.T) {
 	rdb, g := moiRedisThu(t, camRedis)
+	ck := &checkerThu{}
 	gs := guard.Set{
 		Verifier: authn.NewVerifier(cfgThu("test"), rdb, nil),
 		Limiter:  ratelimit.New(nil, 100, time.Minute, slog.New(slog.DiscardHandler), nil),
 		TB:       ratelimit.NewTokenBucket(nil, ratelimit.CauHinhTokenBucket(cfgThu("test")), slog.New(slog.DiscardHandler), nil),
+		Quyen:    ck,
 	}
 	for env, secure := range map[string]bool{"production": true, "development": false, "test": false} {
 		m := New(Deps{Redis: rdb, Cfg: cfgThu(env), Guards: gs, DummyBcrypt: dummyThu(t)})
 		if m.h.now == nil || m.h.sinhHex32 == nil || m.h.svc.now == nil || m.h.svc.log != slog.Default() || m.h.secure != secure {
 			t.Errorf("%s: mặc định chưa đặt đủ (secure=%v, muốn %v)", env, m.h.secure, secure)
 		}
-		if k, ok := m.h.svc.kho.(*store); !ok || k.han != 10*time.Second {
-			t.Errorf("%s: kho = %#v, muốn *store với hạn lấy kết nối 10 s", env, m.h.svc.kho)
+		if k, ok := m.h.svc.kho.(*store); !ok || k.han != 10*time.Second || k.hanLayAnDanh != 0 {
+			t.Errorf("%s: kho = %#v, muốn *store với hạn lấy kết nối 10 s, hanLayAnDanh 0", env, m.h.svc.kho)
 		}
 		if m.h.svc.secretRefresh != secretRefreshThu {
 			t.Errorf("%s: secretRefresh sai", env)
@@ -664,10 +836,25 @@ func TestNew_MacDinhVaMount(t *testing.T) {
 		return nil
 	})
 	slices.Sort(routes)
-	if !slices.Equal(routes, []string{"POST /auth/login", "POST /auth/logout", "POST /auth/refresh", "POST /auth/register"}) {
+	if !slices.Equal(routes, []string{"POST /auth/login", "POST /auth/logout", "POST /auth/refresh", "POST /auth/register",
+		"POST /auth/{userId}/anonymize"}) {
 		t.Errorf("Mount = %v", routes)
 	}
 	if v := g.vet(); len(v) != 0 {
 		t.Errorf("New/Mount gửi lệnh Redis: %v", v)
 	}
+	if goi := ck.loiGoi(); len(goi) != 0 {
+		t.Errorf("New/Mount gọi Checker: %v", goi)
+	}
+	khongQuyen := gs
+	khongQuyen.Quyen = nil
+	mk := New(Deps{Redis: rdb, Cfg: cfgThu("test"), Guards: khongQuyen, DummyBcrypt: dummyThu(t)})
+	func() {
+		defer func() {
+			if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "guard: Perm cần Set.Quyen") {
+				t.Errorf("Mount với Guards.Quyen nil: recover = %v, muốn panic của guard.Perm", r)
+			}
+		}()
+		mk.Mount(chi.NewRouter())
+	}()
 }

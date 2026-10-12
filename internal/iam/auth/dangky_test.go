@@ -408,6 +408,7 @@ func TestNew_CostVaHanTx(t *testing.T) {
 	gs := guard.Set{
 		Verifier: authn.NewVerifier(cfgThu("test"), rdb, nil),
 		Limiter:  ratelimit.New(nil, 100, time.Minute, slog.New(slog.DiscardHandler), nil),
+		Quyen:    &checkerThu{},
 	}
 	for _, ca := range []struct {
 		env    string
