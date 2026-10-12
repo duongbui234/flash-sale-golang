@@ -65,7 +65,8 @@ ra = {'status': 201, 'body': body, 'thanSha256': 'cd' * 32,
                   'bcryptRounds': 10,
                   'dbSau': [{'id': 'u', 'email': 'a@b.co', 'name': None, 'role': 'USER', 'status': 1, 'deleted': 0,
                              'matKhau': {'phienBan': '2b', 'cost': 10, 'khopMatKhauThu': True, 'khop72Dau': True},
-                             'createdAt': '2026-10-05T00:00:00.000Z', 'updatedAt': '2026-10-05T00:00:00.000Z'}]}
+                             'createdAt': '2026-10-05T00:00:00.000Z', 'updatedAt': '2026-10-05T00:00:00.000Z'}],
+                  'dbSauAnDanh': []}
 if os.environ.get('STUB_AUTHOFF_THIEU'):
     del ra[os.environ['STUB_AUTHOFF_THIEU']]
 print(json.dumps(ra, ensure_ascii=False))

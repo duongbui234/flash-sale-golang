@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -74,12 +75,34 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 		}
 		return f
 	}
+	// mucThan (lát 2c): mục --chup anonymize có thân than (JSON thô) — để kiểm
+	// chốt NB-058 (laCaTreoNB058) chạy TRƯỚC khi mở database/Redis.
+	soThan := 0
+	mucThan := func(than string) string {
+		soThan++
+		f := filepath.Join(tmp, fmt.Sprintf("than-%d.json", soThan))
+		raw := `{"muc":{"id":"auth-off-anonymize-thu","method":"POST",` +
+			`"path":"/api/v1/auth/5b2c0000-0000-7000-8000-00000000b001/anonymize","probe":"auth-offline",` +
+			`"headers":{"X-Forwarded-For":"10.121.0.250","X-Correlation-ID":"thu"},"body":` +
+			strconv.Quote(than) + `,"dongHo":1791263000250,"nanNhan":"5b2c0000-0000-7000-8000-00000000b001","soAuditAnDanh":0}}`
+		if err := os.WriteFile(f, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	decGia := `{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}`
+	thanNB058 := `{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":` + decGia + `}}}`
+	thanNB058Proto := `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":` + decGia + `}}}}`
 	cases := []struct {
 		ten       string
 		env       []string
 		args      []string
 		thongDiep string
 	}{
+		// Lát 2c: ca treo NB-058 không bao giờ gửi — laCaTreoNB058 chặn ở main,
+		// trước khi mở database/Redis (địa chỉ chết ⇒ không dấu I/O).
+		{"nb058_chup", envChotProbe(), []string{"--chup", mucThan(thanNB058)}, "ca treo NB-058"},
+		{"nb058_chup_proto", envChotProbe(), []string{"--chup", mucThan(thanNB058Proto)}, "ca treo NB-058"},
 		{"secret_dev_access", envChotProbe("JWT_SECRET=secret-dev-khong-phai-ci"), []string{"--kiem"}, "chỉ chạy với secret CI công khai"},
 		{"secret_dev_refresh", envChotProbe("JWT_REFRESH_SECRET=refresh-dev-khong-phai-ci"), []string{"--kiem"}, "chỉ chạy với secret CI công khai"},
 		{"secret_thieu", envChotProbe("JWT_SECRET="), []string{"--kiem"}, "chỉ chạy với secret CI công khai"},
@@ -131,6 +154,20 @@ func TestProbeAuthOffline_ChotAnToanExit2TruocIO(t *testing.T) {
 				if strings.Contains(loi, dau) {
 					t.Errorf("stderr có dấu vết I/O %q:\n%s", dau, loi)
 				}
+			}
+		})
+	}
+	// Lát 2c: z15 (toStringTag không $type Decimal) và y12 (value chuỗi) KHÔNG
+	// bị chốt NB-058 chặn — chúng đi qua, chạm I/O (127.0.0.1:9) rồi lỗi kết
+	// nối (exit 1), không exit 2 với thông điệp "ca treo NB-058".
+	for _, c := range []struct{ ten, than string }{
+		{"z15_khong_bi_chan", `{"reason":{"toStringTag":"[object Decimal]"}}`},
+		{"y12_khong_bi_chan", `{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":"1.50"}}}`},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			_, loi, code := chayNode(t, envChotProbe(), probeAuthOff, "--chup", mucThan(c.than))
+			if strings.Contains(loi, "ca treo NB-058") {
+				t.Errorf("%s bị chốt NB-058 chặn nhầm (exit %d):\n%s", c.ten, code, loi)
 			}
 		})
 	}

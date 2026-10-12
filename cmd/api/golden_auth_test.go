@@ -110,6 +110,22 @@ type lechAuth struct {
 	audit *[2]int
 	// khongHangDoi: không kiểm hàng đợi (Go không phát phiên ở chỗ Nest phát).
 	khongHangDoi bool
+	// goKhongEcho: Go lỗi ở jsbody.Middleware (charset utf-16, ID-026) TRƯỚC
+	// middleware correlation ⇒ không echo X-Correlation-ID, dù golden Nest
+	// (201) có echo. Không đòi Go echo.
+	goKhongEcho bool
+	// goVetAnon (lát 2c, anonymize): vết Go dựng từ request thay goVet tĩnh —
+	// "rong" (Go 500/401 trước guard, không lệnh Redis), "guard" (Go dừng ở Perm
+	// trước SISMEMBER: GET×2, RL, GET×2), "guardPolicy" (Go dừng ở handler/
+	// jsonLyDo sau Policies: thêm SISMEMBER perms:ADMIN). "" ⇒ dùng goVet.
+	goVetAnon string
+	// goKhongGhi (lát 2c, anonymize ID-024): status như nhau (500) nhưng Nest
+	// scrub nạn nhân (ba câu rời: UPDATE tự commit) rồi lỗi ở INSERT audit /
+	// bộ tuần tự / độ sâu, còn Go ROLLBACK không scrub. Go không ghi gì:
+	// dbSauAnDanh = dòng nạn nhân TRƯỚC request (không phải dòng scrubbed của
+	// golden), audit 0. redisSau và vết so golden như thường (hai bên đều chỉ
+	// rate_limit của RateLimit, perms:ADMIN đã ấm). Chỉ dùng với mục anonymize.
+	goKhongGhi bool
 }
 
 // lechCoChuYAuth: golden offline auth mà Go CỐ Ý trả khác Nest.
@@ -152,6 +168,49 @@ var lechCoChuYAuth = map[string]lechAuth{
 	// nên không (spec SP2 §12.3 bước 12).
 	"auth-off-register-commit-loi": {ma: "ID-031", nestStatus: http.StatusInternalServerError,
 		goStatus: http.StatusInternalServerError, goMsg: "Internal server error", audit: &[2]int{1, 0}},
+
+	// ── Lát 2c: anonymize (spec SP2 §13.4.3) ──
+	// urlencoded (ID-023): Nest parse qs ⇒ reason ⇒ 201 scrub; Go thân không
+	// phải JSON ⇒ Undefined ⇒ 500 sau mọi guard (đã qua Policies).
+	"auth-off-anonymize-urlencoded": {ma: "ID-023", nestStatus: http.StatusCreated, goStatus: http.StatusInternalServerError,
+		goMsg: "Internal server error", goVetAnon: "guardPolicy", khongHangDoi: true},
+	// utf16 (ID-026): Nest giải utf-16 ⇒ 201; Go charset ngoài utf- ⇒ 500 ở
+	// middleware, TRƯỚC guard (không lệnh Redis).
+	"auth-off-anonymize-utf16": {ma: "ID-026", nestStatus: http.StatusCreated, goStatus: http.StatusInternalServerError,
+		goMsg: "Internal server error", goVetAnon: "rong", khongHangDoi: true, goKhongEcho: true},
+	// audit-loi, reason-nul, reason-surrogate, reason-proto-null, reason-type-rong,
+	// reason-decimal-tag, reason-sau-*-50000 (ID-024): cùng 500. Nest scrub
+	// (ba câu rời: UPDATE tự commit) rồi lỗi ở INSERT audit / bộ tuần tự / độ
+	// sâu; Go ROLLBACK không scrub. Vết·redisSau·audit hai bên như nhau (chỉ
+	// rate_limit, perms:ADMIN ấm, không huỷ phiên); chỉ dbSauAnDanh lệch.
+	"auth-off-anonymize-audit-loi":              {ma: "ID-024", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goKhongGhi: true},
+	"auth-off-anonymize-reason-nul":             {ma: "ID-024", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goKhongGhi: true},
+	"auth-off-anonymize-reason-surrogate":       {ma: "ID-024", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goKhongGhi: true},
+	"auth-off-anonymize-reason-proto-null":      {ma: "ID-024", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goKhongGhi: true},
+	"auth-off-anonymize-reason-type-rong":       {ma: "ID-024", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goKhongGhi: true},
+	"auth-off-anonymize-reason-decimal-tag":     {ma: "ID-024", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goKhongGhi: true},
+	"auth-off-anonymize-reason-sau-mang-50000":  {ma: "ID-024", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goKhongGhi: true},
+	"auth-off-anonymize-reason-sau-proto-50000": {ma: "ID-024", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goKhongGhi: true},
+	// role-vang (ID-025): claim role vắng ⇒ Nest perms:undefined ⇒ 201 scrub;
+	// Go RoleHopLe("") false ⇒ 500 ở Perm, trước SISMEMBER.
+	"auth-off-anonymize-role-vang": {ma: "ID-025", nestStatus: http.StatusCreated, goStatus: http.StatusInternalServerError,
+		goMsg: "Internal server error", goVetAnon: "guard", khongHangDoi: true},
+	// role-rong, role-null, role-thuong (ID-025): cùng 500. Nest SISMEMBER
+	// perms:<chuỗi lạ>; Go RoleHopLe false ⇒ 500 ở Perm, không SISMEMBER (vết
+	// lệch). Nạn nhân, audit, redisSau hai bên như nhau.
+	"auth-off-anonymize-role-rong":   {ma: "ID-025", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goVetAnon: "guard"},
+	"auth-off-anonymize-role-null":   {ma: "ID-025", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goVetAnon: "guard"},
+	"auth-off-anonymize-role-thuong": {ma: "ID-025", nestStatus: 500, goStatus: 500, goMsg: "Internal server error", goVetAnon: "guard"},
+	// role-so (ID-028): claim role là số ⇒ Verifier Go 401 trước ZADD; Nest
+	// 500 ở Policies sau ZADD.
+	"auth-off-anonymize-role-so": {ma: "ID-028", nestStatus: 500, goStatus: http.StatusUnauthorized,
+		goMsg: "Token không hợp lệ", goVetAnon: "rong", khongHangDoi: true},
+	// reason-datetime, reason-decimal (ID-036): Nest giải DateTime/Decimal ⇒
+	// 201 scrub; Go 500 ở jsonLyDo TRƯỚC UPDATE, sau Policies.
+	"auth-off-anonymize-reason-datetime": {ma: "ID-036", nestStatus: http.StatusCreated, goStatus: http.StatusInternalServerError,
+		goMsg: "Internal server error", goVetAnon: "guardPolicy", khongHangDoi: true},
+	"auth-off-anonymize-reason-decimal": {ma: "ID-036", nestStatus: http.StatusCreated, goStatus: http.StatusInternalServerError,
+		goMsg: "Internal server error", goVetAnon: "guardPolicy", khongHangDoi: true},
 }
 
 // thayIP: bản sao v (vết, dump hay audit của golden) với mọi chuỗi con cu
@@ -190,13 +249,14 @@ func kiemLechAuth(l lechAuth, rec golden.Record) []string {
 	if rec.Status != l.nestStatus {
 		ra = append(ra, fmt.Sprintf("golden Nest %d, khai %d — Nest đổi hành vi? xem lại sai khác đã đăng ký", rec.Status, l.nestStatus))
 	}
+	coGoVet := l.goVet != nil || l.goVetAnon != ""
 	if l.goStatus != l.nestStatus {
-		if l.goVet == nil || l.doiIP != [2]string{} || l.goBoKhoa != nil || l.audit != nil {
-			ra = append(ra, "status Go khác Nest: khai goVet, và chỉ goVet, khongHangDoi (doiIP, goBoKhoa, audit không dùng)")
+		if !coGoVet || l.doiIP != [2]string{} || l.goBoKhoa != nil || l.audit != nil || l.goKhongGhi {
+			ra = append(ra, "status Go khác Nest: khai goVet/goVetAnon, và chỉ vậy, khongHangDoi (doiIP, goBoKhoa, audit, goKhongGhi không dùng)")
 		}
 		return ra
 	}
-	if l.goVet == nil && l.doiIP == [2]string{} && l.goBoKhoa == nil && l.audit == nil {
+	if !coGoVet && l.doiIP == [2]string{} && l.goBoKhoa == nil && l.audit == nil && !l.goKhongGhi {
 		ra = append(ra, "status như nhau mà không khai phần nào thay phép so — không phải lệch, bỏ khỏi lechCoChuYAuth")
 	}
 	if l.doiIP != [2]string{} && !coChuoiCon(rec.VetRedis, rec.RedisSau, l.doiIP[0]) {
@@ -230,6 +290,25 @@ func vetRateLimitAuth(chuThe, path string, ms int64) [][]string {
 // của một request lúc ms, subject ip (spec SP2 §4.3 khối LOGIN).
 func vetTBLoginAuth(ip string, ms int64) [][]string {
 	return [][]string{{"EVALSHA", ratelimit.ShaLuaTokenBucket, "1", "tb:login:" + ip, "5", "0.083", "1", fmt.Sprint(ms)}}
+}
+
+// vetAnonExpected: vết Go kỳ vọng của mục anonymize lệch (lát 2c), dựng từ
+// request — sid, uid (token.sub), path thô, dongHo. "rong" ⇒ Go 500/401 trước
+// guard (jsbody charset, Verifier role không phải chuỗi) ⇒ không lệnh Redis;
+// "guard" ⇒ Go dừng ở Perm (role khuyết/rỗng/null/ngoài enum) sau JWT·RL·JWT,
+// trước SISMEMBER; "guardPolicy" ⇒ Go dừng ở handler/jsonLyDo sau Policies
+// (perms:ADMIN ấm ⇒ một SISMEMBER). Dạng ChuanVet (thành viên ZADD "<ms>-").
+func vetAnonExpected(r golden.Request, mode string) [][]string {
+	if mode == "rong" {
+		return nil // ChuanVet của vết rỗng trả nil
+	}
+	sid := r.Token.SID
+	guard := [][]string{{"GET", "session:" + sid}, {"GET", "blocklist:sid:" + sid}}
+	v := slices.Concat(guard, vetRateLimitAuth(r.Token.Sub, r.Path, r.DongHo), guard)
+	if mode == "guardPolicy" {
+		v = append(v, []string{"SISMEMBER", "perms:ADMIN", "user:anonymize"})
+	}
+	return v
 }
 
 // vetDangXuatAuth: vết logout thành công (spec SP2 §4.3 "LOGOUT"): Verifier,
@@ -287,6 +366,31 @@ var mucAuthOfflineSpec = []string{
 	"auth-off-register-ten-nul", "auth-off-register-commit-loi", "auth-off-register-429", "auth-off-register-dto",
 	"auth-off-register-email-surrogate", "auth-off-register-urlencoded",
 	"auth-off-prod-login-ok", "auth-off-prod-register-ok",
+	// Lát 2c: 59 golden offline anonymize (spec SP2 §13.4.3; hợp đồng 2c §2
+	// Task 9). 201 (29), 4xx/5xx (13), lechCoChuY (17).
+	"auth-off-anonymize-ok", "auth-off-anonymize-perms-lanh", "auth-off-anonymize-khong-phien",
+	"auth-off-anonymize-ba-phien", "auth-off-anonymize-sid-mo-coi", "auth-off-anonymize-reason-vang",
+	"auth-off-anonymize-reason-null", "auth-off-anonymize-reason-object", "auth-off-anonymize-reason-so-js",
+	"auth-off-anonymize-reason-chuoi-la", "auth-off-anonymize-reason-proto", "auth-off-anonymize-reason-type-proto",
+	"auth-off-anonymize-reason-type-proto-null", "auth-off-anonymize-reason-proto-type",
+	"auth-off-anonymize-reason-constructor", "auth-off-anonymize-reason-raw-params",
+	"auth-off-anonymize-reason-raw-params-tagged", "auth-off-anonymize-reason-giu-raw",
+	"auth-off-anonymize-reason-cay-khong-duyet", "auth-off-anonymize-reason-mang-null", "auth-off-anonymize-cl0",
+	"auth-off-anonymize-than-mang", "auth-off-anonymize-userid-hoa", "auth-off-anonymize-userid-ngoac",
+	"auth-off-anonymize-userid-khong-gach", "auth-off-anonymize-userid-gach-la", "auth-off-anonymize-tu-anonymize",
+	"auth-off-anonymize-admin-khac", "auth-off-anonymize-da-xoa",
+	"auth-off-anonymize-than-ngoac", "auth-off-anonymize-khong-ton-tai", "auth-off-anonymize-userid-khong-uuid",
+	"auth-off-anonymize-userid-cach-dau", "auth-off-anonymize-than-text-plain", "auth-off-anonymize-than-khong-ct",
+	"auth-off-anonymize-trung-email", "auth-off-anonymize-log-tostring", "auth-off-anonymize-user-403",
+	"auth-off-anonymize-seller-403", "auth-off-anonymize-thieu-csrf", "auth-off-anonymize-sau-logout",
+	"auth-off-anonymize-429",
+	"auth-off-anonymize-urlencoded", "auth-off-anonymize-utf16", "auth-off-anonymize-audit-loi",
+	"auth-off-anonymize-reason-nul", "auth-off-anonymize-reason-surrogate", "auth-off-anonymize-reason-proto-null",
+	"auth-off-anonymize-reason-type-rong", "auth-off-anonymize-reason-decimal-tag",
+	"auth-off-anonymize-reason-sau-mang-50000", "auth-off-anonymize-reason-sau-proto-50000",
+	"auth-off-anonymize-role-vang", "auth-off-anonymize-role-rong", "auth-off-anonymize-role-null",
+	"auth-off-anonymize-role-thuong", "auth-off-anonymize-role-so", "auth-off-anonymize-reason-datetime",
+	"auth-off-anonymize-reason-decimal",
 }
 
 // Chạy cả ở -short (chỉ đọc file): requests.yaml và golden offline khớp nhau
@@ -484,6 +588,11 @@ func datLaiDBAuthOffline(t *testing.T, m *moiTruongAuthOffline, cost int) {
 	for _, cau := range []string{
 		"DROP TRIGGER IF EXISTS thu_2b_commit_loi ON iam.users",
 		"DROP FUNCTION IF EXISTS public.thu_2b_commit_loi()",
+		// Lát 2c: trigger INSERT audit lỗi (auditLoi) và audit của mục trước —
+		// anonymize đọc audit theo (action, entity_id), dòng mục trước không lẫn.
+		"DROP TRIGGER IF EXISTS thu_2c_audit_loi ON platform.audit_logs",
+		"DROP FUNCTION IF EXISTS public.thu_2c_audit_loi()",
+		"DELETE FROM platform.audit_logs",
 		"ALTER TABLE iam.users ALTER COLUMN id SET DEFAULT public.uuid_generate_v7()",
 	} {
 		if _, err := m.db.Conn.Exec(ctx, cau); err != nil {
@@ -529,6 +638,40 @@ func TestDatLaiDBAuthOffline_XoaUserNgoaiSeedTruoc(t *testing.T) {
 	}
 }
 
+// TestDatLaiDBAuthOffline_XoaAuditChiDBThu: datLaiDBAuthOffline (đầu mỗi
+// golden) xoá sạch platform.audit_logs và trigger INSERT audit lỗi (auditLoi)
+// của mục trước — chỉ trên database test (lát 2c, spec SP2 §13.4.3): anonymize
+// đọc audit theo (action, entity_id), dòng mục trước không được lẫn. Skip -short.
+func TestDatLaiDBAuthOffline_XoaAuditChiDBThu(t *testing.T) {
+	m := moAuthOffline(t)
+	ctx := context.Background()
+	if !mauTenDBThuAuth.MatchString(m.db.Ten) {
+		t.Fatalf("database %q không phải database test — datLaiDBAuthOffline chỉ chạy ở đó", m.db.Ten)
+	}
+	// Mục trước để lại: một dòng audit và trigger auditLoi.
+	apDbTruoc(t, m, "auditLoi")
+	if _, err := m.db.Conn.Exec(ctx, "ALTER TABLE platform.audit_logs DISABLE TRIGGER thu_2c_audit_loi"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.db.Conn.Exec(ctx,
+		"INSERT INTO platform.audit_logs (user_id, action, entity_type, entity_id, created_at) "+
+			"VALUES (NULL, 'user.anonymized', 'User', '5b2c0000-0000-7000-8000-00000000b001', now())"); err != nil {
+		t.Fatal(err)
+	}
+	datLaiDBAuthOffline(t, m, 4)
+	var soAudit, soTrigger int
+	if err := m.db.Conn.QueryRow(ctx, "SELECT count(*) FROM platform.audit_logs").Scan(&soAudit); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.db.Conn.QueryRow(ctx,
+		"SELECT count(*) FROM pg_trigger WHERE tgname = 'thu_2c_audit_loi'").Scan(&soTrigger); err != nil {
+		t.Fatal(err)
+	}
+	if soAudit != 0 || soTrigger != 0 {
+		t.Errorf("sau datLaiDBAuthOffline: %d dòng audit (muốn 0), %d trigger auditLoi (muốn 0)", soAudit, soTrigger)
+	}
+}
+
 // apDbTruoc áp một phần tử dbTruoc của golden lên database test (dạng ở
 // golden.mauDbTruoc; tên cột của suaUser là status, deleted, password).
 func apDbTruoc(t *testing.T, m *moiTruongAuthOffline, d string) {
@@ -553,9 +696,21 @@ func apDbTruoc(t *testing.T, m *moiTruongAuthOffline, d string) {
 			} else {
 				ts = append(ts, v)
 			}
-			cot = append(cot, fmt.Sprintf("%s = $%d", k, len(ts)))
+			if k == "role" {
+				cot = append(cot, fmt.Sprintf(`role = $%d::iam."Role"`, len(ts)))
+			} else {
+				cot = append(cot, fmt.Sprintf("%s = $%d", k, len(ts)))
+			}
 		}
 		_, err = m.db.Conn.Exec(ctx, "UPDATE iam.users SET "+strings.Join(cot, ", ")+" WHERE id = $1::text::uuid", ts...)
+	case "auditLoi":
+		// Lát 2c (spec SP2 §13.4.3): trigger INSERT audit lỗi (cùng câu với app
+		// offline). Sống tới hết golden; datLaiDBAuthOffline của golden kế dọn.
+		if _, err = m.db.Conn.Exec(ctx, `CREATE FUNCTION public.thu_2c_audit_loi() RETURNS trigger LANGUAGE plpgsql
+  AS $$ BEGIN RAISE EXCEPTION 'thu 2c: audit loi'; END $$`); err == nil {
+			_, err = m.db.Conn.Exec(ctx, `CREATE TRIGGER thu_2c_audit_loi BEFORE INSERT ON platform.audit_logs
+  FOR EACH ROW EXECUTE FUNCTION public.thu_2c_audit_loi()`)
+		}
 	case "idUserMoi":
 		if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(sau) {
 			t.Fatalf("dbTruoc %q: uuid sai dạng", d)
@@ -655,6 +810,11 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 		cfg.Env = "production"
 	}
 	d.Cfg, d.Pool, d.Redis = &cfg, m.pool, rdb
+	// Anonymize dùng rbac THẬT (guard.Perm → CoQuyen → SISMEMBER perms:<role>
+	// trên Redis DB 15, dựng lại từ rbac.sql khi nguội) để vết trùng Nest —
+	// khác checkerGia của testDeps (không chạm Redis). Route 2a/2b dùng q của
+	// buildMux dù Quyen nil nên không đổi (spec SP2 §13.4.2; như moAnon Task 8).
+	d.Quyen = nil
 	d.Now = func() time.Time { return moc }
 	d.SinhSID, d.SinhHex32 = sid.sinh, hex32.sinh
 	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -671,6 +831,16 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 	req := httptest.NewRequest(r.Method, r.Path, bytes.NewReader(than))
 	if than == nil {
 		req = httptest.NewRequest(r.Method, r.Path, nil)
+		// POST/PUT/PATCH không thân: gửi Content-Length: 0 (client thật và proxy
+		// đều vậy — Node http.request, net/http). httptest để ContentLength -1,
+		// không có header CL ⇒ jsbody coi là không thân (Undefined, 500). Anonymize
+		// là route đầu tiên mà khác biệt này đổi kết quả (cl0 ⇒ 201, spec SP2
+		// §13.4); replay đặt CL0 cho POST/PUT/PATCH không thân (hợp đồng 2c §2
+		// Task 9).
+		if m := strings.ToUpper(r.Method); m == "POST" || m == "PUT" || m == "PATCH" {
+			req.ContentLength = 0
+			req.Header.Set("Content-Length", "0")
+		}
 	}
 	req.RemoteAddr = "127.0.0.1:40000"
 	coCT := false
@@ -678,7 +848,9 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 		req.Header.Set(k, v)
 		coCT = coCT || strings.EqualFold(k, "Content-Type")
 	}
-	if than != nil && !coCT {
+	// khongContentType (lát 2c, ca than-khong-ct): gửi thân mà KHÔNG tự thêm
+	// Content-Type (như probe headerGui).
+	if than != nil && !coCT && !r.KhongContentType {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if tk := r.Token; tk != nil {
@@ -692,6 +864,18 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
 	}
+	// Anonymize: chụp dòng nạn nhân TRƯỚC request (cho ca goKhongGhi: Go
+	// ROLLBACK không scrub ⇒ dòng sau = dòng trước) và userId thô (entity_id
+	// của audit).
+	anon := r.LaAnonOff()
+	var dbTruocAnon []authdiff.DongUserAD
+	var idThoAnon string
+	if anon {
+		idThoAnon = userIDThoAnon(r.Path)
+		if dbTruocAnon, err = authdiff.DocUserTheoID(ctx, m.pool, r.NanNhan, m.matKhau); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	for _, f := range cho {
@@ -701,6 +885,10 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 	}
 	vetGo := vet.Lay()
 	l, lech := lechCoChuYAuth[id]
+	// Anonymize lệch: vết Go dựng từ request (goVetAnon) thay goVet tĩnh.
+	if lech && l.goVetAnon != "" {
+		l.goVet = vetAnonExpected(r, l.goVetAnon)
+	}
 	// Hàng đợi phải dùng đúng hết — kể cả mục lechCoChuYAuth, trừ mục khai
 	// khongHangDoi (Go không phát phiên ở chỗ Nest phát: urlencoded, ID-023).
 	if !l.khongHangDoi {
@@ -714,7 +902,11 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 	// trong golden chỉ vì request không gửi thì id sinh ngẫu nhiên. Golden
 	// gửi giá trị tất định (cả 26 golden auth-off-*) ⇒ Go phải echo đúng giá
 	// trị đó; không gửi ⇒ bỏ qua. Áp cả ca lechCoChuYAuth.
-	if cid := headerGolden(r, "X-Correlation-ID"); cid != "" {
+	// Chỉ đòi echo khi golden của Nest CÓ echo (X-Correlation-ID nằm trong
+	// volatileHeaders). Ca 400 body-parser của anonymize (than-ngoac) dừng
+	// TRƯỚC middleware correlation ở cả hai bên ⇒ golden không có header này ⇒
+	// không đòi Go echo (spec SP2 §13.4.2 "400 trước guard").
+	if cid := headerGolden(r, "X-Correlation-ID"); cid != "" && rec.VolatileSet()["x-correlation-id"] && !l.goKhongEcho {
 		if got := w.Header().Values("X-Correlation-Id"); len(got) != 1 || got[0] != cid {
 			t.Errorf("X-Correlation-ID response = %q, muốn echo đúng giá trị golden gửi %q", got, cid)
 		}
@@ -785,6 +977,35 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 	for _, s := range authdiff.SoDump(rec.RedisSau, sau, 3*time.Second) {
 		t.Errorf("redisSau: %s", s)
 	}
+	if anon {
+		// Anonymize: audit theo (action, entity_id), nạn nhân theo nanNhan.
+		ds, err := authdiff.DocAuditAnDanh(ctx, m.pool, idThoAnon)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dongGo, err := authdiff.DocUserTheoID(ctx, m.pool, r.NanNhan, m.matKhau)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.goKhongGhi {
+			// Go không scrub, không audit: dòng nạn nhân = dòng TRƯỚC request;
+			// audit 0. redisSau, vết so golden như thường (ở trên).
+			for _, s := range authdiff.SoDongUserAD(dbTruocAnon, dongGo) {
+				t.Errorf("dbSauAnDanh (goKhongGhi, Go không scrub nên bằng dòng trước request): %s", s)
+			}
+			if len(ds) != 0 {
+				t.Errorf("audit Go (goKhongGhi): %d dòng, muốn 0 (Go ROLLBACK không ghi audit)", len(ds))
+			}
+		} else {
+			for _, s := range authdiff.SoDongUserAD(rec.DbSauAnDanh, dongGo) {
+				t.Errorf("dbSauAnDanh: %s", s)
+			}
+			for _, s := range authdiff.SoAudit(rec.Audit, ds) {
+				t.Error(s)
+			}
+		}
+		return
+	}
 	ds, err := authdiff.DocAudit(ctx, m.pool, headerGolden(r, "X-Correlation-ID"), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -813,6 +1034,24 @@ func replayAuthOffline(t *testing.T, m *moiTruongAuthOffline, id string) {
 	for _, s := range authdiff.SoDongUser(rec.DbSau, dongGo) {
 		t.Errorf("dbSau: %s", s)
 	}
+}
+
+// userIDThoAnon: segment userId thô (đã decode một lần như DecodePathParams /
+// Express) của path anonymize — entity_id của audit, id key Redis.
+func userIDThoAnon(path string) string {
+	p := path
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	phan := strings.Split(p, "/")
+	if len(phan) < 6 {
+		return ""
+	}
+	seg := phan[4]
+	if d, err := url.PathUnescape(seg); err == nil {
+		return d
+	}
+	return seg
 }
 
 // headerGolden: giá trị header (tên không phân biệt hoa thường) của request.
