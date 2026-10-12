@@ -168,5 +168,12 @@
 # của path vẫn về "*".
 - match: "POST /api/v1/auth/register"
   mode: go
+# SP2 lát 2c (spec SP2 §13.5, cổng QĐ7 A7): POST /api/v1/auth/{userId}/anonymize,
+# route cuối của SP2. Guard JWT → RateLimit → CSRF → JWT lượt hai → Perm(user:anonymize)
+# chạy ở Go (ADR-001); kiểm sau cắt chỉ đường không ghi DB (spec §13.7 điểm 1).
+# Chỉ POST: OPTIONS, GET, HEAD, PATCH, DELETE của path vẫn về "*"; path hoa
+# (ID-003) về Nest.
+- match: "POST /api/v1/auth/{userId}/anonymize"
+  mode: go
 - match: "*"
   mode: nest
