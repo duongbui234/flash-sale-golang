@@ -171,6 +171,24 @@
 //                        pool-can (cuối cùng: ca này để lại một kết nối "idle in
 //                        transaction" trong pool của Prisma, NB-056). In _dau rồi
 //                        mỗi ca một dòng; không ghi mốc ms.
+// Lát 2c, Task 2(d) (spec SP2 §13.1 M2, §13.4.1; hợp đồng 2c §2 Task 2(d)):
+//   --vet-policies       ORACLE VẾT CoQuyen (PoliciesGuard → AuthzService.enforcePermission,
+//                        NB-049): tự đứng, không đọc requests.yaml. Năm ca cố định
+//                        admin-lanh, admin-am, user-lanh, user-am, seller-am: mỗi ca
+//                        FLUSHDB DB 15 (CLIENT INFO db=15), datLaiDB (nạp lại seed,
+//                        xoaUserNgoaiSeed, mật khẩu lượt), login (XFF 10.122.1.<k>),
+//                        ca "lanh" thì DEL perms:<role> (lệnh của LENH_REDIS_DUOC),
+//                        rồi POST /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/
+//                        anonymize (uuid đích không tồn tại) với Bearer + cặp CSRF của
+//                        login, thân {}, X-Correlation-ID vet-policies-<ca>. In _dau rồi
+//                        mỗi ca {"ca","role","perm","status","msg","vet":[[lệnh, đối
+//                        số…]…] (mọi lệnh của request đích trên perms:<role>, đúng thứ
+//                        tự),"sqlQuyen" (số câu SQL đọc quyền — chỉ để đọc),"ttlSau"
+//                        (TTL perms:<role> sau request, giây; không tất định ±3 s),
+//                        "phanTu" (SCARD)}. Chốt thêm (exit 2 trước I/O):
+//                        PROBE_CONG_APP (cổng nghe của app, mặc định 0) sai dạng hay
+//                        ∈ {8000, 8100, 8180}; xoá NEST_UPSTREAM, GO_UPSTREAM trước
+//                        khi nạp app; request chỉ tới 127.0.0.1:<cổng app vừa mở>.
 // Id user mới (DB sinh) thay bằng «uid» (--han-tx) / «uidA» (--dua-dangky), và
 // sha256 của refresh token phát cho id đó — kiểm lại bằng cách ký lại token với
 // secret CI — thay bằng «hashRefresh» / «hashRefreshA»: oracle không phụ thuộc
@@ -204,6 +222,23 @@ const NODE_CAN = 'v24.15.0';
 if (process.version !== NODE_CAN) {
   console.error(`p-auth-offline: cần Node ${NODE_CAN}, đang chạy ${process.version}`);
   process.exit(2);
+}
+
+// --vet-policies (lát 2c): app offline không biết, không nghe địa chỉ sống nào —
+// xoá NEST_UPSTREAM, GO_UPSTREAM; cổng nghe PROBE_CONG_APP (mặc định 0 = ngẫu
+// nhiên); sai dạng hay 8000, 8100, 8180 (proxy, Nest, Go sống) ⇒ exit 2 trước
+// mọi I/O (cả trước khoá DB 15).
+const CHE_DO_VET_POLICIES = process.argv.slice(2).includes('--vet-policies');
+let CONG_APP_VET = 0;
+if (CHE_DO_VET_POLICIES) {
+  delete process.env.NEST_UPSTREAM;
+  delete process.env.GO_UPSTREAM;
+  const tho = process.env.PROBE_CONG_APP ?? '0';
+  if (!/^[0-9]{1,5}$/.test(tho) || Number(tho) > 65535 || [8000, 8100, 8180].includes(Number(tho))) {
+    console.error(`p-auth-offline: PROBE_CONG_APP=${JSON.stringify(tho)}: cần số 0–65535, không bao giờ 8000, 8100, 8180 (proxy, Nest, Go sống)`);
+    process.exit(2);
+  }
+  CONG_APP_VET = Number(tho);
 }
 
 // Khoá file chung của Redis DB 15: $TMPDIR (vắng hay rỗng thì /tmp) +
@@ -717,9 +752,13 @@ function loaiCau(sql) {
 // (poolDB, phiên pg riêng, tx giữ pool) đi thẳng.
 const queryThat = pg.Client.prototype.query;
 let mocSQL = null;
+// --vet-policies: đếm câu đọc iam.role_permissions / iam.permissions của
+// request đích ({n}; null ⇒ không đếm).
+let demSQLQuyen = null;
 pg.Client.prototype.query = function (cfg, ...a) {
   const luong = mocSQL ? luongHTTP() : undefined;
   const sql = typeof cfg === 'string' ? cfg : cfg?.text;
+  if (demSQLQuyen && typeof sql === 'string' && /"iam"\."(role_)?permissions"/.test(sql)) demSQLQuyen.n++;
   if (!luong || typeof sql !== 'string') return queryThat.call(this, cfg, ...a);
   return mocSQL(luong, loaiCau(sql), () => queryThat.call(this, cfg, ...a));
 };
@@ -2061,6 +2100,86 @@ async function hanTx(port, url, ca) {
 }
 
 // ---------------------------------------------------------------------------
+// Lát 2c, Task 2(d): --vet-policies (oracle vết CoQuyen, spec SP2 §13.1 M2)
+
+// Năm ca cố định, đúng thứ tự (hợp đồng 2c §2 Task 2(d)): tài khoản seed của
+// test/testdb/seed/auth-seed.sql; "lanh" ⇒ DEL perms:<role> sau login.
+const CA_VET_POLICIES = [
+  { ca: 'admin-lanh', email: 'sp2-admin@flashsale.test', role: 'ADMIN', lanh: true },
+  { ca: 'admin-am', email: 'sp2-admin@flashsale.test', role: 'ADMIN', lanh: false },
+  { ca: 'user-lanh', email: 'user_049941@flashsale.com', role: 'USER', lanh: true },
+  { ca: 'user-am', email: 'user_049941@flashsale.com', role: 'USER', lanh: false },
+  { ca: 'seller-am', email: 'sp2-seller@flashsale.test', role: 'SELLER', lanh: false },
+];
+// Uuid đích không tồn tại (hợp đồng 2c §0 "Tài khoản": UUID_DICH_ANON).
+const UUID_DICH_ANON = '5b2c0000-0000-7000-8000-00000000dead';
+const PERM_VET = 'user:anonymize';
+
+async function vetPolicies(port) {
+  // Chỉ gửi tới app offline vừa mở.
+  const goiApp = (cong, ...a) => {
+    if (cong !== port) throw new Error(`--vet-policies: cổng ${cong} không phải cổng app offline ${port}`);
+    return goi(cong, ...a);
+  };
+  const ra = [];
+  for (const [i, c] of CA_VET_POLICIES.entries()) {
+    await flushDB15();
+    await datLaiDB();
+    const xff = `10.122.1.${i + 1}`;
+    const than = Buffer.from(JSON.stringify({ email: c.email, password: MAT_KHAU }));
+    const dn = await goiApp(port, 'POST', '/api/v1/auth/login', {
+      'Content-Type': 'application/json',
+      'Content-Length': String(than.length),
+      'X-Forwarded-For': xff,
+      'X-Correlation-ID': `vet-policies-${c.ca}-login`,
+    }, than);
+    if (dn.status !== 201) throw new Error(`--vet-policies ${c.ca}: login ${c.email} status ${dn.status}`);
+    const access = JSON.parse(dn.raw.toString('utf8')).data.accessToken;
+    const xsrf = giaTriCookie(dn, 'XSRF-TOKEN');
+    if (c.lanh) {
+      const lenh = ['DEL', `perms:${c.role}`];
+      const loi = loiLenhRedis(lenh, 0);
+      if (loi) throw new Error(loi);
+      await redisQuanTri.call(...lenh);
+    }
+    await Promise.all([...choAudit]);
+    const thanDich = Buffer.from('{}');
+    vet.length = 0;
+    demSQLQuyen = { n: 0 };
+    ghiVet = true;
+    let res;
+    try {
+      res = await goiApp(port, 'POST', `/api/v1/auth/${UUID_DICH_ANON}/anonymize`, {
+        Authorization: `Bearer ${access}`,
+        Cookie: `XSRF-TOKEN=${xsrf}`,
+        'X-XSRF-TOKEN': xsrf,
+        'Content-Type': 'application/json',
+        'Content-Length': String(thanDich.length),
+        'X-Forwarded-For': xff,
+        'X-Correlation-ID': `vet-policies-${c.ca}`,
+      }, thanDich);
+    } finally {
+      ghiVet = false;
+    }
+    const sqlQuyen = demSQLQuyen.n;
+    demSQLQuyen = null;
+    const key = `perms:${c.role}`;
+    ra.push({
+      ca: c.ca,
+      role: c.role,
+      perm: PERM_VET,
+      status: res.status,
+      msg: msgCua(res),
+      vet: vet.filter((l) => l[1] === key).map((l) => [...l]),
+      sqlQuyen,
+      ttlSau: await redisQuanTri.ttl(key),
+      phanTu: await redisQuanTri.scard(key),
+    });
+  }
+  return ra;
+}
+
+// ---------------------------------------------------------------------------
 // --phuc-vu
 
 function docThan(req) {
@@ -2157,6 +2276,7 @@ async function main() {
   const cheDoDoSau = ts.includes('--do-sau');
   const cheDoDuaDangKy = ts.includes('--dua-dangky');
   const cheDoHanTx = ts.includes('--han-tx');
+  const cheDoVetPolicies = ts.includes('--vet-policies');
   const laCong = (s) => /^[0-9]+$/.test(s ?? '') && Number(s) <= 65535;
   const giaTriSau = (co) => {
     const i = ts.indexOf(co);
@@ -2171,8 +2291,8 @@ async function main() {
   const caHanTx = giaTriSau('--ca');
   const laSoNguyen = (x, tu, den) => /^[0-9]+$/.test(x ?? '') && Number(x) >= tu && Number(x) <= den;
   if (
-    [iChup >= 0, iDua >= 0, iPhucVu >= 0, cheDoKiem, iDoSauMot >= 0, cheDoDoSau, cheDoDuaDangKy, cheDoHanTx].filter(Boolean)
-      .length !== 1 ||
+    [iChup >= 0, iDua >= 0, iPhucVu >= 0, cheDoKiem, iDoSauMot >= 0, cheDoDoSau, cheDoDuaDangKy, cheDoHanTx, cheDoVetPolicies]
+      .filter(Boolean).length !== 1 ||
     (iChup >= 0 && !ts[iChup + 1]) ||
     (iDua >= 0 && !ts[iDua + 1]) ||
     (iPhucVu >= 0 && (!laCong(ts[iPhucVu + 1]) || iDieuKhien < 0 || !laCong(ts[iDieuKhien + 1]))) ||
@@ -2193,13 +2313,13 @@ async function main() {
         ' | --phuc-vu <cổng> --dieu-khien <cổng>' +
         ` | --do-sau [--route ${ROUTE_DO_SAU.join(',')}] [--hinh ${HINH_DO_SAU.join(',')}]` +
         ` | --do-sau-mot <${ROUTE_DO_SAU.join('|')}> <${HINH_DO_SAU.join('|')}> <độ sâu 2…${DO_SAU_RAT_LON}> <lần>` +
-        ` | --dua-dangky | --han-tx [--ca ${CA_HAN_TX.join('|')}]`,
+        ` | --dua-dangky | --han-tx [--ca ${CA_HAN_TX.join('|')}] | --vet-policies`,
     );
     process.exit(2);
   }
-  if (iDoSauMot >= 0 || cheDoDoSau || cheDoDuaDangKy || cheDoHanTx) {
+  if (iDoSauMot >= 0 || cheDoDoSau || cheDoDuaDangKy || cheDoHanTx || cheDoVetPolicies) {
     if (process.env.NODE_ENV === 'production') {
-      console.error('p-auth-offline: --do-sau, --do-sau-mot, --dua-dangky, --han-tx chạy với NODE_ENV khác production');
+      console.error('p-auth-offline: --do-sau, --do-sau-mot, --dua-dangky, --han-tx, --vet-policies chạy với NODE_ENV khác production');
       process.exit(2);
     }
     // Prisma (log ['error'] của PrismaService ở production) in lỗi query bằng
@@ -2250,7 +2370,7 @@ async function main() {
     await redisApp.connect();
     await flushDB15();
     await datLaiDB();
-    app = await dungApp(iPhucVu >= 0 ? Number(ts[iPhucVu + 1]) : 0);
+    app = await dungApp(iPhucVu >= 0 ? Number(ts[iPhucVu + 1]) : cheDoVetPolicies ? CONG_APP_VET : 0);
     const port = app.getHttpServer().address().port;
     if (iPhucVu >= 0) {
       if (process.env.NODE_ENV === 'production') throw new Error('--phuc-vu chạy với NODE_ENV khác production');
@@ -2271,6 +2391,10 @@ async function main() {
     } else if (cheDoHanTx) {
       const ds = [];
       for (const ca of caHanTx === undefined ? CA_HAN_TX : [caHanTx]) ds.push(await hanTx(port, url, ca));
+      inDong(DAU_ORACLE);
+      for (const d of ds) inDong(d);
+    } else if (cheDoVetPolicies) {
+      const ds = await vetPolicies(port);
       inDong(DAU_ORACLE);
       for (const d of ds) inDong(d);
     } else {
