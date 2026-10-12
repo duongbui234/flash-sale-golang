@@ -4712,6 +4712,109 @@
   note: >
     Thân 112640 byte > trần 102400 ⇒ 500 (NB-038), trước mọi guard.
 
+# ── SP2 lát 2c: golden sống của POST /api/v1/auth/:userId/anonymize ──
+# (spec SP2 §13.4.2; hợp đồng 2c §2 Task 8). Chỉ 401 và 403 — ca dừng ở guard,
+# không bao giờ tới handler; tác dụng phụ chấp nhận: ZADD rate_limit:<uid>:<path>
+# và, ở 403 Policies, Nest dựng lại perms:USER qua API (DEL, SADD, EXPIRE). Một
+# lượt CHI_MUC=auth-anonymize- (login user_049900 MỘT lần, logout cuối lượt;
+# KHÔNG BAO GIỜ CHI_MUC=auth-).
+#   - userId là uuid đích không tồn tại 5b2c0000-0000-7000-8000-00000000dead
+#     (UUID_DICH_ANON), trừ auth-anonymize-user-403-khong-uuid (khong-phai-uuid).
+#   - Mỗi mục một X-Forwarded-For 10.120.5.<n>, n = 75…81 theo thứ tự id.
+#   - Cặp CSRF giả cố định X, X' của lát 2a. Mục `auth: golden` của anonymize
+#     được phép qua CSRF (khác logout): dừng ở PoliciesGuard (403 USER).
+#   - Ba lớp chốt: trước chụp TestYeuCauGoldenSong_Anonymize (internal/iam/auth;
+#     kiem_lop1 đòi dòng --- PASS); kiem_anon_song (DB dev chỉ đọc: user_049900
+#     USER chưa anonymize, uuid đích 0 dòng); sau từng request chỉ nhận 401, 403
+#     ("ĐỔI TRẠNG THÁI TRÊN DEV (có thể)", exit 1).
+#   - Replay: TestRouter_KhopGoldenAuthSong_KhongCanHaTang (-short: 401, 403 CSRF
+#     và 403 Policies trên phiên giả, checkerGia); TestGoldenFixture_ReplayRouterThat
+#     (rbac thật trên Redis DB 15, database test nạp rbac.sql + auth-seed.sql).
+
+- id: auth-anonymize-khong-token
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  body: '{}'
+  headers:
+    X-Forwarded-For: '10.120.5.75'
+  note: >
+    Không Bearer ⇒ 401 "Token không tồn tại" của JwtAuthGuard toàn cục, trước
+    RateLimit (không ZADD).
+
+- id: auth-anonymize-bearer-rac
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  body: '{}'
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+    X-Forwarded-For: '10.120.5.76'
+  note: >
+    Bearer rác ⇒ 401 "Token không hợp lệ" (JWT đứng trước mọi guard khác).
+
+- id: auth-anonymize-csrf-thieu
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    X-Forwarded-For: '10.120.5.77'
+  note: >
+    Phiên golden thật, không cookie, không header CSRF ⇒ 403 "CSRF token invalid
+    or missing" sau ZADD rate_limit:<uid>:<path>; PoliciesGuard không chạy.
+
+- id: auth-anonymize-csrf-lech
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000001'
+    X-Forwarded-For: '10.120.5.78'
+  note: >
+    Cookie X, header X' (lệch một ký tự, cùng độ dài) ⇒ 403 CSRF.
+
+- id: auth-anonymize-user-403
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.79'
+  note: >
+    Phiên golden (USER) + cặp CSRF khớp ⇒ qua CsrfGuard và JwtAuthGuard lượt
+    hai ⇒ PoliciesGuard: USER thiếu user:anonymize ⇒ 403 "Permission denied:
+    USER lacks 'user:anonymize'" (Nest dựng lại perms:USER mỗi lần — NB-049).
+
+- id: auth-anonymize-user-403-khong-uuid
+  method: POST
+  path: /api/v1/auth/khong-phai-uuid/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.80'
+  note: >
+    userId không phải uuid ⇒ vẫn 403 Policies: PoliciesGuard đứng trước handler
+    (findUnique 22P02 không bao giờ chạy).
+
+- id: auth-anonymize-user-403-text-plain
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    Content-Type: 'text/plain'
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.81'
+  note: >
+    Thân text/plain ⇒ body-parser không parse (dto undefined) nhưng Policies
+    đứng trước TypeError của handler ⇒ 403 USER.
+
 # ── SP2 lát 2a: golden OFFLINE của POST /api/v1/auth/refresh, /auth/logout ──
 # (spec SP2 §10.2(b), §11.5 bảng "Golden offline"; hợp đồng 2a Task 11). Chụp
 # từ app Nest offline scripts/probe/p-auth-offline.mjs — database test (probe

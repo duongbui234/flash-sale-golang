@@ -18,18 +18,34 @@
 //     sống auth (golden.Request.ReplayOCmdAPI), trên Redis DB 15 và database
 //     test nạp rbac.sql + auth-seed.sql — gồm golden `auth: golden` (logout 403
 //     CSRF: phiên tạm của taoPhienGolden).
+//
+// Lát 2c (spec SP2 §13.4.2; hợp đồng 2c §2 Task 8): golden sống anonymize
+// (auth-anonymize-*) — 401 không cần phiên; 403 CSRF và 403 Policies có `auth:
+// golden` replay ở đây trên phiên GIẢ (depsLuatCSRF: redisPhienGia, token ký
+// bằng secretLuatCSRF) với Checker là checkerGia của testDeps (USER thiếu
+// user:anonymize); TestGoldenFixture_ReplayRouterThat replay lại cả bảy với
+// rbac.Module thật.
 package main
 
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
+
+// mauPathAnonGolden: path (bỏ query) của golden sống POST
+// /api/v1/auth/:userId/anonymize — một segment userId khác rỗng.
+var mauPathAnonGolden = regexp.MustCompile(`^/api/v1/auth/[^/]+/anonymize$`)
+
+// routeAnonGolden: khoá đếm golden của route anonymize (path mang userId).
+const routeAnonGolden = "POST /api/v1/auth/{userId}/anonymize"
 
 // TestRouter_KhopGoldenAuthSong_KhongCanHaTang: cạnh
 // TestRouter_KhopGoldenNestJS_KhongCanHaTang (router_test.go), cùng cách so —
@@ -39,7 +55,9 @@ import (
 // so có cấu trúc; header hai chiều trừ volatile. Chốt: mỗi route refresh,
 // logout, login, register có ≥ 3 golden sống (--kiem của app offline cần: Task
 // 11 lát 2a, Task 10 lát 2b), golden có `auth` chỉ là `golden` (phiên thật lúc
-// chụp), và ít nhất một golden được replay ở đây.
+// chụp), và ít nhất một golden được replay ở đây. Lát 2c: route anonymize có ≥
+// 3 golden sống (--kiem --route anonymize của Task 9), và golden `auth: golden`
+// của nó replay trên srvAnon (phiên giả, checkerGia).
 func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 	ids, err := golden.IDs()
 	if err != nil {
@@ -47,9 +65,11 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 	}
 	srv := httptest.NewServer(buildRouter(testDeps()))
 	defer srv.Close()
+	srvAnon := httptest.NewServer(buildRouter(depsLuatCSRF(t)))
+	defer srvAnon.Close()
 
 	theoRoute := map[string]int{}
-	daReplay := 0
+	daReplay, daReplayAnon := 0, 0
 	for _, id := range ids {
 		rec, err := golden.Load(id)
 		if err != nil {
@@ -59,12 +79,29 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 		if !r.LaGoldenAuthSong() {
 			continue
 		}
-		theoRoute[r.Method+" "+strings.SplitN(r.Path, "?", 2)[0]]++
+		path := strings.SplitN(r.Path, "?", 2)[0]
+		laAnon := r.Method == "POST" && mauPathAnonGolden.MatchString(path)
+		if laAnon {
+			theoRoute[routeAnonGolden]++
+		} else {
+			theoRoute[r.Method+" "+path]++
+		}
+		dich := srv
 		if r.Auth != "" {
 			if r.Auth != golden.AuthGolden {
 				t.Errorf("golden %q: auth %q — golden sống auth chỉ dùng %q (phiên login thật lúc chụp)", id, r.Auth, golden.AuthGolden)
 			}
-			continue // cần Redis: TestGoldenFixture_ReplayRouterThat
+			if !laAnon {
+				continue // cần Redis: TestGoldenFixture_ReplayRouterThat
+			}
+			// anonymize (lát 2c): 403 CSRF và 403 Policies dừng trước mọi lệnh Redis ngoài phiên và RateLimit —
+			// phiên giả của depsLuatCSRF, token USER ký bằng secretLuatCSRF.
+			r.Headers = maps.Clone(r.Headers)
+			if r.Headers == nil {
+				r.Headers = map[string]string{}
+			}
+			r.Headers["Authorization"] = "Bearer " + tokenLuatCSRF(t)
+			dich = srvAnon
 		}
 		// Hợp đồng 2b §2 Task 9: TokenBucket login (X-RateLimit-*) cần Redis; 409
 		// cần database test có user_049900; lechCoChuY so với golden khác.
@@ -75,8 +112,11 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 			continue // Go cố ý khác Nest: TestGoldenFixture_ReplayRouterThat so với golden `giong`
 		}
 		daReplay++
+		if laAnon {
+			daReplayAnon++
+		}
 		t.Run(id, func(t *testing.T) {
-			resp, body := replayQuaServer(t, srv, r)
+			resp, body := replayQuaServer(t, dich, r)
 			if resp.StatusCode != rec.Status {
 				t.Errorf("status = %d, golden NestJS = %d; body Go: %s", resp.StatusCode, rec.Status, body)
 			}
@@ -94,10 +134,14 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 		})
 	}
 	for _, route := range []string{"POST /api/v1/auth/refresh", "POST /api/v1/auth/logout",
-		"POST /api/v1/auth/login", "POST /api/v1/auth/register"} {
+		"POST /api/v1/auth/login", "POST /api/v1/auth/register", routeAnonGolden} {
 		if theoRoute[route] < 3 {
-			t.Errorf("%s có %d golden sống, muốn ≥ 3 (spec SP2 §10.2(b), §12.5.2: --kiem của app offline cần ≥ 3 mỗi route)", route, theoRoute[route])
+			t.Errorf("%s có %d golden sống, muốn ≥ 3 (spec SP2 §10.2(b), §12.5.2, §13.4.2: --kiem của app offline cần ≥ 3 mỗi route)", route, theoRoute[route])
 		}
+	}
+	if daReplayAnon != theoRoute[routeAnonGolden] {
+		t.Errorf("golden sống anonymize: replay %d/%d mục — mọi mục (401, 403 CSRF, 403 Policies) phải replay được "+
+			"không hạ tầng (spec SP2 §13.4.2)", daReplayAnon, theoRoute[routeAnonGolden])
 	}
 	if daReplay == 0 {
 		t.Fatal("không golden sống auth nào được replay — chụp bằng CHI_MUC=auth-refresh- NEST_UPSTREAM=http://localhost:8100 ./scripts/capture-golden.sh")
