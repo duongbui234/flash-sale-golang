@@ -126,6 +126,10 @@ func (g *giaDangNhap) batDauDangKy(context.Context, hanTx) (txDangKy, error) {
 	return nil, errors.New("giaDangNhap: login không dùng batDauDangKy")
 }
 
+func (g *giaDangNhap) batDauAnDanh(context.Context) (txAnDanh, error) {
+	return nil, errors.New("giaDangNhap: login không dùng batDauAnDanh")
+}
+
 func (g *giaDangNhap) Ghi(_ context.Context, m audit.Muc) {
 	g.ghiNK("audit " + m.Action)
 	g.mu.Lock()
