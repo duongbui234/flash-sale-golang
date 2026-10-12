@@ -19,7 +19,7 @@
         "cost": 0,
         "khop72Dau": false,
         "khopMatKhauThu": false,
-        "phienBan": "khac"
+        "phienBan": "anonymized"
       },
       "name": "Deleted User",
       "phone": null,
@@ -116,41 +116,41 @@
       ],
       "key": "perms:ADMIN",
       "kieu": "set",
-      "ttlMs": 3599979
+      "ttlMs": 3599974
     },
     {
       "giaTri": [
         [
-          "1791274500250-1qh49a",
+          "1791274500250-49190b",
           1791274500250
         ]
       ],
       "key": "rate_limit:10.121.0.116:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60840
+      "ttlMs": 60844
     },
     {
       "giaTri": [
         [
-          "1791274550250-nf7ew1",
+          "1791274550250-jehvqo",
           1791274550250
         ]
       ],
       "key": "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b042/anonymize",
       "kieu": "zset",
-      "ttlMs": 60983
+      "ttlMs": 60982
     },
     {
       "giaTri": "f5034b98f7695d22096966eb5a262e66e4da2cfa0a83a3f3f048e44a91fd77e7",
       "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca0067",
       "kieu": "string",
-      "ttlMs": 604799949
+      "ttlMs": 604799951
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791274500250,\"lastAuthAt\":1791274500250,\"lastSeenAt\":1791274500250}",
       "key": "session:00005b2c-51d0-0000-4000-800000ca0067",
       "kieu": "string",
-      "ttlMs": 604799939
+      "ttlMs": 604799941
     },
     {
       "giaTri": [
@@ -165,7 +165,7 @@
       ],
       "key": "tb:login:10.121.0.116",
       "kieu": "hash",
-      "ttlMs": 120323
+      "ttlMs": 120332
     },
     {
       "giaTri": [
@@ -247,30 +247,30 @@
       ],
       "key": "perms:ADMIN",
       "kieu": "set",
-      "ttlMs": 3599996
+      "ttlMs": 3599995
     },
     {
       "giaTri": [
         [
-          "1791274500250-1qh49a",
+          "1791274500250-49190b",
           1791274500250
         ]
       ],
       "key": "rate_limit:10.121.0.116:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60859
+      "ttlMs": 60865
     },
     {
       "giaTri": "f5034b98f7695d22096966eb5a262e66e4da2cfa0a83a3f3f048e44a91fd77e7",
       "key": "refresh_token:00005b2c-51d0-0000-4000-800000ca0067",
       "kieu": "string",
-      "ttlMs": 604799969
+      "ttlMs": 604799972
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791274500250,\"lastAuthAt\":1791274500250,\"lastSeenAt\":1791274500250}",
       "key": "session:00005b2c-51d0-0000-4000-800000ca0067",
       "kieu": "string",
-      "ttlMs": 604799960
+      "ttlMs": 604799963
     },
     {
       "giaTri": [
@@ -285,7 +285,7 @@
       ],
       "key": "tb:login:10.121.0.116",
       "kieu": "hash",
-      "ttlMs": 120345
+      "ttlMs": 120354
     },
     {
       "giaTri": [
@@ -370,7 +370,7 @@
       "ZADD",
       "rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b042/anonymize",
       "1791274550250",
-      "1791274550250-nf7ew1"
+      "1791274550250-jehvqo"
     ],
     [
       "EXPIRE",

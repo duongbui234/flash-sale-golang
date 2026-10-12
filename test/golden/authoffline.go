@@ -270,31 +270,61 @@ func (r RoleJSONRaw) MarshalJSON() ([]byte, error) {
 	return json.Marshal(string(r))
 }
 
+// errRoleJSONKhongChuoi: roleJSON khai không phải chuỗi (T9-m4 của review lát
+// 2c) — null trần thành "không có roleJSON" (claim vắng, ca khác hẳn role
+// null), số trần qua lại YAML/JSON có thể đổi byte (5.0 ⇒ 5).
+var errRoleJSONKhongChuoi = errors.New("token.roleJSON phải là CHUỖI chứa văn bản JSON thô (vd 'null', '5', '\"\"') — " +
+	"không null, số, bool trần")
+
 func (r *RoleJSONRaw) UnmarshalJSON(b []byte) error {
 	var s string
-	if json.Unmarshal(b, &s) == nil {
-		*r = []byte(s)
-		return nil
+	if err := json.Unmarshal(b, &s); err != nil || bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		return errRoleJSONKhongChuoi
 	}
-	*r = append((*r)[:0], b...)
+	*r = []byte(s)
 	return nil
 }
 
+// UnmarshalYAML: chỉ nhận scalar chuỗi (!!str). null trần yaml.v3 không đưa
+// tới đây (bỏ qua Unmarshaler với nút null) — kiemRoleJSONNullTran của
+// docYeuCauChup quét cây YAML cho ca đó.
 func (r *RoleJSONRaw) UnmarshalYAML(n *yaml.Node) error {
 	var s string
-	if n.Decode(&s) == nil {
-		*r = []byte(s)
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" || n.Decode(&s) != nil {
+		return errRoleJSONKhongChuoi
+	}
+	*r = []byte(s)
+	return nil
+}
+
+// kiemRoleJSONNullTran: lỗi khi một mục của requests.yaml (raw) khai
+// token.roleJSON là null YAML trần (null, ~, bỏ trống) — yaml.v3 bỏ qua
+// Unmarshaler với nút null nên RoleJSONRaw không thấy (T9-m4).
+func kiemRoleJSONNullTran(raw []byte) error {
+	var goc yaml.Node
+	if err := yaml.Unmarshal(raw, &goc); err != nil || len(goc.Content) == 0 || goc.Content[0].Kind != yaml.SequenceNode {
+		return nil // docYeuCauChup báo lỗi dạng file
+	}
+	giaTri := func(m *yaml.Node, khoa string) *yaml.Node {
+		if m == nil || m.Kind != yaml.MappingNode {
+			return nil
+		}
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if m.Content[i].Value == khoa {
+				return m.Content[i+1]
+			}
+		}
 		return nil
 	}
-	var v any
-	if err := n.Decode(&v); err != nil {
-		return err
+	for _, muc := range goc.Content[0].Content {
+		if v := giaTri(giaTri(muc, "token"), "roleJSON"); v != nil && v.ShortTag() == "!!null" {
+			id := ""
+			if x := giaTri(muc, "id"); x != nil {
+				id = x.Value
+			}
+			return fmt.Errorf("mục %q: %w", id, errRoleJSONKhongChuoi)
+		}
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	*r = b
 	return nil
 }
 
@@ -457,11 +487,11 @@ func kiemProbeAuthOffline(r Request) error {
 }
 
 // mauPathAnonOff: path của mục probe auth-offline tới anonymize —
-// /api/v1/auth/<segment khác rỗng>/anonymize (segment thô: hoa, {…}, không
-// gạch; không "/" hay "?#" trong segment). Không phân biệt hoa thường ở phần
-// cố định (ca userid-hoa gửi /API/V1/AUTH/…/ANONYMIZE? không — path golden
-// giữ tiền tố thường, chỉ segment userId biến thể). Cùng luật path của router
-// Go và mauRouteGhiAuth nhóm anonymize.
+// /api/v1/auth/<segment>/anonymize, segment khác rỗng không chứa "/", "?", "#"
+// (giữ thô: chữ hoa, {…}, không gạch ngang đều nhận). Phần cố định so không
+// phân biệt hoa thường như router (Express của Nest, router Go) và
+// mauRouteGhiAuth nhóm anonymize; golden hiện có đều viết phần cố định chữ
+// thường, chỉ segment userId biến thể (T9-m5 của review lát 2c).
 var mauPathAnonOff = regexp.MustCompile(`(?i)^/api/v1/auth/[^/?#]+/anonymize$`)
 
 // laPathAnonOff: p (đã bỏ query/fragment ở kiemPath) là path anonymize.
@@ -473,9 +503,20 @@ func (r Request) LaAnonOff() bool {
 	return r.Probe == ProbeAuthOffline && r.Method == "POST" && laPathAnonOff(r.Path)
 }
 
-// kiemTruongAnonOff: nanNhan, soAuditAnDanh, khongContentType chỉ hợp lệ với
-// mục anonymize; mục anonymize bắt buộc nanNhan (uuid chuẩn) và soAuditAnDanh.
+// kiemTruongAnonOff: nanNhan, soAuditAnDanh chỉ hợp lệ với mục anonymize;
+// mục anonymize bắt buộc nanNhan (uuid chuẩn) và soAuditAnDanh (số dòng audit
+// user.anonymized Nest ghi — kiemGoldenAuthOffline so với audit của golden).
+// khongContentType loại trừ với header Content-Type khai tay ở MỌI mục probe
+// auth-offline (T9-m5 của review lát 2c: như kiem_probe_auth_off của
+// scripts/capture-golden.sh).
 func kiemTruongAnonOff(r Request, anon bool) error {
+	if r.KhongContentType {
+		for k := range r.Headers {
+			if strings.EqualFold(k, "Content-Type") {
+				return fmt.Errorf("probe %q: khongContentType loại trừ với header Content-Type khai tay", ProbeAuthOffline)
+			}
+		}
+	}
 	if !anon {
 		if r.NanNhan != "" || r.SoAuditAnDanh != nil {
 			return fmt.Errorf("probe %q: nanNhan, soAuditAnDanh chỉ đi cùng mục anonymize", ProbeAuthOffline)
@@ -487,13 +528,6 @@ func kiemTruongAnonOff(r Request, anon bool) error {
 	}
 	if r.SoAuditAnDanh == nil || *r.SoAuditAnDanh < 0 {
 		return fmt.Errorf("probe %q: mục anonymize cần soAuditAnDanh ≥ 0 (số dòng user.anonymized Nest phải có)", ProbeAuthOffline)
-	}
-	if r.KhongContentType {
-		for k := range r.Headers {
-			if strings.EqualFold(k, "Content-Type") {
-				return fmt.Errorf("probe %q: khongContentType loại trừ với header Content-Type khai tay", ProbeAuthOffline)
-			}
-		}
 	}
 	return nil
 }
@@ -705,11 +739,56 @@ func kiemTokenGia(r Request) error {
 var mauRoleJSONSo = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$`)
 
 // roleJSONHopLe: byte JSON thô r là một trong "" (cặp nháy rỗng), null, true,
-// false hay một số JSON — đúng tập claim role không phải chuỗi khác rỗng mà
-// §13.4.3 cho phép ("không chứa \" hay \\ ngoài cặp nháy của chuỗi rỗng").
+// false hay một số JSON ở DẠNG CHUẨN của JS (T9-m4 của review lát 2c:
+// JSON.stringify(JSON.parse(r)) === r — "5.0", "1e3", "-0", số ngoài double
+// thì byte claim Go dựng khác byte Nest dựng lại) — đúng tập claim role không
+// phải chuỗi khác rỗng mà §13.4.3 cho phép.
 func roleJSONHopLe(r RoleJSONRaw) bool {
 	s := string(r)
-	return s == `""` || s == "null" || s == "true" || s == "false" || mauRoleJSONSo.MatchString(s)
+	if s == `""` || s == "null" || s == "true" || s == "false" {
+		return true
+	}
+	if !mauRoleJSONSo.MatchString(s) {
+		return false
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	return err == nil && soJS(f) == s
+}
+
+// soJS: Number.prototype.toString của JS (ECMAScript Number::toString, cơ số
+// 10) cho số hữu hạn f — chữ số ngắn nhất khứ hồi (như FormatFloat -1), số mũ
+// khi |f| < 1e-6 hay ≥ 1e21, "-0" in "0". Cùng thuật toán với so_js của
+// scripts/capture-golden.sh.
+func soJS(f float64) string {
+	if f == 0 {
+		return "0"
+	}
+	am := ""
+	if f < 0 {
+		am, f = "-", -f
+	}
+	mant, mu, _ := strings.Cut(strconv.FormatFloat(f, 'e', -1, 64), "e")
+	so := strings.Replace(mant, ".", "", 1)
+	k := len(so)
+	e, _ := strconv.Atoi(mu)
+	n := e + 1 // f = 0.<so> × 10^n
+	switch {
+	case k <= n && n <= 21:
+		return am + so + strings.Repeat("0", n-k)
+	case 0 < n && n <= 21:
+		return am + so[:n] + "." + so[n:]
+	case -6 < n && n <= 0:
+		return am + "0." + strings.Repeat("0", -n) + so
+	}
+	dau := "+"
+	if n-1 < 0 {
+		dau = "-"
+	}
+	m := so[:1]
+	if k > 1 {
+		m += "." + so[1:]
+	}
+	return am + m + "e" + dau + strconv.Itoa(max(n-1, 1-n))
 }
 
 // kiemYAMLAuthOffline: luật riêng của requests.yaml (không áp lên golden):
@@ -807,6 +886,18 @@ func kiemGoldenAuthOffline(rec Record) error {
 		}
 		if len(rec.DbSau) > 0 {
 			return errors.New("anonymize dùng dbSauAnDanh (theo nanNhan), không dbSau (theo email)")
+		}
+		// T9-I1 của review lát 2c: soAuditAnDanh = số dòng audit user.anonymized
+		// Nest ghi — đúng số dòng audit của golden (theo entity_id = userId thô).
+		if r.SoAuditAnDanh != nil && len(rec.Audit) != *r.SoAuditAnDanh {
+			return fmt.Errorf("audit của golden có %d dòng user.anonymized, request khai soAuditAnDanh %d — sửa "+
+				"requests.yaml theo golden Nest rồi chụp lại", len(rec.Audit), *r.SoAuditAnDanh)
+		}
+		// B2-M3: 201 có ghi audit ⇒ đúng một dòng nạn nhân, đã scrub.
+		if rec.Status == 201 && r.SoAuditAnDanh != nil && *r.SoAuditAnDanh == 1 &&
+			(len(rec.DbSauAnDanh) != 1 || !strings.HasPrefix(rec.DbSauAnDanh[0].Email, "deleted-")) {
+			return fmt.Errorf("anonymize 201 có audit nhưng dbSauAnDanh có %d dòng, muốn đúng một dòng nạn nhân đã scrub "+
+				"(email deleted-…)", len(rec.DbSauAnDanh))
 		}
 		return nil
 	}

@@ -106,7 +106,7 @@ func UserIDTho(path string) (string, error) {
 
 // docAnDanh: sau bước đích của route anonymize, đọc ở bên b dòng iam.users của
 // nạn nhân theo id (mật khẩu thử «matkhau»: trước scrub khớp hash của lượt,
-// sau scrub là "__anonymized__" ⇒ "khac") và dòng audit user.anonymized theo
+// sau scrub là "__anonymized__" ⇒ "anonymized", ChuanMatKhauAD) và dòng audit user.anonymized theo
 // entity_id = UserIDTho(path) của bước đích.
 func docAnDanh(ctx context.Context, b Ben, nanNhan, path string, tt *TrangThai) error {
 	ds, err := b.UserTheoID(ctx, nanNhan, DauMatKhau)

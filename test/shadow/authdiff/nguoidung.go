@@ -51,7 +51,8 @@ func ThayDauMatKhau(than []byte, matKhau string) []byte {
 // §0 "Không in, không ghi bí mật": hash bcrypt chỉ ở dạng tách trường).
 type MatKhauChuan struct {
 	// PhienBan: chữ phụ của bcrypt ("2a", "2b", "2y"); "khac" khi cột không
-	// phải hash bcrypt (chuỗi giữ chỗ của seed, "__anonymized__"…).
+	// phải hash bcrypt (chuỗi giữ chỗ của seed…); "anonymized" chỉ ở dòng
+	// nạn nhân anonymize có đúng "__anonymized__" (ChuanMatKhauAD).
 	PhienBan string `json:"phienBan"`
 	Cost     int    `json:"cost"`
 	// KhopMatKhauThu: bcrypt so mật khẩu thử (nguyên văn) với hash — như

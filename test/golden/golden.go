@@ -515,6 +515,9 @@ func docYeuCauChup(raw []byte) ([]Request, error) {
 	if len(reqs) == 0 {
 		return nil, errors.New("không có mục nào")
 	}
+	if err := kiemRoleJSONNullTran(raw); err != nil {
+		return nil, err
+	}
 	truoc := map[string]bool{}
 	for _, r := range reqs {
 		if truoc[r.ID] {

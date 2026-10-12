@@ -34,7 +34,7 @@ const cauDocUserAD = `SELECT id::text, email, name, role::text, status, deleted,
   phone, avatar FROM iam.users WHERE id = $1::text::uuid ORDER BY id`
 
 // DocUserTheoID đọc dòng iam.users có id (0 hay 1 dòng: id là khoá chính),
-// password ở dạng MatKhauChuan với mật khẩu thử matKhauThu. created_at,
+// password ở dạng ChuanMatKhauAD với mật khẩu thử matKhauThu. created_at,
 // updated_at (timestamp không múi giờ) đọc ra UTC. Dùng cho anonymize: dòng
 // nạn nhân sau request đích tra theo nanNhan, kể cả khi path dùng dạng hoa hay
 // không parse được (key Redis theo path thô, nhưng DB tra theo id chuẩn).
@@ -52,7 +52,7 @@ func DocUserTheoID(ctx context.Context, pool *pgxpool.Pool, id, matKhauThu strin
 			&d.Phone, &d.Avatar); err != nil {
 			return nil, err
 		}
-		d.MatKhau = ChuanMatKhau(hash, matKhauThu)
+		d.MatKhau = ChuanMatKhauAD(hash, matKhauThu)
 		d.CreatedAt, d.UpdatedAt = d.CreatedAt.UTC(), d.UpdatedAt.UTC()
 		ra = append(ra, d)
 	}
@@ -110,4 +110,19 @@ func SoDongUserAD(nest, goD []DongUserAD) []string {
 		}
 	}
 	return lech
+}
+
+// MatKhauAnDanh: password Nest và Go ghi khi scrub nạn nhân anonymize
+// (user-anonymization.service.ts; iamdb AnDanhUser).
+const MatKhauAnDanh = "__anonymized__"
+
+// ChuanMatKhauAD: MatKhauChuan của password dòng nạn nhân anonymize (B2-M1 của
+// review lát 2c) — đúng MatKhauAnDanh ⇒ PhienBan "anonymized" (dạng riêng, V2
+// và V3 phân biệt scrub đúng với scrub ghi chuỗi khác); còn lại như
+// ChuanMatKhau (chuỗi khác không phải bcrypt vẫn "khac", không lộ nguyên văn).
+func ChuanMatKhauAD(hash, matKhauThu string) MatKhauChuan {
+	if hash == MatKhauAnDanh {
+		return MatKhauChuan{PhienBan: "anonymized"}
+	}
+	return ChuanMatKhau(hash, matKhauThu)
 }

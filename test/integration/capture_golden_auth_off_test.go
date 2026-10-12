@@ -69,6 +69,8 @@ ra = {'status': 201, 'body': body, 'thanSha256': 'cd' * 32,
                   'dbSauAnDanh': []}
 if os.environ.get('STUB_AUTHOFF_THIEU'):
     del ra[os.environ['STUB_AUTHOFF_THIEU']]
+# STUB_AUTHOFF_RA (lát 2c): JSON đè lên bản ghi trả về (status, audit, dbSauAnDanh…).
+ra.update(json.loads(os.environ.get('STUB_AUTHOFF_RA', '{}')))
 print(json.dumps(ra, ensure_ascii=False))
 `
 
@@ -379,6 +381,74 @@ func TestCaptureGolden_AuthOff_KhoaVaHan(t *testing.T) {
 				t.Errorf("script chờ probe %v — hạn 1 s không áp", d)
 			}
 			khongCoGolden(t, dir, "auth-off-login-a")
+		})
+	}
+}
+
+// Mục anonymize của lượt chụp offline (lát 2c, đợt sửa cuối F2) — script với
+// probe giả (STUB_AUTHOFF_RA đè bản ghi):
+//   - T9-I1: số dòng audit probe trả khác soAuditAnDanh của mục ⇒ exit 1,
+//     KHÔNG ghi golden;
+//   - B2-M3: 201 với soAuditAnDanh 1 mà dbSauAnDanh không đúng một dòng nạn
+//     nhân đã scrub (email deleted-…) ⇒ exit 1, không ghi;
+//   - T9-m4: token.roleJSON số không chuẩn JS hay null YAML trần ⇒ exit 2
+//     trước mọi probe.
+func TestCaptureGolden_AuthOff_Anonymize(t *testing.T) {
+	canPythonYAML(t)
+	const uuidNan = "5b2c0000-0000-7000-8000-00000000b001"
+	muc := func(soAudit, roleJSON string) string {
+		tk := "  token:\n    noi: bearer\n    loai: access\n    sub: u\n" + roleJSON + "    sid: s\n    tokenType: access\n" +
+			"    ky: access\n    alg: HS256\n    iat: 1791170430\n    exp: 1791171330\n"
+		return mucAuthOff("auth-off-anonymize-thu", "/api/v1/auth/"+uuidNan+"/anonymize", "10.121.0.3",
+			"  body: '{}'\n  nanNhan: '"+uuidNan+"'\n  soAuditAnDanh: "+soAudit+"\n"+tk)
+	}
+	const role = "    role: ADMIN\n"
+	dongAudit := `[{"userId": null, "action": "user.anonymized", "entityType": "User", "entityId": "` + uuidNan +
+		`", "newValue": {}, "ipAddress": "10.121.0.3", "userAgent": "unknown", "correlationId": null, ` +
+		`"createdAt": "2026-10-05T03:20:32.250Z"}]`
+	nanNhan := func(email string) string {
+		return `[{"id": "` + uuidNan + `", "email": "` + email + `", "name": null, "role": "USER", "status": 0, "deleted": 1, ` +
+			`"matKhau": {"phienBan": "anonymized", "cost": 0, "khopMatKhauThu": false, "khop72Dau": false}, ` +
+			`"createdAt": "2026-10-05T00:00:00.000Z", "updatedAt": "2026-10-05T00:00:00.000Z", "phone": null, "avatar": null}]`
+	}
+	ra := func(audit, dbSau string) string {
+		return "STUB_AUTHOFF_RA={\"setCookie\": [], \"headers\": [[\"Content-Type\", \"application/json\"]], " +
+			"\"dbSau\": [], \"audit\": " + audit + ", \"dbSauAnDanh\": " + dbSau + "}"
+	}
+	for _, c := range []struct {
+		ten, yaml, ra string
+		exit          int
+		loi           string
+	}{
+		{"đúng: một audit, nạn nhân đã scrub", muc("1", role), ra(dongAudit, nanNhan("deleted-0123456789abcdef@anonymized.local")), 0, ""},
+		{"khai 1, Nest 0 dòng audit", muc("1", role), ra("[]", nanNhan("deleted-x@anonymized.local")), 1, "soAuditAnDanh"},
+		{"khai 0, Nest 1 dòng audit", muc("0", role), ra(dongAudit, nanNhan("deleted-x@anonymized.local")), 1, "soAuditAnDanh"},
+		{"201 có audit, dbSauAnDanh rỗng", muc("1", role), ra(dongAudit, "[]"), 1, "dbSauAnDanh"},
+		{"201 có audit, nạn nhân chưa scrub", muc("1", role), ra(dongAudit, nanNhan("sp2-anon-001@flashsale.test")), 1, "deleted-"},
+		{"roleJSON 5.0 (không chuẩn JS)", muc("1", "    roleJSON: '5.0'\n"), "", 2, "roleJSON"},
+		{"roleJSON 1e3", muc("1", "    roleJSON: '1e3'\n"), "", 2, "roleJSON"},
+		{"roleJSON null YAML trần", muc("1", "    roleJSON: null\n"), "", 2, "roleJSON"},
+		{"roleJSON số trần", muc("1", "    roleJSON: 5\n"), "", 2, "roleJSON"},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			t.Parallel()
+			m := taoMoiTruongAuthOff(t)
+			env := []string{}
+			if c.ra != "" {
+				env = append(env, c.ra)
+			}
+			out, code, dir := m.chay(t, c.yaml, env...)
+			if code != c.exit || !strings.Contains(out, c.loi) {
+				t.Fatalf("exit=%d, muốn %d với %q:\n%s", code, c.exit, c.loi, out)
+			}
+			if c.exit == 0 {
+				docGoldenTam(t, dir, "auth-off-anonymize-thu")
+				return
+			}
+			khongCoGolden(t, dir, "auth-off-anonymize-thu")
+			if c.exit == 2 && len(m.nhatKyStub(t)) != 0 {
+				t.Errorf("probe đã chạy %q — khai sai phải dừng trước", m.nhatKyStub(t))
+			}
 		})
 	}
 }

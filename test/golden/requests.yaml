@@ -7603,7 +7603,7 @@
     iat: 1791274200
     exp: 1791275100
   nanNhan: '5b2c0000-0000-7000-8000-00000000b039'
-  soAuditAnDanh: 0
+  soAuditAnDanh: 1
 
 - id: auth-off-anonymize-utf16
   method: POST
@@ -7634,7 +7634,7 @@
     iat: 1791274300
     exp: 1791275200
   nanNhan: '5b2c0000-0000-7000-8000-00000000b040'
-  soAuditAnDanh: 0
+  soAuditAnDanh: 1
 
 - id: auth-off-anonymize-audit-loi
   method: POST
@@ -8056,7 +8056,7 @@
     iat: 1791275700
     exp: 1791276600
   nanNhan: '5b2c0000-0000-7000-8000-00000000b054'
-  soAuditAnDanh: 0
+  soAuditAnDanh: 1
 
 - id: auth-off-anonymize-reason-decimal
   method: POST
@@ -8086,4 +8086,4 @@
     iat: 1791275800
     exp: 1791276700
   nanNhan: '5b2c0000-0000-7000-8000-00000000b055'
-  soAuditAnDanh: 0
+  soAuditAnDanh: 1
