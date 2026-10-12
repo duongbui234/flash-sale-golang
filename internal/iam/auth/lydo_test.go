@@ -551,13 +551,23 @@ func TestJsonLyDo_DoSauTheoLuotJS(t *testing.T) {
 }
 
 // TestJsonLyDo_LaTinhMotTangTrongK (đợt sửa cuối 2c, T6-I1, ruling (b)): K (JSON.stringify với replacer của
-// Prisma) gọi replacer cho MỌI giá trị nó thăm, kể cả lá nguyên thuỷ, BigInt, Uint8Array và thuộc tính
-// undefined sắp bị bỏ ⇒ giá trị đó chiếm tầng của nó: lá ở tầng ≥ nguongSauLyDo ⇒ errLyDoQuaSau trước UPDATE
-// (Nest lạnh 500 ở T_a − 1 mảng có lá số; do-sau-ly-do-node.jsonl hình mang-la). Ro và Z không tính lá (lá dưới
-// __proto__ chỉ Ro thấy ⇒ không thêm tầng). nToiDa là n lớn nhất còn qua; n + 1 ⇒ errLyDoQuaSau.
+// Prisma) gọi replacer cho MỌI giá trị nó thăm, kể cả lá nguyên thuỷ, BigInt và thuộc tính undefined sắp bị bỏ
+// ⇒ giá trị đó chiếm tầng của nó: lá ở tầng ≥ nguongSauLyDo ⇒ errLyDoQuaSau trước UPDATE (Nest lạnh 500 ở
+// T_a − 1 mảng có lá số; do-sau-ly-do-node.jsonl hình mang-la). Lá Uint8Array (tag Bytes giải trong values)
+// chiếm tangLaByteLyDo = 128 tầng (lượt sửa Bytes: replacer đổi sang base64 tốn Δ 96–97 tầng khi lạnh, Prisma
+// 7.8.0 thuần): Bytes ở tầng t ⇒ lỗi khi t + 127 ≥ T_a; tag Bytes không được giải (trong cây Raw) chỉ là object
+// thường. Ro và Z không tính lá (lá dưới __proto__ chỉ Ro thấy ⇒ không thêm tầng). nToiDa là n lớn nhất còn
+// qua; n + 1 ⇒ errLyDoQuaSau.
 func TestJsonLyDo_LaTinhMotTangTrongK(t *testing.T) {
+	// Số đo của re-review F1 (Δ lạnh 96–97) phải nằm dưới hằng bảo thủ.
+	if tangLaByteLyDo < 97 {
+		t.Fatalf("tangLaByteLyDo = %d < 97 tầng đo được khi lạnh: Nest 500, Go 201 ở dải sát trần", tangLaByteLyDo)
+	}
 	mangLa := func(n int, la string) string { return strings.Repeat("[", n) + la + strings.Repeat("]", n) }
 	kc := func(v string) string { return `{"__prismaRawParameters__":true,"values":` + v + `}` }
+	const tagByte = `{"$type":"Bytes","value":"AAE="}`
+	// Bytes ở tầng n + 1 ⇒ tổng n + tangLaByteLyDo; tổng = T_a ⇒ quaSau, T_a − 1 ⇒ qua.
+	nByte := nguongSauLyDo - tangLaByteLyDo - 1
 	for _, tc := range []struct {
 		ten    string
 		lyDo   func(n int) string
@@ -570,7 +580,14 @@ func TestJsonLyDo_LaTinhMotTangTrongK(t *testing.T) {
 		{"mang-rong-doi-chung", func(n int) string { return mangLa(n, "") }, nguongSauLyDo - 1},
 		{"object-la-so", func(n int) string { return strings.Repeat(`{"a":`, n) + "0" + strings.Repeat("}", n) }, nguongSauLyDo - 2},
 		{"bigint-trong-values", func(n int) string { return kc(mangLa(n, `{"$type":"BigInt","value":"5"}`)) }, nguongSauLyDo - 2},
-		{"bytes-trong-values", func(n int) string { return kc(mangLa(n, `{"$type":"Bytes","value":"AAE="}`)) }, nguongSauLyDo - 2},
+		{"bytes-trong-values", func(n int) string { return kc(mangLa(n, tagByte)) }, nByte},
+		{"bytes-trong-object-values", func(n int) string {
+			return kc(strings.Repeat(`{"a":`, n) + tagByte + strings.Repeat("}", n))
+		}, nByte},
+		{"bytes-thuoc-tinh-canh-so", func(n int) string { return kc(mangLa(n, `{"x":1,"b":`+tagByte+`}`)) }, nByte - 1},
+		{"bytes-trong-cay-raw-khong-giai", func(n int) string {
+			return `{"constructor":5,"a":{"$type":"x","b":` + mangLa(n, tagByte) + `}}`
+		}, nguongSauLyDo - 6},
 		{"json-la", func(n int) string { return kc(`{"$type":"Json","value":"` + mangLa(n, "0") + `"}`) }, nguongSauLyDo - 2},
 		{"undefined-phan-tu-mang", func(n int) string { return mangLa(n, `{"__prismaRawParameters__":true}`) }, nguongSauLyDo - 2},
 		{"undefined-thuoc-tinh-bi-bo", func(n int) string { return mangLa(n, `{"x":{"__prismaRawParameters__":true}}`) }, nguongSauLyDo - 3},

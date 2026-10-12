@@ -49,7 +49,7 @@
 //     ký tự nhiều byte bị cắt ở ranh giới mảnh pipe được ghép lại, không thành
 //     U+FFFD. Dòng giao thức không phải JSON ⇒ cha giết con, báo lỗi, vẫn DROP
 //     database thử (finally). Môi trường của con bỏ mọi REDIS_* (con chỉ dùng
-//     Redis giả); --con thấy REDIS_* ⇒ exit 2 trước mọi I/O.
+//     Redis giả); --con và --do-sau-mot thấy REDIS_* ⇒ exit 2 trước mọi I/O.
 //   - Móc test PROBE_THU_DONG_HONG=1 (chỉ --con đọc): con in một dòng không phải
 //     JSON trước ca đầu (TestProbeAnonymizeLyDo_DongGiaoThucHong_DropDB).
 //
@@ -520,6 +520,9 @@ if (cheDoDoSau) {
   const dungDoSau = HINH_DO_SAU.includes(h) ? laSoNguyen(d, 2, 50000) : KHONG_DUYET.includes(h) && d === '40000';
   if (ts.length !== 4 || !dungDoSau || !laSoNguyen(l, 1, 1000)) dung(DUNG);
   diemMot = { hinh: h, doSau: Number(d), lan: Number(l) };
+  // Một điểm cũng chỉ dùng Redis giả: không thừa kế REDIS_* của dev (cha --do-sau xoá trong envCon).
+  const redis = Object.keys(process.env).filter((k) => k.startsWith('REDIS_'));
+  if (redis.length) dung(`--do-sau-mot: môi trường có ${redis.sort().join(', ')} — bỏ REDIS_* (chỉ dùng Redis giả)`);
 } else if (cheDoCon) {
   const ids = (ts[1] ?? '').split(',');
   if (ts.length !== 2 || ids.some((id) => !CA_THEO_ID.has(id))) dung(DUNG);

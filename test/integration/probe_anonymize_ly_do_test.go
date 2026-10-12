@@ -266,6 +266,7 @@ func TestProbeAnonymizeLyDo_ChotAnToanExit2TruocIO(t *testing.T) {
 		{"co_la", env(), []string{"--chup", "x"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"con_ca_la", env(), []string{"--con", "khong-co"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"con_thua_ke_redis", env(), []string{"--con", "a03-object-rong"}, "--con: môi trường có REDIS_"},
+		{"do_sau_mot_thua_ke_redis", env(), []string{"--do-sau-mot", "mang", "10", "1"}, "--do-sau-mot: môi trường có REDIS_"},
 		{"do_sau_hinh_la", env(), []string{"--do-sau", "--hinh", "mang,tron"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"do_sau_mot_hinh_la", env(), []string{"--do-sau-mot", "tron", "10", "1"}, "dùng: p-anonymize-ly-do.mjs"},
 		{"do_sau_mot_hau_to_la_sai", env(), []string{"--do-sau-mot", "mang-la-la", "10", "1"}, "dùng: p-anonymize-ly-do.mjs"},
@@ -597,7 +598,14 @@ func docDoSauLyDo(t *testing.T) (int, map[string]int) {
 func TestProbeAnonymizeLyDo_DoSauMot_BienTa(t *testing.T) {
 	canNestDistLyDo(t)
 	Ta, nguong := docDoSauLyDo(t)
-	env := envProbeLyDo(t)
+	// --do-sau-mot từ chối REDIS_* (chỉ dùng Redis giả): bỏ chúng khỏi môi trường của tiến trình.
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "REDIS_") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, envProbeLyDo(t)...)
 	for _, ca := range []struct {
 		hinh          string
 		doSau, status int
@@ -609,7 +617,7 @@ func TestProbeAnonymizeLyDo_DoSauMot_BienTa(t *testing.T) {
 		{"mang-la", nguong["mang-la"] - 1, 201, ""},
 		{"mang-la", nguong["mang-la"], 500, "quaSau"},
 	} {
-		out, loi, code := chayNode(t, env, probeLyDo, "--do-sau-mot", ca.hinh, strconv.Itoa(ca.doSau), "1")
+		out, loi, code := chayNodeEnv(t, env, probeLyDo, "--do-sau-mot", ca.hinh, strconv.Itoa(ca.doSau), "1")
 		if code != 0 {
 			t.Fatalf("--do-sau-mot %s %d exit %d: %s", ca.hinh, ca.doSau, code, loi)
 		}
