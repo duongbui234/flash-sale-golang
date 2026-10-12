@@ -16,13 +16,16 @@
 package authdiff
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
+	"math/big"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -731,16 +734,73 @@ func chuoiNull(s *string) string {
 }
 
 // jsonBang: hai giá trị JSON bằng nhau theo cấu trúc; rỗng hay "null" là NULL.
+// Số so theo GIÁ TRỊ thập phân chính xác (T10-I1, B2-I1 của review lát 2c):
+// decode UseNumber rồi big.Rat.SetString — 1e+21 bằng 1000000000000000000000
+// (golden ghi số sau JSON.parse/stringify của probe, new_value::text của
+// Postgres ghi dạng thập phân thường), còn 0.1 khác
+// 0.1000000000000000055511151231257827 (float64 gộp hai số đó). Văn bản hỏng
+// hay có thêm giá trị sau giá trị gốc ⇒ false.
 func jsonBang(a, b json.RawMessage) bool {
 	rongA, rongB := laNull(a), laNull(b)
 	if rongA || rongB {
 		return rongA == rongB
 	}
-	var va, vb any
-	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
-		return false
+	va, okA := docJSONSoChinhXac(a)
+	vb, okB := docJSONSoChinhXac(b)
+	return okA && okB && giaTriJSONBang(va, vb)
+}
+
+// docJSONSoChinhXac: một giá trị JSON, số giữ dạng json.Number.
+func docJSONSoChinhXac(r json.RawMessage) (any, bool) {
+	d := json.NewDecoder(bytes.NewReader(r))
+	d.UseNumber()
+	var v any
+	if d.Decode(&v) != nil {
+		return nil, false
 	}
-	return reflect.DeepEqual(va, vb)
+	if _, err := d.Token(); err != io.EOF {
+		return nil, false // thêm giá trị hay rác sau giá trị gốc
+	}
+	return v, true
+}
+
+// giaTriJSONBang: so đệ quy hai giá trị của docJSONSoChinhXac; json.Number so
+// bằng big.Rat (giá trị chính xác, không làm tròn).
+func giaTriJSONBang(a, b any) bool {
+	switch x := a.(type) {
+	case json.Number:
+		y, ok := b.(json.Number)
+		if !ok {
+			return false
+		}
+		ra, okA := new(big.Rat).SetString(string(x))
+		rb, okB := new(big.Rat).SetString(string(y))
+		return okA && okB && ra.Cmp(rb) == 0
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for k, v := range x {
+			if w, co := y[k]; !co || !giaTriJSONBang(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !giaTriJSONBang(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	default: // string, bool, nil
+		return a == b
+	}
 }
 
 func laNull(r json.RawMessage) bool {
