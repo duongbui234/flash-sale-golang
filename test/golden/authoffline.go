@@ -796,12 +796,8 @@ func kiemGoldenAuthOffline(rec Record) error {
 	if !mauHex64.MatchString(rec.ThanSha256) {
 		return fmt.Errorf("thanSha256 %q không phải 64 hex", rec.ThanSha256)
 	}
-	than, err := r.ThanByte()
-	if err != nil {
-		return err
-	}
-	if authdiff.LaCaTreoNB058(than) {
-		return errors.New("thân là ca treo NB-058 (Decimal giả trong values) — không bao giờ chụp golden ca này (treo Nest sau UPDATE)")
+	if err := r.ChotNB058(); err != nil {
+		return fmt.Errorf("không bao giờ chụp golden ca này: %w", err)
 	}
 	if r.LaAnonOff() {
 		// Anonymize không ghi cookie (route không phát phiên): không Set-Cookie
