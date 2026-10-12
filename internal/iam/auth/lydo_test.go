@@ -139,6 +139,15 @@ func layLyDoCuaCa(t *testing.T, d dongCorpusLyDo) jsbody.Value {
 
 func lucCaLyDo(d dongCorpusLyDo) time.Time { return time.UnixMilli(d.DongHo).UTC() }
 
+// newValueTuLyDo là jsonLyDo(reason) rồi newValueAnDanh(byte đó, luc) — đúng đường của service.AnDanh (A-1).
+func newValueTuLyDo(reason jsbody.Value, luc time.Time) ([]byte, error) {
+	b, err := jsonLyDo(reason)
+	if err != nil {
+		return nil, err
+	}
+	return newValueAnDanh(b, luc), nil
+}
+
 // newValueSachS7 tính newValue của ca s7-chuoi-90kb-ba-byte ĐỘC LẬP với lydo.go: thân giải bằng
 // encoding/json (không qua jsbody, Ro/Z/K), reason là chuỗi 30 000 ký tự 3 byte không cần escape, nên
 // JSON.stringify in nguyên văn giữa hai dấu nháy; anonymizedAt là toISOString của dongHo. Bản này khoá việc
@@ -163,7 +172,7 @@ func newValueSachS7(t *testing.T, d dongCorpusLyDo) string {
 }
 
 // TestJsonLyDo_KhopCorpusNode: mọi ca của ly-do-node.jsonl (Review Focus 2c dòng 1). reason =
-// jsbody.Parse(thanB64) rồi Lay("reason") khi thân là object; newValueAnDanh(reason, dongHo):
+// jsbody.Parse(thanB64) rồi Lay("reason") khi thân là object; newValueTuLyDo(reason, dongHo):
 //   - id036 (kể cả treo, kể cả Nest ném sau đó) ⇒ errLyDoID036 (§13.7 điểm 5);
 //   - nem ⇒ errLyDoNem; quaSau ⇒ errLyDoQuaSau (ID-024, ID-034);
 //   - 201, pg22P05, pg22P02, logNem ⇒ không lỗi, trùng từng byte newValue (PG từ chối NUL/surrogate lẻ và
@@ -173,7 +182,7 @@ func TestJsonLyDo_KhopCorpusNode(t *testing.T) {
 	dem := map[string]int{}
 	for _, d := range ds {
 		reason := layLyDoCuaCa(t, d)
-		nv, err := newValueAnDanh(reason, lucCaLyDo(d))
+		nv, err := newValueTuLyDo(reason, lucCaLyDo(d))
 		switch {
 		case d.ID036:
 			dem["id036"]++
@@ -651,7 +660,7 @@ func TestNewValueAnDanh_VangNullGiaTri(t *testing.T) {
 		if d.NewValue == nil || *d.NewValue != m {
 			t.Errorf("corpus %s: newValue %v, muốn %s", d.ID, d.NewValue, m)
 		}
-		if nv, err := newValueAnDanh(layLyDoCuaCa(t, d), lucCaLyDo(d)); err != nil || string(nv) != m {
+		if nv, err := newValueTuLyDo(layLyDoCuaCa(t, d), lucCaLyDo(d)); err != nil || string(nv) != m {
 			t.Errorf("%s: newValueAnDanh = %s, %v; muốn %s", d.ID, nv, err, m)
 		}
 	}
@@ -666,8 +675,11 @@ func TestNewValueAnDanh_VangNullGiaTri(t *testing.T) {
 		{time.Date(2026, 10, 12, 10, 4, 5, 678999999, hcm), vang},
 		{time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), `{"anonymizedAt":"2026-01-02T03:04:05.000Z"}`},
 	} {
-		if nv, err := newValueAnDanh(jsbody.Undefined, tc.luc); err != nil || string(nv) != tc.muon {
-			t.Errorf("newValueAnDanh(Undefined, %v) = %s, %v; muốn %s", tc.luc, nv, err, tc.muon)
+		if nv, err := newValueTuLyDo(jsbody.Undefined, tc.luc); err != nil || string(nv) != tc.muon {
+			t.Errorf("newValueTuLyDo(Undefined, %v) = %s, %v; muốn %s", tc.luc, nv, err, tc.muon)
+		}
+		if nv := newValueAnDanh(nil, tc.luc); string(nv) != tc.muon {
+			t.Errorf("newValueAnDanh(nil, %v) = %s; muốn %s", tc.luc, nv, tc.muon)
 		}
 	}
 	for _, lyDo := range []string{`{"__prismaRawParameters__":true}`, `{"__prismaRawParameters__":true,"values":{"$type":"Enum"}}`} {
@@ -714,7 +726,7 @@ func TestJsonLyDo_KhongPhaiID036_InTho(t *testing.T) {
 	id036 := map[string]bool{"y10-kc-datetime-hong": true, "y12-kc-decimal": true, "x08-proto-kc-datetime": true, "x10-kc-datetime-iso": true}
 	gap := 0
 	for _, d := range docCorpusLyDo(t) {
-		nv, err := newValueAnDanh(layLyDoCuaCa(t, d), lucCaLyDo(d))
+		nv, err := newValueTuLyDo(layLyDoCuaCa(t, d), lucCaLyDo(d))
 		if tag, ok := inTho[d.ID]; ok {
 			gap++
 			if d.ID036 || d.Status == nil || *d.Status != 201 || d.NewValue == nil {

@@ -565,7 +565,8 @@ func ghiSoKPrisma(b *bytes.Buffer, f float64) {
 	b.WriteString(httpx.SoJSNode(f))
 }
 
-// jsonLyDo trả byte K(Z(Ro(v))) của reason v (giá trị của key "reason" trong new_value). Lỗi:
+// jsonLyDo trả byte K(Z(Ro(v))) của reason v (giá trị của key "reason" trong new_value). Hàm thuần: không đọc
+// đồng hồ, không I/O — service.AnDanh gọi đúng một lần, trước khi mở transaction (đợt sửa cuối 2c, A-1). Lỗi:
 //   - errLyDoQuaSau: một trong ba lượt đi vào tầng nguongSauLyDo, hay K thăm một giá trị (kể cả lá) ở tầng đó
 //     (ID-034 mở rộng, §13.7 điểm 2);
 //   - errLyDoNem: Nest ném ở lượt một hay hai (Fe, constructor của prototype null, tag lạ/FieldRef/"",
@@ -594,29 +595,23 @@ func jsonLyDo(v jsbody.Value) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// newValueAnDanh trả đúng text new_value Nest gửi PG: {"reason":<jsonLyDo>,"anonymizedAt":"<toISOString>"}
-// (user-anonymization.service.ts:53-56; key theo thứ tự đó). reason Undefined (thân không có key reason, thân
-// là mảng) hay jsonLyDo (nil, nil) ⇒ bỏ key reason; JSON null ⇒ "reason":null. luc in như
-// Date.prototype.toISOString (UTC, ba chữ số ms, cắt phần dưới ms).
-func newValueAnDanh(reason jsbody.Value, luc time.Time) ([]byte, error) {
+// newValueAnDanh trả đúng text new_value Nest gửi PG: {"reason":<lyDo>,"anonymizedAt":"<toISOString>"}
+// (user-anonymization.service.ts:53-56; key theo thứ tự đó). lyDo là byte jsonLyDo(reason) đã tính (không tuần tự
+// lại — A-1): nil (reason Undefined: thân không có key reason, thân là mảng; hay K(Z(Ro)) ra undefined) ⇒ bỏ key
+// reason; JSON null ⇒ "reason":null. luc in như Date.prototype.toISOString (UTC, ba chữ số ms, cắt phần dưới ms).
+func newValueAnDanh(lyDo []byte, luc time.Time) []byte {
 	var b bytes.Buffer
 	b.WriteByte('{')
-	if reason.Kieu() != jsbody.KieuUndefined {
-		nv, err := jsonLyDo(reason)
-		if err != nil {
-			return nil, err
-		}
-		if nv != nil {
-			b.WriteString(`"reason":`)
-			b.Write(nv)
-			b.WriteByte(',')
-		}
+	if lyDo != nil {
+		b.WriteString(`"reason":`)
+		b.Write(lyDo)
+		b.WriteByte(',')
 	}
 	iso, _ := httpx.NewTime(luc).MarshalJSON()
 	b.WriteString(`"anonymizedAt":`)
 	b.Write(iso)
 	b.WriteByte('}')
-	return b.Bytes(), nil
+	return b.Bytes()
 }
 
 // chuoiJSNem báo `${reason}` ở dòng log user-anonymization.service.ts:76 có ném TypeError không, xét trên

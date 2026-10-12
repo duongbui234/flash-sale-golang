@@ -770,6 +770,112 @@ func TestAnonymize_ThanVaThuTu_KhongHaTang(t *testing.T) {
 	}
 }
 
+// txADVet, khoADVet: tx và kho giả ghi vết CHUNG (mở tx, SQL, rollback) với lời gọi jsonLyDo của service;
+// UPDATE trúng một dòng, INSERT audit ghi new_value, COMMIT trả lỗi (dừng trước khối Redis).
+type txADVet struct {
+	vet     *[]string
+	email   string
+	deleted int32
+	co      bool
+}
+
+var errCommitADVet = errors.New("txADVet: COMMIT giả lỗi")
+
+func (x *txADVet) userChoAnDanh(_ context.Context, id string) (string, int32, bool, error) {
+	*x.vet = append(*x.vet, "userChoAnDanh "+id)
+	return x.email, x.deleted, x.co, nil
+}
+
+func (x *txADVet) anDanhUser(context.Context, string, string, time.Time) (int64, error) {
+	*x.vet = append(*x.vet, "anDanhUser")
+	return 1, nil
+}
+
+func (x *txADVet) ghiAuditAnDanh(_ context.Context, _ string, nv []byte, _ time.Time) error {
+	*x.vet = append(*x.vet, "ghiAuditAnDanh "+string(nv))
+	return nil
+}
+
+func (x *txADVet) commit(context.Context) error {
+	*x.vet = append(*x.vet, "commit")
+	return errCommitADVet
+}
+
+func (x *txADVet) rollback(context.Context) error {
+	*x.vet = append(*x.vet, "rollback")
+	return nil
+}
+
+type khoADVet struct {
+	khoGia
+	tx *txADVet
+}
+
+func (k *khoADVet) batDauAnDanh(context.Context) (txAnDanh, error) {
+	*k.tx.vet = append(*k.tx.vet, "batDauAnDanh")
+	return k.tx, nil
+}
+
+// Đợt sửa cuối 2c (A-1, T7-m2): service.AnDanh tuần tự reason ĐÚNG MỘT lần (jsonLyDo — hàm thuần, không đọc
+// đồng hồ) TRƯỚC khi mở transaction, nên thân xấu nhất không giữ kết nối hay khoá dòng; new_value của INSERT
+// audit dựng từ đúng byte đó (không tuần tự reason lần hai); lỗi của nó chỉ trả sau ba nhánh SELECT (404,
+// deleted = 1 thắng), trước UPDATE, không đọc đồng hồ. jsonLyDo thật thay bằng bản giả trả byte đánh dấu.
+func TestAnDanh_JsonLyDoMotLanTruocTx(t *testing.T) {
+	iso := dongHoThu().Format("2006-01-02T15:04:05.000Z")
+	truoc := []string{"jsonLyDo", "batDauAnDanh", "userChoAnDanh u-1"}
+	for _, ca := range []struct {
+		ten     string
+		tx      txADVet
+		lyDo    []byte
+		loiLyDo error
+		laLoi   func(error) bool
+		vet     []string
+		doc     int
+	}{
+		{ten: "mot-lan-new-value-tu-byte-da-tinh", tx: txADVet{email: "a@b.c", co: true}, lyDo: []byte(`"danh-dau"`),
+			laLoi: func(e error) bool { return errors.Is(e, errCommitADVet) },
+			vet: append(slices.Clone(truoc), "anDanhUser", `ghiAuditAnDanh {"reason":"danh-dau","anonymizedAt":"`+iso+`"}`,
+				"commit", "rollback"), doc: 3},
+		{ten: "undefined-bo-key", tx: txADVet{email: "a@b.c", co: true},
+			laLoi: func(e error) bool { return errors.Is(e, errCommitADVet) },
+			vet:   append(slices.Clone(truoc), "anDanhUser", `ghiAuditAnDanh {"anonymizedAt":"`+iso+`"}`, "commit", "rollback"),
+			doc:   3},
+		{ten: "404-thang-loi-ly-do", tx: txADVet{}, loiLyDo: errLyDoNem,
+			laLoi: func(e error) bool { return errors.Is(e, httpx.ErrNotFound) }, vet: append(slices.Clone(truoc), "rollback")},
+		{ten: "da-xoa-thang-loi-ly-do", tx: txADVet{email: "a@b.c", deleted: 1, co: true}, loiLyDo: errLyDoQuaSau,
+			laLoi: func(e error) bool { return e == nil }, vet: append(slices.Clone(truoc), "rollback")},
+		{ten: "loi-ly-do-sau-select-truoc-update", tx: txADVet{email: "a@b.c", co: true}, loiLyDo: errLyDoID036,
+			laLoi: func(e error) bool { return errors.Is(e, errLyDoID036) }, vet: append(slices.Clone(truoc), "rollback")},
+	} {
+		t.Run(ca.ten, func(t *testing.T) {
+			var vet []string
+			tx := ca.tx
+			tx.vet = &vet
+			doc, goi := 0, 0
+			svc := &service{kho: &khoADVet{tx: &tx}, now: func() time.Time { doc++; return dongHoThu() },
+				log: slog.New(slog.DiscardHandler),
+				lyDo: func(v jsbody.Value) ([]byte, error) {
+					goi++
+					if v.ChuoiWTF8() != "ly-do-that" {
+						t.Errorf("jsonLyDo nhận %v, muốn reason của thân", v.Kieu())
+					}
+					vet = append(vet, "jsonLyDo")
+					return ca.lyDo, ca.loiLyDo
+				}}
+			than, err := jsbody.Parse([]byte(`{"reason":"ly-do-that"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.AnDanh(context.Background(), "u-1", than); !ca.laLoi(err) {
+				t.Errorf("AnDanh = %v", err)
+			}
+			if goi != 1 || !slices.Equal(vet, ca.vet) || doc != ca.doc {
+				t.Errorf("jsonLyDo %d lần, đọc đồng hồ %d lần, vết\n  %q\nmuốn 1 lần, %d lần, vết\n  %q", goi, doc, vet, ca.doc, ca.vet)
+			}
+		})
+	}
+}
+
 // loiAuth là UnauthorizedException(msg): httpx.StatusFor ⇒ (401, msg),
 // errors.Is(…, httpx.ErrUnauthorized). Lỗi thường ⇒ 500.
 func TestLoiAuth_401VaThongDiep(t *testing.T) {
