@@ -126,6 +126,10 @@ func (g *giaDangNhap) batDauDangKy(context.Context, hanTx) (txDangKy, error) {
 	return nil, errors.New("giaDangNhap: login không dùng batDauDangKy")
 }
 
+func (g *giaDangNhap) batDauAnDanh(context.Context) (txAnDanh, error) {
+	return nil, errors.New("giaDangNhap: login không dùng batDauAnDanh")
+}
+
 func (g *giaDangNhap) Ghi(_ context.Context, m audit.Muc) {
 	g.ghiNK("audit " + m.Action)
 	g.mu.Lock()
@@ -431,6 +435,7 @@ func TestNew_DummyRong_Panic(t *testing.T) {
 	gs := guard.Set{
 		Verifier: authn.NewVerifier(cfgThu("test"), rdb, nil),
 		Limiter:  ratelimit.New(nil, 100, time.Minute, slog.New(slog.DiscardHandler), nil),
+		Quyen:    &checkerThu{},
 	}
 	func() {
 		defer func() {

@@ -18,9 +18,21 @@ package auth
 // scripts/capture-golden.sh (hau_kiem_trang_thai; kiem_user_409 trước mọi
 // request của lượt register); script chạy chính các test TestYeuCauGoldenSong_*
 // này trước mọi request của lượt có POST sống tới login hay register.
+//
+// Lát 2c (spec SP2 §13.4.2; hợp đồng 2c §2 Task 8): golden sống của POST
+// /api/v1/auth/:userId/anonymize chỉ là ca dừng ở guard (401, 403). Lớp 1 của
+// nó là TestYeuCauGoldenSong_Anonymize: mục tới route đó chỉ qua khi không có
+// phiên thật, hay có phiên golden mà cặp CSRF chắc chắn trượt hoặc userId là
+// uuid đích không tồn tại (uuidDichAnon) hay khong-phai-uuid; không mục sống
+// nào (mọi route) mang thân ca treo NB-058 (authdiff.ChotThanNB058). Lớp 2
+// (kiem_anon_song: tài khoản golden là USER chưa anonymize, uuid đích 0 dòng —
+// chỉ đọc DB dev) và hậu kiểm (anonymize chỉ nhận 401, 403) ở
+// scripts/capture-golden.sh; kiem_lop1 của script đòi dòng "--- PASS" của
+// từng test trong testLop1 (R2).
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -38,6 +50,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
@@ -68,16 +81,18 @@ const (
 )
 
 // mauRouteGhiAuth: path (cắt ở "?" hay "#" đầu tiên, như parseurl của
-// Express) mà Express của Nest khớp vào route login hay register — không phân
-// biệt hoa thường, nhận "/" cuối (router của Express 5: caseSensitive và
-// strict đều tắt). Cùng luật với MAU_ROUTE_GHI_AUTH của
-// scripts/capture-golden.sh.
-var mauRouteGhiAuth = regexp.MustCompile(`(?i)^/api/v1/auth/(login|register)/*$`)
+// Express) mà Express của Nest khớp vào route login, register hay
+// :userId/anonymize (lát 2c; nhóm 2 là segment userId THÔ — một segment khác
+// rỗng, như tham số của path-to-regexp) — không phân biệt hoa thường, nhận "/"
+// cuối (router của Express 5: caseSensitive và strict đều tắt). Cùng luật với
+// MAU_ROUTE_GHI_AUTH của scripts/capture-golden.sh.
+var mauRouteGhiAuth = regexp.MustCompile(`(?i)^/api/v1/auth/(?:(login|register)|([^/]+)/(anonymize))/*$`)
 
 // statusKhongDoi: status mà route trả được khi KHÔNG đổi trạng thái dev —
 // STATUS_KHONG_DOI của scripts/capture-golden.sh (lớp 2 dừng ở status khác).
-// 500 thêm điều kiện id500KhongDoi.
-var statusKhongDoi = map[string][]int{"login": {400, 429, 500}, "register": {400, 409, 429, 500}}
+// 500 thêm điều kiện id500KhongDoi. Anonymize (lát 2c): chỉ 401, 403 — ca dừng
+// ở guard; 404, 500, 201 là Nest đã (hay có thể đã) chạy tới handler.
+var statusKhongDoi = map[string][]int{"anonymize": {401, 403}, "login": {400, 429, 500}, "register": {400, 409, 429, 500}}
 
 // id500KhongDoi: mục golden sống DUY NHẤT được nhận 500 là "không đổi trạng
 // thái" — ID_500_KHONG_DOI của scripts/capture-golden.sh, sắp theo chữ. 500
@@ -88,6 +103,31 @@ var statusKhongDoi = map[string][]int{"login": {400, 429, 500}, "register": {400
 // đỏ ở đây, và lớp 2 coi như đổi trạng thái.
 var id500KhongDoi = []string{"auth-login-110kb", "auth-login-charset-latin1", "auth-login-email-surrogate",
 	"auth-register-110kb", "auth-register-email-surrogate"}
+
+// goldenSongAnonymize: id golden sống của POST /api/v1/auth/:userId/anonymize
+// (hợp đồng 2c §2 Task 8, chốt ở hợp đồng), đúng thứ tự trong requests.yaml:
+// mục thứ i khai X-Forwarded-For 10.120.5.<xffDauAnonymize+i>.
+var goldenSongAnonymize = []string{
+	"auth-anonymize-khong-token", "auth-anonymize-bearer-rac", "auth-anonymize-csrf-thieu", "auth-anonymize-csrf-lech",
+	"auth-anonymize-user-403", "auth-anonymize-user-403-khong-uuid", "auth-anonymize-user-403-text-plain",
+}
+
+const xffDauAnonymize = 75
+
+// uuidDichAnon: uuid đích không tồn tại của anonymize (hợp đồng 2c §0 "Tài
+// khoản", chốt ở hợp đồng) — UUID_DICH_ANON của scripts/capture-golden.sh, nơi
+// lớp 2 (kiem_anon_song) đọc chỉ đọc: mỗi uuid 0 dòng trên DB dev trước mọi
+// request. userIDKhongUUID: userId mà Postgres từ chối (22P02) trước mọi câu
+// ghi.
+var uuidDichAnon = []string{"5b2c0000-0000-7000-8000-00000000dead"}
+
+const userIDKhongUUID = "khong-phai-uuid"
+
+// testLop1: test mà lớp chốt 1 trong script (kiem_lop1) đòi thấy dòng
+// "--- PASS: <tên> (" trong output của go test -v — DONG_PASS_LOP1 của
+// scripts/capture-golden.sh (R2, PR #32 "Việc để sau": -run không khớp test
+// nào thì go test vẫn exit 0, và LENH_KIEM_LOP1 ghi đè được).
+var testLop1 = []string{"TestYeuCauGoldenSong_KhongDoiTrangThai", "TestYeuCauGoldenSong_Anonymize"}
 
 // thanDaKhang: thân urlencoded đúng byte (Than) và object Nest thấy sau qs
 // (extended: true) của express.urlencoded — NestThay, JSON.
@@ -200,25 +240,29 @@ func kiemNestThay(r golden.Request, route string, schema jsquery.SchemaThan, k t
 	return trongTapKhongDoi(r.ID, route, ma, "DTO trên thân Nest thấy")
 }
 
+// tienToLoiCharset: đầu chuỗi lỗi charset của jsbody.Doc — sau nó là tên
+// charset trong nháy (strconv.Quote), đã qua bộ phân tích Content-Type (bỏ
+// nháy, bỏ quoted-pair) và hạ chữ.
+const tienToLoiCharset = "jsbody: charset không hỗ trợ: "
+
 // nestGiaiDuoc: Doc của r lỗi errGoc, không phải SyntaxError (Go ⇒ 500). Trả
 // lý do khi lỗi đó có thể là charset hay Content-Encoding mà body-parser của
 // Nest GIẢI ĐƯỢC rồi chạy DTO (ID-026); "" khi Nest cũng dừng ở body-parser.
-// Nguyên nhân lấy từ chính Doc: dựng lại request với Content-Type chỉ
-// "application/json" (bỏ charset), rồi không Content-Encoding — lỗi khác errGoc
-// thì header đó gây lỗi. Nest giải được — xét rộng tay: Content-Type có
-// "utf-" (charset utf-* mà Go không coi là UTF-8; tên utf-* iconv không biết
-// thì Nest 415, đỏ vẫn an toàn), Content-Encoding có "br".
+//   - charset lấy từ CHÍNH lỗi của Doc (R1, PR #32 "Việc để sau"), không dò
+//     trên header thô (quoted-pair như "u\tf-16le" giấu chữ "utf-"): tên bắt
+//     đầu bằng "utf-" mà Go trả 500 thì iconv-lite của Nest giải được
+//     (utf-16*/utf-32*/utf-7*; tên utf-* iconv không biết thì Nest 415, đỏ vẫn
+//     an toàn); lỗi charset mà không đọc được tên ⇒ coi như Nest giải được;
+//   - Content-Encoding: dựng lại request không header đó — lỗi khác errGoc thì
+//     header đó gây lỗi; Nest giải được khi giá trị có "br".
 func nestGiaiDuoc(t *testing.T, r golden.Request, errGoc error) string {
 	t.Helper()
-	loiKhi := func(ten string, thay ...string) string {
+	loiKhongCo := func(ten string) string {
 		h := map[string]string{}
 		for k, v := range r.Headers {
 			if !strings.EqualFold(k, ten) {
 				h[k] = v
 			}
-		}
-		if len(thay) > 0 {
-			h[ten] = thay[0]
 		}
 		r2 := r
 		r2.Headers = h
@@ -235,10 +279,12 @@ func nestGiaiDuoc(t *testing.T, r golden.Request, errGoc error) string {
 		return strings.Join(ds, ", ")
 	}
 	goc := fmt.Sprint(errGoc)
-	if ct := giaTri("Content-Type"); strings.Contains(ct, "utf-") && loiKhi("Content-Type", "application/json") != goc {
-		return fmt.Sprintf("charset của Content-Type %q (iconv-lite của Nest giải utf-16*/utf-32*/utf-7*)", ct)
+	if sau, ok := strings.CutPrefix(goc, tienToLoiCharset); ok {
+		if cs, err := strconv.Unquote(sau); err != nil || strings.HasPrefix(cs, "utf-") {
+			return fmt.Sprintf("charset %s của Content-Type (iconv-lite của Nest giải utf-16*/utf-32*/utf-7*)", sau)
+		}
 	}
-	if ce := giaTri("Content-Encoding"); strings.Contains(ce, "br") && loiKhi("Content-Encoding") != goc {
+	if ce := giaTri("Content-Encoding"); strings.Contains(ce, "br") && loiKhongCo("Content-Encoding") != goc {
 		return fmt.Sprintf("Content-Encoding %q (body-parser của Nest giải br)", ce)
 	}
 	return ""
@@ -295,30 +341,41 @@ func kiemMucGoldenSong(t *testing.T, r golden.Request, route string) error {
 	return trongTapKhongDoi(r.ID, route, ma, "DTO")
 }
 
-// routeGhiAuth: "login" | "register" khi r là POST tới route đó, "" còn lại.
-func routeGhiAuth(r golden.Request) string {
+// khopRouteGhiAuth: các nhóm của mauRouteGhiAuth trên path của r (cắt ở "?"
+// hay "#" đầu tiên), nil khi r không phải POST tới login, register hay
+// :userId/anonymize.
+func khopRouteGhiAuth(r golden.Request) []string {
 	if !strings.EqualFold(r.Method, http.MethodPost) {
-		return ""
+		return nil
 	}
 	path := r.Path
 	if i := strings.IndexAny(path, "?#"); i >= 0 {
 		path = path[:i]
 	}
-	m := mauRouteGhiAuth.FindStringSubmatch(path)
+	return mauRouteGhiAuth.FindStringSubmatch(path)
+}
+
+// routeGhiAuth: "login" | "register" | "anonymize" khi r là POST tới route đó,
+// "" còn lại.
+func routeGhiAuth(r golden.Request) string {
+	m := khopRouteGhiAuth(r)
 	if m == nil {
 		return ""
 	}
-	return strings.ToLower(m[1])
+	return strings.ToLower(m[1] + m[3])
 }
 
 // nhomGoldenSong: route mà tiền tố id của golden sống nhận ("login" cho
-// auth-login-* và validation-*, "register" cho auth-register-*), "" còn lại.
+// auth-login-* và validation-*, "register" cho auth-register-*, "anonymize"
+// cho auth-anonymize-*), "" còn lại.
 func nhomGoldenSong(id string) string {
 	switch {
 	case strings.HasPrefix(id, "auth-login-"), strings.HasPrefix(id, "validation-"):
 		return "login"
 	case strings.HasPrefix(id, "auth-register-"):
 		return "register"
+	case strings.HasPrefix(id, "auth-anonymize-"):
+		return "anonymize"
 	}
 	return ""
 }
@@ -352,8 +409,9 @@ func TestYeuCauGoldenSong_KhongDoiTrangThai(t *testing.T) {
 	xff := map[string]string{}
 	for _, r := range reqs {
 		route, nhom := routeGhiAuth(r), nhomGoldenSong(r.ID)
-		if r.Probe != "" || (route == "" && nhom == "") {
-			continue // golden offline (app Nest offline, database test) hay mục không tới hai route này
+		if r.Probe != "" || (route == "" && nhom == "") || (route == "anonymize" && nhom == "anonymize") {
+			continue // golden offline (app Nest offline, database test), mục không tới login/register, hay mục
+			// anonymize (TestYeuCauGoldenSong_Anonymize)
 		}
 		gap = append(gap, r.ID)
 		for k, v := range r.Headers {
@@ -363,8 +421,9 @@ func TestYeuCauGoldenSong_KhongDoiTrangThai(t *testing.T) {
 		}
 		t.Run(r.ID, func(t *testing.T) {
 			if route != nhom {
-				t.Fatalf("%s %s tới route %q, tiền tố id nhận route %q: mỗi mục Nest sống tới login/register phải "+
-					"thuộc đúng nhóm auth-login-*/validation-* hay auth-register-*", r.Method, r.Path, route, nhom)
+				t.Fatalf("%s %s tới route %q, tiền tố id nhận route %q: mỗi mục Nest sống tới login/register/anonymize "+
+					"phải thuộc đúng nhóm auth-login-*/validation-*, auth-register-* hay auth-anonymize-*", r.Method, r.Path,
+					route, nhom)
 			}
 			if err := kiemMucGoldenSong(t, r, route); err != nil {
 				t.Fatal(err)
@@ -379,6 +438,297 @@ func TestYeuCauGoldenSong_KhongDoiTrangThai(t *testing.T) {
 			t.Errorf("%s: X-Forwarded-For %q, hợp đồng chốt %q (n từ 40 theo thứ tự id)", id, xff[id], muon)
 		}
 	}
+}
+
+// csrfCoTheQua: "" khi CsrfGuard của Nest CHẮC CHẮN từ chối mục r (thiếu hay
+// lệch cặp cookie XSRF-TOKEN / header X-XSRF-TOKEN); còn lại là lý do không
+// chắc. Phép so là CSRF() thật của platform/authn (port của csrf.guard.ts,
+// cookie qua httpx.DocCookie như cookie-parser) trên request dựng như script
+// gửi, trừ hai chỗ Go không mô phỏng được nên coi như có thể qua: header Cookie
+// hay X-XSRF-TOKEN khai hơn một lần (tên khác hoa thường: script gửi cả hai,
+// Node nối các dòng), cookie mở bằng "j:" (cookie-parser của Nest JSON.parse,
+// Go giữ thô — ID-027), và giá trị header X-XSRF-TOKEN hay cookie XSRF-TOKEN
+// có SP/HTAB đầu hay cuối (B1-M2 của review lát 2c: llhttp cắt khoảng trắng
+// quanh giá trị header, cookie@0.7.2 cắt quanh giá trị cookie — Nest so cặp đã
+// cắt, request Go dựng thì không).
+func csrfCoTheQua(t *testing.T, r golden.Request) string {
+	t.Helper()
+	dem := map[string]int{}
+	for k := range r.Headers {
+		dem[strings.ToLower(k)]++
+	}
+	for _, ten := range []string{"cookie", "x-xsrf-token"} {
+		if dem[ten] > 1 {
+			return fmt.Sprintf("header %s khai %d lần (Node nối các dòng) — không suy được cặp CSRF trượt", ten, dem[ten])
+		}
+	}
+	for k, v := range r.Headers {
+		switch {
+		case strings.EqualFold(k, "X-XSRF-TOKEN") && v != strings.Trim(v, " \t"):
+			return fmt.Sprintf("header %s có SP/HTAB đầu hay cuối (llhttp của Nest cắt) — không suy được cặp CSRF trượt", k)
+		case strings.EqualFold(k, "Cookie"):
+			for _, cp := range strings.Split(v, ";") {
+				ten, gt, ok := strings.Cut(cp, "=")
+				if ok && strings.EqualFold(strings.Trim(ten, " \t"), authn.CSRFCookieName) && gt != strings.Trim(gt, " \t") {
+					return fmt.Sprintf("cookie %s có SP/HTAB đầu hay cuối giá trị (cookie-parser của Nest cắt) — không "+
+						"suy được cặp CSRF trượt", authn.CSRFCookieName)
+				}
+			}
+		}
+	}
+	req := requestGoldenSong(t, r)
+	if c, _ := httpx.DocCookie(req, authn.CSRFCookieName); strings.HasPrefix(c, "j:") {
+		return fmt.Sprintf("cookie %s mở bằng \"j:\" (cookie-parser của Nest JSON.parse, Go giữ thô — ID-027)",
+			authn.CSRFCookieName)
+	}
+	qua := false
+	w := httptest.NewRecorder()
+	(&authn.Verifier{}).CSRF()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { qua = true })).ServeHTTP(w, req)
+	if qua || w.Code != http.StatusForbidden {
+		return fmt.Sprintf("cặp CSRF khớp (CsrfGuard qua, status %d)", w.Code)
+	}
+	return ""
+}
+
+// kiemMucAnonymize: nil khi mục r (POST sống tới :userId/anonymize; id là
+// segment userId THÔ của path) không tới được handler của Nest dev — lớp chốt
+// 1 của golden sống anonymize (spec SP2 §13.4.2; hợp đồng 2c §2 Task 8). Mục
+// chỉ qua khi:
+//   - không có auth (dừng ở JwtAuthGuard 401 hay body-parser 400), hay auth là
+//     trạng thái phiên của probe authn (golden-blocklist, golden-phien-rong);
+//   - auth: golden mà cặp CSRF chắc chắn trượt (csrfCoTheQua) — 403 CSRF;
+//   - auth: golden với userId thuộc uuidDichAnon (0 dòng trên dev, lớp 2 kiểm)
+//     hay đúng userIDKhongUUID (22P02): kể cả khi Policies lỡ cho qua, Nest chỉ
+//     ra 404 hay 500 trước mọi câu ghi. So đúng chữ, không decode, không hạ
+//     chữ: dạng khác (hoa, {…}, %xx) mà Postgres vẫn khớp thì đỏ.
+//
+// Chế độ auth khác (golden-thua, giá trị lạ) ⇒ lỗi.
+func kiemMucAnonymize(t *testing.T, r golden.Request, id string) error {
+	t.Helper()
+	switch r.Auth {
+	case "", golden.AuthGoldenBlocklist, golden.AuthGoldenPhienRong:
+		return nil
+	case golden.AuthGolden:
+	default:
+		return fmt.Errorf("auth %q: mục anonymize chỉ nhận không auth, %q, %q hay %q", r.Auth,
+			golden.AuthGoldenBlocklist, golden.AuthGoldenPhienRong, golden.AuthGolden)
+	}
+	if slices.Contains(uuidDichAnon, id) || id == userIDKhongUUID {
+		return nil
+	}
+	if lyDo := csrfCoTheQua(t, r); lyDo != "" {
+		return fmt.Errorf("auth: golden tới userId %q (ngoài uuidDichAnon %q, khác %q) mà %s — Policies là chốt duy "+
+			"nhất còn lại trước khi Nest dev scrub user, ghi audit, huỷ phiên", id, uuidDichAnon, userIDKhongUUID, lyDo)
+	}
+	return nil
+}
+
+// kiemMucSongAnon: lớp 1 của lát 2c cho MỘT mục sống r: thân là — hay có thể
+// là — ca treo NB-058 (mọi route; golden.Request.ChotNB058: giải nén, giải mã
+// như body-parser; br, utf-7, mã lạ ⇒ từ chối) ⇒ lỗi; POST tới
+// :userId/anonymize ⇒ kiemMucAnonymize; còn lại nil (login, register do
+// TestYeuCauGoldenSong_KhongDoiTrangThai xét).
+func kiemMucSongAnon(t *testing.T, r golden.Request) error {
+	t.Helper()
+	if err := r.ChotNB058(); err != nil {
+		return fmt.Errorf("%w — ca treo chỉ chạy trong tiến trình con có hạn giờ của p-anonymize-ly-do.mjs, "+
+			"không bao giờ tới Nest sống", err)
+	}
+	if m := khopRouteGhiAuth(r); m != nil && m[3] != "" {
+		return kiemMucAnonymize(t, r, m[2])
+	}
+	return nil
+}
+
+// Lớp chốt 1 của golden sống anonymize (spec SP2 §13.4.2; hợp đồng 2c §2 Task
+// 8): mọi mục sống của requests.yaml qua kiemMucSongAnon — POST
+// /api/v1/auth/<x>/anonymize (không phân biệt hoa thường, nhận "/" cuối, cắt
+// ở "?" hay "#") theo kiemMucAnonymize, và không thân ca treo NB-058 ở bất kỳ
+// route nào. requests.yaml có đúng bảy mục của hợp đồng, theo thứ tự, XFF
+// 10.120.5.75…81. Bảng mục giả dưới khoá luật (không gửi request nào).
+func TestYeuCauGoldenSong_Anonymize(t *testing.T) {
+	reqs, err := golden.YeuCauChup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gap []string
+	xff := map[string]string{}
+	for _, r := range reqs {
+		if r.Probe != "" {
+			continue // golden offline: app Nest offline, database test, không tới Nest sống
+		}
+		route, nhom := routeGhiAuth(r), nhomGoldenSong(r.ID)
+		if route == "anonymize" || nhom == "anonymize" {
+			gap = append(gap, r.ID)
+			for k, v := range r.Headers {
+				if strings.EqualFold(k, "X-Forwarded-For") {
+					xff[r.ID] = v
+				}
+			}
+			if route != nhom {
+				t.Errorf("%s: %s %s tới route %q, tiền tố id nhận route %q — mục Nest sống tới anonymize phải là "+
+					"auth-anonymize-* và ngược lại", r.ID, r.Method, r.Path, route, nhom)
+			}
+		}
+		if err := kiemMucSongAnon(t, r); err != nil {
+			t.Errorf("%s (%s %s): %v", r.ID, r.Method, r.Path, err)
+		}
+	}
+	if !slices.Equal(gap, goldenSongAnonymize) {
+		t.Errorf("requests.yaml có golden sống anonymize %q (thứ tự file), hợp đồng 2c §2 Task 8 chốt %q", gap, goldenSongAnonymize)
+	}
+	for i, id := range goldenSongAnonymize {
+		if muon := "10.120.5." + strconv.Itoa(xffDauAnonymize+i); xff[id] != muon {
+			t.Errorf("%s: X-Forwarded-For %q, hợp đồng chốt %q (n từ %d theo thứ tự id)", id, xff[id], muon, xffDauAnonymize)
+		}
+	}
+
+	const (
+		dich    = "/api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize"
+		la      = "/api/v1/auth/5b2c0000-0000-7000-8000-000000049900/anonymize"
+		capX    = "gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000"
+		capX1   = "gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000001"
+		treo    = `{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}}}}`
+		treoGoc = `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":{"d":[1,0]}}}}}`
+		// treoGhep: thân B1-I1 — "$type" ở prototype, "value" ở key riêng.
+		treoGhep = `{"reason":{"__proto__":{"__prismaRawParameters__":true,"values":{"$type":"Decimal"}},` +
+			`"value":{"__prismaRawParameters__":true,"values":{"toStringTag":"[object Decimal]","s":1,"e":7,"d":[1,0]}}}}`
+	)
+	khop := map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX}
+	muc := func(auth, method, path, than string, h map[string]string) golden.Request {
+		hh := map[string]string{"X-Forwarded-For": "10.120.5.253"}
+		maps.Copy(hh, h)
+		return golden.Request{ID: "auth-anonymize-gia", Method: method, Path: path, Body: than, Auth: auth, Headers: hh}
+	}
+	mucB64 := func(auth, path string, than []byte, h map[string]string) golden.Request {
+		r := muc(auth, "POST", path, "", h)
+		r.BodyB64 = base64.StdEncoding.EncodeToString(than)
+		return r
+	}
+	gzipThan := func(s string) []byte {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		_, _ = w.Write([]byte(s))
+		_ = w.Close()
+		return b.Bytes()
+	}
+	for _, tc := range []struct {
+		ten string
+		r   golden.Request
+		qua bool
+	}{
+		{"đỏ: golden, uuid ngoài danh sách, cặp CSRF khớp", muc("golden", "POST", la, "{}", khop), false},
+		{"đỏ: golden-thua (chế độ auth khác), uuid đích", muc("golden-thua", "POST", dich, "{}", nil), false},
+		{"đỏ: golden-xyz (chế độ auth lạ)", muc("golden-xyz", "POST", dich, "{}", nil), false},
+		{"đỏ: path hoa", muc("golden", "POST", "/API/V1/Auth/5b2c0000-0000-7000-8000-000000049900/ANONYMIZE", "{}", khop), false},
+		{"đỏ: path có / cuối", muc("golden", "POST", la+"/", "{}", khop), false},
+		{"đỏ: path có ?x", muc("golden", "POST", la+"?x=1", "{}", khop), false},
+		{"đỏ: path có #", muc("golden", "POST", la+"#x", "{}", khop), false},
+		{"đỏ: uuid đích viết hoa (Postgres vẫn khớp; so đúng chữ)",
+			muc("golden", "POST", "/api/v1/auth/5B2C0000-0000-7000-8000-00000000DEAD/anonymize", "{}", khop), false},
+		{"đỏ: uuid đích dạng %xx (Nest decode)", muc("golden", "POST",
+			"/api/v1/auth/%35b2c0000-0000-7000-8000-00000000dead/anonymize", "{}", khop), false},
+		{"đỏ: cookie mã hoá %xx khớp header sau decode", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=%61%62c", "X-XSRF-TOKEN": "abc"}), false},
+		{"đỏ: cookie j: (ID-027)", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": `XSRF-TOKEN=j:"abc"`, "X-XSRF-TOKEN": "abc"}), false},
+		{"đỏ: Cookie khai hai lần khác hoa thường", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX1, "cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX}), false},
+		{"đỏ: thân NB-058 d:[1,0] tới anonymize (uuid đích)", muc("golden", "POST", dich, treo, nil), false},
+		{"đỏ: thân NB-058 dạng __proto__ tới anonymize", muc("", "POST", dich, treoGoc, nil), false},
+		{"đỏ: thân NB-058 tới route khác (login)", muc("", "POST", "/api/v1/auth/login", treo, nil), false},
+		// B1-I1, T8-1 của review lát 2c: ghép prototype; thân nén hay mã hoá
+		// (chốt giải như body-parser); br, utf-7 (Go không giải được).
+		{"đỏ: thân NB-058 ghép prototype (B1-I1)", muc("", "POST", dich, treoGhep, nil), false},
+		{"đỏ: thân NB-058 nén gzip", mucB64("", dich, gzipThan(treo), map[string]string{"Content-Encoding": "gzip"}), false},
+		{"đỏ: thân NB-058 UTF-16", mucB64("", dich, utf16LE(treo),
+			map[string]string{"Content-Type": "application/json; charset=utf-16le"}), false},
+		{"đỏ: Content-Encoding br (Go không giải được)", mucB64("", dich, []byte("{}"),
+			map[string]string{"Content-Encoding": "br"}), false},
+		{"đỏ: charset utf-7 (Go không giải được)", mucB64("", dich, []byte("{}"),
+			map[string]string{"Content-Type": "application/json; charset=utf-7"}), false},
+		{"qua: thân sạch nén gzip, không auth", mucB64("", dich, gzipThan("{}"), map[string]string{"Content-Encoding": "gzip"}), true},
+		// B1-M2 của review lát 2c: llhttp cắt SP/HTAB đầu/cuối giá trị header,
+		// cookie-parser cắt quanh giá trị cookie ⇒ Nest so cặp đã cắt (qua);
+		// Go dựng request giữ nguyên ⇒ không được kết luận "chắc trượt".
+		{"đỏ: header X-XSRF-TOKEN có SP đầu", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": " " + capX}), false},
+		{"đỏ: header X-XSRF-TOKEN có SP cuối", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX + " "}), false},
+		{"đỏ: header X-XSRF-TOKEN có HTAB cuối", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX + "\t"}), false},
+		{"đỏ: header x-xsrf-token có HTAB đầu", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "x-xsrf-token": "\t" + capX}), false},
+		{"đỏ: cookie XSRF-TOKEN có SP đầu giá trị", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN= " + capX, "X-XSRF-TOKEN": capX}), false},
+		{"đỏ: cookie XSRF-TOKEN có SP cuối giá trị", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "a=1; XSRF-TOKEN=" + capX + " ; b=2", "X-XSRF-TOKEN": capX}), false},
+		{"đỏ: cookie XSRF-TOKEN có HTAB cuối (cặp cuối dòng)", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX + "\t", "X-XSRF-TOKEN": capX}), false},
+		{"qua: khoảng trắng chỉ ở cookie khác", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "a= 1 ; XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX1}), true},
+		{"qua: không auth, uuid ngoài danh sách", muc("", "POST", la, "{}", khop), true},
+		{"qua: golden-blocklist", muc("golden-blocklist", "POST", la, "{}", khop), true},
+		{"qua: golden, uuid ngoài, không cặp CSRF", muc("golden", "POST", la, "{}", nil), true},
+		{"qua: golden, uuid ngoài, chỉ cookie", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX}), true},
+		{"qua: golden, uuid ngoài, cặp lệch X/X'", muc("golden", "POST", la, "{}",
+			map[string]string{"Cookie": "XSRF-TOKEN=" + capX, "X-XSRF-TOKEN": capX1}), true},
+		{"qua: golden, uuid đích, cặp khớp", muc("golden", "POST", dich, "{}", khop), true},
+		{"qua: golden, khong-phai-uuid, cặp khớp, / cuối", muc("golden", "POST",
+			"/api/v1/auth/khong-phai-uuid/anonymize/", "{}", khop), true},
+		{"qua: golden, uuid đích, thân z15 (không phải ca treo)", muc("golden", "POST", dich,
+			`{"reason":{"toStringTag":"[object Decimal]"}}`, khop), true},
+		{"qua: GET (không phải route POST anonymize)", muc("golden", "GET", la, "", khop), true},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			err := kiemMucSongAnon(t, tc.r)
+			if tc.qua && err != nil {
+				t.Fatalf("kiemMucSongAnon = %v, muốn qua", err)
+			}
+			if !tc.qua && err == nil {
+				t.Fatal("kiemMucSongAnon qua — mục có thể tới handler anonymize của Nest dev hay treo Nest")
+			}
+		})
+	}
+}
+
+// R1 (PR #32 "Việc để sau"; hợp đồng 2c §2 Task 8, §5 mục 4): charset viết bằng
+// quoted-pair ("u\tf-16le": content-type của Nest bỏ "\" ⇒ utf-16le, iconv-lite
+// giải rồi chạy DTO) không được lọt lớp 1 nhờ id nằm trong id500KhongDoi — Go
+// trả 500 ở body-parser mà chuỗi "utf-" không có trên header thô. nestGiaiDuoc
+// lấy charset từ lỗi của jsbody.Doc nên các mục dưới đỏ, đòi thanGiaiMa; đối
+// chứng latin1 viết bằng quoted-pair vẫn qua (Nest cũng 415).
+func TestYeuCauGoldenSong_CharsetQuotedPair_Do(t *testing.T) {
+	const thanDangNhap = `{"email":"a@b.co","password":"Fakepass456!"}`
+	b64 := base64.StdEncoding.EncodeToString
+	muc := func(id, path, ct string) golden.Request {
+		return golden.Request{ID: id, Method: http.MethodPost, Path: path, BodyB64: b64(utf16LE(thanDangNhap)),
+			Headers: map[string]string{"Content-Type": ct, "X-Forwarded-For": "10.120.5.254"}}
+	}
+	for _, tc := range []struct{ ten, id, path, ct string }{
+		{"login, quoted-pair một ký tự", "auth-login-charset-latin1", "/api/v1/auth/login", `application/json; charset="u\tf-16le"`},
+		{"login, mọi ký tự quoted-pair", "auth-login-110kb", "/api/v1/auth/login", `application/json;charset="u\t\f\-\1\6\l\e"`},
+		{"register, chữ hoa trong nháy", "auth-register-110kb", "/api/v1/auth/register", `application/json; charset="UT\F-16"`},
+		{"register, utf-32 trong nháy", "auth-register-email-surrogate", "/api/v1/auth/register", `application/json; charset="utf-3\2"`},
+	} {
+		t.Run("đỏ: "+tc.ten, func(t *testing.T) {
+			r := muc(tc.id, tc.path, tc.ct)
+			if !slices.Contains(id500KhongDoi, tc.id) {
+				t.Fatalf("%s ngoài id500KhongDoi — ca R1 cần id được nhận 500", tc.id)
+			}
+			err := kiemMucGoldenSong(t, r, routeGhiAuth(r))
+			if err == nil || !strings.Contains(err.Error(), "thanGiaiMa") {
+				t.Fatalf("kiemMucGoldenSong = %v, muốn lỗi nêu thanGiaiMa — Nest bỏ quoted-pair, giải thân rồi tới DTO", err)
+			}
+		})
+	}
+	t.Run("qua: latin1 viết bằng quoted-pair (Nest 415)", func(t *testing.T) {
+		r := muc("auth-login-charset-latin1", "/api/v1/auth/login", `application/json; charset="l\atin1"`)
+		if err := kiemMucGoldenSong(t, r, "login"); err != nil {
+			t.Fatalf("kiemMucGoldenSong = %v, muốn qua", err)
+		}
+	})
 }
 
 // Thân application/x-www-form-urlencoded (ID-023): Nest parse bằng qs
@@ -654,6 +1004,14 @@ func TestRouteGhiAuth_CatQueryVaFragment(t *testing.T) {
 		"/api/v1/auth/login?a/#":    "login",
 		"/api/v1/auth/loginx#":      "",
 		"/api/v1/auth/refresh#":     "",
+		// lát 2c: :userId/anonymize, một segment khác rỗng
+		"/api/v1/auth/5b2c/anonymize":    "anonymize",
+		"/API/v1/Auth/x/Anonymize//?a#b": "anonymize",
+		"/api/v1/auth/login/anonymize#":  "anonymize",
+		"/api/v1/auth/%2F/anonymize":     "anonymize",
+		"/api/v1/auth//anonymize":        "",
+		"/api/v1/auth/a/b/anonymize":     "",
+		"/api/v1/auth/a/anonymizex":      "",
 	} {
 		if got := routeGhiAuth(golden.Request{Method: http.MethodPost, Path: path}); got != muon {
 			t.Errorf("routeGhiAuth(POST %q) = %q, muốn %q", path, got, muon)
@@ -662,11 +1020,13 @@ func TestRouteGhiAuth_CatQueryVaFragment(t *testing.T) {
 }
 
 // Hằng của lớp chốt 2 có hai bản: ở đây (mauRouteGhiAuth, statusKhongDoi,
-// id500KhongDoi, emailGolden409) và ở scripts/capture-golden.sh
-// (MAU_ROUTE_GHI_AUTH, STATUS_KHONG_DOI, ID_500_KHONG_DOI, EMAIL_GOLDEN_409).
-// Test so đúng văn bản các dòng đó của
-// script (như TestHangSearch_KhopCaptureGoldenSh của test/golden), để sửa một
-// bên mà quên bên kia là đỏ.
+// id500KhongDoi, emailGolden409; lát 2c thêm uuidDichAnon, testLop1) và ở
+// scripts/capture-golden.sh (MAU_ROUTE_GHI_AUTH, STATUS_KHONG_DOI,
+// ID_500_KHONG_DOI, EMAIL_GOLDEN_409, UUID_DICH_ANON, DONG_PASS_LOP1). Test so
+// đúng văn bản các dòng đó của script (như TestHangSearch_KhopCaptureGoldenSh
+// của test/golden), để sửa một bên mà quên bên kia là đỏ; mỗi tên của testLop1
+// phải là một test của file này (đổi tên test thì kiem_lop1 của script sẽ chặn
+// mọi lượt).
 func TestHangGhiAuth_KhopCaptureGoldenSh(t *testing.T) {
 	sh := filepath.Join(filepath.Dir(golden.RequestsPath()), "..", "..", "scripts", "capture-golden.sh")
 	raw, err := os.ReadFile(sh)
@@ -695,9 +1055,33 @@ func TestHangGhiAuth_KhopCaptureGoldenSh(t *testing.T) {
 		"STATUS_KHONG_DOI = {" + strings.Join(tap, ", ") + "}",
 		"ID_500_KHONG_DOI = (" + strings.Join(ds500, ", ") + ")",
 		"EMAIL_GOLDEN_409 = '" + emailGolden409 + "'",
+		"UUID_DICH_ANON = " + tuplePy(uuidDichAnon),
+		"DONG_PASS_LOP1 = " + tuplePy(testLop1),
 	} {
 		if !slices.Contains(dong, muon) {
 			t.Errorf("scripts/capture-golden.sh không có dòng %q — hằng hai bên đã lệch", muon)
 		}
 	}
+	nguon, err := os.ReadFile("golden_song_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ten := range testLop1 {
+		if !strings.Contains(string(nguon), "\nfunc "+ten+"(t *testing.T) {\n") {
+			t.Errorf("testLop1 có %q nhưng golden_song_test.go không có test đó — kiem_lop1 sẽ không bao giờ thấy dòng PASS", ten)
+		}
+	}
+}
+
+// tuplePy: tuple Python của ds như repr: ('a',) khi một phần tử, ('a', 'b')
+// khi nhiều.
+func tuplePy(ds []string) string {
+	q := make([]string, len(ds))
+	for i, x := range ds {
+		q[i] = "'" + x + "'"
+	}
+	if len(q) == 1 {
+		return "(" + q[0] + ",)"
+	}
+	return "(" + strings.Join(q, ", ") + ")"
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -270,4 +271,40 @@ func TestWriteErr_MsgWTF8NhuJSONStringify(t *testing.T) {
 			}
 		}
 	})
+}
+
+// SoJSNode = String(number) của JS (Number::toString, ECMA-262 §6.1.6.1.20;
+// spec SP2 §13.1 M7: new_value của anonymize và audit.MaskPiiDeep dùng chung
+// một bản). Cột muon là String(x) của Node v24.15.0 chạy lúc soạn plan 2c:
+// dạng thập phân ngắn nhất đọc lại ra cùng double; mũ khi |x| < 1e-6 hay
+// |x| ≥ 1e21 (không có số 0 đệm ở mũ, có dấu "+"); -0 ⇒ "0".
+func TestSoJSNode_NhuNumberToString(t *testing.T) {
+	for _, tc := range []struct {
+		x    float64
+		muon string
+	}{
+		{math.Copysign(0, -1), "0"},
+		{0, "0"},
+		{0.1000000000000000055511151231257827, "0.1"},
+		{12345678901234567890, "12345678901234567000"},
+		{999999999999999900000, "999999999999999900000"},
+		{1e21, "1e+21"},
+		{-1.5e300, "-1.5e+300"},
+		{1.7976931348623157e308, "1.7976931348623157e+308"},
+		{1e-6, "0.000001"},
+		{0.000001234, "0.000001234"},
+		{1e-7, "1e-7"},
+		{-1e-7, "-1e-7"},
+		{5e-324, "5e-324"},
+		{123.456, "123.456"},
+		{9007199254740992, "9007199254740992"},
+		{100, "100"},
+		{math.NaN(), "NaN"},
+		{math.Inf(1), "Infinity"},
+		{math.Inf(-1), "-Infinity"},
+	} {
+		if got := SoJSNode(tc.x); got != tc.muon {
+			t.Errorf("SoJSNode(%v) = %q, muốn %q", tc.x, got, tc.muon)
+		}
+	}
 }

@@ -120,8 +120,12 @@ func (g *redisGia) ap(cmd goredis.Cmder) {
 			}
 			c.SetVal(n)
 		}
-	case *goredis.BoolCmd: // expire
-		_, co := g.set[k(1)]
+	case *goredis.BoolCmd:
+		if cmd.Name() == "sismember" { // CoQuyen (2c): thành viên có trong set
+			c.SetVal(slices.Contains(g.set[k(1)], k(2)))
+			break
+		}
+		_, co := g.set[k(1)] // expire
 		c.SetVal(co)
 	case *goredis.StatusCmd: // multi
 		c.SetVal("OK")

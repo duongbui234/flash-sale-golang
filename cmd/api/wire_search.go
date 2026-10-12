@@ -15,7 +15,7 @@ import (
 )
 
 // mountSearch gắn module search vào r (đã ở dưới /api/v1). g là bộ guard dùng
-// chung do buildMux dựng một lần (guards(d)); route search bọc
+// chung do buildMux dựng một lần (guards(d, ck)); route search bọc
 // g.PublicTB(tên) trong Mount. Bộ ghi search_log của module (spec SP1 §13.B)
 // được chờ ở pha 2 của lifecycle qua d.ChoPha2, trước khi pool Postgres đóng
 // ở pha 3. Metric cb_* của breaker es-search và search_* của /search vào

@@ -15,6 +15,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/iam/rbac"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
@@ -24,12 +25,15 @@ import (
 // Deps nằm ở module.go vì nó mang kiểu pgx (ADR-004 §5 luật 5). cmd/api
 // (wire_iam.go) dựng từ routerDeps.
 type Deps struct {
-	// Pool: đọc iam.users (UserTheoID). Module tự dựng iamdb.Queries trên
-	// kết nối lấy từ nó: cmd/api không import được internal/iam/internal/iamdb.
+	// Pool: đọc iam.users (UserTheoID), transaction register và anonymize.
+	// Module tự dựng iamdb.Queries trên kết nối lấy từ nó: cmd/api không
+	// import được internal/iam/internal/iamdb.
 	Pool *pgxpool.Pool
 	// Redis: phiên, refresh_token, blocklist, user_sessions, login_attempts
 	// (lát 2b) — CÙNG DB với Nest.
-	Redis  *goredis.Client
+	Redis *goredis.Client
+	// Guards: bộ guard dùng chung của cmd/api. Guards.Quyen (authz.Checker)
+	// bắt buộc: route anonymize bọc guard.Perm, nên Mount panic khi nó nil.
 	Guards guard.Set
 	// Audit: bộ ghi platform.audit_logs dùng chung (cmd/api chờ nó ở pha 2).
 	Audit *audit.Bo
@@ -55,8 +59,9 @@ type Deps struct {
 	HanTx hanTx
 }
 
-// Module là route POST /auth/refresh, POST /auth/logout, POST /auth/login và
-// POST /auth/register của AuthController.
+// Module là route POST /auth/refresh, POST /auth/logout, POST /auth/login,
+// POST /auth/register và POST /auth/:userId/anonymize (lát 2c) của
+// AuthController.
 type Module struct {
 	g guard.Set
 	h *handler
@@ -74,6 +79,10 @@ type Module struct {
 // ép rounds về số nguyên: 10.9 ⇒ 10; spec SP2 §12.1 M1); hạn transaction =
 // d.HanTx, zero ⇒ hanTxTheoEnv(Cfg.Env). Phép băm là bamMatKhau (service.bam
 // nil).
+//
+// Anonymize (lát 2c): transaction của store với hạn Acquire pg.HanLayKetNoi
+// (store.hanLayAnDanh để zero), khối huỷ phiên trên d.Redis, đồng hồ chung
+// (luc1, luc2, luc3 của spec SP2 §13.2).
 func New(d Deps) *Module {
 	if d.DummyBcrypt == "" {
 		panic("auth: Deps.DummyBcrypt rỗng — run() phải gọi auth.SinhDummy")
@@ -124,7 +133,13 @@ func New(d Deps) *Module {
 //   - register (:45-48 @Public() @CsrfExempt() @RateLimit({ max: 10,
 //     windowMs: 60_000 })): PublicRL(10, 1 phút) — RateLimit theo IP, không
 //     TokenBucket (không X-RateLimit-*), không JWT, không CSRF (spec SP2
-//     §12.3, §12.4).
+//     §12.3, §12.4);
+//   - anonymize (:118-121 @UseGuards(JwtAuthGuard, PoliciesGuard)
+//     @RequirePermissions(PERMISSIONS.USER.ANONYMIZE), không @Public, không
+//     @CsrfExempt, không @RateLimit, không @HttpCode): JWT → RateLimit mặc định
+//     theo uid (key theo path THÔ) → CSRF → JWT lượt hai → Perm(user:anonymize)
+//     (spec SP2 §13.2 "Guard", §13.3). Lỗi CSRF thắng lỗi quyền; Perm gặp
+//     Guards.Quyen nil ⇒ panic ngay ở đây (lỗi nối dây).
 //
 // Mọi route bọc khongHuyCtx NGOÀI chuỗi guard (A37 mức guard, spec SP2 §18
 // mục 10).
@@ -133,6 +148,8 @@ func (m *Module) Mount(r chi.Router) {
 	r.With(khongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai())).Post("/auth/logout", m.h.logout)
 	r.With(khongHuyCtx, m.g.PublicRLTB(5, time.Minute, "login")).Post("/auth/login", m.h.login)
 	r.With(khongHuyCtx, m.g.PublicRL(10, time.Minute)).Post("/auth/register", m.h.register)
+	r.With(khongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai(), guard.Perm(authz.UserAnonymize))).
+		Post("/auth/{userId}/anonymize", m.h.anonymize)
 }
 
 // khongHuyCtx thay ctx của request bằng context.WithoutCancel(r.Context())

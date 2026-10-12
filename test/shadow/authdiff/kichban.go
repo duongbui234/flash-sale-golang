@@ -2,8 +2,10 @@ package authdiff
 
 // Kịch bản, chạy một cặp và báo cáo của authdiff V3 (spec SP2 §10.4, §11.5
 // bảng "authdiff", §12.5.5; A7, A44; hợp đồng 2a §2 "Task 12", hợp đồng 2b §2
-// "Task 11"). Chuẩn hoá ở chuanhoa.go, dòng iam.users ở nguoidung.go; hai bên
-// (Ben) ở ben.go; test chạy thật ở cmd/api/authdiff_test.go (RUN_AUTHDIFF=1).
+// "Task 11", hợp đồng 2c §2 "Task 10"). Chuẩn hoá ở chuanhoa.go, dòng
+// iam.users ở nguoidung.go, andanh.go; hai bên (Ben) ở ben.go; kịch bản 2b ở
+// kichban2b.go, 2c (anonymize) ở kichban2c.go; test chạy thật ở
+// cmd/api/authdiff_test.go (RUN_AUTHDIFF=1).
 //
 // Một CẶP = một lần bước đích của kịch bản chạy ở N (app Nest offline) và ở G
 // (router Go; bước của route chưa cắt — BenGo.RouteNest — gửi app Nest offline
@@ -12,7 +14,9 @@ package authdiff
 // X-Forwarded-For. Mỗi lượt bắt đầu bằng Ben.Xoa (FLUSHDB Redis DB 15, đặt lại
 // database test), rồi chạy MỌI bước; sau mỗi bước so response, vết lệnh Redis,
 // dump Redis và dòng audit của bước; sau bước đích so thêm dòng iam.users của
-// email của cặp và email trong thân (spec §10.3 "DB").
+// email của cặp và email trong thân (spec §10.3 "DB"), và ở route anonymize
+// dòng iam.users của nạn nhân theo id cùng dòng audit user.anonymized theo
+// entity_id (spec §13.4.4).
 
 import (
 	"bytes"
@@ -91,9 +95,10 @@ type Buoc struct {
 	SoUUID, SoHex32 int
 }
 
-// KichBan là một biến thể của §11.5 (2a) hay §12.5.5 (2b) trên một route.
+// KichBan là một biến thể của §11.5 (2a), §12.5.5 (2b) hay §13.4.4 (2c) trên
+// một route.
 type KichBan struct {
-	Route   string // "refresh" | "logout" (2a) | "login" | "register" (2b)
+	Route   string // "refresh" | "logout" (2a) | "login" | "register" (2b) | "anonymize" (2c)
 	BienThe string
 	Buoc    []Buoc // bước dựng + đúng MỘT bước đích
 	// MuonStatus: status Nest của bước đích mà biến thể khai. Khác ⇒ kịch bản
@@ -108,6 +113,15 @@ type KichBan struct {
 	EmailSeed bool
 	// ThuTu: số thứ tự (từ 1) của biến thể trong route — octet thứ ba của XFF.
 	ThuTu int
+	// NanNhan (route anonymize): cách chọn nạn nhân của cặp — NanNhanTheoCap,
+	// NanNhanDuTru, NanNhanTrungEmail, NanNhanSeed, NanNhanKhongCo
+	// (kichban2c.go; NanNhanCap). Dấu «nan-nhan», «nan-nhan-hoa»,
+	// «email-nan-nhan»; sau bước đích so dòng iam.users của nạn nhân theo id.
+	NanNhan string
+	// SoAuditAnDanh (route anonymize): số dòng audit user.anonymized theo
+	// entity_id (userId thô của bước đích) mà N phải có sau bước đích. Khác ⇒
+	// kịch bản sai kỳ vọng (như MuonStatus).
+	SoAuditAnDanh int
 }
 
 // Dấu thay.
@@ -120,6 +134,9 @@ const (
 	// «email-quoted»: «email» dạng `"a@<phần user>"@<domain>` — nháy kép đã
 	// escape cho chuỗi JSON (dấu chỉ dùng trong thân JSON); «ip»: XFF của cặp;
 	// «ms»: đồng hồ ảo của bước (ms); «uid-moi»: IDUserMoiCap của cặp.
+	// «nan-nhan», «nan-nhan-hoa», «email-nan-nhan» (route anonymize): uuid
+	// chuẩn của nạn nhân của cặp (NanNhanCap), uuid đó viết hoa cả chuỗi, email
+	// của nạn nhân; cặp không có ⇒ lỗi.
 	// «uid», «sid», «access», «refresh», «xsrf»: lấy từ lần phát (login,
 	// refresh hay register 201) gần nhất của lượt; thêm "@<tên bước>" để lấy
 	// lần phát của bước đó (vd «refresh@login»).
@@ -304,7 +321,8 @@ func kichBanLogout() []KichBan {
 // ── Thông số của cặp ────────────────────────────────────────────────────────
 
 // octetA: octet thứ ba của XFF 10.121.<a>.<b> (hợp đồng 2b §0 "XFF"): refresh
-// 1…, logout 101…, login 41…, register 141….
+// 1…, logout 101…, login 41…, register 141…; anonymize 70 + ThuTu (71…99,
+// hợp đồng 2c §0 "XFF").
 func octetA(kb KichBan) int {
 	switch kb.Route {
 	case "logout":
@@ -313,13 +331,18 @@ func octetA(kb KichBan) int {
 		return 40 + kb.ThuTu
 	case "register":
 		return 140 + kb.ThuTu
+	case routeAnDanh:
+		return 70 + kb.ThuTu
 	}
 	return kb.ThuTu
 }
 
+// soSeedCap: hai chữ số cuối (41…70) của tài khoản seed xoay vòng của cặp.
+func soSeedCap(kb KichBan, cap int) int { return 41 + (kb.ThuTu*7+cap)%30 }
+
 // emailSeedCap: tài khoản seed xoay vòng user_049941…049970 của cặp.
 func emailSeedCap(kb KichBan, cap int) string {
-	return fmt.Sprintf("user_0499%02d@flashsale.com", 41+(kb.ThuTu*7+cap)%30)
+	return fmt.Sprintf("user_0499%02d@flashsale.com", soSeedCap(kb, cap))
 }
 
 // ThongSoCap: tài khoản, XFF và mốc đồng hồ đầu của cặp (cap từ 0). Route
@@ -368,12 +391,14 @@ type tokenPhat struct {
 }
 
 type nguCanh struct {
-	email     string
-	emailSeed string // «email-seed»
-	xff       string // «ip»
-	idMoi     string // «uid-moi»
-	theoTen   map[string]tokenPhat
-	moiNhat   *tokenPhat
+	email        string
+	emailSeed    string // «email-seed»
+	xff          string // «ip»
+	idMoi        string // «uid-moi»
+	nanNhan      string // «nan-nhan» (route anonymize)
+	emailNanNhan string // «email-nan-nhan»
+	theoTen      map[string]tokenPhat
+	moiNhat      *tokenPhat
 }
 
 // ghiPhat đọc access token (data.accessToken), cookie refreshToken và
@@ -476,6 +501,14 @@ func (nc *nguCanh) thayDau(s string, dongHo int64) (string, error) {
 			return strconv.FormatInt(dongHo, 10)
 		case "uid-moi":
 			return nc.idMoi
+		case "nan-nhan", "nan-nhan-hoa", "email-nan-nhan":
+			v := map[string]string{"nan-nhan": nc.nanNhan, "nan-nhan-hoa": strings.ToUpper(nc.nanNhan),
+				"email-nan-nhan": nc.emailNanNhan}[ten]
+			if v == "" {
+				loi = errors.Join(loi, fmt.Errorf("%s: cặp không có nạn nhân", d))
+				return d
+			}
+			return v
 		}
 		t, err := nc.phat(ref)
 		if err != nil {
@@ -518,12 +551,19 @@ type PhanHoi struct {
 
 // TrangThai là state sau một bước: dump Redis DB 15, dòng audit theo
 // correlation id của bước, lỗi dùng hàng đợi (thiếu/thừa) của bên, và (chỉ
-// sau bước đích) dòng iam.users của email của cặp và email trong thân.
+// sau bước đích) dòng iam.users của email của cặp và email trong thân; ở route
+// anonymize thêm dòng iam.users của nạn nhân theo id (UserAD) và dòng audit
+// user.anonymized theo entity_id (AuditAnDanh — anonymize ghi correlation_id
+// NULL nên Audit không thấy nó).
 type TrangThai struct {
-	Redis   []KhoaRedis
-	Audit   []DongAudit
-	LoiHang []string
-	User    []DongUser
+	Redis       []KhoaRedis
+	Audit       []DongAudit
+	LoiHang     []string
+	User        []DongUser
+	UserAD      []DongUserAD
+	AuditAnDanh []DongAudit
+	// SoDongAudit: count(*) toàn platform.audit_logs của bên sau bước (B2-M2).
+	SoDongAudit int
 }
 
 // Ben là một bên của cặp. N: app Nest offline qua HTTP (BenNest); G: router
@@ -531,7 +571,8 @@ type TrangThai struct {
 // DatDongHo, DatHangDoi chỉ ghi nhớ; Gui đưa chúng tới backend nhận request.
 // Hợp đồng 2a §2 chốt năm method đầu; Task 12 thêm ThaoTac (bước dựng không
 // HTTP) và TrangThai (state sau bước để so); lát 2b thêm UserTheoEmail (dòng
-// iam.users trên database của bên, spec §12.5.5 "Dump DB").
+// iam.users trên database của bên, spec §12.5.5 "Dump DB"); lát 2c thêm
+// UserTheoID và AuditAnDanh (nạn nhân và audit của anonymize, spec §13.4.4).
 type Ben interface {
 	Gui(ctx context.Context, y YeuCau) (PhanHoi, error)
 	DatDongHo(ms int64)
@@ -543,6 +584,12 @@ type Ben interface {
 	// UserTheoEmail: DocUser trên database của bên; matKhauThu có thể mang
 	// dấu «matkhau», «matkhau-dai» (bên thay bằng mật khẩu của lượt).
 	UserTheoEmail(ctx context.Context, email, matKhauThu string) ([]DongUser, error)
+	// UserTheoID: DocUserTheoID trên database của bên (nạn nhân anonymize theo
+	// id); dấu mật khẩu của matKhauThu như UserTheoEmail.
+	UserTheoID(ctx context.Context, id, matKhauThu string) ([]DongUserAD, error)
+	// AuditAnDanh: DocAuditAnDanh trên database của bên (dòng audit
+	// user.anonymized có entity_id = userId thô).
+	AuditAnDanh(ctx context.Context, entityID string) ([]DongAudit, error)
 }
 
 // ketQuaBuoc là kết quả một bước ở một bên.
@@ -569,8 +616,13 @@ type KetQuaCap struct {
 	DaSo DaSo
 }
 
-// DaSo đếm những gì một cặp (hay cả báo cáo) đã so.
-type DaSo struct{ Buoc, Request, LenhRedis, KhoaRedis, DongAudit, DongUser int }
+// DaSo đếm những gì một cặp (hay cả báo cáo) đã so. DongUserAD,
+// DongAuditAnDanh: dòng iam.users của nạn nhân và dòng audit user.anonymized
+// (route anonymize, sau bước đích).
+type DaSo struct {
+	Buoc, Request, LenhRedis, KhoaRedis, DongAudit, DongUser int
+	DongUserAD, DongAuditAnDanh                              int
+}
 
 func (a *DaSo) cong(b DaSo) {
 	a.Buoc += b.Buoc
@@ -579,6 +631,8 @@ func (a *DaSo) cong(b DaSo) {
 	a.KhoaRedis += b.KhoaRedis
 	a.DongAudit += b.DongAudit
 	a.DongUser += b.DongUser
+	a.DongUserAD += b.DongUserAD
+	a.DongAuditAnDanh += b.DongAuditAnDanh
 }
 
 // loiDung: không dựng được request của một bước (dấu thay không giải được).
@@ -595,6 +649,7 @@ func chayLuot(ctx context.Context, kb KichBan, cap int, b Ben) ([]ketQuaBuoc, er
 		return nil, err
 	}
 	nc := &nguCanh{email: email, emailSeed: emailSeedCap(kb, cap), xff: xff, idMoi: IDUserMoiCap(kb, cap)}
+	nc.nanNhan, nc.emailNanNhan = NanNhanCap(kb, cap)
 	var ra []ketQuaBuoc
 	for i, bc := range kb.Buoc {
 		dongHo += bc.TienDongHo
@@ -648,6 +703,11 @@ func chayLuot(ctx context.Context, kb KichBan, cap int, b Ben) ([]ketQuaBuoc, er
 				}
 				tt.User = append(tt.User, ds...)
 			}
+			if kb.Route == routeAnDanh {
+				if err := docAnDanh(ctx, b, nc.nanNhan, y.Path, &tt); err != nil {
+					return ra, fmt.Errorf("bước %d %s: %w", i, bc.Ten, err)
+				}
+			}
 		}
 		kq.tt = tt
 		ra = append(ra, kq)
@@ -681,12 +741,13 @@ func emailDump(email string, than []byte) [][2]string {
 	return ra
 }
 
-// dungYeuCau thay dấu và thêm header chung của cặp: X-Forwarded-For,
-// X-Correlation-ID của bước, User-Agent.
+// dungYeuCau thay dấu (path, header, thân) và thêm header chung của cặp:
+// X-Forwarded-For, X-Correlation-ID của bước, User-Agent. Thân sau khi thay là
+// ca treo NB-058 ⇒ lỗi (chốt lần hai sau kiemTruocCap).
 func dungYeuCau(nc *nguCanh, y YeuCau, dongHo int64, xff, corr string) (YeuCau, error) {
-	ra := YeuCau{Method: y.Method, Path: y.Path, Header: map[string][]string{
+	path, loi := nc.thayDau(y.Path, dongHo)
+	ra := YeuCau{Method: y.Method, Path: path, Header: map[string][]string{
 		"X-Forwarded-For": {xff}, "X-Correlation-ID": {corr}, "User-Agent": {"authdiff-2a"}}}
-	var loi error
 	for k, vs := range y.Header {
 		for _, v := range vs {
 			s, err := nc.thayDau(v, dongHo)
@@ -702,6 +763,9 @@ func dungYeuCau(nc *nguCanh, y YeuCau, dongHo int64, xff, corr string) (YeuCau, 
 		} else {
 			ra.Than = slices.Clone(y.Than)
 		}
+	}
+	if thanTreoNB058(ra) {
+		loi = errors.Join(loi, errCaTreoNB058)
 	}
 	return ra, loi
 }
@@ -760,8 +824,14 @@ func dungThaoTac(nc *nguCanh, bc Buoc, dongHo int64) (Buoc, error) {
 // ChayCap chạy kb ở N rồi ở G (cùng cap) và so từng bước (spec SP2 §10.3,
 // §10.4). error chỉ khi hạ tầng hỏng hay kịch bản không dựng được ở N; mọi
 // khác biệt giữa hai bên nằm ở KetQuaCap.Lech.
+//
+// Trước mọi thao tác ở hai bên: kiemTruocCap (ca treo NB-058 ở mọi thân; route
+// anonymize: cặp và nạn nhân hợp lệ) — lỗi ⇒ error, không bên nào bị chạm.
 func ChayCap(ctx context.Context, kb KichBan, cap int, n, g Ben) (KetQuaCap, error) {
 	kq := KetQuaCap{Route: kb.Route, BienThe: kb.BienThe, Cap: cap, MuonStatus: kb.MuonStatus}
+	if err := kiemTruocCap(kb, cap); err != nil {
+		return kq, fmt.Errorf("%s/%s cặp %d: %w", kb.Route, kb.BienThe, cap, err)
+	}
 	bn, err := chayLuot(ctx, kb, cap, n)
 	if err != nil {
 		return kq, fmt.Errorf("%s/%s cặp %d, lượt N: %w", kb.Route, kb.BienThe, cap, err)
@@ -773,9 +843,11 @@ func ChayCap(ctx context.Context, kb KichBan, cap int, n, g Ben) (KetQuaCap, err
 	} else if err != nil {
 		return kq, fmt.Errorf("%s/%s cặp %d, lượt G: %w", kb.Route, kb.BienThe, cap, err)
 	}
+	soAuditNest := 0
 	for i := range bn {
 		if bn[i].http && kb.Buoc[i].Dich {
 			kq.StatusNest = bn[i].status[len(bn[i].status)-1]
+			soAuditNest = len(bn[i].tt.AuditAnDanh)
 		}
 		if i >= len(bg) {
 			kq.Lech = append(kq.Lech, fmt.Sprintf("bước %d %s: G không chạy tới", i, bn[i].ten))
@@ -788,11 +860,17 @@ func ChayCap(ctx context.Context, kb KichBan, cap int, n, g Ben) (KetQuaCap, err
 			kq.Lech = append(kq.Lech, fmt.Sprintf("bước %d %s: %s", i, bn[i].ten, l))
 		}
 		kq.DaSo.cong(DaSo{Buoc: 1, Request: len(bn[i].status), LenhRedis: len(ChuanVet(bn[i].vet)),
-			KhoaRedis: len(bn[i].tt.Redis), DongAudit: len(bn[i].tt.Audit), DongUser: len(bn[i].tt.User)})
+			KhoaRedis: len(bn[i].tt.Redis), DongAudit: len(bn[i].tt.Audit), DongUser: len(bn[i].tt.User),
+			DongUserAD: len(bn[i].tt.UserAD), DongAuditAnDanh: len(bn[i].tt.AuditAnDanh)})
 	}
+	var sai []string
 	if kq.StatusNest != kb.MuonStatus {
-		kq.SaiKyVong = fmt.Sprintf("bước đích ở N ra %d, kịch bản khai %d", kq.StatusNest, kb.MuonStatus)
+		sai = append(sai, fmt.Sprintf("bước đích ở N ra %d, kịch bản khai %d", kq.StatusNest, kb.MuonStatus))
 	}
+	if kb.Route == routeAnDanh && soAuditNest != kb.SoAuditAnDanh {
+		sai = append(sai, fmt.Sprintf("audit user.anonymized ở N %d dòng, kịch bản khai %d", soAuditNest, kb.SoAuditAnDanh))
+	}
+	kq.SaiKyVong = strings.Join(sai, "; ")
 	return kq, nil
 }
 
@@ -820,7 +898,17 @@ func soBuoc(n, g ketQuaBuoc) []string {
 	}
 	lech = append(lech, SoDump(n.tt.Redis, g.tt.Redis, 3*time.Second)...)
 	lech = append(lech, SoAudit(n.tt.Audit, g.tt.Audit)...)
+	if n.tt.SoDongAudit != g.tt.SoDongAudit {
+		lech = append(lech, fmt.Sprintf("platform.audit_logs toàn bảng: Nest %d dòng, Go %d dòng", n.tt.SoDongAudit,
+			g.tt.SoDongAudit))
+	}
 	lech = append(lech, SoDongUser(n.tt.User, g.tt.User)...)
+	for _, l := range SoDongUserAD(n.tt.UserAD, g.tt.UserAD) {
+		lech = append(lech, "nạn nhân "+l)
+	}
+	for _, l := range SoAudit(n.tt.AuditAnDanh, g.tt.AuditAnDanh) {
+		lech = append(lech, "user.anonymized "+l)
+	}
 	for _, l := range n.tt.LoiHang {
 		lech = append(lech, "hàng đợi Nest: "+l)
 	}
@@ -907,6 +995,11 @@ type dongBaoCao struct {
 // so được ≥ 1 dòng, để một route không lọt cổng nhờ dòng của route kia.
 var routeCoDongUser = []string{"login", "register"}
 
+// routeCoNanNhan: route mà bước đích ghi nạn nhân và audit user.anonymized
+// (anonymize; spec SP2 §13.4.4) — Dat đòi route này so được ≥ 1 dòng nạn nhân
+// VÀ ≥ 1 dòng audit user.anonymized.
+var routeCoNanNhan = []string{routeAnDanh}
+
 // BaoCao gom KetQuaCap theo route × biến thể × số cặp × số cặp có diff.
 type BaoCao struct {
 	dong []*dongBaoCao
@@ -955,10 +1048,12 @@ func (b BaoCao) Markdown() string {
 	s.WriteString("| Route | Biến thể | Status Nest | Số cặp | Diff |\n|---|---|---:|---:|---:|\n")
 	tong := map[string][3]int{}
 	var routes []string
+	coNanNhan := false
 	for _, d := range b.dong {
 		if _, co := tong[d.route]; !co {
 			routes = append(routes, d.route)
 		}
+		coNanNhan = coNanNhan || slices.Contains(routeCoNanNhan, d.route)
 		t := tong[d.route]
 		t[0]++
 		t[1] += d.soCap
@@ -977,6 +1072,10 @@ func (b BaoCao) Markdown() string {
 	fmt.Fprintf(&s, "\nĐã so (lượt N, mỗi bước của mọi cặp): %d bước, %d request, %d lệnh Redis (sau ChuanVet), "+
 		"%d key Redis (dump sau bước), %d dòng audit, %d dòng iam.users (sau bước đích).\n", b.daSo.Buoc, b.daSo.Request,
 		b.daSo.LenhRedis, b.daSo.KhoaRedis, b.daSo.DongAudit, b.daSo.DongUser)
+	if coNanNhan {
+		fmt.Fprintf(&s, "Anonymize (sau bước đích): %d dòng iam.users của nạn nhân (theo id), %d dòng audit "+
+			"user.anonymized (theo entity_id).\n", b.daSo.DongUserAD, b.daSo.DongAuditAnDanh)
+	}
 	if len(b.viDu) > 0 {
 		fmt.Fprintf(&s, "\nCặp lệch (tối đa %d):\n\n", ViDuToiDa)
 		for _, v := range b.viDu {
@@ -989,11 +1088,13 @@ func (b BaoCao) Markdown() string {
 // Dat: cổng QĐ7 (spec SP2 §10.6) — mỗi route ≥ nguongRoute cặp, mỗi biến thể
 // ≥ nguongBienThe cặp, không cặp nào có diff hay sai kỳ vọng; cả báo cáo so
 // được lệnh Redis, key Redis, dòng audit, dòng iam.users; mỗi route của
-// routeCoDongUser so được dòng iam.users.
+// routeCoDongUser so được dòng iam.users; mỗi route của routeCoNanNhan so được
+// dòng nạn nhân và dòng audit user.anonymized.
 func (b BaoCao) Dat(nguongRoute, nguongBienThe int) error {
 	var loi []string
 	tong := map[string]int{}
 	dongUser := map[string]int{}
+	nanNhan := map[string]DaSo{}
 	var routes []string
 	for _, d := range b.dong {
 		if _, co := tong[d.route]; !co {
@@ -1001,6 +1102,9 @@ func (b BaoCao) Dat(nguongRoute, nguongBienThe int) error {
 		}
 		tong[d.route] += d.soCap
 		dongUser[d.route] += d.daSo.DongUser
+		nn := nanNhan[d.route]
+		nn.cong(DaSo{DongUserAD: d.daSo.DongUserAD, DongAuditAnDanh: d.daSo.DongAuditAnDanh})
+		nanNhan[d.route] = nn
 		if d.soCap < nguongBienThe {
 			loi = append(loi, fmt.Sprintf("%s/%s: %d cặp < %d", d.route, d.bienThe, d.soCap, nguongBienThe))
 		}
@@ -1024,6 +1128,12 @@ func (b BaoCao) Dat(nguongRoute, nguongBienThe int) error {
 		}
 		if slices.Contains(routeCoDongUser, r) && dongUser[r] == 0 {
 			loi = append(loi, fmt.Sprintf("%s: không so được dòng iam.users nào", r))
+		}
+		if slices.Contains(routeCoNanNhan, r) && nanNhan[r].DongUserAD == 0 {
+			loi = append(loi, fmt.Sprintf("%s: không so được dòng iam.users của nạn nhân nào", r))
+		}
+		if slices.Contains(routeCoNanNhan, r) && nanNhan[r].DongAuditAnDanh == 0 {
+			loi = append(loi, fmt.Sprintf("%s: không so được dòng audit user.anonymized nào", r))
 		}
 	}
 	if len(loi) > 0 {

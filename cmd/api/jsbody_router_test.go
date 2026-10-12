@@ -39,7 +39,7 @@ const duongThan = "/__tong-hop-than"
 func muxCoRouteThan(t *testing.T, d routerDeps) *chi.Mux {
 	t.Helper()
 	mux := buildMux(d)
-	g := guards(d)
+	g := guards(d, d.Quyen)
 	tra := func(w http.ResponseWriter, r *http.Request) {
 		v := jsbody.From(r.Context())
 		fmt.Fprintf(w, "kieu=%d keys=%q", v.Kieu(), v.Keys())

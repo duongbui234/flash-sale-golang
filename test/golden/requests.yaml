@@ -4712,6 +4712,109 @@
   note: >
     Thân 112640 byte > trần 102400 ⇒ 500 (NB-038), trước mọi guard.
 
+# ── SP2 lát 2c: golden sống của POST /api/v1/auth/:userId/anonymize ──
+# (spec SP2 §13.4.2; hợp đồng 2c §2 Task 8). Chỉ 401 và 403 — ca dừng ở guard,
+# không bao giờ tới handler; tác dụng phụ chấp nhận: ZADD rate_limit:<uid>:<path>
+# và, ở 403 Policies, Nest dựng lại perms:USER qua API (DEL, SADD, EXPIRE). Một
+# lượt CHI_MUC=auth-anonymize- (login user_049900 MỘT lần, logout cuối lượt;
+# KHÔNG BAO GIỜ CHI_MUC=auth-).
+#   - userId là uuid đích không tồn tại 5b2c0000-0000-7000-8000-00000000dead
+#     (UUID_DICH_ANON), trừ auth-anonymize-user-403-khong-uuid (khong-phai-uuid).
+#   - Mỗi mục một X-Forwarded-For 10.120.5.<n>, n = 75…81 theo thứ tự id.
+#   - Cặp CSRF giả cố định X, X' của lát 2a. Mục `auth: golden` của anonymize
+#     được phép qua CSRF (khác logout): dừng ở PoliciesGuard (403 USER).
+#   - Ba lớp chốt: trước chụp TestYeuCauGoldenSong_Anonymize (internal/iam/auth;
+#     kiem_lop1 đòi dòng --- PASS); kiem_anon_song (DB dev chỉ đọc: user_049900
+#     USER chưa anonymize, uuid đích 0 dòng); sau từng request chỉ nhận 401, 403
+#     ("ĐỔI TRẠNG THÁI TRÊN DEV (có thể)", exit 1).
+#   - Replay: TestRouter_KhopGoldenAuthSong_KhongCanHaTang (-short: 401, 403 CSRF
+#     và 403 Policies trên phiên giả, checkerGia); TestGoldenFixture_ReplayRouterThat
+#     (rbac thật trên Redis DB 15, database test nạp rbac.sql + auth-seed.sql).
+
+- id: auth-anonymize-khong-token
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  body: '{}'
+  headers:
+    X-Forwarded-For: '10.120.5.75'
+  note: >
+    Không Bearer ⇒ 401 "Token không tồn tại" của JwtAuthGuard toàn cục, trước
+    RateLimit (không ZADD).
+
+- id: auth-anonymize-bearer-rac
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  body: '{}'
+  headers:
+    Authorization: 'Bearer abc.def.ghi'
+    X-Forwarded-For: '10.120.5.76'
+  note: >
+    Bearer rác ⇒ 401 "Token không hợp lệ" (JWT đứng trước mọi guard khác).
+
+- id: auth-anonymize-csrf-thieu
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    X-Forwarded-For: '10.120.5.77'
+  note: >
+    Phiên golden thật, không cookie, không header CSRF ⇒ 403 "CSRF token invalid
+    or missing" sau ZADD rate_limit:<uid>:<path>; PoliciesGuard không chạy.
+
+- id: auth-anonymize-csrf-lech
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000001'
+    X-Forwarded-For: '10.120.5.78'
+  note: >
+    Cookie X, header X' (lệch một ký tự, cùng độ dài) ⇒ 403 CSRF.
+
+- id: auth-anonymize-user-403
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.79'
+  note: >
+    Phiên golden (USER) + cặp CSRF khớp ⇒ qua CsrfGuard và JwtAuthGuard lượt
+    hai ⇒ PoliciesGuard: USER thiếu user:anonymize ⇒ 403 "Permission denied:
+    USER lacks 'user:anonymize'" (Nest dựng lại perms:USER mỗi lần — NB-049).
+
+- id: auth-anonymize-user-403-khong-uuid
+  method: POST
+  path: /api/v1/auth/khong-phai-uuid/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.80'
+  note: >
+    userId không phải uuid ⇒ vẫn 403 Policies: PoliciesGuard đứng trước handler
+    (findUnique 22P02 không bao giờ chạy).
+
+- id: auth-anonymize-user-403-text-plain
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  auth: golden
+  body: '{}'
+  headers:
+    Content-Type: 'text/plain'
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: 'gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-Forwarded-For: '10.120.5.81'
+  note: >
+    Thân text/plain ⇒ body-parser không parse (dto undefined) nhưng Policies
+    đứng trước TypeError của handler ⇒ 403 USER.
+
 # ── SP2 lát 2a: golden OFFLINE của POST /api/v1/auth/refresh, /auth/logout ──
 # (spec SP2 §10.2(b), §11.5 bảng "Golden offline"; hợp đồng 2a Task 11). Chụp
 # từ app Nest offline scripts/probe/p-auth-offline.mjs — database test (probe
@@ -6190,3 +6293,1797 @@
     - idUserMoi: 5b2c0000-0000-7000-8000-00002b000068
   note: >
     Register ở production: Secure ở cả hai Set-Cookie; transaction production 5 s/2 s.
+
+
+
+- id: auth-off-anonymize-ok
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b001/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.69'
+    X-Correlation-ID: golden-off-69-anonymize-ok
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":"GDPR request"}'
+  dongHo: 1791270050250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0001'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0002]}
+        dongHo: 1791270000250
+    - login:
+        email: sp2-anon-001@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0003'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0004]}
+        dongHo: 1791270001250
+    - login:
+        email: sp2-anon-001@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0005'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0006]}
+        dongHo: 1791270002250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0001'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270000
+    exp: 1791270900
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b001'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-perms-lanh
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b002/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.70'
+    X-Correlation-ID: golden-off-70-anonymize-perms-lanh
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":"x"}'
+  dongHo: 1791270150250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0007'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0008]}
+        dongHo: 1791270100250
+    - redisDel:
+        key: 'perms:ADMIN'
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0007'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270100
+    exp: 1791271000
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b002'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-khong-phien
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b003/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.71'
+    X-Correlation-ID: golden-off-71-anonymize-khong-phien
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791270250250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0009'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca000a]}
+        dongHo: 1791270200250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0009'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270200
+    exp: 1791271100
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b003'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-ba-phien
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b004/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.72'
+    X-Correlation-ID: golden-off-72-anonymize-ba-phien
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791270350250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca000b'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca000c]}
+        dongHo: 1791270300250
+    - login:
+        email: sp2-anon-004@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca000d'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca000e]}
+        dongHo: 1791270301250
+    - login:
+        email: sp2-anon-004@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca000f'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0010]}
+        dongHo: 1791270302250
+    - login:
+        email: sp2-anon-004@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0011'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0012]}
+        dongHo: 1791270303250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca000b'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270300
+    exp: 1791271200
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b004'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-sid-mo-coi
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b005/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.73'
+    X-Correlation-ID: golden-off-73-anonymize-sid-mo-coi
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791270450250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0015'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0016]}
+        dongHo: 1791270400250
+    - login:
+        email: sp2-anon-005@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0013'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0014]}
+        dongHo: 0
+    - redisDel:
+        key: 'session:00005b2c-51d0-0000-4000-800000ca0013'
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0015'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270400
+    exp: 1791271300
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b005'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-vang
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b006/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.74'
+    X-Correlation-ID: golden-off-74-anonymize-reason-vang
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791270550250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0017'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0018]}
+        dongHo: 1791270500250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0017'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270500
+    exp: 1791271400
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b006'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-null
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b007/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.75'
+    X-Correlation-ID: golden-off-75-anonymize-reason-null
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":null}'
+  dongHo: 1791270650250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0019'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca001a]}
+        dongHo: 1791270600250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0019'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270600
+    exp: 1791271500
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b007'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-object
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b008/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.76'
+    X-Correlation-ID: golden-off-76-anonymize-reason-object
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"b":1,"a":[1,2],"aa":"x"}}'
+  dongHo: 1791270750250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca001b'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca001c]}
+        dongHo: 1791270700250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca001b'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270700
+    exp: 1791271600
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b008'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-so-js
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b009/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.77'
+    X-Correlation-ID: golden-off-77-anonymize-reason-so-js
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":[0.1000000000000000055511151231257827,12345678901234567890,1e400,-0,1e21,5e-324]}'
+  dongHo: 1791270850250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca001d'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca001e]}
+        dongHo: 1791270800250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca001d'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270800
+    exp: 1791271700
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b009'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-chuoi-la
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b010/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.78'
+    X-Correlation-ID: golden-off-78-anonymize-reason-chuoi-la
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  bodyB64: eyJyZWFzb24iOiJHRFBSIHnDqnUgY+G6p3UgPHg+ICYg4oCoIP8g8J+YgCJ9
+  dongHo: 1791270950250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca001f'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0020]}
+        dongHo: 1791270900250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca001f'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791270900
+    exp: 1791271800
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b010'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-proto
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b011/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.79'
+    X-Correlation-ID: golden-off-79-anonymize-reason-proto
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"__proto__":{"y":1},"a":1}}'
+  dongHo: 1791271050250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0021'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0022]}
+        dongHo: 1791271000250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0021'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271000
+    exp: 1791271900
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b011'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-type-proto
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b012/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.80'
+    X-Correlation-ID: golden-off-80-anonymize-reason-type-proto
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"$type":"x","__proto__":{"y":1},"a":1}}'
+  dongHo: 1791271150250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0023'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0024]}
+        dongHo: 1791271100250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0023'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271100
+    exp: 1791272000
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b012'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-type-proto-null
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b013/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.81'
+    X-Correlation-ID: golden-off-81-anonymize-reason-type-proto-null
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"$type":"x","a":{"__proto__":null}}}'
+  dongHo: 1791271250250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0025'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0026]}
+        dongHo: 1791271200250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0025'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271200
+    exp: 1791272100
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b013'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-proto-type
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b014/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.82'
+    X-Correlation-ID: golden-off-82-anonymize-reason-proto-type
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"__proto__":{"$type":"BigInt","value":"5"},"a":1}}'
+  dongHo: 1791271350250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0027'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0028]}
+        dongHo: 1791271300250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0027'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271300
+    exp: 1791272200
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b014'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-constructor
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b015/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.83'
+    X-Correlation-ID: golden-off-83-anonymize-reason-constructor
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"constructor":5,"a":{"$type":""}}}'
+  dongHo: 1791271450250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0029'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca002a]}
+        dongHo: 1791271400250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0029'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271400
+    exp: 1791272300
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b015'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-raw-params
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b016/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.84'
+    X-Correlation-ID: golden-off-84-anonymize-reason-raw-params
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"__prismaRawParameters__":true,"values":[1,2]}}'
+  dongHo: 1791271550250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca002b'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca002c]}
+        dongHo: 1791271500250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca002b'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271500
+    exp: 1791272400
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b016'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-raw-params-tagged
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b017/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.85'
+    X-Correlation-ID: golden-off-85-anonymize-reason-raw-params-tagged
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"__prismaRawParameters__":true,"values":{"$type":"BigInt","value":"5"}}}'
+  dongHo: 1791271650250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca002d'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca002e]}
+        dongHo: 1791271600250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca002d'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271600
+    exp: 1791272500
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b017'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-giu-raw
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b018/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.86'
+    X-Correlation-ID: golden-off-86-anonymize-reason-giu-raw
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"constructor":5,"a":{"$type":"x"}}}'
+  dongHo: 1791271750250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca002f'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0030]}
+        dongHo: 1791271700250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca002f'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271700
+    exp: 1791272600
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b018'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-cay-khong-duyet
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b019/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.87'
+    X-Correlation-ID: golden-off-87-anonymize-reason-cay-khong-duyet
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+    Content-Encoding: gzip
+  bodyB64: H4sIAAAAAAAC/+3BMQrCQBAAwL9sncb2XiG2IscWVwhG5S5RIeTvdnnFzGzRW47XM8oWtb77fcx5ye85e85taX3UGmXpa5vik4+1jSinKX5RrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwOEGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAc9v0PwQ8te7s4AQA=
+  dongHo: 1791271850250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0031'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0032]}
+        dongHo: 1791271800250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0031'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271800
+    exp: 1791272700
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b019'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-mang-null
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b020/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.88'
+    X-Correlation-ID: golden-off-88-anonymize-reason-mang-null
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":[null,1,"a",[2,[3]]]}'
+  dongHo: 1791271950250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0033'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0034]}
+        dongHo: 1791271900250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0033'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791271900
+    exp: 1791272800
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b020'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-cl0
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b021/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.89'
+    X-Correlation-ID: golden-off-89-anonymize-cl0
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+    Content-Type: application/json
+  dongHo: 1791272050250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0035'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0036]}
+        dongHo: 1791272000250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0035'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272000
+    exp: 1791272900
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b021'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-than-mang
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b022/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.90'
+    X-Correlation-ID: golden-off-90-anonymize-than-mang
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '[]'
+  dongHo: 1791272150250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0037'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0038]}
+        dongHo: 1791272100250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0037'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272100
+    exp: 1791273000
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b022'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-userid-hoa
+  method: POST
+  path: /api/v1/auth/5B2C0000-0000-7000-8000-00000000B023/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.91'
+    X-Correlation-ID: golden-off-91-anonymize-userid-hoa
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791272250250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0039'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca003a]}
+        dongHo: 1791272200250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0039'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272200
+    exp: 1791273100
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b023'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-userid-ngoac
+  method: POST
+  path: /api/v1/auth/%7B5b2c0000-0000-7000-8000-00000000b024%7D/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.92'
+    X-Correlation-ID: golden-off-92-anonymize-userid-ngoac
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791272350250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca003b'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca003c]}
+        dongHo: 1791272300250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca003b'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272300
+    exp: 1791273200
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b024'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-userid-khong-gach
+  method: POST
+  path: /api/v1/auth/5b2c000000007000800000000000b025/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.93'
+    X-Correlation-ID: golden-off-93-anonymize-userid-khong-gach
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791272450250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca003d'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca003e]}
+        dongHo: 1791272400250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca003d'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272400
+    exp: 1791273300
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b025'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-userid-gach-la
+  method: POST
+  path: /api/v1/auth/5b2c00000000-7000-8000-00000000b026/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.94'
+    X-Correlation-ID: golden-off-94-anonymize-userid-gach-la
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791272550250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca003f'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0040]}
+        dongHo: 1791272500250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca003f'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272500
+    exp: 1791273400
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b026'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-tu-anonymize
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-000000000a01/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.95'
+    X-Correlation-ID: golden-off-95-anonymize-tu-anonymize
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791272650250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0041'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0042]}
+        dongHo: 1791272600250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0041'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272600
+    exp: 1791273500
+  nanNhan: '5b2c0000-0000-7000-8000-000000000a01'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-admin-khac
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-000000000a03/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.96'
+    X-Correlation-ID: golden-off-96-anonymize-admin-khac
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791272750250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0043'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0044]}
+        dongHo: 1791272700250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0043'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272700
+    exp: 1791273600
+  nanNhan: '5b2c0000-0000-7000-8000-000000000a03'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-da-xoa
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b027/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.97'
+    X-Correlation-ID: golden-off-97-anonymize-da-xoa
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791272850250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0045'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0046]}
+        dongHo: 1791272800250
+    - suaUser:
+        id: 5b2c0000-0000-7000-8000-00000000b027
+        deleted: 1
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0045'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791272800
+    exp: 1791273700
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b027'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-than-ngoac
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b028/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.100'
+    X-Correlation-ID: golden-off-100-anonymize-than-ngoac
+  body: '{'
+  dongHo: 1791272950250
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b028'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-khong-ton-tai
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000dead/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.101'
+    X-Correlation-ID: golden-off-101-anonymize-khong-ton-tai
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791273050250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0049'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca004a]}
+        dongHo: 1791273000250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0049'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273000
+    exp: 1791273900
+  nanNhan: '5b2c0000-0000-7000-8000-00000000dead'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-userid-khong-uuid
+  method: POST
+  path: /api/v1/auth/khong-phai-uuid/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.102'
+    X-Correlation-ID: golden-off-102-anonymize-userid-khong-uuid
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791273150250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca004b'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca004c]}
+        dongHo: 1791273100250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca004b'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273100
+    exp: 1791274000
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b029'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-userid-cach-dau
+  method: POST
+  path: /api/v1/auth/%205b2c0000-0000-7000-8000-00000000b030/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.103'
+    X-Correlation-ID: golden-off-103-anonymize-userid-cach-dau
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791273250250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca004d'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca004e]}
+        dongHo: 1791273200250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca004d'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273200
+    exp: 1791274100
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b030'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-than-text-plain
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b031/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.104'
+    X-Correlation-ID: golden-off-104-anonymize-than-text-plain
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+    Content-Type: text/plain
+  body: '{}'
+  dongHo: 1791273350250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca004f'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0050]}
+        dongHo: 1791273300250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca004f'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273300
+    exp: 1791274200
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b031'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-than-khong-ct
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b032/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.105'
+    X-Correlation-ID: golden-off-105-anonymize-than-khong-ct
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  khongContentType: true
+  body: '{}'
+  dongHo: 1791273450250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0051'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0052]}
+        dongHo: 1791273400250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0051'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273400
+    exp: 1791274300
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b032'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-trung-email
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b120/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.106'
+    X-Correlation-ID: golden-off-106-anonymize-trung-email
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791273550250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0053'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0054]}
+        dongHo: 1791273500250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0053'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273500
+    exp: 1791274400
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b120'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-log-tostring
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b033/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.107'
+    X-Correlation-ID: golden-off-107-anonymize-log-tostring
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"toString":1}}'
+  dongHo: 1791273650250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0055'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0056]}
+        dongHo: 1791273600250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0055'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273600
+    exp: 1791274500
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b033'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-user-403
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b034/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.108'
+    X-Correlation-ID: golden-off-108-anonymize-user-403
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791273750250
+  truoc:
+    - login:
+        email: user_049941@flashsale.com
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0057'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0058]}
+        dongHo: 1791273700250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000049941'
+    role: USER
+    sid: '00005b2c-51d0-0000-4000-800000ca0057'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273700
+    exp: 1791274600
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b034'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-seller-403
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b035/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.109'
+    X-Correlation-ID: golden-off-109-anonymize-seller-403
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791273850250
+  truoc:
+    - login:
+        email: sp2-seller@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0059'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca005a]}
+        dongHo: 1791273800250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a02'
+    role: SELLER
+    sid: '00005b2c-51d0-0000-4000-800000ca0059'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273800
+    exp: 1791274700
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b035'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-thieu-csrf
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b036/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.110'
+    X-Correlation-ID: golden-off-110-anonymize-thieu-csrf
+  body: '{}'
+  dongHo: 1791273950250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca005b'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca005c]}
+        dongHo: 1791273900250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca005b'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791273900
+    exp: 1791274800
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b036'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-sau-logout
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b037/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.111'
+    X-Correlation-ID: golden-off-111-anonymize-sau-logout
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791274050250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca005d'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca005e]}
+        dongHo: 1791274000250
+    - logout:
+        dongHo: 1791274001250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca005d'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274000
+    exp: 1791274900
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b037'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-429
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b038/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.112'
+    X-Correlation-ID: golden-off-112-anonymize-429
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791274150250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca005f'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0060]}
+        dongHo: 1791274100250
+    - redisLenh: ['ZADD', 'rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b038/anonymize', '1791274249250', '1791274249250-000000', '1791274249251', '1791274249251-000001', '1791274249252', '1791274249252-000002', '1791274249253', '1791274249253-000003', '1791274249254', '1791274249254-000004', '1791274249255', '1791274249255-000005', '1791274249256', '1791274249256-000006', '1791274249257', '1791274249257-000007', '1791274249258', '1791274249258-000008', '1791274249259', '1791274249259-000009', '1791274249260', '1791274249260-00000a', '1791274249261', '1791274249261-00000b', '1791274249262', '1791274249262-00000c', '1791274249263', '1791274249263-00000d', '1791274249264', '1791274249264-00000e', '1791274249265', '1791274249265-00000f', '1791274249266', '1791274249266-000010', '1791274249267', '1791274249267-000011', '1791274249268', '1791274249268-000012', '1791274249269', '1791274249269-000013', '1791274249270', '1791274249270-000014', '1791274249271', '1791274249271-000015', '1791274249272', '1791274249272-000016', '1791274249273', '1791274249273-000017', '1791274249274', '1791274249274-000018', '1791274249275', '1791274249275-000019', '1791274249276', '1791274249276-00001a', '1791274249277', '1791274249277-00001b', '1791274249278', '1791274249278-00001c', '1791274249279', '1791274249279-00001d', '1791274249280', '1791274249280-00001e', '1791274249281', '1791274249281-00001f', '1791274249282', '1791274249282-000020', '1791274249283', '1791274249283-000021', '1791274249284', '1791274249284-000022', '1791274249285', '1791274249285-000023', '1791274249286', '1791274249286-000024', '1791274249287', '1791274249287-000025', '1791274249288', '1791274249288-000026', '1791274249289', '1791274249289-000027', '1791274249290', '1791274249290-000028', '1791274249291', '1791274249291-000029', '1791274249292', '1791274249292-00002a', '1791274249293', '1791274249293-00002b', '1791274249294', '1791274249294-00002c', '1791274249295', '1791274249295-00002d', '1791274249296', '1791274249296-00002e', '1791274249297', '1791274249297-00002f', '1791274249298', '1791274249298-000030', '1791274249299', '1791274249299-000031', '1791274249300', '1791274249300-000032', '1791274249301', '1791274249301-000033', '1791274249302', '1791274249302-000034', '1791274249303', '1791274249303-000035', '1791274249304', '1791274249304-000036', '1791274249305', '1791274249305-000037', '1791274249306', '1791274249306-000038', '1791274249307', '1791274249307-000039', '1791274249308', '1791274249308-00003a', '1791274249309', '1791274249309-00003b', '1791274249310', '1791274249310-00003c', '1791274249311', '1791274249311-00003d', '1791274249312', '1791274249312-00003e', '1791274249313', '1791274249313-00003f', '1791274249314', '1791274249314-000040', '1791274249315', '1791274249315-000041', '1791274249316', '1791274249316-000042', '1791274249317', '1791274249317-000043', '1791274249318', '1791274249318-000044', '1791274249319', '1791274249319-000045', '1791274249320', '1791274249320-000046', '1791274249321', '1791274249321-000047', '1791274249322', '1791274249322-000048', '1791274249323', '1791274249323-000049', '1791274249324', '1791274249324-00004a', '1791274249325', '1791274249325-00004b', '1791274249326', '1791274249326-00004c', '1791274249327', '1791274249327-00004d', '1791274249328', '1791274249328-00004e', '1791274249329', '1791274249329-00004f', '1791274249330', '1791274249330-000050', '1791274249331', '1791274249331-000051', '1791274249332', '1791274249332-000052', '1791274249333', '1791274249333-000053', '1791274249334', '1791274249334-000054', '1791274249335', '1791274249335-000055', '1791274249336', '1791274249336-000056', '1791274249337', '1791274249337-000057', '1791274249338', '1791274249338-000058', '1791274249339', '1791274249339-000059', '1791274249340', '1791274249340-00005a', '1791274249341', '1791274249341-00005b', '1791274249342', '1791274249342-00005c', '1791274249343', '1791274249343-00005d', '1791274249344', '1791274249344-00005e', '1791274249345', '1791274249345-00005f', '1791274249346', '1791274249346-000060', '1791274249347', '1791274249347-000061', '1791274249348', '1791274249348-000062', '1791274249349', '1791274249349-000063']
+    - redisLenh: ['EXPIRE', 'rate_limit:5b2c0000-0000-7000-8000-000000000a01:/api/v1/auth/5b2c0000-0000-7000-8000-00000000b038/anonymize', '61']
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca005f'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274100
+    exp: 1791275000
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b038'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-urlencoded
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b039/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.113'
+    X-Correlation-ID: golden-off-113-anonymize-urlencoded
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+    Content-Type: application/x-www-form-urlencoded
+  body: 'reason=abc'
+  dongHo: 1791274250250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0061'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0062]}
+        dongHo: 1791274200250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0061'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274200
+    exp: 1791275100
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b039'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-utf16
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b040/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.114'
+    X-Correlation-ID: golden-off-114-anonymize-utf16
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+    Content-Type: application/json; charset=utf-16
+  bodyB64: //57ACIAcgBlAGEAcwBvAG4AIgA6ACIAdQB0AGYAMQA2ACIAfQA=
+  dongHo: 1791274350250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0063'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0064]}
+        dongHo: 1791274300250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0063'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274300
+    exp: 1791275200
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b040'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-audit-loi
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b041/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.115'
+    X-Correlation-ID: golden-off-115-anonymize-audit-loi
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":"x"}'
+  dongHo: 1791274450250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0065'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0066]}
+        dongHo: 1791274400250
+    - auditLoi: true
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0065'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274400
+    exp: 1791275300
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b041'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-reason-nul
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b042/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.116'
+    X-Correlation-ID: golden-off-116-anonymize-reason-nul
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  bodyB64: eyJyZWFzb24iOiJhXHUwMDAwYiJ9
+  dongHo: 1791274550250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0067'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0068]}
+        dongHo: 1791274500250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0067'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274500
+    exp: 1791275400
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b042'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-reason-surrogate
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b043/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.117'
+    X-Correlation-ID: golden-off-117-anonymize-reason-surrogate
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  bodyB64: eyJyZWFzb24iOiJhXHVkODAwYiJ9
+  dongHo: 1791274650250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0069'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca006a]}
+        dongHo: 1791274600250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0069'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274600
+    exp: 1791275500
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b043'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-reason-proto-null
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b044/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.118'
+    X-Correlation-ID: golden-off-118-anonymize-reason-proto-null
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"__proto__":null}}'
+  dongHo: 1791274750250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca006b'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca006c]}
+        dongHo: 1791274700250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca006b'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274700
+    exp: 1791275600
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b044'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-reason-type-rong
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b045/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.119'
+    X-Correlation-ID: golden-off-119-anonymize-reason-type-rong
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"$type":""}}'
+  dongHo: 1791274850250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca006d'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca006e]}
+        dongHo: 1791274800250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca006d'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274800
+    exp: 1791275700
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b045'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-reason-decimal-tag
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b046/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.120'
+    X-Correlation-ID: golden-off-120-anonymize-reason-decimal-tag
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"toStringTag":"[object Decimal]"}}'
+  dongHo: 1791274950250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca006f'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0070]}
+        dongHo: 1791274900250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca006f'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791274900
+    exp: 1791275800
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b046'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-reason-sau-mang-50000
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b047/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.121'
+    X-Correlation-ID: golden-off-121-anonymize-reason-sau-mang-50000
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+    Content-Encoding: gzip
+  bodyB64: H4sIAAAAAAAC/+3BsQ0AEBAAwF1+DKuIQqEloRS72+Nzdzf26GfNKBUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIBUGgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKm8D1RWPNarhgEA
+  dongHo: 1791275050250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0071'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0072]}
+        dongHo: 1791275000250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0071'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275000
+    exp: 1791275900
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b047'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-reason-sau-proto-50000
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b048/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.122'
+    X-Correlation-ID: golden-off-122-anonymize-reason-sau-proto-50000
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+    Content-Encoding: gzip
+  bodyB64: H4sIAAAAAAAC/+3BsQ2AMAwAsF9yRl9BKGJgbVBhq/o7f1S2Z4z7eqtHm5H5jPoqM9oBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADATk4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB2stYPZiEwvreGAQA=
+  dongHo: 1791275150250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0073'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0074]}
+        dongHo: 1791275100250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0073'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275100
+    exp: 1791276000
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b048'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-role-vang
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b049/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.123'
+    X-Correlation-ID: golden-off-123-anonymize-role-vang
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791275250250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0075'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0076]}
+        dongHo: 1791275200250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    sid: '00005b2c-51d0-0000-4000-800000ca0075'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275200
+    exp: 1791276100
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b049'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-role-rong
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b050/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.124'
+    X-Correlation-ID: golden-off-124-anonymize-role-rong
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791275350250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0077'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0078]}
+        dongHo: 1791275300250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    roleJSON: '""'
+    sid: '00005b2c-51d0-0000-4000-800000ca0077'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275300
+    exp: 1791276200
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b050'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-role-null
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b051/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.125'
+    X-Correlation-ID: golden-off-125-anonymize-role-null
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791275450250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0079'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca007a]}
+        dongHo: 1791275400250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    roleJSON: 'null'
+    sid: '00005b2c-51d0-0000-4000-800000ca0079'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275400
+    exp: 1791276300
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b051'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-role-thuong
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b052/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.126'
+    X-Correlation-ID: golden-off-126-anonymize-role-thuong
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791275550250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca007b'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca007c]}
+        dongHo: 1791275500250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: admin
+    sid: '00005b2c-51d0-0000-4000-800000ca007b'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275500
+    exp: 1791276400
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b052'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-role-so
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b053/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.127'
+    X-Correlation-ID: golden-off-127-anonymize-role-so
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{}'
+  dongHo: 1791275650250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca007d'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca007e]}
+        dongHo: 1791275600250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    roleJSON: '5'
+    sid: '00005b2c-51d0-0000-4000-800000ca007d'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275600
+    exp: 1791276500
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b053'
+  soAuditAnDanh: 0
+
+- id: auth-off-anonymize-reason-datetime
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b054/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.128'
+    X-Correlation-ID: golden-off-128-anonymize-reason-datetime
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"__prismaRawParameters__":true,"values":{"$type":"DateTime","value":"2020-01-01T00:00:00Z"}}}'
+  dongHo: 1791275750250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca007f'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0080]}
+        dongHo: 1791275700250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca007f'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275700
+    exp: 1791276600
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b054'
+  soAuditAnDanh: 1
+
+- id: auth-off-anonymize-reason-decimal
+  method: POST
+  path: /api/v1/auth/5b2c0000-0000-7000-8000-00000000b055/anonymize
+  probe: auth-offline
+  headers:
+    X-Forwarded-For: '10.121.0.129'
+    X-Correlation-ID: golden-off-129-anonymize-reason-decimal
+    Cookie: 'XSRF-TOKEN=gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000'
+    X-XSRF-TOKEN: gia-xsrf-golden-song-sp2a-khong-do-server-phat-00000000000000000
+  body: '{"reason":{"__prismaRawParameters__":true,"values":{"$type":"Decimal","value":"1.50"}}}'
+  dongHo: 1791275850250
+  truoc:
+    - login:
+        email: sp2-admin@flashsale.test
+        hangDoi: {uuid: ['00005b2c-51d0-0000-4000-800000ca0081'], hex32: [0000000000000000000000000000000000005b2c51d000004000800000ca0082]}
+        dongHo: 1791275800250
+  token:
+    noi: bearer
+    loai: access
+    sub: '5b2c0000-0000-7000-8000-000000000a01'
+    role: ADMIN
+    sid: '00005b2c-51d0-0000-4000-800000ca0081'
+    tokenType: access
+    ky: access
+    alg: HS256
+    iat: 1791275800
+    exp: 1791276700
+  nanNhan: '5b2c0000-0000-7000-8000-00000000b055'
+  soAuditAnDanh: 1

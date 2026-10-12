@@ -1,0 +1,1 @@
+{"_dau":{"node":"v24.15.0","script":"scripts/probe/p-route-guard.cjs","ghiChu":"Sinh từ Node — KHÔNG sửa tay"},"appGuards":["JwtAuthGuard","RateLimitGuard","TokenBucketGuard","FeatureFlagGuard","CsrfGuard"]}

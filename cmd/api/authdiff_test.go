@@ -1,9 +1,10 @@
 // cmd/api/authdiff_test.go
 //
 // authdiff V3 (spec SP2 §10.4, §10.6 cổng QĐ7, §11.5 bảng "authdiff",
-// §12.5.5; A7, A44; hợp đồng 2a §2 "Task 12", hợp đồng 2b §2 "Task 11"): mọi
-// biến thể của authdiff.KichBan2a (TestAuthdiff_2a — hồi quy), soCapAuthdiff
-// cặp mỗi biến thể.
+// §12.5.5, §13.4.4; A7, A44; hợp đồng 2a §2 "Task 12", hợp đồng 2b §2 "Task
+// 11", hợp đồng 2c §2 "Task 10"): mọi biến thể của authdiff.KichBan2a
+// (TestAuthdiff_2a — hồi quy), KichBan2b (TestAuthdiff_2b — hồi quy),
+// KichBan2c (TestAuthdiff_2c — anonymize), soCapAuthdiff cặp mỗi biến thể.
 //   - N: app Nest offline `scripts/probe/p-auth-offline.mjs --phuc-vu
 //     --dieu-khien` (dist THẬT) trên database test N;
 //   - G: buildRouter THẬT trên database test G (đồng hồ, SinhSID, SinhHex32
@@ -11,6 +12,10 @@
 //     2b login có ở Go và RouteChuaCat rỗng (BenGo.RouteNest nil, không app
 //     Nest thứ hai); password seed của G là bcrypt do Go sinh (BenGo.Xoa),
 //     cfg.BcryptRounds = PROBE_BCRYPT_ROUNDS của N (authdiff.CostMatKhauSeed);
+//     guard.Perm (route anonymize) hỏi rbac.Module THẬT của buildMux trên Redis
+//     DB 15 và database G (routerDeps.Quyen = nil), không checkerGia của
+//     testDeps: vết SISMEMBER perms:<role> và lần dựng lại perms phải trùng
+//     PoliciesGuard của N;
 //   - chung: Redis DB 15 (khoá file giữ cả lượt; FLUSHDB đầu mỗi lượt của mỗi
 //     cặp), secret CI, mật khẩu ngẫu nhiên của lượt cho cả hai bên (không in).
 //
@@ -41,15 +46,23 @@ import (
 	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
-// soCapAuthdiff: cặp mỗi biến thể (spec §12.5.5: 7). 16 biến thể logout × 7 =
-// 112 ≥ 100 cặp (spec §10.6); 19 × 7 = 133 của refresh.
-const soCapAuthdiff = 7
+// soCapAuthdiff: cặp mỗi biến thể (spec §12.5.5, §13.4.4: 7). 16 biến thể
+// logout × 7 = 112 ≥ 100 cặp (spec §10.6); 19 × 7 = 133 của refresh. Bằng
+// authdiff.SoCapMoiBienThe: nạn nhân anonymize của biến thể ghi tính theo
+// (ThuTu, cặp) với đúng số này (ChayCap từ chối cặp ≥ SoCapMoiBienThe).
+const soCapAuthdiff = authdiff.SoCapMoiBienThe
 
 func TestAuthdiff_2a(t *testing.T) { chayAuthdiff(t, authdiff.KichBan2a()) }
 
 // TestAuthdiff_2b: cổng QĐ7 của PR cắt login và register (spec SP2 §12.5.5,
 // §12.6): 21 × 7 = 147 cặp login, 16 × 7 = 112 cặp register, 0 diff.
 func TestAuthdiff_2b(t *testing.T) { chayAuthdiff(t, authdiff.KichBan2b()) }
+
+// TestAuthdiff_2c: cổng QĐ7 của PR cắt anonymize (spec SP2 §13.4.4, §13.5):
+// 29 × 7 = 203 cặp anonymize (16 biến thể ghi DB × 7 nạn nhân sp2-anon-NNN
+// riêng), Dat(100, 5), 0 diff, không "SAI KỲ VỌNG" (status Nest và số dòng
+// audit user.anonymized của N đúng kịch bản khai).
+func TestAuthdiff_2c(t *testing.T) { chayAuthdiff(t, authdiff.KichBan2c()) }
 
 // chayAuthdiff chạy soCapAuthdiff cặp mỗi biến thể của ds giữa app Nest offline
 // (N) và router Go (G, mọi route), in bảng và đòi Dat(100, 5).
@@ -93,6 +106,9 @@ func chayAuthdiff(t *testing.T, ds []authdiff.KichBan) {
 	d.SinhSID, d.SinhHex32 = sid.sinh, hex32.sinh
 	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	d.ChoPha2 = func(_ string, f func(context.Context) error) { cho = append(cho, f) }
+	// Quyen nil ⇒ buildMux đặt Set.Quyen = rbac.Module thật (cùng q của login):
+	// Policies của anonymize đi Redis DB 15 như Nest (checkerGia không chạm Redis).
+	d.Quyen = nil
 	srv := httptest.NewServer(buildRouter(d))
 	t.Cleanup(srv.Close)
 

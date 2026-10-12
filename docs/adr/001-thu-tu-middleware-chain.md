@@ -275,10 +275,20 @@ ngoài cùng):
   JwtAuthGuard chạy **hai lượt** — JwtAuth → RateLimit → CSRF → JwtAuth
   (→ Policies ở anonymize). Vết lệnh Redis có 2× `GET session` và 2×
   `GET blocklist`, và lượt hai có thể từ chối sau khi RateLimit đã `ZADD`
-  (phiên bị xoá giữa hai lượt). Lỗi CSRF luôn thắng lỗi quyền. Go: guard
-  cục bộ là `guard.Buoc` chạy sau CSRF trong `guard.Set.ProtectedCSRF`;
-  logout dùng `ProtectedCSRF(guard.JWTLai())` (lát 2a), 2c thêm
-  `guard.Perm(p)`. Test khoá: `TestProtectedCSRF_JWTLai_HaiLuotVerifier`,
-  `TestProtectedCSRF_BuocCucBoSauCSRF`, `TestProtectedCSRF_ThuTuJWTRateLimitCSRF`
+  (phiên bị xoá giữa hai lượt). Lỗi CSRF luôn thắng lỗi quyền
+  (`TestProtectedCSRF_PermSauJWTLai`: 403 CSRF không gửi `SISMEMBER`, 403
+  Policies chỉ đến sau `ZADD`). Go: guard cục bộ là `guard.Buoc` chạy sau
+  CSRF trong `guard.Set.ProtectedCSRF`; logout dùng
+  `ProtectedCSRF(guard.JWTLai())` (lát 2a); anonymize (lát 2c) dùng
+  `ProtectedCSRF(guard.JWTLai(), guard.Perm(authz.UserAnonymize))`, với
+  `guard.Perm(ps…)` là PoliciesGuard (AND theo thứ tự khai, dừng ở quyền
+  thiếu đầu tiên). Test khoá: `TestProtectedCSRF_JWTLai_HaiLuotVerifier`,
+  `TestProtectedCSRF_BuocCucBoSauCSRF`, `TestProtectedCSRF_ThuTuJWTRateLimitCSRF`,
+  `TestProtectedCSRF_PermSauJWTLai`, `TestPerm_ThieuQuyen403`,
+  `TestPerm_KhongUser403`, `TestPerm_RoleKhongHopLe500_KhongGoiChecker`,
+  `TestPerm_CheckerLoi500`, `TestPerm_NhieuQuyen_DungOQuyenThieuDau`,
+  `TestPerm_QuyenNil_Panic`, `TestThuTuToanCuc_KhopCommentPackage`
   (`internal/platform/guard`); `TestAuthLogout_RouterThat_PhienBiXoaGiuaHaiLuot`
-  (`cmd/api`).
+  (`cmd/api`); `TestHopDongRouteGuard_KhopNest` (`cmd/api`: thứ tự 5
+  APP_GUARD, JWT cục bộ và permission của mọi route Go so với bảng
+  route↔guard chụp từ `dist` Nest).

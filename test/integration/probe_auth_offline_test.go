@@ -31,7 +31,11 @@ package integration
 //     transaction (han-tx-node.jsonl) của internal/iam/auth/testdata, và oracle
 //     phải mang đúng hành vi đã đo ở addendum; --do-sau-mot ở biên T của
 //     internal/platform/jsquery/testdata/do-sau-node.jsonl (T−1 ⇒ 400 như Nest
-//     lạnh, 4000 ⇒ 500). Không tái tạo cả --do-sau (≈ 450 tiến trình).
+//     lạnh, 4000 ⇒ 500). Không tái tạo cả --do-sau (≈ 450 tiến trình);
+//   - lát 2c, Task 2(d) (spec SP2 §13.1 M2): --vet-policies TÁI TẠO oracle vết
+//     CoQuyen internal/iam/rbac/testdata/coquyen-nest.jsonl (năm ca; mọi trường
+//     so trùng, ttlSau ±3 s), và oracle phải mang đúng hành vi NB-049 (403 dựng
+//     lại perms mỗi lần, TTL 3600; ADMIN lạnh dựng 62; ADMIN ấm một SISMEMBER).
 
 import (
 	"bufio"
@@ -78,7 +82,8 @@ func TestProbeAuthOffline_KiemXanh(t *testing.T) {
 	}
 	// Mặc định đủ năm route; mỗi route ghi (refresh, logout, login, register)
 	// ≥ 3 golden KHỚP; validation-* (SP0, tới /auth/login) kiểm ở route login.
-	for _, r := range []string{"refresh", "logout", "login", "register"} {
+	// Lát 2c: thêm route anonymize (golden sống auth-anonymize-* của Task 8, ≥ 3).
+	for _, r := range []string{"refresh", "logout", "login", "register", "anonymize"} {
 		if n := strings.Count(out, "KHỚP  "+r+"  "); n < 3 {
 			t.Errorf("--kiem: route %s có %d golden KHỚP, cần ≥ 3:\n%s", r, n, out)
 		}
@@ -107,6 +112,7 @@ type kqChupAuthOff struct {
 	BuocTruoc     []string               `json:"buocTruoc"`
 	BcryptRounds  int                    `json:"bcryptRounds"`
 	DbSau         []authdiff.DongUser    `json:"dbSau"`
+	DbSauAnDanh   []authdiff.DongUserAD  `json:"dbSauAnDanh"`
 }
 
 func TestProbeAuthOffline_ChupTaiTaoGolden(t *testing.T) {
@@ -196,6 +202,10 @@ func chupLaiAuthOff(t *testing.T, env []string, rec golden.Record) {
 	}
 	for _, l := range authdiff.SoDongUser(rec.DbSau, kq.DbSau) {
 		lech = append(lech, "dbSau: "+l)
+	}
+	// Lát 2c: anonymize ghi dbSauAnDanh (DongUserAD theo nanNhan, có phone/avatar).
+	for _, l := range authdiff.SoDongUserAD(rec.DbSauAnDanh, kq.DbSauAnDanh) {
+		lech = append(lech, "dbSauAnDanh: "+l)
 	}
 	if len(lech) > 0 {
 		t.Errorf("probe không tái tạo golden %s (dist đổi? chụp lại bằng CHI_MUC=%s ./scripts/capture-golden.sh):\n  %s",
@@ -926,5 +936,177 @@ func TestProbeAuthOffline_DoSauMot_BienT(t *testing.T) {
 		if kq.Status != ca.status || kq.Msg != ca.msg {
 			t.Errorf("--do-sau-mot login mang %d (T = %d) = %d %q, muốn %d %q", ca.doSau, T, kq.Status, kq.Msg, ca.status, ca.msg)
 		}
+	}
+}
+
+// ── Lát 2c, Task 2(d): oracle --vet-policies ─────────────────────────────────
+
+const fileOracleCoQuyen = "../../internal/iam/rbac/testdata/coquyen-nest.jsonl"
+
+// muonVetPolicies: năm ca của hợp đồng 2c §2 Task 2(d), đúng thứ tự, với hành
+// vi đã đo ở addendum (Node offline d01, d03, d04, d05): status, msg, dãy tên
+// lệnh trên perms:<role>, số phần tử SADD (= SCARD sau).
+var muonVetPolicies = []struct {
+	ca, role, msg string
+	status        int
+	lenh          []string
+	phanTu        int
+}{
+	{"admin-lanh", "ADMIN", "User 5b2c0000-0000-7000-8000-00000000dead not found", 404,
+		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 62},
+	{"admin-am", "ADMIN", "User 5b2c0000-0000-7000-8000-00000000dead not found", 404, []string{"SISMEMBER"}, 62},
+	{"user-lanh", "USER", "Permission denied: USER lacks 'user:anonymize'", 403,
+		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 22},
+	{"user-am", "USER", "Permission denied: USER lacks 'user:anonymize'", 403,
+		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 22},
+	{"seller-am", "SELLER", "Permission denied: SELLER lacks 'user:anonymize'", 403,
+		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 34},
+}
+
+// kiemVetPoliciesNhuAddendum: oracle mang đúng hành vi đã đo — tên ca, role,
+// status, msg; mỗi lệnh trên đúng key perms:<role>; SISMEMBER hỏi
+// user:anonymize; SADD đủ phanTu phần tử, không trùng; EXPIRE 3600; TTL sau
+// 3597–3600.
+func kiemVetPoliciesNhuAddendum(ds []map[string]any) []string {
+	if len(ds) != len(muonVetPolicies) {
+		return []string{fmt.Sprintf("%d ca, muốn %d", len(ds), len(muonVetPolicies))}
+	}
+	var lech []string
+	for i, m := range muonVetPolicies {
+		d := ds[i]
+		key := "perms:" + m.role
+		var ten []string
+		vet, _ := d["vet"].([]any)
+		for _, v := range vet {
+			l, _ := v.([]any)
+			if len(l) < 2 || l[1] != key {
+				lech = append(lech, fmt.Sprintf("%s: lệnh không trên %s: %s", m.ca, key, jsonGon(v)))
+				continue
+			}
+			ten = append(ten, fmt.Sprint(l[0]))
+			switch l[0] {
+			case "SISMEMBER":
+				if len(l) != 3 || l[2] != "user:anonymize" {
+					lech = append(lech, fmt.Sprintf("%s: %s", m.ca, jsonGon(l)))
+				}
+			case "SADD":
+				thanh := map[any]bool{}
+				for _, x := range l[2:] {
+					thanh[x] = true
+				}
+				if len(l)-2 != m.phanTu || len(thanh) != m.phanTu {
+					lech = append(lech, fmt.Sprintf("%s: SADD %d phần tử (%d khác nhau), muốn %d", m.ca, len(l)-2, len(thanh), m.phanTu))
+				}
+			case "EXPIRE":
+				if len(l) != 3 || l[2] != "3600" {
+					lech = append(lech, fmt.Sprintf("%s: %s", m.ca, jsonGon(l)))
+				}
+			}
+		}
+		co := map[string]any{"ca": d["ca"], "role": d["role"], "perm": d["perm"], "status": d["status"], "msg": d["msg"],
+			"lenh": ten, "phanTu": d["phanTu"]}
+		muon := map[string]any{"ca": m.ca, "role": m.role, "perm": "user:anonymize", "status": m.status, "msg": m.msg,
+			"lenh": m.lenh, "phanTu": m.phanTu}
+		if jsonGon(co) != jsonGon(muon) {
+			lech = append(lech, fmt.Sprintf("ca %d:\n    có   %s\n    muốn %s", i+1, jsonGon(co), jsonGon(muon)))
+		}
+		if ttl, _ := d["ttlSau"].(float64); ttl < 3597 || ttl > 3600 {
+			lech = append(lech, fmt.Sprintf("%s: ttlSau %v, muốn 3597–3600", m.ca, d["ttlSau"]))
+		}
+	}
+	return lech
+}
+
+// TestProbeAuthOffline_VetPoliciesTaiTaoOracle: --vet-policies chạy lại trên
+// database test do Go dựng và Redis DB 15 (khoá giữ bằng testredis.DB15) phải
+// ra đúng từng dòng oracle đã commit — mọi trường so trùng, riêng ttlSau ±3 s
+// (TTL đếm theo đồng hồ thật) — và oracle phải mang đúng hành vi NB-049. Lệch
+// ⇒ dist Nest hay probe đổi: sinh lại oracle bằng lệnh của plan 2c Task 2(d)
+// rồi chạy TestCoQuyen_* (internal/iam/rbac, Task 3).
+func TestProbeAuthOffline_VetPoliciesTaiTaoOracle(t *testing.T) {
+	canNestDistAuth(t)
+	oracle := docOracle(t, fileOracleCoQuyen)
+	if lech := kiemVetPoliciesNhuAddendum(oracle); len(lech) > 0 {
+		t.Fatalf("oracle %s không mang hành vi đã đo ở addendum:\n  %s", fileOracleCoQuyen, strings.Join(lech, "\n  "))
+	}
+	out, loi, code := chayNode(t, envProbeAuthOff(t, "development"), probeAuthOff, "--vet-policies")
+	if code != 0 {
+		t.Fatalf("--vet-policies exit %d: %s", code, loi)
+	}
+	moi := dongOracle(t, "stdout --vet-policies", out)
+	if len(moi) != len(oracle) {
+		t.Fatalf("--vet-policies in %d ca, oracle có %d", len(moi), len(oracle))
+	}
+	for i := range oracle {
+		lech := soTruong(moi[i], oracle[i], "ttlSau")
+		a, _ := moi[i]["ttlSau"].(float64)
+		b, _ := oracle[i]["ttlSau"].(float64)
+		if a-b > 3 || b-a > 3 {
+			lech = append(lech, fmt.Sprintf("ttlSau %v, oracle %v (dung sai ±3 s)", moi[i]["ttlSau"], oracle[i]["ttlSau"]))
+		}
+		if len(lech) > 0 {
+			t.Errorf("--vet-policies ca %v không tái tạo oracle:\n  %s", oracle[i]["ca"], strings.Join(lech, "\n  "))
+		}
+	}
+}
+
+// --chup của mục anonymize (lát 2c, đợt sửa cuối F2) trên app offline +
+// database test + Redis DB 15, mục dựng từ golden auth-off-anonymize-ok (thân
+// "{}", không phải ca treo):
+//   - T9-I1: số dòng audit user.anonymized Nest ghi phải bằng soAuditAnDanh của
+//     mục — khai sai ⇒ exit 1, không in kết quả;
+//   - T9-m4: token.roleJSON số không ở dạng chuẩn JS ("5.0") hay null JSON ⇒
+//     exit khác 0 trước khi gửi;
+//   - B2-M1: mục đúng ⇒ dbSauAnDanh mang password dạng "anonymized".
+func TestProbeAuthOffline_ChupKiemAnonymize(t *testing.T) {
+	canNestDistAuth(t)
+	rec, err := golden.LoadAuthOffline("auth-off-anonymize-ok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mucGoc := func(t *testing.T) map[string]any {
+		t.Helper()
+		raw, _ := json.Marshal(rec.Request)
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	env := envProbeAuthOff(t, "development")
+	t.Run("mục đúng: dbSauAnDanh password anonymized", func(t *testing.T) {
+		kq, loi, code := chupMucAuthOff(t, env, mucGoc(t))
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, loi)
+		}
+		if len(kq.DbSauAnDanh) != 1 || kq.DbSauAnDanh[0].MatKhau != (authdiff.MatKhauChuan{PhienBan: "anonymized"}) {
+			t.Errorf("dbSauAnDanh = %+v, muốn một dòng password PhienBan anonymized", kq.DbSauAnDanh)
+		}
+	})
+	for _, c := range []struct {
+		ten, loi string
+		sua      func(m map[string]any)
+	}{
+		{"soAuditAnDanh 0 mà Nest ghi 1 dòng", "soAuditAnDanh", func(m map[string]any) { m["soAuditAnDanh"] = 0 }},
+		{"soAuditAnDanh 2", "soAuditAnDanh", func(m map[string]any) { m["soAuditAnDanh"] = 2 }},
+		{"roleJSON 5.0 (không chuẩn JS)", "roleJSON", func(m map[string]any) {
+			tk := m["token"].(map[string]any)
+			tk["role"], tk["roleJSON"] = "", "5.0"
+			delete(tk, "sha256") // token dựng lại khác token của golden
+		}},
+		{"roleJSON null JSON", "roleJSON", func(m map[string]any) {
+			tk := m["token"].(map[string]any)
+			tk["role"], tk["roleJSON"] = "", nil
+			delete(tk, "sha256") // token dựng lại khác token của golden
+		}},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			m := mucGoc(t)
+			c.sua(m)
+			_, loi, code := chupMucAuthOff(t, env, m)
+			if code == 0 || !strings.Contains(loi, c.loi) {
+				t.Errorf("exit %d, muốn khác 0 với lỗi chứa %q:\n%s", code, c.loi, loi)
+			}
+		})
 	}
 }

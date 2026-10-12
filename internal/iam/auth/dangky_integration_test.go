@@ -434,6 +434,11 @@ func (k *khoDK) userTheoEmail(ctx context.Context, email string) (nguoiDungMK, b
 	return k.goc.userTheoEmail(ctx, email)
 }
 
+// batDauAnDanh (lát 2c): register không dùng; chuyển thẳng cho store thật.
+func (k *khoDK) batDauAnDanh(ctx context.Context) (txAnDanh, error) {
+	return k.goc.batDauAnDanh(ctx)
+}
+
 func (k *khoDK) batDauDangKy(ctx context.Context, h hanTx) (txDangKy, error) {
 	l := luongDK(ctx)
 	k.lich.truoc(l + ":batDau")
