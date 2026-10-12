@@ -562,6 +562,8 @@ type TrangThai struct {
 	User        []DongUser
 	UserAD      []DongUserAD
 	AuditAnDanh []DongAudit
+	// SoDongAudit: count(*) toàn platform.audit_logs của bên sau bước (B2-M2).
+	SoDongAudit int
 }
 
 // Ben là một bên của cặp. N: app Nest offline qua HTTP (BenNest); G: router
@@ -896,6 +898,10 @@ func soBuoc(n, g ketQuaBuoc) []string {
 	}
 	lech = append(lech, SoDump(n.tt.Redis, g.tt.Redis, 3*time.Second)...)
 	lech = append(lech, SoAudit(n.tt.Audit, g.tt.Audit)...)
+	if n.tt.SoDongAudit != g.tt.SoDongAudit {
+		lech = append(lech, fmt.Sprintf("platform.audit_logs toàn bảng: Nest %d dòng, Go %d dòng", n.tt.SoDongAudit,
+			g.tt.SoDongAudit))
+	}
 	lech = append(lech, SoDongUser(n.tt.User, g.tt.User)...)
 	for _, l := range SoDongUserAD(n.tt.UserAD, g.tt.UserAD) {
 		lech = append(lech, "nạn nhân "+l)

@@ -255,8 +255,10 @@ func flushDB15(ctx context.Context, rdb *goredis.Client) error {
 	return cn.FlushDB(ctx).Err()
 }
 
-// trangThai: dump Redis DB 15 và dòng audit của correlation id (bên gọi đã
-// chờ bộ ghi audit của mình).
+// trangThai: dump Redis DB 15, dòng audit của correlation id và số dòng toàn
+// platform.audit_logs (B2-M2 của review lát 2c: dòng thừa ngoài bộ lọc
+// correlation_id hay (action, entity_id) cũng phải lộ) — bên gọi đã chờ bộ ghi
+// audit của mình; Xoa của cả hai bên xoá sạch bảng audit đầu mỗi cặp.
 func trangThai(ctx context.Context, rdb *goredis.Client, pool *pgxpool.Pool, corr string) (TrangThai, error) {
 	dump, err := DumpRedis(ctx, rdb)
 	if err != nil {
@@ -266,7 +268,11 @@ func trangThai(ctx context.Context, rdb *goredis.Client, pool *pgxpool.Pool, cor
 	if err != nil {
 		return TrangThai{}, err
 	}
-	return TrangThai{Redis: dump, Audit: ad}, nil
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM platform.audit_logs").Scan(&n); err != nil {
+		return TrangThai{}, err
+	}
+	return TrangThai{Redis: dump, Audit: ad, SoDongAudit: n}, nil
 }
 
 // ── BenNest ─────────────────────────────────────────────────────────────────

@@ -463,7 +463,7 @@ func (b *benGia) Gui(_ context.Context, y YeuCau) (PhanHoi, error) {
 	}
 	ph := PhanHoi{Status: 401, Header: http.Header{"Content-Type": {"application/json"}}, Than: []byte(`{"msg":"x"}`)}
 	b.tt = TrangThai{Redis: []KhoaRedis{{Key: "k", Kieu: "string", GiaTri: "v", TTLMs: -1}},
-		Audit: []DongAudit{{Action: "a", CreatedAt: time.UnixMilli(b.ms)}}}
+		Audit: []DongAudit{{Action: "a", CreatedAt: time.UnixMilli(b.ms)}}, SoDongAudit: 1}
 	b.vet = append(b.vet, []string{"GET", "session:s"})
 	switch {
 	case (y.Path == pathLogin || y.Path == pathRegister) && len(b.uuid) == 1 && len(b.hex32) == 1:
@@ -576,6 +576,10 @@ func TestChayCap_KhopVaLech(t *testing.T) {
 			`bước 0 login: key "k": giá trị Nest "v", Go "khac"`},
 		{"audit", func(_ YeuCau, _ *PhanHoi, tt *TrangThai, _ *[][]string) { tt.Audit[0].Action = "b" },
 			`bước 0 login: audit[0] action: Nest "a", Go "b"`},
+		// B2-M2 của review lát 2c: số dòng TOÀN platform.audit_logs — dòng thừa
+		// ngoài bộ lọc correlation_id hay (action, entity_id) cũng là lệch.
+		{"audit-toan-bang", func(_ YeuCau, _ *PhanHoi, tt *TrangThai, _ *[][]string) { tt.SoDongAudit = 2 },
+			"bước 0 login: platform.audit_logs toàn bảng: Nest 1 dòng, Go 2 dòng"},
 	} {
 		t.Run(ca.ten, func(t *testing.T) {
 			kq, err := ChayCap(ctx, kichBanThu(), 0, &benGia{}, &benGia{sua: ca.sua})
