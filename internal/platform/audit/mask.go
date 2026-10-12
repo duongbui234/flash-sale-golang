@@ -57,8 +57,8 @@ var (
 //     chứ không tạo key riêng, nên JSON.stringify không in nó; mảng ⇒ đệ quy
 //     từng phần tử; giá trị khác giữ nguyên;
 //   - ghi lại như JSON.stringify: chuỗi qua httpx.ChuoiJSONNode (surrogate lẻ,
-//     kể cả nửa cặp do maskValue cắt, thành escape 4 chữ hex thường), số theo
-//     Number::toString, ±Infinity ⇒ null, không khoảng trắng.
+//     kể cả nửa cặp do maskValue cắt, thành escape 4 chữ hex thường), số qua
+//     httpx.SoJSNode (Number::toString), ±Infinity ⇒ null, không khoảng trắng.
 //
 // Văn bản đã ở dạng JSON.stringify mà không có key PII hay "__proto__" (mọi
 // new_value của 2a và của user.login.*) đi ra trùng từng byte. Lỗi khi gt
@@ -129,7 +129,7 @@ func ghiMask(b *bytes.Buffer, v jsbody.Value, sau int) error {
 		if f := v.So(); math.IsInf(f, 0) {
 			b.WriteString("null") // JSON.stringify(Infinity)
 		} else {
-			b.WriteString(soJS(f))
+			b.WriteString(httpx.SoJSNode(f))
 		}
 	case jsbody.KieuBool:
 		b.WriteString(strconv.FormatBool(v.Bool()))
@@ -162,7 +162,7 @@ func maskValue(key string, v jsbody.Value) string {
 	case jsbody.KieuChuoi:
 		s = v.ChuoiWTF8()
 	case jsbody.KieuSo:
-		s = soJS(v.So())
+		s = httpx.SoJSNode(v.So())
 	case jsbody.KieuBool:
 		s = strconv.FormatBool(v.Bool())
 	default:
@@ -216,26 +216,4 @@ func chuoiWTF8(u []uint16) string {
 		}
 	}
 	return string(b)
-}
-
-// soJS in f như String(number) của JS (Number::toString, ECMA-262
-// §6.1.6.1.20): dạng thập phân ngắn nhất đọc lại ra cùng double; dạng mũ khi
-// |f| < 1e-6 hay |f| ≥ 1e21 ("1e+21", "1e-7"); -0 ⇒ "0"; ±Infinity như JS.
-func soJS(f float64) string {
-	switch {
-	case math.IsNaN(f):
-		return "NaN"
-	case math.IsInf(f, 1):
-		return "Infinity"
-	case math.IsInf(f, -1):
-		return "-Infinity"
-	case f == 0:
-		return "0"
-	}
-	if a := math.Abs(f); a >= 1e-6 && a < 1e21 {
-		return strconv.FormatFloat(f, 'f', -1, 64)
-	}
-	// Go in mũ ít nhất 2 chữ số ("1e-07"), JS thì không ("1e-7").
-	mu, soMu, _ := strings.Cut(strconv.FormatFloat(f, 'e', -1, 64), "e")
-	return mu + "e" + soMu[:1] + strings.TrimLeft(soMu[1:], "0")
 }
