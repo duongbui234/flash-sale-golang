@@ -50,7 +50,8 @@ type Deps struct {
 	// Logger: nil ⇒ slog.Default().
 	Logger *slog.Logger
 	// DummyBcrypt: hash bcrypt hợp lệ cost 12 mà login so mật khẩu khi email
-	// không có user (spec SP2 §12.1 M7, NB-040). run() sinh một lần lúc boot
+	// không có user (spec SP2 §12.1 M7, NB-040) và so thêm khi hash của user
+	// không phải bcrypt chuẩn (ID-037). run() sinh một lần lúc boot
 	// bằng SinhDummy (khoảng 180 ms); test dùng bản cost 4. Rỗng ⇒ New panic.
 	DummyBcrypt string
 	// HanTx: hạn của transaction register (maxWait, timeout; spec SP2 §12.3).
