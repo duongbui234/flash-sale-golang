@@ -20,7 +20,10 @@ type store interface {
 	ListCategoriesByIDs(ctx context.Context, ids []uuid.UUID) ([]catalogdb.CatalogCategory, error)
 }
 
-type service struct{ q store }
+type service struct {
+	q   store
+	ghi *cauHinhGhi // đường ghi (SP3 lát 3a); nil ở test chỉ đọc
+}
 
 func newService(q store) *service { return &service{q: q} }
 

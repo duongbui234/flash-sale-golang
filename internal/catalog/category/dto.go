@@ -2,9 +2,12 @@
 package category
 
 import (
+	"math"
+
 	"github.com/google/uuid"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
@@ -135,3 +138,67 @@ var schemaSua = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
 // schemaChuyen là MoveCategoryDto (move-category.dto.ts): newParentId
 // @IsOptional @IsString — vắng hay null đều qua (thành root, spec SP3 §5).
 var schemaChuyen = jsquery.SchemaThan{Fields: []jsquery.FieldThan{truongChuoi("newParentId")}}
+
+// ── Thân đã qua schema ⇒ input của service ───────────────────────────────────
+
+func truongChuoiTu(v jsbody.Value) Truong[string] {
+	switch v.Kieu() {
+	case jsbody.KieuUndefined:
+		return Truong[string]{}
+	case jsbody.KieuNull:
+		return Truong[string]{Co: true, Null: true}
+	}
+	// Surrogate lẻ ⇒ U+FFFD như Buffer.from(s, 'utf8') của driver pg.
+	return Truong[string]{Co: true, V: v.ChuoiUTF8()}
+}
+
+// truongSoTu: số đã qua IsInt. Ngoài int64 (|x| ≥ 2^63, IsInt vẫn cho qua,
+// ví dụ 1e21) ⇒ kẹp về biên: PG báo tràn int4 (22003) ⇒ 500, cùng kết cục với
+// lỗi kiểm Int của Prisma.
+func truongSoTu(v jsbody.Value) Truong[int64] {
+	switch v.Kieu() {
+	case jsbody.KieuUndefined:
+		return Truong[int64]{}
+	case jsbody.KieuNull:
+		return Truong[int64]{Co: true, Null: true}
+	}
+	x := v.So()
+	switch {
+	case x >= math.MaxInt64:
+		return Truong[int64]{Co: true, V: math.MaxInt64}
+	case x <= math.MinInt64:
+		return Truong[int64]{Co: true, V: math.MinInt64}
+	}
+	return Truong[int64]{Co: true, V: int64(x)}
+}
+
+func truongBoolTu(v jsbody.Value) Truong[bool] {
+	switch v.Kieu() {
+	case jsbody.KieuUndefined:
+		return Truong[bool]{}
+	case jsbody.KieuNull:
+		return Truong[bool]{Co: true, Null: true}
+	}
+	return Truong[bool]{Co: true, V: v.Bool()}
+}
+
+// taoTuThan: thân đã qua schemaTao ⇒ TaoCategory (name, slug bắt buộc là chuỗi).
+func taoTuThan(t jsquery.Than) TaoCategory {
+	return TaoCategory{
+		Name: t.Lay("name").ChuoiUTF8(), Slug: t.Lay("slug").ChuoiUTF8(),
+		ParentID: truongChuoiTu(t.Lay("parentId")), IconURL: truongChuoiTu(t.Lay("iconUrl")),
+		Position: truongSoTu(t.Lay("position")), IsActive: truongBoolTu(t.Lay("isActive")),
+	}
+}
+
+// suaTuThan: thân đã qua schemaSua ⇒ SuaCategory.
+func suaTuThan(t jsquery.Than) SuaCategory {
+	return SuaCategory{
+		Name: truongChuoiTu(t.Lay("name")), Slug: truongChuoiTu(t.Lay("slug")),
+		IconURL: truongChuoiTu(t.Lay("iconUrl")), Position: truongSoTu(t.Lay("position")),
+		IsActive: truongBoolTu(t.Lay("isActive")),
+	}
+}
+
+// chuyenTuThan: thân đã qua schemaChuyen ⇒ newParentId.
+func chuyenTuThan(t jsquery.Than) Truong[string] { return truongChuoiTu(t.Lay("newParentId")) }
