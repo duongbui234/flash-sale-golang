@@ -37,9 +37,16 @@
 //   --module <tên> --chup <file>   file {"muc": …}: xoá, chạy mục, in MỘT dòng
 //                                  {"status","headers":[[tên,giá trị]…] (bỏ
 //                                  VOLATILE),"body" (văn bản thô),"dbSau"}.
+//   --module <tên> --ghi-golden <file.jsonl>
+//                                  mỗi dòng {"id","muc"}: chụp và ghi
+//                                  $GOLDEN_DIR/offline/<id>.json = {"id",
+//                                  "nguon":"probe:p-offline","muc","status",
+//                                  "headers","body","dbSau"}. Kiểm --kiem-golden
+//                                  của lượt trước khi ghi KHÔNG chạy: ghi xong
+//                                  thì chạy --kiem-golden (độ tất định).
 //   --module <tên> --kiem-golden   replay mọi golden <module>-off-* của
-//                                  $GOLDEN_DIR/responses (mặc định
-//                                  test/golden/responses): status, headers,
+//                                  $GOLDEN_DIR/offline (mặc định
+//                                  test/golden/offline): status, headers,
 //                                  body, dbSau phải trùng; lệch ⇒ exit 1.
 //   --module <tên> --dua <file>    {"ten","lan","song":[muc…]}: mỗi lượt xoá
 //                                  rồi gửi song song, in {"lan","status":[…],
@@ -99,9 +106,9 @@ const sai = (msg) => {
   process.exit(2);
 };
 const TEN_MODULE = lay('--module');
-const CHE_DO = ['--chup', '--kiem-golden', '--dua', '--phuc-vu'].filter((x) => ts.includes(x));
+const CHE_DO = ['--chup', '--ghi-golden', '--kiem-golden', '--dua', '--phuc-vu'].filter((x) => ts.includes(x));
 if (!TEN_MODULE) sai('thiếu --module');
-if (CHE_DO.length !== 1) sai('cần đúng một chế độ: --chup | --kiem-golden | --dua | --phuc-vu');
+if (CHE_DO.length !== 1) sai('cần đúng một chế độ: --chup | --ghi-golden | --kiem-golden | --dua | --phuc-vu');
 if (process.env.REDIS_DB === '15') sai('REDIS_DB = 15 trùng DB thử');
 
 // Khoá DB 15 (cùng đường với test/testredis.DuongDanKhoa).
@@ -425,7 +432,7 @@ async function chupMot(port, muc) {
 // Chế độ
 
 async function cheDoKiemGolden(port) {
-  const dir = path.join(GOLDEN_DIR, 'responses');
+  const dir = path.join(GOLDEN_DIR, 'offline');
   const files = fs.readdirSync(dir).filter((f) => f.startsWith(`${TEN_MODULE}-off-`) && f.endsWith('.json')).sort();
   if (files.length === 0) throw new Error(`không có golden ${TEN_MODULE}-off-* trong ${dir}`);
   const lech = [];
@@ -440,6 +447,19 @@ async function cheDoKiemGolden(port) {
     return 1;
   }
   console.log(`KHỚP: app offline cho đúng ${files.length} golden ${TEN_MODULE}-off-*`);
+  return 0;
+}
+
+async function cheDoGhiGolden(port, file) {
+  const dir = path.join(GOLDEN_DIR, 'offline');
+  const dong = fs.readFileSync(file, 'utf8').split('\n').filter((x) => x.trim() !== '');
+  for (const d of dong) {
+    const { id, muc } = JSON.parse(d);
+    if (!new RegExp(`^${TEN_MODULE}-off-[a-z0-9-]+$`).test(id)) throw new Error(`id golden lạ: ${id}`);
+    const kq = await chupMot(port, muc);
+    fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify({ id, nguon: 'probe:p-offline', muc, ...kq }, null, 2) + '\n');
+  }
+  console.error(`${TEN}: ghi ${dong.length} golden vào ${dir}`);
   return 0;
 }
 
@@ -503,6 +523,8 @@ async function main() {
       const { muc } = JSON.parse(fs.readFileSync(lay('--chup'), 'utf8'));
       console.log(JSON.stringify(await chupMot(port, muc)));
       ma = 0;
+    } else if (ts.includes('--ghi-golden')) {
+      ma = await cheDoGhiGolden(port, lay('--ghi-golden'));
     } else if (ts.includes('--kiem-golden')) {
       ma = await cheDoKiemGolden(port);
     } else if (ts.includes('--dua')) {
