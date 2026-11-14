@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
@@ -90,9 +92,10 @@ func khoaTheoThuTu(t *testing.T, raw json.RawMessage) []string {
 }
 
 type moiTruongCat struct {
-	h   http.Handler
-	db  *testdb.DB
-	luc time.Time
+	h    http.Handler
+	db   *testdb.DB
+	pool *pgxpool.Pool
+	luc  time.Time
 }
 
 func moCategory(t *testing.T) *moiTruongCat {
@@ -108,7 +111,7 @@ func moCategory(t *testing.T) *moiTruongCat {
 	}
 	t.Cleanup(pool.Close)
 	rdb := testredis.DB15(t)
-	m := &moiTruongCat{db: db, luc: time.Date(2026, 11, 14, 3, 4, 5, 678_000_000, time.UTC)}
+	m := &moiTruongCat{db: db, pool: pool, luc: time.Date(2026, 11, 14, 3, 4, 5, 678_000_000, time.UTC)}
 	d := testDeps()
 	cfg := *d.Cfg
 	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
