@@ -84,3 +84,18 @@ Quy tắc:
 | NB-066 | category delete (3a) | Trả `data: { id }` với `id` THÔ từ path: id viết hoa trả viết hoa (update, move trả id chuẩn từ DB) | port nguyên | client so id có thể lệch | KS3 M1 §1.4 `d-id-hoa` | `TestDelete_IDVietHoa_TraIDTho` (`catalog/category`); golden `category-off-d-id-hoa` | trả id từ DB | mở |
 | NB-067 | category move (3a) | Thân rỗng `{}` (hay `newParentId: null`) ⇒ chuyển category thành root, không báo lỗi | port nguyên | gửi thiếu field là đổi cây | KS3 M1 §1.4 `m-than-rong`, `m-ve-root` | `TestMove_ThanRong_ThanhRoot` (`catalog/category`); golden `category-off-m-than-rong` | bắt buộc key `newParentId` | mở |
 | NB-068 | category move (3a) | Move không đổi cấu trúc (sang đúng cha hiện tại) vẫn ghi `updated_at` cho node (đồng hồ client) và cả cây con (`NOW()` của PG) | port nguyên (giữ hai nguồn giờ) | `updated_at` nhảy không có thay đổi thật | KS3 M1 §1.4 `m-cha-hien-tai`; KS3 M2 §2.2 | `TestMove_ChaHienTai_GhiUpdatedAtCayCon` (`catalog/category`); golden `category-off-m-cha-hien-tai` | bỏ qua khi cha không đổi | mở |
+
+### Feature flags — SP3 lát 3b
+
+Các hành vi sau port nguyên theo QĐ3b-3; golden `feature-flags-off-*` được so qua router thật và mỗi mục là biến thể `KichBan3b` (≥5 cặp). Nguồn: KS3b §2.7.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-069 | Create trùng tên ⇒ 500, kể cả khi đua | `TestCreate_TrungTen_500`, `TestCreate_DuaTrungTen`; `feature-flags-off-c-trung` |
+| NB-070 | NUL trong chuỗi ⇒ 500; GET tên chứa NUL ⇒ 200 null | `TestStore_Insert_NUL_22021`, `TestGet_LoiPG_TraNull`; `feature-flags-off-c-desc-nul`, `feature-flags-off-r-nul`, `feature-flags-off-n-d-nul` |
+| NB-071 | PATCH optional null vào cột không null ⇒ 500 kể cả tên vắng | `TestUpdate_NullTruongKhongNull_500KeCaVang`; `feature-flags-off-n-u-enabled`, `feature-flags-off-n-u-enabled-vang` và các `n-u-*` |
+| NB-072 | expectedVersion vượt int32 ⇒ 500 | `TestStore_Update_VersionTranInt32_22003`; `feature-flags-off-u-version-lon` |
+| NB-073 | GET tên vắng ⇒ 200 data null | `TestGet_Vang_Nil`; `feature-flags-off-r-vang` |
+| NB-074 | Nest boot ghi lại updated_at của 5 DEFAULT | Go không seed, theo spec §9.4; seed thử cố định thời gian, `TestGoldenOffline_FeatureFlag` và `TestReplaydiff_3b` khoá không ghi thêm khi boot. Golden `feature-flags-off-l-ok` |
+| NB-075 | Create publish action updated; delete publish version before+1 | `TestCreate_ToiThieu_GhiAuditVaPublish`, `TestDelete_Ok_PayloadVersionBeforeCong1`; `feature-flags-off-c-toi-thieu`, `feature-flags-off-d-ok` |
+| NB-076 | Không kiểm enum role, UUID user; giữ phần tử trùng | `TestSchemaTao_KhopCorpusNode`; `feature-flags-off-n-c-roles-la`, `feature-flags-off-c-users-trung` |
