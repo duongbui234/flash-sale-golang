@@ -5,6 +5,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
 // Node là một category trong cây của GET /api/v1/categories/tree (spec SP1
@@ -60,3 +61,77 @@ type Descendant struct {
 	*Category
 	Depth int32 `json:"depth"`
 }
+
+// ── DTO thân của bốn route ghi (SP3 lát 3a, spec SP3 §5) ──────────────────────
+//
+// Thứ tự field = thứ tự khai báo của lớp DTO; thứ tự check = thứ tự BÁO LỖI
+// (decorator viết dưới đứng trước). Corpus
+// ../../platform/jsquery/testdata/category-dto.jsonl (scripts/probe/
+// p-category-dto.mjs, DTO THẬT của dist) khoá từng byte msg
+// (TestSchema{Tao,Sua,Chuyen}_KhopCorpusNode).
+
+const msgSlugSai = "Slug chỉ gồm a-z, 0-9, dấu -"
+
+// slugHopLe thay regex /^[a-z0-9]+(?:-[a-z0-9]+)*$/ (không cờ u) trên đơn vị
+// UTF-16: không rỗng, chỉ a-z 0-9 và '-', không '-' ở đầu, cuối hay liền nhau.
+func slugHopLe(u []uint16) bool {
+	if len(u) == 0 || u[0] == '-' || u[len(u)-1] == '-' {
+		return false
+	}
+	for i, c := range u {
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == '-':
+			if u[i-1] == '-' {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func truongChuoiDai(ten string, optional bool, them ...jsquery.CheckThan) jsquery.FieldThan {
+	checks := append(them,
+		jsquery.MaxLengthThan(255, ten+" must be shorter than or equal to 255 characters"),
+		jsquery.MinLengthThan(1, ten+" must be longer than or equal to 1 characters"),
+		jsquery.IsStringThan(ten+" must be a string"))
+	return jsquery.FieldThan{Name: ten, Optional: optional, Checks: checks}
+}
+
+func truongChuoi(ten string) jsquery.FieldThan {
+	return jsquery.FieldThan{Name: ten, Optional: true, Checks: []jsquery.CheckThan{jsquery.IsStringThan(ten + " must be a string")}}
+}
+
+var (
+	truongPosition = jsquery.FieldThan{Name: "position", Optional: true, Checks: []jsquery.CheckThan{
+		jsquery.IsIntThan("position must be an integer number")}}
+	truongIsActive = jsquery.FieldThan{Name: "isActive", Optional: true, Checks: []jsquery.CheckThan{
+		jsquery.IsBooleanThan("isActive must be a boolean value")}}
+)
+
+// schemaTao là CreateCategoryDto (create-category.dto.ts): name, slug bắt
+// buộc; parentId, iconUrl, position, isActive @IsOptional.
+var schemaTao = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
+	truongChuoiDai("name", false),
+	truongChuoiDai("slug", false, jsquery.MatchesThan(slugHopLe, msgSlugSai)),
+	truongChuoi("parentId"),
+	truongChuoi("iconUrl"),
+	truongPosition,
+	truongIsActive,
+}}
+
+// schemaSua là UpdateCategoryDto (update-category.dto.ts): như create bỏ
+// parentId, mọi field @IsOptional.
+var schemaSua = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
+	truongChuoiDai("name", true),
+	truongChuoiDai("slug", true, jsquery.MatchesThan(slugHopLe, msgSlugSai)),
+	truongChuoi("iconUrl"),
+	truongPosition,
+	truongIsActive,
+}}
+
+// schemaChuyen là MoveCategoryDto (move-category.dto.ts): newParentId
+// @IsOptional @IsString — vắng hay null đều qua (thành root, spec SP3 §5).
+var schemaChuyen = jsquery.SchemaThan{Fields: []jsquery.FieldThan{truongChuoi("newParentId")}}
