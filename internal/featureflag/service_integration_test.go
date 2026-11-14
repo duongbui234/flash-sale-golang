@@ -349,3 +349,15 @@ func TestCreate_DuaTrungTen(t *testing.T) {
 		}
 	}
 }
+
+func TestGet_KhongChamRedis(t *testing.T) {
+	m := moiService(t)
+	vet := testredis.GhiVet(m.rdb)
+	f, err := m.s.Get(context.Background(), "ks_a")
+	if err != nil || f == nil || f.Name != "ks_a" {
+		t.Fatalf("Get: %+v %v", f, err)
+	}
+	if got := vet.Lay(); len(got) != 0 {
+		t.Fatalf("ID-039: GET phát lệnh Redis %v", got)
+	}
+}
