@@ -478,3 +478,43 @@ func TestChuoiUTF8Node_KhopPagination(t *testing.T) {
 		}
 	}
 }
+
+// DocAccessBestEffort (spec SP3 §9.5): jwtService.verify của bootstrap rồi
+// tokenType === "access"; mọi lỗi ⇒ (_, false) — ẩn danh.
+func TestDocAccessBestEffort(t *testing.T) {
+	const sec = "ci-secret"
+	now := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+	ok := KyAccess(sec, "5b2c0000-0000-7000-8000-000000000a01", "ADMIN", "sid-1", now)
+	d, co := DocAccessBestEffort(sec, ok, now)
+	if !co || d.UserID != "5b2c0000-0000-7000-8000-000000000a01" || !d.UserIDTruthy || !d.UserIDLaChuoi ||
+		d.Role != "ADMIN" || !d.RoleTruthy || !d.RoleLaChuoi {
+		t.Fatalf("hợp lệ: %+v %v", d, co)
+	}
+	if _, co := DocAccessBestEffort(sec, ok, now.Add(16*time.Minute)); co {
+		t.Error("hết hạn phải ẩn danh")
+	}
+	if _, co := DocAccessBestEffort("sai", ok, now); co {
+		t.Error("sai secret phải ẩn danh")
+	}
+	if _, co := DocAccessBestEffort(sec, KyRefresh(sec, "u", "s", now), now); co {
+		t.Error("refresh token phải ẩn danh")
+	}
+	if _, co := DocAccessBestEffort(sec, kyHS256(sec, []byte(`{"sub":"u","role":"USER","exp":9999999999}`)), now); co {
+		t.Error("thiếu tokenType phải ẩn danh")
+	}
+	d, co = DocAccessBestEffort(sec, kyHS256(sec, []byte(`{"sub":5,"role":"USER","tokenType":"access"}`)), now)
+	if !co || d.UserID != "5" || d.UserIDLaChuoi || !d.UserIDTruthy {
+		t.Errorf("sub số: %+v %v", d, co)
+	}
+	d, co = DocAccessBestEffort(sec, kyHS256(sec, []byte(`{"sub":"","tokenType":"access"}`)), now)
+	if !co || d.UserIDTruthy || d.RoleTruthy {
+		t.Errorf("sub rỗng, role vắng: %+v %v", d, co)
+	}
+	d, co = DocAccessBestEffort(sec, kyHS256(sec, []byte(`{"sub":{"a":1},"role":0,"tokenType":"access"}`)), now)
+	if !co || d.UserID != "[object Object]" || !d.UserIDTruthy || d.RoleTruthy || d.Role != "0" {
+		t.Errorf("sub object, role 0: %+v %v", d, co)
+	}
+	if _, co := DocAccessBestEffort(sec, "", now); co {
+		t.Error("rỗng phải ẩn danh")
+	}
+}
