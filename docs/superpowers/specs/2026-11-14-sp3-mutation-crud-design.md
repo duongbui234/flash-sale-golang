@@ -196,3 +196,145 @@ Lệch giữa spec và bản làm, theo bằng chứng (ledger `.superpowers/sdd
 5. **§4.1, §7.1 golden offline** ở `test/golden/offline/` với danh sách `category.muc.jsonl`, chụp bằng `p-offline.mjs --ghi-golden` — không qua `requests.yaml` (đọc strict) hay `capture-golden.sh`. Cổng điều khiển của `p-offline.mjs` chỉ có `dong-ho`, `xoa`.
 6. **ID-023** (Go không parse thân urlencoded) phủ thêm bốn route category: golden `category-off-c-than-urlenc` và replaydiff chỉ so status và DB.
 7. Kết quả cổng trên nhánh lát: replaydiff 480 cặp 0 diff; 65/65 golden offline khớp; hồi quy authdiff 2a/2b/2c PASS.
+
+## 9. Addendum lát 3b: feature-flags admin và bootstrap
+
+**Bằng chứng:** [KS3b](../research/2026-11-14-sp3b-khao-sat.md), trích dạng `KS3b §x`. Bằng chứng thô ở `.superpowers/sdd/ks3b/bang-chung/`. Mọi mục §1–§4 vẫn áp dụng; mục này chỉ ghi phần riêng của 3b.
+
+### 9.1 Sổ quyết định
+
+| Mã | Quyết định | Nguồn |
+|---|---|---|
+| **QĐ3b-1** | Mỗi lần Go ghi flag thành công: `HDEL feature-flags:cache <name>` rồi `PUBLISH <kênh> <payload>`, đúng như Nest (KS3b §2.3). Kiểm chéo "Go ghi ⇒ L1 của Nest bị xoá" (§9.7 điểm 4) là **điều kiện cắt** route ghi đầu tiên | chủ dự án, 2026-11-14 |
+| **QĐ3b-2** | `GET /admin/feature-flags/:name` ở Go đọc thẳng PG, không L1, không L2, không subscribe. Lệch so với Nest ghi thành ID-039 (§9.8) | chủ dự án, 2026-11-14 |
+| **QĐ3b-3** | Các lỗi 500 và hành vi lạ a–e, g–i của KS3b §2.7 port nguyên (theo QĐ3-5) | chủ dự án, 2026-11-14 |
+| **QĐ3b-4** | `GET /feature-flags/bootstrap` (public) gộp vào 3b | chủ dự án, 2026-11-14 |
+| **QĐ3b-5** | Các GET của 3b **không** đi shadow trên dev (shadow cần token ADMIN). Thay vào đó, GET qua cổng §4.4 bằng replaydiff offline. Thứ tự cắt: `POST` → `PATCH` → `DELETE` → `GET /admin/feature-flags` → `GET /admin/feature-flags/{name}` → `GET /feature-flags/bootstrap` | chủ dự án, 2026-11-14 |
+
+QĐ3b-5 sửa §1.3 ("GET có xác thực đi shadow") cho riêng lát này.
+
+### 9.2 Module
+
+Module Go mới `internal/featureflag` (owner `featureflag` theo `db/ownership.yaml:216`), gồm:
+
+- `db/query/featureflag/feature_flag.sql` (sqlc): `ListFlags` (`ORDER BY name`), `GetFlagByName`, `InsertFlag` (id do DB sinh), `UpdateFlagVersioned` (`WHERE name = $ AND version = $`, `version = version + 1`), `DeleteFlagByName`. Cột trả về theo thứ tự trường Prisma.
+- `service.go`: `List`, `Get`, `Create`, `Update`, `Delete`, `Bootstrap`.
+- `invalidate.go`: `HDEL` rồi `PUBLISH`. Kênh đọc từ `FEATURE_FLAGS_PUBSUB_CHANNEL`, mặc định `feature-flags:invalidate`, thêm vào `platform/config`.
+- `evaluator.go`: port `evaluateFlag` và `hashBucket` (SHA-256 của `"<name>:<userId>"`, 8 ký tự hex đầu thành số nguyên không dấu, `% 100`).
+- `dto.go`, `handler.go`, `module.go`; nối trong `cmd/api`. `Deps` có `Now`, `Env`, `Logger` như category.
+
+Mount:
+- ghi: `ProtectedCSRF(guard.JWTLai(), guard.Perm(authz.FeatureFlagManage))` kèm `guard.KhongHuyCtx`;
+- GET admin: `Protected(guard.JWTLai(), guard.Perm(authz.FeatureFlagManage))`;
+- bootstrap: `Public()`.
+
+`platform/audit` thêm `OldValue` (mask như `newValue`), vì hiện `Muc` bỏ trường này (auth luôn để NULL).
+
+### 9.3 Hợp đồng HTTP
+
+Toàn bộ là KS3b §1. Mỗi ca đơn của `kq.jsonl` và `ket-qua-n.jsonl` thành một biến thể replaydiff (§9.7). Chỗ dễ sai:
+
+- Thân thành công lồng `data` hai tầng: `{success, data: {data: <flag>|[…], total?}, msg}`. Trường flag theo thứ tự Prisma; ngày là ISO có ms và `Z`.
+- DELETE trả **204, thân rỗng, không `Content-Type`**.
+- GET `:name` vắng ⇒ 200 `{data: null}`. Lỗi PG khi đọc (ví dụ NUL) **cũng** ⇒ 200 `{data: null}`, vì Nest nuốt lỗi trong `FeatureFlagsCache.get`.
+- `:name` không validate. `%FF` ⇒ 400 `Failed to decode param '%FF'` (theo tiền lệ của SP1).
+- DTO dùng thông báo đầu tiên theo thứ tự của class-validator, ví dụ `rolloutPercentage: "5"` ⇒ `must not be greater than 100`, `expectedVersion` thiếu ⇒ `must not be less than 1`. `jsquery` thêm `IsArray`, `IsString({each})`, `Matches` kèm thông báo riêng, `Min`, `Max`. Kỳ vọng lấy từ corpus Node `scripts/probe/p-feature-flag-dto.mjs`, không chép tay.
+- Lỗi 500 port nguyên (QĐ3b-3, KS3b §1.3):
+  - create trùng `name` (23505);
+  - NUL trong chuỗi;
+  - PATCH có field optional `null` mà cột là NOT NULL. Ca này ⇒ 500 **kể cả khi flag vắng**, nên Go kiểm sau DTO, trước truy vấn ghi;
+  - `expectedVersion` > int32.
+
+### 9.4 Dữ liệu
+
+- **create:** INSERT với `created_at` = `updated_at` = `Now()` (đồng hồ client, như Prisma); `created_by_id` = `updated_by_id` = user. Mặc định: `enabled false`, `rollout 0`, mảng `[]`, `description` vắng hay `null` ⇒ NULL.
+- **update:** giữ đúng thứ tự của Nest và **không transaction** (KS3b §2.1):
+  1. SELECT before;
+  2. UPDATE có điều kiện version (`updated_at = Now()`, `updated_by_id`);
+  3. 0 dòng ⇒ SELECT: vắng ⇒ 404 `Feature flag "<name>" not found`, còn ⇒ 409 `Version mismatch: expected X, got Y. Refresh và thử lại.`;
+  4. ≥ 1 dòng ⇒ SELECT after.
+
+  Trường vắng thì không đổi; `description: null` ghi NULL. Thân chỉ có `expectedVersion` vẫn tăng version.
+- **delete:** SELECT before rồi DELETE; 0 dòng ⇒ 404, không audit, không publish.
+- **Sau khi ghi thành công**, theo thứ tự của Nest:
+  1. audit bất đồng bộ (`platform/audit`; `feature_flag.created|updated|deleted`, `entity_type` `FeatureFlag`, `old_value`/`new_value` 10 khoá như KS3b §2.2);
+  2. `HDEL`: lỗi ⇒ warn rồi đi tiếp (như `deleteL2Safe`);
+  3. `PUBLISH`: lỗi ⇒ 500, dù DB đã ghi (như Nest).
+- **Payload `PUBLISH`** đúng byte: `{"flagName":"<name>","version":<n>,"action":"updated"|"deleted"}`.
+
+  | Thao tác | `version` | `action` |
+  |---|---|---|
+  | create | 1 | `updated` |
+  | update | version mới | `updated` |
+  | delete | before + 1 | `deleted` |
+
+- **Kill switch** (`killSwitch` và `enabled` đổi): log warn `Kill switch flag "<name>" toggled to <bool> by user <id>`. Metric tuỳ người làm.
+- Go **không seed** 5 flag DEFAULT (KS3b §2.5).
+
+### 9.5 Bootstrap (QĐ3b-4)
+
+- Port `FeatureFlagsPublicController.bootstrap`:
+  - `findAll` theo `name`, lọc `clientVisible`, tính `evaluateFlag` cho từng flag;
+  - trả `{flags: {<name>: bool…}, evaluatedAt: <ISO now>}`, trong đó `evaluatedAt` dùng `Now()`.
+- **Parse JWT kiểu best-effort:**
+  - `Authorization` tách bằng `split(' ')`; phải là `Bearer` và token khác rỗng;
+  - `jwtService.verify` theo secret access và tuỳ chọn của `JwtModule` Nest;
+  - `tokenType` phải là `access`;
+  - mọi lỗi ⇒ ẩn danh, không 401;
+  - không kiểm phiên hay blocklist.
+- Plan **đo trước** bằng app offline (KS3b chỉ đọc code phần này): token hết hạn, sai secret, refresh token, `Bearer  x` hai dấu cách, thiếu `sub` hay `role`, `role` lạ, không có flag `clientVisible`.
+- `evaluatedAt` là trường volatile: replaydiff và golden thay nó bằng `<now>` ở cả hai bên.
+
+### 9.6 ID và NB
+
+- **ID-039** (QĐ3b-2): Go không giữ L1 hay L2 cho `GET /admin/feature-flags/:name`.
+  - Nest trả L1 cũ khi DB đổi mà không có invalidate; Go luôn đọc PG.
+  - Nest `HGET` L2 khi hụt L1 và `HSET`+`EXPIRE 60` khi PG có; Go không chạm Redis.
+  - Hai bên khác nhau chỉ trong hai trường hợp: flag được tạo sau khi Nest boot (Nest ghi L2, Go không), và DB bị sửa ngoài luồng ghi (ca f).
+- **NB-069…** cho ứng viên a–e, g–i của KS3b §2.7. Mỗi NB ghi test khoá phía Go, golden offline và biến thể replaydiff.
+
+### 9.7 Kiểm chứng
+
+1. **`p-offline.mjs`:** thêm mục `feature-flags` vào bảng `MODULE`, gồm `FeatureFlagsAdminController`, `FeatureFlagsPublicController` và service, repository, cache, pubsub, audit **thật**, cùng metrics giả.
+   - Kênh Pub/Sub luôn là kênh thử riêng: script **từ chối chạy** nếu `FEATURE_FLAGS_PUBSUB_CHANNEL` bằng kênh mặc định.
+   - `xoa` đặt lại DB **rồi warm lại L1** (gọi `warmL1()` hoặc dựng lại app).
+   - Seed `test/testdb/seed/feature-flags-ks3b.sql` gồm 5 flag DEFAULT với id cố định, cộng `ks_a`, `ks_b`, `ks_kill`. Seed nạp ở cả hai bên, vì Go không seed.
+   - Cổng điều khiển thêm `pub` để trả và xoá danh sách message đã nghe.
+2. **replaydiff (`KichBan3b`):**
+   - dump `platform.feature_flags` (sắp theo `name`) và `platform.audit_logs` (sắp theo `created_at, id`, đều tất định);
+   - trước khi dump thì chờ audit ghi xong: Go dùng `audit.Bo.Cho`, Nest chờ promise của `AuditService`;
+   - so danh sách message Pub/Sub theo thứ tự, đúng byte;
+   - hash `feature-flags:cache` so như Redis của SP2 (TTL ±3 s).
+   - ≥ 100 cặp mỗi route, kể cả các GET (QĐ3b-5); mỗi biến thể ≥ 5 cặp.
+3. **Golden offline** `feature-flags-off-*` cho mỗi ca đơn; `--kiem-golden` và replay qua router Go trong CI.
+4. **Kiểm chéo backend** (QĐ3b-1), tên `TestFeatureFlag_GoGhiXoaL1Nest`:
+   - app offline `--phuc-vu` (L1 thật, subscribe kênh thử) đọc `ks_a` để L1 ấm;
+   - Go `PATCH`, `DELETE`, `POST` trên cùng database thử, cùng kênh;
+   - app offline đọc lại thì thấy giá trị mới.
+   - Có thêm ca đối chứng: Go tắt invalidate ⇒ app offline trả giá trị cũ, chứng minh test bắt được lỗi.
+5. **Race** (KS3b §2.6), test Go:
+   - `TestUpdate_DuaCungVersion`: đúng một 200 và một 409, một audit, một publish;
+   - `TestCreate_DuaTrungTen`: một 201 và một 500.
+
+### 9.8 Cổng cắt 3b
+
+Gồm §4.4 điểm 1, 2, 4, 5, cộng các điểm sau:
+- **Route ghi:** §9.7 điểm 4 và 5 xanh trên đầu master.
+- **Smoke sau HUP, route ghi:** như 3a (401, 403 CSRF, 403 Permission với USER).
+- **Smoke sau HUP, GET admin:** không token ⇒ 401; USER ⇒ 403. Không gửi request ADMIN nào lên dev.
+- **Bootstrap:** smoke ẩn danh qua `:8000`, so `flags` với Nest `:8100` trước HUP. Đây là đọc thuần, chỉ có `ZADD` của RateLimit.
+
+### 9.9 DoD lát 3b
+
+1. `p-offline.mjs --module feature-flags` cho golden offline 0 lệch; `--kiem-golden` xanh; corpus DTO khớp.
+2. replaydiff 6 route 0 diff, đạt ngưỡng §9.7.
+3. Kiểm chéo backend và race xanh.
+4. ID-039 và NB mới có trong tài liệu; dòng nguy cơ #5 trong `docs/cutover-log.md` ghi rằng Go là người publish.
+5. CI xanh 3 job; `TestAuthdiff_2a/2b/2c` và `TestReplaydiff_3a` 0 diff.
+6. `routes.yaml` chưa đổi; mỗi route cắt trong PR riêng theo QĐ3b-5.
+
+### 9.10 Còn để người làm quyết
+
+- Đặt evaluator và invalidate trong `internal/featureflag`, hay tách ra `platform` để SP5 (đặt đơn flash-sale, người đọc giữ L1) dùng lại. Subscriber của Go thuộc SP5, không thuộc lát này.
+- Cách app offline chờ audit (bọc `AuditService.log` để giữ promise, hay đợi số dòng audit ổn định).
+- Hình dạng API `KichBan3b` và cách khai cột volatile `evaluatedAt`.
