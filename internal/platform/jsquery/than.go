@@ -3,6 +3,7 @@ package jsquery
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 
@@ -95,9 +96,38 @@ func MinLengthThan(n int, msg string) CheckThan {
 	}, msg}
 }
 
+// MaxLengthThan: @MaxLength(n) — chuỗi và độ dài validator.isLength ≤ n (đơn
+// vị UTF-16 như MinLengthThan). Không phải chuỗi ⇒ false.
+func MaxLengthThan(n int, msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		return v.Kieu() == jsbody.KieuChuoi && doDaiIsLengthUTF16(donViUTF16(v.ChuoiWTF8())) <= n, nil
+	}, msg}
+}
+
+// IsIntThan: @IsInt — typeof v === 'number' && Number.isInteger(v): hữu hạn
+// và không phần lẻ (-0 qua; 2147483648 qua — tràn int4 là việc của PG).
+func IsIntThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		if v.Kieu() != jsbody.KieuSo {
+			return false, nil
+		}
+		x := v.So()
+		return !math.IsInf(x, 0) && !math.IsNaN(x) && math.Trunc(x) == x, nil
+	}, msg}
+}
+
+// IsBooleanThan: @IsBoolean — v === true || v === false.
+func IsBooleanThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuBool, nil }, msg}
+}
+
 // FieldThan là một property của DTO thân.
 type FieldThan struct {
 	Name string
+	// Optional: @IsOptional — giá trị undefined hay null ⇒ bỏ qua MỌI check
+	// của field (class-validator ValidationExecutor: conditionalValidations
+	// của IsOptional là value !== null && value !== undefined).
+	Optional bool
 	// Checks theo thứ tự BÁO LỖI: decorator viết DƯỚI đứng trước (TS áp
 	// decorator từ dưới lên). Ít nhất một.
 	Checks []CheckThan
@@ -181,7 +211,11 @@ func (s SchemaThan) Validate(v jsbody.Value) (Than, error) {
 		if v.Kieu() == jsbody.KieuObject {
 			gt, _ = v.Lay(f.Name)
 		}
+		boQua := f.Optional && (gt.Kieu() == jsbody.KieuUndefined || gt.Kieu() == jsbody.KieuNull)
 		for _, c := range f.Checks {
+			if boQua {
+				break
+			}
 			dat, err := c.kiem(gt)
 			if err != nil {
 				return Than{}, err
