@@ -77,8 +77,8 @@ func TestTxHan_HetHan_RollbackVaTraKetNoi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Chay(ctx, func(c pgx.Tx) error {
-		_, err := c.Exec(ctx, "CREATE TEMP TABLE thu_txhan (x int)")
+	if err := tx.Chay(ctx, func(cc context.Context, c pgx.Tx) error {
+		_, err := c.Exec(cc, "CREATE TEMP TABLE thu_txhan (x int)")
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestTxHan_HetHan_RollbackVaTraKetNoi(t *testing.T) {
 		t.Errorf("%d kết nối idle in transaction sau hạn", n)
 	}
 	goi := false
-	if err := tx.Chay(ctx, func(pgx.Tx) error { goi = true; return nil }); !errors.Is(err, ErrTxHetHan) || goi {
+	if err := tx.Chay(ctx, func(context.Context, pgx.Tx) error { goi = true; return nil }); !errors.Is(err, ErrTxHetHan) || goi {
 		t.Errorf("Chay sau hạn = %v, gọi f = %v", err, goi)
 	}
 	if err := tx.Commit(ctx); !errors.Is(err, ErrTxHetHan) {
@@ -116,8 +116,8 @@ func TestTxHan_ChayVaCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tong int
-	if err := tx.Chay(ctx, func(c pgx.Tx) error {
-		return c.QueryRow(ctx, "SELECT sum(x)::int FROM generate_series(1,3) x").Scan(&tong)
+	if err := tx.Chay(ctx, func(cc context.Context, c pgx.Tx) error {
+		return c.QueryRow(cc, "SELECT sum(x)::int FROM generate_series(1,3) x").Scan(&tong)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestTxHan_ChayVaCommit(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Chay(ctx, func(pgx.Tx) error { return nil }); !errors.Is(err, ErrTxDaDong) {
+	if err := tx.Chay(ctx, func(context.Context, pgx.Tx) error { return nil }); !errors.Is(err, ErrTxDaDong) {
 		t.Errorf("Chay sau Commit = %v", err)
 	}
 	if s := p.Stat(); s.AcquiredConns() != 0 {
@@ -145,7 +145,7 @@ func TestAdvisoryXactLock_ChanTxThuHai(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := t1.Chay(ctx, func(c pgx.Tx) error { return AdvisoryXactLock(ctx, c, "catalog.category_tree") }); err != nil {
+	if err := t1.Chay(ctx, func(cc context.Context, c pgx.Tx) error { return AdvisoryXactLock(cc, c, "catalog.category_tree") }); err != nil {
 		t.Fatal(err)
 	}
 	xong := make(chan time.Time, 1)
@@ -155,7 +155,7 @@ func TestAdvisoryXactLock_ChanTxThuHai(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if err := t2.Chay(ctx, func(c pgx.Tx) error { return AdvisoryXactLock(ctx, c, "catalog.category_tree") }); err != nil {
+		if err := t2.Chay(ctx, func(cc context.Context, c pgx.Tx) error { return AdvisoryXactLock(cc, c, "catalog.category_tree") }); err != nil {
 			t.Error(err)
 		}
 		xong <- time.Now()
@@ -179,5 +179,57 @@ func TestAdvisoryXactLock_ChanTxThuHai(t *testing.T) {
 func TestAdvisoryXactLock_HashPhiaServer(t *testing.T) {
 	if !strings.Contains(cauAdvisoryXactLock, "hashtext($1)") {
 		t.Fatalf("câu khoá phải hash phía server: %s", cauAdvisoryXactLock)
+	}
+}
+
+// Review cuối (Minor 1 nâng Important): câu đang chạy trong Chay bị huỷ ở hạn
+// Tong — không chạy quá hạn rồi mới ROLLBACK ở Commit.
+func TestTxHan_HetHan_HuyCauDangChay(t *testing.T) {
+	p, _ := poolNho(t, 2, nil)
+	ctx := context.Background()
+	tx, err := BatDauTxHan(ctx, p, HanTx{Cho: time.Second, Tong: 200 * time.Millisecond}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bd := time.Now()
+	err = tx.Chay(ctx, func(c context.Context, x pgx.Tx) error {
+		_, err := x.Exec(c, "SELECT pg_sleep(3)")
+		return err
+	})
+	if err == nil || time.Since(bd) > 1500*time.Millisecond {
+		t.Fatalf("Chay = %v sau %v, muốn lỗi ở ≈ 200 ms", err, time.Since(bd))
+	}
+	_ = tx.Rollback(ctx)
+	// Câu bị huỷ ⇒ pgx đóng kết nối; pgxpool huỷ kết nối đóng trong goroutine
+	// nền nên số đang mượn về 0 sau một chút — chờ tối đa 2 s.
+	for han := time.Now().Add(2 * time.Second); p.Stat().AcquiredConns() != 0; {
+		if time.Now().After(han) {
+			t.Fatalf("còn %d kết nối đang mượn sau 2 s", p.Stat().AcquiredConns())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Chờ khoá advisory bị giới hạn bởi hạn Tong.
+func TestAdvisoryXactLock_ChoKhoaCoHan(t *testing.T) {
+	p, _ := poolNho(t, 3, nil)
+	ctx := context.Background()
+	giu, err := BatDauTxHan(ctx, p, HanTxTheoEnv("development"), slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = giu.Rollback(ctx) }()
+	if err := giu.Chay(ctx, func(c context.Context, x pgx.Tx) error { return AdvisoryXactLock(c, x, "thu.khoa") }); err != nil {
+		t.Fatal(err)
+	}
+	cho, err := BatDauTxHan(ctx, p, HanTx{Cho: time.Second, Tong: 200 * time.Millisecond}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cho.Rollback(ctx) }()
+	bd := time.Now()
+	err = cho.Chay(ctx, func(c context.Context, x pgx.Tx) error { return AdvisoryXactLock(c, x, "thu.khoa") })
+	if err == nil || time.Since(bd) > 1500*time.Millisecond {
+		t.Fatalf("chờ khoá = %v sau %v, muốn lỗi ở ≈ 200 ms", err, time.Since(bd))
 	}
 }

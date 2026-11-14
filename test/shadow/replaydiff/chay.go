@@ -157,12 +157,38 @@ func DocMuc(file string) ([]BienThe, error) {
 	return ra, sc.Err()
 }
 
+// RouteGhi3a là bốn route ghi của lát 3a; SoBienTheMuc3a là số dòng của
+// test/golden/offline/category.muc.jsonl (65 ca KS3).
+var RouteGhi3a = []string{
+	"POST /api/v1/categories",
+	"PATCH /api/v1/categories/{id}",
+	"PATCH /api/v1/categories/{id}/move",
+	"DELETE /api/v1/categories/{id}",
+}
+
+const SoBienTheMuc3a = 65
+
 // KichBan3a: 65 biến thể của category.muc.jsonl cộng ba chuỗi nhiều bước
 // (spec SP3 §7.2).
 func KichBan3a(fileMuc string) ([]BienThe, error) {
 	ds, err := DocMuc(fileMuc)
 	if err != nil {
 		return nil, err
+	}
+	// Cổng không được xanh khi file mục bị cắt hay thiếu route (review cuối lát
+	// 3a): đúng 65 biến thể một bước (KS3 M1 §1.4) phủ đủ bốn route ghi.
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	for _, r := range RouteGhi3a {
+		if !routes[r] {
+			return nil, fmt.Errorf("replaydiff: %s thiếu route %s", fileMuc, r)
+		}
+	}
+	if len(ds) != SoBienTheMuc3a || len(routes) != len(RouteGhi3a) {
+		return nil, fmt.Errorf("replaydiff: %s có %d biến thể trên %d route, muốn %d trên %d",
+			fileMuc, len(ds), len(routes), SoBienTheMuc3a, len(RouteGhi3a))
 	}
 	const ms = 1794625445678
 	admin, co, ct := "ADMIN", "co", "application/json"
