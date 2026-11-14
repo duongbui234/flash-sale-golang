@@ -916,16 +916,20 @@ Smoke trước HUP: Go `:8180` route cắt, không token ⇒ 401 `Token không t
 
 Chưa cắt route trong lần triển khai này; `routes.yaml` giữ nguyên. Mỗi route cắt bằng PR riêng trên đầu master, thứ tự: POST → PATCH → DELETE → GET list → GET name → bootstrap. GET admin kiểm bằng replaydiff offline, không shadow có token ADMIN trên dev (QĐ3b-5).
 
-Cổng trước cắt, dùng Node v24.15.0 và env local (không in secret):
+Cổng trước cắt, dùng Node v24.15.0. Sau khi nạp env local (không in secret), ghi đè các cờ dưới để không chạy bộ auth xuyên dev cũ và không ghi Redis DB0:
 
 ```sh
-make lint test test-int
+export RUN_CROSS_BACKEND=0
+export FEATURE_FLAGS_PUBSUB_CHANNEL="ks3b-runbook-$(openssl rand -hex 6)"
+GOFLAGS=-p=1 make lint test test-int
 RUN_REPLAYDIFF=1 go test -count=1 ./cmd/api -run 'TestReplaydiff_3(a|b)' -v
 RUN_AUTHDIFF=1 go test -count=1 ./cmd/api -run 'TestAuthdiff_2(a|b|c)' -v
 node scripts/probe/p-offline.mjs --module feature-flags --kiem-golden
 go test ./cmd/api -run 'TestGoldenOffline|TestFeatureFlag_Go|TestHopDongRouteGuard_KhopNest' -count=1
 go test -race -count=3 ./internal/featureflag
 ```
+
+Giữ REDIS_DB theo môi trường dev (khác 15) để testredis kiểm tra DB15 thực sự tách biệt; helper test tự chọn DB15, không đặt REDIS_DB=15 trong env.
 
 Probe và test luôn dùng database `schema_selftest_<12 hex>`, Redis DB15 và kênh `ks3b-…` riêng; không publish kênh mặc định. `--phuc-vu` phải được cấp kênh thử rõ ràng. `TestFeatureFlag_GoGhiXoaL1Nest` cùng ca đối chứng khác kênh là điều kiện cắt POST (QĐ3b-1); race phải đúng một update thành công và một 409, hoặc một create 201 và một 500.
 
