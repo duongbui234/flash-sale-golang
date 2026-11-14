@@ -277,7 +277,9 @@ func TestGoldenFixture_KhopRequestsYAMLVaFile(t *testing.T) {
 // TestGoldenFixture_ReplayRouterThat chỉ replay những gì có golden. Từ lát 1d
 // (spec SP1 §13.2), `es` cũng là nguồn dữ liệu: suggest không đọc bảng PG nào,
 // golden `es` của nó replay trên DB trắng, nên "kèm fixture" ở đây là mọi golden
-// mà golden.Request.ReplayOCmdAPI nhận.
+// mà golden.Request.ReplayOCmdAPI nhận. Từ SP3 (lát 3a), golden offline của
+// test/golden/offline cũng tính: TestGoldenOffline_ReplayRouterThat replay
+// chúng qua router Go trên database seed của module.
 func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 	tbl, err := proxy.LoadRoutes(routesYAML)
 	if err != nil {
@@ -290,6 +292,15 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 			t.Fatal(err)
 		}
 		reqs = append(reqs, rec.Request)
+	}
+	// Golden offline của route ghi SP3 (test/golden/offline, replay qua router
+	// Go bởi TestGoldenOffline_ReplayRouterThat — spec SP3 §7.1) cũng phủ rule.
+	offs, err := golden.DocGoldenOffline(golden.OfflineDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range offs {
+		reqs = append(reqs, golden.Request{ID: g.ID, Method: g.Muc.Method, Path: g.Muc.Path})
 	}
 	n := 0
 	for _, r := range tbl.Rules() {
