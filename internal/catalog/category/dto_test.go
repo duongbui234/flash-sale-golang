@@ -23,12 +23,12 @@ const (
 )
 
 type dongCategoryDTO struct {
-	ID      string          `json:"id"`
-	Dto     string          `json:"dto"`
-	ThanB64 string          `json:"thanB64"`
-	KetQua  string          `json:"ketQua"`
-	MsgJSON *string         `json:"msgJSON"`
-	Nem     string          `json:"nem"`
+	ID      string  `json:"id"`
+	Dto     string  `json:"dto"`
+	ThanB64 string  `json:"thanB64"`
+	KetQua  string  `json:"ketQua"`
+	MsgJSON *string `json:"msgJSON"`
+	Nem     string  `json:"nem"`
 	dong    int
 }
 
