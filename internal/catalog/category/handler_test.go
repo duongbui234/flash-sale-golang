@@ -27,6 +27,17 @@ type serviceGia struct {
 
 func (s serviceGia) Tree(context.Context) ([]*Node, error) { return s.nodes, s.err }
 
+// Đường ghi: handler ghi được phủ bằng router thật (cmd/api
+// TestCategoryGhi_RouterThat); giả ở đây chỉ để thoả interface.
+func (s serviceGia) Create(context.Context, TaoCategory) (*Category, error) { return nil, s.err }
+func (s serviceGia) Update(context.Context, string, SuaCategory) (*Category, error) {
+	return nil, s.err
+}
+func (s serviceGia) Move(context.Context, string, Truong[string]) (*Category, error) {
+	return nil, s.err
+}
+func (s serviceGia) Delete(context.Context, string) (string, error) { return "", s.err }
+
 func (s serviceGia) Breadcrumb(_ context.Context, id string) ([]*Category, error) {
 	if s.idNhan != nil {
 		*s.idNhan = id

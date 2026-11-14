@@ -58,6 +58,7 @@
 package guard
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -189,4 +190,16 @@ func (s Set) ProtectedCSRF(buoc ...Buoc) func(http.Handler) http.Handler {
 		}
 		return middleware.DecodePathParams(jwt(rl(csrf(h))))
 	}
+}
+
+// KhongHuyCtx thay ctx của request bằng context.WithoutCancel(r.Context())
+// TRƯỚC chuỗi guard (spec SP2 A37; dời từ iam/auth để route ghi SP3 dùng
+// chung — plan sp3a Task 7). Nest không huỷ guard hay handler khi client ngắt:
+// RateLimit vẫn ZADD, JwtAuthGuard vẫn đọc phiên, transaction đã mở vẫn chạy
+// xong. Giá trị của ctx (correlation id, user, logger) giữ nguyên; chỉ bỏ tín
+// hiệu huỷ và deadline.
+func KhongHuyCtx(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithoutCancel(r.Context())))
+	})
 }

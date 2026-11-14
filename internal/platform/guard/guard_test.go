@@ -2,6 +2,7 @@ package guard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -240,5 +241,22 @@ func TestPublicTB_ParamRong404TruocRateLimitVaTokenBucket(t *testing.T) {
 	}
 	if log.Len() != 0 {
 		t.Errorf("RateLimit đã chạy dù param rỗng:\n%s", log.String())
+	}
+}
+
+// KhongHuyCtx bỏ tín hiệu huỷ và deadline của ctx trước chuỗi sau nó, giữ giá
+// trị (spec SP2 A37, dời từ iam/auth cho route ghi SP3 — plan sp3a Task 7).
+func TestKhongHuyCtx_BoHuyGiuGiaTri(t *testing.T) {
+	type khoa struct{}
+	ctx, huy := context.WithCancel(context.WithValue(context.Background(), khoa{}, "v"))
+	huy()
+	var errTrong error
+	var giaTri any
+	h := KhongHuyCtx(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		errTrong, giaTri = r.Context().Err(), r.Context().Value(khoa{})
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
+	if errTrong != nil || giaTri != "v" {
+		t.Fatalf("ctx trong: err %v, giá trị %v", errTrong, giaTri)
 	}
 }
