@@ -7,9 +7,205 @@ package catalogdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const copyParentClosures = `-- name: CopyParentClosures :exec
+INSERT INTO catalog.category_closures (ancestor_id, descendant_id, depth)
+SELECT ancestor_id, $1::text::uuid, depth + 1
+FROM catalog.category_closures
+WHERE descendant_id = $2::text::uuid
+`
+
+type CopyParentClosuresParams struct {
+	NewID    string
+	ParentID string
+}
+
+// Raw SQL của category.service.ts:56-61: chép closure của parent, depth + 1.
+func (q *Queries) CopyParentClosures(ctx context.Context, arg CopyParentClosuresParams) error {
+	_, err := q.db.Exec(ctx, copyParentClosures, arg.NewID, arg.ParentID)
+	return err
+}
+
+const countDescendants = `-- name: CountDescendants :one
+SELECT count(*) FROM catalog.category_closures
+WHERE ancestor_id = $1::text::uuid AND depth > 0
+`
+
+// categoryClosure.count({ ancestorId, depth > 0 }) của delete (category.service.ts:208-210).
+func (q *Queries) CountDescendants(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRow(ctx, countDescendants, id)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countLiveProducts = `-- name: CountLiveProducts :one
+SELECT count(*) FROM catalog.products
+WHERE category_id = $1::text::uuid AND deleted = 0
+`
+
+// Cross-read catalog.products (db/ownership.yaml): product.count({ categoryId,
+// deleted: 0 }) của delete (category.service.ts:200-202).
+func (q *Queries) CountLiveProducts(ctx context.Context, categoryID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countLiveProducts, categoryID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteCategory = `-- name: DeleteCategory :exec
+DELETE FROM catalog.categories WHERE id = $1::text::uuid
+`
+
+// prisma.category.delete (category.service.ts:215): closure tự xoá theo FK
+// CASCADE; product (kể cả deleted = 1) chặn bằng FK RESTRICT ⇒ 23503 ⇒ 500.
+func (q *Queries) DeleteCategory(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deleteCategory, id)
+	return err
+}
+
+const getCategoryByIDText = `-- name: GetCategoryByIDText :one
+
+SELECT id, name, slug, icon_url, level, "position", parent_id, is_active, created_at, updated_at
+FROM catalog.categories
+WHERE id = $1::text::uuid
+`
+
+// ── Ghi (SP3 lát 3a, spec SP3 §6.1) ─────────────────────────────────────────
+// Mọi id đi dạng TEXT rồi ép phía server: PG uuid_in quyết định hợp lệ như
+// Prisma (HOA, {…} hợp lệ; "abc", "" ⇒ 22P02 ⇒ 500; spec SP3 §5).
+// findUnique({ where: { id } }) của update, move, delete và parent của
+// create (category.service.ts:33,123,136,147,197).
+func (q *Queries) GetCategoryByIDText(ctx context.Context, id string) (CatalogCategory, error) {
+	row := q.db.QueryRow(ctx, getCategoryByIDText, id)
+	var i CatalogCategory
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.IconUrl,
+		&i.Level,
+		&i.Position,
+		&i.ParentID,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getCategoryBySlug = `-- name: GetCategoryBySlug :one
+SELECT id, name, slug, icon_url, level, "position", parent_id, is_active, created_at, updated_at
+FROM catalog.categories
+WHERE slug = $1::text
+`
+
+// findUnique({ where: { slug } }) của create và update (category.service.ts:27,127).
+func (q *Queries) GetCategoryBySlug(ctx context.Context, slug string) (CatalogCategory, error) {
+	row := q.db.QueryRow(ctx, getCategoryBySlug, slug)
+	var i CatalogCategory
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.IconUrl,
+		&i.Level,
+		&i.Position,
+		&i.ParentID,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertCategory = `-- name: InsertCategory :one
+INSERT INTO catalog.categories (name, slug, icon_url, "position", is_active, parent_id, level, created_at, updated_at)
+VALUES ($1::text, $2::text, $3::text, $4::bigint,
+        $5::bool, $6::text::uuid, $7::int,
+        $8::timestamp, $8::timestamp)
+RETURNING id, name, slug, icon_url, level, "position", parent_id, is_active, created_at, updated_at
+`
+
+type InsertCategoryParams struct {
+	Name     string
+	Slug     string
+	IconUrl  *string
+	Position int64
+	IsActive bool
+	ParentID *string
+	Level    int32
+	Luc      time.Time
+}
+
+// tx.category.create (category.service.ts:39-49): id do DB sinh (Prisma
+// dbgenerated), created_at = updated_at = luc (Prisma @default(now()) và
+// @updatedAt tính ở client, cùng một giá trị). position đi BIGINT để PG tự báo
+// tràn int4 (22003) như Nest (KS3 c-position-tran); parent_id "" ⇒ 22P02.
+func (q *Queries) InsertCategory(ctx context.Context, arg InsertCategoryParams) (CatalogCategory, error) {
+	row := q.db.QueryRow(ctx, insertCategory,
+		arg.Name,
+		arg.Slug,
+		arg.IconUrl,
+		arg.Position,
+		arg.IsActive,
+		arg.ParentID,
+		arg.Level,
+		arg.Luc,
+	)
+	var i CatalogCategory
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.IconUrl,
+		&i.Level,
+		&i.Position,
+		&i.ParentID,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertSelfClosure = `-- name: InsertSelfClosure :exec
+INSERT INTO catalog.category_closures (ancestor_id, descendant_id, depth)
+VALUES ($1::text::uuid, $1::text::uuid, 0)
+`
+
+// category.service.ts:52-54: closure tự trỏ depth 0.
+func (q *Queries) InsertSelfClosure(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, insertSelfClosure, id)
+	return err
+}
+
+const isDescendant = `-- name: IsDescendant :one
+SELECT EXISTS (
+  SELECT 1 FROM catalog.category_closures
+  WHERE ancestor_id = $1::text::uuid
+    AND descendant_id = $2::text::uuid
+    AND depth > 0
+)
+`
+
+type IsDescendantParams struct {
+	Ancestor   string
+	Descendant string
+}
+
+// categoryClosure.findFirst({ ancestorId, descendantId, depth > 0 })
+// (category.service.ts:143-145): chống vòng của move.
+func (q *Queries) IsDescendant(ctx context.Context, arg IsDescendantParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isDescendant, arg.Ancestor, arg.Descendant)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
 
 const listBreadcrumbClosures = `-- name: ListBreadcrumbClosures :many
 SELECT ancestor_id, descendant_id, depth
@@ -161,4 +357,144 @@ func (q *Queries) ListDescendantClosures(ctx context.Context, id string) ([]Cata
 		return nil, err
 	}
 	return items, nil
+}
+
+const moveDeleteOuterClosures = `-- name: MoveDeleteOuterClosures :exec
+DELETE FROM catalog.category_closures
+WHERE descendant_id IN (
+    SELECT descendant_id FROM catalog.category_closures WHERE ancestor_id = $1::text::uuid
+)
+AND ancestor_id NOT IN (
+    SELECT descendant_id FROM catalog.category_closures WHERE ancestor_id = $1::text::uuid
+)
+`
+
+// Raw SQL 1 của move (category.service.ts:155-163), nguyên văn.
+func (q *Queries) MoveDeleteOuterClosures(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, moveDeleteOuterClosures, id)
+	return err
+}
+
+const moveInsertCrossClosures = `-- name: MoveInsertCrossClosures :exec
+INSERT INTO catalog.category_closures (ancestor_id, descendant_id, depth)
+SELECT super.ancestor_id, sub.descendant_id, super.depth + sub.depth + 1
+FROM catalog.category_closures super
+CROSS JOIN catalog.category_closures sub
+WHERE super.descendant_id = $1::text::uuid
+  AND sub.ancestor_id = $2::text::uuid
+`
+
+type MoveInsertCrossClosuresParams struct {
+	NewParentID string
+	ID          string
+}
+
+// Raw SQL 2 của move (category.service.ts:165-173), nguyên văn.
+func (q *Queries) MoveInsertCrossClosures(ctx context.Context, arg MoveInsertCrossClosuresParams) error {
+	_, err := q.db.Exec(ctx, moveInsertCrossClosures, arg.NewParentID, arg.ID)
+	return err
+}
+
+const moveRecomputeLevels = `-- name: MoveRecomputeLevels :exec
+UPDATE catalog.categories c
+SET level = sub.max_depth, updated_at = NOW()
+FROM (
+    SELECT descendant_id, MAX(depth) AS max_depth
+    FROM catalog.category_closures
+    GROUP BY descendant_id
+) sub
+WHERE c.id = sub.descendant_id
+  AND c.id IN (
+    SELECT descendant_id FROM catalog.category_closures WHERE ancestor_id = $1::text::uuid
+  )
+`
+
+// Raw SQL 3 của move (category.service.ts:176-187), nguyên văn: updated_at =
+// NOW() PHÍA SERVER (theo TimeZone của phiên — nguy cơ #6, spec SP3 §6.2).
+func (q *Queries) MoveRecomputeLevels(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, moveRecomputeLevels, id)
+	return err
+}
+
+const moveSetParent = `-- name: MoveSetParent :exec
+UPDATE catalog.categories
+SET parent_id = $1::text::uuid, updated_at = $2::timestamp
+WHERE id = $3::text::uuid
+`
+
+type MoveSetParentParams struct {
+	ParentID *string
+	Luc      time.Time
+	ID       string
+}
+
+// tx.category.update({ data: { parentId } }) (category.service.ts:190-193):
+// updated_at = luc (@updatedAt, đồng hồ client).
+func (q *Queries) MoveSetParent(ctx context.Context, arg MoveSetParentParams) error {
+	_, err := q.db.Exec(ctx, moveSetParent, arg.ParentID, arg.Luc, arg.ID)
+	return err
+}
+
+const updateCategory = `-- name: UpdateCategory :one
+UPDATE catalog.categories SET
+  name       = CASE WHEN $1::bool      THEN $2::text      ELSE name END,
+  slug       = CASE WHEN $3::bool      THEN $4::text      ELSE slug END,
+  icon_url   = CASE WHEN $5::bool  THEN $6::text  ELSE icon_url END,
+  "position" = CASE WHEN $7::bool  THEN $8::bigint ELSE "position" END,
+  is_active  = CASE WHEN $9::bool THEN $10::bool ELSE is_active END,
+  updated_at = $11::timestamp
+WHERE id = $12::text::uuid
+RETURNING id, name, slug, icon_url, level, "position", parent_id, is_active, created_at, updated_at
+`
+
+type UpdateCategoryParams struct {
+	SetName     bool
+	Name        *string
+	SetSlug     bool
+	Slug        *string
+	SetIconUrl  bool
+	IconUrl     *string
+	SetPosition bool
+	Position    *int64
+	SetIsActive bool
+	IsActive    *bool
+	Luc         time.Time
+	ID          string
+}
+
+// prisma.category.update({ data: dto }) (category.service.ts:132): chỉ cột có
+// trong thân đổi (cờ set_*); giá trị null ghi NULL (name/slug/position/
+// is_active ⇒ 23502 ⇒ 500, như Prisma từ chối null). updated_at = luc
+// (@updatedAt). Bên gọi KHÔNG gọi câu này khi mọi cờ false: Prisma không chạy
+// UPDATE với data rỗng (KS3 u-rong, spec SP3 §5). Một câu tĩnh thay UPDATE
+// động (plan sp3a Task 5, ruling).
+func (q *Queries) UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (CatalogCategory, error) {
+	row := q.db.QueryRow(ctx, updateCategory,
+		arg.SetName,
+		arg.Name,
+		arg.SetSlug,
+		arg.Slug,
+		arg.SetIconUrl,
+		arg.IconUrl,
+		arg.SetPosition,
+		arg.Position,
+		arg.SetIsActive,
+		arg.IsActive,
+		arg.Luc,
+		arg.ID,
+	)
+	var i CatalogCategory
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.IconUrl,
+		&i.Level,
+		&i.Position,
+		&i.ParentID,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
