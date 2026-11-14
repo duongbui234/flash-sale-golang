@@ -632,3 +632,70 @@ func TestDoSau_ThanRongNhieuKey_TranThoiGian(t *testing.T) {
 		}
 	}
 }
+
+// ── SP3 lát 3a, Task 1: IsOptional, MaxLength, IsInt, IsBoolean ─────────────
+
+// kiemThan validate văn bản JSON `than` bằng sc: msg "" ⇒ phải qua; khác ⇒
+// phải là lỗi 400 với UserMessage đúng msg.
+func kiemThan(t *testing.T, sc SchemaThan, than, msg string) {
+	t.Helper()
+	v, err := jsbody.Parse([]byte(than))
+	if err != nil {
+		t.Fatalf("%s: jsbody.Parse: %v", than, err)
+	}
+	_, err = sc.Validate(v)
+	if msg == "" {
+		if err != nil {
+			t.Errorf("%s: muốn qua, được lỗi %v", than, err)
+		}
+		return
+	}
+	var um httpx.UserMessager
+	if err == nil || !errors.Is(err, httpx.ErrBadRequest) || !errors.As(err, &um) || um.UserMessage() != msg {
+		t.Errorf("%s: muốn 400 %q, được %v", than, msg, err)
+	}
+}
+
+func TestFieldThan_Optional_BoQuaNullVaUndefined(t *testing.T) {
+	sc := SchemaThan{Fields: []FieldThan{{Name: "x", Optional: true, Checks: []CheckThan{IsStringThan("x must be a string")}}}}
+	kiemThan(t, sc, `{}`, "")
+	kiemThan(t, sc, `{"x":null}`, "")
+	kiemThan(t, sc, `{"x":"a"}`, "")
+	kiemThan(t, sc, `{"x":5}`, "x must be a string")
+	kiemThan(t, sc, `{"x":""}`, "")
+	// Không Optional: null và vắng phải bị kiểm.
+	sc2 := SchemaThan{Fields: []FieldThan{{Name: "x", Checks: []CheckThan{IsStringThan("x must be a string")}}}}
+	kiemThan(t, sc2, `{}`, "x must be a string")
+	kiemThan(t, sc2, `{"x":null}`, "x must be a string")
+}
+
+func TestMaxLengthThan_UTF16(t *testing.T) {
+	sc := SchemaThan{Fields: []FieldThan{{Name: "n", Checks: []CheckThan{MaxLengthThan(255, "dai")}}}}
+	kiemThan(t, sc, `{"n":"`+strings.Repeat("n", 255)+`"}`, "")
+	kiemThan(t, sc, `{"n":"`+strings.Repeat("n", 256)+`"}`, "dai")
+	// validator.isLength trừ cặp surrogate: 255 ký tự ngoài BMP (510 đơn vị
+	// UTF-16) dài 255 ⇒ qua; 256 ⇒ không.
+	kiemThan(t, sc, `{"n":"`+strings.Repeat("😀", 255)+`"}`, "")
+	kiemThan(t, sc, `{"n":"`+strings.Repeat("😀", 256)+`"}`, "dai")
+	kiemThan(t, sc, `{"n":5}`, "dai")
+}
+
+func TestIsIntThan(t *testing.T) {
+	sc := SchemaThan{Fields: []FieldThan{{Name: "p", Checks: []CheckThan{IsIntThan("p int")}}}}
+	for _, ok := range []string{`1`, `-1`, `0`, `2147483648`, `1e3`, `-0`} {
+		kiemThan(t, sc, `{"p":`+ok+`}`, "")
+	}
+	for _, sai := range []string{`1.5`, `"1"`, `true`, `null`, `[]`, `{}`, `1e400`} {
+		kiemThan(t, sc, `{"p":`+sai+`}`, "p int")
+	}
+	kiemThan(t, sc, `{}`, "p int")
+}
+
+func TestIsBooleanThan(t *testing.T) {
+	sc := SchemaThan{Fields: []FieldThan{{Name: "b", Checks: []CheckThan{IsBooleanThan("b bool")}}}}
+	kiemThan(t, sc, `{"b":true}`, "")
+	kiemThan(t, sc, `{"b":false}`, "")
+	for _, sai := range []string{`"true"`, `0`, `1`, `null`, `[]`} {
+		kiemThan(t, sc, `{"b":`+sai+`}`, "b bool")
+	}
+}
