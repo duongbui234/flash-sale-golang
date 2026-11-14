@@ -699,3 +699,43 @@ func TestIsBooleanThan(t *testing.T) {
 		kiemThan(t, sc, `{"b":`+sai+`}`, "b bool")
 	}
 }
+
+func TestIsArrayThan(t *testing.T) {
+	sc := SchemaThan{Fields: []FieldThan{{Name: "a", Checks: []CheckThan{IsArrayThan("a mang")}}}}
+	for _, ok := range []string{`[]`, `["a"]`, `[1,null]`} {
+		kiemThan(t, sc, `{"a":`+ok+`}`, "")
+	}
+	for _, sai := range []string{`"u1"`, `{}`, `null`, `5`} {
+		kiemThan(t, sc, `{"a":`+sai+`}`, "a mang")
+	}
+	kiemThan(t, sc, `{}`, "a mang")
+}
+
+// class-validator each: mảng ⇒ mọi phần tử; KHÔNG phải mảng ⇒ kiểm chính giá
+// trị (ValidationExecutor.performValidations: Array.isArray || Set || Map).
+func TestEachIsStringThan(t *testing.T) {
+	sc := SchemaThan{Fields: []FieldThan{{Name: "a", Checks: []CheckThan{EachIsStringThan("moi chuoi")}}}}
+	for _, ok := range []string{`[]`, `["x","x"]`, `"u1"`} {
+		kiemThan(t, sc, `{"a":`+ok+`}`, "")
+	}
+	for _, sai := range []string{`[1]`, `[null]`, `["a",2]`, `5`, `{}`, `null`} {
+		kiemThan(t, sc, `{"a":`+sai+`}`, "moi chuoi")
+	}
+}
+
+func TestMinMaxThan(t *testing.T) {
+	mn := SchemaThan{Fields: []FieldThan{{Name: "n", Checks: []CheckThan{MinThan(0, "nho")}}}}
+	for _, ok := range []string{`0`, `100`, `1.5`, `-0`} {
+		kiemThan(t, mn, `{"n":`+ok+`}`, "")
+	}
+	for _, sai := range []string{`-1`, `"5"`, `null`, `true`, `[]`} {
+		kiemThan(t, mn, `{"n":`+sai+`}`, "nho")
+	}
+	mx := SchemaThan{Fields: []FieldThan{{Name: "n", Checks: []CheckThan{MaxThan(100, "lon")}}}}
+	for _, ok := range []string{`100`, `0`, `-5`} {
+		kiemThan(t, mx, `{"n":`+ok+`}`, "")
+	}
+	for _, sai := range []string{`101`, `"5"`, `null`, `1e400`} {
+		kiemThan(t, mx, `{"n":`+sai+`}`, "lon")
+	}
+}
