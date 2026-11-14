@@ -206,7 +206,7 @@ Lệch giữa spec và bản làm, theo bằng chứng (ledger `.superpowers/sdd
 | Mã | Quyết định | Nguồn |
 |---|---|---|
 | **QĐ3b-1** | Mỗi lần Go ghi flag thành công: `HDEL feature-flags:cache <name>` rồi `PUBLISH <kênh> <payload>`, đúng như Nest (KS3b §2.3). Kiểm chéo "Go ghi ⇒ L1 của Nest bị xoá" (§9.7 điểm 4) là **điều kiện cắt** route ghi đầu tiên | chủ dự án, 2026-11-14 |
-| **QĐ3b-2** | `GET /admin/feature-flags/:name` ở Go đọc thẳng PG, không L1, không L2, không subscribe. Lệch so với Nest ghi thành ID-039 (§9.8) | chủ dự án, 2026-11-14 |
+| **QĐ3b-2** | `GET /admin/feature-flags/:name` ở Go đọc thẳng PG, không L1, không L2, không subscribe. Lệch so với Nest ghi thành ID-039 (§9.6) | chủ dự án, 2026-11-14 |
 | **QĐ3b-3** | Các lỗi 500 và hành vi lạ a–e, g–i của KS3b §2.7 port nguyên (theo QĐ3-5) | chủ dự án, 2026-11-14 |
 | **QĐ3b-4** | `GET /feature-flags/bootstrap` (public) gộp vào 3b | chủ dự án, 2026-11-14 |
 | **QĐ3b-5** | Các GET của 3b **không** đi shadow trên dev (shadow cần token ADMIN). Thay vào đó, GET qua cổng §4.4 bằng replaydiff offline. Thứ tự cắt: `POST` → `PATCH` → `DELETE` → `GET /admin/feature-flags` → `GET /admin/feature-flags/{name}` → `GET /feature-flags/bootstrap` | chủ dự án, 2026-11-14 |
