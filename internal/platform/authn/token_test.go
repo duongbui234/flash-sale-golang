@@ -518,3 +518,20 @@ func TestDocAccessBestEffort(t *testing.T) {
 		t.Error("rỗng phải ẩn danh")
 	}
 }
+
+func TestDocAccessBestEffort_StringClaim(t *testing.T) {
+	for _, c := range []struct {
+		raw, want string
+		loi       bool
+	}{
+		{`{"sub":[1e400],"tokenType":"access"}`, "Infinity", false},
+		{`{"sub":[1,[null,true]],"tokenType":"access"}`, "1,,true", false},
+		{`{"sub":{"toString":null},"tokenType":"access"}`, "", true},
+		{`{"sub":[{"toString":0}],"tokenType":"access"}`, "", true},
+	} {
+		d, ok := DocAccessBestEffort("ci-secret", kyHS256("ci-secret", []byte(c.raw)), time.Unix(1, 0))
+		if !ok || d.UserID != c.want || d.UserIDStringLoi != c.loi {
+			t.Errorf("%s: %+v ok=%v", c.raw, d, ok)
+		}
+	}
+}

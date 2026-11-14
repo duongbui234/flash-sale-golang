@@ -31,6 +31,10 @@ func NewInvalidator(rdb *goredis.Client, kenh string, log *slog.Logger) *Invalid
 	if kenh == "" {
 		panic("featureflag: kênh Pub/Sub rỗng")
 	}
+	// DB15 dành riêng cho test; Pub/Sub của Redis không tách theo DB.
+	if rdb != nil && rdb.Options().DB == 15 && kenh == "feature-flags:invalidate" {
+		panic("featureflag: Redis DB15 không được publish kênh mặc định")
+	}
 	if log == nil {
 		log = slog.Default()
 	}

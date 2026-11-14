@@ -1,7 +1,9 @@
 package main
 
 import (
+	"github.com/ddevtk/flash-sale-golang/test/testauth"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -39,6 +41,31 @@ func TestFeatureFlag_RouterThat(t *testing.T) {
 		}
 		if c.status == 204 && (got.Body.Len() != 0 || got.Header().Get("Content-Type") != "") {
 			t.Errorf("204: %v %s", got.Header(), got.Body.String())
+		}
+	}
+}
+
+func TestFeatureFlag_BootstrapStringClaim(t *testing.T) {
+	m := moFeatureFlag(t)
+	testdb.NapSeed(t, m.db, "feature-flags-ks3b.sql")
+	for _, c := range []struct {
+		payload string
+		status  int
+		body    string
+	}{
+		{`{"sub":[1e400],"tokenType":"access"}`, 200, `"ks_b":true`},
+		{`{"sub":{"toString":null},"tokenType":"access"}`, 500, `"msg":"Internal server error"`},
+	} {
+		tok, err := testauth.KyTho("HS256", secretCIAccess, []byte(`{"alg":"HS256","typ":"JWT"}`), []byte(c.payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("GET", "/api/v1/feature-flags/bootstrap", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		m.h.ServeHTTP(rec, req)
+		if rec.Code != c.status || !strings.Contains(rec.Body.String(), c.body) {
+			t.Errorf("%s: %d %s", c.payload, rec.Code, rec.Body.String())
 		}
 	}
 }
