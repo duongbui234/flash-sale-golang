@@ -15,7 +15,7 @@
 // tay (KS3b §1.2) được đối chiếu: lệch ⇒ in LỆCH ra stderr, exit 1.
 //
 // Chạy (từ gốc repo Go; Node v24.15.0):
-//   node scripts/probe/p-feature-flag-dto.mjs > internal/platform/jsquery/testdata/category-dto.jsonl
+//   node scripts/probe/p-feature-flag-dto.mjs > internal/platform/jsquery/testdata/feature-flag-dto.jsonl
 'use strict';
 
 import path from 'node:path';

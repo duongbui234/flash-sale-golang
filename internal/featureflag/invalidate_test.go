@@ -135,3 +135,21 @@ func TestInvalidator_KenhRong_Panic(t *testing.T) {
 	}()
 	NewInvalidator(nil, "", nil)
 }
+
+func TestInvalidator_DB15TuChoiKenhMacDinh(t *testing.T) {
+	// Không kết nối: cấu hình sai phải bị chặn trước mọi HDEL/PUBLISH.
+	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1", DB: 15})
+	defer rdb.Close()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("DB15 không được dùng kênh invalidate mặc định")
+		}
+	}()
+	NewInvalidator(rdb, "feature-flags:invalidate", nil)
+}
+
+func TestInvalidator_DB0ChoPhepKenhMacDinh(t *testing.T) {
+	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1", DB: 0})
+	defer rdb.Close()
+	NewInvalidator(rdb, "feature-flags:invalidate", nil)
+}

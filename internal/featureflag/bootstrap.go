@@ -15,7 +15,11 @@ func (s *Service) Bootstrap(ctx context.Context, d authn.DanhTinh) (map[string]b
 	names := []string{}
 	for _, f := range flags {
 		if f.ClientVisible {
-			values[f.Name] = danhGia(&f, d)
+			value, err := danhGia(&f, d)
+			if err != nil {
+				return nil, nil, err
+			}
+			values[f.Name] = value
 			names = append(names, f.Name)
 		}
 	}

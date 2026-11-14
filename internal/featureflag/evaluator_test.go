@@ -74,7 +74,7 @@ func TestDanhGia_ThuTu(t *testing.T) {
 		{"sub số vẫn băm", &Flag{Name: "loyalty_program", Enabled: true, RolloutPercentage: 9},
 			authn.DanhTinh{UserID: "5", UserIDTruthy: true}, true},
 	} {
-		if got := danhGia(c.f, c.d); got != c.muon {
+		if got, err := danhGia(c.f, c.d); err != nil || got != c.muon {
 			t.Errorf("%s: %v, muốn %v", c.ten, got, c.muon)
 		}
 	}
@@ -91,5 +91,27 @@ func TestBootstrap_ClientVisible(t *testing.T) {
 	}
 	if !reflect.DeepEqual(values, map[string]bool{"enable_review_images": false, "ks_b": false, "loyalty_program": false, "new_checkout_flow": false}) {
 		t.Fatalf("flags: %v", values)
+	}
+}
+
+func TestDanhGia_StringLoiChiKhiBam(t *testing.T) {
+	d := dt("", "SELLER")
+	d.UserIDTruthy = true
+	d.UserIDLaChuoi = false
+	d.UserIDStringLoi = true
+	for _, c := range []struct {
+		f         Flag
+		want, loi bool
+	}{
+		{Flag{Enabled: true, RolloutPercentage: 30}, false, true},
+		{Flag{Enabled: false, RolloutPercentage: 30}, false, false},
+		{Flag{Enabled: true, RolloutPercentage: 100}, true, false},
+		{Flag{Enabled: true, RolloutPercentage: 0}, false, false},
+		{Flag{Enabled: true, RolloutPercentage: 30, AllowedRoles: []string{"SELLER"}}, true, false},
+	} {
+		got, err := danhGia(&c.f, d)
+		if got != c.want || (err != nil) != c.loi {
+			t.Errorf("%+v: %v %v", c.f, got, err)
+		}
 	}
 }

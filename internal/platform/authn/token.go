@@ -395,6 +395,7 @@ func chuoiJSON(v json.RawMessage) (string, bool) {
 type DanhTinh struct {
 	UserID                      string
 	UserIDTruthy, UserIDLaChuoi bool
+	UserIDStringLoi             bool
 	Role                        string
 	RoleTruthy, RoleLaChuoi     bool
 }
@@ -417,50 +418,65 @@ func DocAccessBestEffort(secret, raw string, now time.Time) (DanhTinh, bool) {
 	if s, _ := chuoiJSON(p.truong["tokenType"]); s != "access" {
 		return DanhTinh{}, false
 	}
-	user, ut, us := claimDanhTinh(p.truong["sub"])
-	role, rt, rs := claimDanhTinh(p.truong["role"])
-	return DanhTinh{user, ut, us, role, rt, rs}, true
+	user, ut, us, ul := claimDanhTinh(p.truong["sub"])
+	role, rt, rs, _ := claimDanhTinh(p.truong["role"])
+	return DanhTinh{UserID: user, UserIDTruthy: ut, UserIDLaChuoi: us, UserIDStringLoi: ul, Role: role, RoleTruthy: rt, RoleLaChuoi: rs}, true
 }
 
-func claimDanhTinh(raw json.RawMessage) (string, bool, bool) {
+func claimDanhTinh(raw json.RawMessage) (string, bool, bool, bool) {
 	if len(raw) == 0 {
-		return "undefined", false, false
+		return "undefined", false, false, false
 	}
 	var v any
-	// json.Unmarshal từ chối Infinity (JSON.parse chấp nhận 1e400).
-	if f, ok := soJSON(raw); ok {
-		return httpx.SoJSNode(f), f != 0, false
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil {
+		return "", false, false, true
 	}
-	_ = json.Unmarshal(raw, &v)
 	switch x := v.(type) {
 	case nil:
-		return "null", false, false
+		return "null", false, false, false
 	case string:
-		return x, x != "", true
+		return x, x != "", true, false
 	case bool:
-		return strconv.FormatBool(x), x, false
+		return strconv.FormatBool(x), x, false, false
+	case json.Number:
+		f, _ := strconv.ParseFloat(string(x), 64)
+		return httpx.SoJSNode(f), f != 0, false, false
 	default:
-		return chuoiClaim(v), true, false
+		text, ok := chuoiClaim(v)
+		return text, true, false, !ok
 	}
 }
 
-func chuoiClaim(v any) string {
+// JSON không mang hàm: own toString không gọi được, valueOf không trả primitive.
+func chuoiClaim(v any) (string, bool) {
 	switch x := v.(type) {
 	case nil:
-		return ""
+		return "", true
 	case string:
-		return x
-	case float64:
-		return httpx.SoJSNode(x)
+		return x, true
+	case json.Number:
+		f, _ := strconv.ParseFloat(string(x), 64)
+		return httpx.SoJSNode(f), true
 	case bool:
-		return strconv.FormatBool(x)
+		return strconv.FormatBool(x), true
 	case []any:
 		parts := make([]string, len(x))
 		for i, item := range x {
-			parts[i] = chuoiClaim(item)
+			text, ok := chuoiClaim(item)
+			if !ok {
+				return "", false
+			}
+			parts[i] = text
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
+	case map[string]any:
+		if _, own := x["toString"]; own {
+			return "", false
+		}
+		return "[object Object]", true
 	default:
-		return "[object Object]"
+		return "", false
 	}
 }
