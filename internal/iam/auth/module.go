@@ -2,10 +2,8 @@
 package auth
 
 import (
-	"context"
 	"log/slog"
 	"math"
-	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -142,26 +140,13 @@ func New(d Deps) *Module {
 //     (spec SP2 §13.2 "Guard", §13.3). Lỗi CSRF thắng lỗi quyền; Perm gặp
 //     Guards.Quyen nil ⇒ panic ngay ở đây (lỗi nối dây).
 //
-// Mọi route bọc khongHuyCtx NGOÀI chuỗi guard (A37 mức guard, spec SP2 §18
+// Mọi route bọc guard.KhongHuyCtx NGOÀI chuỗi guard (A37 mức guard, spec SP2 §18
 // mục 10).
 func (m *Module) Mount(r chi.Router) {
-	r.With(khongHuyCtx, m.g.PublicRL(20, time.Minute)).Post("/auth/refresh", m.h.refresh)
-	r.With(khongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai())).Post("/auth/logout", m.h.logout)
-	r.With(khongHuyCtx, m.g.PublicRLTB(5, time.Minute, "login")).Post("/auth/login", m.h.login)
-	r.With(khongHuyCtx, m.g.PublicRL(10, time.Minute)).Post("/auth/register", m.h.register)
-	r.With(khongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai(), guard.Perm(authz.UserAnonymize))).
+	r.With(guard.KhongHuyCtx, m.g.PublicRL(20, time.Minute)).Post("/auth/refresh", m.h.refresh)
+	r.With(guard.KhongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai())).Post("/auth/logout", m.h.logout)
+	r.With(guard.KhongHuyCtx, m.g.PublicRLTB(5, time.Minute, "login")).Post("/auth/login", m.h.login)
+	r.With(guard.KhongHuyCtx, m.g.PublicRL(10, time.Minute)).Post("/auth/register", m.h.register)
+	r.With(guard.KhongHuyCtx, m.g.ProtectedCSRF(guard.JWTLai(), guard.Perm(authz.UserAnonymize))).
 		Post("/auth/{userId}/anonymize", m.h.anonymize)
-}
-
-// khongHuyCtx thay ctx của request bằng context.WithoutCancel(r.Context())
-// TRƯỚC chuỗi guard (A37 phủ cả chuỗi guard của route auth; spec SP2 §11.3,
-// §18 mục 10). Nest không huỷ guard hay handler khi client ngắt: RateLimit
-// vẫn ZADD, JwtAuthGuard vẫn đọc phiên, logout vẫn thu hồi. Nếu Verifier,
-// RateLimit hay JWTLai chạy dưới ctx bị huỷ, go-redis trả ctx.Err() ⇒ logout
-// 500 mà session:<sid> còn nguyên. Giá trị của ctx (correlation id, user,
-// logger) giữ nguyên; chỉ bỏ tín hiệu huỷ và deadline.
-func khongHuyCtx(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithoutCancel(r.Context())))
-	})
 }
