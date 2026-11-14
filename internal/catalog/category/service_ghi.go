@@ -116,18 +116,19 @@ func (g *cauHinhGhi) voiKetNoi(ctx context.Context, f func(q *catalogdb.Queries)
 }
 
 // trongTx chạy f trong transaction có hạn (ID-035), câu đầu là khoá cây
-// (ID-038). f lỗi ⇒ ROLLBACK; không lỗi ⇒ COMMIT.
-func (g *cauHinhGhi) trongTx(ctx context.Context, f func(q *catalogdb.Queries) error) error {
+// (ID-038). f nhận ctx có hạn của transaction (dùng nó cho MỌI câu). f lỗi
+// ⇒ ROLLBACK; không lỗi ⇒ COMMIT.
+func (g *cauHinhGhi) trongTx(ctx context.Context, f func(ctx context.Context, q *catalogdb.Queries) error) error {
 	tx, err := pg.BatDauTxHan(ctx, g.pool, g.han, g.log)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := tx.Chay(ctx, func(c pgx.Tx) error {
-		if err := pg.AdvisoryXactLock(ctx, c, khoaCayCategory); err != nil {
+	if err := tx.Chay(ctx, func(ctxHan context.Context, c pgx.Tx) error {
+		if err := pg.AdvisoryXactLock(ctxHan, c, khoaCayCategory); err != nil {
 			return err
 		}
-		return f(catalogdb.New(c))
+		return f(ctxHan, catalogdb.New(c))
 	}); err != nil {
 		return err
 	}
@@ -177,7 +178,7 @@ func (s *service) Create(ctx context.Context, in TaoCategory) (*Category, error)
 		active = in.IsActive.V
 	}
 	var row catalogdb.CatalogCategory
-	err := g.trongTx(ctx, func(q *catalogdb.Queries) error {
+	err := g.trongTx(ctx, func(ctx context.Context, q *catalogdb.Queries) error {
 		level := int32(0)
 		if coParent {
 			p, co, err := tim(ctx, q, in.ParentID.V)
@@ -293,7 +294,7 @@ func (s *service) Move(ctx context.Context, id string, cha Truong[string]) (*Cat
 		return nil, err
 	}
 	var row catalogdb.CatalogCategory
-	err := g.trongTx(ctx, func(q *catalogdb.Queries) error {
+	err := g.trongTx(ctx, func(ctx context.Context, q *catalogdb.Queries) error {
 		if err := kiemChuyen(ctx, q, id, cha); err != nil {
 			return err
 		}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -145,5 +147,22 @@ func TestSoCap_PhatHienLech(t *testing.T) {
 	}
 	if lech != 2 || len(b.Cap) != 4 {
 		t.Fatalf("%d cặp, %d lệch; muốn 4 cặp, 2 lệch", len(b.Cap), lech)
+	}
+}
+
+// Review cuối (Minor 3 nâng Important): file mục bị cắt ⇒ KichBan3a lỗi, cổng
+// không thể xanh khi thiếu biến thể hay route.
+func TestKichBan3a_FileCut_Loi(t *testing.T) {
+	raw, err := os.ReadFile(golden.OfflineDir() + "/category.muc.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dong := strings.SplitAfter(string(raw), "\n")
+	f := filepath.Join(t.TempDir(), "cut.jsonl")
+	if err := os.WriteFile(f, []byte(strings.Join(dong[:10], "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := KichBan3a(f); err == nil {
+		t.Fatal("file mục 10 dòng phải lỗi (muốn 65 biến thể một bước, 4 route)")
 	}
 }

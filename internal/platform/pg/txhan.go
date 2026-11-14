@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 )
 
 // HanTx là cặp hạn của interactive transaction Prisma ($transaction(async tx
@@ -49,12 +51,13 @@ const msgRollbackLoi = "pg: ROLLBACK tx có hạn lỗi"
 //
 // Tới hạn: đặt toiHan, chờ mu (câu đang chạy trả kết quả thật), ROLLBACK rồi
 // trả kết nối. Method nào lấy mu khi toiHan đã đặt mà hẹn giờ chưa làm thì tự
-// làm trước (xuLyHan), nên không câu nào lọt qua sau hạn.
+// làm trước (xuLyHan). Câu trong Chay chạy dưới ctx có hạn nên cũng dừng ở hạn.
 type TxHan struct {
 	mu     sync.Mutex
 	c      *pgxpool.Conn
 	tx     pgx.Tx
 	hen    *time.Timer
+	hanLuc time.Time // BEGIN xong + Tong: hạn của ctx mà Chay đưa cho f
 	ctxHan context.Context
 	log    *slog.Logger
 	dong   bool
@@ -88,6 +91,7 @@ func BatDauTxHan(ctx context.Context, pool *pgxpool.Pool, h HanTx, log *slog.Log
 	}
 	t := &TxHan{c: c, tx: tx, ctxHan: context.WithoutCancel(ctx), log: log}
 	t.mu.Lock()
+	t.hanLuc = clock.NowMono().Add(h.Tong) // đồng hồ đơn điệu: hạn là thời gian trôi, không ghi ra dữ liệu
 	t.hen = time.AfterFunc(h.Tong, t.toiHanTx)
 	t.mu.Unlock()
 	return t, nil
@@ -134,18 +138,22 @@ func (t *TxHan) moTx() error {
 	return nil
 }
 
-// Chay chạy f trên transaction, giữ mu suốt f (bộ hẹn giờ chờ f xong rồi mới
-// ROLLBACK). Tx đã quá hạn ⇒ ErrTxHetHan, đã đóng ⇒ ErrTxDaDong, f không chạy.
-// f nhận pgx.Tx thật để dựng catalogdb.New(tx) — TxHan không tự cài DBTX vì
-// luật L6-sql cấm chuyển tiếp chữ SQL dạng tham số (test/arch). f không được
-// giữ tx sau khi trả về.
-func (t *TxHan) Chay(ctx context.Context, f func(pgx.Tx) error) error {
+// Chay chạy f trên transaction, giữ mu suốt f. f nhận ctx có HẠN = lúc BEGIN
+// xong + Tong (review cuối lát 3a): câu đang chạy hay đang chờ khoá (kể cả
+// pg_advisory_xact_lock) bị pgx huỷ đúng hạn ⇒ lỗi ⇒ bên gọi ROLLBACK — không
+// câu nào chạy quá hạn rồi mới bị bỏ ở Commit. Tx đã quá hạn ⇒ ErrTxHetHan,
+// đã đóng ⇒ ErrTxDaDong, f không chạy. f nhận pgx.Tx thật để dựng
+// catalogdb.New(tx) — TxHan không tự cài DBTX vì luật L6-sql cấm chuyển tiếp
+// chữ SQL dạng tham số (test/arch). f không được giữ tx hay ctx sau khi trả về.
+func (t *TxHan) Chay(ctx context.Context, f func(context.Context, pgx.Tx) error) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.moTx(); err != nil {
 		return err
 	}
-	return f(t.tx)
+	ctxHan, huy := context.WithDeadline(ctx, t.hanLuc)
+	defer huy()
+	return f(ctxHan, t.tx)
 }
 
 // Commit: COMMIT rồi trả kết nối (cả khi COMMIT lỗi).
