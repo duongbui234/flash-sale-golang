@@ -1,0 +1,229 @@
+package replaydiff
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
+)
+
+// ScriptOffline: app Nest offline tổng quát, tính từ gốc repo.
+const ScriptOffline = "scripts/probe/p-offline.mjs"
+
+func moiClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+}
+
+// ── N ───────────────────────────────────────────────────────────────────────
+
+// BenNest là app Nest offline chạy `p-offline.mjs --phuc-vu`.
+type BenNest struct {
+	URL, URLDieuKhien string
+	client            *http.Client
+}
+
+func (b *BenNest) layClient() *http.Client {
+	if b.client == nil {
+		b.client = moiClient()
+	}
+	return b.client
+}
+
+func (b *BenNest) dieuKhien(ctx context.Context, duong string, v any) error {
+	than, _ := json.Marshal(v)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.URLDieuKhien+duong, bytes.NewReader(than))
+	if err != nil {
+		return err
+	}
+	res, err := b.layClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	tl, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("điều khiển %s: %d %s", duong, res.StatusCode, tl)
+	}
+	return nil
+}
+
+func (b *BenNest) Xoa(ctx context.Context) error {
+	return b.dieuKhien(ctx, "/__dieu-khien/xoa", map[string]any{})
+}
+func (b *BenNest) DatDongHo(ms int64) error {
+	return b.dieuKhien(context.Background(), "/__dieu-khien/dong-ho", map[string]any{"ms": ms})
+}
+func (b *BenNest) Gui(ctx context.Context, m golden.MucOffline) (PhanHoi, error) {
+	return GuiHTTP(ctx, b.layClient(), b.URL, m)
+}
+
+// ── G ───────────────────────────────────────────────────────────────────────
+
+// BenGo là router Go (URL của httptest.NewServer(buildRouter(d))) trên
+// database Pool, đồng hồ DatNow; Redis DB 15 dùng chung với N.
+type BenGo struct {
+	URL    string
+	Pool   *pgxpool.Pool
+	Redis  *goredis.Client
+	Seed   string // tên file trong test/testdb/seed (seed của module)
+	DatNow func(ms int64)
+	client *http.Client
+}
+
+var reDB15 = regexp.MustCompile(`(^| )db=15( |$)`)
+
+// FlushDB15 kiểm kết nối ở DB 15 (CLIENT INFO) rồi FLUSHDB.
+func FlushDB15(ctx context.Context, rdb *goredis.Client) error {
+	cn := rdb.Conn()
+	defer cn.Close()
+	info, err := cn.ClientInfo(ctx).Result()
+	if err != nil {
+		return err
+	}
+	if info.DB != 15 {
+		return fmt.Errorf("replaydiff: Redis không ở DB 15 (db=%d)", info.DB)
+	}
+	return cn.FlushDB(ctx).Err()
+}
+
+// DatPhien đặt session:off-<role> của ba role như xoa() của p-offline.mjs.
+func DatPhien(ctx context.Context, rdb *goredis.Client) error {
+	for _, role := range []string{"ADMIN", "SELLER", "USER"} {
+		v := fmt.Sprintf(`{"userId":%q,"role":%q}`, UID[role], role)
+		if err := rdb.Set(ctx, "session:"+SID(role), v, 86400*time.Second).Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *BenGo) Xoa(ctx context.Context) error {
+	if err := FlushDB15(ctx, b.Redis); err != nil {
+		return err
+	}
+	if err := testdb.DatLaiIDTatDinh(ctx, b.Pool); err != nil { // kiểm tên database thử trước mọi ghi
+		return err
+	}
+	raw, err := os.ReadFile(testdb.DuongDanSeed(b.Seed))
+	if err != nil {
+		return err
+	}
+	if _, err := b.Pool.Exec(ctx, string(raw)); err != nil {
+		return fmt.Errorf("nạp seed %s: %w", b.Seed, err)
+	}
+	return DatPhien(ctx, b.Redis)
+}
+
+func (b *BenGo) DatDongHo(ms int64) error { b.DatNow(ms); return nil }
+
+func (b *BenGo) Gui(ctx context.Context, m golden.MucOffline) (PhanHoi, error) {
+	if b.client == nil {
+		b.client = moiClient()
+	}
+	return GuiHTTP(ctx, b.client, b.URL, m)
+}
+
+// ── App Nest ────────────────────────────────────────────────────────────────
+
+type boDem struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (w *boDem) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+func (w *boDem) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
+}
+
+// MoAppNest chạy `node p-offline.mjs --module <module> --phuc-vu 0
+// --dieu-khien 0` ở gocRepo trên database dbURL (id tất định + seed), secret
+// CI, PROBE_KHOA_DB15=da-giu — bên gọi PHẢI đang giữ khoá Redis DB 15. Chờ
+// dòng sẵn sàng (≤ 2 phút); cleanup đóng stdin, quá 30 s thì kill.
+func MoAppNest(t testing.TB, gocRepo, module, dbURL string) *BenNest {
+	t.Helper()
+	cmd := exec.Command("node", ScriptOffline, "--module", module, "--phuc-vu", "0", "--dieu-khien", "0")
+	cmd.Dir = gocRepo
+	cmd.Env = append(os.Environ(), "PROBE_DATABASE_URL="+dbURL, "JWT_SECRET="+SecretCI, "PROBE_KHOA_DB15=da-giu")
+	vao, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ra, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loi := &boDem{}
+	cmd.Stderr = loi
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("chạy app Nest offline: %v", err)
+	}
+	dong := make(chan string, 1)
+	docXong := make(chan struct{})
+	go func() {
+		defer close(docXong)
+		sc := bufio.NewScanner(ra)
+		sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+		gui := false
+		for sc.Scan() {
+			// Prisma in prisma:error ra stdout; chỉ dòng JSON sanSang là tín hiệu.
+			if !gui && strings.HasPrefix(sc.Text(), `{"sanSang"`) {
+				dong <- sc.Text()
+				gui = true
+			}
+		}
+		if !gui {
+			dong <- ""
+		}
+	}()
+	t.Cleanup(func() {
+		_ = vao.Close()
+		xong := make(chan error, 1)
+		go func() {
+			<-docXong
+			xong <- cmd.Wait()
+		}()
+		select {
+		case <-xong:
+		case <-time.After(30 * time.Second):
+			_ = cmd.Process.Kill()
+			<-xong
+		}
+	})
+	var s struct {
+		SanSang       bool `json:"sanSang"`
+		Cong          int  `json:"cong"`
+		CongDieuKhien int  `json:"congDieuKhien"`
+	}
+	select {
+	case d := <-dong:
+		if err := json.Unmarshal([]byte(d), &s); err != nil || !s.SanSang || s.Cong == 0 || s.CongDieuKhien == 0 {
+			t.Fatalf("app Nest offline không sẵn sàng (dòng %q):\n%s", d, loi.String())
+		}
+	case <-time.After(2 * time.Minute):
+		t.Fatalf("app Nest offline: chờ sẵn sàng quá 2 phút:\n%s", loi.String())
+	}
+	return &BenNest{URL: fmt.Sprintf("http://127.0.0.1:%d", s.Cong), URLDieuKhien: fmt.Sprintf("http://127.0.0.1:%d", s.CongDieuKhien)}
+}

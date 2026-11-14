@@ -1,0 +1,149 @@
+package replaydiff
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
+)
+
+func TestRouteCua(t *testing.T) {
+	for p, muon := range map[string]string{
+		"POST /api/v1/categories": "POST /api/v1/categories",
+		"PATCH /api/v1/categories/01900000-0000-7000-8000-0000000000a2":      "PATCH /api/v1/categories/{id}",
+		"PATCH /api/v1/categories/abc":                                       "PATCH /api/v1/categories/{id}",
+		"PATCH /api/v1/categories/01900000-0000-7000-8000-0000000000A1/move": "PATCH /api/v1/categories/{id}/move",
+		"DELETE /api/v1/categories/abc":                                      "DELETE /api/v1/categories/{id}",
+	} {
+		m, path, _ := strings.Cut(p, " ")
+		if g := RouteCua(m, path); g != muon {
+			t.Errorf("%s ⇒ %s, muốn %s", p, g, muon)
+		}
+	}
+}
+
+func TestBangKetQua_Dat(t *testing.T) {
+	cap := func(route, bt string, n int, khop bool) []KetQuaCap {
+		var ra []KetQuaCap
+		for range n {
+			ra = append(ra, KetQuaCap{Route: route, BienThe: bt, Khop: khop})
+		}
+		return ra
+	}
+	ok := BangKetQua{Cap: append(cap("R", "a", 50, true), cap("R", "b", 50, true)...)}
+	if err := ok.Dat(100, 5); err != nil {
+		t.Errorf("100 cặp, 2 biến thể × 50: %v", err)
+	}
+	if err := (BangKetQua{Cap: append(cap("R", "a", 50, true), cap("R", "b", 49, true)...)}).Dat(100, 5); err == nil {
+		t.Error("route 99 cặp phải lỗi")
+	}
+	if err := (BangKetQua{Cap: append(cap("R", "a", 96, true), cap("R", "b", 4, true)...)}).Dat(100, 5); err == nil {
+		t.Error("biến thể 4 cặp phải lỗi")
+	}
+	if err := (BangKetQua{Cap: append(cap("R", "a", 99, true), cap("R", "a", 1, false)...)}).Dat(100, 5); err == nil {
+		t.Error("1 diff phải lỗi")
+	}
+	var b bytes.Buffer
+	ok.In(&b)
+	if !strings.Contains(b.String(), "R") || !strings.Contains(b.String(), "100") {
+		t.Errorf("bảng in:\n%s", b.String())
+	}
+}
+
+func TestChuanRedis_RateLimit(t *testing.T) {
+	d := []KhoaRedisChuan{{Key: "rate_limit:u", Kieu: "zset", GiaTri: []any{[]any{"1794625445678-0.123", "1794625445678"}}, TTLMs: 59000}}
+	g := ChuanRedis(d)
+	if v := g[0].GiaTri.([]any)[0].([]any)[0]; v != "1794625445678-*" {
+		t.Errorf("member %v", v)
+	}
+	if g[0].TTLMs != 59000 {
+		t.Errorf("ttl %d — giữ nguyên, so có dung sai ±3 s ở SoRedis", g[0].TTLMs)
+	}
+	a := []KhoaRedisChuan{{Key: "k", Kieu: "string", GiaTri: "v", TTLMs: 86400000}}
+	b := []KhoaRedisChuan{{Key: "k", Kieu: "string", GiaTri: "v", TTLMs: 86397500}}
+	if d := SoRedis(a, b); d != "" {
+		t.Errorf("TTL lệch 2,5 s phải khớp: %s", d)
+	}
+	b[0].TTLMs = 86390000
+	if d := SoRedis(a, b); d == "" {
+		t.Error("TTL lệch 10 s phải lệch")
+	}
+}
+
+func TestKichBan3a_DuBienThe(t *testing.T) {
+	ds, err := KichBan3a(golden.OfflineDir() + "/category.muc.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ds) != 65+3 {
+		t.Fatalf("%d biến thể, muốn 68", len(ds))
+	}
+	routes := map[string]int{}
+	for _, b := range ds {
+		routes[b.Route]++
+	}
+	if len(routes) != 4 {
+		t.Errorf("route %v", routes)
+	}
+}
+
+// benLech bọc một Ben và đổi msg của một path: replay phải ra đúng các cặp lệch.
+type benLech struct {
+	Ben
+	path string
+}
+
+func (b benLech) Gui(ctx context.Context, m golden.MucOffline) (PhanHoi, error) {
+	ph, err := b.Ben.Gui(ctx, m)
+	if err == nil && m.Path == b.path {
+		ph.Than = bytes.Replace(ph.Than, []byte("Category không tồn tại"), []byte("Category khong ton tai"), 1)
+	}
+	return ph, err
+}
+
+// benHTTP là Ben trên một http.Handler giả, không DB — đủ để thử bộ so.
+type benHTTP struct{ h http.Handler }
+
+func (b benHTTP) Xoa(context.Context) error { return nil }
+func (b benHTTP) DatDongHo(int64) error     { return nil }
+func (b benHTTP) Gui(_ context.Context, m golden.MucOffline) (PhanHoi, error) {
+	req, err := DungYeuCau("", m)
+	if err != nil {
+		return PhanHoi{}, err
+	}
+	rec := httptest.NewRecorder()
+	b.h.ServeHTTP(rec, req)
+	return PhanHoi{Status: rec.Code, Header: rec.Header(), Than: rec.Body.Bytes()}, nil
+}
+
+func TestSoCap_PhatHienLech(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(404)
+		_, _ = w.Write([]byte(`{"success":false,"data":null,"msg":"Category không tồn tại"}`))
+	})
+	ds := []BienThe{
+		{Ten: "u-vang", Route: "PATCH /api/v1/categories/{id}", Buoc: []golden.MucOffline{{Method: "PATCH", Path: "/api/v1/categories/x"}}},
+		{Ten: "d-vang", Route: "DELETE /api/v1/categories/{id}", Buoc: []golden.MucOffline{{Method: "DELETE", Path: "/api/v1/categories/y"}}},
+	}
+	b, err := Chay(context.Background(), benHTTP{h}, benLech{benHTTP{h}, "/api/v1/categories/x"}, NoiTrangThai{}, ds, 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lech := 0
+	for _, c := range b.Cap {
+		if !c.Khop {
+			lech++
+			if c.BienThe != "u-vang" || !strings.Contains(c.Diff, "thân") {
+				t.Errorf("cặp lệch %+v", c)
+			}
+		}
+	}
+	if lech != 2 || len(b.Cap) != 4 {
+		t.Fatalf("%d cặp, %d lệch; muốn 4 cặp, 2 lệch", len(b.Cap), lech)
+	}
+}

@@ -1,0 +1,526 @@
+package replaydiff
+
+// Bộ chạy parallel replay (spec SP3 §4.3; plan sp3a Task 10): mỗi cặp chạy
+// một biến thể lên N (app Nest offline) rồi G (router Go), mỗi bên trên
+// database riêng vừa Xoa, so status, header không volatile, thân, dump bảng
+// (NOW() server thay NowServer), tập bảng đổi số dòng và Redis DB 15.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/shadow/authdiff"
+	"github.com/ddevtk/flash-sale-golang/test/testauth"
+)
+
+// Hằng chung với scripts/probe/p-offline.mjs: secret CI, user seed, cặp CSRF.
+const (
+	SecretCI = "ci-secret"
+	csrf     = "9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9"
+	csrfLech = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+)
+
+// UID: user seed (test/testdb/seed/auth-seed.sql) của ba role — cùng UID của p-offline.mjs.
+var UID = map[string]string{
+	"ADMIN":  "5b2c0000-0000-7000-8000-000000000a01",
+	"SELLER": "5b2c0000-0000-7000-8000-000000000a02",
+	"USER":   "5b2c0000-0000-7000-8000-000000049941",
+}
+
+// SID: sid phiên của role (session:off-<role>, đặt sau mỗi Xoa).
+func SID(role string) string { return "off-" + strings.ToLower(role) }
+
+// PhanHoi là response của một bước.
+type PhanHoi struct {
+	Status int
+	Header http.Header
+	Than   []byte
+}
+
+// Ben là một bên của cặp.
+type Ben interface {
+	// Xoa: FLUSHDB Redis DB 15 (kiểm db=15), nạp lại seed module, đặt lại
+	// chuỗi id tất định, đặt phiên của ba role.
+	Xoa(ctx context.Context) error
+	// DatDongHo đặt đồng hồ (ms Unix) cho request kế.
+	DatDongHo(ms int64) error
+	Gui(ctx context.Context, m golden.MucOffline) (PhanHoi, error)
+}
+
+// DungYeuCau dựng request của mục trên gốc URL goc ("" ⇒ path trơn, cho
+// httptest): token access ký secret CI ở đồng hồ của mục, cặp CSRF như
+// p-offline.mjs, XFF cố định.
+func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
+	var than io.Reader = http.NoBody
+	if m.Body != nil {
+		than = strings.NewReader(*m.Body)
+	}
+	req, err := http.NewRequest(m.Method, goc+m.Path, than)
+	if err != nil {
+		return nil, err
+	}
+	if m.ContentType != nil {
+		req.Header.Set("Content-Type", *m.ContentType)
+	}
+	req.Header.Set("X-Forwarded-For", "10.140.0.1")
+	if m.Auth != nil {
+		role := *m.Auth
+		tok, err := testauth.MintAccess(SecretCI, UID[role], role, SID(role), time.UnixMilli(m.MsDongHo), 900*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if m.Csrf == "co" || m.Csrf == "lech" {
+			req.Header.Set("Cookie", "XSRF-TOKEN="+csrf)
+			h := csrf
+			if m.Csrf == "lech" {
+				h = csrfLech
+			}
+			req.Header.Set("X-XSRF-TOKEN", h)
+		}
+	}
+	return req, nil
+}
+
+// GuiHTTP gửi mục tới server goc.
+func GuiHTTP(ctx context.Context, c *http.Client, goc string, m golden.MucOffline) (PhanHoi, error) {
+	req, err := DungYeuCau(goc, m)
+	if err != nil {
+		return PhanHoi{}, err
+	}
+	res, err := c.Do(req.WithContext(ctx))
+	if err != nil {
+		return PhanHoi{}, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	return PhanHoi{Status: res.StatusCode, Header: res.Header, Than: b}, err
+}
+
+// ── Kịch bản ────────────────────────────────────────────────────────────────
+
+// BienThe là một chuỗi bước; Route là route của bước cuối.
+type BienThe struct {
+	Ten, Route string
+	Buoc       []golden.MucOffline
+}
+
+var reSegID = regexp.MustCompile(`^/api/v1/categories/[^/]+`)
+
+// RouteCua: "METHOD path mẫu" — segment id thay {id}.
+func RouteCua(method, path string) string {
+	if p := reSegID.ReplaceAllString(path, "/api/v1/categories/{id}"); p != path {
+		return method + " " + p
+	}
+	return method + " " + path
+}
+
+// DocMuc đọc <m>.muc.jsonl: mỗi dòng {"id","muc"} là một biến thể một bước.
+func DocMuc(file string) ([]BienThe, error) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var ra []BienThe
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for sc.Scan() {
+		if strings.TrimSpace(sc.Text()) == "" {
+			continue
+		}
+		var d struct {
+			ID  string            `json:"id"`
+			Muc golden.MucOffline `json:"muc"`
+		}
+		if err := json.Unmarshal(sc.Bytes(), &d); err != nil {
+			return nil, err
+		}
+		ra = append(ra, BienThe{Ten: d.ID, Route: RouteCua(d.Muc.Method, d.Muc.Path), Buoc: []golden.MucOffline{d.Muc}})
+	}
+	return ra, sc.Err()
+}
+
+// KichBan3a: 65 biến thể của category.muc.jsonl cộng ba chuỗi nhiều bước
+// (spec SP3 §7.2).
+func KichBan3a(fileMuc string) ([]BienThe, error) {
+	ds, err := DocMuc(fileMuc)
+	if err != nil {
+		return nil, err
+	}
+	const ms = 1794625445678
+	admin, co, ct := "ADMIN", "co", "application/json"
+	buoc := func(method, path, body string) golden.MucOffline {
+		m := golden.MucOffline{Module: "category", Method: method, Path: "/api/v1/categories" + path, Auth: &admin, Csrf: co, MsDongHo: ms}
+		if body != "" {
+			b := body
+			m.ContentType, m.Body = &ct, &b
+		}
+		return m
+	}
+	const (
+		idMoi = "01a00000-0000-7000-8000-000000000001"
+		a     = "01900000-0000-7000-8000-00000000000a"
+		a1    = "01900000-0000-7000-8000-0000000000a1"
+		a1a   = "01900000-0000-7000-8000-000000000a1a"
+		a2    = "01900000-0000-7000-8000-0000000000a2"
+		b     = "01900000-0000-7000-8000-00000000000b"
+	)
+	chuoi := []BienThe{
+		{Ten: "chuoi-create-move-delete", Buoc: []golden.MucOffline{
+			buoc("POST", "", `{"name":"Chuỗi","slug":"chuoi","parentId":"`+a1+`"}`),
+			buoc("PATCH", "/"+idMoi+"/move", `{"newParentId":"`+b+`"}`),
+			buoc("DELETE", "/"+idMoi, ""),
+		}},
+		{Ten: "chuoi-move-hai-tang", Buoc: []golden.MucOffline{
+			buoc("PATCH", "/"+a1+"/move", `{"newParentId":"`+b+`"}`),
+			buoc("PATCH", "/"+a+"/move", `{"newParentId":"`+a1a+`"}`),
+			buoc("PATCH", "/"+a+"/move", `{"newParentId":"`+b+`"}`),
+		}},
+		{Ten: "chuoi-doi-slug-roi-tao-slug-cu", Buoc: []golden.MucOffline{
+			buoc("PATCH", "/"+a2, `{"slug":"a2-moi"}`),
+			buoc("POST", "", `{"name":"x","slug":"a2"}`),
+		}},
+	}
+	for i := range chuoi {
+		cuoi := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]
+		chuoi[i].Route = RouteCua(cuoi.Method, cuoi.Path)
+	}
+	return append(ds, chuoi...), nil
+}
+
+// LechCoChuY: biến thể Go lệch Nest có chủ đích — chỉ so status, dump, bảng
+// đổi và Redis (không thân, không header).
+var LechCoChuY = map[string]string{"category-off-c-than-urlenc": "ID-023"}
+
+// ── Trạng thái ──────────────────────────────────────────────────────────────
+
+// NoiTrangThai: nơi đọc trạng thái của hai bên. Rỗng (PoolN nil) ⇒ chỉ so
+// response (test bộ so).
+type NoiTrangThai struct {
+	PoolN, PoolG *pgxpool.Pool
+	Redis        *goredis.Client // DB 15 dùng chung, không gắn vết
+	Bang         []Bang
+}
+
+type trangThai struct {
+	dump  Dump
+	doi   []string
+	redis []KhoaRedisChuan
+}
+
+// KhoaRedisChuan là authdiff.KhoaRedis sau ChuanRedis.
+type KhoaRedisChuan struct {
+	Key    string
+	Kieu   string
+	GiaTri any
+	TTLMs  int64
+}
+
+// ChuanRedis: member zset rate_limit:* "<ms>-<ngẫu nhiên>" ⇒ "<ms>-*" (như
+// vetAuth của SP2). TTL giữ nguyên; SoRedis so có dung sai.
+func ChuanRedis(ds []KhoaRedisChuan) []KhoaRedisChuan {
+	ra := slices.Clone(ds)
+	for i, k := range ra {
+		if k.Kieu != "zset" || !strings.HasPrefix(k.Key, "rate_limit:") {
+			continue
+		}
+		mang, _ := k.GiaTri.([]any)
+		moi := make([]any, len(mang))
+		for j, p := range mang {
+			cap, _ := p.([]any)
+			if len(cap) == 2 {
+				if s, ok := cap[0].(string); ok {
+					if i := strings.IndexByte(s, '-'); i >= 0 {
+						s = s[:i+1] + "*"
+					}
+					moi[j] = []any{s, cap[1]}
+					continue
+				}
+			}
+			moi[j] = p
+		}
+		ra[i].GiaTri = moi
+	}
+	return ra
+}
+
+// SoRedis: cùng tập key, kiểu, giá trị; TTL trong ±3 s (đồng hồ thật trôi giữa
+// N và G).
+func SoRedis(n, g []KhoaRedisChuan) string {
+	if len(n) != len(g) {
+		return fmt.Sprintf("Redis: %d key ở N, %d ở G", len(n), len(g))
+	}
+	for i := range n {
+		a, b := n[i], g[i]
+		if a.Key != b.Key || a.Kieu != b.Kieu || !reflect.DeepEqual(a.GiaTri, b.GiaTri) {
+			return fmt.Sprintf("Redis key %s: N %v, G %v", a.Key, a, b)
+		}
+		if (a.TTLMs < 0) != (b.TTLMs < 0) || math.Abs(float64(a.TTLMs-b.TTLMs)) > 3000 {
+			return fmt.Sprintf("Redis key %s: TTL N %d, G %d", a.Key, a.TTLMs, b.TTLMs)
+		}
+	}
+	return ""
+}
+
+func dumpRedis(ctx context.Context, rdb *goredis.Client) ([]KhoaRedisChuan, error) {
+	ds, err := authdiff.DumpRedis(ctx, rdb)
+	if err != nil {
+		return nil, err
+	}
+	// Qua JSON để GiaTri thành []any như KhoaRedis đọc từ JSON.
+	b, err := json.Marshal(ds)
+	if err != nil {
+		return nil, err
+	}
+	var ra []KhoaRedisChuan
+	var tho []authdiff.KhoaRedis
+	if err := json.Unmarshal(b, &tho); err != nil {
+		return nil, err
+	}
+	for _, k := range tho {
+		ra = append(ra, KhoaRedisChuan{Key: k.Key, Kieu: k.Kieu, GiaTri: k.GiaTri, TTLMs: k.TTLMs})
+	}
+	return ChuanRedis(ra), nil
+}
+
+// ── Chạy ────────────────────────────────────────────────────────────────────
+
+// KetQuaCap là một cặp.
+type KetQuaCap struct {
+	Route, BienThe string
+	Khop           bool
+	Diff           string
+}
+
+// BangKetQua là mọi cặp của một lượt.
+type BangKetQua struct{ Cap []KetQuaCap }
+
+// soCapCho: số cặp mỗi biến thể để route đủ toiThieuRoute và biến thể đủ toiThieuBienThe.
+func soCapCho(ds []BienThe, toiThieuRoute, toiThieuBienThe int) map[string]int {
+	dem := map[string]int{}
+	for _, b := range ds {
+		dem[b.Route]++
+	}
+	ra := map[string]int{}
+	for r, n := range dem {
+		ra[r] = max(toiThieuBienThe, (toiThieuRoute+n-1)/n)
+	}
+	return ra
+}
+
+// Chay chạy mọi biến thể với số cặp đủ ngưỡng. Lỗi hạ tầng (gửi, Xoa, dump)
+// trả ngay; lệch hành vi ghi vào cặp.
+func Chay(ctx context.Context, n, g Ben, st NoiTrangThai, ds []BienThe, toiThieuRoute, toiThieuBienThe int) (BangKetQua, error) {
+	var b BangKetQua
+	soCap := soCapCho(ds, toiThieuRoute, toiThieuBienThe)
+	for _, bt := range ds {
+		for range soCap[bt.Route] {
+			phN, ttN, err := chayBen(ctx, n, st.PoolN, st, bt)
+			if err != nil {
+				return b, fmt.Errorf("%s ở N: %w", bt.Ten, err)
+			}
+			phG, ttG, err := chayBen(ctx, g, st.PoolG, st, bt)
+			if err != nil {
+				return b, fmt.Errorf("%s ở G: %w", bt.Ten, err)
+			}
+			d := soCap1(bt, phN, phG, ttN, ttG)
+			b.Cap = append(b.Cap, KetQuaCap{Route: bt.Route, BienThe: bt.Ten, Khop: d == "", Diff: d})
+		}
+	}
+	return b, nil
+}
+
+func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, bt BienThe) ([]PhanHoi, trangThai, error) {
+	var tt trangThai
+	if err := ben.Xoa(ctx); err != nil {
+		return nil, tt, err
+	}
+	var truoc Dump
+	var demTruoc map[string]int64
+	var cotTG map[string][]string
+	var err error
+	if pool != nil {
+		if truoc, err = DumpBang(ctx, pool, st.Bang); err != nil {
+			return nil, tt, err
+		}
+		if demTruoc, err = DemMoiBang(ctx, pool); err != nil {
+			return nil, tt, err
+		}
+		if cotTG, err = CotThoiGian(ctx, pool, st.Bang); err != nil {
+			return nil, tt, err
+		}
+	}
+	t0 := time.Now()
+	var phs []PhanHoi
+	for _, m := range bt.Buoc {
+		if err := ben.DatDongHo(m.MsDongHo); err != nil {
+			return nil, tt, err
+		}
+		ph, err := ben.Gui(ctx, m)
+		if err != nil {
+			return nil, tt, err
+		}
+		phs = append(phs, ph)
+	}
+	t1 := time.Now()
+	if pool == nil {
+		return phs, tt, nil
+	}
+	if tt.dump, err = DumpBang(ctx, pool, st.Bang); err != nil {
+		return nil, tt, err
+	}
+	ThayNowServer(truoc, tt.dump, cotTG, time.UnixMilli(bt.Buoc[len(bt.Buoc)-1].MsDongHo), t0, t1)
+	demSau, err := DemMoiBang(ctx, pool)
+	if err != nil {
+		return nil, tt, err
+	}
+	tt.doi = BangDoiSoDong(demTruoc, demSau)
+	if st.Redis != nil {
+		if tt.redis, err = dumpRedis(ctx, st.Redis); err != nil {
+			return nil, tt, err
+		}
+	}
+	return phs, tt, nil
+}
+
+// volatile: đúng VOLATILE của scripts/capture-golden.sh và p-offline.mjs.
+var volatile = map[string]bool{"date": true, "content-length": true, "etag": true, "x-correlation-id": true,
+	"set-cookie": true, "connection": true, "keep-alive": true, "x-ratelimit-remaining": true,
+	"x-ratelimit-reset": true, "retry-after": true}
+
+func headerSo(h http.Header) []string {
+	var ra []string
+	for k, vs := range h {
+		if volatile[strings.ToLower(k)] {
+			continue
+		}
+		for _, v := range vs {
+			ra = append(ra, strings.ToLower(k)+": "+v)
+		}
+	}
+	slices.Sort(ra)
+	return ra
+}
+
+func soCap1(bt BienThe, phN, phG []PhanHoi, ttN, ttG trangThai) string {
+	lech := LechCoChuY[bt.Ten] != ""
+	for i := range phN {
+		n, g := phN[i], phG[i]
+		if n.Status != g.Status {
+			return fmt.Sprintf("bước %d: status N %d, G %d (thân N %s)", i, n.Status, g.Status, n.Than)
+		}
+		if lech {
+			continue
+		}
+		if !bytes.Equal(n.Than, g.Than) {
+			return fmt.Sprintf("bước %d: thân\n N %s\n G %s", i, n.Than, g.Than)
+		}
+		if hn, hg := headerSo(n.Header), headerSo(g.Header); !slices.Equal(hn, hg) {
+			return fmt.Sprintf("bước %d: header\n N %v\n G %v", i, hn, hg)
+		}
+	}
+	if !reflect.DeepEqual(ttN.dump, ttG.dump) {
+		bn, _ := json.Marshal(ttN.dump)
+		bg, _ := json.Marshal(ttG.dump)
+		return fmt.Sprintf("dump bảng lệch\n N %s\n G %s", bn, bg)
+	}
+	if !slices.Equal(ttN.doi, ttG.doi) {
+		return fmt.Sprintf("bảng đổi số dòng: N %v, G %v", ttN.doi, ttG.doi)
+	}
+	return SoRedis(ttN.redis, ttG.redis)
+}
+
+// Dat: mỗi route ≥ toiThieuRoute cặp, mỗi biến thể ≥ toiThieuBienThe cặp, 0
+// diff.
+func (b BangKetQua) Dat(toiThieuRoute, toiThieuBienThe int) error {
+	route, bt := map[string]int{}, map[string]int{}
+	var loi []string
+	for _, c := range b.Cap {
+		route[c.Route]++
+		bt[c.BienThe]++
+		if !c.Khop {
+			loi = append(loi, c.BienThe)
+		}
+	}
+	if len(loi) > 0 {
+		return fmt.Errorf("replaydiff: %d cặp lệch (đầu tiên: %s)", len(loi), loi[0])
+	}
+	for r, n := range route {
+		if n < toiThieuRoute {
+			return fmt.Errorf("replaydiff: route %s chỉ %d cặp, muốn ≥ %d", r, n, toiThieuRoute)
+		}
+	}
+	for t, n := range bt {
+		if n < toiThieuBienThe {
+			return fmt.Errorf("replaydiff: biến thể %s chỉ %d cặp, muốn ≥ %d", t, n, toiThieuBienThe)
+		}
+	}
+	return nil
+}
+
+// In: bảng theo route (cặp, khớp, diff, số biến thể) rồi diff đầu tiên của
+// mỗi biến thể lệch — bảng dán vào PR cắt.
+func (b BangKetQua) In(w io.Writer) {
+	type dong struct{ cap, khop, bt int }
+	route := map[string]*dong{}
+	btCua := map[string]map[string]bool{}
+	diffDau := map[string]string{}
+	for _, c := range b.Cap {
+		d := route[c.Route]
+		if d == nil {
+			d = &dong{}
+			route[c.Route] = d
+			btCua[c.Route] = map[string]bool{}
+		}
+		d.cap++
+		btCua[c.Route][c.BienThe] = true
+		if c.Khop {
+			d.khop++
+		} else if diffDau[c.BienThe] == "" {
+			diffDau[c.BienThe] = c.Diff
+		}
+	}
+	fmt.Fprintln(w, "| Route | Biến thể | Cặp | Khớp | Diff |")
+	fmt.Fprintln(w, "|---|---|---|---|---|")
+	for _, r := range slices.Sorted(func(yield func(string) bool) {
+		for k := range route {
+			if !yield(k) {
+				return
+			}
+		}
+	}) {
+		d := route[r]
+		fmt.Fprintf(w, "| `%s` | %d | %d | %d | %d |\n", r, len(btCua[r]), d.cap, d.khop, d.cap-d.khop)
+	}
+	for _, t := range slices.Sorted(func(yield func(string) bool) {
+		for k := range diffDau {
+			if !yield(k) {
+				return
+			}
+		}
+	}) {
+		fmt.Fprintf(w, "\nDIFF %s:\n%s\n", t, diffDau[t])
+	}
+	h := sha256.New()
+	for _, c := range b.Cap {
+		fmt.Fprintf(h, "%s|%s|%v\n", c.Route, c.BienThe, c.Khop)
+	}
+	fmt.Fprintf(w, "\n%d cặp; dấu bảng sha256 %x\n", len(b.Cap), h.Sum(nil)[:8])
+}
