@@ -110,6 +110,8 @@ func (b benLech) Gui(ctx context.Context, m golden.MucOffline) (PhanHoi, error) 
 // benHTTP là Ben trên một http.Handler giả, không DB — đủ để thử bộ so.
 type benHTTP struct{ h http.Handler }
 
+func (b benHTTP) ChoAudit(context.Context) error { return nil }
+
 func (b benHTTP) Xoa(context.Context) error { return nil }
 func (b benHTTP) DatDongHo(int64) error     { return nil }
 func (b benHTTP) Gui(_ context.Context, m golden.MucOffline) (PhanHoi, error) {
@@ -164,5 +166,34 @@ func TestKichBan3a_FileCut_Loi(t *testing.T) {
 	}
 	if _, err := KichBan3a(f); err == nil {
 		t.Fatal("file mục 10 dòng phải lỗi (muốn 65 biến thể một bước, 4 route)")
+	}
+}
+
+func TestKichBan3b_DuBienThe(t *testing.T) {
+	ds, err := KichBan3b(golden.OfflineDir() + "/feature-flags.muc.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	if len(routes) != 6 || len(ds) < 114 {
+		t.Fatalf("routes=%v variants=%d", routes, len(ds))
+	}
+}
+
+func TestSoCap_PhatHienLechPub(t *testing.T) {
+	n, g := trangThai{}, trangThai{}
+	n.pub = []string{`{"flagName":"ks_a","version":2,"action":"updated"}`}
+	if d := soCap1(BienThe{}, nil, nil, n, g); !strings.Contains(d, "Pub/Sub") {
+		t.Fatalf("diff=%q", d)
+	}
+}
+
+func TestSoCap_PhatHienLechAudit(t *testing.T) {
+	n, g := trangThai{dump: Dump{"platform.audit_logs": []map[string]*string{{"action": nil}}}}, trangThai{}
+	if d := soCap1(BienThe{}, nil, nil, n, g); !strings.Contains(d, "dump") {
+		t.Fatalf("diff=%q", d)
 	}
 }

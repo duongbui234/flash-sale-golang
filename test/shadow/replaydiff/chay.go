@@ -62,6 +62,7 @@ type Ben interface {
 	// DatDongHo đặt đồng hồ (ms Unix) cho request kế.
 	DatDongHo(ms int64) error
 	Gui(ctx context.Context, m golden.MucOffline) (PhanHoi, error)
+	ChoAudit(context.Context) error
 }
 
 // DungYeuCau dựng request của mục trên gốc URL goc ("" ⇒ path trơn, cho
@@ -96,6 +97,13 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 			req.Header.Set("X-XSRF-TOKEN", h)
 		}
 	}
+	if m.Authorization != nil {
+		req.Header.Set("Authorization", *m.Authorization)
+	}
+	if m.Module == "feature-flags" {
+		req.Header.Set("X-Correlation-ID", "ks3b-offline")
+		req.Header.Set("User-Agent", "ks3b-probe")
+	}
 	return req, nil
 }
 
@@ -126,6 +134,14 @@ var reSegID = regexp.MustCompile(`^/api/v1/categories/[^/]+`)
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
 func RouteCua(method, path string) string {
+	path, _, _ = strings.Cut(path, "?")
+	if strings.HasPrefix(path, "/api/v1/admin/feature-flags/") {
+		name := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/admin/feature-flags/"), "/")
+		if name != "" {
+			return method + " /api/v1/admin/feature-flags/{name}"
+		}
+		path = "/api/v1/admin/feature-flags"
+	}
 	if p := reSegID.ReplaceAllString(path, "/api/v1/categories/{id}"); p != path {
 		return method + " " + p
 	}
@@ -243,9 +259,11 @@ type NoiTrangThai struct {
 	PoolN, PoolG *pgxpool.Pool
 	Redis        *goredis.Client // DB 15 dùng chung, không gắn vết
 	Bang         []Bang
+	KenhN, KenhG string
 }
 
 type trangThai struct {
+	pub   []string
 	dump  Dump
 	doi   []string
 	redis []KhoaRedisChuan
@@ -358,11 +376,11 @@ func Chay(ctx context.Context, n, g Ben, st NoiTrangThai, ds []BienThe, toiThieu
 	soCap := soCapCho(ds, toiThieuRoute, toiThieuBienThe)
 	for _, bt := range ds {
 		for range soCap[bt.Route] {
-			phN, ttN, err := chayBen(ctx, n, st.PoolN, st, bt)
+			phN, ttN, err := chayBen(ctx, n, st.PoolN, st, bt, st.KenhN)
 			if err != nil {
 				return b, fmt.Errorf("%s ở N: %w", bt.Ten, err)
 			}
-			phG, ttG, err := chayBen(ctx, g, st.PoolG, st, bt)
+			phG, ttG, err := chayBen(ctx, g, st.PoolG, st, bt, st.KenhG)
 			if err != nil {
 				return b, fmt.Errorf("%s ở G: %w", bt.Ten, err)
 			}
@@ -373,10 +391,24 @@ func Chay(ctx context.Context, n, g Ben, st NoiTrangThai, ds []BienThe, toiThieu
 	return b, nil
 }
 
-func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, bt BienThe) ([]PhanHoi, trangThai, error) {
+func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, bt BienThe, kenh string) ([]PhanHoi, trangThai, error) {
 	var tt trangThai
 	if err := ben.Xoa(ctx); err != nil {
 		return nil, tt, err
+	}
+	var sub *goredis.PubSub
+	barrier := kenh + ":barrier"
+	if kenh != "" {
+		if !strings.HasPrefix(kenh, "ks3b-") {
+			return nil, tt, fmt.Errorf("kênh thử không an toàn: %s", kenh)
+		}
+		sub = st.Redis.Subscribe(ctx, kenh, barrier)
+		defer sub.Close()
+		for range 2 {
+			if _, err := sub.Receive(ctx); err != nil {
+				return nil, tt, err
+			}
+		}
 	}
 	var truoc Dump
 	var demTruoc map[string]int64
@@ -404,6 +436,24 @@ func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, 
 			return nil, tt, err
 		}
 		phs = append(phs, ph)
+	}
+	if err := ben.ChoAudit(ctx); err != nil {
+		return nil, tt, err
+	}
+	if sub != nil {
+		if err := st.Redis.Publish(ctx, barrier, "done").Err(); err != nil {
+			return nil, tt, err
+		}
+		for {
+			msg, err := sub.ReceiveMessage(ctx)
+			if err != nil {
+				return nil, tt, err
+			}
+			if msg.Channel == barrier {
+				break
+			}
+			tt.pub = append(tt.pub, msg.Payload)
+		}
 	}
 	t1 := time.Now()
 	if pool == nil {
@@ -455,6 +505,10 @@ func soCap1(bt BienThe, phN, phG []PhanHoi, ttN, ttG trangThai) string {
 		if lech {
 			continue
 		}
+		if bt.Buoc[i].Path == "/api/v1/feature-flags/bootstrap" {
+			n.Than = ChuanEvaluatedAt(n.Than)
+			g.Than = ChuanEvaluatedAt(g.Than)
+		}
 		if !bytes.Equal(n.Than, g.Than) {
 			return fmt.Sprintf("bước %d: thân\n N %s\n G %s", i, n.Than, g.Than)
 		}
@@ -469,6 +523,14 @@ func soCap1(bt BienThe, phN, phG []PhanHoi, ttN, ttG trangThai) string {
 	}
 	if !slices.Equal(ttN.doi, ttG.doi) {
 		return fmt.Sprintf("bảng đổi số dòng: N %v, G %v", ttN.doi, ttG.doi)
+	}
+	if !slices.Equal(ttN.pub, ttG.pub) {
+		return fmt.Sprintf("Pub/Sub: N %v, G %v", ttN.pub, ttG.pub)
+	}
+	if len(bt.Buoc) > 0 && bt.Buoc[0].Module == "feature-flags" {
+		// ID-039: Go không ghi L2 khi GET, vẫn so mọi key Redis khác.
+		ttN.redis = boL2Flag(ttN.redis)
+		ttG.redis = boL2Flag(ttG.redis)
 	}
 	return SoRedis(ttN.redis, ttG.redis)
 }
@@ -549,4 +611,61 @@ func (b BangKetQua) In(w io.Writer) {
 		fmt.Fprintf(h, "%s|%s|%v\n", c.Route, c.BienThe, c.Khop)
 	}
 	fmt.Fprintf(w, "\n%d cặp; dấu bảng sha256 %x\n", len(b.Cap), h.Sum(nil)[:8])
+}
+
+var reEvaluatedAt = regexp.MustCompile(`"evaluatedAt":"[^"\\]*"`)
+
+func ChuanEvaluatedAt(b []byte) []byte {
+	return reEvaluatedAt.ReplaceAll(b, []byte(`"evaluatedAt":"<now>"`))
+}
+func boL2Flag(ds []KhoaRedisChuan) []KhoaRedisChuan {
+	return slices.DeleteFunc(slices.Clone(ds), func(k KhoaRedisChuan) bool { return k.Key == "feature-flags:cache" })
+}
+
+var RouteGhi3b = []string{
+	"GET /api/v1/admin/feature-flags", "GET /api/v1/admin/feature-flags/{name}",
+	"POST /api/v1/admin/feature-flags", "PATCH /api/v1/admin/feature-flags/{name}",
+	"DELETE /api/v1/admin/feature-flags/{name}", "GET /api/v1/feature-flags/bootstrap",
+}
+
+func KichBan3b(file string) ([]BienThe, error) {
+	ds, err := DocMuc(file)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	for _, route := range RouteGhi3b {
+		if !routes[route] {
+			return nil, fmt.Errorf("thiếu route %s", route)
+		}
+	}
+	if len(ds) != 110 || len(routes) != 6 {
+		return nil, fmt.Errorf("muốn 110 biến thể trên 6 route, có %d trên %d", len(ds), len(routes))
+	}
+	admin, ct := "ADMIN", "application/json"
+	step := func(method, path, body string) golden.MucOffline {
+		m := golden.MucOffline{Module: "feature-flags", Method: method, Path: "/api/v1" + path, Auth: &admin, Csrf: "co", MsDongHo: 1794625445678}
+		if body != "" {
+			m.Body = &body
+			m.ContentType = &ct
+		}
+		return m
+	}
+	get := func(name string) golden.MucOffline { return step("GET", "/admin/feature-flags/"+name, "") }
+	sequences := []BienThe{
+		{Ten: "feature-flags-chuoi-hai-lan", Buoc: []golden.MucOffline{get("ks_b"), get("ks_b")}},
+		{Ten: "feature-flags-chuoi-vang-tao-get", Buoc: []golden.MucOffline{get("ks_moi"), step("POST", "/admin/feature-flags", `{"name":"ks_moi"}`), get("ks_moi")}},
+		{Ten: "feature-flags-chuoi-get-sua-get", Buoc: []golden.MucOffline{get("ks_a"), step("PATCH", "/admin/feature-flags/ks_a", `{"expectedVersion":1,"enabled":true}`), get("ks_a")}},
+		{Ten: "feature-flags-chuoi-get-xoa-get", Buoc: []golden.MucOffline{get("ks_a"), step("DELETE", "/admin/feature-flags/ks_a", ""), get("ks_a")}},
+		{Ten: "feature-flags-chuoi-bootstrap-rong", Buoc: []golden.MucOffline{step("DELETE", "/admin/feature-flags/enable_review_images", ""), step("DELETE", "/admin/feature-flags/loyalty_program", ""), step("DELETE", "/admin/feature-flags/new_checkout_flow", ""), step("DELETE", "/admin/feature-flags/ks_b", ""), step("GET", "/feature-flags/bootstrap", "")}},
+	}
+	for i := range sequences {
+		last := sequences[i].Buoc[len(sequences[i].Buoc)-1]
+		sequences[i].Route = RouteCua(last.Method, last.Path)
+	}
+	LechCoChuY["feature-flags-off-c-than-urlenc"] = "ID-023"
+	return append(ds, sequences...), nil
 }
