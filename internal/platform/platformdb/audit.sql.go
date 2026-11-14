@@ -12,10 +12,10 @@ import (
 
 const ghiAudit = `-- name: GhiAudit :exec
 
-INSERT INTO platform.audit_logs (user_id, action, entity_type, entity_id, new_value,
+INSERT INTO platform.audit_logs (user_id, action, entity_type, entity_id, old_value, new_value,
   ip_address, user_agent, correlation_id, created_at)
 VALUES ($1::text::uuid, $2, $3, $4,
-  $5, $6, $7, $8, $9)
+  $5, $6, $7, $8, $9, $10)
 `
 
 type GhiAuditParams struct {
@@ -23,6 +23,7 @@ type GhiAuditParams struct {
 	Action        string
 	EntityType    string
 	EntityID      string
+	OldValue      []byte
 	NewValue      []byte
 	IpAddress     *string
 	UserAgent     *string
@@ -40,7 +41,8 @@ type GhiAuditParams struct {
 //     chuỗi thô, PG tự parse (hoa, {}, không gạch nối đều được; chuỗi không
 //     phải uuid ⇒ 22P02). Go không tự parse uuid. NULL khi vắng (login.failed,
 //     2b) — Prisma bỏ hẳn cột, cùng kết quả;
-//   - old_value không có: auth luôn để NULL (spec §4.5);
+//   - old_value: NULL ở auth (spec SP2 §4.5); feature-flag update/delete
+//     ghi bản trước (spec SP3 §9.4);
 //   - id do DB sinh (uuid_generate_v7()); không RETURNING: Nest không đọc
 //     dòng trả về.
 func (q *Queries) GhiAudit(ctx context.Context, arg GhiAuditParams) error {
@@ -49,6 +51,7 @@ func (q *Queries) GhiAudit(ctx context.Context, arg GhiAuditParams) error {
 		arg.Action,
 		arg.EntityType,
 		arg.EntityID,
+		arg.OldValue,
 		arg.NewValue,
 		arg.IpAddress,
 		arg.UserAgent,

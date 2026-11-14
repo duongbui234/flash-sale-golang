@@ -44,6 +44,11 @@ type Config struct {
 	// Không bao giờ log giá trị này.
 	ShadowMirrorSecret string
 
+	// FeatureFlagsPubSubChannel là kênh Pub/Sub invalidate L1 của feature
+	// flags: cùng tên env và mặc định với Nest (feature-flags.pubsub.ts:21).
+	// Go publish lên đây sau mỗi lần ghi flag (spec SP3 §9.4, nguy cơ #5).
+	FeatureFlagsPubSubChannel string
+
 	// RateLimitMax / RateLimitWindowMS: cùng tên env và cùng mặc định với
 	// NestJS (config/env.validation.ts:39-40).
 	RateLimitMax      int
@@ -193,9 +198,11 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ElasticsearchMaxRetries:       num("ELASTICSEARCH_MAX_RETRIES", 2, false),
 
 		ShadowMirrorSecret: str("SHADOW_MIRROR_SECRET", true),
-		RateLimitMax:       num("RATE_LIMIT_MAX", 100, false),
-		RateLimitWindowMS:  num("RATE_LIMIT_WINDOW_MS", 60000, false),
-		BcryptRounds:       soJoi("BCRYPT_ROUNDS", 12, 10),
+
+		FeatureFlagsPubSubChannel: or(str("FEATURE_FLAGS_PUBSUB_CHANNEL", false), "feature-flags:invalidate"),
+		RateLimitMax:              num("RATE_LIMIT_MAX", 100, false),
+		RateLimitWindowMS:         num("RATE_LIMIT_WINDOW_MS", 60000, false),
+		BcryptRounds:              soJoi("BCRYPT_ROUNDS", 12, 10),
 
 		ThrottlerFailOpen:       boolJoi("THROTTLER_FAIL_OPEN", true),
 		ThrottlerSearchAnonRate: soJoi("THROTTLER_SEARCH_ANON_RATE", 1, 0.01),

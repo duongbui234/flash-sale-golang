@@ -70,13 +70,13 @@ func NguonTu(r *http.Request) Nguon {
 	}
 }
 
-// Muc là một dòng audit (AuditEntry của Nest, bỏ oldValue: auth luôn để
-// NULL).
+// Muc là một dòng audit (AuditEntry của Nest).
 type Muc struct {
 	UserID     string // "" ⇒ NULL (2b login.failed); bind dạng text, PG tự parse uuid như Prisma
 	Action     string // "user.token.refreshed" | "user.refresh_token.reuse_detected" | "user.logout" (2a); "user.login.*", "user.registered" (2b)
 	EntityType string // "User"
 	EntityID   string
+	OldValue   json.RawMessage // như NewValue; auth luôn nil (spec SP2 §4.5), feature-flag ghi bản trước (spec SP3 §9.4)
 	NewValue   json.RawMessage // văn bản JSON CHƯA mask (Ghi tự mask); nil ⇒ NULL
 	Nguon      Nguon
 }
@@ -113,7 +113,7 @@ func New(pool *pgxpool.Pool, now func() time.Time, logger *slog.Logger) *Bo {
 //   - created_at = now() đọc đúng một lần, đồng bộ, đổi sang UTC rồi cắt về
 //     mili giây như Date của JS (pgx gửi giờ treo tường của time.Time cho cột
 //     timestamp; cột timestamp(3) tự làm TRÒN nên phải cắt trước);
-//   - user_id "" ⇒ NULL; new_value = maskNewValue (mask đồng bộ, kết quả là
+//   - user_id "" ⇒ NULL; old_value, new_value = maskGiaTri (mask đồng bộ, kết quả là
 //     vùng nhớ mới: bên gọi sửa slice sau khi Ghi trả về không đổi dòng);
 //     ip_address, user_agent, correlation_id luôn có giá trị, kể cả "".
 //
@@ -134,7 +134,8 @@ func (b *Bo) Ghi(ctx context.Context, m Muc) {
 		Action:        m.Action,
 		EntityType:    m.EntityType,
 		EntityID:      m.EntityID,
-		NewValue:      b.maskNewValue(ctx, m),
+		OldValue:      b.maskGiaTri(ctx, m.Action, m.OldValue),
+		NewValue:      b.maskGiaTri(ctx, m.Action, m.NewValue),
 		IpAddress:     &ng.IP,
 		UserAgent:     &ng.UserAgent,
 		CorrelationID: &ng.CorrelationID,
@@ -163,7 +164,7 @@ func (b *Bo) Ghi(ctx context.Context, m Muc) {
 	}()
 }
 
-// maskNewValue là hai dòng của AuditService.log (audit.service.ts:37-38, :48):
+// maskGiaTri là hai dòng của AuditService.log (audit.service.ts:37-38, :48):
 // `entry.newValue !== undefined ? maskPiiDeep(entry.newValue) : undefined` rồi
 // `newValue: cleanedNew ?? undefined`. Chạy ĐỒNG BỘ lúc gọi như Nest:
 //   - nil ⇒ nil (NULL);
@@ -173,14 +174,16 @@ func (b *Bo) Ghi(ctx context.Context, m Muc) {
 //     gọi) ⇒ nil kèm warn `AuditLog mask failed` (action và chữ lỗi cố định
 //     của MaskPiiDeep, không trích giá trị); dòng vẫn được ghi, new_value
 //     NULL. Không bao giờ ghi bản chưa mask.
-func (b *Bo) maskNewValue(ctx context.Context, m Muc) []byte {
-	if m.NewValue == nil {
+//
+// Cùng luật cho oldValue (dòng 37 của audit.service.ts).
+func (b *Bo) maskGiaTri(ctx context.Context, action string, v json.RawMessage) []byte {
+	if v == nil {
 		return nil
 	}
-	nv, err := MaskPiiDeep(m.NewValue)
+	nv, err := MaskPiiDeep(v)
 	if err != nil {
 		b.logger.WarnContext(ctx, "AuditLog mask failed",
-			slog.String("action", m.Action), slog.String("loi", err.Error()))
+			slog.String("action", action), slog.String("loi", err.Error()))
 		return nil
 	}
 	if string(nv) == "null" {

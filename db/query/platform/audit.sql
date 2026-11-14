@@ -10,10 +10,11 @@
 --     chuỗi thô, PG tự parse (hoa, {}, không gạch nối đều được; chuỗi không
 --     phải uuid ⇒ 22P02). Go không tự parse uuid. NULL khi vắng (login.failed,
 --     2b) — Prisma bỏ hẳn cột, cùng kết quả;
---   - old_value không có: auth luôn để NULL (spec §4.5);
+--   - old_value: NULL ở auth (spec SP2 §4.5); feature-flag update/delete
+--     ghi bản trước (spec SP3 §9.4);
 --   - id do DB sinh (uuid_generate_v7()); không RETURNING: Nest không đọc
 --     dòng trả về.
-INSERT INTO platform.audit_logs (user_id, action, entity_type, entity_id, new_value,
+INSERT INTO platform.audit_logs (user_id, action, entity_type, entity_id, old_value, new_value,
   ip_address, user_agent, correlation_id, created_at)
 VALUES (sqlc.narg(user_id)::text::uuid, sqlc.arg(action), sqlc.arg(entity_type), sqlc.arg(entity_id),
-  sqlc.narg(new_value), sqlc.narg(ip_address), sqlc.narg(user_agent), sqlc.narg(correlation_id), sqlc.arg(created_at));
+  sqlc.narg(old_value), sqlc.narg(new_value), sqlc.narg(ip_address), sqlc.narg(user_agent), sqlc.narg(correlation_id), sqlc.arg(created_at));
