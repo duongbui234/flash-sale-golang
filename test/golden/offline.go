@@ -17,14 +17,15 @@ import (
 
 // MucOffline là một mục của <m>.muc.jsonl (định dạng "muc" của p-offline.mjs).
 type MucOffline struct {
-	Module      string  `json:"module"`
-	Method      string  `json:"method"`
-	Path        string  `json:"path"`
-	Auth        *string `json:"auth"`
-	Csrf        string  `json:"csrf"`
-	ContentType *string `json:"contentType"`
-	Body        *string `json:"body"`
-	MsDongHo    int64   `json:"msDongHo"`
+	Module        string  `json:"module"`
+	Method        string  `json:"method"`
+	Path          string  `json:"path"`
+	Auth          *string `json:"auth"`
+	Authorization *string `json:"authorization,omitempty"`
+	Csrf          string  `json:"csrf"`
+	ContentType   *string `json:"contentType"`
+	Body          *string `json:"body"`
+	MsDongHo      int64   `json:"msDongHo"`
 }
 
 // GoldenOffline là một file test/golden/offline/<id>.json.
@@ -36,6 +37,7 @@ type GoldenOffline struct {
 	Headers [][2]string     `json:"headers"`
 	Body    string          `json:"body"`
 	DBSau   json.RawMessage `json:"dbSau"`
+	Pub     []string        `json:"pub,omitempty"`
 }
 
 // OfflineDir trả đường dẫn tuyệt đối tới test/golden/offline.
