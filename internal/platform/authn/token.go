@@ -390,3 +390,77 @@ func chuoiJSON(v json.RawMessage) (string, bool) {
 	}
 	return s, true
 }
+
+// DanhTinh giữ cả kiểu và truthiness của claim để includes dùng đúng === JS.
+type DanhTinh struct {
+	UserID                      string
+	UserIDTruthy, UserIDLaChuoi bool
+	Role                        string
+	RoleTruthy, RoleLaChuoi     bool
+}
+
+// DocAccessBestEffort dùng cho bootstrap public, không kiểm session/blocklist.
+func DocAccessBestEffort(secret, raw string, now time.Time) (DanhTinh, bool) {
+	p, ok := xacMinhJWS(secret, raw)
+	if !ok || p.kieu == kieuNull {
+		return DanhTinh{}, false
+	}
+	giay := float64(now.Unix())
+	for _, field := range []string{"nbf", "exp"} {
+		if v, co := p.truong[field]; co {
+			f, la := soJSON(v)
+			if !la || (field == "nbf" && f > giay) || (field == "exp" && giay >= f) {
+				return DanhTinh{}, false
+			}
+		}
+	}
+	if s, _ := chuoiJSON(p.truong["tokenType"]); s != "access" {
+		return DanhTinh{}, false
+	}
+	user, ut, us := claimDanhTinh(p.truong["sub"])
+	role, rt, rs := claimDanhTinh(p.truong["role"])
+	return DanhTinh{user, ut, us, role, rt, rs}, true
+}
+
+func claimDanhTinh(raw json.RawMessage) (string, bool, bool) {
+	if len(raw) == 0 {
+		return "undefined", false, false
+	}
+	var v any
+	// json.Unmarshal từ chối Infinity (JSON.parse chấp nhận 1e400).
+	if f, ok := soJSON(raw); ok {
+		return httpx.SoJSNode(f), f != 0, false
+	}
+	_ = json.Unmarshal(raw, &v)
+	switch x := v.(type) {
+	case nil:
+		return "null", false, false
+	case string:
+		return x, x != "", true
+	case bool:
+		return strconv.FormatBool(x), x, false
+	default:
+		return chuoiClaim(v), true, false
+	}
+}
+
+func chuoiClaim(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case float64:
+		return httpx.SoJSNode(x)
+	case bool:
+		return strconv.FormatBool(x)
+	case []any:
+		parts := make([]string, len(x))
+		for i, item := range x {
+			parts[i] = chuoiClaim(item)
+		}
+		return strings.Join(parts, ",")
+	default:
+		return "[object Object]"
+	}
+}
