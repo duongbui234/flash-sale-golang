@@ -12,6 +12,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
 // newConfig tải config thật từ môi trường (không mock — Global Constraints).
@@ -31,18 +32,11 @@ func newConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-// newRedis nối tới Redis THẬT — CÙNG instance, CÙNG DB index mà NestJS đang
-// dùng (xem Global Constraints: "Redis dùng chung DB index với NestJS").
-// Không mock.
+// newRedis nối Redis thật ở DB15, có khoá và cleanup dùng chung của testredis.
 func newRedis(t *testing.T) *appredis.Client {
 	t.Helper()
-	cfg := newConfig(t)
-	rdb := appredis.New(cfg)
-	if err := rdb.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("nối Redis: %v", err)
-	}
-	t.Cleanup(func() { _ = rdb.Close() })
-	return rdb
+	_ = newConfig(t)
+	return testredis.DB15(t)
 }
 
 // newPool nối tới Postgres THẬT qua PgBouncer. Không mock (Global Constraints).
@@ -85,4 +79,11 @@ func msgOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 		t.Fatalf("parse envelope lỗi: %v; body=%s", err, rec.Body.String())
 	}
 	return env.Msg
+}
+
+func TestRedisHelper_DB15(t *testing.T) {
+	rdb := newRedis(t)
+	if rdb.Options().DB != 15 {
+		t.Fatalf("helper uses DB%d, want DB15", rdb.Options().DB)
+	}
 }

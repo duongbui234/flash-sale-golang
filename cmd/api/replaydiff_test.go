@@ -123,7 +123,7 @@ func TestReplaydiff_3b(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: []replaydiff.Bang{{Ten: "platform.feature_flags", SapTheo: []string{"name"}}, {Ten: "platform.audit_logs", SapTheo: []string{"created_at", "id"}}}, KenhN: kenhN, KenhG: kenhG}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangFeatureFlag, KenhN: kenhN, KenhG: kenhG}
 	b, err := replaydiff.Chay(ctx, n, g, st, ds, 100, 5)
 	if err != nil {
 		t.Fatal(err)

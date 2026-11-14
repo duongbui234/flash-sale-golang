@@ -20,6 +20,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
 // redisThat nối Redis THẬT theo config thật. Skip khi -short, Fatal khi thiếu
@@ -32,15 +33,11 @@ func redisThat(t *testing.T) *goredis.Client {
 	if os.Getenv("REDIS_HOST") == "" {
 		t.Fatal("REDIS_HOST chưa set — chạy: set -a && . .env && set +a && make test-int")
 	}
-	cfg, err := config.Load()
+	_, err := config.Load()
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
-	rdb := appredis.New(cfg)
-	if err := rdb.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("nối Redis: %v", err)
-	}
-	t.Cleanup(func() { _ = rdb.Close() })
+	rdb := testredis.DB15(t)
 	return rdb
 }
 
@@ -175,5 +172,12 @@ func TestLayHoacTinh_RedisThat_NhaKhoaChiXoaTokenCuaMinh(t *testing.T) {
 	}
 	if v, _ := rdb.Get(ctx, appredis.Keys.Lock(key)).Result(); v != "token-nguoi-khac" {
 		t.Errorf("khoá = %q, muốn token của người khác còn nguyên", v)
+	}
+}
+
+func TestRedisHelper_DB15(t *testing.T) {
+	rdb := redisThat(t)
+	if rdb.Options().DB != 15 {
+		t.Fatalf("helper uses DB%d, want DB15", rdb.Options().DB)
 	}
 }

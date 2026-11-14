@@ -1042,7 +1042,10 @@ func TestGoldenFixture_AuthGolden_QuaProtectedVaDonKey(t *testing.T) {
 // trường), guards(d).Protected() THẬT trên DB đó trả 401 với đúng msg của
 // golden Nest, handler không chạy, và mọi key biến mất khi test con kết thúc.
 func TestGoldenFixture_AuthProbe_TrangThaiPhien(t *testing.T) {
-	d, rdbMoiTruong := depsRedisThat(t)
+	d, _ := depsRedisThat(t)
+	// Chỉ EXISTS trên DB dev để xác nhận phiên thử không bị ghi nhầm sang đó.
+	rdbMoiTruong := appredis.New(d.Cfg)
+	t.Cleanup(func() { _ = rdbMoiTruong.Close() })
 	ctx := context.Background()
 	const path = "/api/v1/golden-auth-thu/y"
 

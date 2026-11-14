@@ -267,8 +267,8 @@ func ptrThu(s string) *string { return &s }
 // search:v2:* hay lock:* nào được tạo, v1 không đổi.
 func TestSuggest_RouterThat_Mirror(t *testing.T) {
 	v := vcrSuggest(t, "so", 200, esHaiHitThu)
-	m := moSuggest(t, ptrThu(v1BaThu), &v, false, -1)
 	d, _ := depsRedisThat(t)
+	m := moSuggest(t, ptrThu(v1BaThu), &v, false, -1)
 	resp, body := m.goi(t, http.MethodGet, "/api/v1/search/suggest?q=so", map[string]string{mirror.Header: d.Cfg.ShadowMirrorSecret})
 	if muon := okSuggest(spHaiHitThu, `["Soft Bronze"]`); resp.StatusCode != 200 || body != muon {
 		t.Fatalf("= %d %s\nmuốn 200 %s", resp.StatusCode, body, muon)

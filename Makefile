@@ -26,8 +26,10 @@ test:            ## unit test, không cần hạ tầng
 # RUN_REPLAYDIFF=1 (Node + dist NestJS) nên CI Skip.
 # KHÔNG dùng ./...: nó kéo cả test/contract, vốn t.Fatal khi thiếu GO_UPSTREAM
 # (cần một server Go ĐANG CHẠY — lệnh này không dựng).
+# Ma trận auth xuyên dev chạy riêng bằng RUN_CROSS_BACKEND=1 go test ./cmd/api.
+# Không cho cờ sót trong .env bật ghi dev trong suite integration thông thường.
 test-int:        ## integration test — cần docker compose đang chạy
-	go test ./internal/... ./cmd/... ./test/integration/... ./test/testredis/... ./test/shadow/authdiff/... ./test/shadow/kiemphien/... ./test/shadow/replaydiff/... -v -count=1
+	RUN_CROSS_BACKEND=0 go test ./internal/... ./cmd/... ./test/integration/... ./test/testredis/... ./test/shadow/authdiff/... ./test/shadow/kiemphien/... ./test/shadow/replaydiff/... -v -count=1
 
 # gofmt -l LUÔN exit 0 (chỉ liệt kê file), nên phải tự biến "có output" thành
 # exit 1. KHÔNG dùng `| (! read)`: recipe chạy bằng /bin/sh — dash trên Ubuntu —
