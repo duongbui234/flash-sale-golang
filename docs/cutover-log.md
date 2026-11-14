@@ -863,6 +863,30 @@ docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeo
 - audit `user.anonymized` vĩnh viễn; `blocklist:sid:<sid>` giá trị `anonymized` ≤ 15 phút; không cookie nào (route không phát cookie);
 - Go từng ghi dòng `iam.users` hỏng thì sửa cần ghi DB dev ⇒ dừng hỏi chủ dự án (spec SP2 §0 luật dừng 2).
 
+## Route ghi SP3 (lát 3a: category write)
+
+Cổng route ghi (spec SP3 §4.4) thay cổng QĐ7 cho mọi route ghi của SP3. Thứ tự cắt lát 3a: `POST /api/v1/categories` → `PATCH /api/v1/categories/{id}` → `DELETE /api/v1/categories/{id}` → `PATCH /api/v1/categories/{id}/move`. Move cắt CUỐI: khoá cây ID-038 chỉ bảo vệ transaction của Go, nên trước khi move ở Go thì move chéo ở Nest vẫn có thể tạo vòng (NB-063). Mỗi route một PR cắt (một dòng `routes.yaml`, một dòng bảng dưới).
+
+Trên đầu master, trước PR cắt (cần Node v24.15.0, dist NestJS, Postgres, Redis DB 15; không cần Nest sống `:8100`, không ghi DB dev):
+
+```bash
+set -a; . ./.env; set +a
+export PATH=$HOME/.nvm/versions/node/v24.15.0/bin:$PATH
+# 1. replaydiff: mọi route ≥ 100 cặp, mỗi biến thể ≥ 5, 0 diff — dán bảng vào PR
+RUN_REPLAYDIFF=1 go test -count=1 ./cmd/api -run TestReplaydiff_3a -v
+# 2. golden offline: app offline tái tạo 65 golden, router Go khớp 65 golden
+node scripts/probe/p-offline.mjs --module category --kiem-golden
+go test -count=1 ./cmd/api -run 'TestGoldenOffline_ReplayRouterThat|TestCategoryGhi_RouterThat|TestHopDongRouteGuard'
+# 3. race ID-038 (chỉ PR cắt create và move)
+go test -race -count=3 ./internal/catalog/category -run 'TestMove_DuaCheo|TestCreate_DuaMove'
+# 4. hồi quy auth (guard dùng chung)
+RUN_AUTHDIFF=1 go test -count=1 ./cmd/api -run 'TestAuthdiff_2(a|b|c)$'
+```
+
+Golden offline nằm ở `test/golden/offline/` (không ở `responses/`): danh sách mục `category.muc.jsonl`, chụp lại bằng `node scripts/probe/p-offline.mjs --module category --ghi-golden test/golden/offline/category.muc.jsonl` rồi `--kiem-golden`. Dist Nest đổi thì chụp lại và xem diff.
+
+Smoke trước HUP: Go `:8180` route cắt, không token ⇒ 401 `Token không tồn tại`, trùng Nest. Smoke sau HUP chỉ đi đường KHÔNG ghi DB (spec SP3 §4.4 điểm 4): không token ⇒ 401; token USER thiếu cặp CSRF ⇒ 403 `CSRF token invalid or missing`; token USER có CSRF ⇒ 403 `Permission denied: USER lacks 'category:<quyền>'`. Không gửi request ADMIN tới route ghi trên dev.
+
 ## Bảng
 
 | Ngày | Route | Mode | match | diff | diff_volatile | skip | go_error | PR | Ghi chú |

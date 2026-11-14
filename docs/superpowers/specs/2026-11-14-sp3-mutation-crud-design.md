@@ -184,3 +184,15 @@ Tối thiểu mỗi dòng của KS3 M1 §1.4 là một biến thể, cộng chu�
 - API Go của replaydiff (tên kiểu, cách khai kịch bản), miễn đạt §4.3.
 - Cách tiêm `Now` vào `category.Deps` và vào router của replaydiff, theo mẫu `cmd/api/wire.go:68`.
 - Sinh câu UPDATE động của `update` bằng `store_dynamic` (squirrel, có allowlist cột) hay bằng bốn câu sqlc. Đề xuất: `store_dynamic`, vì thiết kế tổng §7.1 dành nó cho đúng loại câu này.
+
+## Ghi chú sau plan (lát 3a, 2026-11-14)
+
+Lệch giữa spec và bản làm, theo bằng chứng (ledger `.superpowers/sdd/2026-11-14-sp3a-category-write/progress.md`):
+
+1. **§5 `newParentId: ""`** không thành root: Nest `parentId: dto.newParentId ?? null` giữ `""` ⇒ Prisma lỗi uuid ⇒ ROLLBACK ⇒ 500. Go theo Nest (`TestMove_ChaRong_500`, NB-059).
+2. **§6.1, §8 UPDATE của update** là một câu sqlc tĩnh (cờ `set_*` + `CASE`), không `store_dynamic`: cùng tập cột đổi như Prisma, không qua squirrel. `null` cho cột NOT NULL ⇒ PG 23502 ⇒ 500 (Prisma từ chối ở client ⇒ 500; NB-061).
+3. **Transaction** của create và move tuân ID-035 qua `pg.BatDauTxHan` (hạn `maxWait`/`timeout` theo NODE_ENV). `TxHan` không cài DBTX (luật L6-sql cấm chuyển tiếp chữ SQL); bên gọi dùng `TxHan.Chay(ctx, func(pgx.Tx) error)`.
+4. **`khongHuyCtx`** dời từ `iam/auth` thành `guard.KhongHuyCtx`, bọc cả bốn route ghi category.
+5. **§4.1, §7.1 golden offline** ở `test/golden/offline/` với danh sách `category.muc.jsonl`, chụp bằng `p-offline.mjs --ghi-golden` — không qua `requests.yaml` (đọc strict) hay `capture-golden.sh`. Cổng điều khiển của `p-offline.mjs` chỉ có `dong-ho`, `xoa`.
+6. **ID-023** (Go không parse thân urlencoded) phủ thêm bốn route category: golden `category-off-c-than-urlenc` và replaydiff chỉ so status và DB.
+7. Kết quả cổng trên nhánh lát: replaydiff 480 cặp 0 diff; 65/65 golden offline khớp; hồi quy authdiff 2a/2b/2c PASS.
