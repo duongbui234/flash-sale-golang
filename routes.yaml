@@ -177,5 +177,7 @@
   mode: go
 - match: "POST /api/v1/categories"
   mode: go
+- match: "PATCH /api/v1/categories/{id}"
+  mode: go
 - match: "*"
   mode: nest
