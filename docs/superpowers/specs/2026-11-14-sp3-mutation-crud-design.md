@@ -338,3 +338,46 @@ Gồm §4.4 điểm 1, 2, 4, 5, cộng các điểm sau:
 - Đặt evaluator và invalidate trong `internal/featureflag`, hay tách ra `platform` để SP5 (đặt đơn flash-sale, người đọc giữ L1) dùng lại. Subscriber của Go thuộc SP5, không thuộc lát này.
 - Cách app offline chờ audit (bọc `AuditService.log` để giữ promise, hay đợi số dòng audit ổn định).
 - Hình dạng API `KichBan3b` và cách khai cột volatile `evaluatedAt`.
+
+### Ghi chú sau plan (lát 3b)
+
+Đã cài sáu route, chưa đổi `routes.yaml`. Node oracle v24.15.0, dist NestJS hiện có; mọi lượt oracle dùng database thử và Redis DB15, kênh `ks3b-…` riêng.
+
+| Route | Biến thể | Cặp | Khớp | Diff |
+|---|---:|---:|---:|---:|
+| DELETE /api/v1/admin/feature-flags/{name} | 6 | 102 | 102 | 0 |
+| GET /api/v1/admin/feature-flags | 7 | 105 | 105 | 0 |
+| GET /api/v1/admin/feature-flags/{name} | 12 | 108 | 108 | 0 |
+| GET /api/v1/feature-flags/bootstrap | 17 | 102 | 102 | 0 |
+| PATCH /api/v1/admin/feature-flags/{name} | 29 | 145 | 145 | 0 |
+| POST /api/v1/admin/feature-flags | 44 | 220 | 220 | 0 |
+
+115 biến thể, 782 cặp; mỗi biến thể ≥5, mỗi route ≥100. Dấu bảng `548f87d29ed2de07`. Mutation create `action:created` làm 64 cặp lệch Pub/Sub; đã khôi phục `updated`. Golden Nest 110/110 và router Go 110/110. Kiểm chéo L1 Nest cả ca cùng kênh và đối chứng khác kênh đều PASS.
+
+Quyết định khi thực thi:
+
+- `DanhTinh` đặt trong `authn` để tránh import vòng; evaluator nhận kiểu đó.
+- `EachIsStringThan` trên giá trị không phải mảng kiểm chính giá trị như class-validator; `IsArrayThan` chặn chuỗi, corpus Node khoá kết quả.
+- sqlc sinh tại `internal/featureflag/internal/featureflagdb`, query `featureflag.sql` theo luật ownership. Version đầu vào ép bigint rồi int4 để overflow trả 500 như Prisma.
+- Prisma từ chối null ở cả hai cột mảng dù PG cho phép; service kiểm trước UPDATE. Audit SQL thêm `old_value`, mask dùng chung old/new.
+- `NewService` không nhận Redis thừa; chỉ Invalidator dùng Redis. Flag dùng tag JSON theo thứ tự Prisma và `httpx.Time` như category.
+- GET admin dùng `ProtectedCSRF(JWTLai, Perm)` có sẵn: CSRF bỏ qua GET/HEAD, cùng thứ tự guard Nest; không mở rộng API Protected. IAM trả bộ ghi audit để feature flags dùng chung một drain.
+- Replaydiff subscribe kênh N/G, dùng kênh barrier riêng để drain đúng thứ tự thay endpoint pub. ID-039 chỉ miễn so hash `feature-flags:cache`; mọi key Redis khác, response, DB/audit và payload Pub/Sub vẫn so.
+- Chuỗi nhiều bước khoá trong replaydiff; golden đơn reset sau mỗi request. Ca bootstrap rỗng phải xoá bốn flag visible (ba DEFAULT và `ks_b`).
+- Probe kiểm golden tự sinh kênh thử khi thiếu; `--phuc-vu` vẫn từ chối kênh vắng, mặc định, hay không có prefix `ks3b-`. Correlation ID/user-agent thử cố định, không mask audit provenance.
+- Kiểm chéo cần dist Nest: thiếu artifact thì Skip rõ như các probe ở CI, nhưng `RUN_REPLAYDIFF=1` thiếu artifact là lỗi. Cổng local phải chạy kiểm chéo trước cắt.
+- Dùng `make test` theo CI (repo không có `make test-unit`). Không thêm alias hoặc dependency.
+
+Ghi nhận vận hành: lượt test router ban đầu đã publish invalidate cho tên thử `ks_moi` lên kênh mặc định qua Redis DB15 do helper chưa cấu hình kênh. Đã sửa `testDeps` dùng `ks3b-router-test` trước các lượt tiếp theo. Request feature flags chỉ ghi database thử. Tuy nhiên .env bật RUN_CROSS_BACKEND=1 đã khiến các lượt suite rộng chạy bộ auth X cũ trên dev (audit, phiên, login_attempts); depsRedisThat cũ cũng dùng Redis dev theo config. Đã dừng lượt kiểm khi phát hiện, không xoá dữ liệu dev để hoàn tác. Mọi lượt xác minh sau đó tắt RUN_CROSS_BACKEND, helper Redis dùng DB15 có khoá và kênh ks3b riêng. Đây là sự cố phạm vi kiểm thử, không được xem là không có ghi dev.
+
+Review cuối có ba phát hiện và đã sửa trong một lượt: constructor Invalidator từ chối kênh mặc định khi client Redis ở DB15 (DB0 vẫn cho phép mặc định); JWT dùng UseNumber để giữ Infinity trong mảng, lỗi ép chuỗi object chỉ truyền ra khi evaluator thật sự cần băm; ví dụ lệnh sinh DTO trỏ đúng corpus feature flags. `danhGia` trả thêm error và danh tính giữ dấu lỗi ép chuỗi để bảo toàn thứ tự short-circuit của Nest, không biến claim đã verify thành ẩn danh.
+
+Ruling bổ sung khi xác minh: các helper Redis integration cũ được đổi sang `testredis.DB15` để cổng toàn repo không ghi Redis dev; bốn test DB15 đã RED DB0 → GREEN DB15. `make test-int` luôn tắt `RUN_CROSS_BACKEND` (bộ auth dev vẫn chạy riêng bằng lệnh opt-in trực tiếp). Giữ `REDIS_DB` mô tả DB dev, không đặt nó bằng 15: testredis dùng biến đó để ngăn FLUSHDB nhầm DB dev.
+
+Xác minh cuối trên mã đã sửa:
+
+- `make lint test`: PASS; gofmt sạch, không thêm dependency, `routes.yaml` không đổi.
+- Integration: lượt an toàn chạy tuần tự cho toàn bộ package; các package ngoài `cmd/api` đều PASS (`test/integration` 317.177s). Hai ca `cmd/api` bị ảnh hưởng bởi đổi helper đã sửa; chạy lại **toàn bộ** `RUN_CROSS_BACKEND=0 RUN_REPLAYDIFF=1 go test -count=1 ./cmd/api -v` PASS 144.523s. Không lặp lại các package probe không đổi đã xanh. Những lượt trước từng timeout do tranh DB15, từng panic do kênh thử thiếu và hai test helper đỏ được giữ trong log; không coi chúng là lượt xanh.
+- Replay cuối: 3a 480/480, 3b 782/782, 0 diff; dấu bảng không đổi. Authdiff 2a/2b/2c đã PASS 245/259/203 cặp.
+- Golden offline feature flags Nest 110/110 và router Go 110/110; category 65/65. Kiểm chéo L1 cả cùng kênh và đối chứng khác kênh PASS. Race feature flags `-race -count=3` PASS.
+- Review độc lập có ba phát hiện đã sửa; không còn finding hoãn. Chưa chạy CI GitHub hay cắt route. Giữ workspace/log kiểm thử để truy vết sự cố phạm vi ở trên.
