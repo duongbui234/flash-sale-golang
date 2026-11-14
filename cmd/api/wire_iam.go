@@ -24,7 +24,7 @@ import (
 // trước khi pool Postgres đóng ở pha 3, như bộ ghi search_log. iam/auth nhận
 // bộ ghi, q (auth.Deps.Quyen), đồng hồ, bộ sinh (nil ⇒ mặc định của
 // constructor) và hash dummy của routerDeps (rỗng ⇒ auth.New panic).
-func mountIAM(r chi.Router, d routerDeps, g guard.Set, q *rbac.Module) {
+func mountIAM(r chi.Router, d routerDeps, g guard.Set, q *rbac.Module) *audit.Bo {
 	bo := audit.New(d.Pool, d.Now, d.Logger)
 	if d.ChoPha2 != nil {
 		d.ChoPha2("drain-audit", bo.Cho)
@@ -42,4 +42,5 @@ func mountIAM(r chi.Router, d routerDeps, g guard.Set, q *rbac.Module) {
 		Logger:      d.Logger,
 		DummyBcrypt: d.DummyBcrypt,
 	}).Mount(r)
+	return bo
 }
