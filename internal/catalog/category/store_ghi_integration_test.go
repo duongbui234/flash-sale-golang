@@ -252,4 +252,3 @@ func TestStore_UpdateCategory_ChiCotCoCo(t *testing.T) {
 		t.Errorf("icon/active: %+v %v", row, err)
 	}
 }
-
