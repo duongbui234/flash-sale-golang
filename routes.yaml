@@ -187,5 +187,7 @@
   mode: go
 - match: "PATCH /api/v1/admin/feature-flags/{name}"
   mode: go
+- match: "DELETE /api/v1/admin/feature-flags/{name}"
+  mode: go
 - match: "*"
   mode: nest
