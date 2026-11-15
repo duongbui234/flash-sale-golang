@@ -558,7 +558,9 @@ func TestDoTaiListing_Do_LayMauQuaDockerGia(t *testing.T) {
 	}
 	bdMs, _ := strconv.ParseInt(strings.Split(dongMoc[0], "\t")[2], 10, 64)
 	ktMs, _ := strconv.ParseInt(strings.Split(dongMoc[1], "\t")[2], 10, 64)
-	if ktMs-bdMs < 2000 || strings.Split(dongMoc[0], "\t")[1] != dtIso(bdMs) {
+	// Mốc dùng wall clock có thể được chỉnh trên CI; không dùng để đo sleep.
+	if ktMs <= bdMs || strings.Split(dongMoc[0], "\t")[1] != dtIso(bdMs) ||
+		strings.Split(dongMoc[1], "\t")[1] != dtIso(ktMs) {
 		t.Errorf("mốc sai: %v", dongMoc)
 	}
 
