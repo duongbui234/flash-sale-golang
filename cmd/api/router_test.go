@@ -79,10 +79,11 @@ const routesYAML = "../../routes.yaml"
 // đỏ (stalePublic) — danh sách này không được thành giấy phép cho route
 // tương lai trùng tên.
 var publicRoutes = map[string]string{
-	"GET /api/v1/health/live":  "health/health.controller.ts:34 @Public() live()",
-	"GET /api/v1/health/ready": "health/health.controller.ts:48 @Public() ready()",
-	"GET /api/v1/health":       "health/health.controller.ts:81 @Public() legacy()",
-	"GET /api/v1/metrics":      "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
+	"GET /api/v1/feature-flags/bootstrap": "modules/feature-flags/feature-flags.controller.ts @Public() bootstrap",
+	"GET /api/v1/health/live":             "health/health.controller.ts:34 @Public() live()",
+	"GET /api/v1/health/ready":            "health/health.controller.ts:48 @Public() ready()",
+	"GET /api/v1/health":                  "health/health.controller.ts:81 @Public() legacy()",
+	"GET /api/v1/metrics":                 "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
 
 	"GET /api/v1/categories/tree":              "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
 	"GET /api/v1/categories/{id}/breadcrumb":   "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
@@ -132,7 +133,7 @@ var sampleParamValues = []string{"1", "00000000-0000-4000-8000-000000000001", "x
 // (buildMux dùng rbac.Module khi nil).
 func testDeps() routerDeps {
 	return routerDeps{
-		Cfg: &config.Config{Env: "test", FrontendURL: "http://localhost:3000",
+		Cfg: &config.Config{FeatureFlagsPubSubChannel: "ks3b-router-test", Env: "test", FrontendURL: "http://localhost:3000",
 			RateLimitMax: 100, RateLimitWindowMS: 60000,
 			ThrottlerLoginRate: 0.083, ThrottlerLoginCap: 5, BcryptRounds: 4},
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),

@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -78,6 +79,51 @@ func TestReplaydiff_3a(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdbDump, Bang: bangCategory}
+	b, err := replaydiff.Chay(ctx, n, g, st, ds, 100, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bang strings.Builder
+	b.In(&bang)
+	t.Logf("\n%s", bang.String())
+	if err := b.Dat(100, 5); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReplaydiff_3b(t *testing.T) {
+	if os.Getenv("RUN_REPLAYDIFF") != "1" {
+		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
+	}
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	dbN, poolN := moDatabaseReplay(t)
+	dbG, poolG := moDatabaseReplay(t)
+	testdb.NapSeed(t, dbN, "feature-flags-ks3b.sql")
+	testdb.NapSeed(t, dbG, "feature-flags-ks3b.sql")
+	kenhN, kenhG := "ks3b-replay-n-"+uuid.NewString(), "ks3b-replay-g-"+uuid.NewString()
+	t.Setenv("FEATURE_FLAGS_PUBSUB_CHANNEL", kenhN)
+	n := replaydiff.MoAppNest(t, "../..", "feature-flags", dbN.URL)
+	var ms atomic.Int64
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret, cfg.FeatureFlagsPubSubChannel = "development", secretCIAccess, secretCIRefresh, kenhG
+	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
+	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
+	var cho func(context.Context) error
+	d.ChoPha2 = func(name string, f func(context.Context) error) {
+		if name == "drain-audit" {
+			cho = f
+		}
+	}
+	srv := httptest.NewServer(buildRouter(d))
+	t.Cleanup(srv.Close)
+	g := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: "feature-flags-ks3b.sql", DatNow: ms.Store, Cho: cho}
+	ds, err := replaydiff.KichBan3b(filepath.Join(golden.OfflineDir(), "feature-flags.muc.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangFeatureFlag, KenhN: kenhN, KenhG: kenhG}
 	b, err := replaydiff.Chay(ctx, n, g, st, ds, 100, 5)
 	if err != nil {
 		t.Fatal(err)
