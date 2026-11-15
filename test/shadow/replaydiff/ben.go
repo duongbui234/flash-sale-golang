@@ -82,6 +82,7 @@ type BenGo struct {
 	Pool   *pgxpool.Pool
 	Redis  *goredis.Client
 	Seed   string // tên file trong test/testdb/seed (seed của module)
+	Cho    func(context.Context) error
 	DatNow func(ms int64)
 	client *http.Client
 }
@@ -226,4 +227,14 @@ func MoAppNest(t testing.TB, gocRepo, module, dbURL string) *BenNest {
 		t.Fatalf("app Nest offline: chờ sẵn sàng quá 2 phút:\n%s", loi.String())
 	}
 	return &BenNest{URL: fmt.Sprintf("http://127.0.0.1:%d", s.Cong), URLDieuKhien: fmt.Sprintf("http://127.0.0.1:%d", s.CongDieuKhien)}
+}
+
+func (b *BenNest) ChoAudit(ctx context.Context) error {
+	return b.dieuKhien(ctx, "/__dieu-khien/cho-audit", map[string]any{})
+}
+func (b *BenGo) ChoAudit(ctx context.Context) error {
+	if b.Cho != nil {
+		return b.Cho(ctx)
+	}
+	return nil
 }

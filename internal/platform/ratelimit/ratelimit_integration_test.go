@@ -37,6 +37,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
 // redisThat nối Redis THẬT theo config thật. Skip khi -short, Fatal khi thiếu
@@ -53,11 +54,7 @@ func redisThat(t *testing.T) (*goredis.Client, *config.Config) {
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
-	rdb := appredis.New(cfg)
-	if err := rdb.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("nối Redis: %v", err)
-	}
-	t.Cleanup(func() { _ = rdb.Close() })
+	rdb := testredis.DB15(t)
 	return rdb, cfg
 }
 
@@ -326,5 +323,12 @@ func TestLimiter_PathCoGachCheoCuoi_KeyRieng(t *testing.T) {
 		if n, err := rdb.ZCard(ctx, k).Result(); err != nil || n != 1 {
 			t.Errorf("ZCARD %s = %d (err %v), muốn 1", k, n, err)
 		}
+	}
+}
+
+func TestRedisHelper_DB15(t *testing.T) {
+	rdb, _ := redisThat(t)
+	if rdb.Options().DB != 15 {
+		t.Fatalf("helper uses DB%d, want DB15", rdb.Options().DB)
 	}
 }

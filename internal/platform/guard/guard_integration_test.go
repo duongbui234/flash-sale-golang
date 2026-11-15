@@ -26,6 +26,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
 func redisThat(t *testing.T) (*goredis.Client, *config.Config) {
@@ -40,11 +41,7 @@ func redisThat(t *testing.T) (*goredis.Client, *config.Config) {
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
-	rdb := appredis.New(cfg)
-	if err := rdb.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("nối Redis: %v", err)
-	}
-	t.Cleanup(func() { _ = rdb.Close() })
+	rdb := testredis.DB15(t)
 	return rdb, cfg
 }
 
@@ -230,5 +227,12 @@ func TestPublicTB_RedisThat_RateLimitRoiTokenBucket(t *testing.T) {
 	sau, err := rdb.HGetAll(ctx, keyTB).Result()
 	if err != nil || sau["tokens"] != truoc["tokens"] || sau["updated"] != truoc["updated"] {
 		t.Errorf("hash tb đổi sau 429 của RateLimit: trước %v, sau %v (%v)", truoc, sau, err)
+	}
+}
+
+func TestRedisHelper_DB15(t *testing.T) {
+	rdb, _ := redisThat(t)
+	if rdb.Options().DB != 15 {
+		t.Fatalf("helper uses DB%d, want DB15", rdb.Options().DB)
 	}
 }

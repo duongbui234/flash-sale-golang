@@ -26,10 +26,11 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
+	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
 
 // depsRedisThat: testDeps() với config thật (RATE_LIMIT_*, SHADOW_MIRROR_SECRET
-// từ env) và Redis thật. Pool/MQ/ES vẫn nil: các test ở đây không gọi tới
+// từ env) và Redis DB15 có khoá testredis. Pool/MQ/ES vẫn nil: các test ở đây không gọi tới
 // handler cần chúng.
 func depsRedisThat(t *testing.T) (routerDeps, *goredis.Client) {
 	t.Helper()
@@ -43,11 +44,8 @@ func depsRedisThat(t *testing.T) (routerDeps, *goredis.Client) {
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
-	rdb := appredis.New(cfg)
-	if err := rdb.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("nối Redis: %v", err)
-	}
-	t.Cleanup(func() { _ = rdb.Close() })
+	cfg.FeatureFlagsPubSubChannel = "ks3b-router-test"
+	rdb := testredis.DB15(t)
 	d := testDeps()
 	d.Cfg, d.Redis = cfg, rdb
 	return d, rdb

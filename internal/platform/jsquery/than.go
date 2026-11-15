@@ -121,6 +121,39 @@ func IsBooleanThan(msg string) CheckThan {
 	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuBool, nil }, msg}
 }
 
+// IsArrayThan: @IsArray — Array.isArray(v).
+func IsArrayThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuMang, nil }, msg}
+}
+
+// EachIsStringThan: @IsString({ each: true }) — mảng ⇒ mọi phần tử là chuỗi;
+// KHÔNG phải mảng ⇒ kiểm chính giá trị (class-validator ValidationExecutor:
+// each chỉ áp khi Array.isArray/Set/Map), nên "u1" qua (lỗi của nó thuộc
+// @IsArray).
+func EachIsStringThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		if v.Kieu() != jsbody.KieuMang {
+			return v.Kieu() == jsbody.KieuChuoi, nil
+		}
+		for _, p := range v.Mang() {
+			if p.Kieu() != jsbody.KieuChuoi {
+				return false, nil
+			}
+		}
+		return true, nil
+	}, msg}
+}
+
+// MinThan: @Min(n) — typeof v === 'number' && v >= n ("5" không qua).
+func MinThan(n float64, msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuSo && v.So() >= n, nil }, msg}
+}
+
+// MaxThan: @Max(n) — typeof v === 'number' && v <= n.
+func MaxThan(n float64, msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuSo && v.So() <= n, nil }, msg}
+}
+
 // FieldThan là một property của DTO thân.
 type FieldThan struct {
 	Name string

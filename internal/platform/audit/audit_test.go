@@ -815,3 +815,34 @@ func TestNguonTu_CorrelationMotLanGiaiLatin1(t *testing.T) {
 		})
 	}
 }
+
+// OldValue (spec SP3 §9.2): mask như NewValue (maskPiiDeep cả hai trường của
+// AuditService.log); nil ⇒ NULL.
+func TestBo_Ghi_OldValueMask(t *testing.T) {
+	kho := &khoGia{}
+	b, _ := moiBoThu(kho, dongHoCoDinh(time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)))
+	b.Ghi(context.Background(), Muc{Action: "feature_flag.updated", EntityType: "FeatureFlag", EntityID: "x",
+		OldValue: json.RawMessage(`{"email":"abc@example.com","version":1}`),
+		NewValue: json.RawMessage(`{"email":"abc@example.com","version":2}`)})
+	b.Ghi(context.Background(), Muc{Action: "feature_flag.created", EntityType: "FeatureFlag", EntityID: "y",
+		NewValue: json.RawMessage(`{"version":1}`)})
+	choXong(t, b)
+	if len(kho.tham) != 2 {
+		t.Fatalf("ghi %d lần", len(kho.tham))
+	}
+	nv, _ := MaskPiiDeep(json.RawMessage(`{"email":"abc@example.com","version":1}`))
+	var cu, kia []byte
+	for _, p := range kho.tham {
+		if p.Action == "feature_flag.updated" {
+			cu = p.OldValue
+		} else {
+			kia = p.OldValue
+		}
+	}
+	if string(cu) != string(nv) {
+		t.Errorf("old_value = %s, muốn bản mask %s", cu, nv)
+	}
+	if kia != nil {
+		t.Errorf("OldValue nil phải ra NULL, được %s", kia)
+	}
+}

@@ -127,6 +127,17 @@ sql:
         package: searchdb
         out: internal/search/internal/searchdb
 
+  # featureflag (spec SP3 §9.2, lát 3b): context một module, đọc/ghi
+  # platform.feature_flags (db/ownership.yaml: owner featureflag).
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query/featureflag
+    gen:
+      go:
+        <<: *go_chung
+        package: featureflagdb
+        out: internal/featureflag/internal/featureflagdb
+
   # iam (spec SP2 §3.1, §4.4; lát 2a Task 8): context nhiều module, query đầu
   # tiên là KhoaQuyenCuaRole (db/query/iam/rbac.sql, module iam/rbac). Thêm
   # CÙNG commit với query đó (xem ghi chú đầu danh sách sql:). Module khác của

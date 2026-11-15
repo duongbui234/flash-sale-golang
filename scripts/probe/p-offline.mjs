@@ -30,7 +30,7 @@
 //
 // Mục (muc): {"module","method","path","auth": "ADMIN"|"USER"|"SELLER"|null,
 // "csrf": "co"|"khong"|"lech", "contentType"?, "body"? (văn bản) | "bodyB64"?,
-// "xff"?, "msDongHo"}. Phiên session:off-<role> của ba user seed được đặt sau
+// "authorization"? (thay auth), "xff"?, "msDongHo"}. Phiên session:off-<role> của ba user seed được đặt sau
 // mỗi lần xoá.
 //
 // Chế độ:
@@ -41,7 +41,7 @@
 //                                  mỗi dòng {"id","muc"}: chụp và ghi
 //                                  $GOLDEN_DIR/offline/<id>.json = {"id",
 //                                  "nguon":"probe:p-offline","muc","status",
-//                                  "headers","body","dbSau"}. Kiểm --kiem-golden
+//                                  "headers","body","dbSau","pub"?}. Kiểm --kiem-golden
 //                                  của lượt trước khi ghi KHÔNG chạy: ghi xong
 //                                  thì chạy --kiem-golden (độ tất định).
 //   --module <tên> --kiem-golden   replay mọi golden <module>-off-* của
@@ -55,7 +55,11 @@
 //                                  app nghe 127.0.0.1; in {"sanSang":true,
 //                                  "cong","congDieuKhien"}. Điều khiển:
 //                                  POST /__dieu-khien/dong-ho {"ms"},
-//                                  POST /__dieu-khien/xoa. Dừng khi stdin đóng.
+//                                  POST /__dieu-khien/xoa (warm lại L1),
+//                                  POST /__dieu-khien/cho-audit,
+//                                  POST /__dieu-khien/pub (trả []string rồi xoá).
+//                                  Dừng khi stdin đóng. Feature-flags chỉ dùng
+//                                  kênh ks3b-…; capture/check tự sinh khi vắng.
 // Exit: 0 xong; 1 lệch/hỏng; 2 đối số hay môi trường sai.
 'use strict';
 
@@ -109,6 +113,14 @@ const TEN_MODULE = lay('--module');
 const CHE_DO = ['--chup', '--ghi-golden', '--kiem-golden', '--dua', '--phuc-vu'].filter((x) => ts.includes(x));
 if (!TEN_MODULE) sai('thiếu --module');
 if (CHE_DO.length !== 1) sai('cần đúng một chế độ: --chup | --ghi-golden | --kiem-golden | --dua | --phuc-vu');
+if (TEN_MODULE === 'feature-flags') {
+  const kenh = process.env.FEATURE_FLAGS_PUBSUB_CHANNEL;
+  if (kenh != null && !/^ks3b-.+/.test(kenh)) sai('FEATURE_FLAGS_PUBSUB_CHANNEL phải là kênh thử ks3b-…');
+  if (kenh == null) {
+    if (!['--chup', '--ghi-golden', '--kiem-golden'].includes(CHE_DO[0])) sai('thiếu FEATURE_FLAGS_PUBSUB_CHANNEL (ks3b-…)');
+    process.env.FEATURE_FLAGS_PUBSUB_CHANNEL = 'ks3b-' + crypto.randomBytes(12).toString('hex');
+  }
+}
 if (process.env.REDIS_DB === '15') sai('REDIS_DB = 15 trùng DB thử');
 
 // Khoá DB 15 (cùng đường với test/testredis.DuongDanKhoa).
@@ -178,7 +190,39 @@ const { LifecycleMetrics } = dist('lifecycle/lifecycle.metrics.js');
 const { HttpMetricsMiddleware } = dist('observability/http-metrics.middleware.js');
 
 // Bảng module: mỗi lát SP3 thêm một mục. bang: bảng dump vào dbSau, khoá sắp.
+const khongLam = { inc() {}, observe() {}, set() {}, startTimer: () => () => {} };
+const auditDangChay = new Set();
+async function choAudit() {
+  while (auditDangChay.size) await Promise.all([...auditDangChay]);
+}
 const MODULE = {
+  'feature-flags': () => {
+    const { FeatureFlagsRepository } = dist('core/feature-flags/feature-flags.repository.js');
+    const { FeatureFlagsCache } = dist('core/feature-flags/feature-flags.cache.js');
+    const { FeatureFlagsPubSub } = dist('core/feature-flags/feature-flags.pubsub.js');
+    const { FeatureFlagsMetrics } = dist('core/feature-flags/feature-flags.metrics.js');
+    const { AuditService } = dist('core/audit/audit.service.js');
+    class ProbeAuditService extends AuditService {
+      constructor() {
+        super({ auditLog: { create: (...a) => {
+          const p = Promise.resolve(prisma.auditLog.create(...a));
+          auditDangChay.add(p);
+          p.then(() => auditDangChay.delete(p), () => auditDangChay.delete(p));
+          return p;
+        } } });
+      }
+    }
+    return {
+      controllers: [dist('modules/admin/feature-flags-admin.controller.js').FeatureFlagsAdminController,
+        dist('modules/feature-flags/feature-flags.controller.js').FeatureFlagsPublicController],
+      providers: [FeatureFlagsService, FeatureFlagsRepository, FeatureFlagsCache, FeatureFlagsPubSub,
+        { provide: AuditService, useClass: ProbeAuditService },
+        { provide: FeatureFlagsMetrics, useValue: Object.fromEntries(['evaluations', 'cacheHits', 'evalErrors', 'invalidations', 'killSwitchToggles'].map((k) => [k, khongLam])) }],
+      cache: FeatureFlagsCache,
+      seed: 'feature-flags-ks3b.sql',
+      bang: [{ ten: 'platform.feature_flags', sapTheo: ['name'] }, { ten: 'platform.audit_logs', sapTheo: ['created_at', 'id'] }],
+    };
+  },
   category: () => ({
     controllers: [dist('modules/category/category.controller.js').CategoryController],
     providers: [dist('modules/category/category.service.js').CategoryService],
@@ -296,8 +340,20 @@ const redisApp = new Redis({
   db: 15,
   lazyConnect: true,
 });
+const redisNghe = TEN_MODULE === 'feature-flags' ? redisApp.duplicate() : null;
+let pub = [];
+let cacheFlag;
+async function layPub() {
+  // PONG trên cùng socket đến sau mọi message đã được Redis chuyển tới nó.
+  if (redisNghe) await redisNghe.ping();
+  const ra = pub;
+  pub = [];
+  return ra;
+}
 
 async function xoa() {
+  await choAudit();
+  await layPub();
   await kiemDBThu();
   const info = String(await redisApp.call('CLIENT', 'INFO'));
   if (!/(^| )db=15( |$)/.test(info.trim())) throw new Error('kết nối Redis không ở DB 15');
@@ -307,6 +363,7 @@ async function xoa() {
   for (const [role, uid] of Object.entries(UID)) {
     await redisApp.set(`session:off-${role.toLowerCase()}`, JSON.stringify({ userId: uid, role }), 'EX', 86400);
   }
+  if (cacheFlag) await cacheFlag.warmL1();
 }
 
 function token(role) {
@@ -319,7 +376,6 @@ function token(role) {
 // ---------------------------------------------------------------------------
 // App
 
-const khongLam = { inc() {}, observe() {}, set() {}, startTimer: () => () => {} };
 const winstonGia = Object.fromEntries(['error', 'warn', 'info', 'debug', 'verbose', 'log'].map((lv) => [lv, () => {}]));
 
 let prisma;
@@ -339,12 +395,15 @@ async function dungApp(cong) {
       { provide: AuthzService, useValue: { getPermissionsForRole: (r) => authz.getPermissionsForRole(r), enforcePermission: (r, p) => authz.enforcePermission(r, p) } },
       { provide: PrismaService, useValue: prisma },
       { provide: RedisService, useValue: { getClient: () => redisApp } },
-      { provide: ConfigService, useValue: { get: () => undefined, getOrThrow: (k) => { throw new Error(`probe: ConfigService giả không có ${k}`); } } },
+      { provide: ConfigService, useValue: {
+        get: (k) => ({ 'redis.host': process.env.REDIS_HOST ?? '127.0.0.1', 'redis.port': Number(process.env.REDIS_PORT || 6379), 'redis.password': process.env.REDIS_PASSWORD || undefined })[k],
+        getOrThrow(k) { const v = this.get(k); if (v === undefined) throw new Error(`probe: ConfigService giả không có ${k}`); return v; },
+      } },
       { provide: WINSTON_MODULE_PROVIDER, useValue: winstonGia },
       TokenBucketRedisStore,
       { provide: ThrottlerMetrics, useValue: { decisions: khongLam, redisFailures: khongLam, redisLatency: khongLam } },
       { provide: throttlerConfig.KEY, useValue: throttlerConfig() },
-      { provide: FeatureFlagsService, useValue: { isEnabled: async () => { throw new Error('probe: route không có @FeatureFlag'); } } },
+      ...(TEN_MODULE === 'feature-flags' ? [] : [{ provide: FeatureFlagsService, useValue: { isEnabled: async () => { throw new Error('probe: route không có @FeatureFlag'); } } }]),
       DrainTracker,
       LifecycleMetrics,
       { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -365,6 +424,7 @@ async function dungApp(cong) {
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   await app.listen(cong, '::ffff:127.0.0.1');
+  if (MOD.cache) cacheFlag = app.get(MOD.cache);
   return app;
 }
 
@@ -387,6 +447,10 @@ function goi(port, method, duong, headers, than) {
 
 function headersCua(muc, i) {
   const h = { 'x-forwarded-for': muc.xff ?? `10.140.0.${(i % 250) + 1}`, 'x-correlation-id': crypto.randomUUID() };
+  if (TEN_MODULE === 'feature-flags') {
+    h['x-correlation-id'] = 'ks3b-offline';
+    h['user-agent'] = 'ks3b-probe';
+  }
   if (muc.auth) {
     h.authorization = 'Bearer ' + token(muc.auth);
     if (muc.csrf === 'co' || muc.csrf === 'lech') {
@@ -394,6 +458,7 @@ function headersCua(muc, i) {
       h['x-xsrf-token'] = muc.csrf === 'lech' ? CSRF_LECH : CSRF;
     }
   }
+  if (muc.authorization != null) h.authorization = muc.authorization;
   return h;
 }
 function thanCua(muc) {
@@ -418,13 +483,15 @@ async function chupMot(port, muc) {
   const truoc = await dump();
   const t0 = DateThat.now();
   const r = await chayMuc(port, muc);
+  await choAudit();
   const t1 = DateThat.now();
   const sau = await thayNowServer(truoc, await dump(), t0, t1);
   return {
     status: r.status,
     headers: r.headers.filter(([k]) => !VOLATILE.has(k.toLowerCase())),
-    body: r.raw.toString('utf8'),
+    body: TEN_MODULE === 'feature-flags' ? r.raw.toString('utf8').replace(/("evaluatedAt":)"[^"]*"/g, '$1"<now>"') : r.raw.toString('utf8'),
     dbSau: sau,
+    ...(redisNghe ? { pub: await layPub() } : {}),
   };
 }
 
@@ -439,7 +506,7 @@ async function cheDoKiemGolden(port) {
   for (const f of files) {
     const g = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
     const kq = await chupMot(port, g.muc);
-    const muon = { status: g.status, headers: g.headers, body: g.body, dbSau: g.dbSau };
+    const muon = { status: g.status, headers: g.headers, body: g.body, dbSau: g.dbSau, ...(redisNghe ? { pub: g.pub ?? [] } : {}) };
     if (JSON.stringify(kq) !== JSON.stringify(muon)) lech.push(f);
   }
   if (lech.length) {
@@ -467,7 +534,8 @@ async function cheDoDua(port, ca) {
   for (let lan = 0; lan < ca.lan; lan++) {
     await xoa();
     const rs = await Promise.all(ca.song.map((m, i) => chayMuc(port, m, i)));
-    console.log(JSON.stringify({ ten: ca.ten, lan, status: rs.map((r) => r.status), dbSau: await dump() }));
+    await choAudit();
+    console.log(JSON.stringify({ ten: ca.ten, lan, status: rs.map((r) => r.status), dbSau: await dump(), ...(redisNghe ? { pub: await layPub() } : {}) }));
   }
   return 0;
 }
@@ -482,6 +550,11 @@ function cheDoPhucVu(app, congDK) {
           msAo = JSON.parse(Buffer.concat(m).toString('utf8')).ms;
         } else if (rq.method === 'POST' && rq.url === '/__dieu-khien/xoa') {
           await xoa();
+        } else if (rq.method === 'POST' && rq.url === '/__dieu-khien/cho-audit') {
+          await choAudit();
+        } else if (rq.method === 'POST' && rq.url === '/__dieu-khien/pub') {
+          rs.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(await layPub()));
+          return;
         } else {
           rs.writeHead(404).end();
           return;
@@ -515,6 +588,11 @@ async function main() {
   let ma = 1;
   try {
     await redisApp.connect();
+    if (redisNghe) {
+      await redisNghe.connect();
+      redisNghe.on('message', (_ch, raw) => pub.push(raw));
+      await redisNghe.subscribe(process.env.FEATURE_FLAGS_PUBSUB_CHANNEL);
+    }
     await kiemDBThu();
     const phucVu = ts.includes('--phuc-vu');
     app = await dungApp(phucVu ? Number(lay('--phuc-vu')) : 0);
@@ -534,10 +612,12 @@ async function main() {
       ma = await cheDoPhucVu(app, Number(lay('--dieu-khien') ?? 0));
     }
   } finally {
+    await choAudit();
     if (app) await app.close();
     await prisma?.$disconnect?.();
     await poolDB?.end();
     await redisApp.quit().catch(() => {});
+    if (redisNghe) await redisNghe.quit().catch(() => {});
     if (dropDB) await dropDB();
   }
   process.exit(ma);

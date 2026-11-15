@@ -390,3 +390,93 @@ func chuoiJSON(v json.RawMessage) (string, bool) {
 	}
 	return s, true
 }
+
+// DanhTinh giữ cả kiểu và truthiness của claim để includes dùng đúng === JS.
+type DanhTinh struct {
+	UserID                      string
+	UserIDTruthy, UserIDLaChuoi bool
+	UserIDStringLoi             bool
+	Role                        string
+	RoleTruthy, RoleLaChuoi     bool
+}
+
+// DocAccessBestEffort dùng cho bootstrap public, không kiểm session/blocklist.
+func DocAccessBestEffort(secret, raw string, now time.Time) (DanhTinh, bool) {
+	p, ok := xacMinhJWS(secret, raw)
+	if !ok || p.kieu == kieuNull {
+		return DanhTinh{}, false
+	}
+	giay := float64(now.Unix())
+	for _, field := range []string{"nbf", "exp"} {
+		if v, co := p.truong[field]; co {
+			f, la := soJSON(v)
+			if !la || (field == "nbf" && f > giay) || (field == "exp" && giay >= f) {
+				return DanhTinh{}, false
+			}
+		}
+	}
+	if s, _ := chuoiJSON(p.truong["tokenType"]); s != "access" {
+		return DanhTinh{}, false
+	}
+	user, ut, us, ul := claimDanhTinh(p.truong["sub"])
+	role, rt, rs, _ := claimDanhTinh(p.truong["role"])
+	return DanhTinh{UserID: user, UserIDTruthy: ut, UserIDLaChuoi: us, UserIDStringLoi: ul, Role: role, RoleTruthy: rt, RoleLaChuoi: rs}, true
+}
+
+func claimDanhTinh(raw json.RawMessage) (string, bool, bool, bool) {
+	if len(raw) == 0 {
+		return "undefined", false, false, false
+	}
+	var v any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil {
+		return "", false, false, true
+	}
+	switch x := v.(type) {
+	case nil:
+		return "null", false, false, false
+	case string:
+		return x, x != "", true, false
+	case bool:
+		return strconv.FormatBool(x), x, false, false
+	case json.Number:
+		f, _ := strconv.ParseFloat(string(x), 64)
+		return httpx.SoJSNode(f), f != 0, false, false
+	default:
+		text, ok := chuoiClaim(v)
+		return text, true, false, !ok
+	}
+}
+
+// JSON không mang hàm: own toString không gọi được, valueOf không trả primitive.
+func chuoiClaim(v any) (string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return "", true
+	case string:
+		return x, true
+	case json.Number:
+		f, _ := strconv.ParseFloat(string(x), 64)
+		return httpx.SoJSNode(f), true
+	case bool:
+		return strconv.FormatBool(x), true
+	case []any:
+		parts := make([]string, len(x))
+		for i, item := range x {
+			text, ok := chuoiClaim(item)
+			if !ok {
+				return "", false
+			}
+			parts[i] = text
+		}
+		return strings.Join(parts, ","), true
+	case map[string]any:
+		if _, own := x["toString"]; own {
+			return "", false
+		}
+		return "[object Object]", true
+	default:
+		return "", false
+	}
+}
