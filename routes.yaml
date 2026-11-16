@@ -191,5 +191,7 @@
   mode: go
 - match: "GET /api/v1/admin/feature-flags"
   mode: go
+- match: "GET /api/v1/admin/feature-flags/{name}"
+  mode: go
 - match: "*"
   mode: nest
