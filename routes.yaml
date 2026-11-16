@@ -189,5 +189,7 @@
   mode: go
 - match: "DELETE /api/v1/admin/feature-flags/{name}"
   mode: go
+- match: "GET /api/v1/admin/feature-flags"
+  mode: go
 - match: "*"
   mode: nest
