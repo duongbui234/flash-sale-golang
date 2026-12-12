@@ -423,7 +423,8 @@ async function dungApp(cong) {
   app.use(apiHelmet);
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
-  await app.listen(cong, '::ffff:127.0.0.1');
+  // PROBE_NGHE: máy không có IPv6 (sandbox) không nghe được '::ffff:127.0.0.1'.
+  await app.listen(cong, process.env.PROBE_NGHE || '::ffff:127.0.0.1');
   if (MOD.cache) cacheFlag = app.get(MOD.cache);
   return app;
 }
