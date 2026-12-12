@@ -16,6 +16,8 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/shop"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/storage"
 )
 
@@ -27,7 +29,11 @@ func mountCatalog(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo, kho *st
 	category.New(category.Deps{DB: d.Pool, Guards: g, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
 	shop.New(shop.Deps{DB: d.Pool, Guards: g, Audit: au, Now: d.Now, Kho: kho}).Mount(r)
 	productimage.New(productimage.Deps{DB: d.Pool, Guards: g, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
-	review.New(review.Deps{DB: d.Pool, Guards: g}).Mount(r)
+	idem := idempotency.New(idempotency.Deps{Pool: d.Pool, Han: pg.HanTxTheoEnv(d.Cfg.Env), Logger: d.Logger, Now: d.Now})
+	review.New(review.Deps{
+		DB: d.Pool, Guards: g, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger, Kho: kho,
+		MinioHost: d.Cfg.MinioHostReview, MinioBucket: d.Cfg.MinioBucket, Idem: idem,
+	}).Mount(r)
 
 	// catalog/productview chưa có route: chỉ dựng Reader MỘT lần, truyền cho
 	// module cần đọc catalog.product_view (S23; lát 1c và search dùng lại).

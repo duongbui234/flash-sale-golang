@@ -284,13 +284,28 @@ func quyenMuon(ck *checkerGia, m mucNest, role string) (goi []goiQuyen, dung aut
 	if m.Public {
 		return nil, ""
 	}
-	for _, p := range m.Permissions {
-		goi = append(goi, goiQuyen{role, authz.Permission(p)})
-		if !ck.bang[role][authz.Permission(p)] {
-			return goi, authz.Permission(p)
+	// Mỗi lần PoliciesGuard có mặt (lớp + method, vd PATCH /reviews/:id của
+	// lát 3g) là một lượt kiểm đủ permissions.
+	lan := max(1, demGuard(m.Guards, "PoliciesGuard"))
+	for range lan {
+		for _, p := range m.Permissions {
+			goi = append(goi, goiQuyen{role, authz.Permission(p)})
+			if !ck.bang[role][authz.Permission(p)] {
+				return goi, authz.Permission(p)
+			}
 		}
 	}
 	return goi, ""
+}
+
+func demGuard(gs []string, ten string) int {
+	n := 0
+	for _, g := range gs {
+		if g == ten {
+			n++
+		}
+	}
+	return n
 }
 
 // kiemHopDongRouteGuard chạy luật (e)–(j) và trả vi phạm theo thứ tự: (e), mục

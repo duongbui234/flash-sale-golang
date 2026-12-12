@@ -47,6 +47,12 @@ type CheckThan struct {
 	msg  string
 }
 
+// msgTheoGiaTri: kiem trả lỗi này khi check trượt với thông điệp phụ thuộc giá
+// trị (vd @Length) — không phải lỗi ném, chỉ thay msg tĩnh.
+type msgTheoGiaTri string
+
+func (m msgTheoGiaTri) Error() string { return string(m) }
+
 // IsNotEmptyThan: @IsNotEmpty — v !== "" && v !== null && v !== undefined
 // (số, mảng, object, false đều qua).
 func IsNotEmptyThan(msg string) CheckThan {
@@ -405,11 +411,15 @@ func (s SchemaThan) chay(v jsbody.Value, m map[string]jsbody.Value, daInstance b
 		nut := &nutLoi{prop: f.Name}
 		for _, c := range f.Checks {
 			dat, err := c.kiem(gt)
+			msg := c.msg
+			if m, ok := err.(msgTheoGiaTri); ok {
+				dat, err, msg = false, nil, string(m)
+			}
 			if err != nil {
 				return nil, err
 			}
 			if !dat {
-				nut.msgs = append(nut.msgs, c.msg)
+				nut.msgs = append(nut.msgs, msg)
 			}
 		}
 		if f.Nested != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ func (g storeGia) danhSach(_ context.Context, tv truyVan) ([]dongReview, error) 
 	}
 	return g.rows, g.err
 }
+
+func (g storeGia) shopCuaChu(context.Context, string) ([]uuid.UUID, error) { return nil, g.err }
 
 // dongMau: dòng thứ n (1…) của product 209, created_at giảm dần theo n.
 func dongMau(n int) dongReview {
@@ -56,7 +59,7 @@ func TestServiceList_CoTrangSau_CursorCuaItemCuoi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (truyVan{productID: "5B1B0000-0000-7000-8000-000000000209", boLoc: BoLoc{Sort: "helpful", Limit: 2}, lay: 3}); tv != want {
+	if want := (truyVan{productID: "5B1B0000-0000-7000-8000-000000000209", boLoc: BoLoc{Sort: "helpful", Limit: 2}, lay: 3}); !reflect.DeepEqual(tv, want) {
 		t.Errorf("truyVan = %+v, muốn %+v", tv, want)
 	}
 	if got := idCua(trang.Items); len(got) != 2 || got[0] != "7001" || got[1] != "7002" {

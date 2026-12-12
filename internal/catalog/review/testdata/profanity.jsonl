@@ -1,0 +1,60 @@
+{"_dau":{"script":"scripts/probe/p-profanity.mjs","node":"v22.23.5","ghiChu":"Sinh từ Node — KHÔNG sửa tay"}}
+{"vao":"","hits":[],"score":0,"co":false}
+{"vao":"hàng tốt","hits":[],"score":0,"co":false}
+{"vao":"đồ ngu","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"NGU","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"ngu ngốc","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"ngủ","hits":[],"score":0,"co":false}
+{"vao":"nguyên","hits":[],"score":0,"co":false}
+{"vao":"ngu1","hits":[],"score":0,"co":false}
+{"vao":"1ngu","hits":[],"score":0,"co":false}
+{"vao":"_ngu_","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"ngu-","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"ĐỊT","hits":[{"word":"địt","severity":"heavy"}],"score":3,"co":true}
+{"vao":"địt mẹ","hits":[{"word":"địt","severity":"heavy"}],"score":3,"co":true}
+{"vao":"đần độn","hits":[{"word":"đần","severity":"mild"}],"score":1,"co":false}
+{"vao":"đần","hits":[{"word":"đần","severity":"mild"}],"score":1,"co":false}
+{"vao":"thằng ngu đần","hits":[{"word":"ngu","severity":"mild"},{"word":"đần","severity":"mild"},{"word":"thằng","severity":"mild"}],"score":3,"co":true}
+{"vao":"thằng ngu đần óc chó","hits":[{"word":"ngu","severity":"mild"},{"word":"đần","severity":"mild"},{"word":"óc chó","severity":"mild"},{"word":"thằng","severity":"mild"}],"score":4,"co":true}
+{"vao":"con đĩ","hits":[{"word":"con đĩ","severity":"mild"}],"score":1,"co":false}
+{"vao":"con  đĩ","hits":[],"score":0,"co":false}
+{"vao":"chó chết","hits":[{"word":"chó chết","severity":"heavy"}],"score":3,"co":true}
+{"vao":"chó  chết","hits":[],"score":0,"co":false}
+{"vao":"óc chó","hits":[{"word":"óc chó","severity":"mild"}],"score":1,"co":false}
+{"vao":"fuck","hits":[{"word":"fuck","severity":"heavy"}],"score":3,"co":true}
+{"vao":"FUCK!","hits":[{"word":"fuck","severity":"heavy"}],"score":3,"co":true}
+{"vao":"fucking","hits":[],"score":0,"co":false}
+{"vao":"motherfuck","hits":[],"score":0,"co":false}
+{"vao":"shit.","hits":[{"word":"shit","severity":"heavy"}],"score":3,"co":true}
+{"vao":"ſhit","hits":[{"word":"shit","severity":"heavy"}],"score":3,"co":true}
+{"vao":"ſtupid idiot dumb","hits":[{"word":"idiot","severity":"mild"},{"word":"stupid","severity":"mild"},{"word":"dumb","severity":"mild"}],"score":3,"co":true}
+{"vao":"stupid idiot","hits":[{"word":"idiot","severity":"mild"},{"word":"stupid","severity":"mild"}],"score":2,"co":false}
+{"vao":"damn crap","hits":[{"word":"damn","severity":"mild"},{"word":"crap","severity":"mild"}],"score":2,"co":false}
+{"vao":"İdiot","hits":[],"score":0,"co":false}
+{"vao":"idİot","hits":[],"score":0,"co":false}
+{"vao":"ıdiot","hits":[],"score":0,"co":false}
+{"vao":"K","hits":[],"score":0,"co":false}
+{"vao":"a\ud800ngu\ud800b","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"\ud800fuck","hits":[{"word":"fuck","severity":"heavy"}],"score":3,"co":true}
+{"vao":"ngú","hits":[],"score":0,"co":false}
+{"vao":"ngu ","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"😀ngu😀","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"ngu٣","hits":[],"score":0,"co":false}
+{"vao":"ngu²","hits":[],"score":0,"co":false}
+{"vao":"ⅫNGU","hits":[],"score":0,"co":false}
+{"vao":"xxxxxxxxxx ngu","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"bitch cunt asshole","hits":[{"word":"bitch","severity":"heavy"},{"word":"cunt","severity":"heavy"},{"word":"asshole","severity":"heavy"}],"score":9,"co":true}
+{"vao":"Cặc","hits":[{"word":"cặc","severity":"heavy"}],"score":3,"co":true}
+{"vao":"BUỒI","hits":[{"word":"buồi","severity":"heavy"}],"score":3,"co":true}
+{"vao":"đéo","hits":[{"word":"đéo","severity":"heavy"}],"score":3,"co":true}
+{"vao":"đụ","hits":[{"word":"đụ","severity":"heavy"}],"score":3,"co":true}
+{"vao":"lồn","hits":[{"word":"lồn","severity":"heavy"}],"score":3,"co":true}
+{"vao":"đụ","hits":[{"word":"đụ","severity":"heavy"}],"score":3,"co":true}
+{"vao":"đụ","hits":[{"word":"đụ","severity":"heavy"}],"score":3,"co":true}
+{"vao":"NGU\nNGU","hits":[{"word":"ngu","severity":"mild"}],"score":1,"co":false}
+{"vao":"ngu\tđần\rthằng","hits":[{"word":"ngu","severity":"mild"},{"word":"đần","severity":"mild"},{"word":"thằng","severity":"mild"}],"score":3,"co":true}
+{"vao":"ASSHOLE","hits":[{"word":"asshole","severity":"heavy"}],"score":3,"co":true}
+{"vao":"ass hole","hits":[],"score":0,"co":false}
+{"vao":"shitshit","hits":[],"score":0,"co":false}
+{"vao":"shit shit","hits":[{"word":"shit","severity":"heavy"}],"score":3,"co":true}
+{"vao":"Ngu Đần Thằng","hits":[{"word":"ngu","severity":"mild"},{"word":"đần","severity":"mild"},{"word":"thằng","severity":"mild"}],"score":3,"co":true}

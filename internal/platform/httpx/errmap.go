@@ -25,6 +25,10 @@ var (
 	// ErrGone ⇒ 410, msg mặc định "Gone" (GoneException của Nest; lát 3f:
 	// claim voucher hết hạn). Dịch vụ kèm UserMessager mang chuỗi đã chụp.
 	ErrGone = errors.New("đã hết hiệu lực")
+	// ErrUnprocessable ⇒ 422, msg mặc định "Unprocessable Entity"
+	// (UnprocessableEntityException; lát 3g: Idempotency-Key dùng lại với
+	// body khác). Dịch vụ kèm UserMessager mang chuỗi đã chụp.
+	ErrUnprocessable = errors.New("không xử lý được")
 )
 
 // UserMessager là lỗi mang sẵn thông báo dành cho người dùng cuối.
@@ -96,6 +100,8 @@ func classify(err error) (int, string) {
 		return http.StatusForbidden, "Forbidden"
 	case errors.Is(err, ErrGone):
 		return http.StatusGone, "Gone"
+	case errors.Is(err, ErrUnprocessable):
+		return http.StatusUnprocessableEntity, "Unprocessable Entity"
 	}
 
 	// Không bao giờ lộ chi tiết lỗi nội bộ — khớp HttpExceptionFilter.

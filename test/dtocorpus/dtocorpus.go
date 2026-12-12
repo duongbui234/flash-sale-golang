@@ -164,6 +164,14 @@ func GiaTri(v jsbody.Value) any {
 		return v.So()
 	case jsbody.KieuBool:
 		return v.Bool()
+	case jsbody.KieuMang, jsbody.KieuObject:
+		// Mảng/object (lát 3g: images, rating sau @Type): qua JSON.stringify
+		// rồi giải lại như phía Nest (giaTri).
+		var x any
+		if err := json.Unmarshal(v.JSON(), &x); err != nil {
+			panic("dtocorpus: " + err.Error())
+		}
+		return x
 	}
 	panic("dtocorpus: kiểu chưa hỗ trợ")
 }

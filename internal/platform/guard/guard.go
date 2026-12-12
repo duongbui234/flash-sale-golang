@@ -204,3 +204,27 @@ func KhongHuyCtx(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(context.WithoutCancel(r.Context())))
 	})
 }
+
+// ProtectedCSRFRL là ProtectedCSRF cho route ghi có @RateLimit({ max,
+// windowMs }) (lát 3g: POST /reviews 3/giờ, POST /reviews/:id/reports
+// 5/ngày, POST /reviews/:id/votes 30/phút): như ProtectedCSRF nhưng bước
+// RateLimit dùng Limiter.Voi(max, window) — cùng key, subject là user.ID vì
+// chạy sau authn; 429 mang số giây của window. RateLimitGuard của Nest đọc
+// ngưỡng từ metadata của route bằng getAllAndOverride (rate-limit.guard.ts:
+// 31-37), không đổi vị trí trong chuỗi APP_GUARD.
+func (s Set) ProtectedCSRFRL(max int, window time.Duration, buoc ...Buoc) func(http.Handler) http.Handler {
+	jwt := s.Verifier.Middleware()
+	rl := s.Limiter.Voi(max, window)
+	csrf := s.Verifier.CSRF()
+	cucBo := make([]func(http.Handler) http.Handler, len(buoc))
+	for i, b := range buoc {
+		cucBo[i] = b(s)
+	}
+	return func(next http.Handler) http.Handler {
+		h := next
+		for i := len(cucBo) - 1; i >= 0; i-- {
+			h = cucBo[i](h)
+		}
+		return middleware.DecodePathParams(jwt(rl(csrf(h))))
+	}
+}

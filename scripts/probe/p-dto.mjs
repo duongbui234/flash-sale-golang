@@ -60,6 +60,10 @@ function docMeta(lop) {
     if (ten === 'max') x.max = m.constraints[0];
     if (ten === 'min') x.min = m.constraints[0];
     if (ten === 'isIn') x.isIn = m.constraints[0];
+    // @Length(min, max) (lát 3g): biến thể độ dài như min/maxLength.
+    if (ten === 'isLength') { x.minLen = m.constraints[0]; x.maxLen = m.constraints[1]; x.length = true; }
+    if (ten === 'arrayMaxSize') x.arrMax = m.constraints[0];
+    if (m.each) x.each = true;
     // @IsEnum(E): giá trị hợp lệ là Object.keys(E).map(k => E[k]) (isEnum của
     // class-validator) — dùng như isIn để mẫu hợp lệ và biến thể đi qua được.
     if (ten === 'isEnum') x.isIn = Object.keys(m.constraints[0]).map((k) => m.constraints[0][k]);
@@ -69,6 +73,7 @@ function docMeta(lop) {
 
 function mau(x) {
   if (x.isIn) return x.isIn[0];
+  if (x.rang.has('isUrl')) return x.each ? [URL_HOP_LE] : URL_HOP_LE;
   if (x.rang.has('isInt') || x.rang.has('isNumber')) return x.min ?? 1;
   if (x.rang.has('isBoolean')) return true;
   if (x.rang.has('isUuid')) return '5b2c0000-0000-7000-8000-000000000001';
@@ -76,6 +81,8 @@ function mau(x) {
   if (x.rang.has('isDateString')) return '2026-12-01T00:00:00.000Z';
   return 'abc';
 }
+
+const URL_HOP_LE = 'http://localhost:9000/flashsale/a.png';
 
 const ra = [];
 for (const c of cauHinh) {
@@ -141,6 +148,22 @@ for (const c of cauHinh) {
           '2026-12-12T10:00:00+0700', '0000-01-01', '2026-02-31', '2026-13-01', '2026-12-12T24:00', '12/12/2026', 'x',
           '2026', '+2026-12-12', '2026-12-12T10:00:00.123456Z', '2026-12-12t10:00z', '2026-12-12T10:00:00,5Z'];
         NGAY.forEach((v, i) => them(`${k}-date${i}`, J({ ...hopLe, [k]: v })));
+      }
+      // Lát 3g: @Type(() => Number) + @IsInt, @Length, @ArrayMaxSize, @IsUrl each.
+      if (x.rang.has('isInt')) {
+        const EP = ['5', ' 3 ', '0x3', '3e0', '', 'abc', [3], ['3'], [[3]], [null], [true], { a: 1 }, false, '1.5'];
+        EP.forEach((v, i) => them(`${k}-ep${i}`, J({ ...hopLe, [k]: v })));
+      }
+      if (x.length) {
+        const LE = ['\uFE0F', 'a\uFE0F', '😀', { length: x.maxLen + 1 }, { length: String(x.maxLen + 1) }, { length: -1 },
+          { length: null }, Array(x.maxLen + 1).fill(1), [], 0, false];
+        LE.forEach((v, i) => them(`${k}-len${i}`, J({ ...hopLe, [k]: v })));
+        if (x.maxLen > 2) them(`${k}-len-selector`, J({ ...hopLe, [k]: 'a'.repeat(x.maxLen) + '\uFE0F' }));
+      }
+      if (x.arrMax !== undefined) for (const d of [x.arrMax, x.arrMax + 1]) them(`${k}-arr${d}`, J({ ...hopLe, [k]: Array(d).fill(URL_HOP_LE) }));
+      if (x.each && x.rang.has('isUrl')) {
+        const EA = [[], ['abc'], [URL_HOP_LE, 'abc'], [1], [[URL_HOP_LE]], [null], URL_HOP_LE, 'abc', ['javascript:x'], ['a.vn']];
+        EA.forEach((v, i) => them(`${k}-each${i}`, J({ ...hopLe, [k]: v })));
       }
       if (x.max !== undefined) for (const d of [x.max, x.max + 1]) them(`${k}-max${d}`, J({ ...hopLe, [k]: d }));
       if (x.min !== undefined) for (const d of [x.min, x.min - 1]) them(`${k}-min${d}`, J({ ...hopLe, [k]: d }));

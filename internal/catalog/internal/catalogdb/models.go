@@ -5,11 +5,57 @@
 package catalogdb
 
 import (
+	"database/sql/driver"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
+
+type CatalogReviewStatus string
+
+const (
+	CatalogReviewStatusPUBLISHED CatalogReviewStatus = "PUBLISHED"
+	CatalogReviewStatusFLAGGED   CatalogReviewStatus = "FLAGGED"
+	CatalogReviewStatusHIDDEN    CatalogReviewStatus = "HIDDEN"
+	CatalogReviewStatusREMOVED   CatalogReviewStatus = "REMOVED"
+)
+
+func (e *CatalogReviewStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CatalogReviewStatus(s)
+	case string:
+		*e = CatalogReviewStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CatalogReviewStatus: %T", src)
+	}
+	return nil
+}
+
+type NullCatalogReviewStatus struct {
+	CatalogReviewStatus CatalogReviewStatus
+	Valid               bool // Valid is true if CatalogReviewStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCatalogReviewStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.CatalogReviewStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CatalogReviewStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCatalogReviewStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CatalogReviewStatus), nil
+}
 
 type CatalogAttributeValue struct {
 	ID          uuid.UUID
@@ -66,6 +112,30 @@ type CatalogProductImage struct {
 	IsMain    bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+type CatalogProductReview struct {
+	ID            uuid.UUID
+	ProductID     uuid.UUID
+	OrderID       uuid.UUID
+	OrderItemID   uuid.UUID
+	UserID        uuid.UUID
+	ShopID        uuid.UUID
+	Rating        int32
+	Comment       *string
+	Images        []byte
+	VideoUrl      *string
+	Status        CatalogReviewStatus
+	IsVerified    bool
+	ProfanityHits []byte
+	SellerReply   *string
+	SellerReplyAt *time.Time
+	HelpfulCount  int32
+	EditedAt      *time.Time
+	EditCount     int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	DeletedAt     *time.Time
 }
 
 type CatalogProductSku struct {

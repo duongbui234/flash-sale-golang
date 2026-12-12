@@ -61,6 +61,10 @@ type Config struct {
 	MinioAccessKey string
 	MinioSecretKey string
 	MinioBucket    string
+	// MinioHostReview: `${MINIO_ENDPOINT ?? 'localhost'}:${MINIO_PORT ?? '9000'}`
+	// của review.service.ts:37 — chuỗi env THÔ (MINIO_PORT "09000" giữ nguyên),
+	// dùng so với URL.host của ảnh/video review (SP3 lát 3g).
+	MinioHostReview string
 
 	// RateLimitMax / RateLimitWindowMS: cùng tên env và cùng mặc định với
 	// NestJS (config/env.validation.ts:39-40).
@@ -214,12 +218,13 @@ func loadFrom(env map[string]string) (*Config, error) {
 
 		FeatureFlagsPubSubChannel: or(str("FEATURE_FLAGS_PUBSUB_CHANNEL", false), "feature-flags:invalidate"),
 
-		MinioEndpoint:  str("MINIO_ENDPOINT", false),
-		MinioPort:      num("MINIO_PORT", 9000, false),
-		MinioUseSSL:    boolJoi("MINIO_USE_SSL", false) || haChuASCII(strings.Trim(env["MINIO_USE_SSL"], khoangTrangASCII)) == "true",
-		MinioAccessKey: str("MINIO_ACCESS_KEY", false),
-		MinioSecretKey: str("MINIO_SECRET_KEY", false),
-		MinioBucket:    str("MINIO_BUCKET", false),
+		MinioEndpoint:   str("MINIO_ENDPOINT", false),
+		MinioPort:       num("MINIO_PORT", 9000, false),
+		MinioUseSSL:     boolJoi("MINIO_USE_SSL", false) || haChuASCII(strings.Trim(env["MINIO_USE_SSL"], khoangTrangASCII)) == "true",
+		MinioAccessKey:  str("MINIO_ACCESS_KEY", false),
+		MinioSecretKey:  str("MINIO_SECRET_KEY", false),
+		MinioBucket:     str("MINIO_BUCKET", false),
+		MinioHostReview: hostReview(env),
 
 		RateLimitMax:      num("RATE_LIMIT_MAX", 100, false),
 		RateLimitWindowMS: num("RATE_LIMIT_WINDOW_MS", 60000, false),
@@ -326,4 +331,18 @@ func haChuASCII(s string) string {
 		}
 	}
 	return string(b)
+}
+
+// hostReview dựng MINIO_HOST của review.service.ts:37 từ env thô: vắng ⇒ mặc
+// định ('localhost', '9000'); có mặt (kể cả rỗng) ⇒ giữ nguyên chuỗi.
+func hostReview(env map[string]string) string {
+	h, ok := env["MINIO_ENDPOINT"]
+	if !ok {
+		h = "localhost"
+	}
+	p, ok := env["MINIO_PORT"]
+	if !ok {
+		p = "9000"
+	}
+	return h + ":" + p
 }

@@ -1,0 +1,7 @@
+[
+  {"dto":"create","file":"modules/review/dto/create-review.dto.js","lop":"CreateReviewDto","loai":"body"},
+  {"dto":"update","file":"modules/review/dto/update-review.dto.js","lop":"UpdateReviewDto","loai":"body"},
+  {"dto":"report","file":"modules/review/dto/report-review.dto.js","lop":"ReportReviewDto","loai":"body"},
+  {"dto":"reply","file":"modules/review/dto/seller-reply.dto.js","lop":"SellerReplyDto","loai":"body"},
+  {"dto":"moderate","file":"modules/review/dto/moderate-review.dto.js","lop":"ModerateReviewDto","loai":"body"}
+]

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pagination"
@@ -16,6 +18,7 @@ import (
 // (ADR-004 §5), để unit test thay bằng store giả không cần Postgres.
 type store interface {
 	danhSach(ctx context.Context, tv truyVan) ([]dongReview, error)
+	shopCuaChu(ctx context.Context, ownerID string) ([]uuid.UUID, error)
 }
 
 type service struct{ q store }
@@ -38,7 +41,34 @@ func newService(q store) *service { return &service{q: q} }
 // Lỗi nào cũng đi lên nguyên (bọc %w) ⇒ 500, như Prisma ném lỗi thô; hết hạn
 // context do handler đặt (pg.TimeoutTruyVanDong) cũng vậy.
 func (s *service) List(ctx context.Context, productID string, b BoLoc) (*Trang, error) {
-	tv := truyVan{productID: productID, boLoc: b, lay: int64(b.Limit) + 1}
+	return s.chay(ctx, truyVan{productID: productID}, b)
+}
+
+// ListUser = listByUser (GET /reviews/me): { userId, deletedAt: null } với sort.
+func (s *service) ListUser(ctx context.Context, userID string, b BoLoc) (*Trang, error) {
+	return s.chay(ctx, truyVan{cheDo: theoUser, userID: userID}, b)
+}
+
+// ListShop = listByShopOwner (GET /seller/reviews): shop của chủ (deleted = 0)
+// rỗng ⇒ {items: [], nextCursor: null} không chạy findMany.
+func (s *service) ListShop(ctx context.Context, ownerID string, b BoLoc) (*Trang, error) {
+	ids, err := s.q.shopCuaChu(ctx, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("seller reviews: shop: %w", err)
+	}
+	if len(ids) == 0 {
+		return &Trang{Items: []Review{}}, nil
+	}
+	return s.chay(ctx, truyVan{cheDo: theoShop, shopIDs: ids}, b)
+}
+
+// Queue = ReviewAdminService.listFlagged: sort bị bỏ qua.
+func (s *service) Queue(ctx context.Context, b BoLoc) (*Trang, error) {
+	return s.chay(ctx, truyVan{cheDo: hangCho}, b)
+}
+
+func (s *service) chay(ctx context.Context, tv truyVan, b BoLoc) (*Trang, error) {
+	tv.boLoc, tv.lay = b, int64(b.Limit)+1
 	if c, ok := pagination.Decode(b.Cursor); ok {
 		tv.coCursor, tv.cursorID = true, c.ID
 	}

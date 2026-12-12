@@ -42,12 +42,26 @@ var sortAllowlist = map[string][]pagination.CotSapXep{
 // truyVan là một lần findMany: productId (chuỗi NGUYÊN từ path), bộ lọc,
 // cursor đã giải (coCursor = false ⇒ trang 1) và take = limit + 1.
 type truyVan struct {
+	// cheDo chọn where của findMany (mặc định theoSanPham = listByProduct).
+	cheDo     cheDo
 	productID string
+	userID    string      // theoUser: chuỗi NGUYÊN của JWT
+	shopIDs   []uuid.UUID // theoShop: `shopId: { in }`
 	boLoc     BoLoc
 	coCursor  bool
 	cursorID  string
 	lay       int64
 }
+
+// cheDo là where của từng caller của runCursorQuery / listFlagged.
+type cheDo uint8
+
+const (
+	theoSanPham cheDo = iota // listByProduct: product, PUBLISHED, deleted_at, filter
+	theoUser                 // listByUser: { userId, deletedAt: null }
+	theoShop                 // listByShopOwner: { shopId: { in }, deletedAt: null }
+	hangCho                  // listFlagged: { status: FLAGGED, deletedAt: null }
+)
 
 // dongReview là một dòng của 17 cột mà mapper dùng, theo thứ tự SELECT.
 type dongReview struct {
@@ -79,6 +93,10 @@ func newStoreDong(db *pgxpool.Pool) *storeDong { return &storeDong{db: db} }
 // hỏng ⇒ 22P02, có NUL ⇒ 22021, hết hạn context ⇒ pgx gửi CancelRequest.
 func (s *storeDong) danhSach(ctx context.Context, tv truyVan) ([]dongReview, error) {
 	thuTu, co := sortAllowlist[tv.boLoc.Sort]
+	if tv.cheDo == hangCho {
+		// listFlagged bỏ qua sort: luôn createdAt desc, id desc.
+		thuTu, co = sortAllowlist["recent"], true
+	}
 	if !co {
 		return nil, fmt.Errorf("sort %q ngoài sortAllowlist", tv.boLoc.Sort)
 	}
@@ -123,19 +141,32 @@ func (s *storeDong) danhSach(ctx context.Context, tv truyVan) ([]dongReview, err
 // lọc: 4 sort × 2³ filter × có/không cursor = 64 câu, dưới 512 mục cache
 // describe của pgx mỗi connection.
 func cauDanhSach(tv truyVan, thuTu []pagination.CotSapXep) sq.SelectBuilder {
-	dk := sq.And{
-		sq.Expr(cot("product_id")+" = ?::text::uuid", tv.productID),
-		sq.Expr(cot("status")+` = CAST(?::text AS "catalog"."ReviewStatus")`, "PUBLISHED"),
-		sq.Expr(cot("deleted_at") + " IS NULL"),
-	}
-	if tv.boLoc.Rating != 0 {
-		dk = append(dk, sq.Expr(cot("rating")+" = ?", tv.boLoc.Rating))
-	}
-	if tv.boLoc.HasMedia {
-		dk = append(dk, sq.Expr("("+cot("video_url")+" IS NOT NULL OR (NOT "+cot("images")+"::jsonb = ?))", "[]"))
-	}
-	if tv.boLoc.HasReply {
-		dk = append(dk, sq.Expr(cot("seller_reply")+" IS NOT NULL"))
+	var dk sq.And
+	switch tv.cheDo {
+	case theoUser:
+		dk = sq.And{sq.Expr(cot("user_id")+" = ?::text::uuid", tv.userID), sq.Expr(cot("deleted_at") + " IS NULL")}
+	case theoShop:
+		dk = sq.And{sq.Eq{cot("shop_id"): tv.shopIDs}, sq.Expr(cot("deleted_at") + " IS NULL")}
+	case hangCho:
+		dk = sq.And{
+			sq.Expr(cot("status")+` = CAST(?::text AS "catalog"."ReviewStatus")`, "FLAGGED"),
+			sq.Expr(cot("deleted_at") + " IS NULL"),
+		}
+	default:
+		dk = sq.And{
+			sq.Expr(cot("product_id")+" = ?::text::uuid", tv.productID),
+			sq.Expr(cot("status")+` = CAST(?::text AS "catalog"."ReviewStatus")`, "PUBLISHED"),
+			sq.Expr(cot("deleted_at") + " IS NULL"),
+		}
+		if tv.boLoc.Rating != 0 {
+			dk = append(dk, sq.Expr(cot("rating")+" = ?", tv.boLoc.Rating))
+		}
+		if tv.boLoc.HasMedia {
+			dk = append(dk, sq.Expr("("+cot("video_url")+" IS NOT NULL OR (NOT "+cot("images")+"::jsonb = ?))", "[]"))
+		}
+		if tv.boLoc.HasReply {
+			dk = append(dk, sq.Expr(cot("seller_reply")+" IS NOT NULL"))
+		}
 	}
 	var boQua int64
 	if tv.coCursor {
