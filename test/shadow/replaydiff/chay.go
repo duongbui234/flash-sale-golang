@@ -100,9 +100,14 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	if m.Authorization != nil {
 		req.Header.Set("Authorization", *m.Authorization)
 	}
-	if m.Module == "feature-flags" {
+	// Audit ghi correlation_id và user_agent: hằng để dump hai bên so được.
+	switch m.Module {
+	case "feature-flags":
 		req.Header.Set("X-Correlation-ID", "ks3b-offline")
 		req.Header.Set("User-Agent", "ks3b-probe")
+	case "shop":
+		req.Header.Set("X-Correlation-ID", "ks3c-offline")
+		req.Header.Set("User-Agent", "ks3c-probe")
 	}
 	return req, nil
 }
@@ -132,6 +137,12 @@ type BienThe struct {
 
 var reSegID = regexp.MustCompile(`^/api/v1/categories/[^/]+`)
 
+// Lát 3c: id trong path shop admin và đơn đăng ký seller.
+var (
+	reShopAdminID = regexp.MustCompile(`^/api/v1/shops/admin/[^/]+/(ban|unban)$`)
+	reDonID       = regexp.MustCompile(`^/api/v1/seller-application/[^/]+/(approve|reject)$`)
+)
+
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
 func RouteCua(method, path string) string {
 	path, _, _ = strings.Cut(path, "?")
@@ -141,6 +152,12 @@ func RouteCua(method, path string) string {
 			return method + " /api/v1/admin/feature-flags/{name}"
 		}
 		path = "/api/v1/admin/feature-flags"
+	}
+	if m := reShopAdminID.FindStringSubmatch(path); m != nil {
+		return method + " /api/v1/shops/admin/{id}/" + m[1]
+	}
+	if m := reDonID.FindStringSubmatch(path); m != nil {
+		return method + " /api/v1/seller-application/{id}/" + m[1]
 	}
 	if p := reSegID.ReplaceAllString(path, "/api/v1/categories/{id}"); p != path {
 		return method + " " + p
@@ -282,6 +299,16 @@ type KhoaRedisChuan struct {
 func ChuanRedis(ds []KhoaRedisChuan) []KhoaRedisChuan {
 	ra := slices.Clone(ds)
 	for i, k := range ra {
+		// SMEMBERS không có thứ tự (Redis 7.0 trả theo bảng băm của từng
+		// instance): sắp chuỗi thành viên trước khi so.
+		if k.Kieu == "set" {
+			if mang, ok := k.GiaTri.([]any); ok {
+				moi := slices.Clone(mang)
+				slices.SortFunc(moi, func(a, b any) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
+				ra[i].GiaTri = moi
+			}
+			continue
+		}
 		if k.Kieu != "zset" || !strings.HasPrefix(k.Key, "rate_limit:") {
 			continue
 		}
@@ -509,6 +536,7 @@ func soCap1(bt BienThe, phN, phG []PhanHoi, ttN, ttG trangThai) string {
 			n.Than = ChuanEvaluatedAt(n.Than)
 			g.Than = ChuanEvaluatedAt(g.Than)
 		}
+		g.Than = ChuanID009(g.Than)
 		if !bytes.Equal(n.Than, g.Than) {
 			return fmt.Sprintf("bước %d: thân\n N %s\n G %s", i, n.Than, g.Than)
 		}
@@ -668,4 +696,131 @@ func KichBan3b(file string) ([]BienThe, error) {
 	}
 	LechCoChuY["feature-flags-off-c-than-urlenc"] = "ID-023"
 	return append(ds, sequences...), nil
+}
+
+// RouteGhi3c là 11 route của lát 3c (shop seller/admin, đơn đăng ký seller);
+// SoBienTheMuc3c là số dòng của test/golden/offline/shop.muc.jsonl (sinh bởi
+// scripts/probe/sinh-muc-3c.mjs).
+var RouteGhi3c = []string{
+	"POST /api/v1/seller-application/apply", "GET /api/v1/seller-application/me",
+	"GET /api/v1/seller-application/pending", "PATCH /api/v1/seller-application/{id}/approve",
+	"PATCH /api/v1/seller-application/{id}/reject",
+	"GET /api/v1/shops/me", "PATCH /api/v1/shops/me", "PATCH /api/v1/shops/me/status",
+	"GET /api/v1/shops/admin/list", "PATCH /api/v1/shops/admin/{id}/ban", "PATCH /api/v1/shops/admin/{id}/unban",
+}
+
+const SoBienTheMuc3c = 132
+
+// KichBan3c: biến thể của shop.muc.jsonl cộng các chuỗi nhiều bước (nộp lại
+// sau từ chối, duyệt đơn vừa nộp, ban rồi seller sửa, đổi trạng thái hai lần).
+func KichBan3c(file string) ([]BienThe, error) {
+	ds, err := DocMuc(file)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	for _, r := range RouteGhi3c {
+		if !routes[r] {
+			return nil, fmt.Errorf("replaydiff: %s thiếu route %s", file, r)
+		}
+	}
+	if len(ds) != SoBienTheMuc3c || len(routes) != len(RouteGhi3c) {
+		return nil, fmt.Errorf("replaydiff: %s có %d biến thể trên %d route, muốn %d trên %d",
+			file, len(ds), len(routes), SoBienTheMuc3c, len(RouteGhi3c))
+	}
+	ct := "application/json"
+	buoc := func(role, method, path, body string) golden.MucOffline {
+		r := role
+		m := golden.MucOffline{Module: "shop", Method: method, Path: "/api/v1" + path, Auth: &r, Csrf: "co", MsDongHo: 1794625445678}
+		if body != "" {
+			b := body
+			m.ContentType, m.Body = &ct, &b
+		}
+		return m
+	}
+	const (
+		donMoi     = "01a00000-0000-7000-8000-000000000001" // id đầu tiên của uuid_generate_v7 tất định
+		donCho     = "01900000-0000-7000-8000-0000000ca001"
+		shopSeller = "01900000-0000-7000-8000-0000000c0001"
+		shopBan    = "01900000-0000-7000-8000-0000000c0002"
+	)
+	apply := func(body string) golden.MucOffline { return buoc("USER", "POST", "/seller-application/apply", body) }
+	chuoi := []BienThe{
+		{Ten: "shop-chuoi-nop-roi-xem", Buoc: []golden.MucOffline{apply(`{"shopName":"A","taxCode":"1"}`), buoc("USER", "GET", "/seller-application/me", "")}},
+		{Ten: "shop-chuoi-nop-hai-lan", Buoc: []golden.MucOffline{apply(`{"shopName":"A"}`), apply(`{"shopName":"B"}`)}},
+		{Ten: "shop-chuoi-nop-tu-choi-nop-lai", Buoc: []golden.MucOffline{
+			apply(`{"shopName":"A","description":"d","taxCode":"t"}`),
+			buoc("ADMIN", "PATCH", "/seller-application/"+donMoi+"/reject", `{"reason":"thiếu"}`),
+			apply(`{"shopName":"B"}`),
+			buoc("USER", "GET", "/seller-application/me", "")}},
+		{Ten: "shop-chuoi-nop-lai-xoa-mo-ta", Buoc: []golden.MucOffline{
+			apply(`{"shopName":"A","description":"d","taxCode":"t"}`),
+			buoc("ADMIN", "PATCH", "/seller-application/"+donMoi+"/reject", `{"reason":"x"}`),
+			apply(`{"shopName":"B","description":null}`)}},
+		{Ten: "shop-chuoi-nop-duyet-list", Buoc: []golden.MucOffline{
+			apply(`{"shopName":"Mới <i>toanh</i>","description":"<b>d</b>"}`),
+			buoc("ADMIN", "GET", "/seller-application/pending", ""),
+			buoc("ADMIN", "PATCH", "/seller-application/"+donMoi+"/approve", ""),
+			buoc("ADMIN", "GET", "/shops/admin/list?ownerId="+UID["USER"], "")}},
+		{Ten: "shop-chuoi-duyet-hai-lan", Buoc: []golden.MucOffline{
+			buoc("ADMIN", "PATCH", "/seller-application/"+donCho+"/approve", ""),
+			buoc("ADMIN", "PATCH", "/seller-application/"+donCho+"/approve", "")}},
+		{Ten: "shop-chuoi-tu-choi-roi-duyet", Buoc: []golden.MucOffline{
+			buoc("ADMIN", "PATCH", "/seller-application/"+donCho+"/reject", `{"reason":"r"}`),
+			buoc("ADMIN", "PATCH", "/seller-application/"+donCho+"/approve", "")}},
+		{Ten: "shop-chuoi-ban-seller-sua", Buoc: []golden.MucOffline{
+			buoc("ADMIN", "PATCH", "/shops/admin/"+shopSeller+"/ban", `{"reason":"vi phạm"}`),
+			buoc("SELLER", "PATCH", "/shops/me", `{"name":"x"}`),
+			buoc("SELLER", "PATCH", "/shops/me/status", `{"status":0}`),
+			buoc("SELLER", "GET", "/shops/me", "")}},
+		{Ten: "shop-chuoi-ban-unban-sua", Buoc: []golden.MucOffline{
+			buoc("ADMIN", "PATCH", "/shops/admin/"+shopSeller+"/ban", `{"reason":"r"}`),
+			buoc("ADMIN", "PATCH", "/shops/admin/"+shopSeller+"/unban", ""),
+			buoc("SELLER", "PATCH", "/shops/me", `{"description":"sau unban"}`)}},
+		{Ten: "shop-chuoi-unban-hai-lan", Buoc: []golden.MucOffline{
+			buoc("ADMIN", "PATCH", "/shops/admin/"+shopBan+"/unban", ""),
+			buoc("ADMIN", "PATCH", "/shops/admin/"+shopBan+"/unban", "")}},
+		{Ten: "shop-chuoi-trang-thai-hai-lan", Buoc: []golden.MucOffline{
+			buoc("SELLER", "PATCH", "/shops/me/status", `{"status":0}`),
+			buoc("SELLER", "PATCH", "/shops/me/status", `{"status":0}`),
+			buoc("SELLER", "PATCH", "/shops/me/status", `{"status":1}`),
+			buoc("SELLER", "GET", "/shops/me", "")}},
+		{Ten: "shop-chuoi-sua-roi-list", Buoc: []golden.MucOffline{
+			buoc("SELLER", "PATCH", "/shops/me", `{"name":"Đổi","description":"m"}`),
+			buoc("ADMIN", "GET", "/shops/admin/list?limit=2", "")}},
+	}
+	for i := range chuoi {
+		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]
+		chuoi[i].Route = RouteCua(last.Method, last.Path)
+	}
+	return append(ds, chuoi...), nil
+}
+
+// ChuanID009 đưa thân JSON của Go về byte JSON.stringify cho ID-009
+// (docs/intentional-diffs.md): json.Marshal escape <, >, & thành \u003c,
+// \u003e, \u0026 và U+2028/U+2029 thành \u2028/\u2029; Node xuất nguyên. Chỉ
+// đổi escape thật (gạch chéo ngược mở escape, không phải nửa sau của \\), nên
+// chuỗi người dùng chứa văn bản "\u003c" (trên dây là \\u003c) giữ nguyên.
+func ChuanID009(b []byte) []byte {
+	thay := map[string]string{`\u003c`: "<", `\u003e`: ">", `\u0026`: "&", `\u2028`: "\u2028", `\u2029`: "\u2029"}
+	var ra bytes.Buffer
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' || i+1 >= len(b) {
+			ra.WriteByte(b[i])
+			continue
+		}
+		if b[i+1] == 'u' && i+6 <= len(b) {
+			if v, ok := thay[string(b[i:i+6])]; ok {
+				ra.WriteString(v)
+				i += 5
+				continue
+			}
+		}
+		ra.Write(b[i : i+2])
+		i++
+	}
+	return ra.Bytes()
 }

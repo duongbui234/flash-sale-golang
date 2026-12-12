@@ -1608,8 +1608,9 @@ func TestMountSearch_DangKyChoPha2(t *testing.T) {
 
 // mountIAM đăng ký ĐÚNG MỘT việc ở pha 2 — chờ bộ ghi audit (spec SP2 A36,
 // hợp đồng 2a §2 Task 9: tên "drain-audit"); chưa có lần ghi nào thì việc chờ
-// trả nil ngay. buildRouter đăng ký cả hai bộ ghi theo thứ tự mount: search
-// rồi iam.
+// trả nil ngay. buildRouter đăng ký cả hai bộ ghi theo thứ tự mount: iam
+// (trước catalog từ lát 3c, vì catalog/shop dùng bộ ghi audit của nó) rồi
+// search. Hai việc chờ độc lập nhau: thứ tự không đổi ngữ nghĩa drain.
 func TestMountIAM_DangKyChoPha2(t *testing.T) {
 	d := testDeps()
 	var ten []string
@@ -1630,8 +1631,8 @@ func TestMountIAM_DangKyChoPha2(t *testing.T) {
 
 	ten = nil
 	buildRouter(voiObsMoi(d))
-	if !slices.Equal(ten, []string{"drain-search-log", "drain-audit"}) {
-		t.Errorf("buildRouter: ChoPha2 nhận %q, muốn [drain-search-log drain-audit]", ten)
+	if !slices.Equal(ten, []string{"drain-audit", "drain-search-log"}) {
+		t.Errorf("buildRouter: ChoPha2 nhận %q, muốn [drain-audit drain-search-log]", ten)
 	}
 }
 

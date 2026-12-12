@@ -99,3 +99,14 @@ Các hành vi sau port nguyên theo QĐ3b-3; golden `feature-flags-off-*` đư�
 | NB-074 | Nest boot ghi lại updated_at của 5 DEFAULT | Go không seed, theo spec §9.4; seed thử cố định thời gian, `TestGoldenOffline_FeatureFlag` và `TestReplaydiff_3b` khoá không ghi thêm khi boot. Golden `feature-flags-off-l-ok` |
 | NB-075 | Create publish action updated; delete publish version before+1 | `TestCreate_ToiThieu_GhiAuditVaPublish`, `TestDelete_Ok_PayloadVersionBeforeCong1`; `feature-flags-off-c-toi-thieu`, `feature-flags-off-d-ok` |
 | NB-076 | Không kiểm enum role, UUID user; giữ phần tử trùng | `TestSchemaTao_KhopCorpusNode`; `feature-flags-off-n-c-roles-la`, `feature-flags-off-c-users-trung` |
+
+### Shop và đơn đăng ký seller — SP3 lát 3c
+
+Port nguyên; mỗi mục là biến thể của `KichBan3c` (≥5 cặp, so với Nest thật qua `p-offline --module shop`). Nguồn: phiếu module `docs/superpowers/specs/2026-12-12-sp3c-shop-seller-app.md`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-077 | Reject không kiểm trạng thái: đơn đã APPROVED vẫn chuyển REJECTED, user vẫn là SELLER và giữ shop | `shop-off-rej-da-duyet`, `shop-chuoi-tu-choi-roi-duyet` |
+| NB-078 | Approve đơn PENDING của user đã có shop ⇒ INSERT shop đụng unique `owner_id` ⇒ ROLLBACK ⇒ 500, đơn vẫn PENDING, không audit | `shop-off-apv-trung-shop` |
+| NB-079 | id path không phải uuid (approve, reject, ban, unban) và `ownerId` không phải uuid ở list admin ⇒ PG 22P02 ⇒ 500 | `shop-off-apv-id-sai`, `shop-off-rej-id-sai`, `shop-off-ban-id-sai`, `shop-off-unban-id-sai`, `shop-off-sl-owner-sai` |
+| NB-080 | `PATCH /shops/me` thân `{}` hay chỉ field null: không UPDATE nhưng vẫn ghi audit `shop.updated`; `name: ""` được nhận (không `@IsNotEmpty`) | `shop-off-su-rong`, `shop-off-su-ten-null`, `shop-off-su-ten-rong` |

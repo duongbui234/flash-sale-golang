@@ -3,6 +3,7 @@ package replaydiff
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -195,5 +196,27 @@ func TestSoCap_PhatHienLechAudit(t *testing.T) {
 	n, g := trangThai{dump: Dump{"platform.audit_logs": []map[string]*string{{"action": nil}}}}, trangThai{}
 	if d := soCap1(BienThe{}, nil, nil, n, g); !strings.Contains(d, "dump") {
 		t.Fatalf("diff=%q", d)
+	}
+}
+
+func TestChuanID009(t *testing.T) {
+	ca := map[string]string{
+		`{"a":"<b> &amp;"}`: `{"a":"<b> &amp;"}`,
+		`{"a":"\\u003c"}`:   `{"a":"\\u003c"}`,
+		`{"a":"\\<"}`:       `{"a":"\\<"}`,
+		`{"a":"x y"}`:       "{\"a\":\"x y\"}",
+		`{"a":"é\n"}`:       `{"a":"é\n"}`,
+	}
+	for vao, muon := range ca {
+		if got := string(ChuanID009([]byte(vao))); got != muon {
+			t.Errorf("ChuanID009(%s) = %s, muốn %s", vao, got, muon)
+		}
+	}
+}
+
+func TestChuanRedis_SapSet(t *testing.T) {
+	ra := ChuanRedis([]KhoaRedisChuan{{Key: "perms:USER", Kieu: "set", GiaTri: []any{"b", "a", "c"}}})
+	if got := fmt.Sprint(ra[0].GiaTri); got != "[a b c]" {
+		t.Fatalf("set chưa sắp: %s", got)
 	}
 }

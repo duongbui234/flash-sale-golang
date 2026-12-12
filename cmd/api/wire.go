@@ -228,9 +228,11 @@ func buildMux(d routerDeps) *chi.Mux {
 		pub.Method(http.MethodGet, "/metrics", d.Obs.Handler())
 
 		// Module domain: mỗi context một wire_<ctx>.go, nhận chung bộ guard.
-		mountCatalog(r, d, g)
-		mountSearch(r, d, g)
+		// mountIAM trước: nó dựng bộ ghi audit dùng chung mà catalog (shop,
+		// lát 3c) và featureflag cần.
 		au := mountIAM(r, d, g, q)
+		mountCatalog(r, d, g, au)
+		mountSearch(r, d, g)
 		mountFeatureFlag(r, d, g, au)
 	})
 	return r

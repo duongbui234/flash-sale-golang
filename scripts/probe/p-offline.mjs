@@ -195,23 +195,29 @@ const auditDangChay = new Set();
 async function choAudit() {
   while (auditDangChay.size) await Promise.all([...auditDangChay]);
 }
+// auditProbe: AuditService thật, ghi qua prisma; mỗi lần ghi được theo dõi để
+// xoa() và --dua chờ hết audit fire-and-forget.
+function auditProbe() {
+  const { AuditService } = dist('core/audit/audit.service.js');
+  class ProbeAuditService extends AuditService {
+    constructor() {
+      super({ auditLog: { create: (...a) => {
+        const p = Promise.resolve(prisma.auditLog.create(...a));
+        auditDangChay.add(p);
+        p.then(() => auditDangChay.delete(p), () => auditDangChay.delete(p));
+        return p;
+      } } });
+    }
+  }
+  return [AuditService, ProbeAuditService];
+}
 const MODULE = {
   'feature-flags': () => {
     const { FeatureFlagsRepository } = dist('core/feature-flags/feature-flags.repository.js');
     const { FeatureFlagsCache } = dist('core/feature-flags/feature-flags.cache.js');
     const { FeatureFlagsPubSub } = dist('core/feature-flags/feature-flags.pubsub.js');
     const { FeatureFlagsMetrics } = dist('core/feature-flags/feature-flags.metrics.js');
-    const { AuditService } = dist('core/audit/audit.service.js');
-    class ProbeAuditService extends AuditService {
-      constructor() {
-        super({ auditLog: { create: (...a) => {
-          const p = Promise.resolve(prisma.auditLog.create(...a));
-          auditDangChay.add(p);
-          p.then(() => auditDangChay.delete(p), () => auditDangChay.delete(p));
-          return p;
-        } } });
-      }
-    }
+    const [AuditService, ProbeAuditService] = auditProbe();
     return {
       controllers: [dist('modules/admin/feature-flags-admin.controller.js').FeatureFlagsAdminController,
         dist('modules/feature-flags/feature-flags.controller.js').FeatureFlagsPublicController],
@@ -221,6 +227,30 @@ const MODULE = {
       cache: FeatureFlagsCache,
       seed: 'feature-flags-ks3b.sql',
       bang: [{ ten: 'platform.feature_flags', sapTheo: ['name'] }, { ten: 'platform.audit_logs', sapTheo: ['created_at', 'id'] }],
+    };
+  },
+  // Lát 3c: ShopController + SellerApplicationController chung một app (chung
+  // seed). Route logo cần MinioService — lát 3d; ở đây là giả, gọi là lỗi.
+  shop: () => {
+    const [AuditService, ProbeAuditService] = auditProbe();
+    const { MinioService } = dist('core/storage/minio.service.js');
+    const { EventEmitter2 } = req('@nestjs/event-emitter');
+    return {
+      controllers: [dist('modules/shop/shop.controller.js').ShopController,
+        dist('modules/seller-application/seller-application.controller.js').SellerApplicationController],
+      providers: [dist('modules/shop/shop.service.js').ShopService, dist('modules/shop/shop.repository.js').ShopRepository,
+        dist('modules/seller-application/seller-application.service.js').SellerApplicationService,
+        { provide: MinioService, useValue: {} }, // route logo (lát 3d) gọi vào sẽ 500
+        // Không listener nào trong app thử: emit chỉ trả false (cùng EventEmitter2 rỗng).
+        { provide: EventEmitter2, useValue: new EventEmitter2() },
+        { provide: AuditService, useClass: ProbeAuditService }],
+      seed: 'shop-ks3c.sql',
+      bang: [
+        { ten: 'catalog.shops', sapTheo: ['id'] },
+        { ten: 'iam.seller_applications', sapTheo: ['id'] },
+        { ten: 'iam.users', sapTheo: ['id'] },
+        { ten: 'platform.audit_logs', sapTheo: ['created_at', 'id'] },
+      ],
     };
   },
   category: () => ({
@@ -451,6 +481,9 @@ function headersCua(muc, i) {
   if (TEN_MODULE === 'feature-flags') {
     h['x-correlation-id'] = 'ks3b-offline';
     h['user-agent'] = 'ks3b-probe';
+  } else if (TEN_MODULE === 'shop') {
+    h['x-correlation-id'] = 'ks3c-offline';
+    h['user-agent'] = 'ks3c-probe';
   }
   if (muc.auth) {
     h.authorization = 'Bearer ' + token(muc.auth);

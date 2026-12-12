@@ -1,0 +1,4 @@
+[
+  {"dto":"apply","file":"modules/seller-application/dto/seller-application.dto.js","lop":"ApplySellerDto","loai":"body"},
+  {"dto":"reject","file":"modules/seller-application/dto/seller-application.dto.js","lop":"RejectSellerDto","loai":"body"}
+]

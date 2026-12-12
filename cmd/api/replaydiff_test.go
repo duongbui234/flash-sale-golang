@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -125,6 +126,63 @@ func TestReplaydiff_3b(t *testing.T) {
 	}
 	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangFeatureFlag, KenhN: kenhN, KenhG: kenhG}
 	b, err := replaydiff.Chay(ctx, n, g, st, ds, 100, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bang strings.Builder
+	b.In(&bang)
+	t.Logf("\n%s", bang.String())
+	if err := b.Dat(100, 5); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var bangShop = []replaydiff.Bang{
+	{Ten: "catalog.shops", SapTheo: []string{"id"}},
+	{Ten: "iam.seller_applications", SapTheo: []string{"id"}},
+	{Ten: "iam.users", SapTheo: []string{"id"}},
+	{Ten: "platform.audit_logs", SapTheo: []string{"created_at", "id"}},
+}
+
+// TestReplaydiff_3c: 11 route của lát 3c (shop seller/admin, đơn đăng ký
+// seller) — Nest thật (p-offline --module shop) và router Go trên cùng seed
+// shop-ks3c.sql; mỗi route ≥ 100 cặp, mỗi biến thể ≥ 5 cặp, 0 diff.
+func TestReplaydiff_3c(t *testing.T) {
+	if os.Getenv("RUN_REPLAYDIFF") != "1" {
+		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
+	}
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	dbN, poolN := moDatabaseReplay(t)
+	dbG, poolG := moDatabaseReplay(t)
+	testdb.NapSeed(t, dbN, "shop-ks3c.sql")
+	testdb.NapSeed(t, dbG, "shop-ks3c.sql")
+	n := replaydiff.MoAppNest(t, "../..", "shop", dbN.URL)
+	var ms atomic.Int64
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
+	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
+	var cho func(context.Context) error
+	d.ChoPha2 = func(name string, f func(context.Context) error) {
+		if name == "drain-audit" {
+			cho = f
+		}
+	}
+	srv := httptest.NewServer(buildRouter(d))
+	t.Cleanup(srv.Close)
+	g := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: "shop-ks3c.sql", DatNow: ms.Store, Cho: cho}
+	ds, err := replaydiff.KichBan3c(filepath.Join(golden.OfflineDir(), "shop.muc.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toiThieu := 100
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_ROUTE"); s != "" { // chạy thử nhanh khi dò lệch
+		fmt.Sscan(s, &toiThieu)
+	}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangShop}
+	b, err := replaydiff.Chay(ctx, n, g, st, ds, toiThieu, 5)
 	if err != nil {
 		t.Fatal(err)
 	}

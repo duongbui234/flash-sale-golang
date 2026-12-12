@@ -7,7 +7,31 @@ package catalogdb
 
 import (
 	"context"
+	"time"
+
+	"github.com/google/uuid"
 )
+
+const countShopsAdmin = `-- name: CountShopsAdmin :one
+SELECT count(*)::bigint AS total
+FROM catalog.shops
+WHERE (NOT $1::bool OR status = $2::int)
+  AND ($3::text IS NULL OR owner_id = $3::text::uuid)
+`
+
+type CountShopsAdminParams struct {
+	CoStatus bool
+	Status   int32
+	OwnerID  *string
+}
+
+// shopRepo.listForAdmin count({ where }) — cùng điều kiện.
+func (q *Queries) CountShopsAdmin(ctx context.Context, arg CountShopsAdminParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countShopsAdmin, arg.CoStatus, arg.Status, arg.OwnerID)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
+}
 
 const getPublicShop = `-- name: GetPublicShop :one
 
@@ -28,6 +52,185 @@ LIMIT 1
 // LIMIT 1 cho cùng kết quả với LIMIT 1 OFFSET 0 của Prisma.
 func (q *Queries) GetPublicShop(ctx context.Context, id string) (CatalogShop, error) {
 	row := q.db.QueryRow(ctx, getPublicShop, id)
+	var i CatalogShop
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Description,
+		&i.LogoUrl,
+		&i.Status,
+		&i.Deleted,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getShopByID = `-- name: GetShopByID :one
+SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+FROM catalog.shops
+WHERE id = $1::text::uuid
+`
+
+// shopRepo.findById: findUnique({ id }).
+func (q *Queries) GetShopByID(ctx context.Context, id string) (CatalogShop, error) {
+	row := q.db.QueryRow(ctx, getShopByID, id)
+	var i CatalogShop
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Description,
+		&i.LogoUrl,
+		&i.Status,
+		&i.Deleted,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getShopByOwner = `-- name: GetShopByOwner :one
+SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+FROM catalog.shops
+WHERE owner_id = $1::text::uuid
+`
+
+// SP3 lát 3c. shopRepo.findByOwnerId: findUnique({ ownerId }) — mọi trạng
+// thái; 9 cột theo model Prisma như trên.
+func (q *Queries) GetShopByOwner(ctx context.Context, ownerID string) (CatalogShop, error) {
+	row := q.db.QueryRow(ctx, getShopByOwner, ownerID)
+	var i CatalogShop
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Description,
+		&i.LogoUrl,
+		&i.Status,
+		&i.Deleted,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listShopsAdmin = `-- name: ListShopsAdmin :many
+SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+FROM catalog.shops
+WHERE (NOT $1::bool OR status = $2::int)
+  AND ($3::text IS NULL OR owner_id = $3::text::uuid)
+ORDER BY created_at DESC
+LIMIT $5::bigint OFFSET $4::bigint
+`
+
+type ListShopsAdminParams struct {
+	CoStatus bool
+	Status   int32
+	OwnerID  *string
+	Off      int64
+	Lim      int64
+}
+
+// shopRepo.listForAdmin findMany: status nếu !== undefined, ownerId nếu
+// truthy; skip/take; orderBy createdAt desc.
+func (q *Queries) ListShopsAdmin(ctx context.Context, arg ListShopsAdminParams) ([]CatalogShop, error) {
+	rows, err := q.db.Query(ctx, listShopsAdmin,
+		arg.CoStatus,
+		arg.Status,
+		arg.OwnerID,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogShop
+	for rows.Next() {
+		var i CatalogShop
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Description,
+			&i.LogoUrl,
+			&i.Status,
+			&i.Deleted,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateShopInfo = `-- name: UpdateShopInfo :one
+UPDATE catalog.shops SET
+  name        = CASE WHEN $1::bool        THEN $2::text        ELSE name END,
+  description = CASE WHEN $3::bool THEN $4::text ELSE description END,
+  updated_at  = $5::timestamp
+WHERE id = $6::uuid
+RETURNING id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+`
+
+type UpdateShopInfoParams struct {
+	SetName        bool
+	Name           *string
+	SetDescription bool
+	Description    *string
+	Luc            time.Time
+	ID             uuid.UUID
+}
+
+// shopRepo.updateShopInfo (shop.service.ts:37-40): `dto.x ?? undefined` ⇒ chỉ
+// field có giá trị khác null mới đổi (cờ set_*). Bên gọi KHÔNG gọi khi mọi cờ
+// false: Prisma không chạy UPDATE với data rỗng (KS3 u-rong).
+func (q *Queries) UpdateShopInfo(ctx context.Context, arg UpdateShopInfoParams) (CatalogShop, error) {
+	row := q.db.QueryRow(ctx, updateShopInfo,
+		arg.SetName,
+		arg.Name,
+		arg.SetDescription,
+		arg.Description,
+		arg.Luc,
+		arg.ID,
+	)
+	var i CatalogShop
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Description,
+		&i.LogoUrl,
+		&i.Status,
+		&i.Deleted,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateShopStatus = `-- name: UpdateShopStatus :one
+UPDATE catalog.shops SET status = $1::int, updated_at = $2::timestamp
+WHERE id = $3::uuid
+RETURNING id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+`
+
+type UpdateShopStatusParams struct {
+	Status int32
+	Luc    time.Time
+	ID     uuid.UUID
+}
+
+// shopRepo.updateStatus. Không có dòng = P2025 ⇒ 500.
+func (q *Queries) UpdateShopStatus(ctx context.Context, arg UpdateShopStatusParams) (CatalogShop, error) {
+	row := q.db.QueryRow(ctx, updateShopStatus, arg.Status, arg.Luc, arg.ID)
 	var i CatalogShop
 	err := row.Scan(
 		&i.ID,

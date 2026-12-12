@@ -13,3 +13,50 @@ SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, u
 FROM catalog.shops
 WHERE id = sqlc.arg(id)::text::uuid AND status = 1
 LIMIT 1;
+
+-- name: GetShopByOwner :one
+-- SP3 lát 3c. shopRepo.findByOwnerId: findUnique({ ownerId }) — mọi trạng
+-- thái; 9 cột theo model Prisma như trên.
+SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+FROM catalog.shops
+WHERE owner_id = sqlc.arg(owner_id)::text::uuid;
+
+-- name: GetShopByID :one
+-- shopRepo.findById: findUnique({ id }).
+SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+FROM catalog.shops
+WHERE id = sqlc.arg(id)::text::uuid;
+
+-- name: UpdateShopInfo :one
+-- shopRepo.updateShopInfo (shop.service.ts:37-40): `dto.x ?? undefined` ⇒ chỉ
+-- field có giá trị khác null mới đổi (cờ set_*). Bên gọi KHÔNG gọi khi mọi cờ
+-- false: Prisma không chạy UPDATE với data rỗng (KS3 u-rong).
+UPDATE catalog.shops SET
+  name        = CASE WHEN sqlc.arg(set_name)::bool        THEN sqlc.narg(name)::text        ELSE name END,
+  description = CASE WHEN sqlc.arg(set_description)::bool THEN sqlc.narg(description)::text ELSE description END,
+  updated_at  = sqlc.arg(luc)::timestamp
+WHERE id = sqlc.arg(id)::uuid
+RETURNING id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at;
+
+-- name: UpdateShopStatus :one
+-- shopRepo.updateStatus. Không có dòng = P2025 ⇒ 500.
+UPDATE catalog.shops SET status = sqlc.arg(status)::int, updated_at = sqlc.arg(luc)::timestamp
+WHERE id = sqlc.arg(id)::uuid
+RETURNING id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at;
+
+-- name: ListShopsAdmin :many
+-- shopRepo.listForAdmin findMany: status nếu !== undefined, ownerId nếu
+-- truthy; skip/take; orderBy createdAt desc.
+SELECT id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+FROM catalog.shops
+WHERE (NOT sqlc.arg(co_status)::bool OR status = sqlc.arg(status)::int)
+  AND (sqlc.narg(owner_id)::text IS NULL OR owner_id = sqlc.narg(owner_id)::text::uuid)
+ORDER BY created_at DESC
+LIMIT sqlc.arg(lim)::bigint OFFSET sqlc.arg(off)::bigint;
+
+-- name: CountShopsAdmin :one
+-- shopRepo.listForAdmin count({ where }) — cùng điều kiện.
+SELECT count(*)::bigint AS total
+FROM catalog.shops
+WHERE (NOT sqlc.arg(co_status)::bool OR status = sqlc.arg(status)::int)
+  AND (sqlc.narg(owner_id)::text IS NULL OR owner_id = sqlc.narg(owner_id)::text::uuid);

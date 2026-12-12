@@ -12,6 +12,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/iam/auth"
 	"github.com/ddevtk/flash-sale-golang/internal/iam/rbac"
+	"github.com/ddevtk/flash-sale-golang/internal/iam/sellerapp"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 )
@@ -42,5 +43,8 @@ func mountIAM(r chi.Router, d routerDeps, g guard.Set, q *rbac.Module) *audit.Bo
 		Logger:      d.Logger,
 		DummyBcrypt: d.DummyBcrypt,
 	}).Mount(r)
+	// iam/sellerapp (SP3 lát 3c): đơn đăng ký bán hàng; duyệt đơn ghi chéo
+	// catalog.shops và iam.users(role) trong một transaction.
+	sellerapp.New(sellerapp.Deps{DB: d.Pool, Guards: g, Audit: bo, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
 	return bo
 }
