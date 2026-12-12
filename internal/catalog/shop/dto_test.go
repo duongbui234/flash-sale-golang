@@ -27,6 +27,8 @@ func TestSchema_KhopCorpusNode(t *testing.T) {
 	dtocorpus.KiemThan(t, fileCorpusDTO, "update", schemaSua, instance("name", "description"), 60)
 	dtocorpus.KiemThan(t, fileCorpusDTO, "status", schemaTrangThai, instance("status"), 20)
 	dtocorpus.KiemThan(t, fileCorpusDTO, "ban", schemaBan, instance("reason"), 30)
+	dtocorpus.KiemThan(t, fileCorpusDTO, "logo", schemaLogo, instance("originalName", "mimeType", "size", "checksum"), 60)
+	dtocorpus.KiemThan(t, fileCorpusDTO, "logoConfirm", schemaLogoXacNhan, instance("fileObjectId"), 15)
 	dtocorpus.KiemQuery(t, fileCorpusDTO, "list", schemaListAdmin, func(v jsquery.Values) map[string]any {
 		b := boLocTu(v)
 		m := map[string]any{"page": b.Page, "limit": b.Limit}

@@ -152,6 +152,20 @@ globalThis.Date = new Proxy(DateThat, {
 });
 
 // ---------------------------------------------------------------------------
+// randomUUID tất định cho object key của MinioService (lát 3d.2): lời gọi từ
+// minio.service.js lấy 0a000000-0000-4000-8000-<đếm 12 hex>, đếm về 0 mỗi
+// xoa(); mọi lời gọi khác dùng bản thật. Phía Go: routerDeps.SinhUUID.
+const uuidThat = crypto.randomUUID.bind(crypto);
+let demUUID = 0;
+crypto.randomUUID = (...a) => {
+  if (/minio\.service\.js/.test(new Error().stack ?? '')) {
+    demUUID += 1;
+    return '0a000000-0000-4000-8000-' + demUUID.toString(16).padStart(12, '0');
+  }
+  return uuidThat(...a);
+};
+
+// ---------------------------------------------------------------------------
 // Nest
 
 const req = createRequire(path.join(NEST_BACKEND, 'package.json'));
@@ -249,6 +263,27 @@ const MODULE = {
         { ten: 'catalog.shops', sapTheo: ['id'] },
         { ten: 'iam.seller_applications', sapTheo: ['id'] },
         { ten: 'iam.users', sapTheo: ['id'] },
+        { ten: 'platform.audit_logs', sapTheo: ['created_at', 'id'] },
+      ],
+    };
+  },
+  // Lát 3d.2: UploadController + ShopController (route logo) trên MinioService
+  // THẬT, trỏ vào MinIO giả của replaydiff (PROBE_MINIO_ENDPOINT/PORT; seed
+  // tạo bảng zz_s3.objects mà MinIO giả đọc).
+  upload: () => {
+    const [AuditService, ProbeAuditService] = auditProbe();
+    return {
+      controllers: [dist('modules/upload/upload.controller.js').UploadController,
+        dist('modules/shop/shop.controller.js').ShopController],
+      providers: [dist('core/storage/minio.service.js').MinioService,
+        dist('modules/shop/shop.service.js').ShopService, dist('modules/shop/shop.repository.js').ShopRepository,
+        { provide: AuditService, useClass: ProbeAuditService }],
+      seed: 'upload-ks3d2.sql',
+      bang: [
+        { ten: 'platform.file_objects', sapTheo: ['id'] },
+        { ten: 'platform.file_references', sapTheo: ['id'] },
+        { ten: 'zz_s3.objects', sapTheo: ['key'] },
+        { ten: 'catalog.shops', sapTheo: ['id'] },
         { ten: 'platform.audit_logs', sapTheo: ['created_at', 'id'] },
       ],
     };
@@ -401,6 +436,7 @@ async function xoa() {
   await redisApp.flushdb();
   await poolDB.query(fs.readFileSync(path.join(DIR_SEED, MOD.seed), 'utf8'));
   await poolDB.query('ALTER SEQUENCE public.thu_uuid_seq RESTART');
+  demUUID = 0;
   for (const [role, uid] of Object.entries(UID)) {
     await redisApp.set(`session:off-${role.toLowerCase()}`, JSON.stringify({ userId: uid, role }), 'EX', 86400);
   }
@@ -437,7 +473,13 @@ async function dungApp(cong) {
       { provide: PrismaService, useValue: prisma },
       { provide: RedisService, useValue: { getClient: () => redisApp } },
       { provide: ConfigService, useValue: {
-        get: (k) => ({ 'redis.host': process.env.REDIS_HOST ?? '127.0.0.1', 'redis.port': Number(process.env.REDIS_PORT || 6379), 'redis.password': process.env.REDIS_PASSWORD || undefined })[k],
+        get: (k) => ({ 'redis.host': process.env.REDIS_HOST ?? '127.0.0.1', 'redis.port': Number(process.env.REDIS_PORT || 6379), 'redis.password': process.env.REDIS_PASSWORD || undefined,
+          // MINIO_* đã qua Joi (app.module): cổng là số, SSL là boolean.
+          ...(process.env.PROBE_MINIO_ENDPOINT ? {
+            MINIO_ENDPOINT: process.env.PROBE_MINIO_ENDPOINT, MINIO_PORT: Number(process.env.PROBE_MINIO_PORT),
+            MINIO_USE_SSL: false, MINIO_ACCESS_KEY: process.env.PROBE_MINIO_ACCESS_KEY,
+            MINIO_SECRET_KEY: process.env.PROBE_MINIO_SECRET_KEY, MINIO_BUCKET: process.env.PROBE_MINIO_BUCKET,
+          } : {}) })[k],
         getOrThrow(k) { const v = this.get(k); if (v === undefined) throw new Error(`probe: ConfigService giả không có ${k}`); return v; },
       } },
       { provide: WINSTON_MODULE_PROVIDER, useValue: winstonGia },
@@ -488,13 +530,16 @@ function goi(port, method, duong, headers, than) {
 }
 
 function headersCua(muc, i) {
-  const h = { 'x-forwarded-for': muc.xff ?? `10.140.0.${(i % 250) + 1}`, 'x-correlation-id': crypto.randomUUID() };
+  const h = { 'x-forwarded-for': muc.xff ?? `10.140.0.${(i % 250) + 1}`, 'x-correlation-id': uuidThat() };
   if (TEN_MODULE === 'feature-flags') {
     h['x-correlation-id'] = 'ks3b-offline';
     h['user-agent'] = 'ks3b-probe';
   } else if (TEN_MODULE === 'shop') {
     h['x-correlation-id'] = 'ks3c-offline';
     h['user-agent'] = 'ks3c-probe';
+  } else if (TEN_MODULE === 'upload') {
+    h['x-correlation-id'] = 'ks3d2-offline';
+    h['user-agent'] = 'ks3d2-probe';
   }
   if (muc.auth) {
     h.authorization = 'Bearer ' + token(muc.auth);

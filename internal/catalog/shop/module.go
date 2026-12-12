@@ -12,6 +12,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/storage"
 )
 
 // Deps nằm ở module.go (không ở handler.go) vì nó mang kiểu pgx: ADR-004 §5
@@ -26,6 +27,8 @@ type Deps struct {
 	Audit *audit.Bo
 	// Now: đồng hồ của Prisma @updatedAt. nil ⇒ clock.NowUTC.
 	Now func() time.Time
+	// Kho: MinioService dùng chung (route logo, lát 3d.2). nil ⇒ panic.
+	Kho *storage.Service
 }
 
 type Module struct {
@@ -38,14 +41,18 @@ func New(d Deps) *Module {
 	if d.Audit == nil {
 		panic("shop: Deps.Audit nil")
 	}
+	if d.Kho == nil {
+		panic("shop: Deps.Kho nil")
+	}
 	now := d.Now
 	if now == nil {
 		now = clock.NowUTC
 	}
 	q := catalogdb.New(d.DB)
+	g := &ghi{q: q, au: d.Audit, now: now, kho: d.Kho}
 	return &Module{
 		h:      newHandler(newService(q)),
-		hg:     &handlerGhi{svc: &ghi{q: q, au: d.Audit, now: now}},
+		hg:     &handlerGhi{svc: g, logo: g},
 		guards: d.Guards,
 	}
 }
@@ -57,8 +64,8 @@ func New(d Deps) *Module {
 // Route seller/admin (SP3 lát 3c): @UseGuards(JwtAuthGuard, PoliciesGuard) +
 // @RequirePermissions ⇒ ProtectedCSRF(JWTLai, Perm); route ghi bọc
 // KhongHuyCtx. "me" và "admin/…" là đường tĩnh: chi ưu tiên chúng hơn {id}
-// như Nest khai @Get('me') trước @Get(':id'). Hai route logo
-// (POST me/logo/upload-url, PATCH me/logo/confirm) ở lại Nest tới lát 3d.
+// như Nest khai @Get('me') trước @Get(':id'). Hai route logo (lát 3d.2)
+// cũng cần shop:update.
 func (m *Module) Mount(r chi.Router) {
 	r.With(m.guards.Public()).Get("/shops/{id}", m.h.getPublic)
 
@@ -71,6 +78,8 @@ func (m *Module) Mount(r chi.Router) {
 	doc(authz.ShopRead).Get("/shops/me", m.hg.me)
 	ghi(authz.ShopUpdate).Patch("/shops/me", m.hg.suaMe)
 	ghi(authz.ShopUpdate).Patch("/shops/me/status", m.hg.trangThaiMe)
+	ghi(authz.ShopUpdate).Post("/shops/me/logo/upload-url", m.hg.logoURL)
+	ghi(authz.ShopUpdate).Patch("/shops/me/logo/confirm", m.hg.logoXacNhan)
 	doc(authz.ShopDelete).Get("/shops/admin/list", m.hg.listAdmin)
 	ghi(authz.ShopDelete).Patch("/shops/admin/{id}/ban", m.hg.ban)
 	ghi(authz.ShopDelete).Patch("/shops/admin/{id}/unban", m.hg.unban)

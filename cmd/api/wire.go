@@ -68,6 +68,10 @@ type routerDeps struct {
 	Now       func() time.Time // nil ⇒ clock.NowUTC
 	SinhSID   func() string    // nil ⇒ authn.SIDNgauNhien
 	SinhHex32 func() string    // nil ⇒ authn.Hex32NgauNhien
+	// SinhUUID là randomUUID() của MinioService (object key); S3HTTP là client
+	// gọi MinIO (replaydiff trỏ vào S3 giả). nil ⇒ mặc định của storage.New.
+	SinhUUID func() string
+	S3HTTP   *http.Client
 
 	// DummyBcrypt: hash bcrypt hợp lệ cost 12 mà login so mật khẩu khi email
 	// không có user (spec SP2 §12.1 M7, M11; NB-040) và so thêm khi hash của
@@ -231,7 +235,9 @@ func buildMux(d routerDeps) *chi.Mux {
 		// mountIAM trước: nó dựng bộ ghi audit dùng chung mà catalog (shop,
 		// lát 3c) và featureflag cần.
 		au := mountIAM(r, d, g, q)
-		mountCatalog(r, d, g, au)
+		kho := khoFile(d)
+		mountCatalog(r, d, g, au, kho)
+		mountUpload(r, g, kho)
 		mountSearch(r, d, g)
 		mountFeatureFlag(r, d, g, au)
 	})

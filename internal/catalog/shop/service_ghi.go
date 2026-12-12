@@ -2,7 +2,7 @@
 //
 // SP3 lát 3c: phần seller (me) và admin của ShopService (shop.service.ts:23-
 // 72, 133-178) trên ShopRepository (shop.repository.ts): cùng thứ tự kiểm,
-// cùng message, cùng câu SQL. Hai route logo (MinIO) ở lại Nest tới lát 3d.
+// cùng message, cùng câu SQL. Hai route logo (MinIO) ở logo.go (lát 3d.2).
 package shop
 
 import (
@@ -54,11 +54,12 @@ type loiNoiBo string
 func (e loiNoiBo) Error() string { return string(e) }
 
 // ghi là phụ thuộc của phần seller/admin: Queries trên pool, bộ ghi audit,
-// đồng hồ của @updatedAt.
+// đồng hồ của @updatedAt, MinioService.
 type ghi struct {
 	q   *catalogdb.Queries
 	au  *audit.Bo
 	now func() time.Time
+	kho khoFile // MinioService (route logo, lát 3d.2)
 }
 
 func (g *ghi) luc() time.Time { return g.now().UTC().Truncate(time.Millisecond) }

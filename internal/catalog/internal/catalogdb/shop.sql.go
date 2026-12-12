@@ -216,6 +216,37 @@ func (q *Queries) UpdateShopInfo(ctx context.Context, arg UpdateShopInfoParams) 
 	return i, err
 }
 
+const updateShopLogo = `-- name: UpdateShopLogo :one
+UPDATE catalog.shops SET logo_url = $1::text, updated_at = $2::timestamp
+WHERE id = $3::uuid
+RETURNING id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at
+`
+
+type UpdateShopLogoParams struct {
+	LogoUrl string
+	Luc     time.Time
+	ID      uuid.UUID
+}
+
+// shopRepo.updateShopInfo(shop.id, { logoUrl }) của confirmLogoUpload (SP3 lát
+// 3d.2). Không có dòng = P2025 ⇒ 500.
+func (q *Queries) UpdateShopLogo(ctx context.Context, arg UpdateShopLogoParams) (CatalogShop, error) {
+	row := q.db.QueryRow(ctx, updateShopLogo, arg.LogoUrl, arg.Luc, arg.ID)
+	var i CatalogShop
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Description,
+		&i.LogoUrl,
+		&i.Status,
+		&i.Deleted,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateShopStatus = `-- name: UpdateShopStatus :one
 UPDATE catalog.shops SET status = $1::int, updated_at = $2::timestamp
 WHERE id = $3::uuid

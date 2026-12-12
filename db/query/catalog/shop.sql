@@ -38,6 +38,13 @@ UPDATE catalog.shops SET
 WHERE id = sqlc.arg(id)::uuid
 RETURNING id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at;
 
+-- name: UpdateShopLogo :one
+-- shopRepo.updateShopInfo(shop.id, { logoUrl }) của confirmLogoUpload (SP3 lát
+-- 3d.2). Không có dòng = P2025 ⇒ 500.
+UPDATE catalog.shops SET logo_url = sqlc.arg(logo_url)::text, updated_at = sqlc.arg(luc)::timestamp
+WHERE id = sqlc.arg(id)::uuid
+RETURNING id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at;
+
 -- name: UpdateShopStatus :one
 -- shopRepo.updateStatus. Không có dòng = P2025 ⇒ 500.
 UPDATE catalog.shops SET status = sqlc.arg(status)::int, updated_at = sqlc.arg(luc)::timestamp

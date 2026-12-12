@@ -40,7 +40,15 @@ type shopGhiService interface {
 	Unban(ctx context.Context, id, adminID string, ng audit.Nguon) (*Shop, error)
 }
 
-type handlerGhi struct{ svc shopGhiService }
+type logoService interface {
+	LogoURL(ctx context.Context, uid string, than jsquery.Than) (any, error)
+	LogoXacNhan(ctx context.Context, uid, fileObjectID string, ng audit.Nguon) (*Shop, error)
+}
+
+type handlerGhi struct {
+	svc  shopGhiService
+	logo logoService
+}
 
 func userID(r *http.Request) (string, error) {
 	u, ok := authn.UserFrom(r.Context())

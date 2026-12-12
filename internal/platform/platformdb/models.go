@@ -3,3 +3,51 @@
 //   sqlc v1.31.1
 
 package platformdb
+
+import (
+	"database/sql/driver"
+	"fmt"
+)
+
+type PlatformFileStatus string
+
+const (
+	PlatformFileStatusPENDING   PlatformFileStatus = "PENDING"
+	PlatformFileStatusCOMPLETED PlatformFileStatus = "COMPLETED"
+	PlatformFileStatusFAILED    PlatformFileStatus = "FAILED"
+)
+
+func (e *PlatformFileStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PlatformFileStatus(s)
+	case string:
+		*e = PlatformFileStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PlatformFileStatus: %T", src)
+	}
+	return nil
+}
+
+type NullPlatformFileStatus struct {
+	PlatformFileStatus PlatformFileStatus
+	Valid              bool // Valid is true if PlatformFileStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPlatformFileStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.PlatformFileStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PlatformFileStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPlatformFileStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PlatformFileStatus), nil
+}

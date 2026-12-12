@@ -1,0 +1,5 @@
+[
+  {"dto":"presigned","file":"modules/upload/dto/create-presigned-url.dto.js","lop":"CreatePresignedUrlDto","loai":"body"},
+  {"dto":"confirm","file":"modules/upload/dto/confirm-upload.dto.js","lop":"ConfirmUploadDto","loai":"body"},
+  {"dto":"media","file":"modules/upload/dto/review-media-upload.dto.js","lop":"ReviewMediaUploadDto","loai":"body"}
+]

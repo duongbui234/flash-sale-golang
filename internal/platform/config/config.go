@@ -49,6 +49,19 @@ type Config struct {
 	// Go publish lên đây sau mỗi lần ghi flag (spec SP3 §9.4, nguy cơ #5).
 	FeatureFlagsPubSubChannel string
 
+	// MINIO_*: MinioService (core/storage/minio.service.ts:21-31), SP3 lát
+	// 3d.2. Nest bắt buộc cả sáu (env.validation.ts:26-31); Go KHÔNG bắt buộc
+	// để không hỏng boot của bản đang chạy khi env chưa có — thiếu
+	// MINIO_ENDPOINT hay MINIO_BUCKET thì route upload/logo trả 500.
+	// MINIO_USE_SSL qua Joi.boolean() rồi ConfigService đọc giá trị ĐÃ chuyển:
+	// "TRUE" là bật (khác THROTTLER_FAIL_OPEN, Nest đọc chuỗi thô).
+	MinioEndpoint  string
+	MinioPort      int
+	MinioUseSSL    bool
+	MinioAccessKey string
+	MinioSecretKey string
+	MinioBucket    string
+
 	// RateLimitMax / RateLimitWindowMS: cùng tên env và cùng mặc định với
 	// NestJS (config/env.validation.ts:39-40).
 	RateLimitMax      int
@@ -200,9 +213,17 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ShadowMirrorSecret: str("SHADOW_MIRROR_SECRET", true),
 
 		FeatureFlagsPubSubChannel: or(str("FEATURE_FLAGS_PUBSUB_CHANNEL", false), "feature-flags:invalidate"),
-		RateLimitMax:              num("RATE_LIMIT_MAX", 100, false),
-		RateLimitWindowMS:         num("RATE_LIMIT_WINDOW_MS", 60000, false),
-		BcryptRounds:              soJoi("BCRYPT_ROUNDS", 12, 10),
+
+		MinioEndpoint:  str("MINIO_ENDPOINT", false),
+		MinioPort:      num("MINIO_PORT", 9000, false),
+		MinioUseSSL:    boolJoi("MINIO_USE_SSL", false) || haChuASCII(strings.Trim(env["MINIO_USE_SSL"], khoangTrangASCII)) == "true",
+		MinioAccessKey: str("MINIO_ACCESS_KEY", false),
+		MinioSecretKey: str("MINIO_SECRET_KEY", false),
+		MinioBucket:    str("MINIO_BUCKET", false),
+
+		RateLimitMax:      num("RATE_LIMIT_MAX", 100, false),
+		RateLimitWindowMS: num("RATE_LIMIT_WINDOW_MS", 60000, false),
+		BcryptRounds:      soJoi("BCRYPT_ROUNDS", 12, 10),
 
 		ThrottlerFailOpen:       boolJoi("THROTTLER_FAIL_OPEN", true),
 		ThrottlerSearchAnonRate: soJoi("THROTTLER_SEARCH_ANON_RATE", 1, 0.01),

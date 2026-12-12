@@ -108,6 +108,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "shop":
 		req.Header.Set("X-Correlation-ID", "ks3c-offline")
 		req.Header.Set("User-Agent", "ks3c-probe")
+	case "upload":
+		req.Header.Set("X-Correlation-ID", "ks3d2-offline")
+		req.Header.Set("User-Agent", "ks3d2-probe")
 	}
 	return req, nil
 }
@@ -143,6 +146,8 @@ var (
 	reDonID       = regexp.MustCompile(`^/api/v1/seller-application/[^/]+/(approve|reject)$`)
 	// Lát 3d.1: ảnh sản phẩm.
 	reAnhSP = regexp.MustCompile(`^/api/v1/products/[^/]+/images(/[^/]+(/main)?)?$`)
+	// Lát 3d.2: DELETE /upload/:id.
+	reUploadID = regexp.MustCompile(`^/api/v1/upload/[^/]+$`)
 )
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
@@ -166,6 +171,9 @@ func RouteCua(method, path string) string {
 			return method + " /api/v1/products/{productId}/images/{imageId}"
 		}
 		return method + " /api/v1/products/{productId}/images"
+	}
+	if method == http.MethodDelete && reUploadID.MatchString(path) {
+		return method + " /api/v1/upload/{id}"
 	}
 	if m := reDonID.FindStringSubmatch(path); m != nil {
 		return method + " /api/v1/seller-application/{id}/" + m[1]
@@ -919,6 +927,104 @@ func KichBan3d1(file string) ([]BienThe, error) {
 		{Ten: "pimg-chuoi-xoa-list", Buoc: []golden.MucOffline{xoa("SELLER", sp, a3), list(sp)}},
 		{Ten: "pimg-chuoi-tao-hai-main-moi2", Buoc: []golden.MucOffline{
 			tao("SELLER", sp, `{`+url+`}`), tao("SELLER", sp, `{`+url+`}`), main("SELLER", sp, moi2), xoa("SELLER", sp, moi1)}},
+	}
+	for i := range chuoi {
+		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]
+		chuoi[i].Route = RouteCua(last.Method, last.Path)
+	}
+	return append(ds, chuoi...), nil
+}
+
+// RouteGhi3d2 là 7 route của lát 3d.2 (upload, logo shop).
+var RouteGhi3d2 = []string{
+	"POST /api/v1/upload/presigned",
+	"POST /api/v1/upload/confirm",
+	"DELETE /api/v1/upload/{id}",
+	"POST /api/v1/upload/review-image",
+	"POST /api/v1/upload/review-video",
+	"POST /api/v1/shops/me/logo/upload-url",
+	"PATCH /api/v1/shops/me/logo/confirm",
+}
+
+// SoBienTheMuc3d2: số dòng của upload.muc.jsonl (scripts/probe/sinh-muc-3d2.mjs).
+const SoBienTheMuc3d2 = 184
+
+// KichBan3d2: biến thể một bước của file cộng chuỗi nhiều bước (ký → xác nhận
+// → xoá; ký lại cùng checksum; logo hai lần; xác nhận hỏng rồi ký lại).
+// Object key mới của mỗi chuỗi là 2026/11/14/0a000000-…-000000000001.<đuôi>
+// (UUID tất định hai bên), có sẵn trên MinIO giả theo seed.
+func KichBan3d2(file string) ([]BienThe, error) {
+	ds, err := DocMuc(file)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	for _, r := range RouteGhi3d2 {
+		if !routes[r] {
+			return nil, fmt.Errorf("replaydiff: %s thiếu route %s", file, r)
+		}
+	}
+	if len(ds) != SoBienTheMuc3d2 || len(routes) != len(RouteGhi3d2) {
+		return nil, fmt.Errorf("replaydiff: %s có %d biến thể trên %d route, muốn %d trên %d",
+			file, len(ds), len(routes), SoBienTheMuc3d2, len(RouteGhi3d2))
+	}
+	ct := "application/json"
+	buoc := func(role, method, path, body string) golden.MucOffline {
+		r := role
+		m := golden.MucOffline{Module: "upload", Method: method, Path: "/api/v1" + path, Auth: &r, Csrf: "co", MsDongHo: 1794625445678}
+		if body != "" {
+			b := body
+			m.ContentType, m.Body = &ct, &b
+		}
+		return m
+	}
+	const (
+		moi1 = "01a00000-0000-7000-8000-000000000001" // id đầu của uuid_generate_v7 tất định
+		moi2 = "01a00000-0000-7000-8000-000000000002"
+		moi3 = "01a00000-0000-7000-8000-000000000003"
+		f02  = "01900000-0000-7000-8000-0000000f0002"
+		f03  = "01900000-0000-7000-8000-0000000f0003"
+		f06  = "01900000-0000-7000-8000-0000000f0006"
+		f14  = "01900000-0000-7000-8000-0000000f0014"
+		r01  = "01900000-0000-7000-8000-0000000f1001"
+		r03  = "01900000-0000-7000-8000-0000000f1003"
+		r04  = "01900000-0000-7000-8000-0000000f1004"
+	)
+	ky := func(role, path, checksum, ten, mime string, size int, loai string) golden.MucOffline {
+		b := fmt.Sprintf(`{%s"originalName":%q,"mimeType":%q,"size":%d,"checksum":%q}`, loai, ten, mime, size, checksum)
+		return buoc(role, "POST", path, b)
+	}
+	kyPNG := func(checksum string) golden.MucOffline {
+		return ky("SELLER", "/upload/presigned", checksum, "moi.png", "image/png", 1234, `"type":1,`)
+	}
+	xn := func(role, id string, loai int) golden.MucOffline {
+		return buoc(role, "POST", "/upload/confirm", fmt.Sprintf(`{"fileObjectId":%q,"entityType":%d,"entityId":"sp-x"}`, id, loai))
+	}
+	xoa := func(role, id string) golden.MucOffline { return buoc(role, "DELETE", "/upload/"+id, "") }
+	logo := func(id string) golden.MucOffline {
+		return buoc("SELLER", "PATCH", "/shops/me/logo/confirm", fmt.Sprintf(`{"fileObjectId":%q}`, id))
+	}
+	chuoi := []BienThe{
+		{Ten: "upl-chuoi-ky-xn-xoa", Buoc: []golden.MucOffline{kyPNG("ck-c1"), xn("SELLER", moi1, 1), xoa("SELLER", moi2)}},
+		{Ten: "upl-chuoi-ky-hai-lan", Buoc: []golden.MucOffline{kyPNG("ck-c2"), kyPNG("ck-c2")}},
+		{Ten: "upl-chuoi-ky-xn-ky-lai", Buoc: []golden.MucOffline{kyPNG("ck-c3"), xn("SELLER", moi1, 1), kyPNG("ck-c3")}},
+		{Ten: "upl-chuoi-ky-xn-xn", Buoc: []golden.MucOffline{kyPNG("ck-c4"), xn("SELLER", moi1, 1), xn("ADMIN", moi1, 8), xoa("SELLER", moi2)}},
+		{Ten: "upl-chuoi-video-review", Buoc: []golden.MucOffline{
+			ky("USER", "/upload/review-video", "ck-c5", "clip.mp4", "video/mp4", 777777, ""), xn("ADMIN", moi1, 9)}},
+		{Ten: "upl-chuoi-anh-review-sai-co", Buoc: []golden.MucOffline{
+			ky("USER", "/upload/review-image", "ck-c6", "r.png", "image/png", 999, ""), xn("SELLER", moi1, 8), kyPNG("ck-c6")}},
+		{Ten: "upl-chuoi-logo-moi", Buoc: []golden.MucOffline{
+			ky("SELLER", "/shops/me/logo/upload-url", "ck-c7", "l.webp", "image/webp", 4321, ""), logo(moi1), logo(f14)}},
+		{Ten: "upl-chuoi-xn-hai-lan", Buoc: []golden.MucOffline{xn("SELLER", f02, 1), xn("SELLER", f02, 3)}},
+		{Ten: "upl-chuoi-lech-co-ky-lai", Buoc: []golden.MucOffline{xn("SELLER", f03, 1), kyPNG("ck-lech-co"), xn("SELLER", moi1, 1)}},
+		{Ten: "upl-chuoi-xoa-het-ref", Buoc: []golden.MucOffline{xoa("SELLER", r03), xoa("SELLER", r04), xoa("SELLER", r03)}},
+		{Ten: "upl-chuoi-xoa-hai-lan", Buoc: []golden.MucOffline{xoa("SELLER", r01), xoa("SELLER", r01)}},
+		{Ten: "upl-chuoi-chua-len-hai-lan", Buoc: []golden.MucOffline{xn("SELLER", f06, 1), xn("SELLER", f06, 1), kyPNG("ck-chua-len")}},
+		{Ten: "upl-chuoi-logo-xoa-ref", Buoc: []golden.MucOffline{logo(f14), xoa("SELLER", moi1), logo(f14)}},
+		{Ten: "upl-chuoi-ky-ba-file", Buoc: []golden.MucOffline{kyPNG("ck-c8"), kyPNG("ck-c9"), xn("SELLER", moi2, 1), xn("SELLER", moi3, 1)}},
 	}
 	for i := range chuoi {
 		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]

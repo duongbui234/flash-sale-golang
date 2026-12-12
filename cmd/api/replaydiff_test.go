@@ -243,3 +243,92 @@ func TestReplaydiff_3d1(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+var bangUpload = []replaydiff.Bang{
+	{Ten: "platform.file_objects", SapTheo: []string{"id"}},
+	{Ten: "platform.file_references", SapTheo: []string{"id"}},
+	{Ten: "zz_s3.objects", SapTheo: []string{"key"}},
+	{Ten: "catalog.shops", SapTheo: []string{"id"}},
+	{Ten: "platform.audit_logs", SapTheo: []string{"created_at", "id"}},
+}
+
+// TestReplaydiff_3d2: 7 route của lát 3d.2 (upload, logo shop) — Nest thật
+// (p-offline --module upload, MinioService thật) và router Go trên cùng seed
+// upload-ks3d2.sql, cùng một MinIO giả (replaydiff.S3Gia: bảng zz_s3.objects
+// của bên đang chạy, kiểm chữ ký SigV4 mọi request). UUID object key tất
+// định hai bên. Mọi request tới MinIO giả phải đúng chữ ký.
+func TestReplaydiff_3d2(t *testing.T) {
+	if os.Getenv("RUN_REPLAYDIFF") != "1" {
+		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
+	}
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	dbN, poolN := moDatabaseReplay(t)
+	dbG, poolG := moDatabaseReplay(t)
+	testdb.NapSeed(t, dbN, "upload-ks3d2.sql")
+	testdb.NapSeed(t, dbG, "upload-ks3d2.sql")
+	s3 := replaydiff.MoS3Gia()
+	t.Cleanup(s3.Srv.Close)
+	t.Setenv("PROBE_MINIO_ENDPOINT", "127.0.0.1")
+	t.Setenv("PROBE_MINIO_PORT", fmt.Sprint(s3.Cong()))
+	t.Setenv("PROBE_MINIO_ACCESS_KEY", replaydiff.S3GiaAccessKey)
+	t.Setenv("PROBE_MINIO_SECRET_KEY", replaydiff.S3GiaSecretKey)
+	t.Setenv("PROBE_MINIO_BUCKET", replaydiff.S3GiaBucket)
+	nTho := replaydiff.MoAppNest(t, "../..", "upload", dbN.URL)
+	var ms atomic.Int64
+	var demUUID atomic.Int64
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	cfg.MinioEndpoint, cfg.MinioPort, cfg.MinioUseSSL = "127.0.0.1", s3.Cong(), false
+	cfg.MinioAccessKey, cfg.MinioSecretKey, cfg.MinioBucket = replaydiff.S3GiaAccessKey, replaydiff.S3GiaSecretKey, replaydiff.S3GiaBucket
+	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
+	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
+	d.SinhUUID = func() string { return fmt.Sprintf("0a000000-0000-4000-8000-%012x", demUUID.Add(1)) }
+	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	var cho func(context.Context) error
+	d.ChoPha2 = func(name string, f func(context.Context) error) {
+		if name == "drain-audit" {
+			cho = f
+		}
+	}
+	srv := httptest.NewServer(buildRouter(d))
+	t.Cleanup(srv.Close)
+	gTho := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: "upload-ks3d2.sql", DatNow: ms.Store, Cho: cho}
+	n := replaydiff.BenS3{Ben: nTho, S3: s3, Pool: poolN}
+	g := replaydiff.BenS3{Ben: gTho, S3: s3, Pool: poolG, DatLai: func() { demUUID.Store(0) }}
+	ds, err := replaydiff.KichBan3d2(filepath.Join(golden.OfflineDir(), "upload.muc.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := os.Getenv("REPLAYDIFF_LOC"); s != "" { // chạy thử: chỉ biến thể có tên chứa s
+		var con []replaydiff.BienThe
+		for _, b := range ds {
+			if strings.Contains(b.Ten, s) {
+				con = append(con, b)
+			}
+		}
+		ds = con
+	}
+	toiThieu := 100
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_ROUTE"); s != "" { // chạy thử nhanh khi dò lệch
+		fmt.Sscan(s, &toiThieu)
+	}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangUpload}
+	b, err := replaydiff.Chay(ctx, n, g, st, ds, toiThieu, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bang strings.Builder
+	b.In(&bang)
+	t.Logf("\n%s", bang.String())
+	if s3.Goi.Load() == 0 {
+		t.Fatal("MinIO giả không nhận request nào")
+	}
+	if k := s3.SaiKy.Load(); k != 0 {
+		t.Fatalf("%d request tới MinIO giả sai chữ ký: %v", k, s3.Loi())
+	}
+	if err := b.Dat(100, 5); err != nil {
+		t.Fatal(err)
+	}
+}

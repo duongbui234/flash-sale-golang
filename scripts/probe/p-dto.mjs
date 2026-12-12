@@ -60,6 +60,9 @@ function docMeta(lop) {
     if (ten === 'max') x.max = m.constraints[0];
     if (ten === 'min') x.min = m.constraints[0];
     if (ten === 'isIn') x.isIn = m.constraints[0];
+    // @IsEnum(E): giá trị hợp lệ là Object.keys(E).map(k => E[k]) (isEnum của
+    // class-validator) — dùng như isIn để mẫu hợp lệ và biến thể đi qua được.
+    if (ten === 'isEnum') x.isIn = Object.keys(m.constraints[0]).map((k) => m.constraints[0][k]);
   }
   return f;
 }

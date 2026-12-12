@@ -2,5 +2,7 @@
   {"dto":"update","file":"modules/shop/dto/update-shop.dto.js","lop":"UpdateShopDto","loai":"body"},
   {"dto":"status","file":"modules/shop/dto/update-shop-status.dto.js","lop":"UpdateShopStatusDto","loai":"body"},
   {"dto":"ban","file":"modules/shop/dto/ban-shop.dto.js","lop":"BanShopDto","loai":"body"},
-  {"dto":"list","file":"modules/shop/dto/list-shops-admin.dto.js","lop":"ListShopsAdminDto","loai":"query"}
+  {"dto":"list","file":"modules/shop/dto/list-shops-admin.dto.js","lop":"ListShopsAdminDto","loai":"query"},
+  {"dto":"logo","file":"modules/shop/dto/logo-upload.dto.js","lop":"RequestLogoUploadDto","loai":"body"},
+  {"dto":"logoConfirm","file":"modules/shop/dto/logo-upload.dto.js","lop":"ConfirmLogoDto","loai":"body"}
 ]

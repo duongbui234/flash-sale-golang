@@ -16,14 +16,16 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/shop"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/storage"
 )
 
 // mountCatalog gắn các module của catalog vào r (đã ở dưới /api/v1). g là bộ
 // guard dùng chung do buildMux dựng một lần (guards(d, ck)); au là bộ ghi
-// audit dùng chung do mountIAM dựng.
-func mountCatalog(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo) {
+// audit dùng chung do mountIAM dựng; kho là MinioService dùng chung (logo
+// shop, lát 3d.2).
+func mountCatalog(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo, kho *storage.Service) {
 	category.New(category.Deps{DB: d.Pool, Guards: g, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
-	shop.New(shop.Deps{DB: d.Pool, Guards: g, Audit: au, Now: d.Now}).Mount(r)
+	shop.New(shop.Deps{DB: d.Pool, Guards: g, Audit: au, Now: d.Now, Kho: kho}).Mount(r)
 	productimage.New(productimage.Deps{DB: d.Pool, Guards: g, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
 	review.New(review.Deps{DB: d.Pool, Guards: g}).Mount(r)
 
