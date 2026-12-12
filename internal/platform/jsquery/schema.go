@@ -198,6 +198,11 @@ func IsPositive(msg string) Check {
 	return Check{func(g giaTri) bool { return g.kieu == kieuSo && g.so > 0 }, msg}
 }
 
+// IsInSo: @IsIn([số…]) sau @Type(() => Number) — so === (NaN trượt, -0 = 0).
+func IsInSo(msg string, vals ...float64) Check {
+	return Check{func(g giaTri) bool { return g.kieu == kieuSo && slices.Contains(vals, g.so) }, msg}
+}
+
 // IsBoolean: typeof boolean.
 func IsBoolean(msg string) Check {
 	return Check{func(g giaTri) bool { return g.kieu == kieuBool }, msg}

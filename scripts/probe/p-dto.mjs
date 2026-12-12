@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+// scripts/probe/p-dto.mjs — corpus DTO tự sinh cho quy trình lát nhanh (SP3
+// 3c trở đi, docs/superpowers/specs/2026-12-12-sp3-quy-trinh-nhanh.md).
+//
+// Nạp DTO THẬT từ dist của Nest, đọc metadata class-validator của từng lớp rồi
+// tự sinh biến thể theo từng field (vắng, null, sai kiểu, rỗng, dài quá, HTML
+// cho field có @Sanitize*, ngoài @IsIn…) cộng các ca chung (thân rỗng, mảng,
+// key thừa). Mỗi ca chạy qua ValidationPipe như main.ts (whitelist,
+// forbidNonWhitelisted, transform) và ghi:
+//   {"id","dto","loai":"body"|"query","dauVao","ketQua":"qua"|"400"|"500",
+//    "msgJSON"?, "giaTri"?}
+// giaTri = JSON.stringify(instance đã transform) — khoá cả giá trị sau
+// @Transform (sanitize) lẫn mặc định của lớp (page = 1…).
+//
+// Chạy (gốc repo Go):
+//   NEST_BACKEND=/đường/dẫn/backend node scripts/probe/p-dto.mjs <cấu-hình.json> > <ra.jsonl>
+// cấu hình: [{"dto":"apply","file":"modules/x/dto/a.dto.js","lop":"ApplyDto","loai":"body"}, …]
+'use strict';
+
+import fs from 'node:fs';
+import path from 'node:path';
+import qs from 'node:querystring';
+import { createRequire } from 'node:module';
+
+const NEST_BACKEND = process.env.NEST_BACKEND ?? '/home/ddevtk/code/flash-sale/backend';
+const reqNest = createRequire(path.join(NEST_BACKEND, 'package.json'));
+reqNest('reflect-metadata');
+const { ValidationPipe } = reqNest('@nestjs/common');
+const { getMetadataStorage } = reqNest('class-validator');
+const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+
+const cauHinh = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const J = (o) => JSON.stringify(o);
+
+async function chay(lop, loai, dauVao) {
+  let v;
+  if (loai === 'body') v = dauVao === '' ? undefined : JSON.parse(dauVao);
+  else v = { ...qs.parse(dauVao) };
+  try {
+    const kq = await pipe.transform(v, { type: loai, metatype: lop, data: undefined });
+    return { ketQua: 'qua', giaTri: J(kq) };
+  } catch (e) {
+    if (typeof e?.getStatus === 'function' && e.getStatus() === 400) {
+      return { ketQua: '400', msgJSON: J(e.getResponse().message[0]) };
+    }
+    return { ketQua: '500', nem: String(e?.name) };
+  }
+}
+
+// Metadata theo field: {ten: {rang: Set(tên ràng buộc), max, min, isIn, sanitize}}
+function docMeta(lop) {
+  const ms = getMetadataStorage().getTargetValidationMetadatas(lop, '', true, false);
+  const f = {};
+  for (const m of ms) {
+    const x = (f[m.propertyName] ??= { rang: new Set() });
+    const ten = m.name ?? m.type;
+    x.rang.add(ten);
+    if (ten === 'maxLength') x.maxLen = m.constraints[0];
+    if (ten === 'minLength') x.minLen = m.constraints[0];
+    if (ten === 'max') x.max = m.constraints[0];
+    if (ten === 'min') x.min = m.constraints[0];
+    if (ten === 'isIn') x.isIn = m.constraints[0];
+  }
+  return f;
+}
+
+function mau(x) {
+  if (x.isIn) return x.isIn[0];
+  if (x.rang.has('isInt') || x.rang.has('isNumber')) return x.min ?? 1;
+  if (x.rang.has('isBoolean')) return true;
+  if (x.rang.has('isUuid')) return '5b2c0000-0000-7000-8000-000000000001';
+  return 'abc';
+}
+
+const ra = [];
+for (const c of cauHinh) {
+  const lop = reqNest(path.join(NEST_BACKEND, 'dist', c.file))[c.lop];
+  if (!lop) throw new Error(`không thấy lớp ${c.lop} trong ${c.file}`);
+  const meta = docMeta(lop);
+  const ten = Object.keys(meta);
+  const hopLe = Object.fromEntries(ten.map((k) => [k, mau(meta[k])]));
+  const ca = [];
+  const them = (id, dauVao) => ca.push({ id: `${c.dto}-${id}`, dauVao });
+
+  if (c.loai === 'body') {
+    them('hop-le', J(hopLe));
+    them('rong', J({}));
+    them('khong-than', '');
+    them('null', 'null');
+    them('mang', J([hopLe]));
+    them('chuoi', J('x'));
+    them('thua-key', J({ ...hopLe, hacker: 1 }));
+    them('thua-key-truoc', J({ hacker: 1, ...hopLe }));
+    them('proto', '{"__proto__":{"x":1},' + J(hopLe).slice(1));
+    const SAI = { so: 123, le: 1.5, am: -1, khong: 0, amKhong: -0, bool: true, mangRong: [], obj: {}, chuoiRong: '', chuoiSo: '1', khoangTrang: '   ' };
+    const HTML = {
+      the: '<b>đậm</b> x', script: '<script>alert(1)</script>y', chiThe: '<b></b>', trimDau: '  x  ', ky: 'Tom & "J" <x>',
+      link: '<a href="javascript:x" onclick="y">l</a><a href="https://a.vn">m</a>', entity: '&amp;&lt;&notin;&#0;',
+      viet: 'Cửa hàng Điện Máy', p: '<p>a<p>b<ul><li>c</ul>', nbsp: ' x ',
+    };
+    for (const k of ten) {
+      const x = meta[k];
+      const bo = { ...hopLe }; delete bo[k];
+      them(`${k}-vang`, J(bo));
+      them(`${k}-null`, J({ ...hopLe, [k]: null }));
+      for (const [tenSai, gt] of Object.entries(SAI)) them(`${k}-${tenSai}`, J({ ...hopLe, [k]: gt }));
+      for (const [tenH, gt] of Object.entries(HTML)) them(`${k}-${tenH}`, J({ ...hopLe, [k]: gt }));
+      for (const n of [x.maxLen, x.minLen].filter((n) => n !== undefined)) {
+        for (const d of [n - 1, n, n + 1]) if (d >= 0) them(`${k}-dai${d}`, J({ ...hopLe, [k]: 'a'.repeat(d) }));
+        them(`${k}-dai${n}-emoji`, J({ ...hopLe, [k]: '😀'.repeat(Math.ceil(n / 2)) }));
+        them(`${k}-dai${n + 1}-the`, J({ ...hopLe, [k]: '<b>' + 'a'.repeat(n) + '</b>' }));
+      }
+      if (x.isIn) for (const v of [...x.isIn, 2, -2, 99, String(x.isIn[0])]) them(`${k}-in-${J(v)}`, J({ ...hopLe, [k]: v }));
+      if (x.max !== undefined) for (const d of [x.max, x.max + 1]) them(`${k}-max${d}`, J({ ...hopLe, [k]: d }));
+      if (x.min !== undefined) for (const d of [x.min, x.min - 1]) them(`${k}-min${d}`, J({ ...hopLe, [k]: d }));
+    }
+    // Hai field cùng sai: thứ tự báo lỗi giữa các field.
+    if (ten.length >= 2) them('hai-sai', J(Object.fromEntries(ten.map((k) => [k, 12345]))));
+  } else {
+    const q = (o) => qs.stringify(o);
+    them('rong', '');
+    them('hop-le', q(hopLe));
+    them('thua-key', q({ ...hopLe, hacker: '1' }));
+    for (const k of ten) {
+      const x = meta[k];
+      for (const v of ['', 'abc', '1', '0', '-1', '2', '-0', '1.5', '1e2', ' 1', '0x10', '101', '100', 'true', 'NaN', 'Infinity']) {
+        them(`${k}-${J(v)}`, q({ [k]: v }));
+      }
+      them(`${k}-mang`, `${k}=1&${k}=2`);
+      them(`${k}-uuid`, q({ [k]: '5b2c0000-0000-7000-8000-000000000a02' }));
+      if (x.isIn) for (const v of x.isIn) them(`${k}-in-${v}`, q({ [k]: String(v) }));
+    }
+    if (ten.length >= 2) them('hai-sai', ten.map((k) => `${k}=xyz`).join('&'));
+  }
+
+  const daCo = new Set();
+  for (const k of ca) {
+    if (daCo.has(k.id)) continue;
+    daCo.add(k.id);
+    ra.push({ id: k.id, dto: c.dto, loai: c.loai, dauVao: k.dauVao, ...(await chay(lop, c.loai, k.dauVao)) });
+  }
+}
+process.stdout.write(J({ _dau: { script: 'scripts/probe/p-dto.mjs', node: process.version, ghiChu: 'Sinh từ Node — KHÔNG sửa tay' } }) + '\n');
+for (const d of ra) process.stdout.write(J(d) + '\n');

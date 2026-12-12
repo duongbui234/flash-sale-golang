@@ -144,6 +144,14 @@ func EachIsStringThan(msg string) CheckThan {
 	}, msg}
 }
 
+// IsInSoThan: @IsIn([số…]) — vals.some(x => x === v): chỉ số (chuỗi "1"
+// trượt); -0 === 0.
+func IsInSoThan(msg string, vals ...float64) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		return v.Kieu() == jsbody.KieuSo && slices.Contains(vals, v.So()), nil
+	}, msg}
+}
+
 // MinThan: @Min(n) — typeof v === 'number' && v >= n ("5" không qua).
 func MinThan(n float64, msg string) CheckThan {
 	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuSo && v.So() >= n, nil }, msg}
@@ -164,6 +172,11 @@ type FieldThan struct {
 	// Checks theo thứ tự BÁO LỖI: decorator viết DƯỚI đứng trước (TS áp
 	// decorator từ dưới lên). Ít nhất một.
 	Checks []CheckThan
+	// BienDoi là @Transform của class-transformer (vd @SanitizePlain): chạy
+	// TRƯỚC mọi check (plainToInstance rồi mới validate) và giá trị đã biến
+	// đổi là giá trị Than trả ra. Chỉ áp khi key có mặt (class-transformer
+	// không gọi Transform cho key vắng). nil ⇒ giữ nguyên.
+	BienDoi func(jsbody.Value) jsbody.Value
 }
 
 // SchemaThan là một DTO thân: field theo thứ tự class-validator chạy (thứ tự
@@ -242,7 +255,10 @@ func (s SchemaThan) Validate(v jsbody.Value) (Than, error) {
 	for _, f := range s.Fields {
 		var gt jsbody.Value // undefined: field vắng, thân là mảng hay vô hướng
 		if v.Kieu() == jsbody.KieuObject {
-			gt, _ = v.Lay(f.Name)
+			var co bool
+			if gt, co = v.Lay(f.Name); co && f.BienDoi != nil {
+				gt = f.BienDoi(gt)
+			}
 		}
 		boQua := f.Optional && (gt.Kieu() == jsbody.KieuUndefined || gt.Kieu() == jsbody.KieuNull)
 		for _, c := range f.Checks {

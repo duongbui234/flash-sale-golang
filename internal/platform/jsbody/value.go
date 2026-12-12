@@ -164,3 +164,7 @@ func giaTriObject(o *dungObject) Value {
 	keys, vals := o.xep()
 	return Value{&nut{kieu: KieuObject, keys: keys, vals: vals}}
 }
+
+// Chuoi dựng giá trị chuỗi từ byte WTF-8 — cho bước @Transform của DTO (vd
+// SanitizePlain) thay giá trị đã parse bằng giá trị đã biến đổi.
+func Chuoi(wtf8 string) Value { return giaTriChuoi(wtf8) }
