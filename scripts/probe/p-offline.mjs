@@ -328,6 +328,24 @@ const MODULE = {
       { ten: 'platform.outbox_events', sapTheo: ['id'] },
     ],
   }),
+  // Lát 3f: bốn controller voucher (VoucherService thật, không tx, không
+  // outbox). DiscountCalculator chỉ để DI (validate/consume thuộc SP4).
+  voucher: () => ({
+    controllers: [dist('modules/voucher/voucher.controller.js').VoucherController,
+      dist('modules/voucher/shop-voucher.controller.js').ShopVoucherController,
+      dist('modules/voucher/seller-voucher.controller.js').SellerVoucherController,
+      dist('modules/voucher/admin-voucher.controller.js').AdminVoucherController],
+    providers: [dist('modules/voucher/voucher.service.js').VoucherService,
+      dist('modules/voucher/voucher.repository.js').VoucherRepository,
+      dist('modules/voucher/discount-calculator.js').DiscountCalculator],
+    seed: 'voucher-ks3f.sql',
+    bang: [
+      { ten: 'marketing.campaigns', sapTheo: ['id'] },
+      { ten: 'marketing.coupons', sapTheo: ['id'] },
+      { ten: 'marketing.voucher_wallets', sapTheo: ['id'] },
+      { ten: 'marketing.payment_discounts', sapTheo: ['id'] },
+    ],
+  }),
   // Lát 3d.1: ProductImageController (GET public + 3 route ghi). Không MinIO,
   // không audit, không outbox.
   'product-image': () => ({
@@ -592,6 +610,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'product') {
     h['x-correlation-id'] = 'ks3e-offline';
     h['user-agent'] = 'ks3e-probe';
+  } else if (TEN_MODULE === 'voucher') {
+    h['x-correlation-id'] = 'ks3f-offline';
+    h['user-agent'] = 'ks3f-probe';
   }
   if (muc.auth) {
     h.authorization = 'Bearer ' + token(muc.auth, muc.sub, muc.sid);

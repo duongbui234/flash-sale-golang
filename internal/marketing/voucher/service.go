@@ -340,6 +340,10 @@ func (s *service) suaCoupon(ctx context.Context, c marketingdb.CouponTheoIDRow, 
 	if sv.NullUsage || sv.NullActive {
 		return nil, errNoi
 	}
+	if sv.UsageLimit == nil && sv.IsActive == nil {
+		// Prisma: data rỗng thì không chạy UPDATE, updated_at giữ nguyên.
+		return s.docVoucher(ctx, c.ID)
+	}
 	n, err := s.q.SuaCoupon(ctx, marketingdb.SuaCouponParams{UsageLimit: sv.UsageLimit, IsActive: sv.IsActive, Now: s.now(), ID: c.ID})
 	if err != nil {
 		return nil, err

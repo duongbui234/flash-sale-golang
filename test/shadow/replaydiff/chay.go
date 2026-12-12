@@ -121,6 +121,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "product":
 		req.Header.Set("X-Correlation-ID", "ks3e-offline")
 		req.Header.Set("User-Agent", "ks3e-probe")
+	case "voucher":
+		req.Header.Set("X-Correlation-ID", "ks3f-offline")
+		req.Header.Set("User-Agent", "ks3f-probe")
 	}
 	return req, nil
 }
@@ -160,6 +163,10 @@ var (
 	reUploadID = regexp.MustCompile(`^/api/v1/upload/[^/]+$`)
 	// Lát 3e: ghi sản phẩm (/products/:id, /restore, /skus[/:skuId], /attributes).
 	reSPGhi = regexp.MustCompile(`^/api/v1/products/[^/]+(/restore|/attributes|/skus(/[^/]+)?)?$`)
+	// Lát 3f: voucher.
+	reVoucherCode = regexp.MustCompile(`^/api/v1/vouchers/[^/]+$`)
+	reShopVoucher = regexp.MustCompile(`^/api/v1/shops/[^/]+/vouchers$`)
+	reVoucherID   = regexp.MustCompile(`^/api/v1/(dashboard|admin)/vouchers/[^/]+(/stats|/audit)?$`)
 )
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
@@ -192,6 +199,15 @@ func RouteCua(method, path string) string {
 			return method + " /api/v1/products/{id}" + m[1]
 		}
 		return method + " /api/v1/products/{id}"
+	}
+	if method == http.MethodGet && reVoucherCode.MatchString(path) && path != "/api/v1/vouchers/my" {
+		return method + " /api/v1/vouchers/{code}"
+	}
+	if reShopVoucher.MatchString(path) {
+		return method + " /api/v1/shops/{id}/vouchers"
+	}
+	if m := reVoucherID.FindStringSubmatch(path); m != nil {
+		return method + " /api/v1/" + m[1] + "/vouchers/{id}" + m[2]
 	}
 	if method == http.MethodDelete && reUploadID.MatchString(path) {
 		return method + " /api/v1/upload/{id}"
@@ -1197,6 +1213,135 @@ func KichBan3e(file string) ([]BienThe, error) {
 			sua("SELLER", sp, `{"name":"Trong cửa sổ"}`), luc(sua("SELLER", sp, `{"name":"Quá cửa sổ"}`), 1794626300001)}},
 		{Ten: "prod-chuoi-sua-bien-cua-so", Buoc: []golden.MucOffline{luc(sua("SELLER", sp, `{"name":"Đúng biên"}`), 1794626300000), doc(sp)}},
 		{Ten: "prod-chuoi-sua-rong-doc", Buoc: []golden.MucOffline{sua("SELLER", sp, `{}`), doc(sp)}},
+	}
+	for i := range chuoi {
+		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]
+		chuoi[i].Route = RouteCua(last.Method, last.Path)
+	}
+	return append(ds, chuoi...), nil
+}
+
+// RouteVoucher3f là 15 route voucher của lát 3f.
+var RouteVoucher3f = []string{
+	"GET /api/v1/vouchers",
+	"GET /api/v1/vouchers/my",
+	"GET /api/v1/vouchers/{code}",
+	"POST /api/v1/vouchers/claim",
+	"GET /api/v1/shops/{id}/vouchers",
+	"POST /api/v1/dashboard/vouchers",
+	"GET /api/v1/dashboard/vouchers",
+	"PATCH /api/v1/dashboard/vouchers/{id}",
+	"DELETE /api/v1/dashboard/vouchers/{id}",
+	"GET /api/v1/dashboard/vouchers/{id}/stats",
+	"POST /api/v1/admin/vouchers",
+	"GET /api/v1/admin/vouchers",
+	"PATCH /api/v1/admin/vouchers/{id}",
+	"DELETE /api/v1/admin/vouchers/{id}",
+	"GET /api/v1/admin/vouchers/{id}/audit",
+}
+
+// SoBienTheMuc3f: số dòng của voucher.muc.jsonl (scripts/probe/sinh-muc-3f.mjs).
+const SoBienTheMuc3f = 416
+
+// KichBan3f: biến thể một bước của voucher.muc.jsonl rồi chuỗi nhiều bước
+// (id coupon mới do uuid_generate_v7 của DB sinh — bộ đếm tất định mỗi lượt
+// nên "{id:N}" của ThayIDBuoc trỏ đúng coupon vừa tạo).
+func KichBan3f(file string) ([]BienThe, error) {
+	ds, err := DocMuc(file)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	for _, r := range RouteVoucher3f {
+		if !routes[r] {
+			return nil, fmt.Errorf("replaydiff: %s thiếu route %s", file, r)
+		}
+	}
+	if len(ds) != SoBienTheMuc3f || len(routes) != len(RouteVoucher3f) {
+		return nil, fmt.Errorf("replaydiff: %s có %d biến thể trên %d route, muốn %d trên %d",
+			file, len(ds), len(routes), SoBienTheMuc3f, len(RouteVoucher3f))
+	}
+	const ms = 1794625445678
+	ct := "application/json"
+	buoc := func(role, method, path, body string) golden.MucOffline {
+		m := golden.MucOffline{Module: "voucher", Method: method, Path: "/api/v1" + path, Csrf: "co", MsDongHo: ms}
+		if role != "" {
+			r := role
+			m.Auth = &r
+		}
+		if body != "" {
+			b := body
+			m.ContentType, m.Body = &ct, &b
+		}
+		return m
+	}
+	user2 := func(m golden.MucOffline) golden.MucOffline {
+		sub, sid := "5b2c0000-0000-7000-8000-000000049945", "off-user2"
+		m.Sub, m.Sid = &sub, &sid
+		return m
+	}
+	const (
+		shopMoi = "01900000-0000-7000-8000-0000000e000b"
+		shop20  = "01900000-0000-7000-8000-0000000e0003"
+		plat10  = "01900000-0000-7000-8000-0000000e0001"
+		k001    = "01900000-0000-7000-8000-0000000b0001"
+		moi     = "{id:0}"
+	)
+	thanTao := `{"code":"CHUOI-1","type":"FIXED_AMOUNT","discountValue":"5000","usageLimit":2,"perUserLimit":1,` +
+		`"startDate":"2026-11-01T00:00:00Z","endDate":"2026-11-30T00:00:00Z"}`
+	thanTaoTrung := `{"code":"PLAT10","type":"FIXED_AMOUNT","discountValue":"5000","usageLimit":2,"perUserLimit":1,` +
+		`"startDate":"2026-11-01T00:00:00Z","endDate":"2026-11-30T00:00:00Z"}`
+	thanATao := `{"code":"CHUOI-A","kind":"DISCOUNT","type":"PERCENTAGE","discountValue":"3","usageLimit":0,"perUserLimit":1,` +
+		`"startDate":"2026-11-01T00:00:00Z","endDate":"2026-12-30T00:00:00Z"}`
+	thanATaoCo := `{"code":"CHUOI-B","kind":"SHIPPING","type":"FIXED_AMOUNT","discountValue":"3","usageLimit":0,"perUserLimit":1,` +
+		`"startDate":"2026-11-01T00:00:00Z","endDate":"2026-12-30T00:00:00Z","campaignId":"` + k001 + `"}`
+	thanATaoTran := `{"code":"CHUOI-C","kind":"DISCOUNT","type":"PERCENTAGE","discountValue":"99999999999999999","usageLimit":0,` +
+		`"perUserLimit":1,"startDate":"2026-11-01T00:00:00Z","endDate":"2026-12-30T00:00:00Z"}`
+	claim := func(code string) golden.MucOffline {
+		return buoc("USER", "POST", "/vouchers/claim", `{"code":"`+code+`"}`)
+	}
+	stao := func(body string) golden.MucOffline { return buoc("SELLER", "POST", "/dashboard/vouchers", body) }
+	atao := func(body string) golden.MucOffline { return buoc("ADMIN", "POST", "/admin/vouchers", body) }
+	ssua := func(id, body string) golden.MucOffline {
+		return buoc("SELLER", "PATCH", "/dashboard/vouchers/"+id, body)
+	}
+	sxoa := func(id string) golden.MucOffline { return buoc("SELLER", "DELETE", "/dashboard/vouchers/"+id, "") }
+	stats := func(id string) golden.MucOffline {
+		return buoc("SELLER", "GET", "/dashboard/vouchers/"+id+"/stats", "")
+	}
+	code := func(c string) golden.MucOffline { return buoc("USER", "GET", "/vouchers/"+c, "") }
+	chuoi := []BienThe{
+		{Ten: "vc-chuoi-tao-doc-claim-my-stats", Buoc: []golden.MucOffline{stao(thanTao), code("CHUOI-1"), claim("CHUOI-1"),
+			buoc("USER", "GET", "/vouchers/my?status=usable", ""), stats(moi)}},
+		{Ten: "vc-chuoi-tao-gia-han-list", Buoc: []golden.MucOffline{stao(thanTao),
+			ssua(moi, `{"endDate":"2026-12-25T00:00:00Z","usageLimit":1}`), buoc("SELLER", "GET", "/dashboard/vouchers?limit=2", "")}},
+		{Ten: "vc-chuoi-tao-xoa-doc-claim", Buoc: []golden.MucOffline{stao(thanTao), sxoa(moi), code("CHUOI-1"), claim("CHUOI-1")}},
+		{Ten: "vc-chuoi-xoa-hai-lan", Buoc: []golden.MucOffline{sxoa(shopMoi), sxoa(shopMoi)}},
+		{Ten: "vc-chuoi-xoa-roi-stats", Buoc: []golden.MucOffline{sxoa(shopMoi), stats(shopMoi)}},
+		{Ten: "vc-chuoi-claim-hai-lan", Buoc: []golden.MucOffline{claim("SHIP15"), claim("SHIP15")}},
+		{Ten: "vc-chuoi-claim-user2-stats", Buoc: []golden.MucOffline{user2(claim("SHOP20")), stats(shop20)}},
+		{Ten: "vc-chuoi-admin-tao-co-campaign-list", Buoc: []golden.MucOffline{atao(thanATaoCo), buoc("ADMIN", "GET", "/admin/vouchers?kind=SHIPPING", "")}},
+		{Ten: "vc-chuoi-admin-tao-sua-claim", Buoc: []golden.MucOffline{atao(thanATao),
+			buoc("ADMIN", "PATCH", "/admin/vouchers/"+moi, `{"usageLimit":1,"isActive":true}`), claim("CHUOI-A"), user2(claim("CHUOI-A"))}},
+		{Ten: "vc-chuoi-admin-tao-tat-claim", Buoc: []golden.MucOffline{atao(thanATao),
+			buoc("ADMIN", "PATCH", "/admin/vouchers/"+moi, `{"isActive":false}`), claim("CHUOI-A")}},
+		{Ten: "vc-chuoi-admin-tao-xoa-doc", Buoc: []golden.MucOffline{atao(thanATao),
+			buoc("ADMIN", "DELETE", "/admin/vouchers/"+moi, ""), code("CHUOI-A"), buoc("ADMIN", "GET", "/admin/vouchers", "")}},
+		{Ten: "vc-chuoi-sua-end-list-public", Buoc: []golden.MucOffline{ssua(shopMoi, `{"endDate":"2026-11-25T00:00:00Z"}`),
+			buoc("USER", "GET", "/vouchers?limit=50", "")}},
+		{Ten: "vc-chuoi-sua-null-van-doi-end", Buoc: []golden.MucOffline{ssua(shopMoi, `{"endDate":"2026-12-01T00:00:00Z","usageLimit":null}`),
+			code("SHOPMOI")}},
+		{Ten: "vc-chuoi-code-trung-roi-tao", Buoc: []golden.MucOffline{stao(thanTaoTrung), stao(thanTao)}},
+		{Ten: "vc-chuoi-tran-roi-tao", Buoc: []golden.MucOffline{atao(thanATaoTran), atao(thanATao)}},
+		{Ten: "vc-chuoi-axoa-khong-co-roi-tao", Buoc: []golden.MucOffline{
+			buoc("ADMIN", "DELETE", "/admin/vouchers/01900000-0000-7000-8000-0000000effff", ""), atao(thanATao)}},
+		{Ten: "vc-chuoi-asua-roi-audit", Buoc: []golden.MucOffline{buoc("ADMIN", "PATCH", "/admin/vouchers/"+plat10, `{"endDate":"2026-11-10T00:00:00Z"}`),
+			claim("PLAT10"), user2(claim("PLAT10")), buoc("ADMIN", "GET", "/admin/vouchers/"+plat10+"/audit", "")}},
+		{Ten: "vc-chuoi-list-trang-hai", Buoc: []golden.MucOffline{buoc("USER", "GET", "/vouchers?limit=2", ""),
+			buoc("USER", "GET", "/vouchers?limit=2&cursor=01900000-0000-7000-8000-0000000e000a", "")}},
 	}
 	for i := range chuoi {
 		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]

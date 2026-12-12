@@ -147,3 +147,15 @@ Port nguyên; mỗi mục là biến thể của `KichBan3e` (≥5 cặp, so v�
 | NB-094 | Thuộc tính và SKU không ràng buộc nhau ngoài tên khoá: giá trị trong `attributes` của SKU không phải đối chiếu `values` đã khai (`Màu: "Tím"`, số), tên thuộc tính trùng được (khi tạo và khi thêm), giá trị trùng trong một thuộc tính | `prod-off-tao-sku-gia-tri-la`, `prod-off-tao-thuoc-tinh-trung-ten`, `prod-off-tt-trung-ten`, `prod-off-tt-gia-tri-trung` |
 | NB-095 | `PATCH /products/:id` thân rỗng `{}` không đổi gì nhưng vẫn ghi outbox `product.updated` | `prod-off-sua-rong`, `prod-chuoi-sua-rong-doc` |
 
+### Voucher — SP3 lát 3f
+
+Port nguyên; mỗi mục là biến thể của `KichBan3f` (≥5 cặp, so với Nest thật qua `p-offline --module voucher`). Nguồn: phiếu module `docs/superpowers/specs/2026-12-12-sp3f-voucher.md`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-096 | Tạo voucher (người bán và admin) ghi campaign rồi coupon, không transaction: coupon lỗi (mã trùng, giá trị tràn `numeric`) ⇒ 500 nhưng campaign mồ côi ở lại | `vc-off-stao-code-trung`, `vc-off-atao-code-trung`, `vc-off-stao-gia-tri-qua-tran`, `vc-chuoi-code-trung-roi-tao`, `vc-chuoi-tran-roi-tao` |
+| NB-097 | `PATCH` voucher với `usageLimit: null` hay `isActive: null` qua được DTO, đổi `end_date` của campaign rồi mới 500 ở `coupon.update` | `vc-chuoi-sua-null-van-doi-end` |
+| NB-098 | `DELETE /admin/vouchers/:id` với id không có ⇒ 500 (P2025) thay vì 404 | `vc-off-axoa-ffff`, `vc-chuoi-axoa-khong-co-roi-tao` |
+| NB-099 | `GET /dashboard/vouchers/:id/stats` không kiểm voucher đã xoá: chủ vẫn xem được thống kê voucher đã xoá | `vc-chuoi-xoa-roi-stats` |
+| NB-100 | Admin sửa `endDate` không kiểm "chỉ gia hạn" như người bán: rút ngắn được campaign, kể cả về quá khứ, ảnh hưởng mọi coupon chung campaign | `vc-off-asua-6`, `vc-chuoi-asua-roi-audit` |
+

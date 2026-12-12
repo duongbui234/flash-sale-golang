@@ -417,3 +417,60 @@ func TestReplaydiff_3e(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+var bangVoucher = []replaydiff.Bang{
+	{Ten: "marketing.campaigns", SapTheo: []string{"id"}},
+	{Ten: "marketing.coupons", SapTheo: []string{"id"}},
+	{Ten: "marketing.voucher_wallets", SapTheo: []string{"id"}},
+	{Ten: "marketing.payment_discounts", SapTheo: []string{"id"}},
+}
+
+// TestReplaydiff_3f: 15 route voucher của lát 3f — Nest thật (p-offline
+// --module voucher) và router Go trên cùng seed voucher-ks3f.sql (+
+// voucher-ks3f.redis.json). Node chạy cùng TZ với process test (UTC trong
+// container) ⇒ Loc nil (time.Local).
+func TestReplaydiff_3f(t *testing.T) {
+	if os.Getenv("RUN_REPLAYDIFF") != "1" {
+		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
+	}
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	dbN, poolN := moDatabaseReplay(t)
+	dbG, poolG := moDatabaseReplay(t)
+	testdb.NapSeed(t, dbN, "voucher-ks3f.sql")
+	testdb.NapSeed(t, dbG, "voucher-ks3f.sql")
+	n := replaydiff.MoAppNest(t, "../..", "voucher", dbN.URL)
+	var ms atomic.Int64
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
+	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
+	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(buildRouter(d))
+	t.Cleanup(srv.Close)
+	g := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: "voucher-ks3f.sql", DatNow: ms.Store}
+	ds, err := replaydiff.KichBan3f(filepath.Join(golden.OfflineDir(), "voucher.muc.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toiThieu := 100
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_ROUTE"); s != "" { // chạy thử nhanh khi dò lệch
+		fmt.Sscan(s, &toiThieu)
+	}
+	moiBienThe := 5
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_BIEN_THE"); s != "" {
+		fmt.Sscan(s, &moiBienThe)
+	}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangVoucher}
+	b, err := replaydiff.Chay(ctx, n, g, st, ds, toiThieu, moiBienThe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bang strings.Builder
+	b.In(&bang)
+	t.Logf("\n%s", bang.String())
+	if err := b.Dat(100, 5); err != nil {
+		t.Fatal(err)
+	}
+}
