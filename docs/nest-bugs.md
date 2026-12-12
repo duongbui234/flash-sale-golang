@@ -133,3 +133,17 @@ Port nguyên; mỗi mục là biến thể của `KichBan3d2` (≥5 cặp, so v�
 | NB-087 | Đuôi tên file quá dài: dòng `file_objects` PENDING được tạo rồi ký URL lỗi ⇒ 500, dòng ở lại | `upl-off-ps-moi-duoi-dai`, `upl-off-rvi-duoi-dai`, `upl-off-rvv-duoi-dai`, `upl-off-lu-duoi-dai` |
 | NB-088 | Confirm: HEAD object lỗi vì bất kỳ lý do nào (kể cả MinIO 500) ⇒ file bị đánh dấu FAILED vĩnh viễn và trả 400 "chưa upload" | `upl-off-xn-loi-s3`, `upl-chuoi-chua-len-hai-lan` |
 
+### Ghi sản phẩm — SP3 lát 3e
+
+Port nguyên; mỗi mục là biến thể của `KichBan3e` (≥5 cặp, so với Nest thật qua `p-offline --module product`). Nguồn: phiếu module `docs/superpowers/specs/2026-12-12-sp3e-product-ghi.md`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-089 | `RequireRecentAuthGuard` so `Date.now() - lastAuthAt` bằng phép trừ của JS: `lastAuthAt` là chuỗi không phải số hay mảng ⇒ `NaN` ⇒ phép so sai ⇒ cho qua; phiên là literal `null` ⇒ TypeError ⇒ 500 | `prod-off-*-phien-chuoi-rac`, `prod-off-*-phien-mang`, `prod-off-*-phien-null`; `authn.KiemGanDay` |
+| NB-090 | Ghi sản phẩm không bắt lỗi Prisma/PG ⇒ 500 `Internal server error` thay vì 400/404/409: id trong path không phải uuid (cả 6 route có `:id`, `skuId`), giá vượt `numeric(19,4)`, `stock`/`position`/`status` vượt int4, mã SKU trùng (trong cùng request hay đã có), `categoryId` không tồn tại (khoá ngoại), `shopId` của ADMIN không phải uuid, ký tự NUL trong chuỗi, surrogate lẻ trong `attributes` của SKU (jsonb) hay trong tên (slug), `null` cho `name`/`price`/`originalPrice`/`status` khi sửa, thân là mảng rỗng `[]` khi sửa | `prod-off-tao-gia-tran`, `prod-off-tao-ton-lon`, `prod-off-tao-hai-sku-trung`, `prod-off-ts-trung-ma`, `prod-off-tao-danh-muc-khong-co`, `prod-off-sua-sp-rac`, `prod-off-tao-nul-ten`, `prod-off-ts-surrogate-attr`, `prod-off-sua-ten-null`, `prod-off-sua-than-mang`, `prod-off-ssku-than-mang`… |
+| NB-091 | ADMIN tạo sản phẩm cho shop bất kỳ theo `shopId`, kể cả shop bị khoá (`status = 2`) — chỉ SELLER bị chặn khi shop không hoạt động | `prod-off-tao-admin-shop-khoa` |
+| NB-092 | `PATCH /products/:id/restore` không kiểm sản phẩm đang bị xoá: khôi phục sản phẩm chưa xoá hay `deleted = 2` vẫn 200; luôn đặt MỌI SKU về `status = 1` (bật lại cả SKU người bán đã tắt); không ghi outbox nên bên đọc không biết sản phẩm quay lại | `prod-off-kp-sp-chua-xoa`, `prod-off-kp-sp-xoa2`, `prod-chuoi-kp-hai-lan`, `prod-chuoi-xoa-doc-kp-doc` |
+| NB-093 | `PATCH /products/:id/skus/:skuId` sửa được SKU của sản phẩm đã xoá mềm (kể cả bật lại `status = 1`) | `prod-off-ssku-sp-xoa`, `prod-chuoi-xoa-roi-ssku` |
+| NB-094 | Thuộc tính và SKU không ràng buộc nhau ngoài tên khoá: giá trị trong `attributes` của SKU không phải đối chiếu `values` đã khai (`Màu: "Tím"`, số), tên thuộc tính trùng được (khi tạo và khi thêm), giá trị trùng trong một thuộc tính | `prod-off-tao-sku-gia-tri-la`, `prod-off-tao-thuoc-tinh-trung-ten`, `prod-off-tt-trung-ten`, `prod-off-tt-gia-tri-trung` |
+| NB-095 | `PATCH /products/:id` thân rỗng `{}` không đổi gì nhưng vẫn ghi outbox `product.updated` | `prod-off-sua-rong`, `prod-chuoi-sua-rong-doc` |
+

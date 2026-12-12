@@ -162,6 +162,48 @@ func MaxThan(n float64, msg string) CheckThan {
 	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuSo && v.So() <= n, nil }, msg}
 }
 
+// IsNumberThan: @IsNumber() — typeof v === 'number', không NaN, không ±Inf
+// (allowNaN/allowInfinity mặc định false; 1e400 của JSON.parse là Infinity).
+func IsNumberThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		if v.Kieu() != jsbody.KieuSo {
+			return false, nil
+		}
+		x := v.So()
+		return !math.IsInf(x, 0) && !math.IsNaN(x), nil
+	}, msg}
+}
+
+// IsObjectThan: @IsObject() — v != null, typeof 'object' và không phải mảng.
+func IsObjectThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuObject, nil }, msg}
+}
+
+// EachIsNotEmptyThan: @IsNotEmpty({ each: true }) — mảng ⇒ mọi phần tử khác
+// "", null; không phải mảng ⇒ kiểm chính giá trị (như EachIsStringThan).
+func EachIsNotEmptyThan(msg string) CheckThan {
+	khongRong := IsNotEmptyThan(msg).kiem
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		if v.Kieu() != jsbody.KieuMang {
+			return khongRong(v)
+		}
+		for _, p := range v.Mang() {
+			if ok, _ := khongRong(p); !ok {
+				return false, nil
+			}
+		}
+		return true, nil
+	}, msg}
+}
+
+// IsUUIDAllThan: @IsUUID('all') — chuỗi khớp reUUIDAll (như IsUUIDAll của
+// query).
+func IsUUIDAllThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		return v.Kieu() == jsbody.KieuChuoi && reUUIDAll.MatchString(v.ChuoiWTF8()), nil
+	}, msg}
+}
+
 // FieldThan là một property của DTO thân.
 type FieldThan struct {
 	Name string
@@ -177,18 +219,33 @@ type FieldThan struct {
 	// đổi là giá trị Than trả ra. Chỉ áp khi key có mặt (class-transformer
 	// không gọi Transform cho key vắng). nil ⇒ giữ nguyên.
 	BienDoi func(jsbody.Value) jsbody.Value
+	// Nested là @ValidateNested({ each: true }) + @Type(() => Lop): sau các
+	// check, mảng ⇒ mỗi phần tử (đệ quy với mảng lồng) là một Lop; object ⇒
+	// chính nó là một Lop; vô hướng khác undefined ⇒ lỗi `each value in
+	// nested property <Name> must be either object or array`
+	// (class-validator ValidationExecutor.nestedValidations). nil ⇒ không lồng.
+	Nested *SchemaThan
 }
 
 // SchemaThan là một DTO thân: field theo thứ tự class-validator chạy (thứ tự
 // khai báo của lớp).
 type SchemaThan struct{ Fields []FieldThan }
 
-// Than là các field của thân ĐÃ qua kiểm, giá trị nguyên như JSON.parse cho
-// (transform: true không ép kiểu field không có @Type).
-type Than struct{ m map[string]jsbody.Value }
+// Than là các field của thân ĐÃ qua kiểm, giá trị như instance mà
+// plainToInstance dựng (transform: true không ép kiểu field không có @Type):
+// key keyBoQua bị bỏ ở MỌI tầng object, field Nested là instance của lớp lồng.
+type Than struct {
+	m      map[string]jsbody.Value
+	laMang bool
+}
 
 // Lay trả giá trị field; field vắng (hay Than{}) ⇒ jsbody.Undefined.
 func (t Than) Lay(name string) jsbody.Value { return t.m[name] }
+
+// LaMang: thân gốc là mảng (chỉ `[]` qua được whitelist). ValidationPipe khi
+// đó trả MẢNG instance (plainToInstance của mảng) cho controller — service
+// đưa mảng ấy vào Prisma `data` ⇒ PrismaClientValidationError (500, lát 3e).
+func (t Than) LaMang() bool { return t.laMang }
 
 // loiThan là lỗi 400 của ValidationPipe trên thân: msg là message[0] mà
 // HttpExceptionFilter đưa vào envelope, có thể là WTF-8 (key có surrogate lẻ
@@ -201,20 +258,19 @@ func (e loiThan) Is(target error) bool { return target == httpx.ErrBadRequest }
 func (e loiThan) UserMessage() string  { return e.msg }
 
 // Validate chạy như ValidationPipe toàn cục của Nest trên thân v (spec §12.1
-// M5 bước 1–7):
+// M5 bước 1–7; lồng: lát 3e):
 //  1. Undefined hay null ⇒ {} (toEmptyIfNil); vô hướng khác cũng không có key
 //     nào và mọi field là undefined (entity = {constructor: metatype});
 //  2. DoSau(v) ≥ DoSauToiDa ⇒ ErrThanQuaSau, trước mọi lỗi khác (ID-034);
-//  3. key: object ⇒ v.Keys() (thứ tự Object.keys), mảng ⇒ "0"…"n−1" và mọi
-//     field là undefined;
-//  4. bỏ im lặng 13 key keyBoQua (stripProtoKeys xoá __proto__, prototype,
-//     constructor truthy; class-transformer bỏ key mà instance có dạng hàm);
-//  5. ghi nhận lỗi whitelist `property <key> should not exist` của key lạ ĐẦU
-//     TIÊN, chưa trả;
-//  6. chạy mọi field theo thứ tự, mọi check của field (không
-//     stopAtFirstError), ghi nhận lỗi field đầu tiên; check NÉM (IsEmailThan ⇒
-//     ErrEmailURI) ⇒ trả ngay lỗi đó, đè mọi lỗi đã ghi nhận;
-//  7. có lỗi whitelist ⇒ lỗi đó; không thì lỗi field đầu; không lỗi ⇒ Than.
+//  3. dựng cây ValidationError như class-validator execute: trước hết một nút
+//     whitelist `property <key> should not exist` cho MỖI key lạ (object ⇒
+//     v.Keys(), mảng ⇒ "0"…"n−1"; bỏ im lặng 13 key keyBoQua), rồi một nút
+//     cho mỗi field theo thứ tự: constraint là mọi check trượt (không
+//     stopAtFirstError), con là lỗi lồng (Nested); check NÉM (IsEmailThan ⇒
+//     ErrEmailURI) ⇒ trả ngay lỗi đó;
+//  4. bỏ nút rỗng, làm phẳng như ValidationPipe.flattenValidationErrors (nút
+//     có con chỉ đóng góp thông điệp của con, tiền tố là đường dẫn cha) và lấy
+//     thông điệp đầu.
 //
 // Lỗi 400 thoả errors.Is(err, httpx.ErrBadRequest) và httpx.UserMessager
 // (UserMessage() = msg[0]); ErrEmailURI, ErrThanQuaSau không phải sentinel nào
@@ -222,66 +278,248 @@ func (e loiThan) UserMessage() string  { return e.msg }
 //
 // Field không có CheckThan nào hay có CheckThan rỗng là schema sai ⇒ panic.
 func (s SchemaThan) Validate(v jsbody.Value) (Than, error) {
+	s.kiemSchema()
+	if DoSau(v) >= DoSauToiDa {
+		return Than{}, ErrThanQuaSau
+	}
+	m := make(map[string]jsbody.Value, len(s.Fields))
+	loi, err := s.chay(v, m, false)
+	if err != nil {
+		return Than{}, err
+	}
+	if msg, co := thongDiepDau(loi); co {
+		return Than{}, loiThan{msg}
+	}
+	return Than{m: m, laMang: v.Kieu() == jsbody.KieuMang}, nil
+}
+
+func (s SchemaThan) kiemSchema() {
 	for _, f := range s.Fields {
 		if len(f.Checks) == 0 || slices.ContainsFunc(f.Checks, func(c CheckThan) bool { return c.kiem == nil }) {
 			panic(fmt.Sprintf("jsquery: schema thân sai: field %q không có CheckThan hoặc có CheckThan rỗng", f.Name))
 		}
+		if f.Nested != nil {
+			f.Nested.kiemSchema()
+		}
 	}
-	if DoSau(v) >= DoSauToiDa {
-		return Than{}, ErrThanQuaSau
-	}
+}
+
+// nutLoi là một ValidationError của class-validator: prop là property (chỉ số
+// mảng dạng chuỗi), msgs là constraints theo thứ tự, con là children.
+type nutLoi struct {
+	prop string
+	msgs []string
+	con  []*nutLoi
+}
+
+// chay là ValidationExecutor.execute trên một object (hay thân gốc) theo
+// schema s: trả các nút lỗi theo thứ tự và ghi giá trị instance vào m (nếu m
+// khác nil). daInstance: v đã là instance (phần tử lồng đã qua
+// SchemaThan.instance) ⇒ không biến đổi lại.
+func (s SchemaThan) chay(v jsbody.Value, m map[string]jsbody.Value, daInstance bool) ([]*nutLoi, error) {
 	laField := func(k string) bool {
 		return slices.ContainsFunc(s.Fields, func(f FieldThan) bool { return f.Name == k })
 	}
-	loiWhitelist, coLoiWhitelist := "", false
+	var loi []*nutLoi
 	switch v.Kieu() {
 	case jsbody.KieuObject:
 		for _, k := range v.Keys() {
 			if !keyBoQua[k] && !laField(k) {
-				loiWhitelist, coLoiWhitelist = "property "+k+" should not exist", true
-				break
+				loi = append(loi, &nutLoi{prop: k, msgs: []string{"property " + k + " should not exist"}})
 			}
 		}
 	case jsbody.KieuMang:
 		for i := range len(v.Mang()) {
 			if k := strconv.Itoa(i); !keyBoQua[k] && !laField(k) {
-				loiWhitelist, coLoiWhitelist = "property "+k+" should not exist", true
-				break
+				loi = append(loi, &nutLoi{prop: k, msgs: []string{"property " + k + " should not exist"}})
 			}
 		}
 	}
-	m := make(map[string]jsbody.Value, len(s.Fields))
-	loiField, coLoiField := "", false
 	for _, f := range s.Fields {
 		var gt jsbody.Value // undefined: field vắng, thân là mảng hay vô hướng
 		if v.Kieu() == jsbody.KieuObject {
 			var co bool
-			if gt, co = v.Lay(f.Name); co && f.BienDoi != nil {
-				gt = f.BienDoi(gt)
+			if gt, co = v.Lay(f.Name); co && !daInstance {
+				if f.BienDoi != nil {
+					gt = f.BienDoi(gt)
+				}
+				gt = f.instance(gt)
 			}
 		}
-		boQua := f.Optional && (gt.Kieu() == jsbody.KieuUndefined || gt.Kieu() == jsbody.KieuNull)
+		if m != nil {
+			m[f.Name] = gt
+		}
+		if f.Optional && (gt.Kieu() == jsbody.KieuUndefined || gt.Kieu() == jsbody.KieuNull) {
+			continue
+		}
+		nut := &nutLoi{prop: f.Name}
 		for _, c := range f.Checks {
-			if boQua {
-				break
-			}
 			dat, err := c.kiem(gt)
 			if err != nil {
-				return Than{}, err
+				return nil, err
 			}
-			if !dat && !coLoiField {
-				loiField, coLoiField = c.msg, true
+			if !dat {
+				nut.msgs = append(nut.msgs, c.msg)
 			}
 		}
-		m[f.Name] = gt
+		if f.Nested != nil {
+			if err := f.longNhau(gt, nut); err != nil {
+				return nil, err
+			}
+		}
+		loi = append(loi, nut)
 	}
-	if coLoiWhitelist {
-		return Than{}, loiThan{loiWhitelist}
+	return loi, nil
+}
+
+// longNhau là nestedValidations: undefined ⇒ không gì; mảng ⇒ một nút con mỗi
+// chỉ số (đệ quy, cùng metadata); object ⇒ con là execute(Nested); khác ⇒
+// thêm constraint nestedValidation vào chính nút.
+func (f FieldThan) longNhau(gt jsbody.Value, nut *nutLoi) error {
+	switch gt.Kieu() {
+	case jsbody.KieuUndefined:
+		return nil
+	case jsbody.KieuMang:
+		for i, p := range gt.Mang() {
+			con := &nutLoi{prop: strconv.Itoa(i)}
+			if err := f.longNhau(p, con); err != nil {
+				return err
+			}
+			nut.con = append(nut.con, con)
+		}
+		return nil
+	case jsbody.KieuObject:
+		con, err := f.Nested.chay(gt, nil, true)
+		if err != nil {
+			return err
+		}
+		nut.con = append(nut.con, con...)
+		return nil
 	}
-	if coLoiField {
-		return Than{}, loiThan{loiField}
+	nut.msgs = append(nut.msgs, "each value in nested property "+f.Name+" must be either object or array")
+	return nil
+}
+
+// instance là giá trị field sau plainToInstance: Nested ⇒ object thành
+// instance của lớp lồng (mảng đệ quy), còn lại ⇒ lamSach.
+func (f FieldThan) instance(gt jsbody.Value) jsbody.Value {
+	if f.Nested == nil {
+		return lamSach(gt)
 	}
-	return Than{m: m}, nil
+	return f.Nested.instance(gt)
+}
+
+// instance dựng instance của lớp s từ gt: object ⇒ các field khai báo theo
+// thứ tự khai báo (class field của TS định nghĩa sẵn mọi property, nên
+// JSON.stringify ra đúng thứ tự đó; field vắng là undefined) rồi key lạ theo
+// thứ tự gốc; mảng ⇒ từng phần tử; vô hướng ⇒ giữ nguyên.
+func (s SchemaThan) instance(gt jsbody.Value) jsbody.Value {
+	switch gt.Kieu() {
+	case jsbody.KieuMang:
+		ps := gt.Mang()
+		for i, p := range ps {
+			ps[i] = s.instance(p)
+		}
+		return jsbody.TaoMang(ps)
+	case jsbody.KieuObject:
+		var keys []string
+		var vals []jsbody.Value
+		for _, f := range s.Fields {
+			con, co := gt.Lay(f.Name)
+			if co {
+				if f.BienDoi != nil {
+					con = f.BienDoi(con)
+				}
+				con = f.instance(con)
+			}
+			keys, vals = append(keys, f.Name), append(vals, con)
+		}
+		for k, con := range gt.CacCap() {
+			if keyBoQua[k] || slices.ContainsFunc(s.Fields, func(f FieldThan) bool { return f.Name == k }) {
+				continue
+			}
+			keys, vals = append(keys, k), append(vals, lamSach(con))
+		}
+		return jsbody.TaoObject(keys, vals)
+	}
+	return gt
+}
+
+// lamSach bỏ key keyBoQua ở mọi tầng object (stripProtoKeys xoá __proto__,
+// prototype, constructor truthy; class-transformer bỏ key trùng tên hàm của
+// Object.prototype khi dựng object mới).
+func lamSach(gt jsbody.Value) jsbody.Value {
+	switch gt.Kieu() {
+	case jsbody.KieuMang:
+		ps := gt.Mang()
+		for i, p := range ps {
+			ps[i] = lamSach(p)
+		}
+		return jsbody.TaoMang(ps)
+	case jsbody.KieuObject:
+		var keys []string
+		var vals []jsbody.Value
+		for k, con := range gt.CacCap() {
+			if !keyBoQua[k] {
+				keys, vals = append(keys, k), append(vals, lamSach(con))
+			}
+		}
+		return jsbody.TaoObject(keys, vals)
+	}
+	return gt
+}
+
+// thongDiepDau làm phẳng cây như ValidationPipe.flattenValidationErrors của
+// Nest (sau stripEmptyErrors của class-validator) và trả thông điệp đầu.
+func thongDiepDau(loi []*nutLoi) (string, bool) {
+	for _, n := range loi {
+		n.boRong()
+	}
+	for _, n := range loi {
+		if len(n.con) == 0 {
+			if len(n.msgs) > 0 {
+				return n.msgs[0], true
+			}
+			continue
+		}
+		if msg, co := phangCon(n, ""); co {
+			return msg, true
+		}
+	}
+	return "", false
+}
+
+// boRong là stripEmptyErrors: bỏ con không có constraint lẫn con (đệ quy).
+func (n *nutLoi) boRong() {
+	con := n.con[:0]
+	for _, c := range n.con {
+		c.boRong()
+		if len(c.msgs) > 0 || len(c.con) > 0 {
+			con = append(con, c)
+		}
+	}
+	n.con = con
+}
+
+// phangCon là mapChildrenToValidationErrors với n có con: với mỗi con, con
+// của nó (đệ quy) trước, rồi constraint của chính nó với tiền tố đường dẫn
+// của n. Trả thông điệp đầu.
+func phangCon(n *nutLoi, cha string) (string, bool) {
+	duong := n.prop
+	if cha != "" {
+		duong = cha + "." + n.prop
+	}
+	for _, c := range n.con {
+		if len(c.con) > 0 {
+			if msg, co := phangCon(c, duong); co {
+				return msg, true
+			}
+		}
+		if len(c.msgs) > 0 {
+			return duong + "." + c.msgs[0], true
+		}
+	}
+	return "", false
 }
 
 // keyStripProto là ba key mà stripProtoKeys của ValidationPipe xoá khỏi MỌI

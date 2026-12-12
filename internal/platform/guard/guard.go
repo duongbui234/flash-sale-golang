@@ -79,6 +79,7 @@ type Set struct {
 	Limiter  *ratelimit.Limiter
 	TB       *ratelimit.TokenBucket
 	Quyen    authz.Checker // 2c: PoliciesGuard (bước Perm)
+	Chu      authz.KiemChu // 3e: OwnershipGuard (bước Ownership)
 }
 
 // Public cho route @Public() của Nest: DecodePathParams rồi chỉ RateLimit.

@@ -32,6 +32,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/uuidv7"
 )
 
 // routerDeps gom mọi thứ buildRouter/buildMux cần: các handle hạ tầng ĐÃ
@@ -72,6 +73,9 @@ type routerDeps struct {
 	// gọi MinIO (replaydiff trỏ vào S3 giả). nil ⇒ mặc định của storage.New.
 	SinhUUID func() string
 	S3HTTP   *http.Client
+	// SinhV7 là uuidv7() của product.service (id sản phẩm mới, lát 3e);
+	// replaydiff đặt rng tất định. nil ⇒ uuidv7.Moi(Now, nil) trong product.New.
+	SinhV7 *uuidv7.Sinh
 
 	// DummyBcrypt: hash bcrypt hợp lệ cost 12 mà login so mật khẩu khi email
 	// không có user (spec SP2 §12.1 M7, M11; NB-040) và so thêm khi hash của
@@ -217,6 +221,7 @@ func buildMux(d routerDeps) *chi.Mux {
 		ck = q
 	}
 	g := guards(d, ck)
+	g.Chu = q // OwnershipGuard (lát 3e): strategy đọc chéo catalog ở iam/rbac
 	r.Route("/api/v1", func(r chi.Router) {
 		// Mọi module mount bằng ĐƯỜNG DẪN ĐẦY ĐỦ (ADR-004 §3 ý 4), kể cả
 		// health từ khi P5 (RoutePath ở trên) xong.

@@ -1,0 +1,21 @@
+{
+  "_ghiChu": "Phiên Redis của lát 3e, đặt SAU session:off-<role> mặc định (ghi đè). lastAuthAt/createdAt theo ms; đồng hồ ảo mặc định 1794625445678. off-cu: quá 15 phút; off-hong: JSON hỏng; off-chuoi: lastAuthAt là chuỗi; off-tao: chỉ createdAt. off-null: literal null (TypeError ⇒ 500).",
+  "session:off-admin": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-seller": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-user": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049941\",\"role\":\"USER\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-seller2": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049944\",\"role\":\"SELLER\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-seller3": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049945\",\"role\":\"SELLER\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-seller4": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049946\",\"role\":\"SELLER\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-cu": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"createdAt\":1794620000000,\"lastAuthAt\":1794624545677}",
+  "session:off-bien": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"createdAt\":1794620000000,\"lastAuthAt\":1794624545678}",
+  "session:off-tao": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"createdAt\":1794625000000}",
+  "session:off-tao-cu": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"createdAt\":1794600000000,\"lastAuthAt\":null}",
+  "session:off-khong": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\"}",
+  "session:off-hong": "{khong-phai-json",
+  "session:off-chuoi": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"lastAuthAt\":\"1794625400000\"}",
+  "session:off-chuoi-rac": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"lastAuthAt\":\"abc\"}",
+  "session:off-khong-so": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"lastAuthAt\":0,\"createdAt\":1794625000000}",
+  "session:off-mang": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"lastAuthAt\":[1794625400000]}",
+  "session:off-dung": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"lastAuthAt\":true}",
+  "session:off-null": "null"
+}

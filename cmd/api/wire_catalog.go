@@ -32,5 +32,5 @@ func mountCatalog(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo, kho *st
 	// catalog/productview chưa có route: chỉ dựng Reader MỘT lần, truyền cho
 	// module cần đọc catalog.product_view (S23; lát 1c và search dùng lại).
 	views := productview.NewReader(d.Pool)
-	product.New(product.Deps{DB: d.Pool, Guards: g, Views: views}).Mount(r)
+	product.New(product.Deps{DB: d.Pool, Guards: g, Views: views, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger, SinhV7: d.SinhV7}).Mount(r)
 }

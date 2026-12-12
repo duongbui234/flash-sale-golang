@@ -134,3 +134,24 @@ func MsgThieuQuyen(role string, p Permission) string {
 // có user (policies.guard.ts:24). Không route nào đạt được: guard.Perm luôn
 // đứng sau JWT.
 const MsgChuaXacThuc = "User not authenticated"
+
+// LoaiTaiNguyen là đối số của @CheckOwnership(...) (check-ownership.decorator.ts):
+// OwnershipGuard chọn strategy theo nó (ownership.guard.ts:62-80).
+type LoaiTaiNguyen string
+
+// TaiNguyenSanPham: @CheckOwnership('product') ⇒ ProductOwnershipStrategy.
+const TaiNguyenSanPham LoaiTaiNguyen = "product"
+
+// KiemChu là strategy của OwnershipGuard: userID có sở hữu tài nguyên id
+// không (checkOwnership(user.id, resourceId)). id là param THÔ đã decode.
+// iam/rbac hiện thực (đọc chéo catalog, db/ownership.yaml).
+type KiemChu interface {
+	LaChu(ctx context.Context, loai LoaiTaiNguyen, userID, id string) (bool, error)
+}
+
+// Thông điệp 403 của OwnershipGuard (ownership.guard.ts).
+const (
+	MsgChuaDangNhapChu = "Tài khoản chưa đăng nhập"
+	MsgThieuIDChu      = "Thiếu ID tài nguyên để kiểm tra ownership"
+	MsgKhongPhaiChu    = "Bạn không có quyền sở hữu tài nguyên này"
+)

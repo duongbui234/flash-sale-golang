@@ -25,6 +25,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/uuidv7"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
@@ -328,6 +329,90 @@ func TestReplaydiff_3d2(t *testing.T) {
 	if k := s3.SaiKy.Load(); k != 0 {
 		t.Fatalf("%d request tới MinIO giả sai chữ ký: %v", k, s3.Loi())
 	}
+	if err := b.Dat(100, 5); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var bangSPGhi = []replaydiff.Bang{
+	{Ten: "catalog.products", SapTheo: []string{"id"}},
+	{Ten: "catalog.product_attributes", SapTheo: []string{"id"}},
+	{Ten: "catalog.attribute_values", SapTheo: []string{"id"}},
+	{Ten: "catalog.product_skus", SapTheo: []string{"id"}},
+	{Ten: "catalog.inventories", SapTheo: []string{"id"}},
+	{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+}
+
+// benDatLai gọi datLai trước mỗi Xoa (bộ đếm rng tất định của uuidv7).
+type benDatLai struct {
+	replaydiff.Ben
+	datLai func()
+}
+
+func (b benDatLai) Xoa(ctx context.Context) error {
+	b.datLai()
+	return b.Ben.Xoa(ctx)
+}
+
+// TestReplaydiff_3e: 7 route ghi sản phẩm của lát 3e — Nest thật (p-offline
+// --module product: ProductService, ProductOwnershipStrategy,
+// RequireRecentAuthGuard, outbox) và router Go trên cùng seed
+// product-ks3e.sql (+ product-ks3e.redis.json). uuidv7 của id sản phẩm: byte
+// ngẫu nhiên 0 trừ byte 11..15 là bộ đếm (về 0 mỗi Xoa) như p-offline; trạng
+// thái (msecs, seq) giữ cả lượt như module của Nest.
+func TestReplaydiff_3e(t *testing.T) {
+	if os.Getenv("RUN_REPLAYDIFF") != "1" {
+		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
+	}
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	dbN, poolN := moDatabaseReplay(t)
+	dbG, poolG := moDatabaseReplay(t)
+	testdb.NapSeed(t, dbN, "product-ks3e.sql")
+	testdb.NapSeed(t, dbG, "product-ks3e.sql")
+	n := replaydiff.MoAppNest(t, "../..", "product", dbN.URL)
+	var ms atomic.Int64
+	var demRng atomic.Uint64
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
+	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
+	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	d.SinhV7 = uuidv7.Moi(d.Now, func(b *[16]byte) {
+		*b = [16]byte{}
+		v := demRng.Add(1)
+		for i := 15; i >= 11; i-- {
+			b[i] = byte(v)
+			v >>= 8
+		}
+	})
+	srv := httptest.NewServer(buildRouter(d))
+	t.Cleanup(srv.Close)
+	g := benDatLai{
+		Ben:    &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: "product-ks3e.sql", DatNow: ms.Store},
+		datLai: func() { demRng.Store(0) },
+	}
+	ds, err := replaydiff.KichBan3e(filepath.Join(golden.OfflineDir(), "product.muc.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toiThieu := 100
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_ROUTE"); s != "" { // chạy thử nhanh khi dò lệch
+		fmt.Sscan(s, &toiThieu)
+	}
+	moiBienThe := 5
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_BIEN_THE"); s != "" {
+		fmt.Sscan(s, &moiBienThe)
+	}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangSPGhi}
+	b, err := replaydiff.Chay(ctx, n, g, st, ds, toiThieu, moiBienThe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bang strings.Builder
+	b.In(&bang)
+	t.Logf("\n%s", bang.String())
 	if err := b.Dat(100, 5); err != nil {
 		t.Fatal(err)
 	}

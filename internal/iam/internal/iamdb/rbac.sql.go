@@ -7,7 +7,43 @@ package iamdb
 
 import (
 	"context"
+
+	"github.com/google/uuid"
 )
+
+const chuCuaSanPham = `-- name: ChuCuaSanPham :many
+SELECT s.owner_id
+FROM catalog.products p
+JOIN catalog.shops s ON s.id = p.shop_id
+WHERE p.id = $1::text::uuid
+LIMIT 1
+`
+
+// cross-read: catalog.products (chủ: catalog/product)
+// cross-read: catalog.shops (chủ: catalog/shop)
+// ProductOwnershipStrategy.checkOwnership (product-ownership.strategy.ts:9-20;
+// lát 3e): product.findUnique { id } include shop.ownerId — KHÔNG lọc
+// deleted. shop_id NOT NULL + FK nên JOIN trong ra đúng một shop. id đi TEXT
+// rồi ép (rác ⇒ 22P02 ⇒ 500 như lỗi Prisma của Nest). 0 dòng ⇒ không phải chủ.
+func (q *Queries) ChuCuaSanPham(ctx context.Context, productID string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, chuCuaSanPham, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var owner_id uuid.UUID
+		if err := rows.Scan(&owner_id); err != nil {
+			return nil, err
+		}
+		items = append(items, owner_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const khoaQuyenCuaRole = `-- name: KhoaQuyenCuaRole :many
 

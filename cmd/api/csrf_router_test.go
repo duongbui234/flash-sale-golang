@@ -221,6 +221,9 @@ func (hookPhienGia) ProcessPipelineHook(goredis.ProcessPipelineHook) goredis.Pro
 	}
 }
 
+// phienGiaGanDay là giá trị session:<sid> của redisPhienGia.
+var phienGiaGanDay = fmt.Sprintf(`{"lastAuthAt":%d}`, msLuatCSRF)
+
 func traLoiPhienGia(cmd goredis.Cmder) error {
 	ten := cmd.Name()
 	var key string
@@ -232,7 +235,9 @@ func traLoiPhienGia(cmd goredis.Cmder) error {
 	case *goredis.StringCmd:
 		switch {
 		case ten == "get" && strings.HasPrefix(key, "session:"):
-			c.SetVal("1")
+			// Phiên có lastAuthAt = đồng hồ của luật (c): RequireRecentAuthGuard
+			// (lát 3e) cho qua; Verifier chỉ cần giá trị khác rỗng.
+			c.SetVal(phienGiaGanDay)
 		case ten == "get" && strings.HasPrefix(key, "blocklist:sid:"):
 			err = goredis.Nil
 		default:
@@ -267,8 +272,8 @@ func traLoiPhienGia(cmd goredis.Cmder) error {
 func TestRedisPhienGia_TraLoiSanKhongMang(t *testing.T) {
 	rdb := redisPhienGia(t)
 	ctx := context.Background()
-	if v, err := rdb.Get(ctx, "session:abc").Result(); err != nil || v != "1" {
-		t.Errorf("GET session:abc = (%q, %v), muốn (\"1\", nil)", v, err)
+	if v, err := rdb.Get(ctx, "session:abc").Result(); err != nil || v != phienGiaGanDay {
+		t.Errorf("GET session:abc = (%q, %v), muốn (%q, nil)", v, err, phienGiaGanDay)
 	}
 	if _, err := rdb.Get(ctx, "blocklist:sid:abc").Result(); err != goredis.Nil {
 		t.Errorf("GET blocklist:sid:abc: err = %v, muốn redis.Nil", err)

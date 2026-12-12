@@ -689,3 +689,11 @@ func themChuoi(dst, s []byte) []byte {
 	}
 	return append(dst, '"')
 }
+
+// AppendSo ghi f như JSON.stringify của V8 (Number::toString; NaN, ±Inf ⇒
+// null; -0 ⇒ 0).
+func AppendSo(dst []byte, f float64) []byte { return themSo(dst, f) }
+
+// AppendChuoi ghi chuỗi WTF-8 s như QuoteJSONString của JSON.stringify
+// (surrogate lẻ ⇒ \udxxx).
+func AppendChuoi(dst []byte, s string) []byte { return themChuoi(dst, []byte(s)) }

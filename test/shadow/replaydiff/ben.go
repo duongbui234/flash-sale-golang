@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -114,6 +116,32 @@ func DatPhien(ctx context.Context, rdb *goredis.Client) error {
 	return nil
 }
 
+// DatPhienThem đặt các phiên của <seed>.redis.json (nếu có; khoá "_…" bỏ qua),
+// sau DatPhien — như xoa() của p-offline.mjs.
+func DatPhienThem(ctx context.Context, rdb *goredis.Client, seed string) error {
+	f := strings.TrimSuffix(testdb.DuongDanSeed(seed), ".sql") + ".redis.json"
+	raw, err := os.ReadFile(f)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var m map[string]string
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fmt.Errorf("%s: %w", f, err)
+	}
+	for k, v := range m {
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
+		if err := rdb.Set(ctx, k, v, 86400*time.Second).Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (b *BenGo) Xoa(ctx context.Context) error {
 	if err := FlushDB15(ctx, b.Redis); err != nil {
 		return err
@@ -128,7 +156,10 @@ func (b *BenGo) Xoa(ctx context.Context) error {
 	if _, err := b.Pool.Exec(ctx, string(raw)); err != nil {
 		return fmt.Errorf("nạp seed %s: %w", b.Seed, err)
 	}
-	return DatPhien(ctx, b.Redis)
+	if err := DatPhien(ctx, b.Redis); err != nil {
+		return err
+	}
+	return DatPhienThem(ctx, b.Redis, b.Seed)
 }
 
 func (b *BenGo) DatDongHo(ms int64) error { b.DatNow(ms); return nil }

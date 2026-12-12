@@ -274,7 +274,7 @@ type moiTruongHD struct {
 // soLuatHD: số phép kiểm mỗi luật đã chạy (sàn chống xanh rỗng).
 type soLuatHD struct {
 	e, f, g, h, hQuyen int
-	i                  [3]int // số route theo số lượt JWT mong đợi 0, 1, 2
+	i                  [4]int // số route theo số lần đọc phiên mong đợi 0, 1, 2, 3 (3: JWT cục bộ + RecentAuth)
 }
 
 // quyenMuon: dãy lời gọi Checker mong đợi khi role gọi route m. Route public
@@ -396,6 +396,10 @@ func kiemHopDongRouteGuard(t *testing.T, mt moiTruongHD, rules []proxy.Rule, ban
 			if slices.Contains(c.m.Guards, "JwtAuthGuard") {
 				muonPhien = 2
 			}
+			// RequireRecentAuthGuard (lát 3e) đọc session:<sid> thêm một lần.
+			if slices.Contains(c.m.Guards, "RequireRecentAuthGuard") {
+				muonPhien++
+			}
 		}
 		so.i[muonPhien]++
 		if phien != muonPhien {
@@ -448,12 +452,12 @@ func TestHopDongRouteGuard_KhopNest(t *testing.T) {
 	for _, v := range bad {
 		t.Error(v)
 	}
-	if so.e < 1 || so.f < 1 || so.g < 1 || so.h < 1 || so.hQuyen < 1 || so.i[0] < 1 || so.i[1] < 1 || so.i[2] < 1 {
+	if so.e < 1 || so.f < 1 || so.g < 1 || so.h < 1 || so.hQuyen < 1 || so.i[0] < 1 || so.i[1] < 1 || so.i[2] < 1 || so.i[3] < 1 {
 		t.Errorf("số phép kiểm = %+v, muốn mỗi luật ≥ 1, (h) có route mang permissions và (i) có cả ba mức 0, 1, 2 "+
 			"lượt JWT (sàn chống xanh rỗng)", so)
 	}
-	t.Logf("%d mục JSON; (e) %d rule; (f) %d route; (g) %d route ghi; (h) %d route × ADMIN, USER (%d route có permissions); (i) 0/1/2 lượt JWT: %d/%d/%d route",
-		len(bang), so.e, so.f, so.g, so.h, so.hQuyen, so.i[0], so.i[1], so.i[2])
+	t.Logf("%d mục JSON; (e) %d rule; (f) %d route; (g) %d route ghi; (h) %d route × ADMIN, USER (%d route có permissions); (i) 0/1/2/3 lần đọc phiên: %d/%d/%d/%d route",
+		len(bang), so.e, so.f, so.g, so.h, so.hQuyen, so.i[0], so.i[1], so.i[2], so.i[3])
 }
 
 // Luật (e)–(j) phải bắt được mọi kiểu lệch — router TỔNG HỢP với guard THẬT
@@ -590,7 +594,7 @@ func TestHopDongRouteGuard_BatDuocLech(t *testing.T) {
 			}
 			bad, so := kiemHopDongRouteGuard(t, mt, rules, tc.bang, app)
 			assertViolations(t, bad, tc.want)
-			if muon := (soLuatHD{e: 2, f: 6, g: 4, h: 6, hQuyen: 1, i: [3]int{2, 2, 2}}); tc.want == nil && so != muon {
+			if muon := (soLuatHD{e: 2, f: 6, g: 4, h: 6, hQuyen: 1, i: [4]int{2, 2, 2, 0}}); tc.want == nil && so != muon {
 				t.Errorf("số phép kiểm = %+v, muốn %+v", so, muon)
 			}
 		})

@@ -7,9 +7,107 @@ package catalogdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
+
+const datTrangThaiSkuCuaSanPham = `-- name: DatTrangThaiSkuCuaSanPham :execrows
+UPDATE catalog.product_skus SET status = $1
+WHERE product_id = $2::text::uuid
+`
+
+type DatTrangThaiSkuCuaSanPhamParams struct {
+	Status    int32
+	ProductID string
+}
+
+// updateMany skus của softDelete (status 0) và restore (status 1).
+func (q *Queries) DatTrangThaiSkuCuaSanPham(ctx context.Context, arg DatTrangThaiSkuCuaSanPhamParams) (int64, error) {
+	result, err := q.db.Exec(ctx, datTrangThaiSkuCuaSanPham, arg.Status, arg.ProductID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const datXoaSanPham = `-- name: DatXoaSanPham :many
+UPDATE catalog.products SET deleted = $1, deleted_at = $2, updated_at = $3
+WHERE id = $4::text::uuid
+RETURNING id, shop_id, category_id, name, slug, description, status, deleted, avg_rating,
+       review_count, star_distribution, rating_updated_at, sold_count, created_at, updated_at, deleted_at
+`
+
+type DatXoaSanPhamParams struct {
+	Deleted   int32
+	DeletedAt *time.Time
+	Luc       time.Time
+	ID        string
+}
+
+type DatXoaSanPhamRow struct {
+	ID               uuid.UUID
+	ShopID           uuid.UUID
+	CategoryID       *uuid.UUID
+	Name             string
+	Slug             string
+	Description      *string
+	Status           int32
+	Deleted          int32
+	AvgRating        decimal.NullDecimal
+	ReviewCount      int32
+	StarDistribution []byte
+	RatingUpdatedAt  *time.Time
+	SoldCount        int32
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	DeletedAt        *time.Time
+}
+
+// softDelete: deleted 1, deleted_at = updated_at = đồng hồ app; restore:
+// deleted 0, deleted_at NULL.
+func (q *Queries) DatXoaSanPham(ctx context.Context, arg DatXoaSanPhamParams) ([]DatXoaSanPhamRow, error) {
+	rows, err := q.db.Query(ctx, datXoaSanPham,
+		arg.Deleted,
+		arg.DeletedAt,
+		arg.Luc,
+		arg.ID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DatXoaSanPhamRow
+	for rows.Next() {
+		var i DatXoaSanPhamRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ShopID,
+			&i.CategoryID,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.Status,
+			&i.Deleted,
+			&i.AvgRating,
+			&i.ReviewCount,
+			&i.StarDistribution,
+			&i.RatingUpdatedAt,
+			&i.SoldCount,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const getLiveProductID = `-- name: GetLiveProductID :one
 
@@ -22,6 +120,7 @@ LIMIT 1
 // Module catalog/product (chủ bảng catalog.products, product_attributes,
 // attribute_values, product_skus — db/ownership.yaml).
 // cross-read: catalog.inventories (chủ: catalog/stock)
+// cross-read: catalog.shops (chủ: catalog/shop)
 //
 // Năm query của route GET /api/v1/products/{idOrSlug} (spec SP1 §11.B): port
 // findAttributesAndSkus (product.repository.ts:188-200). Prisma 7.8 không bật
@@ -42,6 +141,140 @@ func (q *Queries) GetLiveProductID(ctx context.Context, id uuid.UUID) (uuid.UUID
 	var id_2 uuid.UUID
 	err := row.Scan(&id_2)
 	return id_2, err
+}
+
+const laySanPhamGhi = `-- name: LaySanPhamGhi :many
+SELECT id, shop_id, category_id, name, slug, description, status, deleted, avg_rating,
+       review_count, star_distribution, rating_updated_at, sold_count, created_at, updated_at, deleted_at
+FROM catalog.products
+WHERE id = $1::text::uuid
+LIMIT 1
+`
+
+type LaySanPhamGhiRow struct {
+	ID               uuid.UUID
+	ShopID           uuid.UUID
+	CategoryID       *uuid.UUID
+	Name             string
+	Slug             string
+	Description      *string
+	Status           int32
+	Deleted          int32
+	AvgRating        decimal.NullDecimal
+	ReviewCount      int32
+	StarDistribution []byte
+	RatingUpdatedAt  *time.Time
+	SoldCount        int32
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	DeletedAt        *time.Time
+}
+
+// 16 cột theo thứ tự model Prisma (đọc lại sau create, và update rỗng).
+func (q *Queries) LaySanPhamGhi(ctx context.Context, id string) ([]LaySanPhamGhiRow, error) {
+	rows, err := q.db.Query(ctx, laySanPhamGhi, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LaySanPhamGhiRow
+	for rows.Next() {
+		var i LaySanPhamGhiRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ShopID,
+			&i.CategoryID,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.Status,
+			&i.Deleted,
+			&i.AvgRating,
+			&i.ReviewCount,
+			&i.StarDistribution,
+			&i.RatingUpdatedAt,
+			&i.SoldCount,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const laySkuGhi = `-- name: LaySkuGhi :many
+SELECT id, product_id, sku, price, original_price, currency_code, attributes, status, sold_count
+FROM catalog.product_skus
+WHERE id = $1
+LIMIT 1
+`
+
+func (q *Queries) LaySkuGhi(ctx context.Context, id uuid.UUID) ([]CatalogProductSku, error) {
+	rows, err := q.db.Query(ctx, laySkuGhi, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogProductSku
+	for rows.Next() {
+		var i CatalogProductSku
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProductID,
+			&i.Sku,
+			&i.Price,
+			&i.OriginalPrice,
+			&i.CurrencyCode,
+			&i.Attributes,
+			&i.Status,
+			&i.SoldCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const layThuocTinhGhi = `-- name: LayThuocTinhGhi :many
+SELECT id, product_id, name, "position"
+FROM catalog.product_attributes
+WHERE id = $1
+LIMIT 1
+`
+
+func (q *Queries) LayThuocTinhGhi(ctx context.Context, id uuid.UUID) ([]CatalogProductAttribute, error) {
+	rows, err := q.db.Query(ctx, layThuocTinhGhi, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogProductAttribute
+	for rows.Next() {
+		var i CatalogProductAttribute
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProductID,
+			&i.Name,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAttributeValuesForDetail = `-- name: ListAttributeValuesForDetail :many
@@ -103,6 +336,38 @@ func (q *Queries) ListAttributesForDetail(ctx context.Context, productID uuid.UU
 			&i.ID,
 			&i.ProductID,
 			&i.Name,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGiaTriKhongSapXep = `-- name: ListGiaTriKhongSapXep :many
+SELECT id, attribute_id, value, "position"
+FROM catalog.attribute_values
+WHERE attribute_id = ANY($1::uuid[])
+`
+
+// include values của create/addAttribute: KHÔNG ORDER BY.
+func (q *Queries) ListGiaTriKhongSapXep(ctx context.Context, attributeIds []uuid.UUID) ([]CatalogAttributeValue, error) {
+	rows, err := q.db.Query(ctx, listGiaTriKhongSapXep, attributeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogAttributeValue
+	for rows.Next() {
+		var i CatalogAttributeValue
+		if err := rows.Scan(
+			&i.ID,
+			&i.AttributeID,
+			&i.Value,
 			&i.Position,
 		); err != nil {
 			return nil, err
@@ -199,4 +464,432 @@ func (q *Queries) ListSkusForDetail(ctx context.Context, productID uuid.UUID) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const listThuocTinhKhongSapXep = `-- name: ListThuocTinhKhongSapXep :many
+SELECT id, product_id, name, "position"
+FROM catalog.product_attributes
+WHERE product_id = $1
+`
+
+// include của create: KHÔNG ORDER BY (thứ tự heap như Prisma).
+func (q *Queries) ListThuocTinhKhongSapXep(ctx context.Context, productID uuid.UUID) ([]CatalogProductAttribute, error) {
+	rows, err := q.db.Query(ctx, listThuocTinhKhongSapXep, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CatalogProductAttribute
+	for rows.Next() {
+		var i CatalogProductAttribute
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProductID,
+			&i.Name,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sanPhamGhiTonTai = `-- name: SanPhamGhiTonTai :many
+SELECT id FROM catalog.products
+WHERE id = $1::text::uuid AND ($2::bool OR deleted = 0)
+LIMIT 1
+`
+
+type SanPhamGhiTonTaiParams struct {
+	ID      string
+	CaDaXoa bool
+}
+
+// findOne (product.repository.ts:145-165): ca_da_xoa = includeDeleted. Chỉ cần
+// biết có dòng; tên thuộc tính đọc riêng (TenThuocTinhSanPham) cho addSku.
+func (q *Queries) SanPhamGhiTonTai(ctx context.Context, arg SanPhamGhiTonTaiParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, sanPhamGhiTonTai, arg.ID, arg.CaDaXoa)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const shopDangBanCuaChu = `-- name: ShopDangBanCuaChu :many
+
+SELECT id FROM catalog.shops
+WHERE owner_id = $1::text::uuid AND status = 1
+LIMIT 1
+`
+
+// ── Lát 3e: ghi sản phẩm (spec docs/superpowers/specs/2026-12-12-sp3e-product-ghi.md) ──
+// Câu chép theo SQL Prisma 7.8 phát cho product.repository.ts (chụp bằng client
+// thật trên DB thử). id/path param đi dạng TEXT rồi ép phía server: PG uuid_in
+// quyết định hợp lệ như Prisma ("abc" ⇒ 22P02 ⇒ 500). Chuỗi đã thay surrogate
+// lẻ bằng U+FFFD (pg của Node làm vậy), số int4 ngoài miền service chặn TRƯỚC
+// câu lệnh (Prisma lỗi lúc bind, không tốn nextval), numeric quá miền để PG báo.
+// cross-read: catalog.shops (chủ: catalog/shop)
+// shop.repository.ts:17-21 findFirst {ownerId, status: 1}: không lọc deleted.
+func (q *Queries) ShopDangBanCuaChu(ctx context.Context, ownerID string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, shopDangBanCuaChu, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const shopTheoIDChoSanPham = `-- name: ShopTheoIDChoSanPham :many
+SELECT id FROM catalog.shops
+WHERE id = $1::text::uuid
+LIMIT 1
+`
+
+// cross-read: catalog.shops (chủ: catalog/shop)
+// shop.repository.ts:23-25 findUnique {id}: mọi status, mọi deleted.
+func (q *Queries) ShopTheoIDChoSanPham(ctx context.Context, id string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, shopTheoIDChoSanPham, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const skuCuaSanPhamTonTai = `-- name: SkuCuaSanPhamTonTai :many
+SELECT id FROM catalog.product_skus
+WHERE id = $1::text::uuid AND product_id = $2::text::uuid
+LIMIT 1
+`
+
+type SkuCuaSanPhamTonTaiParams struct {
+	SkuID     string
+	ProductID string
+}
+
+// findSkuByIdAndProduct (findFirst {id: skuId, productId}).
+func (q *Queries) SkuCuaSanPhamTonTai(ctx context.Context, arg SkuCuaSanPhamTonTaiParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, skuCuaSanPhamTonTai, arg.SkuID, arg.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const suaSanPham = `-- name: SuaSanPham :many
+UPDATE catalog.products SET
+    name = CASE WHEN $1::bool THEN $2::text ELSE name END,
+    description = CASE WHEN $3::bool THEN $4::text ELSE description END,
+    category_id = CASE WHEN $5::bool THEN $6::text::uuid ELSE category_id END,
+    updated_at = $7
+WHERE id = $8::text::uuid
+RETURNING id, shop_id, category_id, name, slug, description, status, deleted, avg_rating,
+       review_count, star_distribution, rating_updated_at, sold_count, created_at, updated_at, deleted_at
+`
+
+type SuaSanPhamParams struct {
+	CoName        bool
+	Name          string
+	CoDescription bool
+	Description   *string
+	CoCategory    bool
+	CategoryID    *string
+	Luc           time.Time
+	ID            string
+}
+
+type SuaSanPhamRow struct {
+	ID               uuid.UUID
+	ShopID           uuid.UUID
+	CategoryID       *uuid.UUID
+	Name             string
+	Slug             string
+	Description      *string
+	Status           int32
+	Deleted          int32
+	AvgRating        decimal.NullDecimal
+	ReviewCount      int32
+	StarDistribution []byte
+	RatingUpdatedAt  *time.Time
+	SoldCount        int32
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	DeletedAt        *time.Time
+}
+
+// update (product.repository.ts updateInTx): chỉ SET cột có trong thân, cộng
+// updated_at (@updatedAt). Thân rỗng ⇒ service đọc LaySanPhamGhi, không UPDATE.
+func (q *Queries) SuaSanPham(ctx context.Context, arg SuaSanPhamParams) ([]SuaSanPhamRow, error) {
+	rows, err := q.db.Query(ctx, suaSanPham,
+		arg.CoName,
+		arg.Name,
+		arg.CoDescription,
+		arg.Description,
+		arg.CoCategory,
+		arg.CategoryID,
+		arg.Luc,
+		arg.ID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SuaSanPhamRow
+	for rows.Next() {
+		var i SuaSanPhamRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ShopID,
+			&i.CategoryID,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.Status,
+			&i.Deleted,
+			&i.AvgRating,
+			&i.ReviewCount,
+			&i.StarDistribution,
+			&i.RatingUpdatedAt,
+			&i.SoldCount,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const suaSku = `-- name: SuaSku :execrows
+UPDATE catalog.product_skus SET
+    price = CASE WHEN $1::bool THEN $2::numeric ELSE price END,
+    original_price = CASE WHEN $3::bool THEN $4::numeric ELSE original_price END,
+    status = CASE WHEN $5::bool THEN $6::int4 ELSE status END
+WHERE id = $7
+`
+
+type SuaSkuParams struct {
+	CoPrice         bool
+	Price           decimal.Decimal
+	CoOriginalPrice bool
+	OriginalPrice   decimal.Decimal
+	CoStatus        bool
+	Status          int32
+	ID              uuid.UUID
+}
+
+// updateSku: chỉ SET cột có trong thân (không có updated_at trên product_skus).
+func (q *Queries) SuaSku(ctx context.Context, arg SuaSkuParams) (int64, error) {
+	result, err := q.db.Exec(ctx, suaSku,
+		arg.CoPrice,
+		arg.Price,
+		arg.CoOriginalPrice,
+		arg.OriginalPrice,
+		arg.CoStatus,
+		arg.Status,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const tenThuocTinhSanPham = `-- name: TenThuocTinhSanPham :many
+SELECT name FROM catalog.product_attributes
+WHERE product_id = $1
+ORDER BY "position" ASC
+`
+
+func (q *Queries) TenThuocTinhSanPham(ctx context.Context, productID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, tenThuocTinhSanPham, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const themGiaTriThuocTinh = `-- name: ThemGiaTriThuocTinh :exec
+INSERT INTO catalog.attribute_values (attribute_id, value, "position")
+VALUES ($1, $2, $3)
+`
+
+type ThemGiaTriThuocTinhParams struct {
+	AttributeID uuid.UUID
+	Value       string
+	Position    int32
+}
+
+// Prisma gộp nhiều giá trị vào MỘT INSERT nhiều dòng; gọi lần lượt từng dòng
+// theo đúng thứ tự cho cùng chuỗi nextval.
+func (q *Queries) ThemGiaTriThuocTinh(ctx context.Context, arg ThemGiaTriThuocTinhParams) error {
+	_, err := q.db.Exec(ctx, themGiaTriThuocTinh, arg.AttributeID, arg.Value, arg.Position)
+	return err
+}
+
+const themSanPham = `-- name: ThemSanPham :exec
+INSERT INTO catalog.products (id, shop_id, category_id, name, slug, description, created_at, updated_at)
+VALUES ($1, $2, $3::text::uuid, $4, $5,
+        $6, $7, $7)
+`
+
+type ThemSanPhamParams struct {
+	ID          uuid.UUID
+	ShopID      uuid.UUID
+	CategoryID  string
+	Name        string
+	Slug        string
+	Description *string
+	Luc         time.Time
+}
+
+// id, slug sinh phía app (uuidv7 + generateProductSlug); created_at = updated_at
+// = đồng hồ app như Prisma (@default(now()) và @updatedAt đều phía client).
+// star_distribution, status, deleted, review_count, sold_count để default DB
+// (Prisma gửi đúng các giá trị default đó).
+func (q *Queries) ThemSanPham(ctx context.Context, arg ThemSanPhamParams) error {
+	_, err := q.db.Exec(ctx, themSanPham,
+		arg.ID,
+		arg.ShopID,
+		arg.CategoryID,
+		arg.Name,
+		arg.Slug,
+		arg.Description,
+		arg.Luc,
+	)
+	return err
+}
+
+const themSku = `-- name: ThemSku :one
+INSERT INTO catalog.product_skus (product_id, sku, price, original_price, attributes)
+VALUES ($1, $2, $3, $4, $5::jsonb)
+RETURNING id
+`
+
+type ThemSkuParams struct {
+	ProductID     uuid.UUID
+	Sku           string
+	Price         decimal.Decimal
+	OriginalPrice decimal.Decimal
+	Attributes    []byte
+}
+
+func (q *Queries) ThemSku(ctx context.Context, arg ThemSkuParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, themSku,
+		arg.ProductID,
+		arg.Sku,
+		arg.Price,
+		arg.OriginalPrice,
+		arg.Attributes,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const themThuocTinh = `-- name: ThemThuocTinh :one
+INSERT INTO catalog.product_attributes (product_id, name, "position")
+VALUES ($1, $2, $3)
+RETURNING id
+`
+
+type ThemThuocTinhParams struct {
+	ProductID uuid.UUID
+	Name      string
+	Position  int32
+}
+
+func (q *Queries) ThemThuocTinh(ctx context.Context, arg ThemThuocTinhParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, themThuocTinh, arg.ProductID, arg.Name, arg.Position)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const themTonKhoSku = `-- name: ThemTonKhoSku :one
+INSERT INTO catalog.inventories (sku_id, total_stock, created_at, updated_at)
+VALUES ($1, $2, $3, $3)
+RETURNING id
+`
+
+type ThemTonKhoSkuParams struct {
+	SkuID      uuid.UUID
+	TotalStock int32
+	Luc        time.Time
+}
+
+// Ghi catalog.inventories (chủ: catalog/stock): catalog/product là writer
+// insert (db/ownership.yaml, nested create của product.repository.ts).
+func (q *Queries) ThemTonKhoSku(ctx context.Context, arg ThemTonKhoSkuParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, themTonKhoSku, arg.SkuID, arg.TotalStock, arg.Luc)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }

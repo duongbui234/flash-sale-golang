@@ -83,7 +83,14 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	req.Header.Set("X-Forwarded-For", "10.140.0.1")
 	if m.Auth != nil {
 		role := *m.Auth
-		tok, err := testauth.MintAccess(SecretCI, UID[role], role, SID(role), time.UnixMilli(m.MsDongHo), 900*time.Second)
+		sub, sid := UID[role], SID(role)
+		if m.Sub != nil {
+			sub = *m.Sub
+		}
+		if m.Sid != nil {
+			sid = *m.Sid
+		}
+		tok, err := testauth.MintAccess(SecretCI, sub, role, sid, time.UnixMilli(m.MsDongHo), 900*time.Second)
 		if err != nil {
 			return nil, err
 		}
@@ -111,6 +118,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "upload":
 		req.Header.Set("X-Correlation-ID", "ks3d2-offline")
 		req.Header.Set("User-Agent", "ks3d2-probe")
+	case "product":
+		req.Header.Set("X-Correlation-ID", "ks3e-offline")
+		req.Header.Set("User-Agent", "ks3e-probe")
 	}
 	return req, nil
 }
@@ -148,6 +158,8 @@ var (
 	reAnhSP = regexp.MustCompile(`^/api/v1/products/[^/]+/images(/[^/]+(/main)?)?$`)
 	// Lát 3d.2: DELETE /upload/:id.
 	reUploadID = regexp.MustCompile(`^/api/v1/upload/[^/]+$`)
+	// Lát 3e: ghi sản phẩm (/products/:id, /restore, /skus[/:skuId], /attributes).
+	reSPGhi = regexp.MustCompile(`^/api/v1/products/[^/]+(/restore|/attributes|/skus(/[^/]+)?)?$`)
 )
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
@@ -172,6 +184,15 @@ func RouteCua(method, path string) string {
 		}
 		return method + " /api/v1/products/{productId}/images"
 	}
+	if m := reSPGhi.FindStringSubmatch(path); m != nil && method != http.MethodGet {
+		switch {
+		case m[2] != "":
+			return method + " /api/v1/products/{id}/skus/{skuId}"
+		case m[1] != "":
+			return method + " /api/v1/products/{id}" + m[1]
+		}
+		return method + " /api/v1/products/{id}"
+	}
 	if method == http.MethodDelete && reUploadID.MatchString(path) {
 		return method + " /api/v1/upload/{id}"
 	}
@@ -182,6 +203,32 @@ func RouteCua(method, path string) string {
 		return method + " " + p
 	}
 	return method + " " + path
+}
+
+var reIDBuoc = regexp.MustCompile(`\{id:(\d+)\}`)
+
+// ThayIDBuoc thay "{id:N}" trong path bằng data.id (chuỗi) của response bước
+// N của chính bên đang chạy (lát 3e: id sinh ở tầng app — uuidv7 với trạng
+// thái đơn điệu cả tiến trình — không biết trước được). Bước N không có
+// data.id ⇒ "khong-co-id" (hai bên cùng nhận 404/400 nếu cùng lệch).
+func ThayIDBuoc(path string, phs []PhanHoi) string {
+	return reIDBuoc.ReplaceAllStringFunc(path, func(s string) string {
+		var n int
+		fmt.Sscan(reIDBuoc.FindStringSubmatch(s)[1], &n)
+		if n < len(phs) {
+			var v struct {
+				Data struct {
+					ID any `json:"id"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(phs[n].Than, &v) == nil {
+				if id, ok := v.Data.ID.(string); ok {
+					return id
+				}
+			}
+		}
+		return "khong-co-id"
+	})
 }
 
 // DocMuc đọc <m>.muc.jsonl: mỗi dòng {"id","muc"} là một biến thể một bước.
@@ -477,6 +524,7 @@ func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, 
 		if err := ben.DatDongHo(m.MsDongHo); err != nil {
 			return nil, tt, err
 		}
+		m.Path = ThayIDBuoc(m.Path, phs)
 		ph, err := ben.Gui(ctx, m)
 		if err != nil {
 			return nil, tt, err
@@ -1025,6 +1073,130 @@ func KichBan3d2(file string) ([]BienThe, error) {
 		{Ten: "upl-chuoi-chua-len-hai-lan", Buoc: []golden.MucOffline{xn("SELLER", f06, 1), xn("SELLER", f06, 1), kyPNG("ck-chua-len")}},
 		{Ten: "upl-chuoi-logo-xoa-ref", Buoc: []golden.MucOffline{logo(f14), xoa("SELLER", moi1), logo(f14)}},
 		{Ten: "upl-chuoi-ky-ba-file", Buoc: []golden.MucOffline{kyPNG("ck-c8"), kyPNG("ck-c9"), xn("SELLER", moi2, 1), xn("SELLER", moi3, 1)}},
+	}
+	for i := range chuoi {
+		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]
+		chuoi[i].Route = RouteCua(last.Method, last.Path)
+	}
+	return append(ds, chuoi...), nil
+}
+
+// RouteGhi3e là 7 route ghi sản phẩm của lát 3e.
+var RouteGhi3e = []string{
+	"POST /api/v1/products",
+	"PATCH /api/v1/products/{id}",
+	"DELETE /api/v1/products/{id}",
+	"PATCH /api/v1/products/{id}/restore",
+	"PATCH /api/v1/products/{id}/skus/{skuId}",
+	"POST /api/v1/products/{id}/attributes",
+	"POST /api/v1/products/{id}/skus",
+}
+
+// SoBienTheMuc3e: số dòng của product.muc.jsonl (scripts/probe/sinh-muc-3e.mjs).
+const SoBienTheMuc3e = 404
+
+// KichBan3e: biến thể một bước của file cộng chuỗi nhiều bước (tạo rồi đọc/
+// sửa, xoá rồi khôi phục, thêm thuộc tính rồi SKU, quá cửa sổ đăng nhập gần
+// đây giữa hai bước).
+func KichBan3e(file string) ([]BienThe, error) {
+	ds, err := DocMuc(file)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	for _, r := range RouteGhi3e {
+		if !routes[r] {
+			return nil, fmt.Errorf("replaydiff: %s thiếu route %s", file, r)
+		}
+	}
+	if len(ds) != SoBienTheMuc3e || len(routes) != len(RouteGhi3e) {
+		return nil, fmt.Errorf("replaydiff: %s có %d biến thể trên %d route, muốn %d trên %d",
+			file, len(ds), len(routes), SoBienTheMuc3e, len(RouteGhi3e))
+	}
+	const ms = 1794625445678
+	ct := "application/json"
+	buoc := func(role, method, path, body string) golden.MucOffline {
+		m := golden.MucOffline{Module: "product", Method: method, Path: "/api/v1" + path, Csrf: "co", MsDongHo: ms}
+		if role != "" {
+			r := role
+			m.Auth = &r
+		}
+		if body != "" {
+			b := body
+			m.ContentType, m.Body = &ct, &b
+		}
+		return m
+	}
+	const (
+		sp      = "01900000-0000-7000-8000-0000000d0001"
+		spKhac  = "01900000-0000-7000-8000-0000000d0002"
+		spXoa   = "01900000-0000-7000-8000-0000000d0003"
+		spTrong = "01900000-0000-7000-8000-0000000d0004"
+		sku1    = "01900000-0000-7000-8000-0000000f0001"
+		shop4   = "01900000-0000-7000-8000-0000000c0004"
+		cat     = "01900000-0000-7000-8000-000000001001"
+		// {id:N}: data.id của response bước N (ThayIDBuoc) — id sản phẩm mới
+		// sinh bằng uuidv7 ở tầng app, trạng thái đơn điệu cả lượt chạy.
+		spMoi = "{id:0}"
+	)
+	seller2 := func(m golden.MucOffline) golden.MucOffline {
+		sub, sid := "5b2c0000-0000-7000-8000-000000049944", "off-seller2"
+		m.Sub, m.Sid = &sub, &sid
+		return m
+	}
+	luc := func(m golden.MucOffline, ms int64) golden.MucOffline { m.MsDongHo = ms; return m }
+	doc := func(p string) golden.MucOffline { return buoc("SELLER", "GET", "/products/"+p, "") }
+	tao := func(role, body string) golden.MucOffline { return buoc(role, "POST", "/products", body) }
+	sua := func(role, p, body string) golden.MucOffline { return buoc(role, "PATCH", "/products/"+p, body) }
+	xoa := func(role, p string) golden.MucOffline { return buoc(role, "DELETE", "/products/"+p, "") }
+	kp := func(role, p string) golden.MucOffline { return buoc(role, "PATCH", "/products/"+p+"/restore", "") }
+	ssku := func(role, p, s, body string) golden.MucOffline {
+		return buoc(role, "PATCH", "/products/"+p+"/skus/"+s, body)
+	}
+	tt := func(role, p, body string) golden.MucOffline {
+		return buoc(role, "POST", "/products/"+p+"/attributes", body)
+	}
+	ts := func(role, p, body string) golden.MucOffline { return buoc(role, "POST", "/products/"+p+"/skus", body) }
+	thanTao := `{"name":"Áo mới","categoryId":"` + cat + `","attributes":[{"name":"Màu","values":["Đỏ"]}],` +
+		`"skus":[{"sku":"AO-1","price":10,"originalPrice":12,"attributes":{"Màu":"Đỏ"},"stock":4}]}`
+	thanTaoRong := `{"name":"Áo trống","categoryId":"` + cat + `","attributes":[],"skus":[]}`
+	thanTaoAdmin := `{"shopId":"` + shop4 + `","name":"Của shop bốn","categoryId":"` + cat + `","attributes":[],"skus":[]}`
+	chuoi := []BienThe{
+		{Ten: "prod-chuoi-tao-doc", Buoc: []golden.MucOffline{tao("SELLER", thanTao), doc(spMoi)}},
+		{Ten: "prod-chuoi-tao-sua-doc", Buoc: []golden.MucOffline{tao("SELLER", thanTao), sua("SELLER", spMoi, `{"name":"Đổi tên","description":"<b>x</b>"}`), doc(spMoi)}},
+		{Ten: "prod-chuoi-tao-hai-lan", Buoc: []golden.MucOffline{tao("SELLER", thanTaoRong), tao("SELLER", thanTaoRong)}},
+		{Ten: "prod-chuoi-tao-trung-sku", Buoc: []golden.MucOffline{tao("SELLER", thanTao), tao("SELLER", thanTao)}},
+		{Ten: "prod-chuoi-xoa-doc-kp-doc", Buoc: []golden.MucOffline{xoa("SELLER", sp), doc(sp), kp("SELLER", sp), doc(sp)}},
+		{Ten: "prod-chuoi-xoa-hai-lan", Buoc: []golden.MucOffline{xoa("SELLER", sp), xoa("SELLER", sp)}},
+		{Ten: "prod-chuoi-kp-roi-sua", Buoc: []golden.MucOffline{kp("SELLER", spXoa), sua("SELLER", spXoa, `{"name":"Mũ lại"}`)}},
+		{Ten: "prod-chuoi-kp-hai-lan", Buoc: []golden.MucOffline{kp("SELLER", spXoa), kp("SELLER", spXoa)}},
+		{Ten: "prod-chuoi-tt-roi-ts", Buoc: []golden.MucOffline{
+			tt("SELLER", spTrong, `{"name":"Cỡ","values":["40","41"]}`),
+			ts("SELLER", spTrong, `{"sku":"G-40","price":5,"originalPrice":6,"attributes":{"Cỡ":"40"},"stock":2}`), doc(spTrong)}},
+		{Ten: "prod-chuoi-ts-roi-ssku", Buoc: []golden.MucOffline{
+			ts("SELLER", sp, `{"sku":"DT-A-DO-L","price":5,"originalPrice":6,"attributes":{"Màu":"Đỏ","Size":"L"},"stock":2}`),
+			ssku("SELLER", sp, "{id:0}", `{"price":7.5,"status":0}`), doc(sp)}},
+		{Ten: "prod-chuoi-ssku-doc", Buoc: []golden.MucOffline{ssku("SELLER", sp, sku1, `{"originalPrice":2000000}`), doc(sp)}},
+		{Ten: "prod-chuoi-xoa-roi-ssku", Buoc: []golden.MucOffline{xoa("SELLER", sp), ssku("SELLER", sp, sku1, `{"status":1}`)}},
+		{Ten: "prod-chuoi-xoa-roi-tt", Buoc: []golden.MucOffline{xoa("SELLER", sp), tt("SELLER", sp, `{"name":"X","values":["y"]}`)}},
+		{Ten: "prod-chuoi-xoa-roi-ts", Buoc: []golden.MucOffline{xoa("ADMIN", sp), ts("ADMIN", sp, `{"sku":"Z","price":1,"originalPrice":1,"attributes":{"Màu":"Đỏ","Size":"M"},"stock":1}`)}},
+		{Ten: "prod-chuoi-admin-tao-seller2-sua", Buoc: []golden.MucOffline{tao("ADMIN", thanTaoAdmin), seller2(sua("SELLER", spMoi, `{"name":"Seller2 sửa"}`)), doc(spMoi)}},
+		{Ten: "prod-chuoi-admin-tao-seller-sua", Buoc: []golden.MucOffline{tao("ADMIN", thanTaoAdmin), sua("SELLER", spMoi, `{"name":"Không phải chủ"}`)}},
+		{Ten: "prod-chuoi-tao-tt-ts", Buoc: []golden.MucOffline{
+			tao("SELLER", thanTao), tt("SELLER", spMoi, `{"name":"Size","values":["S"],"position":3}`),
+			ts("SELLER", spMoi, `{"sku":"AO-2","price":1,"originalPrice":1,"attributes":{"Size":"S","Màu":"Đỏ"},"stock":1}`), doc(spMoi)}},
+		{Ten: "prod-chuoi-tao-xoa-kp", Buoc: []golden.MucOffline{tao("SELLER", thanTao), xoa("SELLER", spMoi), kp("SELLER", spMoi), doc(spMoi)}},
+		{Ten: "prod-chuoi-ts-hai-lan", Buoc: []golden.MucOffline{
+			ts("SELLER", spTrong, `{"sku":"G-1","price":1,"originalPrice":1,"attributes":{},"stock":1}`),
+			ts("SELLER", spTrong, `{"sku":"G-2","price":1,"originalPrice":1,"attributes":{},"stock":1}`),
+			ssku("SELLER", spTrong, "{id:1}", `{"price":3}`)}},
+		{Ten: "prod-chuoi-sua-qua-cua-so", Buoc: []golden.MucOffline{
+			sua("SELLER", sp, `{"name":"Trong cửa sổ"}`), luc(sua("SELLER", sp, `{"name":"Quá cửa sổ"}`), 1794626300001)}},
+		{Ten: "prod-chuoi-sua-bien-cua-so", Buoc: []golden.MucOffline{luc(sua("SELLER", sp, `{"name":"Đúng biên"}`), 1794626300000), doc(sp)}},
+		{Ten: "prod-chuoi-sua-rong-doc", Buoc: []golden.MucOffline{sua("SELLER", sp, `{}`), doc(sp)}},
 	}
 	for i := range chuoi {
 		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]

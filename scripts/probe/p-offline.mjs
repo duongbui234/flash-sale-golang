@@ -30,7 +30,7 @@
 //
 // Mục (muc): {"module","method","path","auth": "ADMIN"|"USER"|"SELLER"|null,
 // "csrf": "co"|"khong"|"lech", "contentType"?, "body"? (văn bản) | "bodyB64"?,
-// "authorization"? (thay auth), "xff"?, "msDongHo"}. Phiên session:off-<role> của ba user seed được đặt sau
+// "authorization"? (thay auth), "sub"?/"sid"? (thay sub/sid của token), "xff"?, "msDongHo"}. Phiên session:off-<role> của ba user seed được đặt sau
 // mỗi lần xoá.
 //
 // Chế độ:
@@ -165,6 +165,24 @@ crypto.randomUUID = (...a) => {
   return uuidThat(...a);
 };
 
+// Byte ngẫu nhiên tất định cho uuid.v7() của product.service (lát 3e): lời gọi
+// getRandomValues từ uuid/dist-node/rng.js nhận 16 byte 0 trừ byte 11..15 là
+// bộ đếm (big-endian), đếm về 0 mỗi xoa(). Trạng thái v7 (msecs, seq) của gói
+// uuid KHÔNG đặt lại được: phía Go giữ trạng thái cả lượt chạy như thế
+// (uuidv7.May, routerDeps.SinhV7).
+const grvThat = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+let demRng = 0;
+globalThis.crypto.getRandomValues = (mang) => {
+  if (mang instanceof Uint8Array && mang.length === 16 && /uuid[\\/]dist-node[\\/]rng\.js/.test(new Error().stack ?? '')) {
+    demRng += 1;
+    mang.fill(0);
+    let n = demRng;
+    for (let i = 15; i >= 11; i--) { mang[i] = n & 0xff; n = Math.floor(n / 256); }
+    return mang;
+  }
+  return grvThat(mang);
+};
+
 // ---------------------------------------------------------------------------
 // Nest
 
@@ -288,6 +306,28 @@ const MODULE = {
       ],
     };
   },
+  // Lát 3e: ProductController (route ghi; GET không thuộc lát) với
+  // RequireRecentAuthGuard, OwnershipGuard + ProductOwnershipStrategy thật,
+  // OutboxWriterService thật (ghi platform.outbox_events trong tx).
+  product: () => ({
+    controllers: [dist('modules/product/product.controller.js').ProductController],
+    providers: [dist('modules/product/product.service.js').ProductService,
+      dist('modules/product/product.repository.js').ProductRepository,
+      dist('modules/shop/shop.repository.js').ShopRepository,
+      dist('modules/category/category.service.js').CategoryService,
+      dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+      dist('modules/product-view/product-view.repository.js').ProductViewRepository,
+      dist('modules/authz/strategies/ownership/product-ownership.strategy.js').ProductOwnershipStrategy],
+    seed: 'product-ks3e.sql',
+    bang: [
+      { ten: 'catalog.products', sapTheo: ['id'] },
+      { ten: 'catalog.product_attributes', sapTheo: ['id'] },
+      { ten: 'catalog.attribute_values', sapTheo: ['id'] },
+      { ten: 'catalog.product_skus', sapTheo: ['id'] },
+      { ten: 'catalog.inventories', sapTheo: ['id'] },
+      { ten: 'platform.outbox_events', sapTheo: ['id'] },
+    ],
+  }),
   // Lát 3d.1: ProductImageController (GET public + 3 route ghi). Không MinIO,
   // không audit, không outbox.
   'product-image': () => ({
@@ -437,15 +477,24 @@ async function xoa() {
   await poolDB.query(fs.readFileSync(path.join(DIR_SEED, MOD.seed), 'utf8'));
   await poolDB.query('ALTER SEQUENCE public.thu_uuid_seq RESTART');
   demUUID = 0;
+  demRng = 0;
   for (const [role, uid] of Object.entries(UID)) {
     await redisApp.set(`session:off-${role.toLowerCase()}`, JSON.stringify({ userId: uid, role }), 'EX', 86400);
+  }
+  // Phiên thêm của module (<seed>.redis.json, ghi đè phiên mặc định): phía Go
+  // đọc cùng file (replaydiff.DatPhienThem).
+  const fileRedis = path.join(DIR_SEED, MOD.seed.replace(/\.sql$/, '.redis.json'));
+  if (fs.existsSync(fileRedis)) {
+    for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(fileRedis, 'utf8')))) {
+      if (!k.startsWith('_')) await redisApp.set(k, v, 'EX', 86400);
+    }
   }
   if (cacheFlag) await cacheFlag.warmL1();
 }
 
-function token(role) {
+function token(role, sub, sid) {
   const iat = Math.floor(msAo / 1000);
-  const p = { sub: UID[role], role, sid: `off-${role.toLowerCase()}`, tokenType: 'access', iat, exp: iat + 900 };
+  const p = { sub: sub ?? UID[role], role, sid: sid ?? `off-${role.toLowerCase()}`, tokenType: 'access', iat, exp: iat + 900 };
   const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url') + '.' + Buffer.from(JSON.stringify(p)).toString('base64url');
   return h + '.' + crypto.createHmac('sha256', SECRET).update(h).digest('base64url');
 }
@@ -540,9 +589,12 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'upload') {
     h['x-correlation-id'] = 'ks3d2-offline';
     h['user-agent'] = 'ks3d2-probe';
+  } else if (TEN_MODULE === 'product') {
+    h['x-correlation-id'] = 'ks3e-offline';
+    h['user-agent'] = 'ks3e-probe';
   }
   if (muc.auth) {
-    h.authorization = 'Bearer ' + token(muc.auth);
+    h.authorization = 'Bearer ' + token(muc.auth, muc.sub, muc.sid);
     if (muc.csrf === 'co' || muc.csrf === 'lech') {
       h.cookie = `XSRF-TOKEN=${CSRF}`;
       h['x-xsrf-token'] = muc.csrf === 'lech' ? CSRF_LECH : CSRF;

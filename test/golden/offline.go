@@ -22,10 +22,14 @@ type MucOffline struct {
 	Path          string  `json:"path"`
 	Auth          *string `json:"auth"`
 	Authorization *string `json:"authorization,omitempty"`
-	Csrf          string  `json:"csrf"`
-	ContentType   *string `json:"contentType"`
-	Body          *string `json:"body"`
-	MsDongHo      int64   `json:"msDongHo"`
+	// Sub, Sid (lát 3e): thay sub/sid của JWT mint theo Auth (mặc định UID[role],
+	// off-<role>) — phiên thêm của <seed>.redis.json.
+	Sub         *string `json:"sub,omitempty"`
+	Sid         *string `json:"sid,omitempty"`
+	Csrf        string  `json:"csrf"`
+	ContentType *string `json:"contentType"`
+	Body        *string `json:"body"`
+	MsDongHo    int64   `json:"msDongHo"`
 }
 
 // GoldenOffline là một file test/golden/offline/<id>.json.
