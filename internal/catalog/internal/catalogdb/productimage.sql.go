@@ -7,9 +7,79 @@ package catalogdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const clearMainProductImages = `-- name: ClearMainProductImages :exec
+UPDATE catalog.product_images SET is_main = false, updated_at = $1::timestamp
+WHERE product_id = $2 AND is_main = true
+`
+
+type ClearMainProductImagesParams struct {
+	Luc       time.Time
+	ProductID uuid.UUID
+}
+
+// create() nhánh isMain (service.ts:52-57): updateMany { productId, isMain:
+// true } → { isMain: false } (+ updated_at).
+func (q *Queries) ClearMainProductImages(ctx context.Context, arg ClearMainProductImagesParams) error {
+	_, err := q.db.Exec(ctx, clearMainProductImages, arg.Luc, arg.ProductID)
+	return err
+}
+
+const clearOtherProductImages = `-- name: ClearOtherProductImages :exec
+UPDATE catalog.product_images SET is_main = false, updated_at = $1::timestamp
+WHERE product_id = $2 AND id <> $3
+`
+
+type ClearOtherProductImagesParams struct {
+	Luc       time.Time
+	ProductID uuid.UUID
+	ImageID   uuid.UUID
+}
+
+// setMain() bước 1 (service.ts:91-94): updateMany { productId, NOT: { id } } →
+// { isMain: false } — MỌI ảnh khác của sản phẩm, kể cả ảnh không phải main,
+// đều nhận updated_at mới.
+func (q *Queries) ClearOtherProductImages(ctx context.Context, arg ClearOtherProductImagesParams) error {
+	_, err := q.db.Exec(ctx, clearOtherProductImages, arg.Luc, arg.ProductID, arg.ImageID)
+	return err
+}
+
+const deleteProductImage = `-- name: DeleteProductImage :execrows
+DELETE FROM catalog.product_images WHERE id = $1
+`
+
+// delete() (service.ts:115).
+func (q *Queries) DeleteProductImage(ctx context.Context, imageID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteProductImage, imageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const findProductImage = `-- name: FindProductImage :one
+SELECT id FROM catalog.product_images
+WHERE id = $1::text::uuid AND product_id = $2
+LIMIT 1
+`
+
+type FindProductImageParams struct {
+	ImageID   string
+	ProductID uuid.UUID
+}
+
+// findFirst { id: imageId, productId } (service.ts:84-86, :109-112). imageId
+// đi TEXT rồi ép (rác ⇒ 22P02 ⇒ 500, NB-081).
+func (q *Queries) FindProductImage(ctx context.Context, arg FindProductImageParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, findProductImage, arg.ImageID, arg.ProductID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
 
 const getProductIDForImages = `-- name: GetProductIDForImages :one
 
@@ -40,6 +110,77 @@ func (q *Queries) GetProductIDForImages(ctx context.Context, productID string) (
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getProductOwnerForImages = `-- name: GetProductOwnerForImages :one
+
+SELECT p.id, s.owner_id
+FROM catalog.products p
+JOIN catalog.shops s ON s.id = p.shop_id
+WHERE p.id = $1::text::uuid AND p.deleted = 0
+LIMIT 1
+`
+
+type GetProductOwnerForImagesRow struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// ── SP3 lát 3d.1: ghi ảnh sản phẩm (product-image.service.ts:45-138) ───────
+// created_at/updated_at nhận đồng hồ của app (luc): Prisma tự điền
+// @default(now()) và @updatedAt phía client, kể cả trên updateMany.
+// cross-read: catalog.products (chủ: catalog/product)
+// cross-read: catalog.shops (chủ: catalog/shop)
+// assertOwnership (product-image.service.ts:126-137): product.findFirst
+// { id, deleted: 0 } select shop.ownerId. shop_id NOT NULL + FK nên JOIN trong
+// luôn ra đúng một shop. id đi TEXT rồi ép như GetProductIDForImages (rác ⇒
+// 22P02 ⇒ 500).
+func (q *Queries) GetProductOwnerForImages(ctx context.Context, productID string) (GetProductOwnerForImagesRow, error) {
+	row := q.db.QueryRow(ctx, getProductOwnerForImages, productID)
+	var i GetProductOwnerForImagesRow
+	err := row.Scan(&i.ID, &i.OwnerID)
+	return i, err
+}
+
+const insertProductImage = `-- name: InsertProductImage :one
+INSERT INTO catalog.product_images (product_id, url, alt, "position", is_main, created_at, updated_at)
+VALUES ($1, $2::text, $3::text, $4::int,
+        $5::boolean, $6::timestamp, $6::timestamp)
+RETURNING id, product_id, url, alt, "position", is_main, created_at, updated_at
+`
+
+type InsertProductImageParams struct {
+	ProductID uuid.UUID
+	Url       string
+	Alt       *string
+	Pos       int32
+	IsMain    bool
+	Luc       time.Time
+}
+
+// create() (service.ts:59-67); id do uuid_generate_v7() của DB như Prisma
+// (dbgenerated).
+func (q *Queries) InsertProductImage(ctx context.Context, arg InsertProductImageParams) (CatalogProductImage, error) {
+	row := q.db.QueryRow(ctx, insertProductImage,
+		arg.ProductID,
+		arg.Url,
+		arg.Alt,
+		arg.Pos,
+		arg.IsMain,
+		arg.Luc,
+	)
+	var i CatalogProductImage
+	err := row.Scan(
+		&i.ID,
+		&i.ProductID,
+		&i.Url,
+		&i.Alt,
+		&i.Position,
+		&i.IsMain,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const listProductImages = `-- name: ListProductImages :many
@@ -82,4 +223,32 @@ func (q *Queries) ListProductImages(ctx context.Context, productID uuid.UUID) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const setMainProductImage = `-- name: SetMainProductImage :one
+UPDATE catalog.product_images SET is_main = true, updated_at = $1::timestamp
+WHERE id = $2
+RETURNING id, product_id, url, alt, "position", is_main, created_at, updated_at
+`
+
+type SetMainProductImageParams struct {
+	Luc     time.Time
+	ImageID uuid.UUID
+}
+
+// setMain() bước 2 (service.ts:97-100): update { id } → { isMain: true }.
+func (q *Queries) SetMainProductImage(ctx context.Context, arg SetMainProductImageParams) (CatalogProductImage, error) {
+	row := q.db.QueryRow(ctx, setMainProductImage, arg.Luc, arg.ImageID)
+	var i CatalogProductImage
+	err := row.Scan(
+		&i.ID,
+		&i.ProductID,
+		&i.Url,
+		&i.Alt,
+		&i.Position,
+		&i.IsMain,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

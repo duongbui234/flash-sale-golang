@@ -24,7 +24,7 @@ import (
 func mountCatalog(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo) {
 	category.New(category.Deps{DB: d.Pool, Guards: g, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
 	shop.New(shop.Deps{DB: d.Pool, Guards: g, Audit: au, Now: d.Now}).Mount(r)
-	productimage.New(productimage.Deps{DB: d.Pool, Guards: g}).Mount(r)
+	productimage.New(productimage.Deps{DB: d.Pool, Guards: g, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
 	review.New(review.Deps{DB: d.Pool, Guards: g}).Mount(r)
 
 	// catalog/productview chưa có route: chỉ dựng Reader MỘT lần, truyền cho

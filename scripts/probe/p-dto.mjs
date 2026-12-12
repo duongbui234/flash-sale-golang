@@ -111,6 +111,13 @@ for (const c of cauHinh) {
         them(`${k}-dai${n + 1}-the`, J({ ...hopLe, [k]: '<b>' + 'a'.repeat(n) + '</b>' }));
       }
       if (x.isIn) for (const v of [...x.isIn, 2, -2, 99, String(x.isIn[0])]) them(`${k}-in-${J(v)}`, J({ ...hopLe, [k]: v }));
+      if (x.rang.has('isUrl')) {
+        const URL = ['http://localhost:9000/b/a.png', 'https://cdn.vn/a.jpg', 'javascript:alert(1)', 'ftp://a.vn/x',
+          'ws://a.vn', '//a.vn/x', 'a.vn', 'http://a_b.vn', 'http://[::1]:80/x', 'http://a.vn:99999', 'mailto:a@b.vn',
+          'http://a.vn/<x>', 'http://a.vn/ x', 'u:p@a.vn', 'data:image/png;base64,AA', 'http://' + 'a'.repeat(64) + '.vn',
+          'https://a.vn/' + 'x'.repeat(2071), 'https://a.vn/' + 'x'.repeat(2072), 'HTTPS://A.VN/X?Y#Z', 'http://1.2.3.4'];
+        URL.forEach((v, i) => them(`${k}-url${i}`, J({ ...hopLe, [k]: v })));
+      }
       if (x.max !== undefined) for (const d of [x.max, x.max + 1]) them(`${k}-max${d}`, J({ ...hopLe, [k]: d }));
       if (x.min !== undefined) for (const d of [x.min, x.min - 1]) them(`${k}-min${d}`, J({ ...hopLe, [k]: d }));
     }

@@ -110,3 +110,14 @@ Port nguyên; mỗi mục là biến thể của `KichBan3c` (≥5 cặp, so v�
 | NB-078 | Approve đơn PENDING của user đã có shop ⇒ INSERT shop đụng unique `owner_id` ⇒ ROLLBACK ⇒ 500, đơn vẫn PENDING, không audit | `shop-off-apv-trung-shop` |
 | NB-079 | id path không phải uuid (approve, reject, ban, unban) và `ownerId` không phải uuid ở list admin ⇒ PG 22P02 ⇒ 500 | `shop-off-apv-id-sai`, `shop-off-rej-id-sai`, `shop-off-ban-id-sai`, `shop-off-unban-id-sai`, `shop-off-sl-owner-sai` |
 | NB-080 | `PATCH /shops/me` thân `{}` hay chỉ field null: không UPDATE nhưng vẫn ghi audit `shop.updated`; `name: ""` được nhận (không `@IsNotEmpty`) | `shop-off-su-rong`, `shop-off-su-ten-null`, `shop-off-su-ten-rong` |
+
+### Ảnh sản phẩm (ghi) — SP3 lát 3d.1
+
+Port nguyên; mỗi mục là biến thể của `KichBan3d1` (≥5 cặp, so với Nest thật qua `p-offline --module product-image`). Nguồn: phiếu module `docs/superpowers/specs/2026-12-12-sp3d-anh-upload.md`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-081 | `productId` hay `imageId` path không phải uuid ⇒ PG 22P02 ⇒ 500 (POST, PATCH main, DELETE); `productId` sai kiểm TRƯỚC `imageId`, thân sai kiểm trước cả hai | `pimg-off-tao-sp-rac`, `pimg-off-main-anh-rac`, `pimg-off-main-sp-rac`, `pimg-off-xoa-anh-rac`, `pimg-off-xoa-sp-rac`, `pimg-off-xoa-anh-ngoac` |
+| NB-082 | `DELETE` trả `{ id }` là chuỗi `imageId` THÔ của path (uuid viết HOA, `{…}` vẫn tìm được ảnh và được trả nguyên), không phải id DB | `pimg-off-xoa-anh-hoa` |
+| NB-083 | `PATCH …/main` đặt `isMain = false` và đổi `updatedAt` của MỌI ảnh khác của sản phẩm, kể cả ảnh vốn không phải main; gọi lại trên ảnh đã main vẫn đổi `updatedAt` | `pimg-off-main-a2`, `pimg-off-main-da-main`, `pimg-chuoi-main-hai-lan` |
+| NB-084 | URL ảnh không ràng buộc host: `@IsUrl({ require_tld: false })` nhận mọi host http/https/ftp (`abc`, `a.vn` không giao thức, IPv6, `u:p@host`), không kiểm là object trong bucket MinIO | `pimg-off-tao-url-ten-tron`, `pimg-off-tao-url-khong-giao-thuc`, `pimg-off-tao-url-auth` |

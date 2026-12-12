@@ -193,3 +193,53 @@ func TestReplaydiff_3c(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+var bangAnhSP = []replaydiff.Bang{
+	{Ten: "catalog.product_images", SapTheo: []string{"id"}},
+	{Ten: "catalog.products", SapTheo: []string{"id"}},
+}
+
+// TestReplaydiff_3d1: 3 route ghi ảnh sản phẩm của lát 3d.1 — Nest thật
+// (p-offline --module product-image) và router Go trên cùng seed
+// product-image-ks3d.sql: thân, header, dump bảng, đếm dòng mọi bảng, Redis.
+func TestReplaydiff_3d1(t *testing.T) {
+	if os.Getenv("RUN_REPLAYDIFF") != "1" {
+		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
+	}
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	dbN, poolN := moDatabaseReplay(t)
+	dbG, poolG := moDatabaseReplay(t)
+	testdb.NapSeed(t, dbN, "product-image-ks3d.sql")
+	testdb.NapSeed(t, dbG, "product-image-ks3d.sql")
+	n := replaydiff.MoAppNest(t, "../..", "product-image", dbN.URL)
+	var ms atomic.Int64
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
+	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
+	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(buildRouter(d))
+	t.Cleanup(srv.Close)
+	g := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: "product-image-ks3d.sql", DatNow: ms.Store}
+	ds, err := replaydiff.KichBan3d1(filepath.Join(golden.OfflineDir(), "product-image.muc.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toiThieu := 100
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_ROUTE"); s != "" { // chạy thử nhanh khi dò lệch
+		fmt.Sscan(s, &toiThieu)
+	}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangAnhSP}
+	b, err := replaydiff.Chay(ctx, n, g, st, ds, toiThieu, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bang strings.Builder
+	b.In(&bang)
+	t.Logf("\n%s", bang.String())
+	if err := b.Dat(100, 5); err != nil {
+		t.Fatal(err)
+	}
+}

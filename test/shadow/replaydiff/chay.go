@@ -141,6 +141,8 @@ var reSegID = regexp.MustCompile(`^/api/v1/categories/[^/]+`)
 var (
 	reShopAdminID = regexp.MustCompile(`^/api/v1/shops/admin/[^/]+/(ban|unban)$`)
 	reDonID       = regexp.MustCompile(`^/api/v1/seller-application/[^/]+/(approve|reject)$`)
+	// Lát 3d.1: ảnh sản phẩm.
+	reAnhSP = regexp.MustCompile(`^/api/v1/products/[^/]+/images(/[^/]+(/main)?)?$`)
 )
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
@@ -155,6 +157,15 @@ func RouteCua(method, path string) string {
 	}
 	if m := reShopAdminID.FindStringSubmatch(path); m != nil {
 		return method + " /api/v1/shops/admin/{id}/" + m[1]
+	}
+	if m := reAnhSP.FindStringSubmatch(path); m != nil {
+		switch {
+		case m[2] != "":
+			return method + " /api/v1/products/{productId}/images/{imageId}/main"
+		case m[1] != "":
+			return method + " /api/v1/products/{productId}/images/{imageId}"
+		}
+		return method + " /api/v1/products/{productId}/images"
 	}
 	if m := reDonID.FindStringSubmatch(path); m != nil {
 		return method + " /api/v1/seller-application/{id}/" + m[1]
@@ -823,4 +834,95 @@ func ChuanID009(b []byte) []byte {
 		i++
 	}
 	return ra.Bytes()
+}
+
+// RouteGhi3d1 là 3 route ghi ảnh sản phẩm của lát 3d.1.
+var RouteGhi3d1 = []string{
+	"POST /api/v1/products/{productId}/images",
+	"PATCH /api/v1/products/{productId}/images/{imageId}/main",
+	"DELETE /api/v1/products/{productId}/images/{imageId}",
+}
+
+// SoBienTheMuc3d1: số dòng của product-image.muc.jsonl (scripts/probe/sinh-muc-3d1.mjs).
+const SoBienTheMuc3d1 = 103
+
+// KichBan3d1: biến thể một bước của file cộng chuỗi nhiều bước (main duy
+// nhất qua chuỗi thao tác, xoá rồi thao tác lại, ADMIN trên shop người khác),
+// chuỗi kết bằng GET danh sách để so trạng thái qua thân phản hồi.
+func KichBan3d1(file string) ([]BienThe, error) {
+	ds, err := DocMuc(file)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	for _, r := range RouteGhi3d1 {
+		if !routes[r] {
+			return nil, fmt.Errorf("replaydiff: %s thiếu route %s", file, r)
+		}
+	}
+	if len(ds) != SoBienTheMuc3d1 || len(routes) != len(RouteGhi3d1) {
+		return nil, fmt.Errorf("replaydiff: %s có %d biến thể trên %d route, muốn %d trên %d",
+			file, len(ds), len(routes), SoBienTheMuc3d1, len(RouteGhi3d1))
+	}
+	ct := "application/json"
+	buoc := func(role, method, path, body string) golden.MucOffline {
+		m := golden.MucOffline{Module: "product-image", Method: method, Path: "/api/v1" + path, Csrf: "co", MsDongHo: 1794625445678}
+		if role != "" {
+			r := role
+			m.Auth = &r
+		}
+		if body != "" {
+			b := body
+			m.ContentType, m.Body = &ct, &b
+		}
+		return m
+	}
+	const (
+		sp      = "01900000-0000-7000-8000-0000000d0001"
+		spKhac  = "01900000-0000-7000-8000-0000000d0002"
+		spTrong = "01900000-0000-7000-8000-0000000d0004"
+		a1      = "01900000-0000-7000-8000-0000000e0001"
+		a2      = "01900000-0000-7000-8000-0000000e0002"
+		a3      = "01900000-0000-7000-8000-0000000e0003"
+		moi1    = "01a00000-0000-7000-8000-000000000001" // id đầu tiên của uuid_generate_v7 tất định
+		moi2    = "01a00000-0000-7000-8000-000000000002"
+	)
+	tao := func(role, p, body string) golden.MucOffline {
+		return buoc(role, "POST", "/products/"+p+"/images", body)
+	}
+	main := func(role, p, a string) golden.MucOffline {
+		return buoc(role, "PATCH", "/products/"+p+"/images/"+a+"/main", "")
+	}
+	xoa := func(role, p, a string) golden.MucOffline {
+		return buoc(role, "DELETE", "/products/"+p+"/images/"+a, "")
+	}
+	list := func(p string) golden.MucOffline { return buoc("", "GET", "/products/"+p+"/images", "") }
+	url := `"url":"http://localhost:9000/p/moi.png"`
+	chuoi := []BienThe{
+		{Ten: "pimg-chuoi-tao-main-list", Buoc: []golden.MucOffline{tao("SELLER", sp, `{`+url+`,"isMain":true}`), list(sp)}},
+		{Ten: "pimg-chuoi-tao-roi-main", Buoc: []golden.MucOffline{tao("SELLER", sp, `{`+url+`,"position":2}`), main("SELLER", sp, moi1), list(sp)}},
+		{Ten: "pimg-chuoi-main-a2-a3", Buoc: []golden.MucOffline{main("SELLER", sp, a2), main("SELLER", sp, a3), list(sp)}},
+		{Ten: "pimg-chuoi-xoa-roi-main", Buoc: []golden.MucOffline{xoa("SELLER", sp, a1), main("SELLER", sp, a1)}},
+		{Ten: "pimg-chuoi-xoa-hai-lan", Buoc: []golden.MucOffline{xoa("SELLER", sp, a2), xoa("SELLER", sp, a2)}},
+		{Ten: "pimg-chuoi-tao-hai-xoa-moi", Buoc: []golden.MucOffline{
+			tao("SELLER", spTrong, `{`+url+`}`), tao("SELLER", spTrong, `{`+url+`,"isMain":true,"alt":"b"}`),
+			xoa("SELLER", spTrong, moi1), list(spTrong)}},
+		{Ten: "pimg-chuoi-admin-sp-khac", Buoc: []golden.MucOffline{tao("ADMIN", spKhac, `{`+url+`,"isMain":true}`), list(spKhac)}},
+		{Ten: "pimg-chuoi-main-hai-lan", Buoc: []golden.MucOffline{main("SELLER", sp, a2), main("SELLER", sp, a2)}},
+		{Ten: "pimg-chuoi-xoa-main-tao-main", Buoc: []golden.MucOffline{xoa("SELLER", sp, a1), tao("SELLER", sp, `{`+url+`,"isMain":true}`), list(sp)}},
+		{Ten: "pimg-chuoi-tao-main-hai-lan", Buoc: []golden.MucOffline{
+			tao("SELLER", spTrong, `{`+url+`,"isMain":true}`), tao("SELLER", spTrong, `{`+url+`,"isMain":true}`), list(spTrong)}},
+		{Ten: "pimg-chuoi-seller-tao-admin-main", Buoc: []golden.MucOffline{tao("SELLER", sp, `{`+url+`}`), main("ADMIN", sp, moi1), list(sp)}},
+		{Ten: "pimg-chuoi-xoa-list", Buoc: []golden.MucOffline{xoa("SELLER", sp, a3), list(sp)}},
+		{Ten: "pimg-chuoi-tao-hai-main-moi2", Buoc: []golden.MucOffline{
+			tao("SELLER", sp, `{`+url+`}`), tao("SELLER", sp, `{`+url+`}`), main("SELLER", sp, moi2), xoa("SELLER", sp, moi1)}},
+	}
+	for i := range chuoi {
+		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]
+		chuoi[i].Route = RouteCua(last.Method, last.Path)
+	}
+	return append(ds, chuoi...), nil
 }

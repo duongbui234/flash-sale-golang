@@ -253,6 +253,17 @@ const MODULE = {
       ],
     };
   },
+  // Lát 3d.1: ProductImageController (GET public + 3 route ghi). Không MinIO,
+  // không audit, không outbox.
+  'product-image': () => ({
+    controllers: [dist('modules/product-image/product-image.controller.js').ProductImageController],
+    providers: [dist('modules/product-image/product-image.service.js').ProductImageService],
+    seed: 'product-image-ks3d.sql',
+    bang: [
+      { ten: 'catalog.product_images', sapTheo: ['id'] },
+      { ten: 'catalog.products', sapTheo: ['id'] },
+    ],
+  }),
   category: () => ({
     controllers: [dist('modules/category/category.controller.js').CategoryController],
     providers: [dist('modules/category/category.service.js').CategoryService],

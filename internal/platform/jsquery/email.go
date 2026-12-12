@@ -119,6 +119,12 @@ func laFQDN(d []uint16) bool {
 	if laToanChuSo(tld) {
 		return false
 	}
+	return nhanFQDNHopLe(nhan)
+}
+
+// nhanFQDNHopLe là vòng parts.every của isFQDN (allow_underscores tắt,
+// ignore_max_length tắt).
+func nhanFQDNHopLe(nhan [][]uint16) bool {
 	for _, p := range nhan {
 		if len(p) > 63 || len(p) == 0 {
 			return false
