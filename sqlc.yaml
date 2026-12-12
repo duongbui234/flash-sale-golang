@@ -152,3 +152,15 @@ sql:
         <<: *go_chung
         package: iamdb
         out: internal/iam/internal/iamdb
+
+  # marketing (spec SP3 §9.2, lát 3f): query đầu tiên là
+  # db/query/marketing/voucher.sql (module marketing/voucher). Thêm CÙNG commit
+  # với query đó (xem ghi chú đầu danh sách sql:).
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query/marketing
+    gen:
+      go:
+        <<: *go_chung
+        package: marketingdb
+        out: internal/marketing/internal/marketingdb

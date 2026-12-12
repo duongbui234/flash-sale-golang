@@ -22,6 +22,9 @@ var (
 	// mang chuỗi đã chụp ("Permission denied: <role> lacks '<p>'", "User not
 	// authenticated"); chuỗi mặc định chỉ là phao cứu sinh.
 	ErrForbidden = errors.New("cấm")
+	// ErrGone ⇒ 410, msg mặc định "Gone" (GoneException của Nest; lát 3f:
+	// claim voucher hết hạn). Dịch vụ kèm UserMessager mang chuỗi đã chụp.
+	ErrGone = errors.New("đã hết hiệu lực")
 )
 
 // UserMessager là lỗi mang sẵn thông báo dành cho người dùng cuối.
@@ -91,6 +94,8 @@ func classify(err error) (int, string) {
 		return http.StatusUnauthorized, "Unauthorized"
 	case errors.Is(err, ErrForbidden):
 		return http.StatusForbidden, "Forbidden"
+	case errors.Is(err, ErrGone):
+		return http.StatusGone, "Gone"
 	}
 
 	// Không bao giờ lộ chi tiết lỗi nội bộ — khớp HttpExceptionFilter.

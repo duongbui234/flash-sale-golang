@@ -24,7 +24,27 @@ func (x Time) Time() time.Time { return x.t }
 func (x Time) IsZero() bool    { return x.t.IsZero() }
 
 func (x Time) MarshalJSON() ([]byte, error) {
-	return []byte(strconv.Quote(x.t.UTC().Format(jsISOLayout))), nil
+	return []byte(strconv.Quote(ChuoiISO(x.t))), nil
+}
+
+// ChuoiISO là Date.prototype.toISOString(): năm ngoài 0..9999 in dạng mở rộng
+// ±YYYYYY (vd "+010000-01-01T00:00:00.000Z", "-000001-…"); time.Format của Go
+// in "10000-…" — lát 3f, campaign kết thúc "9999-12-31T24:00" lưu năm 10000.
+func ChuoiISO(t time.Time) string {
+	t = t.UTC()
+	y := t.Year()
+	if y >= 0 && y <= 9999 {
+		return t.Format(jsISOLayout)
+	}
+	dau := "+"
+	if y < 0 {
+		dau, y = "-", -y
+	}
+	nam := strconv.Itoa(y)
+	for len(nam) < 6 {
+		nam = "0" + nam
+	}
+	return dau + nam + t.Format("-01-02T15:04:05.000Z")
 }
 
 func (x *Time) UnmarshalJSON(b []byte) error {

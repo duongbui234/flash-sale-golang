@@ -1,0 +1,9 @@
+[
+  {"dto":"admin","file":"modules/voucher/dto/create-admin-voucher.dto.js","lop":"CreateAdminVoucherDto","loai":"body"},
+  {"dto":"seller","file":"modules/voucher/dto/create-seller-voucher.dto.js","lop":"CreateSellerVoucherDto","loai":"body"},
+  {"dto":"update","file":"modules/voucher/dto/update-voucher.dto.js","lop":"UpdateVoucherDto","loai":"body"},
+  {"dto":"claim","file":"modules/voucher/dto/claim-voucher.dto.js","lop":"ClaimVoucherDto","loai":"body"},
+  {"dto":"list","file":"modules/voucher/dto/list-vouchers.dto.js","lop":"ListVouchersDto","loai":"query"},
+  {"dto":"my","file":"modules/voucher/dto/list-my-vouchers.dto.js","lop":"ListMyVouchersDto","loai":"query"},
+  {"dto":"shop","file":"modules/voucher/shop-voucher.controller.js","lop":"ShopVoucherQueryDto","thamSo":"ShopVoucherController.listForShop#1","loai":"query"}
+]

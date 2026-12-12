@@ -76,6 +76,10 @@ type routerDeps struct {
 	// SinhV7 là uuidv7() của product.service (id sản phẩm mới, lát 3e);
 	// replaydiff đặt rng tất định. nil ⇒ uuidv7.Moi(Now, nil) trong product.New.
 	SinhV7 *uuidv7.Sinh
+	// Loc là múi giờ dùng cho `new Date(chuỗi không offset)` của voucher (lát
+	// 3f); nil ⇒ time.Local (cùng TZ container với Nest). Replaydiff đặt UTC
+	// như Node chạy với TZ=UTC.
+	Loc *time.Location
 
 	// DummyBcrypt: hash bcrypt hợp lệ cost 12 mà login so mật khẩu khi email
 	// không có user (spec SP2 §12.1 M7, M11; NB-040) và so thêm khi hash của
@@ -245,6 +249,7 @@ func buildMux(d routerDeps) *chi.Mux {
 		mountUpload(r, g, kho)
 		mountSearch(r, d, g)
 		mountFeatureFlag(r, d, g, au)
+		mountMarketing(r, d, g)
 	})
 	return r
 }

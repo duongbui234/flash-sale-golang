@@ -72,12 +72,22 @@ function mau(x) {
   if (x.rang.has('isInt') || x.rang.has('isNumber')) return x.min ?? 1;
   if (x.rang.has('isBoolean')) return true;
   if (x.rang.has('isUuid')) return '5b2c0000-0000-7000-8000-000000000001';
+  if (x.rang.has('isNumberString')) return '100';
+  if (x.rang.has('isDateString')) return '2026-12-01T00:00:00.000Z';
   return 'abc';
 }
 
 const ra = [];
 for (const c of cauHinh) {
-  const lop = reqNest(path.join(NEST_BACKEND, 'dist', c.file))[c.lop];
+  // c.thamSo = "Controller.phuongThuc#i": lớp không export, lấy từ
+  // design:paramtypes của tham số thứ i (vd ShopVoucherQueryDto).
+  let lop = reqNest(path.join(NEST_BACKEND, 'dist', c.file))[c.lop];
+  if (!lop && c.thamSo) {
+    const [ctl, pt, i] = c.thamSo.split(/[.#]/);
+    const C = reqNest(path.join(NEST_BACKEND, 'dist', c.file))[ctl];
+    lop = Reflect.getMetadata('design:paramtypes', C.prototype, pt)?.[Number(i)];
+    if (lop?.name !== c.lop) lop = undefined;
+  }
   if (!lop) throw new Error(`không thấy lớp ${c.lop} trong ${c.file}`);
   const meta = docMeta(lop);
   const ten = Object.keys(meta);
@@ -120,6 +130,17 @@ for (const c of cauHinh) {
           'http://a.vn/<x>', 'http://a.vn/ x', 'u:p@a.vn', 'data:image/png;base64,AA', 'http://' + 'a'.repeat(64) + '.vn',
           'https://a.vn/' + 'x'.repeat(2071), 'https://a.vn/' + 'x'.repeat(2072), 'HTTPS://A.VN/X?Y#Z', 'http://1.2.3.4'];
         URL.forEach((v, i) => them(`${k}-url${i}`, J({ ...hopLe, [k]: v })));
+      }
+      if (x.rang.has('isNumberString')) {
+        const SO = ['+1', '-1', '.5', '1.', '1e3', ' 1', '1 ', '001', '-0', '1.2.3', '\u0663', '1,5', '0.0001',
+          '99999999999999999999.9999', '-.5', '+', '.', '١'];
+        SO.forEach((v, i) => them(`${k}-numstr${i}`, J({ ...hopLe, [k]: v })));
+      }
+      if (x.rang.has('isDateString')) {
+        const NGAY = ['2026-12-01', '2026-12-01T00:00:00Z', '2026-12-12 10:00', '2026-W51', '2026-346', '2026-12-12T10:00+07',
+          '2026-12-12T10:00:00+0700', '0000-01-01', '2026-02-31', '2026-13-01', '2026-12-12T24:00', '12/12/2026', 'x',
+          '2026', '+2026-12-12', '2026-12-12T10:00:00.123456Z', '2026-12-12t10:00z', '2026-12-12T10:00:00,5Z'];
+        NGAY.forEach((v, i) => them(`${k}-date${i}`, J({ ...hopLe, [k]: v })));
       }
       if (x.max !== undefined) for (const d of [x.max, x.max + 1]) them(`${k}-max${d}`, J({ ...hopLe, [k]: d }));
       if (x.min !== undefined) for (const d of [x.min, x.min - 1]) them(`${k}-min${d}`, J({ ...hopLe, [k]: d }));

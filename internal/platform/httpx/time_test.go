@@ -83,3 +83,20 @@ func TestNilPointerMarshalDefaultBehavior(t *testing.T) {
 		t.Errorf("nil pointer JSON marshal phải ra null, nhận %s", out)
 	}
 }
+
+func TestChuoiISO_NamMoRong(t *testing.T) {
+	for _, c := range []struct {
+		t    time.Time
+		muon string
+	}{
+		{time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), "+010000-01-01T00:00:00.000Z"},
+		{time.Date(275760, 9, 13, 0, 0, 0, 0, time.UTC), "+275760-09-13T00:00:00.000Z"},
+		{time.Date(-1, 1, 1, 0, 0, 0, 5e6, time.UTC), "-000001-01-01T00:00:00.005Z"},
+		{time.Date(0, 3, 1, 0, 0, 0, 0, time.UTC), "0000-03-01T00:00:00.000Z"},
+		{time.Date(2026, 12, 12, 1, 2, 3, 4e6, time.UTC), "2026-12-12T01:02:03.004Z"},
+	} {
+		if got := ChuoiISO(c.t); got != c.muon {
+			t.Errorf("ChuoiISO(%v) = %s, muốn %s", c.t, got, c.muon)
+		}
+	}
+}
