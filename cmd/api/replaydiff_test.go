@@ -474,3 +474,92 @@ func TestReplaydiff_3f(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+var bangReview = []replaydiff.Bang{
+	{Ten: "catalog.product_reviews", SapTheo: []string{"id"}},
+	{Ten: "catalog.review_reports", SapTheo: []string{"id"}},
+	{Ten: "catalog.review_votes", SapTheo: []string{"id"}},
+	{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+	{Ten: "platform.idempotency_keys", SapTheo: []string{"user_id", "endpoint", "key"}},
+	{Ten: "platform.file_objects", SapTheo: []string{"id"}},
+	{Ten: "platform.file_references", SapTheo: []string{"id"}},
+	{Ten: "zz_s3.objects", SapTheo: []string{"key"}},
+}
+
+// TestReplaydiff_3g: 11 route ghi review của lát 3g — Nest thật (p-offline
+// --module review: IdempotencyInterceptor, OutboxWriterService, MinioService
+// thật trỏ MinIO giả) và router Go trên cùng seed review-ks3g.sql (+
+// review-ks3g.redis.json). Host URL media "minio.test:9000" độc lập với MinIO
+// giả (hai bên đọc MINIO_* thô riêng cho review).
+func TestReplaydiff_3g(t *testing.T) {
+	if os.Getenv("RUN_REPLAYDIFF") != "1" {
+		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
+	}
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	dbN, poolN := moDatabaseReplay(t)
+	dbG, poolG := moDatabaseReplay(t)
+	testdb.NapSeed(t, dbN, "review-ks3g.sql")
+	testdb.NapSeed(t, dbG, "review-ks3g.sql")
+	s3 := replaydiff.MoS3Gia()
+	t.Cleanup(s3.Srv.Close)
+	t.Setenv("PROBE_MINIO_ENDPOINT", "127.0.0.1")
+	t.Setenv("PROBE_MINIO_PORT", fmt.Sprint(s3.Cong()))
+	t.Setenv("PROBE_MINIO_ACCESS_KEY", replaydiff.S3GiaAccessKey)
+	t.Setenv("PROBE_MINIO_SECRET_KEY", replaydiff.S3GiaSecretKey)
+	t.Setenv("PROBE_MINIO_BUCKET", replaydiff.S3GiaBucket)
+	nTho := replaydiff.MoAppNest(t, "../..", "review", dbN.URL)
+	var ms atomic.Int64
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	cfg.MinioEndpoint, cfg.MinioPort, cfg.MinioUseSSL = "127.0.0.1", s3.Cong(), false
+	cfg.MinioAccessKey, cfg.MinioSecretKey, cfg.MinioBucket = replaydiff.S3GiaAccessKey, replaydiff.S3GiaSecretKey, replaydiff.S3GiaBucket
+	cfg.MinioHostReview = "minio.test:9000"
+	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
+	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
+	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(buildRouter(d))
+	t.Cleanup(srv.Close)
+	gTho := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: "review-ks3g.sql", DatNow: ms.Store}
+	n := replaydiff.BenS3{Ben: nTho, S3: s3, Pool: poolN}
+	g := replaydiff.BenS3{Ben: gTho, S3: s3, Pool: poolG}
+	ds, err := replaydiff.KichBan3g(filepath.Join(golden.OfflineDir(), "review.muc.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := os.Getenv("REPLAYDIFF_LOC"); s != "" { // chạy thử: chỉ biến thể có tên chứa s
+		var con []replaydiff.BienThe
+		for _, b := range ds {
+			if strings.Contains(b.Ten, s) {
+				con = append(con, b)
+			}
+		}
+		ds = con
+	}
+	toiThieu := 100
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_ROUTE"); s != "" { // chạy thử nhanh khi dò lệch
+		fmt.Sscan(s, &toiThieu)
+	}
+	moiBienThe := 5
+	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_BIEN_THE"); s != "" {
+		fmt.Sscan(s, &moiBienThe)
+	}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangReview}
+	b, err := replaydiff.Chay(ctx, n, g, st, ds, toiThieu, moiBienThe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bang strings.Builder
+	b.In(&bang)
+	t.Logf("\n%s", bang.String())
+	if s3.Goi.Load() == 0 && os.Getenv("REPLAYDIFF_LOC") == "" {
+		t.Fatal("MinIO giả không nhận request nào")
+	}
+	if k := s3.SaiKy.Load(); k != 0 {
+		t.Fatalf("%d request tới MinIO giả sai chữ ký: %v", k, s3.Loi())
+	}
+	if err := b.Dat(100, 5); err != nil {
+		t.Fatal(err)
+	}
+}

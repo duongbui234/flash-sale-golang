@@ -30,6 +30,8 @@ type MucOffline struct {
 	ContentType *string `json:"contentType"`
 	Body        *string `json:"body"`
 	MsDongHo    int64   `json:"msDongHo"`
+	// IdemKey (lát 3g): header Idempotency-Key ("" vẫn gửi header rỗng).
+	IdemKey *string `json:"idemKey,omitempty"`
 }
 
 // GoldenOffline là một file test/golden/offline/<id>.json.

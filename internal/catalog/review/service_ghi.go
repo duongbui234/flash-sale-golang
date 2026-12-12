@@ -409,13 +409,11 @@ func (s *ghi) Sua(ctx context.Context, id string, t jsquery.Than, userID string)
 	}
 	ttMoi := trangThaiQuet(kq)
 
+	// images: dto.images ?? row.images — ảnh cũ là jsonb null thì Prisma ghi
+	// lại đúng jsonb null (replaydiff lát 3g: 200, không phải 500).
 	anhJSON := string(row.Images)
 	if !vang(anh) {
 		anhJSON = string(anh.JSON())
-	} else if string(row.Images) == "null" {
-		// images: (row.images as InputJsonValue) = null ⇒ Prisma từ chối JS
-		// null cho field Json (cần Prisma.JsonNull) ⇒ 500 (NB-105).
-		return nil, errPrisma
 	}
 	videoMoi := row.VideoUrl
 	if !vang(video) {

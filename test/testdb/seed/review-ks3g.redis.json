@@ -1,0 +1,6 @@
+{
+  "_ghiChu": "Phiên Redis của lát 3g, đặt SAU session:off-<role> mặc định. off-seller2: 049944 (chủ shop c0004) role SELLER; off-user2: 049945 role USER (tác giả r06, r07, r08, r10, r12-r14); off-user3: 049942 role USER (đã vote r06, đã báo cáo r10).",
+  "session:off-seller2": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049944\",\"role\":\"SELLER\"}",
+  "session:off-user2": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049945\",\"role\":\"USER\"}",
+  "session:off-user3": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049942\",\"role\":\"USER\"}"
+}

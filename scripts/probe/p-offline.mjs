@@ -346,6 +346,42 @@ const MODULE = {
       { ten: 'marketing.payment_discounts', sapTheo: ['id'] },
     ],
   }),
+  // Lát 3g: năm controller review (route ghi + GET danh sách) với
+  // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
+  // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc
+  // MINIO_* thô lúc import (NB-104) để kiểm host URL media: đặt trước require,
+  // host "minio.test:9000" độc lập với MinIO giả (seed review-ks3g.sql).
+  review: () => {
+    process.env.MINIO_ENDPOINT = 'minio.test';
+    process.env.MINIO_PORT = '9000';
+    process.env.MINIO_BUCKET = 'flashsale';
+    const c = (f) => dist('modules/review/controllers/' + f);
+    const s = (f) => dist('modules/review/services/' + f);
+    return {
+      controllers: [c('review.controller.js').ReviewController, c('review.controller.js').ProductReviewListController,
+        c('review-admin.controller.js').ReviewAdminController, c('review-vote.controller.js').ReviewVoteController,
+        c('review-seller.controller.js').ReviewSellerController],
+      providers: [s('review.service.js').ReviewService, s('review-report.service.js').ReviewReportService,
+        s('review-admin.service.js').ReviewAdminService, s('review-vote.service.js').ReviewVoteService,
+        s('profanity.service.js').ProfanityService,
+        dist('modules/review/dispatchers/review-event.dispatcher.js').ReviewEventDispatcher,
+        dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+        dist('core/storage/minio.service.js').MinioService,
+        dist('modules/idempotency/idempotency.service.js').IdempotencyService,
+        dist('modules/idempotency/idempotency.interceptor.js').IdempotencyInterceptor],
+      seed: 'review-ks3g.sql',
+      bang: [
+        { ten: 'catalog.product_reviews', sapTheo: ['id'] },
+        { ten: 'catalog.review_reports', sapTheo: ['id'] },
+        { ten: 'catalog.review_votes', sapTheo: ['id'] },
+        { ten: 'platform.outbox_events', sapTheo: ['id'] },
+        { ten: 'platform.idempotency_keys', sapTheo: ['user_id', 'endpoint', 'key'] },
+        { ten: 'platform.file_objects', sapTheo: ['id'] },
+        { ten: 'platform.file_references', sapTheo: ['id'] },
+        { ten: 'zz_s3.objects', sapTheo: ['key'] },
+      ],
+    };
+  },
   // Lát 3d.1: ProductImageController (GET public + 3 route ghi). Không MinIO,
   // không audit, không outbox.
   'product-image': () => ({
@@ -613,7 +649,11 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'voucher') {
     h['x-correlation-id'] = 'ks3f-offline';
     h['user-agent'] = 'ks3f-probe';
+  } else if (TEN_MODULE === 'review') {
+    h['x-correlation-id'] = 'ks3g-offline';
+    h['user-agent'] = 'ks3g-probe';
   }
+  if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {
     h.authorization = 'Bearer ' + token(muc.auth, muc.sub, muc.sid);
     if (muc.csrf === 'co' || muc.csrf === 'lech') {

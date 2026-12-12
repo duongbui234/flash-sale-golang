@@ -124,6 +124,12 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "voucher":
 		req.Header.Set("X-Correlation-ID", "ks3f-offline")
 		req.Header.Set("User-Agent", "ks3f-probe")
+	case "review":
+		req.Header.Set("X-Correlation-ID", "ks3g-offline")
+		req.Header.Set("User-Agent", "ks3g-probe")
+	}
+	if m.IdemKey != nil {
+		req.Header["Idempotency-Key"] = []string{*m.IdemKey}
 	}
 	return req, nil
 }
@@ -167,6 +173,10 @@ var (
 	reVoucherCode = regexp.MustCompile(`^/api/v1/vouchers/[^/]+$`)
 	reShopVoucher = regexp.MustCompile(`^/api/v1/shops/[^/]+/vouchers$`)
 	reVoucherID   = regexp.MustCompile(`^/api/v1/(dashboard|admin)/vouchers/[^/]+(/stats|/audit)?$`)
+	// Lát 3g: review (/reviews/me là route tĩnh của GET).
+	reReviewID      = regexp.MustCompile(`^/api/v1/reviews/([^/]+)(/reports|/votes)?$`)
+	reReviewSeller  = regexp.MustCompile(`^/api/v1/seller/reviews/[^/]+/reply$`)
+	reReviewKiemDuy = regexp.MustCompile(`^/api/v1/admin/reviews/[^/]+/status$`)
 )
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
@@ -208,6 +218,15 @@ func RouteCua(method, path string) string {
 	}
 	if m := reVoucherID.FindStringSubmatch(path); m != nil {
 		return method + " /api/v1/" + m[1] + "/vouchers/{id}" + m[2]
+	}
+	if m := reReviewID.FindStringSubmatch(path); m != nil && !(method == http.MethodGet && m[1] == "me" && m[2] == "") {
+		return method + " /api/v1/reviews/{id}" + m[2]
+	}
+	if reReviewSeller.MatchString(path) {
+		return method + " /api/v1/seller/reviews/{id}/reply"
+	}
+	if reReviewKiemDuy.MatchString(path) {
+		return method + " /api/v1/admin/reviews/{id}/status"
 	}
 	if method == http.MethodDelete && reUploadID.MatchString(path) {
 		return method + " /api/v1/upload/{id}"
@@ -1342,6 +1361,147 @@ func KichBan3f(file string) ([]BienThe, error) {
 			claim("PLAT10"), user2(claim("PLAT10")), buoc("ADMIN", "GET", "/admin/vouchers/"+plat10+"/audit", "")}},
 		{Ten: "vc-chuoi-list-trang-hai", Buoc: []golden.MucOffline{buoc("USER", "GET", "/vouchers?limit=2", ""),
 			buoc("USER", "GET", "/vouchers?limit=2&cursor=01900000-0000-7000-8000-0000000e000a", "")}},
+	}
+	for i := range chuoi {
+		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]
+		chuoi[i].Route = RouteCua(last.Method, last.Path)
+	}
+	return append(ds, chuoi...), nil
+}
+
+// RouteReview3g là 11 route ghi review của lát 3g.
+var RouteReview3g = []string{
+	"POST /api/v1/reviews",
+	"GET /api/v1/reviews/me",
+	"DELETE /api/v1/reviews/{id}",
+	"PATCH /api/v1/reviews/{id}",
+	"POST /api/v1/reviews/{id}/reports",
+	"POST /api/v1/reviews/{id}/votes",
+	"DELETE /api/v1/reviews/{id}/votes",
+	"GET /api/v1/seller/reviews",
+	"PATCH /api/v1/seller/reviews/{id}/reply",
+	"GET /api/v1/admin/reviews/queue",
+	"PATCH /api/v1/admin/reviews/{id}/status",
+}
+
+// SoBienTheMuc3g: số dòng của review.muc.jsonl (scripts/probe/sinh-muc-3g.mjs).
+const SoBienTheMuc3g = 300
+
+// KichBan3g: biến thể một bước của review.muc.jsonl cộng chuỗi nhiều bước
+// (idempotency: replay, nhả khoá khi lỗi; tạo → sửa → xoá; báo cáo đủ ngưỡng
+// → hàng chờ → kiểm duyệt; vote bật/tắt; trả lời seller; rate limit 3/giờ).
+func KichBan3g(file string) ([]BienThe, error) {
+	ds, err := DocMuc(file)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string]bool{}
+	for _, b := range ds {
+		routes[b.Route] = true
+	}
+	for _, r := range RouteReview3g {
+		if !routes[r] {
+			return nil, fmt.Errorf("replaydiff: %s thiếu route %s", file, r)
+		}
+	}
+	if len(ds) != SoBienTheMuc3g || len(routes) != len(RouteReview3g) {
+		return nil, fmt.Errorf("replaydiff: %s có %d biến thể trên %d route, muốn %d trên %d",
+			file, len(ds), len(routes), SoBienTheMuc3g, len(RouteReview3g))
+	}
+	const ms = 1794625445678
+	ct := "application/json"
+	buoc := func(role, method, path, body string) golden.MucOffline {
+		m := golden.MucOffline{Module: "review", Method: method, Path: "/api/v1" + path, Csrf: "co", MsDongHo: ms}
+		if role != "" {
+			r := role
+			m.Auth = &r
+		}
+		if body != "" {
+			b := body
+			m.ContentType, m.Body = &ct, &b
+		}
+		return m
+	}
+	idem := func(m golden.MucOffline, k string) golden.MucOffline {
+		m.IdemKey = &k
+		return m
+	}
+	phien := func(m golden.MucOffline, sub, sid string) golden.MucOffline {
+		m.Sub, m.Sid = &sub, &sid
+		return m
+	}
+	user2 := func(m golden.MucOffline) golden.MucOffline {
+		return phien(m, "5b2c0000-0000-7000-8000-000000049945", "off-user2")
+	}
+	user3 := func(m golden.MucOffline) golden.MucOffline {
+		return phien(m, "5b2c0000-0000-7000-8000-000000049942", "off-user3")
+	}
+	const (
+		i1   = "01900000-0000-7000-8000-000000330001"
+		i5   = "01900000-0000-7000-8000-000000330005"
+		i10  = "01900000-0000-7000-8000-00000033000a"
+		i11  = "01900000-0000-7000-8000-00000033000b"
+		i12  = "01900000-0000-7000-8000-00000033000c"
+		r01  = "01900000-0000-7000-8000-000000340001"
+		r06  = "01900000-0000-7000-8000-000000340006"
+		r07  = "01900000-0000-7000-8000-000000340007"
+		r08  = "01900000-0000-7000-8000-000000340008"
+		r10  = "01900000-0000-7000-8000-00000034000a"
+		p1   = "01900000-0000-7000-8000-000000300001"
+		moi  = "{id:0}"
+		anh  = "http://minio.test:9000/flashsale/2026/11/01/b.png"
+		phim = "http://minio.test:9000/flashsale/2026/11/01/v.mp4"
+	)
+	than := func(item string, them string) string {
+		return `{"orderItemId":"` + item + `","rating":5` + them + `}`
+	}
+	tao := func(item, k string) golden.MucOffline {
+		return idem(buoc("USER", "POST", "/reviews", than(item, "")), k)
+	}
+	sua := func(id, body string) golden.MucOffline { return buoc("USER", "PATCH", "/reviews/"+id, body) }
+	me := buoc("USER", "GET", "/reviews/me", "")
+	vote := func(id string) golden.MucOffline { return buoc("USER", "POST", "/reviews/"+id+"/votes", "") }
+	bovote := func(id string) golden.MucOffline { return buoc("USER", "DELETE", "/reviews/"+id+"/votes", "") }
+	bc := func(id string) golden.MucOffline {
+		return buoc("USER", "POST", "/reviews/"+id+"/reports", `{"reason":"SPAM"}`)
+	}
+	kd := func(id, st string) golden.MucOffline {
+		return buoc("ADMIN", "PATCH", "/admin/reviews/"+id+"/status", `{"status":"`+st+`"}`)
+	}
+	tl := func(id, s string) golden.MucOffline {
+		return buoc("SELLER", "PATCH", "/seller/reviews/"+id+"/reply", `{"reply":"`+s+`"}`)
+	}
+	chuoi := []BienThe{
+		{Ten: "rv-chuoi-tao-phat-lai-me", Buoc: []golden.MucOffline{tao(i1, "k-c1"), tao(i1, "k-c1"), me}},
+		{Ten: "rv-chuoi-tao-sua-sua-me", Buoc: []golden.MucOffline{tao(i1, "k-c2"), sua(moi, `{"rating":3}`),
+			sua(moi, `{"comment":"đéo ổn"}`), me}},
+		{Ten: "rv-chuoi-tao-media-xoa-hai-lan-vote", Buoc: []golden.MucOffline{
+			idem(buoc("USER", "POST", "/reviews", than(i10, `,"images":["`+anh+`"],"videoUrl":"`+phim+`"`)), "k-c3"),
+			buoc("USER", "DELETE", "/reviews/"+moi, ""), buoc("USER", "DELETE", "/reviews/"+moi, ""), vote(moi)}},
+		{Ten: "rv-chuoi-bao-cao-co-hang-cho-kiem-duyet", Buoc: []golden.MucOffline{bc(r10), vote(r10),
+			buoc("ADMIN", "GET", "/admin/reviews/queue", ""), kd(r10, "PUBLISHED"), vote(r10)}},
+		{Ten: "rv-chuoi-vote-vote-bo", Buoc: []golden.MucOffline{vote(r06), vote(r06),
+			buoc("USER", "GET", "/products/"+p1+"/reviews?sort=helpful", ""), bovote(r06)}},
+		{Ten: "rv-chuoi-tra-loi-hai-lan-me", Buoc: []golden.MucOffline{tl(r06, "Cảm ơn"), tl(r06, "Lần hai"),
+			user2(me)}},
+		{Ten: "rv-chuoi-an-tra-loi-sua", Buoc: []golden.MucOffline{kd(r06, "HIDDEN"), tl(r06, "x"),
+			user2(sua(r06, `{"rating":1}`)), kd(r06, "HIDDEN")}},
+		{Ten: "rv-chuoi-chiem-khoa-treo-phat-lai", Buoc: []golden.MucOffline{tao(i10, "k-treo"), tao(i10, "k-treo")}},
+		{Ten: "rv-chuoi-than-mang-nha-khoa", Buoc: []golden.MucOffline{
+			idem(buoc("USER", "POST", "/reviews", "[]"), "k-c4"), tao(i1, "k-c4")}},
+		{Ten: "rv-chuoi-dto-loi-nha-khoa", Buoc: []golden.MucOffline{
+			idem(buoc("USER", "POST", "/reviews", `{"orderItemId":"`+i1+`","rating":0}`), "k-c5"), tao(i1, "k-c5")}},
+		{Ten: "rv-chuoi-loi-nghiep-vu-nha-khoa", Buoc: []golden.MucOffline{tao(i5, "k-c6"), tao(i5, "k-c6")}},
+		{Ten: "rv-chuoi-rate-limit-3-gio", Buoc: []golden.MucOffline{tao(i1, "k-a"), tao(i10, "k-b"), tao(i12, "k-c"),
+			tao(i1, "k-d")}},
+		{Ten: "rv-chuoi-sua-idem-phat-lai", Buoc: []golden.MucOffline{idem(sua(r01, `{"rating":2}`), "k-p1"),
+			idem(sua(r01, `{"rating":2}`), "k-p1"), me}},
+		{Ten: "rv-chuoi-xoa-roi-tao-lai", Buoc: []golden.MucOffline{buoc("USER", "DELETE", "/reviews/"+r01, ""),
+			tao(i11, "k-c7")}},
+		{Ten: "rv-chuoi-bo-vote-vote-vote", Buoc: []golden.MucOffline{bovote(r07), vote(r07), vote(r07)}},
+		{Ten: "rv-chuoi-duyet-vote-bao-cao", Buoc: []golden.MucOffline{kd(r08, "PUBLISHED"), vote(r08), bc(r08),
+			user3(bc(r08))}},
+		{Ten: "rv-chuoi-user3-bao-cao-r06", Buoc: []golden.MucOffline{user3(bc(r06)), kd(r06, "HIDDEN"), user3(vote(r06))}},
 	}
 	for i := range chuoi {
 		last := chuoi[i].Buoc[len(chuoi[i].Buoc)-1]

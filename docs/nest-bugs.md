@@ -159,3 +159,16 @@ Port nguyên; mỗi mục là biến thể của `KichBan3f` (≥5 cặp, so v�
 | NB-099 | `GET /dashboard/vouchers/:id/stats` không kiểm voucher đã xoá: chủ vẫn xem được thống kê voucher đã xoá | `vc-chuoi-xoa-roi-stats` |
 | NB-100 | Admin sửa `endDate` không kiểm "chỉ gia hạn" như người bán: rút ngắn được campaign, kể cả về quá khứ, ảnh hưởng mọi coupon chung campaign | `vc-off-asua-6`, `vc-chuoi-asua-roi-audit` |
 
+
+### Review ghi — SP3 lát 3g
+
+Port nguyên; mỗi mục là biến thể của `KichBan3g` (≥5 cặp, so với Nest thật qua `p-offline --module review`) hoặc ghi rõ "đọc mã". Nguồn: phiếu module `docs/superpowers/specs/2026-12-12-sp3g-review-ghi.md`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-101 | `PATCH /admin/reviews/:id/status` với `status` ngoài `PUBLISHED`/`HIDDEN`: `@IsEnum(mảng)` cho thông điệp liệt kê rỗng | `rv-off-kd-flagged`, `rv-off-kd-removed`, `rv-off-kd-thuong`; corpus `review/testdata/dto.jsonl` |
+| NB-102 | Role SELLER không có `review:read:own` ⇒ `GET /seller/reviews` trả 403 cho người bán; chỉ ADMIN (có quyền) gọi được | `rv-off-sl-role-seller`, `rv-off-sl-seller2` |
+| NB-103 | `DELETE /reviews/:id/votes` không kiểm review: id không có ⇒ 500 (P2025 ở `update`); review đã xoá/ẩn vẫn bỏ vote được | `rv-off-bovote-khong-co`, `rv-off-bovote-r05-da-xoa`, `rv-off-bovote-r04-an` |
+| NB-104 | `review.service.ts` đọc `MINIO_ENDPOINT`/`MINIO_PORT`/`MINIO_BUCKET` từ `process.env` lúc import, trước khi ConfigModule nạp `.env`: chạy chỉ bằng `.env` thì host URL media được chấp nhận là `localhost:9000` | đọc mã; Go đọc biến môi trường thô (`config.MinioHostReview`) |
+| NB-105 | Thân là mảng `[]` qua được ValidationPipe: `POST /reviews` và `POST …/reports` ⇒ 500 (khoá idempotency được nhả); `PATCH …/reply` ghi `seller_reply_at` mà `seller_reply` vẫn `NULL` (outbox `review.replied`); `PATCH /admin/…/status` chỉ đổi `updated_at`, outbox không có `nextStatus`; `PATCH /reviews/:id` là một lần sửa rỗng (`edit_count` + 1) | `rv-off-tao-than-mang`, `rv-off-bc-than-mang`, `rv-off-tl-than-mang`, `rv-off-kd-than-mang`, `rv-off-sua-than-mang`, `rv-chuoi-than-mang-nha-khoa` |
+| NB-106 | `seller_reply = ''` coi như chưa trả lời ⇒ trả lời đè được. Đọc mã: vote đua nhau trùng (P2002) làm hỏng transaction ⇒ 500; `complete()` của idempotency lỗi sau khi review đã commit ⇒ 500 mà review vẫn còn | `rv-off-tl-r12-tra-loi-rong` |
