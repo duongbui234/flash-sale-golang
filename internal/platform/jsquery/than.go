@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
@@ -201,6 +202,55 @@ func EachIsNotEmptyThan(msg string) CheckThan {
 func IsUUIDAllThan(msg string) CheckThan {
 	return CheckThan{func(v jsbody.Value) (bool, error) {
 		return v.Kieu() == jsbody.KieuChuoi && reUUIDAll.MatchString(v.ChuoiWTF8()), nil
+	}, msg}
+}
+
+// IsNumberStringThan: @IsNumberString() — chuỗi và validator.isNumeric(v)
+// không tuỳ chọn: /^[+-]?([0-9]*[.])?[0-9]+$/ ("+1", ".5", "-0", "001" qua;
+// "1.", "1e3", " 1" trượt).
+func IsNumberStringThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		return v.Kieu() == jsbody.KieuChuoi && laChuoiSo(v.ChuoiWTF8()), nil
+	}, msg}
+}
+
+func laChuoiSo(s string) bool {
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		s = s[1:]
+	}
+	cham := strings.IndexByte(s, '.')
+	nguyen, le := "", s
+	if cham >= 0 {
+		nguyen, le = s[:cham], s[cham+1:]
+	}
+	return toanSo(nguyen, true) && toanSo(le, false)
+}
+
+func toanSo(s string, choRong bool) bool {
+	if s == "" {
+		return choRong
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// IsDateStringThan: @IsDateString() — chuỗi và validator.isISO8601(v) không
+// strict (LaISO8601, iso8601.go).
+func IsDateStringThan(msg string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		return v.Kieu() == jsbody.KieuChuoi && LaISO8601(donViUTF16(v.ChuoiWTF8())), nil
+	}, msg}
+}
+
+// IsEnumThan: @IsEnum(enumChuoi) — giá trị === một trong vals (enum Prisma
+// chỉ có giá trị chuỗi).
+func IsEnumThan(msg string, vals ...string) CheckThan {
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		return v.Kieu() == jsbody.KieuChuoi && slices.Contains(vals, v.ChuoiWTF8()), nil
 	}, msg}
 }
 
