@@ -13,14 +13,15 @@ Hiện trạng (master `520b187`): 54 route của 3c–3g đã có trên Go, rep
 
 ## 1. Việc trong repo phải xong trước lần cắt đầu tiên
 
-Thêm rule `go` mới vào `routes.yaml` sẽ làm **CI đỏ** ở hai chỗ (đã thử trên bản sao `routes.yaml` có đủ rule mới).
+Thêm rule `go` mới vào `routes.yaml` từng làm **CI đỏ** ở hai chỗ (đã thử trên bản sao `routes.yaml` có đủ rule mới). Chỗ (a) đã sửa; chỗ (b) sửa trong từng commit cắt.
 
-**(a) `TestGoldenFixture_MoiRuleShadowGoCoGolden` — chờ chủ dự án chọn.**
+**(a) `TestGoldenFixture_MoiRuleShadowGoCoGolden` — đã xử lý (cách B, chủ dự án chọn 2026-12-13).**
 
-Test này đòi mỗi rule `go` có ít nhất một golden mà request khớp rule. Nó chỉ đếm golden sống và golden offline `test/golden/offline/*.json`. Bằng chứng của 3c–3g là corpus replaydiff `test/golden/offline/{shop,product-image,upload,product,voucher,review}.muc.jsonl`, chạy với Nest thật mỗi lần (spec quy trình nhanh, dòng 15: "không golden JSON từng mục"), nên test không đếm. Hai cách:
+Test này đòi mỗi rule `go` có ít nhất một request khớp rule trong bằng chứng. Ngoài golden sống và golden offline `*.json`, test giờ đếm cả corpus replaydiff `test/golden/offline/{shop,product-image,upload,product,voucher,review}.muc.jsonl` (danh sách `corpusReplaydiffPhuRule` trong `cmd/api/golden_fixture_test.go`). Đã thử với đủ 52 rule mới: test xanh, và một rule `go` không có corpus vẫn bị bắt. CI không phát lại response Nest đã chụp cho 3c–3g; bằng chứng so với Nest là replaydiff, chạy tay trước khi cắt:
 
-- **A.** Chụp golden offline `*.json` cho 6 module, kèm harness replay router Go cho mỗi module. Mỗi module cần seed riêng, upload/logo cần thêm S3 giả. Việc lớn, và lặp lại đúng thứ replaydiff đã so.
-- **B (đề xuất).** Cho test đếm thêm request trong `*.muc.jsonl`, đọc bằng `replaydiff.DocMuc`. Sửa nhỏ, khớp spec quy trình nhanh. Đổi lại: CI không replay response Nest đã chụp cho 3c–3g. Bằng chứng so với Nest vẫn là `RUN_REPLAYDIFF=1 go test ./cmd/api -run 'TestReplaydiff_3(c|d1|d2|e|f|g)'`, chạy tay trước khi cắt.
+```bash
+RUN_REPLAYDIFF=1 go test ./cmd/api -count=1 -run 'TestReplaydiff_3(c|d1|d2|e|f|g)' -v
+```
 
 **(b) `internal/proxy/routes_test.go`.** Vài ca đang khẳng định path rơi về `"*"`. Sửa trong **cùng commit** cắt rule tương ứng:
 

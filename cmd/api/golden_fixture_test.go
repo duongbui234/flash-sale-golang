@@ -80,6 +80,7 @@ import (
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/internal/proxy"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
@@ -302,6 +303,24 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 	for _, g := range offs {
 		reqs = append(reqs, golden.Request{ID: g.ID, Method: g.Muc.Method, Path: g.Muc.Path})
 	}
+	// Lát theo quy trình nhanh (3c–3g, spec 2026-12-12-sp3-quy-trinh-nhanh.md
+	// dòng 15) không chụp golden JSON từng mục: bằng chứng là corpus
+	// replaydiff <module>.muc.jsonl, so trực tiếp với Nest thật mỗi lần chạy
+	// TestReplaydiff_<lát> (RUN_REPLAYDIFF=1). Corpus đó cũng phủ rule.
+	for _, m := range corpusReplaydiffPhuRule {
+		ds, err := replaydiff.DocMuc(filepath.Join(golden.OfflineDir(), m+".muc.jsonl"))
+		if err != nil {
+			t.Fatalf("corpus replaydiff %s: %v", m, err)
+		}
+		if len(ds) == 0 {
+			t.Fatalf("corpus replaydiff %s rỗng", m)
+		}
+		for _, d := range ds {
+			for _, b := range d.Buoc {
+				reqs = append(reqs, golden.Request{ID: d.Ten, Method: b.Method, Path: b.Path})
+			}
+		}
+	}
 	n := 0
 	for _, r := range tbl.Rules() {
 		if r.Mode != proxy.ModeNest {
@@ -314,6 +333,11 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 		t.Error(v)
 	}
 }
+
+// corpusReplaydiffPhuRule là module có corpus test/golden/offline/<m>.muc.jsonl
+// được tính là bằng chứng phủ rule thay cho golden JSON (lát 3c–3g):
+// shop 3c, product-image 3d.1, upload 3d.2, product 3e, voucher 3f, review 3g.
+var corpusReplaydiffPhuRule = []string{"shop", "product-image", "upload", "product", "voucher", "review"}
 
 // ruleThieuGoldenFixture trả vi phạm: rule mode shadow/go của tbl mà không
 // request nào trong reqs khớp. "Khớp" là CHÍNH tbl.Match trên (method, path
