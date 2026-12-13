@@ -2,7 +2,7 @@
 
 Dành cho người vận hành dev. Mỗi bước có lệnh chạy được. Không bước nào cần tài khoản SELLER hay ADMIN, và smoke mặc định không ghi DB hay MinIO. Các bước **có ghi** MinIO/DB dev được đánh dấu **GHI DEV — chỉ làm khi chủ dự án đồng ý**.
 
-Hiện trạng (master `520b187`): 54 route của 3c–3g đã có trên Go, replaydiff với Nest thật 0 diff. `routes.yaml` vẫn chỉ có 26 rule `go`. Cắt hết theo runbook này thì lên **78 rule `go`**: 52 route mới cộng 26 cũ. Hai route giữ `nest` chờ chủ dự án quyết, xem mục 6.
+Hiện trạng (master `1662799`): 54 route của 3c–3g đã có trên Go, replaydiff với Nest thật 0 diff. `routes.yaml` vẫn chỉ có 26 rule `go`. Cắt hết theo runbook này thì lên **78 rule `go`**: 52 route mới cộng 26 cũ. Hai route giữ `nest` chờ chủ dự án quyết, xem mục 6.
 
 Đường dẫn trên dev (như các lát trước):
 
@@ -53,14 +53,14 @@ Mỗi lát xong, ổn định ít nhất vài giờ (không 5xx lạ, mục 4 b�
 
 ## 3. Chuẩn bị một lần trên dev
 
-**P1. Binary Go api phải từ master `520b187` trở về sau.** Log 3b ghi dev đang chạy binary `be29e9b`, chưa có route nào của 3c–3g. Xem binary đang chạy:
+**P1. Binary Go api phải từ master `1662799` trở về sau.** Log 3b ghi dev đang chạy binary `be29e9b`, chưa có route nào của 3c–3g. Lịch sử git được viết lại ngày 2026-12-13 (bỏ tên Claude khỏi commit, cây file giữ nguyên), nên mọi mã commit trước ngày đó đều đổi: `520b187` cũ là `1662799`, `be29e9b` cũ là `b6f5a27`. Binary build trước ngày đó vẫn in mã cũ trong `vcs.revision`. Checkout trên dev phải chạy `git fetch && git reset --hard origin/master` một lần (khi không có sửa đổi riêng) thì `git pull --ff-only` mới chạy lại được. Xem binary đang chạy:
 
 ```bash
 PG=$(ss -ltnpH 'sport = :8180' | grep -oP 'pid=\K[0-9]+' | head -1); ps -o pid=,lstart=,args= -p "$PG"
 go version -m "$(readlink -f /proc/$PG/exe)" | grep -E 'vcs.revision|vcs.modified'
 ```
 
-Revision cũ hơn `520b187` thì build lại và khởi động lại Go api **lúc dev rảnh**. Khởi động lại làm 26 route đang `go` gián đoạn vài giây.
+Revision là mã cũ (trước 2026-12-13) hay cũ hơn `1662799` thì build lại và khởi động lại Go api **lúc dev rảnh**. Khởi động lại làm 26 route đang `go` gián đoạn vài giây.
 
 ```bash
 cd /home/ddevtk/code/flash-sale-golang && git pull --ff-only && git log -1 --format='%h %s'
