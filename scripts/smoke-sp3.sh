@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g sau khi
+# cắt sang Go. Runbook: docs/runbook-cat-3c-3g.md.
+#
+# Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
+# CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
+# Idempotency-Key (400). GET chỉ đọc. Không ca nào gửi thân hợp lệ tới route
+# ghi, không ca nào dùng tài khoản SELLER hay ADMIN. Tác dụng phụ duy nhất:
+# một phiên login/logout của tài khoản smoke (2 dòng audit), khoá rate limit
+# Redis do chính API tạo (POST /reviews dùng 1/3 lượt mỗi giờ, báo cáo 1/5
+# lượt mỗi ngày của tài khoản smoke).
+#
+# Dùng, từ gốc repo, sau khi nạp env (không in mật khẩu):
+#   set -a; . ./.env; set +a
+#   SMOKE_EMAIL=user_049991@flashsale.com scripts/smoke-sp3.sh 3c
+#   SMOKE_EMAIL=… scripts/smoke-sp3.sh 3c "PATCH /api/v1/shops/me"   # chỉ ca của một rule
+#
+# Biến:
+#   BASE           gốc URL, mặc định http://localhost:8000 (proxy). Trước HUP có
+#                  thể trỏ thẳng Go api (http://localhost:8180) để biết Go đã có route.
+#   SMOKE_EMAIL    bắt buộc; tài khoản USER dự trữ (vd user_04999x). KHÔNG dùng
+#                  tài khoản SMOKE_USER, SELLER hay ADMIN.
+#   SMOKE_PASSWORD mặc định $SEED_USER_PASSWORD.
+#   SMOKE_XFF      X-Forwarded-For, mặc định 10.150.3.<1–6 theo lát>. Login giới hạn
+#                  5 lần mỗi phút cho mỗi IP: chạy lại cùng lát nhiều lần thì cách
+#                  nhau ít nhất 15 giây, hay đổi SMOKE_XFF.
+#   GO_LOG         (tuỳ chọn) file log JSON của Go api: mỗi ca in thêm "go=có"
+#                  nếu correlationId của ca có trong log, tức proxy đã đưa request
+#                  sang Go.
+# Thoát 0 khi mọi ca đạt, 1 khi có ca trượt, 2 khi sai tham số hay login hỏng.
+set -euo pipefail
+
+LAT=${1:-}
+LOC=${2:-}
+BASE=${BASE:-http://localhost:8000}
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; *) so=9 ;; esac
+XFF=${SMOKE_XFF:-10.150.3.$so}
+PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
+VANG=00000000-0000-4000-8000-00000000dead
+RAC=khong-phai-uuid
+
+if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	exit 2
+fi
+case "$SMOKE_EMAIL" in
+	*admin* | *seller* | "${SMOKE_USER:-khong-co}")
+		echo "SMOKE_EMAIL phải là tài khoản USER dự trữ, không phải SMOKE_USER, SELLER hay ADMIN" >&2
+		exit 2
+		;;
+esac
+
+# Ca: lát | rule (mẫu routes.yaml) | method | path thật | kiểu | thân | status | đoạn msg
+# kiểu: an = không token; tok = token USER, không CSRF; csrf = token USER + CSRF.
+# Thân "-" = không gửi thân.
+CA=$(
+	cat <<EOF
+3c|POST /api/v1/seller-application/apply|POST|/api/v1/seller-application/apply|an|{}|401|Token không tồn tại
+3c|POST /api/v1/seller-application/apply|POST|/api/v1/seller-application/apply|tok|{}|403|CSRF token invalid or missing
+3c|POST /api/v1/seller-application/apply|POST|/api/v1/seller-application/apply|csrf|{}|400|
+3c|GET /api/v1/seller-application/me|GET|/api/v1/seller-application/me|an|-|401|Token không tồn tại
+3c|GET /api/v1/seller-application/me|GET|/api/v1/seller-application/me|tok|-|200|
+3c|GET /api/v1/seller-application/pending|GET|/api/v1/seller-application/pending|an|-|401|Token không tồn tại
+3c|GET /api/v1/seller-application/pending|GET|/api/v1/seller-application/pending|tok|-|403|lacks 'seller_application:read'
+3c|PATCH /api/v1/seller-application/{id}/approve|PATCH|/api/v1/seller-application/$VANG/approve|an|{}|401|Token không tồn tại
+3c|PATCH /api/v1/seller-application/{id}/approve|PATCH|/api/v1/seller-application/$VANG/approve|tok|{}|403|CSRF token invalid or missing
+3c|PATCH /api/v1/seller-application/{id}/approve|PATCH|/api/v1/seller-application/$VANG/approve|csrf|{}|403|lacks 'seller_application:update'
+3c|PATCH /api/v1/seller-application/{id}/reject|PATCH|/api/v1/seller-application/$VANG/reject|an|{}|401|Token không tồn tại
+3c|PATCH /api/v1/seller-application/{id}/reject|PATCH|/api/v1/seller-application/$VANG/reject|tok|{}|403|CSRF token invalid or missing
+3c|PATCH /api/v1/seller-application/{id}/reject|PATCH|/api/v1/seller-application/$VANG/reject|csrf|{}|403|lacks 'seller_application:update'
+3c|PATCH /api/v1/shops/me|PATCH|/api/v1/shops/me|an|{}|401|Token không tồn tại
+3c|PATCH /api/v1/shops/me|PATCH|/api/v1/shops/me|tok|{}|403|CSRF token invalid or missing
+3c|PATCH /api/v1/shops/me|PATCH|/api/v1/shops/me|csrf|{}|403|lacks 'shop:update'
+3c|PATCH /api/v1/shops/me/status|PATCH|/api/v1/shops/me/status|an|{}|401|Token không tồn tại
+3c|PATCH /api/v1/shops/me/status|PATCH|/api/v1/shops/me/status|tok|{}|403|CSRF token invalid or missing
+3c|PATCH /api/v1/shops/me/status|PATCH|/api/v1/shops/me/status|csrf|{}|403|lacks 'shop:update'
+3c|GET /api/v1/shops/admin/list|GET|/api/v1/shops/admin/list|an|-|401|Token không tồn tại
+3c|GET /api/v1/shops/admin/list|GET|/api/v1/shops/admin/list|tok|-|403|lacks 'shop:delete'
+3c|PATCH /api/v1/shops/admin/{id}/ban|PATCH|/api/v1/shops/admin/$VANG/ban|an|{}|401|Token không tồn tại
+3c|PATCH /api/v1/shops/admin/{id}/ban|PATCH|/api/v1/shops/admin/$VANG/ban|tok|{}|403|CSRF token invalid or missing
+3c|PATCH /api/v1/shops/admin/{id}/ban|PATCH|/api/v1/shops/admin/$VANG/ban|csrf|{}|403|lacks 'shop:delete'
+3c|PATCH /api/v1/shops/admin/{id}/unban|PATCH|/api/v1/shops/admin/$VANG/unban|an|{}|401|Token không tồn tại
+3c|PATCH /api/v1/shops/admin/{id}/unban|PATCH|/api/v1/shops/admin/$VANG/unban|tok|{}|403|CSRF token invalid or missing
+3c|PATCH /api/v1/shops/admin/{id}/unban|PATCH|/api/v1/shops/admin/$VANG/unban|csrf|{}|403|lacks 'shop:delete'
+3d1|POST /api/v1/products/{productId}/images|POST|/api/v1/products/$VANG/images|an|{}|401|Token không tồn tại
+3d1|POST /api/v1/products/{productId}/images|POST|/api/v1/products/$VANG/images|tok|{}|403|CSRF token invalid or missing
+3d1|POST /api/v1/products/{productId}/images|POST|/api/v1/products/$VANG/images|csrf|{}|403|lacks 'product:image:manage'
+3d1|PATCH /api/v1/products/{productId}/images/{imageId}/main|PATCH|/api/v1/products/$VANG/images/$VANG/main|an|{}|401|Token không tồn tại
+3d1|PATCH /api/v1/products/{productId}/images/{imageId}/main|PATCH|/api/v1/products/$VANG/images/$VANG/main|tok|{}|403|CSRF token invalid or missing
+3d1|PATCH /api/v1/products/{productId}/images/{imageId}/main|PATCH|/api/v1/products/$VANG/images/$VANG/main|csrf|{}|403|lacks 'product:image:manage'
+3d1|DELETE /api/v1/products/{productId}/images/{imageId}|DELETE|/api/v1/products/$VANG/images/$VANG|an|-|401|Token không tồn tại
+3d1|DELETE /api/v1/products/{productId}/images/{imageId}|DELETE|/api/v1/products/$VANG/images/$VANG|tok|-|403|CSRF token invalid or missing
+3d1|DELETE /api/v1/products/{productId}/images/{imageId}|DELETE|/api/v1/products/$VANG/images/$VANG|csrf|-|403|lacks 'product:image:manage'
+3d2|POST /api/v1/upload/presigned|POST|/api/v1/upload/presigned|an|{}|401|Token không tồn tại
+3d2|POST /api/v1/upload/presigned|POST|/api/v1/upload/presigned|tok|{}|403|CSRF token invalid or missing
+3d2|POST /api/v1/upload/presigned|POST|/api/v1/upload/presigned|csrf|{}|403|lacks 'upload:create'
+3d2|POST /api/v1/upload/confirm|POST|/api/v1/upload/confirm|an|{}|401|Token không tồn tại
+3d2|POST /api/v1/upload/confirm|POST|/api/v1/upload/confirm|tok|{}|403|CSRF token invalid or missing
+3d2|POST /api/v1/upload/confirm|POST|/api/v1/upload/confirm|csrf|{}|403|lacks 'upload:create'
+3d2|DELETE /api/v1/upload/{id}|DELETE|/api/v1/upload/$VANG|an|-|401|Token không tồn tại
+3d2|DELETE /api/v1/upload/{id}|DELETE|/api/v1/upload/$VANG|tok|-|403|CSRF token invalid or missing
+3d2|DELETE /api/v1/upload/{id}|DELETE|/api/v1/upload/$VANG|csrf|-|403|lacks 'upload:create'
+3d2|POST /api/v1/upload/review-image|POST|/api/v1/upload/review-image|an|{}|401|Token không tồn tại
+3d2|POST /api/v1/upload/review-image|POST|/api/v1/upload/review-image|tok|{}|403|CSRF token invalid or missing
+3d2|POST /api/v1/upload/review-image|POST|/api/v1/upload/review-image|csrf|{}|400|
+3d2|POST /api/v1/upload/review-video|POST|/api/v1/upload/review-video|an|{}|401|Token không tồn tại
+3d2|POST /api/v1/upload/review-video|POST|/api/v1/upload/review-video|tok|{}|403|CSRF token invalid or missing
+3d2|POST /api/v1/upload/review-video|POST|/api/v1/upload/review-video|csrf|{}|400|
+3d2|POST /api/v1/shops/me/logo/upload-url|POST|/api/v1/shops/me/logo/upload-url|an|{}|401|Token không tồn tại
+3d2|POST /api/v1/shops/me/logo/upload-url|POST|/api/v1/shops/me/logo/upload-url|tok|{}|403|CSRF token invalid or missing
+3d2|POST /api/v1/shops/me/logo/upload-url|POST|/api/v1/shops/me/logo/upload-url|csrf|{}|403|lacks 'shop:update'
+3d2|PATCH /api/v1/shops/me/logo/confirm|PATCH|/api/v1/shops/me/logo/confirm|an|{}|401|Token không tồn tại
+3d2|PATCH /api/v1/shops/me/logo/confirm|PATCH|/api/v1/shops/me/logo/confirm|tok|{}|403|CSRF token invalid or missing
+3d2|PATCH /api/v1/shops/me/logo/confirm|PATCH|/api/v1/shops/me/logo/confirm|csrf|{}|403|lacks 'shop:update'
+3e|POST /api/v1/products|POST|/api/v1/products|an|{}|401|Token không tồn tại
+3e|POST /api/v1/products|POST|/api/v1/products|tok|{}|403|CSRF token invalid or missing
+3e|POST /api/v1/products|POST|/api/v1/products|csrf|{}|403|lacks 'product:create'
+3e|PATCH /api/v1/products/{id}|PATCH|/api/v1/products/$VANG|an|{}|401|Token không tồn tại
+3e|PATCH /api/v1/products/{id}|PATCH|/api/v1/products/$VANG|tok|{}|403|CSRF token invalid or missing
+3e|PATCH /api/v1/products/{id}|PATCH|/api/v1/products/$VANG|csrf|{}|403|lacks 'product:update'
+3e|DELETE /api/v1/products/{id}|DELETE|/api/v1/products/$VANG|an|-|401|Token không tồn tại
+3e|DELETE /api/v1/products/{id}|DELETE|/api/v1/products/$VANG|tok|-|403|CSRF token invalid or missing
+3e|DELETE /api/v1/products/{id}|DELETE|/api/v1/products/$VANG|csrf|-|403|lacks 'product:delete'
+3e|PATCH /api/v1/products/{id}/restore|PATCH|/api/v1/products/$VANG/restore|an|{}|401|Token không tồn tại
+3e|PATCH /api/v1/products/{id}/restore|PATCH|/api/v1/products/$VANG/restore|tok|{}|403|CSRF token invalid or missing
+3e|PATCH /api/v1/products/{id}/restore|PATCH|/api/v1/products/$VANG/restore|csrf|{}|403|lacks 'product:update'
+3e|PATCH /api/v1/products/{id}/skus/{skuId}|PATCH|/api/v1/products/$VANG/skus/$VANG|an|{}|401|Token không tồn tại
+3e|PATCH /api/v1/products/{id}/skus/{skuId}|PATCH|/api/v1/products/$VANG/skus/$VANG|tok|{}|403|CSRF token invalid or missing
+3e|PATCH /api/v1/products/{id}/skus/{skuId}|PATCH|/api/v1/products/$VANG/skus/$VANG|csrf|{}|403|lacks 'product:update'
+3e|POST /api/v1/products/{id}/attributes|POST|/api/v1/products/$VANG/attributes|an|{}|401|Token không tồn tại
+3e|POST /api/v1/products/{id}/attributes|POST|/api/v1/products/$VANG/attributes|tok|{}|403|CSRF token invalid or missing
+3e|POST /api/v1/products/{id}/attributes|POST|/api/v1/products/$VANG/attributes|csrf|{}|403|lacks 'product:manage-sub'
+3e|POST /api/v1/products/{id}/skus|POST|/api/v1/products/$VANG/skus|an|{}|401|Token không tồn tại
+3e|POST /api/v1/products/{id}/skus|POST|/api/v1/products/$VANG/skus|tok|{}|403|CSRF token invalid or missing
+3e|POST /api/v1/products/{id}/skus|POST|/api/v1/products/$VANG/skus|csrf|{}|403|lacks 'product:manage-sub'
+3f|GET /api/v1/vouchers|GET|/api/v1/vouchers|an|-|401|Token không tồn tại
+3f|GET /api/v1/vouchers|GET|/api/v1/vouchers|tok|-|200|
+3f|GET /api/v1/vouchers/my|GET|/api/v1/vouchers/my|an|-|401|Token không tồn tại
+3f|GET /api/v1/vouchers/my|GET|/api/v1/vouchers/my|tok|-|200|
+3f|GET /api/v1/vouchers/{code}|GET|/api/v1/vouchers/SMOKE-KHONG-CO|an|-|401|Token không tồn tại
+3f|GET /api/v1/vouchers/{code}|GET|/api/v1/vouchers/SMOKE-KHONG-CO|tok|-|404|
+3f|POST /api/v1/vouchers/claim|POST|/api/v1/vouchers/claim|an|{}|401|Token không tồn tại
+3f|POST /api/v1/vouchers/claim|POST|/api/v1/vouchers/claim|tok|{}|403|CSRF token invalid or missing
+3f|POST /api/v1/vouchers/claim|POST|/api/v1/vouchers/claim|csrf|{}|400|
+3f|GET /api/v1/shops/{id}/vouchers|GET|/api/v1/shops/$VANG/vouchers|an|-|401|Token không tồn tại
+3f|GET /api/v1/shops/{id}/vouchers|GET|/api/v1/shops/$RAC/vouchers|tok|-|400|
+3f|POST /api/v1/dashboard/vouchers|POST|/api/v1/dashboard/vouchers|an|{}|401|Token không tồn tại
+3f|POST /api/v1/dashboard/vouchers|POST|/api/v1/dashboard/vouchers|tok|{}|403|CSRF token invalid or missing
+3f|POST /api/v1/dashboard/vouchers|POST|/api/v1/dashboard/vouchers|csrf|{}|403|lacks 'voucher:create:shop'
+3f|GET /api/v1/dashboard/vouchers|GET|/api/v1/dashboard/vouchers|an|-|401|Token không tồn tại
+3f|GET /api/v1/dashboard/vouchers|GET|/api/v1/dashboard/vouchers|tok|-|200|
+3f|PATCH /api/v1/dashboard/vouchers/{id}|PATCH|/api/v1/dashboard/vouchers/$VANG|an|{}|401|Token không tồn tại
+3f|PATCH /api/v1/dashboard/vouchers/{id}|PATCH|/api/v1/dashboard/vouchers/$VANG|tok|{}|403|CSRF token invalid or missing
+3f|PATCH /api/v1/dashboard/vouchers/{id}|PATCH|/api/v1/dashboard/vouchers/$VANG|csrf|{}|403|lacks 'voucher:manage:shop'
+3f|DELETE /api/v1/dashboard/vouchers/{id}|DELETE|/api/v1/dashboard/vouchers/$VANG|an|-|401|Token không tồn tại
+3f|DELETE /api/v1/dashboard/vouchers/{id}|DELETE|/api/v1/dashboard/vouchers/$VANG|tok|-|403|CSRF token invalid or missing
+3f|DELETE /api/v1/dashboard/vouchers/{id}|DELETE|/api/v1/dashboard/vouchers/$VANG|csrf|-|403|lacks 'voucher:manage:shop'
+3f|GET /api/v1/dashboard/vouchers/{id}/stats|GET|/api/v1/dashboard/vouchers/$VANG/stats|an|-|401|Token không tồn tại
+3f|GET /api/v1/dashboard/vouchers/{id}/stats|GET|/api/v1/dashboard/vouchers/$VANG/stats|tok|-|403|lacks 'voucher:manage:shop'
+3f|POST /api/v1/admin/vouchers|POST|/api/v1/admin/vouchers|an|{}|401|Token không tồn tại
+3f|POST /api/v1/admin/vouchers|POST|/api/v1/admin/vouchers|tok|{}|403|CSRF token invalid or missing
+3f|POST /api/v1/admin/vouchers|POST|/api/v1/admin/vouchers|csrf|{}|403|lacks 'voucher:create:platform'
+3f|GET /api/v1/admin/vouchers|GET|/api/v1/admin/vouchers|an|-|401|Token không tồn tại
+3f|GET /api/v1/admin/vouchers|GET|/api/v1/admin/vouchers|tok|-|403|lacks 'voucher:manage:platform'
+3f|PATCH /api/v1/admin/vouchers/{id}|PATCH|/api/v1/admin/vouchers/$VANG|an|{}|401|Token không tồn tại
+3f|PATCH /api/v1/admin/vouchers/{id}|PATCH|/api/v1/admin/vouchers/$VANG|tok|{}|403|CSRF token invalid or missing
+3f|PATCH /api/v1/admin/vouchers/{id}|PATCH|/api/v1/admin/vouchers/$VANG|csrf|{}|403|lacks 'voucher:manage:platform'
+3f|DELETE /api/v1/admin/vouchers/{id}|DELETE|/api/v1/admin/vouchers/$VANG|an|-|401|Token không tồn tại
+3f|DELETE /api/v1/admin/vouchers/{id}|DELETE|/api/v1/admin/vouchers/$VANG|tok|-|403|CSRF token invalid or missing
+3f|DELETE /api/v1/admin/vouchers/{id}|DELETE|/api/v1/admin/vouchers/$VANG|csrf|-|403|lacks 'voucher:manage:platform'
+3f|GET /api/v1/admin/vouchers/{id}/audit|GET|/api/v1/admin/vouchers/$VANG/audit|an|-|401|Token không tồn tại
+3f|GET /api/v1/admin/vouchers/{id}/audit|GET|/api/v1/admin/vouchers/$VANG/audit|tok|-|403|lacks 'voucher:audit'
+3g|GET /api/v1/reviews/me|GET|/api/v1/reviews/me|an|-|401|Token không tồn tại
+3g|GET /api/v1/reviews/me|GET|/api/v1/reviews/me|tok|-|200|
+3g|GET /api/v1/seller/reviews|GET|/api/v1/seller/reviews|an|-|401|Token không tồn tại
+3g|GET /api/v1/seller/reviews|GET|/api/v1/seller/reviews|tok|-|200|
+3g|GET /api/v1/admin/reviews/queue|GET|/api/v1/admin/reviews/queue|an|-|401|Token không tồn tại
+3g|GET /api/v1/admin/reviews/queue|GET|/api/v1/admin/reviews/queue|tok|-|403|lacks 'review:moderate'
+3g|POST /api/v1/reviews/{id}/votes|POST|/api/v1/reviews/$RAC/votes|an|-|401|Token không tồn tại
+3g|POST /api/v1/reviews/{id}/votes|POST|/api/v1/reviews/$RAC/votes|tok|-|403|CSRF token invalid or missing
+3g|POST /api/v1/reviews/{id}/votes|POST|/api/v1/reviews/$RAC/votes|csrf|-|400|uuid is expected
+3g|DELETE /api/v1/reviews/{id}/votes|DELETE|/api/v1/reviews/$RAC/votes|an|-|401|Token không tồn tại
+3g|DELETE /api/v1/reviews/{id}/votes|DELETE|/api/v1/reviews/$RAC/votes|tok|-|403|CSRF token invalid or missing
+3g|DELETE /api/v1/reviews/{id}/votes|DELETE|/api/v1/reviews/$RAC/votes|csrf|-|400|uuid is expected
+3g|POST /api/v1/reviews/{id}/reports|POST|/api/v1/reviews/$RAC/reports|an|{}|401|Token không tồn tại
+3g|POST /api/v1/reviews/{id}/reports|POST|/api/v1/reviews/$RAC/reports|tok|{}|403|CSRF token invalid or missing
+3g|POST /api/v1/reviews/{id}/reports|POST|/api/v1/reviews/$RAC/reports|csrf|{}|400|
+3g|PATCH /api/v1/seller/reviews/{id}/reply|PATCH|/api/v1/seller/reviews/$VANG/reply|an|{}|401|Token không tồn tại
+3g|PATCH /api/v1/seller/reviews/{id}/reply|PATCH|/api/v1/seller/reviews/$VANG/reply|tok|{}|403|CSRF token invalid or missing
+3g|PATCH /api/v1/seller/reviews/{id}/reply|PATCH|/api/v1/seller/reviews/$VANG/reply|csrf|{}|403|lacks 'review:reply'
+3g|PATCH /api/v1/admin/reviews/{id}/status|PATCH|/api/v1/admin/reviews/$VANG/status|an|{}|401|Token không tồn tại
+3g|PATCH /api/v1/admin/reviews/{id}/status|PATCH|/api/v1/admin/reviews/$VANG/status|tok|{}|403|CSRF token invalid or missing
+3g|PATCH /api/v1/admin/reviews/{id}/status|PATCH|/api/v1/admin/reviews/$VANG/status|csrf|{}|403|lacks 'review:moderate'
+3g|DELETE /api/v1/reviews/{id}|DELETE|/api/v1/reviews/$RAC|an|-|401|Token không tồn tại
+3g|DELETE /api/v1/reviews/{id}|DELETE|/api/v1/reviews/$RAC|tok|-|403|CSRF token invalid or missing
+3g|DELETE /api/v1/reviews/{id}|DELETE|/api/v1/reviews/$RAC|csrf|-|400|uuid is expected
+3g|PATCH /api/v1/reviews/{id}|PATCH|/api/v1/reviews/$RAC|an|{}|401|Token không tồn tại
+3g|PATCH /api/v1/reviews/{id}|PATCH|/api/v1/reviews/$RAC|tok|{}|403|CSRF token invalid or missing
+3g|PATCH /api/v1/reviews/{id}|PATCH|/api/v1/reviews/$RAC|csrf|{}|400|uuid is expected
+3g|POST /api/v1/reviews|POST|/api/v1/reviews|an|{}|401|Token không tồn tại
+3g|POST /api/v1/reviews|POST|/api/v1/reviews|tok|{}|403|CSRF token invalid or missing
+3g|POST /api/v1/reviews|POST|/api/v1/reviews|csrf|{}|400|Idempotency-Key
+EOF
+)
+
+CHON=$(printf '%s\n' "$CA" | awk -F'|' -v l="$LAT" -v r="$LOC" '$1 == l && (r == "" || $2 == r)')
+if [[ -z "$CHON" ]]; then
+	echo "không có ca nào cho lát '$LAT'${LOC:+ rule '$LOC'}" >&2
+	exit 2
+fi
+
+TMP=$(mktemp -d)
+JAR="$TMP/jar"
+chmod 700 "$TMP"
+TOKEN=""
+CSRF=""
+dang_xuat() {
+	if [[ -n "$TOKEN" ]]; then
+		local s
+		s=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/auth/logout" \
+			-H "Authorization: Bearer $TOKEN" -H "X-XSRF-TOKEN: $CSRF" -H "X-Forwarded-For: $XFF" \
+			-b "$JAR" -c "$JAR") || s=lỗi
+		echo "logout: $s"
+	fi
+	rm -rf "$TMP"
+}
+trap dang_xuat EXIT
+
+# Login: mật khẩu đi qua stdin của curl, không nằm trên dòng lệnh.
+printf '{"email":"%s","password":"%s"}' "$SMOKE_EMAIL" "$PW" >"$TMP/login.json"
+s=$(curl -s -o "$TMP/login.out" -w '%{http_code}' -X POST "$BASE/api/v1/auth/login" \
+	-H 'Content-Type: application/json' -H "X-Forwarded-For: $XFF" -c "$JAR" --data-binary @"$TMP/login.json")
+rm -f "$TMP/login.json"
+if [[ "$s" != 201 ]]; then
+	echo "login $SMOKE_EMAIL: $s (cần 201)" >&2
+	exit 2
+fi
+TOKEN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["accessToken"])' "$TMP/login.out")
+CSRF=$(awk '$6 == "XSRF-TOKEN" {print $7}' "$JAR" | tail -1)
+rm -f "$TMP/login.out"
+if [[ -z "$TOKEN" || -z "$CSRF" ]]; then
+	echo "login không có accessToken hay cookie XSRF-TOKEN" >&2
+	exit 2
+fi
+echo "login $SMOKE_EMAIL: 201"
+
+PHIEN=$(date -u +%H%M%S)
+n=0
+truot=0
+while IFS='|' read -r lat rule method path kieu than st msg; do
+	n=$((n + 1))
+	cid="smoke-$lat-$PHIEN-$n"
+	args=(-s -o "$TMP/out" -D "$TMP/hdr" -w '%{http_code}' -X "$method" "$BASE$path"
+		-H "X-Correlation-ID: $cid" -H "X-Forwarded-For: $XFF")
+	case "$kieu" in
+		tok) args+=(-H "Authorization: Bearer $TOKEN") ;;
+		csrf) args+=(-H "Authorization: Bearer $TOKEN" -H "X-XSRF-TOKEN: $CSRF" -b "$JAR") ;;
+	esac
+	if [[ "$than" != - ]]; then
+		args+=(-H 'Content-Type: application/json' --data-binary "$than")
+	fi
+	got=$(curl "${args[@]}") || got=lỗi
+	body=$(head -c 300 "$TMP/out" | tr '\n' ' ')
+	ok=1
+	[[ "$got" == "$st" ]] || ok=0
+	if [[ -n "$msg" ]] && ! grep -qF -- "$msg" "$TMP/out"; then ok=0; fi
+	go=""
+	if [[ -n "${GO_LOG:-}" ]]; then
+		sleep 0.2
+		if grep -qF -- "$cid" "$GO_LOG"; then go=" go=có"; else go=" go=KHÔNG"; fi
+	fi
+	if ((ok)); then
+		printf 'ĐẠT  %-5s %-6s %s %s [%s]%s\n' "$kieu" "$method" "$path" "$got" "$cid" "$go"
+	else
+		truot=$((truot + 1))
+		printf 'TRƯỢT %-5s %-6s %s: %s, cần %s%s [%s]%s\n    thân: %s\n' \
+			"$kieu" "$method" "$path" "$got" "$st" "${msg:+ + \"$msg\"}" "$cid" "$go" "$body"
+	fi
+done <<<"$CHON"
+
+echo "lát $LAT${LOC:+ ($LOC)}: $((n - truot))/$n ca đạt"
+((truot == 0))
