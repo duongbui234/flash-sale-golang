@@ -567,6 +567,8 @@ async function xoa() {
     }
   }
   if (cacheFlag) await cacheFlag.warmL1();
+  // Trạng thái trong tiến trình của mục worker (p-offline-worker.mjs, datLai).
+  if (MOD.datLai && appDangChay) await MOD.datLai(appDangChay);
 }
 
 function token(role, sub, sid) {
@@ -582,6 +584,7 @@ function token(role, sub, sid) {
 const winstonGia = Object.fromEntries(['error', 'warn', 'info', 'debug', 'verbose', 'log'].map((lv) => [lv, () => {}]));
 
 let prisma;
+let appDangChay = null; // app của dungApp, cho MOD.datLai trong xoa()
 async function dungApp(cong) {
   class ProbeOfflineModule {
     configure(c) {
@@ -635,6 +638,7 @@ async function dungApp(cong) {
   // PROBE_NGHE: máy không có IPv6 (sandbox) không nghe được '::ffff:127.0.0.1'.
   await app.listen(cong, process.env.PROBE_NGHE || '::ffff:127.0.0.1');
   if (MOD.cache) cacheFlag = app.get(MOD.cache);
+  appDangChay = app;
   return app;
 }
 

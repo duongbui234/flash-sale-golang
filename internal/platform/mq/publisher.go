@@ -20,22 +20,45 @@ type TinNhan struct {
 }
 
 // Publisher publish trên một channel riêng ở chế độ confirm: Publish chỉ trả
-// nil khi broker đã ack message. Mutex tuần tự hoá Publish (outbox publish lần
-// lượt từng event và chờ confirm từng cái — spec QĐ4-8) và việc mở lại channel
-// sau khi connection được nối lại.
+// nil khi broker đã ack message. Mỗi lúc chỉ một Publish dùng channel (outbox
+// publish lần lượt từng event và chờ confirm từng cái — spec QĐ4-8); lượt
+// được giữ bằng khoa (chờ lượt theo ctx, khác sync.Mutex).
 type Publisher struct {
 	conn *Conn
+	// moKenh mở channel confirm mới; nil ⇒ moKenhAMQP. Test tráo bản giả.
+	moKenh func() (kenhPhat, error)
 
-	mu sync.Mutex
-	ch *amqp.Channel // nil hoặc đã đóng ⇒ mở lại ở lần Publish kế
+	moKhoa sync.Once
+	khoa   chan struct{} // dung lượng 1: giữ lượt dùng ch
+	ch     kenhPhat      // nil hoặc đã đóng ⇒ mở lại ở lần Publish kế
+}
+
+// kenhPhat là channel confirm mà Publisher gửi qua. phat gửi m rồi chờ
+// confirm; boKenh = true khi channel không dùng tiếp được (lỗi gửi frame, hay
+// ctx hết hạn lúc chờ confirm).
+type kenhPhat interface {
+	phat(ctx context.Context, m TinNhan) (boKenh bool, err error)
+	IsClosed() bool
+	Close() error
 }
 
 // NewPublisher dựng publisher mà KHÔNG chạm broker: channel confirm mở lười
-// ở Publish đầu tiên (kenh). Broker đang đứt lúc boot vì thế không làm app
-// dừng khởi động: như Nest, outbox publisher vẫn chạy và mỗi nhịp Publish trả
+// ở Publish đầu tiên. Broker đang đứt lúc boot vì thế không làm app dừng khởi
+// động: như Nest, outbox publisher vẫn chạy và mỗi nhịp Publish trả
 // ErrMatKetNoi (event về nhánh retry) cho tới khi supervise() nối lại.
 func (c *Conn) NewPublisher() *Publisher {
 	return &Publisher{conn: c}
+}
+
+// Connected như Conn.Connected: outbox kiểm trước khi publish, như Nest kiểm
+// amqp.connected trước khi gọi breaker (outbox-publisher.service.ts:203-211).
+func (p *Publisher) Connected() bool { return p.conn.Connected() }
+
+// ketQuaPhat là kết quả lượt gửi chạy trên goroutine riêng: ch là channel
+// còn dùng được (nil ⇒ đã bỏ và đóng).
+type ketQuaPhat struct {
+	ch  kenhPhat
+	err error
 }
 
 // Publish gửi m (persistent) và chờ broker confirm.
@@ -46,38 +69,89 @@ func (c *Conn) NewPublisher() *Publisher {
 //     khoá dòng.
 //   - Broker nack, hoặc channel đóng khi đang chờ confirm (amqp091 đánh dấu mọi
 //     confirm đang chờ là nack) ⇒ lỗi.
-//   - ctx hết hạn khi đang chờ confirm ⇒ ctx.Err(). Timeout do người gọi đặt
-//     (breaker rabbitmq-publish phía outbox).
+//   - ctx hết hạn ở BẤT KỲ đâu (chờ lượt, mở channel, ghi frame, chờ confirm)
+//     ⇒ lỗi bọc ctx.Err() ngay. Lệnh ghi của amqp091 không nhìn ctx: khi
+//     broker chặn connection (connection.blocked, hết bộ nhớ/đĩa) nó ngừng đọc
+//     socket và lệnh ghi treo tới khi bỏ chặn. Vì vậy mở channel và gửi chạy
+//     trên goroutine riêng, Publish chọn giữa kết quả và ctx; hết hạn ⇒ bỏ
+//     channel (lần sau mở channel mới) và goroutine đóng channel cũ khi lệnh
+//     treo về. Timeout do người gọi đặt (breaker rabbitmq-publish 2 s phía
+//     outbox). Mỗi lần hết hạn khi bị chặn để lại một goroutine chờ socket,
+//     tới khi broker bỏ chặn hay connection đóng.
 func (p *Publisher) Publish(ctx context.Context, m TinNhan) error {
 	if !p.conn.Connected() {
 		return ErrMatKetNoi
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	if err := p.giuLuot(ctx); err != nil {
+		return fmt.Errorf("mq: chờ lượt publish %s/%s: %w", m.Exchange, m.RoutingKey, err)
+	}
+	defer p.traLuot()
 
-	ch, err := p.kenh()
-	if err != nil {
-		return err
+	ch := p.ch
+	if ch != nil && ch.IsClosed() {
+		ch = nil
 	}
-	dc, err := ch.PublishWithDeferredConfirmWithContext(ctx, m.Exchange, m.RoutingKey, false, false, ThuocTinh(m))
-	if err != nil {
-		p.boKenh()
-		return fmt.Errorf("mq: publish %s/%s: %w", m.Exchange, m.RoutingKey, err)
+	kq := make(chan ketQuaPhat, 1)
+	go func() { kq <- p.gui(ctx, ch, m) }()
+	select {
+	case r := <-kq:
+		p.ch = r.ch
+		return r.err
+	case <-ctx.Done():
+		p.ch = nil
+		go func() {
+			if r := <-kq; r.ch != nil {
+				_ = r.ch.Close()
+			}
+		}()
+		return fmt.Errorf("mq: publish %s/%s: %w", m.Exchange, m.RoutingKey, ctx.Err())
 	}
-	ack, err := dc.WaitContext(ctx)
-	if err != nil {
-		return fmt.Errorf("mq: chờ confirm %s/%s: %w", m.Exchange, m.RoutingKey, err)
-	}
-	if !ack {
-		return fmt.Errorf("mq: broker nack %s/%s (message %s)", m.Exchange, m.RoutingKey, m.MessageID)
-	}
-	return nil
 }
+
+// gui (goroutine riêng, không chạm field của p ngoài moKenh): mở channel nếu
+// ch nil, gửi m và chờ confirm.
+func (p *Publisher) gui(ctx context.Context, ch kenhPhat, m TinNhan) ketQuaPhat {
+	if ch == nil {
+		mo := p.moKenh
+		if mo == nil {
+			mo = p.moKenhAMQP
+		}
+		c, err := mo()
+		if err != nil {
+			return ketQuaPhat{err: err}
+		}
+		ch = c
+	}
+	bo, err := ch.phat(ctx, m)
+	if bo {
+		_ = ch.Close()
+		return ketQuaPhat{err: err}
+	}
+	return ketQuaPhat{ch: ch, err: err}
+}
+
+func (p *Publisher) khoiTaoKhoa() {
+	p.moKhoa.Do(func() { p.khoa = make(chan struct{}, 1) })
+}
+
+// giuLuot chờ lượt dùng channel, dừng theo ctx.
+func (p *Publisher) giuLuot(ctx context.Context) error {
+	p.khoiTaoKhoa()
+	select {
+	case p.khoa <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (p *Publisher) traLuot() { <-p.khoa }
 
 // Close đóng channel của publisher (connection do Conn giữ).
 func (p *Publisher) Close() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.khoiTaoKhoa()
+	p.khoa <- struct{}{}
+	defer p.traLuot()
 	if p.ch == nil {
 		return nil
 	}
@@ -86,12 +160,9 @@ func (p *Publisher) Close() error {
 	return err
 }
 
-// kenh trả channel confirm hiện tại, mở lại nếu chưa có hoặc đã đóng (vd
-// connection vừa được supervise() nối lại). Gọi khi đang giữ p.mu.
-func (p *Publisher) kenh() (*amqp.Channel, error) {
-	if p.ch != nil && !p.ch.IsClosed() {
-		return p.ch, nil
-	}
+// moKenhAMQP mở channel mới trên connection hiện tại (vd connection vừa được
+// supervise() nối lại) và bật confirm.
+func (p *Publisher) moKenhAMQP() (kenhPhat, error) {
 	ch, err := p.conn.Channel()
 	if err != nil {
 		return nil, err
@@ -100,16 +171,27 @@ func (p *Publisher) kenh() (*amqp.Channel, error) {
 		_ = ch.Close()
 		return nil, fmt.Errorf("mq: bật confirm: %w", err)
 	}
-	p.ch = ch
-	return ch, nil
+	return kenhAMQP{ch}, nil
 }
 
-// boKenh bỏ channel hiện tại sau lỗi publish để lần sau mở channel mới.
-func (p *Publisher) boKenh() {
-	if p.ch != nil {
-		_ = p.ch.Close()
-		p.ch = nil
+// kenhAMQP là kenhPhat trên *amqp.Channel thật.
+type kenhAMQP struct{ *amqp.Channel }
+
+func (k kenhAMQP) phat(ctx context.Context, m TinNhan) (bool, error) {
+	dc, err := k.PublishWithDeferredConfirmWithContext(ctx, m.Exchange, m.RoutingKey, false, false, ThuocTinh(m))
+	if err != nil {
+		return true, fmt.Errorf("mq: publish %s/%s: %w", m.Exchange, m.RoutingKey, err)
 	}
+	ack, err := dc.WaitContext(ctx)
+	if err != nil {
+		// ctx hết hạn khi chờ confirm: confirm muộn của channel này không còn
+		// ai chờ ⇒ bỏ channel.
+		return true, fmt.Errorf("mq: chờ confirm %s/%s: %w", m.Exchange, m.RoutingKey, err)
+	}
+	if !ack {
+		return false, fmt.Errorf("mq: broker nack %s/%s (message %s)", m.Exchange, m.RoutingKey, m.MessageID)
+	}
+	return false, nil
 }
 
 // ThuocTinh dựng amqp.Publishing đúng như message Nest gửi qua

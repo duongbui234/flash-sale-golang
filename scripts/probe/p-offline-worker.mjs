@@ -10,6 +10,10 @@
 //    "esTraVe"?,"seed"?} — payloadText (văn bản thô của payload) do
 //    BenNest.GuiWorker thêm để content đúng byte của file mục.
 //   {"loai":"nhip","worker","msDongHo",…}
+//   Mọi bước nhận thêm "giuKhoaAdvisory": chuỗi khoá — giữ
+//   pg_advisory_xact_lock(hashtext(chuỗi)) trong một tx mở trên một client
+//   riêng của poolDB (khác phiên với Prisma) suốt bước rồi ROLLBACK (Go:
+//   replaydiff.GiuKhoaAdvisory).
 // - message: gọi method @RabbitSubscribe có queue trùng, như golevelup 9.1.2
 //   giao (connection.js setupSubscriberChannel + deserializeMessage): content
 //   luôn là Buffer (kể cả rỗng) nên payload = JSON.parse(content) luôn chạy;
@@ -134,12 +138,59 @@ export function taoBoGhi({ req, dist }) {
 }
 
 // moduleWorker: các mục worker-<tên> của bảng MODULE. lop: lớp chứa method
-// handler (@RabbitSubscribe / @Cron); bang: bảng dump cho --chup. Mỗi task
-// SP4a (7–12) thêm một mục.
+// handler (@RabbitSubscribe / @Cron); bang: bảng dump cho --chup; datLai(app)
+// (tuỳ chọn): p-offline.mjs gọi ở mỗi xoa() để trạng thái trong tiến trình
+// của mục (vd breaker) không lan sang cặp sau. Mỗi task SP4a (7–12) thêm một
+// mục.
 export function moduleWorker({ dist, khongLam }) {
   // Metric giả: mọi thuộc tính là counter/histogram không làm gì.
   const metricGia = () => new Proxy({}, { get: () => khongLam });
+  // ResilientCallService THẬT (CircuitBreakerService opossum + RetryService +
+  // resilience.config.ts) cho mục gọi qua breaker; metric giả.
+  const resilience = () => {
+    const { ResilientCallService } = dist('resilience/resilient-call.service.js');
+    const { CircuitBreakerService } = dist('resilience/circuit-breaker.service.js');
+    const { RetryService } = dist('resilience/retry.service.js');
+    const { ResilienceMetrics } = dist('resilience/resilience.metrics.js');
+    const { resilienceConfig } = dist('resilience/resilience.config.js');
+    return {
+      providers: [ResilientCallService, CircuitBreakerService, RetryService,
+        { provide: ResilienceMetrics, useValue: metricGia() },
+        { provide: resilienceConfig.KEY, useValue: resilienceConfig() }],
+      // Breaker dính theo tên (Map breakers của CircuitBreakerService): mỗi
+      // cặp bắt đầu với breaker mới, như Go dựng breaker mới mỗi cặp.
+      datLai: (app) => {
+        const cb = app.get(CircuitBreakerService);
+        for (const b of cb.breakers.values()) b.shutdown();
+        cb.breakers.clear();
+      },
+    };
+  };
   return {
+    // Task 7: OutboxPublisherService.publishPending @Cron(EVERY_SECOND).
+    'worker-outbox-publisher': () => {
+      const { OutboxPublisherService } = dist('modules/outbox/outbox-publisher.service.js');
+      const r = resilience();
+      return {
+        worker: 'outbox-publisher',
+        lop: [OutboxPublisherService],
+        providers: [OutboxPublisherService, ...r.providers],
+        seed: 'worker-rong.sql',
+        bang: [{ ten: 'platform.outbox_events', sapTheo: ['id'] }],
+        datLai: r.datLai,
+      };
+    },
+    // Task 7: OutboxCleanupService.cleanup @Cron(EVERY_HOUR).
+    'worker-outbox-cleanup': () => {
+      const { OutboxCleanupService } = dist('modules/outbox/outbox-cleanup.service.js');
+      return {
+        worker: 'outbox-cleanup',
+        lop: [OutboxCleanupService],
+        providers: [OutboxCleanupService],
+        seed: 'worker-rong.sql',
+        bang: [{ ten: 'platform.outbox_events', sapTheo: ['id'] }],
+      };
+    },
     // Task 11 (lát search-popular): refreshPopular @Cron('0 2 * * *', ICT).
     'worker-search-popular': () => {
       const { SearchPopularService } = dist('modules/search/services/search-popular.service.js');
@@ -180,6 +231,29 @@ export async function chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed, boGhi, r
   boGhi.amqp.tuChoi = !!buoc.brokerTuChoi;
   boGhi.es.ghi = [];
   boGhi.es.kb = docKichBanES(buoc.esTraVe);
+  let khoa = null;
+  if (buoc.giuKhoaAdvisory) {
+    khoa = await poolDB.connect();
+    try {
+      await khoa.query('BEGIN');
+      await khoa.query('SELECT pg_advisory_xact_lock(hashtext($1))', [buoc.giuKhoaAdvisory]);
+    } catch (e) {
+      await khoa.query('ROLLBACK').catch(() => {});
+      khoa.release();
+      throw e;
+    }
+  }
+  try {
+    return await chayBuocTrongKhoa({ app, MOD, buoc, boGhi, req });
+  } finally {
+    if (khoa) {
+      await khoa.query('ROLLBACK').catch(() => {});
+      khoa.release();
+    }
+  }
+}
+
+async function chayBuocTrongKhoa({ app, MOD, buoc, boGhi, req }) {
   let ketQua;
   if (buoc.loai === 'message') {
     const { RABBIT_HANDLER, Nack } = req('@golevelup/nestjs-rabbitmq');

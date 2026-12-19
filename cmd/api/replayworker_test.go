@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,9 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
@@ -50,7 +54,53 @@ type dongWorker struct {
 }
 
 // dangKyWorker: mỗi task SP4a 7–12 thêm một dòng.
-var dangKyWorker = []dongWorker{}
+var dangKyWorker = []dongWorker{
+	{ // Task 7: publisher là "consumer/publisher" của cổng §6.4.
+		ten: worker.OutboxPublisher, muc: "worker-outbox-publisher.muc.jsonl", seed: "worker-rong.sql",
+		bang: []replaydiff.Bang{{Ten: "platform.outbox_events", SapTheo: []string{"id"}}},
+		dung: dungOutboxPublisher, toiThieu: 100, toiThieuBienThe: 5,
+	},
+	{ // Task 7: cron, đủ biến thể mốc §6.2.
+		ten: worker.OutboxCleanup, muc: "worker-outbox-cleanup.muc.jsonl", seed: "worker-rong.sql",
+		bang: []replaydiff.Bang{{Ten: "platform.outbox_events", SapTheo: []string{"id"}}},
+		dung: dungOutboxCleanup, toiThieu: 0, toiThieuBienThe: 5,
+	},
+}
+
+// benWorkerDatLai: Xoa (đầu mỗi cặp) gọi datLai trước Xoa của bên bọc —
+// trạng thái trong tiến trình của worker Go (breaker) không lan sang cặp sau,
+// như datLai của mục p-offline. Bản BenWorker của benDatLai (replaydiff_test).
+type benWorkerDatLai struct {
+	replaydiff.BenWorker
+	datLai func()
+}
+
+func (b benWorkerDatLai) Xoa(ctx context.Context) error {
+	b.datLai()
+	return b.BenWorker.Xoa(ctx)
+}
+
+// dungOutboxPublisher: MotNhip của outbox.Publisher publish vào GhiAMQP; mỗi
+// cặp một Publisher với breaker rabbitmq-publish mới (Nest: breakers.clear()
+// ở xoa()).
+func dungOutboxPublisher(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	var p *outbox.Publisher
+	moi := func() { p = outbox.NewPublisher(m.G.Pool, m.AMQP, breaker.New(outbox.CauHinhBreaker(), log, nil), log) }
+	moi()
+	g := &replaydiff.BenGoWorker{BenGo: m.G, AMQP: m.AMQP, Log: log, Job: map[string]func(context.Context) error{
+		worker.OutboxPublisher: func(ctx context.Context) error { _, _, err := p.MotNhip(ctx); return err },
+	}}
+	return benWorkerDatLai{BenWorker: g, datLai: moi}
+}
+
+// dungOutboxCleanup: DonDep trên database của bên Go (R-10: lỗi ⇒ nack).
+func dungOutboxCleanup(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, Job: map[string]func(context.Context) error{
+		worker.OutboxCleanup: func(ctx context.Context) error { _, err := outbox.DonDep(ctx, m.G.Pool, log); return err },
+	}}
+}
 
 func TestReplayWorker(t *testing.T) {
 	if os.Getenv("RUN_REPLAYDIFF") != "1" {
@@ -111,8 +161,34 @@ func chayReplayWorker(t *testing.T, d dongWorker) {
 	}
 	var bang strings.Builder
 	b.In(&bang)
+	inTheoBienThe(&bang, b)
 	t.Logf("\n%s", bang.String())
 	if err := b.Dat(d.toiThieu, d.toiThieuBienThe); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// inTheoBienThe ghi bảng cặp/khớp theo từng biến thể (cổng "mỗi biến thể ≥ 5
+// cặp" của spec SP4 §6.4), theo thứ tự biến thể chạy.
+func inTheoBienThe(w *strings.Builder, b replaydiff.BangKetQua) {
+	type dem struct{ cap, khop int }
+	var thuTu []string
+	m := map[string]*dem{}
+	for _, c := range b.Cap {
+		d, ok := m[c.BienThe]
+		if !ok {
+			d = &dem{}
+			m[c.BienThe] = d
+			thuTu = append(thuTu, c.BienThe)
+		}
+		d.cap++
+		if c.Khop {
+			d.khop++
+		}
+	}
+	w.WriteString("\n| Biến thể | Cặp | Khớp | Diff |\n|---|---|---|---|\n")
+	for _, bt := range thuTu {
+		d := m[bt]
+		fmt.Fprintf(w, "| `%s` | %d | %d | %d |\n", bt, d.cap, d.khop, d.cap-d.khop)
 	}
 }

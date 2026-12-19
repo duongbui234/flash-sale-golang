@@ -1,8 +1,8 @@
 // cmd/api/wire_workers_test.go
 //
 // Bật worker chạy ngầm theo GO_WORKERS_ON và tắt chúng theo 3 pha (spec SP4
-// §3.4; plan SP4a Task 6). Bảng bangWorker lúc này còn rỗng (Task 7–12 thêm
-// dòng), nên test tráo bảng và khaiTopologyMQ bằng bản giả qua dungBangGia.
+// §3.4; plan SP4a Task 6). Bảng bangWorker có dần dòng thật (Task 7–12); test
+// luồng chung tráo bảng và khaiTopologyMQ bằng bản giả qua dungBangGia.
 package main
 
 import (
@@ -110,13 +110,40 @@ func TestDungWorkers_TenChuaDangKy_Loi(t *testing.T) {
 	}
 }
 
-// Bảng thật (không tráo) chưa có dòng nào ở Task 6: tên hợp lệ ⇒ lỗi.
+// Bảng thật (không tráo): tên hợp lệ chưa có dòng ⇒ lỗi.
 func TestDungWorkers_BangThat_TenHopLeChuaCo_Loi(t *testing.T) {
-	if len(bangWorker) != 0 {
-		t.Skip("bangWorker đã có dòng (Task 7+)")
+	var chuaCo string
+	for _, ten := range worker.TatCa {
+		if _, ok := bangWorker[ten]; !ok {
+			chuaCo = ten
+			break
+		}
 	}
-	if _, err := dungWorkers(testDeps(), []string{worker.OutboxPublisher}); err == nil {
-		t.Fatal("dungWorkers với bảng rỗng không lỗi")
+	if chuaCo == "" {
+		t.Skip("bangWorker đã đủ 10 worker")
+	}
+	if _, err := dungWorkers(testDeps(), []string{chuaCo}); err == nil {
+		t.Fatalf("dungWorkers với %s (chưa có dòng) không lỗi", chuaCo)
+	}
+}
+
+// Dòng outbox của bảng thật (Task 7): dựng được worker đúng tên mà không chạm
+// Postgres hay broker; publisher cần MQ (khai topology), cleanup không.
+func TestBangWorker_Outbox(t *testing.T) {
+	d := testDeps()
+	d.MQ = &mq.Conn{}
+	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false} {
+		dong, ok := bangWorker[ten]
+		if !ok {
+			t.Fatalf("bangWorker thiếu %s", ten)
+		}
+		if dong.CanMQ != canMQ {
+			t.Errorf("%s: CanMQ = %v, muốn %v", ten, dong.CanMQ, canMQ)
+		}
+		w, err := dong.Tao(d)
+		if err != nil || w.Ten != ten || w.Chay == nil || w.Dung == nil || w.Cho == nil {
+			t.Errorf("%s: Tao = (%+v, %v)", ten, w, err)
+		}
 	}
 }
 

@@ -1,8 +1,10 @@
 // Package outbox là module platform/outbox (ADR-004 §4; chủ
-// platform.outbox_events trong db/ownership.yaml): phần GHI của
-// OutboxWriterService (outbox-writer.service.ts). Module domain gọi Ghi
-// TRONG tx của chính nó để ghi nghiệp vụ và sự kiện cùng commit hay cùng
-// rollback. Publisher, cleanup vẫn ở Nest (Go chưa đọc outbox).
+// platform.outbox_events trong db/ownership.yaml):
+//   - phần GHI của OutboxWriterService (outbox-writer.service.ts, file này):
+//     module domain gọi Ghi TRONG tx của chính nó để ghi nghiệp vụ và sự kiện
+//     cùng commit hay cùng rollback;
+//   - worker outbox-publisher (publisher.go, exchange.go) và outbox-cleanup
+//     (cleanup.go) của SP4a (spec SP4 §4.1–§4.2), bật bằng GO_WORKERS_ON.
 package outbox
 
 import (

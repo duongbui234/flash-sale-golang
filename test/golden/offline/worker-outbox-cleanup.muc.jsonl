@@ -1,0 +1,6 @@
+{"id":"worker-outbox-cleanup-rong","buoc":[{"loai":"nhip","worker":"outbox-cleanup","msDongHo":1794625445678}]}
+{"id":"worker-outbox-cleanup-moc-bay-ngay","buoc":[{"loai":"nhip","worker":"outbox-cleanup","msDongHo":1794625445678,"seed":"outbox-cleanup-moc.sql"}]}
+{"id":"worker-outbox-cleanup-khoa-dang-giu","buoc":[{"loai":"nhip","worker":"outbox-cleanup","msDongHo":1794625445678,"seed":"outbox-cleanup-moc.sql","giuKhoaAdvisory":"outbox-cleanup-cron"}]}
+{"id":"worker-outbox-cleanup-khoa-cron-khac","buoc":[{"loai":"nhip","worker":"outbox-cleanup","msDongHo":1794625445678,"seed":"outbox-cleanup-moc.sql","giuKhoaAdvisory":"idempotency-cleanup-cron"}]}
+{"id":"worker-outbox-cleanup-hai-nhip","buoc":[{"loai":"nhip","worker":"outbox-cleanup","msDongHo":1794625445678,"seed":"outbox-cleanup-moc.sql"},{"loai":"nhip","worker":"outbox-cleanup","msDongHo":1794629045678}]}
+{"id":"worker-outbox-cleanup-khoa-roi-nha","buoc":[{"loai":"nhip","worker":"outbox-cleanup","msDongHo":1794625445678,"seed":"outbox-cleanup-moc.sql","giuKhoaAdvisory":"outbox-cleanup-cron"},{"loai":"nhip","worker":"outbox-cleanup","msDongHo":1794629045678}]}

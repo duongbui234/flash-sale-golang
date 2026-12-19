@@ -1,0 +1,327 @@
+package outbox
+
+// Integration test của outbox publisher và outbox cleanup trên Postgres THẬT
+// (database trắng riêng, test/testdb; pool dựng bằng pg.New của production).
+// NoiPhat là bộ ghi giả trong test. Skip khi -short.
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
+)
+
+func poolTrang(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("integration: cần Postgres")
+	}
+	db := testdb.TaoDatabaseCoSchema(t)
+	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: db.URL})
+	if err != nil {
+		t.Fatalf("pg.New(%s): %v", db.Ten, err)
+	}
+	t.Cleanup(pool.Close) // chạy TRƯỚC cleanup DROP của testdb
+	return pool
+}
+
+func logIm() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// noiGhi là NoiPhat giả: ghi mọi TinNhan; loi khác nil ⇒ trả lỗi đó (sau khi
+// ghi); matKetNoi ⇒ Connected false; treo ⇒ Publish chặn tới khi nha đóng,
+// bỏ qua ctx (như lệnh ghi socket khi broker chặn connection).
+type noiGhi struct {
+	mu        sync.Mutex
+	ghi       []mq.TinNhan
+	loi       error
+	matKetNoi bool
+	treo      chan struct{}
+}
+
+func (n *noiGhi) Connected() bool { return !n.matKetNoi }
+
+func (n *noiGhi) Publish(_ context.Context, m mq.TinNhan) error {
+	if n.treo != nil {
+		<-n.treo
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.ghi = append(n.ghi, m)
+	return n.loi
+}
+
+func (n *noiGhi) lay() []mq.TinNhan {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]mq.TinNhan(nil), n.ghi...)
+}
+
+func moiPublisher(pool *pgxpool.Pool, n NoiPhat) *Publisher {
+	return NewPublisher(pool, n, breaker.New(CauHinhBreaker(), logIm(), nil), logIm())
+}
+
+func exec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// themSuKien chèn một dòng outbox PENDING; created_at cố định theo id để thứ
+// tự chọn tất định.
+func themSuKien(t *testing.T, pool *pgxpool.Pool, id int64, aggType, payload string) {
+	t.Helper()
+	exec(t, pool, `INSERT INTO platform.outbox_events (id, aggregate_type, aggregate_id, event_type, payload, created_at)
+		VALUES ($1::bigint, $2, 'agg-' || $1::bigint::text, 'thu.su-kien', $3::jsonb, TIMESTAMP '2026-11-14 00:00:00' + $1::bigint * INTERVAL '1 second')`,
+		id, aggType, payload)
+}
+
+type dongOutbox struct {
+	status, lastError        string
+	retry                    int
+	coPublished, coNextRetry bool
+	publishedAt              time.Time
+	troiNextRetry            float64 // next_retry_at − NOW() (giây)
+}
+
+func docDong(t *testing.T, pool *pgxpool.Pool, id int64) dongOutbox {
+	t.Helper()
+	var d dongOutbox
+	var pub *time.Time
+	var troi *float64
+	err := pool.QueryRow(context.Background(), `SELECT status::text, COALESCE(last_error, ''), retry_count,
+		published_at, EXTRACT(EPOCH FROM (next_retry_at - NOW()::timestamp(3)))::float8
+		FROM platform.outbox_events WHERE id = $1`, id).Scan(&d.status, &d.lastError, &d.retry, &pub, &troi)
+	if err != nil {
+		t.Fatalf("đọc dòng %d: %v", id, err)
+	}
+	if pub != nil {
+		d.coPublished, d.publishedAt = true, *pub
+	}
+	if troi != nil {
+		d.coNextRetry, d.troiNextRetry = true, *troi
+	}
+	return d
+}
+
+func TestMotNhip_PhatCaLo_MotUpdate(t *testing.T) {
+	pool := poolTrang(t)
+	themSuKien(t, pool, 1, "ProductWrite", `{"a": 1}`)
+	themSuKien(t, pool, 2, "SearchSync", `{"categoryId": "c1"}`)
+	themSuKien(t, pool, 3, "LoaiLa", `{}`)
+	n := &noiGhi{}
+
+	daPhat, thatBai, err := moiPublisher(pool, n).MotNhip(context.Background())
+	if err != nil || daPhat != 3 || thatBai != 0 {
+		t.Fatalf("MotNhip = (%d, %d, %v), muốn (3, 0, nil)", daPhat, thatBai, err)
+	}
+	ghi := n.lay()
+	if len(ghi) != 3 {
+		t.Fatalf("NoiPhat nhận %d tin, muốn 3", len(ghi))
+	}
+	muonEx := []string{"product.events", "search.events", "orders.events"}
+	muonThan := []string{`{"a":1}`, `{"categoryId":"c1"}`, `{}`}
+	for i, m := range ghi {
+		id := []string{"1", "2", "3"}[i]
+		if m.Exchange != muonEx[i] || m.RoutingKey != "thu.su-kien" || m.Type != "thu.su-kien" || m.MessageID != id ||
+			string(m.Body) != muonThan[i] {
+			t.Errorf("tin %d = %+v", i, m)
+		}
+		if m.Headers["x-event-id"] != id || m.Headers["x-aggregate-id"] != "agg-"+id ||
+			m.Headers["x-aggregate-type"] != []string{"ProductWrite", "SearchSync", "LoaiLa"}[i] || len(m.Headers) != 3 {
+			t.Errorf("headers tin %d = %v", i, m.Headers)
+		}
+	}
+	d1 := docDong(t, pool, 1)
+	for id := int64(1); id <= 3; id++ {
+		d := docDong(t, pool, id)
+		if d.status != "PUBLISHED" || !d.coPublished || d.publishedAt != d1.publishedAt || d.retry != 0 || d.coNextRetry {
+			t.Errorf("dòng %d = %+v, muốn PUBLISHED cùng published_at %v", id, d, d1.publishedAt)
+		}
+	}
+}
+
+func TestMotNhip_ThatBai_ThuLai(t *testing.T) {
+	pool := poolTrang(t)
+	themSuKien(t, pool, 1, "Order", `{}`)
+	themSuKien(t, pool, 2, "Order", `{}`)
+	exec(t, pool, `UPDATE platform.outbox_events SET retry_count = max_retries - 1 WHERE id = 2`)
+	n := &noiGhi{loi: errors.New("message nacked")}
+
+	daPhat, thatBai, err := moiPublisher(pool, n).MotNhip(context.Background())
+	if err != nil || daPhat != 0 || thatBai != 2 {
+		t.Fatalf("MotNhip = (%d, %d, %v), muốn (0, 2, nil)", daPhat, thatBai, err)
+	}
+	if len(n.lay()) != 2 {
+		t.Fatalf("nack không thử lại (error-classifier: không retryable): %d lượt, muốn 2", len(n.lay()))
+	}
+	d := docDong(t, pool, 1)
+	if d.status != "PENDING" || d.retry != 1 || d.lastError != "AMQP publish returned false" || d.coPublished ||
+		!d.coNextRetry || d.troiNextRetry < 0 || d.troiNextRetry > 2 {
+		t.Errorf("dòng 1 = %+v, muốn PENDING, retry 1, next_retry_at = NOW()+1s (±1s)", d)
+	}
+	d = docDong(t, pool, 2)
+	if d.status != "FAILED" || d.retry != 5 || d.lastError != "AMQP publish returned false" ||
+		!d.coNextRetry || d.troiNextRetry < 24 || d.troiNextRetry > 26 {
+		t.Errorf("dòng 2 = %+v, muốn FAILED, retry 5, next_retry_at = NOW()+25s", d)
+	}
+}
+
+// Mất kết nối: không gọi Publish (và không đi qua breaker), event về nhánh retry.
+func TestMotNhip_MatKetNoi_KhongPublish(t *testing.T) {
+	pool := poolTrang(t)
+	themSuKien(t, pool, 1, "Order", `{}`)
+	n := &noiGhi{matKetNoi: true}
+	daPhat, thatBai, err := moiPublisher(pool, n).MotNhip(context.Background())
+	if err != nil || daPhat != 0 || thatBai != 1 || len(n.lay()) != 0 {
+		t.Fatalf("MotNhip = (%d, %d, %v), %d lượt publish; muốn (0, 1, nil), 0", daPhat, thatBai, err, len(n.lay()))
+	}
+	if d := docDong(t, pool, 1); d.status != "PENDING" || d.retry != 1 {
+		t.Errorf("dòng 1 = %+v", d)
+	}
+}
+
+// Review Focus 2 (T2 hoãn (b)): NoiPhat treo không nhìn ctx ⇒ breaker trả
+// lỗi hết giờ đúng Timeout, nhịp không treo, event về nhánh retry.
+func TestMotNhip_NoiPhatTreo_HetGioBreaker(t *testing.T) {
+	pool := poolTrang(t)
+	themSuKien(t, pool, 1, "Order", `{}`)
+	n := &noiGhi{treo: make(chan struct{})}
+	defer close(n.treo)
+	cfg := CauHinhBreaker()
+	cfg.Timeout = 200 * time.Millisecond
+	p := NewPublisher(pool, n, breaker.New(cfg, logIm(), nil), logIm())
+
+	batDau := time.Now()
+	daPhat, thatBai, err := p.MotNhip(context.Background())
+	if troi := time.Since(batDau); troi > 2*time.Second {
+		t.Fatalf("MotNhip mất %v, muốn ≈ timeout breaker 200ms", troi)
+	}
+	if err != nil || daPhat != 0 || thatBai != 1 {
+		t.Fatalf("MotNhip = (%d, %d, %v), muốn (0, 1, nil)", daPhat, thatBai, err)
+	}
+	if d := docDong(t, pool, 1); d.status != "PENDING" || d.retry != 1 {
+		t.Errorf("dòng 1 = %+v", d)
+	}
+}
+
+func TestMotNhip_NextRetryTuongLai_KhongChon(t *testing.T) {
+	pool := poolTrang(t)
+	themSuKien(t, pool, 1, "Order", `{}`)
+	themSuKien(t, pool, 2, "Order", `{}`)
+	themSuKien(t, pool, 3, "Order", `{}`)
+	exec(t, pool, `UPDATE platform.outbox_events SET next_retry_at = NOW() + INTERVAL '1 hour', retry_count = 1 WHERE id = 1`)
+	exec(t, pool, `UPDATE platform.outbox_events SET next_retry_at = NOW() - INTERVAL '1 second', retry_count = 1 WHERE id = 2`)
+	exec(t, pool, `UPDATE platform.outbox_events SET status = 'FAILED' WHERE id = 3`)
+	n := &noiGhi{}
+	daPhat, _, err := moiPublisher(pool, n).MotNhip(context.Background())
+	if err != nil || daPhat != 1 || len(n.lay()) != 1 || n.lay()[0].MessageID != "2" {
+		t.Fatalf("MotNhip = (%d, %v), tin %+v; muốn chỉ id 2", daPhat, err, n.lay())
+	}
+	if d := docDong(t, pool, 1); d.status != "PENDING" || d.coPublished {
+		t.Errorf("dòng 1 (next_retry_at tương lai) = %+v, muốn không đụng", d)
+	}
+}
+
+func TestMotNhip_101Dong_ChiLay100(t *testing.T) {
+	pool := poolTrang(t)
+	exec(t, pool, `INSERT INTO platform.outbox_events (id, aggregate_type, aggregate_id, event_type, payload, created_at)
+		SELECT g, 'Order', g::text, 'thu.su-kien', '{}'::jsonb, TIMESTAMP '2026-11-14 00:00:00' + g * INTERVAL '1 second'
+		FROM generate_series(1, 101) g`)
+	n := &noiGhi{}
+	daPhat, _, err := moiPublisher(pool, n).MotNhip(context.Background())
+	if err != nil || daPhat != 100 {
+		t.Fatalf("MotNhip = (%d, %v), muốn 100", daPhat, err)
+	}
+	if d := docDong(t, pool, 101); d.status != "PENDING" {
+		t.Errorf("dòng 101 (mới nhất) = %+v, muốn còn PENDING", d)
+	}
+	if g := n.lay(); g[0].MessageID != "1" || g[99].MessageID != "100" {
+		t.Errorf("thứ tự publish: đầu %s, cuối %s; muốn theo created_at 1..100", g[0].MessageID, g[99].MessageID)
+	}
+}
+
+// thanNestSoLon là body Nest 475ac71 publish cho payload jsonb
+// {"n": 12345678901234567, "p": "100.0000"}, chụp từ p-offline (module
+// worker-outbox-publisher, AmqpConnection giả ghi đúng Buffer mà golevelup
+// gửi; biến thể worker-outbox-publisher-so-lon, 2026-12-20): Prisma đọc jsonb
+// qua JSON.parse (số > 2^53 làm tròn tới double gần nhất) rồi JSON.stringify.
+const thanNestSoLon = `{"n":12345678901234568,"p":"100.0000"}`
+
+// TestThanAMQP_SoLon_KhopNest (Review Focus 5): body Go đúng từng byte body
+// Nest (chặt hơn so D12).
+func TestThanAMQP_SoLon_KhopNest(t *testing.T) {
+	pool := poolTrang(t)
+	themSuKien(t, pool, 1, "Order", `{"n": 12345678901234567, "p": "100.0000"}`)
+	n := &noiGhi{}
+	if _, _, err := moiPublisher(pool, n).MotNhip(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if g := n.lay(); len(g) != 1 || string(g[0].Body) != thanNestSoLon {
+		t.Fatalf("body = %q, muốn %q (Nest)", g[0].Body, thanNestSoLon)
+	}
+}
+
+func TestDonDep_KhoaDangGiu_BoQua(t *testing.T) {
+	pool := poolTrang(t)
+	ctx := context.Background()
+	themSuKien(t, pool, 1, "Order", `{}`)
+	exec(t, pool, `UPDATE platform.outbox_events SET status = 'PUBLISHED', published_at = NOW() - INTERVAL '8 days'`)
+	giu, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = giu.Rollback(ctx) }()
+	if _, err := giu.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('outbox-cleanup-cron'))`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := DonDep(ctx, pool, logIm()); err != nil || n != 0 {
+		t.Fatalf("DonDep khi khoá đang giữ = (%d, %v), muốn (0, nil)", n, err)
+	}
+	if d := docDong(t, pool, 1); d.status != "PUBLISHED" {
+		t.Fatalf("dòng bị xoá dù khoá đang giữ")
+	}
+	_ = giu.Rollback(ctx)
+	if n, err := DonDep(ctx, pool, logIm()); err != nil || n != 1 {
+		t.Fatalf("DonDep sau khi nhả khoá = (%d, %v), muốn (1, nil)", n, err)
+	}
+}
+
+// TestDonDep_MocBayNgay: chỉ PUBLISHED có published_at < NOW() − 7 ngày.
+func TestDonDep_MocBayNgay(t *testing.T) {
+	pool := poolTrang(t)
+	for id := int64(1); id <= 6; id++ {
+		themSuKien(t, pool, id, "Order", `{}`)
+	}
+	exec(t, pool, `UPDATE platform.outbox_events SET status = 'PUBLISHED', published_at = NOW() - INTERVAL '7 days' - INTERVAL '1 second' WHERE id = 1`)
+	exec(t, pool, `UPDATE platform.outbox_events SET status = 'PUBLISHED', published_at = NOW() - INTERVAL '7 days' + INTERVAL '1 second' WHERE id = 2`)
+	exec(t, pool, `UPDATE platform.outbox_events SET status = 'FAILED', published_at = NOW() - INTERVAL '30 days' WHERE id = 3`)
+	exec(t, pool, `UPDATE platform.outbox_events SET published_at = NOW() - INTERVAL '30 days' WHERE id = 4`)
+	exec(t, pool, `UPDATE platform.outbox_events SET status = 'PUBLISHED' WHERE id = 5`) // published_at NULL
+	exec(t, pool, `UPDATE platform.outbox_events SET status = 'PUBLISHED', published_at = NOW() - INTERVAL '90 days' WHERE id = 6`)
+	n, err := DonDep(context.Background(), pool, logIm())
+	if err != nil || n != 2 {
+		t.Fatalf("DonDep = (%d, %v), muốn (2, nil): id 1 và 6", n, err)
+	}
+	var con []int64
+	rows, _ := pool.Query(context.Background(), `SELECT id FROM platform.outbox_events ORDER BY id`)
+	for rows.Next() {
+		var id int64
+		_ = rows.Scan(&id)
+		con = append(con, id)
+	}
+	if len(con) != 4 || con[0] != 2 || con[1] != 3 || con[2] != 4 || con[3] != 5 {
+		t.Fatalf("còn %v, muốn [2 3 4 5]", con)
+	}
+}

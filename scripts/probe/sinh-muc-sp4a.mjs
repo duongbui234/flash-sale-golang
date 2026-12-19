@@ -50,7 +50,49 @@ export function voBocConsumer(tien, worker, queue, routingKey, payload) {
 }
 
 // SINH: worker ⇒ () => [{id, buoc}]. id có dạng worker-<worker>-<ca>.
-const SINH = {};
+const SINH = {
+  // Task 7 (spec SP4 §6.2 "Publisher"): 0, 1, 100, 101 dòng PENDING;
+  // next_retry_at tương lai; retry_count = max_retries − 1; broker từ chối
+  // (nhánh retry/FAILED, và breaker rabbitmq-publish mở sau 10 lần lỗi); mất
+  // kết nối; mọi aggregateType + loại lạ; payload số lớn/thập phân (Review
+  // Focus 5). Seed: test/testdb/seed/outbox-*.sql.
+  'outbox-publisher': () => {
+    const w = 'outbox-publisher';
+    const n = (o = {}) => nhip(w, o);
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    return [
+      bt('rong', [n()]),
+      bt('mot-dong', [n({ seed: 'outbox-mot.sql' })]),
+      bt('tram-dong', [n({ seed: 'outbox-tram.sql' })]),
+      bt('tram-le-mot', [n({ seed: 'outbox-tram-le-mot.sql' })]),
+      bt('next-retry-tuong-lai', [n({ seed: 'outbox-hon-hop.sql' })]),
+      bt('sat-max-retries-tu-choi', [n({ seed: 'outbox-sat-max.sql', brokerTuChoi: true })]),
+      bt('broker-tu-choi', [n({ seed: 'outbox-hon-hop.sql', brokerTuChoi: true })]),
+      bt('broker-tu-choi-tram', [n({ seed: 'outbox-tram.sql', brokerTuChoi: true })]),
+      bt('mat-ket-noi', [n({ seed: 'outbox-sat-max.sql', matKetNoi: true })]),
+      bt('moi-aggregate-type', [n({ seed: 'outbox-aggregate.sql' })]),
+      bt('so-lon', [n({ seed: 'outbox-payload.sql' })]),
+      bt('hai-nhip', [n({ seed: 'outbox-mot.sql' }), n({ ms: MS + 1000 })]),
+      bt('phat-roi-mat-ket-noi', [n({ seed: 'outbox-mot.sql' }), n({ ms: MS + 1000, seed: 'outbox-them.sql', matKetNoi: true })]),
+    ];
+  },
+  // Task 7 (spec SP4 §6.2 "Cron"): mốc 7 ngày ± 1 s, PUBLISHED không có
+  // published_at, FAILED/PENDING cũ; khoá advisory đang bị phiên khác giữ
+  // (và khoá của cron khác không chặn); hai nhịp liền.
+  'outbox-cleanup': () => {
+    const w = 'outbox-cleanup';
+    const n = (o = {}) => nhip(w, o);
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    return [
+      bt('rong', [n()]),
+      bt('moc-bay-ngay', [n({ seed: 'outbox-cleanup-moc.sql' })]),
+      bt('khoa-dang-giu', [n({ seed: 'outbox-cleanup-moc.sql', giuKhoaAdvisory: 'outbox-cleanup-cron' })]),
+      bt('khoa-cron-khac', [n({ seed: 'outbox-cleanup-moc.sql', giuKhoaAdvisory: 'idempotency-cleanup-cron' })]),
+      bt('hai-nhip', [n({ seed: 'outbox-cleanup-moc.sql' }), n({ ms: MS + 3600000 })]),
+      bt('khoa-roi-nha', [n({ seed: 'outbox-cleanup-moc.sql', giuKhoaAdvisory: 'outbox-cleanup-cron' }), n({ ms: MS + 3600000 })]),
+    ];
+  },
+};
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.
 export function dongCua(bt) {

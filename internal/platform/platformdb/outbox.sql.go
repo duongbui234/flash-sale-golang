@@ -10,6 +10,73 @@ import (
 	"time"
 )
 
+const chonSuKienCho = `-- name: ChonSuKienCho :many
+
+SELECT id, aggregate_type, aggregate_id, event_type, payload, retry_count, max_retries
+FROM platform.outbox_events
+WHERE status = 'PENDING'
+  AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+ORDER BY created_at
+FOR UPDATE SKIP LOCKED
+LIMIT 100
+`
+
+type ChonSuKienChoRow struct {
+	ID            int64
+	AggregateType string
+	AggregateID   string
+	EventType     string
+	Payload       []byte
+	RetryCount    int32
+	MaxRetries    int32
+}
+
+// ── Outbox publisher (outbox-publisher.service.ts; spec SP4 §4.1, QĐ4-8) ──
+// Ba câu dưới chạy trong MỘT tx (hạn maxWait 10 s / timeout 30 s như Nest).
+// publishPending(): lô PENDING tới hạn, giữ nguyên câu Nest (service.ts:122-132):
+// FOR UPDATE SKIP LOCKED để nhiều pod (và Nest chạy chồng) khoá tập dòng rời
+// nhau. trace_context không đọc: Go không có OpenTelemetry (ID-040).
+func (q *Queries) ChonSuKienCho(ctx context.Context) ([]ChonSuKienChoRow, error) {
+	rows, err := q.db.Query(ctx, chonSuKienCho)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChonSuKienChoRow
+	for rows.Next() {
+		var i ChonSuKienChoRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AggregateType,
+			&i.AggregateID,
+			&i.EventType,
+			&i.Payload,
+			&i.RetryCount,
+			&i.MaxRetries,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const danhDauDaPhat = `-- name: DanhDauDaPhat :exec
+UPDATE platform.outbox_events
+SET status = 'PUBLISHED', published_at = NOW()
+WHERE id = ANY($1::bigint[])
+`
+
+// Rổ 1 (QĐ4-8): MỘT câu cho mọi event publish thành công của lô. published_at
+// = NOW() cố định trong tx, nên giá trị trùng với UPDATE từng dòng của Nest.
+func (q *Queries) DanhDauDaPhat(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, danhDauDaPhat, ids)
+	return err
+}
+
 const ghiSuKienOutbox = `-- name: GhiSuKienOutbox :exec
 
 INSERT INTO platform.outbox_events (aggregate_type, aggregate_id, event_type, payload, trace_context, max_retries, created_at)
@@ -44,4 +111,51 @@ func (q *Queries) GhiSuKienOutbox(ctx context.Context, arg GhiSuKienOutboxParams
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const ghiThatBai = `-- name: GhiThatBai :exec
+UPDATE platform.outbox_events
+SET retry_count = $1,
+    status = $2::text::platform."OutboxStatus",
+    next_retry_at = NOW() + ($3::int || ' seconds')::interval,
+    last_error = 'AMQP publish returned false'
+WHERE id = $4
+`
+
+type GhiThatBaiParams struct {
+	RetryCount int32
+	Status     string
+	SoGiay     int32
+	ID         int64
+}
+
+// Event publish thất bại (service.ts:150-162): retry_count mới, trạng thái
+// (FAILED khi retry_count >= max_retries) và số giây chờ (retry_count²) do
+// bên gọi tính như Nest.
+func (q *Queries) GhiThatBai(ctx context.Context, arg GhiThatBaiParams) error {
+	_, err := q.db.Exec(ctx, ghiThatBai,
+		arg.RetryCount,
+		arg.Status,
+		arg.SoGiay,
+		arg.ID,
+	)
+	return err
+}
+
+const xoaSuKienCu = `-- name: XoaSuKienCu :execrows
+
+DELETE FROM platform.outbox_events
+WHERE status = 'PUBLISHED'
+  AND published_at < NOW() - (7 || ' days')::interval
+`
+
+// ── Outbox cleanup (outbox-cleanup.service.ts; spec SP4 §4.2) ──
+// Xoá event PUBLISHED quá 7 ngày (service.ts:44-46), trong tx đã giữ khoá
+// advisory hashtext('outbox-cleanup-cron').
+func (q *Queries) XoaSuKienCu(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, xoaSuKienCu)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

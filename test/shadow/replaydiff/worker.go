@@ -469,12 +469,14 @@ func TinNhanDenCua(b golden.BuocWorker) inbox.TinNhanDen {
 // BenGoWorker là bên Go của replay worker trên database BenGo.Pool (Xoa,
 // DatDongHo của BenGo). Bước message gọi inbox.XuLy với Consumer[queue]
 // (cùng đường code với broker thật, chỉ thay nguồn message); bước nhip gọi
-// Job[worker] (hàm Chay của cron.Job). Builder của từng worker (Task 7–12)
-// nối GhiAMQP làm publisher và GhiES.URL làm ELASTICSEARCH_NODE của worker.
+// Job[worker]: hàm trả lỗi mà cron.Job của worker bọc (MotNhip, DonDep, …);
+// lỗi ⇒ KetQuaNack như @Cron của Nest ném (phán quyết R-10). Builder của
+// từng worker (Task 7–12) nối GhiAMQP làm publisher và GhiES.URL làm
+// ELASTICSEARCH_NODE của worker.
 type BenGoWorker struct {
 	*BenGo
 	Consumer map[string]inbox.Consumer
-	Job      map[string]func(context.Context)
+	Job      map[string]func(context.Context) error
 	Han      pg.HanTx
 	Log      *slog.Logger
 	AMQP     *GhiAMQP // nil ⇒ worker không publish
@@ -501,6 +503,13 @@ func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQu
 			return kq, err
 		}
 	}
+	if s.GiuKhoaAdvisory != "" {
+		nha, err := GiuKhoaAdvisory(ctx, b.Pool, s.GiuKhoaAdvisory)
+		if err != nil {
+			return kq, err
+		}
+		defer nha()
+	}
 	switch s.Loai {
 	case "message":
 		c, ok := b.Consumer[s.Queue]
@@ -517,8 +526,10 @@ func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQu
 		if !ok {
 			return kq, fmt.Errorf("replaydiff: G không có job cho worker %q", s.Worker)
 		}
-		f(ctx)
 		kq.KetQua = KetQuaAck
+		if err := f(ctx); err != nil {
+			kq.KetQua = KetQuaNack
+		}
 	default:
 		return kq, fmt.Errorf("replaydiff: loai bước %q", s.Loai)
 	}
@@ -529,6 +540,31 @@ func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQu
 		kq.ES = b.ES.Lay()
 	}
 	return kq, nil
+}
+
+// GiuKhoaAdvisory giữ pg_advisory_xact_lock(hashtext(ten)) trong một tx mở
+// trên một kết nối riêng của pool (khác phiên với worker) tới khi gọi nha
+// (rollback rồi trả kết nối). Bên Nest: chayBuocWorker của
+// p-offline-worker.mjs, cùng câu.
+func GiuKhoaAdvisory(ctx context.Context, pool *pgxpool.Pool, ten string) (nha func(), err error) {
+	c, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := c.Begin(ctx)
+	if err != nil {
+		c.Release()
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, ten); err != nil {
+		_ = tx.Rollback(ctx)
+		c.Release()
+		return nil, fmt.Errorf("replaydiff: giữ khoá advisory %q: %w", ten, err)
+	}
+	return func() {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		c.Release()
+	}, nil
 }
 
 // BenS3Worker bọc một BenWorker có MinIO giả (file-gc): trước Xoa chuyển

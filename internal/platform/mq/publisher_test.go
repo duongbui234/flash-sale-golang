@@ -3,6 +3,7 @@ package mq
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestPublish_MatKetNoiSauKhiMoKenh(t *testing.T) {
 	defer m.Close()
 	m.connected.Store(false)
 
-	p := &Publisher{conn: m, ch: &amqp.Channel{}} // channel rỗng: chạm vào là panic
+	p := &Publisher{conn: m, ch: kenhAMQP{&amqp.Channel{}}} // channel rỗng: chạm vào là panic
 	if err := p.Publish(context.Background(), TinNhan{}); !errors.Is(err, ErrMatKetNoi) {
 		t.Fatalf("Publish lỗi = %v, muốn ErrMatKetNoi", err)
 	}
@@ -165,5 +166,135 @@ func TestTinNhan_ThuocTinh(t *testing.T) {
 		if got.Headers[k] != v {
 			t.Errorf("Headers[%q] = %v, muốn %v", k, got.Headers[k], v)
 		}
+	}
+}
+
+// kenhGia là kenhPhat giả: phat chạy hamPhat (nil ⇒ thành công), đếm Close.
+type kenhGia struct {
+	hamPhat func(ctx context.Context) (bool, error)
+	mu      sync.Mutex
+	dong    int
+}
+
+func (k *kenhGia) phat(ctx context.Context, _ TinNhan) (bool, error) {
+	if k.hamPhat == nil {
+		return false, nil
+	}
+	return k.hamPhat(ctx)
+}
+func (k *kenhGia) IsClosed() bool { return false }
+func (k *kenhGia) Close() error {
+	k.mu.Lock()
+	k.dong++
+	k.mu.Unlock()
+	return nil
+}
+func (k *kenhGia) soLanDong() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.dong
+}
+
+// publisherSong dựng Publisher trên Conn giả đang connected, mở kênh bằng moKenh.
+func publisherSong(t *testing.T, moKenh func() (kenhPhat, error)) *Publisher {
+	t.Helper()
+	conn := newFakeAmqpConn()
+	m := newTestConn(t, func(string) (amqpConn, error) { return conn, nil }, time.Hour)
+	t.Cleanup(func() { _ = m.Close() })
+	p := m.NewPublisher()
+	p.moKenh = moKenh
+	return p
+}
+
+// TestPublish_KenhTreo_TraLoiTheoCtx (T2 hoãn (b)(c)): broker ngừng đọc
+// socket (connection.blocked) ⇒ lệnh ghi publish treo, không nhìn ctx.
+// Publish vẫn trả lỗi đúng lúc ctx hết hạn (timeout 2 s của breaker
+// rabbitmq-publish có hiệu lực), bỏ kênh, và đóng kênh cũ khi lệnh ghi treo
+// cuối cùng cũng về.
+func TestPublish_KenhTreo_TraLoiTheoCtx(t *testing.T) {
+	nha := make(chan struct{})
+	k := &kenhGia{hamPhat: func(context.Context) (bool, error) { <-nha; return false, nil }}
+	p := publisherSong(t, func() (kenhPhat, error) { return k, nil })
+
+	ctx, huy := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer huy()
+	batDau := time.Now()
+	err := p.Publish(ctx, TinNhan{Exchange: "e", RoutingKey: "k"})
+	troi := time.Since(batDau)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Publish lỗi = %v, muốn bọc context.DeadlineExceeded", err)
+	}
+	if troi > 500*time.Millisecond {
+		t.Errorf("Publish mất %v, muốn trả ngay khi ctx hết hạn (50ms)", troi)
+	}
+	if p.ch != nil {
+		t.Errorf("hết hạn ctx phải bỏ kênh (p.ch = nil)")
+	}
+	if n := k.soLanDong(); n != 0 {
+		t.Errorf("kênh đóng %d lần khi lệnh ghi còn treo, muốn 0", n)
+	}
+	close(nha)
+	han := time.Now().Add(time.Second)
+	for k.soLanDong() == 0 && time.Now().Before(han) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := k.soLanDong(); n != 1 {
+		t.Fatalf("kênh cũ đóng %d lần sau khi lệnh ghi về, muốn 1", n)
+	}
+}
+
+// TestPublish_MoKenhTreo_TraLoiTheoCtx: mở kênh (channel.open, confirm.select)
+// cũng là lệnh tới broker, cũng phải theo ctx.
+func TestPublish_MoKenhTreo_TraLoiTheoCtx(t *testing.T) {
+	nha := make(chan struct{})
+	defer close(nha)
+	p := publisherSong(t, func() (kenhPhat, error) { <-nha; return nil, errors.New("muộn") })
+	ctx, huy := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer huy()
+	if err := p.Publish(ctx, TinNhan{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Publish lỗi = %v, muốn bọc context.DeadlineExceeded", err)
+	}
+}
+
+// TestPublish_ChoLuot_TheoCtx: Publish khác đang giữ lượt (mutex của bản cũ
+// không nhìn ctx) ⇒ lần chờ lượt cũng dừng theo ctx.
+func TestPublish_ChoLuot_TheoCtx(t *testing.T) {
+	nha := make(chan struct{})
+	vao := make(chan struct{})
+	k := &kenhGia{hamPhat: func(context.Context) (bool, error) { close(vao); <-nha; return false, nil }}
+	p := publisherSong(t, func() (kenhPhat, error) { return k, nil })
+	go func() { _ = p.Publish(context.Background(), TinNhan{}) }() // giữ lượt tới khi nha đóng
+	<-vao
+	ctx, huy := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer huy()
+	err := p.Publish(ctx, TinNhan{})
+	close(nha)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Publish lỗi = %v, muốn bọc context.DeadlineExceeded", err)
+	}
+}
+
+// TestPublish_KetQuaKenh: nack ⇒ lỗi, giữ kênh; lỗi gửi ⇒ lỗi, bỏ và đóng
+// kênh; thành công ⇒ nil, dùng lại kênh (không mở lại).
+func TestPublish_KetQuaKenh(t *testing.T) {
+	var lanMo int
+	var hanh func(context.Context) (bool, error)
+	k := &kenhGia{hamPhat: func(ctx context.Context) (bool, error) { return hanh(ctx) }}
+	p := publisherSong(t, func() (kenhPhat, error) { lanMo++; return k, nil })
+
+	hanh = func(context.Context) (bool, error) { return false, nil }
+	if err := p.Publish(context.Background(), TinNhan{}); err != nil {
+		t.Fatalf("thành công: %v", err)
+	}
+	hanh = func(context.Context) (bool, error) { return false, errors.New("nack") }
+	if err := p.Publish(context.Background(), TinNhan{}); err == nil || p.ch == nil {
+		t.Fatalf("nack: lỗi %v, kênh %v; muốn lỗi và giữ kênh", err, p.ch)
+	}
+	if lanMo != 1 {
+		t.Fatalf("mở kênh %d lần, muốn 1 (dùng lại)", lanMo)
+	}
+	hanh = func(context.Context) (bool, error) { return true, errors.New("gửi hỏng") }
+	if err := p.Publish(context.Background(), TinNhan{}); err == nil || p.ch != nil || k.soLanDong() != 1 {
+		t.Fatalf("lỗi gửi: lỗi %v, kênh %v, đóng %d; muốn lỗi, bỏ kênh, đóng 1", err, p.ch, k.soLanDong())
 	}
 }

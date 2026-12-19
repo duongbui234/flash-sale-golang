@@ -111,4 +111,9 @@ type BuocWorker struct {
 	// Seed: file SQL trong test/testdb/seed nạp ngay trước bước (thời điểm
 	// tính tương đối theo NOW() của database lúc nạp — spec SP4 §6.1).
 	Seed string `json:"seed,omitempty"`
+	// GiuKhoaAdvisory: chuỗi khoá (vd "outbox-cleanup-cron"); bên chạy giữ
+	// pg_advisory_xact_lock(hashtext(chuỗi)) trong một tx mở trên kết nối
+	// RIÊNG suốt bước rồi rollback — biến thể "khoá đang bị phiên khác giữ"
+	// của cron (spec SP4 §6.2).
+	GiuKhoaAdvisory string `json:"giuKhoaAdvisory,omitempty"`
 }

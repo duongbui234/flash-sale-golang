@@ -1,0 +1,13 @@
+{"id":"worker-outbox-publisher-rong","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678}]}
+{"id":"worker-outbox-publisher-mot-dong","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-mot.sql"}]}
+{"id":"worker-outbox-publisher-tram-dong","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-tram.sql"}]}
+{"id":"worker-outbox-publisher-tram-le-mot","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-tram-le-mot.sql"}]}
+{"id":"worker-outbox-publisher-next-retry-tuong-lai","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-hon-hop.sql"}]}
+{"id":"worker-outbox-publisher-sat-max-retries-tu-choi","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-sat-max.sql","brokerTuChoi":true}]}
+{"id":"worker-outbox-publisher-broker-tu-choi","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-hon-hop.sql","brokerTuChoi":true}]}
+{"id":"worker-outbox-publisher-broker-tu-choi-tram","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-tram.sql","brokerTuChoi":true}]}
+{"id":"worker-outbox-publisher-mat-ket-noi","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-sat-max.sql","matKetNoi":true}]}
+{"id":"worker-outbox-publisher-moi-aggregate-type","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-aggregate.sql"}]}
+{"id":"worker-outbox-publisher-so-lon","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-payload.sql"}]}
+{"id":"worker-outbox-publisher-hai-nhip","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-mot.sql"},{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625446678}]}
+{"id":"worker-outbox-publisher-phat-roi-mat-ket-noi","buoc":[{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625445678,"seed":"outbox-mot.sql"},{"loai":"nhip","worker":"outbox-publisher","msDongHo":1794625446678,"seed":"outbox-them.sql","matKetNoi":true}]}

@@ -16,11 +16,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/inbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
+	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
 
 func TestSoThan(t *testing.T) {
@@ -431,14 +433,15 @@ func TestBenGoWorker_Nhip(t *testing.T) {
 	t.Cleanup(es.Close)
 	a := &GhiAMQP{}
 	var chay int
-	b := &BenGoWorker{BenGo: &BenGo{}, AMQP: a, ES: es, Job: map[string]func(context.Context){
-		"search-popular": func(ctx context.Context) {
+	b := &BenGoWorker{BenGo: &BenGo{}, AMQP: a, ES: es, Job: map[string]func(context.Context) error{
+		"search-popular": func(ctx context.Context) error {
 			chay++
 			_ = a.Publish(ctx, mq.TinNhan{Exchange: "e", RoutingKey: "k", Body: []byte(`{}`)})
 			res, err := http.Post(es.URL+"/x", "application/json", strings.NewReader(`{"q":1}`))
 			if err == nil {
 				res.Body.Close()
 			}
+			return nil
 		}}}
 	kq, err := b.GuiWorker(context.Background(), golden.BuocWorker{Loai: "nhip", Worker: "search-popular", BrokerTuChoi: true,
 		ESTraVe: json.RawMessage(`{"status":500,"body":{}}`)})
@@ -470,5 +473,54 @@ func TestBenGoWorker_ThanHong_NackRequeue(t *testing.T) {
 		if kq.KetQua != KetQuaNackRequeue || chay != 0 {
 			t.Fatalf("thân %q: kết quả %q, handler %d lần; muốn nack-requeue, 0", than, kq.KetQua, chay)
 		}
+	}
+}
+
+// Phán quyết R-10: hàm job trả lỗi ⇒ "nack" (như @Cron của Nest ném).
+func TestBenGoWorker_NhipLoi_Nack(t *testing.T) {
+	b := &BenGoWorker{BenGo: &BenGo{}, Job: map[string]func(context.Context) error{
+		"outbox-cleanup": func(context.Context) error { return errors.New("hỏng") }}}
+	kq, err := b.GuiWorker(context.Background(), golden.BuocWorker{Loai: "nhip", Worker: "outbox-cleanup"})
+	if err != nil || kq.KetQua != KetQuaNack {
+		t.Fatalf("GuiWorker = (%+v, %v), muốn nack", kq, err)
+	}
+}
+
+// GiuKhoaAdvisory: trong bước, phiên khác thấy khoá đang giữ
+// (pg_try_advisory_xact_lock false); sau bước khoá được nhả.
+func TestBenGoWorker_GiuKhoaAdvisory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration: cần Postgres")
+	}
+	ctx := context.Background()
+	db := testdb.TaoDatabaseCoSchema(t)
+	pool, err := pgxpool.New(ctx, db.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	thu := func() bool {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext('outbox-cleanup-cron'))`).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	var trongBuoc bool
+	b := &BenGoWorker{BenGo: &BenGo{Pool: pool}, Job: map[string]func(context.Context) error{
+		"outbox-cleanup": func(context.Context) error { trongBuoc = thu(); return nil }}}
+	if _, err := b.GuiWorker(ctx, golden.BuocWorker{Loai: "nhip", Worker: "outbox-cleanup", GiuKhoaAdvisory: "outbox-cleanup-cron"}); err != nil {
+		t.Fatal(err)
+	}
+	if trongBuoc {
+		t.Fatal("trong bước: phiên của worker lấy được khoá, muốn bị giữ")
+	}
+	if !thu() {
+		t.Fatal("sau bước: khoá chưa được nhả")
 	}
 }

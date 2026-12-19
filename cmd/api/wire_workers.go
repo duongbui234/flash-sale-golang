@@ -14,8 +14,11 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/cron"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 )
 
@@ -37,7 +40,26 @@ type dongBangWorker struct {
 // bangWorker: tên worker (worker.TatCa) → cách dựng. Task 7–12 của SP4a thêm
 // dần mỗi worker một dòng; tên bật trong GO_WORKERS_ON mà chưa có dòng ⇒
 // không boot. Test tráo biến này.
-var bangWorker = map[string]dongBangWorker{}
+var bangWorker = map[string]dongBangWorker{
+	worker.OutboxPublisher: {CanMQ: true, Tao: taoOutboxPublisher},
+	worker.OutboxCleanup:   {Tao: taoOutboxCleanup},
+}
+
+// taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
+// confirm riêng của worker (kênh mở lười) và breaker rabbitmq-publish của
+// process. Breaker không phát metric cb_*: bộ metric cb_* đã đăng ký một lần
+// cho breaker es-search (search.New) và đăng ký lại sẽ panic.
+func taoOutboxPublisher(d routerDeps) (worker.Worker, error) {
+	br := breaker.New(outbox.CauHinhBreaker(), d.Logger, nil)
+	p := outbox.NewPublisher(d.Pool, d.MQ.NewPublisher(), br, d.Logger)
+	return cron.NewWorker(p.Job(), d.Drain, d.Logger), nil
+}
+
+// taoOutboxCleanup: cron mỗi giờ xoá outbox PUBLISHED quá 7 ngày dưới khoá
+// advisory hashtext('outbox-cleanup-cron'). Không cần MQ.
+func taoOutboxCleanup(d routerDeps) (worker.Worker, error) {
+	return cron.NewWorker(outbox.JobDonDep(d.Pool, d.Logger), d.Drain, d.Logger), nil
+}
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm
 // rồi đóng nó. Biến gói để test tráo bản giả (không có broker cục bộ).
