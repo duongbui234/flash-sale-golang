@@ -18,6 +18,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
+	"github.com/ddevtk/flash-sale-golang/test/dtocorpus"
 )
 
 // Corpus DTO của Task 3 (scripts/probe/p-auth-dto.mjs): dòng _dau rồi mỗi ca
@@ -38,6 +39,7 @@ type dongCorpusDTO struct {
 	ThanB64      *string         `json:"thanB64"`
 	KetQua       json.RawMessage `json:"ketQua"`
 	MsgJSON      *string         `json:"msgJSON"`
+	TatCaJSON    *string         `json:"tatCaJSON"`
 	Nem          string          `json:"nem"`
 	KhongTatDinh *bool           `json:"khongTatDinh"`
 
@@ -138,6 +140,7 @@ func kiemSchemaCorpusDTO(t *testing.T, sc jsquery.SchemaThan, dto string, toiThi
 			if b.String() != *d.MsgJSON {
 				t.Errorf("dòng %d (%s): msg Go %s, Nest %s", d.dong, d.ID, b.String(), *d.MsgJSON)
 			}
+			dtocorpus.KiemTatCa(t, d.dong, d.ID, err, d.TatCaJSON)
 			if st, _ := httpx.StatusFor(err); st != http.StatusBadRequest {
 				t.Errorf("dòng %d (%s): StatusFor = %d, muốn 400", d.dong, d.ID, st)
 			}

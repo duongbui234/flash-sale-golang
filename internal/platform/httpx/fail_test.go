@@ -26,7 +26,7 @@ func TestFail_500CatLoiVaoSlot(t *testing.T) {
 	err := fmt.Errorf("category tree: %w", goc)
 	rec, req := goiFail(true, err)
 
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := thanLoiMong(500, "INTERNAL_SERVER_ERROR", "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -42,13 +42,14 @@ func TestFail_Duoi500KhongCatLoi(t *testing.T) {
 		err    error
 		status int
 		msg    string
+		code   string
 	}{
-		{fmt.Errorf("category x: %w", ErrNotFound), http.StatusNotFound, "Không tìm thấy tài nguyên"},
-		{&localValidationErr{msg: "property hacker should not exist"}, http.StatusBadRequest, "property hacker should not exist"},
+		{fmt.Errorf("category x: %w", ErrNotFound), http.StatusNotFound, "Không tìm thấy tài nguyên", "NOT_FOUND"},
+		{&localValidationErr{msg: "property hacker should not exist"}, http.StatusBadRequest, "property hacker should not exist", "BAD_REQUEST"},
 	} {
 		t.Run(tc.msg, func(t *testing.T) {
 			rec, req := goiFail(true, tc.err)
-			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			want := thanLoiMong(tc.status, tc.code, tc.msg)
 			if rec.Code != tc.status || rec.Body.String() != want {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.status, want)
 			}
@@ -92,7 +93,7 @@ func TestFail_ErrForbidden403(t *testing.T) {
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
 			rec, req := goiFail(true, tc.err)
-			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
+			want := thanLoiMong(403, "FORBIDDEN", tc.msg)
 			if rec.Code != http.StatusForbidden || rec.Body.String() != want {
 				t.Errorf("= %d %s\nmuốn 403 %s", rec.Code, rec.Body.String(), want)
 			}

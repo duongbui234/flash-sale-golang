@@ -62,6 +62,11 @@ type routerDeps struct {
 	// (router_test) ⇒ không đăng ký.
 	ChoPha2 func(ten string, cho func(context.Context) error)
 
+	// Ngat ngắt socket realtime của phiên bị thu hồi qua redis-adapter của
+	// các pod Nest (Nest 475ac71, 4c6c34b). run() dựng trên client Pub/Sub
+	// riêng; nil (test) ⇒ không ngắt.
+	Ngat authn.NgatPhien
+
 	// Đồng hồ và bộ sinh tiêm được (spec SP2 A34): golden offline, authdiff và
 	// test vết lệnh đặt giá trị cố định. nil ⇒ mặc định, do CONSTRUCTOR nhận
 	// nil tự đặt (wire.go không chuẩn hoá); main.go để nil. Không biến env nào

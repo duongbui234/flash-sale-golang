@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // serviceGia thay service thật cho handler: Tree trả nodes/err, Breadcrumb
@@ -96,7 +97,7 @@ func TestHandlerTree_BangRong(t *testing.T) {
 // Lỗi DB ⇒ 500 như Prisma ném lỗi thô qua HttpExceptionFilter.
 func TestHandlerTree_LoiService500(t *testing.T) {
 	rec := goiTree(serviceGia{err: errors.New("pg sập")})
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -128,7 +129,7 @@ func TestHandlerTree_ChuTrinhToiEncoder_500KhongTranStack(t *testing.T) {
 	b := &Node{Name: "B", Children: []*Node{a}}
 	a.Children = append(a.Children, b)
 	rec := goiTree(serviceGia{nodes: []*Node{a}})
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -174,7 +175,7 @@ func TestHandlerBreadcrumb_200Envelope(t *testing.T) {
 // 500 là hợp đồng HTTP bình thường: không cất vào slot của AccessLog.
 func TestHandlerBreadcrumb_404CategoryKhongTonTai(t *testing.T) {
 	rec, req := goiBreadcrumb(serviceGia{err: errCategoryKhongTonTai}, "00000000-0000-0000-0000-000000000000")
-	want := `{"success":false,"data":null,"msg":"Category không tồn tại"}`
+	want := httpxtest.Loi(404, "Category không tồn tại")
 	if rec.Code != http.StatusNotFound || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 404 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -188,7 +189,7 @@ func TestHandlerBreadcrumb_404CategoryKhongTonTai(t *testing.T) {
 func TestHandlerBreadcrumb_LoiService500_CatLoiChoAccessLog(t *testing.T) {
 	loi := errors.New("invalid input syntax for type uuid")
 	rec, req := goiBreadcrumb(serviceGia{err: loi}, "abc")
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -252,7 +253,7 @@ func TestHandlerDescendants_MangRong(t *testing.T) {
 func TestHandlerDescendants_LoiService500_CatLoiChoAccessLog(t *testing.T) {
 	loi := errors.New("invalid input syntax for type uuid")
 	rec, req := goiDescendants(serviceGia{err: loi}, "abc")
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}

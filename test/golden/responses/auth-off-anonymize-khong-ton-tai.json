@@ -2,8 +2,12 @@
   "audit": [],
   "bcryptRounds": 10,
   "body": {
+    "code": "NOT_FOUND",
+    "correlationId": "golden-off-101-anonymize-khong-ton-tai",
     "data": null,
+    "message": "User 5b2c0000-0000-7000-8000-00000000dead not found",
     "msg": "User 5b2c0000-0000-7000-8000-00000000dead not found",
+    "statusCode": 404,
     "success": false
   },
   "bodyRaw": null,
@@ -13,7 +17,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -327,7 +331,7 @@
   },
   "setCookie": [],
   "status": 404,
-  "thanSha256": "1c42d9e4dc52e13b3e60bbde309296d29fbeeb24e411e9863c79f423c2f35615",
+  "thanSha256": "b37e0663f40e0e92b2ee1e20ab9c16f6e9544d02dd663efbed68ee5971049f80",
   "vetRedis": [
     [
       "GET",

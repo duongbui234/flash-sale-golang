@@ -88,7 +88,7 @@ func (v *Verifier) CSRF() func(http.Handler) http.Handler {
 			cookie, _ := httpx.DocCookie(r, CSRFCookieName)
 			header, _ := httpx.HeaderNode(r, CSRFHeaderName)
 			if !csrfMatch(cookie, header) {
-				httpx.WriteErr(w, http.StatusForbidden, MsgCSRF)
+				httpx.WriteErr(w, r, http.StatusForbidden, MsgCSRF)
 				return
 			}
 			next.ServeHTTP(w, r)

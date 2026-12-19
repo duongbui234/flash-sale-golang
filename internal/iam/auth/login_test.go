@@ -34,6 +34,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
@@ -278,7 +279,7 @@ func TestDangNhap_DummyLuonChay(t *testing.T) {
 			}
 			h, _ := moiRouteDangNhap(t, g, "test")
 			rec := goiDangNhap(h, emailDangNhapThu, ca.pw)
-			if rec.Code != http.StatusUnauthorized || rec.Body.String() != thanLoi(ca.msg) {
+			if rec.Code != http.StatusUnauthorized || httpxtest.Cu(rec.Body.String()) != thanLoi(ca.msg) {
 				t.Errorf("= %d %s, muốn 401 %s", rec.Code, rec.Body, thanLoi(ca.msg))
 			}
 			if muon := slices.Concat(dau, []string{ca.bcrypt}, ca.phanSau); !slices.Equal(g.nhatKy(), muon) {
@@ -371,7 +372,7 @@ func TestDangNhap_ID037_HashLaSoThemDummy(t *testing.T) {
 			}
 			r, _ := moiRouteDangNhap(t, g, "test")
 			rec := goiDangNhap(r, emailDangNhapThu, c.pw)
-			if rec.Code != http.StatusUnauthorized || rec.Body.String() != thanLoi(c.msg) {
+			if rec.Code != http.StatusUnauthorized || httpxtest.Cu(rec.Body.String()) != thanLoi(c.msg) {
 				t.Errorf("= %d %s, muốn 401 %s", rec.Code, rec.Body, thanLoi(c.msg))
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
@@ -514,7 +515,7 @@ func TestDangNhap_LoiTungBuoc_500(t *testing.T) {
 			}
 			h, _ := moiRouteDangNhap(t, g, "test")
 			rec := goiDangNhap(h, emailDangNhapThu, ca.pw)
-			if rec.Code != http.StatusInternalServerError || rec.Body.String() != thanLoi("Internal server error") {
+			if rec.Code != http.StatusInternalServerError || httpxtest.Cu(rec.Body.String()) != thanLoi("Internal server error") {
 				t.Errorf("= %d %s, muốn 500", rec.Code, rec.Body)
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
@@ -129,7 +130,7 @@ func TestSoCap_PhatHienLech(t *testing.T) {
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(404)
-		_, _ = w.Write([]byte(`{"success":false,"data":null,"msg":"Category không tồn tại"}`))
+		_, _ = w.Write([]byte(httpxtest.Loi(404, "Category không tồn tại")))
 	})
 	ds := []BienThe{
 		{Ten: "u-vang", Route: "PATCH /api/v1/categories/{id}", Buoc: []golden.MucOffline{{Method: "PATCH", Path: "/api/v1/categories/x"}}},

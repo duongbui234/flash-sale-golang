@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -47,7 +48,7 @@ func goiSuggest(svc searchService, ctx context.Context, query string) (*httptest
 	return rec, req
 }
 
-const msgMatches = `q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression`
+const msgMatches = `q must match /^[\p{L}\p{N}\s\-_.,]+$/u regular expression`
 
 func loi400(msg string) string { return `{"success":false,"data":null,"msg":"` + msg + `"}` }
 
@@ -90,7 +91,7 @@ func TestHandlerSuggest_400(t *testing.T) {
 	} {
 		n := &nhanSuggest{}
 		rec, _ := goiSuggest(serviceGia{nhan: n}, context.Background(), ca.query)
-		if rec.Code != 400 || rec.Body.String() != loi400(ca.msg) || n.goi != 0 {
+		if rec.Code != 400 || !httpxtest.KhopKiemTra(rec.Body.String(), ca.msg) || n.goi != 0 {
 			t.Errorf("%q: = %d %s, service gọi %d lần\nmuốn 400 %s", ca.query, rec.Code, rec.Body.String(), n.goi, loi400(ca.msg))
 		}
 	}
@@ -145,7 +146,7 @@ func TestHandlerSuggest_CtxKhongHuyVaGiuMirror(t *testing.T) {
 func TestHandlerSuggest_Loi500(t *testing.T) {
 	loi := errors.New("es sập")
 	rec, req := goiSuggest(serviceGia{err: loi}, context.Background(), "q=so")
-	if rec.Code != 500 || rec.Body.String() != `{"success":false,"data":null,"msg":"Internal server error"}` {
+	if rec.Code != 500 || rec.Body.String() != httpxtest.Loi(500, "Internal server error") {
 		t.Errorf("= %d %s", rec.Code, rec.Body.String())
 	}
 	if !errors.Is(httpx.ErrFrom(req.Context()), loi) {

@@ -17,6 +17,10 @@ const (
 	KieuChuoi
 	KieuMang
 	KieuObject
+	// KieuHam: hàm JS (typeof 'function'). JSON.parse không sinh ra; chỉ có
+	// khi class-validator đọc field vắng trên thân là mảng và gặp thuộc tính
+	// của Array.prototype (jsquery). JSON.stringify bỏ qua như undefined.
+	KieuHam
 )
 
 // Value là giá trị JS bất biến mà JSON.parse sinh (spec SP2 §5.3, A49):
@@ -160,6 +164,9 @@ func giaTriSo(f float64) Value   { return Value{&nut{kieu: KieuSo, so: f}} }
 func giaTriChuoi(s string) Value { return Value{&nut{kieu: KieuChuoi, chuoi: s}} }
 func giaTriMang(m []Value) Value { return Value{&nut{kieu: KieuMang, mang: m}} }
 func objectRong() Value          { return Value{&nut{kieu: KieuObject}} }
+
+// Ham là một giá trị hàm JS (KieuHam).
+func Ham() Value { return Value{&nut{kieu: KieuHam}} }
 func giaTriObject(o *dungObject) Value {
 	keys, vals := o.xep()
 	return Value{&nut{kieu: KieuObject, keys: keys, vals: vals}}

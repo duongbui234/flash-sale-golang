@@ -27,7 +27,7 @@
     ],
     [
       "Content-Security-Policy",
-      "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests"
+      "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests"
     ],
     [
       "Cross-Origin-Opener-Policy",
@@ -234,7 +234,7 @@
         "entity_type": "FeatureFlag",
         "entity_id": "01a00000-0000-7000-8000-000000000001",
         "old_value": null,
-        "new_value": "{\"id\": \"01a00000-0000-7000-8000-000000000001\", \"name\": \"ks_u\", \"enabled\": false, \"version\": 1, \"killSwitch\": false, \"description\": \"gọi 0912345678 abc@example.com\", \"allowedRoles\": [], \"clientVisible\": false, \"allowedUserIds\": [\"abc@example.com\"], \"rolloutPercentage\": 0}",
+        "new_value": "{\"id\": \"01a00000-0000-7000-8000-000000000001\", \"name\": \"ks_u\", \"enabled\": false, \"version\": 1, \"killSwitch\": false, \"description\": \"gọi 0912345678 ab***@example.com\", \"allowedRoles\": [], \"clientVisible\": false, \"allowedUserIds\": [\"ab***@example.com\"], \"rolloutPercentage\": 0}",
         "ip_address": "10.140.0.1",
         "user_agent": "ks3b-probe",
         "correlation_id": "ks3b-offline",

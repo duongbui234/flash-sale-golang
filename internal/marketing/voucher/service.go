@@ -49,16 +49,21 @@ const (
 
 var epoch = time.UnixMilli(0).UTC()
 
-// loi là HttpException của Nest: sentinel cho mã HTTP, msg nguyên văn.
+// loi là HttpException của Nest: sentinel cho mã HTTP, msg nguyên văn, ma là
+// code của object response (VOUCHER_*; rỗng ⇒ exception ném chuỗi) — thân lỗi
+// Nest 475ac71 ghi nó vào code.
 type loi struct {
 	sentinel error
 	msg      string
+	ma       string
 }
 
-func (e loi) Error() string          { return e.msg }
-func (e loi) Is(target error) bool   { return target == e.sentinel }
-func (e loi) UserMessage() string    { return e.msg }
-func loiMoi(s error, m string) error { return loi{s, m} }
+func (e loi) Error() string        { return e.msg }
+func (e loi) Is(target error) bool { return target == e.sentinel }
+func (e loi) UserMessage() string  { return e.msg }
+func (e loi) MaLoi() string        { return e.ma }
+
+func loiMoi(s error, m, ma string) error { return loi{s, m, ma} }
 
 // errNoi là lỗi không phải HttpException (Prisma validation, Invalid Date…)
 // ⇒ 500 "Internal server error".
@@ -174,7 +179,7 @@ func voucherTuCode(c marketingdb.CouponTheoCodeRow) Voucher {
 func (s *service) GetByCode(ctx context.Context, code string) (*Voucher, error) {
 	c, err := s.q.CouponTheoCode(ctx, code)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && c.Deleted != 0) {
-		return nil, loiMoi(httpx.ErrNotFound, msgKhongTonTai)
+		return nil, loiMoi(httpx.ErrNotFound, msgKhongTonTai, maNotFound)
 	}
 	if err != nil {
 		return nil, err
@@ -188,27 +193,27 @@ func (s *service) GetByCode(ctx context.Context, code string) (*Voucher, error) 
 func (s *service) Claim(ctx context.Context, uid uuid.UUID, code string) (*ViEntry, error) {
 	c, err := s.q.CouponTheoCode(ctx, code)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && c.Deleted != 0) {
-		return nil, loiMoi(httpx.ErrNotFound, msgKhongTonTai)
+		return nil, loiMoi(httpx.ErrNotFound, msgKhongTonTai, maNotFound)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if !c.IsActive {
-		return nil, loiMoi(httpx.ErrConflict, msgDaTat)
+		return nil, loiMoi(httpx.ErrConflict, msgDaTat, maInactive)
 	}
 	now := s.now()
 	if !c.CampaignEnd.After(now) || c.CampaignStart.After(now) || !c.CampaignActive {
-		return nil, loiMoi(httpx.ErrGone, msgHetHan)
+		return nil, loiMoi(httpx.ErrGone, msgHetHan, maExpired)
 	}
 	if c.UsageLimit > 0 && c.UsageCount >= c.UsageLimit {
-		return nil, loiMoi(httpx.ErrConflict, msgHetLuot)
+		return nil, loiMoi(httpx.ErrConflict, msgHetLuot, maExhausted)
 	}
 	co, err := s.q.CoTrongVi(ctx, marketingdb.CoTrongViParams{UserID: uid, CouponID: c.ID})
 	if err != nil {
 		return nil, err
 	}
 	if co {
-		return nil, loiMoi(httpx.ErrConflict, msgDaCoTrongVi)
+		return nil, loiMoi(httpx.ErrConflict, msgDaCoTrongVi, maDaClaim)
 	}
 	het := min(c.CampaignEnd.UnixMilli(), now.UnixMilli()+ngayViMs)
 	w, err := s.q.ThemVaoVi(ctx, marketingdb.ThemVaoViParams{UserID: uid, CouponID: c.ID,
@@ -269,7 +274,7 @@ func (s *service) taoCampaign(ctx context.Context, ten string, tv TaoVoucher) (u
 func (s *service) CreateSeller(ctx context.Context, uid uuid.UUID, tv TaoVoucher) (*Voucher, error) {
 	shopID, err := s.q.ShopCuaChu(ctx, uid)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, loiMoi(httpx.ErrForbidden, msgChuaCoShop)
+		return nil, loiMoi(httpx.ErrForbidden, msgChuaCoShop, "")
 	}
 	if err != nil {
 		return nil, err
@@ -314,13 +319,13 @@ func (s *service) CreateAdmin(ctx context.Context, tv TaoVoucher) (*Voucher, err
 func (s *service) timChu(ctx context.Context, id, uid uuid.UUID, kiemXoa bool, msgConflict string) (marketingdb.CouponTheoIDRow, error) {
 	c, err := s.q.CouponTheoID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && kiemXoa && c.Deleted != 0) {
-		return c, loiMoi(httpx.ErrNotFound, msgNotFoundException)
+		return c, loiMoi(httpx.ErrNotFound, msgNotFoundException, maNotFound)
 	}
 	if err != nil {
 		return c, err
 	}
 	if c.ShopOwner == nil || *c.ShopOwner != uid {
-		return c, loiMoi(httpx.ErrConflict, msgConflict)
+		return c, loiMoi(httpx.ErrConflict, msgConflict, maEditConflict)
 	}
 	return c, nil
 }
@@ -365,7 +370,7 @@ func (s *service) UpdateOwner(ctx context.Context, id, uid uuid.UUID, sv SuaVouc
 			moi = *sv.UsageLimit
 		}
 		if moi < c.UsageLimit && c.UsageCount > 0 {
-			return nil, loiMoi(httpx.ErrConflict, msgGiamLimit)
+			return nil, loiMoi(httpx.ErrConflict, msgGiamLimit, maEditConflict)
 		}
 	}
 	var ngay *time.Time
@@ -374,7 +379,7 @@ func (s *service) UpdateOwner(ctx context.Context, id, uid uuid.UUID, sv SuaVouc
 		ms, ok := jsquery.NgayJS(sv.EndDate, s.loc)
 		// Invalid Date: `newEnd < end` là false ⇒ đi tiếp, campaign.update ném.
 		if ok && ms < c.CampaignEnd.UnixMilli() {
-			return nil, loiMoi(httpx.ErrConflict, msgChiGiaHan)
+			return nil, loiMoi(httpx.ErrConflict, msgChiGiaHan, maEditConflict)
 		}
 		t, ok := s.ngayPrisma(sv.EndDate)
 		if ok {
@@ -389,7 +394,7 @@ func (s *service) UpdateOwner(ctx context.Context, id, uid uuid.UUID, sv SuaVouc
 func (s *service) UpdateAdmin(ctx context.Context, id uuid.UUID, sv SuaVoucher) (*Voucher, error) {
 	c, err := s.q.CouponTheoID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, loiMoi(httpx.ErrNotFound, msgNotFoundException)
+		return nil, loiMoi(httpx.ErrNotFound, msgNotFoundException, maNotFound)
 	}
 	if err != nil {
 		return nil, err

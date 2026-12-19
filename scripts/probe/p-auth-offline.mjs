@@ -599,6 +599,10 @@ const pg = createRequire(req.resolve('@prisma/adapter-pg'))('pg');
 
 const { AuthController } = dist('modules/auth/auth.controller.js');
 const { AuthService } = dist('modules/auth/auth.service.js');
+// Nest 475ac71 (4c6c34b): AuthService cần RealtimeSessionRegistry. App offline
+// không có gateway nào đăng ký namespace ⇒ disconnectSession không làm gì (như
+// pod không mở Socket.IO); phần ngắt socket kiểm ở internal/platform/realtime.
+const { RealtimeSessionRegistry } = dist('core/realtime/realtime-session.registry.js');
 const { UserAnonymizationService } = dist('modules/auth/services/user-anonymization.service.js');
 const { AuthzService } = dist('modules/authz/authz.service.js');
 const { CsrfService } = dist('common/csrf/csrf.service.js');
@@ -1257,6 +1261,7 @@ async function dungApp(cong = 0) {
     controllers: [AuthController],
     providers: [
       AuthService,
+      RealtimeSessionRegistry,
       CsrfService,
       AuditService,
       UserAnonymizationService,
@@ -1306,7 +1311,8 @@ async function dungApp(cong = 0) {
   // nối IPv4 hiện ra dạng ::ffff:<ip> (req.ip khi không X-Forwarded-For, ID-005).
   // Probe giữ dạng đó mà chỉ nghe loopback: '::ffff:127.0.0.1' (client gọi
   // 127.0.0.1 như cũ).
-  await app.listen(cong, '::ffff:127.0.0.1');
+  // PROBE_NGHE: máy không có IPv6 (sandbox) không nghe được '::ffff:127.0.0.1'.
+  await app.listen(cong, process.env.PROBE_NGHE || '::ffff:127.0.0.1');
   return app;
 }
 
@@ -1726,6 +1732,13 @@ function soVoiGolden(got, g) {
       than = JSON.parse(thanTho);
     } catch {
       than = undefined;
+    }
+    // Golden sống nâng lên thân lỗi Nest 475ac71 không còn correlationId thật
+    // của lượt chụp (ghi "<correlation-id>", test/golden/thanloi.go): thay id
+    // của app offline bằng chỗ giữ đó — trừ "unknown" (lỗi ngoài ngữ cảnh phải
+    // khớp đúng).
+    if (g.body?.correlationId === '<correlation-id>' && than && typeof than.correlationId === 'string' && than.correlationId !== 'unknown') {
+      than.correlationId = '<correlation-id>';
     }
     if (!isDeepStrictEqual(than, g.body)) lech.push(`body ${thanTho} ≠ ${JSON.stringify(g.body)}`);
   }

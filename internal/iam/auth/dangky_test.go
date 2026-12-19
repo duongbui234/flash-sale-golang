@@ -33,6 +33,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
@@ -310,7 +311,7 @@ func TestDangKy_409_KhongBamKhongRedis(t *testing.T) {
 	g.coSan = true
 	h, _ := moiRouteDangKy(t, g, "test")
 	rec := goiDangKy(h, thanDangKy(emailDangKyThu, pw, tenDangKyThu))
-	if rec.Code != http.StatusConflict || rec.Body.String() != thanLoi("Email đã tồn tại") {
+	if rec.Code != http.StatusConflict || httpxtest.Cu(rec.Body.String()) != thanLoi("Email đã tồn tại") {
 		t.Errorf("= %d %s, muốn 409 %s", rec.Code, rec.Body, thanLoi("Email đã tồn tại"))
 	}
 	muon := []string{"tx batDau 200ms/300ms", "tx userTheoEmail " + emailDangKyThu, "tx rollback"}
@@ -351,7 +352,7 @@ func TestDangKy_LoiTungBuoc_500(t *testing.T) {
 			g.loi[ca.loiTai] = errors.New("hạ tầng sập")
 			h, _ := moiRouteDangKy(t, g, "test")
 			rec := goiDangKy(h, thanDangKy(emailDangKyThu, pw, tenDangKyThu))
-			if rec.Code != http.StatusInternalServerError || rec.Body.String() != thanLoi("Internal server error") {
+			if rec.Code != http.StatusInternalServerError || httpxtest.Cu(rec.Body.String()) != thanLoi("Internal server error") {
 				t.Errorf("= %d %s, muốn 500", rec.Code, rec.Body)
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {

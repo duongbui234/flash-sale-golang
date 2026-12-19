@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
@@ -229,13 +230,19 @@ func TestCategoryGhi_RouterThat(t *testing.T) {
 				Msg     string `json:"msg"`
 			}
 			_ = json.Unmarshal(c.Body, &n)
-			if err := json.Unmarshal(rec.Body.Bytes(), &g); err != nil {
+			// Hợp đồng KS3 ghi ở Nest e250ac0 (thân lỗi cũ); thân lỗi mới
+			// (19055f1) hạ về dạng cũ khi nhất quán để so phần hợp đồng.
+			thanGo := rec.Body.Bytes()
+			if !n.Success {
+				thanGo = []byte(httpxtest.Cu(rec.Body.String()))
+			}
+			if err := json.Unmarshal(thanGo, &g); err != nil {
 				t.Fatalf("thân không phải JSON: %s", rec.Body.String())
 			}
 			if g != n {
 				t.Errorf("thân %+v, muốn %+v", g, n)
 			}
-			if kn, kg := khoaTheoThuTu(t, c.Body), khoaTheoThuTu(t, rec.Body.Bytes()); strings.Join(kn, ",") != strings.Join(kg, ",") {
+			if kn, kg := khoaTheoThuTu(t, c.Body), khoaTheoThuTu(t, thanGo); strings.Join(kn, ",") != strings.Join(kg, ",") {
 				t.Errorf("key thân %v, muốn %v", kg, kn)
 			}
 			if n.Success {

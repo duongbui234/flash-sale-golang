@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
 
@@ -134,14 +135,14 @@ func (n *rbNestGia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case rbLogin:
 		var b struct{ Email, Password string }
 		if json.Unmarshal(than, &b) != nil || b.Email != rbEmail || b.Password != rbMatKhau {
-			rbTraJSON(w, 401, `{"success":false,"data":null,"msg":"Email hoặc mật khẩu không chính xác"}`)
+			rbTraJSON(w, 401, httpxtest.Loi(401, "Email hoặc mật khẩu không chính xác"))
 			return
 		}
 		datCookie(rbRefresh1, rbXSRF1)
 		rbTraJSON(w, 201, `{"success":true,"data":{"accessToken":"`+rbToken1+`","permissions":[]},"msg":"Đăng nhập thành công"}`)
 	case rbRefresh:
 		if c, err := r.Cookie("refreshToken"); err != nil || c.Value != rbRefresh1 {
-			rbTraJSON(w, 401, `{"success":false,"data":null,"msg":"Refresh token không hợp lệ"}`)
+			rbTraJSON(w, 401, httpxtest.Loi(401, "Refresh token không hợp lệ"))
 			return
 		}
 		datCookie(rbRefresh2, rbXSRF2)
@@ -162,9 +163,9 @@ func (n *rbNestGia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case bearer == rbToken1 && n.token1HetHan, bearer != rbToken1 && bearer != rbToken2:
-			rbTraJSON(w, 401, `{"success":false,"data":null,"msg":"Token không hợp lệ"}`)
+			rbTraJSON(w, 401, httpxtest.Loi(401, "Token không hợp lệ"))
 		case !rbCSRFHopLe(r):
-			rbTraJSON(w, 403, `{"success":false,"data":null,"msg":"CSRF token invalid or missing"}`)
+			rbTraJSON(w, 403, httpxtest.Loi(403, "CSRF token invalid or missing"))
 		default:
 			rbTraJSON(w, 201, `{"success":true,"data":null,"msg":"Đăng xuất thành công"}`)
 		}
@@ -188,10 +189,10 @@ func (n *rbNestGia) traRebuild(w http.ResponseWriter, r *http.Request, bearer, t
 	n.mu.Unlock()
 	switch {
 	case bearer != rbToken1:
-		rbTraJSON(w, 401, `{"success":false,"data":null,"msg":"Token không hợp lệ"}`)
+		rbTraJSON(w, 401, httpxtest.Loi(401, "Token không hợp lệ"))
 		return
 	case !rbCSRFHopLe(r):
-		rbTraJSON(w, 403, `{"success":false,"data":null,"msg":"CSRF token invalid or missing"}`)
+		rbTraJSON(w, 403, httpxtest.Loi(403, "CSRF token invalid or missing"))
 		return
 	}
 	time.Sleep(n.rebuildCho)
@@ -391,7 +392,7 @@ func TestRebuildProductView_LoginSai_DungNgay(t *testing.T) {
 // và msg của Nest, VẪN logout, không tới bước đếm.
 func TestRebuildProductView_RebuildBiTuChoi_VanLogout(t *testing.T) {
 	n := &rbNestGia{rebuildStatus: 403,
-		rebuildBody: `{"success":false,"data":null,"msg":"Permission denied: USER lacks 'product-view:rebuild'"}`}
+		rebuildBody: httpxtest.Loi(403, "Permission denied: USER lacks 'product-view:rebuild'")}
 	srv := httptest.NewServer(n)
 	defer srv.Close()
 
@@ -686,7 +687,7 @@ func TestRebuildProductView_MotSanPham_NestTraSai_VanLogout(t *testing.T) {
 		body   string
 		chua   string
 	}{
-		{"403", 403, `{"success":false,"data":null,"msg":"Permission denied: USER lacks 'product-view:rebuild'"}`,
+		{"403", 403, httpxtest.Loi(403, "Permission denied: USER lacks 'product-view:rebuild'"),
 			"Permission denied: USER lacks 'product-view:rebuild'"},
 		{"ok false", 201, `{"success":true,"data":{"ok":false,"productId":"` + rbID209 + `"},"msg":"Thao tác thành công"}`,
 			"không trả 201 {ok: true, productId}"},

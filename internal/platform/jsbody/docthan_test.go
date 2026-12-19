@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // docRoiLoi trả hết b rồi lỗi err thay cho io.EOF (err = io.EOF: reader
@@ -201,7 +203,7 @@ func TestMiddleware_ThanNganHonContentLength_ServerThat_500Doc(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	than, _ := io.ReadAll(resp.Body)
-	const muon = `{"success":false,"data":null,"msg":"Internal server error"}`
+	muon := httpxtest.Loi(500, "Internal server error")
 	if resp.StatusCode != 500 || string(than) != muon {
 		t.Errorf("%d %s, muốn 500 %s", resp.StatusCode, than, muon)
 	}

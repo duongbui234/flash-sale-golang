@@ -13,6 +13,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
@@ -254,7 +255,7 @@ func TestVoi_NguongVaCuaSoCuaRoute(t *testing.T) {
 			if rec.Code != tc.code || goi != (tc.code == http.StatusOK) {
 				t.Fatalf("status=%d goi=%v, muốn %d (handler chỉ được gọi khi 200)", rec.Code, goi, tc.code)
 			}
-			if want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`; tc.msg != "" && rec.Body.String() != want {
+			if want := httpxtest.Loi(429, tc.msg); tc.msg != "" && rec.Body.String() != want {
 				t.Errorf("body = %s\nmuốn %s", rec.Body.String(), want)
 			}
 			lenh := g.cacLenh()

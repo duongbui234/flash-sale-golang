@@ -137,11 +137,10 @@ func StatusFor(err error) (int, string) {
 	return status, msg
 }
 
-// WriteError là lối tắt: dịch err rồi ghi envelope.
+// WriteError là lối tắt: dịch err (ThanLoiTu) rồi ghi thân lỗi.
 //
 // PRECONDITION: err không được là nil, cùng lý do như StatusFor — gọi với nil
 // sẽ ghi ra status 200 kèm msg rỗng, một envelope lỗi vô nghĩa.
-func WriteError(w http.ResponseWriter, err error) {
-	status, msg := StatusFor(err)
-	WriteErr(w, status, msg)
+func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	WriteLoi(w, r, ThanLoiTu(err))
 }

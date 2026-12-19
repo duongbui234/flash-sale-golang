@@ -30,6 +30,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -47,8 +48,9 @@ const (
 	spHaiHitThu = `[{"productId":"p1","name":"Soft Bronze Chair","slug":"soft-bronze-chair","thumbnailUrl":"","minPrice":120000.5},` +
 		`{"productId":"p2","name":"Soft Towel","slug":"p2","thumbnailUrl":"","minPrice":0}]`
 	esRongThu = `{"took":1,"timed_out":false,"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`
-	loi500Thu = `{"success":false,"data":null,"msg":"Internal server error"}`
 )
+
+var loi500Thu = httpxtest.Loi(500, "Internal server error")
 
 func okSuggest(sp, gy string) string {
 	return `{"success":true,"data":{"products":` + sp + `,"suggestions":` + gy + `},"msg":"Thao tác thành công"}`
@@ -316,7 +318,7 @@ func TestSuggest_RouterThat_DanhSachV1(t *testing.T) {
 					hdr = map[string]string{mirror.Header: d.Cfg.ShadowMirrorSecret}
 				}
 				resp, body := m.goi(t, http.MethodGet, "/api/v1/search/suggest?q=so", hdr)
-				if body != ca.body {
+				if !httpxtest.Khop(body, ca.body) {
 					t.Errorf("= %d %s\nmuốn %s", resp.StatusCode, body, ca.body)
 				}
 				if muon := map[bool]string{false: "300", true: ""}[laMirror]; resp.Header.Get("X-RateLimit-Limit") != muon {
@@ -367,7 +369,7 @@ func TestSuggest_RouterThat_ESLoi(t *testing.T) {
 			}
 			m := moSuggest(t, ptrThu(v1BaThu), vcr, false, ca.thuLai)
 			resp, body := m.goi(t, http.MethodGet, "/api/v1/search/suggest?q=so", nil)
-			if resp.StatusCode != 500 || body != loi500Thu || resp.Header.Get("X-RateLimit-Limit") != "300" {
+			if resp.StatusCode != 500 || !httpxtest.Khop(body, loi500Thu) || resp.Header.Get("X-RateLimit-Limit") != "300" {
 				t.Errorf("= %d %s, X-RateLimit-Limit %q; muốn 500 %s, 300", resp.StatusCode, body, resp.Header.Get("X-RateLimit-Limit"), loi500Thu)
 			}
 			ctx := context.Background()
@@ -386,7 +388,7 @@ func TestSuggest_RouterThat_ESLoi(t *testing.T) {
 func TestSuggest_RouterThat_TokenBucketCan_429(t *testing.T) {
 	m := moSuggest(t, nil, nil, false, -1)
 	ctx := context.Background()
-	muon := `{"success":false,"data":null,"msg":"Rate limit exceeded for 'suggest'. Retry after 1s."}`
+	muon := httpxtest.Loi(429, "Rate limit exceeded for 'suggest'. Retry after 1s.")
 	for _, ca := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/search/suggest?q=so", muon},
 		{http.MethodGet, "/api/v1/search/suggest/?q=a", muon},
@@ -398,7 +400,7 @@ func TestSuggest_RouterThat_TokenBucketCan_429(t *testing.T) {
 		m.lenh.layVaXoa(false)
 		resp, body := m.goi(t, ca.method, ca.path, nil)
 		h := resp.Header
-		if resp.StatusCode != 429 || body != ca.body || h.Get("X-RateLimit-Limit") != "300" ||
+		if resp.StatusCode != 429 || !httpxtest.Khop(body, ca.body) || h.Get("X-RateLimit-Limit") != "300" ||
 			h.Get("X-RateLimit-Remaining") != "0" || h.Get("Retry-After") != "1" {
 			t.Errorf("%s %s = %d %q, Limit %q Remaining %q Retry-After %q; muốn 429 %q, 300, 0, 1",
 				ca.method, ca.path, resp.StatusCode, body, h.Get("X-RateLimit-Limit"), h.Get("X-RateLimit-Remaining"), h.Get("Retry-After"), ca.body)
@@ -441,7 +443,7 @@ func TestSuggest_RouterThat_UnicodeTheoV8(t *testing.T) {
 		m := moSuggest(t, nil, nil, false, -1)
 		resp, body := m.goi(t, http.MethodGet, "/api/v1/search/suggest?q=die%CC%82%CC%A3n", nil)
 		muon := `{"success":false,"data":null,"msg":"q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression"}`
-		if resp.StatusCode != 400 || body != muon || resp.Header.Get("X-RateLimit-Limit") != "300" {
+		if resp.StatusCode != 400 || !httpxtest.Khop(body, muon) || resp.Header.Get("X-RateLimit-Limit") != "300" {
 			t.Errorf("= %d %s, X-RateLimit-Limit %q", resp.StatusCode, body, resp.Header.Get("X-RateLimit-Limit"))
 		}
 		if l := m.lenh.layVaXoa(true); len(l) != 0 {

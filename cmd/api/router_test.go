@@ -62,6 +62,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
@@ -534,7 +535,7 @@ func TestRouter_RouteKhongPublicTra401_BatDuocRouteThieuAuthn(t *testing.T) {
 	guard := authn.NewVerifier(&config.Config{JWTSecret: "test-secret"}, nil, nil).Middleware()
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	tu401 := func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteErr(w, http.StatusUnauthorized, "Không có refresh token")
+		httpx.WriteErr(w, nil, http.StatusUnauthorized, "Không có refresh token")
 	}
 
 	mux := chi.NewRouter()
@@ -569,7 +570,7 @@ func TestRouter_RoutePublicKhongTra401_BatDuocRoutePublicGanAuthn(t *testing.T) 
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	loi := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
 	tu401 := func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteErr(w, http.StatusUnauthorized, "Không có refresh token")
+		httpx.WriteErr(w, nil, http.StatusUnauthorized, "Không có refresh token")
 	}
 
 	mux := chi.NewRouter()
@@ -618,6 +619,9 @@ type nestEnvelope struct {
 // của NestJS.
 func byteNestJS(t *testing.T, rec golden.Record) []byte {
 	t.Helper()
+	if b, ok := golden.ByteThanLoi(rec.Body); ok {
+		return b
+	}
 	obj, ok := rec.Body.(map[string]any)
 	if !ok || len(obj) != 3 {
 		t.Fatalf("golden %q: body không phải envelope 3 trường {success,data,msg}: %#v", rec.Request.ID, rec.Body)
@@ -711,7 +715,7 @@ func TestRouter_KhopGoldenNestJS_KhongCanHaTang(t *testing.T) {
 				t.Errorf("status = %d, golden NestJS = %d; body Go: %s", w.Code, rec.Status, body)
 			}
 			if tc.soByte {
-				if want := byteNestJS(t, rec); !bytes.Equal(body, want) {
+				if want := byteNestJS(t, rec); !bytes.Equal(golden.ChuanHoaCorrelationID(want, body), want) {
 					t.Errorf("body khác byte NestJS:\n  Go     = %q\n  NestJS = %q", body, want)
 				}
 			} else {
@@ -760,7 +764,7 @@ func TestRouter_GachCheoCuoi_GiongKhongGachCheo(t *testing.T) {
 				t.Fatalf("GET %s = 404 — route phải tồn tại: %s", p, goc.Body.String())
 			}
 			coGach := goiRouter(h, http.MethodGet, p+"/")
-			if coGach.Code != goc.Code || coGach.Body.String() != goc.Body.String() {
+			if coGach.Code != goc.Code || httpxtest.BoCorrelation(coGach.Body.String()) != httpxtest.BoCorrelation(goc.Body.String()) {
 				t.Errorf("GET %s/ = %d %s\nGET %s  = %d %s", p, coGach.Code, coGach.Body.String(), p, goc.Code, goc.Body.String())
 			}
 			if a, b := coGach.Header().Get("Cache-Control"), goc.Header().Get("Cache-Control"); a != b {
@@ -800,7 +804,7 @@ func TestRouter_GachCheoCuoi_SoTrenPathTho(t *testing.T) {
 				return
 			}
 			want := `{"success":false,"data":null,"msg":"Cannot GET ` + tc.path + `"}`
-			if rec.Body.String() != want {
+			if httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("GET %s body = %s\nmuốn %s", tc.path, rec.Body.String(), want)
 			}
 		})
@@ -820,7 +824,7 @@ func TestRouter_HaiGachCheo_404(t *testing.T) {
 		t.Run(p, func(t *testing.T) {
 			rec := goiRouter(h, http.MethodGet, p)
 			want := `{"success":false,"data":null,"msg":"Cannot GET ` + p + `"}`
-			if rec.Code != http.StatusNotFound || rec.Body.String() != want {
+			if rec.Code != http.StatusNotFound || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("GET %s = %d %s\nmuốn 404 %s", p, rec.Code, rec.Body.String(), want)
 			}
 		})
@@ -892,7 +896,7 @@ func TestRouter_SegmentKhongDecodeDuoc_400TruocKhiSoRoute(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := goiRouter(h, http.MethodGet, tc.path)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
 			}
 		})
@@ -1005,7 +1009,7 @@ func TestRouter_Breadcrumb_KhopRouteVaParam(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := goiRouter(h, http.MethodGet, tc.path)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
 			}
 		})
@@ -1048,7 +1052,7 @@ func TestRouter_Shop_KhopRouteVaParam(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := goiRouter(h, http.MethodGet, tc.path)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
 			}
 		})
@@ -1096,7 +1100,7 @@ func TestRouter_ProductImages_KhopRouteVaParam(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := goiRouter(h, http.MethodGet, tc.path)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
 			}
 		})
@@ -1144,7 +1148,7 @@ func TestRouter_Descendants_KhopRouteVaParam(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := goiRouter(h, http.MethodGet, tc.path)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("GET %s = %d %s\nmuốn %d %s", tc.path, rec.Code, rec.Body.String(), tc.code, want)
 			}
 		})
@@ -1219,7 +1223,7 @@ func TestRouter_ProductDetail_KhopRouteVaParam(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
 			}
 			if strings.Contains(log.String(), "rate limit") {
@@ -1289,7 +1293,7 @@ func TestRouter_ProductReviews_KhopRouteVaParam(t *testing.T) {
 			log.Reset()
 			rec := goiRouter(h, tc.method, tc.path)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
 			}
 			if zadd := strings.Contains(log.String(), "rate limit"); zadd != tc.coZADD {
@@ -1364,7 +1368,7 @@ func TestRouter_ProductList_KhopRouteVaParam(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
 			}
 			if strings.Contains(log.String(), "rate limit") {
@@ -1427,7 +1431,7 @@ func TestRouter_SearchSuggest_KhopRouteVaParam(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
 			}
 			if v := rec.Header().Get("X-RateLimit-Limit"); v != "" {
@@ -1497,7 +1501,7 @@ func TestRouter_SearchPopular_KhopRouteVaParam(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
 			}
 			if v := rec.Header().Get("X-RateLimit-Limit"); v != "" {
@@ -1557,7 +1561,7 @@ func TestRouter_Search_KhopRouteVaParam(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			want := `{"success":false,"data":null,"msg":"` + tc.msg + `"}`
-			if rec.Code != tc.code || rec.Body.String() != want {
+			if rec.Code != tc.code || httpxtest.Cu(rec.Body.String()) != want {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), tc.code, want)
 			}
 			if v := rec.Header().Get("X-RateLimit-Limit"); v != "" {
@@ -1717,8 +1721,8 @@ func TestGuards_DungTuConfigVaRedisCuaDeps(t *testing.T) {
 		t.Errorf("Protected() không token = %d, muốn 401", rec.Code)
 	}
 	rec = goiRouter(g.Public()(ok), http.MethodGet, "/x")
-	want := `{"success":false,"data":null,"msg":"Quá nhiều request. Vui lòng thử lại sau 2 giây."}`
-	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != want {
+	want := httpxtest.Loi(429, "Quá nhiều request. Vui lòng thử lại sau 2 giây.")
+	if rec.Code != http.StatusTooManyRequests || httpxtest.BoCorrelation(rec.Body.String()) != want {
 		t.Errorf("Public() = %d %s\nmuốn 429 %s", rec.Code, rec.Body.String(), want)
 	}
 }
@@ -1739,10 +1743,10 @@ func TestGuards_TokenBucketBaBucketVaRedisCuaDeps(t *testing.T) {
 	d.Redis = redisDaDong(t)
 	g := guards(d, d.Quyen)
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	for _, name := range []string{"search", "suggest", "popular", "login"} {
 		rec := goiRouter(g.PublicTB(name)(ok), http.MethodGet, "/x")
-		if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
+		if rec.Code != http.StatusInternalServerError || httpxtest.BoCorrelation(rec.Body.String()) != want {
 			t.Errorf("PublicTB(%q) = %d %s\nmuốn 500 %s", name, rec.Code, rec.Body.String(), want)
 		}
 	}

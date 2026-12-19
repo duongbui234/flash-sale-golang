@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // demDoc là thân request ghi lại số byte đã bị đọc.
@@ -67,21 +69,21 @@ func TestMiddleware_LoiGoCorrelationIDKhongGoiNext(t *testing.T) {
 		than200 string
 	}{
 		{"json-hong", "application/json", []byte("{"), 400,
-			`{"success":false,"data":null,"msg":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}`},
+			httpxtest.Loi(400, "Expected property name or '}' in JSON at position 1 (line 1 column 2)")},
 		{"strict-null", "application/json", []byte("null"), 400,
-			`{"success":false,"data":null,"msg":"Unexpected token 'n', \"null\" is not valid JSON"}`},
+			httpxtest.Loi(400, "Unexpected token 'n', \"null\" is not valid JSON")},
 		{"strict-chuoi", "application/json", []byte(`"abc"`), 400,
-			`{"success":false,"data":null,"msg":"Unexpected token '\"', \"\"abc\"\" is not valid JSON"}`},
+			httpxtest.Loi(400, "Unexpected token '\"', \"\"abc\"\" is not valid JSON")},
 		{"chi-khoang-trang", "application/json", []byte(" \n"), 400,
-			`{"success":false,"data":null,"msg":"Unexpected end of JSON input"}`},
+			httpxtest.Loi(400, "Unexpected end of JSON input")},
 		{"rac-sau-json", "application/json", []byte(`{"a":1} x`), 400,
-			`{"success":false,"data":null,"msg":"Unexpected non-whitespace character after JSON at position 8 (line 1 column 9)"}`},
+			httpxtest.Loi(400, "Unexpected non-whitespace character after JSON at position 8 (line 1 column 9)")},
 		{"110kB", "application/json", bytes.Repeat([]byte(" "), 110*1024), 500,
-			`{"success":false,"data":null,"msg":"Internal server error"}`},
+			httpxtest.Loi(500, "Internal server error")},
 		{"latin1", "application/json; charset=latin1", []byte("{}"), 500,
-			`{"success":false,"data":null,"msg":"Internal server error"}`},
+			httpxtest.Loi(500, "Internal server error")},
 		{"utf-16", "application/json; charset=utf-16", []byte("{}"), 500,
-			`{"success":false,"data":null,"msg":"Internal server error"}`},
+			httpxtest.Loi(500, "Internal server error")},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
 			r, _ := yeuCauThu(http.MethodPost, tc.ct, tc.than)
@@ -209,7 +211,8 @@ func TestMiddleware_MsgSurrogateLe_GhiNhuJSONStringify(t *testing.T) {
 	r, _ := yeuCauThu(http.MethodPost, "application/json", []byte("{\"a\":\xf0\x9f\x98\x80}"))
 	rec, goi, _ := goiMiddleware(r)
 	esc := fmt.Sprintf("\\%c%04x", 'u', 0xd83d)
-	want := `{"success":false,"data":null,"msg":"Unexpected token '` + esc + `', \"{\"a\":` + "\xf0\x9f\x98\x80" + `}\" is not valid JSON"}`
+	mj := `"Unexpected token '` + esc + `', \"{\"a\":` + "\xf0\x9f\x98\x80" + `}\" is not valid JSON"`
+	want := `{"success":false,"data":null,"msg":` + mj + `,"message":` + mj + `,"code":"BAD_REQUEST","statusCode":400,"correlationId":"unknown"}`
 	if goi || rec.Code != 400 || rec.Body.String() != want {
 		t.Errorf("%d %s\nmuốn 400 %s", rec.Code, rec.Body.String(), want)
 	}

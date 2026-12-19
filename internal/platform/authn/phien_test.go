@@ -309,7 +309,12 @@ func (g *redisPhienGia) xuLy(cmd goredis.Cmder) error {
 		l[i] = thamSoTrenDay(a)
 	}
 	l[0] = strings.ToUpper(l[0])
-	i := len(g.lenh)
+	i := 0 // số lệnh Redis đã gửi (dòng NGAT không phải lệnh)
+	for _, x := range g.lenh {
+		if x[0] != "NGAT" {
+			i++
+		}
+	}
 	g.lenh = append(g.lenh, l)
 	if i == g.loiTai {
 		return errors.New("redisPhienGia: lỗi tiêm")
@@ -497,7 +502,7 @@ func TestBoPhien_KhopCorpusNode_RedisGia(t *testing.T) {
 			rdb, g := moiRedisPhienGia(t)
 			g.nap(t, d.Truoc)
 			dh := &dongHoHang{t: t, hang: d.DongHo}
-			b := NewBoPhien(rdb, cfgCI, dh.now, hangSID(t, d.UUID))
+			b := NewBoPhien(rdb, cfgCI, dh.now, hangSID(t, d.UUID)).VoiNgat(ngatGia{g})
 			kq, err := chayDong(t, b, d)
 			if !slices.EqualFunc(g.lenh, d.Vet, slices.Equal[[]string]) {
 				t.Fatalf("vết:\n  %v\nNode:\n  %v", g.lenh, d.Vet)
@@ -623,22 +628,39 @@ func TestSoJS_TTLDangXuatNhuNode(t *testing.T) {
 // ⇒ 500). Thử lỗi ở từng vị trí của mọi dòng corpus.
 func TestBoPhien_DungNgayKhiLenhLoi(t *testing.T) {
 	for _, d := range docCorpusPhien(t) {
-		for i := range d.Vet {
+		var viTri []int // vị trí trong vết của từng lệnh Redis (bỏ dòng NGAT)
+		for j, l := range d.Vet {
+			if l[0] != "NGAT" {
+				viTri = append(viTri, j)
+			}
+		}
+		for i, vt := range viTri {
 			t.Run(fmt.Sprintf("%s/loi-%d", d.Ten, i), func(t *testing.T) {
 				rdb, g := moiRedisPhienGia(t)
 				g.nap(t, d.Truoc)
 				g.loiTai = i
 				dh := &dongHoHang{t: t, hang: d.DongHo}
-				_, err := chayDong(t, NewBoPhien(rdb, cfgCI, dh.now, hangSID(t, d.UUID)), d)
+				_, err := chayDong(t, NewBoPhien(rdb, cfgCI, dh.now, hangSID(t, d.UUID)).VoiNgat(ngatGia{g}), d)
 				if err == nil || !strings.Contains(err.Error(), "lỗi tiêm") {
 					t.Fatalf("err = %v, muốn lỗi tiêm ở lệnh %d", err, i)
 				}
-				if len(g.lenh) != i+1 {
-					t.Fatalf("gửi %d lệnh, muốn dừng sau lệnh lỗi thứ %d: %v", len(g.lenh), i+1, g.lenh)
+				// Dừng ngay sau lệnh lỗi: không lệnh nào sau, không ngắt socket.
+				if !slices.EqualFunc(g.lenh, d.Vet[:vt+1], slices.Equal[[]string]) {
+					t.Fatalf("vết %v, muốn dừng sau lệnh lỗi thứ %d: %v", g.lenh, i+1, d.Vet[:vt+1])
 				}
 			})
 		}
 	}
+}
+
+// ngatGia ghi lời gọi NgatPhien vào vết của redisPhienGia như dòng
+// ["NGAT", sid] của corpus (p-phien.mjs), để khoá vị trí giữa các lệnh.
+type ngatGia struct{ g *redisPhienGia }
+
+func (n ngatGia) NgatPhien(_ context.Context, sid string) {
+	n.g.mu.Lock()
+	defer n.g.mu.Unlock()
+	n.g.lenh = append(n.g.lenh, []string{"NGAT", sid})
 }
 
 // CoPhien = `if (!session)`: vắng và "" đều là không có; giá trị bất kỳ khác

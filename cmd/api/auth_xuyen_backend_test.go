@@ -90,6 +90,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/iam/auth"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -1677,7 +1678,7 @@ func TestMoTaThanX_KhongInGiaTri(t *testing.T) {
 			[]string{"msg"}, []string{"eyJ"}},
 		{"201 không phải JSON", 201, "abc " + jwt, []string{"không phải JSON"}, []string{"eyJ", "abc"}},
 		{"201 mảng", 201, `["` + jwt + `"]`, []string{"mảng 1"}, []string{"eyJ"}},
-		{"401 envelope lỗi: in nguyên văn", 401, `{"success":false,"data":null,"msg":"Phiên đăng nhập đã bị thu hồi"}`,
+		{"401 envelope lỗi: in nguyên văn", 401, httpxtest.Loi(401, "Phiên đăng nhập đã bị thu hồi"),
 			[]string{`"msg":"Phiên đăng nhập đã bị thu hồi"`}, nil},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {

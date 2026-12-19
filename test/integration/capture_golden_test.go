@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
@@ -88,7 +89,7 @@ func taoNestGia(t *testing.T) *nestGia {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		if b.Password != n.matKhau {
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = io.WriteString(w, `{"success":false,"data":null,"msg":"Email hoặc mật khẩu không đúng"}`)
+			_, _ = io.WriteString(w, httpxtest.Loi(401, "Email hoặc mật khẩu không đúng"))
 			return
 		}
 		// Đúng dạng KS1b mảng golden JWT §1.2: 201, refreshToken HttpOnly có
@@ -139,10 +140,10 @@ func taoNestGia(t *testing.T) *nestGia {
 			_, _ = io.WriteString(w, `{"success":true,"data":{"items":[1],"nextCursor":"a+b/c="},"msg":"ok"}`)
 		case "/api/v1/thu/429":
 			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = io.WriteString(w, `{"success":false,"data":null,"msg":"Quá nhiều request."}`)
+			_, _ = io.WriteString(w, httpxtest.Loi(429, "Quá nhiều request."))
 		case "/api/v1/thu/401": // phiên bị đá / token hết hạn giữa lượt
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = io.WriteString(w, `{"success":false,"data":null,"msg":"Token không tồn tại"}`)
+			_, _ = io.WriteString(w, httpxtest.Loi(401, "Token không tồn tại"))
 		case "/api/v1/thu/cham": // trả chậm: ca gửi tín hiệu giữa lượt
 			time.Sleep(n.cho)
 			_, _ = io.WriteString(w, `{"success":true,"data":{"ok":1},"msg":"ok"}`)

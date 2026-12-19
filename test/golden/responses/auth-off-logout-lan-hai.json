@@ -1,8 +1,12 @@
 {
   "audit": [],
   "body": {
+    "code": "UNAUTHORIZED",
+    "correlationId": "golden-off-20-logout-lan-hai",
     "data": null,
+    "message": "Phiên đăng nhập đã bị thu hồi",
     "msg": "Phiên đăng nhập đã bị thu hồi",
+    "statusCode": 401,
     "success": false
   },
   "bodyRaw": null,
@@ -10,7 +14,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -224,7 +228,7 @@
   },
   "setCookie": [],
   "status": 401,
-  "thanSha256": "fa5b18280313ccb909d92d16075b429cda4df502f68808f5d068fd1cd2f917e8",
+  "thanSha256": "ae270fb8be31ab16a69beb3669c7f5f87bbc7c0a61f4b9dde96be37b7c760638",
   "vetRedis": [
     [
       "GET",

@@ -11,6 +11,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
+	"github.com/ddevtk/flash-sale-golang/test/dtocorpus"
 )
 
 // Corpus testdata/dto-ghi.jsonl của scripts/probe/p-dto-product.mjs
@@ -35,6 +36,7 @@ func TestSchemaGhi_KhopCorpusNode(t *testing.T) {
 		var d struct {
 			ID, Dto, DauVao, KetQua string
 			MsgJSON, GiaTri         *string
+			TatCaJSON               *string
 		}
 		if err := json.Unmarshal(sc.Bytes(), &d); err != nil {
 			t.Fatalf("dòng %d: %v", n, err)
@@ -76,6 +78,7 @@ func TestSchemaGhi_KhopCorpusNode(t *testing.T) {
 			if got := buf.String(); got != *d.MsgJSON {
 				t.Errorf("dòng %d (%s): msg Go %s, Nest %s", n, d.ID, got, *d.MsgJSON)
 			}
+			dtocorpus.KiemTatCa(t, n, d.ID, err, d.TatCaJSON)
 		default:
 			t.Errorf("dòng %d (%s): kết quả %q chưa hỗ trợ", n, d.ID, d.KetQua)
 		}

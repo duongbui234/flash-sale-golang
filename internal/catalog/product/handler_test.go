@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // serviceGia thay service thật cho handler. Detail trả d/err và ghi chuỗi
@@ -103,7 +104,7 @@ func TestHandlerDetail_200Envelope(t *testing.T) {
 // 500 là hợp đồng HTTP bình thường: không cất vào slot của AccessLog.
 func TestHandlerDetail_404KhongTimThaySanPham(t *testing.T) {
 	rec, req := goiDetail(serviceGia{err: errKhongTimThaySanPham}, "5b1b0000-0000-7000-8000-000000000201")
-	want := `{"success":false,"data":null,"msg":"Không tìm thấy sản phẩm"}`
+	want := httpxtest.Loi(404, "Không tìm thấy sản phẩm")
 	if rec.Code != http.StatusNotFound || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 404 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -117,7 +118,7 @@ func TestHandlerDetail_404KhongTimThaySanPham(t *testing.T) {
 func TestHandlerDetail_LoiService500_CatLoiChoAccessLog(t *testing.T) {
 	loi := errors.New("invalid byte sequence for encoding \"UTF8\": 0x00")
 	rec, req := goiDetail(serviceGia{err: loi}, "\x00")
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -232,8 +233,8 @@ func TestHandlerList_400(t *testing.T) {
 		t.Run(ca.query, func(t *testing.T) {
 			var n nhanDuoc
 			rec, req := goiList(serviceGia{nhanList: &n}, time.Second, ca.query)
-			want := `{"success":false,"data":null,"msg":"` + ca.msg + `"}`
-			if rec.Code != http.StatusBadRequest || rec.Body.String() != want {
+			want := ca.msg
+			if rec.Code != http.StatusBadRequest || !httpxtest.KhopKiemTra(rec.Body.String(), ca.msg) {
 				t.Errorf("= %d %s\nmuốn 400 %s", rec.Code, rec.Body.String(), want)
 			}
 			if n.goi != 0 {
@@ -270,7 +271,7 @@ func TestHandlerList_HetHan500(t *testing.T) {
 		}
 	}
 	rec, req := goiList(serviceGia{chay: cho}, 20*time.Millisecond, "")
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}

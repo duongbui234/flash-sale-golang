@@ -61,6 +61,27 @@ type BoPhien struct {
 	secretRefresh string
 	now           func() time.Time
 	sinhSID       func() string
+	ngat          NgatPhien
+}
+
+// NgatPhien là RealtimeSessionRegistry.disconnectSession của Nest 475ac71
+// (commit 4c6c34b): ngắt socket realtime của phiên vừa bị thu hồi. Không chặn,
+// không trả lỗi (realtime.BoNgat). Không nằm trên client của lệnh phiên: Nest
+// gửi qua pubClient riêng của Socket.IO adapter, ngoài vết ioredis.
+type NgatPhien interface {
+	NgatPhien(ctx context.Context, sid string)
+}
+
+// VoiNgat gắn bộ ngắt socket (nil ⇒ không ngắt) và trả lại b.
+func (b *BoPhien) VoiNgat(n NgatPhien) *BoPhien {
+	b.ngat = n
+	return b
+}
+
+func (b *BoPhien) ngatPhien(ctx context.Context, sid string) {
+	if b.ngat != nil {
+		b.ngat.NgatPhien(ctx, sid)
+	}
 }
 
 // NewBoPhien: secret lấy từ cfg.JWTSecret, cfg.JWTRefreshSecret; now nil ⇒
@@ -141,6 +162,7 @@ func (b *BoPhien) PhatHanh(ctx context.Context, u NguoiDung, sidCu string) (BoTo
 			if err := b.setEX(ctx, appredis.Keys.BlocklistSID(s), "1", strconv.FormatInt(HanBlocklistGiay, 10)); err != nil {
 				return BoToken{}, err
 			}
+			b.ngatPhien(ctx, s) // auth.service.ts:248 @475ac71
 		}
 	}
 	return BoToken{Access: access, Refresh: refresh, SID: sid}, nil
@@ -301,9 +323,9 @@ func soHex(c byte) (byte, bool) {
 
 // ThuHoi = revokeSession (auth.service.ts:271-276): DEL session:<sid>
 // refresh_token:<sid>; ZREM user_sessions:<uid> <sid>; SET blocklist:sid:<sid>
-// 1 EX 900. uid là sub THÔ của refresh token (key Redis theo chuỗi đó). TTL 900
-// ghi đè TTL blocklist của logout (NB-034). Không đọc đồng hồ, không audit
-// (iam/auth ghi).
+// 1 EX 900; rồi ngắt socket của sid (NgatPhien). uid là sub THÔ của refresh
+// token (key Redis theo chuỗi đó). TTL 900 ghi đè TTL blocklist của logout
+// (NB-034). Không đọc đồng hồ, không audit (iam/auth ghi).
 func (b *BoPhien) ThuHoi(ctx context.Context, sid, uid string) error {
 	if err := b.rdb.Del(ctx, appredis.Keys.Session(sid), appredis.Keys.RefreshToken(sid)).Err(); err != nil {
 		return err
@@ -311,11 +333,16 @@ func (b *BoPhien) ThuHoi(ctx context.Context, sid, uid string) error {
 	if err := b.rdb.ZRem(ctx, appredis.Keys.UserSessions(uid), sid).Err(); err != nil {
 		return err
 	}
-	return b.setEX(ctx, appredis.Keys.BlocklistSID(sid), "1", strconv.FormatInt(HanBlocklistGiay, 10))
+	if err := b.setEX(ctx, appredis.Keys.BlocklistSID(sid), "1", strconv.FormatInt(HanBlocklistGiay, 10)); err != nil {
+		return err
+	}
+	b.ngatPhien(ctx, sid) // auth.service.ts:281 @475ac71
+	return nil
 }
 
 // DangXuat = logout (auth.service.ts:136-146): DEL session:<sid>
-// refresh_token:<sid>; ZREM user_sessions:<uid> <sid>; rồi đọc đồng hồ MỘT lần,
+// refresh_token:<sid>; ZREM user_sessions:<uid> <sid>; ngắt socket của sid
+// (NgatPhien); rồi đọc đồng hồ MỘT lần,
 // ttl = exp − floor(now/1000); exp nil (claim vắng: NaN của JS) hay ttl ≤ 0 ⇒
 // không ghi; ngược lại "SET blocklist:sid:<sid> 1 EX <String(ttl)>" — ttl là
 // số JS nguyên văn: lẻ giây hay vượt int64 thì Redis trả lỗi và DangXuat trả
@@ -327,6 +354,7 @@ func (b *BoPhien) DangXuat(ctx context.Context, sid, uid string, exp *float64) e
 	if err := b.rdb.ZRem(ctx, appredis.Keys.UserSessions(uid), sid).Err(); err != nil {
 		return err
 	}
+	b.ngatPhien(ctx, sid) // auth.service.ts:144 @475ac71, trước khi đọc đồng hồ
 	giay := float64(b.now().Unix())
 	if exp == nil {
 		return nil

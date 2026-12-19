@@ -9,13 +9,15 @@ import "net/http"
 // Danh sách + giá trị dưới đây không được suy đoán từ tài liệu helmet: chúng
 // được chép lại nguyên văn từ header thật do NestJS trả về, vì helmet có
 // default option phức tạp (vd. contentSecurityPolicy có nhiều directive hơn
-// một CSP "tối giản" viết tay sẽ đoán ra).
+// một CSP "tối giản" viết tay sẽ đoán ra). helmet 8.3 (Nest 475ac71) xếp
+// directive CSP sau default-src theo thứ tự chữ cái (đo bằng app của
+// scripts/probe/p-health-down.mjs trên dist 475ac71).
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy",
-			"default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';"+
-				"font-src 'self' https: data:;img-src 'self' data:;object-src 'none';"+
+			"default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';"+
+				"frame-ancestors 'none';img-src 'self' data:;object-src 'none';"+
 				"script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';"+
 				"upgrade-insecure-requests")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")

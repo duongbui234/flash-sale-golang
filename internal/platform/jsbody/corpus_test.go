@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // vector là một dòng của testdata/v8-json.jsonl — ghi bằng
@@ -313,7 +315,7 @@ func TestCorpus_Middleware_KhopNest(t *testing.T) {
 				loi = fmt.Errorf("%s: next gọi=%v From=%d, muốn gọi với undefined", v.Lech, goi, thay.Kieu())
 			}
 		case v.Lech == "ID-026" || v.Nest.Lop == "500":
-			const muon = `{"success":false,"data":null,"msg":"Internal server error"}`
+			muon := httpxtest.Loi(500, "Internal server error")
 			if goi || rec.Code != 500 || rec.Body.String() != muon {
 				loi = fmt.Errorf("next gọi=%v %d %s, muốn 500 %s", goi, rec.Code, rec.Body.String(), muon)
 			}

@@ -39,12 +39,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/iam/rbac"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
 )
@@ -396,7 +398,7 @@ func TestAuthAnonymize_RouterThat_VetVaDongHo(t *testing.T) {
 			m.dongHo.dat(moc...)
 			corr := "auth-it-anonymize-" + ca.ten
 			rec := m.goiAnon(t, ctx, path, []byte(`{"reason":"vet va dong ho"}`), hdrAnon(tok, fmt.Sprintf("10.121.240.%d", i+1), corr, true))
-			if rec.Code != http.StatusCreated || rec.Body.String() != thanOKAnon(id) {
+			if rec.Code != http.StatusCreated || !httpxtest.Khop(rec.Body.String(), thanOKAnon(id)) {
 				t.Fatalf("= %d %s, muốn 201 %s", rec.Code, rec.Body, thanOKAnon(id))
 			}
 			kiemHeaderAnon(t, rec.Header(), corr)
@@ -468,7 +470,7 @@ type caAnon struct {
 	scrub   bool
 	audit   int
 	nv      string // reason trong new_value (ca có audit); "-" ⇒ không key reason
-	do84    bool   // thân 403 USER dài 84 byte (d01)
+	do84    bool   // thân 403 USER dài 84 byte (d01, đo ở thân lỗi cũ: so sau httpxtest.Cu)
 	soLuong int
 }
 
@@ -678,10 +680,10 @@ func TestAuthAnonymize_RouterThat_NhanhLoi(t *testing.T) {
 			if ca.msg != "" {
 				muonThan = thanLoiAnon(ca.msg)
 			}
-			if rec.Code != ca.status || rec.Body.String() != muonThan {
+			if rec.Code != ca.status || !httpxtest.Khop(rec.Body.String(), muonThan) {
 				t.Fatalf("= %d %s\nmuốn %d %s", rec.Code, rec.Body, ca.status, muonThan)
 			}
-			if ca.do84 && rec.Body.Len() != 84 {
+			if ca.do84 && len(httpxtest.Cu(rec.Body.String())) != 84 {
 				t.Errorf("thân 403 USER dài %d byte, muốn 84 (Node offline d01)", rec.Body.Len())
 			}
 			corrMuon := corr
@@ -795,7 +797,7 @@ func TestAuthAnonymize_RouterThat_ThanVangThat_500(t *testing.T) {
 	m.sql.Xoa()
 	moc := []time.Time{msAuthCong(0), msAuthCong(1), msAuthCong(2), msAuthCong(3), msAuthCong(4), msAuthCong(5)}
 	m.dongHo.dat(moc...)
-	if st, b := gui(""); st != http.StatusInternalServerError || b != thanLoiAnon("Internal server error") {
+	if st, b := gui(""); st != http.StatusInternalServerError || !httpxtest.Khop(b, thanLoiAnon("Internal server error")) {
 		t.Fatalf("không CL/TE = %d %s, muốn 500 Internal server error", st, b)
 	}
 	soVetAuth(t, m.vetAuth(), guard)
@@ -846,7 +848,7 @@ func TestAuthAnonymize_RouterThat_ClientNgatTruocGuard_VanCommit(t *testing.T) {
 	moc := mocAnon()
 	m.dongHo.dat(moc...)
 	rec := m.goiAnon(t, ctxDaHuy(), path, []byte(`{"reason":"ngat"}`), hdrAnon(tok, "10.121.243.1", "auth-it-anonymize-ngat", true))
-	if rec.Code != http.StatusCreated || rec.Body.String() != thanOKAnon(id) {
+	if rec.Code != http.StatusCreated || !httpxtest.Khop(rec.Body.String(), thanOKAnon(id)) {
 		t.Fatalf("= %d %s, muốn 201 dù client ngắt trước guard", rec.Code, rec.Body)
 	}
 	soVetAuth(t, m.vetAuth(), ghep(vetGuardAnon(uidAuthAdmin, sidAnonAdmin, path, moc[1].UnixMilli()),
@@ -903,7 +905,7 @@ func TestAuthAnonymize_RouterThat_RoleKhongHopLe_500_KhongSISMEMBER(t *testing.T
 			m.dongHo.dat(moc...)
 			rec := m.goiAnon(t, ctx, path, []byte(`{}`), hdrAnon(tokenRoleAnon(t, roleJSON), fmt.Sprintf("10.121.244.%d", i+1),
 				"auth-it-anonymize-role", true))
-			if rec.Code != http.StatusInternalServerError || rec.Body.String() != thanLoiAnon("Internal server error") {
+			if rec.Code != http.StatusInternalServerError || !httpxtest.Khop(rec.Body.String(), thanLoiAnon("Internal server error")) {
 				t.Fatalf("= %d %s, muốn 500", rec.Code, rec.Body)
 			}
 			kiemHeaderAnon(t, rec.Header(), "auth-it-anonymize-role")
@@ -943,7 +945,7 @@ func TestAuthAnonymize_RouterThat_RoleKhongPhaiChuoi_401(t *testing.T) {
 			m.dongHo.dat(mocAnon()...)
 			rec := m.goiAnon(t, ctx, path, []byte(`{}`), hdrAnon(tokenRoleAnon(t, roleJSON), fmt.Sprintf("10.121.245.%d", i+1),
 				"auth-it-anonymize-role-401", true))
-			if rec.Code != http.StatusUnauthorized || rec.Body.String() != thanLoiAnon("Token không hợp lệ") {
+			if rec.Code != http.StatusUnauthorized || !httpxtest.Khop(rec.Body.String(), thanLoiAnon("Token không hợp lệ")) {
 				t.Fatalf("= %d %s, muốn 401 Token không hợp lệ", rec.Code, rec.Body)
 			}
 			kiemHeaderAnon(t, rec.Header(), "auth-it-anonymize-role-401")
@@ -982,7 +984,7 @@ func TestAuthAnonymize_RouterThat_GetHead404(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	m.h.ServeHTTP(rec, req)
-	if muon := thanLoiAnon("Cannot GET " + path); rec.Code != http.StatusNotFound || rec.Body.String() != muon {
+	if muon := thanLoiAnon("Cannot GET " + path); rec.Code != http.StatusNotFound || !httpxtest.Khop(rec.Body.String(), muon) {
 		t.Errorf("GET = %d %s, muốn 404 %s", rec.Code, rec.Body, muon)
 	}
 	srv := httptest.NewServer(m.h)
@@ -1000,10 +1002,13 @@ func TestAuthAnonymize_RouterThat_GetHead404(t *testing.T) {
 	}
 	b, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	if res.StatusCode != http.StatusNotFound || len(b) != 0 || res.Header.Get("Content-Length") != "109" ||
+	// Content-Length của HEAD = độ dài thân lỗi GET tương ứng (109 byte ở thân
+	// cũ e250ac0; thân buildErrorBody 475ac71 có message/code/statusCode/id).
+	muonCL := strconv.Itoa(len(httpxtest.LoiID(http.StatusNotFound, "Cannot HEAD "+path, "auth-it-anonymize-head")))
+	if res.StatusCode != http.StatusNotFound || len(b) != 0 || res.Header.Get("Content-Length") != muonCL ||
 		len(thanLoiAnon("Cannot HEAD "+path)) != 109 {
-		t.Errorf("HEAD = %d, thân %d byte, Content-Length %q; muốn 404, 0 byte, 109", res.StatusCode, len(b),
-			res.Header.Get("Content-Length"))
+		t.Errorf("HEAD = %d, thân %d byte, Content-Length %q; muốn 404, 0 byte, %s", res.StatusCode, len(b),
+			res.Header.Get("Content-Length"), muonCL)
 	}
 	soVetAuth(t, m.vetAuth(), nil)
 	if got := m.sql.Lay(); len(got) != 0 {

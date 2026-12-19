@@ -148,7 +148,8 @@ func TestBoGhi_MaskLoi_NewValueNullVaCanhBao(t *testing.T) {
 
 // new_value là null của JSON ⇒ cột NULL, không phải jsonb null: Nest
 // `newValue: cleanedNew ?? undefined` làm Prisma bỏ cột. Giá trị gốc khác
-// object (chuỗi, số, mảng) đi qua mask như Nest. Không log.
+// object (chuỗi, số, mảng) đi qua mask như Nest; chuỗi gốc cũng bị che email
+// (maskEmailsInText, Nest 475ac71). Không log.
 func TestBoGhi_NewValueGocKhongPhaiObject(t *testing.T) {
 	kho := &khoGia{}
 	b, buf := moiBoThu(kho, dongHoCoDinh(time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)))
@@ -157,7 +158,7 @@ func TestBoGhi_NewValueGocKhongPhaiObject(t *testing.T) {
 		b.Ghi(context.Background(), Muc{Action: strconv.Itoa(i), NewValue: json.RawMessage(v)})
 	}
 	choXong(t, b)
-	muon := []string{"<NULL>", "<NULL>", `"abc@x.com"`, "1.5", `[{"email":"ab***@x.com"},null]`}
+	muon := []string{"<NULL>", "<NULL>", `"ab***@x.com"`, "1.5", `[{"email":"ab***@x.com"},null]`}
 	got := make([]string, len(vao))
 	for _, th := range kho.tham {
 		i, _ := strconv.Atoi(th.Action)

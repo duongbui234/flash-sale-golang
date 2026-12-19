@@ -84,31 +84,38 @@ var keyBoQua = map[string]bool{
 // loiQuery là lỗi 400 của ValidationPipe; msg là message[0] mà
 // HttpExceptionFilter đưa vào envelope. Cùng mẫu với validationErr của httpx:
 // Is quyết định status, UserMessage quyết định msg.
-type loiQuery struct{ msg string }
+type loiQuery struct {
+	msg   string
+	tatCa []string // mọi thông điệp (thân lỗi: errors); msg = tatCa[0]
+}
 
-func (e loiQuery) Error() string        { return e.msg }
-func (e loiQuery) Is(target error) bool { return target == httpx.ErrBadRequest }
-func (e loiQuery) UserMessage() string  { return e.msg }
+func (e loiQuery) Error() string         { return e.msg }
+func (e loiQuery) Is(target error) bool  { return target == httpx.ErrBadRequest }
+func (e loiQuery) UserMessage() string   { return e.msg }
+func (e loiQuery) DanhSachLoi() []string { return e.tatCa }
 
 // Validate chạy như ValidationPipe toàn cục của Nest {whitelist,
-// forbidNonWhitelisted, transform} (không stopAtFirstError) rồi lấy lỗi đầu:
+// forbidNonWhitelisted, transform} (không stopAtFirstError), gom MỌI lỗi theo
+// thứ tự (thân lỗi: errors; msg là lỗi đầu):
 //  1. key không thuộc schema và không thuộc keyBoQua ⇒ `property <key> should
 //     not exist`, theo thứ tự Object.keys (q.Entries());
 //  2. từng field theo thứ tự của Schema: ép theo Conv; EmptyToUndefined gặp
 //     chuỗi rỗng ⇒ undefined; undefined (kể cả field vắng) ⇒ bỏ qua nếu field
 //     không BatBuoc (handler đặt mặc định của lớp), còn BatBuoc thì vẫn chạy
-//     Checks nên lỗi là check đầu; mảng trượt MỌI check nên lỗi là check
-//     đầu; còn lại chạy Checks theo thứ tự.
+//     Checks (mọi check trượt với undefined); mảng trượt MỌI check; còn lại
+//     chạy Checks theo thứ tự, mỗi check trượt góp một thông điệp.
 //
-// Lỗi thoả errors.Is(err, httpx.ErrBadRequest) và httpx.UserMessager
-// (UserMessage() = msg[0]), nên httpx.Fail ghi đúng envelope 400.
+// Lỗi thoả errors.Is(err, httpx.ErrBadRequest), httpx.UserMessager
+// (UserMessage() = msg[0]) và httpx.DanhSachLoier (mọi thông điệp), nên
+// httpx.Fail ghi đúng thân lỗi 400.
 //
 // Field không có Check nào là schema sai ⇒ panic (DTO của Nest luôn có ít
 // nhất một validator ngoài @IsOptional; không có thì mảng lọt qua như chuỗi).
 func (s Schema) Validate(q Query) (Values, error) {
+	var tatCa []string
 	for _, e := range q.entries {
 		if !keyBoQua[e.Key] && !slices.ContainsFunc(s.Fields, func(f Field) bool { return f.Name == e.Key }) {
-			return Values{}, loiQuery{"property " + e.Key + " should not exist"}
+			tatCa = append(tatCa, "property "+e.Key+" should not exist")
 		}
 	}
 	m := make(map[string]giaTri, len(s.Fields))
@@ -126,14 +133,19 @@ func (s Schema) Validate(q Query) (Values, error) {
 		if g.kieu == kieuVang && !f.BatBuoc {
 			continue
 		}
+		truot := false
 		for _, c := range f.Checks {
 			if !c.dat(g) {
-				return Values{}, loiQuery{c.msg}
+				tatCa = append(tatCa, c.msg)
+				truot = true
 			}
 		}
-		if g.kieu != kieuVang {
+		if !truot && g.kieu != kieuVang {
 			m[f.Name] = g
 		}
+	}
+	if len(tatCa) > 0 {
+		return Values{}, loiQuery{msg: tatCa[0], tatCa: tatCa}
 	}
 	return Values{m: m}, nil
 }

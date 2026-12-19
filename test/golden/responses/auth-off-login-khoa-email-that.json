@@ -2,8 +2,12 @@
   "audit": [],
   "bcryptRounds": 10,
   "body": {
+    "code": "UNAUTHORIZED",
+    "correlationId": "golden-off-38-login-khoa-email-that",
     "data": null,
+    "message": "Tài khoản bị tạm khóa do sai quá 5 lần. Vui lòng thử lại sau 15 phút.",
     "msg": "Tài khoản bị tạm khóa do sai quá 5 lần. Vui lòng thử lại sau 15 phút.",
+    "statusCode": 401,
     "success": false
   },
   "bodyRaw": null,
@@ -29,7 +33,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -173,7 +177,7 @@
   },
   "setCookie": [],
   "status": 401,
-  "thanSha256": "6ac45ad936c05d1b445ee34d0d2a986a7bebd0afdb7f5b2755f977b04172d4f1",
+  "thanSha256": "a67621767bcd13889670cc7c23cfbedf56f0cc4fd7a62ad51346434ad882f144",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",

@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
@@ -120,10 +121,12 @@ func TestHandlerPopular_Loi500(t *testing.T) {
 	}
 }
 
-const loi500 = `{"success":false,"data":null,"msg":"Internal server error"}`
+var loi500 = httpxtest.Loi(500, "Internal server error")
 
 // Handler + service THẬT (Redis giả, store giả) so với 8 ca của app Nest
 // offline (app-offline.out): status, byte thân và giá trị v1 sau request.
+// Hai ca 500 (4, 6): thân lỗi theo buildErrorBody của Nest 475ac71 (dài 167
+// với correlationId "unknown"); app-offline.out ghi thân cũ 59 byte.
 // Ca 7 có U+2028 và `<&>` trong query: Nest để thô, Go escape trong envelope
 // (ID-009) — byte Go đúng bằng json.Marshal của thân Nest; giá trị v1 thì
 // trùng byte (cả hai để thô).
@@ -153,10 +156,10 @@ func TestHandlerPopular_ServiceThat_KhopAppOfflineNest(t *testing.T) {
 		{ten: "2 cache có sẵn (DB 0 dòng)", v1: ptr(`[{"query":"cached","searchCount":7}]`), kho: khoGia{ds: []mucPopular{}},
 			code: 200, body: okPopular(`[{"query":"cached","searchCount":7}]`), dai: 101, sau: ptr(`[{"query":"cached","searchCount":7}]`)},
 		{ten: "3 DB lỗi", kho: khoGia{err: errors.New("boom")}, code: 200, body: okPopular(`[]`), dai: 67},
-		{ten: "4 Redis GET lỗi", kho: khoGia{ds: baDongNest}, loi: map[int]error{0: errors.New("Connection is closed.")}, code: 500, body: loi500, dai: 59},
+		{ten: "4 Redis GET lỗi", kho: khoGia{ds: baDongNest}, loi: map[int]error{0: errors.New("Connection is closed.")}, code: 500, body: loi500, dai: 167},
 		{ten: "5 Redis SET lỗi, DB có dòng", kho: khoGia{ds: []mucPopular{{"a", 1}}},
 			loi: map[int]error{1: errors.New("READONLY You can't write against a read only replica.")}, code: 200, body: okPopular(`[]`), dai: 67},
-		{ten: `6 cache "null"`, v1: ptr(`null`), kho: khoGia{ds: baDongNest}, code: 500, body: loi500, dai: 59, sau: ptr(`null`)},
+		{ten: `6 cache "null"`, v1: ptr(`null`), kho: khoGia{ds: baDongNest}, code: 500, body: loi500, dai: 167, sau: ptr(`null`)},
 		{ten: "7 query lạ + U+2028, <&> trong dữ liệu", kho: khoGia{ds: []mucPopular{{q7, 3}, {"x", 1}}}, target: "?limit=1&foo=bar",
 			code: 200, body: okPopular(v7), dai: 134, sau: ptr(v7), id009: true},
 		{ten: "8 20 dòng", kho: khoGia{ds: haiMuoi}, code: 200, body: okPopular(v20), dai: 717, sau: ptr(v20)},

@@ -403,6 +403,8 @@ const MODULE = {
     bang: [
       { ten: 'catalog.categories', sapTheo: ['id'] },
       { ten: 'catalog.category_closures', sapTheo: ['ancestor_id', 'descendant_id'] },
+      { ten: 'catalog.product_view', sapTheo: ['id'] },
+      { ten: 'platform.outbox_events', sapTheo: ['id'] },
     ],
   }),
 };
@@ -637,12 +639,19 @@ function goi(port, method, duong, headers, than) {
 
 function headersCua(muc, i) {
   const h = { 'x-forwarded-for': muc.xff ?? `10.140.0.${(i % 250) + 1}`, 'x-correlation-id': uuidThat() };
-  if (TEN_MODULE === 'feature-flags') {
+  if (TEN_MODULE === 'category') {
+    // Nest 475ac71: thân lỗi mang correlationId ⇒ id cố định cho golden.
+    h['x-correlation-id'] = 'ks3a-offline';
+    h['user-agent'] = 'ks3a-probe';
+  } else if (TEN_MODULE === 'feature-flags') {
     h['x-correlation-id'] = 'ks3b-offline';
     h['user-agent'] = 'ks3b-probe';
   } else if (TEN_MODULE === 'shop') {
     h['x-correlation-id'] = 'ks3c-offline';
     h['user-agent'] = 'ks3c-probe';
+  } else if (TEN_MODULE === 'product-image') {
+    h['x-correlation-id'] = 'ks3d1-offline';
+    h['user-agent'] = 'ks3d1-probe';
   } else if (TEN_MODULE === 'upload') {
     h['x-correlation-id'] = 'ks3d2-offline';
     h['user-agent'] = 'ks3d2-probe';

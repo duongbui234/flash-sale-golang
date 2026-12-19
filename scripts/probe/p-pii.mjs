@@ -375,6 +375,26 @@ themGT('hai-b-ip-latin1', { ip: '10.1.' + cp(0xe9) + '.' + cp(0xff), reason: 'wr
 themGT('hai-b-ip-ky-tu-la', { ip: '<a>&"' + BS + cp(0x2028), reason: 'wrong_password' });
 themGT('hai-b-registered', { email: 'user_049900@flashsale.com' });
 
+// ── van-ban: email lẫn trong chuỗi tự do (Nest 475ac71, commit 7445e40:
+// maskPiiDeep gọi maskEmailsInText cho MỌI chuỗi không thuộc key PII) ──────
+const vanBan = [...daThu];
+vanBan.push(
+  'gửi mail tới an.nguyen@example.com thất bại', 'a@b.co c@d.org,e@f.io;g.h@i.j.kl', 'x@y.c', 'abc@x.co.uk',
+  'ab@x-y.com', 'A@B.CO', 'Ab@Cd.Ef', '@@x.com', 'a@@x.com', 'a@x.com@y.com', '1@2.34', 'a@2.com', 'a@b-.com',
+  'a@-b.com', 'a@b..com', 'a@.b.com', 'a@b.c-d', 'a@b.cd1', 'a@b.cde.', 'a.b.c.d@e.fg', '%+@a.bc', '+@a.bc',
+  'a_b@c_d.ef', 'mailto:abc@x.com', '<abc@x.com>', '"abc"@x.com', E_SAC + 'abc@x.com', 'abc' + E_SAC + '@x.com',
+  'abc@x' + E_SAC + '.com', 'abc@x.co' + E_SAC, 'abc@x.com' + MAT_CUOI, MAT_CUOI + 'abc@x.com', 'ab' + cu(0xd800) + 'cd@x.com',
+  'SKU-A hết hàng @ 20:00', 'a@b', '', 'a'.repeat(200) + '@' + 'b'.repeat(200) + '.com',
+);
+let soVanBan = 0;
+for (const s of vanBan) {
+  soVanBan++;
+  themGT(`van-ban-${String(soVanBan).padStart(4, '0')}`, { note: s });
+}
+themGT('van-ban-goc', 'liên hệ ab.cd@x.com');
+themGT('van-ban-mang', ['m@x.com', 1, null, true, 'không có email', ['n.o@p.qr']]);
+themGT('van-ban-long', { a: { b: ['m@x.com', { email: 'p.q@r.st', s: 'r.s@t.uv', phone: 'x@y.zz' }] }, 'k@x.com': 'v@x.com' });
+
 // ── kiểm ────────────────────────────────────────────────────────────────────
 for (const ten of TEN_PII) {
   if (!ca.some((c) => c.id === `pii-${ten}-chuoi-dai`)) {

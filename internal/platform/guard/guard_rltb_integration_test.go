@@ -73,7 +73,7 @@ func TestPublicRLTB_ThuTu(t *testing.T) {
 	vao := 0
 	h := s.PublicRLTB(5, time.Minute, "login")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		vao++
-		httpx.WriteErr(w, http.StatusBadRequest, msgDTO)
+		httpx.WriteErr(w, nil, http.StatusBadRequest, msgDTO)
 	}))
 	goi := func(ip, auth string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, nil)

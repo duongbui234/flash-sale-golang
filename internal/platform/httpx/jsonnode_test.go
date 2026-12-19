@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -193,8 +194,8 @@ func TestLaSurrogateWTF8_TienDieuKienWTF8(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	WriteErr(w, http.StatusBadRequest, "x\xed\xa0Ay")
-	if muon := `{"success":false,"data":null,"msg":"x` + esc(0xFFFD) + esc(0xFFFD) + `Ay"}`; w.Body.String() != muon {
+	WriteErr(w, nil, http.StatusBadRequest, "x\xed\xa0Ay")
+	if muon := bocThanCu(400, `{"success":false,"data":null,"msg":"x`+esc(0xFFFD)+esc(0xFFFD)+`Ay"}`); w.Body.String() != muon {
 		t.Errorf("WriteErr(surrogate cụt) = %s, muốn %s (json.Marshal, giữ byte A)", w.Body.String(), muon)
 	}
 }
@@ -241,12 +242,12 @@ func TestWriteErr_MsgWTF8NhuJSONStringify(t *testing.T) {
 			}
 			for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
 				w := httptest.NewRecorder()
-				WriteErr(w, status, tc.msg)
+				WriteErr(w, nil, status, tc.msg)
 				if w.Code != status || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
 					t.Errorf("%d: status %d, Content-Type %q", status, w.Code, w.Header().Get("Content-Type"))
 				}
-				if got := w.Body.String(); got != tc.muon {
-					t.Errorf("%d: thân\n% x\nmuốn\n% x", status, got, tc.muon)
+				if got, muon := w.Body.String(), bocThanCu(status, tc.muon); got != muon {
+					t.Errorf("%d: thân\n% x\nmuốn\n% x", status, got, muon)
 				}
 				if !json.Valid(w.Body.Bytes()) {
 					t.Errorf("%d: thân không phải JSON hợp lệ: %s", status, w.Body.String())
@@ -265,8 +266,8 @@ func TestWriteErr_MsgWTF8NhuJSONStringify(t *testing.T) {
 			}
 			dem++
 			w := httptest.NewRecorder()
-			WriteErr(w, http.StatusBadRequest, s)
-			if muon := dau + quoteJSONString(donViThu(t, s)) + "}"; w.Body.String() != muon || !json.Valid(w.Body.Bytes()) {
+			WriteErr(w, nil, http.StatusBadRequest, s)
+			if muon := bocThanCu(400, dau+quoteJSONString(donViThu(t, s))+"}"); w.Body.String() != muon || !json.Valid(w.Body.Bytes()) {
 				t.Fatalf("WriteErr(% x):\n% x\nmuốn\n% x", s, w.Body.String(), muon)
 			}
 		}
@@ -307,4 +308,12 @@ func TestSoJSNode_NhuNumberToString(t *testing.T) {
 			t.Errorf("SoJSNode(%v) = %q, muốn %q", tc.x, got, tc.muon)
 		}
 	}
+}
+
+// bocThanCu đổi thân lỗi cũ {"success":false,"data":null,"msg":M} thành thân
+// buildErrorBody cùng chuỗi JSON M (message = msg, ngoài ngữ cảnh).
+func bocThanCu(status int, cu string) string {
+	mj := strings.TrimSuffix(strings.TrimPrefix(cu, `{"success":false,"data":null,"msg":`), "}")
+	return `{"success":false,"data":null,"msg":` + mj + `,"message":` + mj + `,"code":"` +
+		TenTrangThai(status) + `","statusCode":` + strconv.Itoa(status) + `,"correlationId":"unknown"}`
 }

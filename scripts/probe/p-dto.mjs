@@ -41,7 +41,7 @@ async function chay(lop, loai, dauVao) {
     return { ketQua: 'qua', giaTri: J(kq) };
   } catch (e) {
     if (typeof e?.getStatus === 'function' && e.getStatus() === 400) {
-      return { ketQua: '400', msgJSON: J(e.getResponse().message[0]) };
+      return { ketQua: '400', msgJSON: J(e.getResponse().message[0]), tatCaJSON: JSON.stringify(e.getResponse().message) };
     }
     return { ketQua: '500', nem: String(e?.name) };
   }

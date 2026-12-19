@@ -40,11 +40,11 @@ func ErrFrom(ctx context.Context) error {
 //
 // PRECONDITION: err không được là nil, cùng lý do như StatusFor.
 func Fail(w http.ResponseWriter, r *http.Request, err error) {
-	status, msg := StatusFor(err)
-	if status >= http.StatusInternalServerError {
+	t := ThanLoiTu(err)
+	if t.Status >= http.StatusInternalServerError {
 		if s, ok := r.Context().Value(errSlotKey{}).(*errSlot); ok {
 			s.err = err
 		}
 	}
-	WriteErr(w, status, msg)
+	WriteLoi(w, r, t)
 }

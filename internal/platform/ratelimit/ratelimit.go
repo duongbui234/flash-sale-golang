@@ -143,7 +143,7 @@ func (l *Limiter) Voi(max int, window time.Duration) func(http.Handler) http.Han
 				count = 0 // results[1][1] ?? 0
 			}
 			if count >= int64(max) {
-				httpx.WriteErr(w, http.StatusTooManyRequests, Message(window))
+				httpx.WriteErr(w, r, http.StatusTooManyRequests, Message(window))
 				return
 			}
 			next.ServeHTTP(w, r)

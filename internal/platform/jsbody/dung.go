@@ -29,7 +29,7 @@ func So(f float64) Value { return giaTriSo(f) }
 // undefined), thuộc tính có giá trị undefined bị bỏ, phần tử mảng undefined ⇒
 // null, số theo Number::toString, chuỗi WTF-8 với surrogate lẻ ⇒ \udxxx.
 func (v Value) JSON() []byte {
-	if v.Kieu() == KieuUndefined {
+	if k := v.Kieu(); k == KieuUndefined || k == KieuHam {
 		return nil
 	}
 	return ghiJSON(nil, v)
@@ -37,7 +37,7 @@ func (v Value) JSON() []byte {
 
 func ghiJSON(dst []byte, v Value) []byte {
 	switch v.Kieu() {
-	case KieuUndefined, KieuNull:
+	case KieuUndefined, KieuNull, KieuHam:
 		return append(dst, "null"...)
 	case KieuBool:
 		if v.n.b {
@@ -61,7 +61,7 @@ func ghiJSON(dst []byte, v Value) []byte {
 	dst = append(dst, '{')
 	dau := true
 	for i, k := range v.n.keys {
-		if v.n.vals[i].Kieu() == KieuUndefined {
+		if k := v.n.vals[i].Kieu(); k == KieuUndefined || k == KieuHam {
 			continue
 		}
 		if !dau {

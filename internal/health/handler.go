@@ -2,9 +2,12 @@
 package health
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"runtime"
+	"sort"
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
@@ -38,9 +41,11 @@ const heapThreshold = 512 * 1024 * 1024
 //     `this.constructor.name.match(/[A-Z][a-z]+|[0-9]+/g).join(' ')`. Với
 //     class ServiceUnavailableException, kết quả là "Service Unavailable
 //     Exception" (BA từ, có "Exception") — KHÔNG phải "Service Unavailable".
-//   - http-exception.filter.ts:24-33: `body.message ?? exception.message` —
-//     body (= exception.getResponse(), chính object trên) không có
-//     "message", nên rơi về exception.message vừa tính ở trên.
+//   - http-exception.filter.ts (buildErrorBody, Nest 475ac71): message =
+//     body.message chuỗi khác rỗng, không thì exception.message — body
+//     (= exception.getResponse(), chính object trên) không có "message",
+//     nên rơi về exception.message vừa tính ở trên; các key khác error
+//     (status, info, details) vào details của thân lỗi (ghi503).
 //
 // Kết luận: cả ba nhánh 503 của health controller đều trả CÙNG một chuỗi.
 // Probe p-health-down.mjs xác nhận chuỗi này cho Ready() (golden
@@ -125,7 +130,8 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request) {
 		res.Info["memory_heap"] = map[string]any{"status": "up"}
 	} else {
 		res.Status = "error"
-		res.Error["memory_heap"] = map[string]any{"status": "down"}
+		// check.down(STORAGE_EXCEEDED('heap')) của terminus 11.1.1.
+		res.Error["memory_heap"] = map[string]any{"status": "down", "message": "Used heap exceeded the set threshold"}
 	}
 	for k, v := range res.Info {
 		res.Details[k] = v
@@ -135,24 +141,78 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if res.Status != "ok" {
-		httpx.WriteErr(w, http.StatusServiceUnavailable, serviceUnavailableMsg)
+		ghi503(w, r, nil, []tenEntry{{"memory_heap", res.Error["memory_heap"].(map[string]any)}})
 		return
 	}
 	httpx.WriteOK(w, res, "")
+}
+
+// tenEntry là một indicator theo thứ tự chạy (thứ tự key của info/details).
+type tenEntry struct {
+	ten   string
+	entry map[string]any
+}
+
+// ghi503 ghi ServiceUnavailableException(result) qua buildErrorBody của Nest
+// 475ac71: details = result trừ key error, tức {status, info, details}, key
+// theo thứ tự indicator chạy, mỗi entry "status" trước (getStatus của
+// HealthIndicator). Golden health-ready-*-down (p-health-down.mjs).
+func ghi503(w http.ResponseWriter, r *http.Request, info, details []tenEntry) {
+	httpx.WriteLoi(w, r, httpx.ThanLoi{
+		Status: http.StatusServiceUnavailable,
+		Msg:    serviceUnavailableMsg,
+		Details: []httpx.CapKV{
+			{Key: "status", GiaTri: json.RawMessage(`"error"`)},
+			{Key: "info", GiaTri: objectTheoThuTu(info)},
+			{Key: "details", GiaTri: objectTheoThuTu(details)},
+		},
+	})
+}
+
+func objectTheoThuTu(ds []tenEntry) json.RawMessage {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, d := range ds {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		k, _ := json.Marshal(d.ten)
+		b.Write(k)
+		b.WriteString(`:{"status":`)
+		s, _ := json.Marshal(d.entry["status"])
+		b.Write(s)
+		khac := make([]string, 0, len(d.entry))
+		for k := range d.entry {
+			if k != "status" {
+				khac = append(khac, k)
+			}
+		}
+		sort.Strings(khac)
+		for _, k := range khac {
+			kj, _ := json.Marshal(k)
+			vj, _ := json.Marshal(d.entry[k])
+			b.WriteByte(',')
+			b.Write(kj)
+			b.WriteByte(':')
+			b.Write(vj)
+		}
+		b.WriteByte('}')
+	}
+	b.WriteByte('}')
+	return b.Bytes()
 }
 
 func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 	setNoStore(w)
 
 	// Short-circuit khi đang shutdown pha 1 — khớp health.controller.ts:52-60.
-	// NestJS throw ServiceUnavailableException với một object, nhưng
-	// HttpExceptionFilter bỏ object đó và chỉ giữ exception.message (xem dẫn
-	// xuất đầy đủ ở serviceUnavailableMsg). PHẢI đứng TRƯỚC mọi backend check:
+	// NestJS throw ServiceUnavailableException với một object; msg là
+	// exception.message (xem serviceUnavailableMsg), object vào details. PHẢI đứng TRƯỚC mọi backend check:
 	// Close() đặt cờ MQ/Redis/ES về false sau khi đóng (pha 3), nhưng
 	// readiness lật false ngay từ pha 1 — kiểm readiness trước là điều tạo ra
 	// cửa sổ ~2s trung thực giữa hai pha đó.
 	if !h.d.Readiness.IsReady() {
-		httpx.WriteErr(w, http.StatusServiceUnavailable, serviceUnavailableMsg)
+		ghi503(w, r, nil, []tenEntry{{"readiness", map[string]any{"status": "down", "reason": "shutting_down"}}})
 		return
 	}
 
@@ -160,6 +220,7 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	res := result{Status: "ok", Info: map[string]any{}, Error: map[string]any{}, Details: map[string]any{}}
+	var info, details []tenEntry
 	for _, c := range h.checks {
 		entry, err := c.fn(ctx)
 		if err != nil {
@@ -170,12 +231,14 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 			// Trả ngay được: executor ném ở lỗi thô ĐẦU TIÊN nó gặp, nên một
 			// indicator down đứng trước hay sau cũng không đổi kết quả (probe
 			// ca db-down+rabbitmq-down cho đúng response của db-down).
-			httpx.WriteError(w, err)
+			httpx.WriteError(w, r, err)
 			return
 		}
 		res.Details[c.name] = entry
+		details = append(details, tenEntry{c.name, entry})
 		if entry["status"] == "up" {
 			res.Info[c.name] = entry
+			info = append(info, tenEntry{c.name, entry})
 		} else {
 			res.Status = "error"
 			res.Error[c.name] = entry
@@ -183,7 +246,7 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if res.Status != "ok" {
-		httpx.WriteErr(w, http.StatusServiceUnavailable, serviceUnavailableMsg)
+		ghi503(w, r, info, details)
 		return
 	}
 	httpx.WriteOK(w, res, "")

@@ -43,21 +43,23 @@ const (
 )
 
 // Lỗi đã chụp (idempotency.interceptor.ts:52, idempotency.service.ts:84,96,113).
-// Code (IDEMPOTENCY_*) bị HttpExceptionFilter bỏ: chỉ message ra client.
+// Code (IDEMPOTENCY_*) vào code của thân lỗi Nest 475ac71 (MaLoi).
 type loi struct {
 	msg string
 	s   error
+	ma  string
 }
 
 func (e loi) Error() string       { return e.msg }
 func (e loi) UserMessage() string { return e.msg }
 func (e loi) Unwrap() error       { return e.s }
+func (e loi) MaLoi() string       { return e.ma }
 
 var (
-	ErrThieuKhoa     = loi{`Header "Idempotency-Key" bắt buộc cho endpoint này`, httpx.ErrBadRequest}
-	errKhongNhat     = loi{"Idempotency key state inconsistent — please retry", httpx.ErrConflict}
-	errDungLai       = loi{"Idempotency-Key đã được dùng với request body khác", httpx.ErrUnprocessable}
-	errDangXuLy      = loi{"Request đang được xử lý — vui lòng đợi và retry sau", httpx.ErrConflict}
+	ErrThieuKhoa     = loi{`Header "Idempotency-Key" bắt buộc cho endpoint này`, httpx.ErrBadRequest, "IDEMPOTENCY_KEY_MISSING"}
+	errKhongNhat     = loi{"Idempotency key state inconsistent — please retry", httpx.ErrConflict, "IDEMPOTENCY_INCONSISTENT"}
+	errDungLai       = loi{"Idempotency-Key đã được dùng với request body khác", httpx.ErrUnprocessable, "IDEMPOTENCY_KEY_REUSE"}
+	errDangXuLy      = loi{"Request đang được xử lý — vui lòng đợi và retry sau", httpx.ErrConflict, "IDEMPOTENCY_IN_FLIGHT"}
 	errKhongThayDong = errors.New("idempotency complete: không thấy dòng (Prisma P2025)")
 )
 

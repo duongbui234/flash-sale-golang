@@ -159,6 +159,8 @@ func TestReady_KhopGoldenNestJS(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 				t.Fatalf("body Go không phải JSON (%v): %q", err, w.Body.Bytes())
 			}
+			chuanHoaThanLoi(got)
+			chuanHoaThanLoi(rec.Body)
 			if !reflect.DeepEqual(got, rec.Body) {
 				t.Errorf("body khác golden:\n  Go     = %#v\n  golden = %#v", got, rec.Body)
 			}
@@ -176,4 +178,30 @@ func TestReady_KhopGoldenNestJS(t *testing.T) {
 			}
 		})
 	}
+}
+
+// chuanHoaThanLoi bỏ khỏi thân lỗi (đã parse) các phần không so được giữa hai
+// runtime: correlationId (id của request, shadow cũng bỏ qua) và thông điệp
+// lỗi của client ES trong entry elasticsearch down (Node: "connect
+// ECONNREFUSED …", Go: lỗi của net/http). Trả entry ES down đã bỏ (nil nếu
+// không có) để test kiểm riêng.
+func chuanHoaThanLoi(body any) map[string]any {
+	m, ok := body.(map[string]any)
+	if !ok {
+		return nil
+	}
+	delete(m, "correlationId")
+	dt, _ := m["details"].(map[string]any)
+	if dt == nil {
+		return nil
+	}
+	ds, _ := dt["details"].(map[string]any)
+	es, _ := ds["elasticsearch"].(map[string]any)
+	if es == nil || es["status"] != "down" {
+		return nil
+	}
+	if _, co := es["message"]; co {
+		es["message"] = "<lỗi client ES>"
+	}
+	return es
 }

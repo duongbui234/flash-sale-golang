@@ -1,14 +1,24 @@
 {
   "body": {
+    "code": "VALIDATION_FAILED",
+    "correlationId": "<correlation-id>",
     "data": null,
+    "errors": [
+      "q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression",
+      "q must be shorter than or equal to 50 characters",
+      "q must be longer than or equal to 2 characters",
+      "q must be a string"
+    ],
+    "message": "q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression",
     "msg": "q must match /^[\\p{L}\\p{N}\\s\\-_.,]+$/u regular expression",
+    "statusCode": 400,
     "success": false
   },
   "bodyRaw": null,
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -24,6 +34,7 @@
     "x-ratelimit-limit": "300",
     "x-xss-protection": "0"
   },
+  "nangCapThanLoi": "Nest 475ac71 (19055f1): thân lỗi dựng lại theo buildErrorBody từ msg/status chụp ở dev cũ (e250ac0); code theo tên HttpStatus hoặc code của exception; errors (ValidationPipe) lấy từ validator Go đã khớp corpus DTO sinh từ Nest 475ac71; correlationId volatile (nâng một lần trong R1, không chụp lại).",
   "request": {
     "id": "search-suggest-400-vang-q",
     "method": "GET",

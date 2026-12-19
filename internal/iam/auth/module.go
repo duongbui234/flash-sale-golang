@@ -47,6 +47,10 @@ type Deps struct {
 	SinhHex32 func() string
 	// Logger: nil ⇒ slog.Default().
 	Logger *slog.Logger
+	// Ngat: ngắt socket realtime của phiên bị thu hồi (logout, refresh phát
+	// hiện tái dùng, login đuổi phiên cũ — Nest 475ac71, 4c6c34b); nil ⇒
+	// không ngắt (test). run() dựng realtime.BoNgat trên client Pub/Sub riêng.
+	Ngat authn.NgatPhien
 	// DummyBcrypt: hash bcrypt hợp lệ cost 12 mà login so mật khẩu khi email
 	// không có user (spec SP2 §12.1 M7, NB-040) và so thêm khi hash của user
 	// không phải bcrypt chuẩn (ID-037). run() sinh một lần lúc boot
@@ -103,7 +107,7 @@ func New(d Deps) *Module {
 		log = slog.Default()
 	}
 	svc := &service{
-		phien:         authn.NewBoPhien(d.Redis, d.Cfg, now, d.SinhSID),
+		phien:         authn.NewBoPhien(d.Redis, d.Cfg, now, d.SinhSID).VoiNgat(d.Ngat),
 		rdb:           d.Redis,
 		kho:           &store{pool: d.Pool, han: pg.HanLayKetNoi, log: log},
 		audit:         d.Audit,

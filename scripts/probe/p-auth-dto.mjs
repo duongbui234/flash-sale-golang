@@ -8,7 +8,7 @@
 // corpus probe này in, không chép tay giá trị kỳ vọng.
 //
 // Oracle chạy OFFLINE, không gọi mạng, không Redis, không DB:
-//   - ValidationPipe của @nestjs/common 11.1.19 với đúng tuỳ chọn của
+//   - ValidationPipe của @nestjs/common 11.2.10 với đúng tuỳ chọn của
 //     backend/src/main.ts:62-68 ({whitelist, forbidNonWhitelisted,
 //     transform}), class-validator 0.14.4, class-transformer 0.5.1,
 //     validator 13.15.35 — nạp từ node_modules của repo NestJS;
@@ -93,7 +93,7 @@ const phienBan = {
   validator: reqCV('validator/package.json').version,
 };
 const muonPhienBan = {
-  '@nestjs/common': '11.1.19',
+  '@nestjs/common': '11.2.10',
   'class-validator': '0.14.4',
   'class-transformer': '0.5.1',
   validator: '13.15.35',
@@ -138,7 +138,7 @@ async function chay(dto, than) {
     return { ketQua: 'qua' };
   } catch (e) {
     if (typeof e?.getStatus === 'function' && e.getStatus() === 400) {
-      return { ketQua: '400', msgJSON: JSON.stringify(e.getResponse().message[0]) };
+      return { ketQua: '400', msgJSON: JSON.stringify(e.getResponse().message[0]), tatCaJSON: JSON.stringify(e.getResponse().message) };
     }
     if (e instanceof RangeError || e instanceof URIError) return { ketQua: '500', nem: e.name };
     throw e;
@@ -544,6 +544,7 @@ const ghi = (o) => {
 const dong = (id, nhom, dto, than, kq, them) => {
   const o = { id, nhom, dto, thanB64: Buffer.from(than, 'utf8').toString('base64'), ketQua: kq.ketQua };
   if (kq.msgJSON !== undefined) o.msgJSON = kq.msgJSON;
+  if (kq.tatCaJSON !== undefined) o.tatCaJSON = kq.tatCaJSON;
   if (kq.nem !== undefined) o.nem = kq.nem;
   return { ...o, ...them };
 };

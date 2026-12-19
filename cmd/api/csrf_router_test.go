@@ -308,7 +308,9 @@ func TestRouter_RouteGhiThieuCSRF_BatDuocRouteThieuCSRF(t *testing.T) {
 	d := depsLuatCSRF(t)
 	g := guards(d, d.Quyen)
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
-	cam := func(w http.ResponseWriter, _ *http.Request) { httpx.WriteErr(w, http.StatusForbidden, "Forbidden") }
+	cam := func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteErr(w, nil, http.StatusForbidden, "Forbidden")
+	}
 
 	mux := chi.NewRouter()
 	mux.Use(middleware.RoutePath)

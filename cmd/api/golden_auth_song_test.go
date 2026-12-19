@@ -128,6 +128,7 @@ func TestRouter_KhopGoldenAuthSong_KhongCanHaTang(t *testing.T) {
 				t.Errorf("status = %d, golden NestJS = %d; body Go: %s", resp.StatusCode, rec.Status, body)
 			}
 			muon := byteNestJS(t, rec)
+			body = golden.ChuanHoaCorrelationID(muon, body)
 			if bytes.ContainsAny(muon, "<>&\xe2\x80\xa8\xe2\x80\xa9") {
 				// ID-009: json.Marshal của Go escape các ký tự này; chỉ so có cấu trúc.
 				var got any

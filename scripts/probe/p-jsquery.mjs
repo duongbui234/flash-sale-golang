@@ -143,7 +143,9 @@ async function chayDTO(loai, raw) {
   } catch (e) {
     if (typeof e.getResponse !== 'function') throw e;
     const r = e.getResponse();
-    return { status: e.getStatus(), msg0: Array.isArray(r.message) ? r.message[0] : r.message };
+    return Array.isArray(r.message)
+      ? { status: e.getStatus(), msg0: r.message[0], tatCa: r.message }
+      : { status: e.getStatus(), msg0: r.message };
   }
 }
 

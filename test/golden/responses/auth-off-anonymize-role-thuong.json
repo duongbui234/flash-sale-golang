@@ -2,8 +2,12 @@
   "audit": [],
   "bcryptRounds": 10,
   "body": {
+    "code": "INTERNAL_SERVER_ERROR",
+    "correlationId": "golden-off-126-anonymize-role-thuong",
     "data": null,
+    "message": "Internal server error",
     "msg": "Internal server error",
+    "statusCode": 500,
     "success": false
   },
   "bodyRaw": null,
@@ -32,7 +36,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -346,7 +350,7 @@
   },
   "setCookie": [],
   "status": 500,
-  "thanSha256": "7758d31cba929f04637dd771046fca44e0e2c32ad1d3e6c883da6bc1b2922486",
+  "thanSha256": "e28bb5dbed9abdd76fc32d08e4638172c05921eb06078922f0f29a3ee878672f",
   "vetRedis": [
     [
       "GET",

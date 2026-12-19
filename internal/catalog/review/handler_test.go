@@ -5,12 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // serviceGia thay service thật cho handler: ghi productId, BoLoc và hạn của
@@ -109,8 +111,14 @@ func TestHandlerList_400(t *testing.T) {
 		t.Run(ca.productID+"?"+ca.query, func(t *testing.T) {
 			var n nhanDuoc
 			rec, req := goiList(serviceGia{nhan: &n}, time.Second, ca.productID, ca.query)
-			want := `{"success":false,"data":null,"msg":"` + ca.msg + `"}`
-			if rec.Code != http.StatusBadRequest || rec.Body.String() != want {
+			want := ca.msg
+			// ParseUUIDPipe ném message chuỗi (không errors); ValidationPipe
+			// ném mảng.
+			khop := httpxtest.KhopKiemTra(rec.Body.String(), ca.msg)
+			if strings.HasPrefix(ca.msg, "Validation failed (uuid") {
+				khop = rec.Body.String() == httpxtest.Loi(400, ca.msg)
+			}
+			if rec.Code != http.StatusBadRequest || !khop {
 				t.Errorf("= %d %s\nmuốn 400 %s", rec.Code, rec.Body.String(), want)
 			}
 			if n.goi != 0 {
@@ -147,7 +155,7 @@ func TestHandlerList_HetHan500(t *testing.T) {
 		}
 	}
 	rec, req := goiList(serviceGia{chay: cho}, 20*time.Millisecond, pid209, "")
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}

@@ -63,7 +63,7 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 				// tới mắt người dùng thật (interceptors.ts:60-97 nuốt mọi 401 vào
 				// luồng refresh-and-retry, không đọc msg) nhưng vẫn phải đúng —
 				// không có gì đảm bảo mọi caller tương lai đều đi qua interceptor đó.
-				httpx.WriteErr(w, http.StatusUnauthorized, "Token không tồn tại")
+				httpx.WriteErr(w, r, http.StatusUnauthorized, "Token không tồn tại")
 				return
 			}
 			user, err := v.parseAccessToken(raw)
@@ -71,12 +71,12 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 				// R-34: khớp nguyên văn jwt-auth.guard.ts:47,51,78 — nhánh catch-all
 				// dùng chung một message cho mọi lý do parse thất bại (sai chữ ký,
 				// sai alg, hết hạn, sai tokenType, thiếu sid).
-				httpx.WriteErr(w, http.StatusUnauthorized, "Token không hợp lệ")
+				httpx.WriteErr(w, r, http.StatusUnauthorized, "Token không hợp lệ")
 				return
 			}
 			state, err := v.checkSession(r.Context(), user.SID)
 			if err != nil {
-				httpx.WriteErr(w, http.StatusInternalServerError, "Internal server error")
+				httpx.WriteErr(w, r, http.StatusInternalServerError, "Internal server error")
 				return
 			}
 			switch state {
@@ -89,7 +89,7 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 				// test/golden/responses/authn-401-session-revoked.json. Cùng nhánh
 				// với session:{sid} = "" (session.go; golden
 				// authn-401-session-rong, SP2 lát 2a.0).
-				httpx.WriteErr(w, http.StatusUnauthorized, "Phiên đăng nhập đã bị thu hồi")
+				httpx.WriteErr(w, r, http.StatusUnauthorized, "Phiên đăng nhập đã bị thu hồi")
 				return
 			case sessionBlocklisted:
 				// R-34 ĐÃ ĐÓNG ở SP2 lát 2a.0 (spec SP2 A19), bằng chứng sống thay
@@ -105,7 +105,7 @@ func (v *Verifier) Middleware() func(http.Handler) http.Handler {
 				// products đã cắt. Golden test/golden/responses/
 				// authn-401-blocklisted.json (probe authn-blocklist: JwtAuthGuard
 				// thật của dist trên đúng trạng thái này).
-				httpx.WriteErr(w, http.StatusUnauthorized, "Token / Phiên đăng nhập đã bị thu hồi")
+				httpx.WriteErr(w, r, http.StatusUnauthorized, "Token / Phiên đăng nhập đã bị thu hồi")
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, user)))

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +37,7 @@ type dongAuthDTO struct {
 	ThanB64      *string         `json:"thanB64"`
 	KetQua       json.RawMessage `json:"ketQua"`
 	MsgJSON      *string         `json:"msgJSON"`
+	TatCaJSON    *string         `json:"tatCaJSON"`
 	Nem          string          `json:"nem"`
 	KhongTatDinh *bool           `json:"khongTatDinh"`
 	Hinh         string          `json:"hinh"`
@@ -353,6 +356,18 @@ func TestSchemaThan_KhopCorpusNode(t *testing.T) {
 			if got := chuoiJSONNode(um.UserMessage()); got != *d.MsgJSON {
 				t.Errorf("dòng %d (%s): msg Go %s, Nest %s", d.dong, d.ID, got, *d.MsgJSON)
 			}
+			var ds httpx.DanhSachLoier
+			if d.TatCaJSON == nil || !errors.As(err, &ds) {
+				t.Errorf("dòng %d (%s): thiếu errors (Nest %v)", d.dong, d.ID, d.TatCaJSON)
+			} else {
+				phan := make([]string, len(ds.DanhSachLoi()))
+				for i, m := range ds.DanhSachLoi() {
+					phan[i] = chuoiJSONNode(m)
+				}
+				if got := "[" + strings.Join(phan, ",") + "]"; got != *d.TatCaJSON {
+					t.Errorf("dòng %d (%s): errors Go %s, Nest %s", d.dong, d.ID, got, *d.TatCaJSON)
+				}
+			}
 			if st, msg := httpx.StatusFor(err); st != http.StatusBadRequest || msg != um.UserMessage() {
 				t.Errorf("dòng %d (%s): StatusFor = %d %q", d.dong, d.ID, st, msg)
 			}
@@ -374,8 +389,8 @@ func TestSchemaThan_KhopCorpusNode(t *testing.T) {
 
 // TestSchemaThan_LoiWTF8_QuaWriteError: msg 400 có surrogate lẻ (key lạ chứa
 // surrogate lẻ) đi qua httpx.WriteError ra đúng envelope Nest:
-// {"success":false,"data":null,"msg":<JSON.stringify(msg)>}; 500 ra
-// `Internal server error`.
+// buildErrorBody của Nest 475ac71 với msg/message/errors ghi như
+// JSON.stringify; 500 ra `Internal server error`.
 func TestSchemaThan_LoiWTF8_QuaWriteError(t *testing.T) {
 	soWTF8, so500 := 0, 0
 	for _, d := range docAuthDTO(t) {
@@ -388,16 +403,17 @@ func TestSchemaThan_LoiWTF8_QuaWriteError(t *testing.T) {
 		var um httpx.UserMessager
 		switch {
 		case kq == "400" && errors.As(err, &um) && !utf8.ValidString(um.UserMessage()):
-			muon = `{"success":false,"data":null,"msg":` + *d.MsgJSON + `}`
+			muon = `{"success":false,"data":null,"msg":` + *d.MsgJSON + `,"message":` + *d.MsgJSON +
+				`,"code":"VALIDATION_FAILED","statusCode":400,"errors":` + *d.TatCaJSON + `,"correlationId":"unknown"}`
 			soWTF8++
 		case kq == "500":
-			muon = `{"success":false,"data":null,"msg":"Internal server error"}`
+			muon = `{"success":false,"data":null,"msg":"Internal server error","message":"Internal server error","code":"INTERNAL_SERVER_ERROR","statusCode":500,"correlationId":"unknown"}`
 			so500++
 		default:
 			continue
 		}
 		rec := httptest.NewRecorder()
-		httpx.WriteError(rec, err)
+		httpx.WriteError(rec, nil, err)
 		if got := rec.Body.String(); got != muon {
 			t.Errorf("dòng %d (%s): envelope %s, muốn %s", d.dong, d.ID, got, muon)
 		}
@@ -737,5 +753,111 @@ func TestMinMaxThan(t *testing.T) {
 	}
 	for _, sai := range []string{`101`, `"5"`, `null`, `1e400`} {
 		kiemThan(t, mx, `{"n":`+sai+`}`, "lon")
+	}
+}
+
+// @nestjs/common 11.2: thân vô hướng hay mảng qua hết check (không field bắt
+// buộc) vẫn 400 "Validation failed (object is expected)"; lớp có field bắt
+// buộc thì lỗi field thắng.
+func TestSchemaThan_KhongPhaiObject400(t *testing.T) {
+	tuyChon := SchemaThan{Fields: []FieldThan{{Name: "a", Optional: true, Checks: []CheckThan{IsStringThan("a must be a string")}}}}
+	batBuoc := SchemaThan{Fields: []FieldThan{{Name: "a", Checks: []CheckThan{IsStringThan("a must be a string")}}}}
+	for _, tc := range []struct {
+		ten  string
+		sc   SchemaThan
+		than string
+		muon []string
+	}{
+		{"mảng rỗng", tuyChon, `[]`, []string{MsgCanObject}},
+		{"chuỗi", tuyChon, `"x"`, []string{MsgCanObject}},
+		{"số", tuyChon, `5`, []string{MsgCanObject}},
+		{"bool", tuyChon, `true`, []string{MsgCanObject}},
+		{"mảng có phần tử ⇒ whitelist", tuyChon, `[1]`, []string{"property 0 should not exist"}},
+		{"field bắt buộc thắng", batBuoc, `5`, []string{"a must be a string"}},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			v, err := jsbody.Parse([]byte(tc.than))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = tc.sc.Validate(v)
+			var ds httpx.DanhSachLoier
+			if !errors.As(err, &ds) || !slices.Equal(ds.DanhSachLoi(), tc.muon) {
+				t.Errorf("Validate(%s) = %v, muốn %q", tc.than, err, tc.muon)
+			}
+		})
+	}
+	for _, than := range []string{`{}`, `null`} {
+		v, _ := jsbody.Parse([]byte(than))
+		if _, err := tuyChon.Validate(v); err != nil {
+			t.Errorf("Validate(%s) = %v, muốn qua", than, err)
+		}
+	}
+}
+
+// Ngân sách maxErrorMessagesLength (mặc định 1 000 000 đơn vị UTF-16): lỗi
+// sau khi ngân sách cạn bị bỏ, thêm "Further validation errors were omitted".
+func TestPhangTatCa_NganSach(t *testing.T) {
+	dai := strings.Repeat("k", 99_990)
+	var loi []*nutLoi
+	for i := range 12 {
+		k := dai + strconv.Itoa(i)
+		loi = append(loi, &nutLoi{prop: k, msgs: []string{"property " + k + " should not exist"}})
+	}
+	ra := phangTatCa(loi)
+	// mỗi nút trừ (len(k)+1) + (len(k)+24) = 200 007 ⇒ nút thứ 5 đưa ngân
+	// sách xuống dưới 0, nút thứ 6 bị cắt (đo bằng ValidationPipe 11.2.10).
+	if len(ra) != 6 || ra[5] != MsgLoiBiBot {
+		t.Fatalf("len %d, cuối %.40q", len(ra), ra[len(ra)-1])
+	}
+}
+
+// Thân là mảng: class-validator đọc field trên chính mảng (entity =
+// plainToInstance của mảng là mảng), nên tên trùng thuộc tính của
+// Array.prototype/Object.prototype ra hàm (`values`, `sort`…) hay số
+// (`length`). Đo trên ValidationPipe thật (@nestjs/common 11.2.10) với
+// CreateAttributeDto của Nest 475ac71: `[]` không có "each value in values
+// should not be empty" (hàm không rỗng), `{}` và `"x"` có.
+func TestSchemaThan_ThanMangDocPrototype(t *testing.T) {
+	attr := SchemaThan{Fields: []FieldThan{
+		{Name: "name", Checks: []CheckThan{IsNotEmptyThan("name should not be empty"), IsStringThan("name must be a string")}},
+		{Name: "position", Optional: true, Checks: []CheckThan{IsIntThan("position must be an integer number")}},
+		{Name: "values", Checks: []CheckThan{
+			EachIsNotEmptyThan("each value in values should not be empty"),
+			EachIsStringThan("each value in values must be a string"),
+			IsArrayThan("values must be an array"),
+		}},
+	}}
+	day := []string{"name should not be empty", "name must be a string", "each value in values should not be empty",
+		"each value in values must be a string", "values must be an array"}
+	doDai := SchemaThan{Fields: []FieldThan{{Name: "length", Checks: []CheckThan{IsStringThan("length must be a string")}},
+		{Name: "sort", Checks: []CheckThan{IsNotEmptyThan("sort should not be empty"), IsObjectThan("sort must be an object")}}}}
+	for _, tc := range []struct {
+		ten  string
+		sc   SchemaThan
+		than string
+		muon []string
+	}{
+		{"mảng rỗng: values là hàm", attr, `[]`, []string{"name should not be empty", "name must be a string",
+			"each value in values must be a string", "values must be an array"}},
+		{"mảng có phần tử", attr, `[{}]`, []string{"property 0 should not exist", "name should not be empty",
+			"name must be a string", "each value in values must be a string", "values must be an array"}},
+		{"object rỗng", attr, `{}`, day},
+		{"chuỗi", attr, `"x"`, day},
+		// isObject của class-validator nhận cả hàm (typeof 'function').
+		{"length là số, sort là hàm", doDai, `[1,2]`, []string{"property 0 should not exist", "property 1 should not exist",
+			"length must be a string"}},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			v, err := jsbody.Parse([]byte(tc.than))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = tc.sc.Validate(v)
+			var ds httpx.DanhSachLoier
+			if !errors.As(err, &ds) || !slices.Equal(ds.DanhSachLoi(), tc.muon) {
+				t.Errorf("Validate(%s) = %v (%q), muốn %q", tc.than, err, ds, tc.muon)
+			}
+		})
 	}
 }

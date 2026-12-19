@@ -21,7 +21,7 @@ func RecentAuth() Buoc {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				u, ok := authn.UserFrom(r.Context())
 				if !ok || u == nil || u.SID == "" {
-					httpx.WriteErr(w, http.StatusUnauthorized, authn.MsgPhienKhongHopLe)
+					httpx.WriteErr(w, r, http.StatusUnauthorized, authn.MsgPhienKhongHopLe)
 					return
 				}
 				kq, err := s.Verifier.KiemGanDay(r.Context(), u.SID)
@@ -31,10 +31,10 @@ func RecentAuth() Buoc {
 				}
 				switch kq {
 				case authn.GanDayThuHoi:
-					httpx.WriteErr(w, http.StatusUnauthorized, authn.MsgPhienThuHoi)
+					httpx.WriteErr(w, r, http.StatusUnauthorized, authn.MsgPhienThuHoi)
 					return
 				case authn.GanDayCanDangNhap:
-					httpx.WriteErr(w, http.StatusUnauthorized, authn.MsgCanDangNhapLai)
+					httpx.WriteErr(w, r, http.StatusUnauthorized, authn.MsgCanDangNhapLai)
 					return
 				}
 				next.ServeHTTP(w, r)

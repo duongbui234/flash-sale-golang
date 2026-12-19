@@ -34,7 +34,8 @@ import (
 //     chính lớp forRoutes('*') chứa CorrelationIdMiddleware, nên header đó
 //     không bao giờ được đặt (golden categories-breadcrumb-pct-ff). Ở Go,
 //     CorrelationID (Base) đã chạy trước nên phải gỡ header; id vẫn nằm trong
-//     context cho log.
+//     context cho log. Cùng lý do, thân lỗi mang correlationId "unknown"
+//     (RequestContext chưa có; đo trên Nest 475ac71 bằng p-offline).
 //
 // Giới hạn đã biết (spec §11.4): "%zz" bị net/http chặn trước router (ID-002).
 func DecodeSegments(prefix string) func(http.Handler) http.Handler {
@@ -42,7 +43,7 @@ func DecodeSegments(prefix string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if seg, hong := segmentHong(duongTho(r), prefix); hong {
 				w.Header().Del("X-Correlation-ID")
-				httpx.WriteErr(w, http.StatusBadRequest, "Failed to decode param '"+seg+"'")
+				httpx.WriteLoi(w, r, httpx.ThanLoi{Status: http.StatusBadRequest, Msg: "Failed to decode param '" + seg + "'", NgoaiNguCanh: true})
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -85,7 +86,7 @@ func DecodePathParams(next http.Handler) http.Handler {
 				}
 				v, err := url.PathUnescape(raw)
 				if err != nil || !utf8.ValidString(v) {
-					httpx.WriteErr(w, http.StatusBadRequest, "Failed to decode param '"+raw+"'")
+					httpx.WriteLoi(w, r, httpx.ThanLoi{Status: http.StatusBadRequest, Msg: "Failed to decode param '" + raw + "'", NgoaiNguCanh: true})
 					return
 				}
 				p.Values[i] = v

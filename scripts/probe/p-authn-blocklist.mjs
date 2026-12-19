@@ -318,6 +318,12 @@ function soVoiGolden(got, id) {
   } catch {
     than = undefined;
   }
+  // Golden sống nâng lên thân lỗi Nest 475ac71 ghi "<correlation-id>" thay id
+  // thật của lượt chụp (test/golden/thanloi.go): thay id của app offline bằng
+  // chỗ giữ đó — trừ "unknown" (lỗi ngoài ngữ cảnh phải khớp đúng).
+  if (g.body?.correlationId === '<correlation-id>' && than && typeof than.correlationId === 'string' && than.correlationId !== 'unknown') {
+    than.correlationId = '<correlation-id>';
+  }
   if (!isDeepStrictEqual(than, g.body)) lech.push(`body ${got.body} ≠ ${JSON.stringify(g.body)}`);
   return lech;
 }

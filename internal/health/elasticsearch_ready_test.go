@@ -58,6 +58,19 @@ func soResponseES(t *testing.T, w *httptest.ResponseRecorder, cluster string) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+	esGo := chuanHoaThanLoi(body)
+	if esNest := chuanHoaThanLoi(rec.Body); esGo != nil && esNest != nil {
+		// Cluster red: Nest ném HealthCheckError với {status:down,
+		// cluster:red}; mất kết nối: {status:down, message}. Golden chụp ca
+		// mất kết nối, nên ca red so entry riêng.
+		if c, co := esGo["cluster"]; co {
+			if c != "red" {
+				t.Errorf("entry ES down = %v", esGo)
+			}
+			delete(esGo, "cluster")
+			esGo["message"] = esNest["message"]
+		}
+	}
 	if !reflect.DeepEqual(body, rec.Body) {
 		t.Errorf("envelope = %#v, muốn %#v", body, rec.Body)
 	}

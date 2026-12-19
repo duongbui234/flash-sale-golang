@@ -35,7 +35,7 @@ func TestRateLimit_SubjectLatin1(t *testing.T) {
 	}), loggerBo(), dongHo)
 	const path = "/api/v1/auth/login"
 	h := l.Voi(5, time.Minute)(tb.Middleware("login")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteErr(w, http.StatusBadRequest, "Email không được để trống")
+		httpx.WriteErr(w, nil, http.StatusBadRequest, "Email không được để trống")
 	})))
 
 	req := httptest.NewRequest(http.MethodPost, path, nil)

@@ -27,7 +27,7 @@
     ],
     [
       "Content-Security-Policy",
-      "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests"
+      "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests"
     ],
     [
       "Cross-Origin-Opener-Policy",
@@ -78,7 +78,7 @@
       "application/json; charset=utf-8"
     ]
   ],
-  "body": "{\"success\":false,\"data\":null,\"msg\":\"Feature flag \\\"khong_co\\\" not found\"}",
+  "body": "{\"success\":false,\"data\":null,\"msg\":\"Feature flag \\\"khong_co\\\" not found\",\"message\":\"Feature flag \\\"khong_co\\\" not found\",\"code\":\"NOT_FOUND\",\"statusCode\":404,\"correlationId\":\"ks3b-offline\"}",
   "dbSau": {
     "platform.feature_flags": [
       {

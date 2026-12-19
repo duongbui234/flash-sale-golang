@@ -44,6 +44,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
@@ -848,7 +849,7 @@ func TestAnDanh_TuAnonymize_HuyPhienChinhMinh(t *testing.T) {
 	b.xoaVet(moc...)
 	rec := goi("tu-anonymize-1")
 	if muon := `{"success":true,"data":{"message":"User ` + id + ` anonymized"},"msg":"Thao tác thành công"}`; rec.Code != 201 ||
-		rec.Body.String() != muon {
+		!httpxtest.Khop(rec.Body.String(), muon) {
 		t.Fatalf("= %d %s, muốn 201 %s", rec.Code, rec.Body, muon)
 	}
 	khoaRL := "rate_limit:" + id + ":" + path
@@ -880,7 +881,7 @@ func TestAnDanh_TuAnonymize_HuyPhienChinhMinh(t *testing.T) {
 	}
 	b.xoaVet(moc[5])
 	rec = goi("tu-anonymize-2")
-	if muon := thanLoi("Phiên đăng nhập đã bị thu hồi"); rec.Code != 401 || rec.Body.String() != muon {
+	if muon := thanLoi("Phiên đăng nhập đã bị thu hồi"); rec.Code != 401 || !httpxtest.Khop(rec.Body.String(), muon) {
 		t.Errorf("request sau tự anonymize = %d %s, muốn 401 %s", rec.Code, rec.Body, muon)
 	}
 	kiemVetRedisAD(t, b.vetRedis(), "GET session:"+sid)

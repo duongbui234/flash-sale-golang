@@ -59,6 +59,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
@@ -512,7 +513,7 @@ func TestAuthRefresh_RouterThat_VetVaDongHo(t *testing.T) {
 			moi := refreshAuth(t, uidAuthUser, sidAuth, moc[4], hanTuan)
 			than := `{"success":true,"data":{"accessToken":"` + access + `","permissions":["` + strings.Join(quyenUSERNest, `","`) +
 				`"]},"msg":"Làm mới token thành công"}`
-			if rec.Code != http.StatusCreated || rec.Body.String() != than {
+			if rec.Code != http.StatusCreated || !httpxtest.Khop(rec.Body.String(), than) {
 				t.Fatalf("= %d %s\nmuốn 201 %s", rec.Code, rec.Body, than)
 			}
 			secure := ""
@@ -717,7 +718,7 @@ func TestAuthRefresh_RouterThat_NhanhLoi(t *testing.T) {
 				hdr["Cookie"] = "refreshToken=" + cookie
 			}
 			rec := m.goi(t, ctx, "/api/v1/auth/refresh", hdr)
-			if rec.Code != c.status || rec.Body.String() != thanLoiAuth(c.msg) {
+			if rec.Code != c.status || !httpxtest.Khop(rec.Body.String(), thanLoiAuth(c.msg)) {
 				t.Errorf("= %d %s, muốn %d %s", rec.Code, rec.Body, c.status, thanLoiAuth(c.msg))
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
@@ -921,7 +922,7 @@ func TestAuthRefresh_RouterThat_CungGiayTrungByte(t *testing.T) {
 	r1 := cookieMoi(r1rec)
 	for i, ts := range []time.Time{msAuthCong(0).Add(300 * time.Millisecond), msAuthCong(0).Add(600 * time.Millisecond)} {
 		rec := goi(r1, ts)
-		if rec.Code != 201 || cookieMoi(rec) != r1 || rec.Body.String() != r1rec.Body.String() {
+		if rec.Code != 201 || cookieMoi(rec) != r1 || !httpxtest.Khop(rec.Body.String(), r1rec.Body.String()) {
 			t.Errorf("lượt %d cùng giây: = %d, cookie trùng %v, thân trùng %v; muốn 201 trùng byte", i+2, rec.Code, cookieMoi(rec) == r1, rec.Body.String() == r1rec.Body.String())
 		}
 		if rt, _ := m.gia(t, "refresh_token:"+sidAuth); rt != bamHex(r1) {
@@ -933,7 +934,7 @@ func TestAuthRefresh_RouterThat_CungGiayTrungByte(t *testing.T) {
 		t.Fatalf("sang giây khác: = %d, cookie đổi %v; muốn 201 token mới", r4rec.Code, cookieMoi(r4rec) != r1)
 	}
 	rec := goi(r1, msAuthCong(1))
-	if rec.Code != 401 || rec.Body.String() != thanLoiAuth("Refresh token không hợp lệ") {
+	if rec.Code != 401 || !httpxtest.Khop(rec.Body.String(), thanLoiAuth("Refresh token không hợp lệ")) {
 		t.Errorf("dùng lại cookie cũ sau khi xoay khác giây = %d %s, muốn 401 Refresh token không hợp lệ", rec.Code, rec.Body)
 	}
 }
@@ -1078,7 +1079,7 @@ func TestAuthLogout_RouterThat_ClientNgatTruocGuard_VanThuHoi(t *testing.T) {
 	rec := m.goi(t, ctxDaHuy(), "/api/v1/auth/logout", map[string]string{"Authorization": "Bearer " + access,
 		"Cookie": "XSRF-TOKEN=" + hexAuth, "X-XSRF-TOKEN": hexAuth, "X-Correlation-ID": "auth-it-ngat-truoc-guard-logout",
 		"X-Forwarded-For": "10.121.207.2"})
-	if rec.Code != http.StatusCreated || rec.Body.String() != `{"success":true,"msg":"Đăng xuất thành công"}` {
+	if rec.Code != http.StatusCreated || !httpxtest.Khop(rec.Body.String(), `{"success":true,"msg":"Đăng xuất thành công"}`) {
 		t.Fatalf("= %d %s, muốn 201 dù client ngắt trước guard", rec.Code, rec.Body)
 	}
 	luot := []string{"GET session:" + sidAuth, "GET blocklist:sid:" + sidAuth}
@@ -1118,7 +1119,7 @@ func TestAuthLogout_RouterThat_VetVaDongHo(t *testing.T) {
 	m.dongHo.dat(moc...)
 	rec := m.goi(t, ctx, "/api/v1/auth/logout", map[string]string{"Authorization": "Bearer " + access,
 		"Cookie": "XSRF-TOKEN=" + hexAuth, "X-XSRF-TOKEN": hexAuth, "X-Correlation-ID": "auth-it-logout", "X-Forwarded-For": "10.121.206.1"})
-	if rec.Code != http.StatusCreated || rec.Body.String() != `{"success":true,"msg":"Đăng xuất thành công"}` {
+	if rec.Code != http.StatusCreated || !httpxtest.Khop(rec.Body.String(), `{"success":true,"msg":"Đăng xuất thành công"}`) {
 		t.Fatalf("= %d %s, muốn 201 không data", rec.Code, rec.Body)
 	}
 	muonCookie := []string{
@@ -1228,7 +1229,7 @@ func TestAuthLogout_RouterThat_NhanhBien(t *testing.T) {
 				hdr["Cookie"], hdr["X-XSRF-TOKEN"] = "XSRF-TOKEN="+hexAuth, hexAuth
 			}
 			rec := m.goi(t, ctx, "/api/v1/auth/logout", hdr)
-			if rec.Code != c.status || rec.Body.String() != c.than {
+			if rec.Code != c.status || !httpxtest.Khop(rec.Body.String(), c.than) {
 				t.Errorf("= %d %s, muốn %d %s", rec.Code, rec.Body, c.status, c.than)
 			}
 			if c.status != 201 && len(rec.Header().Values("Set-Cookie")) != 0 {
@@ -1254,7 +1255,7 @@ func TestAuthLogout_RouterThat_NhanhBien(t *testing.T) {
 		}
 		m.vet.Xoa()
 		rec := m.goi(t, ctx, "/api/v1/auth/logout", hdr)
-		if rec.Code != 401 || rec.Body.String() != thanLoiAuth("Phiên đăng nhập đã bị thu hồi") {
+		if rec.Code != 401 || !httpxtest.Khop(rec.Body.String(), thanLoiAuth("Phiên đăng nhập đã bị thu hồi")) {
 			t.Errorf("lần hai = %d %s, muốn 401 Phiên đăng nhập đã bị thu hồi", rec.Code, rec.Body)
 		}
 		soVetAuth(t, m.vetAuth(), []string{"GET session:" + sid})
@@ -1301,7 +1302,7 @@ func TestAuthLogout_RouterThat_PhienBiXoaGiuaHaiLuot(t *testing.T) {
 	m.dongHo.dat(msAuthCong(0))
 	rec := m.goi(t, ctx, "/api/v1/auth/logout", map[string]string{"Authorization": "Bearer " + tok,
 		"Cookie": "XSRF-TOKEN=" + hexAuth, "X-XSRF-TOKEN": hexAuth, "X-Correlation-ID": "auth-it-xoa-giua"})
-	if rec.Code != 401 || rec.Body.String() != thanLoiAuth("Phiên đăng nhập đã bị thu hồi") {
+	if rec.Code != 401 || !httpxtest.Khop(rec.Body.String(), thanLoiAuth("Phiên đăng nhập đã bị thu hồi")) {
 		t.Fatalf("= %d %s, muốn 401 Phiên đăng nhập đã bị thu hồi", rec.Code, rec.Body)
 	}
 	khoaRL := "rate_limit:" + uidAuthUser + ":/api/v1/auth/logout"
@@ -1487,7 +1488,7 @@ func TestAuthLogin_RouterThat_VetVaDongHo(t *testing.T) {
 			refresh := refreshAuth(t, uidAuthUser, sidMoi, moc[5], hanTuan)
 			than := `{"success":true,"data":{"accessToken":"` + access + `","permissions":["` + strings.Join(quyenUSERNest, `","`) +
 				`"]},"msg":"Đăng nhập thành công"}`
-			if rec.Code != http.StatusCreated || rec.Body.String() != than {
+			if rec.Code != http.StatusCreated || !httpxtest.Khop(rec.Body.String(), than) {
 				t.Fatalf("= %d %s\nmuốn 201 %s", rec.Code, rec.Body, than)
 			}
 			secure := ""
@@ -1665,7 +1666,7 @@ func TestAuthLogin_RouterThat_NhanhLoi(t *testing.T) {
 			status: 401, thanRa: thanLoiAuth(msgSaiMatKhauNest), vetSau: sai("192.0.2.1", email), soDoc: 4, conLai: "4", lyDo: "wrong_password",
 			giuNguyen: map[string]string{kI("192.0.2.1"): "1"}},
 		{ten: "than-ngoac", truocGuard: true, xff: ip(21), ip: ip(21), than: "{",
-			status: 400, thanRa: `{"success":false,"data":null,"msg":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}`},
+			status: 400, thanRa: httpxtest.Loi(400, "Expected property name or '}' in JSON at position 1 (line 1 column 2)")},
 	}
 	for _, c := range cas {
 		t.Run(c.ten, func(t *testing.T) {
@@ -1686,7 +1687,7 @@ func TestAuthLogin_RouterThat_NhanhLoi(t *testing.T) {
 				hdr["Content-Type"] = c.ct
 			}
 			rec := m.goiLogin(t, ctx, c.than, hdr)
-			if rec.Code != c.status || rec.Body.String() != c.thanRa {
+			if rec.Code != c.status || !httpxtest.Khop(rec.Body.String(), c.thanRa) {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body, c.status, c.thanRa)
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
@@ -1756,7 +1757,7 @@ func TestAuthLogin_RouterThat_ClientNgatTruocGuard_VanDem(t *testing.T) {
 	m.dongHo.dat(msAuthCong(0))
 	rec := m.goiLogin(t, ctxDaHuy(), thanLogin(email, saiMatKhauAuth), map[string]string{"X-Forwarded-For": ip,
 		"X-Correlation-ID": "auth-it-ngat-truoc-guard-login"})
-	if rec.Code != http.StatusUnauthorized || rec.Body.String() != thanLoiAuth(msgSaiMatKhauNest) {
+	if rec.Code != http.StatusUnauthorized || !httpxtest.Khop(rec.Body.String(), thanLoiAuth(msgSaiMatKhauNest)) {
 		t.Fatalf("= %d %s, muốn 401 %s dù client ngắt trước guard", rec.Code, rec.Body, msgSaiMatKhauNest)
 	}
 	soVetAuth(t, m.vetAuth(), ghep(vetGuardLogin(ip, msAuth), vetGetDem(email, ip), vetTangDem(email, ip, true, true)))
@@ -1849,7 +1850,7 @@ func TestAuthLogin_RouterThat_DuoiPhien(t *testing.T) {
 	m.dongHo.dat(msAuthCong(0))
 	rec := m.goiLogin(t, ctx, thanLogin(email, pw), map[string]string{"X-Forwarded-For": ip})
 	access := accessAuth(t, uidAuthUser, "USER", sidMoi, msAuthCong(0), 900*time.Second)
-	if than := `{"success":true,"data":{"accessToken":"` + access + `","permissions":["product:read"]},"msg":"Đăng nhập thành công"}`; rec.Code != http.StatusCreated || rec.Body.String() != than {
+	if than := `{"success":true,"data":{"accessToken":"` + access + `","permissions":["product:read"]},"msg":"Đăng nhập thành công"}`; rec.Code != http.StatusCreated || !httpxtest.Khop(rec.Body.String(), than) {
 		t.Fatalf("= %d %s\nmuốn 201 %s", rec.Code, rec.Body, than)
 	}
 	refresh := refreshAuth(t, uidAuthUser, sidMoi, msAuthCong(0), hanTuan)
@@ -2043,7 +2044,7 @@ func TestAuthRegister_RouterThat_VetVaDongHo(t *testing.T) {
 			refresh := refreshAuth(t, u.id, sidMoi, moc[3], hanTuan)
 			than := `{"success":true,"data":{"accessToken":"` + access + `","permissions":["` + strings.Join(quyenUSERNest, `","`) +
 				`"]},"msg":"Đăng ký thành công"}`
-			if rec.Code != http.StatusCreated || rec.Body.String() != than {
+			if rec.Code != http.StatusCreated || !httpxtest.Khop(rec.Body.String(), than) {
 				t.Fatalf("= %d %s\nmuốn 201 %s", rec.Code, rec.Body, than)
 			}
 			secure := ""
@@ -2124,7 +2125,7 @@ func TestAuthRegister_RouterThat_409KhongBcrypt(t *testing.T) {
 			corr := "auth-it-register-" + c.ten
 			rec := m.goiRegister(t, ctx, thanRegister(c.email, pw, "Trùng"), map[string]string{"X-Correlation-ID": corr,
 				"X-Forwarded-For": c.ip})
-			if rec.Code != c.status || rec.Body.String() != thanLoiAuth(c.msg) {
+			if rec.Code != c.status || !httpxtest.Khop(rec.Body.String(), thanLoiAuth(c.msg)) {
 				t.Errorf("= %d %s, muốn %d %s", rec.Code, rec.Body, c.status, thanLoiAuth(c.msg))
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
@@ -2200,7 +2201,7 @@ func TestAuthRegister_TenNul_500Rollback(t *testing.T) {
 	corr := "auth-it-register-ten-nul"
 	rec := m.goiRegister(t, context.Background(), `{"email":"`+email+`","password":"`+pw+`","name":"a`+nul+`b"}`,
 		map[string]string{"X-Forwarded-For": ip, "X-Correlation-ID": corr})
-	if rec.Code != http.StatusInternalServerError || rec.Body.String() != thanLoiAuth("Internal server error") {
+	if rec.Code != http.StatusInternalServerError || !httpxtest.Khop(rec.Body.String(), thanLoiAuth("Internal server error")) {
 		t.Errorf("= %d %s, muốn 500", rec.Code, rec.Body)
 	}
 	if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
@@ -2280,7 +2281,7 @@ func TestAuthRegister_RouterThat_NhanhLoi(t *testing.T) {
 		{ten: "luot-10-van-qua", than: "{}", truoc: daCo(12, 9), status: 400, thanRa: thanLoiAuth("Email không được để trống")},
 		{ten: "429-luot-11", than: thanRegister(email, pw, "x"), truoc: daCo(13, 10), status: 429, thanRa: thanLoiAuth(msgRLNest)},
 		{ten: "than-ngoac", than: "{", truocGuard: true, status: 400,
-			thanRa: `{"success":false,"data":null,"msg":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}`},
+			thanRa: httpxtest.Loi(400, "Expected property name or '}' in JSON at position 1 (line 1 column 2)")},
 		{ten: "khong-xff", than: "{}", khongXFF: true, status: 400, thanRa: thanLoiAuth("Email không được để trống")},
 	} {
 		t.Run(c.ten, func(t *testing.T) {
@@ -2302,7 +2303,7 @@ func TestAuthRegister_RouterThat_NhanhLoi(t *testing.T) {
 				hdr["Content-Type"] = c.ct
 			}
 			rec := m.goiRegister(t, ctx, c.than, hdr)
-			if rec.Code != c.status || rec.Body.String() != c.thanRa {
+			if rec.Code != c.status || !httpxtest.Khop(rec.Body.String(), c.thanRa) {
 				t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body, c.status, c.thanRa)
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {

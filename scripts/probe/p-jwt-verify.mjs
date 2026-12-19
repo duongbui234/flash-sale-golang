@@ -141,7 +141,7 @@ const redisVerify = {
   }),
 };
 const auditGia = { log: () => {} };
-const svcVerify = new AuthService({}, jwt, redisVerify, {}, auditGia, config);
+const svcVerify = new AuthService({}, jwt, redisVerify, {}, auditGia, config, { disconnectSession() {} }); // 475ac71: RealtimeSessionRegistry
 
 // Redis giả cho generateTokens (loai "ky"): GET ⇒ null, ghi ⇒ OK.
 const redisKy = {
@@ -153,7 +153,7 @@ const redisKy = {
   }),
 };
 const authzGia = { getPermissionsForRole: async () => [] };
-const svcKy = new AuthService({}, jwt, redisKy, authzGia, auditGia, config);
+const svcKy = new AuthService({}, jwt, redisKy, authzGia, auditGia, config, { disconnectSession() {} });
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const b64url = (buf) => Buffer.from(buf).toString('base64url');

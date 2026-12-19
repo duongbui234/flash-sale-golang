@@ -21,6 +21,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 )
@@ -125,7 +126,7 @@ func TestTokenBucket_RedisThat_HetToken429(t *testing.T) {
 			}
 
 			rec := goiTBThat(tb, name, yeuCau("/api/v1/search/popular", "192.0.2.21:1"))
-			want := `{"success":false,"data":null,"msg":"Rate limit exceeded for '` + name + `'. Retry after ` + tc.giay + `s."}`
+			want := httpxtest.Loi(429, "Rate limit exceeded for '"+name+"'. Retry after "+tc.giay+"s.")
 			if rec.Code != http.StatusTooManyRequests || rec.Body.String() != want {
 				t.Fatalf("= %d %s\nmuốn 429 %s", rec.Code, rec.Body.String(), want)
 			}

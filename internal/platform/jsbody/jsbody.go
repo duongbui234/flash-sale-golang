@@ -295,11 +295,13 @@ func Middleware(log *slog.Logger) func(http.Handler) http.Handler {
 				w.Header().Del("X-Correlation-ID")
 				var cp *LoiCuPhap
 				if errors.As(err, &cp) {
-					httpx.WriteErr(w, http.StatusBadRequest, cp.Msg)
+					// body-parser chạy trước CorrelationIdMiddleware của Nest ⇒
+					// correlationId "unknown" (đo trên Nest 475ac71 offline).
+					httpx.WriteLoi(w, r, httpx.ThanLoi{Status: http.StatusBadRequest, Msg: cp.Msg, NgoaiNguCanh: true})
 				} else {
 					log.WarnContext(r.Context(), "jsbody: body-parser lỗi ⇒ 500",
 						slog.String("loai", loaiLoi(err)), slog.String("loi", loiNgan(err)))
-					httpx.WriteErr(w, http.StatusInternalServerError, "Internal server error")
+					httpx.WriteLoi(w, r, httpx.ThanLoi{Status: http.StatusInternalServerError, Msg: "Internal server error", NgoaiNguCanh: true})
 				}
 				return
 			}

@@ -2,8 +2,12 @@
   "audit": [],
   "bcryptRounds": 10,
   "body": {
+    "code": "BAD_REQUEST",
+    "correlationId": "unknown",
     "data": null,
+    "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
     "msg": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+    "statusCode": 400,
     "success": false
   },
   "bodyRaw": null,
@@ -32,7 +36,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -66,7 +70,7 @@
   },
   "setCookie": [],
   "status": 400,
-  "thanSha256": "3ebe829ce3fc2a7b9b6d2c79de210ff8be48606c15b29982b4a2c1d2e591e13e",
+  "thanSha256": "09a8c8de18e190af67bc494f30dfffaf50ddd81140ecfe579fb8a419a611e96b",
   "vetRedis": [],
   "volatileHeaders": [
     "connection",

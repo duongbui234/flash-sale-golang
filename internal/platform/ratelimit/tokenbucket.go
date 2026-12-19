@@ -235,7 +235,7 @@ func (tb *TokenBucket) Middleware(name string) func(http.Handler) http.Handler {
 				tb.logger.WarnContext(ctx, "throttler_deny",
 					slog.String("name", name), slog.String("key", key),
 					slog.Int("remaining", 0), slog.Int64("reset_ms", kq.resetMs))
-				httpx.WriteErr(w, http.StatusTooManyRequests, MessageTokenBucket(name, kq.resetMs))
+				httpx.WriteErr(w, r, http.StatusTooManyRequests, MessageTokenBucket(name, kq.resetMs))
 				return
 			}
 			next.ServeHTTP(w, r)

@@ -1,8 +1,12 @@
 {
   "audit": [],
   "body": {
+    "code": "UNAUTHORIZED",
+    "correlationId": "golden-off-05-refresh-user-xoa",
     "data": null,
+    "message": "User không tồn tại",
     "msg": "User không tồn tại",
+    "statusCode": 401,
     "success": false
   },
   "bodyRaw": null,
@@ -12,7 +16,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -240,7 +244,7 @@
   },
   "setCookie": [],
   "status": 401,
-  "thanSha256": "baeef70170cf80a689363c9ec6595c71dcc6e0e41d9de37d9670863c65e9e959",
+  "thanSha256": "0f1adfc1a672c7fac4a49b8af4a93124edd32cc718d6207b248f20fe6a1c1f65",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",

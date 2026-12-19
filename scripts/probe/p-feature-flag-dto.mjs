@@ -47,7 +47,7 @@ async function chay(ten, than) {
     return { ketQua: 'qua' };
   } catch (e) {
     if (typeof e?.getStatus === 'function' && e.getStatus() === 400) {
-      return { ketQua: '400', msgJSON: JSON.stringify(e.getResponse().message[0]) };
+      return { ketQua: '400', msgJSON: JSON.stringify(e.getResponse().message[0]), tatCaJSON: JSON.stringify(e.getResponse().message) };
     }
     if (e instanceof RangeError || e instanceof URIError) return { ketQua: '500', nem: e.name };
     throw e;

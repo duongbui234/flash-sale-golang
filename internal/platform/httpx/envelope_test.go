@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -28,8 +29,8 @@ func TestWriteOK_HopDongEnvelope(t *testing.T) {
 
 func TestWriteErr_DataLuonNull(t *testing.T) {
 	w := httptest.NewRecorder()
-	WriteErr(w, http.StatusConflict, "Hết hàng")
-	want := `{"success":false,"data":null,"msg":"Hết hàng"}`
+	WriteErr(w, nil, http.StatusConflict, "Hết hàng")
+	want := thanLoiMong(409, "CONFLICT", "Hết hàng")
 	if got := w.Body.String(); got != want {
 		t.Errorf("body:\n got %s\nwant %s", got, want)
 	}
@@ -195,8 +196,8 @@ func TestStatusFor_Unauthorized(t *testing.T) {
 				t.Errorf("StatusFor = %d %q, muốn 401 %q", status, msg, tc.muonMsg)
 			}
 			rec := httptest.NewRecorder()
-			WriteError(rec, tc.err)
-			if muon := `{"success":false,"data":null,"msg":"` + tc.muonMsg + `"}`; rec.Code != http.StatusUnauthorized || rec.Body.String() != muon {
+			WriteError(rec, nil, tc.err)
+			if muon := thanLoiMong(401, "UNAUTHORIZED", tc.muonMsg); rec.Code != http.StatusUnauthorized || rec.Body.String() != muon {
 				t.Errorf("WriteError = %d %s, muốn 401 %s", rec.Code, rec.Body.String(), muon)
 			}
 		})
@@ -231,4 +232,12 @@ func TestWriteCreatedKhongData_KhopNest(t *testing.T) {
 			t.Errorf("%s: Content-Type = %q", ca.ID, ct)
 		}
 	}
+}
+
+// thanLoiMong là thân lỗi buildErrorBody (Nest 475ac71) không errors, không
+// details, ngoài ngữ cảnh correlation.
+func thanLoiMong(status int, code, msg string) string {
+	m, _ := json.Marshal(msg)
+	return `{"success":false,"data":null,"msg":` + string(m) + `,"message":` + string(m) +
+		`,"code":"` + code + `","statusCode":` + strconv.Itoa(status) + `,"correlationId":"unknown"}`
 }

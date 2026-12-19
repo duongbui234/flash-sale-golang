@@ -29,6 +29,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
 	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
@@ -149,7 +150,7 @@ func TestBuildRouter_DummyBcryptVaoAuth(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if muon := `{"success":false,"data":null,"msg":"Email không được để trống"}`; rec.Code != http.StatusBadRequest || rec.Body.String() != muon {
+	if muon := `{"success":false,"data":null,"msg":"Email không được để trống"}`; rec.Code != http.StatusBadRequest || httpxtest.Cu(rec.Body.String()) != muon {
 		t.Errorf("POST /api/v1/auth/login {} = %d %s, muốn 400 %s", rec.Code, rec.Body, muon)
 	}
 }

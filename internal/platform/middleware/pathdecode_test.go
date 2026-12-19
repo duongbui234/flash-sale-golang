@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // DecodeSegments phải trả 400 cho ĐÚNG những path mà NestJS trả 400. Mọi ca
@@ -62,7 +63,7 @@ func TestDecodeSegments_400KhiSegmentKhongDecodeDuoc(t *testing.T) {
 				}
 				return
 			}
-			want := `{"success":false,"data":null,"msg":"Failed to decode param '` + tc.seg + `'"}`
+			want := httpxtest.Loi(400, "Failed to decode param '"+tc.seg+"'")
 			if vao || rec.Code != http.StatusBadRequest || rec.Body.String() != want {
 				t.Errorf("GET %s = %d %s (next chạy: %v)\nmuốn 400 %s", tc.path, rec.Code, rec.Body.String(), vao, want)
 			}
@@ -155,7 +156,7 @@ func TestDecodePathParams_ParamRong404(t *testing.T) {
 		t.Run(p, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
-			want := `{"success":false,"data":null,"msg":"Cannot GET ` + p + `"}`
+			want := httpxtest.Loi(404, "Cannot GET "+p)
 			if rec.Code != http.StatusNotFound || rec.Body.String() != want {
 				t.Errorf("GET %s = %d %s\nmuốn 404 %s", p, rec.Code, rec.Body.String(), want)
 			}
@@ -168,7 +169,7 @@ func TestDecodePathParams_ParamRong404(t *testing.T) {
 func TestDecodePathParams_UTF8Hong400(t *testing.T) {
 	rec := httptest.NewRecorder()
 	muxThamSo().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/p/%C0%80/x", nil))
-	want := `{"success":false,"data":null,"msg":"Failed to decode param '%C0%80'"}`
+	want := httpxtest.Loi(400, "Failed to decode param '%C0%80'")
 	if rec.Code != http.StatusBadRequest || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 400 %s", rec.Code, rec.Body.String(), want)
 	}

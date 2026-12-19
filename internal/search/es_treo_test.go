@@ -17,6 +17,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 func TestHandlerSuggest_ESHeaderRoiDungThan_500CoHan(t *testing.T) {
@@ -59,7 +60,7 @@ func TestHandlerSuggest_ESHeaderRoiDungThan_500CoHan(t *testing.T) {
 		t.Fatalf("GET /search/suggest treo quá 5 s khi ES gửi header rồi dừng thân (ES nhận %d lượt)", luot.Load())
 	}
 	troi := time.Since(batDau)
-	if muon := `{"success":false,"data":null,"msg":"Internal server error"}`; rec.Code != 500 || rec.Body.String() != muon {
+	if muon := httpxtest.Loi(500, "Internal server error"); rec.Code != 500 || rec.Body.String() != muon {
 		t.Errorf("= %d %s, muốn 500 %s", rec.Code, rec.Body.String(), muon)
 	}
 	if n := luot.Load(); n != 3 {

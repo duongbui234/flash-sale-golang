@@ -1,14 +1,28 @@
 {
   "body": {
+    "code": "VALIDATION_FAILED",
+    "correlationId": "<correlation-id>",
     "data": null,
+    "errors": [
+      "Email không được để trống",
+      "Email không hợp lệ",
+      "Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn số",
+      "Mật khẩu không được để trống",
+      "Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn số",
+      "password must be a string",
+      "Tên không được để trống",
+      "name must be a string"
+    ],
+    "message": "Email không được để trống",
     "msg": "Email không được để trống",
+    "statusCode": 400,
     "success": false
   },
   "bodyRaw": null,
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -23,6 +37,7 @@
     "x-permitted-cross-domain-policies": "none",
     "x-xss-protection": "0"
   },
+  "nangCapThanLoi": "Nest 475ac71 (19055f1): thân lỗi dựng lại theo buildErrorBody từ msg/status chụp ở dev cũ (e250ac0); code theo tên HttpStatus hoặc code của exception; errors (ValidationPipe) lấy từ validator Go đã khớp corpus DTO sinh từ Nest 475ac71; correlationId volatile (nâng một lần trong R1, không chụp lại).",
   "request": {
     "body": "{}",
     "headers": {

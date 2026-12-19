@@ -17,8 +17,12 @@
   ],
   "bcryptRounds": 10,
   "body": {
+    "code": "UNAUTHORIZED",
+    "correlationId": "golden-off-35-login-sai-dem-4",
     "data": null,
+    "message": "Email hoặc mật khẩu không chính xác",
     "msg": "Email hoặc mật khẩu không chính xác",
+    "statusCode": 401,
     "success": false
   },
   "bodyRaw": null,
@@ -44,7 +48,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -137,7 +141,7 @@
   },
   "setCookie": [],
   "status": 401,
-  "thanSha256": "57dbbac9f740c68ed9c60af4695819a94124f8f828702f8538acf773ed3cf828",
+  "thanSha256": "3fd96da4573b8bab00564f765c420bbfac090d11f9b89d56b0be8ef61ed4ee24",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",

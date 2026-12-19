@@ -27,7 +27,7 @@
     ],
     [
       "Content-Security-Policy",
-      "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests"
+      "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests"
     ],
     [
       "Cross-Origin-Opener-Policy",
@@ -78,7 +78,7 @@
       "application/json; charset=utf-8"
     ]
   ],
-  "body": "{\"success\":false,\"data\":null,\"msg\":\"Parent category không tồn tại\"}",
+  "body": "{\"success\":false,\"data\":null,\"msg\":\"Parent category không tồn tại\",\"message\":\"Parent category không tồn tại\",\"code\":\"NOT_FOUND\",\"statusCode\":404,\"correlationId\":\"ks3a-offline\"}",
   "dbSau": {
     "catalog.categories": [
       {
@@ -222,6 +222,93 @@
         "descendant_id": "01900000-0000-7000-8000-000000000a1a",
         "depth": "0"
       }
-    ]
+    ],
+    "catalog.product_view": [
+      {
+        "id": "01900000-0000-7000-8000-0000000f0a01",
+        "name": "V A1",
+        "status": "1",
+        "deleted": "0",
+        "shop_id": "01900000-0000-7000-8000-00000000500a",
+        "shop_name": "S",
+        "category_id": "01900000-0000-7000-8000-0000000000a1",
+        "min_price": null,
+        "max_price": null,
+        "total_stock": "0",
+        "sku_count": "0",
+        "avg_rating": null,
+        "review_count": "0",
+        "is_flash_sale": "false",
+        "flash_sale_price": null,
+        "flash_sale_stock": null,
+        "created_at": "2026-01-01 00:00:00",
+        "updated_at": "2026-01-01 00:00:00",
+        "viewed_at": "2026-01-01 00:00:00",
+        "search_vector": "'a1':2 's':3 'v':1",
+        "slug": null,
+        "description": null,
+        "thumbnail_url": null,
+        "sold_count": "0",
+        "sku_attributes": null,
+        "category_path": "{01900000-0000-7000-8000-00000000000a,01900000-0000-7000-8000-0000000000a1}"
+      },
+      {
+        "id": "01900000-0000-7000-8000-0000000f0a02",
+        "name": "V A2",
+        "status": "1",
+        "deleted": "0",
+        "shop_id": "01900000-0000-7000-8000-00000000500a",
+        "shop_name": "S",
+        "category_id": "01900000-0000-7000-8000-0000000000a2",
+        "min_price": null,
+        "max_price": null,
+        "total_stock": "0",
+        "sku_count": "0",
+        "avg_rating": null,
+        "review_count": "0",
+        "is_flash_sale": "false",
+        "flash_sale_price": null,
+        "flash_sale_stock": null,
+        "created_at": "2026-01-01 00:00:00",
+        "updated_at": "2026-01-01 00:00:00",
+        "viewed_at": "2026-01-01 00:00:00",
+        "search_vector": "'a2':2 's':3 'v':1",
+        "slug": null,
+        "description": null,
+        "thumbnail_url": null,
+        "sold_count": "0",
+        "sku_attributes": null,
+        "category_path": "{01900000-0000-7000-8000-00000000000a,01900000-0000-7000-8000-0000000000a2}"
+      },
+      {
+        "id": "01900000-0000-7000-8000-0000000f0a1a",
+        "name": "V A1a",
+        "status": "1",
+        "deleted": "0",
+        "shop_id": "01900000-0000-7000-8000-00000000500a",
+        "shop_name": "S",
+        "category_id": "01900000-0000-7000-8000-000000000a1a",
+        "min_price": null,
+        "max_price": null,
+        "total_stock": "0",
+        "sku_count": "0",
+        "avg_rating": null,
+        "review_count": "0",
+        "is_flash_sale": "false",
+        "flash_sale_price": null,
+        "flash_sale_stock": null,
+        "created_at": "2026-01-01 00:00:00",
+        "updated_at": "2026-01-01 00:00:00",
+        "viewed_at": "2026-01-01 00:00:00",
+        "search_vector": "'a1a':2 's':3 'v':1",
+        "slug": null,
+        "description": null,
+        "thumbnail_url": null,
+        "sold_count": "0",
+        "sku_attributes": null,
+        "category_path": "{01900000-0000-7000-8000-00000000000a,01900000-0000-7000-8000-0000000000a1,01900000-0000-7000-8000-000000000a1a}"
+      }
+    ],
+    "platform.outbox_events": []
   }
 }

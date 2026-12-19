@@ -29,6 +29,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
@@ -173,7 +174,7 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 		`"inventory":{"id":"` + inv + `","skuId":"` + sku + `","totalStock":20,"reservedStock":1,"isFlashSale":false,` +
 		`"flashSaleStock":0,"flashSaleReserved":0,"flashSaleSold":0,"createdAt":"2026-09-19T09:00:00.000Z",` +
 		`"updatedAt":"2026-09-19T09:00:01.500Z"}}]},"msg":"Lấy thông tin sản phẩm thành công"}`
-	const than404 = `{"success":false,"data":null,"msg":"Không tìm thấy sản phẩm"}`
+	than404 := httpxtest.Loi(404, "Không tìm thấy sản phẩm")
 
 	// msg của 401 "không tồn tại" lấy từ golden NestJS, không gõ tay.
 	msgKhongTonTai, err := golden.Msg("products-detail-401-no-token")
@@ -204,10 +205,10 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 		{"404-slug-HOA", http.MethodGet, "/api/v1/products/" + strings.ToUpper(slug), bearer, 404, than404},
 		{"404-ngoac-nhon-di-nhanh-slug", http.MethodGet, "/api/v1/products/%7B" + sp + "%7D", bearer, 404, than404},
 		{"404-hex32-di-nhanh-slug", http.MethodGet, "/api/v1/products/" + strings.ReplaceAll(sp, "-", ""), bearer, 404, than404},
-		{"500-NUL", http.MethodGet, "/api/v1/products/%00", bearer, 500, `{"success":false,"data":null,"msg":"Internal server error"}`},
-		{"400-FF-co-token", http.MethodGet, "/api/v1/products/%FF", bearer, 400, `{"success":false,"data":null,"msg":"Failed to decode param '%FF'"}`},
+		{"500-NUL", http.MethodGet, "/api/v1/products/%00", bearer, 500, httpxtest.Loi(500, "Internal server error")},
+		{"400-FF-co-token", http.MethodGet, "/api/v1/products/%FF", bearer, 400, httpxtest.Loi(400, "Failed to decode param '%FF'")},
 		{"401-khong-token", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "", 401, than401KhongTonTai},
-		{"401-token-rac", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "Bearer rac", 401, `{"success":false,"data":null,"msg":"Token không hợp lệ"}`},
+		{"401-token-rac", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "Bearer rac", 401, httpxtest.Loi(401, "Token không hợp lệ")},
 		// Chỉ có scheme: split(' ') cho mảng một phần tử ⇒ token là undefined
 		// bên Nest ⇒ "Token không tồn tại", không phải "không hợp lệ" (T7(c)).
 		{"401-chi-co-scheme", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "Bearer", 401, than401KhongTonTai},
@@ -216,11 +217,11 @@ func TestRouter_ProductDetail_RouterThat(t *testing.T) {
 		{"401-hai-dau-cach", http.MethodGet, "/api/v1/products/" + slug + "-khong-token", "Bearer  " + tok, 401, than401KhongTonTai},
 		{"401-phien-da-thu-hoi", http.MethodGet, "/api/v1/products/" + slug + "-khong-token",
 			"Bearer " + kyToken(t, d.Cfg.JWTSecret, sub, "go-test-detail-khong-co-phien", time.Minute),
-			401, `{"success":false,"data":null,"msg":"Phiên đăng nhập đã bị thu hồi"}`},
+			401, httpxtest.Loi(401, "Phiên đăng nhập đã bị thu hồi")},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
 			code, than := goi(t, tc.method, tc.duong, tc.auth)
-			if code != tc.code || than != tc.than {
+			if code != tc.code || !httpxtest.Khop(than, tc.than) {
 				t.Errorf("%s %s = %d %s\nmuốn %d %s", tc.method, tc.duong, code, than, tc.code, tc.than)
 			}
 		})

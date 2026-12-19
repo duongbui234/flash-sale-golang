@@ -42,6 +42,7 @@ func mountIAM(r chi.Router, d routerDeps, g guard.Set, q *rbac.Module) *audit.Bo
 		SinhHex32:   d.SinhHex32,
 		Logger:      d.Logger,
 		DummyBcrypt: d.DummyBcrypt,
+		Ngat:        d.Ngat,
 	}).Mount(r)
 	// iam/sellerapp (SP3 lát 3c): đơn đăng ký bán hàng; duyệt đơn ghi chéo
 	// catalog.shops và iam.users(role) trong một transaction.

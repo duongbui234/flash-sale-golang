@@ -109,12 +109,20 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	}
 	// Audit ghi correlation_id và user_agent: hằng để dump hai bên so được.
 	switch m.Module {
+	case "category":
+		req.Header.Set("X-Correlation-ID", "ks3a-offline")
+		req.Header.Set("User-Agent", "ks3a-probe")
 	case "feature-flags":
 		req.Header.Set("X-Correlation-ID", "ks3b-offline")
 		req.Header.Set("User-Agent", "ks3b-probe")
 	case "shop":
 		req.Header.Set("X-Correlation-ID", "ks3c-offline")
 		req.Header.Set("User-Agent", "ks3c-probe")
+	case "product-image":
+		// Nest 475ac71: thân lỗi mang correlationId; proxy shadow gửi cùng id
+		// cho hai bên, nên replay cũng gửi một id hằng.
+		req.Header.Set("X-Correlation-ID", "ks3d1-offline")
+		req.Header.Set("User-Agent", "ks3d1-probe")
 	case "upload":
 		req.Header.Set("X-Correlation-ID", "ks3d2-offline")
 		req.Header.Set("User-Agent", "ks3d2-probe")

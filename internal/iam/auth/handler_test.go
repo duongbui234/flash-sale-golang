@@ -34,6 +34,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
@@ -355,7 +356,7 @@ func TestRefresh_KhongCookie_401TruocRedis(t *testing.T) {
 			rdb, g := moiRedisThu(t, camRedis)
 			m := moiThu(rdb, "test")
 			rec := m.goi(t, "/api/v1/auth/refresh", ca.hdr)
-			if rec.Code != http.StatusUnauthorized || rec.Body.String() != thanLoi(msgKhongCoRefresh) {
+			if rec.Code != http.StatusUnauthorized || httpxtest.Cu(rec.Body.String()) != thanLoi(msgKhongCoRefresh) {
 				t.Errorf("= %d %s, muốn 401 %s", rec.Code, rec.Body, thanLoi(msgKhongCoRefresh))
 			}
 			if v := g.vet(); len(v) != 0 || len(m.audit.lay()) != 0 || len(m.kho.goi) != 0 {
@@ -415,7 +416,7 @@ func TestRefresh_TokenHayClaimLa_KhongChamRedis(t *testing.T) {
 			rdb, g := moiRedisThu(t, camRedis)
 			m := moiThu(rdb, "test")
 			rec := m.goi(t, "/api/v1/auth/refresh", map[string]string{"Cookie": "refreshToken=" + ca.cookie})
-			if rec.Code != ca.status || rec.Body.String() != thanLoi(ca.msg) {
+			if rec.Code != ca.status || httpxtest.Cu(rec.Body.String()) != thanLoi(ca.msg) {
 				t.Errorf("= %d %s, muốn %d %s", rec.Code, rec.Body, ca.status, thanLoi(ca.msg))
 			}
 			if v := g.vet(); len(v) != 0 || len(m.audit.lay()) != 0 || len(m.kho.goi) != 0 {
@@ -526,7 +527,7 @@ func TestRefresh_LoiTungBuoc_500KhongSetCookie(t *testing.T) {
 				m.quyen.err = errors.New("perms lỗi")
 			}
 			rec := m.goi(t, "/api/v1/auth/refresh", map[string]string{"Cookie": "refreshToken=" + cu})
-			if rec.Code != 500 || rec.Body.String() != thanLoi("Internal server error") {
+			if rec.Code != 500 || httpxtest.Cu(rec.Body.String()) != thanLoi("Internal server error") {
 				t.Errorf("= %d %s, muốn 500", rec.Code, rec.Body)
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
@@ -740,7 +741,7 @@ func TestAnonymize_ThanVaThuTu_KhongHaTang(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
-			if rec.Code != ca.status || rec.Body.String() != ca.body {
+			if rec.Code != ca.status || httpxtest.Cu(rec.Body.String()) != ca.body {
 				t.Errorf("= %d %s, muốn %d %s", rec.Code, rec.Body, ca.status, ca.body)
 			}
 			if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {

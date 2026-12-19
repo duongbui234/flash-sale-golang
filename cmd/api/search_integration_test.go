@@ -44,6 +44,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
@@ -343,7 +344,7 @@ func TestTimKiem_RouterThat_ESChet_FTS(t *testing.T) {
 	}
 
 	resp, body = m.goi(t, http.MethodGet, "/api/v1/search?q=seed&shopId=abc", nil)
-	if resp.StatusCode != 500 || body != loi500Thu || resp.Header.Get("X-RateLimit-Limit") != "60" {
+	if resp.StatusCode != 500 || !httpxtest.Khop(body, loi500Thu) || resp.Header.Get("X-RateLimit-Limit") != "60" {
 		t.Errorf("shopId=abc = %d %s, X-RateLimit-Limit %q; muốn 500, 60", resp.StatusCode, body, resp.Header.Get("X-RateLimit-Limit"))
 	}
 	resp, body = m.goi(t, http.MethodGet, "/api/v1/search?q=...", nil)
@@ -407,7 +408,7 @@ func TestTimKiem_RouterThat_400Va429_KhongGhi(t *testing.T) {
 	m := moTimKiem(t, nil)
 	ctx := context.Background()
 	resp, body := m.goi(t, http.MethodGet, "/api/v1/search?q=seed&limit=0", nil)
-	if resp.StatusCode != 400 || body != `{"success":false,"data":null,"msg":"limit must not be less than 1"}` ||
+	if resp.StatusCode != 400 || !httpxtest.Khop(body, `{"success":false,"data":null,"msg":"limit must not be less than 1"}`) ||
 		resp.Header.Get("X-RateLimit-Limit") != "60" {
 		t.Errorf("limit=0 = %d %s, X-RateLimit-Limit %q", resp.StatusCode, body, resp.Header.Get("X-RateLimit-Limit"))
 	}
@@ -416,7 +417,7 @@ func TestTimKiem_RouterThat_400Va429_KhongGhi(t *testing.T) {
 	}
 	resp, body = m.goi(t, http.MethodGet, "/api/v1/search?q=seed", nil)
 	if h := resp.Header; resp.StatusCode != 429 ||
-		body != `{"success":false,"data":null,"msg":"Rate limit exceeded for 'search'. Retry after 1s."}` ||
+		!httpxtest.Khop(body, httpxtest.Loi(429, "Rate limit exceeded for 'search'. Retry after 1s.")) ||
 		h.Get("X-RateLimit-Limit") != "60" || h.Get("X-RateLimit-Remaining") != "0" || h.Get("Retry-After") != "1" {
 		t.Errorf("bucket cạn = %d %s, header %v", resp.StatusCode, body, h)
 	}

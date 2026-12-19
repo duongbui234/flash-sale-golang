@@ -2,8 +2,12 @@
   "audit": [],
   "bcryptRounds": 10,
   "body": {
+    "code": "FORBIDDEN",
+    "correlationId": "golden-off-109-anonymize-seller-403",
     "data": null,
+    "message": "Permission denied: SELLER lacks 'user:anonymize'",
     "msg": "Permission denied: SELLER lacks 'user:anonymize'",
+    "statusCode": 403,
     "success": false
   },
   "bodyRaw": null,
@@ -32,7 +36,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -290,7 +294,7 @@
   },
   "setCookie": [],
   "status": 403,
-  "thanSha256": "8a6a5122a6977cc70686f1eecd49f5e1ff2c7c9a394cb329c1d12761eb8b4e85",
+  "thanSha256": "6c1c9223653fef0714b24085f11e152967d961949e36eb394cc02395dc376ab7",
   "vetRedis": [
     [
       "GET",

@@ -184,7 +184,11 @@ const config = {
 };
 const authzGia = { getPermissionsForRole: async () => [] };
 const auditGia = { log: () => {} };
-const svc = new AuthService({}, jwt, redisService, authzGia, auditGia, config);
+// Nest 475ac71 (4c6c34b): RealtimeSessionRegistry.disconnectSession(sid) đứng
+// giữa các lệnh Redis của logout, revokeSession và generateTokens (đuổi phiên
+// cũ) — ghi vào vết như một dòng ["NGAT", sid] để khoá vị trí.
+const realtimeGia = { disconnectSession: (sid) => ghiVet('NGAT', [sid]) };
+const svc = new AuthService({}, jwt, redisService, authzGia, auditGia, config, realtimeGia);
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const phan = (tok) => {

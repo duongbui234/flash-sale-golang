@@ -24,6 +24,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
 
@@ -431,12 +432,12 @@ func TestTokenBucket_HeaderVa429(t *testing.T) {
 		{"cho qua", 1, 29, 0, 200, "29", "1790675285", "", ""},
 		{"cho qua het token", 1, 0, 0, 200, "0", "1790675285", "", ""},
 		{"tu choi 2s", 0, 0, 1903, 429, "0", "1790675287", "2",
-			`{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}`},
+			httpxtest.Loi(429, "Rate limit exceeded for 'popular'. Retry after 2s.")},
 		{"tu choi 1s", 0, 0, 1000, 429, "0", "1790675286", "1",
-			`{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 1s."}`},
+			httpxtest.Loi(429, "Rate limit exceeded for 'popular'. Retry after 1s.")},
 		{"con lai am cho qua", 1, -2, 0, 200, "0", "1790675285", "", ""},
 		{"con lai am tu choi", 0, -1, 500, 429, "0", "1790675285", "",
-			`{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 1s."}`},
+			httpxtest.Loi(429, "Rate limit exceeded for 'popular'. Retry after 1s.")},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
 			_, rdb := moRedisGia(t, traVe(traMang(tc.choQua, tc.conLai, tc.resetMs)))
@@ -476,7 +477,7 @@ func TestTokenBucket_HeaderConTren400Va500CuaHandler(t *testing.T) {
 		status int
 	}{
 		{"400", func(w http.ResponseWriter, _ *http.Request) {
-			httpx.WriteErr(w, http.StatusBadRequest, "q must be longer than or equal to 2 characters")
+			httpx.WriteErr(w, nil, http.StatusBadRequest, "q must be longer than or equal to 2 characters")
 		}, 400},
 		{"500", func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, r, errors.New("es sập")) }, 500},
 	} {
@@ -552,7 +553,7 @@ func TestTokenBucket_FailOpen_BaChuoi(t *testing.T) {
 // khớp Nest (NB-025); Redis đứt giữa lệnh (EOF) cũng 500. Lỗi được cất cho
 // AccessLog.
 func TestTokenBucket_LoiRedisKhac_500(t *testing.T) {
-	const want500 = `{"success":false,"data":null,"msg":"Internal server error"}`
+	want500 := httpxtest.Loi(500, "Internal server error")
 	kiem := func(t *testing.T, rdb *goredis.Client, chuaLoi string) {
 		t.Helper()
 		var log bytes.Buffer

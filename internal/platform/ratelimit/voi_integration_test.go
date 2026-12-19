@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/test/testredis"
 )
@@ -32,7 +33,7 @@ func TestVoi_RedisThat_NguongRiengCungKey(t *testing.T) {
 		if rec.Code != muon {
 			t.Fatalf("lượt %d qua Voi(2, 30 s) = %d %s, muốn %d", i+1, rec.Code, rec.Body.String(), muon)
 		}
-		if muon == http.StatusTooManyRequests && rec.Body.String() != `{"success":false,"data":null,"msg":"Quá nhiều request. Vui lòng thử lại sau 30 giây."}` {
+		if muon == http.StatusTooManyRequests && rec.Body.String() != httpxtest.Loi(429, "Quá nhiều request. Vui lòng thử lại sau 30 giây.") {
 			t.Errorf("lượt %d: body 429 = %s, muốn message 30 giây", i+1, rec.Body.String())
 		}
 	}

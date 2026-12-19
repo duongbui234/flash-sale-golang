@@ -32,6 +32,34 @@ func vetLenh(v *testredis.Vet) [][]string {
 	return ra
 }
 
+// ngatThat nhớ vị trí (số lệnh Redis đã gửi) mỗi lần NgatPhien được gọi, để
+// chèn dòng ["NGAT", sid] của corpus (p-phien.mjs) vào vết Redis thật.
+type ngatThat struct {
+	v  *testredis.Vet
+	at []int
+	id []string
+}
+
+func (n *ngatThat) NgatPhien(_ context.Context, sid string) {
+	n.at = append(n.at, len(vetLenh(n.v)))
+	n.id = append(n.id, sid)
+}
+
+func (n *ngatThat) chen(vet [][]string) [][]string {
+	var ra [][]string
+	j := 0
+	for i := 0; i <= len(vet); i++ {
+		for j < len(n.at) && n.at[j] == i {
+			ra = append(ra, []string{"NGAT", n.id[j]})
+			j++
+		}
+		if i < len(vet) {
+			ra = append(ra, vet[i])
+		}
+	}
+	return ra
+}
+
 // napThat ghi trạng thái "truoc" của một dòng corpus vào Redis thật.
 func napThat(t *testing.T, rdb *goredis.Client, truoc []truocPhien) {
 	t.Helper()
@@ -116,8 +144,9 @@ func TestBoPhien_RedisThat_KhopCorpusNode(t *testing.T) {
 			napThat(t, rdb, d.Truoc)
 			v := testredis.GhiVet(rdb)
 			dh := &dongHoHang{t: t, hang: d.DongHo}
-			kq, err := chayDong(t, NewBoPhien(rdb, cfgCI, dh.now, hangSID(t, d.UUID)), d)
-			if vet := vetLenh(v); !slices.EqualFunc(vet, d.Vet, slices.Equal[[]string]) {
+			ng := &ngatThat{v: v}
+			kq, err := chayDong(t, NewBoPhien(rdb, cfgCI, dh.now, hangSID(t, d.UUID)).VoiNgat(ng), d)
+			if vet := ng.chen(vetLenh(v)); !slices.EqualFunc(vet, d.Vet, slices.Equal[[]string]) {
 				t.Fatalf("vết:\n  %v\nNode:\n  %v", vet, d.Vet)
 			}
 			if dh.da != len(d.DongHo) {

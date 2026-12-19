@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 const (
@@ -244,7 +246,7 @@ func TestProbeSearchOffline_Chup(t *testing.T) {
 		}
 		return m
 	}
-	const loi500 = `{"success":false,"data":null,"msg":"Internal server error"}`
+	loi500 := httpxtest.Loi(500, "Internal server error")
 
 	t.Run("suggestions khác rỗng từ v1, map hit như Nest", func(t *testing.T) {
 		k, loi, code := chupOffline(t, muc("vcr", v1Thu), vcr(200, hitsSuggestThu))

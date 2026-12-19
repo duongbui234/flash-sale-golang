@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
@@ -297,7 +298,7 @@ func TestRouter_ProductList_RouterThat(t *testing.T) {
 				}
 				dem[u.EscapedPath()]++
 			}
-			if code != tc.code || than != tc.than {
+			if code != tc.code || !httpxtest.Khop(than, tc.than) {
 				t.Errorf("%s %s = %d %s\nmuốn %d %s", tc.method, tc.duong, code, than, tc.code, tc.than)
 			}
 		})

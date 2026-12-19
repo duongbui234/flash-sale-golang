@@ -181,9 +181,12 @@ func IsNumberThan(msg string) CheckThan {
 	}, msg}
 }
 
-// IsObjectThan: @IsObject() — v != null, typeof 'object' và không phải mảng.
+// IsObjectThan: @IsObject() — v != null, typeof 'object' hay 'function' và
+// không phải mảng (class-validator isObject).
 func IsObjectThan(msg string) CheckThan {
-	return CheckThan{func(v jsbody.Value) (bool, error) { return v.Kieu() == jsbody.KieuObject, nil }, msg}
+	return CheckThan{func(v jsbody.Value) (bool, error) {
+		return v.Kieu() == jsbody.KieuObject || v.Kieu() == jsbody.KieuHam, nil
+	}, msg}
 }
 
 // EachIsNotEmptyThan: @IsNotEmpty({ each: true }) — mảng ⇒ mọi phần tử khác
@@ -307,11 +310,15 @@ func (t Than) LaMang() bool { return t.laMang }
 // HttpExceptionFilter đưa vào envelope, có thể là WTF-8 (key có surrogate lẻ
 // trong lỗi whitelist) ⇒ httpx.WriteErr ghi như JSON.stringify (M4). Cùng mẫu
 // với loiQuery.
-type loiThan struct{ msg string }
+type loiThan struct {
+	msg   string
+	tatCa []string // mọi thông điệp đã làm phẳng (thân lỗi: errors); msg = tatCa[0]
+}
 
-func (e loiThan) Error() string        { return e.msg }
-func (e loiThan) Is(target error) bool { return target == httpx.ErrBadRequest }
-func (e loiThan) UserMessage() string  { return e.msg }
+func (e loiThan) Error() string         { return e.msg }
+func (e loiThan) Is(target error) bool  { return target == httpx.ErrBadRequest }
+func (e loiThan) UserMessage() string   { return e.msg }
+func (e loiThan) DanhSachLoi() []string { return e.tatCa }
 
 // Validate chạy như ValidationPipe toàn cục của Nest trên thân v (spec §12.1
 // M5 bước 1–7; lồng: lát 3e):
@@ -343,8 +350,18 @@ func (s SchemaThan) Validate(v jsbody.Value) (Than, error) {
 	if err != nil {
 		return Than{}, err
 	}
-	if msg, co := thongDiepDau(loi); co {
-		return Than{}, loiThan{msg}
+	if tatCa := phangTatCa(loi); len(tatCa) > 0 {
+		return Than{}, loiThan{msg: tatCa[0], tatCa: tatCa}
+	}
+	switch v.Kieu() {
+	case jsbody.KieuChuoi, jsbody.KieuSo, jsbody.KieuBool, jsbody.KieuMang:
+		// @nestjs/common 11.2 (validation.pipe.js:121-134): vô hướng hay mảng
+		// không bao giờ là instance của lớp — validate trên vật thế chỗ không
+		// có field nào đã qua (không field bắt buộc) ⇒ vẫn 400 khi lớp có
+		// luật (hasValidationRules).
+		if len(s.Fields) > 0 {
+			return Than{}, loiThan{msg: MsgCanObject, tatCa: []string{MsgCanObject}}
+		}
 	}
 	return Than{m: m, laMang: v.Kieu() == jsbody.KieuMang}, nil
 }
@@ -392,7 +409,10 @@ func (s SchemaThan) chay(v jsbody.Value, m map[string]jsbody.Value, daInstance b
 		}
 	}
 	for _, f := range s.Fields {
-		var gt jsbody.Value // undefined: field vắng, thân là mảng hay vô hướng
+		var gt jsbody.Value // undefined: field vắng, thân vô hướng
+		if v.Kieu() == jsbody.KieuMang {
+			gt = thuocTinhMang(v, f.Name)
+		}
 		if v.Kieu() == jsbody.KieuObject {
 			var co bool
 			if gt, co = v.Lay(f.Name); co && !daInstance {
@@ -549,6 +569,86 @@ func thongDiepDau(loi []*nutLoi) (string, bool) {
 	return "", false
 }
 
+// phangTatCa là ValidationPipe.flattenValidationErrors (@nestjs/common
+// 11.2.10 pipes/validation.pipe.js): bỏ nút rỗng; nút không con đóng góp mọi
+// constraint của nó; nút có con chỉ đóng góp phần làm phẳng của con
+// (mapChildrenToValidationErrors — constraint của chính nút bị bỏ), mỗi con:
+// cháu (đệ quy) trước, rồi constraint của con với tiền tố đường dẫn. Thứ tự
+// là message mảng của BadRequestException (thân lỗi: errors).
+func phangTatCa(loi []*nutLoi) []string {
+	for _, n := range loi {
+		n.boRong()
+	}
+	ngan := nganSachLoi{conLai: DoDaiLoiToiDa}
+	loi = ngan.cat(loi, 0)
+	var ra []string
+	for _, n := range loi {
+		if len(n.con) == 0 {
+			ra = append(ra, n.msgs...)
+			continue
+		}
+		ra = phangConTatCa(n, "", ra)
+	}
+	if ngan.vuot {
+		ra = append(ra, MsgLoiBiBot)
+	}
+	return ra
+}
+
+// MsgCanObject là constraint isObject mà ValidationPipe ném cho thân vô
+// hướng hay mảng (@nestjs/common 11.2.10).
+const MsgCanObject = "Validation failed (object is expected)"
+
+// DoDaiLoiToiDa là DEFAULT_MAX_ERROR_MESSAGES_LENGTH của ValidationPipe
+// (@nestjs/common 11.2.10, pipes/validation-errors.constants.js); main.ts
+// không đặt maxErrorMessagesLength.
+const DoDaiLoiToiDa = 1_000_000
+
+// MsgLoiBiBot là OMITTED_ERRORS_MESSAGE, thông điệp cuối khi vượt ngân sách.
+const MsgLoiBiBot = "Further validation errors were omitted"
+
+// nganSachLoi là budget của limitValidationErrors.
+type nganSachLoi struct {
+	conLai int
+	vuot   bool
+}
+
+// cat là limitValidationErrors: duyệt theo thứ tự, mỗi constraint trừ (độ dài
+// đường dẫn + 1 cho mỗi tầng + độ dài thông điệp, đơn vị UTF-16); gặp nút khi
+// ngân sách ≤ 0 ⇒ dừng mọi nút còn lại (kể cả ở tầng cha) và đánh dấu vượt.
+func (b *nganSachLoi) cat(loi []*nutLoi, dauCha int) []*nutLoi {
+	for i, n := range loi {
+		if b.conLai <= 0 {
+			b.vuot = true
+			return loi[:i]
+		}
+		dau := dauCha + len(donViUTF16(n.prop)) + 1
+		for _, m := range n.msgs {
+			b.conLai -= dau + len(donViUTF16(m))
+		}
+		if len(n.con) > 0 {
+			n.con = b.cat(n.con, dau)
+		}
+	}
+	return loi
+}
+
+func phangConTatCa(n *nutLoi, cha string, ra []string) []string {
+	duong := n.prop
+	if cha != "" {
+		duong = cha + "." + n.prop
+	}
+	for _, c := range n.con {
+		if len(c.con) > 0 {
+			ra = phangConTatCa(c, duong, ra)
+		}
+		for _, m := range c.msgs {
+			ra = append(ra, duong+"."+m)
+		}
+	}
+	return ra
+}
+
 // boRong là stripEmptyErrors: bỏ con không có constraint lẫn con (đệ quy).
 func (n *nutLoi) boRong() {
 	con := n.con[:0]
@@ -632,4 +732,34 @@ func DoSau(v jsbody.Value) int {
 		}
 	}
 	return sau
+}
+
+// thuocTinhMang là arr[name] khi class-validator đọc field trên thân là mảng
+// (plainToInstance của mảng là mảng, không phải instance của lớp): `length`
+// là số phần tử, tên của Array.prototype/Object.prototype (Node 24) là hàm,
+// tên khác (kể cả chỉ số: phần tử đã bị whitelist báo) là undefined. Đo trên
+// ValidationPipe thật: `[]` với CreateAttributeDto (field values) của Nest.
+func thuocTinhMang(v jsbody.Value, name string) jsbody.Value {
+	if name == "length" {
+		return jsbody.So(float64(len(v.Mang())))
+	}
+	if hamPrototypeMang[name] {
+		return jsbody.Ham()
+	}
+	return jsbody.Undefined
+}
+
+// hamPrototypeMang: tên hàm trên chuỗi prototype của một mảng ở Node 24
+// (Object.getOwnPropertyNames của Array.prototype rồi Object.prototype), trừ
+// length và __proto__ (accessor trả Array.prototype — không DTO nào dùng).
+var hamPrototypeMang = map[string]bool{
+	"__defineGetter__": true, "__defineSetter__": true, "__lookupGetter__": true, "__lookupSetter__": true,
+	"at": true, "concat": true, "constructor": true, "copyWithin": true, "entries": true, "every": true,
+	"fill": true, "filter": true, "find": true, "findIndex": true, "findLast": true, "findLastIndex": true,
+	"flat": true, "flatMap": true, "forEach": true, "hasOwnProperty": true, "includes": true, "indexOf": true,
+	"isPrototypeOf": true, "join": true, "keys": true, "lastIndexOf": true, "map": true, "pop": true,
+	"propertyIsEnumerable": true, "push": true, "reduce": true, "reduceRight": true, "reverse": true,
+	"shift": true, "slice": true, "some": true, "sort": true, "splice": true, "toLocaleString": true,
+	"toReversed": true, "toSorted": true, "toSpliced": true, "toString": true, "unshift": true,
+	"valueOf": true, "values": true, "with": true,
 }

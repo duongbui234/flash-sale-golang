@@ -29,6 +29,9 @@ import (
 var bangCategory = []replaydiff.Bang{
 	{Ten: "catalog.categories", SapTheo: []string{"id"}},
 	{Ten: "catalog.category_closures", SapTheo: []string{"ancestor_id", "descendant_id"}},
+	// Nest 475ac71 (ab2a4b5): move sửa category_path của cây con và ghi outbox.
+	{Ten: "catalog.product_view", SapTheo: []string{"id"}},
+	{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
 }
 
 // lechCoChuYOffline: golden mà Go lệch có chủ đích — chỉ so status và dbSau.
@@ -81,6 +84,8 @@ func TestGoldenOffline_ReplayRouterThat(t *testing.T) {
 				req.Header.Set("Content-Type", *g.Muc.ContentType)
 			}
 			req.Header.Set("X-Forwarded-For", "10.140.0.1")
+			req.Header.Set("X-Correlation-ID", "ks3a-offline")
+			req.Header.Set("User-Agent", "ks3a-probe")
 			if g.Muc.Auth != nil {
 				role := *g.Muc.Auth
 				tok, err := testauth.MintAccess(secretCIAccess, uidKS3[role], role, "ks3-"+strings.ToLower(role), m.luc, 900*time.Second)

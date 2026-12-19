@@ -23,6 +23,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -176,7 +177,7 @@ func TestRouter_CayCategory_QuaNguong429(t *testing.T) {
 	rec := goiTuIP(buildRouter(d), p, ip, nil)
 	window := time.Duration(d.Cfg.RateLimitWindowMS) * time.Millisecond
 	want := `{"success":false,"data":null,"msg":"` + ratelimit.Message(window) + `"}`
-	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != want {
+	if rec.Code != http.StatusTooManyRequests || !httpxtest.Khop(rec.Body.String(), want) {
 		t.Errorf("GET %s = %d %s\nmuốn 429 %s", p, rec.Code, rec.Body.String(), want)
 	}
 }

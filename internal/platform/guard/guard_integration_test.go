@@ -24,6 +24,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/test/testredis"
@@ -218,7 +219,7 @@ func TestPublicTB_RedisThat_RateLimitRoiTokenBucket(t *testing.T) {
 	}
 
 	rec := goiThat(s.PublicTB(name), path, "")
-	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != `{"success":false,"data":null,"msg":"`+ratelimit.Message(60*time.Second)+`"}` {
+	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != httpxtest.Loi(429, ratelimit.Message(60*time.Second)) {
 		t.Fatalf("lần 3: = %d %s, muốn 429 của RateLimit", rec.Code, rec.Body.String())
 	}
 	if got := rec.Header()["X-RateLimit-Limit"]; got != nil {

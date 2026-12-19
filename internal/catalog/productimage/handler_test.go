@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // serviceGia thay service thật cho handler: trả imgs/err và ghi productId
@@ -79,7 +80,7 @@ func TestHandlerList_200MangRong(t *testing.T) {
 // HTTP bình thường: không cất vào slot của AccessLog.
 func TestHandlerList_404KhongTimThaySanPham(t *testing.T) {
 	rec, req := goiList(serviceGia{err: errKhongTimThaySanPham}, "5b1b0000-0000-7000-8000-000000000201")
-	want := `{"success":false,"data":null,"msg":"Không tìm thấy sản phẩm"}`
+	want := httpxtest.Loi(404, "Không tìm thấy sản phẩm")
 	if rec.Code != http.StatusNotFound || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 404 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -93,7 +94,7 @@ func TestHandlerList_404KhongTimThaySanPham(t *testing.T) {
 func TestHandlerList_LoiService500_CatLoiChoAccessLog(t *testing.T) {
 	loi := errors.New("invalid input syntax for type uuid")
 	rec, req := goiList(serviceGia{err: loi}, "abc")
-	want := `{"success":false,"data":null,"msg":"Internal server error"}`
+	want := httpxtest.Loi(500, "Internal server error")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Errorf("= %d %s\nmuốn 500 %s", rec.Code, rec.Body.String(), want)
 	}

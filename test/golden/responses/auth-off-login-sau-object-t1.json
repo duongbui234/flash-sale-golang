@@ -2,8 +2,21 @@
   "audit": [],
   "bcryptRounds": 10,
   "body": {
+    "code": "VALIDATION_FAILED",
+    "correlationId": "golden-off-49-login-sau-object-t1",
     "data": null,
+    "errors": [
+      "property a should not exist",
+      "Email không được để trống",
+      "Email không hợp lệ",
+      "Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn số",
+      "Mật khẩu không được để trống",
+      "Mật khẩu phải có ít nhất 8 ký tự, chứa cả chữ lẫn số",
+      "password must be a string"
+    ],
+    "message": "property a should not exist",
     "msg": "property a should not exist",
+    "statusCode": 400,
     "success": false
   },
   "bodyRaw": null,
@@ -12,7 +25,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -75,7 +88,7 @@
   },
   "setCookie": [],
   "status": 400,
-  "thanSha256": "1739b2f4fc80207dcf5e336e075a6ce203f7c49c7238f079767ea44a58885f17",
+  "thanSha256": "3413d09a6b2aeedaf6536c5a181b6c4fa1a74a1531fb4d91f917f383c60f4bb4",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",

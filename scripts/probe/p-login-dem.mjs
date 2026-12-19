@@ -190,7 +190,7 @@ const redisGia = {
 const prismaGia = { user: { findUnique: async () => ({ id: 'p-login-dem-uid', role: 'USER', password: '' }) } };
 const khongDung = new Proxy({}, { get: (_, k) => { throw new Error(`p-login-dem: không được dùng .${String(k)}`); } });
 const auditGia = { log: () => {} };
-const auth = new AuthService(prismaGia, khongDung, { getClient: () => redisGia }, khongDung, auditGia, khongDung);
+const auth = new AuthService(prismaGia, khongDung, { getClient: () => redisGia }, khongDung, auditGia, khongDung, { disconnectSession() {} }); // 475ac71: RealtimeSessionRegistry
 
 // khoa: login với key `key` mang giá trị s (key kia vắng). true ⇔ ném msg khoá của key đó.
 async function khoa(key, s, msg) {

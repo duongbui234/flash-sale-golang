@@ -31,6 +31,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -266,7 +267,7 @@ func TestPopular_RouterThat_DanhSachV1(t *testing.T) {
 					hdr = map[string]string{mirror.Header: d.Cfg.ShadowMirrorSecret}
 				}
 				resp, body := m.goi(t, http.MethodGet, "/api/v1/search/popular", hdr)
-				if resp.StatusCode != ca.code || body != ca.body {
+				if resp.StatusCode != ca.code || !httpxtest.Khop(body, ca.body) {
 					t.Errorf("= %d %s\nmuốn %d %s", resp.StatusCode, body, ca.code, ca.body)
 				}
 				if muon := map[bool]string{false: "30", true: ""}[laMirror]; resp.Header.Get("X-RateLimit-Limit") != muon {
@@ -321,7 +322,7 @@ func TestPopular_RouterThat_DBLoi(t *testing.T) {
 func TestPopular_RouterThat_TokenBucketCan_429(t *testing.T) {
 	m := moPopular(t, nil, nil)
 	ctx := context.Background()
-	muon := `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}`
+	muon := httpxtest.Loi(429, "Rate limit exceeded for 'popular'. Retry after 2s.")
 	dat := func(tokens string) {
 		if err := m.rdb.HSet(ctx, appredis.Keys.TokenBucket("popular", m.ip), "tokens", tokens, "updated", "9999999999999").Err(); err != nil {
 			t.Fatal(err)
@@ -336,7 +337,7 @@ func TestPopular_RouterThat_TokenBucketCan_429(t *testing.T) {
 		dat("0")
 		resp, body := m.goi(t, ca.method, ca.path, nil)
 		h := resp.Header
-		if resp.StatusCode != 429 || body != ca.body || h.Get("X-RateLimit-Limit") != "30" ||
+		if resp.StatusCode != 429 || !httpxtest.Khop(body, ca.body) || h.Get("X-RateLimit-Limit") != "30" ||
 			h.Get("X-RateLimit-Remaining") != "0" || h.Get("Retry-After") != "2" {
 			t.Errorf("%s %s = %d %q, Limit %q Remaining %q Retry-After %q; muốn 429 %q, 30, 0, 2",
 				ca.method, ca.path, resp.StatusCode, body, h.Get("X-RateLimit-Limit"), h.Get("X-RateLimit-Remaining"), h.Get("Retry-After"), ca.body)

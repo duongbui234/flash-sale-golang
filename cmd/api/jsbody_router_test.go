@@ -25,6 +25,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -81,9 +82,9 @@ func gzipThu(t *testing.T, s string) []byte {
 	return b.Bytes()
 }
 
-const (
-	msg500     = `{"success":false,"data":null,"msg":"Internal server error"}`
-	msgNgoacMo = `{"success":false,"data":null,"msg":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}`
+var (
+	msg500     = httpxtest.Loi(500, "Internal server error")
+	msgNgoacMo = httpxtest.Loi(400, "Expected property name or '}' in JSON at position 1 (line 1 column 2)")
 )
 
 // Thân hỏng ra 400/500 trước khi so route, trước DecodeSegments, trên router
@@ -102,21 +103,21 @@ func TestRouter_JSBody_LoiTruocKhopRoute(t *testing.T) {
 	}{
 		{"route-khong-ton-tai", "POST", "/api/v1/khong-ton-tai", json, []byte("{"), "", 400, msgNgoacMo, false},
 		{"route-khong-ton-tai-than-dung", "POST", "/api/v1/khong-ton-tai", json, []byte("{}"), "", 404,
-			`{"success":false,"data":null,"msg":"Cannot POST /api/v1/khong-ton-tai"}`, true},
+			httpxtest.LoiID(404, "Cannot POST /api/v1/khong-ton-tai", "corr-cua-client"), true},
 		{"sai-method", "DELETE", "/api/v1/health/live", json, []byte("{"), "", 400, msgNgoacMo, false},
 		{"truoc-decode-segment", "POST", "/api/v1/x/%FF", json, []byte("{"), "", 400, msgNgoacMo, false},
 		{"segment-hong-than-dung", "POST", "/api/v1/x/%FF", json, []byte("{}"), "", 400,
-			`{"success":false,"data":null,"msg":"Failed to decode param '%FF'"}`, false},
+			httpxtest.Loi(400, "Failed to decode param '%FF'"), false},
 		{"strict-null", "POST", "/api/v1/khong-ton-tai", json, []byte("null"), "", 400,
-			`{"success":false,"data":null,"msg":"Unexpected token 'n', \"null\" is not valid JSON"}`, false},
+			httpxtest.Loi(400, "Unexpected token 'n', \"null\" is not valid JSON"), false},
 		{"110kB", "POST", "/api/v1/khong-ton-tai", json, bytes.Repeat([]byte(" "), 110*1024), "", 500, msg500, false},
 		{"charset-latin1", "POST", "/api/v1/khong-ton-tai", "application/json; charset=latin1", []byte("{}"), "", 500, msg500, false},
 		{"gzip-hong", "POST", "/api/v1/khong-ton-tai", json, []byte("rac"), "gzip", 500, msg500, false},
 		{"gzip-hop-le-than-hong", "POST", "/api/v1/khong-ton-tai", json, gzipThu(t, "{"), "gzip", 400, msgNgoacMo, false},
 		{"text-plain-khong-parse", "POST", "/api/v1/khong-ton-tai", "text/plain", []byte("{"), "", 404,
-			`{"success":false,"data":null,"msg":"Cannot POST /api/v1/khong-ton-tai"}`, true},
+			httpxtest.LoiID(404, "Cannot POST /api/v1/khong-ton-tai", "corr-cua-client"), true},
 		{"urlencoded-khong-parse", "POST", "/api/v1/khong-ton-tai", "application/x-www-form-urlencoded", []byte("a=%"), "", 404,
-			`{"success":false,"data":null,"msg":"Cannot POST /api/v1/khong-ton-tai"}`, true},
+			httpxtest.LoiID(404, "Cannot POST /api/v1/khong-ton-tai", "corr-cua-client"), true},
 	} {
 		t.Run(tc.ten, func(t *testing.T) {
 			r := yeuCauThan(tc.method, tc.path, tc.ct, tc.than, "X-Correlation-Id", "corr-cua-client", "Origin", "http://localhost:3000")

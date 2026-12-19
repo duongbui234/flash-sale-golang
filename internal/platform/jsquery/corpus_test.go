@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"math"
 	"os"
@@ -35,6 +36,7 @@ type vector struct {
 	Ra     []Entry           `json:"ra"`
 	Status int               `json:"status"`
 	Msg0   string            `json:"msg0"`
+	TatCa  []string          `json:"tatCa"`
 	Dto    map[string]string `json:"dto"`
 	So     string            `json:"so"`
 	Dat    bool              `json:"dat"`
@@ -241,6 +243,16 @@ func TestCorpus_DTO_KhopNest(t *testing.T) {
 					status, msg := httpx.StatusFor(err)
 					if status != v.Status || msg != v.Msg0 {
 						b.lech(v, "Go %d %q, Nest %d %q", status, msg, v.Status, v.Msg0)
+					}
+					// Thân lỗi Nest 475ac71 ghi đủ mảng message của
+					// ValidationPipe vào errors.
+					var ds httpx.DanhSachLoier
+					if v.TatCa == nil || !errors.As(err, &ds) || !slices.Equal(ds.DanhSachLoi(), v.TatCa) {
+						var co []string
+						if ds != nil {
+							co = ds.DanhSachLoi()
+						}
+						b.lech(v, "errors Go %q, Nest %q", co, v.TatCa)
 					}
 					continue
 				}

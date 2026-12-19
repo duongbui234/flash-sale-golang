@@ -143,8 +143,8 @@ func TestValidate_Loi_400DungEnvelope(t *testing.T) {
 		t.Errorf("Error() = %q", err.Error())
 	}
 	w := httptest.NewRecorder()
-	httpx.WriteError(w, err)
-	if w.Code != 400 || w.Body.String() != `{"success":false,"data":null,"msg":"property zzz should not exist"}` {
+	httpx.WriteError(w, nil, err)
+	if w.Code != 400 || w.Body.String() != `{"success":false,"data":null,"msg":"property zzz should not exist","message":"property zzz should not exist","code":"VALIDATION_FAILED","statusCode":400,"errors":["property zzz should not exist","limit must not be greater than 50","limit must not be less than 1","limit must be an integer number"],"correlationId":"unknown"}` {
 		t.Errorf("envelope = %d %s", w.Code, w.Body.String())
 	}
 }

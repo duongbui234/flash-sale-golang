@@ -24,6 +24,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/internal/proxy"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
@@ -370,7 +371,7 @@ func TestLamCanBucketTbHet_Popular429(t *testing.T) {
 	ctx := context.Background()
 	const ip, path = "10.77.99.31", "/api/v1/search/popular"
 	keyTB, keyRL := appredis.Keys.TokenBucket("popular", ip), appredis.Keys.RateLimit(ip, path)
-	muon := `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}`
+	muon := httpxtest.Loi(429, "Rate limit exceeded for 'popular'. Retry after 2s.")
 	for _, ca := range []struct{ method, body string }{{http.MethodGet, muon}, {http.MethodHead, ""}} {
 		t.Run(ca.method, func(t *testing.T) {
 			r := golden.Request{ID: "thu-tb-het", Method: ca.method, Path: path, Special: golden.SpecialTbHet,
@@ -385,7 +386,7 @@ func TestLamCanBucketTbHet_Popular429(t *testing.T) {
 			defer srv.Close()
 			resp, body := replayQuaServer(t, srv, r)
 			h := resp.Header
-			if resp.StatusCode != http.StatusTooManyRequests || string(body) != ca.body || h.Get("X-RateLimit-Limit") != "30" ||
+			if resp.StatusCode != http.StatusTooManyRequests || !httpxtest.Khop(string(body), ca.body) || h.Get("X-RateLimit-Limit") != "30" ||
 				h.Get("X-RateLimit-Remaining") != "0" || h.Get("Retry-After") != "2" {
 				t.Errorf("%s = %d %q, Limit %q Remaining %q Retry-After %q; muốn 429 %q, 30, 0, 2", ca.method,
 					resp.StatusCode, body, h.Get("X-RateLimit-Limit"), h.Get("X-RateLimit-Remaining"), h.Get("Retry-After"), ca.body)
@@ -407,7 +408,7 @@ func TestLamCanBucketTbHet_Search429(t *testing.T) {
 	ctx := context.Background()
 	const ip, path = "10.77.99.41", "/api/v1/search"
 	keyTB, keyRL := appredis.Keys.TokenBucket("search", ip), appredis.Keys.RateLimit(ip, path)
-	muon := `{"success":false,"data":null,"msg":"Rate limit exceeded for 'search'. Retry after 1s."}`
+	muon := httpxtest.Loi(429, "Rate limit exceeded for 'search'. Retry after 1s.")
 	for _, ca := range []struct{ method, body string }{{http.MethodGet, muon}, {http.MethodHead, ""}} {
 		t.Run(ca.method, func(t *testing.T) {
 			r := golden.Request{ID: "thu-tb-het-search", Method: ca.method, Path: path + "?q=zzqy", Special: golden.SpecialTbHet,
@@ -419,7 +420,7 @@ func TestLamCanBucketTbHet_Search429(t *testing.T) {
 			defer srv.Close()
 			resp, body := replayQuaServer(t, srv, r)
 			h := resp.Header
-			if resp.StatusCode != http.StatusTooManyRequests || string(body) != ca.body || h.Get("X-RateLimit-Limit") != "60" ||
+			if resp.StatusCode != http.StatusTooManyRequests || !httpxtest.Khop(string(body), ca.body) || h.Get("X-RateLimit-Limit") != "60" ||
 				h.Get("X-RateLimit-Remaining") != "0" || h.Get("Retry-After") != "1" {
 				t.Errorf("%s = %d %q, Limit %q Remaining %q Retry-After %q; muốn 429 %q, 60, 0, 1", ca.method,
 					resp.StatusCode, body, h.Get("X-RateLimit-Limit"), h.Get("X-RateLimit-Remaining"), h.Get("Retry-After"), ca.body)
@@ -436,8 +437,8 @@ func TestLamCanBucketTbHet_Search429(t *testing.T) {
 // cùng 429 mà thân khác (vd "1s." thay "2s.") ⇒ diff nêu đường lệch; Go trả
 // status khác ⇒ không bao giờ match. Cặp không có 429 đi đúng đường cũ.
 func TestSoCapGolden_429SoThan(t *testing.T) {
-	const than2s = `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 2s."}`
-	const than1s = `{"success":false,"data":null,"msg":"Rate limit exceeded for 'popular'. Retry after 1s."}`
+	than2s := httpxtest.Loi(429, "Rate limit exceeded for 'popular'. Retry after 2s.")
+	than1s := httpxtest.Loi(429, "Rate limit exceeded for 'popular'. Retry after 1s.")
 	req, _ := http.NewRequest(http.MethodGet, "/api/v1/search/popular", nil)
 	rule := proxy.Rule{Match: "golden:thu"}
 	for _, tc := range []struct {
@@ -447,12 +448,12 @@ func TestSoCapGolden_429SoThan(t *testing.T) {
 	}{
 		{"cùng 429, cùng thân", proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.OutcomeMatch, ""},
 		{"cùng 429, thân rỗng (HEAD)", proxy.Captured{Status: 429}, proxy.Captured{Status: 429}, proxy.OutcomeMatch, ""},
-		{"cùng 429, thân khác", proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.Captured{Status: 429, Body: []byte(than1s)}, proxy.OutcomeDiff, "msg: "},
+		{"cùng 429, thân khác", proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.Captured{Status: 429, Body: []byte(than1s)}, proxy.OutcomeDiff, "message: "},
 		{"golden 429, Go 200", proxy.Captured{Status: 429, Body: []byte(than2s)}, proxy.Captured{Status: 200, Body: []byte(than2s)}, proxy.OutcomeSkip429, ""},
 		{"không 429: như differ", proxy.Captured{Status: 200, Body: []byte(`{"a":1}`)}, proxy.Captured{Status: 200, Body: []byte(`{"a":2}`)}, proxy.OutcomeDiff, "a: "},
 	} {
 		kq := soCapGolden(t, rule, req, &tc.nest, &tc.goResp)
-		if kq.Outcome != tc.outcome || (tc.diffDau != "" && (len(kq.Diffs) != 1 || !strings.HasPrefix(kq.Diffs[0], tc.diffDau))) {
+		if kq.Outcome != tc.outcome || (tc.diffDau != "" && (len(kq.Diffs) == 0 || !strings.HasPrefix(kq.Diffs[0], tc.diffDau))) {
 			t.Errorf("%s: outcome=%s diffs=%q, muốn %s (diff bắt đầu %q)", tc.ten, kq.Outcome, kq.Diffs, tc.outcome, tc.diffDau)
 		}
 	}

@@ -34,6 +34,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
@@ -167,7 +168,7 @@ func TestLimiter_DuNguong_Tra429VanZADD(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests || goi {
 		t.Fatalf("request thứ 4: status=%d goi=%v, muốn 429 và không gọi handler", rec.Code, goi)
 	}
-	want := `{"success":false,"data":null,"msg":"Quá nhiều request. Vui lòng thử lại sau 60 giây."}`
+	want := httpxtest.Loi(429, "Quá nhiều request. Vui lòng thử lại sau 60 giây.")
 	if got := rec.Body.String(); got != want {
 		t.Errorf("body 429:\n got %s\nwant %s", got, want)
 	}

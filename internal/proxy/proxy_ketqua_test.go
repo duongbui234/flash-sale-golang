@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 )
 
 // traVe là handler upstream trả status và body cố định.
@@ -270,7 +272,7 @@ func TestProxy_NestLoi_KhongMirror_GhiSkipNestError(t *testing.T) {
 // Nest (status, header, thân). HEAD đi rule của GET (P5) nên cũng vậy. Status
 // khác của Nest (404, 500) vẫn mirror như cũ: chỉ 429 bị bỏ.
 func TestProxy_Nest429_KhongMirror(t *testing.T) {
-	const than = `{"success":false,"data":null,"msg":"Rate limit exceeded for 'suggest'. Retry after 1s."}`
+	than := httpxtest.Loi(429, "Rate limit exceeded for 'suggest'. Retry after 1s.")
 	tests := []struct {
 		ten        string
 		method     string

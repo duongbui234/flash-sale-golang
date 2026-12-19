@@ -51,6 +51,8 @@ var (
 //     số mảng tăng dần trước — jsjson.ChiSoMang — rồi thứ tự chèn), key trùng
 //     lấy giá trị sau ở vị trí đầu, "__proto__" là key thường, 1e400 là
 //     Infinity, chuỗi giữ surrogate lẻ (WTF-8);
+//   - chuỗi không nằm dưới key PII (kể cả gốc, phần tử mảng) ⇒
+//     maskEmailTrongChuoi (Nest 475ac71);
 //   - object: key thuộc tenPII ⇒ maskValue(key, giá trị), giá trị là object
 //     hay mảng cũng không đi vào trong; key khác ⇒ đệ quy. Key "__proto__" bị
 //     bỏ: `out[k] = …` của Nest gọi setter __proto__ (đổi prototype của out)
@@ -124,7 +126,7 @@ func ghiMask(b *bytes.Buffer, v jsbody.Value, sau int) error {
 		}
 		b.WriteByte(']')
 	case jsbody.KieuChuoi:
-		httpx.ChuoiJSONNode(b, v.ChuoiWTF8())
+		httpx.ChuoiJSONNode(b, maskEmailTrongChuoi(v.ChuoiWTF8()))
 	case jsbody.KieuSo:
 		if f := v.So(); math.IsInf(f, 0) {
 			b.WriteString("null") // JSON.stringify(Infinity)
@@ -137,6 +139,22 @@ func ghiMask(b *bytes.Buffer, v jsbody.Value, sau int) error {
 		b.WriteString("null")
 	}
 	return nil
+}
+
+// reEmailTrongChuoi là EMAIL_IN_TEXT của Nest 475ac71 (pii.masker.ts, commit
+// 7445e40). Lớp ký tự toàn ASCII nên chạy trên byte WTF-8 cũng như trên đơn
+// vị UTF-16 của JS (byte ≥ 0x80 không bao giờ khớp); regexp của Go chọn đúng
+// match mà engine quay lui (V8) chọn.
+var reEmailTrongChuoi = regexp.MustCompile(`([A-Za-z0-9._%+-]{1,2})[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})`)
+
+// maskEmailTrongChuoi là maskEmailsInText: thay mọi email lẫn trong chuỗi tự
+// do bằng 2 ký tự đầu của phần local + "***@" + domain. maskPiiDeep gọi nó cho
+// MỌI chuỗi không nằm dưới key PII (key của object giữ nguyên).
+func maskEmailTrongChuoi(s string) string {
+	if !strings.Contains(s, "@") {
+		return s
+	}
+	return reEmailTrongChuoi.ReplaceAllString(s, "${1}***@${2}")
 }
 
 // maskValue port maskValue(key, value) của Nest (pii.masker.ts:12-33), trả

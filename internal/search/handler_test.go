@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mirror"
 )
@@ -75,7 +76,7 @@ func TestHandlerTimKiem_400(t *testing.T) {
 	} {
 		n := &nhanSuggest{}
 		rec, _ := goiTimKiem(serviceGia{nhan: n}, context.Background(), ca.query)
-		if rec.Code != 400 || rec.Body.String() != loi400(ca.msg) || n.goi != 0 {
+		if rec.Code != 400 || !httpxtest.KhopKiemTra(rec.Body.String(), ca.msg) || n.goi != 0 {
 			t.Errorf("%q: = %d %s, service gọi %d lần\nmuốn 400 %s", ca.query, rec.Code, rec.Body.String(), n.goi, loi400(ca.msg))
 		}
 	}

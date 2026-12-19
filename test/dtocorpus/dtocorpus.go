@@ -27,9 +27,12 @@ type Dong struct {
 	DauVao  string  `json:"dauVao"`
 	KetQua  string  `json:"ketQua"`
 	MsgJSON *string `json:"msgJSON"`
-	GiaTri  *string `json:"giaTri"`
-	Nem     string  `json:"nem"`
-	So      int     `json:"-"`
+	// TatCaJSON: JSON.stringify(message) — mảng đủ của ValidationPipe, thân
+	// lỗi Nest 475ac71 ghi vào errors.
+	TatCaJSON *string `json:"tatCaJSON"`
+	GiaTri    *string `json:"giaTri"`
+	Nem       string  `json:"nem"`
+	So        int     `json:"-"`
 }
 
 // Doc đọc mọi dòng của dto trong file (dòng đầu là header `_dau`).
@@ -82,6 +85,7 @@ func kiemLoi(t *testing.T, d Dong, err error) bool {
 		if got := buf.String(); got != *d.MsgJSON {
 			t.Errorf("dòng %d (%s): msg Go %s, Nest %s", d.So, d.ID, got, *d.MsgJSON)
 		}
+		KiemTatCa(t, d.So, d.ID, err, d.TatCaJSON)
 	default:
 		t.Errorf("dòng %d (%s): kết quả %q chưa hỗ trợ", d.So, d.ID, d.KetQua)
 	}
@@ -174,4 +178,31 @@ func GiaTri(v jsbody.Value) any {
 		return x
 	}
 	panic("dtocorpus: kiểu chưa hỗ trợ")
+}
+
+// KiemTatCa so mảng errors của lỗi Go (httpx.DanhSachLoier, mỗi phần tử ghi
+// như JSON.stringify) với tatCaJSON của corpus.
+func KiemTatCa(t *testing.T, so int, id string, err error, tatCaJSON *string) {
+	t.Helper()
+	if tatCaJSON == nil {
+		t.Errorf("dòng %d (%s): corpus thiếu tatCaJSON — sinh lại bằng probe", so, id)
+		return
+	}
+	var ds httpx.DanhSachLoier
+	if !errors.As(err, &ds) {
+		t.Errorf("dòng %d (%s): lỗi Go không mang errors, Nest %s", so, id, *tatCaJSON)
+		return
+	}
+	var buf bytes.Buffer
+	buf.WriteByte('[')
+	for i, m := range ds.DanhSachLoi() {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		httpx.ChuoiJSONNode(&buf, m)
+	}
+	buf.WriteByte(']')
+	if got := buf.String(); got != *tatCaJSON {
+		t.Errorf("dòng %d (%s): errors Go %s, Nest %s", so, id, got, *tatCaJSON)
+	}
 }

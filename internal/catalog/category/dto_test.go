@@ -13,6 +13,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
+	"github.com/ddevtk/flash-sale-golang/test/dtocorpus"
 )
 
 // Corpus của scripts/probe/p-category-dto.mjs (ValidationPipe THẬT của Nest
@@ -28,6 +29,7 @@ type dongCategoryDTO struct {
 	ThanB64 string  `json:"thanB64"`
 	KetQua  string  `json:"ketQua"`
 	MsgJSON *string `json:"msgJSON"`
+	TatCa   *string `json:"tatCaJSON"`
 	Nem     string  `json:"nem"`
 	dong    int
 }
@@ -97,6 +99,7 @@ func kiemCorpusCategory(t *testing.T, sc jsquery.SchemaThan, dto string, toiThie
 			if buf.String() != *d.MsgJSON {
 				t.Errorf("dòng %d (%s): msg Go %s, Nest %s", d.dong, d.ID, buf.String(), *d.MsgJSON)
 			}
+			dtocorpus.KiemTatCa(t, d.dong, d.ID, err, d.TatCa)
 			if st, _ := httpx.StatusFor(err); st != http.StatusBadRequest {
 				t.Errorf("dòng %d (%s): status %d", d.dong, d.ID, st)
 			}

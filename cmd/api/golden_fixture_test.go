@@ -921,6 +921,7 @@ func replayGoldenFixture(t *testing.T, d routerDeps, rdb *goredis.Client, tbl *p
 func soCapGolden(t *testing.T, rule proxy.Rule, req *http.Request, nest, goResp *proxy.Captured) proxy.Result {
 	t.Helper()
 	n, g := *nest, *goResp
+	g.Body = golden.ChuanHoaCorrelationID(n.Body, g.Body)
 	if n.Status == http.StatusTooManyRequests && g.Status == n.Status {
 		n.Status, g.Status = 0, 0
 	}

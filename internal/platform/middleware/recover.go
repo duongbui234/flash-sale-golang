@@ -21,7 +21,7 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 						slog.String("method", r.Method),
 						slog.String("stack", string(debug.Stack())),
 					)
-					httpx.WriteErr(w, http.StatusInternalServerError, "Internal server error")
+					httpx.WriteErr(w, r, http.StatusInternalServerError, "Internal server error")
 				}
 			}()
 			next.ServeHTTP(w, r)

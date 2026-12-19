@@ -2,8 +2,12 @@
   "audit": [],
   "bcryptRounds": 10,
   "body": {
+    "code": "TOO_MANY_REQUESTS",
+    "correlationId": "golden-off-45-login-tb-can",
     "data": null,
+    "message": "Rate limit exceeded for 'login'. Retry after 13s.",
     "msg": "Rate limit exceeded for 'login'. Retry after 13s.",
+    "statusCode": 429,
     "success": false
   },
   "bodyRaw": null,
@@ -29,7 +33,7 @@
   "headers": {
     "access-control-allow-credentials": "true",
     "access-control-allow-origin": "http://localhost:3000",
-    "content-security-policy": "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
+    "content-security-policy": "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests",
     "content-type": "application/json; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-site",
@@ -121,7 +125,7 @@
   },
   "setCookie": [],
   "status": 429,
-  "thanSha256": "a378db7b9a0d8a61bff8c739b229170f1175ff5490ed5a2dcb6239386db5270f",
+  "thanSha256": "ddc996839d9f3fa31813ff82f2f5239d5b0ca97f8d2a03e7b59b7b34ab4b292e",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",

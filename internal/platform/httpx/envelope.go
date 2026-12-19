@@ -2,10 +2,8 @@
 package httpx
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
-	"unicode/utf8"
 )
 
 // DefaultOKMessage khớp giá trị mặc định của TransformInterceptor bên NestJS
@@ -52,26 +50,11 @@ func WriteCreatedKhongData(w http.ResponseWriter, msg string) {
 	writeJSON(w, http.StatusCreated, envelopeKhongData{Success: true, Msg: msg})
 }
 
-// WriteErr ghi envelope lỗi {"success":false,"data":null,"msg":<msg>} của
-// HttpExceptionFilter. msg là UTF-8 hợp lệ ⇒ json.Marshal như mọi envelope
-// (ID-009). msg là chuỗi JS dạng WTF-8 có surrogate lẻ — thông điệp V8 cắt
-// đôi một cặp, lỗi whitelist mang nguyên key có surrogate lẻ (spec SP2 §12.1
-// M4) — ⇒ ghi tay cùng envelope, msg qua ChuoiJSONNode như JSON.stringify của
-// Express: json.Marshal sẽ đổi từng byte của surrogate thành U+FFFD. Chuỗi có
-// byte hỏng khác (không phải WTF-8: byte thô ≥ 0x80 của request-line, ID-010)
-// giữ đường json.Marshal như cũ. Status và Content-Type như nhau ở mọi nhánh.
-func WriteErr(w http.ResponseWriter, status int, msg string) {
-	if utf8.ValidString(msg) || !laWTF8(msg) {
-		writeJSON(w, status, envelope{Success: false, Data: nil, Msg: msg})
-		return
-	}
-	var b bytes.Buffer
-	b.WriteString(`{"success":false,"data":null,"msg":`)
-	ChuoiJSONNode(&b, msg)
-	b.WriteByte('}')
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_, _ = w.Write(b.Bytes())
+// WriteErr ghi thân lỗi (loi.go) cho một HttpException của Nest chỉ có
+// status và message chuỗi (code là tên HttpStatus, không errors, không
+// details). correlationId lấy từ r.
+func WriteErr(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	WriteLoi(w, r, ThanLoi{Status: status, Msg: msg})
 }
 
 // WriteRouteNotFound ghi 404 của NestJS cho request không khớp route nào:
@@ -84,7 +67,7 @@ func WriteErr(w http.ResponseWriter, status int, msg string) {
 // `GET /api/v1/nope/%3Cscript%3E` giữ nguyên "%3Cscript%3E". r.URL.RequestURI()
 // cho đúng chuỗi đó (EscapedPath + RawQuery), khác r.URL.Path (đã decode).
 func WriteRouteNotFound(w http.ResponseWriter, r *http.Request) {
-	WriteErr(w, http.StatusNotFound, "Cannot "+r.Method+" "+r.URL.RequestURI())
+	WriteErr(w, r, http.StatusNotFound, "Cannot "+r.Method+" "+r.URL.RequestURI())
 }
 
 // WriteRaw bỏ qua envelope — dùng cho webhook (tương đương @SkipResponseTransform)
@@ -100,7 +83,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"success":false,"data":null,"msg":"Internal server error"}`))
+		_, _ = w.Write([]byte(`{"success":false,"data":null,"msg":"Internal server error","message":"Internal server error","code":"INTERNAL_SERVER_ERROR","statusCode":500,"correlationId":"unknown"}`))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

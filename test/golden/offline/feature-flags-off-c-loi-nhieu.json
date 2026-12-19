@@ -27,7 +27,7 @@
     ],
     [
       "Content-Security-Policy",
-      "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none';font-src 'self' https: data:;img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests"
+      "default-src 'none';base-uri 'none';font-src 'self' https: data:;form-action 'none';frame-ancestors 'none';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests"
     ],
     [
       "Cross-Origin-Opener-Policy",
@@ -78,7 +78,7 @@
       "application/json; charset=utf-8"
     ]
   ],
-  "body": "{\"success\":false,\"data\":null,\"msg\":\"name must be lowercase snake_case, start with letter, 3-64 chars\"}",
+  "body": "{\"success\":false,\"data\":null,\"msg\":\"name must be lowercase snake_case, start with letter, 3-64 chars\",\"message\":\"name must be lowercase snake_case, start with letter, 3-64 chars\",\"code\":\"VALIDATION_FAILED\",\"statusCode\":400,\"errors\":[\"name must be lowercase snake_case, start with letter, 3-64 chars\",\"enabled must be a boolean value\",\"rolloutPercentage must not be greater than 100\",\"rolloutPercentage must not be less than 0\",\"rolloutPercentage must be an integer number\"],\"correlationId\":\"ks3b-offline\"}",
   "dbSau": {
     "platform.feature_flags": [
       {

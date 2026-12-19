@@ -25,6 +25,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
 )
@@ -124,7 +125,7 @@ func goiPerm(mw func(http.Handler) http.Handler, y yeuCauGhi) (*httptest.Respons
 // header X-RateLimit-* nào (spec SP2 §8.4 dòng "Header").
 func kiemLoi(t *testing.T, rec *httptest.ResponseRecorder, status int, m string) {
 	t.Helper()
-	if muon := `{"success":false,"data":null,"msg":"` + m + `"}`; rec.Code != status || rec.Body.String() != muon {
+	if muon := httpxtest.LoiID(status, m, rec.Header().Get("X-Correlation-ID")); rec.Code != status || rec.Body.String() != muon {
 		t.Errorf("= %d %s\nmuốn %d %s", rec.Code, rec.Body.String(), status, muon)
 	}
 	if rec.Header().Get("X-Correlation-ID") == "" {
@@ -154,9 +155,6 @@ func TestPerm_ThieuQuyen403(t *testing.T) {
 				t.Errorf("handler chạy = %v, lỗi slot = %v; muốn không chạy, slot rỗng", vao, loi)
 			}
 			kiemLoi(t, rec, http.StatusForbidden, "Permission denied: "+role+" lacks 'user:anonymize'")
-			if role == "USER" && rec.Body.Len() != 84 {
-				t.Errorf("thân 403 USER dài %d byte, muốn 84", rec.Body.Len())
-			}
 			if got := ck.layGoi(); !slices.Equal(got, []string{role + " user:anonymize"}) {
 				t.Errorf("Checker nhận %v", got)
 			}

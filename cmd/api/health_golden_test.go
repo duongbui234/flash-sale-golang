@@ -14,7 +14,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -86,13 +88,24 @@ func TestRouter_HealthReadyKhopGoldenProbe_KhongCanHaTang(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := httptest.NewRecorder()
-			buildRouter(tc.deps(t)).ServeHTTP(w, httptest.NewRequest(rec.Request.Method, rec.Request.Path, nil))
+			req := httptest.NewRequest(rec.Request.Method, rec.Request.Path, nil)
+			// Probe p-health-down gửi X-Correlation-ID cố định (thân lỗi Nest
+			// 475ac71 mang nó).
+			req.Header.Set("X-Correlation-ID", "p-health-down")
+			buildRouter(tc.deps(t)).ServeHTTP(w, req)
 			body := w.Body.Bytes()
 
 			if w.Code != rec.Status {
 				t.Errorf("status = %d, golden NestJS = %d; body Go: %s", w.Code, rec.Status, body)
 			}
-			if want := byteNestJS(t, rec); !bytes.Equal(body, want) {
+			if _, coDetails := rec.Body.(map[string]any)["details"]; coDetails {
+				// details lồng: thứ tự key của Nest không còn trong golden ⇒ so
+				// có cấu trúc (thứ tự do internal/health khoá).
+				var got any
+				if err := json.Unmarshal(body, &got); err != nil || !reflect.DeepEqual(got, rec.Body) {
+					t.Errorf("body khác golden:\n  Go     = %s\n  golden = %#v", body, rec.Body)
+				}
+			} else if want := byteNestJS(t, rec); !bytes.Equal(body, want) {
 				t.Errorf("body khác byte NestJS:\n  Go     = %q\n  NestJS = %q", body, want)
 			}
 			soSanhHeaderGolden(t, rec, w.Header())

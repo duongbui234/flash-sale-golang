@@ -457,7 +457,8 @@ const CASES = [
 
 async function goi(port) {
   const t0 = performance.now();
-  const res = await fetch(`http://127.0.0.1:${port}${PATH_READY}`);
+  // correlationId cố định: thân lỗi Nest 475ac71 mang nó (golden tất định).
+  const res = await fetch(`http://127.0.0.1:${port}${PATH_READY}`, { headers: { 'x-correlation-id': 'p-health-down' } });
   const raw = await res.text();
   const ms = Math.round(performance.now() - t0);
   const headers = {};
