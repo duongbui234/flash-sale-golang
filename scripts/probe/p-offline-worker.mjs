@@ -10,16 +10,19 @@
 //    "esTraVe"?,"seed"?} — payloadText (văn bản thô của payload) do
 //    BenNest.GuiWorker thêm để content đúng byte của file mục.
 //   {"loai":"nhip","worker","msDongHo",…}
-// - message: gọi method @RabbitSubscribe có queue trùng, như golevelup giao
-//   (connection.js setupSubscriberChannel): payload = JSON.parse(content),
-//   (payload, msg, headers); trả Nack ⇒ ack=false, ném ⇒ ack=false, còn lại
-//   ack=true.
+// - message: gọi method @RabbitSubscribe có queue trùng, như golevelup 9.1.2
+//   giao (connection.js setupSubscriberChannel + deserializeMessage): content
+//   luôn là Buffer (kể cả rỗng) nên payload = JSON.parse(content) luôn chạy;
+//   ném ⇒ "nack-requeue" (errorHandler mặc định REQUEUE), handler không chạy.
+//   Gọi (payload, msg, headers); trả Nack ⇒ "nack" (hay "nack-requeue" nếu
+//   Nack(true)), lỗi thoát handler ⇒ "nack-requeue", còn lại "ack".
 // - nhip: gọi method @Cron (một method duy nhất trong các lớp của mục, hoặc
-//   mục.nhip nêu tên); ném ⇒ ack=false.
+//   mục.nhip nêu tên); ném ⇒ "nack", không ⇒ "ack".
 // - seed: file trong test/testdb/seed nạp ngay trước bước (Go làm y hệt ở
 //   BenGoWorker.GuiWorker).
-// Kết quả: {"ack","amqp":[{exchange,routingKey,messageId,type,headers,
-// bodyText}],"es":[{method,path,bodyText}],"s3":[]} — thân là văn bản thô,
+// Kết quả: {"ketQua","amqp":[{exchange,routingKey,messageId,type,persistent,
+// headers,bodyText}],"es":[{method,path,bodyText}],"s3":[]} — ketQua là
+// "ack" | "nack" | "nack-requeue" (replaydiff.KetQua*); thân là văn bản thô,
 // Go đổi bằng replaydiff.ThanTuVanBan. Thao tác MinIO do S3Gia phía Go ghi.
 'use strict';
 
@@ -48,12 +51,19 @@ export function taoBoGhi({ req, dist }) {
   // AmqpConnection giả: publish tuần tự hoá như golevelup (connection.js
   // publish + serializer mặc định), ghi mọi lượt gọi; brokerTuChoi ⇒ Promise
   // reject như ChannelWrapper khi broker nack; connected=false khi matKetNoi
-  // (outbox-publisher kiểm trước khi publish).
+  // (outbox-publisher kiểm trước khi publish). persistent ghi như amqplib
+  // (api_args.js: persistent truthy ⇒ deliveryMode 2). Option ngoài
+  // OPTION_PUBLISH (bộ ghi không so) ⇒ ghi vào loi, chayBuocWorker ném sau
+  // bước — không để service nuốt mất lỗi qua retry của nó.
+  const OPTION_PUBLISH = new Set(['messageId', 'type', 'persistent', 'timestamp', 'headers']);
   const amqp = {
     connected: true,
     tuChoi: false,
     ghi: [],
+    loi: [],
     publish(exchange, routingKey, message, options = {}) {
+      const la = Object.keys(options).filter((k) => !OPTION_PUBLISH.has(k));
+      if (la.length) this.loi.push(`publish ${exchange}/${routingKey}: option bộ ghi không so: ${la.join(', ')}`);
       let buf;
       if (message instanceof Buffer) buf = message;
       else if (message instanceof Uint8Array) buf = Buffer.from(message);
@@ -62,7 +72,15 @@ export function taoBoGhi({ req, dist }) {
       const h = { ...(options.headers ?? {}) };
       delete h.traceparent;
       delete h.tracestate;
-      this.ghi.push({ exchange, routingKey, messageId: options.messageId ?? '', type: options.type ?? '', headers: h, bodyText: buf.toString('utf8') });
+      this.ghi.push({
+        exchange,
+        routingKey,
+        messageId: options.messageId ?? '',
+        type: options.type ?? '',
+        persistent: !!options.persistent,
+        headers: h,
+        bodyText: buf.toString('utf8'),
+      });
       return this.tuChoi ? Promise.reject(new Error('broker giả từ chối (nack)')) : Promise.resolve(true);
     },
   };
@@ -157,11 +175,12 @@ export async function chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed, boGhi, r
   if (buoc.worker !== MOD.worker) throw new Error(`bước của worker ${buoc.worker}, app là ${MOD.worker}`);
   if (buoc.seed) await poolDB.query(fs.readFileSync(path.join(dirSeed, buoc.seed), 'utf8'));
   boGhi.amqp.ghi = [];
+  boGhi.amqp.loi = [];
   boGhi.amqp.connected = !buoc.matKetNoi;
   boGhi.amqp.tuChoi = !!buoc.brokerTuChoi;
   boGhi.es.ghi = [];
   boGhi.es.kb = docKichBanES(buoc.esTraVe);
-  let ack;
+  let ketQua;
   if (buoc.loai === 'message') {
     const { RABBIT_HANDLER, Nack } = req('@golevelup/nestjs-rabbitmq');
     const ms = timMethod(MOD.lop, RABBIT_HANDLER, (m) => m.queue === buoc.queue);
@@ -176,24 +195,30 @@ export async function chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed, boGhi, r
       fields: { deliveryTag: 1, redelivered: false, exchange: '', routingKey: buoc.routingKey ?? '', consumerTag: 'p-offline' },
       properties: { headers, ...(buoc.messageId != null ? { messageId: buoc.messageId } : {}) },
     };
+    // deserializeMessage: `if (msg.content)` — Buffer rỗng vẫn truthy ⇒
+    // JSON.parse(content.toString()) luôn chạy (deserializer mặc định).
+    // Ném (thân rỗng hay không phải JSON) hay lỗi thoát handler ⇒ khối catch
+    // của setupSubscriberChannel ⇒ errorHandler theo
+    // defaultSubscribeErrorBehavior = REQUEUE (Nest không đổi) ⇒ nack requeue.
     try {
-      const payload = content.length ? JSON.parse(content.toString()) : undefined;
+      const payload = JSON.parse(content.toString());
       const r = await inst[ms[0].ten](payload, msg, headers);
-      ack = !(r instanceof Nack);
+      ketQua = r instanceof Nack ? (r.requeue ? 'nack-requeue' : 'nack') : 'ack';
     } catch {
-      ack = false; // golevelup: errorHandler (mặc định REQUEUE) — không ack
+      ketQua = 'nack-requeue';
     }
   } else if (buoc.loai === 'nhip') {
     const ms = timMethod(MOD.lop, 'SCHEDULE_CRON_OPTIONS', (_m, ten) => MOD.nhip == null || ten === MOD.nhip);
     if (ms.length !== 1) throw new Error(`worker ${MOD.worker}: ${ms.length} method @Cron`);
     try {
       await app.get(ms[0].L)[ms[0].ten]();
-      ack = true;
+      ketQua = 'ack';
     } catch {
-      ack = false;
+      ketQua = 'nack';
     }
   } else {
     throw new Error(`loai bước ${buoc.loai}`);
   }
-  return { ack, amqp: boGhi.amqp.ghi, es: boGhi.es.ghi, s3: [] };
+  if (boGhi.amqp.loi.length) throw new Error(boGhi.amqp.loi.join('; '));
+  return { ketQua, amqp: boGhi.amqp.ghi, es: boGhi.es.ghi, s3: [] };
 }

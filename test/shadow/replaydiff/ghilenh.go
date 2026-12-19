@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 
+	amqp "github.com/rabbitmq/amqp091-go"
+
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
@@ -32,7 +34,10 @@ type BanGhiAMQP struct {
 	Body       json.RawMessage `json:"body"`
 	MessageID  string          `json:"messageId"`
 	Type       string          `json:"type"`
-	Headers    map[string]any  `json:"headers"`
+	// Persistent: deliveryMode 2 (Go: amqp.Publishing.DeliveryMode; Nest:
+	// option persistent của AmqpConnection.publish).
+	Persistent bool           `json:"persistent"`
+	Headers    map[string]any `json:"headers"`
 }
 
 // BanGhiES là một request tới ES: Path gồm cả query; Body qua ThanTuVanBan.
@@ -128,15 +133,17 @@ func (a *GhiAMQP) Connected() bool {
 	return !a.matKetNoi
 }
 
-// Publish ghi m (bỏ Timestamp và header trace).
+// Publish ghi thuộc tính mà mq.Publisher thật gửi cho m (mq.ThuocTinh), bỏ
+// Timestamp và header trace.
 func (a *GhiAMQP) Publish(_ context.Context, m mq.TinNhan) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.matKetNoi {
 		return mq.ErrMatKetNoi
 	}
-	a.ghi = append(a.ghi, BanGhiAMQP{Exchange: m.Exchange, RoutingKey: m.RoutingKey, Body: ThanTuVanBan(m.Body),
-		MessageID: m.MessageID, Type: m.Type, Headers: ChuanHeaderAMQP(m.Headers)})
+	p := mq.ThuocTinh(m)
+	a.ghi = append(a.ghi, BanGhiAMQP{Exchange: m.Exchange, RoutingKey: m.RoutingKey, Body: ThanTuVanBan(p.Body),
+		MessageID: p.MessageId, Type: p.Type, Persistent: p.DeliveryMode == amqp.Persistent, Headers: ChuanHeaderAMQP(p.Headers)})
 	if a.tuChoi {
 		return ErrBrokerTuChoi
 	}

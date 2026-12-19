@@ -66,7 +66,7 @@
 // Module worker-<tên> (SP4a, spec SP4 §6.1; p-offline-worker.mjs): dựng
 // consumer/service THẬT của worker với AmqpConnection giả và Elasticsearch giả
 // (bộ ghi lệnh), không controller. Chỉ --phuc-vu và --chup: --chup <file> đọc
-// {"buoc": BuocWorker}, xoá, chạy bước, in {"ack","amqp","es","s3","dbSau",
+// {"buoc": BuocWorker}, xoá, chạy bước, in {"ketQua","amqp","es","s3","dbSau",
 // "redis"} (redis: key ⇒ {kieu, giaTri (string), pttl}, bỏ session:*).
 // Exit: 0 xong; 1 lệch/hỏng; 2 đối số hay môi trường sai.
 'use strict';

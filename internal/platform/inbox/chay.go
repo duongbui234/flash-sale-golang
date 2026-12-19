@@ -31,7 +31,8 @@ var errDaDung = errors.New("inbox: worker đã dừng")
 // Qos(10), khai queue đúng tham số Nest, bind, Consume với consumer tag riêng
 // (autoAck tắt). Mỗi delivery chạy XuLy trong goroutine riêng (prefetch chặn
 // trên 10 việc mỗi channel, như amqplib gọi handler không chờ nhau), được đếm
-// ở drain nguồn "consumer:"+ten, rồi Ack hay Nack(requeue=false).
+// ở drain nguồn "consumer:"+ten, rồi Ack, Nack(requeue=false), hay
+// Nack(requeue=true) khi thân không phải JSON (XuLy).
 //
 // h là hạn tx của mỗi message (XuLy), lấy từ pg.HanTxTheoEnv như mọi tx
 // Prisma của Nest.
@@ -153,9 +154,12 @@ func (w *chayNgam) xuLyMot(ctx context.Context, c Consumer, d amqp.Delivery) {
 	defer w.drain.Done(w.nguon)
 	kq := XuLy(ctx, w.pool, c, TinNhanDen{Body: d.Body, MessageID: d.MessageId, Headers: d.Headers}, w.han, w.log)
 	var err error
-	if kq == Ack {
+	switch kq {
+	case Ack:
 		err = d.Ack(false)
-	} else {
+	case NackRequeue:
+		err = d.Nack(false, true)
+	default:
 		err = d.Nack(false, false)
 	}
 	if err != nil {

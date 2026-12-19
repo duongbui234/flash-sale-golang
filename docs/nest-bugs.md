@@ -172,3 +172,11 @@ Port nguyên; mỗi mục là biến thể của `KichBan3g` (≥5 cặp, so v�
 | NB-104 | `review.service.ts` đọc `MINIO_ENDPOINT`/`MINIO_PORT`/`MINIO_BUCKET` từ `process.env` lúc import, trước khi ConfigModule nạp `.env`: chạy chỉ bằng `.env` thì host URL media được chấp nhận là `localhost:9000` | đọc mã; Go đọc biến môi trường thô (`config.MinioHostReview`) |
 | NB-105 | Thân là mảng `[]` qua được ValidationPipe: `POST /reviews` và `POST …/reports` ⇒ 500 (khoá idempotency được nhả); `PATCH …/reply` ghi `seller_reply_at` mà `seller_reply` vẫn `NULL` (outbox `review.replied`); `PATCH /admin/…/status` chỉ đổi `updated_at`, outbox không có `nextStatus`; `PATCH /reviews/:id` là một lần sửa rỗng (`edit_count` + 1) | `rv-off-tao-than-mang`, `rv-off-bc-than-mang`, `rv-off-tl-than-mang`, `rv-off-kd-than-mang`, `rv-off-sua-than-mang`, `rv-chuoi-than-mang-nha-khoa` |
 | NB-106 | `seller_reply = ''` coi như chưa trả lời ⇒ trả lời đè được. Đọc mã: vote đua nhau trùng (P2002) làm hỏng transaction ⇒ 500; `complete()` của idempotency lỗi sau khi review đã commit ⇒ 500 mà review vẫn còn | `rv-off-tl-r12-tra-loi-rong` |
+
+### Consumer nền — SP4a
+
+Port nguyên; khoá bằng test của `platform/inbox` và kết quả ba trạng thái (`ack`/`nack`/`nack-requeue`) của replay worker. Nguồn: spec SP4 §3.2; ruling R-9 của controller SP4a.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-107 | Message độc (thân rỗng hay không phải JSON) bị requeue mãi: golevelup 9.1.2 chạy `JSON.parse` trên mọi content trước handler (Buffer rỗng vẫn truthy, `connection.js` `deserializeMessage`); ném ⇒ errorHandler theo `defaultSubscribeErrorBehavior = REQUEUE` (Nest không đổi, `messaging.module.ts`) ⇒ `nack(requeue=true)`: không vào DLX, handler không chạy, không dòng `processed_events`, message quay vòng chiếm prefetch. Đề xuất sửa sau cutover: `errorBehavior: NACK` (sang DLX) | `TestXuLy_ThanRong_NackRequeue`, `TestXuLy_ThanKhongPhaiJSON_NackRequeue` (`platform/inbox`); `TestBenGoWorker_ThanHong_NackRequeue`, `TestChayWorker_LechAckLaDiff` (`test/shadow/replaydiff`: `nack` ≠ `nack-requeue`) |

@@ -60,7 +60,7 @@ func (p *Publisher) Publish(ctx context.Context, m TinNhan) error {
 	if err != nil {
 		return err
 	}
-	dc, err := ch.PublishWithDeferredConfirmWithContext(ctx, m.Exchange, m.RoutingKey, false, false, thuocTinh(m))
+	dc, err := ch.PublishWithDeferredConfirmWithContext(ctx, m.Exchange, m.RoutingKey, false, false, ThuocTinh(m))
 	if err != nil {
 		p.boKenh()
 		return fmt.Errorf("mq: publish %s/%s: %w", m.Exchange, m.RoutingKey, err)
@@ -114,12 +114,13 @@ func (p *Publisher) boKenh() {
 	}
 }
 
-// thuocTinh dựng amqp.Publishing đúng như message Nest gửi qua
+// ThuocTinh dựng amqp.Publishing đúng như message Nest gửi qua
 // AmqpConnection.publish của @golevelup/nestjs-rabbitmq 9.1.2: persistent
 // (deliveryMode 2), messageId, type, timestamp giây Unix, headers nguyên.
 // KHÔNG đặt ContentType: Golevelup 9.1.2 không đặt content-type (xem
-// TestTinNhan_ThuocTinh).
-func thuocTinh(m TinNhan) amqp.Publishing {
+// TestTinNhan_ThuocTinh). Xuất ra để bộ ghi AMQP của replay
+// (test/shadow/replaydiff.GhiAMQP) ghi đúng thuộc tính gửi đi.
+func ThuocTinh(m TinNhan) amqp.Publishing {
 	return amqp.Publishing{
 		Headers:      m.Headers,
 		DeliveryMode: amqp.Persistent,

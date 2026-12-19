@@ -36,6 +36,10 @@ func poolTrang(t *testing.T) *pgxpool.Pool {
 // hanThu: hạn rộng (mặc định ngoài production) cho các test không thử hạn.
 var hanThu = pg.HanTxTheoEnv("test")
 
+// thanJSON: thân hợp lệ cho test không xét thân (delivery thật luôn có
+// content; thân rỗng ⇒ NackRequeue, xem TestXuLy_ThanRong_NackRequeue).
+var thanJSON = []byte(`{}`)
+
 func logIm() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // demHandler tạo Consumer review.aggregation có handler đếm số lần chạy.
@@ -102,7 +106,7 @@ func TestXuLy_DongCuaNestDaCo_BoQua(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, n := demHandler(nil)
-	m := TinNhanDen{MessageID: "e1"}
+	m := TinNhanDen{Body: thanJSON, MessageID: "e1"}
 
 	if kq := XuLy(context.Background(), pool, c, m, hanThu, logIm()); kq != Ack {
 		t.Fatalf("KetQua = %v, muốn Ack", kq)
@@ -123,7 +127,7 @@ func TestXuLy_ConsumerKhac_VanChay(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, n := demHandler(nil)
-	if kq := XuLy(context.Background(), pool, c, TinNhanDen{MessageID: "e1"}, hanThu, logIm()); kq != Ack || *n != 1 {
+	if kq := XuLy(context.Background(), pool, c, TinNhanDen{Body: thanJSON, MessageID: "e1"}, hanThu, logIm()); kq != Ack || *n != 1 {
 		t.Fatalf("KetQua = %v, handler %d lần; muốn Ack, 1", kq, *n)
 	}
 }
@@ -143,7 +147,7 @@ func TestXuLy_HandlerLoi_RollbackNack(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 
-	if kq := XuLy(ctx, pool, c, TinNhanDen{MessageID: "e1"}, hanThu, log); kq != Nack {
+	if kq := XuLy(ctx, pool, c, TinNhanDen{Body: thanJSON, MessageID: "e1"}, hanThu, log); kq != Nack {
 		t.Fatalf("KetQua = %v, muốn Nack", kq)
 	}
 	if *n != 1 {
@@ -206,7 +210,7 @@ func TestXuLy_HandlerPanic_RollbackNack(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 
-	if kq := XuLy(context.Background(), pool, c, TinNhanDen{MessageID: "e1"}, hanThu, log); kq != Nack {
+	if kq := XuLy(context.Background(), pool, c, TinNhanDen{Body: thanJSON, MessageID: "e1"}, hanThu, log); kq != Nack {
 		t.Fatalf("KetQua = %v, muốn Nack", kq)
 	}
 	if *n != 1 {
@@ -223,7 +227,7 @@ func TestXuLy_HandlerPanic_RollbackNack(t *testing.T) {
 	}
 	// Kết nối về pool sạch: message sau vẫn xử lý được.
 	c2, n2 := demHandler(nil)
-	if kq := XuLy(context.Background(), pool, c2, TinNhanDen{MessageID: "e2"}, hanThu, logIm()); kq != Ack || *n2 != 1 {
+	if kq := XuLy(context.Background(), pool, c2, TinNhanDen{Body: thanJSON, MessageID: "e2"}, hanThu, logIm()); kq != Ack || *n2 != 1 {
 		t.Fatalf("message sau panic: KetQua = %v, handler %d lần; muốn Ack, 1", kq, *n2)
 	}
 }
@@ -232,7 +236,7 @@ func TestXuLy_HandlerPanic_RollbackNack(t *testing.T) {
 func TestXuLy_HandlerNil_Nack(t *testing.T) {
 	pool := poolTrang(t)
 	c := Consumer{TenNest: "review.aggregation"}
-	if kq := XuLy(context.Background(), pool, c, TinNhanDen{MessageID: "e1"}, hanThu, logIm()); kq != Nack {
+	if kq := XuLy(context.Background(), pool, c, TinNhanDen{Body: thanJSON, MessageID: "e1"}, hanThu, logIm()); kq != Nack {
 		t.Fatalf("KetQua = %v, muốn Nack", kq)
 	}
 	if got := demDong(t, pool, `SELECT count(*) FROM platform.processed_events`); got != 0 {
@@ -256,7 +260,7 @@ func TestXuLy_QuaHanTx_RollbackNack(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	han := pg.HanTx{Cho: time.Second, Tong: 50 * time.Millisecond}
 
-	if kq := XuLy(context.Background(), pool, c, TinNhanDen{MessageID: "e1"}, han, log); kq != Nack {
+	if kq := XuLy(context.Background(), pool, c, TinNhanDen{Body: thanJSON, MessageID: "e1"}, han, log); kq != Nack {
 		t.Fatalf("KetQua = %v, muốn Nack", kq)
 	}
 	if *n != 1 {
@@ -271,4 +275,38 @@ func TestXuLy_QuaHanTx_RollbackNack(t *testing.T) {
 	if !strings.Contains(buf.String(), "level=ERROR") {
 		t.Fatalf("không log error khi quá hạn: %s", buf.String())
 	}
+}
+
+// Ruling R-9: golevelup 9.1.2 chạy JSON.parse trên content (Buffer, kể cả
+// rỗng) trước handler; ném ⇒ errorHandler mặc định REQUEUE ⇒ nack requeue,
+// handler không chạy, không dòng khử trùng.
+func kiemThanHong(t *testing.T, than []byte) {
+	t.Helper()
+	pool := poolTrang(t)
+	c, n := demHandler(nil)
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+
+	if kq := XuLy(context.Background(), pool, c, TinNhanDen{Body: than, MessageID: "e1"}, hanThu, log); kq != NackRequeue {
+		t.Fatalf("KetQua = %v, muốn NackRequeue", kq)
+	}
+	if *n != 0 {
+		t.Fatalf("handler chạy %d lần, muốn 0", *n)
+	}
+	if got := demDong(t, pool, `SELECT count(*) FROM platform.processed_events`); got != 0 {
+		t.Fatalf("processed_events có %d dòng, muốn 0", got)
+	}
+	if !strings.Contains(buf.String(), "level=ERROR") || !strings.Contains(buf.String(), "review.aggregation") {
+		t.Fatalf("thiếu log error nêu consumer: %s", buf.String())
+	}
+}
+
+func TestXuLy_ThanRong_NackRequeue(t *testing.T) {
+	kiemThanHong(t, nil)
+	kiemThanHong(t, []byte{})
+}
+
+func TestXuLy_ThanKhongPhaiJSON_NackRequeue(t *testing.T) {
+	kiemThanHong(t, []byte(`khong phai json`))
+	kiemThanHong(t, []byte(`{"a":1`))
 }

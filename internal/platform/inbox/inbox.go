@@ -3,11 +3,13 @@
 // processed-event.service.ts của Nest 475ac71 (spec SP4 §3.2): mỗi message
 // chạy trong MỘT transaction gồm dòng khử trùng platform.processed_events và
 // việc của handler; handler lỗi ⇒ rollback cả hai, Nack(requeue=false) sang
-// DLX, không thử lại. Phần đăng ký với broker ở chay.go.
+// DLX, không thử lại. Thân không phải JSON thì như golevelup: Nack có requeue,
+// handler không chạy. Phần đăng ký với broker ở chay.go.
 package inbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -33,11 +35,17 @@ type KetQua int
 const (
 	Ack  KetQua = iota // xong (kể cả bỏ qua vì đã xử lý)
 	Nack               // lỗi: Nack(requeue=false) ⇒ DLX
+	// NackRequeue: thân không phải JSON ⇒ Nack(requeue=true), như
+	// errorHandler mặc định REQUEUE của golevelup 9.1.2 (ruling R-9).
+	NackRequeue
 )
 
 func (k KetQua) String() string {
-	if k == Ack {
+	switch k {
+	case Ack:
 		return "Ack"
+	case NackRequeue:
+		return "NackRequeue"
 	}
 	return "Nack"
 }
@@ -67,6 +75,12 @@ func EventID(m TinNhanDen) (string, bool) {
 }
 
 // XuLy chạy một message theo dispatch() của base-consumer.ts:
+//  0. Trước cả dispatch, như setupSubscriberChannel của golevelup 9.1.2
+//     (connection.js deserializeMessage): content luôn là Buffer (kể cả rỗng)
+//     nên JSON.parse luôn chạy; ném ⇒ log error, errorHandler mặc định
+//     REQUEUE (defaultSubscribeErrorBehavior, Nest không đổi) ⇒ NackRequeue,
+//     không mở tx, handler không chạy, không dòng khử trùng. Message độc như
+//     vậy quay vòng mãi — port nguyên (ruling R-9).
 //  1. Có eventId ⇒ DanhDauDaXuLy trong tx; không dòng nào ⇒ đã xử lý (bởi Go
 //     hay Nest, cùng chuỗi consumer) ⇒ commit, Ack, handler không chạy.
 //  2. Không eventId ⇒ warning, chạy handler không khử trùng.
@@ -79,6 +93,12 @@ func EventID(m TinNhanDen) (string, bool) {
 // PrismaService, pg.HanTxTheoEnv): chờ kết nối quá h.Cho hay chạy quá h.Tong
 // ⇒ lỗi (Prisma P2028) ⇒ Nack.
 func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, h pg.HanTx, log *slog.Logger) KetQua {
+	if !json.Valid(m.Body) {
+		err := json.Unmarshal(m.Body, new(json.RawMessage)) // chỉ để có chữ lỗi
+		log.ErrorContext(ctx, msgThanKhongPhaiJSON, slog.String("consumer", c.TenNest),
+			slog.String("queue", c.Queue), slog.String("err", err.Error()))
+		return NackRequeue
+	}
 	eventID, coID := EventID(m)
 	if !coID {
 		log.WarnContext(ctx, msgThieuEventID, slog.String("consumer", c.TenNest))
@@ -132,10 +152,12 @@ func goiHandler(ctx context.Context, f func(context.Context, pgx.Tx, []byte) err
 }
 
 // Thông điệp log cố định (chi tiết ở thuộc tính), cùng ý câu log của
-// base-consumer.ts:83-85 và :117-120.
+// base-consumer.ts:83-85 và :117-120, và của golevelup connection.js
+// ("Error processing message on handler [<method>]" kèm stack SyntaxError).
 const (
-	msgThieuEventID = "inbox: message missing eventId — proceeding without dedup"
-	msgHandlerLoi   = "inbox: consumer handler failed"
+	msgThanKhongPhaiJSON = "inbox: Error processing message on handler (body is not JSON)"
+	msgThieuEventID      = "inbox: message missing eventId — proceeding without dedup"
+	msgHandlerLoi        = "inbox: consumer handler failed"
 )
 
 // thuocTinhLoi: lỗi Postgres chỉ ghi nhãn (pg.NhanLoi) vì chữ lỗi của pgx

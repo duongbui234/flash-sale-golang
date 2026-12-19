@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	amqp "github.com/rabbitmq/amqp091-go"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/inbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
@@ -101,7 +103,7 @@ func bienTheGia(ten ...string) []BienTheWorker {
 func TestChayWorker_DemCap(t *testing.T) {
 	ctx := context.Background()
 	ds := bienTheGia("a", "b", "c")
-	n, g := &benGia{kq: KetQuaWorker{Ack: true}}, &benGia{kq: KetQuaWorker{Ack: true}}
+	n, g := &benGia{kq: KetQuaWorker{KetQua: KetQuaAck}}, &benGia{kq: KetQuaWorker{KetQua: KetQuaAck}}
 	b, err := ChayWorker(ctx, n, g, NoiTrangThai{}, ds, 0, 5)
 	if err != nil {
 		t.Fatal(err)
@@ -137,13 +139,46 @@ func TestChayWorker_DemCap(t *testing.T) {
 }
 
 func TestChayWorker_LechAckLaDiff(t *testing.T) {
-	n, g := &benGia{kq: KetQuaWorker{Ack: true}}, &benGia{kq: KetQuaWorker{Ack: false}}
+	n, g := &benGia{kq: KetQuaWorker{KetQua: KetQuaAck}}, &benGia{kq: KetQuaWorker{KetQua: KetQuaNack}}
 	b, err := ChayWorker(context.Background(), n, g, NoiTrangThai{}, bienTheGia("a"), 0, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if b.Dat(0, 5) == nil || !strings.Contains(b.Cap[0].Diff, "ack") {
 		t.Fatalf("ack lệch phải thành diff, có %+v", b.Cap[0])
+	}
+	// Ruling R-9: nack và nack-requeue là hai kết quả khác nhau.
+	n, g = &benGia{kq: KetQuaWorker{KetQua: KetQuaNack}}, &benGia{kq: KetQuaWorker{KetQua: KetQuaNackRequeue}}
+	b, err = ChayWorker(context.Background(), n, g, NoiTrangThai{}, bienTheGia("a"), 0, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Dat(0, 5) == nil || !strings.Contains(b.Cap[0].Diff, KetQuaNackRequeue) {
+		t.Fatalf("nack ≠ nack-requeue phải thành diff, có %+v", b.Cap[0])
+	}
+}
+
+func TestKetQuaCuaInbox(t *testing.T) {
+	ca := map[inbox.KetQua]string{inbox.Ack: KetQuaAck, inbox.Nack: KetQuaNack, inbox.NackRequeue: KetQuaNackRequeue}
+	for k, muon := range ca {
+		if got := KetQuaCuaInbox(k); got != muon {
+			t.Errorf("KetQuaCuaInbox(%v) = %q, muốn %q", k, got, muon)
+		}
+	}
+}
+
+func TestGiaiMaKetQuaNest(t *testing.T) {
+	kq, err := giaiMaKetQuaNest([]byte(`{"ketQua":"nack-requeue","amqp":[{"exchange":"e","routingKey":"k","messageId":"1","type":"t","persistent":true,"headers":{},"bodyText":"{}"}],"es":[],"s3":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kq.KetQua != KetQuaNackRequeue || len(kq.AMQP) != 1 || !kq.AMQP[0].Persistent {
+		t.Fatalf("giải mã sai: %+v", kq)
+	}
+	for _, hong := range []string{`{"amqp":[]}`, `{"ketQua":"ack-la"}`, `{"ack":true}`, `khong-json`} {
+		if _, err := giaiMaKetQuaNest([]byte(hong)); err == nil {
+			t.Errorf("%s phải là lỗi", hong)
+		}
 	}
 }
 
@@ -154,8 +189,8 @@ func TestChayWorker_SoAMQPvaES(t *testing.T) {
 	amqpG.Body = json.RawMessage(`{"b":2, "a":1}`) // D12: thứ tự key, khoảng trắng không tính
 	esN := BanGhiES{Method: "PUT", Path: "/products/_doc/1", Body: json.RawMessage(`{"n":"x"}`)}
 	esG := esN
-	n := &benGia{kq: KetQuaWorker{Ack: true, AMQP: []BanGhiAMQP{amqpN}, ES: []BanGhiES{esN}, S3: []ThaoTacS3{{"DELETE", "k"}}}}
-	g := &benGia{kq: KetQuaWorker{Ack: true, AMQP: []BanGhiAMQP{amqpG}, ES: []BanGhiES{esG}, S3: []ThaoTacS3{{"DELETE", "k"}}}}
+	n := &benGia{kq: KetQuaWorker{KetQua: KetQuaAck, AMQP: []BanGhiAMQP{amqpN}, ES: []BanGhiES{esN}, S3: []ThaoTacS3{{"DELETE", "k"}}}}
+	g := &benGia{kq: KetQuaWorker{KetQua: KetQuaAck, AMQP: []BanGhiAMQP{amqpG}, ES: []BanGhiES{esG}, S3: []ThaoTacS3{{"DELETE", "k"}}}}
 	b, err := ChayWorker(context.Background(), n, g, NoiTrangThai{}, bienTheGia("a"), 0, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +201,7 @@ func TestChayWorker_SoAMQPvaES(t *testing.T) {
 	lech := []func(k *KetQuaWorker){
 		func(k *KetQuaWorker) { k.AMQP[0].Body = json.RawMessage(`{"a":"1","b":2}`) },
 		func(k *KetQuaWorker) { k.AMQP[0].RoutingKey = "khac" },
+		func(k *KetQuaWorker) { k.AMQP[0].Persistent = !k.AMQP[0].Persistent },
 		func(k *KetQuaWorker) { k.AMQP[0].Headers = map[string]any{"x-event-id": 1} },
 		func(k *KetQuaWorker) { k.AMQP = nil },
 		func(k *KetQuaWorker) { k.ES[0].Path = "/khac" },
@@ -173,7 +209,7 @@ func TestChayWorker_SoAMQPvaES(t *testing.T) {
 		func(k *KetQuaWorker) { k.S3 = []ThaoTacS3{{"HEAD", "k"}} },
 	}
 	for i, f := range lech {
-		kq := KetQuaWorker{Ack: true, AMQP: []BanGhiAMQP{amqpG}, ES: []BanGhiES{esG}, S3: []ThaoTacS3{{"DELETE", "k"}}}
+		kq := KetQuaWorker{KetQua: KetQuaAck, AMQP: []BanGhiAMQP{amqpG}, ES: []BanGhiES{esG}, S3: []ThaoTacS3{{"DELETE", "k"}}}
 		kq.AMQP = slices.Clone(kq.AMQP)
 		kq.ES = slices.Clone(kq.ES)
 		f(&kq)
@@ -189,7 +225,7 @@ func TestChayWorker_SoAMQPvaES(t *testing.T) {
 }
 
 func TestChayWorker_LoiHaTangTraNgay(t *testing.T) {
-	n, g := &benGia{kq: KetQuaWorker{Ack: true}}, &benGia{loi: errors.New("hỏng")}
+	n, g := &benGia{kq: KetQuaWorker{KetQua: KetQuaAck}}, &benGia{loi: errors.New("hỏng")}
 	if _, err := ChayWorker(context.Background(), n, g, NoiTrangThai{}, bienTheGia("a"), 0, 5); err == nil {
 		t.Fatal("lỗi GuiWorker phải trả lỗi")
 	}
@@ -244,10 +280,15 @@ func TestChuanCotNow(t *testing.T) {
 		{"id": s("3"), "published_at": s("2026-12-20 01:00:00.5"), "next_retry_at": nil, "created_at": s("y")},
 		{"id": s("4"), "published_at": s("2026-11-14 03:04:05.678"), "next_retry_at": nil, "created_at": s("z")},
 	}}
-	ChuanCotNow(d, map[string][]string{"platform.outbox_events": {"published_at", "next_retry_at"}}, time.UnixMilli(1794625445678))
+	d["platform.outbox_events"] = append(d["platform.outbox_events"],
+		map[string]*string{"id": s("5"), "published_at": s("2026-11-13 03:04:05.678"), "next_retry_at": nil, "created_at": s("w")})
+	// Đồng hồ ảo của MỌI bước được chừa, không chỉ bước cuối.
+	ao := []time.Time{time.UnixMilli(1794539045678), time.UnixMilli(1794625445678)}
+	ChuanCotNow(d, map[string][]string{"platform.outbox_events": {"published_at", "next_retry_at"}}, ao)
 	r := d["platform.outbox_events"]
-	got := []string{*r[0]["published_at"], *r[1]["published_at"], *r[2]["published_at"], *r[1]["next_retry_at"], *r[3]["published_at"]}
-	want := []string{"<now:2>", "<now:1>", "<now:2>", "<now:1>", "2026-11-14 03:04:05.678"}
+	got := []string{*r[0]["published_at"], *r[1]["published_at"], *r[2]["published_at"], *r[1]["next_retry_at"], *r[3]["published_at"],
+		*r[4]["published_at"]}
+	want := []string{"<now:2>", "<now:1>", "<now:2>", "<now:1>", "2026-11-14 03:04:05.678", "2026-11-13 03:04:05.678"}
 	if !slices.Equal(got, want) || r[0]["next_retry_at"] != nil || *r[0]["created_at"] != "2026-12-20 01:00:00" {
 		t.Fatalf("chuẩn hoá sai: %v (muốn %v), NULL và đồng hồ ảo giữ nguyên, cột ngoài danh sách giữ nguyên", got, want)
 	}
@@ -363,7 +404,7 @@ func TestGhiAMQP(t *testing.T) {
 	}
 	g := ghi[0]
 	if g.Exchange != "product.events" || g.RoutingKey != "product.created" || g.MessageID != "7" || g.Type != "product.created" ||
-		string(g.Body) != `{"id":"p"}` || len(g.Headers) != 2 || g.Headers["traceparent"] != nil {
+		!g.Persistent || string(g.Body) != `{"id":"p"}` || len(g.Headers) != 2 || g.Headers["traceparent"] != nil {
 		t.Fatalf("bản ghi sai (traceparent phải bỏ): %+v", g)
 	}
 	if len(a.Lay()) != 0 {
@@ -404,7 +445,7 @@ func TestBenGoWorker_Nhip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chay != 1 || !kq.Ack || len(kq.AMQP) != 1 || len(kq.ES) != 1 || kq.ES[0].Path != "/x" {
+	if chay != 1 || kq.KetQua != KetQuaAck || len(kq.AMQP) != 1 || len(kq.ES) != 1 || kq.ES[0].Path != "/x" {
 		t.Fatalf("nhịp: chạy %d lần, kq %+v", chay, kq)
 	}
 	if _, err := b.GuiWorker(context.Background(), golden.BuocWorker{Loai: "nhip", Worker: "khac"}); err == nil {
@@ -412,5 +453,22 @@ func TestBenGoWorker_Nhip(t *testing.T) {
 	}
 	if _, err := b.GuiWorker(context.Background(), golden.BuocWorker{Loai: "message", Worker: "search-popular", Queue: "q"}); err == nil {
 		t.Fatal("queue không có consumer phải lỗi")
+	}
+}
+
+// Ruling R-9: thân rỗng / không phải JSON ⇒ nack-requeue, handler không chạy
+// (inbox.XuLy trả trước khi đụng database, nên Pool nil được).
+func TestBenGoWorker_ThanHong_NackRequeue(t *testing.T) {
+	var chay int
+	b := &BenGoWorker{BenGo: &BenGo{}, Consumer: map[string]inbox.Consumer{"q": {TenNest: "product-view", Queue: "q",
+		Handler: func(context.Context, pgx.Tx, []byte) error { chay++; return nil }}}}
+	for _, than := range []json.RawMessage{nil, json.RawMessage(`{"a":`)} {
+		kq, err := b.GuiWorker(context.Background(), golden.BuocWorker{Loai: "message", Worker: "product-view", Queue: "q", Payload: than})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kq.KetQua != KetQuaNackRequeue || chay != 0 {
+			t.Fatalf("thân %q: kết quả %q, handler %d lần; muốn nack-requeue, 0", than, kq.KetQua, chay)
+		}
 	}
 }

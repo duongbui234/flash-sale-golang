@@ -199,10 +199,10 @@ func TestProbeOffline_WorkerSearchPopular_NhipRong(t *testing.T) {
 	}
 	dong := strings.Split(strings.TrimSpace(out), "\n")
 	var kq struct {
-		Ack   bool              `json:"ack"`
-		AMQP  []json.RawMessage `json:"amqp"`
-		ES    []json.RawMessage `json:"es"`
-		Redis map[string]struct {
+		KetQua string            `json:"ketQua"`
+		AMQP   []json.RawMessage `json:"amqp"`
+		ES     []json.RawMessage `json:"es"`
+		Redis  map[string]struct {
 			Kieu   string  `json:"kieu"`
 			GiaTri *string `json:"giaTri"`
 			PTTL   int64   `json:"pttl"`
@@ -212,7 +212,7 @@ func TestProbeOffline_WorkerSearchPopular_NhipRong(t *testing.T) {
 		t.Fatalf("dòng cuối không phải JSON: %v\n%s", err, out)
 	}
 	k, co := kq.Redis["search:popular:v1:top20"]
-	if !kq.Ack || len(kq.AMQP) != 0 || len(kq.ES) != 0 || !co || k.Kieu != "string" || k.GiaTri == nil || *k.GiaTri != "[]" ||
+	if kq.KetQua != "ack" || len(kq.AMQP) != 0 || len(kq.ES) != 0 || !co || k.Kieu != "string" || k.GiaTri == nil || *k.GiaTri != "[]" ||
 		k.PTTL < 3590_000 || k.PTTL > 3600_000 {
 		t.Fatalf("kết quả nhịp: %s", dong[len(dong)-1])
 	}

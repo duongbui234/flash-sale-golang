@@ -99,11 +99,11 @@ func (b *BenNest) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQuaWor
 	return giaiMaKetQuaNest(tl)
 }
 
-// giaiMaKetQuaNest đọc {"ack","amqp":[{…,"bodyText"}],"es":[{…,"bodyText"}],"s3"}.
+// giaiMaKetQuaNest đọc {"ketQua","amqp":[{…,"bodyText"}],"es":[{…,"bodyText"}],"s3"}.
 func giaiMaKetQuaNest(tl []byte) (KetQuaWorker, error) {
 	var v struct {
-		Ack  *bool `json:"ack"`
-		AMQP []struct {
+		KetQua string `json:"ketQua"`
+		AMQP   []struct {
 			BanGhiAMQP
 			BodyText string `json:"bodyText"`
 		} `json:"amqp"`
@@ -113,10 +113,14 @@ func giaiMaKetQuaNest(tl []byte) (KetQuaWorker, error) {
 		} `json:"es"`
 		S3 []ThaoTacS3 `json:"s3"`
 	}
-	if err := json.Unmarshal(tl, &v); err != nil || v.Ack == nil {
+	err := json.Unmarshal(tl, &v)
+	if err == nil && v.KetQua != KetQuaAck && v.KetQua != KetQuaNack && v.KetQua != KetQuaNackRequeue {
+		err = fmt.Errorf("ketQua %q", v.KetQua)
+	}
+	if err != nil {
 		return KetQuaWorker{}, fmt.Errorf("kết quả worker Nest hỏng (%v): %s", err, tl)
 	}
-	kq := KetQuaWorker{Ack: *v.Ack, S3: v.S3}
+	kq := KetQuaWorker{KetQua: v.KetQua, S3: v.S3}
 	for _, a := range v.AMQP {
 		g := a.BanGhiAMQP
 		g.Body, g.Headers = ThanTuVanBan([]byte(a.BodyText)), ChuanHeaderAMQP(g.Headers)

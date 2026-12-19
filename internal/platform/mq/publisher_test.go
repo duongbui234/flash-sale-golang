@@ -106,7 +106,7 @@ func TestTinNhan_ThuocTinh(t *testing.T) {
 		Headers:    headers,
 	}
 
-	got := thuocTinh(m)
+	got := ThuocTinh(m)
 
 	if got.DeliveryMode != 2 { // amqp.Persistent
 		t.Errorf("DeliveryMode = %d, muốn 2 (persistent)", got.DeliveryMode)

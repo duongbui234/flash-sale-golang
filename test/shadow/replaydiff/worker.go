@@ -36,13 +36,32 @@ type BienTheWorker struct {
 	Buoc        []golden.BuocWorker
 }
 
-// KetQuaWorker là kết quả một bước trên một bên. Bước "nhip" có Ack = true
-// khi method @Cron (Nest) không ném.
+// KetQuaWorker là kết quả một bước trên một bên. KetQua là cách bên trả lời
+// broker (KetQuaAck, KetQuaNack, KetQuaNackRequeue); bước "nhip" là KetQuaAck
+// khi method @Cron (Nest) không ném, KetQuaNack khi ném.
 type KetQuaWorker struct {
-	Ack  bool         `json:"ack"`
-	AMQP []BanGhiAMQP `json:"amqp"`
-	ES   []BanGhiES   `json:"es"`
-	S3   []ThaoTacS3  `json:"s3"`
+	KetQua string       `json:"ketQua"`
+	AMQP   []BanGhiAMQP `json:"amqp"`
+	ES     []BanGhiES   `json:"es"`
+	S3     []ThaoTacS3  `json:"s3"`
+}
+
+// Giá trị KetQuaWorker.KetQua, cùng chuỗi phía p-offline-worker.mjs.
+const (
+	KetQuaAck         = "ack"          // channel.ack
+	KetQuaNack        = "nack"         // nack(requeue=false): handler trả Nack của BaseConsumer.dispatch
+	KetQuaNackRequeue = "nack-requeue" // nack(requeue=true): JSON.parse thân ném, hay lỗi thoát handler (golevelup REQUEUE)
+)
+
+// KetQuaCuaInbox đổi kết quả inbox.XuLy sang chuỗi KetQuaWorker.KetQua.
+func KetQuaCuaInbox(k inbox.KetQua) string {
+	switch k {
+	case inbox.Ack:
+		return KetQuaAck
+	case inbox.NackRequeue:
+		return KetQuaNackRequeue
+	}
+	return KetQuaNack
 }
 
 // BenWorker là một bên của cặp replay worker.
@@ -173,7 +192,11 @@ func chayBenWorker(ctx context.Context, ben BenWorker, pool *pgxpool.Pool, st No
 		return nil, tt, err
 	}
 	ao := time.UnixMilli(bt.Buoc[len(bt.Buoc)-1].MsDongHo)
-	chuan := func(d Dump) { ChuanCotNow(d, CotNowServer, ao) }
+	dongHo := make([]time.Time, 0, len(bt.Buoc))
+	for _, b := range bt.Buoc {
+		dongHo = append(dongHo, time.UnixMilli(b.MsDongHo))
+	}
+	chuan := func(d Dump) { ChuanCotNow(d, CotNowServer, dongHo) }
 	if err := moc.chupSau(ctx, pool, st, ao, chuan, &tt); err != nil {
 		return nil, tt, err
 	}
@@ -183,8 +206,8 @@ func chayBenWorker(ctx context.Context, ben BenWorker, pool *pgxpool.Pool, st No
 func soCapWorker(kqN, kqG []KetQuaWorker, ttN, ttG trangThai) string {
 	for i := range kqN {
 		n, g := kqN[i], kqG[i]
-		if n.Ack != g.Ack {
-			return fmt.Sprintf("bước %d: ack N %v, G %v", i, n.Ack, g.Ack)
+		if n.KetQua != g.KetQua {
+			return fmt.Sprintf("bước %d: kết quả (ack/nack) N %q, G %q", i, n.KetQua, g.KetQua)
 		}
 		if d := soAMQP(n.AMQP, g.AMQP); d != "" {
 			return fmt.Sprintf("bước %d: %s", i, d)
@@ -205,9 +228,10 @@ func soAMQP(n, g []BanGhiAMQP) string {
 	}
 	for i := range n {
 		a, b := n[i], g[i]
-		if a.Exchange != b.Exchange || a.RoutingKey != b.RoutingKey || a.MessageID != b.MessageID || a.Type != b.Type {
-			return fmt.Sprintf("AMQP %d: N %s/%s id=%s type=%s, G %s/%s id=%s type=%s", i,
-				a.Exchange, a.RoutingKey, a.MessageID, a.Type, b.Exchange, b.RoutingKey, b.MessageID, b.Type)
+		if a.Exchange != b.Exchange || a.RoutingKey != b.RoutingKey || a.MessageID != b.MessageID || a.Type != b.Type ||
+			a.Persistent != b.Persistent {
+			return fmt.Sprintf("AMQP %d: N %s/%s id=%s type=%s persistent=%v, G %s/%s id=%s type=%s persistent=%v", i,
+				a.Exchange, a.RoutingKey, a.MessageID, a.Type, a.Persistent, b.Exchange, b.RoutingKey, b.MessageID, b.Type, b.Persistent)
 		}
 		hn, _ := json.Marshal(ChuanHeaderAMQP(a.Headers))
 		hg, _ := json.Marshal(ChuanHeaderAMQP(b.Headers))
@@ -384,13 +408,17 @@ var CotNowServer = map[string][]string{
 }
 
 // ChuanCotNow (tại chỗ): mỗi cột của cot trong d, giá trị khác NULL và khác
-// đồng hồ ảo ao thành "<now:k>" với k là hạng (từ 1) của giá trị trong các giá
-// trị khác nhau đó của cột trong bảng, theo thời gian tăng dần. NULL và giá trị
-// bằng đồng hồ ảo (ghi từ Date/Deps.Now, tất định) giữ nguyên — một bên ghi
-// đồng hồ ảo, bên kia ghi NOW() vẫn lộ thành diff.
-func ChuanCotNow(d Dump, cot map[string][]string, ao time.Time) {
-	aoText := VanBanTimestamp(ao)
-	doi := func(v *string) bool { return v != nil && *v != aoText }
+// mọi đồng hồ ảo trong ao (đồng hồ của từng bước của biến thể) thành
+// "<now:k>" với k là hạng (từ 1) của giá trị trong các giá trị khác nhau đó
+// của cột trong bảng, theo thời gian tăng dần. NULL và giá trị bằng một đồng
+// hồ ảo (ghi từ Date/Deps.Now ở bước nào đó, tất định) giữ nguyên — một bên
+// ghi đồng hồ ảo, bên kia ghi NOW() vẫn lộ thành diff.
+func ChuanCotNow(d Dump, cot map[string][]string, ao []time.Time) {
+	aoText := map[string]bool{}
+	for _, t := range ao {
+		aoText[VanBanTimestamp(t)] = true
+	}
+	doi := func(v *string) bool { return v != nil && !aoText[*v] }
 	for bang, cs := range cot {
 		dong := d[bang]
 		for _, c := range cs {
@@ -483,14 +511,14 @@ func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQu
 		if log == nil {
 			log = slog.New(slog.DiscardHandler)
 		}
-		kq.Ack = inbox.XuLy(ctx, b.Pool, c, TinNhanDenCua(s), b.Han, log) == inbox.Ack
+		kq.KetQua = KetQuaCuaInbox(inbox.XuLy(ctx, b.Pool, c, TinNhanDenCua(s), b.Han, log))
 	case "nhip":
 		f, ok := b.Job[s.Worker]
 		if !ok {
 			return kq, fmt.Errorf("replaydiff: G không có job cho worker %q", s.Worker)
 		}
 		f(ctx)
-		kq.Ack = true
+		kq.KetQua = KetQuaAck
 	default:
 		return kq, fmt.Errorf("replaydiff: loai bước %q", s.Loai)
 	}
