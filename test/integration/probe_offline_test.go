@@ -181,3 +181,39 @@ func TestProbeOffline_Dua_TaiTaoVong(t *testing.T) {
 	}
 	t.Logf("Nest: %d/10 lượt có vòng cha–con", soVong)
 }
+
+// Module worker SP4a (plan SP4a Task 5, R-8): một bước nhịp của
+// search-popular (SearchPopularService.refreshPopular THẬT) trên seed rỗng
+// ghi key popular là "[]" với TTL 3600 s, ack, không AMQP/ES.
+func TestProbeOffline_WorkerSearchPopular_NhipRong(t *testing.T) {
+	canNestDistCo(t, "probe offline worker-search-popular", "Build lại backend/dist rồi chạy lại.",
+		"modules/search/services/search-popular.service.js", "modules/search/infrastructure/elasticsearch-client.provider.js")
+	env := envProbeOffline(t)
+	f := filepath.Join(t.TempDir(), "buoc.json")
+	if err := os.WriteFile(f, []byte(`{"buoc":{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, loi, code := chayNodeEnv(t, env, probePOffline, "--module", "worker-search-popular", "--chup", f)
+	if code != 0 {
+		t.Fatalf("--chup exit %d:\n%s\n%s", code, out, loi)
+	}
+	dong := strings.Split(strings.TrimSpace(out), "\n")
+	var kq struct {
+		Ack   bool              `json:"ack"`
+		AMQP  []json.RawMessage `json:"amqp"`
+		ES    []json.RawMessage `json:"es"`
+		Redis map[string]struct {
+			Kieu   string  `json:"kieu"`
+			GiaTri *string `json:"giaTri"`
+			PTTL   int64   `json:"pttl"`
+		} `json:"redis"`
+	}
+	if err := json.Unmarshal([]byte(dong[len(dong)-1]), &kq); err != nil {
+		t.Fatalf("dòng cuối không phải JSON: %v\n%s", err, out)
+	}
+	k, co := kq.Redis["search:popular:v1:top20"]
+	if !kq.Ack || len(kq.AMQP) != 0 || len(kq.ES) != 0 || !co || k.Kieu != "string" || k.GiaTri == nil || *k.GiaTri != "[]" ||
+		k.PTTL < 3590_000 || k.PTTL > 3600_000 {
+		t.Fatalf("kết quả nhịp: %s", dong[len(dong)-1])
+	}
+}

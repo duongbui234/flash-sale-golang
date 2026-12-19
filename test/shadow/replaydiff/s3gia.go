@@ -40,14 +40,31 @@ const (
 	s3GiaLoi500    = "x-loi-500"
 )
 
+// ThaoTacS3 là một request mức object (có key) đã qua kiểm chữ ký — nhật ký
+// so trong replay worker (file-gc, spec SP4 §6.1).
+type ThaoTacS3 struct {
+	Method string `json:"method"`
+	Key    string `json:"key"`
+}
+
 // S3Gia là MinIO giả.
 type S3Gia struct {
-	Srv   *httptest.Server
-	SaiKy atomic.Int64 // số request chữ ký sai
-	Goi   atomic.Int64 // số request đã nhận
-	mu    sync.Mutex
-	pool  *pgxpool.Pool
-	loi   []string
+	Srv     *httptest.Server
+	SaiKy   atomic.Int64 // số request chữ ký sai
+	Goi     atomic.Int64 // số request đã nhận
+	mu      sync.Mutex
+	pool    *pgxpool.Pool
+	loi     []string
+	thaoTac []ThaoTacS3
+}
+
+// LayThaoTac trả nhật ký thao tác object rồi xoá.
+func (s *S3Gia) LayThaoTac() []ThaoTacS3 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ra := s.thaoTac
+	s.thaoTac = nil
+	return ra
 }
 
 // MoS3Gia mở server (nghe 127.0.0.1, cổng ngẫu nhiên).
@@ -117,6 +134,7 @@ func (s *S3Gia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	pool := s.pool
+	s.thaoTac = append(s.thaoTac, ThaoTacS3{Method: r.Method, Key: key})
 	s.mu.Unlock()
 	if pool == nil {
 		loiXML(w, http.StatusInternalServerError, "InternalError", "chưa DatPool")

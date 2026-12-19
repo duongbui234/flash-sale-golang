@@ -65,6 +65,71 @@ func (b *BenNest) dieuKhien(ctx context.Context, duong string, v any) error {
 	return nil
 }
 
+// GuiWorker gửi bước worker tới cổng điều khiển /__dieu-khien/worker của
+// p-offline.mjs --module worker-<tên>. Thân AMQP/ES trên dây là văn bản thô
+// (bodyText), đổi bằng ThanTuVanBan như bộ ghi phía Go.
+func (b *BenNest) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQuaWorker, error) {
+	// payloadText: JSON.parse phía Node làm tròn số lớn — gửi kèm văn bản thô
+	// để content của message đúng byte Payload như phía Go.
+	v := struct {
+		golden.BuocWorker
+		PayloadText *string `json:"payloadText,omitempty"`
+	}{BuocWorker: s}
+	if s.Payload != nil {
+		t := string(s.Payload)
+		v.PayloadText = &t
+	}
+	than, err := json.Marshal(v)
+	if err != nil {
+		return KetQuaWorker{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.URLDieuKhien+"/__dieu-khien/worker", bytes.NewReader(than))
+	if err != nil {
+		return KetQuaWorker{}, err
+	}
+	res, err := b.layClient().Do(req)
+	if err != nil {
+		return KetQuaWorker{}, err
+	}
+	defer res.Body.Close()
+	tl, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK {
+		return KetQuaWorker{}, fmt.Errorf("điều khiển /__dieu-khien/worker: %d %s", res.StatusCode, tl)
+	}
+	return giaiMaKetQuaNest(tl)
+}
+
+// giaiMaKetQuaNest đọc {"ack","amqp":[{…,"bodyText"}],"es":[{…,"bodyText"}],"s3"}.
+func giaiMaKetQuaNest(tl []byte) (KetQuaWorker, error) {
+	var v struct {
+		Ack  *bool `json:"ack"`
+		AMQP []struct {
+			BanGhiAMQP
+			BodyText string `json:"bodyText"`
+		} `json:"amqp"`
+		ES []struct {
+			BanGhiES
+			BodyText string `json:"bodyText"`
+		} `json:"es"`
+		S3 []ThaoTacS3 `json:"s3"`
+	}
+	if err := json.Unmarshal(tl, &v); err != nil || v.Ack == nil {
+		return KetQuaWorker{}, fmt.Errorf("kết quả worker Nest hỏng (%v): %s", err, tl)
+	}
+	kq := KetQuaWorker{Ack: *v.Ack, S3: v.S3}
+	for _, a := range v.AMQP {
+		g := a.BanGhiAMQP
+		g.Body, g.Headers = ThanTuVanBan([]byte(a.BodyText)), ChuanHeaderAMQP(g.Headers)
+		kq.AMQP = append(kq.AMQP, g)
+	}
+	for _, e := range v.ES {
+		g := e.BanGhiES
+		g.Body = ThanTuVanBan([]byte(e.BodyText))
+		kq.ES = append(kq.ES, g)
+	}
+	return kq, nil
+}
+
 func (b *BenNest) Xoa(ctx context.Context) error {
 	return b.dieuKhien(ctx, "/__dieu-khien/xoa", map[string]any{})
 }

@@ -546,22 +546,10 @@ func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, 
 			}
 		}
 	}
-	var truoc Dump
-	var demTruoc map[string]int64
-	var cotTG map[string][]string
-	var err error
-	if pool != nil {
-		if truoc, err = DumpBang(ctx, pool, st.Bang); err != nil {
-			return nil, tt, err
-		}
-		if demTruoc, err = DemMoiBang(ctx, pool); err != nil {
-			return nil, tt, err
-		}
-		if cotTG, err = CotThoiGian(ctx, pool, st.Bang); err != nil {
-			return nil, tt, err
-		}
+	moc, err := chupTruoc(ctx, pool, st)
+	if err != nil {
+		return nil, tt, err
 	}
-	t0 := time.Now()
 	var phs []PhanHoi
 	for _, m := range bt.Buoc {
 		if err := ben.DatDongHo(m.MsDongHo); err != nil {
@@ -592,25 +580,67 @@ func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, 
 			tt.pub = append(tt.pub, msg.Payload)
 		}
 	}
-	t1 := time.Now()
-	if pool == nil {
-		return phs, tt, nil
-	}
-	if tt.dump, err = DumpBang(ctx, pool, st.Bang); err != nil {
+	if err := moc.chupSau(ctx, pool, st, time.UnixMilli(bt.Buoc[len(bt.Buoc)-1].MsDongHo), nil, &tt); err != nil {
 		return nil, tt, err
-	}
-	ThayNowServer(truoc, tt.dump, cotTG, time.UnixMilli(bt.Buoc[len(bt.Buoc)-1].MsDongHo), t0, t1)
-	demSau, err := DemMoiBang(ctx, pool)
-	if err != nil {
-		return nil, tt, err
-	}
-	tt.doi = BangDoiSoDong(demTruoc, demSau)
-	if st.Redis != nil {
-		if tt.redis, err = dumpRedis(ctx, st.Redis); err != nil {
-			return nil, tt, err
-		}
 	}
 	return phs, tt, nil
+}
+
+// mocChup là trạng thái chụp trước khi chạy một biến thể trên một bên.
+type mocChup struct {
+	truoc    Dump
+	demTruoc map[string]int64
+	cotTG    map[string][]string
+	t0       time.Time
+}
+
+// chupTruoc dump bảng, đếm dòng mọi bảng, lấy cột thời gian (pool nil ⇒ bỏ)
+// rồi ghi giờ thật bắt đầu.
+func chupTruoc(ctx context.Context, pool *pgxpool.Pool, st NoiTrangThai) (mocChup, error) {
+	var m mocChup
+	var err error
+	if pool != nil {
+		if m.truoc, err = DumpBang(ctx, pool, st.Bang); err != nil {
+			return m, err
+		}
+		if m.demTruoc, err = DemMoiBang(ctx, pool); err != nil {
+			return m, err
+		}
+		if m.cotTG, err = CotThoiGian(ctx, pool, st.Bang); err != nil {
+			return m, err
+		}
+	}
+	m.t0 = time.Now()
+	return m, nil
+}
+
+// chupSau (pool nil ⇒ không làm gì): dump bảng, chuan (nếu có) chạy trên
+// dump thô, rồi ThayNowServer theo đồng hồ ảo ao và cửa sổ giờ thật; bảng
+// đổi số dòng; Redis DB 15.
+func (m mocChup) chupSau(ctx context.Context, pool *pgxpool.Pool, st NoiTrangThai, ao time.Time, chuan func(Dump), tt *trangThai) error {
+	t1 := time.Now()
+	if pool == nil {
+		return nil
+	}
+	var err error
+	if tt.dump, err = DumpBang(ctx, pool, st.Bang); err != nil {
+		return err
+	}
+	if chuan != nil {
+		chuan(tt.dump)
+	}
+	ThayNowServer(m.truoc, tt.dump, m.cotTG, ao, m.t0, t1)
+	demSau, err := DemMoiBang(ctx, pool)
+	if err != nil {
+		return err
+	}
+	tt.doi = BangDoiSoDong(m.demTruoc, demSau)
+	if st.Redis != nil {
+		if tt.redis, err = dumpRedis(ctx, st.Redis); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // volatile: đúng VOLATILE của scripts/capture-golden.sh và p-offline.mjs.

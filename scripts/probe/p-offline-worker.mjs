@@ -1,0 +1,199 @@
+// scripts/probe/p-offline-worker.mjs
+//
+// Phần worker SP4a của p-offline.mjs (spec SP4 §6.1; plan SP4a Task 5): bảng
+// mục `worker-<tên>` (consumer/service THẬT của Nest 475ac71), bộ ghi lệnh gửi
+// ra (AmqpConnection giả, Elasticsearch giả) và chạy một bước worker.
+//
+// Bước (golden.BuocWorker của Go):
+//   {"loai":"message","worker","queue","routingKey"?,"payload","payloadText"?,
+//    "messageId"?,"headers"?,"msDongHo","brokerTuChoi"?,"matKetNoi"?,
+//    "esTraVe"?,"seed"?} — payloadText (văn bản thô của payload) do
+//    BenNest.GuiWorker thêm để content đúng byte của file mục.
+//   {"loai":"nhip","worker","msDongHo",…}
+// - message: gọi method @RabbitSubscribe có queue trùng, như golevelup giao
+//   (connection.js setupSubscriberChannel): payload = JSON.parse(content),
+//   (payload, msg, headers); trả Nack ⇒ ack=false, ném ⇒ ack=false, còn lại
+//   ack=true.
+// - nhip: gọi method @Cron (một method duy nhất trong các lớp của mục, hoặc
+//   mục.nhip nêu tên); ném ⇒ ack=false.
+// - seed: file trong test/testdb/seed nạp ngay trước bước (Go làm y hệt ở
+//   BenGoWorker.GuiWorker).
+// Kết quả: {"ack","amqp":[{exchange,routingKey,messageId,type,headers,
+// bodyText}],"es":[{method,path,bodyText}],"s3":[]} — thân là văn bản thô,
+// Go đổi bằng replaydiff.ThanTuVanBan. Thao tác MinIO do S3Gia phía Go ghi.
+'use strict';
+
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import zlib from 'node:zlib';
+
+// Bản tương ứng phía Go: replaydiff.docKichBanES.
+function docKichBanES(raw) {
+  if (raw == null) return [{ status: 200, body: {} }];
+  const ds = Array.isArray(raw) ? raw : [raw];
+  if (ds.length === 0) throw new Error('esTraVe là mảng rỗng');
+  return ds.map((p, i) => {
+    if (!Number.isInteger(p?.status) || p.status < 100 || p.status > 599) throw new Error(`esTraVe[${i}]: status ${p?.status}`);
+    return { status: p.status, body: p.body ?? {} };
+  });
+}
+
+// taoBoGhi: AmqpConnection giả + Elasticsearch giả (HTTP 127.0.0.1) mà client
+// @elastic/elasticsearch THẬT trỏ vào (elasticsearchClientProvider của Nest).
+export function taoBoGhi({ req, dist }) {
+  const { AmqpConnection } = req('@golevelup/nestjs-rabbitmq');
+  const { ELASTICSEARCH_CLIENT, elasticsearchClientProvider } = dist('modules/search/infrastructure/elasticsearch-client.provider.js');
+
+  // AmqpConnection giả: publish tuần tự hoá như golevelup (connection.js
+  // publish + serializer mặc định), ghi mọi lượt gọi; brokerTuChoi ⇒ Promise
+  // reject như ChannelWrapper khi broker nack; connected=false khi matKetNoi
+  // (outbox-publisher kiểm trước khi publish).
+  const amqp = {
+    connected: true,
+    tuChoi: false,
+    ghi: [],
+    publish(exchange, routingKey, message, options = {}) {
+      let buf;
+      if (message instanceof Buffer) buf = message;
+      else if (message instanceof Uint8Array) buf = Buffer.from(message);
+      else if (message != null) buf = Buffer.from(JSON.stringify(message));
+      else buf = Buffer.alloc(0);
+      const h = { ...(options.headers ?? {}) };
+      delete h.traceparent;
+      delete h.tracestate;
+      this.ghi.push({ exchange, routingKey, messageId: options.messageId ?? '', type: options.type ?? '', headers: h, bodyText: buf.toString('utf8') });
+      return this.tuChoi ? Promise.reject(new Error('broker giả từ chối (nack)')) : Promise.resolve(true);
+    },
+  };
+
+  const es = {
+    url: null,
+    kb: docKichBanES(null),
+    ghi: [],
+    srv: null,
+    khoiDong() {
+      return new Promise((resolve, reject) => {
+        this.srv = http.createServer((rq, rs) => {
+          const m = [];
+          rq.on('data', (c) => m.push(c));
+          rq.on('end', () => {
+            let than = Buffer.concat(m);
+            if (/gzip/i.test(rq.headers['content-encoding'] ?? '')) than = zlib.gunzipSync(than);
+            this.ghi.push({ method: rq.method, path: rq.url, bodyText: than.toString('utf8') });
+            const p = this.kb[0];
+            if (this.kb.length > 1) this.kb = this.kb.slice(1);
+            rs.writeHead(p.status, { 'content-type': 'application/json', 'x-elastic-product': 'Elasticsearch' });
+            rs.end(rq.method === 'HEAD' ? undefined : JSON.stringify(p.body));
+          });
+        });
+        this.srv.on('error', reject);
+        this.srv.listen(0, '127.0.0.1', () => {
+          this.url = `http://127.0.0.1:${this.srv.address().port}`;
+          resolve();
+        });
+      });
+    },
+    dong() {
+      return new Promise((resolve) => (this.srv ? this.srv.close(() => resolve()) : resolve()));
+    },
+  };
+
+  // Mặc định của env.validation.ts (ELASTICSEARCH_REQUEST_TIMEOUT_MS 3000,
+  // ELASTICSEARCH_MAX_RETRIES 2) — Go đọc cùng mặc định ở config.Load.
+  const cauHinhES = {
+    getOrThrow: (k) => {
+      const v = { ELASTICSEARCH_NODE: es.url, ELASTICSEARCH_REQUEST_TIMEOUT_MS: 3000, ELASTICSEARCH_MAX_RETRIES: 2 }[k];
+      if (v == null) throw new Error(`probe: cấu hình ES giả không có ${k}`);
+      return v;
+    },
+  };
+  const providers = [
+    { provide: AmqpConnection, useValue: amqp },
+    { provide: ELASTICSEARCH_CLIENT, useFactory: () => elasticsearchClientProvider.useFactory(cauHinhES) },
+  ];
+  return { amqp, es, providers };
+}
+
+// moduleWorker: các mục worker-<tên> của bảng MODULE. lop: lớp chứa method
+// handler (@RabbitSubscribe / @Cron); bang: bảng dump cho --chup. Mỗi task
+// SP4a (7–12) thêm một mục.
+export function moduleWorker({ dist, khongLam }) {
+  // Metric giả: mọi thuộc tính là counter/histogram không làm gì.
+  const metricGia = () => new Proxy({}, { get: () => khongLam });
+  return {
+    // Task 11 (lát search-popular): refreshPopular @Cron('0 2 * * *', ICT).
+    'worker-search-popular': () => {
+      const { SearchPopularService } = dist('modules/search/services/search-popular.service.js');
+      const { SearchMetrics } = dist('modules/search/metrics/search-metrics.js');
+      return {
+        worker: 'search-popular',
+        lop: [SearchPopularService],
+        providers: [SearchPopularService, { provide: SearchMetrics, useValue: metricGia() }],
+        seed: 'worker-rong.sql',
+        bang: [{ ten: 'search.search_log', sapTheo: ['id'] }],
+      };
+    },
+  };
+}
+
+// timMethod: method của các lớp mục có metadata khoa thoả loc.
+function timMethod(lop, khoa, loc) {
+  const ra = [];
+  for (const L of lop) {
+    for (const ten of Object.getOwnPropertyNames(L.prototype)) {
+      if (ten === 'constructor') continue;
+      const f = L.prototype[ten];
+      if (typeof f !== 'function') continue;
+      const meta = Reflect.getMetadata(khoa, f);
+      if (meta !== undefined && loc(meta, ten)) ra.push({ L, ten });
+    }
+  }
+  return ra;
+}
+
+// chayBuocWorker chạy một bước trên app (đồng hồ ảo do bên gọi đặt).
+export async function chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed, boGhi, req }) {
+  if (buoc.worker !== MOD.worker) throw new Error(`bước của worker ${buoc.worker}, app là ${MOD.worker}`);
+  if (buoc.seed) await poolDB.query(fs.readFileSync(path.join(dirSeed, buoc.seed), 'utf8'));
+  boGhi.amqp.ghi = [];
+  boGhi.amqp.connected = !buoc.matKetNoi;
+  boGhi.amqp.tuChoi = !!buoc.brokerTuChoi;
+  boGhi.es.ghi = [];
+  boGhi.es.kb = docKichBanES(buoc.esTraVe);
+  let ack;
+  if (buoc.loai === 'message') {
+    const { RABBIT_HANDLER, Nack } = req('@golevelup/nestjs-rabbitmq');
+    const ms = timMethod(MOD.lop, RABBIT_HANDLER, (m) => m.queue === buoc.queue);
+    if (ms.length !== 1) throw new Error(`queue ${buoc.queue}: ${ms.length} handler`);
+    const inst = app.get(ms[0].L);
+    // payloadText: đúng byte của payload trong file mục (Go gửi kèm — JSON.parse
+    // làm tròn số lớn); vắng thì tuần tự hoá lại payload.
+    const content = Buffer.from(buoc.payloadText ?? (buoc.payload === undefined ? '' : JSON.stringify(buoc.payload)));
+    const headers = buoc.headers ?? {};
+    const msg = {
+      content,
+      fields: { deliveryTag: 1, redelivered: false, exchange: '', routingKey: buoc.routingKey ?? '', consumerTag: 'p-offline' },
+      properties: { headers, ...(buoc.messageId != null ? { messageId: buoc.messageId } : {}) },
+    };
+    try {
+      const payload = content.length ? JSON.parse(content.toString()) : undefined;
+      const r = await inst[ms[0].ten](payload, msg, headers);
+      ack = !(r instanceof Nack);
+    } catch {
+      ack = false; // golevelup: errorHandler (mặc định REQUEUE) — không ack
+    }
+  } else if (buoc.loai === 'nhip') {
+    const ms = timMethod(MOD.lop, 'SCHEDULE_CRON_OPTIONS', (_m, ten) => MOD.nhip == null || ten === MOD.nhip);
+    if (ms.length !== 1) throw new Error(`worker ${MOD.worker}: ${ms.length} method @Cron`);
+    try {
+      await app.get(ms[0].L)[ms[0].ten]();
+      ack = true;
+    } catch {
+      ack = false;
+    }
+  } else {
+    throw new Error(`loai bước ${buoc.loai}`);
+  }
+  return { ack, amqp: boGhi.amqp.ghi, es: boGhi.es.ghi, s3: [] };
+}

@@ -87,3 +87,28 @@ func DocGoldenOffline(dir, tienTo string) ([]GoldenOffline, error) {
 	}
 	return ra, nil
 }
+
+// BuocWorker là một bước của replay worker SP4a (spec SP4 §6.1): "message"
+// đưa một message vào consumer của worker, "nhip" chạy một nhịp cron hay
+// publisher. Một dòng của test/golden/offline/worker-<tên>.muc.jsonl là
+// {"id", "buoc": [BuocWorker…]} (replaydiff.DocMucWorker).
+type BuocWorker struct {
+	Loai       string          `json:"loai"` // "message" | "nhip"
+	Worker     string          `json:"worker"`
+	Queue      string          `json:"queue,omitempty"`
+	RoutingKey string          `json:"routingKey,omitempty"`
+	Payload    json.RawMessage `json:"payload,omitempty"` // thân message, đúng byte trong file
+	MessageID  *string         `json:"messageId,omitempty"`
+	Headers    map[string]any  `json:"headers,omitempty"`
+	MsDongHo   int64           `json:"msDongHo"`
+	// BrokerTuChoi: bộ ghi AMQP trả lỗi mỗi lần publish (broker nack).
+	BrokerTuChoi bool `json:"brokerTuChoi,omitempty"`
+	// MatKetNoi: bộ ghi AMQP báo mất kết nối (connected=false).
+	MatKetNoi bool `json:"matKetNoi,omitempty"`
+	// ESTraVe: kịch bản response của ES giả — một {"status","body"} cho mọi
+	// request, hay mảng dùng lần lượt (hết thì lặp phần tử cuối). Vắng ⇒ 200 {}.
+	ESTraVe json.RawMessage `json:"esTraVe,omitempty"`
+	// Seed: file SQL trong test/testdb/seed nạp ngay trước bước (thời điểm
+	// tính tương đối theo NOW() của database lúc nạp — spec SP4 §6.1).
+	Seed string `json:"seed,omitempty"`
+}

@@ -58,8 +58,16 @@
 //                                  POST /__dieu-khien/xoa (warm lại L1),
 //                                  POST /__dieu-khien/cho-audit,
 //                                  POST /__dieu-khien/pub (trả []string rồi xoá).
+//                                  POST /__dieu-khien/worker (module worker-*:
+//                                  một bước golden.BuocWorker, trả kết quả).
 //                                  Dừng khi stdin đóng. Feature-flags chỉ dùng
 //                                  kênh ks3b-…; capture/check tự sinh khi vắng.
+//
+// Module worker-<tên> (SP4a, spec SP4 §6.1; p-offline-worker.mjs): dựng
+// consumer/service THẬT của worker với AmqpConnection giả và Elasticsearch giả
+// (bộ ghi lệnh), không controller. Chỉ --phuc-vu và --chup: --chup <file> đọc
+// {"buoc": BuocWorker}, xoá, chạy bước, in {"ack","amqp","es","s3","dbSau",
+// "redis"} (redis: key ⇒ {kieu, giaTri (string), pttl}, bỏ session:*).
 // Exit: 0 xong; 1 lệch/hỏng; 2 đối số hay môi trường sai.
 'use strict';
 
@@ -70,6 +78,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { moduleWorker, taoBoGhi, chayBuocWorker } from './p-offline-worker.mjs';
 
 const TEN = 'p-offline';
 const REPO_GO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -408,8 +417,17 @@ const MODULE = {
     ],
   }),
 };
+Object.assign(MODULE, moduleWorker({ dist, khongLam }));
 if (!MODULE[TEN_MODULE]) sai(`module lạ ${TEN_MODULE}; có: ${Object.keys(MODULE).join(', ')}`);
 const MOD = MODULE[TEN_MODULE]();
+// Module worker: không controller; AmqpConnection và client ES là bộ ghi lệnh.
+const LA_WORKER = TEN_MODULE.startsWith('worker-');
+const boGhi = LA_WORKER ? taoBoGhi({ req, dist }) : null;
+if (LA_WORKER) {
+  if (!['--chup', '--phuc-vu'].includes(CHE_DO[0])) sai(`module ${TEN_MODULE} chỉ chạy --chup hoặc --phuc-vu`);
+  MOD.controllers = [];
+  MOD.providers = [...MOD.providers, ...boGhi.providers];
+}
 
 // ---------------------------------------------------------------------------
 // Database thử
@@ -755,6 +773,24 @@ async function cheDoDua(port, ca) {
   return 0;
 }
 
+// chupBuocWorker (--chup của module worker): xoá, chạy một bước, dump bảng
+// (thayNowServer như chupMot) và Redis DB 15 trừ phiên.
+async function chupBuocWorker(app, buoc) {
+  await xoa();
+  const truoc = await dump();
+  const t0 = DateThat.now();
+  if (typeof buoc.msDongHo === 'number') msAo = buoc.msDongHo;
+  const kq = await chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed: DIR_SEED, boGhi, req });
+  const t1 = DateThat.now();
+  const redis = {};
+  for (const k of (await redisApp.keys('*')).sort()) {
+    if (k.startsWith('session:')) continue;
+    const kieu = await redisApp.type(k);
+    redis[k] = { kieu, giaTri: kieu === 'string' ? await redisApp.get(k) : null, pttl: await redisApp.pttl(k) };
+  }
+  return { ...kq, dbSau: await thayNowServer(truoc, await dump(), t0, t1), redis };
+}
+
 function cheDoPhucVu(app, congDK) {
   return new Promise((resolve) => {
     const sv = http.createServer(async (rq, rs) => {
@@ -767,6 +803,12 @@ function cheDoPhucVu(app, congDK) {
           await xoa();
         } else if (rq.method === 'POST' && rq.url === '/__dieu-khien/cho-audit') {
           await choAudit();
+        } else if (rq.method === 'POST' && rq.url === '/__dieu-khien/worker' && LA_WORKER) {
+          const buoc = JSON.parse(Buffer.concat(m).toString('utf8'));
+          if (typeof buoc.msDongHo === 'number') msAo = buoc.msDongHo;
+          const kq = await chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed: DIR_SEED, boGhi, req });
+          rs.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(kq));
+          return;
         } else if (rq.method === 'POST' && rq.url === '/__dieu-khien/pub') {
           rs.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(await layPub()));
           return;
@@ -810,9 +852,14 @@ async function main() {
     }
     await kiemDBThu();
     const phucVu = ts.includes('--phuc-vu');
+    if (boGhi) await boGhi.es.khoiDong();
     app = await dungApp(phucVu ? Number(lay('--phuc-vu')) : 0);
     const port = app.getHttpServer().address().port;
-    if (ts.includes('--chup')) {
+    if (ts.includes('--chup') && LA_WORKER) {
+      const { buoc } = JSON.parse(fs.readFileSync(lay('--chup'), 'utf8'));
+      console.log(JSON.stringify(await chupBuocWorker(app, buoc)));
+      ma = 0;
+    } else if (ts.includes('--chup')) {
       const { muc } = JSON.parse(fs.readFileSync(lay('--chup'), 'utf8'));
       console.log(JSON.stringify(await chupMot(port, muc)));
       ma = 0;
@@ -833,6 +880,7 @@ async function main() {
     await poolDB?.end();
     await redisApp.quit().catch(() => {});
     if (redisNghe) await redisNghe.quit().catch(() => {});
+    if (boGhi) await boGhi.es.dong();
     if (dropDB) await dropDB();
   }
   process.exit(ma);

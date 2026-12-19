@@ -52,3 +52,27 @@ Header đổi theo từng request (`date`, `content-length`, `etag`,
 (`test/contract/`) và shadow differ (`internal/proxy/differ.go`) là hai cơ
 chế khác nhau, so hai cặp dữ liệu khác nhau (golden tĩnh vs. cặp response
 sống), nên mỗi cơ chế lọc volatility theo cách phù hợp với chính nó.
+
+## Replay worker SP4a (`test/shadow/replaydiff`, không phải differ sống)
+
+Spec SP4 §6.1. Bộ so của replay worker (`replaydiff.ChayWorker`) nới đúng các
+chỗ dưới đây, không chỗ nào khác. Cột thời gian trong bảng thứ nhất được
+`replaydiff.ChuanCotNow` đưa về "có/không và cùng thứ tự": giá trị khác NULL
+và khác đồng hồ ảo của bước thành `<now:k>` (k = hạng thời gian trong cột);
+NULL và giá trị bằng đồng hồ ảo giữ nguyên, nên một bên ghi đồng hồ ảo còn bên
+kia ghi `NOW()` vẫn lộ thành diff. Danh sách trùng `replaydiff.CotNowServer`
+(`TestCotNowServer_CoTrongIgnoreList` kiểm).
+
+| Cột | Lý do | Thêm ngày |
+|---|---|---|
+| `platform.outbox_events.published_at` | Outbox publisher ghi `published_at = NOW()` (giờ thật của Postgres, outbox-publisher.service.ts:147); seed của cron dọn outbox tính tương đối theo `NOW()` (giữ 7 ngày). N và G chạy cách nhau vài ms. | 2026-12-20 |
+| `platform.outbox_events.next_retry_at` | Outbox publisher ghi `NOW() + delay` khi publish lỗi (outbox-publisher.service.ts:161); seed biến thể "next_retry_at ở tương lai" tính theo `NOW()`. Độ dài delay kiểm bằng unit test phía Go, không bằng replay. | 2026-12-20 |
+| `platform.processed_events.processed_at` | `DEFAULT CURRENT_TIMESTAMP` của Postgres khi consumer chèn dòng khử trùng (processed-event.service.ts, `inbox.DanhDauDaXuLy`). | 2026-12-20 |
+| `catalog.product_view.viewed_at` | `rebuild()` của product-view ghi `viewed_at = NOW()` bằng SQL thô (product-view.service.ts:57). Các nhánh ghi `new Date()` (đồng hồ ảo) vẫn so nguyên giá trị. | 2026-12-20 |
+| `platform.idempotency_keys.expires_at` | Cron dọn idempotency lọc `expires_at < NOW()` (giờ thật): seed sát mốc ± 1 s phải tính theo `NOW()` của database, nên dòng còn lại mang giờ thật lúc nạp seed. | 2026-12-20 |
+| `search.search_log.created_at` | Cron popular lọc `created_at > NOW() - 7 days` (giờ thật): seed sát mốc tính theo `NOW()` của database. | 2026-12-20 |
+
+| Đường | Lý do | Thêm ngày |
+|---|---|---|
+| thứ tự key và khoảng trắng của body AMQP/ES | Nest đọc jsonb `payload` qua Prisma rồi `JSON.stringify` lại (body AMQP), client ES tuần tự hoá object JS; Go tuần tự hoá theo cách của nó. Consumer và ES không thấy khác. Body so theo D12 (`replaydiff.SoThan`): cấu trúc và lá tuyệt đối, đúng kiểu, số so chính xác (không làm tròn); NDJSON của bulk so từng dòng. | 2026-12-20 |
+| `timestamp` và header `traceparent`/`tracestate` của message AMQP | Giây Unix lúc publish và trace do instrumentation chèn — không tất định, không phải hành vi của worker (spec SP4 §6.1). | 2026-12-20 |
