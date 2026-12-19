@@ -22,7 +22,10 @@
 # (search/services/search-log-partition.service.ts:45,79), nên danh sách
 # partition trong schema.sql chỉ là ảnh chụp tại một thời điểm.
 #
-# Bằng chứng file:line lấy từ repo NestJS, commit e250ac0. Đường dẫn tính từ
+# Bằng chứng file:line lấy từ repo NestJS, commit e250ac0. R1 (2026-12-20)
+# đối chiếu lại với 475ac71: chỉ thêm writer catalog/category của
+# catalog.product_view (move, ghi chú tại dòng đó); event outbox của move đi
+# qua platform/outbox. Đường dẫn tính từ
 # backend/src/modules/, trừ khi bắt đầu bằng core/ (tức backend/src/core/).
 # "(+updated_at)" nghĩa là Prisma @updatedAt tự SET thêm cột updated_at.
 #

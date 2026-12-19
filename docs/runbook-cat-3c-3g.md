@@ -77,11 +77,11 @@ curl -s -X POST http://localhost:8180/api/v1/seller-application/apply -H 'Conten
 curl -s http://localhost:8180/metrics | grep -c '^http_requests_total'                         # > 0
 ```
 
-**P2. Code Nest trên dev phải bằng oracle `e250ac0`** ở các module liên quan. Replaydiff đã so với đúng bản này.
+**P2. Code Nest trên dev phải bằng oracle `475ac71`** ở các module liên quan (R1, 2026-12-20: oracle đổi từ `e250ac0` sang `475ac71` theo QĐ4-4 của spec SP4; Go đã bắt kịp 32 commit giữa hai bản). Replaydiff đã so với đúng bản này.
 
 ```bash
 cd /home/ddevtk/code/flash-sale && git log -1 --format='%h %ci'
-git diff --stat e250ac0 -- backend/src/modules/{shop,seller-application,product,product-image,upload,voucher,review,idempotency,authz,outbox,audit} backend/src/core/storage backend/src/common
+git diff --stat 475ac71 -- backend/src/modules/{shop,seller-application,product,product-image,upload,voucher,review,idempotency,authz,outbox,audit} backend/src/core/storage backend/src/common backend/package.json backend/pnpm-lock.yaml
 ```
 
 Đạt khi `diff --stat` rỗng. Có khác thì DỪNG: chạy lại replaydiff với dist Nest của dev (`NEST_BACKEND=<thư mục backend dev> RUN_REPLAYDIFF=1 go test ./cmd/api -run 'TestReplaydiff_3(c|d1|d2|e|f|g)' -count=1 -v`) trước khi cắt.

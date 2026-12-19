@@ -286,6 +286,17 @@ Runbook mới `docs/runbook-cat-sp4a.md` (giống `runbook-cat-3c-3g.md`), ngư�
   - `GET /products`: Nest HEAD lọc gồm cả category con (`f238617`).
   - **Thứ tự:** R1 làm xong (merge master) **trước** khi bắt đầu code SP4a, theo chủ dự án ("bắt kịp sau" = ngay sau spec). R1 chạm cùng chỗ với SP4a (route move bắt đầu ghi outbox `SEARCH_SYNC`/`category.moved`, module search, `platform/outbox`, `db/ownership.yaml`), nên plan SP4a viết trên master đã có R1 và lấy payload event theo bản đó.
   - Bước đầu của việc này: đối chiếu 32 commit `e250ac0..475ac71` với 26 route đang chạy Go (và 54 route 3c–3g chưa cắt, vốn cũng port từ `e250ac0`) để ra danh sách lệch đầy đủ. Các commit đáng ngờ khác: `d6e4a86` (parse boolean query), `431da4e` (xoá cache).
+  - **Đã xong (2026-12-20, commit master: phần a `058b0dd`, phần b `8950fdd`).** Đối chiếu đủ 32 commit ra 9 chỗ lệch, Go đã sửa cả 9:
+    1. `19055f1` thân lỗi `buildErrorBody` (thêm `message`, `code`, `statusCode`, `errors`, `details`, `correlationId`) cho mọi route, guard và 404; mã lỗi riêng của voucher (`VOUCHER_*`) và idempotency (`IDEMPOTENCY_*`).
+    2. `ab2a4b5` move category dựng lại `category_path` của cây con trong `catalog.product_view` và ghi outbox `SEARCH_SYNC`/`category.moved` (consumer thuộc SP4a).
+    3. `f238617` `GET /products?categoryId` gồm category con.
+    4. `d6e4a86` ToBoolean cho `isFlashSale`, `hasMedia`, `hasReply`.
+    5. `4c6c34b` ngắt socket của phiên khi logout, thu hồi phiên và đẩy phiên cũ lúc login: PUBLISH `socket.io-request#<nsp>#` đúng định dạng `@socket.io/redis-adapter` 8.3.0 cho `/notifications` và `/flash-sale`, đã thử với pod socket.io 4.8.4 thật.
+    6. Nâng `@nestjs/common` 11.2.10: ValidationPipe báo đủ mảng lỗi (ngân sách 1.000.000 đơn vị), thân vô hướng hay mảng qua kiểm vẫn 400 `Validation failed (object is expected)`, thân mảng đọc field trên `Array.prototype` (`values` là hàm).
+    7. Nâng helmet 8.3: đổi thứ tự chỉ thị CSP.
+    8. `7445e40` che email nằm trong chuỗi tự do của audit.
+    9. Health 503 của terminus: `details` có `status`, `info`, `details` (ID-041 cho message lỗi ES).
+    Không lệch: `431da4e` (Go không giữ cache L1 của flag, authz tĩnh), log/tracing, realtime, CI, frontend. Replaydiff 8 lát 3a–3g với dist Nest `475ac71`: 10525 cặp, 0 diff. Oracle của runbook 3c–3g đổi sang `475ac71`.
 - Sửa dòng runbook 3c–3g về NB-047/NB-015 (§9).
 
 ## 11. Còn để người làm quyết
