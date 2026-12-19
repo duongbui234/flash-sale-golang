@@ -19,6 +19,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 )
 
@@ -56,9 +57,10 @@ func taoOutboxPublisher(d routerDeps) (worker.Worker, error) {
 }
 
 // taoOutboxCleanup: cron mỗi giờ xoá outbox PUBLISHED quá 7 ngày dưới khoá
-// advisory hashtext('outbox-cleanup-cron'). Không cần MQ.
+// advisory hashtext('outbox-cleanup-cron'), tx có hạn như PrismaService
+// (pg.HanTxTheoEnv). Không cần MQ.
 func taoOutboxCleanup(d routerDeps) (worker.Worker, error) {
-	return cron.NewWorker(outbox.JobDonDep(d.Pool, d.Logger), d.Drain, d.Logger), nil
+	return cron.NewWorker(outbox.JobDonDep(d.Pool, pg.HanTxTheoEnv(d.Cfg.Env), d.Logger), d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm

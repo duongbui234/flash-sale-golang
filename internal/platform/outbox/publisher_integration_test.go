@@ -9,10 +9,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
@@ -34,6 +37,54 @@ func poolTrang(t *testing.T) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close) // chạy TRƯỚC cleanup DROP của testdb
 	return pool
+}
+
+// demCau là pgx.QueryTracer đếm câu SQL (sau khi bỏ dòng chú thích
+// "-- name:" của sqlc) bắt đầu bằng tienTo.
+type demCau struct {
+	tienTo string
+	n      atomic.Int64
+}
+
+func (d *demCau) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	sql := strings.TrimSpace(q.SQL)
+	if strings.HasPrefix(sql, "-- name:") {
+		if i := strings.IndexByte(sql, '\n'); i >= 0 {
+			sql = strings.TrimSpace(sql[i+1:])
+		}
+	}
+	if strings.HasPrefix(strings.Join(strings.Fields(sql), " "), d.tienTo) {
+		d.n.Add(1)
+	}
+	return ctx
+}
+
+func (*demCau) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// tracerGop gọi lần lượt từng tracer.
+type tracerGop []*demCau
+
+func (g tracerGop) TraceQueryStart(ctx context.Context, c *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	for _, d := range g {
+		ctx = d.TraceQueryStart(ctx, c, q)
+	}
+	return ctx
+}
+
+func (tracerGop) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// poolTheoDoi: pool thứ hai trên cùng database với cấu hình của pool (AfterConnect
+// nạp enum giữ nguyên) và tracer tr.
+func poolTheoDoi(t *testing.T, pool *pgxpool.Pool, tr pgx.QueryTracer) *pgxpool.Pool {
+	t.Helper()
+	cfg := pool.Config()
+	cfg.ConnConfig.Tracer = tr
+	p, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	return p
 }
 
 func logIm() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -121,10 +172,18 @@ func TestMotNhip_PhatCaLo_MotUpdate(t *testing.T) {
 	themSuKien(t, pool, 2, "SearchSync", `{"categoryId": "c1"}`)
 	themSuKien(t, pool, 3, "LoaiLa", `{}`)
 	n := &noiGhi{}
+	// QĐ4-8: đúng MỘT câu UPDATE thành công cho cả lô, không UPDATE nào khác.
+	demPhat := &demCau{tienTo: "UPDATE platform.outbox_events SET status = 'PUBLISHED'"}
+	demUpdate := &demCau{tienTo: "UPDATE platform.outbox_events"}
+	tr := &tracerGop{demPhat, demUpdate}
 
-	daPhat, thatBai, err := moiPublisher(pool, n).MotNhip(context.Background())
+	daPhat, thatBai, err := moiPublisher(poolTheoDoi(t, pool, tr), n).MotNhip(context.Background())
 	if err != nil || daPhat != 3 || thatBai != 0 {
 		t.Fatalf("MotNhip = (%d, %d, %v), muốn (3, 0, nil)", daPhat, thatBai, err)
+	}
+	if demPhat.n.Load() != 1 || demUpdate.n.Load() != 1 {
+		t.Fatalf("câu UPDATE PUBLISHED = %d, UPDATE outbox = %d; muốn 1 và 1 cho lô 3 dòng",
+			demPhat.n.Load(), demUpdate.n.Load())
 	}
 	ghi := n.lay()
 	if len(ghi) != 3 {
@@ -286,15 +345,71 @@ func TestDonDep_KhoaDangGiu_BoQua(t *testing.T) {
 	if _, err := giu.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('outbox-cleanup-cron'))`); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := DonDep(ctx, pool, logIm()); err != nil || n != 0 {
+	if n, err := DonDep(ctx, pool, pg.HanTxTheoEnv("test"), logIm()); err != nil || n != 0 {
 		t.Fatalf("DonDep khi khoá đang giữ = (%d, %v), muốn (0, nil)", n, err)
 	}
 	if d := docDong(t, pool, 1); d.status != "PUBLISHED" {
 		t.Fatalf("dòng bị xoá dù khoá đang giữ")
 	}
 	_ = giu.Rollback(ctx)
-	if n, err := DonDep(ctx, pool, logIm()); err != nil || n != 1 {
+	if n, err := DonDep(ctx, pool, pg.HanTxTheoEnv("test"), logIm()); err != nil || n != 1 {
 		t.Fatalf("DonDep sau khi nhả khoá = (%d, %v), muốn (1, nil)", n, err)
+	}
+}
+
+// TestDonDep_QuaHanTx_RollbackKhongXoa: DELETE chờ khoá dòng do phiên khác giữ
+// lâu hơn hạn tx ⇒ lỗi (như P2028 của Prisma), tx rollback, không dòng nào bị
+// xoá; DonDep trả về theo hạn, không treo theo ctx (cron không bao giờ huỷ).
+func TestDonDep_QuaHanTx_RollbackKhongXoa(t *testing.T) {
+	pool := poolTrang(t)
+	ctx := context.Background()
+	themSuKien(t, pool, 1, "Order", `{}`)
+	themSuKien(t, pool, 2, "Order", `{}`)
+	exec(t, pool, `UPDATE platform.outbox_events SET status = 'PUBLISHED', published_at = NOW() - INTERVAL '8 days'`)
+	giu, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = giu.Rollback(ctx) }()
+	if _, err := giu.Exec(ctx, `SELECT id FROM platform.outbox_events WHERE id = 2 FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+
+	batDau := time.Now()
+	n, err := DonDep(ctx, pool, pg.HanTx{Cho: 2 * time.Second, Tong: 300 * time.Millisecond}, logIm())
+	troi := time.Since(batDau)
+	if err == nil || n != 0 {
+		t.Fatalf("DonDep khi DELETE quá hạn = (%d, %v), muốn (0, lỗi)", n, err)
+	}
+	if troi > 3*time.Second {
+		t.Fatalf("DonDep trả về sau %v, muốn ngay sau hạn 300ms", troi)
+	}
+	_ = giu.Rollback(ctx)
+	// pgx huỷ câu bằng cách bỏ kết nối; backend phía server còn sống tới khi
+	// thấy client đi (có thể kịp chạy DELETE sau khi khoá dòng nhả, nhưng
+	// không bao giờ nhận COMMIT). Chờ backend đó nhả khoá advisory rồi mới
+	// kiểm dữ liệu.
+	for i := 0; ; i++ {
+		var con int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&con); err != nil {
+			t.Fatal(err)
+		}
+		if con == 0 {
+			break
+		}
+		if i == 100 {
+			t.Fatalf("khoá advisory vẫn bị giữ sau 5 s")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for id := int64(1); id <= 2; id++ {
+		if d := docDong(t, pool, id); d.status != "PUBLISHED" {
+			t.Fatalf("dòng %d = %+v, muốn còn nguyên (tx quá hạn phải rollback)", id, d)
+		}
+	}
+	if n, err := DonDep(ctx, pool, pg.HanTxTheoEnv("test"), logIm()); err != nil || n != 2 {
+		t.Fatalf("DonDep sau khi tx quá hạn đã rollback = (%d, %v), muốn (2, nil)", n, err)
 	}
 }
 
@@ -310,7 +425,7 @@ func TestDonDep_MocBayNgay(t *testing.T) {
 	exec(t, pool, `UPDATE platform.outbox_events SET published_at = NOW() - INTERVAL '30 days' WHERE id = 4`)
 	exec(t, pool, `UPDATE platform.outbox_events SET status = 'PUBLISHED' WHERE id = 5`) // published_at NULL
 	exec(t, pool, `UPDATE platform.outbox_events SET status = 'PUBLISHED', published_at = NOW() - INTERVAL '90 days' WHERE id = 6`)
-	n, err := DonDep(context.Background(), pool, logIm())
+	n, err := DonDep(context.Background(), pool, pg.HanTxTheoEnv("test"), logIm())
 	if err != nil || n != 2 {
 		t.Fatalf("DonDep = (%d, %v), muốn (2, nil): id 1 và 6", n, err)
 	}

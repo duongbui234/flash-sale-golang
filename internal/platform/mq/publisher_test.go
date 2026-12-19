@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -296,5 +297,55 @@ func TestPublish_KetQuaKenh(t *testing.T) {
 	hanh = func(context.Context) (bool, error) { return true, errors.New("gửi hỏng") }
 	if err := p.Publish(context.Background(), TinNhan{}); err == nil || p.ch != nil || k.soLanDong() != 1 {
 		t.Fatalf("lỗi gửi: lỗi %v, kênh %v, đóng %d; muốn lỗi, bỏ kênh, đóng 1", err, p.ch, k.soLanDong())
+	}
+}
+
+// ctxCungSan là context mà lần gọi Done() thứ hai trở đi (select chờ kết quả
+// của Publish; lần đầu là giuLuot) chỉ trả sau khi lượt gửi đã xong, và trả
+// channel đã đóng: kết quả và ctx.Done() cùng sẵn khi select chạy.
+type ctxCungSan struct {
+	context.Context
+	lanGoi   atomic.Int32
+	guiXong  chan struct{}
+	mo, dong chan struct{}
+}
+
+func (c *ctxCungSan) Done() <-chan struct{} {
+	if c.lanGoi.Add(1) == 1 {
+		return c.mo
+	}
+	<-c.guiXong
+	time.Sleep(2 * time.Millisecond) // goroutine gửi kết quả vào kq (có đệm)
+	return c.dong
+}
+
+func (c *ctxCungSan) Err() error {
+	if c.lanGoi.Load() >= 2 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestPublish_KetQuaVaCtxCungSan: broker đã confirm đúng lúc ctx hết hạn ⇒
+// Publish trả nil và giữ kênh (select không được chọn nhánh ctx khi kết quả
+// đã sẵn). Lặp nhiều lần vì select chọn ngẫu nhiên giữa các nhánh sẵn sàng.
+func TestPublish_KetQuaVaCtxCungSan(t *testing.T) {
+	var guiXong chan struct{}
+	k := &kenhGia{hamPhat: func(context.Context) (bool, error) { close(guiXong); return false, nil }}
+	p := publisherSong(t, func() (kenhPhat, error) { return k, nil })
+	dong := make(chan struct{})
+	close(dong)
+	for i := 0; i < 100; i++ {
+		guiXong = make(chan struct{})
+		ctx := &ctxCungSan{Context: context.Background(), guiXong: guiXong, mo: make(chan struct{}), dong: dong}
+		if err := p.Publish(ctx, TinNhan{}); err != nil {
+			t.Fatalf("lần %d: Publish = %v, muốn nil (broker đã confirm)", i, err)
+		}
+		if p.ch == nil {
+			t.Fatalf("lần %d: kênh bị bỏ dù publish thành công", i)
+		}
+	}
+	if n := k.soLanDong(); n != 0 {
+		t.Fatalf("kênh đóng %d lần, muốn 0", n)
 	}
 }

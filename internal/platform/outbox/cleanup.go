@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/cron"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/platformdb"
 )
 
@@ -28,26 +30,41 @@ const (
 // DonDep chạy một nhịp outbox-cleanup: số dòng đã xoá (0 khi bên khác đang
 // giữ khoá). Nest nuốt lỗi trong catch rồi log; Go trả lỗi cho bên gọi
 // (JobDonDep log, replay đổi thành nack — phán quyết R-10).
-func DonDep(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) (int64, error) {
+//
+// Tx mở bằng pg.BatDauTxHan với hạn h: Nest gọi prisma.$transaction không
+// truyền options nên lấy transactionOptions của PrismaService — bên gọi đưa
+// pg.HanTxTheoEnv(env) (production: maxWait 2 s, timeout 5 s). DELETE quá hạn
+// ⇒ lỗi và rollback (Nest P2028), không xoá dòng nào; chờ kết nối quá h.Cho ⇒
+// lỗi thay vì treo theo ctx của cron (không bao giờ huỷ).
+func DonDep(ctx context.Context, pool *pgxpool.Pool, h pg.HanTx, log *slog.Logger) (int64, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	tx, err := pool.Begin(ctx)
+	tx, err := pg.BatDauTxHan(ctx, pool, h, log)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	ok, err := cron.KhoaAdvisoryTx(ctx, tx, khoaCleanup)
+	var n int64
+	khoa := true
+	err = tx.Chay(ctx, func(ctx context.Context, t pgx.Tx) error {
+		ok, err := cron.KhoaAdvisoryTx(ctx, t, khoaCleanup)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			khoa = false
+			return nil
+		}
+		n, err = platformdb.New(t).XoaSuKienCu(ctx)
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
-	if !ok {
+	if !khoa {
 		log.DebugContext(ctx, "Outbox cleanup skipped: another pod is running")
 		return 0, nil
-	}
-	n, err := platformdb.New(tx).XoaSuKienCu(ctx)
-	if err != nil {
-		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
@@ -60,12 +77,12 @@ func DonDep(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) (int64, e
 
 // JobDonDep là cron mỗi giờ (@Cron(EVERY_HOUR) của Nest: phút 0). Lỗi chỉ
 // log ('Outbox cleanup failed'), nhịp sau chạy tiếp.
-func JobDonDep(pool *pgxpool.Pool, log *slog.Logger) cron.Job {
+func JobDonDep(pool *pgxpool.Pool, h pg.HanTx, log *slog.Logger) cron.Job {
 	if log == nil {
 		log = slog.Default()
 	}
 	return cron.Job{Ten: TenCleanup, BieuThuc: "0 0 * * * *", Chay: func(ctx context.Context) {
-		if _, err := DonDep(ctx, pool, log); err != nil {
+		if _, err := DonDep(ctx, pool, h, log); err != nil {
 			log.ErrorContext(ctx, "Outbox cleanup failed", slog.String("err", err.Error()))
 		}
 	}}

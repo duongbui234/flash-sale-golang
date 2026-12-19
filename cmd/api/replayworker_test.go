@@ -23,6 +23,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
@@ -94,11 +95,17 @@ func dungOutboxPublisher(m moiTruongWorker) replaydiff.BenWorker {
 	return benWorkerDatLai{BenWorker: g, datLai: moi}
 }
 
-// dungOutboxCleanup: DonDep trên database của bên Go (R-10: lỗi ⇒ nack).
+// dungOutboxCleanup: DonDep trên database của bên Go (R-10: lỗi ⇒ nack), hạn
+// tx pg.HanTxTheoEnv("production"): PrismaService của Nest trong p-offline
+// dựng với NODE_ENV 'production' (scripts/probe/p-offline.mjs), nên hai bên
+// cùng maxWait 2 s / timeout 5 s.
 func dungOutboxCleanup(m moiTruongWorker) replaydiff.BenWorker {
 	log := slog.New(slog.DiscardHandler)
 	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, Job: map[string]func(context.Context) error{
-		worker.OutboxCleanup: func(ctx context.Context) error { _, err := outbox.DonDep(ctx, m.G.Pool, log); return err },
+		worker.OutboxCleanup: func(ctx context.Context) error {
+			_, err := outbox.DonDep(ctx, m.G.Pool, pg.HanTxTheoEnv("production"), log)
+			return err
+		},
 	}}
 }
 

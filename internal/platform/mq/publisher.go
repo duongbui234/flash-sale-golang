@@ -98,6 +98,14 @@ func (p *Publisher) Publish(ctx context.Context, m TinNhan) error {
 		p.ch = r.ch
 		return r.err
 	case <-ctx.Done():
+		// Kết quả và ctx cùng sẵn thì select chọn ngẫu nhiên: ưu tiên kết quả
+		// đã có (publish broker đã confirm không bị báo là hỏng).
+		select {
+		case r := <-kq:
+			p.ch = r.ch
+			return r.err
+		default:
+		}
 		p.ch = nil
 		go func() {
 			if r := <-kq; r.ch != nil {
