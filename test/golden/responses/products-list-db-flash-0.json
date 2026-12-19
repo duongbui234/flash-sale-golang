@@ -237,10 +237,10 @@
     "fixture": [
       "catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"
     ],
-    "id": "products-list-db-flash-rong",
+    "id": "products-list-db-flash-0",
     "method": "GET",
-    "note": "isFlashSale= ⇒ Boolean(\"\") = false ⇒ VẪN lọc is_flash_sale = false: cả 6 dòng (dev không có dòng flash sale).\n",
-    "path": "/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale="
+    "note": "isFlashSale=0 ⇒ @ToBoolean() = false ⇒ VẪN lọc is_flash_sale = false: cả 6 dòng (dev không có dòng flash sale). R1: chụp gốc là id flash-rong (`isFlashSale=`, Boolean(\"\") = false) trên Nest e250ac0; từ Nest 475ac71 (d6e4a86) `isFlashSale=` là 400, `=0` cho đúng thân đã chụp.\n",
+    "path": "/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=0"
   },
   "status": 200,
   "volatileHeaders": [

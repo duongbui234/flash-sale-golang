@@ -170,7 +170,7 @@ func TestHandlerList_200Envelope(t *testing.T) {
 
 // Query đọc từ RawQuery NGUYÊN VĂN qua jsquery rồi thành BoLoc: UUID chữ HOA,
 // nil, max đi nguyên văn; categoryId=/shopId= rỗng ⇒ không lọc;
-// Boolean('false') = true, isFlashSale= ⇒ false (vẫn lọc); Infinity, 1e400
+// @ToBoolean() (Nest 475ac71): false ⇒ false, 0 ⇒ false (vẫn lọc); Infinity, 1e400
 // ⇒ +Inf; 0x10 = 16, 1e1 = 10; key tên hàm của Object.prototype bị bỏ im
 // lặng; '#' cắt query.
 func TestHandlerList_QueryThanhBoLoc(t *testing.T) {
@@ -183,9 +183,9 @@ func TestHandlerList_QueryThanhBoLoc(t *testing.T) {
 		muon  BoLoc
 	}{
 		{"categoryId=" + hoa + "&shopId=&isFlashSale=false&minPrice=1e400&maxPrice=0x10&sort=price_desc&cursor=abc&limit=1e1#&x=1",
-			BoLoc{CategoryID: chuoi(hoa), IsFlashSale: co(true), MinPrice: so(math.Inf(1)), MaxPrice: so(16),
+			BoLoc{CategoryID: chuoi(hoa), IsFlashSale: co(false), MinPrice: so(math.Inf(1)), MaxPrice: so(16),
 				Sort: "price_desc", Cursor: "abc", Limit: 10}},
-		{"isFlashSale=&categoryId=&shopId=00000000-0000-0000-0000-000000000000&minPrice=Infinity&cursor=",
+		{"isFlashSale=0&categoryId=&shopId=00000000-0000-0000-0000-000000000000&minPrice=Infinity&cursor=",
 			BoLoc{ShopID: chuoi("00000000-0000-0000-0000-000000000000"), IsFlashSale: co(false), MinPrice: so(math.Inf(1)),
 				Sort: "recent", Limit: 20}},
 		{"categoryId=ffffffff-ffff-ffff-ffff-ffffffffffff&maxPrice=1e21&toString=1&sort=popular&limit=100",

@@ -68,7 +68,8 @@ func khoaCacheTimKiem(d timKiemDTO) string { return bam32(chuoiKhoaCacheTimKiem(
 // field vắng vẫn là property undefined), xếp theo Array.prototype.sort (so
 // đơn vị UTF-16; với 10 tên ASCII này là thứ tự byte), nối bằng `&`. Vắng và
 // chuỗi rỗng cùng ra `""`: `category=` và không có category dùng chung key;
-// isFlashSale=false và =true cũng vậy (cả hai là true, NB-001).
+// isFlashSale=false và =0 cũng vậy (cả hai là false — @ToBoolean() từ Nest
+// 475ac71; trước đó cả hai là true, NB-001).
 func chuoiKhoaCacheTimKiem(d timKiemDTO) string {
 	truong := [...]struct {
 		ten    string

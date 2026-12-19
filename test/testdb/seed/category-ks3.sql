@@ -1,11 +1,14 @@
 -- test/testdb/seed/category-ks3.sql — cây category của khảo sát KS3 (spec SP3
 -- §5, docs/superpowers/research/2026-11-14-sp3-khao-sat.md "Seed cây"); nạp SAU
 -- auth-seed.sql (shop thuộc sp2-seller@flashsale.test). Idempotent: xoá sạch
--- bốn bảng rồi nạp lại — chỉ dùng trên database thử.
+-- các bảng rồi nạp lại — chỉ dùng trên database thử.
 --
 --   A (L0) ─┬─ A1 (L1) ── A1a (L2)      B (L0)
 --           └─ A2 (L1)                  C (L0, có product sống)
 --                                       D (L0, chỉ product deleted = 1)
+DELETE FROM platform.outbox_events;
+ALTER SEQUENCE platform.outbox_events_id_seq RESTART;
+DELETE FROM catalog.product_view;
 DELETE FROM catalog.products;
 DELETE FROM catalog.shops;
 DELETE FROM catalog.category_closures;
@@ -35,3 +38,10 @@ INSERT INTO catalog.shops (id, owner_id, name, updated_at)
 INSERT INTO catalog.products (id, shop_id, name, slug, category_id, deleted, updated_at) VALUES
  ('01900000-0000-7000-8000-0000000c0001', '01900000-0000-7000-8000-00000000500a', 'P1', 'p1-ks3', '01900000-0000-7000-8000-00000000000c', 0, '2026-01-01 00:00:00'),
  ('01900000-0000-7000-8000-0000000d0001', '01900000-0000-7000-8000-00000000500a', 'P2', 'p2-ks3', '01900000-0000-7000-8000-00000000000d', 1, '2026-01-01 00:00:00');
+-- product_view của cây (Nest 475ac71, commit ab2a4b5: move dựng lại
+-- category_path của cây con và ghi outbox category.moved). Một dòng mỗi
+-- category A1, A1a, A2, category_path đúng closure lúc nạp; chỉ để kiểm move.
+INSERT INTO catalog.product_view (id, name, status, shop_id, shop_name, category_id, created_at, updated_at, viewed_at, category_path) VALUES
+ ('01900000-0000-7000-8000-0000000f0a01', 'V A1',  1, '01900000-0000-7000-8000-00000000500a', 'S', '01900000-0000-7000-8000-0000000000a1', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '2026-01-01 00:00:00', ARRAY['01900000-0000-7000-8000-00000000000a', '01900000-0000-7000-8000-0000000000a1']::uuid[]),
+ ('01900000-0000-7000-8000-0000000f0a1a', 'V A1a', 1, '01900000-0000-7000-8000-00000000500a', 'S', '01900000-0000-7000-8000-000000000a1a', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '2026-01-01 00:00:00', ARRAY['01900000-0000-7000-8000-00000000000a', '01900000-0000-7000-8000-0000000000a1', '01900000-0000-7000-8000-000000000a1a']::uuid[]),
+ ('01900000-0000-7000-8000-0000000f0a02', 'V A2',  1, '01900000-0000-7000-8000-00000000500a', 'S', '01900000-0000-7000-8000-0000000000a2', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '2026-01-01 00:00:00', ARRAY['01900000-0000-7000-8000-00000000000a', '01900000-0000-7000-8000-0000000000a2']::uuid[]);

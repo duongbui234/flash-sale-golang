@@ -230,7 +230,8 @@ func TestBamTimKiem_KhopCorpusNest(t *testing.T) {
 		{"mac-dinh", filtersHashMacDinh, theoTen["limit-24"].Khoa},
 		{"category-rong", theoTen["category-rong"].FiltersHash, theoTen["mac-dinh"].Khoa},
 		{"cursor-rong", filtersHashMacDinh, theoTen["mac-dinh"].Khoa},
-		{"flash-false", filtersHashMacDinh, theoTen["flash-true"].Khoa},
+		{"flash-false", filtersHashMacDinh, theoTen["flash-0"].Khoa},
+		{"flash-hoa", filtersHashMacDinh, theoTen["flash-0"].Khoa},
 		{"minprice-am-0", theoTen["minprice-rong"].FiltersHash, theoTen["minprice-rong"].Khoa},
 	} {
 		v, co := theoTen[ca.ten]
@@ -303,8 +304,8 @@ func TestKhoaCacheTimKiem_KhopKeyCorpusBodyES(t *testing.T) {
 			t.Errorf("dòng %d %s: key Go %q, key Nest (thêm v2) %q", i+1, d.Path, muon, nest)
 		}
 	}
-	// Chốt không xanh rỗng: 90 dòng 200 lúc sinh corpus.
-	if so200 < 90 {
-		t.Errorf("corpus body ES có %d dòng 200, muốn ≥ 90", so200)
+	// Chốt không xanh rỗng: 88 dòng 200 lúc sinh corpus (Nest 475ac71).
+	if so200 < 88 {
+		t.Errorf("corpus body ES có %d dòng 200, muốn ≥ 88", so200)
 	}
 }

@@ -413,10 +413,10 @@
     "fixture": [
       "catalog.product_reviews WHERE id::text LIKE '5b1b%'"
     ],
-    "id": "products-reviews-has-media-rong",
+    "id": "products-reviews-hasreply-0",
     "method": "GET",
-    "note": "hasMedia= ⇒ Boolean(\"\") là false ⇒ KHÔNG lọc (review.service.ts chỉ áp khi truthy): như trang 1.\n",
-    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia="
+    "note": "hasReply=0 ⇒ @ToBoolean() = false ⇒ KHÔNG lọc (review.service.ts chỉ áp khi truthy): như trang 1. R1: chụp gốc là id hasreply-rong (`hasReply=`) trên Nest e250ac0; từ Nest 475ac71 `hasReply=` là 400.\n",
+    "path": "/api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasReply=0"
   },
   "status": 200,
   "volatileHeaders": [

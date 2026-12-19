@@ -21,8 +21,8 @@ var schemaReviews = Schema{Fields: []Field{
 		Min(1, "rating must not be less than 1"),
 		IsInt("rating must be an integer number"),
 	}},
-	{Name: "hasMedia", Conv: ConvBool, Checks: []Check{IsBoolean("hasMedia must be a boolean value")}},
-	{Name: "hasReply", Conv: ConvBool, Checks: []Check{IsBoolean("hasReply must be a boolean value")}},
+	{Name: "hasMedia", Conv: ConvToBoolean, Checks: []Check{IsBoolean("hasMedia must be a boolean value")}},
+	{Name: "hasReply", Conv: ConvToBoolean, Checks: []Check{IsBoolean("hasReply must be a boolean value")}},
 	{Name: "sort", Checks: []Check{IsEnum("sort must be one of the following values: recent, helpful, highest, lowest",
 		"recent", "helpful", "highest", "lowest")}},
 	{Name: "cursor", Checks: []Check{IsString("cursor must be a string")}},
@@ -43,7 +43,7 @@ var schemaReviews = Schema{Fields: []Field{
 var schemaProducts = Schema{Fields: []Field{
 	{Name: "categoryId", EmptyToUndefined: true, Checks: []Check{IsUUIDAll("categoryId phải là UUID hợp lệ")}},
 	{Name: "shopId", EmptyToUndefined: true, Checks: []Check{IsUUIDAll("shopId phải là UUID hợp lệ")}},
-	{Name: "isFlashSale", Conv: ConvBool, Checks: []Check{IsBoolean("isFlashSale must be a boolean value")}},
+	{Name: "isFlashSale", Conv: ConvToBoolean, Checks: []Check{IsBoolean("isFlashSale must be a boolean value")}},
 	{Name: "minPrice", Conv: ConvNumber, Checks: []Check{IsPositive("minPrice must be a positive number")}},
 	{Name: "maxPrice", Conv: ConvNumber, Checks: []Check{IsPositive("maxPrice must be a positive number")}},
 	{Name: "sort", Checks: []Check{IsEnum("sort must be one of the following values: recent, popular, price_asc, price_desc",
@@ -105,7 +105,7 @@ var schemaSearch = Schema{Fields: []Field{
 		MaxLength(64, "shopId must be shorter than or equal to 64 characters"),
 		IsString("shopId must be a string"),
 	}},
-	{Name: "isFlashSale", Conv: ConvBool, Checks: []Check{IsBoolean("isFlashSale must be a boolean value")}},
+	{Name: "isFlashSale", Conv: ConvToBoolean, Checks: []Check{IsBoolean("isFlashSale must be a boolean value")}},
 	{Name: "sort", Checks: []Check{IsEnum(
 		"sort must be one of the following values: relevance, sold, price_asc, price_desc, newest, rating",
 		"relevance", "sold", "price_asc", "price_desc", "newest", "rating")}},
@@ -150,7 +150,7 @@ func TestValidate_Loi_400DungEnvelope(t *testing.T) {
 }
 
 func TestValues_TruyCap(t *testing.T) {
-	v, err := schemaReviews.Validate(Parse("rating=5&hasMedia=&sort=helpful&cursor=&toString=1"))
+	v, err := schemaReviews.Validate(Parse("rating=5&hasMedia=FALSE&sort=helpful&cursor=&toString=1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestValues_TruyCap(t *testing.T) {
 		t.Errorf("rating: Has %v", v.Has("rating"))
 	}
 	if !v.Has("hasMedia") || v.Bool("hasMedia") {
-		t.Errorf("hasMedia= phải có mặt và là false")
+		t.Errorf("hasMedia=FALSE phải có mặt và là false")
 	}
 	if v.Has("hasReply") || v.Has("limit") || v.Has("toString") || v.Has("khongCo") {
 		t.Errorf("field vắng hoặc ngoài schema phải Has = false")

@@ -134,11 +134,12 @@ const CA = [
   ['limit-10001', 'q=soap&limit=10001'],
   ['limit-1e21', 'q=soap&limit=1e21'],
   ['limit-24', 'q=soap&limit=24'],
-  // isFlashSale: Boolean(chuỗi) (NB-001): false và 0 thành true; rỗng thành false.
+  // isFlashSale: @ToBoolean() (Nest 475ac71, d6e4a86): true/1 ⇒ true,
+  // false/0 ⇒ false sau trim + hạ chữ; rỗng hay chữ khác ⇒ 400 (không có key).
   ['flash-true', 'q=soap&isFlashSale=true'],
   ['flash-false', 'q=soap&isFlashSale=false'],
   ['flash-0', 'q=soap&isFlashSale=0'],
-  ['flash-rong', 'q=soap&isFlashSale='],
+  ['flash-hoa', 'q=soap&isFlashSale=FALSE'],
   // q nguyên văn: không trim, khoảng trắng JS, chữ ngoài BMP.
   ['q-cach-hai-dau', 'q=%20%20soap%20%20'],
   ['q-cong', 'q=+'],

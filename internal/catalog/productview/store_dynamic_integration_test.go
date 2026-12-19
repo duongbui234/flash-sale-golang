@@ -139,6 +139,22 @@ func dbTrang(t *testing.T) (*pgxpool.Pool, *testdb.DB) {
 	return pool, db
 }
 
+// categoryPathCua: category_path của dòng (closure, root → chính nó). Cây
+// thử: catB là con của catA, nên lọc catA (Nest 475ac71, commit f238617) lấy
+// cả dòng catB. Dòng 31 để mảng rỗng như dòng dựng trước khi có
+// category_path: chỉ nhánh category_id của OR khớp nó.
+func categoryPathCua(d dongPV) []string {
+	switch {
+	case d.n == 31:
+		return []string{}
+	case d.cat == catB:
+		return []string{catA, catB}
+	case d.cat == "":
+		return []string{}
+	}
+	return []string{d.cat}
+}
+
 // dbDanhSach: database trắng + dsDong.
 func dbDanhSach(t *testing.T) (*pgxpool.Pool, *testdb.DB) {
 	t.Helper()
@@ -146,10 +162,11 @@ func dbDanhSach(t *testing.T) (*pgxpool.Pool, *testdb.DB) {
 	for _, d := range dsDong {
 		if _, err := pool.Exec(context.Background(), `INSERT INTO catalog.product_view
 			(id, name, status, deleted, shop_id, shop_name, category_id, min_price, avg_rating, review_count,
-			 is_flash_sale, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, 'Shop', $6, $7::numeric, $8::numeric, $9, $10, $11::timestamp, $11::timestamp)`,
+			 is_flash_sale, created_at, updated_at, category_path)
+			VALUES ($1, $2, $3, $4, $5, 'Shop', $6, $7::numeric, $8::numeric, $9, $10, $11::timestamp, $11::timestamp,
+			 $12::text[]::uuid[])`,
 			idPV(d.n), "SP "+strconv.Itoa(d.n), d.status, d.deleted, d.shop, rongLaNull(d.cat), rongLaNull(d.gia),
-			rongLaNull(d.diem), d.soDanhGia, d.flash, d.luc); err != nil {
+			rongLaNull(d.diem), d.soDanhGia, d.flash, d.luc, categoryPathCua(d)); err != nil {
 			t.Fatalf("chèn dòng %d: %v", d.n, err)
 		}
 	}
@@ -233,6 +250,10 @@ func thayThamSo(b bienThePrisma, gt boGiaTri, cid string, take int) []any {
 	args := make([]any, len(b.params))
 	for i, v := range b.params {
 		switch x := v.(type) {
+		case []string: // category_path @> [categoryId] (Nest 475ac71)
+			if len(x) == 1 && x[0] == probeCat {
+				v = []string{gt.cat}
+			}
 		case bool:
 			v = gt.flash
 		case string:
@@ -406,7 +427,7 @@ func TestFindAllCursor_KhopPrismaNguyenVan_51BienThe(t *testing.T) {
 		}
 	}
 	t.Logf("%d ca, %d ca Go có dòng (%d ở nhánh CTE), %d ca lỗi Postgres", soCa, soCoDong, soCatBoNhoCoDong, soLoi)
-	if soCa != 3172 || soCoDong != 1334 || soCatBoNhoCoDong != 671 || soLoi != 12 {
+	if soCa != 3172 || soCoDong != 1349 || soCatBoNhoCoDong != 686 || soLoi != 12 {
 		t.Errorf("phủ khác lần chạy mốc: %d ca, %d có dòng, %d có dòng ở nhánh CTE, %d lỗi", soCa, soCoDong,
 			soCatBoNhoCoDong, soLoi)
 	}
@@ -572,7 +593,9 @@ func boolInt(b bool) int {
 func TestFindAllCursor_UUIDHoaNilMax(t *testing.T) {
 	pool, _ := dbDanhSach(t)
 	r := NewReader(pool)
-	catAHien := []string{"11", "12", "13", "14", "15", "16", "19", "21", "25", "37"}
+	// catA gồm cả cây con catB qua category_path (Nest 475ac71): thêm 22, 32–35
+	// (31 có category_path rỗng nên không vào; 24, 36 bị lọc).
+	catAHien := []string{"11", "12", "13", "14", "15", "16", "19", "21", "22", "25", "32", "33", "34", "35", "37"}
 	for _, ca := range []struct {
 		ten      string
 		cat      bool // true: categoryId; false: shopId

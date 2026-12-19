@@ -1,5 +1,5 @@
 {
-  "path": "/api/v1/search?q=bronze&isFlashSale=",
+  "path": "/api/v1/search?q=bronze&isFlashSale=0",
   "request": {
     "index": "products",
     "body": {

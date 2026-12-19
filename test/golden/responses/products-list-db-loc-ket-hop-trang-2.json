@@ -70,7 +70,7 @@
     "id": "products-list-db-loc-ket-hop-trang-2",
     "method": "GET",
     "note": "Trang 2 của mục trên (nhánh in-memory có đủ filter): 0209, nextCursor null.\n",
-    "path": "/api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwMyIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjAzWiJ9"
+    "path": "/api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=0&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1&cursor=eyJpZCI6IjViMWIwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDIwMyIsImNyZWF0ZWRBdCI6IjIwMjYtMDktMTlUMDk6MDA6MDAuMjAzWiJ9"
   },
   "status": 200,
   "volatileHeaders": [

@@ -21,8 +21,8 @@ var schemaBoLoc = jsquery.Schema{Fields: []jsquery.Field{
 		jsquery.Min(1, "rating must not be less than 1"),
 		jsquery.IsInt("rating must be an integer number"),
 	}},
-	{Name: "hasMedia", Conv: jsquery.ConvBool, Checks: []jsquery.Check{jsquery.IsBoolean("hasMedia must be a boolean value")}},
-	{Name: "hasReply", Conv: jsquery.ConvBool, Checks: []jsquery.Check{jsquery.IsBoolean("hasReply must be a boolean value")}},
+	{Name: "hasMedia", Conv: jsquery.ConvToBoolean, Checks: []jsquery.Check{jsquery.IsBoolean("hasMedia must be a boolean value")}},
+	{Name: "hasReply", Conv: jsquery.ConvToBoolean, Checks: []jsquery.Check{jsquery.IsBoolean("hasReply must be a boolean value")}},
 	{Name: "sort", Checks: []jsquery.Check{jsquery.IsEnum(
 		"sort must be one of the following values: recent, helpful, highest, lowest",
 		"recent", "helpful", "highest", "lowest")}},
@@ -38,7 +38,7 @@ var schemaBoLoc = jsquery.Schema{Fields: []jsquery.Field{
 // listByProduct chỉ áp filter khi giá trị TRUTHY (review.service.ts:182-192).
 type BoLoc struct {
 	Rating   int    // 1…5; 0 ⇒ vắng ⇒ không lọc
-	HasMedia bool   // Boolean(chuỗi): "false" cũng là true; "" là false ⇒ không lọc
+	HasMedia bool   // @ToBoolean(): true/1, false/0; khác (kể cả "") ⇒ 400; false ⇒ không lọc
 	HasReply bool   // như HasMedia
 	Sort     string // recent | helpful | highest | lowest; mặc định recent
 	Cursor   string // chuỗi thô; "" (vắng hoặc `cursor=`) ⇒ trang 1

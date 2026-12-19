@@ -259,15 +259,18 @@ func TestRouter_ProductList_RouterThat(t *testing.T) {
 		{"cursor-rac-trang-1", http.MethodGet, "/api/v1/products?shopId=" + lsShopA + "&limit=2&cursor=!!!", bearer, 200, than200(t, []int{1, 2}, cursorLS(dongTheoMa(t, 2)))},
 		{"cursor-rong-trang-1", http.MethodGet, "/api/v1/products?shopId=" + lsShopA + "&limit=2&cursor=", bearer, 200, than200(t, []int{1, 2}, cursorLS(dongTheoMa(t, 2)))},
 		{"cursor-id-rac-500", http.MethodGet, "/api/v1/products?cursor=" + cRac, bearer, 500, loi("Internal server error")},
-		// categoryId so bằng (không lấy cây con), UUID chữ HOA vẫn khớp; nil
-		// và max qua IsUUIDAll rồi không khớp dòng nào.
+		// categoryId khớp category_id hoặc category_path (Nest 475ac71; dòng
+		// test có category_path rỗng nên chỉ nhánh category_id), UUID chữ HOA
+		// vẫn khớp; nil và max qua IsUUIDAll rồi không khớp dòng nào.
 		{"category-HOA", http.MethodGet, "/api/v1/products?categoryId=" + strings.ToUpper(lsCat), bearer, 200, than200(t, []int{1, 2, 4, 7, 6}, "")},
 		{"category-nil", http.MethodGet, "/api/v1/products?categoryId=00000000-0000-0000-0000-000000000000", bearer, 200, than200(t, nil, "")},
 		{"shop-max", http.MethodGet, "/api/v1/products?shopId=ffffffff-ffff-ffff-ffff-ffffffffffff", bearer, 200, than200(t, nil, "")},
 		{"shop-rong-bo-loc", http.MethodGet, "/api/v1/products?shopId=&categoryId=&limit=1", bearer, 200, than200(t, []int{1}, cursorLS(dongTheoMa(t, 1)))},
-		// isFlashSale= ⇒ false và VẪN lọc; isFlashSale=false ⇒ true.
-		{"flash-rong-la-false", http.MethodGet, "/api/v1/products?shopId=" + lsShopA + "&isFlashSale=", bearer, 200, than200(t, []int{1, 2, 3, 7}, "")},
-		{"flash-false-la-true", http.MethodGet, "/api/v1/products?shopId=" + lsShopA + "&isFlashSale=false", bearer, 200, than200(t, []int{4}, "")},
+		// @ToBoolean() (Nest 475ac71): false ⇒ false và VẪN lọc; 1 ⇒ true;
+		// isFlashSale= rỗng ⇒ 400.
+		{"flash-rong-400", http.MethodGet, "/api/v1/products?shopId=" + lsShopA + "&isFlashSale=", bearer, 400, loi("isFlashSale must be a boolean value")},
+		{"flash-false", http.MethodGet, "/api/v1/products?shopId=" + lsShopA + "&isFlashSale=false", bearer, 200, than200(t, []int{1, 2, 3, 7}, "")},
+		{"flash-1", http.MethodGet, "/api/v1/products?shopId=" + lsShopA + "&isFlashSale=1", bearer, 200, than200(t, []int{4}, "")},
 		// minPrice/maxPrice so min_price, hai đầu bao gồm, loại NULL; dòng 1
 		// có max_price 300 vẫn qua maxPrice=200.
 		{"max-so-min-price", http.MethodGet, "/api/v1/products?shopId=" + lsShopA + "&maxPrice=200", bearer, 200, than200(t, []int{1, 4, 7}, "")},

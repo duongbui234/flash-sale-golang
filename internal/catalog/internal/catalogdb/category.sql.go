@@ -395,6 +395,28 @@ func (q *Queries) MoveInsertCrossClosures(ctx context.Context, arg MoveInsertCro
 	return err
 }
 
+const moveRebuildCategoryPath = `-- name: MoveRebuildCategoryPath :exec
+UPDATE catalog.product_view pv
+SET category_path = COALESCE((
+        SELECT array_agg(cc.ancestor_id ORDER BY cc.depth DESC)
+        FROM catalog.category_closures cc
+        WHERE cc.descendant_id = pv.category_id
+    ), ARRAY[]::uuid[]),
+    updated_at = NOW()
+WHERE pv.category_id IN (
+    SELECT descendant_id FROM catalog.category_closures WHERE ancestor_id = $1::text::uuid
+)
+`
+
+// Raw SQL 4 của move (category.service.ts:200-210 tại Nest 475ac71, commit
+// ab2a4b5), nguyên văn: dựng lại product_view.category_path cho mọi sản phẩm
+// của cây con theo closure mới, updated_at = NOW() PHÍA SERVER. Ghi
+// catalog.product_view là ngoại lệ writers trong db/ownership.yaml.
+func (q *Queries) MoveRebuildCategoryPath(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, moveRebuildCategoryPath, id)
+	return err
+}
+
 const moveRecomputeLevels = `-- name: MoveRecomputeLevels :exec
 UPDATE catalog.categories c
 SET level = sub.max_depth, updated_at = NOW()

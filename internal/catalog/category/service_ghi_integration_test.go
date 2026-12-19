@@ -499,3 +499,71 @@ func TestCreate_DuaMove_ClosureDung(t *testing.T) {
 		}
 	}
 }
+
+// R1 (Nest 475ac71, commit ab2a4b5): move dựng lại product_view.category_path
+// cho cả cây con (A1 và A1a) và ghi đúng một event outbox SearchSync /
+// category.moved {categoryId: id thô từ path, cursor: null} trong cùng tx.
+// Sản phẩm ngoài cây con giữ nguyên category_path.
+func TestMove_DungLaiCategoryPathVaGhiOutbox(t *testing.T) {
+	luc := time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)
+	s, pool := svcKS3(t, luc)
+	ctx := context.Background()
+	them := func(id, cat string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO catalog.product_view (id, name, status, shop_id, shop_name, category_id, created_at, updated_at, category_path)
+			VALUES ($1::uuid, 'sp', 1, $2::uuid, 'shop', $3::uuid, '2026-01-01', '2026-01-01', ARRAY[$4::uuid])`,
+			id, "01900000-0000-7000-8000-0000000000ff", cat, idKS3["A"]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	them("01900000-0000-7000-8000-000000000101", idKS3["A1"])
+	them("01900000-0000-7000-8000-000000000102", idKS3["A1a"])
+	them("01900000-0000-7000-8000-000000000103", idKS3["A2"])
+
+	hoa := strings.ToUpper(idKS3["A1"])
+	if _, err := s.Move(ctx, hoa, Truong[string]{Co: true, V: idKS3["B"]}); err != nil {
+		t.Fatal(err)
+	}
+	path := func(id string) (string, time.Time) {
+		t.Helper()
+		var p string
+		var u time.Time
+		if err := pool.QueryRow(ctx, `SELECT category_path::text, updated_at FROM catalog.product_view WHERE id = $1::uuid`, id).Scan(&p, &u); err != nil {
+			t.Fatal(err)
+		}
+		return p, u
+	}
+	if p, u := path("01900000-0000-7000-8000-000000000101"); p != "{"+idKS3["B"]+","+idKS3["A1"]+"}" || u.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("A1: path %s updated_at %v, muốn {B,A1} và NOW() server", p, u)
+	}
+	if p, _ := path("01900000-0000-7000-8000-000000000102"); p != "{"+idKS3["B"]+","+idKS3["A1"]+","+idKS3["A1a"]+"}" {
+		t.Errorf("A1a: path %s, muốn {B,A1,A1a}", p)
+	}
+	if p, u := path("01900000-0000-7000-8000-000000000103"); p != "{"+idKS3["A"]+"}" || u.Year() != 2026 || u.Month() != 1 {
+		t.Errorf("A2 ngoài cây con bị sửa: %s %v", p, u)
+	}
+
+	rows, err := pool.Query(ctx, `SELECT aggregate_type, aggregate_id, event_type, payload::text, trace_context IS NULL OR trace_context = 'null'::jsonb, max_retries, created_at FROM platform.outbox_events`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		n++
+		var at, aid, et, pl string
+		var trNull bool
+		var mr int32
+		var ca time.Time
+		if err := rows.Scan(&at, &aid, &et, &pl, &trNull, &mr, &ca); err != nil {
+			t.Fatal(err)
+		}
+		muonPL := `{"cursor": null, "categoryId": "` + hoa + `"}`
+		if at != "SearchSync" || aid != hoa || et != "category.moved" || pl != muonPL || !trNull || mr != 5 || !ca.Equal(luc) {
+			t.Errorf("outbox = %s %s %s %s %v %d %v", at, aid, et, pl, trNull, mr, ca)
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d event outbox, muốn 1", n)
+	}
+}

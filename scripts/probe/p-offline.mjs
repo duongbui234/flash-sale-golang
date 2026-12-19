@@ -393,9 +393,12 @@ const MODULE = {
       { ten: 'catalog.products', sapTheo: ['id'] },
     ],
   }),
+  // Nest 475ac71 (commit ab2a4b5): CategoryService cần OutboxWriterService;
+  // move sửa product_view.category_path của cây con và ghi outbox.
   category: () => ({
     controllers: [dist('modules/category/category.controller.js').CategoryController],
-    providers: [dist('modules/category/category.service.js').CategoryService],
+    providers: [dist('modules/category/category.service.js').CategoryService,
+      dist('modules/outbox/outbox-writer.service.js').OutboxWriterService],
     seed: 'category-ks3.sql',
     bang: [
       { ten: 'catalog.categories', sapTheo: ['id'] },

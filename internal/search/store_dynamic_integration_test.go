@@ -307,8 +307,9 @@ func TestTimFTS_CaSpec(t *testing.T) {
 		{"q=seed&minPrice=100000&maxPrice=200000", "[12 1 3 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33]"},
 		{"q=s%E1%BA%A3n%20ph%E1%BA%A9m", "[]"},
 		{"q=san%20pham", "[7]"},
-		{"q=seed&isFlashSale=false", "[12 3 7 10 13 14 16 18 20 22 24 26 28 30 32]"},
-		{"q=seed&isFlashSale=", "[4 1 2 8 9 11 15 17 19 21 23 25 27 29 31 33]"},
+		// @ToBoolean() (Nest 475ac71): false ⇒ false, 1 ⇒ true.
+		{"q=seed&isFlashSale=false", "[4 1 2 8 9 11 15 17 19 21 23 25 27 29 31 33]"},
+		{"q=seed&isFlashSale=1", "[12 3 7 10 13 14 16 18 20 22 24 26 28 30 32]"},
 		{"q=seed&shopId=abc", "lỗi 22P02"},
 		{"q=seed&category=abc", "lỗi 22P02"},
 		{"q=...&shopId=abc", "[]"},

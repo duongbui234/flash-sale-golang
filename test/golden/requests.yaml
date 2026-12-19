@@ -1320,15 +1320,17 @@
   path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=false
   fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
   note: >
-    Boolean("false") là true ⇒ filter hasMedia VẪN áp: cùng 8 review.
+    @ToBoolean() = false (Nest 475ac71) ⇒ KHÔNG lọc: như trang 1. R1: thân lấy
+    từ golden has-media-rong chụp trên Nest e250ac0 (cùng nghĩa: không lọc).
 
-- id: products-reviews-has-media-rong
+- id: products-reviews-has-media-0
   method: GET
-  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasMedia=0
   fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
   note: >
-    hasMedia= ⇒ Boolean("") là false ⇒ KHÔNG lọc (review.service.ts chỉ áp khi
-    truthy): như trang 1.
+    hasMedia=0 ⇒ @ToBoolean() = false ⇒ KHÔNG lọc (review.service.ts chỉ áp khi
+    truthy): như trang 1. R1: chụp gốc là id has-media-rong (`hasMedia=`) trên
+    Nest e250ac0; từ Nest 475ac71 `hasMedia=` là 400.
 
 - id: products-reviews-has-reply
   method: GET
@@ -1342,17 +1344,18 @@
   path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasReply=false
   fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
   note: >
-    Boolean("false") là true ⇒ filter hasReply VẪN áp: cùng 8 review như
-    hasReply=true (review cuối 1c.1, M8; tiền tố id riêng để chụp bằng
-    CHI_MUC=products-reviews-hasreply-).
+    @ToBoolean() = false (Nest 475ac71) ⇒ KHÔNG lọc: như trang 1 (tiền tố id
+    riêng để chụp bằng CHI_MUC=products-reviews-hasreply-). R1: thân lấy từ
+    golden hasreply-rong chụp trên Nest e250ac0 (cùng nghĩa: không lọc).
 
-- id: products-reviews-hasreply-rong
+- id: products-reviews-hasreply-0
   method: GET
-  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasReply=
+  path: /api/v1/products/5b1b0000-0000-7000-8000-000000000209/reviews?hasReply=0
   fixture: ["catalog.product_reviews WHERE id::text LIKE '5b1b%'"]
   note: >
-    hasReply= ⇒ Boolean("") là false ⇒ KHÔNG lọc (review.service.ts chỉ áp khi
-    truthy): như trang 1.
+    hasReply=0 ⇒ @ToBoolean() = false ⇒ KHÔNG lọc (review.service.ts chỉ áp khi
+    truthy): như trang 1. R1: chụp gốc là id hasreply-rong (`hasReply=`) trên
+    Nest e250ac0; từ Nest 475ac71 `hasReply=` là 400.
 
 - id: products-reviews-loc-ket-hop
   method: GET
@@ -2063,14 +2066,16 @@
   note: >
     id "abc" với popular: khối cursor ép ::uuid trong WHERE ⇒ cũng 500.
 
-- id: products-list-db-flash-rong
+- id: products-list-db-flash-0
   method: GET
-  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=
+  path: /api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=0
   auth: golden
   fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
   note: >
-    isFlashSale= ⇒ Boolean("") = false ⇒ VẪN lọc is_flash_sale = false: cả 6
-    dòng (dev không có dòng flash sale).
+    isFlashSale=0 ⇒ @ToBoolean() = false ⇒ VẪN lọc is_flash_sale = false: cả 6
+    dòng (dev không có dòng flash sale). R1: chụp gốc là id flash-rong
+    (`isFlashSale=`, Boolean("") = false) trên Nest e250ac0; từ Nest 475ac71
+    (d6e4a86) `isFlashSale=` là 400, `=0` cho đúng thân đã chụp.
 
 - id: products-list-db-flash-false
   method: GET
@@ -2078,7 +2083,10 @@
   auth: golden
   fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
   note: >
-    isFlashSale=false ⇒ Boolean("false") = true ⇒ lọc is_flash_sale = true ⇒ [].
+    isFlashSale=false ⇒ @ToBoolean() = false (Nest 475ac71, d6e4a86) ⇒ lọc
+    is_flash_sale = false ⇒ cả 6 dòng. R1: thân lấy từ golden flash-rong chụp
+    trên Nest e250ac0 (cùng bộ lọc false, cùng fixture); thân cũ ([], NB-001)
+    không còn đúng.
 
 - id: products-list-db-min-price
   method: GET
@@ -2170,7 +2178,10 @@
   auth: golden
   fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
   note: >
-    Category tổ tiên 0403 của 0406: so bằng, không lấy cây con ⇒ [].
+    Category tổ tiên 0403 của 0406: Nest 475ac71 (f238617) lấy cả cây con qua
+    category_path ⇒ 0205 (của 0406). R1: thân lấy từ golden category-la
+    (categoryId=0406, cùng fixture) chụp trên Nest e250ac0; thân cũ ([]) không
+    còn đúng.
 
 - id: products-list-db-category-nil
   method: GET
@@ -2206,17 +2217,18 @@
 
 - id: products-list-db-loc-ket-hop
   method: GET
-  path: /api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1
+  path: /api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=0&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1
   auth: golden
   fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
   note: >
     Năm filter cùng lúc, WHERE theo thứ tự Prisma: category 0401, shop, flash =
-    false, 90000 <= min_price <= 160000 ⇒ 0203 0209; price_desc, limit 1 ⇒ 0203,
+    false (R1: `isFlashSale=0`, chụp gốc là `isFlashSale=` trên Nest e250ac0 —
+    cùng false; từ Nest 475ac71 `=` rỗng là 400), 90000 <= min_price <= 160000 ⇒ 0203 0209; price_desc, limit 1 ⇒ 0203,
     nextCursor 0203.
 
 - id: products-list-db-loc-ket-hop-trang-2
   method: GET
-  path: '/api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1&cursor={cursor}'
+  path: '/api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=0&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1&cursor={cursor}'
   auth: golden
   cursorFrom: products-list-db-loc-ket-hop
   fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
@@ -3439,14 +3451,18 @@
   path: '/api/v1/search?q=bronze&isFlashSale=false'
   es: vcr
   note: >
-    Boolean('false') === true ⇒ filter isFlashSale: true (NB-001).
+    @ToBoolean() = false (Nest 475ac71) ⇒ filter isFlashSale: false. R1: body
+    ES, VCR và thân lấy từ golden flash-rong chụp trên Nest e250ac0 (cùng body
+    ES byte-đúng, cùng key cache).
 
-- id: search-tk-flash-rong
+- id: search-tk-flash-0
   method: GET
-  path: '/api/v1/search?q=bronze&isFlashSale='
+  path: '/api/v1/search?q=bronze&isFlashSale=0'
   es: vcr
   note: >
-    isFlashSale= ⇒ Boolean('') ⇒ filter isFlashSale: false.
+    isFlashSale=0 ⇒ @ToBoolean() = false ⇒ filter isFlashSale: false. R1: chụp
+    gốc là id flash-rong (`isFlashSale=`) trên Nest e250ac0; từ Nest 475ac71
+    `isFlashSale=` là 400.
 
 - id: search-tk-category-to-tien
   method: GET
@@ -3930,7 +3946,9 @@
   probe: search-offline
   fixture: ["catalog.product_view WHERE shop_id = '5b1b0000-0000-7000-8000-000000000104'"]
   note: >
-    isFlashSale=false ⇒ true (NB-001) ⇒ is_flash_sale = true ⇒ 0 dòng.
+    isFlashSale=false ⇒ @ToBoolean() = false (Nest 475ac71) ⇒ is_flash_sale =
+    false ⇒ mọi dòng của q=seed (fixture không có dòng flash sale). R1: thân
+    lấy từ golden search-tk-probe-seed chụp trên Nest e250ac0.
 
 - id: search-tk-probe-seed-limit-10001
   method: GET

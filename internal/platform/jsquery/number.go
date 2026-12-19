@@ -137,3 +137,29 @@ func giaTriChuSo(c byte) int {
 // ToBoolean là Boolean(s) của JS: mọi chuỗi khác rỗng là true, kể cả
 // "false", "0", " ". strconv.ParseBool KHÔNG dùng được.
 func ToBoolean(s string) bool { return s != "" }
+
+// ToBooleanDTO là @ToBoolean() của Nest trên một chuỗi query: v =
+// value.trim().toLowerCase(); "true"/"1" ⇒ (true, true), "false"/"0" ⇒
+// (false, true); còn lại (false, false) — bên gọi giữ chuỗi gốc. Hạ chữ chỉ
+// cần ASCII: toLowerCase của JS không đưa code point ngoài ASCII nào về
+// t, r, u, e, f, a, l, s (U+0130 ra "i̇", U+212A ra "k"), còn
+// strings.ToLower của Go thì đưa U+0130 về "i" nên không dùng.
+func ToBooleanDTO(s string) (bool, bool) {
+	switch haChuASCII(TrimJS(s)) {
+	case "true", "1":
+		return true, true
+	case "false", "0":
+		return false, true
+	}
+	return false, false
+}
+
+func haChuASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}

@@ -2,7 +2,54 @@
   "body": {
     "data": {
       "hasMore": false,
-      "items": [],
+      "items": [
+        {
+          "avgRating": "4.5",
+          "categoryId": "5b1b0000-0000-7000-8000-000000000406",
+          "categoryPath": [
+            "5b1b0000-0000-7000-8000-000000000403",
+            "5b1b0000-0000-7000-8000-000000000404",
+            "5b1b0000-0000-7000-8000-000000000405",
+            "5b1b0000-0000-7000-8000-000000000406"
+          ],
+          "createdAt": "2026-09-19T09:00:00.205Z",
+          "deleted": 0,
+          "description": null,
+          "flashSalePrice": null,
+          "flashSaleStock": null,
+          "id": "5b1b0000-0000-7000-8000-000000000205",
+          "isFlashSale": false,
+          "maxPrice": "250000",
+          "minPrice": "120000.5",
+          "name": "Seed 1b sản phẩm đủ biến thể",
+          "reviewCount": 2,
+          "shopId": "5b1b0000-0000-7000-8000-000000000104",
+          "shopName": "Seed 1b Có Logo Store",
+          "skuAttributes": {
+            "10000": [
+              "x"
+            ],
+            "Màu sắc": [
+              "Xanh"
+            ],
+            "Size": [
+              "L",
+              "M"
+            ],
+            "he_so": [
+              "1.0"
+            ]
+          },
+          "skuCount": 2,
+          "slug": "seed-1b-san-pham-du-bien-the-000000000205",
+          "soldCount": 0,
+          "status": 1,
+          "thumbnailUrl": null,
+          "totalStock": 42,
+          "updatedAt": "2026-09-19T09:00:00.205Z",
+          "viewedAt": "2026-09-20T18:38:42.334Z"
+        }
+      ],
       "nextCursor": null
     },
     "msg": "Lấy danh sách sản phẩm thành công",
@@ -34,7 +81,7 @@
     ],
     "id": "products-list-db-category-to-tien",
     "method": "GET",
-    "note": "Category tổ tiên 0403 của 0406: so bằng, không lấy cây con ⇒ [].\n",
+    "note": "Category tổ tiên 0403 của 0406: Nest 475ac71 (f238617) lấy cả cây con qua category_path ⇒ 0205 (của 0406). R1: thân lấy từ golden category-la (categoryId=0406, cùng fixture) chụp trên Nest e250ac0; thân cũ ([]) không còn đúng.\n",
     "path": "/api/v1/products?shopId=5b1b0000-0000-7000-8000-000000000104&categoryId=5b1b0000-0000-7000-8000-000000000403"
   },
   "status": 200,

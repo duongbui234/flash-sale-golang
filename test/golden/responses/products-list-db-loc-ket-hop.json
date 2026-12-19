@@ -71,8 +71,8 @@
     ],
     "id": "products-list-db-loc-ket-hop",
     "method": "GET",
-    "note": "Năm filter cùng lúc, WHERE theo thứ tự Prisma: category 0401, shop, flash = false, 90000 <= min_price <= 160000 ⇒ 0203 0209; price_desc, limit 1 ⇒ 0203, nextCursor 0203.\n",
-    "path": "/api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1"
+    "note": "Năm filter cùng lúc, WHERE theo thứ tự Prisma: category 0401, shop, flash = false (R1: `isFlashSale=0`, chụp gốc là `isFlashSale=` trên Nest e250ac0 — cùng false; từ Nest 475ac71 `=` rỗng là 400), 90000 <= min_price <= 160000 ⇒ 0203 0209; price_desc, limit 1 ⇒ 0203, nextCursor 0203.\n",
+    "path": "/api/v1/products?categoryId=5b1b0000-0000-7000-8000-000000000401&shopId=5b1b0000-0000-7000-8000-000000000104&isFlashSale=0&minPrice=90000&maxPrice=160000&sort=price_desc&limit=1"
   },
   "status": 200,
   "volatileHeaders": [

@@ -74,12 +74,12 @@ func TestHandlerList_200Envelope(t *testing.T) {
 	}
 }
 
-// Query đọc từ RawQuery NGUYÊN VĂN qua jsquery: Boolean('false') = true,
-// Boolean của chuỗi rỗng = false, 1e1 = 10, '#' cắt query.
+// Query đọc từ RawQuery NGUYÊN VĂN qua jsquery: @ToBoolean() (Nest 475ac71)
+// ' TRUE ' = true, 0 = false, 1e1 = 10, '#' cắt query.
 func TestHandlerList_QueryThanhBoLoc(t *testing.T) {
 	var n nhanDuoc
 	rec, _ := goiList(serviceGia{trang: &Trang{Items: []Review{}}, nhan: &n}, time.Second, pid209,
-		"rating=5&hasMedia=false&hasReply=&sort=helpful&cursor=abc&limit=1e1#&x=1")
+		"rating=5&hasMedia=%20TRUE%20&hasReply=0&sort=helpful&cursor=abc&limit=1e1#&x=1")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("= %d %s", rec.Code, rec.Body.String())
 	}

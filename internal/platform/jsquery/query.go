@@ -3,8 +3,9 @@
 //   - Parse port node:querystring.parse mà Express 5 dùng ở chế độ 'simple'
 //     (main.ts không đặt 'query parser'), cộng việc cắt '#' của parseurl và
 //     thứ tự Object.keys của JS;
-//   - ToNumber, ToBoolean là Number(), Boolean() mà @Type(() => Number) và
-//     @Type(() => Boolean) của class-transformer gọi;
+//   - ToNumber là Number() mà @Type(() => Number) của class-transformer gọi;
+//     ToBooleanDTO là @ToBoolean() của Nest (từ 475ac71 thay @Type(() =>
+//     Boolean)); ToBoolean là Boolean() của JS;
 //   - Schema.Validate tái hiện msg[0] của ValidationPipe toàn cục
 //     {whitelist, forbidNonWhitelisted, transform} trên một DTO query (field
 //     BatBuoc; check MinLength, MaxLength, Matches từ lát 1d.1);

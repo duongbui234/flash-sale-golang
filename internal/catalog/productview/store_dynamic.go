@@ -130,7 +130,8 @@ func (r *Reader) FindAllCursor(ctx context.Context, b BoLocDanhSach) ([]View, er
 // không đổi kết quả:
 //   - is_flash_sale là literal true/false thay vì bind, để partial index
 //     idx_pv_flash dùng được cả dưới generic plan (KS1c mảng listing §5);
-//   - categoryId, shopId, id cursor bind `?::text::uuid`: Postgres tự parse như
+//   - categoryId, shopId, id cursor bind `?::text::uuid` (mảng category_path:
+//     `?::text[]::uuid[]`): Postgres tự parse như
 //     khi node-pg gửi chuỗi (chữ HOA, {uuid}, 32 hex liền đều nhận);
 //   - tham số là giá trị Go (int, int64) thay vì chuỗi của node-pg; giá bind
 //     dạng text đúng chuỗi của new Prisma.Decimal (chuSo);
@@ -166,7 +167,11 @@ func dieuKien(b BoLocDanhSach) sq.And {
 		sq.Expr(cot("status")+" = ?", 1),
 	}
 	if b.CategoryID != nil {
-		dk = append(dk, sq.Expr(cot("category_id")+" = ?::text::uuid", *b.CategoryID))
+		// Nest 475ac71 (commit f238617): lấy cả danh mục con qua category_path
+		// (mọi ancestor kể cả chính nó, GIN idx_pv_category_path); giữ nhánh
+		// category_id cho dòng dựng trước khi có category_path.
+		dk = append(dk, sq.Expr("("+cot("category_id")+" = ?::text::uuid OR "+cot("category_path")+" @> ?::text[]::uuid[])",
+			*b.CategoryID, []string{*b.CategoryID}))
 	}
 	if b.ShopID != nil {
 		dk = append(dk, sq.Expr(cot("shop_id")+" = ?::text::uuid", *b.ShopID))

@@ -18,7 +18,7 @@ var (
 	// reEpText: chỗ Go bind kèm `::text::uuid` (categoryId, shopId, id
 	// cursor); Prisma bind trơn và để Postgres suy kiểu từ cột — cùng đường
 	// uuid_in.
-	reEpText = regexp.MustCompile(`(\$\d+)::text::uuid`)
+	reEpText = regexp.MustCompile(`(\$\d+)::text(?:\[\])?::uuid(?:\[\])?`)
 	// reFlash: vị từ is_flash_sale của Prisma (bind); Go in literal.
 	reFlash = regexp.MustCompile(`"catalog"\."product_view"\."is_flash_sale" = \$(\d+)`)
 	// reThamSo: chỗ đặt tham số, kể cả `$?` của khuôn CTE.

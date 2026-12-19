@@ -83,14 +83,14 @@ func TestHandlerTimKiem_400(t *testing.T) {
 
 // Service nhận ĐÚNG DTO mà docTimKiem dựng từ query NGUYÊN VĂN (Review Focus
 // (3) ở mức handler): q không trim, '+' thô là dấu cách, ép kiểu Number /
-// Boolean như Nest (isFlashSale=false ⇒ true, NB-001), limit=10001 đi nguyên
+// @ToBoolean() như Nest 475ac71 (isFlashSale=false ⇒ false), limit=10001 đi nguyên
 // (không @Max, NB-010), key prototype bị bỏ im lặng.
 func TestHandlerTimKiem_DTONguyenVan(t *testing.T) {
 	for _, query := range []string{
 		"q=%20%20soap%20%20",
 		"q=a+b&sort=price_asc&limit=9",
 		"q=seed&isFlashSale=false",
-		"q=seed&isFlashSale=",
+		"q=seed&isFlashSale=%201%20",
 		"q=seed&minPrice=&maxPrice=1e3&rating=0x4",
 		"q=seed&limit=10001",
 		"q=seed&cursor=WzFd&category=&shopId=abc",

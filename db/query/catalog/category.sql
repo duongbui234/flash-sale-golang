@@ -152,6 +152,22 @@ UPDATE catalog.categories
 SET parent_id = sqlc.narg(parent_id)::text::uuid, updated_at = sqlc.arg(luc)::timestamp
 WHERE id = sqlc.arg(id)::text::uuid;
 
+-- name: MoveRebuildCategoryPath :exec
+-- Raw SQL 4 của move (category.service.ts:200-210 tại Nest 475ac71, commit
+-- ab2a4b5), nguyên văn: dựng lại product_view.category_path cho mọi sản phẩm
+-- của cây con theo closure mới, updated_at = NOW() PHÍA SERVER. Ghi
+-- catalog.product_view là ngoại lệ writers trong db/ownership.yaml.
+UPDATE catalog.product_view pv
+SET category_path = COALESCE((
+        SELECT array_agg(cc.ancestor_id ORDER BY cc.depth DESC)
+        FROM catalog.category_closures cc
+        WHERE cc.descendant_id = pv.category_id
+    ), ARRAY[]::uuid[]),
+    updated_at = NOW()
+WHERE pv.category_id IN (
+    SELECT descendant_id FROM catalog.category_closures WHERE ancestor_id = sqlc.arg(id)::text::uuid
+);
+
 -- name: CountLiveProducts :one
 -- Cross-read catalog.products (db/ownership.yaml): product.count({ categoryId,
 -- deleted: 0 }) của delete (category.service.ts:200-202).

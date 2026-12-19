@@ -67,8 +67,9 @@
 {"loai":"parse","ten":"rating-sai-key-la","vao":"rating=abc&zzz=1","ra":[{"key":"rating","vals":["abc"]},{"key":"zzz","vals":["1"]}]}
 {"loai":"parse","ten":"hai-key-la","vao":"zzz=1&aaa=1&rating=abc","ra":[{"key":"zzz","vals":["1"]},{"key":"aaa","vals":["1"]},{"key":"rating","vals":["abc"]}]}
 {"loai":"parse","ten":"tostring-limit-sai","vao":"toString=1&limit=abc","ra":[{"key":"toString","vals":["1"]},{"key":"limit","vals":["abc"]}]}
-{"loai":"parse","ten":"hasmedia-false-la-true","vao":"hasMedia=false","ra":[{"key":"hasMedia","vals":["false"]}]}
-{"loai":"parse","ten":"hasmedia-rong-la-false","vao":"hasMedia=","ra":[{"key":"hasMedia","vals":[""]}]}
+{"loai":"parse","ten":"hasmedia-false","vao":"hasMedia=false","ra":[{"key":"hasMedia","vals":["false"]}]}
+{"loai":"parse","ten":"hasmedia-hoa-khoang-trang","vao":"hasMedia=%20TRUE%20","ra":[{"key":"hasMedia","vals":[" TRUE "]}]}
+{"loai":"parse","ten":"hasmedia-rong-400","vao":"hasMedia=","ra":[{"key":"hasMedia","vals":[""]}]}
 {"loai":"parse","ten":"hop-le-du-field","vao":"rating=5&hasMedia=1&hasReply=1&sort=helpful&cursor=abc&limit=50","ra":[{"key":"rating","vals":["5"]},{"key":"hasMedia","vals":["1"]},{"key":"hasReply","vals":["1"]},{"key":"sort","vals":["helpful"]},{"key":"cursor","vals":["abc"]},{"key":"limit","vals":["50"]}]}
 {"loai":"parse","ten":"category-sai-key-la","vao":"categoryId=abc&zzz=1","ra":[{"key":"categoryId","vals":["abc"]},{"key":"zzz","vals":["1"]}]}
 {"loai":"parse","ten":"limit-category-sai","vao":"limit=abc&categoryId=abc","ra":[{"key":"limit","vals":["abc"]},{"key":"categoryId","vals":["abc"]}]}
@@ -82,9 +83,11 @@
 {"loai":"parse","ten":"category-thieu-bang","vao":"categoryId","ra":[{"key":"categoryId","vals":[""]}]}
 {"loai":"parse","ten":"category-ver0","vao":"categoryId=00000000-0000-0000-0000-000000000001","ra":[{"key":"categoryId","vals":["00000000-0000-0000-0000-000000000001"]}]}
 {"loai":"parse","ten":"category-v7-hoa","vao":"categoryId=019EA7E7-7176-728B-B5A1-B1C3F825BF7A","ra":[{"key":"categoryId","vals":["019EA7E7-7176-728B-B5A1-B1C3F825BF7A"]}]}
-{"loai":"parse","ten":"flash-rong-false","vao":"isFlashSale=","ra":[{"key":"isFlashSale","vals":[""]}]}
+{"loai":"parse","ten":"flash-rong-400","vao":"isFlashSale=","ra":[{"key":"isFlashSale","vals":[""]}]}
 {"loai":"parse","ten":"flash-thieu-bang","vao":"isFlashSale","ra":[{"key":"isFlashSale","vals":[""]}]}
-{"loai":"parse","ten":"flash-false-la-true","vao":"isFlashSale=false","ra":[{"key":"isFlashSale","vals":["false"]}]}
+{"loai":"parse","ten":"flash-false","vao":"isFlashSale=false","ra":[{"key":"isFlashSale","vals":["false"]}]}
+{"loai":"parse","ten":"flash-hoa-thuong","vao":"isFlashSale=FaLsE","ra":[{"key":"isFlashSale","vals":["FaLsE"]}]}
+{"loai":"parse","ten":"flash-yes-400","vao":"isFlashSale=yes","ra":[{"key":"isFlashSale","vals":["yes"]}]}
 {"loai":"parse","ten":"min-infinity","vao":"minPrice=Infinity","ra":[{"key":"minPrice","vals":["Infinity"]}]}
 {"loai":"parse","ten":"max-1e400","vao":"maxPrice=1e400","ra":[{"key":"maxPrice","vals":["1e400"]}]}
 {"loai":"parse","ten":"min-lon-max-nho","vao":"minPrice=500000&maxPrice=100","ra":[{"key":"minPrice","vals":["500000"]},{"key":"maxPrice","vals":["100"]}]}
@@ -422,7 +425,7 @@
 {"loai":"reviews","ten":"cursor-thieu-bang","vao":"cursor","status":200,"dto":{"sort":"s:recent","cursor":"s:","limit":"n:4034000000000000"}}
 {"loai":"reviews","ten":"rating-thieu-bang","vao":"rating","status":400,"msg0":"rating must not be less than 1"}
 {"loai":"reviews","ten":"limit-thieu-bang","vao":"limit","status":400,"msg0":"limit must not be less than 1"}
-{"loai":"reviews","ten":"hasmedia-thieu-bang","vao":"hasMedia","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","ten":"hasmedia-thieu-bang","vao":"hasMedia","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","ten":"hai-dau-bang","vao":"x=1=2","status":400,"msg0":"property x should not exist"}
 {"loai":"reviews","ten":"sort-hai-dau-bang","vao":"sort=recent=x","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","ten":"sort-bang-bang","vao":"sort==recent","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
@@ -460,8 +463,9 @@
 {"loai":"reviews","ten":"rating-sai-key-la","vao":"rating=abc&zzz=1","status":400,"msg0":"property zzz should not exist"}
 {"loai":"reviews","ten":"hai-key-la","vao":"zzz=1&aaa=1&rating=abc","status":400,"msg0":"property zzz should not exist"}
 {"loai":"reviews","ten":"tostring-limit-sai","vao":"toString=1&limit=abc","status":400,"msg0":"limit must not be greater than 50"}
-{"loai":"reviews","ten":"hasmedia-false-la-true","vao":"hasMedia=false","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","ten":"hasmedia-rong-la-false","vao":"hasMedia=","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","ten":"hasmedia-false","vao":"hasMedia=false","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","ten":"hasmedia-hoa-khoang-trang","vao":"hasMedia=%20TRUE%20","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","ten":"hasmedia-rong-400","vao":"hasMedia=","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","ten":"hop-le-du-field","vao":"rating=5&hasMedia=1&hasReply=1&sort=helpful&cursor=abc&limit=50","status":200,"dto":{"rating":"n:4014000000000000","hasMedia":"b:true","hasReply":"b:true","sort":"s:helpful","cursor":"s:abc","limit":"n:4049000000000000"}}
 {"loai":"products","ten":"category-sai-key-la","vao":"categoryId=abc&zzz=1","status":400,"msg0":"property zzz should not exist"}
 {"loai":"products","ten":"limit-category-sai","vao":"limit=abc&categoryId=abc","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
@@ -475,9 +479,11 @@
 {"loai":"products","ten":"category-thieu-bang","vao":"categoryId","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","ten":"category-ver0","vao":"categoryId=00000000-0000-0000-0000-000000000001","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","ten":"category-v7-hoa","vao":"categoryId=019EA7E7-7176-728B-B5A1-B1C3F825BF7A","status":200,"dto":{"categoryId":"s:019EA7E7-7176-728B-B5A1-B1C3F825BF7A","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","ten":"flash-rong-false","vao":"isFlashSale=","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","ten":"flash-thieu-bang","vao":"isFlashSale","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","ten":"flash-false-la-true","vao":"isFlashSale=false","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","ten":"flash-rong-400","vao":"isFlashSale=","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","ten":"flash-thieu-bang","vao":"isFlashSale","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","ten":"flash-false","vao":"isFlashSale=false","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","ten":"flash-hoa-thuong","vao":"isFlashSale=FaLsE","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","ten":"flash-yes-400","vao":"isFlashSale=yes","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","ten":"min-infinity","vao":"minPrice=Infinity","status":200,"dto":{"minPrice":"n:7ff0000000000000","sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","ten":"max-1e400","vao":"maxPrice=1e400","status":200,"dto":{"maxPrice":"n:7ff0000000000000","sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","ten":"min-lon-max-nho","vao":"minPrice=500000&maxPrice=100","status":200,"dto":{"minPrice":"n:411e848000000000","maxPrice":"n:4059000000000000","sort":"s:recent","limit":"n:4034000000000000"}}
@@ -613,30 +619,30 @@
 {"loai":"reviews","vao":"rating","status":400,"msg0":"rating must not be less than 1"}
 {"loai":"reviews","vao":"rating=1&rating=1","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"rating=&rating=","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"hasMedia=","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"hasMedia=true","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=false","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=0","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=false","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=0","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"hasMedia=1","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=abc","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=%20","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=null","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=FALSE","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=%00","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=abc","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"hasMedia=%20","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"hasMedia=null","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"hasMedia=FALSE","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=%00","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"hasMedia","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"hasMedia=1&hasMedia=1","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"hasMedia=&hasMedia=","status":400,"msg0":"hasMedia must be a boolean value"}
-{"loai":"reviews","vao":"hasReply=","status":200,"dto":{"hasReply":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply=","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"hasReply=true","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply=false","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply=0","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply=false","status":200,"dto":{"hasReply":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply=0","status":200,"dto":{"hasReply":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"hasReply=1","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply=abc","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply=%20","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply=null","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply=FALSE","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply=%00","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply","status":200,"dto":{"hasReply":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply=abc","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasReply=%20","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasReply=null","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasReply=FALSE","status":200,"dto":{"hasReply":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply=%00","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasReply","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"hasReply=1&hasReply=1","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"hasReply=&hasReply=","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"sort=","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
@@ -1054,13 +1060,13 @@
 {"loai":"reviews","vao":"hasmedia=","status":400,"msg0":"property hasmedia should not exist"}
 {"loai":"reviews","vao":"hasmedia=1&limit=abc","status":400,"msg0":"property hasmedia should not exist"}
 {"loai":"reviews","vao":"b=1&hasmedia=1","status":400,"msg0":"property b should not exist"}
-{"loai":"reviews","vao":"hasReply=0x20000000000003&__defineGetter__=x;y&limit=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&cursor=%E1%A0%8E5","status":400,"msg0":"limit must not be greater than 50"}
+{"loai":"reviews","vao":"hasReply=0x20000000000003&__defineGetter__=x;y&limit=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&cursor=%E1%A0%8E5","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"limit=019ea7e7-7176-728b-75a1-b1c3f825bf7a&hasMedia=a%41%zz&limit&hasMedia&limit=a%41%zz","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"4294967295=1&cursor=%2B.5&__lookupSetter__=12345678901234567890&hasMedia=x=y&hasReply=0B2=0B2","status":400,"msg0":"property 4294967295 should not exist"}
 {"loai":"reviews","vao":"limit=a%41%zz","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"hasReply=%2B0x10&rating=%F0%9F%98%80&limit=x;y&hasMedia=%FF","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"limit=019ea7e7-7176-728b-75a1-b1c3f825bf7a&cursor=highest&hasMedia=0O8","status":400,"msg0":"limit must not be greater than 50"}
+{"loai":"reviews","vao":"limit=019ea7e7-7176-728b-75a1-b1c3f825bf7a&cursor=highest&hasMedia=0O8","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"hasMedia=INFINITY&rating=1e-7&hasReply=010","status":400,"msg0":"rating must not be less than 1"}
 {"loai":"reviews","vao":"page=null","status":400,"msg0":"property page should not exist"}
 {"loai":"reviews","vao":"zzz=0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001","status":400,"msg0":"property zzz should not exist"}
@@ -1077,12 +1083,12 @@
 {"loai":"reviews","vao":"a%zz=0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001","status":400,"msg0":"property a%zz should not exist"}
 {"loai":"reviews","vao":"limit=%E2%80%8B5&sort=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"a+b=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&toString=1&hasReply=Infinity&aaa=false&hasReply=%2B0x10","status":400,"msg0":"property a b should not exist"}
-{"loai":"reviews","vao":"hasReply=a+b&cursor=0xfffffffffffffc00&hasMedia=019ea7e7-7176-128b-85a1-b1c3f825bf7a&hasReply=abc","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasReply=a+b&cursor=0xfffffffffffffc00&hasMedia=019ea7e7-7176-128b-85a1-b1c3f825bf7a&hasReply=abc","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"&sort=-.5&limit=019ea7e7-7176-728b-75a1-b1c3f825bf7a&sort=5b1b0000-0000-7000-8000-000000000209","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"hasReply=123456789.123456789&cursor=5.e1&hasReply=false&hasReply=-1","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"sort=abc&sort=abc&sort=abc&cursor=%FF","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"hasReply=51&valueOf=%&rating%20=019EA7E7-7176-728B-B5A1-B1C3F825BF7A","status":400,"msg0":"property rating  should not exist"}
-{"loai":"reviews","vao":"hasReply&sort=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&sort=price_asc","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"hasReply&sort=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&sort=price_asc","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"rating=12345678901234567890&hasReply&__defineGetter__=0b111111111111111111111111111111111111111111111111111111111111&hasMedia","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"10=0.1e1&hasReply=a%41%zz&sort=highest&limit=00000000-0000-0000-0000-000000000001&rating=eyJpZCI6IngifQ","status":400,"msg0":"property 10 should not exist"}
 {"loai":"reviews","vao":"cursor=0X1f&hasReply=abc%23def&sort=5.e1&&hasmedia=0x.8","status":400,"msg0":"property hasmedia should not exist"}
@@ -1090,18 +1096,18 @@
 {"loai":"reviews","vao":"rating=0xfffffffffffffbff","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"cursor=price_desc","status":200,"dto":{"sort":"s:recent","cursor":"s:price_desc","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"aaa=true&hasMedia=price_desc&hasMedia=0x20000000000001&&rating=%4","status":400,"msg0":"property aaa should not exist"}
-{"loai":"reviews","vao":"hasReply=1_0&hasReply=%EF%BB%BF5&cursor=1.7976931348623159e308&hasMedia=%E2%80%8B5&limit=019EA7E7-7176-728B-B5A1-B1C3F825BF7A","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasReply=1_0&hasReply=%EF%BB%BF5&cursor=1.7976931348623159e308&hasMedia=%E2%80%8B5&limit=019EA7E7-7176-728B-B5A1-B1C3F825BF7A","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"length=019ea7e7-7176-728b-75a1-b1c3f825bf7a","status":400,"msg0":"property length should not exist"}
 {"loai":"reviews","vao":"hasReply=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&toLocaleString=019ea7e7-7176-028b-b5a1-b1c3f825bf7a&rating%20=helpful","status":400,"msg0":"property rating  should not exist"}
 {"loai":"reviews","vao":"cursor=2.0&","status":200,"dto":{"sort":"s:recent","cursor":"s:2.0","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"limit","status":400,"msg0":"limit must not be less than 1"}
-{"loai":"reviews","vao":"hasMedia=x;y&cursor","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","cursor":"s:","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=x;y&cursor","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"limit=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"rating=5.&hasReply=-0&hasReply=123456789.123456789&limit=0O7&sort=50","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"limit=010&cursor=RECENT&limit=0x20000000000003","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"a[b]=0x0","status":400,"msg0":"property a[b] should not exist"}
-{"loai":"reviews","vao":"hasMedia=5b1b0000-0000-7000-8000-000000000209","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"toLocaleString=1e21&hasMedia=10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=5b1b0000-0000-7000-8000-000000000209","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"toLocaleString=1e21&hasMedia=10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"hasOwnProperty=0x&limit","status":400,"msg0":"limit must not be less than 1"}
 {"loai":"reviews","vao":"cursor=1e-1&&hasReply=popular&sort=price_asc&%E0%A4=019EA7E7-7176-728B-B5A1-B1C3F825BF7A","status":400,"msg0":"property � should not exist"}
 {"loai":"reviews","vao":"sort=-Infinity&rating=recent&sort=price_asc&hasMedia","status":400,"msg0":"rating must not be greater than 5"}
@@ -1114,26 +1120,26 @@
 {"loai":"reviews","vao":"&hasReply=1&rating=0xg&hasReply=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"hasMedia=%4&limit=0b&hasReply=%72ecent&rating=-&limit=019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"sort=popular&cursor=%F0%9F%98%80","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
-{"loai":"reviews","vao":"hasReply=%2B0x10&rating=1","status":200,"dto":{"rating":"n:3ff0000000000000","hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply=%2B0x10&rating=1","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"limit=0b11&cursor=%E1%9A%805&sort=%C2%A0","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"limit=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"zzz=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"property zzz should not exist"}
 {"loai":"reviews","vao":"limit=a%41%zz&zzz=popular","status":400,"msg0":"property zzz should not exist"}
 {"loai":"reviews","vao":"rating=%F0%9F%98%80&valueOf&then=0&?x=-0x10","status":400,"msg0":"property then should not exist"}
 {"loai":"reviews","vao":"hasmedia=1e+1&10=abc","status":400,"msg0":"property 10 should not exist"}
-{"loai":"reviews","vao":"cursor=0b&toLocaleString=e1&limit=00000000-0000-0000-0000-000000000000&hasMedia=%4","status":400,"msg0":"limit must not be greater than 50"}
+{"loai":"reviews","vao":"cursor=0b&toLocaleString=e1&limit=00000000-0000-0000-0000-000000000000&hasMedia=%4","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"rating=%4&hasMedia=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&constructor=a+b","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"sort=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&limit=101","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"hasReply=false&hasMedia=0&%FF%FF=0&?x=price_desc","status":400,"msg0":"property �� should not exist"}
 {"loai":"reviews","vao":"cursor","status":200,"dto":{"sort":"s:recent","cursor":"s:","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"hasMedia=%E1%A0%8E5&hasMedia=%2BInfinity&sort=0B2&hasMedia=00000000-0000-0000-0000-000000000000&hasMedia=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"name=price_asc&limit=lowest&limit=1e400&sort=helpful&cursor=abc%23def","status":400,"msg0":"property name should not exist"}
-{"loai":"reviews","vao":"cursor=4.9999999999999999&limit=null&hasReply=%E2%80%AF5&propertyIsEnumerable=%72ecent&cursor=popular","status":400,"msg0":"cursor must be a string"}
+{"loai":"reviews","vao":"cursor=4.9999999999999999&limit=null&hasReply=%E2%80%AF5&propertyIsEnumerable=%72ecent&cursor=popular","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"cursor=highest&__defineSetter__=%0B5%0C&cursor","status":400,"msg0":"cursor must be a string"}
 {"loai":"reviews","vao":"limit=%2B.5","status":400,"msg0":"limit must not be less than 1"}
-{"loai":"reviews","vao":"hasReply=&sort=a+b&cursor=abc%23def&hasMedia","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"hasReply=&sort=a+b&cursor=abc%23def&hasMedia","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"rating=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&limit=%2BInfinity&rating=eyJpZCI6IngifQ&limit=.","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"cursor=1&hasReply=50&cursor=019ea7e7-7176-728b-75a1-b1c3f825bf7a&sort=0O8&limit=true","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"cursor=1&hasReply=50&cursor=019ea7e7-7176-728b-75a1-b1c3f825bf7a&sort=0O8&limit=true","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"limit=1.7976931348623157e308&cursor=%zz","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"limit=a%41%zz","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"cursor=5.e1&rating=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&aaa=Infinity&page=0b11","status":400,"msg0":"property aaa should not exist"}
@@ -1150,12 +1156,12 @@
 {"loai":"reviews","vao":"limit=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&%6Cimit=helpful&__lookupGetter__=recent&rating=%zz&LIMIT=0o0","status":400,"msg0":"property LIMIT should not exist"}
 {"loai":"reviews","vao":"toLocaleString=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&hasReply=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a&hasMedia=0e0&hasMedia=RECENT","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"__lookupGetter__=%205&?x&%E0%A4=010&4294967295=helpful&sort=1","status":400,"msg0":"property ?x should not exist"}
-{"loai":"reviews","vao":"hasReply=%E2%80%A85&cursor=%2B","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","cursor":"s:+","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply=%E2%80%A85&cursor=%2B","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"sort=1e1000&sort=0&sort=0b&cursor=1&a+b=0o0","status":400,"msg0":"property a b should not exist"}
 {"loai":"reviews","vao":"&a+b=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&1.5=%4&hasMedia=%2BInfinity&","status":400,"msg0":"property a b should not exist"}
 {"loai":"reviews","vao":"3=true&%FF%FF=%F0%9F%98%80&limit&hasMedia=-0.0","status":400,"msg0":"property 3 should not exist"}
 {"loai":"reviews","vao":"hasOwnProperty=0o0&rating=eyJpZCI6IngifQ&limit=5n","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"toLocaleString=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&hasReply=101&cursor=1%202#frag&limit=abc","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","cursor":"s:1 2","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"toLocaleString=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&hasReply=101&cursor=1%202#frag&limit=abc","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"limit=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&sort&__defineGetter__=%2B-5&","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"hasReply=a+b&hasMedia=00000000-0000-0000-0000-000000000001&hasMedia&limit=0XaB&hasReply=0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"limit=recent&constructor=.5","status":400,"msg0":"limit must not be greater than 50"}
@@ -1170,14 +1176,14 @@
 {"loai":"reviews","vao":"rating=recent&tostring&limit=0","status":400,"msg0":"property tostring should not exist"}
 {"loai":"reviews","vao":"10=+5&rating=0o&sort=00000000-0000-0000-0000-000000000001&propertyIsEnumerable=-1","status":400,"msg0":"property 10 should not exist"}
 {"loai":"reviews","vao":"%20limit=%E2%81%9F5&hasMedia=a%41%zz&limit=1E1&a%zz=&cursor=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":400,"msg0":"property  limit should not exist"}
-{"loai":"reviews","vao":"hasMedia=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"rating=00000000-0000-0000-0000-000000000001&sort=a%2Bb","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"__proto__=019ea7e7-7176-728b-75a1-b1c3f825bf7a&rating%20=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a&hasReply=5e-324","status":400,"msg0":"property rating  should not exist"}
 {"loai":"reviews","vao":"rating=0x20000000000003&rating=e1&limit=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"sort=true&limit=a%41%zz&name=%E2%81%9F5&x;y","status":400,"msg0":"property name should not exist"}
 {"loai":"reviews","vao":"limit=abc&hasMedia=null&a[b]=recent&hasReply=highest","status":400,"msg0":"property a[b] should not exist"}
-{"loai":"reviews","vao":"hasMedia=0XaB","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=5b1b0000-0000-7000-8000-000000000209&cursor=1&sort=%2B.5","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"hasMedia=0XaB","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"hasMedia=5b1b0000-0000-7000-8000-000000000209&cursor=1&sort=%2B.5","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"cursor=%4&rating=00000000-0000-0000-0000-000000000000&hasMedia=a%41%zz","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"x;y=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&hasReply=0b11","status":400,"msg0":"property x;y should not exist"}
 {"loai":"reviews","vao":"limit=1e+1&hasReply=%F0%9F%98%80&hasReply=%D9%A3&sort=a+b","status":400,"msg0":"hasReply must be a boolean value"}
@@ -1187,12 +1193,12 @@
 {"loai":"reviews","vao":"hasMedia=%E2%80%A85&1.5=true&hasReply=infinity&limit=5%20","status":400,"msg0":"property 1.5 should not exist"}
 {"loai":"reviews","vao":"cursor=0xfffffffffffffbff&limit=0e0&limit=9007199254740993","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"hasMedia=%0B5%0C&cursor=4.9999999999999999&sort=x=y&a+b=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&rating=RECENT","status":400,"msg0":"property a b should not exist"}
-{"loai":"reviews","vao":"hasReply&limit=1e21&limit=highest","status":400,"msg0":"limit must not be greater than 50"}
-{"loai":"reviews","vao":"hasMedia=019ea7e7-7176-828b-b5a1-b1c3f825bf7a&cursor=1e1","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","cursor":"s:1e1","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply&limit=1e21&limit=highest","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasMedia=019ea7e7-7176-828b-b5a1-b1c3f825bf7a&cursor=1e1","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"rating&hasMedia=019ea7e7-7176-728b-b5a1-b1c3f825bf7a&&07=%C2%A05","status":400,"msg0":"property 07 should not exist"}
 {"loai":"reviews","vao":"7=1E1&hasReply=10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000&hasMedia=%2B0x10&hasMedia=019ea7e7-7176-928b-b5a1-b1c3f825bf7a","status":400,"msg0":"property 7 should not exist"}
 {"loai":"reviews","vao":"limit=a+b","status":400,"msg0":"limit must not be greater than 50"}
-{"loai":"reviews","vao":"hasMedia=5%00","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=5%00","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"hasReply&sort=0&%E0%A4&hasMedia=price_desc","status":400,"msg0":"property � should not exist"}
 {"loai":"reviews","vao":"limit=%E3%80%805&%20limit=1e1&hasMedia&hasMedia=0.0000001","status":400,"msg0":"property  limit should not exist"}
 {"loai":"reviews","vao":"hasReply=00000000-0000-0000-0000-000000000001&rating=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"rating must not be greater than 5"}
@@ -1200,54 +1206,54 @@
 {"loai":"reviews","vao":"sort=--5&rating=0.30000000000000004&hasReply=%205","status":400,"msg0":"rating must not be less than 1"}
 {"loai":"reviews","vao":"toString=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&cursor=x;y&cursor=%E2%80%A95&a[b]=a+b&hasMedia=1e1","status":400,"msg0":"property a[b] should not exist"}
 {"loai":"reviews","vao":"hasReply=50&hasMedia=&rating=5n&page=%FF&rating=100","status":400,"msg0":"property page should not exist"}
-{"loai":"reviews","vao":"hasMedia=2.5e-324","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"limit=019ea7e77176728bb5a1b1c3f825bf7a&hasMedia=recent%20&sort&sort=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
-{"loai":"reviews","vao":"hasMedia=5.e1","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=2.5e-324","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"limit=019ea7e77176728bb5a1b1c3f825bf7a&hasMedia=recent%20&sort&sort=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"hasMedia=5.e1","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"isPrototypeOf=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"limit=x=y=x=y&Limit=1.7976931348623159e308","status":400,"msg0":"property Limit should not exist"}
 {"loai":"reviews","vao":"hasReply&propertyIsEnumerable=%20&hasReply=true","status":400,"msg0":"hasReply must be a boolean value"}
-{"loai":"reviews","vao":"cursor=&limit=%4&hasReply=eyJpZCI6IngifQ","status":400,"msg0":"limit must not be greater than 50"}
+{"loai":"reviews","vao":"cursor=&limit=%4&hasReply=eyJpZCI6IngifQ","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"limit=abc&x;y=%E2%80%AF5#frag&limit=abc","status":400,"msg0":"property x;y should not exist"}
 {"loai":"reviews","vao":"limit=0o0","status":400,"msg0":"limit must not be less than 1"}
-{"loai":"reviews","vao":"hasReply=x=y&sort=x=y","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"hasReply=x=y&sort=x=y","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"zzz=--5","status":400,"msg0":"property zzz should not exist"}
 {"loai":"reviews","vao":"4294967294&limit[]=","status":400,"msg0":"property 4294967294 should not exist"}
 {"loai":"reviews","vao":"rating=.&sort&10=-.5&propertyIsEnumerable=popular&sort=%4","status":400,"msg0":"property 10 should not exist"}
 {"loai":"reviews","vao":"cursor=019ea7e7-7176-828b-b5a1-b1c3f825bf7a&limit=abc%23def","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"sort=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&hasReply=%F0%9F%98%80&rating=20&valueOf=50#frag&limit=abc","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"cursor=0.1e1&hasReply=6","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","cursor":"s:0.1e1","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"cursor=inf&hasMedia=019ea7e7-7176-128b-85a1-b1c3f825bf7a","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","cursor":"s:inf","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"cursor=0.1e1&hasReply=6","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"cursor=inf&hasMedia=019ea7e7-7176-128b-85a1-b1c3f825bf7a","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"hasReply=5n&%41=popular","status":400,"msg0":"property A should not exist"}
 {"loai":"reviews","vao":"hasReply=6&hasMedia=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&hasReply=%E2%80%A95&limit=0xfffffffffffffbff&x;y","status":400,"msg0":"property x;y should not exist"}
 {"loai":"reviews","vao":"toString=%F0%9F%98%80&cursor=%D9%A3","status":200,"dto":{"sort":"s:recent","cursor":"s:٣","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"cursor=12345678901234567890&limit=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&hasReply=%20&rating=%&%20limit=-.5","status":400,"msg0":"property  limit should not exist"}
-{"loai":"reviews","vao":"hasReply=%E0%A4&cursor=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&hasMedia=1.2.3","status":200,"dto":{"hasMedia":"b:true","hasReply":"b:true","sort":"s:recent","cursor":"s:019ea7e7-7176-728b-c5a1-b1c3f825bf7a","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasReply=%E0%A4&cursor=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&hasMedia=1.2.3","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"rating=price_desc&cursor=a%2Bb&&sort=%FF","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"limit=%4&rating=%4","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"limit=%E0%A4&limit=00000000-0000-0000-0000-000000000001&sort=00000000-0000-0000-0000-000000000000","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"rating=e1","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"cursor=0xfffffffffffffbff&__defineSetter__=0e0&rating=019ea7e77176728bb5a1b1c3f825bf7a","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"__lookupGetter__=popular&hasReply=0x","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=010&sort=-.5","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"__lookupGetter__=popular&hasReply=0x","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasMedia=010&sort=-.5","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"cursor=%E2%80%8A5&cursor=100&rating=1.2.3&cursor=a%41%zz","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"cursor=NaN&hasReply=--5","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","cursor":"s:NaN","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"limit=0XaB&hasMedia=5.e1","status":400,"msg0":"limit must not be greater than 50"}
-{"loai":"reviews","vao":"hasReply=0B2","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"cursor=NaN&hasReply=--5","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"limit=0XaB&hasMedia=5.e1","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"hasReply=0B2","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"limit=","status":400,"msg0":"limit must not be less than 1"}
 {"loai":"reviews","vao":"rating=popular#frag&limit=abc","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"toLocaleString=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&sort=recent","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"cursor=%4&cursor=0&hasMedia=%4&%6Cimit=5n&sort","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"cursor=%4&cursor=0&hasMedia=%4&%6Cimit=5n&sort","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"rating&limit=%C2%855=%C2%855","status":400,"msg0":"rating must not be less than 1"}
 {"loai":"reviews","vao":"__lookupSetter__=1.5&tostring","status":400,"msg0":"property tostring should not exist"}
 {"loai":"reviews","vao":"cursor=recent&%E0%A4=eyJpZCI6IngifQ&%20limit=%EF%BC%95","status":400,"msg0":"property � should not exist"}
 {"loai":"reviews","vao":"hasReply=%205&hasmedia&hasMedia=recent&limit=popular","status":400,"msg0":"property hasmedia should not exist"}
 {"loai":"reviews","vao":"10=%C2%855&limit=019ea7e7-7176-928b-b5a1-b1c3f825bf7a","status":400,"msg0":"property 10 should not exist"}
-{"loai":"reviews","vao":"hasMedia=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"a%zz=inf","status":400,"msg0":"property a%zz should not exist"}
 {"loai":"reviews","vao":"cursor=-1&LIMIT=0X1f&rating=%E0%A4&sort=3e-324&limit=abc","status":400,"msg0":"property LIMIT should not exist"}
 {"loai":"reviews","vao":"then=%0B5%0C&hasMedia=inf&hasReply=--5&&rating=00000000-0000-0000-0000-000000000000","status":400,"msg0":"property then should not exist"}
 {"loai":"reviews","vao":"rating=abc","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"hasReply=123456789.123456789&sort=a%2Bb&toString=-0.0&hasMedia=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&sort=1e400","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"hasReply=123456789.123456789&sort=a%2Bb&toString=-0.0&hasMedia=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&sort=1e400","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"cursor=%09%0A5%0D&rating=x;y","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"hasMedia=0x0&%FF%FF=false&zzz=%FF&__defineSetter__=0O8","status":400,"msg0":"property �� should not exist"}
 {"loai":"reviews","vao":"limit&hasReply=%2BInfinity&hasReply=%2B-5&10&prototype","status":400,"msg0":"property 10 should not exist"}
@@ -1263,15 +1269,15 @@
 {"loai":"reviews","vao":"cursor=%zz&rating=&length=%20&toLocaleString=--5","status":400,"msg0":"property length should not exist"}
 {"loai":"reviews","vao":"rating=x=y&rating=--5&hasReply=popular&rating=019ea7e7-7176-028b-b5a1-b1c3f825bf7a&hasMedia=3e-324=3e-324","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"sort=%2B-5&cursor=1.2.3&hasReply=null&hasReply","status":400,"msg0":"hasReply must be a boolean value"}
-{"loai":"reviews","vao":"limit=recent%20&hasMedia=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&sort=a%2Bb","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"limit=recent%20&hasMedia=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&sort=a%2Bb","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"cursor=nan","status":200,"dto":{"sort":"s:recent","cursor":"s:nan","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=0&sort&hasReply=a+b&sort=recent","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"hasMedia=0&sort&hasReply=a+b&sort=recent","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"07=a%41%zz&cursor=%E0%A4&cursor=popular","status":400,"msg0":"property 07 should not exist"}
 {"loai":"reviews","vao":"limit=recent%20&10=0x1p2&sort=&rating","status":400,"msg0":"property 10 should not exist"}
 {"loai":"reviews","vao":"cursor=%zz&prototype=0xg&4294967294=3e-324&a%zz=019EA7E7-7176-728B-B5A1-B1C3F825BF7A#frag&limit=abc","status":400,"msg0":"property 4294967294 should not exist"}
 {"loai":"reviews","vao":"10=INFINITY&hasReply=%E1%A0%8E5","status":400,"msg0":"property 10 should not exist"}
 {"loai":"reviews","vao":"7=1e400&rating=0O7&cursor=-Infinity&hasMedia=5b1b0000-0000-7000-8000-000000000209&limit","status":400,"msg0":"property 7 should not exist"}
-{"loai":"reviews","vao":"hasMedia&hasReply=RECENT","status":200,"dto":{"hasMedia":"b:false","hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia&hasReply=RECENT","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"07=lowest&hasReply=0&__lookupSetter__=.5e1&cursor=0B1&hasMedia=019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"property 07 should not exist"}
 {"loai":"reviews","vao":"hasMedia=%E2%80%A95&zzz=0x20000000000003&rating=-&rating=0xfffffffffffffc00","status":400,"msg0":"property zzz should not exist"}
 {"loai":"reviews","vao":"%E0%A4=5%00&cursor=010&rating=%F0%9F%98%80","status":400,"msg0":"property � should not exist"}
@@ -1279,23 +1285,23 @@
 {"loai":"reviews","vao":"sort=00000000-0000-0000-0000-000000000000&aaa=019ea7e7-7176-128b-85a1-b1c3f825bf7a&rating","status":400,"msg0":"property aaa should not exist"}
 {"loai":"reviews","vao":"limit=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&sort=true&limit=helpful","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"__lookupGetter__=0.0000001","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"cursor=0x1_0&sort=9007199254740993&hasMedia=5+&hasReply=a%2Bb&hasReply=helpful","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"cursor=0x1_0&sort=9007199254740993&hasMedia=5+&hasReply=a%2Bb&hasReply=helpful","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"hasMedia=INFINITY&rating=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&hasMedia=0x1_0","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"07=0x20000000000001","status":400,"msg0":"property 07 should not exist"}
 {"loai":"reviews","vao":"","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"__defineGetter__=0x10&hasReply=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&a%00b=x;y&limit=%4&rating=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"property a\u0000b should not exist"}
 {"loai":"reviews","vao":"rating=%EF%BC%95&cursor=0b111111111111111111111111111111111111111111111111111111111111&","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"limit=5b1b0000-0000-7000-8000-000000000209","status":400,"msg0":"limit must not be greater than 50"}
-{"loai":"reviews","vao":"__lookupGetter__=0.0000001&hasReply&sort","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"__lookupGetter__=0.0000001&hasReply&sort","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"rating=019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A=019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A&cursor=popular&rating=0xfffffffffffffc00&hasReply=%E1%9A%805&limit=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"limit=%0B5%0C&cursor=%FF&hasMedia&hasMedia=019ea7e7-7176-728b-b5a1-b1c3f825bf7a&__defineGetter__=nan","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"sort=019ea7e77176728bb5a1b1c3f825bf7a&sort=null","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"cursor","status":200,"dto":{"sort":"s:recent","cursor":"s:","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"rating=a%2Bb&hasMedia=popular&sort=5&hasMedia=recent%20","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"sort=%E2%80%A85&cursor=helpful&hasMedia=3e-324&sort","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"sort=%E2%80%A85&cursor=helpful&hasMedia=3e-324&sort","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"sort=%00&cursor=price_desc","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"hasMedia=INFINITY&hasReply=abc%23def&?x=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"property ?x should not exist"}
-{"loai":"reviews","vao":"limit=%E1%A0%8E5&hasMedia=abc","status":400,"msg0":"limit must not be greater than 50"}
+{"loai":"reviews","vao":"limit=%E1%A0%8E5&hasMedia=abc","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"sort&limit=00000000-0000-0000-0000-000000000001&hasMedia=0=0&limit=0x1F&hasMedia=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"sort=%C2%A0&limit=019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"cursor=%&length=1","status":400,"msg0":"property length should not exist"}
@@ -1305,13 +1311,13 @@
 {"loai":"reviews","vao":"rating=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&prototype=eyJpZCI6IngifQ&rating","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"hasMedia=1e-400&hasMedia=true","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"sort=019ea7e7-7176-128b-85a1-b1c3f825bf7a","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
-{"loai":"reviews","vao":"sort=abc&hasMedia=5%20&cursor=%zz","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"sort=abc&hasMedia=5%20&cursor=%zz","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"sort=price_asc&sort=price_desc","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"%FF%FF=highest&limit=0x20000000000003&hasMedia&__proto__=1","status":400,"msg0":"property �� should not exist"}
 {"loai":"reviews","vao":"limit=+5&limit=%E2%80%A95&a[b]=00000000-0000-0000-0000-000000000000","status":400,"msg0":"property a[b] should not exist"}
 {"loai":"reviews","vao":"3=a+b&hasMedia=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&hasMedia=--5","status":400,"msg0":"property 3 should not exist"}
 {"loai":"reviews","vao":"hasMedia=019ea7e7-7176-828b-b5a1-b1c3f825bf7a&hasMedia=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&name=1.2.3&%FF%FF=infinity&x;y=0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001","status":400,"msg0":"property name should not exist"}
-{"loai":"reviews","vao":"hasMedia=x;y&hasReply=%C2%A05&sort=%20&limit=0X1f","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"hasMedia=x;y&hasReply=%C2%A05&sort=%20&limit=0X1f","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"limit=%E3%80%805&hasmedia=0x.8&hasMedia=-","status":400,"msg0":"property hasmedia should not exist"}
 {"loai":"reviews","vao":"cursor=recent&cursor=5%20","status":400,"msg0":"cursor must be a string"}
 {"loai":"reviews","vao":"sort=x=y&limit=0.1e1","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
@@ -1319,18 +1325,18 @@
 {"loai":"reviews","vao":"rating=%FF","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"sort=0o17","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
 {"loai":"reviews","vao":"rating","status":400,"msg0":"rating must not be less than 1"}
-{"loai":"reviews","vao":"hasMedia=0x20000000000001=0x20000000000001","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=0x20000000000001=0x20000000000001","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"&rating%20=019ea7e7-7176-128b-85a1-b1c3f825bf7a&so%72t&hasMedia=-0&rating=%EF%BB%BF5","status":400,"msg0":"property rating  should not exist"}
 {"loai":"reviews","vao":"sort=lowest","status":200,"dto":{"sort":"s:lowest","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"rating=x=y&hasReply=%&page=-1","status":400,"msg0":"property page should not exist"}
 {"loai":"reviews","vao":"cursor=abc#frag&limit=abc","status":200,"dto":{"sort":"s:recent","cursor":"s:abc","limit":"n:4034000000000000"}}
 {"loai":"reviews","vao":"cursor=-0.0&limit[]=a%41%zz&hasReply=null&sort","status":400,"msg0":"property limit[] should not exist"}
-{"loai":"reviews","vao":"hasMedia=price_asc&limit=","status":400,"msg0":"limit must not be less than 1"}
-{"loai":"reviews","vao":"hasReply=null","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasReply=%E3%80%805","status":200,"dto":{"hasReply":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=price_asc&limit=","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"hasReply=null","status":400,"msg0":"hasReply must be a boolean value"}
+{"loai":"reviews","vao":"hasReply=%E3%80%805","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"limit=a%41%zz&__defineGetter__=%72ecent","status":400,"msg0":"limit must not be greater than 50"}
 {"loai":"reviews","vao":"limit=eyJpZCI6IngifQ&rating=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&sort=%2B0x10","status":400,"msg0":"rating must not be greater than 5"}
-{"loai":"reviews","vao":"&hasReply=%4&sort=-0x10","status":400,"msg0":"sort must be one of the following values: recent, helpful, highest, lowest"}
+{"loai":"reviews","vao":"&hasReply=%4&sort=-0x10","status":400,"msg0":"hasReply must be a boolean value"}
 {"loai":"reviews","vao":"%FF%FF=lowest","status":400,"msg0":"property �� should not exist"}
 {"loai":"reviews","vao":"then=019ea7e7-7176-828b-b5a1-b1c3f825bf7a&hasMedia=1%202&hasMedia=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&rating=0O8","status":400,"msg0":"property then should not exist"}
 {"loai":"reviews","vao":"hasReply=019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A&hasReply=a%2Bb&limit[]=%E2%81%9F5&rating=010&limit=51","status":400,"msg0":"property limit[] should not exist"}
@@ -1340,7 +1346,7 @@
 {"loai":"reviews","vao":"4294967295=%C2%A0&cursor=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&hasMedia=010","status":400,"msg0":"property 4294967295 should not exist"}
 {"loai":"reviews","vao":"cursor=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&hasMedia=%EF%BB%BF5&hasMedia=019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"__defineGetter__=abc","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"hasMedia=1e21","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia=1e21","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"page=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a&limit=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"property page should not exist"}
 {"loai":"reviews","vao":"%6Cimit=1,5&rating=RECENT&sort=5.e1&a%zz=1e400","status":400,"msg0":"property a%zz should not exist"}
 {"loai":"reviews","vao":"rating=0xg&rating=%20&sort=-1e400&cursor=0o17","status":400,"msg0":"rating must not be greater than 5"}
@@ -1349,8 +1355,8 @@
 {"loai":"reviews","vao":"limit=%0B5%0C&hasReply=12345678901234567890&hasReply=%FF&Limit=0","status":400,"msg0":"property Limit should not exist"}
 {"loai":"reviews","vao":"rating=popular&limit=5b1b0000-0000-7000-8000-000000000209&cursor=x=y&toLocaleString=helpful&cursor=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":400,"msg0":"rating must not be greater than 5"}
 {"loai":"reviews","vao":"sort=1e-1&?x=a%41%zz&limit=NaN&&limit=0xfffffffffffffbff","status":400,"msg0":"property ?x should not exist"}
-{"loai":"reviews","vao":"hasMedia","status":200,"dto":{"hasMedia":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"reviews","vao":"isPrototypeOf=0XaB&hasMedia=price_asc&cursor=019ea7e7-7176-128b-85a1-b1c3f825bf7a","status":200,"dto":{"hasMedia":"b:true","sort":"s:recent","cursor":"s:019ea7e7-7176-128b-85a1-b1c3f825bf7a","limit":"n:4034000000000000"}}
+{"loai":"reviews","vao":"hasMedia","status":400,"msg0":"hasMedia must be a boolean value"}
+{"loai":"reviews","vao":"isPrototypeOf=0XaB&hasMedia=price_asc&cursor=019ea7e7-7176-128b-85a1-b1c3f825bf7a","status":400,"msg0":"hasMedia must be a boolean value"}
 {"loai":"reviews","vao":"limit=019ea7e7-7176-728b-b5a1-b1c3f825bf7a&limit=-0.0&a%zz=%C2%A0&rating","status":400,"msg0":"property a%zz should not exist"}
 {"loai":"reviews","vao":"hasReply&toLocaleString&name","status":400,"msg0":"property name should not exist"}
 {"loai":"reviews","vao":"length=019ea7e7-7176-128b-85a1-b1c3f825bf7a&__proto__=019ea7e7-7176-728b-75a1-b1c3f825bf7a","status":400,"msg0":"property length should not exist"}
@@ -1456,17 +1462,17 @@
 {"loai":"products","vao":"shopId","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","vao":"shopId=1&shopId=1","status":400,"msg0":"shopId phải là UUID hợp lệ"}
 {"loai":"products","vao":"shopId=&shopId=","status":400,"msg0":"shopId phải là UUID hợp lệ"}
-{"loai":"products","vao":"isFlashSale=","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"isFlashSale=","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"isFlashSale=true","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale=false","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale=0","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"isFlashSale=false","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"isFlashSale=0","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","vao":"isFlashSale=1","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale=abc","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale=%20","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale=null","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale=FALSE","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale=%00","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"isFlashSale=abc","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","vao":"isFlashSale=%20","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","vao":"isFlashSale=null","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","vao":"isFlashSale=FALSE","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"isFlashSale=%00","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","vao":"isFlashSale","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"isFlashSale=1&isFlashSale=1","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"isFlashSale=&isFlashSale=","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"minPrice=","status":400,"msg0":"minPrice must be a positive number"}
@@ -2149,7 +2155,7 @@
 {"loai":"products","vao":"__proto__=-0.0&minPrice=3e-324&shopId=%20&__lookupSetter__=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&-1=0","status":400,"msg0":"property -1 should not exist"}
 {"loai":"products","vao":"a%zz=5b1b0000-0000-7000-8000-000000000209&isFlashSale=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"property a%zz should not exist"}
 {"loai":"products","vao":"sort=1e&categoryId=019ea7e7-7176-728b-b5a1-b1c3f825bf7a&page=%20&maxPrice=019ea7e7-7176-728b-c5a1-b1c3f825bf7a","status":400,"msg0":"property page should not exist"}
-{"loai":"products","vao":"minPrice=0b0&isFlashSale=-1&limit=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a&maxPrice=recent","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"minPrice=0b0&isFlashSale=-1&limit=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a&maxPrice=recent","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"limit=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"Số records tối đa là 100"}
 {"loai":"products","vao":"cursor=1.7976931348623159e308","status":200,"dto":{"sort":"s:recent","cursor":"s:1.7976931348623159e308","limit":"n:4034000000000000"}}
 {"loai":"products","vao":"categoryId=%205&cursor=.5","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
@@ -2169,7 +2175,7 @@
 {"loai":"products","vao":"limit=2.0&limit=0X1f","status":400,"msg0":"Số records tối đa là 100"}
 {"loai":"products","vao":"rating%20=0b0&&cursor=%E2%80%8A5","status":400,"msg0":"property rating  should not exist"}
 {"loai":"products","vao":"zzz=0xg","status":400,"msg0":"property zzz should not exist"}
-{"loai":"products","vao":"isFlashSale=0b&minPrice=a%2Bb&__proto__=%4","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"isFlashSale=0b&minPrice=a%2Bb&__proto__=%4","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"a[b]=019ea7e7-7176-728b-75a1-b1c3f825bf7a&shopId=%E0%A4&categoryId=%zz&minPrice=%4&__proto__","status":400,"msg0":"property a[b] should not exist"}
 {"loai":"products","vao":"maxPrice=a%41%zz","status":400,"msg0":"maxPrice must be a positive number"}
 {"loai":"products","vao":"sort=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&limit=.5","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
@@ -2184,14 +2190,14 @@
 {"loai":"products","vao":"sort=.&cursor=popular&__lookupGetter__=12345678901234567890&","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
 {"loai":"products","vao":"tostring=0B2&cursor=1=1","status":400,"msg0":"property tostring should not exist"}
 {"loai":"products","vao":"isFlashSale=%&isPrototypeOf=019ea7e7-7176-028b-b5a1-b1c3f825bf7a&cursor=%FF&-1=","status":400,"msg0":"property -1 should not exist"}
-{"loai":"products","vao":"minPrice=&isFlashSale=x=y","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"minPrice=&isFlashSale=x=y","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"categoryId=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&cursor=019ea7e77176728bb5a1b1c3f825bf7a=019ea7e77176728bb5a1b1c3f825bf7a&cursor&limit&categoryId=51","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"shopId=5b1b0000-0000-7000-8000-000000000209&a%00b=abc=abc","status":400,"msg0":"property a\u0000b should not exist"}
 {"loai":"products","vao":"shopId=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&10=0x20000000000001&maxPrice=a%41%zz&cursor=019ea7e77176728bb5a1b1c3f825bf7a&","status":400,"msg0":"property 10 should not exist"}
 {"loai":"products","vao":"shopId=5%00","status":400,"msg0":"shopId phải là UUID hợp lệ"}
 {"loai":"products","vao":"sort=e1&shopId=019ea7e7-7176-728b-c5a1-b1c3f825bf7a#frag&limit=abc","status":400,"msg0":"shopId phải là UUID hợp lệ"}
 {"loai":"products","vao":"sort=1e-7&cursor=infinity","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
-{"loai":"products","vao":"isFlashSale=0b111111111111111111111111111111111111111111111111111111111111#frag&limit=abc","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"isFlashSale=0b111111111111111111111111111111111111111111111111111111111111#frag&limit=abc","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"limit=%FF","status":400,"msg0":"Số records tối đa là 100"}
 {"loai":"products","vao":"-1&tostring=019ea7e7-7176-128b-85a1-b1c3f825bf7a&cursor&valueOf=recent%20","status":400,"msg0":"property -1 should not exist"}
 {"loai":"products","vao":"maxPrice=%2B5=%2B5&limit=%20&__defineGetter__=%0B5%0C&sort=a%2Bb","status":400,"msg0":"maxPrice must be a positive number"}
@@ -2204,7 +2210,7 @@
 {"loai":"products","vao":"4294967294=%E0%A4&minPrice=abc&?x=0xfffffffffffffc00&maxPrice=abc","status":400,"msg0":"property 4294967294 should not exist"}
 {"loai":"products","vao":"sort=.&categoryId=RECENT&categoryId=0","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"constructor=infinity","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"prototype&maxPrice=0.0000001&&isFlashSale=a+b","status":200,"dto":{"isFlashSale":"b:true","maxPrice":"n:3e7ad7f29abcaf48","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"prototype&maxPrice=0.0000001&&isFlashSale=a+b","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"categoryId=1e-7&isFlashSale=019ea7e7-7176-728b-75a1-b1c3f825bf7a&sort=null&limit=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"__lookupGetter__=1e+1","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","vao":"limit=popular","status":400,"msg0":"Số records tối đa là 100"}
@@ -2216,15 +2222,15 @@
 {"loai":"products","vao":"isFlashSale=null&categoryId=9007199254740993=9007199254740993&sort=.5e1&minPrice=%C2%A05&isFlashSale=%2B0x10","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"sort=019ea7e7-7176-728b-b5a1-b1c3f825bf7a&cursor=019ea7e77176728bb5a1b1c3f825bf7a&cursor=%FF&shopId=1.2.3&cursor=0x1_0","status":400,"msg0":"shopId phải là UUID hợp lệ"}
 {"loai":"products","vao":"maxPrice=1.5&name=019ea7e7-7176-728b-75a1-b1c3f825bf7a","status":400,"msg0":"property name should not exist"}
-{"loai":"products","vao":"maxPrice=1e+1&isFlashSale=0B1","status":400,"msg0":"maxPrice must be a positive number"}
-{"loai":"products","vao":"%6Cimit=%E1%9A%805&isFlashSale=0b0&limit=1&minPrice=5&sort=%E0%A4","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
+{"loai":"products","vao":"maxPrice=1e+1&isFlashSale=0B1","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","vao":"%6Cimit=%E1%9A%805&isFlashSale=0b0&limit=1&minPrice=5&sort=%E0%A4","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"&prototype=%F0%9F%98%80&hasmedia=1.7976931348623157e308&","status":400,"msg0":"property hasmedia should not exist"}
 {"loai":"products","vao":"a[b]=inf&shopId=%E1%9A%805&limit=5b1b0000-0000-7000-8000-000000000209&cursor=abc%23def&toLocaleString=%F0%9F%98%80","status":400,"msg0":"property a[b] should not exist"}
 {"loai":"products","vao":"Limit=null&isFlashSale=0o0&minPrice=-Infinity&sort&minPrice","status":400,"msg0":"property Limit should not exist"}
 {"loai":"products","vao":"so%72t=-.5","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
 {"loai":"products","vao":"cursor=a%41%zz","status":200,"dto":{"sort":"s:recent","cursor":"s:aA%zz","limit":"n:4034000000000000"}}
 {"loai":"products","vao":"tostring=0.1e1&cursor=helpful&__proto__&shopId=20&minPrice=%00","status":400,"msg0":"property tostring should not exist"}
-{"loai":"products","vao":"isFlashSale=0O7&minPrice=123456789.123456789=123456789.123456789&maxPrice=popular&__proto__=-0.0&so%72t=5n#frag&limit=abc","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"isFlashSale=0O7&minPrice=123456789.123456789=123456789.123456789&maxPrice=popular&__proto__=-0.0&so%72t=5n#frag&limit=abc","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"categoryId=price_desc&shopId=a%41%zz&shopId=.&maxPrice=4.9999999999999999&shopId=RECENT","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"limit=0x20000000000003","status":400,"msg0":"Số records tối đa là 100"}
 {"loai":"products","vao":"sort&maxPrice=lowest&maxPrice=1","status":400,"msg0":"maxPrice must be a positive number"}
@@ -2252,7 +2258,7 @@
 {"loai":"products","vao":"sort=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&10=%2B.5&__defineGetter__=RECENT&isFlashSale=%72ecent&length=1%202","status":400,"msg0":"property 10 should not exist"}
 {"loai":"products","vao":"7=%4&shopId=0x1F&cursor=recent","status":400,"msg0":"property 7 should not exist"}
 {"loai":"products","vao":"minPrice=%FF&cursor=.&sort=0.0000001&minPrice=true","status":400,"msg0":"minPrice must be a positive number"}
-{"loai":"products","vao":"sort=false&minPrice=%2B5&isFlashSale=recent%20&hasOwnProperty=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&limit=-1","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
+{"loai":"products","vao":"sort=false&minPrice=%2B5&isFlashSale=recent%20&hasOwnProperty=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&limit=-1","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"__lookupSetter__=1e1&cursor=1%202&sort=highest&limit=1.5=1.5","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
 {"loai":"products","vao":"isFlashSale=%E0%A4&categoryId=Inf&x;y=0x1_0&__defineGetter__=1e400&%FF%FF=0b0","status":400,"msg0":"property x;y should not exist"}
 {"loai":"products","vao":"sort=019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
@@ -2267,12 +2273,12 @@
 {"loai":"products","vao":"aaa=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&minPrice=%","status":400,"msg0":"property aaa should not exist"}
 {"loai":"products","vao":"maxPrice=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&sort=1%202&shopId=false&maxPrice","status":400,"msg0":"shopId phải là UUID hợp lệ"}
 {"loai":"products","vao":"minPrice=x;y&cursor=eyJpZCI6IngifQ&minPrice=0xfffffffffffffc00","status":400,"msg0":"minPrice must be a positive number"}
-{"loai":"products","vao":"isFlashSale=1e21&minPrice=0B2&minPrice=5%00&maxPrice=lowest&prototype=0o0","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"isFlashSale=1e21&minPrice=0B2&minPrice=5%00&maxPrice=lowest&prototype=0o0","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"name=RECENT","status":400,"msg0":"property name should not exist"}
 {"loai":"products","vao":"maxPrice=0O8&sort","status":400,"msg0":"maxPrice must be a positive number"}
 {"loai":"products","vao":"maxPrice=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"maxPrice must be a positive number"}
-{"loai":"products","vao":"maxPrice=true&%6Cimit=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&isFlashSale=eyJpZCI6IngifQ&limit=null","status":400,"msg0":"maxPrice must be a positive number"}
-{"loai":"products","vao":"minPrice=0o0&valueOf=0&isFlashSale=0x20000000000003&limit=helpful","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"maxPrice=true&%6Cimit=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&isFlashSale=eyJpZCI6IngifQ&limit=null","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","vao":"minPrice=0o0&valueOf=0&isFlashSale=0x20000000000003&limit=helpful","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"isFlashSale=highest&shopId=4.9999999999999999&cursor=abc%23def&a%00b=lowest&isFlashSale","status":400,"msg0":"property a\u0000b should not exist"}
 {"loai":"products","vao":"minPrice=5.&sort=0B2","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
 {"loai":"products","vao":"constructor=%E1%9A%805&minPrice=recent","status":400,"msg0":"minPrice must be a positive number"}
@@ -2291,7 +2297,7 @@
 {"loai":"products","vao":"maxPrice=a%2Bb","status":400,"msg0":"maxPrice must be a positive number"}
 {"loai":"products","vao":"categoryId=50&categoryId=0e0&%E0%A4=0&cursor=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&cursor=0x20000000000003","status":400,"msg0":"property � should not exist"}
 {"loai":"products","vao":"limit[]=%2B&sort=0xfffffffffffffc00&sort=.5","status":400,"msg0":"property limit[] should not exist"}
-{"loai":"products","vao":"&isFlashSale&cursor#frag&limit=abc","status":200,"dto":{"isFlashSale":"b:false","sort":"s:recent","cursor":"s:","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"&isFlashSale&cursor#frag&limit=abc","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"cursor=&4294967295=0x10&categoryId=019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A","status":400,"msg0":"property 4294967295 should not exist"}
 {"loai":"products","vao":"__proto__=--5&maxPrice=00012","status":200,"dto":{"maxPrice":"n:4028000000000000","sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","vao":"%41=%E2%80%A95&categoryId=-0x10&limit=recent%20&maxPrice=true&hasmedia=019ea7e7-7176-828b-b5a1-b1c3f825bf7a","status":400,"msg0":"property A should not exist"}
@@ -2307,7 +2313,7 @@
 {"loai":"products","vao":"%E0%A4=x;y","status":400,"msg0":"property � should not exist"}
 {"loai":"products","vao":"minPrice=0o0&shopId=5+","status":400,"msg0":"shopId phải là UUID hợp lệ"}
 {"loai":"products","vao":"shopId=a%41%zz&isFlashSale=%72ecent&isFlashSale=-.5&cursor=%E2%81%9F5&shopId=Inf","status":400,"msg0":"shopId phải là UUID hợp lệ"}
-{"loai":"products","vao":"maxPrice=abc&isFlashSale=51&maxPrice=00000000-0000-0000-0000-000000000001&sort=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&minPrice=eyJpZCI6IngifQ","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"maxPrice=abc&isFlashSale=51&maxPrice=00000000-0000-0000-0000-000000000001&sort=019ea7e7-7176-928b-b5a1-b1c3f825bf7a&minPrice=eyJpZCI6IngifQ","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"07=+5","status":400,"msg0":"property 07 should not exist"}
 {"loai":"products","vao":"hasmedia=popular&shopId=-.5&sort=-1e400","status":400,"msg0":"property hasmedia should not exist"}
 {"loai":"products","vao":"cursor=019ea7e7-7176-828b-b5a1-b1c3f825bf7a&maxPrice=x;y&shopId&minPrice=5.e1","status":400,"msg0":"maxPrice must be a positive number"}
@@ -2336,7 +2342,7 @@
 {"loai":"products","vao":"sort=%FF","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
 {"loai":"products","vao":"limit=%C2%855&minPrice=019ea7e7-7176-028b-b5a1-b1c3f825bf7a","status":400,"msg0":"minPrice must be a positive number"}
 {"loai":"products","vao":"maxPrice=0x20000000000001&minPrice=INFINITY&shopId=x;y&","status":400,"msg0":"shopId phải là UUID hợp lệ"}
-{"loai":"products","vao":"minPrice=-&sort=RECENT&minPrice=price_asc&isFlashSale=1e","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"minPrice=-&sort=RECENT&minPrice=price_asc&isFlashSale=1e","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"maxPrice=lowest&limit=%72ecent&cursor=019ea7e7-7176-728b-b5a1-b1c3f825bf7a%0A","status":400,"msg0":"maxPrice must be a positive number"}
 {"loai":"products","vao":"sort=%FF&categoryId=price_desc&minPrice=x=y&shopId=helpful&limit=-0x10","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"length=2.0&?x=1e-400","status":400,"msg0":"property length should not exist"}
@@ -2366,12 +2372,12 @@
 {"loai":"products","vao":"shopId=0x10&__defineSetter__=0x1F&isFlashSale=00000000-0000-0000-0000-000000000000&?x=0xg&categoryId=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a","status":400,"msg0":"property ?x should not exist"}
 {"loai":"products","vao":"%6Cimit=0XaB&isFlashSale=00000000-0000-0000-0000-000000000001&&shopId=%F0%9F%98%80&limit=00000000-0000-0000-0000-000000000000","status":400,"msg0":"shopId phải là UUID hợp lệ"}
 {"loai":"products","vao":"limit=recent%20","status":400,"msg0":"Số records tối đa là 100"}
-{"loai":"products","vao":"isFlashSale=%EF%BB%BF5&categoryId","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"isFlashSale=%EF%BB%BF5&categoryId","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"categoryId=6&sort=1e+1&length=0b0","status":400,"msg0":"property length should not exist"}
 {"loai":"products","vao":"sort=popular&limit=12345678901234567890","status":400,"msg0":"Số records tối đa là 100"}
 {"loai":"products","vao":"categoryId=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&maxPrice=recent=recent&sort=popular&__defineSetter__=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"sort=1e21&toLocaleString=Inf&length=3e-324","status":400,"msg0":"property length should not exist"}
-{"loai":"products","vao":"isFlashSale=%zz","status":200,"dto":{"isFlashSale":"b:true","sort":"s:recent","limit":"n:4034000000000000"}}
+{"loai":"products","vao":"isFlashSale=%zz","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"&sort=abc%23def&&maxPrice=%EF%BB%BF5","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
 {"loai":"products","vao":"maxPrice=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a&%FF%FF=a+b&limit=%2B&minPrice=0","status":400,"msg0":"property �� should not exist"}
 {"loai":"products","vao":"categoryId=recent%20&categoryId=%&&page=0x.8","status":400,"msg0":"property page should not exist"}
@@ -2383,13 +2389,13 @@
 {"loai":"products","vao":"cursor=price_asc&maxPrice=0b0","status":400,"msg0":"maxPrice must be a positive number"}
 {"loai":"products","vao":"categoryId=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a&maxPrice=urn:uuid:019ea7e7-7176-728b-b5a1-b1c3f825bf7a&limit=1_0&sort=-.5&zzz=%E2%80%8B5","status":400,"msg0":"property zzz should not exist"}
 {"loai":"products","vao":"categoryId=0&__proto__&isFlashSale=popular&shopId=0XaB","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
-{"loai":"products","vao":"isFlashSale=abc&limit=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":400,"msg0":"Số records tối đa là 100"}
-{"loai":"products","vao":"&isFlashSale=%EF%BC%95&so%72t=%F0%9F%98%80","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
+{"loai":"products","vao":"isFlashSale=abc&limit=FFFFFFFF-ffff-ffff-ffff-ffffffffffff","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"products","vao":"&isFlashSale=%EF%BC%95&so%72t=%F0%9F%98%80","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"__lookupGetter__=51&cursor=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&sort=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&cursor&__lookupSetter__=0x10","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
 {"loai":"products","vao":"maxPrice=0x20000000000003&minPrice&rating%20=%&categoryId=5.","status":400,"msg0":"property rating  should not exist"}
 {"loai":"products","vao":"toLocaleString=101&sort=5%00","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
 {"loai":"products","vao":"%41=019ea7e7-7176-728b-75a1-b1c3f825bf7a","status":400,"msg0":"property A should not exist"}
-{"loai":"products","vao":"toString=nan&limit=helpful&isFlashSale=0x1F&valueOf=010&minPrice=null","status":400,"msg0":"minPrice must be a positive number"}
+{"loai":"products","vao":"toString=nan&limit=helpful&isFlashSale=0x1F&valueOf=010&minPrice=null","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"prototype=-","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","vao":"categoryId=0o&isFlashSale=lowest","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"07=1&x;y=%FF&07=%2B5","status":400,"msg0":"property 07 should not exist"}
@@ -2407,7 +2413,7 @@
 {"loai":"products","vao":"&valueOf=10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","status":200,"dto":{"sort":"s:recent","limit":"n:4034000000000000"}}
 {"loai":"products","vao":"isFlashSale=101&shopId=1","status":400,"msg0":"shopId phải là UUID hợp lệ"}
 {"loai":"products","vao":"cursor=%20019ea7e7-7176-728b-b5a1-b1c3f825bf7a&__defineSetter__=null&__proto__=0xfffffffffffffc00","status":200,"dto":{"sort":"s:recent","cursor":"s: 019ea7e7-7176-728b-b5a1-b1c3f825bf7a","limit":"n:4034000000000000"}}
-{"loai":"products","vao":"isFlashSale=Infinity&sort=%C2%A0","status":400,"msg0":"sort must be one of the following values: recent, popular, price_asc, price_desc"}
+{"loai":"products","vao":"isFlashSale=Infinity&sort=%C2%A0","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"products","vao":"__proto__&categoryId=-0x10=-0x10","status":400,"msg0":"categoryId phải là UUID hợp lệ"}
 {"loai":"products","vao":"isFlashSale=1.5&categoryId=0x10&a%zz=%09%0A5%0D&categoryId=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D","status":400,"msg0":"property a%zz should not exist"}
 {"loai":"products","vao":"limit=.&cursor=6&3=1&categoryId=1,5","status":400,"msg0":"property 3 should not exist"}
@@ -4640,11 +4646,12 @@
 {"loai":"search","ten":"tk-shop-65","vao":"q=a&shopId=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","status":400,"msg0":"shopId must be shorter than or equal to 64 characters"}
 {"loai":"search","ten":"tk-shop-khong-uuid","vao":"q=a&shopId=not-a-uuid","status":200,"dto":{"q":"s:a","shopId":"s:not-a-uuid","sort":"s:relevance","limit":"n:4038000000000000"}}
 {"loai":"search","ten":"tk-shop-rong","vao":"q=a&shopId=","status":200,"dto":{"q":"s:a","shopId":"s:","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","ten":"tk-flash-false","vao":"q=a&isFlashSale=false","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","ten":"tk-flash-0","vao":"q=a&isFlashSale=0","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","ten":"tk-flash-rong","vao":"q=a&isFlashSale=","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","ten":"tk-flash-thieu-bang","vao":"q=a&isFlashSale","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","ten":"tk-flash-false","vao":"q=a&isFlashSale=false","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","ten":"tk-flash-0","vao":"q=a&isFlashSale=0","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","ten":"tk-flash-rong","vao":"q=a&isFlashSale=","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"search","ten":"tk-flash-thieu-bang","vao":"q=a&isFlashSale","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"search","ten":"tk-flash-true","vao":"q=a&isFlashSale=true","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","ten":"tk-flash-tab-1","vao":"q=a&isFlashSale=%091%0A","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
 {"loai":"search","ten":"tk-flash-lap","vao":"q=a&isFlashSale=true&isFlashSale=false","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"search","ten":"tk-sort-rong","vao":"q=a&sort=","status":400,"msg0":"sort must be one of the following values: relevance, sold, price_asc, price_desc, newest, rating"}
 {"loai":"search","ten":"tk-sort-popular","vao":"q=a&sort=popular","status":400,"msg0":"sort must be one of the following values: relevance, sold, price_asc, price_desc, newest, rating"}
@@ -5516,17 +5523,17 @@
 {"loai":"search","vao":"q=a&shopId=1&shopId=1","status":400,"msg0":"shopId must be shorter than or equal to 64 characters"}
 {"loai":"search","vao":"q=a&shopId=&shopId=","status":400,"msg0":"shopId must be shorter than or equal to 64 characters"}
 {"loai":"search","vao":"shopId=1","status":400,"msg0":"Query contains unsupported characters"}
-{"loai":"search","vao":"q=a&isFlashSale=","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","vao":"q=a&isFlashSale=","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"search","vao":"q=a&isFlashSale=true","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","vao":"q=a&isFlashSale=false","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","vao":"q=a&isFlashSale=0","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","vao":"q=a&isFlashSale=false","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","vao":"q=a&isFlashSale=0","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
 {"loai":"search","vao":"q=a&isFlashSale=1","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","vao":"q=a&isFlashSale=abc","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","vao":"q=a&isFlashSale=%20","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","vao":"q=a&isFlashSale=null","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","vao":"q=a&isFlashSale=FALSE","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","vao":"q=a&isFlashSale=%00","status":200,"dto":{"q":"s:a","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
-{"loai":"search","vao":"q=a&isFlashSale","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","vao":"q=a&isFlashSale=abc","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"search","vao":"q=a&isFlashSale=%20","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"search","vao":"q=a&isFlashSale=null","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"search","vao":"q=a&isFlashSale=FALSE","status":200,"dto":{"q":"s:a","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","vao":"q=a&isFlashSale=%00","status":400,"msg0":"isFlashSale must be a boolean value"}
+{"loai":"search","vao":"q=a&isFlashSale","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"search","vao":"q=a&isFlashSale=1&isFlashSale=1","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"search","vao":"q=a&isFlashSale=&isFlashSale=","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"search","vao":"isFlashSale=1","status":400,"msg0":"Query contains unsupported characters"}
@@ -6042,7 +6049,7 @@
 {"loai":"search","vao":"page=recent%20","status":400,"msg0":"property page should not exist"}
 {"loai":"search","vao":"q=a%D9%A0&page=019ea7e7-7176-728b-c5a1-b1c3f825bf7a&isFlashSale=%20&category=lowest&page=5b1b0000-0000-7000-8000-000000000209","status":400,"msg0":"property page should not exist"}
 {"loai":"search","vao":"category=true&zzz=019ea7e7-7176-828b-b5a1-b1c3f825bf7a&maxPrice=1e400&zzz&cursor=W10","status":400,"msg0":"property zzz should not exist"}
-{"loai":"search","vao":"q=%F0%90%B5%B0%F0%90%B5%B0&isFlashSale=0","status":200,"dto":{"q":"s:𐵰𐵰","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","vao":"q=%F0%90%B5%B0%F0%90%B5%B0&isFlashSale=0","status":200,"dto":{"q":"s:𐵰𐵰","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
 {"loai":"search","vao":"q=a%EF%B8%8F&cursor=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&category=%72ecent&rating=1e-400&cursor=abc%23def&minPrice=","status":400,"msg0":"Query contains unsupported characters"}
 {"loai":"search","vao":"q=ab%E2%80%8D&q[]=%7B019ea7e7-7176-728b-b5a1-b1c3f825bf7a%7D&q=++&cursor=%zz&maxPrice=1","status":400,"msg0":"property q[] should not exist"}
 {"loai":"search","vao":"q=%E2%80%8A%E2%80%8A&q=a%E2%85%A0&q=%E2%80%84ab&q=&limit=","status":400,"msg0":"Query contains unsupported characters"}
@@ -6086,7 +6093,7 @@
 {"loai":"search","vao":"q=ab%E2%81%A0&rating=1e+1&limit=0B1&category=%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80%F0%9D%90%80&category=%zz&zzz=","status":400,"msg0":"property zzz should not exist"}
 {"loai":"search","vao":"q=1&sort=a+b","status":400,"msg0":"sort must be one of the following values: relevance, sold, price_asc, price_desc, newest, rating"}
 {"loai":"search","vao":"q=%E0%A2%8F%E0%A2%8F&page=relevance&q=%zz&cursor=abc%23def","status":400,"msg0":"property page should not exist"}
-{"loai":"search","vao":"q=%E2%80%83%E2%80%83&isFlashSale","status":200,"dto":{"q":"s:  ","isFlashSale":"b:false","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","vao":"q=%E2%80%83%E2%80%83&isFlashSale","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"search","vao":"q=%E2%80%81ab&sort=Relevance","status":400,"msg0":"sort must be one of the following values: relevance, sold, price_asc, price_desc, newest, rating"}
 {"loai":"search","vao":"q=%E2%80%A9%E2%80%A9&q=%E2%80%89ab&q[]=019ea7e7-7176-928b-b5a1-b1c3f825bf7a","status":400,"msg0":"property q[] should not exist"}
 {"loai":"search","vao":"zzz=019EA7E7-7176-728B-B5A1-B1C3F825BF7A&q=%E2%80%86ab&sort=lowest","status":400,"msg0":"property zzz should not exist"}
@@ -6115,7 +6122,7 @@
 {"loai":"search","vao":"q=%E2%80%84%E2%80%84&sort=00000000-0000-0000-0000-000000000000&shopId=FFFFFFFF-ffff-ffff-ffff-ffffffffffff&page&q=%0Dab","status":400,"msg0":"property page should not exist"}
 {"loai":"search","vao":"q=%E3%80%80ab&cursor=00000000-0000-0000-0000-000000000000&page&=relevance&category=a%2Bb&cursor=recent","status":400,"msg0":"property page should not exist"}
 {"loai":"search","vao":"q&isFlashSale=null&maxPrice=101","status":400,"msg0":"Query contains unsupported characters"}
-{"loai":"search","vao":"q=%E2%80%81ab&isFlashSale=%00","status":200,"dto":{"q":"s: ab","isFlashSale":"b:true","sort":"s:relevance","limit":"n:4038000000000000"}}
+{"loai":"search","vao":"q=%E2%80%81ab&isFlashSale=%00","status":400,"msg0":"isFlashSale must be a boolean value"}
 {"loai":"search","vao":"q=ab%1C&cursor=&=%zz&maxPrice=%C2%A05&q[]=popular","status":400,"msg0":"property  should not exist"}
 {"loai":"search","vao":"q=%EA%9F%8F%EA%9F%8F&category=eyJhIjoxfQ&minPrice&rating=%D9%A3&minPrice=1e-1","status":400,"msg0":"minPrice must not be less than 0"}
 {"loai":"search","vao":"q=%E2%81%9Fab&isFlashSale=&isFlashSale=null","status":400,"msg0":"isFlashSale must be a boolean value"}

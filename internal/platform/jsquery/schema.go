@@ -16,7 +16,12 @@ type Conv int
 const (
 	ConvNone   Conv = iota // không @Type: giữ chuỗi
 	ConvNumber             // @Type(() => Number): Number(chuỗi), xem ToNumber
-	ConvBool               // @Type(() => Boolean): Boolean(chuỗi), xem ToBoolean
+	// ConvToBoolean là @ToBoolean() của Nest (common/decorators/
+	// to-boolean.decorator.ts, commit d6e4a86, thay @Type(() => Boolean) từ
+	// Nest 475ac71): chuỗi qua trim + hạ chữ, "true"/"1" ⇒ true,
+	// "false"/"0" ⇒ false; chuỗi khác (kể cả "") giữ nguyên là chuỗi để
+	// @IsBoolean báo lỗi. Mảng (key lặp) giữ nguyên là mảng. Xem ToBooleanDTO.
+	ConvToBoolean
 )
 
 // kieu là typeof của giá trị sau ép kiểu.
@@ -141,8 +146,10 @@ func epKieu(c Conv, e Entry) giaTri {
 	switch c {
 	case ConvNumber:
 		return giaTri{kieu: kieuSo, so: ToNumber(s)}
-	case ConvBool:
-		return giaTri{kieu: kieuBool, bool: ToBoolean(s)}
+	case ConvToBoolean:
+		if b, ok := ToBooleanDTO(s); ok {
+			return giaTri{kieu: kieuBool, bool: b}
+		}
 	}
 	return giaTri{kieu: kieuChuoi, chuoi: s}
 }

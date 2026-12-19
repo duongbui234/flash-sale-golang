@@ -131,7 +131,7 @@ type Inventory struct {
 var schemaBoLoc = jsquery.Schema{Fields: []jsquery.Field{
 	{Name: "categoryId", EmptyToUndefined: true, Checks: []jsquery.Check{jsquery.IsUUIDAll("categoryId phải là UUID hợp lệ")}},
 	{Name: "shopId", EmptyToUndefined: true, Checks: []jsquery.Check{jsquery.IsUUIDAll("shopId phải là UUID hợp lệ")}},
-	{Name: "isFlashSale", Conv: jsquery.ConvBool, Checks: []jsquery.Check{jsquery.IsBoolean("isFlashSale must be a boolean value")}},
+	{Name: "isFlashSale", Conv: jsquery.ConvToBoolean, Checks: []jsquery.Check{jsquery.IsBoolean("isFlashSale must be a boolean value")}},
 	{Name: "minPrice", Conv: jsquery.ConvNumber, Checks: []jsquery.Check{jsquery.IsPositive("minPrice must be a positive number")}},
 	{Name: "maxPrice", Conv: jsquery.ConvNumber, Checks: []jsquery.Check{jsquery.IsPositive("maxPrice must be a positive number")}},
 	{Name: "sort", Checks: []jsquery.Check{jsquery.IsEnum(
@@ -152,7 +152,7 @@ var schemaBoLoc = jsquery.Schema{Fields: []jsquery.Field{
 type BoLoc struct {
 	CategoryID  *string  // đã qua IsUUIDAll, NGUYÊN VĂN: chữ HOA, UUID nil, UUID max giữ nguyên
 	ShopID      *string  // như CategoryID
-	IsFlashSale *bool    // Boolean(chuỗi): "false" là true, "" là false — false vẫn LỌC
+	IsFlashSale *bool    // @ToBoolean(): true/1, false/0 (trim, hạ chữ); khác ⇒ 400; false vẫn LỌC
 	MinPrice    *float64 // Number(chuỗi) > 0; Infinity, 1e400 ⇒ +Inf
 	MaxPrice    *float64 // như MinPrice; store so với min_price
 	Sort        string   // recent | popular | price_asc | price_desc

@@ -164,7 +164,7 @@ products-list-db-cursor-recent-sang-price-asc: d02ec1a83799.sql
 products-list-db-cursor-rong: d02ec1a83799.sql
 products-list-db-cursor-thieu-created-at: d02ec1a83799.sql
 products-list-db-flash-false: d02ec1a83799.sql
-products-list-db-flash-rong: d02ec1a83799.sql
+products-list-db-flash-0: d02ec1a83799.sql
 products-list-db-gach-cuoi: d02ec1a83799.sql
 products-list-db-head: d02ec1a83799.sql
 products-list-db-khoang-gia: d02ec1a83799.sql
@@ -218,13 +218,13 @@ products-reviews-gach-cuoi: 4e2ece63ee7e.sql
 products-reviews-has-media: 4e2ece63ee7e.sql
 products-reviews-has-media-false: 4e2ece63ee7e.sql
 products-reviews-has-media-mang: 4e2ece63ee7e.sql
-products-reviews-has-media-rong: 4e2ece63ee7e.sql
+products-reviews-has-media-0: 4e2ece63ee7e.sql
 products-reviews-has-media-trang-2: 4e2ece63ee7e.sql
 products-reviews-has-media-trang-3: 4e2ece63ee7e.sql
 products-reviews-has-reply: 4e2ece63ee7e.sql
 products-reviews-has-reply-mang: 4e2ece63ee7e.sql
 products-reviews-hasreply-false: 4e2ece63ee7e.sql
-products-reviews-hasreply-rong: 4e2ece63ee7e.sql
+products-reviews-hasreply-0: 4e2ece63ee7e.sql
 products-reviews-head: 4e2ece63ee7e.sql
 products-reviews-helpful: 4e2ece63ee7e.sql
 products-reviews-helpful-trang-2: 4e2ece63ee7e.sql

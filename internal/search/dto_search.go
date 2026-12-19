@@ -54,7 +54,7 @@ var schemaTimKiem = jsquery.Schema{Fields: []jsquery.Field{
 		jsquery.MaxLength(64, "shopId must be shorter than or equal to 64 characters"),
 		jsquery.IsString("shopId must be a string"),
 	}},
-	{Name: "isFlashSale", Conv: jsquery.ConvBool, Checks: []jsquery.Check{
+	{Name: "isFlashSale", Conv: jsquery.ConvToBoolean, Checks: []jsquery.Check{
 		jsquery.IsBoolean("isFlashSale must be a boolean value"),
 	}},
 	{Name: "sort", Checks: []jsquery.Check{jsquery.IsEnum(
@@ -83,7 +83,7 @@ var schemaTimKiem = jsquery.Schema{Fields: []jsquery.Field{
 //
 // Số là float64 như number của JS: đã qua IsInt nên là số nguyên hữu hạn,
 // kể cả -0 (minPrice=-0 qua Min(0)), 1e21 hay 2^63 (không @Max). isFlashSale
-// là Boolean(chuỗi): "false" và "0" ra true (NB-001), "" ra false.
+// là @ToBoolean() (Nest 475ac71): true/1, false/0 sau trim + hạ chữ; khác ⇒ 400.
 type timKiemDTO struct {
 	Q           string
 	Category    *string

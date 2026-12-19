@@ -68,11 +68,12 @@ func TestDungBodyTimKiem_TrungByteNest(t *testing.T) {
 		coU2028 = coU2028 || strings.ContainsRune(d.BodyRaw, 0x2028)
 		coSize1e21 = coSize1e21 || strings.Contains(d.BodyRaw, `"size":1e+21,`)
 	}
-	// Chốt không xanh rỗng (con số lúc sinh corpus: 96 path, 90 dòng 200, 6
-	// dòng 400, 12 body có search_after).
-	if so200 < 90 || so400 < 6 || soSearchAfter < 12 || !coU2028 || !coSize1e21 {
+	// Chốt không xanh rỗng (con số lúc sinh corpus với Nest 475ac71: 96 path,
+	// 88 dòng 200, 8 dòng 400 — isFlashSale= và isFlashSale không bằng nay là
+	// 400 —, 12 body có search_after).
+	if so200 < 88 || so400 < 8 || soSearchAfter < 12 || !coU2028 || !coSize1e21 {
 		t.Errorf("corpus có %d dòng 200, %d dòng 400, %d search_after, U+2028 thô: %v, size 1e+21: %v"+
-			" — muốn ≥ 90, ≥ 6, ≥ 12, có, có", so200, so400, soSearchAfter, coU2028, coSize1e21)
+			" — muốn ≥ 88, ≥ 8, ≥ 12, có, có", so200, so400, soSearchAfter, coU2028, coSize1e21)
 	}
 }
 
@@ -103,7 +104,7 @@ func TestDungBodyTimKiem_BodyCuaSpec(t *testing.T) {
 		// Thứ tự trong query ngược với thứ tự filter: filter theo buildFilters.
 		{"q=soap&rating=4&maxPrice=0&isFlashSale=false&minPrice=-0&shopId=s&category=c&cursor=WzFd", func(s string) string {
 			s = strings.Replace(s, `{"term":{"status":"ACTIVE"}}]`, `{"term":{"status":"ACTIVE"}},{"term":{"categoryPath":"c"}},`+
-				`{"term":{"shopId":"s"}},{"term":{"isFlashSale":true}},{"range":{"minPrice":{"gte":0,"lte":0}}},`+
+				`{"term":{"shopId":"s"}},{"term":{"isFlashSale":false}},{"range":{"minPrice":{"gte":0,"lte":0}}},`+
 				`{"range":{"avgRating":{"gte":4}}}]`, 1)
 			return strings.TrimSuffix(s, "}") + `,"search_after":[1]}`
 		}},

@@ -116,30 +116,31 @@ var checkTheoTen = map[string]Check{
 // caBatBuoc: ca có tên mà spec §12.4 dựa vào; thiếu một ca là mất một luật
 // cụ thể của querystring hay ValidationPipe.
 var caBatBuoc = []string{
-	"key-lap-thanh-mang",     // key lặp ⇒ mảng ⇒ 400
-	"key-lap-sau-decode",     // gộp key SAU khi decode
-	"cham-phay-khong-tach",   // ';' là ký tự thường
-	"phan-tram-hong-a-zz",    // '%' hỏng giữ nguyên
-	"hop-le-roi-hong",        // có %XX hợp lệ nhưng decodeURIComponent ném lỗi
-	"utf8-hai-subpart",       // mỗi maximal subpart hỏng một U+FFFD
-	"cong-la-dau-cach",       // '+' ⇒ dấu cách
-	"key-rong",               // key rỗng hợp lệ
-	"sort-thieu-bang",        // thiếu '=' ⇒ ''
-	"thang-cat-query",        // '#' cắt query
-	"999-doan-rong",          // maxKeys 1000 đếm cả đoạn rỗng
-	"1000-doan-rong",         //
-	"chi-so-mang-len-truoc",  // Object.keys: chỉ số mảng lên trước
-	"chi-so-mang-bien",       // 2^32−1 không phải chỉ số mảng
-	"constructor-rong",       // bị class-transformer bỏ dù stripProtoKeys giữ
-	"tostring-limit-sai",     // tên hàm của Object.prototype bị bỏ im lặng
-	"limit-rating-sai",       // thứ tự field
-	"nam-loi",                // lỗi mảng của hasMedia đứng đầu
-	"rating-sai-key-la",      // lỗi whitelist đứng trước lỗi field
-	"hasmedia-false-la-true", // Boolean('false') = true
-	"category-rong-bo-qua",   // @Transform('' → undefined)
-	"category-ver0",          // IsUUID('all') nghiêm hơn ParseUUIDPipe
-	"tam-loi",                // thứ tự field lớp con trước kế thừa
-	"min-infinity",           // Infinity qua IsPositive
+	"key-lap-thanh-mang",    // key lặp ⇒ mảng ⇒ 400
+	"key-lap-sau-decode",    // gộp key SAU khi decode
+	"cham-phay-khong-tach",  // ';' là ký tự thường
+	"phan-tram-hong-a-zz",   // '%' hỏng giữ nguyên
+	"hop-le-roi-hong",       // có %XX hợp lệ nhưng decodeURIComponent ném lỗi
+	"utf8-hai-subpart",      // mỗi maximal subpart hỏng một U+FFFD
+	"cong-la-dau-cach",      // '+' ⇒ dấu cách
+	"key-rong",              // key rỗng hợp lệ
+	"sort-thieu-bang",       // thiếu '=' ⇒ ''
+	"thang-cat-query",       // '#' cắt query
+	"999-doan-rong",         // maxKeys 1000 đếm cả đoạn rỗng
+	"1000-doan-rong",        //
+	"chi-so-mang-len-truoc", // Object.keys: chỉ số mảng lên trước
+	"chi-so-mang-bien",      // 2^32−1 không phải chỉ số mảng
+	"constructor-rong",      // bị class-transformer bỏ dù stripProtoKeys giữ
+	"tostring-limit-sai",    // tên hàm của Object.prototype bị bỏ im lặng
+	"limit-rating-sai",      // thứ tự field
+	"nam-loi",               // lỗi mảng của hasMedia đứng đầu
+	"rating-sai-key-la",     // lỗi whitelist đứng trước lỗi field
+	"hasmedia-false",        // @ToBoolean(): 'false' = false (Nest 475ac71)
+	"hasmedia-rong-400",     // @ToBoolean(): '' giữ chuỗi ⇒ IsBoolean lỗi
+	"category-rong-bo-qua",  // @Transform('' → undefined)
+	"category-ver0",         // IsUUID('all') nghiêm hơn ParseUUIDPipe
+	"tam-loi",               // thứ tự field lớp con trước kế thừa
+	"min-infinity",          // Infinity qua IsPositive
 	// suggest (lát 1d.1, spec §13.A; Review Focus (1), (2) của plan 1d.1): q
 	// bắt buộc (vắng ⇒ Matches); mảng; dấu tổ hợp \p{M} của tiếng Việt NFD;
 	// U+FE0F; U+0085 (unicode.IsSpace của Go nhận, \s của JS không); Matches
@@ -201,7 +202,7 @@ func nhanDTO(s Schema, v Values, macDinh map[string]string) map[string]string {
 		switch f.Conv {
 		case ConvNumber:
 			ra[f.Name] = nhanSo(v.Number(f.Name))
-		case ConvBool:
+		case ConvToBoolean:
 			ra[f.Name] = "b:" + strconv.FormatBool(v.Bool(f.Name))
 		default:
 			ra[f.Name] = "s:" + v.String(f.Name)

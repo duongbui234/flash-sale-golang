@@ -9,6 +9,7 @@ package category
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/internal/catalogdb"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 )
 
@@ -119,6 +121,11 @@ func (g *cauHinhGhi) voiKetNoi(ctx context.Context, f func(q *catalogdb.Queries)
 // (ID-038). f nhận ctx có hạn của transaction (dùng nó cho MỌI câu). f lỗi
 // ⇒ ROLLBACK; không lỗi ⇒ COMMIT.
 func (g *cauHinhGhi) trongTx(ctx context.Context, f func(ctx context.Context, q *catalogdb.Queries) error) error {
+	return g.trongTxC(ctx, func(ctx context.Context, q *catalogdb.Queries, _ pgx.Tx) error { return f(ctx, q) })
+}
+
+// trongTxC như trongTx nhưng f nhận thêm pgx.Tx (outbox.Ghi cần DBTX của tx).
+func (g *cauHinhGhi) trongTxC(ctx context.Context, f func(ctx context.Context, q *catalogdb.Queries, c pgx.Tx) error) error {
 	tx, err := pg.BatDauTxHan(ctx, g.pool, g.han, g.log)
 	if err != nil {
 		return err
@@ -128,7 +135,7 @@ func (g *cauHinhGhi) trongTx(ctx context.Context, f func(ctx context.Context, q 
 		if err := pg.AdvisoryXactLock(ctxHan, c, khoaCayCategory); err != nil {
 			return err
 		}
-		return f(ctxHan, catalogdb.New(c))
+		return f(ctxHan, catalogdb.New(c), c)
 	}); err != nil {
 		return err
 	}
@@ -284,17 +291,20 @@ func kiemChuyen(ctx context.Context, q *catalogdb.Queries, id string, cha Truong
 	return nil
 }
 
-// Move port move (category.service.ts:135-194). Thân rỗng hay null ⇒ chuyển
-// thành root; newParentId "" bỏ qua các kiểm (falsy) nhưng parentId "" vào
-// UPDATE ⇒ 22P02 ⇒ ROLLBACK ⇒ 500. updated_at của cây con = NOW() server
-// (MoveRecomputeLevels), của node = đồng hồ client (MoveSetParent).
+// Move port move (category.service.ts:135-221 tại Nest 475ac71). Thân rỗng
+// hay null ⇒ chuyển thành root; newParentId "" bỏ qua các kiểm (falsy) nhưng
+// parentId "" vào UPDATE ⇒ 22P02 ⇒ ROLLBACK ⇒ 500. updated_at của cây con =
+// NOW() server (MoveRecomputeLevels), của node = đồng hồ client
+// (MoveSetParent). Sau đó (commit ab2a4b5) dựng lại product_view.category_path
+// của cây con và ghi một event outbox SearchSync/category.moved cho cả cây,
+// cùng tx.
 func (s *service) Move(ctx context.Context, id string, cha Truong[string]) (*Category, error) {
 	g := s.ghi
 	if err := g.voiKetNoi(ctx, func(q *catalogdb.Queries) error { return kiemChuyen(ctx, q, id, cha) }); err != nil {
 		return nil, err
 	}
 	var row catalogdb.CatalogCategory
-	err := g.trongTx(ctx, func(ctx context.Context, q *catalogdb.Queries) error {
+	err := g.trongTxC(ctx, func(ctx context.Context, q *catalogdb.Queries, c pgx.Tx) error {
 		if err := kiemChuyen(ctx, q, id, cha); err != nil {
 			return err
 		}
@@ -310,6 +320,12 @@ func (s *service) Move(ctx context.Context, id string, cha Truong[string]) (*Cat
 			return err
 		}
 		if err := q.MoveSetParent(ctx, catalogdb.MoveSetParentParams{ParentID: cha.conTro(), Luc: g.luc(), ID: id}); err != nil {
+			return err
+		}
+		if err := q.MoveRebuildCategoryPath(ctx, id); err != nil {
+			return err
+		}
+		if err := outbox.Ghi(ctx, c, suKienCategoryMoved(id), g.luc()); err != nil {
 			return err
 		}
 		var err error
@@ -352,4 +368,17 @@ func (s *service) Delete(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	return id, nil
+}
+
+// suKienCategoryMoved là event của move (category.service.ts:215-220 tại Nest
+// 475ac71): aggregateType SearchSync (OUTBOX_AGGREGATE_TYPES.SEARCH_SYNC),
+// aggregateId và categoryId là id THÔ từ path, eventType category.moved
+// (SEARCH_ROUTING_KEYS.CATEGORY_MOVED), cursor null = lô đầu. Payload là
+// JSON.stringify({categoryId, cursor}); cột jsonb tự chuẩn hoá thứ tự key.
+func suKienCategoryMoved(id string) outbox.SuKien {
+	pl, _ := json.Marshal(struct {
+		CategoryID string  `json:"categoryId"`
+		Cursor     *string `json:"cursor"`
+	}{CategoryID: id})
+	return outbox.SuKien{AggregateType: "SearchSync", AggregateID: id, EventType: "category.moved", Payload: pl}
 }

@@ -226,10 +226,11 @@ var timKiemTheoSpec = map[string]string{
 	"tk-shop-64":         `q:"a" shopId:"` + strings.Repeat("x", 64) + `" ` + macDinhTK,
 	"tk-shop-65":         "400 " + msgShop,
 	"tk-shop-khong-uuid": `q:"a" shopId:"not-a-uuid" ` + macDinhTK, "tk-shop-rong": `q:"a" shopId:"" ` + macDinhTK,
-	"tk-flash-false": `q:"a" isFlashSale:true ` + macDinhTK, "tk-flash-0": `q:"a" isFlashSale:true ` + macDinhTK,
-	"tk-flash-true": `q:"a" isFlashSale:true ` + macDinhTK, "tk-flash-rong": `q:"a" isFlashSale:false ` + macDinhTK,
-	"tk-flash-thieu-bang": `q:"a" isFlashSale:false ` + macDinhTK, "tk-flash-lap": "400 " + msgFlash,
-	"tk-sort-rong": "400 " + msgSort, "tk-sort-popular": "400 " + msgSort, "tk-sort-hoa": "400 " + msgSort,
+	"tk-flash-false": `q:"a" isFlashSale:false ` + macDinhTK, "tk-flash-0": `q:"a" isFlashSale:false ` + macDinhTK,
+	"tk-flash-true": `q:"a" isFlashSale:true ` + macDinhTK, "tk-flash-rong": "400 " + msgFlash,
+	"tk-flash-thieu-bang": "400 " + msgFlash, "tk-flash-lap": "400 " + msgFlash,
+	"tk-flash-tab-1": `q:"a" isFlashSale:true ` + macDinhTK,
+	"tk-sort-rong":   "400 " + msgSort, "tk-sort-popular": "400 " + msgSort, "tk-sort-hoa": "400 " + msgSort,
 	"tk-sort-lap":  "400 " + msgSort,
 	"tk-sort-sold": `q:"a" sort:"sold" limit:24`, "tk-sort-price-asc": `q:"a" sort:"price_asc" limit:24`,
 	"tk-sort-price-desc": `q:"a" sort:"price_desc" limit:24`, "tk-sort-newest": `q:"a" sort:"newest" limit:24`,
@@ -255,7 +256,7 @@ var timKiemTheoSpec = map[string]string{
 // Review Focus (3) của plan 1d.2 ở mức DTO: mỗi ca có tên của corpus search
 // ra đúng kỳ vọng của spec §13.B, ở cả phía Nest (corpus) lẫn phía Go —
 // minPrice rỗng ⇒ 0 có mặt, 1e3/0x10/%205 ép như Number(), Infinity ⇒ IsInt,
-// isFlashSale=false ⇒ true (NB-001), limit=10001 hợp lệ (không @Max, NB-010),
+// isFlashSale=false ⇒ false (@ToBoolean() của Nest 475ac71), limit=10001 hợp lệ (không @Max, NB-010),
 // __proto__/constructor/toString bị bỏ im lặng.
 func TestDocTimKiem_TheoSpec(t *testing.T) {
 	ds, dong := docVectorTimKiem(t)

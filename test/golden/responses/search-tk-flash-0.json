@@ -474,10 +474,10 @@
   },
   "request": {
     "es": "vcr",
-    "id": "search-tk-flash-rong",
+    "id": "search-tk-flash-0",
     "method": "GET",
-    "note": "isFlashSale= ⇒ Boolean('') ⇒ filter isFlashSale: false.\n",
-    "path": "/api/v1/search?q=bronze&isFlashSale="
+    "note": "isFlashSale=0 ⇒ @ToBoolean() = false ⇒ filter isFlashSale: false. R1: chụp gốc là id flash-rong (`isFlashSale=`) trên Nest e250ac0; từ Nest 475ac71 `isFlashSale=` là 400.\n",
+    "path": "/api/v1/search?q=bronze&isFlashSale=0"
   },
   "status": 200,
   "volatileHeaders": [

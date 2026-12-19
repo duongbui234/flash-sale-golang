@@ -143,12 +143,12 @@ const SHOP_A = P + '00000000a001';
 const SHOP_B = P + '00000000a002';
 
 // Sáu filter theo đúng thứ tự service nối vào WHERE; ba bộ giá trị: thường;
-// UUID HOA / {uuid}, isFlashSale= (false), minPrice= (0); UUID 32 hex liền,
-// isFlashSale=false (true — NB-001), số 0x10 và 1e21.
+// UUID HOA / {uuid}, isFlashSale=0 (false), minPrice= (0); UUID 32 hex liền,
+// isFlashSale=false (false — @ToBoolean() của Nest 475ac71), số 0x10 và 1e21.
 const LOC = ['category', 'shopId', 'isFlashSale', 'minPrice', 'maxPrice', 'rating'];
 const BO = [
   { category: CAT_A, shopId: SHOP_A, isFlashSale: 'true', minPrice: '100000', maxPrice: '200000', rating: '1' },
-  { category: CAT_B.toUpperCase(), shopId: `{${SHOP_B}}`, isFlashSale: '', minPrice: '', maxPrice: '120000', rating: '4' },
+  { category: CAT_B.toUpperCase(), shopId: `{${SHOP_B}}`, isFlashSale: '0', minPrice: '', maxPrice: '120000', rating: '4' },
   { category: CAT_A, shopId: SHOP_A.replaceAll('-', ''), isFlashSale: 'false', minPrice: '0x10', maxPrice: '1e21', rating: '3' },
 ];
 
@@ -195,7 +195,7 @@ const THEM = [
   ['rating 1e39', 'q=seed&rating=1e39'],
   ['isFlashSale true', 'q=seed&isFlashSale=true'],
   ['isFlashSale false', 'q=seed&isFlashSale=false'],
-  ['isFlashSale rong', 'q=seed&isFlashSale='],
+  ['isFlashSale FALSE', 'q=seed&isFlashSale=FALSE'],
   ['isFlashSale 0', 'q=seed&isFlashSale=0'],
   ['sort cursor', 'q=seed&sort=price_asc&cursor=WzFd'],
 ];

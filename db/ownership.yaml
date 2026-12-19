@@ -114,6 +114,10 @@ tables:
 
   catalog.product_view:
     owner: catalog/productview        # product-view/product-view.service.ts:24,101,124,139
+    writers:
+      - module: catalog/category
+        update: [category_path, updated_at]
+        why: "move dựng lại category_path của cây con trong tx của move — category/category.service.ts:200-210 tại Nest 475ac71 (commit ab2a4b5)"
     readers:
       - search                        # search/services/search-fallback.service.ts:92
 
