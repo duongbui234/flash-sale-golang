@@ -1,0 +1,129 @@
+// cmd/api/wire_workers.go
+//
+// Wiring worker chạy ngầm của SP4a (spec SP4 §3.4; ADR-004 §5): dựng các
+// worker có tên trong GO_WORKERS_ON (config.WorkersOn) từ bangWorker, khai
+// topology RabbitMQ một lần nếu có worker cần MQ, khởi động chúng, và đăng ký
+// tắt máy hai bước vào lifecycle (pha 1 Dung, pha 2 Cho; pha 3 mq-close của
+// main.go đóng channel theo connection).
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
+)
+
+// dongBangWorker là một dòng của bangWorker.
+//
+// Tao dựng worker từ các handle hạ tầng của routerDeps, không dial hay chạy
+// gì (việc đó ở Worker.Chay). Worker có transaction (consumer inbox, cron ghi
+// Postgres) PHẢI lấy hạn tx bằng pg.HanTxTheoEnv(d.Cfg.Env), như mọi
+// prisma.$transaction của Nest; pg.HanTx{} (zero) nghĩa là hết hạn ngay, mọi
+// message sẽ Nack. Worker publish dùng d.MQ.NewPublisher() (mở channel lười,
+// broker đứt lúc boot không làm hỏng việc dựng).
+type dongBangWorker struct {
+	// CanMQ: worker publish hay consume RabbitMQ ⇒ topology (exchange, DLX,
+	// DLQ) phải có trên broker trước Chay (QueueBind cần exchange).
+	CanMQ bool
+	Tao   func(d routerDeps) (worker.Worker, error)
+}
+
+// bangWorker: tên worker (worker.TatCa) → cách dựng. Task 7–12 của SP4a thêm
+// dần mỗi worker một dòng; tên bật trong GO_WORKERS_ON mà chưa có dòng ⇒
+// không boot. Test tráo biến này.
+var bangWorker = map[string]dongBangWorker{}
+
+// khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm
+// rồi đóng nó. Biến gói để test tráo bản giả (không có broker cục bộ).
+var khaiTopologyMQ = func(c *mq.Conn) error {
+	ch, err := c.Channel()
+	if err != nil {
+		return fmt.Errorf("mở channel khai topology: %w", err)
+	}
+	defer func() { _ = ch.Close() }()
+	return mq.KhaiTopology(ch)
+}
+
+// dungWorkers dựng các worker có tên trong bat (đã qua worker.PhanTich), giữ
+// thứ tự của bat. Mọi tên chưa có dòng trong bangWorker được nêu trong MỘT
+// lỗi, trước khi dựng hay chạm broker. Có ≥ 1 worker CanMQ ⇒ khai topology
+// đúng một lần (đồng bộ, lỗi ⇒ không boot: mq.New đã fail-fast khi broker
+// không với tới, nên lỗi ở đây là broker từ chối khai báo). bat rỗng ⇒ slice
+// rỗng, không chạm gì.
+func dungWorkers(d routerDeps, bat []string) ([]worker.Worker, error) {
+	var thieu []string
+	for _, ten := range bat {
+		if _, ok := bangWorker[ten]; !ok {
+			thieu = append(thieu, ten)
+		}
+	}
+	if len(thieu) > 0 {
+		return nil, fmt.Errorf("worker chưa được port sang Go: %s", strings.Join(thieu, ", "))
+	}
+
+	ws := make([]worker.Worker, 0, len(bat))
+	canMQ := false
+	for _, ten := range bat {
+		dong := bangWorker[ten]
+		w, err := dong.Tao(d)
+		if err != nil {
+			return nil, fmt.Errorf("dựng worker %s: %w", ten, err)
+		}
+		if w.Ten != ten {
+			return nil, fmt.Errorf("dòng %s của bangWorker dựng worker tên %q", ten, w.Ten)
+		}
+		ws = append(ws, w)
+		canMQ = canMQ || dong.CanMQ
+	}
+	if canMQ {
+		if err := khaiTopologyMQ(d.MQ); err != nil {
+			return nil, fmt.Errorf("khai topology rabbitmq: %w", err)
+		}
+	}
+	return ws, nil
+}
+
+// chayWorkers gọi Chay của từng worker theo thứ tự. Worker đầu tiên lỗi ⇒
+// dừng và trả lỗi nêu tên (không boot); các worker đã chạy không được dừng
+// lại ở đây vì tiến trình sắp thoát: message chưa ack quay lại queue.
+func chayWorkers(ctx context.Context, log *slog.Logger, ws []worker.Worker) error {
+	for _, w := range ws {
+		if err := w.Chay(ctx); err != nil {
+			return fmt.Errorf("khởi động worker %s: %w", w.Ten, err)
+		}
+		log.Info("worker chạy ngầm đã bật", slog.String("worker", w.Ten))
+	}
+	return nil
+}
+
+// dangKyTatWorkers đăng ký tắt worker vào sd: pha 1 "workers-stop" gọi Dung
+// của mọi worker (ngừng nhận message, ngừng nhịp cron mới), song song với
+// readiness-flip và http-stop-accepting; pha 2 "workers-drain" gọi Cho (chờ
+// việc đang chạy), song song với drain-http. Gọi TRƯỚC khi đăng ký
+// drain-http. Lỗi của từng worker được gộp, nêu tên.
+func dangKyTatWorkers(sd *lifecycle.Shutdown, ws []worker.Worker) {
+	sd.RegisterPhase1("workers-stop", func(c context.Context) error {
+		var loi []error
+		for _, w := range ws {
+			if err := w.Dung(c); err != nil {
+				loi = append(loi, fmt.Errorf("%s: %w", w.Ten, err))
+			}
+		}
+		return errors.Join(loi...)
+	})
+	sd.RegisterPhase2("workers-drain", func(c context.Context) error {
+		var loi []error
+		for _, w := range ws {
+			if err := w.Cho(c); err != nil {
+				loi = append(loi, fmt.Errorf("%s: %w", w.Ten, err))
+			}
+		}
+		return errors.Join(loi...)
+	})
+}

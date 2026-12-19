@@ -36,8 +36,8 @@ func TestServerAPI_TimeoutNhuNode(t *testing.T) {
 // đúng biến đó đi vào routerDeps.DummyBcrypt (spec SP2 §12.1 M7, §12.4; hợp
 // đồng 2b §2 Task 7, §3 mục 2). run() cần Postgres, Redis, RabbitMQ thật nên
 // test đọc cây cú pháp của main.go: câu sinh, câu kiểm lỗi ngay sau nó, rồi
-// MỘT lời gọi buildRouter(routerDeps{…, DummyBcrypt: <biến đó>}) đứng sau, cả
-// hai ở thân run() (không trong nhánh). TestBuildRouter_DummyBcryptVaoAuth
+// MỘT câu dựng routerDeps{…, DummyBcrypt: <biến đó>} đứng sau và lời gọi
+// buildRouter không trước nó, cả ba ở thân run() (không trong nhánh). TestBuildRouter_DummyBcryptVaoAuth
 // khoá chặng routerDeps → auth.Deps.
 func TestRun_SinhDummyTruocRouter(t *testing.T) {
 	fset := token.NewFileSet()
@@ -61,17 +61,26 @@ func TestRun_SinhDummyTruocRouter(t *testing.T) {
 	if run == nil {
 		t.Fatal("main.go không có func run")
 	}
-	viTriSinh, viTriRouter := -1, -1
+	// viTriRouter: câu dựng routerDeps{…} (`deps := routerDeps{…}`, dùng
+	// chung cho buildRouter và dungWorkers); viTriGoi: câu gọi buildRouter.
+	viTriSinh, viTriRouter, viTriGoi := -1, -1, -1
 	for i, st := range run.Body.List {
 		switch {
 		case in(st) == "dummy, err := auth.SinhDummy()":
 			viTriSinh = i
-		case strings.Contains(in(st), "buildRouter(routerDeps{"):
+		case strings.Contains(in(st), "routerDeps{"):
 			viTriRouter = i
 		}
+		if strings.Contains(in(st), "buildRouter(") {
+			viTriGoi = i
+		}
 	}
-	if viTriSinh < 0 || viTriRouter < 0 || viTriSinh > viTriRouter {
-		t.Fatalf("thân run(): câu `dummy, err := auth.SinhDummy()` ở %d, buildRouter ở %d — muốn có cả hai, sinh trước", viTriSinh, viTriRouter)
+	if viTriSinh < 0 || viTriRouter < 0 || viTriSinh > viTriRouter || viTriGoi < viTriRouter {
+		t.Fatalf("thân run(): câu `dummy, err := auth.SinhDummy()` ở %d, routerDeps{…} ở %d, buildRouter ở %d — muốn đủ cả ba, theo thứ tự đó", viTriSinh, viTriRouter, viTriGoi)
+	}
+	if goi, dung := in(run.Body.List[viTriGoi]), in(run.Body.List[viTriRouter]); viTriGoi != viTriRouter &&
+		(!strings.HasPrefix(dung, "deps := routerDeps{") || goi != "handler := buildRouter(deps)") {
+		t.Errorf("buildRouter không nhận đúng routerDeps{…} chứa DummyBcrypt:\n%s\n%s", dung, goi)
 	}
 	if got, muon := in(run.Body.List[viTriSinh+1]), "if err != nil {\n\treturn fmt.Errorf(\"bcrypt dummy: %w\", err)\n}"; got != muon {
 		t.Errorf("câu sau SinhDummy:\n%s\nmuốn:\n%s", got, muon)
@@ -84,7 +93,7 @@ func TestRun_SinhDummyTruocRouter(t *testing.T) {
 		return true
 	})
 	if !coTruong {
-		t.Errorf("buildRouter(routerDeps{…}) của run() thiếu `DummyBcrypt: dummy`:\n%s", in(run.Body.List[viTriRouter]))
+		t.Errorf("routerDeps{…} của run() thiếu `DummyBcrypt: dummy`:\n%s", in(run.Body.List[viTriRouter]))
 	}
 	if n := strings.Count(in(f), "auth.SinhDummy()"); n != 1 {
 		t.Errorf("main.go gọi auth.SinhDummy() %d lần, muốn đúng 1", n)

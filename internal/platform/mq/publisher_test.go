@@ -52,10 +52,38 @@ func TestPublish_MatKetNoiSauKhiMoKenh(t *testing.T) {
 	}
 }
 
-// TestNewPublisher_MatKetNoi: tạo publisher khi chưa nối được ⇒ ErrMatKetNoi.
-func TestNewPublisher_MatKetNoi(t *testing.T) {
-	if _, err := connMatKetNoi().NewPublisher(); !errors.Is(err, ErrMatKetNoi) {
-		t.Fatalf("NewPublisher lỗi = %v, muốn ErrMatKetNoi", err)
+// TestNewPublisher_MatKetNoi_KhongLoi: tạo publisher khi chưa nối được KHÔNG
+// lỗi (Nest vẫn chạy và thử lại ở nhịp sau): channel chưa mở, Publish trả
+// ErrMatKetNoi cho tới khi connection sống lại.
+func TestNewPublisher_MatKetNoi_KhongLoi(t *testing.T) {
+	p := connMatKetNoi().NewPublisher()
+	if p == nil {
+		t.Fatal("NewPublisher = nil")
+	}
+	if p.ch != nil {
+		t.Errorf("NewPublisher đã mở channel, muốn mở lười ở Publish đầu")
+	}
+	if err := p.Publish(context.Background(), TinNhan{}); !errors.Is(err, ErrMatKetNoi) {
+		t.Fatalf("Publish lỗi = %v, muốn ErrMatKetNoi", err)
+	}
+}
+
+// TestNewPublisher_MoKenhOPublishDau: NewPublisher không chạm broker; Publish
+// đầu tiên khi connection sống mới mở channel (connection giả từ chối mở
+// channel ⇒ Publish trả nguyên lỗi đó).
+func TestNewPublisher_MoKenhOPublishDau(t *testing.T) {
+	conn := newFakeAmqpConn()
+	conn.loiChannel = errors.New("channel_max")
+	m := newTestConn(t, func(string) (amqpConn, error) { return conn, nil }, time.Hour)
+	defer m.Close()
+
+	p := m.NewPublisher()
+	if p.ch != nil {
+		t.Fatalf("NewPublisher đã mở channel, muốn mở lười")
+	}
+	err := p.Publish(context.Background(), TinNhan{})
+	if err == nil || err.Error() != "channel_max" {
+		t.Fatalf("Publish lỗi = %v, muốn nguyên lỗi mở channel channel_max", err)
 	}
 }
 

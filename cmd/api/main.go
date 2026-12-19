@@ -110,12 +110,20 @@ func run() error {
 	// 475ac71): như pubClient của RedisIoAdapter, không đụng vết lệnh phiên.
 	rdbPub := appredis.NewPubSub(cfg)
 
-	handler := buildRouter(routerDeps{
+	deps := routerDeps{
 		Cfg: cfg, Logger: logger, Drain: drain, Obs: observability,
 		Pool: pool, Redis: rdb, MQ: amqpConn, ES: esClient, Readiness: readiness,
 		ChoPha2: choSauHTTP(sd, drain), DummyBcrypt: dummy,
 		Ngat: realtime.NewBoNgat(rdbPub, logger),
-	})
+	}
+	handler := buildRouter(deps)
+
+	// Worker chạy ngầm bật theo GO_WORKERS_ON (spec SP4 §3.4,
+	// wire_workers.go): tên chưa port hay topology RabbitMQ lỗi ⇒ không boot.
+	workers, err := dungWorkers(deps, cfg.WorkersOn)
+	if err != nil {
+		return err
+	}
 
 	srv := serverAPI(fmt.Sprintf(":%d", cfg.Port), handler)
 
@@ -127,6 +135,9 @@ func run() error {
 	sd.RegisterPhase1("http-stop-accepting", func(c context.Context) error {
 		return srv.Shutdown(c)
 	})
+	// Pha 1 "workers-stop" (Dung: ngừng nhận việc mới) và pha 2
+	// "workers-drain" (Cho), đăng ký trước drain-http.
+	dangKyTatWorkers(sd, workers)
 	// middleware.DrainSourceHTTP, KHÔNG phải literal "http": middleware.Drain
 	// tăng bộ đếm ở CHÍNH tên đó. Dùng hằng số chung để hai đầu không thể
 	// lệch chuỗi mà vẫn compile — lệch chuỗi = pha 2 chờ một nguồn rỗng và
@@ -138,6 +149,13 @@ func run() error {
 	sd.RegisterPhase3("redis-close", func(context.Context) error { return rdb.Close() })
 	sd.RegisterPhase3("redis-pub-close", func(context.Context) error { return rdbPub.Close() })
 	sd.RegisterPhase3("mq-close", func(context.Context) error { return amqpConn.Close() })
+
+	// Khởi động worker sau khi đã đăng ký tắt máy, trước khi nhận HTTP. ctx
+	// boot chặn thời gian đăng ký; việc nền của worker không theo ctx này
+	// (inbox, cron đều bỏ huỷ).
+	if err := chayWorkers(ctx, logger, workers); err != nil {
+		return err
+	}
 
 	// context.Background(), KHÔNG phải ctx: ctx mang bootTimeout (xem trên).
 	// Boot đã xong ở điểm này, deadline đó không còn nghĩa gì với vòng đời

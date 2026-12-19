@@ -30,13 +30,12 @@ type Publisher struct {
 	ch *amqp.Channel // nil hoặc đã đóng ⇒ mở lại ở lần Publish kế
 }
 
-// NewPublisher mở channel confirm đầu tiên. connected=false ⇒ ErrMatKetNoi.
-func (c *Conn) NewPublisher() (*Publisher, error) {
-	p := &Publisher{conn: c}
-	if _, err := p.kenh(); err != nil {
-		return nil, err
-	}
-	return p, nil
+// NewPublisher dựng publisher mà KHÔNG chạm broker: channel confirm mở lười
+// ở Publish đầu tiên (kenh). Broker đang đứt lúc boot vì thế không làm app
+// dừng khởi động: như Nest, outbox publisher vẫn chạy và mỗi nhịp Publish trả
+// ErrMatKetNoi (event về nhánh retry) cho tới khi supervise() nối lại.
+func (c *Conn) NewPublisher() *Publisher {
+	return &Publisher{conn: c}
 }
 
 // Publish gửi m (persistent) và chờ broker confirm.
@@ -88,8 +87,7 @@ func (p *Publisher) Close() error {
 }
 
 // kenh trả channel confirm hiện tại, mở lại nếu chưa có hoặc đã đóng (vd
-// connection vừa được supervise() nối lại). Gọi khi đang giữ p.mu, hoặc từ
-// NewPublisher trước khi p lộ ra ngoài.
+// connection vừa được supervise() nối lại). Gọi khi đang giữ p.mu.
 func (p *Publisher) kenh() (*amqp.Channel, error) {
 	if p.ch != nil && !p.ch.IsClosed() {
 		return p.ch, nil
