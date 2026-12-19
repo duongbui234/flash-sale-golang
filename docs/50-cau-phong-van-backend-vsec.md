@@ -1,5 +1,7 @@
 # 50 tình huống phỏng vấn Middle–Senior Backend Engineer · EDR Server
 
+> Bộ ôn mới, chi tiết hơn (đối chiếu JD, kiến thức nền, câu hỏi Junior/Middle/Senior có hỏi sâu, câu hỏi dự án và hành vi) nằm ở [phong-van/README.md](phong-van/README.md). File này giữ nguyên để luyện tình huống sau khi đã nắm kiến thức.
+
 Bộ luyện tập theo [JD của VSEC](https://vsec.com.vn/backend-software-engineer-edr-server/36835/) và hai dự án Flash Sale. Câu hỏi tự biên soạn. Mã tham chiếu ở Go `777f5ec` và NestJS `475ac71`, hai repo đặt cạnh nhau. Sự cố, thời hạn và số tải trong đề là giả định trừ khi có ghi rõ nguồn đo. Các phương án xử lý trong đáp án là đề xuất của ứng viên. Liên kết mã nguồn giúp phân biệt hành vi hiện tại với thay đổi được đề xuất. Khi kể kinh nghiệm, chỉ nhận phần việc thực sự làm.
 
 | Câu | Vòng phỏng vấn | Năng lực quan sát |
