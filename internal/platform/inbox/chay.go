@@ -13,6 +13,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 )
 
@@ -32,12 +33,15 @@ var errDaDung = errors.New("inbox: worker đã dừng")
 // trên 10 việc mỗi channel, như amqplib gọi handler không chờ nhau), được đếm
 // ở drain nguồn "consumer:"+ten, rồi Ack hay Nack(requeue=false).
 //
+// h là hạn tx của mỗi message (XuLy), lấy từ pg.HanTxTheoEnv như mọi tx
+// Prisma của Nest.
+//
 // Chay đăng ký đồng bộ (lỗi ⇒ trả lỗi, không chạy nửa vời). Dung (pha 1)
 // basic.cancel mọi tag; Cho (pha 2) chờ vòng nhận thoát rồi chờ drain. Channel
 // đóng theo connection ở pha 3 (hook mq-close).
-func NewWorker(ten string, conn *mq.Conn, pool *pgxpool.Pool, cs []Consumer, drain *lifecycle.DrainTracker, log *slog.Logger) worker.Worker {
+func NewWorker(ten string, conn *mq.Conn, pool *pgxpool.Pool, cs []Consumer, h pg.HanTx, drain *lifecycle.DrainTracker, log *slog.Logger) worker.Worker {
 	w := &chayNgam{
-		ten: ten, nguon: "consumer:" + ten, conn: conn, pool: pool, cs: cs, drain: drain, log: log,
+		ten: ten, nguon: "consumer:" + ten, conn: conn, pool: pool, cs: cs, han: h, drain: drain, log: log,
 		dung: make(chan struct{}), kenh: map[string]*amqp.Channel{},
 	}
 	return worker.Worker{Ten: ten, Chay: w.chay, Dung: w.dungNhan, Cho: w.cho}
@@ -48,6 +52,7 @@ type chayNgam struct {
 	conn       *mq.Conn
 	pool       *pgxpool.Pool
 	cs         []Consumer
+	han        pg.HanTx // hạn tx mỗi message (XuLy)
 	drain      *lifecycle.DrainTracker
 	log        *slog.Logger
 
@@ -93,6 +98,11 @@ func (w *chayNgam) dangKy(c Consumer) (<-chan amqp.Delivery, error) {
 		_ = ch.Close()
 		return nil, errDaDung
 	default:
+	}
+	// Đăng ký lại: channel cũ đã đóng theo lỗi/mất kết nối nhưng vẫn đóng
+	// tường minh trước khi thay, không bỏ rơi tài nguyên phía client.
+	if cu, ok := w.kenh[w.tag(c)]; ok && cu != ch {
+		_ = cu.Close()
 	}
 	w.kenh[w.tag(c)] = ch
 	return giao, nil
@@ -141,7 +151,7 @@ func (w *chayNgam) nhan(ctx context.Context, c Consumer, giao <-chan amqp.Delive
 
 func (w *chayNgam) xuLyMot(ctx context.Context, c Consumer, d amqp.Delivery) {
 	defer w.drain.Done(w.nguon)
-	kq := XuLy(ctx, w.pool, c, TinNhanDen{Body: d.Body, MessageID: d.MessageId, Headers: d.Headers}, w.log)
+	kq := XuLy(ctx, w.pool, c, TinNhanDen{Body: d.Body, MessageID: d.MessageId, Headers: d.Headers}, w.han, w.log)
 	var err error
 	if kq == Ack {
 		err = d.Ack(false)

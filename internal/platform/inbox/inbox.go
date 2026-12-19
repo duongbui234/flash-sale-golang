@@ -9,6 +9,7 @@ package inbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
@@ -69,14 +70,20 @@ func EventID(m TinNhanDen) (string, bool) {
 //  1. Có eventId ⇒ DanhDauDaXuLy trong tx; không dòng nào ⇒ đã xử lý (bởi Go
 //     hay Nest, cùng chuỗi consumer) ⇒ commit, Ack, handler không chạy.
 //  2. Không eventId ⇒ warning, chạy handler không khử trùng.
-//  3. Handler (hay bất kỳ bước nào) lỗi ⇒ rollback, log error, Nack.
+//  3. Handler (hay bất kỳ bước nào) lỗi, panic, Handler nil, hay tx quá hạn ⇒
+//     rollback, log error, Nack — dispatch của Nest bắt mọi exception
+//     (base-consumer.ts:112-121), không để một message làm sập tiến trình.
 //  4. Commit được ⇒ Ack.
-func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, log *slog.Logger) KetQua {
+//
+// Tx có hạn h như prisma.$transaction của dispatch (transactionOptions của
+// PrismaService, pg.HanTxTheoEnv): chờ kết nối quá h.Cho hay chạy quá h.Tong
+// ⇒ lỗi (Prisma P2028) ⇒ Nack.
+func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, h pg.HanTx, log *slog.Logger) KetQua {
 	eventID, coID := EventID(m)
 	if !coID {
 		log.WarnContext(ctx, msgThieuEventID, slog.String("consumer", c.TenNest))
 	}
-	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	if err := chayTx(ctx, pool, h, log, func(ctx context.Context, tx pgx.Tx) error {
 		if coID {
 			_, err := platformdb.New(tx).DanhDauDaXuLy(ctx, platformdb.DanhDauDaXuLyParams{EventID: eventID, Consumer: c.TenNest})
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -86,13 +93,42 @@ func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, log
 				return err
 			}
 		}
-		return c.Handler(ctx, tx, m.Body)
-	})
-	if err != nil {
+		return goiHandler(ctx, c.Handler, tx, m.Body)
+	}); err != nil {
 		log.ErrorContext(ctx, msgHandlerLoi, thuocTinhLoi(c.TenNest, eventID, coID, err)...)
 		return Nack
 	}
 	return Ack
+}
+
+// chayTx: BEGIN có hạn, f, COMMIT; lỗi ở bất kỳ bước nào ⇒ ROLLBACK (defer,
+// idempotent sau Commit hay hạn).
+func chayTx(ctx context.Context, pool *pgxpool.Pool, h pg.HanTx, log *slog.Logger, f func(context.Context, pgx.Tx) error) error {
+	t, err := pg.BatDauTxHan(ctx, pool, h, log)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = t.Rollback(ctx) }()
+	if err := t.Chay(ctx, f); err != nil {
+		return err
+	}
+	return t.Commit(ctx)
+}
+
+var errThieuHandler = errors.New("inbox: consumer không có Handler")
+
+// goiHandler gọi handler, đổi panic thành lỗi (chayTx rollback, XuLy Nack và
+// log error) thay vì để panic thoát goroutine của delivery làm sập cmd/api.
+func goiHandler(ctx context.Context, f func(context.Context, pgx.Tx, []byte) error, tx pgx.Tx, body []byte) (err error) {
+	if f == nil {
+		return errThieuHandler
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("inbox: handler panic: %v", r)
+		}
+	}()
+	return f(ctx, tx, body)
 }
 
 // Thông điệp log cố định (chi tiết ở thuộc tính), cùng ý câu log của

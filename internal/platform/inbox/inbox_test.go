@@ -11,6 +11,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 )
 
 // TestEventID chép luật base-consumer.ts:75-80: header x-event-id là chuỗi
@@ -48,7 +49,7 @@ func TestEventID(t *testing.T) {
 func TestNewWorker_MatKetNoi_ChayTraLoi(t *testing.T) {
 	ctx := context.Background()
 	w := NewWorker("review-aggregation", &mq.Conn{}, nil,
-		[]Consumer{{TenNest: "review.aggregation", Queue: "q"}}, lifecycle.NewDrainTracker(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		[]Consumer{{TenNest: "review.aggregation", Queue: "q"}}, pg.HanTx{}, lifecycle.NewDrainTracker(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if w.Ten != "review-aggregation" {
 		t.Fatalf("Ten = %q", w.Ten)
 	}
