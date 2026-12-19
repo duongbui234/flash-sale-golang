@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 )
 
 type Config struct {
@@ -94,6 +96,10 @@ type Config struct {
 	ThrottlerPopularCap     float64
 	ThrottlerLoginRate      float64
 	ThrottlerLoginCap       float64
+
+	// WorkersOn là GO_WORKERS_ON đã qua worker.PhanTich (spec SP4 §3.4): tên
+	// worker chạy ngầm Go bật, mặc định rỗng. Tên lạ ⇒ không boot.
+	WorkersOn []string
 }
 
 // MinShadowMirrorSecretLen là độ dài tối thiểu (byte) của SHADOW_MIRROR_SECRET,
@@ -242,6 +248,12 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ThrottlerLoginRate:      soJoi("THROTTLER_LOGIN_RATE", 0.083, 0.001),
 		ThrottlerLoginCap:       soJoi("THROTTLER_LOGIN_CAP", 5, 1),
 	}
+
+	workersOn, err := worker.PhanTich(env["GO_WORKERS_ON"])
+	if err != nil {
+		missing = append(missing, fmt.Sprintf("GO_WORKERS_ON (%v)", err))
+	}
+	c.WorkersOn = workersOn
 
 	// BCRYPT_ROUNDS còn có max(14) (env.validation.ts:43): lớn hơn thì Nest
 	// không boot, Go cũng vậy. Giá trị lỗi ở soJoi đã về mặc định 12 nên

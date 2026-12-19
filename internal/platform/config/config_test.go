@@ -355,3 +355,38 @@ func TestLoad_JWTSecretVangKhiProduction_ChiBaoThieu(t *testing.T) {
 		t.Errorf("secret vắng chỉ báo thiếu, không báo ngắn; nhận: %v", err)
 	}
 }
+
+// Spec SP4 §3.4: GO_WORKERS_ON có tên lạ ⇒ không khởi động; vắng ⇒ không
+// worker nào chạy.
+func TestLoad_GoWorkersOnTenLa_Loi(t *testing.T) {
+	env := envDayDu()
+	env["GO_WORKERS_ON"] = "abc"
+	_, err := loadFrom(env)
+	if err == nil {
+		t.Fatal("GO_WORKERS_ON=abc phải trả lỗi, nhận nil")
+	}
+	for _, want := range []string{"GO_WORKERS_ON", "abc"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("lỗi phải nêu %q; nhận: %v", want, err)
+		}
+	}
+}
+
+func TestLoad_GoWorkersOn_DocDanhSach(t *testing.T) {
+	cfg, err := loadFrom(envDayDu())
+	if err != nil {
+		t.Fatalf("không mong đợi lỗi: %v", err)
+	}
+	if len(cfg.WorkersOn) != 0 {
+		t.Errorf("WorkersOn mặc định = %#v, muốn rỗng", cfg.WorkersOn)
+	}
+	env := envDayDu()
+	env["GO_WORKERS_ON"] = "search-popular, file-gc"
+	cfg, err = loadFrom(env)
+	if err != nil {
+		t.Fatalf("không mong đợi lỗi: %v", err)
+	}
+	if strings.Join(cfg.WorkersOn, ",") != "search-popular,file-gc" {
+		t.Errorf("WorkersOn = %#v, muốn [search-popular file-gc]", cfg.WorkersOn)
+	}
+}
