@@ -27,6 +27,9 @@ type Publisher struct {
 	conn *Conn
 	// moKenh mở channel confirm mới; nil ⇒ moKenhAMQP. Test tráo bản giả.
 	moKenh func() (kenhPhat, error)
+	// daCoKetQua (nil ở production) chạy trên goroutine gửi ngay sau khi kết
+	// quả đã vào kq: test biết chắc kết quả đã sẵn mà không phải ngủ.
+	daCoKetQua func()
 
 	moKhoa sync.Once
 	khoa   chan struct{} // dung lượng 1: giữ lượt dùng ch
@@ -92,7 +95,13 @@ func (p *Publisher) Publish(ctx context.Context, m TinNhan) error {
 		ch = nil
 	}
 	kq := make(chan ketQuaPhat, 1)
-	go func() { kq <- p.gui(ctx, ch, m) }()
+	daCo := p.daCoKetQua
+	go func() {
+		kq <- p.gui(ctx, ch, m)
+		if daCo != nil {
+			daCo()
+		}
+	}()
 	select {
 	case r := <-kq:
 		p.ch = r.ch
