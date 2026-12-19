@@ -191,6 +191,17 @@ export function moduleWorker({ dist, khongLam }) {
         bang: [{ ten: 'platform.outbox_events', sapTheo: ['id'] }],
       };
     },
+    // Task 8: IdempotencyCleanupService.cleanup @Cron(EVERY_HOUR).
+    'worker-idempotency-cleanup': () => {
+      const { IdempotencyCleanupService } = dist('modules/idempotency/idempotency-cleanup.service.js');
+      return {
+        worker: 'idempotency-cleanup',
+        lop: [IdempotencyCleanupService],
+        providers: [IdempotencyCleanupService],
+        seed: 'worker-rong.sql',
+        bang: [{ ten: 'platform.idempotency_keys', sapTheo: ['user_id', 'endpoint', 'key'] }],
+      };
+    },
     // Task 11 (lát search-popular): refreshPopular @Cron('0 2 * * *', ICT).
     'worker-search-popular': () => {
       const { SearchPopularService } = dist('modules/search/services/search-popular.service.js');

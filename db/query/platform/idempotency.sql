@@ -1,8 +1,10 @@
 -- db/query/platform/idempotency.sql
 -- Module platform/idempotency (chủ platform.idempotency_keys — db/ownership.yaml).
--- Port các câu của modules/idempotency/idempotency.service.ts (SP3 lát 3g).
--- Mốc thời gian do app gửi (new Date() phía Node ⇒ đồng hồ app, không now()
--- của DB). user_id bind TEXT rồi ép ::uuid như ${userId}::uuid của Nest.
+-- Port các câu của modules/idempotency/idempotency.service.ts (SP3 lát 3g)
+-- và idempotency-cleanup.service.ts (SP4a). Mốc thời gian của service do app
+-- gửi (new Date() phía Node ⇒ đồng hồ app, không now() của DB); riêng cron
+-- dọn (XoaKeyHetHan) dùng NOW() như Nest. user_id bind TEXT rồi ép ::uuid như
+-- ${userId}::uuid của Nest.
 
 -- name: ClaimIdempotency :many
 -- claim(): INSERT ... ON CONFLICT DO NOTHING RETURNING key (service.ts:58).
@@ -43,3 +45,10 @@ WHERE user_id = sqlc.arg(user_id)::text::uuid AND endpoint = sqlc.arg(endpoint) 
 -- release(): delete(...).catch(() => undefined).
 DELETE FROM platform.idempotency_keys
 WHERE user_id = sqlc.arg(user_id)::text::uuid AND endpoint = sqlc.arg(endpoint) AND key = sqlc.arg(key);
+
+-- name: XoaKeyHetHan :execrows
+-- IdempotencyCleanupService.cleanup() (idempotency-cleanup.service.ts:31),
+-- trong tx đã giữ khoá advisory 'idempotency-cleanup-cron'. Khác các câu
+-- trên: mốc là NOW() của database, đúng như câu $executeRaw của Nest.
+DELETE FROM platform.idempotency_keys
+WHERE expires_at < NOW();

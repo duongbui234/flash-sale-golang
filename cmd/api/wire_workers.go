@@ -16,6 +16,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/cron"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
@@ -42,8 +43,9 @@ type dongBangWorker struct {
 // dần mỗi worker một dòng; tên bật trong GO_WORKERS_ON mà chưa có dòng ⇒
 // không boot. Test tráo biến này.
 var bangWorker = map[string]dongBangWorker{
-	worker.OutboxPublisher: {CanMQ: true, Tao: taoOutboxPublisher},
-	worker.OutboxCleanup:   {Tao: taoOutboxCleanup},
+	worker.OutboxPublisher:    {CanMQ: true, Tao: taoOutboxPublisher},
+	worker.OutboxCleanup:      {Tao: taoOutboxCleanup},
+	worker.IdempotencyCleanup: {Tao: taoIdempotencyCleanup},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -61,6 +63,13 @@ func taoOutboxPublisher(d routerDeps) (worker.Worker, error) {
 // (pg.HanTxTheoEnv). Không cần MQ.
 func taoOutboxCleanup(d routerDeps) (worker.Worker, error) {
 	return cron.NewWorker(outbox.JobDonDep(d.Pool, pg.HanTxTheoEnv(d.Cfg.Env), d.Logger), d.Drain, d.Logger), nil
+}
+
+// taoIdempotencyCleanup: cron mỗi giờ xoá idempotency key hết hạn
+// (expires_at < NOW()) dưới khoá advisory hashtext('idempotency-cleanup-cron'),
+// tx có hạn như PrismaService (pg.HanTxTheoEnv). Không cần MQ.
+func taoIdempotencyCleanup(d routerDeps) (worker.Worker, error) {
+	return cron.NewWorker(idempotency.JobDonDep(d.Pool, pg.HanTxTheoEnv(d.Cfg.Env), d.Logger), d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm

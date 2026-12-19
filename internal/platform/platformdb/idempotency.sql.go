@@ -34,9 +34,11 @@ type ClaimIdempotencyParams struct {
 
 // db/query/platform/idempotency.sql
 // Module platform/idempotency (chủ platform.idempotency_keys — db/ownership.yaml).
-// Port các câu của modules/idempotency/idempotency.service.ts (SP3 lát 3g).
-// Mốc thời gian do app gửi (new Date() phía Node ⇒ đồng hồ app, không now()
-// của DB). user_id bind TEXT rồi ép ::uuid như ${userId}::uuid của Nest.
+// Port các câu của modules/idempotency/idempotency.service.ts (SP3 lát 3g)
+// và idempotency-cleanup.service.ts (SP4a). Mốc thời gian của service do app
+// gửi (new Date() phía Node ⇒ đồng hồ app, không now() của DB); riêng cron
+// dọn (XoaKeyHetHan) dùng NOW() như Nest. user_id bind TEXT rồi ép ::uuid như
+// ${userId}::uuid của Nest.
 // claim(): INSERT ... ON CONFLICT DO NOTHING RETURNING key (service.ts:58).
 // Không dòng nào ⇒ trùng khoá chính (user_id, endpoint, key).
 func (q *Queries) ClaimIdempotency(ctx context.Context, arg ClaimIdempotencyParams) ([]string, error) {
@@ -191,4 +193,20 @@ func (q *Queries) TakeoverIdempotency(ctx context.Context, arg TakeoverIdempoten
 		arg.Key,
 	)
 	return err
+}
+
+const xoaKeyHetHan = `-- name: XoaKeyHetHan :execrows
+DELETE FROM platform.idempotency_keys
+WHERE expires_at < NOW()
+`
+
+// IdempotencyCleanupService.cleanup() (idempotency-cleanup.service.ts:31),
+// trong tx đã giữ khoá advisory 'idempotency-cleanup-cron'. Khác các câu
+// trên: mốc là NOW() của database, đúng như câu $executeRaw của Nest.
+func (q *Queries) XoaKeyHetHan(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, xoaKeyHetHan)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

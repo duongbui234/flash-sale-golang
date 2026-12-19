@@ -22,6 +22,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
@@ -66,6 +67,11 @@ var dangKyWorker = []dongWorker{
 		bang: []replaydiff.Bang{{Ten: "platform.outbox_events", SapTheo: []string{"id"}}},
 		dung: dungOutboxCleanup, toiThieu: 0, toiThieuBienThe: 5,
 	},
+	{ // Task 8: cron, đủ biến thể mốc §6.2.
+		ten: worker.IdempotencyCleanup, muc: "worker-idempotency-cleanup.muc.jsonl", seed: "worker-rong.sql",
+		bang: []replaydiff.Bang{{Ten: "platform.idempotency_keys", SapTheo: []string{"user_id", "endpoint", "key"}}},
+		dung: dungIdempotencyCleanup, toiThieu: 0, toiThieuBienThe: 5,
+	},
 }
 
 // benWorkerDatLai: Xoa (đầu mỗi cặp) gọi datLai trước Xoa của bên bọc —
@@ -104,6 +110,19 @@ func dungOutboxCleanup(m moiTruongWorker) replaydiff.BenWorker {
 	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, Job: map[string]func(context.Context) error{
 		worker.OutboxCleanup: func(ctx context.Context) error {
 			_, err := outbox.DonDep(ctx, m.G.Pool, pg.HanTxTheoEnv("production"), log)
+			return err
+		},
+	}}
+}
+
+// dungIdempotencyCleanup: DonDep trên database của bên Go (R-10: lỗi ⇒
+// nack), hạn tx pg.HanTxTheoEnv("production") như dungOutboxCleanup (phán
+// quyết R-13).
+func dungIdempotencyCleanup(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, Job: map[string]func(context.Context) error{
+		worker.IdempotencyCleanup: func(ctx context.Context) error {
+			_, err := idempotency.DonDep(ctx, m.G.Pool, pg.HanTxTheoEnv("production"), log)
 			return err
 		},
 	}}

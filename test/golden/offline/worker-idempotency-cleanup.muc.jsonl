@@ -1,0 +1,6 @@
+{"id":"worker-idempotency-cleanup-rong","buoc":[{"loai":"nhip","worker":"idempotency-cleanup","msDongHo":1794625445678}]}
+{"id":"worker-idempotency-cleanup-moc-het-han","buoc":[{"loai":"nhip","worker":"idempotency-cleanup","msDongHo":1794625445678,"seed":"idempotency-cleanup-moc.sql"}]}
+{"id":"worker-idempotency-cleanup-khoa-dang-giu","buoc":[{"loai":"nhip","worker":"idempotency-cleanup","msDongHo":1794625445678,"seed":"idempotency-cleanup-moc.sql","giuKhoaAdvisory":"idempotency-cleanup-cron"}]}
+{"id":"worker-idempotency-cleanup-khoa-cron-khac","buoc":[{"loai":"nhip","worker":"idempotency-cleanup","msDongHo":1794625445678,"seed":"idempotency-cleanup-moc.sql","giuKhoaAdvisory":"outbox-cleanup-cron"}]}
+{"id":"worker-idempotency-cleanup-hai-nhip","buoc":[{"loai":"nhip","worker":"idempotency-cleanup","msDongHo":1794625445678,"seed":"idempotency-cleanup-moc.sql"},{"loai":"nhip","worker":"idempotency-cleanup","msDongHo":1794629045678}]}
+{"id":"worker-idempotency-cleanup-khoa-roi-nha","buoc":[{"loai":"nhip","worker":"idempotency-cleanup","msDongHo":1794625445678,"seed":"idempotency-cleanup-moc.sql","giuKhoaAdvisory":"idempotency-cleanup-cron"},{"loai":"nhip","worker":"idempotency-cleanup","msDongHo":1794629045678}]}

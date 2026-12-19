@@ -92,6 +92,22 @@ const SINH = {
       bt('khoa-roi-nha', [n({ seed: 'outbox-cleanup-moc.sql', giuKhoaAdvisory: 'outbox-cleanup-cron' }), n({ ms: MS + 3600000 })]),
     ];
   },
+  // Task 8 (spec SP4 §6.2 "Cron"): mốc expires_at ± 1 s so với NOW(), mọi
+  // trạng thái; khoá advisory đang bị phiên khác giữ (và khoá của cron khác
+  // không chặn); bảng rỗng; hai nhịp liền.
+  'idempotency-cleanup': () => {
+    const w = 'idempotency-cleanup';
+    const n = (o = {}) => nhip(w, o);
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    return [
+      bt('rong', [n()]),
+      bt('moc-het-han', [n({ seed: 'idempotency-cleanup-moc.sql' })]),
+      bt('khoa-dang-giu', [n({ seed: 'idempotency-cleanup-moc.sql', giuKhoaAdvisory: 'idempotency-cleanup-cron' })]),
+      bt('khoa-cron-khac', [n({ seed: 'idempotency-cleanup-moc.sql', giuKhoaAdvisory: 'outbox-cleanup-cron' })]),
+      bt('hai-nhip', [n({ seed: 'idempotency-cleanup-moc.sql' }), n({ ms: MS + 3600000 })]),
+      bt('khoa-roi-nha', [n({ seed: 'idempotency-cleanup-moc.sql', giuKhoaAdvisory: 'idempotency-cleanup-cron' }), n({ ms: MS + 3600000 })]),
+    ];
+  },
 };
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.
