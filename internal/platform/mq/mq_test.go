@@ -1,6 +1,7 @@
 package mq
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,19 @@ type fakeAmqpConn struct {
 	mu        sync.Mutex
 	receivers []chan *amqp.Error
 	closed    bool
+
+	loiChannel error // lỗi Channel() trả về; nil ⇒ errFakeKhongCoKenh
+}
+
+// errFakeKhongCoKenh: connection giả không mở được *amqp.Channel thật (cần
+// broker) — test publisher chỉ đi các nhánh không cần channel.
+var errFakeKhongCoKenh = errors.New("fakeAmqpConn: không có channel thật")
+
+func (f *fakeAmqpConn) Channel() (*amqp.Channel, error) {
+	if f.loiChannel != nil {
+		return nil, f.loiChannel
+	}
+	return nil, errFakeKhongCoKenh
 }
 
 func newFakeAmqpConn() *fakeAmqpConn { return &fakeAmqpConn{} }

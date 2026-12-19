@@ -1,0 +1,173 @@
+{
+  "nguon": "backend/dist/modules/messaging/topology.js (Nest 475ac71)",
+  "RABBITMQ_EXCHANGES": [
+    {
+      "name": "orders.events",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "orders.dlx",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "review.events",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "review.events.dlx",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "product.events",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "product.events.dlx",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "inventory.events",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "inventory.events.dlx",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "flash_sale.events",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "flash_sale.events.dlx",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "search.events",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "search.events.dlx",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "product-view.events",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    },
+    {
+      "name": "product-view.events.dlx",
+      "type": "topic",
+      "options": {
+        "durable": true
+      },
+      "createExchangeIfNotExists": true
+    }
+  ],
+  "RABBITMQ_QUEUES": [
+    {
+      "name": "review.events.dlq",
+      "exchange": "review.events.dlx",
+      "routingKey": "#",
+      "options": {
+        "durable": true
+      },
+      "createQueueIfNotExists": true
+    },
+    {
+      "name": "product.events.dlq",
+      "exchange": "product.events.dlx",
+      "routingKey": "#",
+      "options": {
+        "durable": true
+      },
+      "createQueueIfNotExists": true
+    },
+    {
+      "name": "inventory.events.dlq",
+      "exchange": "inventory.events.dlx",
+      "routingKey": "#",
+      "options": {
+        "durable": true
+      },
+      "createQueueIfNotExists": true
+    },
+    {
+      "name": "flash_sale.events.dlq",
+      "exchange": "flash_sale.events.dlx",
+      "routingKey": "#",
+      "options": {
+        "durable": true
+      },
+      "createQueueIfNotExists": true
+    },
+    {
+      "name": "search.sync.product.dlq",
+      "exchange": "search.events.dlx",
+      "routingKey": "#",
+      "options": {
+        "durable": true
+      },
+      "createQueueIfNotExists": true
+    },
+    {
+      "name": "product-view.events.dlq",
+      "exchange": "product-view.events.dlx",
+      "routingKey": "#",
+      "options": {
+        "durable": true
+      },
+      "createQueueIfNotExists": true
+    }
+  ]
+}

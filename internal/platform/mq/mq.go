@@ -1,9 +1,11 @@
-// Package mq cung cấp một AMQP connection tự giám sát, dùng DUY NHẤT để
-// /health/ready báo cáo được "RabbitMQ có sống không". KHÔNG publisher,
-// KHÔNG consumer, KHÔNG khai báo topology — những thứ đó thuộc SP4.
+// Package mq cung cấp một AMQP connection tự giám sát (cờ connected cho
+// /health/ready), Publisher ở chế độ confirm (publisher.go) và bảng topology
+// exchange/DLX/DLQ chép từ Nest (topology.go). Queue của consumer do từng
+// consumer tự khai (platform/inbox).
 package mq
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -22,12 +24,17 @@ import (
 // sau ghi đè, gây data race giữa các test hoàn toàn không liên quan.
 const defaultReconnectInterval = 2 * time.Second
 
+// ErrMatKetNoi: connection tới broker đang đứt (connected=false). Trả ngay,
+// không chờ nối lại — xem Publisher.Publish.
+var ErrMatKetNoi = errors.New("mq: mất kết nối")
+
 // amqpConn là tập con hành vi của *amqp.Connection mà package này cần.
 // Tách ra thành interface để test tiêm được một connection giả (không cần
 // broker thật) cho goroutine supervise() — *amqp.Connection thoả interface
 // này một cách tự nhiên, không cần thay đổi gì ở phía thư viện.
 type amqpConn interface {
 	NotifyClose(receiver chan *amqp.Error) chan *amqp.Error
+	Channel() (*amqp.Channel, error)
 	Close() error
 }
 
@@ -171,6 +178,21 @@ func (m *Conn) stopped() bool {
 // Connected báo cáo cờ kết nối hiện tại — đọc atomic.Bool, KHÔNG round-trip
 // broker. Dùng cho /health/ready, được Kubernetes poll thường xuyên.
 func (m *Conn) Connected() bool { return m.connected.Load() }
+
+// Channel mở một channel mới trên connection hiện tại. connected=false ⇒
+// ErrMatKetNoi ngay; lỗi broker khi mở channel được trả nguyên. Channel đi
+// theo connection: connection đứt thì channel cũng đóng, người gọi mở lại
+// sau khi supervise() nối lại.
+func (m *Conn) Channel() (*amqp.Channel, error) {
+	if !m.connected.Load() {
+		return nil, ErrMatKetNoi
+	}
+	conn := m.loadConn()
+	if conn == nil {
+		return nil, ErrMatKetNoi
+	}
+	return conn.Channel()
+}
 
 // Close dừng goroutine giám sát và đóng connection hiện tại. An toàn khi gọi
 // nhiều lần: stopOnce đảm bảo close(m.stop) chỉ chạy một lần (channel đã
