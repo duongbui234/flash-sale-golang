@@ -949,3 +949,4 @@ Cắt worker chạy ngầm (bật `GO_WORKERS_ON` bên Go trước, rồi `NEST_
 
 | Ngày | Worker | Commit Go | Chiều | Quan sát |
 |---|---|---|---|---|
+| 2026-12-21 | `search-popular` | `b177f97` | nest → go | Go bật trước lúc `19:42:12 +07` ngày 2026-12-20; Nest khởi động với `NEST_WORKERS_OFF=search-popular` sau lúc `19:42:49 +07`. Sau khi khôi phục hạ tầng không xoá volume, P1–P4 đạt; P5 không kích hoạt vì không restart tiến trình trong lần cắt này. Mốc `01:28:45 +07`: key v1 vắng, 6 DLQ đều 0. Tại chu kỳ `02:00:20 +07`: Go log đúng một `Refreshed 0 popular searches`, Nest 0 dòng cùng phút; `search:popular:v1:top20=[]`, TTL 3579; readiness Go/Nest 200/200; 6 DLQ trước/sau đều 0; log lỗi worker 0 và `search_popular_refresh_errors_total=0`. |
