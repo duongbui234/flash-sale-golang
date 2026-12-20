@@ -44,6 +44,13 @@ type Config struct {
 	// (resilience.config.ts; Joi.number().min(100).default(3000) của
 	// env.validation.ts:86). Số lẻ được như Joi.
 	ResilienceESBulkIndexTimeoutMS float64
+	// ResilienceRabbitMQPublishTimeoutMS / ResilienceRabbitMQPublishErrorThrPct:
+	// timeout (ms) và ngưỡng lỗi (%) của breaker rabbitmq-publish mà worker
+	// outbox-publisher bọc lệnh publish (resilience.config.ts:38-44;
+	// Joi.number().min(100).default(2000) và .min(1).max(100).default(30) của
+	// env.validation.ts:84-85). Số lẻ được như Joi.
+	ResilienceRabbitMQPublishTimeoutMS   float64
+	ResilienceRabbitMQPublishErrorThrPct float64
 
 	// ShadowMirrorSecret là giá trị header X-Shadow-Mirror mà shadowproxy gắn
 	// lên bản mirror (spec SP1 §4.2). BẮT BUỘC, dài >= MinShadowMirrorSecretLen
@@ -157,7 +164,9 @@ func loadFrom(env map[string]string) (*Config, error) {
 	// throttler.config.ts:15 (hay ConfigService của auth.service.ts:54) đọc.
 	// Khác num ở trên: chuỗi RỖNG là có mặt (Joi báo "must be a number"),
 	// không phải vắng.
-	soJoi := func(key string, def, min float64) float64 {
+	// soJoiKhoang thêm .max(max) của Joi (RESILIENCE_*_ERROR_THR_PCT:
+	// .min(1).max(100)); soJoi là soJoiKhoang không có trần.
+	soJoiKhoang := func(key string, def, min, max float64) float64 {
 		v, co := env[key]
 		if !co {
 			return def
@@ -171,7 +180,14 @@ func loadFrom(env map[string]string) (*Config, error) {
 			missing = append(missing, fmt.Sprintf("%s (nhỏ hơn %s)", key, strconv.FormatFloat(min, 'f', -1, 64)))
 			return def
 		}
+		if f > max {
+			missing = append(missing, fmt.Sprintf("%s (lớn hơn %s)", key, strconv.FormatFloat(max, 'f', -1, 64)))
+			return def
+		}
 		return f
+	}
+	soJoi := func(key string, def, min float64) float64 {
+		return soJoiKhoang(key, def, min, math.Inf(1))
 	}
 	// boolJoi đọc THROTTLER_FAIL_OPEN như Nest: Joi.boolean() chỉ nhận
 	// "true"/"false" (cắt khoảng trắng hai đầu, không phân biệt hoa thường),
@@ -225,7 +241,9 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ElasticsearchRequestTimeoutMS: num("ELASTICSEARCH_REQUEST_TIMEOUT_MS", 3000, false),
 		ElasticsearchMaxRetries:       num("ELASTICSEARCH_MAX_RETRIES", 2, false),
 
-		ResilienceESBulkIndexTimeoutMS: soJoi("RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS", 3000, 100),
+		ResilienceESBulkIndexTimeoutMS:       soJoi("RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS", 3000, 100),
+		ResilienceRabbitMQPublishTimeoutMS:   soJoi("RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS", 2000, 100),
+		ResilienceRabbitMQPublishErrorThrPct: soJoiKhoang("RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT", 30, 1, 100),
 
 		ShadowMirrorSecret: str("SHADOW_MIRROR_SECRET", true),
 

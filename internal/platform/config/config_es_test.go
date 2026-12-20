@@ -73,6 +73,57 @@ func TestLoad_ElasticsearchSai_TraLoi(t *testing.T) {
 	}
 }
 
+// RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS / _ERROR_THR_PCT: breaker
+// rabbitmq-publish (resilience.config.ts:38-44, num(...) = Number(...)), qua
+// Joi.number().min(100).default(2000) và .min(1).max(100).default(30) của
+// env.validation.ts:84-85 — số lẻ được, ngoài khoảng hay không phải số thì
+// không boot; chuỗi rỗng là có mặt (Joi báo "must be a number").
+func TestLoad_ResilienceRabbitMQPublish(t *testing.T) {
+	cfg, err := loadFrom(envDayDu())
+	if err != nil {
+		t.Fatalf("không mong đợi lỗi: %v", err)
+	}
+	if cfg.ResilienceRabbitMQPublishTimeoutMS != 2000 || cfg.ResilienceRabbitMQPublishErrorThrPct != 30 {
+		t.Errorf("mặc định = %v / %v, muốn 2000 / 30", cfg.ResilienceRabbitMQPublishTimeoutMS, cfg.ResilienceRabbitMQPublishErrorThrPct)
+	}
+	const kTO, kPct = "RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS", "RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT"
+	for _, tc := range []struct {
+		key, v string
+		muon   float64
+		loi    string
+	}{
+		{kTO, "100", 100, ""},
+		{kTO, " 2500.5 ", 2500.5, ""},
+		{kTO, "1e4", 10000, ""},
+		{kTO, "99", 0, kTO + " (nhỏ hơn 100)"},
+		{kTO, "abc", 0, kTO + " (không phải số)"},
+		{kTO, "", 0, kTO + " (không phải số)"},
+		{kPct, "1", 1, ""},
+		{kPct, "100", 100, ""},
+		{kPct, "12.5", 12.5, ""},
+		{kPct, "0.5", 0, kPct + " (nhỏ hơn 1)"},
+		{kPct, "100.1", 0, kPct + " (lớn hơn 100)"},
+		{kPct, "ba mươi", 0, kPct + " (không phải số)"},
+	} {
+		env := envDayDu()
+		env[tc.key] = tc.v
+		cfg, err := loadFrom(env)
+		if tc.loi != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.loi) {
+				t.Errorf("%s=%q: lỗi = %v, muốn %q", tc.key, tc.v, err, tc.loi)
+			}
+			continue
+		}
+		got := cfg.ResilienceRabbitMQPublishTimeoutMS
+		if tc.key == kPct {
+			got = cfg.ResilienceRabbitMQPublishErrorThrPct
+		}
+		if err != nil || got != tc.muon {
+			t.Errorf("%s=%q: = %v (lỗi %v), muốn %v", tc.key, tc.v, got, err, tc.muon)
+		}
+	}
+}
+
 // RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS: timeout của breaker es-bulk-index
 // (resilience.config.ts: num('RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS', 3000)),
 // qua Joi.number().min(100).default(3000) của env.validation.ts:86 — số lẻ

@@ -169,11 +169,14 @@ func (b benWorkerDatLai) Xoa(ctx context.Context) error {
 
 // dungOutboxPublisher: MotNhip của outbox.Publisher publish vào GhiAMQP; mỗi
 // cặp một Publisher với breaker rabbitmq-publish mới (Nest: breakers.clear()
-// ở xoa()).
+// ở xoa()), cấu hình mặc định 2000 ms / 30 % như Nest khi không đặt
+// RESILIENCE_RABBITMQ_PUBLISH_*.
 func dungOutboxPublisher(m moiTruongWorker) replaydiff.BenWorker {
 	log := slog.New(slog.DiscardHandler)
 	var p *outbox.Publisher
-	moi := func() { p = outbox.NewPublisher(m.G.Pool, m.AMQP, breaker.New(outbox.CauHinhBreaker(), log, nil), log) }
+	moi := func() {
+		p = outbox.NewPublisher(m.G.Pool, m.AMQP, breaker.New(outbox.CauHinhBreaker(0, 0), log, nil), log)
+	}
 	moi()
 	g := &replaydiff.BenGoWorker{BenGo: m.G, AMQP: m.AMQP, Log: log, Job: map[string]func(context.Context) error{
 		worker.OutboxPublisher: func(ctx context.Context) error { _, _, err := p.MotNhip(ctx); return err },

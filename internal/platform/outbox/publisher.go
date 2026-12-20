@@ -81,17 +81,27 @@ const (
 // (service.ts:180), không theo NODE_ENV.
 var hanTx = pg.HanTx{Cho: 10 * time.Second, Tong: 30 * time.Second}
 
-// CauHinhBreaker là cfg.targets['rabbitmq-publish'] của resilience.config.ts
-// (baseDefaults rollingCountTimeout 10 s; timeout 2000, errorThresholdPercentage
-// 30, volumeThreshold 10, resetTimeout 15 000), cộng số bucket mặc định của
-// opossum (10). Hai biến RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS và
-// _ERROR_THR_PCT của Nest không được đặt ở môi trường nào nên Go dùng mặc
-// định.
-func CauHinhBreaker() breaker.Config {
+// CauHinhBreaker là cfg.targets['rabbitmq-publish'] của resilience.config.ts:38-44
+// (baseDefaults rollingCountTimeout 10 s; volumeThreshold 10, resetTimeout
+// 15 000), timeout = RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS
+// (config.ResilienceRabbitMQPublishTimeoutMS, mặc định 2000) và
+// errorThresholdPercentage = RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT
+// (config.ResilienceRabbitMQPublishErrorThrPct, mặc định 30), cộng số bucket
+// mặc định của opossum (10).
+//
+// Tham số ≤ 0 (chỉ gặp khi test dựng config.Config bằng literal hay truyền 0;
+// config.Load luôn cho timeout ≥ 100, ngưỡng 1..100) là mặc định 2000 / 30.
+func CauHinhBreaker(timeoutMS, nguongLoiPhanTram float64) breaker.Config {
+	if timeoutMS <= 0 {
+		timeoutMS = 2000
+	}
+	if nguongLoiPhanTram <= 0 {
+		nguongLoiPhanTram = 30
+	}
 	return breaker.Config{
 		Ten:               "rabbitmq-publish",
-		Timeout:           2 * time.Second,
-		NguongLoiPhanTram: 30,
+		Timeout:           time.Duration(timeoutMS * float64(time.Millisecond)),
+		NguongLoiPhanTram: nguongLoiPhanTram,
 		NguongLuot:        10,
 		CuaSo:             10 * time.Second,
 		SoBucket:          10,

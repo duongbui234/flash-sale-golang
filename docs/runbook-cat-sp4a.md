@@ -12,7 +12,7 @@ Cắt một worker nghĩa là chuyển việc chạy ngầm đó từ Nest sang 
 
 Đường dẫn khác thì sửa trong lệnh.
 
-> **Cảnh báo — không chạy bộ test RabbitMQ thật trên máy dev.** `test/integration/rabbitmq_sp4a_test.go` xoá **mọi** queue, exchange và connection của vhost `/` trước và sau mỗi test. Rào chắn của nó chỉ đòi `RABBITMQ_URL` và `RABBITMQ_MGMT_URL` trỏ loopback, mà broker dev lại nghe đúng `localhost:5672`/`:15672` của máy dev. Trên máy dev: không đặt `RABBITMQ_URL` khi chạy `make test-int` hay `go test ./test/integration/...`. Bộ test này chỉ chạy trên CI hoặc broker thử riêng.
+> **Cảnh báo — không chạy bộ test RabbitMQ thật trên máy dev.** `test/integration/rabbitmq_sp4a_test.go` (và `scripts/probe/p-chup-topology.sh`) xoá **mọi** queue, exchange và connection của vhost `/`. Chúng chỉ chạy khi có `RABBITMQ_TEST_XOA_SACH=1` (thiếu thì test Skip, script dừng) **và** `RABBITMQ_URL`/`RABBITMQ_MGMT_URL` trỏ loopback. Broker dev nghe đúng `localhost:5672`/`:15672`, nên rào loopback không cứu được: **không bao giờ đặt `RABBITMQ_TEST_XOA_SACH` trên máy dev.** Chỉ CI hoặc broker thử riêng.
 
 ## 1. Cổng đã đạt
 
@@ -113,7 +113,7 @@ grep -l NEST_WORKERS_OFF backend/dist/common/workers-off.js   # Nest chạy từ
 - RabbitMQ: Go api nối broker lúc boot (đã có từ SP0). Worker MQ đầu tiên khai topology (exchange, DLX, DLQ) một lần lúc khởi động; broker từ chối khai ⇒ Go không boot. Phiên bản broker: `mqget overview | python3 -c 'import json,sys; print(json.load(sys.stdin)["rabbitmq_version"])'` (CI thử 3.13.7, local 3.12.1). Không có alarm: `mqalarm` phải in `mem_alarm=False disk_free_alarm=False`.
 - TZ và `MINIO_*` của Go giống Nest: chạy lệnh P3 của `docs/runbook-cat-3c-3g.md` (in độ dài và `khop`/`LECH`, không in giá trị). Hai cron search dùng `Asia/Ho_Chi_Minh` nhúng trong binary nên không phụ thuộc TZ, nhưng `MINIO_*` phải `khop` trước khi cắt `file-gc` (thiếu `MINIO_ENDPOINT`/`MINIO_BUCKET` thì Go từ chối boot khi bật `file-gc`).
 - ES: `ELASTICSEARCH_NODE`, `ELASTICSEARCH_REQUEST_TIMEOUT_MS`, `ELASTICSEARCH_MAX_RETRIES`, `RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS` của Go giống Nest trước khi cắt `search-sync` và `search-category-moved` (cùng cách so `khop`/`LECH` như trên, thay danh sách biến).
-- Breaker `rabbitmq-publish`: Go không đọc `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`/`RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT` (ID-042), luôn dùng mặc định 2000 ms/30 %. Trước khi cắt `outbox-publisher`, hai biến phải vắng ở Nest: `envcua "$PN" RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS; envcua "$PN" RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT; grep -n '^RESILIENCE_RABBITMQ_PUBLISH' /home/ddevtk/code/flash-sale/backend/.env*` không in gì (trừ `.env.example` nếu có). Có giá trị thì DỪNG, báo chủ dự án.
+- Breaker `rabbitmq-publish`: Go đọc `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS` (≥ 100, mặc định 2000) và `RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT` (1..100, mặc định 30) như Nest; giá trị sai thì Go không boot, như Joi của Nest. Hai biến của Go giống Nest trước khi cắt `outbox-publisher` (cùng cách so `khop`/`LECH` như trên; cả hai bên đều vắng cũng là `khop`).
 - Postgres: Go đi qua PgBouncer `POOL_MODE: transaction` (`DATABASE_URL`). Khoá advisory của hai cron dọn là khoá **theo transaction** và DDL partition chạy trong một transaction, nên chế độ transaction dùng được. Đổi PgBouncer sang `statement` pooling là làm hỏng cả hai.
 
 **P5. Tắt máy Go phải được đủ thời gian.** Go tắt 3 pha: 2 s ngừng nhận việc, tối đa 20 s chờ việc đang chạy, 5 s đóng tài nguyên (tổng tối đa khoảng 27 s). Trong pha 2, một message của `search-sync`/`search-category-moved` đang gọi ES có thể kéo dài khoảng **6 s** (backoff khi ES từ chối kết nối: 1–2 s rồi 2–4 s, như transport 8.11.0 của Nest), cộng tới khoảng **0,9 s** ngủ của RetryService không huỷ được (như `setTimeout` của Nest). Trình quản lý tiến trình phải cho Go ít nhất **30 s** trước SIGKILL (`docker stop -t 30`, `TimeoutStopSec=30`; mặc định của `docker stop` chỉ 10 s). Bị giết sớm thì message chưa ack quay lại queue và lô outbox đang publish rollback rồi được phát lại; consumer khử trùng bằng `processed_events` nên an toàn, chỉ tốn xử lý lại.
@@ -273,7 +273,7 @@ Chu kỳ chỉ có khi có người move category (`PATCH /api/v1/categories/{id
 
 ### 5.9. `outbox-publisher` (nhịp mỗi giây)
 
-Chọn `PENDING` đến hạn `FOR UPDATE SKIP LOCKED LIMIT 100`, publish qua channel confirm với breaker `rabbitmq-publish` (timeout 2 s, 3 lần thử), đánh dấu `PUBLISHED` một câu cho cả lô; thất bại thì `retry_count + 1`, `next_retry_at = NOW() + n² giây`, tới `max_retries` thì `FAILED`.
+Chọn `PENDING` đến hạn `FOR UPDATE SKIP LOCKED LIMIT 100`, publish qua channel confirm với breaker `rabbitmq-publish` (timeout 2 s mặc định theo `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`, 3 lần thử), đánh dấu `PUBLISHED` một câu cho cả lô; thất bại thì `retry_count + 1`, `next_retry_at = NOW() + n² giây`, tới `max_retries` thì `FAILED`.
 
 **Việc theo sau phải xong trước khi cắt trên dev: NotifyBlocked fast-fail cho `mq.Publisher`.** Khi broker bật memory/disk alarm, nó chặn connection (`connection.blocked`): publish không trả lỗi ngay mà treo tới breaker timeout 2 s. Mỗi lần publish bị chặn như vậy để lại **2 goroutine và 1 channel id** cho tới khi bỏ alarm. Breaker không mở (5 lượt/10 s dưới ngưỡng volume 10). Channel id có trần `channel_max` 2047, nên alarm kéo dài khoảng **68 phút** thì hết channel id; connection đó dùng chung với consumer của Go, nên lúc ấy consumer cũng không mở lại được channel. Nest có hiện tượng tương tự (lời hứa treo), nên đây không phải sai khác hành vi, nhưng phải có cách bỏ nhanh trước khi Go một mình giữ publisher.
 
@@ -299,7 +299,7 @@ mqalarm
 
 Đạt: `PENDING` đến hạn cũ hơn 1 phút ở 0 (publisher theo kịp), `FAILED` không tăng so với mốc, consumer đầu kia vẫn nhận (queue của mục 5.5–5.8 không có `ready` dồn). Log Go có `Outbox tick: published=<n> failed=<m> duration=<ms>ms` khi có việc; sau khi tắt Nest, log Nest không còn dòng `Outbox tick` nào. Lỗi: `Outbox publish tick failed`, `AMQP publish failed for event …`, `retry_attempt` (tên `rabbitmq-publish`). Breaker này không phát metric `cb_*` (chỉ breaker `es-search` có).
 
-Cửa sổ phát lại giữ nguyên như Nest: tiến trình chết giữa publish và commit thì cả lô (tối đa 100 event) được phát lại ở nhịp sau; consumer khử trùng nên an toàn. Ghi đè breaker bằng `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`/`_ERROR_THR_PCT` chỉ có tác dụng bên Nest (ID-042, kiểm ở P4): không đặt hai biến này ở dev khi đã cắt.
+Cửa sổ phát lại giữ nguyên như Nest: tiến trình chết giữa publish và commit thì cả lô (tối đa 100 event) được phát lại ở nhịp sau; consumer khử trùng nên an toàn. Ghi đè breaker bằng `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`/`_ERROR_THR_PCT` có tác dụng ở bên nào đang giữ publisher: sau khi cắt, đổi chúng ở env của Go (giữ hai bên giống nhau để rollback không đổi hành vi, P4).
 
 ### 5.10. `file-gc` (cron phút 0 mỗi giờ) — GHI DEV — chỉ làm khi chủ dự án đồng ý
 

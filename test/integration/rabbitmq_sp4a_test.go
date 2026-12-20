@@ -7,14 +7,17 @@ package integration
 // đăng ký lại, cancel, drain khi tắt máy) và của outbox publisher (broker đứt,
 // treo, chặn connection; thuộc tính message).
 //
-// Skip khi -short hay khi RABBITMQ_URL chưa set (job integration của CI đặt
-// nó; local: RABBITMQ_URL=amqp://guest:guest@127.0.0.1:5672/). Management API
-// ở RABBITMQ_MGMT_URL, mặc định http://<host của RABBITMQ_URL>:15672. Broker
-// phải là broker THỬ ở loopback: mỗi test xoá mọi queue, exchange không mặc
-// định và connection của vhost / trước và sau khi chạy (so topology cần broker
-// trắng, và nhờ vậy chạy lại bao nhiêu lần cũng như nhau). Cả RABBITMQ_URL lẫn
-// RABBITMQ_MGMT_URL phải trỏ localhost / 127.0.0.0/8 / ::1, không thì Fatal
-// (hostLoopback).
+// Skip khi -short, khi RABBITMQ_URL chưa set, hay khi RABBITMQ_TEST_XOA_SACH
+// khác "1" (job integration của CI đặt cả hai; local:
+// RABBITMQ_URL=amqp://guest:guest@127.0.0.1:5672/ RABBITMQ_TEST_XOA_SACH=1).
+// Management API ở RABBITMQ_MGMT_URL, mặc định http://<host của
+// RABBITMQ_URL>:15672. Broker phải là broker THỬ ở loopback: mỗi test xoá mọi
+// queue, exchange không mặc định và connection của vhost / trước và sau khi
+// chạy (so topology cần broker trắng, và nhờ vậy chạy lại bao nhiêu lần cũng
+// như nhau). Hai lớp rào (moBroker): RABBITMQ_TEST_XOA_SACH=1 là lời đồng ý
+// rõ ràng cho việc xoá sạch — broker dev cũng nghe ở localhost:5672 trên máy
+// dev, nên loopback thôi không đủ; và cả RABBITMQ_URL lẫn RABBITMQ_MGMT_URL
+// phải trỏ localhost / 127.0.0.0/8 / ::1, không thì Fatal (hostLoopback).
 //
 // "Broker tắt" mô phỏng bằng proxy TCP trong test (proxyTCP) đứng giữa
 // mq.Conn và broker: cắt (đóng mọi socket, từ chối nối mới) hay treo (ngừng
@@ -101,6 +104,9 @@ func moBroker(t *testing.T) *brokerThu {
 	if raw == "" {
 		t.Skip("RABBITMQ_URL chưa set — bộ test RabbitMQ thật chỉ chạy khi có broker thử (CI có)")
 	}
+	if lyDo := lyDoKhongXoaSach(os.Getenv(bienXoaSach)); lyDo != "" {
+		t.Skip(lyDo)
+	}
 	host, err := hostLoopback("RABBITMQ_URL", raw)
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +140,22 @@ func moBroker(t *testing.T) *brokerThu {
 	b.xoaSach(t)
 	t.Cleanup(func() { b.xoaSach(t) }) // đăng ký ĐẦU ⇒ chạy CUỐI, sau khi connection của test đã đóng
 	return b
+}
+
+// bienXoaSach: biến môi trường bật bộ test. Chỉ giá trị đúng "1" mới bật —
+// "true", "yes", "0"... đều coi là chưa đồng ý, để không ai bật nhầm.
+const bienXoaSach = "RABBITMQ_TEST_XOA_SACH"
+
+// lyDoKhongXoaSach trả "" khi giá trị gt của RABBITMQ_TEST_XOA_SACH cho phép
+// xoá sạch broker, khác đi trả lý do Skip. Rào thứ nhất của moBroker: broker
+// dev cũng nghe ở localhost:5672/15672 trên máy dev, nên rào loopback không
+// phân biệt được broker thử với broker dev — phải có lời đồng ý rõ ràng.
+func lyDoKhongXoaSach(gt string) string {
+	if gt == "1" {
+		return ""
+	}
+	return bienXoaSach + "=1 chưa set — bộ test RabbitMQ thật XOÁ mọi queue/exchange/connection của vhost /; " +
+		"chỉ đặt biến này khi RABBITMQ_URL trỏ broker THỬ dùng riêng cho test (CI có), không bao giờ broker dev"
 }
 
 // hostLoopback trả host của URL raw (đọc từ biến môi trường ten) khi host đó
@@ -184,6 +206,19 @@ func TestHostLoopback(t *testing.T) {
 	for _, raw := range cam {
 		if host, err := hostLoopback("X", raw); err == nil {
 			t.Errorf("hostLoopback(%q) = %q, nil; muốn lỗi", raw, host)
+		}
+	}
+}
+
+// TestLyDoKhongXoaSach: rào đồng ý của moBroker (unit, chạy cả khi -short).
+func TestLyDoKhongXoaSach(t *testing.T) {
+	if lyDo := lyDoKhongXoaSach("1"); lyDo != "" {
+		t.Errorf(`lyDoKhongXoaSach("1") = %q, muốn ""`, lyDo)
+	}
+	for _, gt := range []string{"", "0", "true", "yes", " 1", "1 ", "01", "TRUE"} {
+		lyDo := lyDoKhongXoaSach(gt)
+		if lyDo == "" || !strings.Contains(lyDo, bienXoaSach+"=1") {
+			t.Errorf("lyDoKhongXoaSach(%q) = %q, muốn lý do Skip nêu %s=1", gt, lyDo, bienXoaSach)
 		}
 	}
 }
@@ -1393,12 +1428,12 @@ func phatHetSauKhiPhucHoi(t *testing.T, p *outbox.Publisher, pool *pgxpool.Pool,
 }
 
 func publisherThat(pool *pgxpool.Pool, c *mq.Conn) *outbox.Publisher {
-	return outbox.NewPublisher(pool, c.NewPublisher(), breaker.New(outbox.CauHinhBreaker(), logImMQ(), nil), logImMQ())
+	return outbox.NewPublisher(pool, c.NewPublisher(), breaker.New(outbox.CauHinhBreaker(0, 0), logImMQ(), nil), logImMQ())
 }
 
 // hanNhip: nhịp có event gặp broker đứt/treo phải xong trước breaker timeout
 // + 1 s (spec §6.3 ý 5, plan Task 13).
-var hanNhip = outbox.CauHinhBreaker().Timeout + time.Second
+var hanNhip = outbox.CauHinhBreaker(0, 0).Timeout + time.Second
 
 // demGoroutine đọc runtime.NumGoroutine sau khi các goroutine ngắn ngủi lắng
 // xuống (GC, timer của pgx...): lấy min trong 300 ms.

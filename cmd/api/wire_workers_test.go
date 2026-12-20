@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
@@ -171,6 +172,17 @@ func TestBangWorker_FileGC(t *testing.T) {
 	w, err := dong.Tao(d)
 	if err != nil || w.Ten != worker.FileGC || w.Chay == nil || w.Dung == nil || w.Cho == nil {
 		t.Fatalf("Tao file-gc = (%+v, %v)", w, err)
+	}
+}
+
+// Breaker rabbitmq-publish của outbox-publisher lấy timeout và ngưỡng lỗi từ
+// RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS / _ERROR_THR_PCT đã nạp vào Cfg.
+func TestCauHinhBreakerPublish_TheoCfg(t *testing.T) {
+	d := testDeps()
+	d.Cfg.ResilienceRabbitMQPublishTimeoutMS, d.Cfg.ResilienceRabbitMQPublishErrorThrPct = 750, 45
+	c := cauHinhBreakerPublish(d)
+	if c.Ten != "rabbitmq-publish" || c.Timeout != 750*time.Millisecond || c.NguongLoiPhanTram != 45 {
+		t.Errorf("cauHinhBreakerPublish = %+v, muốn timeout 750ms, ngưỡng 45", c)
 	}
 }
 

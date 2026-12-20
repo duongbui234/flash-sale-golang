@@ -75,7 +75,7 @@ import (
 type Config struct {
 	Ten               string        // name
 	Timeout           time.Duration // timeout
-	NguongLoiPhanTram int           // errorThresholdPercentage, so nghiêm >
+	NguongLoiPhanTram float64       // errorThresholdPercentage, so nghiêm >; số lẻ được như opossum
 	NguongLuot        int           // volumeThreshold
 	CuaSo             time.Duration // rollingCountTimeout
 	SoBucket          int           // rollingCountBuckets
@@ -302,7 +302,7 @@ func (b *Breaker) xetMo() (chuyen, bool) {
 		return chuyen{}, false
 	}
 	// Cùng phép tính số thực như JS: failures / fires * 100 > errorThresholdPercentage.
-	if float64(t.failures)/float64(t.fires)*100 > float64(b.cfg.NguongLoiPhanTram) {
+	if float64(t.failures)/float64(t.fires)*100 > b.cfg.NguongLoiPhanTram {
 		return b.moRa()
 	}
 	return chuyen{}, false

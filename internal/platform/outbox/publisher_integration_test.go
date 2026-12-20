@@ -137,7 +137,7 @@ func (n *noiGhi) lay() []mq.TinNhan {
 }
 
 func moiPublisher(pool *pgxpool.Pool, n NoiPhat) *Publisher {
-	return NewPublisher(pool, n, breaker.New(CauHinhBreaker(), logIm(), nil), logIm())
+	return NewPublisher(pool, n, breaker.New(CauHinhBreaker(0, 0), logIm(), nil), logIm())
 }
 
 func exec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
@@ -276,7 +276,7 @@ func TestMotNhip_NoiPhatTreo_HetGioBreaker(t *testing.T) {
 	themSuKien(t, pool, 1, "Order", `{}`)
 	n := &noiGhi{treo: make(chan struct{})}
 	defer close(n.treo)
-	cfg := CauHinhBreaker()
+	cfg := CauHinhBreaker(0, 0)
 	cfg.Timeout = 200 * time.Millisecond
 	p := NewPublisher(pool, n, breaker.New(cfg, logIm(), nil), logIm())
 

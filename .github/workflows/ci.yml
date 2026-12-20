@@ -166,10 +166,13 @@ jobs:
           RABBITMQ_HOST: localhost
           RABBITMQ_USER: ci
           RABBITMQ_PASS: ci
-          # Bật bộ test RabbitMQ thật (thiếu ⇒ Skip). Test xoá mọi queue/exchange
-          # của vhost / nên chỉ chạy trên broker thử ở loopback như service trên.
+          # Bật bộ test RabbitMQ thật (thiếu một trong hai ⇒ Skip). Test xoá mọi
+          # queue/exchange/connection của vhost / nên chỉ chạy trên broker thử ở
+          # loopback như service trên; RABBITMQ_TEST_XOA_SACH=1 là lời đồng ý xoá
+          # sạch (service này là broker thử riêng của job, không ai khác dùng).
           RABBITMQ_URL: amqp://ci:ci@localhost:5672/
           RABBITMQ_MGMT_URL: http://localhost:15672
+          RABBITMQ_TEST_XOA_SACH: '1'
           # Cổng CHẾT cố định (spec SP1 §13.2, QĐ2): CI không có ES, và mọi
           # nhánh "ES sập" phải tất định, không phụ thuộc thứ gì đang nghe ở
           # :9200 của runner. Golden search replay bằng ES giả (VCR) hay cùng

@@ -62,12 +62,18 @@ var bangWorker = map[string]dongBangWorker{
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
 // confirm riêng của worker (kênh mở lười) và breaker rabbitmq-publish của
-// process. Breaker không phát metric cb_*: bộ metric cb_* đã đăng ký một lần
+// process, timeout và ngưỡng lỗi theo RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS /
+// _ERROR_THR_PCT. Breaker không phát metric cb_*: bộ metric cb_* đã đăng ký một lần
 // cho breaker es-search (search.New) và đăng ký lại sẽ panic.
 func taoOutboxPublisher(d routerDeps) (worker.Worker, error) {
-	br := breaker.New(outbox.CauHinhBreaker(), d.Logger, nil)
+	br := breaker.New(cauHinhBreakerPublish(d), d.Logger, nil)
 	p := outbox.NewPublisher(d.Pool, d.MQ.NewPublisher(), br, d.Logger)
 	return cron.NewWorker(p.Job(), d.Drain, d.Logger), nil
+}
+
+// cauHinhBreakerPublish: cấu hình breaker rabbitmq-publish từ env đã nạp.
+func cauHinhBreakerPublish(d routerDeps) breaker.Config {
+	return outbox.CauHinhBreaker(d.Cfg.ResilienceRabbitMQPublishTimeoutMS, d.Cfg.ResilienceRabbitMQPublishErrorThrPct)
 }
 
 // taoOutboxCleanup: cron mỗi giờ xoá outbox PUBLISHED quá 7 ngày dưới khoá

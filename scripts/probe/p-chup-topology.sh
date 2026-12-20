@@ -22,6 +22,7 @@
 # broker trắng lại (đầu script đã đòi broker trắng, nên không xoá nhầm gì).
 #
 # Dùng (chỉ chạy tay ở local, CI không chạy):
+#   RABBITMQ_TEST_XOA_SACH=1 \   # đồng ý xoá sạch vhost / của broker THỬ
 #   NEST_BACKEND=/đường/dẫn/flash-sale/backend \   # checkout 475ac71, đã build dist
 #   NEST_DB_URL=postgresql://root@127.0.0.1:5432/topo_probe \   # database NHÁP đã nạp db/schema.sql
 #   scripts/probe/p-chup-topology.sh > test/golden/rabbitmq-topology-475ac71.json
@@ -46,8 +47,14 @@ CONG_NEST=${CONG_NEST:-18765}
 log() { echo "p-chup-topology: $*" >&2; }
 
 # 0. Rào chắn TRƯỚC mọi thứ khác: script xoá mọi queue/exchange của vhost /
-# (bước dọn), nên cả URL AMQP lẫn management phải ở loopback (localhost,
-# 127.0.0.0/8, ::1) — cùng luật hostLoopback của rabbitmq_sp4a_test.go.
+# (bước dọn). Hai lớp, cùng luật moBroker của rabbitmq_sp4a_test.go:
+# RABBITMQ_TEST_XOA_SACH phải đúng "1" (broker dev cũng nghe ở
+# localhost:5672/15672 trên máy dev, loopback thôi không phân biệt được), và cả
+# URL AMQP lẫn management phải ở loopback (localhost, 127.0.0.0/8, ::1).
+if [ "${RABBITMQ_TEST_XOA_SACH:-}" != "1" ]; then
+  log "RABBITMQ_TEST_XOA_SACH=1 chưa set — script XOÁ mọi queue/exchange của vhost /; chỉ đặt biến này khi broker là broker THỬ dùng riêng, không bao giờ broker dev"
+  exit 1
+fi
 for bien in "RABBITMQ_URI=$AMQP_URI" "RABBITMQ_MGMT_URL=$MGMT"; do
   python3 -c 'import ipaddress, sys, urllib.parse
 ten, _, raw = sys.argv[1].partition("=")

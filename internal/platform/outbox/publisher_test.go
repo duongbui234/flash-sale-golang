@@ -37,12 +37,21 @@ func TestExchangeCua(t *testing.T) {
 
 // TestCauHinhBreaker: cfg.targets['rabbitmq-publish'] của resilience.config.ts
 // (baseDefaults + timeout 2000, ngưỡng lỗi 30, volume 10, resetTimeout 15000)
-// cộng số bucket mặc định của opossum.
+// cộng số bucket mặc định của opossum; timeout và ngưỡng lỗi lấy từ env
+// RESILIENCE_RABBITMQ_PUBLISH_* (số lẻ được), ≤ 0 là mặc định.
 func TestCauHinhBreaker(t *testing.T) {
 	muon := breaker.Config{Ten: "rabbitmq-publish", Timeout: 2 * time.Second, NguongLoiPhanTram: 30, NguongLuot: 10,
 		CuaSo: 10 * time.Second, SoBucket: 10, ThoiGianMo: 15 * time.Second}
-	if got := CauHinhBreaker(); got != muon {
-		t.Fatalf("CauHinhBreaker = %+v, muốn %+v", got, muon)
+	if got := CauHinhBreaker(0, 0); got != muon {
+		t.Fatalf("CauHinhBreaker(0, 0) = %+v, muốn %+v", got, muon)
+	}
+	if got := CauHinhBreaker(2000, 30); got != muon {
+		t.Fatalf("CauHinhBreaker(2000, 30) = %+v, muốn %+v", got, muon)
+	}
+	ghiDe := muon
+	ghiDe.Timeout, ghiDe.NguongLoiPhanTram = 2500500*time.Microsecond, 12.5
+	if got := CauHinhBreaker(2500.5, 12.5); got != ghiDe {
+		t.Fatalf("CauHinhBreaker(2500.5, 12.5) = %+v, muốn %+v", got, ghiDe)
 	}
 }
 
