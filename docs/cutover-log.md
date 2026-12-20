@@ -942,3 +942,10 @@ Probe và test luôn dùng database `schema_selftest_<12 hex>`, Redis DB15 và k
 Smoke route ghi trước/sau HUP: không token ⇒ 401; USER thiếu CSRF ⇒ 403 CSRF; USER có CSRF ⇒ 403 Permission. Smoke GET admin: không token ⇒ 401, USER ⇒ 403. Không gửi request ADMIN lên dev. Bootstrap smoke ẩn danh qua proxy :8000, so flags với Nest :8100 trước HUP. Sau mỗi HUP kiểm proxy đã nạp route và request đến Go; rollback bằng một PR đổi route về Nest.
 
 Nguy cơ #5: từ lúc cắt POST feature flags, **Go là người publish** invalidate cho mọi lần Go ghi (`HDEL` rồi `PUBLISH` đúng byte); Nest tiếp tục subscribe để xoá L1. Hai backend phải cùng `FEATURE_FLAGS_PUBSUB_CHANNEL` ở môi trường triển khai. PUBLISH lỗi ⇒ 500 dù DB và audit đã ghi, HDEL lỗi chỉ warn (NB-075 và spec §9.4); kiểm tra trạng thái trước khi thử lại mutation.
+
+## Worker SP4a
+
+Cắt worker chạy ngầm (bật `GO_WORKERS_ON` bên Go trước, rồi `NEST_WORKERS_OFF` bên Nest) theo `docs/runbook-cat-sp4a.md`, mỗi worker một dòng, rollback cũng một dòng (runbook mục 4).
+
+| Ngày | Worker | Commit Go | Chiều | Quan sát |
+|---|---|---|---|---|

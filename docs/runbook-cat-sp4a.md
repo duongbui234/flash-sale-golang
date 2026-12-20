@@ -1,0 +1,328 @@
+# Runbook cắt worker SP4a trên dev
+
+Dành cho người vận hành dev (chủ dự án). Claude không đụng dev: mọi bước dưới đây do người có quyền trên dev làm (spec SP4 §7.3). Mỗi bước có lệnh chạy được; lệnh chỉ đọc trừ chỗ đánh dấu **GHI DEV — chỉ làm khi chủ dự án đồng ý**.
+
+Cắt một worker nghĩa là chuyển việc chạy ngầm đó từ Nest sang Go: bật tên worker trong `GO_WORKERS_ON` của Go, rồi tắt nó bên Nest bằng `NEST_WORKERS_OFF`. Không đổi `routes.yaml`, không HUP proxy. Spec: [`docs/superpowers/specs/2026-12-20-sp4-trading-design.md`](superpowers/specs/2026-12-20-sp4-trading-design.md) §7, §8 và mục 12 "Ghi chú sau plan".
+
+Đường dẫn trên dev (như runbook 3c–3g):
+
+- Go: `/home/ddevtk/code/flash-sale-golang`. Go api nghe `:8180`.
+- Nest: `/home/ddevtk/code/flash-sale`. Nest nghe `:8100`.
+- Container: `flashsale_postgres`, `flashsale_redis`, `flashsale_rabbitmq` (management `:15672`), `flashsale_minio`.
+
+Đường dẫn khác thì sửa trong lệnh.
+
+> **Cảnh báo — không chạy bộ test RabbitMQ thật trên máy dev.** `test/integration/rabbitmq_sp4a_test.go` xoá **mọi** queue, exchange và connection của vhost `/` trước và sau mỗi test. Rào chắn của nó chỉ đòi `RABBITMQ_URL` và `RABBITMQ_MGMT_URL` trỏ loopback, mà broker dev lại nghe đúng `localhost:5672`/`:15672` của máy dev. Trên máy dev: không đặt `RABBITMQ_URL` khi chạy `make test-int` hay `go test ./test/integration/...`. Bộ test này chỉ chạy trên CI hoặc broker thử riêng.
+
+## 1. Cổng đã đạt
+
+Mỗi worker qua cổng replay mức handler (Nest `475ac71` thật so với Go, spec §6.4) và bộ test RabbitMQ thật (spec §6.3). Thứ tự bảng là thứ tự cắt (§3).
+
+| # | Worker | Loại | Commit Go | Cặp replay | Biến thể | Diff |
+|---|---|---|---|---:|---:|---:|
+| 1 | `search-popular` | cron `0 2 * * *` giờ VN | `d2bf254` | 45 | 9 | 0 |
+| 2 | `idempotency-cleanup` | cron mỗi giờ, khoá advisory | `32b7bef`, `129cb1b` | 30 | 6 | 0 |
+| 3 | `outbox-cleanup` | cron mỗi giờ, khoá advisory | `eb03875`, `2b01eb0` | 30 | 6 | 0 |
+| 4 | `search-log-partition` | cron `0 1 1 * *` giờ VN | `d2bf254` | 80 | 16 | 0 |
+| 5 | `review-aggregation` | 4 consumer | `da7c68f` | 355 | 71 | 0 |
+| 6 | `product-view` | 9 consumer | `066f98a` | 545 | 109 | 0 |
+| 7 | `search-sync` | 1 consumer | `3cddf7d`, `143443c` | 160 + 30 (hạn ES) | 32 + 6 | 0 |
+| 8 | `search-category-moved` | 1 consumer | `3cddf7d`, `143443c` | 155 | 31 | 0 |
+| 9 | `outbox-publisher` | nhịp mỗi giây | `eb03875`, `2b01eb0` | 104 | 13 | 0 |
+| 10 | `file-gc` | cron mỗi giờ, khoá Redis | `d2bf254` | 60 | 12 | 0 |
+
+- Bộ test RabbitMQ thật (`e3da3e5`, sửa `d2b4d16`): topology Go khớp fixture chụp từ Nest `475ac71`, khai lại theo tham số Nest không `PRECONDITION_FAILED`, lỗi vào DLQ, gửi lại bị `processed_events` chặn, prefetch 10, đăng ký lại, broker cắt/treo/chặn giữa nhịp publisher, tắt máy chờ message đang xử lý. Xanh 3 lần liên tiếp ở local (RabbitMQ 3.12.1, 18 PASS mỗi lần) và trên CI master `d2b4d16` (image ghim `rabbitmq:3.13.7-management-alpine`).
+- Hồi quy cờ Nest: `TestReplayWorker` chạy với dist build từ code của commit cờ (`b6ed003`; lần amend cuối chỉ đổi `backend/.env.example`), cờ `NEST_WORKERS_OFF` rỗng: 11/11 dòng 0 diff. Với danh sách rỗng, commit cờ không đổi hành vi.
+- Chạy lại cổng replay ở máy làm việc (không phải máy dev): `NEST_BACKEND=<backend Nest đã build> RUN_REPLAYDIFF=1 go test ./cmd/api/ -run TestReplayWorker -count=1 -timeout 50m -v`.
+
+## 2. Chuẩn bị một lần trên dev
+
+**P0. Hàm tiện dùng.** Mọi lệnh ở các mục sau giả định đã chạy khối này trong cùng shell. `q` mở giao dịch chỉ đọc như runbook 3c–3g. `mqq` in số message và consumer của từng queue; consumer của Go có tag `go-<worker>-<queue>`, consumer không có tiền tố đó là của Nest.
+
+```bash
+cd /home/ddevtk/code/flash-sale-golang && set -a; . ./.env; set +a
+q()  { docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5s' flashsale_postgres psql -X -q -At -U root -d flashsale -c "$1"; }
+r()  { docker exec flashsale_redis redis-cli -n "${REDIS_DB:-0}" "$@"; }
+mqget() { curl -s -u "$RABBITMQ_USER:$RABBITMQ_PASS" "http://localhost:15672/api/$1"; }
+mqq() {
+  for x in "$@"; do
+    mqget "queues/%2F/$x" | python3 -c '
+import json, sys
+q = sys.argv[1]
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    print(q, "LOI: management API khong tra JSON"); sys.exit()
+if "name" not in d:
+    print(q, "KHONG CO QUEUE:", d.get("reason", d)); sys.exit()
+tags = [c.get("consumer_tag", "") for c in d.get("consumer_details", [])]
+go = sum(1 for t in tags if t.startswith("go-"))
+rd = d.get("message_stats", {}).get("redeliver_details", {}).get("rate", 0)
+print("%s messages=%s ready=%s unacked=%s consumers=%s go=%d nest=%d redeliver/s=%s" % (
+    q, d.get("messages"), d.get("messages_ready"), d.get("messages_unacknowledged"),
+    d.get("consumers"), go, len(tags) - go, rd))' "$x"
+  done
+}
+mqalarm() { mqget nodes | python3 -c 'import json, sys
+for n in json.load(sys.stdin): print(n["name"], "mem_alarm=%s disk_free_alarm=%s" % (n.get("mem_alarm"), n.get("disk_free_alarm")))'; }
+PG=$(ss -ltnpH 'sport = :8180' | grep -oP 'pid=\K[0-9]+' | head -1)   # Go api
+PN=$(ss -ltnpH 'sport = :8100' | grep -oP 'pid=\K[0-9]+' | head -1)   # Nest
+envcua() { tr '\0' '\n' < "/proc/$1/environ" | sed -n "s/^$2=//p" | tail -1; }
+
+# Queue của từng worker (tên lấy từ code Go, trùng Nest 475ac71)
+Q_REVIEW="review.aggregation.created.q review.aggregation.edited.q review.aggregation.removed.q review.aggregation.status.q"
+Q_PV="product-view.product-created.q product-view.product-updated.q product-view.product-deleted.q product-view.inventory-changed.q product-view.rating-aggregated.q product-view.flash-item-added.q product-view.flash-item-removed.q product-view.flash-campaign-activated.q product-view.flash-campaign-ended.q"
+DLQ_ALL="review.events.dlq product.events.dlq inventory.events.dlq flash_sale.events.dlq search.sync.product.dlq product-view.events.dlq"
+TEN_HOP="outbox-publisher outbox-cleanup idempotency-cleanup review-aggregation product-view search-sync search-category-moved search-log-partition search-popular file-gc"
+kiemten() { for t in $(echo "$1" | tr ',' ' '); do case " $TEN_HOP " in *" $t "*) ;; *) echo "TEN LA: $t";; esac; done; }
+```
+
+Nest và Go chạy trong container thì đọc env bằng `docker exec <container> env` thay cho `envcua`.
+
+**P1. Binary Go api phải từ master `d2b4d16` trở về sau** (commit code cuối của SP4a; có mọi worker và R1). Xem binary đang chạy, build lại nếu cũ, theo P1 của `docs/runbook-cat-3c-3g.md`:
+
+```bash
+go version -m "$(readlink -f /proc/$PG/exe)" | grep -E 'vcs.revision|vcs.modified'
+git -C /home/ddevtk/code/flash-sale-golang merge-base --is-ancestor d2b4d16 <revision ở trên> && echo "đủ mới"
+```
+
+**P2. Nest trên dev phải có commit cờ `b6ed003`** (repo `duongbui234/flash-sale`, master; cha trực tiếp là oracle `475ac71`). Không có commit này thì Nest không hiểu `NEST_WORKERS_OFF` và **không tắt được worker nào**: cắt bên Go lúc đó là hai backend cùng chạy mãi.
+
+```bash
+cd /home/ddevtk/code/flash-sale && git merge-base --is-ancestor b6ed003 HEAD && echo "có b6ed003"
+git diff --stat b6ed003 -- backend/src/modules/{outbox,idempotency,review,product-view,search,messaging} backend/src/core/storage backend/src/common backend/src/config backend/src/resilience backend/package.json backend/pnpm-lock.yaml
+grep -l NEST_WORKERS_OFF backend/dist/common/workers-off.js   # Nest chạy từ dist: dist phải build sau khi pull
+```
+
+Đạt khi có dòng `có b6ed003`, `diff --stat` rỗng và `grep` in tên file. Thiếu thì pull, build lại Nest, khởi động lại **lúc dev rảnh** (route còn ở mode `nest` gián đoạn một nhịp khởi động), rồi kiểm lại. `diff --stat` khác rỗng thì DỪNG: chạy lại cổng replay với dist Nest của dev trước khi cắt.
+
+**P3. Chỗ đặt hai cờ.**
+
+- Go đọc env của tiến trình (không tự đọc file `.env`): sửa `GO_WORKERS_ON` trong `.env` của checkout Go rồi chạy lại Go api theo đúng cách vẫn chạy (`set -a; . ./.env; set +a`). Đổi cờ phải khởi động lại Go api.
+- Nest đọc `NEST_WORKERS_OFF` **lúc import module** (trước ConfigModule): chỉ đặt trong env của tiến trình (compose/k8s/systemd) hoặc trong `backend/.env`, **không bao giờ** trong `backend/.env.<NODE_ENV>`. Đặt ở `.env.<NODE_ENV>` thì Joi vẫn kiểm (thấy cấu hình đã gộp) nhưng cờ không có tác dụng: Nest vẫn chạy worker trong khi tưởng đã tắt. Kiểm:
+
+  ```bash
+  grep -n '^NEST_WORKERS_OFF=' /home/ddevtk/code/flash-sale/backend/.env.* 2>/dev/null | grep -v '\.env\.example'   # phải rỗng
+  ```
+
+- Tên lạ ở bất kỳ bên nào ⇒ bên đó **không khởi động**, kéo theo mọi route của nó. Luôn chạy `kiemten "<giá trị mới>"` trước khi khởi động lại; không in gì mới được restart.
+- Hai tên biến khác nhau nên dùng chung một file `.env` không giẫm nhau.
+
+**P4. Hạ tầng Go đủ cho worker.**
+
+- RabbitMQ: Go api nối broker lúc boot (đã có từ SP0). Worker MQ đầu tiên khai topology (exchange, DLX, DLQ) một lần lúc khởi động; broker từ chối khai ⇒ Go không boot. Phiên bản broker: `mqget overview | python3 -c 'import json,sys; print(json.load(sys.stdin)["rabbitmq_version"])'` (CI thử 3.13.7, local 3.12.1). Không có alarm: `mqalarm` phải in `mem_alarm=False disk_free_alarm=False`.
+- TZ và `MINIO_*` của Go giống Nest: chạy lệnh P3 của `docs/runbook-cat-3c-3g.md` (in độ dài và `khop`/`LECH`, không in giá trị). Hai cron search dùng `Asia/Ho_Chi_Minh` nhúng trong binary nên không phụ thuộc TZ, nhưng `MINIO_*` phải `khop` trước khi cắt `file-gc` (thiếu `MINIO_ENDPOINT`/`MINIO_BUCKET` thì Go từ chối boot khi bật `file-gc`).
+- ES: `ELASTICSEARCH_NODE`, `ELASTICSEARCH_REQUEST_TIMEOUT_MS`, `ELASTICSEARCH_MAX_RETRIES`, `RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS` của Go giống Nest trước khi cắt `search-sync` và `search-category-moved` (cùng cách so `khop`/`LECH` như trên, thay danh sách biến).
+- Breaker `rabbitmq-publish`: Go không đọc `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`/`RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT` (ID-042), luôn dùng mặc định 2000 ms/30 %. Trước khi cắt `outbox-publisher`, hai biến phải vắng ở Nest: `envcua "$PN" RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS; envcua "$PN" RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT; grep -n '^RESILIENCE_RABBITMQ_PUBLISH' /home/ddevtk/code/flash-sale/backend/.env*` không in gì (trừ `.env.example` nếu có). Có giá trị thì DỪNG, báo chủ dự án.
+- Postgres: Go đi qua PgBouncer `POOL_MODE: transaction` (`DATABASE_URL`). Khoá advisory của hai cron dọn là khoá **theo transaction** và DDL partition chạy trong một transaction, nên chế độ transaction dùng được. Đổi PgBouncer sang `statement` pooling là làm hỏng cả hai.
+
+**P5. Tắt máy Go phải được đủ thời gian.** Go tắt 3 pha: 2 s ngừng nhận việc, tối đa 20 s chờ việc đang chạy, 5 s đóng tài nguyên (tổng tối đa khoảng 27 s). Trong pha 2, một message của `search-sync`/`search-category-moved` đang gọi ES có thể kéo dài khoảng **6 s** (backoff khi ES từ chối kết nối: 1–2 s rồi 2–4 s, như transport 8.11.0 của Nest), cộng tới khoảng **0,9 s** ngủ của RetryService không huỷ được (như `setTimeout` của Nest). Trình quản lý tiến trình phải cho Go ít nhất **30 s** trước SIGKILL (`docker stop -t 30`, `TimeoutStopSec=30`; mặc định của `docker stop` chỉ 10 s). Bị giết sớm thì message chưa ack quay lại queue và lô outbox đang publish rollback rồi được phát lại; consumer khử trùng bằng `processed_events` nên an toàn, chỉ tốn xử lý lại.
+
+**P6. Ghi mốc ban đầu** trước lần cắt đầu tiên, để so về sau:
+
+```bash
+date -u +%FT%TZ
+mqq $DLQ_ALL
+q "SELECT status, count(*) FROM platform.outbox_events GROUP BY status ORDER BY 1"
+q "SELECT consumer, count(*), max(processed_at) FROM platform.processed_events WHERE processed_at > NOW() - interval '1 day' GROUP BY consumer ORDER BY 1"
+```
+
+DLQ dùng chung với consumer Nest chưa port (cùng DLX), nên theo dõi **độ tăng** so với mốc, không đòi bằng 0.
+
+## 3. Thứ tự cắt và ràng buộc
+
+Thứ tự (spec §7.2, ít rủi ro trước): `search-popular` → `idempotency-cleanup` → `outbox-cleanup` → `search-log-partition` → `review-aggregation` → `product-view` → `search-sync` → `search-category-moved` → `outbox-publisher` → `file-gc`.
+
+- Mỗi lần cắt **một** worker, quan sát đủ một chu kỳ (mục 4 bước 4) rồi mới sang worker kế.
+- `search-category-moved` chỉ cắt sau R1 (Go phát `category.moved` khi move category): **đã xong** ở master `058b0dd`, `8950fdd`, có trong binary ≥ `d2b4d16` (P1).
+- `outbox-publisher`: làm xong việc theo sau "NotifyBlocked" (mục 5.9) trước khi cắt; chưa xong thì chỉ cắt khi chủ dự án chấp nhận theo dõi alarm như mục 5.9.
+- `file-gc` cắt cuối, chỉ khi chủ dự án cho Go **xoá thật** trên MinIO dev (luật dừng 7). Không chặn SP4b.
+- QĐ4-9: chín worker còn lại (mọi worker trừ `file-gc`) phải chạy bằng Go **trước** route tiền đầu tiên của SP4b.
+
+## 4. Quy trình mỗi lần cắt
+
+Thay `<w>` bằng tên worker. Giá trị cờ là danh sách tích luỹ: lần cắt thứ n có n tên.
+
+1. **Kiểm trước.** P1–P5 đạt. Mục của worker ở mục 5 có bước "kiểm trước" riêng thì làm. Ghi mốc của worker (lệnh "quan sát" ở mục 5) kèm `date -u`.
+
+2. **Bật Go trước.** Thêm `<w>` vào `GO_WORKERS_ON` trong `.env` của Go, `kiemten`, khởi động lại Go api (P1 của runbook 3c–3g; route ở mode `go` gián đoạn vài giây). Log Go phải có `worker chạy ngầm đã bật` với `"worker":"<w>"`, và không có lỗi boot `worker chưa được port sang Go`, `khai topology rabbitmq`, `khởi động worker`:
+
+   ```bash
+   envcua "$(ss -ltnpH 'sport = :8180' | grep -oP 'pid=\K[0-9]+' | head -1)" GO_WORKERS_ON
+   ```
+
+   Quãng chạy chồng (cả hai bên cùng chạy `<w>`) an toàn: consumer khử trùng qua `processed_events` bằng **cùng** chuỗi `consumer` với Nest (`review.aggregation`, `product-view`, `search-sync-product`, `search-category-moved`); hai cron dọn dùng chung khoá `hashtext('outbox-cleanup-cron')`/`hashtext('idempotency-cleanup-cron')`; `file-gc` chung khoá Redis `cron:file-garbage-collector`; publisher chia dòng bằng `FOR UPDATE SKIP LOCKED`; hai cron search không khoá nhưng idempotent (`IF NOT EXISTS`, `SET` ghi đè). Với consumer: queue có `go=1 nest=1` (`mqq`).
+
+   **Luôn Go trước, Nest sau.** Tắt một consumer bên Nest thì Nest thôi khai queue của consumer đó; Go phải đang khai queue y hệt (tham số đã so với fixture topology của Nest ở bộ test RabbitMQ thật). Làm ngược lại thì có quãng không ai consume, và nếu queue chưa có thì message publish vào exchange bị bỏ.
+
+3. **Tắt Nest sau.** Thêm `<w>` vào `NEST_WORKERS_OFF` (P3: env tiến trình hoặc `backend/.env`), `kiemten`, khởi động lại Nest. **Báo trước:** mọi route còn ở mode `nest` gián đoạn một nhịp khởi động của Nest (spec §7.1, rủi ro S6). Kiểm Nest đã nhận cờ:
+
+   ```bash
+   PN=$(ss -ltnpH 'sport = :8100' | grep -oP 'pid=\K[0-9]+' | head -1)
+   envcua "$PN" NEST_WORKERS_OFF; grep -n '^NEST_WORKERS_OFF=' /home/ddevtk/code/flash-sale/backend/.env
+   ```
+
+   Giá trị hiệu lực: nếu `NEST_WORKERS_OFF` có trong env của tiến trình (`tr '\0' '\n' < /proc/$PN/environ | grep '^NEST_WORKERS_OFF='` in một dòng, kể cả rỗng) thì là giá trị đó, vì dotenv không ghi đè biến đã có; không có thì là dòng trong `backend/.env`. Giá trị hiệu lực phải chứa `<w>`. Consumer: `mqq` phải ra `go=1 nest=0` trên mọi queue của worker. Cron và publisher bên Nest không log gì khi bị tắt (`return` ở dòng đầu nhịp): kiểm bằng việc log của worker chỉ còn xuất hiện bên Go (mục 5).
+
+4. **Quan sát ít nhất một chu kỳ đầy đủ** của worker bằng lệnh ở mục 5: độ dài queue và DLQ, số outbox `PENDING`/`FAILED`, `processed_events` theo consumer, log lỗi hai bên. Sau đó vài giờ không có lỗi lạ:
+
+   ```bash
+   curl -s http://localhost:8180/api/v1/metrics | grep -E '^go_goroutines|^cb_state|^search_popular_refresh_errors_total'
+   ```
+
+   Log Go: không có `"level":"ERROR"` mới của worker; với consumer thêm `inbox: consumer handler failed`, `inbox: ack/nack failed`, `inbox: consumer re-subscribe failed`. Readiness `/health/ready` 503 là chuyện cũ (runbook 3c–3g), không do lần cắt.
+
+5. **Ghi một dòng vào `docs/cutover-log.md`, mục "Worker SP4a":** ngày, worker, commit Go (revision của binary ở P1), chiều `nest → go`, quan sát (giờ bật Go, giờ tắt Nest, số liệu trước/sau của mục 5, `go=1 nest=0` với consumer). Commit lên master.
+
+**Rollback** một worker: bỏ `<w>` khỏi `NEST_WORKERS_OFF`, khởi động lại Nest (Nest khai lại queue và consume tiếp; quãng chồng an toàn như bước 2); rồi bỏ `<w>` khỏi `GO_WORKERS_ON`, khởi động lại Go. Thêm dòng `go → nest` kèm lý do vào bảng. Dữ liệu Go đã ghi **không** bị hoàn tác; Nest đọc tiếp được vì cùng bảng, cùng dạng cột (replay so cả trạng thái DB sau mỗi bước). Gấp mà Go đang làm hỏng dữ liệu thì bỏ tên khỏi `GO_WORKERS_ON` và khởi động lại Go **trước**: quãng không ai chạy worker ngắn hơn quãng sai dữ liệu (message nằm lại trong queue, cron chạy bù ở nhịp sau).
+
+## 5. Từng worker
+
+### 5.1. `search-popular` (cron 02:00 giờ VN = 19:00Z)
+
+Ghi `search:popular:v1:top20` (JSON top 20 truy vấn 7 ngày, `EX 3600`); `GET /search/popular` của Go đọc đúng key này và tự làm mới khi trượt (không phụ thuộc worker). Bên Nest, commit cờ tách `@Cron` sang `refreshPopularTick`, nên tắt worker không đổi hành vi route.
+
+Quan sát (sau 02:00 giờ VN kế tiếp):
+
+```bash
+r TTL search:popular:v1:top20; r GET search:popular:v1:top20 | head -c 300; echo
+```
+
+Ngay sau 02:00 giờ VN TTL gần 3600. Log Go có `Refreshed <n> popular searches` lúc 02:00:00 giờ VN; log Nest không còn dòng đó vào đúng phút ấy (dòng cùng chữ lúc khác là route làm mới khi trượt cache). Lỗi: log `search.popular.refresh_failed` và metric `search_popular_refresh_errors_total`.
+
+### 5.2. `idempotency-cleanup` (cron phút 0 mỗi giờ)
+
+Xoá `platform.idempotency_keys` có `expires_at < NOW()` dưới khoá advisory `hashtext('idempotency-cleanup-cron')`.
+
+```bash
+q "SELECT count(*) FROM platform.idempotency_keys WHERE expires_at < NOW()"
+```
+
+Sau phút 0 của giờ kế: về 0 (hay chỉ còn key vừa hết hạn sau phút 0). Log Go `Idempotency cleanup: deleted <n> expired rows` khi n > 0; lỗi `Idempotency cleanup failed`.
+
+### 5.3. `outbox-cleanup` (cron phút 0 mỗi giờ)
+
+Xoá outbox `PUBLISHED` có `published_at` quá 7 ngày, dưới khoá advisory `hashtext('outbox-cleanup-cron')`.
+
+```bash
+q "SELECT count(*) FROM platform.outbox_events WHERE status = 'PUBLISHED' AND published_at < NOW() - interval '7 days'"
+```
+
+Sau phút 0 của giờ kế: về 0. Log Go `Outbox cleanup: deleted <n> rows older than 7 days` khi n > 0; lỗi `Outbox cleanup failed`.
+
+### 5.4. `search-log-partition` (cron 01:00 giờ VN ngày 1 mỗi tháng)
+
+Port nguyên NB-015: tháng đích tính theo **tháng UTC** của lúc chạy. Nhịp 01:00 giờ VN ngày 1 = 18:00Z ngày cuối tháng trước, nên nó tạo partition của **chính tháng vừa bắt đầu** (đã có từ nhịp trước), không phải tháng sau nữa; rồi `DROP` partition hết hạn quá 90 ngày qua `pg_inherits`. Mỗi tháng chạy một lần: dựa vào cổng offline (80 cặp, có biến thể đổi tháng ở biên múi giờ), rồi kiểm vào ngày 1 kế tiếp.
+
+```bash
+q "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace n ON n.oid = p.relnamespace WHERE n.nspname = 'search' AND p.relname = 'search_log' ORDER BY 1"
+```
+
+Trước và sau nhịp ngày 1: danh sách khác nhau đúng như cổng offline dự đoán (partition tháng hiện tại có, partition hết hạn quá 90 ngày mất). Log Go `Ensured partition search_log_YYYY_MM [...)` và `Dropped old partition <tên>`; lỗi `search-log-partition: nhịp lỗi`. Thiếu partition của tháng đang ghi thì `INSERT search_log` của `GET /search` lỗi (warn `Failed to write search_log`, nuốt) ở **cả hai** backend, vì đây là lỗi NB-015 port nguyên.
+
+Khác Nest về **hình** câu (không về kết quả): Go chạy DDL qua `set_config(…, true)` rồi khối `DO` dựng `CREATE TABLE IF NOT EXISTS`/`DROP TABLE IF EXISTS` bằng `format('%I … %L')`, trong một transaction (mục 12 spec). Hệ quả vận hành:
+
+- Audit bằng `log_statement = ddl` **không** thấy DDL của Go (khối `DO` không thuộc lớp DDL); chỉ `log_statement = all` thấy. Nest (`$executeRawUnsafe`) thì thấy ở mức `ddl`.
+- Cần transaction: PgBouncer `transaction` pooling dùng được, `statement` pooling thì không (P4).
+
+### 5.5. `review-aggregation` (4 consumer)
+
+Queue `$Q_REVIEW` (DLX `review.events.dlx` → DLQ `review.events.dlq`), chuỗi consumer `review.aggregation`. Gộp điểm vào `catalog.products`, ghi `rating.aggregated` vào outbox.
+
+```bash
+mqq $Q_REVIEW review.events.dlq
+q "SELECT count(*), max(processed_at) FROM platform.processed_events WHERE consumer = 'review.aggregation' AND processed_at > NOW() - interval '1 hour'"
+```
+
+Đạt: mỗi queue `go=1 nest=0`, `ready` không dồn lên, DLQ không tăng so với mốc, `processed_events` của `review.aggregation` tăng khi có review mới (tạo, sửa, xoá, đổi trạng thái review trên dev là cách tạo một chu kỳ). NB-108 port nguyên: payload sai kiểu có thể ghi `avg_rating` `NaN` như Nest.
+
+### 5.6. `product-view` (9 consumer)
+
+Queue `$Q_PV`, DLX theo exchange nguồn: `product.events.dlx` (3 queue product), `inventory.events.dlx`, `review.events.dlx` (`rating-aggregated`), `flash_sale.events.dlx` (4 queue flash). Chuỗi consumer `product-view`. Dựng lại `catalog.product_view`, ghi `product-view.updated` vào outbox (đầu vào của `search-sync`).
+
+```bash
+mqq $Q_PV product.events.dlq inventory.events.dlq review.events.dlq flash_sale.events.dlq
+q "SELECT count(*), max(processed_at) FROM platform.processed_events WHERE consumer = 'product-view' AND processed_at > NOW() - interval '1 hour'"
+q "SELECT count(*) FROM platform.outbox_events WHERE event_type = 'product-view.updated' AND created_at > NOW() - interval '1 hour'"
+```
+
+Đạt: 9 queue `go=1 nest=0`, `ready` không dồn, DLQ không tăng so với mốc, sửa một sản phẩm trên dev thì `processed_events` và outbox `product-view.updated` cùng tăng. NB-109 port nguyên: message campaign có một sản phẩm lỗi SQL thì được Ack mà không ghi gì (log `inbox: COMMIT resulted in ROLLBACK …`).
+
+### 5.7. `search-sync` (1 consumer)
+
+Queue `search.sync.product-view` (DLX `product-view.events.dlx` → DLQ `product-view.events.dlq`), chuỗi consumer `search-sync-product`. Đưa view vào ES (PUT hay DELETE trên alias `products`) qua breaker `es-bulk-index`. Kiểm trước: biến ES của P4 `khop`.
+
+```bash
+mqq search.sync.product-view product-view.events.dlq
+q "SELECT count(*), max(processed_at) FROM platform.processed_events WHERE consumer = 'search-sync-product' AND processed_at > NOW() - interval '1 hour'"
+```
+
+Đạt: `go=1 nest=0`, DLQ không tăng, sửa một sản phẩm thì tài liệu ES của nó đổi (đọc qua `GET /api/v1/search` hay Kibana). ES lỗi: message Nack sang DLQ sau vòng thử lại như Nest (NB-112). Tắt máy có thể lâu thêm tới khoảng 7 s (P5).
+
+### 5.8. `search-category-moved` (1 consumer)
+
+Queue `search.sync.category-moved` (DLX `search.events.dlx` → DLQ `search.sync.product.dlq`), chuỗi consumer `search-category-moved`. Mỗi message reindex một lô 200 view của cây danh mục; còn lô thì ghi `category.moved` kế tiếp (aggregate `SearchSync`) vào outbox trong cùng tx. Kiểm trước: R1 có trong binary (P1), biến ES `khop`.
+
+```bash
+mqq search.sync.category-moved search.sync.product.dlq
+q "SELECT count(*), max(processed_at) FROM platform.processed_events WHERE consumer = 'search-category-moved' AND processed_at > NOW() - interval '1 day'"
+q "SELECT status, count(*) FROM platform.outbox_events WHERE event_type = 'category.moved' AND created_at > NOW() - interval '1 day' GROUP BY status"
+```
+
+Chu kỳ chỉ có khi có người move category (`PATCH /api/v1/categories/{id}/move`, đã ở mode `go`). Không có thì dựa vào cổng offline và quan sát lần move đầu. NB-111 port nguyên: `categoryId` rỗng reindex lô 200 view đầu của cả catalog.
+
+### 5.9. `outbox-publisher` (nhịp mỗi giây)
+
+Chọn `PENDING` đến hạn `FOR UPDATE SKIP LOCKED LIMIT 100`, publish qua channel confirm với breaker `rabbitmq-publish` (timeout 2 s, 3 lần thử), đánh dấu `PUBLISHED` một câu cho cả lô; thất bại thì `retry_count + 1`, `next_retry_at = NOW() + n² giây`, tới `max_retries` thì `FAILED`.
+
+**Việc theo sau phải xong trước khi cắt trên dev: NotifyBlocked fast-fail cho `mq.Publisher`.** Khi broker bật memory/disk alarm, nó chặn connection (`connection.blocked`): publish không trả lỗi ngay mà treo tới breaker timeout 2 s. Mỗi lần publish bị chặn như vậy để lại **2 goroutine và 1 channel id** cho tới khi bỏ alarm. Breaker không mở (5 lượt/10 s dưới ngưỡng volume 10). Channel id có trần `channel_max` 2047, nên alarm kéo dài khoảng **68 phút** thì hết channel id; connection đó dùng chung với consumer của Go, nên lúc ấy consumer cũng không mở lại được channel. Nest có hiện tượng tương tự (lời hứa treo), nên đây không phải sai khác hành vi, nhưng phải có cách bỏ nhanh trước khi Go một mình giữ publisher.
+
+Cắt khi việc trên chưa xong (chỉ khi chủ dự án chấp nhận):
+
+- Trước khi bật Go và trong suốt quãng quan sát: `mqalarm` phải `False/False`.
+- Alarm bật: (1) xử lý nguyên nhân trên broker (giải phóng đĩa, bộ nhớ của `flashsale_rabbitmq`); (2) theo dõi `go_goroutines` của Go api (mỗi nhịp bị chặn +2); (3) alarm quá **30 phút** hoặc `go_goroutines` tăng đều thì rollback `outbox-publisher` về Nest (mục 4) hoặc khởi động lại Go api sau khi bỏ alarm để trả channel id. Trong lúc bị chặn, event lần lượt đi nhánh retry; event chạm `max_retries` (mặc định 5) thành `FAILED` và log `Outbox event <id> reached max retries … Manual intervention needed.` ở **cả hai** backend.
+- Đưa event `FAILED` vì alarm về `PENDING` là **GHI DEV — chỉ làm khi chủ dự án đồng ý**, sau khi bỏ alarm và xem từng dòng:
+
+  ```sql
+  UPDATE platform.outbox_events SET status = 'PENDING', retry_count = 0, next_retry_at = NULL
+  WHERE status = 'FAILED' AND last_error = 'AMQP publish returned false' AND id IN (<id đã xem>);
+  ```
+
+Quan sát:
+
+```bash
+q "SELECT status, count(*) FROM platform.outbox_events GROUP BY status ORDER BY 1"
+q "SELECT count(*), min(created_at) FROM platform.outbox_events WHERE status = 'PENDING' AND (next_retry_at IS NULL OR next_retry_at <= NOW()) AND created_at < NOW() - interval '1 minute'"
+q "SELECT id, event_type, retry_count, last_error FROM platform.outbox_events WHERE status = 'FAILED' ORDER BY id DESC LIMIT 5"
+mqalarm
+```
+
+Đạt: `PENDING` đến hạn cũ hơn 1 phút ở 0 (publisher theo kịp), `FAILED` không tăng so với mốc, consumer đầu kia vẫn nhận (queue của mục 5.5–5.8 không có `ready` dồn). Log Go có `Outbox tick: published=<n> failed=<m> duration=<ms>ms` khi có việc; sau khi tắt Nest, log Nest không còn dòng `Outbox tick` nào. Lỗi: `Outbox publish tick failed`, `AMQP publish failed for event …`, `retry_attempt` (tên `rabbitmq-publish`). Breaker này không phát metric `cb_*` (chỉ breaker `es-search` có).
+
+Cửa sổ phát lại giữ nguyên như Nest: tiến trình chết giữa publish và commit thì cả lô (tối đa 100 event) được phát lại ở nhịp sau; consumer khử trùng nên an toàn. Ghi đè breaker bằng `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`/`_ERROR_THR_PCT` chỉ có tác dụng bên Nest (ID-042, kiểm ở P4): không đặt hai biến này ở dev khi đã cắt.
+
+### 5.10. `file-gc` (cron phút 0 mỗi giờ) — GHI DEV — chỉ làm khi chủ dự án đồng ý
+
+Mỗi giờ, dưới khoá Redis `SET cron:file-garbage-collector 1 EX 600 NX`, ba lượt (mỗi lượt tối đa 200 dòng): `PENDING` quá 1 giờ, `FAILED` quá 24 giờ, `COMPLETED` có `ref_count <= 0` quá 24 giờ; xoá object MinIO rồi dòng `platform.file_objects` (reference xoá theo CASCADE). Đây là **xoá thật** trên MinIO dev do Go làm (luật dừng 7): chỉ bật khi chủ dự án đồng ý.
+
+Kiểm trước: `MINIO_*` `khop` (P4); và host MinIO phân giải được từ máy chạy Go, vì NB-113 port nguyên: lỗi DNS `ENOTFOUND` bị coi là "đã xoá" ⇒ xoá dòng `file_objects` trong khi blob còn nguyên (blob mồ côi vĩnh viễn):
+
+```bash
+getent hosts "$MINIO_ENDPOINT" || echo "KHONG PHAN GIAI DUOC — DUNG"
+```
+
+Quan sát:
+
+```bash
+q "SELECT 'pending' AS luot, count(*) FROM platform.file_objects WHERE status = 'PENDING' AND created_at < NOW() - interval '1 hour'
+   UNION ALL SELECT 'failed', count(*) FROM platform.file_objects WHERE status = 'FAILED' AND created_at < NOW() - interval '24 hours'
+   UNION ALL SELECT 'orphan', count(*) FROM platform.file_objects WHERE status = 'COMPLETED' AND ref_count <= 0 AND created_at < NOW() - interval '24 hours'"
+r TTL cron:file-garbage-collector
+```
+
+Sau phút 0 của giờ kế: ba số về 0 (hay giảm 200 mỗi lượt nếu tồn đọng lớn); khoá Redis không còn sau nhịp (`TTL` ra `-2`; còn TTL dương lâu sau nhịp là nhịp chết giữa chừng, khoá tự hết sau 600 s). Log Go `GC sweep done — pending:<a> failed:<b> orphan:<c> minioFailures:<d>`; `minioFailures` > 0 kèm warn `MinIO removeObject failed for …` thì xem MinIO trước nhịp sau.
+
+## 6. Sau khi cắt đủ
+
+- Chín worker trừ `file-gc` chạy bằng Go: điều kiện trước route tiền đầu tiên của SP4b (QĐ4-9).
+- Việc còn treo của SP4a: NotifyBlocked fast-fail (mục 5.9, nếu cắt publisher trước khi xong); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1); metric `cb_*` cho breaker `rabbitmq-publish`.
