@@ -50,9 +50,15 @@ func Encode(id string, createdAt time.Time) string {
 //
 // ID trả về nguyên văn (kể cả rỗng, viết HOA, `{uuid}`): Postgres tự từ chối
 // qua `::text::uuid` (22P02 ⇒ 500 như Nest), không uuid.Parse (spec §12.3).
-func Decode(s string) (Cursor, bool) {
+func Decode(s string) (Cursor, bool) { return DecodeByte(GiaiBase64URLNode(s)) }
+
+// DecodeByte là Decode từ bước 2: b là Buffer mà Buffer.from(cursor,
+// 'base64url') đã trả. Worker search-category-moved cần nó vì cursor của
+// payload có thể không phải chuỗi (mảng số ⇒ Buffer.from(mảng) bỏ qua
+// encoding).
+func DecodeByte(b []byte) (Cursor, bool) {
 	var payload map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(GiaiUTF8Node(GiaiBase64URLNode(s))), &payload); err != nil {
+	if err := json.Unmarshal([]byte(GiaiUTF8Node(b)), &payload); err != nil {
 		return Cursor{}, false
 	}
 	id, ok := chuoiJSON(payload["id"])

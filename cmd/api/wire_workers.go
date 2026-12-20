@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
@@ -25,6 +26,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
+	"github.com/ddevtk/flash-sale-golang/internal/search"
 )
 
 // dongBangWorker là một dòng của bangWorker.
@@ -46,11 +48,13 @@ type dongBangWorker struct {
 // dần mỗi worker một dòng; tên bật trong GO_WORKERS_ON mà chưa có dòng ⇒
 // không boot. Test tráo biến này.
 var bangWorker = map[string]dongBangWorker{
-	worker.OutboxPublisher:    {CanMQ: true, Tao: taoOutboxPublisher},
-	worker.OutboxCleanup:      {Tao: taoOutboxCleanup},
-	worker.IdempotencyCleanup: {Tao: taoIdempotencyCleanup},
-	worker.ReviewAggregation:  {CanMQ: true, Tao: taoReviewAggregation},
-	worker.ProductView:        {CanMQ: true, Tao: taoProductView},
+	worker.OutboxPublisher:     {CanMQ: true, Tao: taoOutboxPublisher},
+	worker.OutboxCleanup:       {Tao: taoOutboxCleanup},
+	worker.IdempotencyCleanup:  {Tao: taoIdempotencyCleanup},
+	worker.ReviewAggregation:   {CanMQ: true, Tao: taoReviewAggregation},
+	worker.ProductView:         {CanMQ: true, Tao: taoProductView},
+	worker.SearchSync:          {CanMQ: true, Tao: taoSearchSync},
+	worker.SearchCategoryMoved: {CanMQ: true, Tao: taoSearchCategoryMoved},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -97,6 +101,45 @@ func taoProductView(d routerDeps) (worker.Worker, error) {
 	han := pg.HanTxTheoEnv(d.Cfg.Env)
 	g := productview.NewGhi(d.Pool, han, d.Now, d.Logger)
 	return inbox.NewWorker(worker.ProductView, d.MQ, d.Pool, productview.Consumers(g), han, d.Drain, d.Logger), nil
+}
+
+// breakerESBulkIndex: MỘT breaker es-bulk-index cho cả process, chung cho hai
+// worker search (Nest: breaker dính theo tên trong CircuitBreakerService,
+// singleton của process), timeout theo RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS.
+// Không phát metric cb_*: bộ metric đã đăng ký một lần cho breaker es-search
+// (search.New), đăng ký lại sẽ panic.
+var breakerESBulkIndex = func() func(d routerDeps) *breaker.Breaker {
+	var (
+		mot sync.Once
+		br  *breaker.Breaker
+	)
+	return func(d routerDeps) *breaker.Breaker {
+		mot.Do(func() {
+			br = breaker.New(search.CauHinhBreakerESBulkIndex(d.Cfg.ResilienceESBulkIndexTimeoutMS), d.Logger, nil)
+		})
+		return br
+	}
+}()
+
+// taoSearchSync: consumer search.sync.product-view (prefetch 10, lỗi ⇒ Nack
+// sang product-view.events.dlx) đưa view vào ES (PUT hay DELETE alias
+// products) qua breaker es-bulk-index; tx dispatch chỉ giữ dòng khử trùng,
+// có hạn như PrismaService (pg.HanTxTheoEnv). Client ES dùng chung của
+// routerDeps (như provider duy nhất của Nest).
+func taoSearchSync(d routerDeps) (worker.Worker, error) {
+	s := search.NewDongBo(d.ES, productview.NewReader(d.Pool), breakerESBulkIndex(d), d.Logger)
+	return inbox.NewWorker(worker.SearchSync, d.MQ, d.Pool, []inbox.Consumer{search.ConsumerDongBo(s)},
+		pg.HanTxTheoEnv(d.Cfg.Env), d.Drain, d.Logger), nil
+}
+
+// taoSearchCategoryMoved: consumer search.sync.category-moved (prefetch 10,
+// lỗi ⇒ Nack sang search.events.dlx) reindex một lô (200) của cây danh mục
+// rồi, nếu còn lô, ghi category.moved kế tiếp vào outbox trong tx dispatch
+// (created_at theo đồng hồ app d.Now).
+func taoSearchCategoryMoved(d routerDeps) (worker.Worker, error) {
+	s := search.NewDongBo(d.ES, productview.NewReader(d.Pool), breakerESBulkIndex(d), d.Logger)
+	return inbox.NewWorker(worker.SearchCategoryMoved, d.MQ, d.Pool, []inbox.Consumer{search.ConsumerCategoryMoved(s, d.Now)},
+		pg.HanTxTheoEnv(d.Cfg.Env), d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm

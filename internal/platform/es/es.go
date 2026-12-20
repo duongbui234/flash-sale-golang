@@ -1,7 +1,8 @@
 // Package es cung cấp MỘT Elasticsearch client dùng chung cho /health/ready
 // và các route search (spec SP1 §13.2), như provider duy nhất của NestJS
 // (modules/search/infrastructure/elasticsearch-client.provider.ts:12-26).
-// KHÔNG indexing: Go chỉ đọc alias products.
+// Route chỉ đọc alias products (Search); lệnh ghi (Index, Delete, Bulk ở
+// ghi.go) chỉ dành cho worker search-sync / search-category-moved của SP4a.
 package es
 
 import (
@@ -174,13 +175,19 @@ func (d docThanTrongLuot) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, fmt.Errorf("elasticsearch: đọc thân response: %w", e)
 		}
 		if hetGio.Load() {
-			return nil, fmt.Errorf("elasticsearch: không nhận thêm byte nào của thân response trong %v", d.han)
+			return nil, fmt.Errorf("%w trong %v", ErrThanQuaHan, d.han)
 		}
 		return nil, fmt.Errorf("elasticsearch: đọc thân response: %w", err)
 	}
 	res.Body = io.NopCloser(bytes.NewReader(than))
 	return res, nil
 }
+
+// ErrThanQuaHan: không nhận thêm byte nào của thân response trong hạn đọc thân
+// (BodyTimeoutError "Body Timeout Error" của undici, ConnectionError của
+// Nest). So bằng errors.Is: RetryService của Nest coi lỗi này thử lại được
+// vì chữ lỗi có "timeout" (worker search-sync, internal/search/dongbo.go).
+var ErrThanQuaHan = errors.New("elasticsearch: không nhận thêm byte nào của thân response")
 
 // docLamMoiHan làm mới timer hạn mỗi lần đọc được byte.
 type docLamMoiHan struct {

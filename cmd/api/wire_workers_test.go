@@ -135,7 +135,8 @@ func TestBangWorker_Outbox(t *testing.T) {
 	d := testDeps()
 	d.MQ = &mq.Conn{}
 	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false,
-		worker.IdempotencyCleanup: false, worker.ReviewAggregation: true, worker.ProductView: true} {
+		worker.IdempotencyCleanup: false, worker.ReviewAggregation: true, worker.ProductView: true,
+		worker.SearchSync: true, worker.SearchCategoryMoved: true} {
 		dong, ok := bangWorker[ten]
 		if !ok {
 			t.Fatalf("bangWorker thiếu %s", ten)
@@ -147,6 +148,16 @@ func TestBangWorker_Outbox(t *testing.T) {
 		if err != nil || w.Ten != ten || w.Chay == nil || w.Dung == nil || w.Cho == nil {
 			t.Errorf("%s: Tao = (%+v, %v)", ten, w, err)
 		}
+	}
+}
+
+// Hai worker search dùng CHUNG một breaker es-bulk-index cho cả process (Nest:
+// breaker dính theo tên trong CircuitBreakerService), timeout theo
+// RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS.
+func TestBreakerESBulkIndex_DungChung(t *testing.T) {
+	d := testDeps()
+	if a, b := breakerESBulkIndex(d), breakerESBulkIndex(d); a == nil || a != b {
+		t.Errorf("breakerESBulkIndex = %p, %p; muốn cùng một breaker", a, b)
 	}
 }
 

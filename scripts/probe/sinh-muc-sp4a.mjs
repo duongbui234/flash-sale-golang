@@ -356,6 +356,128 @@ const SINH = {
         m('pd', sp(1), { messageId: 'chung', headers: { 'x-event-id': 'chung' } })]),
     ];
   },
+  // Task 11 (spec SP4 §4.5, §6.2): seed search-dongbo.sql. View đủ cột, NULL,
+  // path rỗng, ẩn, số lạ (NaN, 15 chữ số), SKU lạ; view xoá (deleted 1, 2) và
+  // không có ⇒ DELETE; id chữ hoa / {uuid}; payload sai kiểu (Prisma từ chối
+  // trước SQL); ES 4xx/5xx (lượt thử của client ES và của RetryService theo
+  // chữ "timeout"/cluster_block trong message, NB-112), 404 nuốt (kể cả
+  // body.status 404), TypeError của Nest trên response lạ; breaker
+  // es-bulk-index mở sau 5 lần 404; khử trùng.
+  'search-sync': () => {
+    const w = 'search-sync';
+    const Q = ['search.sync.product-view', 'product-view.updated'];
+    const P = (n) => `01900000-0000-7000-8000-0000006000${String(n).padStart(2, '0')}`;
+    const KHONG_CO = P(99);
+    let dem = 0;
+    const m = (payload, o = {}) => {
+      dem += 1;
+      const id = `ev-${dem}`;
+      return message(w, Q[0], Q[1], payload, { messageId: id, headers: { 'x-event-id': id }, ...o });
+    };
+    const sp = (x) => ({ productId: typeof x === 'number' ? P(x) : x });
+    const es = (status, body) => ({ esTraVe: { status, body } });
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    return [
+      bt('upsert-du', [m(sp(1))]),
+      bt('upsert-null-mac-dinh', [m(sp(2))]),
+      bt('upsert-path-rong', [m(sp(3))]),
+      bt('upsert-an', [m(sp(5))]),
+      bt('upsert-so-la', [m(sp(6))]),
+      bt('upsert-sku-khac', [m(sp(8)), m(sp(9)), m(sp(10))]),
+      bt('upsert-id-dang-khac', [m(sp('01900000-0000-7000-8000-000000600001'.toUpperCase())),
+        m(sp('{01900000-0000-7000-8000-000000600005}')), m(sp('0190000000007000800000000060000' + '3'))]),
+      bt('xoa-deleted', [m(sp(4)), m(sp(7))]),
+      bt('xoa-khong-co-view', [m(sp(KHONG_CO))]),
+      bt('id-hong', [m(sp('abc')), m(sp('')), m(sp('01900000-0000-7000-8000-00000060000g'))]),
+      bt('payload-sai-kieu', [m({}), m(sp(null)), m(sp(5)), m(sp(true)), m(sp([P(1)])), m(sp({ equals: P(1) }))]),
+      bt('payload-la', [m(null), m('x'), m([P(1)]), m(7)]),
+      bt('upsert-es-400', [m(sp(1), es(400, { error: { type: 'mapper_parsing_exception', reason: 'x' } }))]),
+      bt('upsert-es-500', [m(sp(1), es(500, {}))]),
+      bt('upsert-es-503', [m(sp(1), es(503, {}))]),
+      bt('upsert-es-cluster-block', [m(sp(1), es(500, { error: { type: 'cluster_block_exception', reason: 'r' } }))]),
+      bt('upsert-es-timeout-type', [m(sp(1), es(500, { error: { type: 'process_cluster_event_timeout_exception' } }))]),
+      bt('upsert-es-loi-roi-ok', [m(sp(1), { esTraVe: [{ status: 500, body: { error: { type: 'cluster_block_exception' } } }, { status: 200, body: {} }] })]),
+      bt('xoa-404', [m(sp(KHONG_CO), es(404, { found: false }))]),
+      bt('xoa-404-body-status', [m(sp(KHONG_CO), es(500, { status: 404 }))]),
+      bt('xoa-404-type-so', [m(sp(KHONG_CO), es(404, { error: { type: 5 } }))]),
+      bt('xoa-404-type-so-caused-by', [m(sp(KHONG_CO), es(404, { error: { type: 5, caused_by: {} } }))]),
+      bt('xoa-404-root-cause-null', [m(sp(KHONG_CO), es(404, { error: { type: 'x', root_cause: [null] } }))]),
+      bt('xoa-404-than-la', [m(sp(KHONG_CO), es(404, 5)), m(sp(KHONG_CO), es(404, null)), m(sp(KHONG_CO), es(404, 'Not Found'))]),
+      bt('xoa-500-chu-timeout', [m(sp(KHONG_CO), es(500, 'timeout')),
+        m(sp(KHONG_CO), es(500, { error: { type: 'x', caused_by: { type: 'y', reason: 'TimeOut here' } } })),
+        m(sp(KHONG_CO), es(500, { error: { type: 'x', root_cause: [{ type: 'a', reason: 'b' }, 5, []] } }))]),
+      bt('xoa-503-cluster-block', [m(sp(4), es(503, { error: { type: 'cluster_block_exception' } }))]),
+      // ES chậm hơn timeout breaker (replay đặt 2000 ms): nack ngay, lời gọi
+      // nền xong sau một lượt; bước sau không thấy request muộn.
+      bt('es-cham', [m(sp(1), { esTraVe: { status: 200, body: {}, treMs: 2500 } })]),
+      bt('es-cham-xoa-roi-ok', [m(sp(KHONG_CO), { esTraVe: { status: 404, body: {}, treMs: 2500 } }), m(sp(1))]),
+      bt('breaker-mo', [m(sp(KHONG_CO), es(404, {})), m(sp(KHONG_CO), es(404, {})), m(sp(KHONG_CO), es(404, {})),
+        m(sp(KHONG_CO), es(404, {})), m(sp(KHONG_CO), es(404, {})), m(sp(1)), m(sp(KHONG_CO))]),
+      ...voBocConsumer(`worker-${w}`, w, ...Q, sp(1)),
+    ];
+  },
+  // Task 11 (spec SP4 §4.6, §6.2): seed search-dongbo.sql. Lô đầu/giữa/cuối
+  // của cây 365 dòng, đúng 200, 201, 3 dòng, rỗng; cursor nhiều dạng
+  // (decodeCursor nuốt lỗi ⇒ lô đầu; dòng cursor bị xoá vẫn làm mốc; mảng
+  // byte); categoryId falsy ⇒ không lọc (NB-111), truthy khác chuỗi ⇒ Prisma
+  // từ chối; response bulk lạ; ES lỗi; breaker mở; khử trùng.
+  'search-category-moved': () => {
+    const w = 'search-category-moved';
+    const Q = ['search.sync.category-moved', 'category.moved'];
+    const C = (x) => `01900000-0000-7000-8000-0000000c${x}`;
+    const R = (n) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+    const enc = (id, createdAt) => Buffer.from(JSON.stringify({ id, createdAt }), 'utf8').toString('base64url');
+    const T = '2026-01-01T00:00:00.000Z';
+    let dem = 0;
+    const m = (payload, o = {}) => {
+      dem += 1;
+      const id = `ev-${dem}`;
+      return message(w, Q[0], Q[1], payload, { messageId: id, headers: { 'x-event-id': id }, ...o });
+    };
+    const lo = (cat, cursor, extra = {}) => ({ categoryId: cat, cursor, ...extra });
+    const es = (status, body) => ({ esTraVe: { status, body } });
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    const A = C(3101);
+    // nextCursor mà lô đầu của A ghi (đo trên Nest: dòng 200 là 610182).
+    const curA2 = enc(R(610182), '2026-02-01T01:31:00.637Z');
+    const curGiua = enc(R(610250), T);
+    const bytes = [...Buffer.from(JSON.stringify({ id: R(610250), createdAt: T }), 'utf8')];
+    return [
+      bt('lo-dau', [m(lo(A, null))]),
+      bt('lo-giua', [m(lo(A, curGiua))]),
+      bt('lo-cuoi', [m(lo(A, curA2))]),
+      bt('chuoi-hai-lo', [m(lo(A, null)), m(lo(A, curA2))]),
+      bt('dung-200', [m(lo(C(3201)))]),
+      bt('dung-201', [m(lo(C(3301), null)), m(lo(C(3301), enc(R(630002), T)))]),
+      bt('lo-nho', [m(lo(C(3401)))]),
+      bt('category-dang-khac', [m(lo(C(3401).toUpperCase())), m(lo(`{${C(3401)}}`))]),
+      bt('category-khong-co-view', [m(lo(C(3501))), m(lo(R(999999999)))]),
+      bt('cursor-dong-xoa', [m(lo(A, enc(R(610011), T)))]),
+      bt('cursor-khong-ton-tai', [m(lo(A, enc(R(699999), T)))]),
+      bt('cursor-id-hong', [m(lo(A, enc('abc', T))), m(lo(A, enc(R(610250).toUpperCase(), T)))]),
+      bt('cursor-giai-loi', [m(lo(A, '!!!')), m(lo(A, '')), m(lo(A, enc(R(610250), 'x2026'))),
+        m(lo(A, Buffer.from(JSON.stringify({ id: R(610250) })).toString('base64url')))]),
+      bt('cursor-kieu-khac', [m(lo(A, 5)), m(lo(A, true)), m(lo(A, {})), m(lo(A, [])), m(lo(A, { length: 'x' }))]),
+      bt('cursor-mang-byte', [m(lo(A, bytes)), m(lo(A, { type: 'Buffer', data: bytes }))]),
+      bt('cursor-base64-thuong', [m(lo(A, Buffer.from(JSON.stringify({ id: R(610250), createdAt: T })).toString('base64')))]),
+      bt('category-falsy-loi', [m({ cursor: null }), m(lo(null)), m(lo(0)), m(lo(false))]),
+      bt('category-rong', [m(lo(''))]),
+      bt('category-sai-kieu', [m(lo(5)), m(lo(true)), m(lo({ equals: A })), m(lo([A])), m(lo('abc'))]),
+      bt('payload-la', [m(null), m('x'), m(7)]),
+      bt('bulk-loi-item', [m(lo(A, null), es(200, { errors: true, items: [{ index: { _id: 'x', error: { type: 'e' } } }, { index: {} }] })),
+        m(lo(C(3401)), es(200, { errors: 1, items: 'ab' }))]),
+      bt('bulk-response-la', [m(lo(C(3401)), es(200, { errors: true })), m(lo(C(3401)), es(200, { errors: true, items: [null] })),
+        m(lo(C(3401)), es(200, { errors: 'y', items: {} })), m(lo(C(3401)), es(200, null)), m(lo(C(3401)), es(200, 5))]),
+      bt('bulk-es-400', [m(lo(C(3401)), es(400, { error: { type: 'illegal_argument_exception' } }))]),
+      bt('bulk-es-500', [m(lo(A, null), es(500, {}))]),
+      bt('bulk-es-503', [m(lo(C(3401)), es(503, {}))]),
+      bt('bulk-es-cluster-block', [m(lo(C(3401)), es(500, { error: { type: 'cluster_block_exception' } }))]),
+      bt('bulk-es-cham', [m(lo(A, null), { esTraVe: { status: 200, body: {}, treMs: 2500 } })]),
+      bt('breaker-mo', [m(lo(C(3401)), es(500, {})), m(lo(C(3401)), es(500, {})), m(lo(C(3401)), es(500, {})),
+        m(lo(C(3401)), es(500, {})), m(lo(C(3401)), es(500, {})), m(lo(C(3401))), m(lo(C(3501)))]),
+      ...voBocConsumer(`worker-${w}`, w, ...Q, lo(C(3401))),
+    ];
+  },
 };
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.

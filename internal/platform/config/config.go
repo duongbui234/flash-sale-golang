@@ -39,6 +39,11 @@ type Config struct {
 	// dùng chúng như elasticsearch-client.provider.ts:14-20 (spec SP1 §13.2).
 	ElasticsearchRequestTimeoutMS int
 	ElasticsearchMaxRetries       int
+	// ResilienceESBulkIndexTimeoutMS: timeout (ms) của breaker es-bulk-index
+	// mà worker search-sync / search-category-moved bọc lệnh ghi ES
+	// (resilience.config.ts; Joi.number().min(100).default(3000) của
+	// env.validation.ts:86). Số lẻ được như Joi.
+	ResilienceESBulkIndexTimeoutMS float64
 
 	// ShadowMirrorSecret là giá trị header X-Shadow-Mirror mà shadowproxy gắn
 	// lên bản mirror (spec SP1 §4.2). BẮT BUỘC, dài >= MinShadowMirrorSecretLen
@@ -219,6 +224,8 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ElasticsearchNode:             str("ELASTICSEARCH_NODE", true),
 		ElasticsearchRequestTimeoutMS: num("ELASTICSEARCH_REQUEST_TIMEOUT_MS", 3000, false),
 		ElasticsearchMaxRetries:       num("ELASTICSEARCH_MAX_RETRIES", 2, false),
+
+		ResilienceESBulkIndexTimeoutMS: soJoi("RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS", 3000, 100),
 
 		ShadowMirrorSecret: str("SHADOW_MIRROR_SECRET", true),
 

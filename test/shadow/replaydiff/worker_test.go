@@ -375,6 +375,24 @@ func TestGhiES(t *testing.T) {
 	if st, tl, _ := goi("GET", "/", "", false); st != 200 || tl != `{}` {
 		t.Fatalf("mặc định: %d %s", st, tl)
 	}
+	// body null ⇒ {} như `p.body ?? {}` của ES giả phía Nest.
+	if err := es.DatKichBan(json.RawMessage(`{"status":200,"body":null}`)); err != nil {
+		t.Fatal(err)
+	}
+	if st, tl, _ := goi("POST", "/_bulk", "", false); st != 200 || tl != `{}` {
+		t.Fatalf("body null: %d %s, muốn 200 {}", st, tl)
+	}
+	// treMs: request được ghi ngay, response trả sau.
+	if err := es.DatKichBan(json.RawMessage(`{"status":200,"body":{},"treMs":150}`)); err != nil {
+		t.Fatal(err)
+	}
+	bd := time.Now()
+	if st, _, _ := goi("PUT", "/cham", "", false); st != 200 || time.Since(bd) < 150*time.Millisecond {
+		t.Fatalf("treMs: %d sau %v, muốn 200 sau ≥ 150ms", st, time.Since(bd))
+	}
+	if es.DatKichBan(json.RawMessage(`{"status":200,"treMs":-1}`)) == nil {
+		t.Fatal("treMs âm phải lỗi")
+	}
 	if es.DatKichBan(json.RawMessage(`{"status":"x"}`)) == nil {
 		t.Fatal("kịch bản sai kiểu phải lỗi")
 	}

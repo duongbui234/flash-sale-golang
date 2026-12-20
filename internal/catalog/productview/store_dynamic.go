@@ -17,6 +17,7 @@ import (
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pagination"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
@@ -49,6 +50,9 @@ type BoLocDanhSach struct {
 	SapXep      SapXep
 	CursorID    *string // id của cursor đã Decode; nil = trang 1
 	Take        int     // limit + 1
+	// BaoGomAn: includeHidden của findAllCursor — bỏ điều kiện status = 1
+	// (backfill/reindex của search lấy cả dòng ẩn). GET /products luôn false.
+	BaoGomAn bool
 }
 
 // sortAllowlist: bốn orderBy của findAllCursor (product-view.repository.ts:
@@ -96,7 +100,7 @@ func (r *Reader) FindAllCursor(ctx context.Context, b BoLocDanhSach) ([]View, er
 	if !co {
 		return nil, fmt.Errorf("product view danh sách: sort %q ngoài sortAllowlist", b.SapXep)
 	}
-	sql, args, err := cauDanhSach(b, thuTu).ToSql()
+	sql, args, err := cauDanhSach(b, thuTu, cotView).ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("product view danh sách: dựng SQL: %w", err)
 	}
@@ -125,6 +129,73 @@ func (r *Reader) FindAllCursor(ctx context.Context, b BoLocDanhSach) ([]View, er
 	return ra, nil
 }
 
+// ChoIndexTheoID port findById (product-view.repository.ts:68-70) mà
+// SearchSyncService.upsertProduct gọi, chỉ các cột của ViewChoIndex. id đi
+// nguyên văn tới Postgres (::text::uuid) như Prisma: chữ HOA, {uuid}, 32 hex
+// liền đều tìm được; chuỗi uuid_in từ chối ⇒ 22P02 đi lên. found=false khi
+// không có dòng.
+func (r *Reader) ChoIndexTheoID(ctx context.Context, id string) (v ViewChoIndex, found bool, err error) {
+	sql, args, err := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
+		Select(cotChonIndex()...).
+		From(pg.IdentQuote(schemaPV, tenBangPV)).
+		Where(sq.Expr(cot("id")+" = ?::text::uuid", id)).
+		Suffix("LIMIT ?", int64(1)).ToSql()
+	if err != nil {
+		return v, false, fmt.Errorf("product view cho index: dựng SQL: %w", err)
+	}
+	rows, err := r.db.Query(ctx, sql, args...)
+	if err != nil {
+		return v, false, fmt.Errorf("product view cho index: %w", err)
+	}
+	vs, err := quetChoIndex(rows)
+	if err != nil || len(vs) == 0 {
+		return v, false, err
+	}
+	return vs[0], true, nil
+}
+
+// FindAllCursorChoIndex là FindAllCursor (cùng câu, cùng tập dòng và thứ tự)
+// chỉ chọn cột của ViewChoIndex: findAllCursor mà
+// SearchBackfillService.reindexCategoryBatch gọi (BaoGomAn true).
+func (r *Reader) FindAllCursorChoIndex(ctx context.Context, b BoLocDanhSach) ([]ViewChoIndex, error) {
+	thuTu, co := sortAllowlist[b.SapXep]
+	if !co {
+		return nil, fmt.Errorf("product view cho index: sort %q ngoài sortAllowlist", b.SapXep)
+	}
+	sql, args, err := cauDanhSach(b, thuTu, cotIndex).ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("product view cho index: dựng SQL: %w", err)
+	}
+	rows, err := r.db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, fmt.Errorf("product view cho index: %w", err)
+	}
+	return quetChoIndex(rows)
+}
+
+// quetChoIndex đọc hết rows theo cotChonIndex (đóng rows). Không dòng ⇒ slice
+// rỗng.
+func quetChoIndex(rows pgx.Rows) ([]ViewChoIndex, error) {
+	defer rows.Close()
+	ra := []ViewChoIndex{}
+	for rows.Next() {
+		var v ViewChoIndex
+		if err := rows.Scan(&v.ID, &v.ShopID, &v.CategoryID, &v.Name, &v.Status, &v.Deleted, &v.MinPrice,
+			&v.MaxPrice, &v.AvgRating, &v.ReviewCount, &v.IsFlashSale, &v.Slug, &v.Description, &v.ThumbnailURL,
+			&v.SoldCount, &v.SkuAttributes, &v.CategoryPath, &v.CreatedAt, &v.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("product view cho index: %w", err)
+		}
+		if v.CategoryPath == nil {
+			v.CategoryPath = []string{}
+		}
+		ra = append(ra, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("product view cho index: %w", err)
+	}
+	return ra, nil
+}
+
 // cauDanhSach dựng MỘT câu cho b với thứ tự thuTu, cùng dạng câu Prisma 7.8
 // phát cho findAllCursor (bản chụp nguyên văn ở prisma_test.go). Khác Prisma,
 // không đổi kết quả:
@@ -144,27 +215,31 @@ func (r *Reader) FindAllCursor(ctx context.Context, b BoLocDanhSach) ([]View, er
 // literal, spec §12.2), nên chữ SQL chỉ phụ thuộc hình dạng bộ lọc: 4 sort ×
 // 2⁴ filter × 3 trạng thái is_flash_sale × có/không cursor = 384 câu, cộng 64
 // câu của reviews và các câu sqlc, dưới 512 mục cache describe mỗi connection
-// của pgx.
-func cauDanhSach(b BoLocDanhSach, thuTu []pagination.CotSapXep) sq.SelectBuilder {
+// của pgx. Worker search (SP4a Task 11) thêm 4 câu (cotIndex, recent, không
+// status, có/không categoryId × có/không cursor) và câu của ChoIndexTheoID.
+//
+// k chọn danh sách cột (cotChon cho GET /products, cotChonIndex cho search),
+// chỉ đổi SELECT, không đổi tập dòng hay thứ tự.
+func cauDanhSach(b BoLocDanhSach, thuTu []pagination.CotSapXep, k loaiCot) sq.SelectBuilder {
 	dk := dieuKien(b)
 	switch {
 	case b.CursorID == nil:
-		return cauPhang(dk, thuTu).Suffix("LIMIT ? OFFSET ?", int64(b.Take), int64(0))
+		return cauPhang(dk, thuTu, k).Suffix("LIMIT ? OFFSET ?", int64(b.Take), int64(0))
 	case !coCotNull(thuTu):
 		dk = append(dk, pagination.KeysetPrisma(bangPV, thuTu, *b.CursorID))
-		return cauPhang(dk, thuTu).Suffix("LIMIT ? OFFSET ?", int64(b.Take), int64(1))
+		return cauPhang(dk, thuTu, k).Suffix("LIMIT ? OFFSET ?", int64(b.Take), int64(1))
 	default:
 		dk = append(dk, khoiCursorCoNull(thuTu, *b.CursorID))
-		return cauCTE(dk, thuTu, *b.CursorID, int64(b.Take))
+		return cauCTE(dk, thuTu, *b.CursorID, int64(b.Take), k)
 	}
 }
 
 // dieuKien: WHERE của Prisma trước khối cursor, predicate khuyết thì thật sự
-// khuyết (product-view.repository.ts:26-40).
+// khuyết (product-view.repository.ts:26-40); includeHidden bỏ status.
 func dieuKien(b BoLocDanhSach) sq.And {
-	dk := sq.And{
-		sq.Expr(cot("deleted")+" = ?", 0),
-		sq.Expr(cot("status")+" = ?", 1),
+	dk := sq.And{sq.Expr(cot("deleted")+" = ?", 0)}
+	if !b.BaoGomAn {
+		dk = append(dk, sq.Expr(cot("status")+" = ?", 1))
 	}
 	if b.CategoryID != nil {
 		// Nest 475ac71 (commit f238617): lấy cả danh mục con qua category_path
@@ -189,9 +264,9 @@ func dieuKien(b BoLocDanhSach) sq.And {
 }
 
 // cauPhang: câu Prisma một tầng — trang 1 mọi sort, và recent có cursor.
-func cauPhang(dk sq.And, thuTu []pagination.CotSapXep) sq.SelectBuilder {
+func cauPhang(dk sq.And, thuTu []pagination.CotSapXep, k loaiCot) sq.SelectBuilder {
 	return sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
-		Select(cotChon()...).
+		Select(cotTheo(k)...).
 		From(pg.IdentQuote(schemaPV, tenBangPV)).
 		Where(dk).
 		OrderBy(orderBy(thuTu)...)
@@ -221,12 +296,12 @@ const (
 // một câu ⇒ một snapshot như câu của Prisma. CTE vật chất hoá chỉ giữ id và
 // rn, rồi đọc 25 cột của tối đa take dòng (KS1c: 67–72 ms, 0,1 MB cấp phát,
 // thay vì 221 MB khi port nguyên).
-func cauCTE(dk sq.And, thuTu []pagination.CotSapXep, cursorID string, take int64) sq.SelectBuilder {
+func cauCTE(dk sq.And, thuTu []pagination.CotSapXep, cursorID string, take int64, k loaiCot) sq.SelectBuilder {
 	trong := sq.Select(cot("id"), "row_number() OVER (ORDER BY "+noiOrderBy(thuTu)+") AS rn").
 		From(pg.IdentQuote(schemaPV, tenBangPV)).
 		Where(dk)
 	return sq.StatementBuilder.PlaceholderFormat(sq.Dollar).
-		Select(cotChon()...).
+		Select(cotTheo(k)...).
 		PrefixExpr(sq.Expr(moCTE, trong)).
 		From("o").
 		Join(pg.IdentQuote(schemaPV, tenBangPV) + " ON " + cot("id") + " = o.id").
@@ -352,6 +427,34 @@ func cotChon() []string {
 		cot("avg_rating"), cot("review_count"), cot("is_flash_sale"), cot("flash_sale_price"),
 		cot("flash_sale_stock"), cot("slug"), cot("description"), cot("thumbnail_url"), cot("sold_count"),
 		cot("sku_attributes"), cot("category_path"), cot("created_at"), cot("updated_at"), cot("viewed_at"),
+	}
+}
+
+// loaiCot chọn danh sách cột của câu danh sách.
+type loaiCot int
+
+const (
+	cotView  loaiCot = iota // 25 cột của View (cotChon)
+	cotIndex                // cột của ViewChoIndex (cotChonIndex)
+)
+
+// cotTheo trả danh sách cột của k.
+func cotTheo(k loaiCot) []string {
+	if k == cotIndex {
+		return cotChonIndex()
+	}
+	return cotChon()
+}
+
+// cotChonIndex: cột của ViewChoIndex theo đúng thứ tự quetChoIndex; uuid,
+// numeric và uuid[] ép ::text phía server.
+func cotChonIndex() []string {
+	return []string{
+		cot("id") + "::text", cot("shop_id") + "::text", cot("category_id") + "::text", cot("name"),
+		cot("status"), cot("deleted"), cot("min_price") + "::text", cot("max_price") + "::text",
+		cot("avg_rating") + "::text", cot("review_count"), cot("is_flash_sale"), cot("slug"), cot("description"),
+		cot("thumbnail_url"), cot("sold_count"), cot("sku_attributes"), cot("category_path") + "::text[]",
+		cot("created_at"), cot("updated_at"),
 	}
 }
 

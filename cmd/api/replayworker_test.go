@@ -25,11 +25,14 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/inbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
+	"github.com/ddevtk/flash-sale-golang/internal/search"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
@@ -57,6 +60,9 @@ type dongWorker struct {
 	// Cổng (spec SP4 §6.4): consumer/publisher toiThieu 100, mỗi biến thể 5;
 	// cron toiThieu 0, mỗi biến thể 5.
 	toiThieu, toiThieuBienThe int
+	// envNest: biến môi trường thêm cho app Nest của dòng (t.Setenv trước
+	// MoAppNest); bên Go tự đặt giá trị tương ứng trong dung.
+	envNest map[string]string
 }
 
 // dangKyWorker: mỗi task SP4a 7–12 thêm một dòng.
@@ -93,6 +99,19 @@ var dangKyWorker = []dongWorker{
 			{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}},
 		},
 		dung: dungProductView, toiThieu: 100, toiThieuBienThe: 5,
+	},
+	{ // Task 11: consumer (cổng §6.4: ≥ 100 cặp, mỗi biến thể ≥ 5); so cả nhật ký ES.
+		ten: worker.SearchSync, muc: "worker-search-sync.muc.jsonl", seed: "search-dongbo.sql",
+		bang: []replaydiff.Bang{{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}}},
+		dung: dungSearchSync, toiThieu: 100, toiThieuBienThe: 5, envNest: envBreakerESReplay,
+	},
+	{ // Task 11: consumer (cổng §6.4: ≥ 100 cặp, mỗi biến thể ≥ 5); so cả nhật ký ES.
+		ten: worker.SearchCategoryMoved, muc: "worker-search-category-moved.muc.jsonl", seed: "search-dongbo.sql",
+		bang: []replaydiff.Bang{
+			{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+			{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}},
+		},
+		dung: dungSearchCategoryMoved, toiThieu: 100, toiThieuBienThe: 5, envNest: envBreakerESReplay,
 	},
 }
 
@@ -183,6 +202,53 @@ func dungProductView(m moiTruongWorker) replaydiff.BenWorker {
 	return &replaydiff.BenGoWorker{BenGo: m.G, Consumer: cs, Han: han, Log: log}
 }
 
+// hanBreakerESReplay: timeout breaker es-bulk-index của replay hai worker
+// search (RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS ở cả hai bên). 2000 ms thay cho
+// mặc định 3000 để biến thể "ES chậm" (treMs 2500 < requestTimeout 3000 của
+// client ES) hết giờ ở breaker mà lời gọi nền vẫn xong sau MỘT lượt, không
+// thử lại muộn lẫn vào nhật ký ES của bước sau; vòng thử lại dài nhất của
+// biến thể khác (trễ ≤ 300 + 600 ms) vẫn dưới 2000 ms.
+const hanBreakerESReplay = 2000
+
+var envBreakerESReplay = map[string]string{"RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS": "2000"}
+
+// dungSearch dựng bên Go của hai worker search: client ES thật trỏ vào GhiES
+// (maxRetries 2, requestTimeout 3000 như cauHinhES của p-offline-worker.mjs),
+// productview.Reader trên database của bên Go, mỗi cặp một breaker
+// es-bulk-index mới (Nest: breakers.clear() ở xoa()) với timeout
+// hanBreakerESReplay, hạn tx
+// pg.HanTxTheoEnv("production") (phán quyết R-13).
+func dungSearch(m moiTruongWorker, tao func(s *search.DongBo) inbox.Consumer) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	c, err := es.New(&config.Config{ElasticsearchNode: m.ES.URL, ElasticsearchMaxRetries: 2, ElasticsearchRequestTimeoutMS: 3000})
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	g := &replaydiff.BenGoWorker{BenGo: m.G, Han: pg.HanTxTheoEnv("production"), Log: log, ES: m.ES}
+	moi := func() {
+		s := search.NewDongBo(c, productview.NewReader(m.G.Pool),
+			breaker.New(search.CauHinhBreakerESBulkIndex(hanBreakerESReplay), log, nil), log)
+		cs := tao(s)
+		g.Consumer = map[string]inbox.Consumer{cs.Queue: cs}
+	}
+	moi()
+	return benWorkerDatLai{BenWorker: g, datLai: moi}
+}
+
+// dungSearchSync: consumer search.sync.product-view qua inbox.XuLy.
+func dungSearchSync(m moiTruongWorker) replaydiff.BenWorker {
+	return dungSearch(m, search.ConsumerDongBo)
+}
+
+// dungSearchCategoryMoved: consumer search.sync.category-moved qua inbox.XuLy;
+// created_at của dòng outbox theo đồng hồ ảo của bên Go (Nest: Date ảo cho
+// @default(now()) của Prisma).
+func dungSearchCategoryMoved(m moiTruongWorker) replaydiff.BenWorker {
+	return dungSearch(m, func(s *search.DongBo) inbox.Consumer {
+		return search.ConsumerCategoryMoved(s, func() time.Time { return time.UnixMilli(m.Ms.Load()).UTC() })
+	})
+}
+
 func TestReplayWorker(t *testing.T) {
 	if os.Getenv("RUN_REPLAYDIFF") != "1" {
 		t.Skip("KHÔNG CHẠY — replay worker SP4a (spec SP4 §6.1) chỉ chạy khi RUN_REPLAYDIFF=1: cần Node + dist NestJS, " +
@@ -203,6 +269,9 @@ func chayReplayWorker(t *testing.T, d dongWorker) {
 	dbG, poolG := moDatabaseReplay(t)
 	testdb.NapSeed(t, dbN, d.seed)
 	testdb.NapSeed(t, dbG, d.seed)
+	for k, v := range d.envNest {
+		t.Setenv(k, v)
+	}
 	n := replaydiff.MoAppNest(t, "../..", "worker-"+d.ten, dbN.URL)
 	var ms atomic.Int64
 	es := replaydiff.MoGhiES()

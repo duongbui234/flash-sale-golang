@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -165,9 +166,13 @@ func (a *GhiAMQP) Lay() []BanGhiAMQP {
 type phanHoiES struct {
 	Status int             `json:"status"`
 	Body   json.RawMessage `json:"body"`
+	// TreMs: chờ bấy nhiêu ms (sau khi đã ghi request) rồi mới trả — biến thể
+	// ES chậm hơn timeout của breaker (lời gọi vẫn chạy nền tới cùng).
+	TreMs int `json:"treMs,omitempty"`
 }
 
-// docKichBanES: vắng ⇒ [200 {}]; object ⇒ một response; mảng ⇒ lần lượt.
+// docKichBanES: vắng ⇒ [200 {}]; object ⇒ một response; mảng ⇒ lần lượt;
+// body vắng hay null ⇒ {} (như docKichBanES của p-offline-worker.mjs).
 func docKichBanES(raw json.RawMessage) ([]phanHoiES, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || string(raw) == "null" {
@@ -192,7 +197,11 @@ func docKichBanES(raw json.RawMessage) ([]phanHoiES, error) {
 		if ds[i].Status < 100 || ds[i].Status > 599 {
 			return nil, fmt.Errorf("replaydiff: esTraVe[%d]: status %d", i, ds[i].Status)
 		}
-		if len(ds[i].Body) == 0 {
+		if ds[i].TreMs < 0 {
+			return nil, fmt.Errorf("replaydiff: esTraVe[%d]: treMs %d", i, ds[i].TreMs)
+		}
+		// `p.body ?? {}` của bản Nest: body vắng hay null ⇒ {}.
+		if b := bytes.TrimSpace(ds[i].Body); len(b) == 0 || string(b) == "null" {
 			ds[i].Body = json.RawMessage(`{}`)
 		}
 	}
@@ -200,8 +209,9 @@ func docKichBanES(raw json.RawMessage) ([]phanHoiES, error) {
 }
 
 // GhiES là Elasticsearch giả: ghi {method, path+query, body} mọi request
-// (giải gzip — client Nest bật compression), trả response theo kịch bản của
-// bước, kèm X-Elastic-Product để client v8 qua kiểm sản phẩm.
+// (giải gzip — client Nest bật compression) ngay khi nhận, trả response theo
+// kịch bản của bước (sau treMs nếu có), kèm X-Elastic-Product để client v8
+// qua kiểm sản phẩm.
 type GhiES struct {
 	URL string
 	srv *httptest.Server
@@ -266,6 +276,13 @@ func (e *GhiES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.kb = e.kb[1:]
 	}
 	e.mu.Unlock()
+	if p.TreMs > 0 {
+		select {
+		case <-time.After(time.Duration(p.TreMs) * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Elastic-Product", "Elasticsearch")
 	w.WriteHeader(p.Status)

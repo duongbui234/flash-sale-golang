@@ -42,7 +42,8 @@ function docKichBanES(raw) {
   if (ds.length === 0) throw new Error('esTraVe là mảng rỗng');
   return ds.map((p, i) => {
     if (!Number.isInteger(p?.status) || p.status < 100 || p.status > 599) throw new Error(`esTraVe[${i}]: status ${p?.status}`);
-    return { status: p.status, body: p.body ?? {} };
+    if (p.treMs != null && !(Number.isInteger(p.treMs) && p.treMs >= 0)) throw new Error(`esTraVe[${i}]: treMs ${p.treMs}`);
+    return { status: p.status, body: p.body ?? {}, treMs: p.treMs ?? 0 };
   });
 }
 
@@ -105,8 +106,13 @@ export function taoBoGhi({ req, dist }) {
             this.ghi.push({ method: rq.method, path: rq.url, bodyText: than.toString('utf8') });
             const p = this.kb[0];
             if (this.kb.length > 1) this.kb = this.kb.slice(1);
-            rs.writeHead(p.status, { 'content-type': 'application/json', 'x-elastic-product': 'Elasticsearch' });
-            rs.end(rq.method === 'HEAD' ? undefined : JSON.stringify(p.body));
+            // treMs: ghi request ngay, trả sau (biến thể ES chậm hơn timeout
+            // của breaker — Go: phanHoiES.TreMs).
+            setTimeout(() => {
+              if (rs.destroyed) return;
+              rs.writeHead(p.status, { 'content-type': 'application/json', 'x-elastic-product': 'Elasticsearch' });
+              rs.end(rq.method === 'HEAD' ? undefined : JSON.stringify(p.body));
+            }, p.treMs);
           });
         });
         this.srv.on('error', reject);
@@ -243,6 +249,51 @@ export function moduleWorker({ dist, khongLam }) {
           { ten: 'platform.outbox_events', sapTheo: ['id'] },
           { ten: 'platform.processed_events', sapTheo: ['event_id', 'consumer'] },
         ],
+      };
+    },
+    // Task 11: SearchSyncConsumer (consumerName 'search-sync-product', queue
+    // search.sync.product-view) + SearchSyncService + ProductViewRepository +
+    // ResilientCallService THẬT (breaker es-bulk-index); client ES thật trỏ
+    // vào ES giả của bộ ghi; dedup qua ProcessedEventService THẬT.
+    'worker-search-sync': () => {
+      const { SearchSyncConsumer } = dist('modules/search/consumers/search-sync.consumer.js');
+      const { SearchSyncService } = dist('modules/search/services/search-sync.service.js');
+      const { SearchMetrics } = dist('modules/search/metrics/search-metrics.js');
+      const { ProductViewRepository } = dist('modules/product-view/product-view.repository.js');
+      const { ProcessedEventService } = dist('modules/messaging/consumers/processed-event.service.js');
+      const r = resilience();
+      return {
+        worker: 'search-sync',
+        lop: [SearchSyncConsumer],
+        providers: [SearchSyncConsumer, SearchSyncService, ProductViewRepository, ProcessedEventService,
+          { provide: SearchMetrics, useValue: metricGia() }, ...r.providers],
+        seed: 'search-dongbo.sql',
+        bang: [{ ten: 'platform.processed_events', sapTheo: ['event_id', 'consumer'] }],
+        datLai: r.datLai,
+      };
+    },
+    // Task 11: SearchCategoryMovedConsumer (consumerName
+    // 'search-category-moved', queue search.sync.category-moved) +
+    // SearchBackfillService + SearchSyncService + OutboxWriterService THẬT.
+    'worker-search-category-moved': () => {
+      const { SearchCategoryMovedConsumer } = dist('modules/search/consumers/search-category-moved.consumer.js');
+      const { SearchBackfillService } = dist('modules/search/services/search-backfill.service.js');
+      const { SearchSyncService } = dist('modules/search/services/search-sync.service.js');
+      const { ProductViewRepository } = dist('modules/product-view/product-view.repository.js');
+      const { OutboxWriterService } = dist('modules/outbox/outbox-writer.service.js');
+      const { ProcessedEventService } = dist('modules/messaging/consumers/processed-event.service.js');
+      const r = resilience();
+      return {
+        worker: 'search-category-moved',
+        lop: [SearchCategoryMovedConsumer],
+        providers: [SearchCategoryMovedConsumer, SearchBackfillService, SearchSyncService, ProductViewRepository,
+          OutboxWriterService, ProcessedEventService, ...r.providers],
+        seed: 'search-dongbo.sql',
+        bang: [
+          { ten: 'platform.outbox_events', sapTheo: ['id'] },
+          { ten: 'platform.processed_events', sapTheo: ['event_id', 'consumer'] },
+        ],
+        datLai: r.datLai,
       };
     },
     // Task 11 (lát search-popular): refreshPopular @Cron('0 2 * * *', ICT).

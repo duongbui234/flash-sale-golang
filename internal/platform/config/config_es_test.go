@@ -72,3 +72,40 @@ func TestLoad_ElasticsearchSai_TraLoi(t *testing.T) {
 		}
 	}
 }
+
+// RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS: timeout của breaker es-bulk-index
+// (resilience.config.ts: num('RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS', 3000)),
+// qua Joi.number().min(100).default(3000) của env.validation.ts:86 — số lẻ
+// được, dưới 100 hay không phải số thì không boot.
+func TestLoad_ResilienceESBulkIndexTimeout(t *testing.T) {
+	cfg, err := loadFrom(envDayDu())
+	if err != nil {
+		t.Fatalf("không mong đợi lỗi: %v", err)
+	}
+	if cfg.ResilienceESBulkIndexTimeoutMS != 3000 {
+		t.Errorf("mặc định = %v, muốn 3000", cfg.ResilienceESBulkIndexTimeoutMS)
+	}
+	for _, tc := range []struct {
+		v    string
+		muon float64
+		loi  string
+	}{
+		{"100", 100, ""},
+		{"2500.5", 2500.5, ""},
+		{"99", 0, "RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS (nhỏ hơn 100)"},
+		{"abc", 0, "RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS (không phải số)"},
+	} {
+		env := envDayDu()
+		env["RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS"] = tc.v
+		cfg, err := loadFrom(env)
+		if tc.loi != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.loi) {
+				t.Errorf("%q: lỗi = %v, muốn %q", tc.v, err, tc.loi)
+			}
+			continue
+		}
+		if err != nil || cfg.ResilienceESBulkIndexTimeoutMS != tc.muon {
+			t.Errorf("%q: = %v (lỗi %v), muốn %v", tc.v, cfg, err, tc.muon)
+		}
+	}
+}

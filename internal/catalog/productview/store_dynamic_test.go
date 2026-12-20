@@ -83,7 +83,7 @@ func cauMongDoi(t *testing.T, b bienThePrisma) (string, []string) {
 // cauGoCua dựng câu Go cho bộ lọc b.
 func cauGoCua(t *testing.T, b BoLocDanhSach) (string, []any) {
 	t.Helper()
-	sql, args, err := cauDanhSach(b, sortAllowlist[b.SapXep]).ToSql()
+	sql, args, err := cauDanhSach(b, sortAllowlist[b.SapXep], cotView).ToSql()
 	if err != nil {
 		t.Fatalf("ToSql: %v", err)
 	}

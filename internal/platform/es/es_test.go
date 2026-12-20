@@ -488,6 +488,9 @@ func TestSearch_HeaderRoiDungThan_Thu3Luot(t *testing.T) {
 		if errors.As(err, &re) {
 			t.Errorf("MaxRetries=%d: hết giờ đọc thân không phải ResponseError: %v", tc.maxRetries, err)
 		}
+		if !errors.Is(err, ErrThanQuaHan) {
+			t.Errorf("MaxRetries=%d: lỗi = %v, muốn khớp ErrThanQuaHan", tc.maxRetries, err)
+		}
 		if n := g.luot.Load(); n != tc.muonLuot {
 			t.Errorf("MaxRetries=%d: số lượt = %d, muốn %d (lỗi %v)", tc.maxRetries, n, tc.muonLuot, err)
 		}

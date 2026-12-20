@@ -10,6 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
@@ -64,6 +65,17 @@ func New(d Deps) *Module {
 	svc.fts = newStoreFTS(d.Pool)
 	svc.ghiLog = ghiLog
 	return &Module{h: newHandler(svc), guards: d.Guards, ghiLog: ghiLog}
+}
+
+// NewDongBo dựng phía ghi ES của worker search-sync / search-category-moved
+// (dongbo.go) trên client ES dùng chung, bộ đọc view của module chủ
+// catalog/productview (cạnh search → catalog/productview của ADR-004, như
+// SearchSyncService của Nest tiêm ProductViewRepository) và breaker
+// es-bulk-index. Bên gọi dựng MỘT breaker cho cả process: breaker của Nest
+// dính theo tên trong CircuitBreakerService, chung cho search-sync,
+// category-moved và backfill. log nil ⇒ slog.Default().
+func NewDongBo(c *es.Client, views *productview.Reader, ngat *breaker.Breaker, log *slog.Logger) *DongBo {
+	return moiDongBo(c, views, ngat, log)
 }
 
 // Mount gắn route bằng ĐƯỜNG DẪN ĐẦY ĐỦ bên dưới /api/v1 (ADR-004 §3 ý 4).

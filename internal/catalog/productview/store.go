@@ -8,7 +8,8 @@
 // một dòng theo id hoặc slug cho route detail (spec SP1 §11.B, S23); lát 1c.2
 // thêm FindAllCursor cho route listing (SQL động, store_dynamic.go, spec
 // §12.B). Phần GHI (ghi.go) và 9 consumer dựng view (consumer.go) là worker
-// product-view của SP4a (spec SP4 §4.4). Module chưa có route HTTP nên chưa
+// product-view của SP4a (spec SP4 §4.4). SP4a Task 11 thêm phần đọc cho
+// worker search (ChoIndexTheoID, FindAllCursorChoIndex: ViewChoIndex). Module chưa có route HTTP nên chưa
 // có module.go/Mount: route admin rebuild thuộc SP sau.
 //
 // store.go bọc sqlc (ADR-004 §5). Luật (c) của test/arch cấm module khác gọi
@@ -63,6 +64,37 @@ type View struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	ViewedAt     time.Time
+}
+
+// ViewChoIndex là các cột của catalog.product_view mà search đánh index đọc
+// (ProductViewForIndex, search/domain/search-document.ts; worker search-sync
+// và search-category-moved của SP4a, spec SP4 §4.5–§4.6). Numeric ở dạng VĂN
+// BẢN Postgres in ra (nil = NULL): avg_rating có thể là NaN (NB-108, NB-110)
+// mà decimal.Decimal không chứa được; bên gọi tự đổi như Number(new
+// Prisma.Decimal(v).toString()). uuid dạng văn bản chữ thường.
+type ViewChoIndex struct {
+	ID          string
+	ShopID      string
+	CategoryID  *string
+	Name        string
+	Status      int32
+	Deleted     int32
+	MinPrice    *string
+	MaxPrice    *string
+	AvgRating   *string
+	ReviewCount int32
+	IsFlashSale bool
+	Slug        *string
+	Description *string
+	// ThumbnailURL, SkuAttributes như View (SkuAttributes là jsonb thô, nil
+	// khi NULL).
+	ThumbnailURL  *string
+	SoldCount     int32
+	SkuAttributes []byte
+	// CategoryPath luôn non-nil.
+	CategoryPath []string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // truyVan là phần của catalogdb.Queries mà Reader dùng — interface nhỏ không
