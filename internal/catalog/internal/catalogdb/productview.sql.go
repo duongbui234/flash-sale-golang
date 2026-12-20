@@ -13,6 +13,94 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const capNhatDiemProductView = `-- name: CapNhatDiemProductView :execrows
+UPDATE catalog.product_view
+SET avg_rating   = $1::text::numeric,
+    review_count = CASE $2::text
+        WHEN 'set' THEN $3::int
+        WHEN 'increment' THEN review_count + $3::int
+        WHEN 'decrement' THEN review_count - $3::int
+        WHEN 'multiply' THEN review_count * $3::int
+        WHEN 'divide' THEN review_count / $3::int
+        ELSE review_count
+    END,
+    viewed_at    = $4,
+    updated_at   = $4
+WHERE id = $5::text::uuid
+`
+
+type CapNhatDiemProductViewParams struct {
+	Avg  *string
+	Phep string
+	N    int32
+	Luc  time.Time
+	ID   string
+}
+
+// applyRatingUpdate (product-view.service.ts:105-118) = productView.update({
+// where: {id}, data: {avgRating, reviewCount, viewedAt: new Date()}}).
+// reviewCount của Prisma Int: số (đã cắt phần lẻ) ⇒ set; object một phép
+// {set|increment|decrement|multiply|divide} ⇒ phép trên cột; undefined ⇒ giữ.
+// Phép tính ở Postgres theo từng dòng (tràn int4, chia 0 chỉ lỗi khi có dòng).
+// 0 dòng = P2025 (bên gọi rebuild).
+func (q *Queries) CapNhatDiemProductView(ctx context.Context, arg CapNhatDiemProductViewParams) (int64, error) {
+	result, err := q.db.Exec(ctx, capNhatDiemProductView,
+		arg.Avg,
+		arg.Phep,
+		arg.N,
+		arg.Luc,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const capNhatTonKhoProductView = `-- name: CapNhatTonKhoProductView :execrows
+UPDATE catalog.product_view
+SET total_stock = $1, viewed_at = $2, updated_at = $2
+WHERE id = $3::text::uuid
+`
+
+type CapNhatTonKhoProductViewParams struct {
+	TotalStock int32
+	Luc        time.Time
+	ID         string
+}
+
+// applyStockUpdate (product-view.service.ts:129-133) = productView.update({
+// where: {id}, data: {totalStock, viewedAt: new Date()}}). 0 dòng = P2025.
+func (q *Queries) CapNhatTonKhoProductView(ctx context.Context, arg CapNhatTonKhoProductViewParams) (int64, error) {
+	result, err := q.db.Exec(ctx, capNhatTonKhoProductView, arg.TotalStock, arg.Luc, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const danhDauXoaProductView = `-- name: DanhDauXoaProductView :execrows
+UPDATE catalog.product_view
+SET deleted = 1, viewed_at = $1, updated_at = $1
+WHERE id = $2::text::uuid
+`
+
+type DanhDauXoaProductViewParams struct {
+	Luc time.Time
+	ID  string
+}
+
+// markDeleted (product-view.service.ts:136-148) = productView.update({where:
+// {id}, data: {deleted: 1, viewedAt: new Date()}}): @updatedAt ⇒ updated_at
+// cùng đồng hồ app. 0 dòng = P2025 (bên gọi bỏ qua).
+func (q *Queries) DanhDauXoaProductView(ctx context.Context, arg DanhDauXoaProductViewParams) (int64, error) {
+	result, err := q.db.Exec(ctx, danhDauXoaProductView, arg.Luc, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getProductViewByID = `-- name: GetProductViewByID :one
 
 SELECT id, name, status, deleted, shop_id, shop_name, category_id, min_price, max_price,
@@ -179,4 +267,158 @@ func (q *Queries) GetProductViewBySlug(ctx context.Context, slug string) (GetPro
 		&i.ViewedAt,
 	)
 	return i, err
+}
+
+const kiemDiemProductView = `-- name: KiemDiemProductView :exec
+SELECT $1::text::numeric(3,2)
+`
+
+// Ép giá trị avgRating (văn bản thập phân của Prisma.Decimal) sang
+// numeric(3,2) của cột avg_rating TRƯỚC khi UPDATE: Prisma gửi tham số qua
+// statement không tên nên Postgres luôn gập phép ép lúc plan ⇒ tràn (≥ 9.995,
+// Infinity) lỗi kể cả khi WHERE không khớp dòng nào. pgx cache statement
+// (plan generic sau vài lần) sẽ chỉ ép theo từng dòng, nên ép riêng ở đây.
+func (q *Queries) KiemDiemProductView(ctx context.Context, avg *string) error {
+	_, err := q.db.Exec(ctx, kiemDiemProductView, avg)
+	return err
+}
+
+const rebuildProductView = `-- name: RebuildProductView :exec
+
+INSERT INTO catalog.product_view (
+    id, name, status, deleted, shop_id, shop_name, category_id,
+    min_price, max_price, total_stock, sku_count,
+    avg_rating, review_count,
+    is_flash_sale, flash_sale_price, flash_sale_stock,
+    slug, description, sold_count,
+    thumbnail_url, sku_attributes, category_path,
+    created_at, updated_at, viewed_at
+ )
+    SELECT
+        p.id, p.name, p.status, p.deleted, p.shop_id,
+        s.name AS shop_name, p.category_id,
+        sku_agg.min_price, sku_agg.max_price,
+        COALESCE(inv_agg.total_stock, 0) AS total_stock,
+        COALESCE(sku_agg.sku_count, 0)    AS sku_count,
+        p.avg_rating, p.review_count,
+        COALESCE(fs.is_flash_sale, false) AS is_flash_sale,
+        fs.flash_sale_price, fs.flash_sale_stock,
+        p.slug, p.description, p.sold_count,
+        img.thumbnail_url,
+        attrs.sku_attributes,
+        COALESCE(paths.category_path, ARRAY[]::uuid[]) AS category_path,
+        p.created_at, p.updated_at, NOW() AS viewed_at
+    FROM catalog.products p
+    JOIN catalog.shops s ON s.id = p.shop_id
+    LEFT JOIN LATERAL (
+        SELECT MIN(ps.price)::numeric(19,4) AS min_price,
+               MAX(ps.price)::numeric(19,4) AS max_price,
+               COUNT(*)::int                 AS sku_count
+        FROM catalog.product_skus ps
+        WHERE ps.product_id = p.id AND ps.status = 1
+    ) sku_agg ON true
+    LEFT JOIN LATERAL (
+        SELECT SUM(GREATEST(i.total_stock - i.reserved_stock, 0))::int AS total_stock
+        FROM catalog.product_skus ps
+        JOIN catalog.inventories i ON i.sku_id = ps.id
+        WHERE ps.product_id = p.id AND ps.status = 1
+    ) inv_agg ON true
+    LEFT JOIN LATERAL (
+        SELECT (COUNT(*) > 0) AS is_flash_sale,
+               MIN(fsi.flash_sale_price)::numeric(19,4)            AS flash_sale_price,
+               SUM(fsi.allocated_stock - fsi.sold_count)::int       AS flash_sale_stock
+        FROM marketing.flash_sale_items fsi
+        JOIN marketing.flash_sale_campaigns c ON c.id = fsi.campaign_id
+        JOIN catalog.product_skus ps ON ps.id = fsi.sku_id
+        WHERE ps.product_id = p.id
+          AND c.status = 'ACTIVE'
+          AND NOW() BETWEEN c.start_time AND c.end_time
+    ) fs ON true
+    LEFT JOIN LATERAL (
+        SELECT pi.url AS thumbnail_url
+        FROM catalog.product_images pi
+        WHERE pi.product_id = p.id AND pi.is_main = true
+        LIMIT 1
+    ) img ON true
+    LEFT JOIN LATERAL (
+        SELECT jsonb_object_agg(inner_attrs.key, inner_attrs.value_array) AS sku_attributes
+        FROM (
+            SELECT kv.attr_key AS key,
+                   jsonb_agg(DISTINCT kv.attr_val) AS value_array
+            FROM catalog.product_skus ps2,
+                 jsonb_each_text(ps2.attributes) AS kv(attr_key, attr_val)
+            WHERE ps2.product_id = p.id AND ps2.status = 1
+            GROUP BY kv.attr_key
+        ) inner_attrs
+    ) attrs ON true
+    LEFT JOIN LATERAL (
+        SELECT array_agg(cc.ancestor_id ORDER BY cc.depth DESC) AS category_path
+        FROM catalog.category_closures cc
+        WHERE cc.descendant_id = p.category_id
+    ) paths ON true
+    WHERE p.deleted = 0
+      AND ($1::text IS NULL OR p.id = $1::text::uuid)
+ ON CONFLICT (id) DO UPDATE SET
+    name             = EXCLUDED.name,
+    status           = EXCLUDED.status,
+    deleted          = EXCLUDED.deleted,
+    shop_id          = EXCLUDED.shop_id,
+    shop_name        = EXCLUDED.shop_name,
+    category_id      = EXCLUDED.category_id,
+    min_price        = EXCLUDED.min_price,
+    max_price        = EXCLUDED.max_price,
+    total_stock      = EXCLUDED.total_stock,
+    sku_count        = EXCLUDED.sku_count,
+    avg_rating       = EXCLUDED.avg_rating,
+    review_count     = EXCLUDED.review_count,
+    is_flash_sale    = EXCLUDED.is_flash_sale,
+    flash_sale_price = EXCLUDED.flash_sale_price,
+    flash_sale_stock = EXCLUDED.flash_sale_stock,
+    slug             = EXCLUDED.slug,
+    description      = EXCLUDED.description,
+    sold_count       = EXCLUDED.sold_count,
+    thumbnail_url    = EXCLUDED.thumbnail_url,
+    sku_attributes   = EXCLUDED.sku_attributes,
+    category_path    = EXCLUDED.category_path,
+    updated_at       = EXCLUDED.updated_at,
+    viewed_at        = NOW()
+`
+
+// ── Phía ghi (SP4a Task 10, spec SP4 §4.4) ──────────────────────────────────
+// cross-read: catalog.products (chủ: catalog/product)
+// cross-read: catalog.shops (chủ: catalog/shop)
+// cross-read: catalog.product_skus (chủ: catalog/product)
+// cross-read: catalog.inventories (chủ: catalog/stock)
+// cross-read: marketing.flash_sale_items (chủ: flashsale)
+// cross-read: marketing.flash_sale_campaigns (chủ: flashsale)
+// cross-read: catalog.product_images (chủ: catalog/productimage)
+// cross-read: catalog.category_closures (chủ: catalog/category)
+// rebuild(productId) (product-view.service.ts:19-61): INSERT … SELECT … ON
+// CONFLICT, phần SELECT chép NGUYÊN buildProductViewSelectSQL
+// (product-view/helpers/product-view-sql.ts:17-83). MỘT query cho cả rebuild
+// một sản phẩm lẫn backfill (spec tổng §7.7): điều kiện `${forProductId ?
+// 'AND p.id = $1::uuid' : ”}` thành `($1 IS NULL OR p.id = $1::uuid)` —
+// product_id NULL ⇒ backfill mọi sản phẩm. Bên gọi một sản phẩm KHÔNG BAO GIỜ
+// truyền NULL (Ghi.RebuildTx nhận chuỗi). product_id đi dạng TEXT, ép ::uuid
+// phía server như Prisma truyền chuỗi thô (uuid_in nhận hoa, ngoặc nhọn,
+// không gạch; chuỗi hỏng ⇒ 22P02). EXPLAIN của cả hai đường:
+// ghi_integration_test.go TestRebuild_ExplainKhongQuetToanBang.
+func (q *Queries) RebuildProductView(ctx context.Context, productID *string) error {
+	_, err := q.db.Exec(ctx, rebuildProductView, productID)
+	return err
+}
+
+const tinhTonKhoProductView = `-- name: TinhTonKhoProductView :one
+SELECT COALESCE(SUM(GREATEST(i.total_stock - i.reserved_stock, 0))::int, 0)::int AS total_stock
+FROM catalog.product_skus ps
+JOIN catalog.inventories i ON i.sku_id = ps.id
+WHERE ps.product_id = $1::text::uuid AND ps.status = 1
+`
+
+// applyStockUpdate (product-view.service.ts:121-126), chép nguyên.
+func (q *Queries) TinhTonKhoProductView(ctx context.Context, productID *string) (int32, error) {
+	row := q.db.QueryRow(ctx, tinhTonKhoProductView, productID)
+	var total_stock int32
+	err := row.Scan(&total_stock)
+	return total_stock, err
 }

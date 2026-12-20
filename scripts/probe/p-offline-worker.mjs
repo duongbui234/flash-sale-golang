@@ -224,6 +224,27 @@ export function moduleWorker({ dist, khongLam }) {
         ],
       };
     },
+    // Task 10: ProductViewConsumer (9 @RabbitSubscribe, consumerName
+    // 'product-view') + ProductViewService + OutboxWriterService THẬT; dedup
+    // qua ProcessedEventService THẬT. applyRatingUpdate/applyStockUpdate chạy
+    // trên PrismaService toàn cục (ngoài tx dispatch) như Nest.
+    'worker-product-view': () => {
+      const { ProductViewConsumer } = dist('modules/product-view/consumers/product-view.consumer.js');
+      const { ProductViewService } = dist('modules/product-view/product-view.service.js');
+      const { OutboxWriterService } = dist('modules/outbox/outbox-writer.service.js');
+      const { ProcessedEventService } = dist('modules/messaging/consumers/processed-event.service.js');
+      return {
+        worker: 'product-view',
+        lop: [ProductViewConsumer],
+        providers: [ProductViewConsumer, ProductViewService, OutboxWriterService, ProcessedEventService],
+        seed: 'product-view.sql',
+        bang: [
+          { ten: 'catalog.product_view', sapTheo: ['id'] },
+          { ten: 'platform.outbox_events', sapTheo: ['id'] },
+          { ten: 'platform.processed_events', sapTheo: ['event_id', 'consumer'] },
+        ],
+      };
+    },
     // Task 11 (lát search-popular): refreshPopular @Cron('0 2 * * *', ICT).
     'worker-search-popular': () => {
       const { SearchPopularService } = dist('modules/search/services/search-popular.service.js');

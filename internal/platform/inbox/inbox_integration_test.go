@@ -164,6 +164,46 @@ func TestXuLy_HandlerLoi_RollbackNack(t *testing.T) {
 	}
 }
 
+// Handler nuốt lỗi SQL rồi trả nil (handler campaign của product-view nuốt lỗi
+// từng sản phẩm): tx đã hỏng nên COMMIT thành ROLLBACK phía server. Prisma
+// 7.10 không coi đó là lỗi ⇒ dispatch trả undefined ⇒ Ack, mọi thứ trong tx
+// (kể cả dòng khử trùng) mất — đo trên Nest bằng replay worker-product-view
+// (biến thể campaign-*-loi-giua). Port nguyên: Ack, log warning.
+func TestXuLy_CommitThanhRollback_Ack(t *testing.T) {
+	pool := poolTrang(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `CREATE TABLE public.inbox_thu (x int)`); err != nil {
+		t.Fatal(err)
+	}
+	c, n := demHandler(func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO public.inbox_thu (x) VALUES (1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1/0`); err == nil {
+			t.Error("SELECT 1/0 không lỗi")
+		}
+		return nil // nuốt lỗi như try/catch của Nest
+	})
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+
+	if kq := XuLy(ctx, pool, c, TinNhanDen{Body: thanJSON, MessageID: "e1"}, hanThu, log); kq != Ack {
+		t.Fatalf("KetQua = %v, muốn Ack (COMMIT → ROLLBACK, Prisma không ném)", kq)
+	}
+	if *n != 1 {
+		t.Fatalf("handler chạy %d lần, muốn 1", *n)
+	}
+	if got := demDong(t, pool, `SELECT count(*) FROM public.inbox_thu`); got != 0 {
+		t.Fatalf("inbox_thu có %d dòng, muốn 0 (tx đã rollback)", got)
+	}
+	if got := demDong(t, pool, `SELECT count(*) FROM platform.processed_events`); got != 0 {
+		t.Fatalf("processed_events có %d dòng, muốn 0 (tx đã rollback)", got)
+	}
+	if !strings.Contains(buf.String(), "level=WARN") {
+		t.Fatalf("không log warning khi COMMIT thành ROLLBACK: %s", buf.String())
+	}
+}
+
 // Review Focus 4: không x-event-id lẫn messageId ⇒ xử lý luôn, không khử
 // trùng, log warning.
 func TestXuLy_KhongCoEventID_XuLyKhongKhuTrung(t *testing.T) {

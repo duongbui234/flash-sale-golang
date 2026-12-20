@@ -211,6 +211,151 @@ const SINH = {
     ];
     return ds;
   },
+  // Task 10 (spec SP4 §4.4, §6.2 "Consumer"): 9 routing key × hợp lệ, thiếu
+  // trường, sai kiểu, id không tồn tại / hỏng / dạng khác (hoa, ngoặc nhọn),
+  // x-event-id hai lần, chỉ messageId, không id; sản phẩm đã xoá mềm, ẩn,
+  // không SKU, flash (campaign còn hạn / hết hạn / ENDED); view có sẵn / chưa
+  // có (P2025 ⇒ rebuild) / mồ côi; slug trùng (23505); avgRating qua
+  // Prisma.Decimal (hex, NaN, Infinity, tràn numeric(3,2)), reviewCount qua
+  // Int của Prisma (cắt lẻ, int4, phép set/increment/…); campaign nuốt lỗi
+  // (lỗi SQL ⇒ tx hỏng ⇒ COMMIT thành ROLLBACK ⇒ ack rỗng). Seed nền
+  // test/testdb/seed/product-view.sql (sản phẩm 5000NN).
+  'product-view': () => {
+    const w = 'product-view';
+    const P = (n) => `01900000-0000-7000-8000-0000005000${String(n).padStart(2, '0')}`;
+    const KHONG_CO = '01900000-0000-7000-8000-000000509999';
+    const HOA = '01900000-0000-7000-8000-00000050000A'; // chữ hoa: uuid 50000a, không có sản phẩm
+    const NGOAC = '{01900000000070008000000000500003}';
+    const Q = {
+      pc: ['product-view.product-created.q', 'product.created'],
+      pu: ['product-view.product-updated.q', 'product.updated'],
+      pd: ['product-view.product-deleted.q', 'product.deleted'],
+      ic: ['product-view.inventory-changed.q', 'inventory.changed'],
+      ra: ['product-view.rating-aggregated.q', 'rating.aggregated'],
+      fa: ['product-view.flash-item-added.q', 'flash_sale.item.added'],
+      fr: ['product-view.flash-item-removed.q', 'flash_sale.item.removed'],
+      ca: ['product-view.flash-campaign-activated.q', 'flash_sale.campaign.activated'],
+      ce: ['product-view.flash-campaign-ended.q', 'flash_sale.campaign.ended'],
+    };
+    let dem = 0;
+    const m = (k, payload, o = {}) => {
+      dem += 1;
+      const id = `ev-${dem}`;
+      return message(w, Q[k][0], Q[k][1], payload, { messageId: id, headers: { 'x-event-id': id }, ...o });
+    };
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    const sp = (x) => ({ productId: typeof x === 'number' ? P(x) : x });
+    const ton = (x) => ({ skuId: 'sku', ...sp(x) });
+    const diem = (x, avgRating, reviewCount) => ({ productId: typeof x === 'number' ? P(x) : x, avgRating, reviewCount });
+    const d1 = (avgRating, reviewCount = 1) => diem(1, avgRating, reviewCount);
+    const item = (x) => ({ campaignId: 'c2003', skuId: 'sku', ...sp(x) });
+    const camp = (ids) => ({ campaignId: '01900000-0000-7000-8000-0000000c2003', affectedProductIds: ids });
+    return [
+      // --- product.created
+      bt('tao-hop-le', [m('pc', sp(1)), m('pc', sp(2)), m('pc', sp(3)), m('pc', sp(5)), m('pc', sp(6)), m('pc', sp(7))]),
+      bt('tao-da-xoa', [m('pc', sp(4))]),
+      bt('tao-id-khong-ton-tai', [m('pc', sp(KHONG_CO))]),
+      bt('tao-id-dang-khac', [m('pc', sp(HOA)), m('pc', sp(NGOAC))]),
+      bt('tao-thieu-truong', [m('pc', {}), m('pc', { productId: null })]),
+      bt('tao-sai-kieu', [m('pc', { productId: 5 }), m('pc', { productId: true }), m('pc', { productId: [P(1)] }), m('pc', { productId: {} })]),
+      bt('tao-id-hong', [m('pc', sp('abc'))]),
+      bt('tao-slug-trung', [m('pc', sp(10))]),
+      bt('tao-payload-la', [m('pc', null), m('pc', 5), m('pc', 'chuoi'), m('pc', [])]),
+      ...voBocConsumer(`worker-${w}-tao`, w, ...Q.pc, sp(1)),
+      // --- product.updated
+      bt('sua-hop-le', [m('pu', sp(1)), m('pu', sp(7))]),
+      bt('sua-da-xoa-an', [m('pu', sp(4)), m('pu', sp(5))]),
+      bt('sua-id-khong-ton-tai', [m('pu', sp(KHONG_CO))]),
+      bt('sua-thieu-truong', [m('pu', {})]),
+      bt('sua-sai-kieu', [m('pu', { productId: 7 }), m('pu', sp('xyz'))]),
+      ...voBocConsumer(`worker-${w}-sua`, w, ...Q.pu, sp(2)),
+      // --- product.deleted
+      bt('xoa-co-view', [m('pd', sp(1))]),
+      bt('xoa-chua-view', [m('pd', sp(2))]),
+      bt('xoa-da-xoa', [m('pd', sp(4))]),
+      bt('xoa-id-khong-ton-tai', [m('pd', sp(KHONG_CO)), m('pd', sp(NGOAC))]),
+      bt('xoa-thieu-truong', [m('pd', {})]),
+      bt('xoa-sai-kieu', [m('pd', { productId: null }), m('pd', { productId: 5 }), m('pd', sp('abc'))]),
+      bt('xoa-roi-tao', [m('pd', sp(1)), m('pc', sp(1))]),
+      ...voBocConsumer(`worker-${w}-xoa`, w, ...Q.pd, sp(1)),
+      // --- inventory.changed
+      bt('ton-co-view', [m('ic', ton(1)), m('ic', ton(7))]),
+      bt('ton-chua-view', [m('ic', ton(2)), m('ic', ton(6))]),
+      bt('ton-view-mo-coi', [m('ic', ton(99))]),
+      bt('ton-da-xoa', [m('ic', ton(4))]),
+      bt('ton-id-khong-ton-tai', [m('ic', ton(KHONG_CO))]),
+      bt('ton-slug-trung', [m('ic', ton(10))]),
+      bt('ton-thieu-truong', [m('ic', { skuId: 'sku' })]),
+      bt('ton-sai-kieu', [m('ic', { productId: null }), m('ic', { productId: 5 }), m('ic', ton('abc'))]),
+      ...voBocConsumer(`worker-${w}-ton`, w, ...Q.ic, ton(1)),
+      // --- rating.aggregated
+      bt('diem-hop-le', [m('ra', d1(4.125, 3)), m('ra', diem(5, 4.7524999999999995, 8))]),
+      bt('diem-chuoi', [m('ra', d1('3.456', 3))]),
+      bt('diem-avg-null-thieu', [m('ra', d1(null, 0)), m('ra', { productId: P(5), reviewCount: 7 })]),
+      bt('diem-thieu-count', [m('ra', { productId: P(1), avgRating: 2 })]),
+      bt('diem-chua-view', [m('ra', diem(2, 4.75, 4)), m('ra', diem(6, 1, 1))]),
+      bt('diem-view-mo-coi', [m('ra', diem(99, 1.5, 2))]),
+      bt('diem-da-xoa', [m('ra', diem(4, 2, 1))]),
+      bt('diem-id-khong-ton-tai', [m('ra', diem(KHONG_CO, 2, 1))]),
+      bt('diem-tran', [m('ra', d1(10)), m('ra', d1(9.995)), m('ra', d1('Infinity')), m('ra', tho(`{"productId":"${P(1)}","avgRating":1e400,"reviewCount":2}`)), m('ra', diem(KHONG_CO, 10, 1)), m('ra', diem(2, 10, 1))]),
+      bt('diem-sat-tran', [m('ra', d1('9.994999'))]),
+      bt('diem-nan', [m('ra', d1('NaN')), m('ra', diem(5, '-NaN', 2))]),
+      bt('diem-co-so-khac', [m('ra', d1('0x4.8')), m('ra', diem(5, '0b1p-3', 1)), m('ra', diem(7, '-0o7.4', 1)), m('ra', diem(99, '0X4', 1))]),
+      bt('diem-dang-thap-phan', [m('ra', d1('+4.5')), m('ra', diem(5, '.5', 1)), m('ra', diem(7, '5.', 1)), m('ra', diem(99, '4E-1', 1))]),
+      bt('diem-gach-duoi', [m('ra', d1('1_2e-1')), m('ra', diem(5, '1_0', 1)), m('ra', diem(7, '0x_1', 1))]),
+      bt('diem-lam-tron', [m('ra', d1(0.005)), m('ra', diem(5, -0.005, 1)), m('ra', diem(7, -0.001, 0)), m('ra', diem(99, '1e-50', 1))]),
+      bt('diem-mu-lon', [m('ra', d1('0e99999999999999999')), m('ra', diem(5, '1e99999999999999999', 1))]),
+      bt('diem-decimal-loi', [m('ra', d1(' 4 ')), m('ra', d1('')), m('ra', d1('abc')), m('ra', d1(true)), m('ra', d1([4])), m('ra', d1({})), m('ra', d1('nan')), m('ra', d1('infinity'))]),
+      bt('diem-dem-so', [m('ra', d1(1, 5.9)), m('ra', diem(5, 1, -5.5)), m('ra', diem(7, 1, 2147483647.5)), m('ra', diem(99, 1, -0.5))]),
+      bt('diem-dem-ngoai-int4', [m('ra', d1(1, 2147483648)), m('ra', d1(1, -2147483649)), m('ra', d1(1, 1e21)), m('ra', tho(`{"productId":"${P(1)}","avgRating":1,"reviewCount":1e400}`))]),
+      bt('diem-dem-phep', [m('ra', d1(1, { set: 2 })), m('ra', d1(1, { increment: 3 })), m('ra', d1(1, { decrement: 2 })), m('ra', d1(1, { multiply: 2 })),
+        m('ra', d1(1, { divide: 4 })), m('ra', d1(1, { divide: -2 })), m('ra', d1(1, { increment: 1.5 })), m('ra', tho(`{"productId":"${P(1)}","avgRating":1,"reviewCount":{"increment":-0}}`)), m('ra', d1(1, { multiply: 0.5 }))]),
+      bt('diem-dem-phep-loi', [m('ra', d1(1, { divide: 0 })), m('ra', d1(1, { increment: 2147483647 })), m('ra', d1(1, { increment: 3000000000 }))]),
+      bt('diem-dem-phep-chua-view', [m('ra', diem(2, 1, { divide: 0 })), m('ra', diem(6, 1, { increment: 2147483647 }))]),
+      bt('diem-dem-sai', [m('ra', d1(1, null)), m('ra', d1(1, '5')), m('ra', d1(1, true)), m('ra', d1(1, [])), m('ra', d1(1, [3])), m('ra', d1(1, {})),
+        m('ra', d1(1, { increment: 1, set: 2 })), m('ra', d1(1, { increment: '1' })), m('ra', d1(1, { foo: 1 })), m('ra', d1(1, { set: null })), m('ra', d1(1, { increment: {} }))]),
+      bt('diem-id-sai', [m('ra', diem(null, 1, 1)), m('ra', { avgRating: 1, reviewCount: 1 }), m('ra', diem(5, 1, 1)), m('ra', diem('abc', 1, 1))]),
+      bt('diem-id-dang-khac', [m('ra', diem('{01900000000070008000000000500001}', 1, 1)), m('ra', diem(HOA, 1, 1))]),
+      bt('diem-slug-trung', [m('ra', diem(10, 2, 1))]),
+      bt('diem-payload-la', [m('ra', null), m('ra', 'x')]),
+      ...voBocConsumer(`worker-${w}-diem`, w, ...Q.ra, d1(3.5, 2)),
+      // --- flash_sale.item.added / removed
+      bt('them-flash', [m('fa', item(2)), m('fa', item(7))]),
+      bt('them-chua-view-ket-thuc', [m('fa', item(8)), m('fa', item(9))]),
+      bt('them-thieu-truong', [m('fa', { campaignId: 'c', skuId: 's' })]),
+      bt('them-sai-kieu', [m('fa', { productId: 8 }), m('fa', item('abc'))]),
+      bt('them-id-khong-ton-tai', [m('fa', item(KHONG_CO))]),
+      ...voBocConsumer(`worker-${w}-them`, w, ...Q.fa, item(2)),
+      bt('bo-flash', [m('fr', item(2)), m('fr', item(7))]),
+      bt('bo-da-xoa', [m('fr', item(4))]),
+      bt('bo-thieu-truong', [m('fr', {})]),
+      bt('bo-sai-kieu', [m('fr', { productId: false })]),
+      bt('bo-id-khong-ton-tai', [m('fr', item(KHONG_CO))]),
+      ...voBocConsumer(`worker-${w}-bo`, w, ...Q.fr, item(7)),
+      // --- flash_sale.campaign.activated / ended
+      bt('camp-hop-le', [m('ca', camp([P(8), P(9)]))]),
+      bt('camp-trung-xoa-khong-co', [m('ca', camp([P(8), P(8), P(4), KHONG_CO]))]),
+      bt('camp-null-giua', [m('ca', camp([P(8), null, P(9)])), m('ca', camp([null]))]),
+      bt('camp-loi-giua-id-hong', [m('ca', camp([P(8), 'abc', P(9)]))]),
+      bt('camp-loi-giua-slug', [m('ca', camp([P(8), P(10), P(9)]))]),
+      bt('camp-loi-dau-so', [m('ca', camp([5, P(9)]))]),
+      bt('camp-loi-kieu-khac', [m('ca', camp([P(8), true])), m('ca', camp([[P(8)], P(9)])), m('ca', camp([{}, P(9)]))]),
+      bt('camp-chuoi', [m('ca', camp('abc')), m('ca', camp(''))]),
+      bt('camp-mang-rong', [m('ca', camp([]))]),
+      bt('camp-khong-lap', [m('ca', { campaignId: 'c' }), m('ca', camp(null)), m('ca', camp(5)), m('ca', camp({}))]),
+      bt('camp-payload-la', [m('ca', null), m('ca', 7)]),
+      ...voBocConsumer(`worker-${w}-camp`, w, ...Q.ca, camp([P(8), P(9)])),
+      bt('ket-thuc-hop-le', [m('ce', camp([P(2), P(7), P(8)]))]),
+      bt('ket-thuc-loi-cuoi', [m('ce', camp([P(8), 5]))]),
+      bt('ket-thuc-thieu', [m('ce', { campaignId: 'c' })]),
+      ...voBocConsumer(`worker-${w}-ket-thuc`, w, ...Q.ce, camp([P(9)])),
+      // --- chuỗi nhiều bước, khử trùng chéo queue
+      bt('chuoi-vong-doi', [m('pc', sp(2)), m('ic', ton(2)), m('ra', diem(2, 4.5, 2)), m('fa', item(2)), m('pd', sp(2)),
+        m('pu', sp(2)), m('ce', camp([P(2)])), m('ra', diem(2, null, { increment: 1 }))]),
+      bt('event-id-chung-hai-queue', [m('pc', sp(1), { messageId: 'chung', headers: { 'x-event-id': 'chung' } }),
+        m('pd', sp(1), { messageId: 'chung', headers: { 'x-event-id': 'chung' } })]),
+    ];
+  },
 };
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.

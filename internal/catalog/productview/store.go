@@ -2,13 +2,14 @@
 // (db/ownership.yaml), tương ứng ProductViewModule của NestJS
 // (modules/product-view).
 //
-// Module chỉ có phần ĐỌC, cho các route của catalog/product: product import
-// package này qua cạnh allowlist {catalog/product → catalog/productview}, như
+// Phần ĐỌC phục vụ các route của catalog/product: product import package này
+// qua cạnh allowlist {catalog/product → catalog/productview}, như
 // ProductController của Nest import ProductViewRepository. Lát 1b.2 thêm đọc
 // một dòng theo id hoặc slug cho route detail (spec SP1 §11.B, S23); lát 1c.2
 // thêm FindAllCursor cho route listing (SQL động, store_dynamic.go, spec
-// §12.B). Module chưa có route HTTP nên chưa có module.go/Mount: route admin
-// rebuild và consumer dựng view thuộc SP sau.
+// §12.B). Phần GHI (ghi.go) và 9 consumer dựng view (consumer.go) là worker
+// product-view của SP4a (spec SP4 §4.4). Module chưa có route HTTP nên chưa
+// có module.go/Mount: route admin rebuild thuộc SP sau.
 //
 // store.go bọc sqlc (ADR-004 §5). Luật (c) của test/arch cấm module khác gọi
 // method sinh từ productview.sql, nên họ đọc view qua Reader và nhận View —

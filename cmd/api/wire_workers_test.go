@@ -135,7 +135,7 @@ func TestBangWorker_Outbox(t *testing.T) {
 	d := testDeps()
 	d.MQ = &mq.Conn{}
 	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false,
-		worker.IdempotencyCleanup: false, worker.ReviewAggregation: true} {
+		worker.IdempotencyCleanup: false, worker.ReviewAggregation: true, worker.ProductView: true} {
 		dong, ok := bangWorker[ten]
 		if !ok {
 			t.Fatalf("bangWorker thiếu %s", ten)

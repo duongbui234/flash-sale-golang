@@ -22,6 +22,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
@@ -83,6 +84,15 @@ var dangKyWorker = []dongWorker{
 			{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}},
 		},
 		dung: dungReviewAggregation, toiThieu: 100, toiThieuBienThe: 5,
+	},
+	{ // Task 10: consumer (cổng §6.4: ≥ 100 cặp, mỗi biến thể ≥ 5).
+		ten: worker.ProductView, muc: "worker-product-view.muc.jsonl", seed: "product-view.sql",
+		bang: []replaydiff.Bang{
+			{Ten: "catalog.product_view", SapTheo: []string{"id"}},
+			{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+			{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}},
+		},
+		dung: dungProductView, toiThieu: 100, toiThieuBienThe: 5,
 	},
 }
 
@@ -155,6 +165,22 @@ func dungReviewAggregation(m moiTruongWorker) replaydiff.BenWorker {
 		cs[c.Queue] = c
 	}
 	return &replaydiff.BenGoWorker{BenGo: m.G, Consumer: cs, Han: pg.HanTxTheoEnv("production"), Log: log}
+}
+
+// dungProductView: 9 consumer productview.Consumers qua inbox.XuLy
+// (BenGoWorker.Consumer theo queue), đồng hồ của Ghi = đồng hồ ảo của bên Go
+// (Nest: Date ảo cho viewedAt, @updatedAt, outbox created_at), hạn tx
+// pg.HanTxTheoEnv("production") cho cả tx dispatch lẫn tx riêng của
+// ApDiem/ApTonKho (phán quyết R-13).
+func dungProductView(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	han := pg.HanTxTheoEnv("production")
+	g := productview.NewGhi(m.G.Pool, han, func() time.Time { return time.UnixMilli(m.Ms.Load()).UTC() }, log)
+	cs := map[string]inbox.Consumer{}
+	for _, c := range productview.Consumers(g) {
+		cs[c.Queue] = c
+	}
+	return &replaydiff.BenGoWorker{BenGo: m.G, Consumer: cs, Han: han, Log: log}
 }
 
 func TestReplayWorker(t *testing.T) {

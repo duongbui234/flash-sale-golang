@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/cron"
@@ -49,6 +50,7 @@ var bangWorker = map[string]dongBangWorker{
 	worker.OutboxCleanup:      {Tao: taoOutboxCleanup},
 	worker.IdempotencyCleanup: {Tao: taoIdempotencyCleanup},
 	worker.ReviewAggregation:  {CanMQ: true, Tao: taoReviewAggregation},
+	worker.ProductView:        {CanMQ: true, Tao: taoProductView},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -84,6 +86,17 @@ func taoReviewAggregation(d routerDeps) (worker.Worker, error) {
 	m := review.New(review.Deps{DB: d.Pool, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger})
 	return inbox.NewWorker(worker.ReviewAggregation, d.MQ, d.Pool, review.ConsumerTongHop(m),
 		pg.HanTxTheoEnv(d.Cfg.Env), d.Drain, d.Logger), nil
+}
+
+// taoProductView: 9 consumer product-view.*.q (prefetch 10, lỗi ⇒ Nack sang
+// DLX của exchange nguồn) dựng lại catalog.product_view và ghi
+// product-view.updated vào outbox, mỗi message một tx có hạn như
+// PrismaService (pg.HanTxTheoEnv); applyRatingUpdate/applyStockUpdate chạy tx
+// riêng cùng hạn (Nest: PrismaService toàn cục, ngoài tx dispatch).
+func taoProductView(d routerDeps) (worker.Worker, error) {
+	han := pg.HanTxTheoEnv(d.Cfg.Env)
+	g := productview.NewGhi(d.Pool, han, d.Now, d.Logger)
+	return inbox.NewWorker(worker.ProductView, d.MQ, d.Pool, productview.Consumers(g), han, d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm

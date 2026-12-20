@@ -87,7 +87,10 @@ func EventID(m TinNhanDen) (string, bool) {
 //  3. Handler (hay bất kỳ bước nào) lỗi, panic, Handler nil, hay tx quá hạn ⇒
 //     rollback, log error, Nack — dispatch của Nest bắt mọi exception
 //     (base-consumer.ts:112-121), không để một message làm sập tiến trình.
-//  4. Commit được ⇒ Ack.
+//  4. Commit được ⇒ Ack. COMMIT mà server đổi thành ROLLBACK (handler đã nuốt
+//     một lỗi SQL nên tx hỏng, như vòng campaign của product-view) ⇒ cũng
+//     Ack, log warning: Prisma 7.10 không ném khi COMMIT trả về ROLLBACK, nên
+//     dispatch của Nest trả undefined; tx (kể cả dòng khử trùng) mất trắng.
 //
 // Tx có hạn h như prisma.$transaction của dispatch (transactionOptions của
 // PrismaService, pg.HanTxTheoEnv): chờ kết nối quá h.Cho hay chạy quá h.Tong
@@ -115,6 +118,14 @@ func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, h p
 		}
 		return goiHandler(ctx, c.Handler, tx, m.Body)
 	}); err != nil {
+		if errors.Is(err, pgx.ErrTxCommitRollback) {
+			// Handler nuốt lỗi SQL (tx hỏng) rồi trả nil: COMMIT thành ROLLBACK
+			// phía server. Prisma 7.10 không ném ⇒ dispatch Ack, tx mất trắng
+			// (kể cả dòng khử trùng) — port nguyên.
+			log.WarnContext(ctx, msgCommitThanhRollback, slog.String("consumer", c.TenNest),
+				slog.String("event_id", eventIDLog(eventID, coID)))
+			return Ack
+		}
 		log.ErrorContext(ctx, msgHandlerLoi, thuocTinhLoi(c.TenNest, eventID, coID, err)...)
 		return Nack
 	}
@@ -158,16 +169,24 @@ const (
 	msgThanKhongPhaiJSON = "inbox: Error processing message on handler (body is not JSON)"
 	msgThieuEventID      = "inbox: message missing eventId — proceeding without dedup"
 	msgHandlerLoi        = "inbox: consumer handler failed"
+	// msgCommitThanhRollback: Prisma không log gì ở ca này; Go ghi warning để
+	// thấy được message bị Ack mà không ghi gì.
+	msgCommitThanhRollback = "inbox: COMMIT resulted in ROLLBACK (handler swallowed a SQL error) — acked like Prisma"
 )
+
+// eventIDLog: `eventId ?? 'unknown'` của câu log Nest.
+func eventIDLog(eventID string, coID bool) string {
+	if !coID {
+		return "unknown"
+	}
+	return eventID
+}
 
 // thuocTinhLoi: lỗi Postgres chỉ ghi nhãn (pg.NhanLoi) vì chữ lỗi của pgx
 // trích được giá trị cột (pg/loi.go); lỗi khác (nghiệp vụ của handler) ghi
 // nguyên chữ như errMsg của Nest.
 func thuocTinhLoi(consumer, eventID string, coID bool, err error) []any {
-	if !coID {
-		eventID = "unknown"
-	}
-	tt := []any{slog.String("consumer", consumer), slog.String("event_id", eventID)}
+	tt := []any{slog.String("consumer", consumer), slog.String("event_id", eventIDLog(eventID, coID))}
 	sqlstate, loai := pg.NhanLoi(err)
 	if sqlstate != "" {
 		return append(tt, slog.String("sqlstate", sqlstate))
