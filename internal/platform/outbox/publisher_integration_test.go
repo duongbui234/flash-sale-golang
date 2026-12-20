@@ -27,10 +27,28 @@ import (
 
 func poolTrang(t *testing.T) *pgxpool.Pool {
 	t.Helper()
+	return poolTu(t, nil)
+}
+
+// poolGhimNow: như poolTrang nhưng NOW() của database ghim ở nowGhim
+// (testdb.GhimNow) — test mốc ± 1 s không phụ thuộc thời gian thật trôi giữa
+// câu chèn và câu xoá.
+func poolGhimNow(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	return poolTu(t, func(db *testdb.DB) { testdb.GhimNow(t, db, nowGhim) })
+}
+
+const nowGhim = "2026-11-14 12:00:00+00"
+
+func poolTu(t *testing.T, chuanBi func(*testdb.DB)) *pgxpool.Pool {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("integration: cần Postgres")
 	}
 	db := testdb.TaoDatabaseCoSchema(t)
+	if chuanBi != nil {
+		chuanBi(db)
+	}
 	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: db.URL})
 	if err != nil {
 		t.Fatalf("pg.New(%s): %v", db.Ten, err)
@@ -414,8 +432,9 @@ func TestDonDep_QuaHanTx_RollbackKhongXoa(t *testing.T) {
 }
 
 // TestDonDep_MocBayNgay: chỉ PUBLISHED có published_at < NOW() − 7 ngày.
+// NOW() ghim (poolGhimNow) nên mốc ± 1 s tất định.
 func TestDonDep_MocBayNgay(t *testing.T) {
-	pool := poolTrang(t)
+	pool := poolGhimNow(t)
 	for id := int64(1); id <= 6; id++ {
 		themSuKien(t, pool, id, "Order", `{}`)
 	}

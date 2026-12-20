@@ -20,10 +20,28 @@ import (
 
 func poolTrang(t *testing.T) *pgxpool.Pool {
 	t.Helper()
+	return poolTu(t, nil)
+}
+
+// poolGhimNow: như poolTrang nhưng NOW() của database ghim ở nowGhim
+// (testdb.GhimNow) — test mốc ± 1 s không phụ thuộc thời gian thật trôi giữa
+// câu chèn và câu xoá.
+func poolGhimNow(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	return poolTu(t, func(db *testdb.DB) { testdb.GhimNow(t, db, nowGhim) })
+}
+
+const nowGhim = "2026-11-14 12:00:00+00"
+
+func poolTu(t *testing.T, chuanBi func(*testdb.DB)) *pgxpool.Pool {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("integration: cần Postgres")
 	}
 	db := testdb.TaoDatabaseCoSchema(t)
+	if chuanBi != nil {
+		chuanBi(db)
+	}
 	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: db.URL})
 	if err != nil {
 		t.Fatalf("pg.New(%s): %v", db.Ten, err)
@@ -62,9 +80,10 @@ func keyCon(t *testing.T, pool *pgxpool.Pool) []string {
 }
 
 // TestDonDep_ExpiresAtBien: chỉ dòng có expires_at < NOW() bị xoá — mốc ± 1 s,
-// mọi trạng thái (IN_PROGRESS, COMPLETED).
+// mọi trạng thái (IN_PROGRESS, COMPLETED). NOW() ghim (poolGhimNow) nên mốc
+// ± 1 s tất định.
 func TestDonDep_ExpiresAtBien(t *testing.T) {
-	pool := poolTrang(t)
+	pool := poolGhimNow(t)
 	themKey(t, pool, "a-tru-1s", "IN_PROGRESS", "-1 second")
 	themKey(t, pool, "b-cong-1s", "IN_PROGRESS", "1 second")
 	themKey(t, pool, "c-tru-1-ngay", "COMPLETED", "-1 day")
