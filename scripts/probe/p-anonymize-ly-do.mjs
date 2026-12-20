@@ -839,19 +839,19 @@ let msAo = DONG_HO;
 let quanSat = null; // {id, id036} của ca đang chạy
 let theoDoi = null; // {insert, newValue, loiPG, loiDV} của ca đang chạy
 
-// Lời gọi đang xét nằm trong yp của lượt Z tuần tự THAM SỐ Json (K(Z(t)) ở
-// #p/#u của runtime/client.js — new_value), không phải Z giải kết quả truy vấn
-// (zr.mapQueryEngineResult/unpack: cột DateTime của dòng trả về). Kiểm rẻ (6
-// khung) trước; có yp thì đọc cả stack (Z lồng sâu) để tìm khung gọi Z ngoài
-// cùng.
+// Lời gọi đang xét là decode tagged scalar trong lượt tuần tự THAM SỐ Json
+// (khung #p/#u của runtime/client.js — new_value), không phải decode kết quả
+// truy vấn (vn.mapQueryEngineResult/unpack). Prisma đổi tên minified theo bản:
+// 7.8 dùng yp/Z/gp; 7.10 dùng vp/Ae/Tp. Kiểm rẻ 6 khung trước, rồi đọc toàn
+// stack để bỏ các lớp decode và tìm khung tham số ngoài cùng.
 const MAU_CLIENT = String.raw`[^\n]*[\\/]@prisma[\\/]client[\\/]runtime[\\/]client\.js:\d+:\d+\)`;
-const MAU_YP = new RegExp(String.raw`\n\s+at yp \(` + MAU_CLIENT);
+const MAU_TAGGED = new RegExp(String.raw`\n\s+at (?:yp|vp) \(` + MAU_CLIENT);
 const MAU_GOI_Z = new RegExp(String.raw`^\s+at #[pu] \(` + MAU_CLIENT);
-function trongYp() {
+function trongTaggedThamSo() {
   const han = Error.stackTraceLimit;
   Error.stackTraceLimit = 6;
   let s = new Error().stack;
-  if (!MAU_YP.test(s)) {
+  if (!MAU_TAGGED.test(s)) {
     Error.stackTraceLimit = han;
     return false;
   }
@@ -859,8 +859,8 @@ function trongYp() {
   s = new Error().stack;
   Error.stackTraceLimit = han;
   const dong = s.split('\n');
-  let i = dong.findIndex((d) => /^\s+at yp \(/.test(d)) + 1;
-  while (i < dong.length && /^\s+at (?:Z|gp|Array\.map) \(/.test(dong[i])) i++;
+  let i = dong.findIndex((d) => /^\s+at (?:yp|vp) \(/.test(d)) + 1;
+  while (i < dong.length && /^\s+at (?:Z|gp|Ae|Tp|Array\.map) \(/.test(dong[i])) i++;
   return i < dong.length && MAU_GOI_Z.test(dong[i]);
 }
 function ghiId036() {
@@ -874,7 +874,7 @@ function caiMoc() {
   const DateThat = Date;
   globalThis.Date = new Proxy(DateThat, {
     construct(dich, ts2, moi) {
-      if (ts2.length > 0 && quanSat && trongYp()) ghiId036();
+      if (ts2.length > 0 && quanSat && trongTaggedThamSo()) ghiId036();
       return Reflect.construct(dich, ts2.length === 0 ? [msAo] : ts2, moi);
     },
     apply() {
@@ -888,18 +888,18 @@ function caiMoc() {
   const BigIntThat = BigInt;
   globalThis.BigInt = new Proxy(BigIntThat, {
     apply(dich, self, ts2) {
-      if (quanSat && typeof ts2[0] !== 'string' && trongYp()) ghiId036();
+      if (quanSat && typeof ts2[0] !== 'string' && trongTaggedThamSo()) ghiId036();
       return Reflect.apply(dich, self, ts2);
     },
   });
   const fromThat = Buffer.from;
   Buffer.from = function (...ts2) {
-    if (quanSat && ts2[1] === 'base64' && typeof ts2[0] !== 'string' && trongYp()) ghiId036();
+    if (quanSat && ts2[1] === 'base64' && typeof ts2[0] !== 'string' && trongTaggedThamSo()) ghiId036();
     return fromThat.apply(this, ts2);
   };
   const parseThat = JSON.parse;
   JSON.parse = function (...ts2) {
-    if (quanSat && typeof ts2[0] !== 'string' && trongYp()) ghiId036();
+    if (quanSat && typeof ts2[0] !== 'string' && trongTaggedThamSo()) ghiId036();
     return parseThat.apply(this, ts2);
   };
   // Decimal của @prisma/client-runtime-utils: thay exports (getter không sửa
@@ -914,7 +914,7 @@ function caiMoc() {
       k === 'Decimal'
         ? new Proxy(v, {
             construct(dich, ts2, moi) {
-              if (quanSat && trongYp()) ghiId036();
+              if (quanSat && trongTaggedThamSo()) ghiId036();
               return Reflect.construct(dich, ts2, moi);
             },
           })
@@ -1097,6 +1097,7 @@ async function dungAppCon(url, redisGia) {
   const cookieParser = req('cookie-parser');
   const { AuthController } = dist('modules/auth/auth.controller.js');
   const { AuthService } = dist('modules/auth/auth.service.js');
+  const { RealtimeSessionRegistry } = dist('core/realtime/realtime-session.registry.js');
   const { UserAnonymizationService } = dist('modules/auth/services/user-anonymization.service.js');
   const { AuthzService } = dist('modules/authz/authz.service.js');
   const { PoliciesGuard } = dist('modules/authz/guards/policies.guard.js');
@@ -1148,6 +1149,7 @@ async function dungAppCon(url, redisGia) {
     controllers: [AuthController],
     providers: [
       AuthService,
+      RealtimeSessionRegistry,
       CsrfService,
       AuditService,
       UserAnonymizationService,

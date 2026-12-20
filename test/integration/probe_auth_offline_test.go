@@ -803,7 +803,7 @@ func TestProbeAuthOffline_DuaDangKyTaiTaoOracle(t *testing.T) {
 // hạn transaction"; hợp đồng 2b §2 Task 2): câu lỗi, mã Prisma, ROLLBACK gửi ở
 // hạn hay không, số lệnh Redis của request, dòng iam.users của email, audit
 // user.registered (Nest ghi trước COMMIT, trên kết nối khác), kết nối "idle in
-// transaction" còn lại sau ca (NB-056: chỉ pool-can).
+// transaction" còn lại sau ca (Prisma 7.10.1 đã trả sạch).
 var muonHanTx = []struct {
 	ca                                      string
 	cauLoi, ma                              string
@@ -814,7 +814,7 @@ var muonHanTx = []struct {
 	{"het-han-sau-insert", "commit", "P2028", true, 9, 0, 1, 0},
 	{"insert-cho-khoa-rollback", "commit", "P2028", true, 9, 0, 1, 0},
 	{"insert-cho-khoa-commit", "taoUser", "P2002", true, 0, 1, 0, 0},
-	{"pool-can", "batDau", "P2028", false, 0, 0, 0, 1},
+	{"pool-can", "batDau", "P2028", false, 0, 0, 0, 0},
 }
 
 func kiemHanTxNhuAddendum(ds []map[string]any) []string {

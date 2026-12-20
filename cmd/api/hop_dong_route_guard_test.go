@@ -3,7 +3,7 @@
 // Test hợp đồng route↔guard (spec SP2 §13.1 M5; A26, AZ-C1; KS2 M3 §6.2 mục
 // 1), chạy trong `go test ./... -short` (không DB, không Redis thật). Nguồn
 // Nest là hai JSON do scripts/probe/p-route-guard.cjs chụp từ dist
-// (DependenciesScanner của @nestjs/core 11.1.19, Task 2(a) của lát 2c):
+// (DependenciesScanner của @nestjs/core 11.2.10, Task 2(a) của lát 2c):
 // test/contract/testdata/nest-route-guards.json (142 route: method, path
 // Express, public, csrfExempt, guards cục bộ, permissions…) và
 // nest-app-guards.json (thứ tự năm APP_GUARD). Go gắn guard theo route nên

@@ -65,7 +65,7 @@ func TestProbeAuthnBlocklist_ChupKhopGolden(t *testing.T) {
 				}
 			}
 			var than any
-			_ = json.Unmarshal([]byte(kq.Body), &than)
+			than, _ = chuanHoaThanGolden(kq.Body)
 			if kq.Status != rec.Status || !reflect.DeepEqual(h, rec.Headers) || !reflect.DeepEqual(than, rec.Body) {
 				t.Errorf("probe không tái tạo golden %s (dist đổi? chụp lại bằng capture-golden.sh):\n  status %d / %d\n  headers %v\n  golden  %v\n  body %s / %v",
 					id, kq.Status, rec.Status, h, rec.Headers, kq.Body, rec.Body)

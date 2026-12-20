@@ -3,7 +3,7 @@
 //
 // SP2 lát 2c, Task 2(a) (spec SP2 §13.1 M5, §13.4.1; hợp đồng 2c §2 Task 2(a)):
 // bảng route ↔ guard của NestJS, đọc từ CHÍNH backend/dist bằng DependenciesScanner
-// của @nestjs/core 11.1.19 trên AppModule thật — không dựng provider, không
+// của @nestjs/core 11.2.10 trên AppModule thật — không dựng provider, không
 // bootstrap app, không đọc tay. Dựng từ KS2 bang-chung/authz/trich-route-guard.cjs
 // (cột của bảng) và addendum bang-chung/k2c-thu-tu-guard.cjs (scanner, thứ tự
 // APP_GUARD).
@@ -105,7 +105,7 @@ async function main() {
   const { APP_GUARD } = req('@nestjs/core');
   const C = req('@nestjs/common/constants');
   const phienBan = req('@nestjs/core/package.json').version;
-  if (phienBan !== '11.1.19') throw new Error(`@nestjs/core ${phienBan}, cần 11.1.19`);
+  if (phienBan !== '11.2.10') throw new Error(`@nestjs/core ${phienBan}, cần 11.2.10`);
 
   const cfg = new ApplicationConfig();
   const container = new NestContainer(cfg);

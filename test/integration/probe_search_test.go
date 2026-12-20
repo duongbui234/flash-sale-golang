@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
+	"github.com/ddevtk/flash-sale-golang/test/golden"
 )
 
 const (
@@ -265,13 +266,13 @@ func TestProbeSearchOffline_Chup(t *testing.T) {
 	})
 	t.Run("es chet: 500 sau lỗi kết nối, header TokenBucket vẫn có", func(t *testing.T) {
 		k, _, code := chupOffline(t, muc("chet", ""), nil)
-		if code != 0 || k.Status != 500 || k.Body != loi500 || k.ESLuot != 0 || k.header("X-RateLimit-Limit") != "300" {
+		if code != 0 || k.Status != 500 || httpxtest.BoCorrelation(k.Body) != loi500 || k.ESLuot != 0 || k.header("X-RateLimit-Limit") != "300" {
 			t.Errorf("exit %d, %d %s esLuot %d, X-RateLimit-Limit %q", code, k.Status, k.Body, k.ESLuot, k.header("X-RateLimit-Limit"))
 		}
 	})
 	t.Run("v1 là JSON null: 500 (NB-027)", func(t *testing.T) {
 		k, _, code := chupOffline(t, muc("vcr", "null"), vcr(200, hitsSuggestThu))
-		if code != 0 || k.Status != 500 || k.Body != loi500 {
+		if code != 0 || k.Status != 500 || httpxtest.BoCorrelation(k.Body) != loi500 {
 			t.Errorf("exit %d, %d %s", code, k.Status, k.Body)
 		}
 	})
@@ -338,6 +339,23 @@ func volatileAppOffline(t *testing.T) map[string]bool {
 // banGhiGolden dựng golden từ output --chup như write_record của
 // scripts/capture-golden.sh: tên header hạ chữ (lặp thì cái sau thắng), header
 // volatile chỉ giữ tên, body là JSON nếu parse được, không thì bodyRaw.
+func chuanHoaThanGolden(raw string) (any, bool) {
+	var body any
+	than := strings.TrimSpace(raw)
+	if than == "" || than == "null" || !json.Valid([]byte(than)) {
+		return nil, false
+	}
+	if err := json.Unmarshal([]byte(than), &body); err != nil {
+		return nil, false
+	}
+	if m, ok := body.(map[string]any); ok {
+		if id, ok := m["correlationId"].(string); ok && id != "unknown" {
+			m["correlationId"] = golden.CorrelationIDGolden
+		}
+	}
+	return body, true
+}
+
 func banGhiGolden(t *testing.T, muc map[string]any, k ketQuaOffline, volatile map[string]bool) []byte {
 	t.Helper()
 	gop := map[string]string{}
@@ -355,8 +373,8 @@ func banGhiGolden(t *testing.T, muc map[string]any, k ketQuaOffline, volatile ma
 	slices.Sort(tenVolatile)
 	rec := map[string]any{"request": muc, "status": k.Status, "headers": headers, "volatileHeaders": tenVolatile,
 		"body": nil, "bodyRaw": k.Body}
-	if than := strings.TrimSpace(k.Body); json.Valid([]byte(than)) && than != "null" {
-		rec["body"], rec["bodyRaw"] = json.RawMessage(than), nil
+	if than, ok := chuanHoaThanGolden(k.Body); ok {
+		rec["body"], rec["bodyRaw"] = than, nil
 	}
 	raw, err := json.Marshal(rec)
 	if err != nil {

@@ -864,8 +864,9 @@ type caHanTxDK struct {
 
 // caHanTxChot: ĐÚNG năm ca của oracle, đúng thứ tự, cùng hai chỗ Go lệch có
 // mã: auditNest — Nest có dòng user.registered khi INSERT đã chạy (gửi trước
-// generateTokens), Go không bao giờ (ID-031); idleNest — Prisma để lại một kết
-// nối "idle in transaction" ở ca pool cạn (NB-056), Go không (ID-035). sqlGo:
+// generateTokens), Go không bao giờ (ID-031); idleNest — Prisma 7.10.1 trả sạch
+// cả kết nối pool cạn (NB-056 đã được runtime hiện sửa; Go cũng không để lại
+// transaction). sqlGo:
 // câu tx Go gửi (khoá thêm, oracle không có).
 var caHanTxChot = []struct {
 	ca                  string
@@ -876,7 +877,7 @@ var caHanTxChot = []struct {
 	{"het-han-sau-insert", 1, 0, []string{"begin", "UserTheoEmail", "TaoUser", "rollback"}},
 	{"insert-cho-khoa-rollback", 1, 0, []string{"begin", "UserTheoEmail", "TaoUser", "rollback"}},
 	{"insert-cho-khoa-commit", 0, 0, []string{"begin", "UserTheoEmail", "TaoUser/23505", "rollback"}},
-	{"pool-can", 0, 1, nil},
+	{"pool-can", 0, 0, nil},
 }
 
 // Thời hạn transaction của register (spec SP2 §12.3 bảng năm ca, §12.5.7;
@@ -898,7 +899,7 @@ var caHanTxChot = []struct {
 // refresh ⇒ «hashRefresh»), số dòng iam.users, hàng đợi sid/hex Go dùng đúng
 // phần Nest dùng (suy từ vetRedis và Set-Cookie: hangDoi của oracle là hàng
 // cấp) và không lấy thừa; audit Go 0 ở mọi ca (ID-031), không kết nối nào kẹt
-// trong transaction (ID-035). Hạn của oracle là của
+// trong transaction. Hạn của oracle là của
 // production: đúng hanTxTheoEnv("production").
 func TestDangKy_HanTx_KhopOracle(t *testing.T) {
 	if testing.Short() {
@@ -920,7 +921,7 @@ func TestDangKy_HanTx_KhopOracle(t *testing.T) {
 			t.Errorf("%s: hạn của oracle %+v, muốn hanTxTheoEnv(production) = %+v", o.Ca, o.HanTx, prod)
 		}
 		if o.SoAuditRegistered != chot.auditNest || o.IdleInTransactionSau != chot.idleNest {
-			t.Errorf("%s: oracle audit %d, idle %d; muốn %d, %d (ID-031, NB-056)", o.Ca, o.SoAuditRegistered,
+			t.Errorf("%s: oracle audit %d, idle %d; muốn %d, %d (ID-031)", o.Ca, o.SoAuditRegistered,
 				o.IdleInTransactionSau, chot.auditNest, chot.idleNest)
 		}
 		t.Run(o.Ca, func(t *testing.T) { chayCaHanTxDK(t, db, pool, sql, o, chot.sqlGo, i) })
