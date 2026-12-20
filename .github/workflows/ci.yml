@@ -64,6 +64,19 @@ jobs:
       redis:
         image: redis:7
         ports: ['6379:6379']
+      # Bộ test RabbitMQ thật của SP4a (test/integration/rabbitmq_sp4a_test.go,
+      # spec SP4 §6.3): cùng image với docker-compose.yml của Nest. User riêng
+      # `ci`, KHÔNG guest: guest chỉ nối được từ loopback BÊN TRONG container,
+      # còn job nối qua cổng map của docker (địa chỉ bridge) ⇒ ACCESS_REFUSED.
+      # check_port_connectivity đợi mọi listener, kể cả management 15672 mà
+      # test dùng để xoá sạch broker và so topology.
+      rabbitmq:
+        image: rabbitmq:3-management-alpine
+        env: { RABBITMQ_DEFAULT_USER: ci, RABBITMQ_DEFAULT_PASS: ci }
+        ports: ['5672:5672', '15672:15672']
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity" --health-interval 5s
+          --health-timeout 10s --health-retries 20
     steps:
       - uses: actions/checkout@v4
 
@@ -126,6 +139,8 @@ jobs:
       # DocAudit (database test) của thư viện chuẩn hoá golden offline auth.
       # ./test/shadow/kiemphien/... vì công cụ kiểm state phiên sau cắt (spec
       # SP2 §11.6) có test trên Redis DB 15 (kiểm và -thu-hoi).
+      # ./test/integration/... còn gồm bộ RabbitMQ thật của SP4a
+      # (rabbitmq_sp4a_test.go) trên service `rabbitmq` (RABBITMQ_URL).
       # KHÔNG ./...: test/contract t.Fatal khi thiếu GO_UPSTREAM (cần server
       # Go đang chạy), job này không dựng — và spike/ giờ là module riêng.
       # test/integration/capture_golden_test.go chạy scripts/capture-golden.sh
@@ -146,8 +161,12 @@ jobs:
           JWT_REFRESH_SECRET: ci-refresh-secret
           REDIS_HOST: localhost
           RABBITMQ_HOST: localhost
-          RABBITMQ_USER: guest
-          RABBITMQ_PASS: guest
+          RABBITMQ_USER: ci
+          RABBITMQ_PASS: ci
+          # Bật bộ test RabbitMQ thật (thiếu ⇒ Skip). Test xoá mọi queue/exchange
+          # của vhost / nên chỉ chạy trên broker thử ở loopback như service trên.
+          RABBITMQ_URL: amqp://ci:ci@localhost:5672/
+          RABBITMQ_MGMT_URL: http://localhost:15672
           # Cổng CHẾT cố định (spec SP1 §13.2, QĐ2): CI không có ES, và mọi
           # nhánh "ES sập" phải tất định, không phụ thuộc thứ gì đang nghe ở
           # :9200 của runner. Golden search replay bằng ES giả (VCR) hay cùng

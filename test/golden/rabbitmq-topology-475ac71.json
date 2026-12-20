@@ -1,0 +1,607 @@
+{
+  "bindings": [
+    {
+      "arguments": {},
+      "destination": "product-view.flash-campaign-activated.q",
+      "destination_type": "queue",
+      "routing_key": "flash_sale.campaign.activated",
+      "source": "flash_sale.events"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.flash-campaign-ended.q",
+      "destination_type": "queue",
+      "routing_key": "flash_sale.campaign.ended",
+      "source": "flash_sale.events"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.flash-item-added.q",
+      "destination_type": "queue",
+      "routing_key": "flash_sale.item.added",
+      "source": "flash_sale.events"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.flash-item-removed.q",
+      "destination_type": "queue",
+      "routing_key": "flash_sale.item.removed",
+      "source": "flash_sale.events"
+    },
+    {
+      "arguments": {},
+      "destination": "flash_sale.events.dlq",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "source": "flash_sale.events.dlx"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.inventory-changed.q",
+      "destination_type": "queue",
+      "routing_key": "inventory.changed",
+      "source": "inventory.events"
+    },
+    {
+      "arguments": {},
+      "destination": "inventory.events.dlq",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "source": "inventory.events.dlx"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "flash_sale.checkout_ready",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "flash_sale.reminder",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "order.cancelled",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "order.delivered",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "order.paid",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "order.placed",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "order.shipped",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "payment.failed",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "refund.approved",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "refund.requested",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "seller.application.approved",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.q",
+      "destination_type": "queue",
+      "routing_key": "seller.application.rejected",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "orders.stock-reservation.q",
+      "destination_type": "queue",
+      "routing_key": "order.cancelled",
+      "source": "orders.events"
+    },
+    {
+      "arguments": {},
+      "destination": "search.sync.product-view",
+      "destination_type": "queue",
+      "routing_key": "product-view.updated",
+      "source": "product-view.events"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.events.dlq",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "source": "product-view.events.dlx"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.product-created.q",
+      "destination_type": "queue",
+      "routing_key": "product.created",
+      "source": "product.events"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.product-deleted.q",
+      "destination_type": "queue",
+      "routing_key": "product.deleted",
+      "source": "product.events"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.product-updated.q",
+      "destination_type": "queue",
+      "routing_key": "product.updated",
+      "source": "product.events"
+    },
+    {
+      "arguments": {},
+      "destination": "product.events.dlq",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "source": "product.events.dlx"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.review.q",
+      "destination_type": "queue",
+      "routing_key": "review.created",
+      "source": "review.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.review.q",
+      "destination_type": "queue",
+      "routing_key": "review.flagged",
+      "source": "review.events"
+    },
+    {
+      "arguments": {},
+      "destination": "notifications.dispatch.review.q",
+      "destination_type": "queue",
+      "routing_key": "review.replied",
+      "source": "review.events"
+    },
+    {
+      "arguments": {},
+      "destination": "product-view.rating-aggregated.q",
+      "destination_type": "queue",
+      "routing_key": "rating.aggregated",
+      "source": "review.events"
+    },
+    {
+      "arguments": {},
+      "destination": "review.aggregation.created.q",
+      "destination_type": "queue",
+      "routing_key": "review.created",
+      "source": "review.events"
+    },
+    {
+      "arguments": {},
+      "destination": "review.aggregation.edited.q",
+      "destination_type": "queue",
+      "routing_key": "review.edited",
+      "source": "review.events"
+    },
+    {
+      "arguments": {},
+      "destination": "review.aggregation.removed.q",
+      "destination_type": "queue",
+      "routing_key": "review.removed",
+      "source": "review.events"
+    },
+    {
+      "arguments": {},
+      "destination": "review.aggregation.status.q",
+      "destination_type": "queue",
+      "routing_key": "review.status_changed",
+      "source": "review.events"
+    },
+    {
+      "arguments": {},
+      "destination": "review.events.dlq",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "source": "review.events.dlx"
+    },
+    {
+      "arguments": {},
+      "destination": "search.sync.category-moved",
+      "destination_type": "queue",
+      "routing_key": "category.moved",
+      "source": "search.events"
+    },
+    {
+      "arguments": {},
+      "destination": "search.sync.product.dlq",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "source": "search.events.dlx"
+    }
+  ],
+  "exchanges": [
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "flash_sale.events",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "flash_sale.events.dlx",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "inventory.events",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "inventory.events.dlx",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "orders.dlx",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "orders.events",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "product-view.events",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "product-view.events.dlx",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "product.events",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "product.events.dlx",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "review.events",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "review.events.dlx",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "search.events",
+      "type": "topic"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "search.events.dlx",
+      "type": "topic"
+    }
+  ],
+  "nguon": {
+    "chup_bang": "scripts/probe/p-chup-topology.sh",
+    "ghi_chu": "chỉ trường cấu hình; timestamp và traceparent của message chỉ ghi có/không",
+    "nest": "475ac71",
+    "rabbitmq_luc_chup": "3.12.1"
+  },
+  "queues": [
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "flash_sale.events.dlq"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "inventory.events.dlq"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "orders.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "notifications.dispatch.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "review.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "notifications.dispatch.review.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "orders.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "orders.stock-reservation.q"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.events.dlq"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "flash_sale.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.flash-campaign-activated.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "flash_sale.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.flash-campaign-ended.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "flash_sale.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.flash-item-added.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "flash_sale.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.flash-item-removed.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "inventory.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.inventory-changed.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "product.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.product-created.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "product.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.product-deleted.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "product.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.product-updated.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "review.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product-view.rating-aggregated.q"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "product.events.dlq"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "review.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "review.aggregation.created.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "review.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "review.aggregation.edited.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "review.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "review.aggregation.removed.q"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "review.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "review.aggregation.status.q"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "review.events.dlq"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "search.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "search.sync.category-moved"
+    },
+    {
+      "arguments": {
+        "x-dead-letter-exchange": "product-view.events.dlx"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "search.sync.product-view"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "exclusive": false,
+      "name": "search.sync.product.dlq"
+    }
+  ],
+  "tin_nhan_outbox": {
+    "exchange": "search.events",
+    "payload": "{\"n\":12345678901234568,\"p\":\"100.0000\",\"s\":\"ă\",\"x\":[1.5,null,true]}",
+    "payload_encoding": "string",
+    "properties": {
+      "delivery_mode": 2,
+      "headers": {
+        "traceparent": "<trace: bỏ qua, ID-040>",
+        "x-aggregate-id": "p-chup-aggregate",
+        "x-aggregate-type": "SearchSync",
+        "x-event-id": "990001"
+      },
+      "message_id": "990001",
+      "timestamp": "<có>",
+      "type": "p-chup.thuoc-tinh"
+    },
+    "routing_key": "p-chup.thuoc-tinh"
+  }
+}

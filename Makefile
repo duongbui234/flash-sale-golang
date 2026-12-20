@@ -19,6 +19,9 @@ test:            ## unit test, không cần hạ tầng
 # ./test/shadow/authdiff/...: DumpRedis/NapRedis trên Redis DB 15 và DocAudit
 # trên database test (thư viện chuẩn hoá của golden offline auth; hợp đồng 2a
 # Task 11).
+# ./test/integration/...: gồm bộ RabbitMQ thật của SP4a (rabbitmq_sp4a_test.go,
+# spec SP4 §6.3) — Skip khi thiếu RABBITMQ_URL; broker phải là broker thử ở
+# loopback (test xoá mọi queue/exchange của vhost /).
 # ./test/shadow/kiemphien/...: công cụ kiểm state phiên sau cắt route auth
 # (spec SP2 §11.6) — test kiểm và -thu-hoi trên Redis DB 15.
 # ./test/shadow/replaydiff/...: dump bảng và bộ so của parallel replay (spec
