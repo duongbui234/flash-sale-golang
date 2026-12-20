@@ -45,6 +45,27 @@ CONG_NEST=${CONG_NEST:-18765}
 
 log() { echo "p-chup-topology: $*" >&2; }
 
+# 0. Rào chắn TRƯỚC mọi thứ khác: script xoá mọi queue/exchange của vhost /
+# (bước dọn), nên cả URL AMQP lẫn management phải ở loopback (localhost,
+# 127.0.0.0/8, ::1) — cùng luật hostLoopback của rabbitmq_sp4a_test.go.
+for bien in "RABBITMQ_URI=$AMQP_URI" "RABBITMQ_MGMT_URL=$MGMT"; do
+  python3 -c 'import ipaddress, sys, urllib.parse
+ten, _, raw = sys.argv[1].partition("=")
+try:
+    h = urllib.parse.urlsplit(raw).hostname or ""
+except ValueError:
+    h = ""
+ok = h == "localhost"
+if not ok:
+    try:
+        ok = ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        ok = False
+if not ok:
+    print(f"p-chup-topology: {ten} trỏ tới {h!r}: chỉ chạy trên broker thử ở loopback (localhost, 127.0.0.0/8, ::1)", file=sys.stderr)
+    sys.exit(1)' "$bien" || exit 1
+done
+
 that=$(git -C "$NEST_BACKEND" rev-parse --short=7 HEAD)
 if [ "$that" != "$COMMIT" ]; then
   log "Nest ở $that, cần $COMMIT"
@@ -73,17 +94,20 @@ for e in json.load(sys.stdin):
     while read -r e; do mgmt -X DELETE "$MGMT/api/exchanges/%2F/$e" >/dev/null || true; done
   rm -rf "$tmp"
 }
-trap don_dep EXIT
+# Tới khi biết broker trắng chỉ dọn thư mục tạm: don_dep xoá mọi queue/exchange
+# của vhost /, nên chỉ được gài SAU khi bước 1 qua.
+trap 'rm -rf "$tmp"' EXIT
 
 # 1. Broker phải trắng: không queue, chỉ exchange mặc định.
 mgmt "$MGMT/api/queues/%2F" > "$tmp/q0.json"
 mgmt "$MGMT/api/exchanges/%2F" > "$tmp/e0.json"
-python3 - "$tmp/q0.json" "$tmp/e0.json" <<'PY' || { log "broker không trắng (vhost / còn queue hay exchange tự khai)"; trap - EXIT; rm -rf "$tmp"; exit 1; }
+python3 - "$tmp/q0.json" "$tmp/e0.json" <<'PY' || { log "broker không trắng (vhost / còn queue hay exchange tự khai)"; exit 1; }
 import json, sys
 q = json.load(open(sys.argv[1]))
 e = [x for x in json.load(open(sys.argv[2])) if x["name"] and not x["name"].startswith("amq.")]
 sys.exit(1 if q or e else 0)
 PY
+trap don_dep EXIT
 
 # 2. Khởi động Nest (env tối thiểu; MinIO/ES cố ý chết).
 log "khởi động Nest $COMMIT (log: $tmp/nest.log)"

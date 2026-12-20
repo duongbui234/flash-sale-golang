@@ -12,14 +12,19 @@ package integration
 // ở RABBITMQ_MGMT_URL, mặc định http://<host của RABBITMQ_URL>:15672. Broker
 // phải là broker THỬ ở loopback: mỗi test xoá mọi queue, exchange không mặc
 // định và connection của vhost / trước và sau khi chạy (so topology cần broker
-// trắng, và nhờ vậy chạy lại bao nhiêu lần cũng như nhau).
+// trắng, và nhờ vậy chạy lại bao nhiêu lần cũng như nhau). Cả RABBITMQ_URL lẫn
+// RABBITMQ_MGMT_URL phải trỏ localhost / 127.0.0.0/8 / ::1, không thì Fatal
+// (hostLoopback).
 //
 // "Broker tắt" mô phỏng bằng proxy TCP trong test (proxyTCP) đứng giữa
 // mq.Conn và broker: cắt (đóng mọi socket, từ chối nối mới) hay treo (ngừng
 // chuyển byte, giữ socket). Cách này chạy như nhau ở local (không có docker)
 // và trên CI (service container không dừng được từ trong job), và cắt được
 // đúng lúc giữa nhịp. Ca connection.blocked thật (memory alarm qua
-// rabbitmqctl) chỉ chạy khi có rabbitmqctl dùng được (local), CI Skip.
+// rabbitmqctl) chỉ chạy khi có rabbitmqctl dùng được (local), CI Skip. Ca đó
+// đặt ngưỡng bộ nhớ về 0 và trả lại trong t.Cleanup: giết tiến trình test giữa
+// chừng thì broker local kẹt memory alarm — gỡ bằng
+// `rabbitmqctl set_vm_memory_high_watermark 0.4`.
 
 import (
 	"bytes"
@@ -96,14 +101,11 @@ func moBroker(t *testing.T) *brokerThu {
 	if raw == "" {
 		t.Skip("RABBITMQ_URL chưa set — bộ test RabbitMQ thật chỉ chạy khi có broker thử (CI có)")
 	}
-	u, err := url.Parse(raw)
+	host, err := hostLoopback("RABBITMQ_URL", raw)
 	if err != nil {
-		t.Fatalf("RABBITMQ_URL: %v", err)
+		t.Fatal(err)
 	}
-	host := u.Hostname()
-	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		t.Fatalf("RABBITMQ_URL trỏ tới %s: bộ test xoá mọi queue/exchange của vhost /, chỉ chạy trên broker thử ở loopback", host)
-	}
+	u, _ := url.Parse(raw) // hostLoopback đã parse được
 	port := 5672
 	if p := u.Port(); p != "" {
 		if port, err = strconv.Atoi(p); err != nil {
@@ -121,11 +123,69 @@ func moBroker(t *testing.T) *brokerThu {
 	if mgmt == "" {
 		mgmt = "http://" + net.JoinHostPort(host, "15672")
 	}
+	// Mọi lệnh phá (xoaSach: đóng connection, xoá queue/exchange) đi qua
+	// management API, nên chính URL này phải ở loopback — kiểm RABBITMQ_URL
+	// thôi thì RABBITMQ_MGMT_URL trỏ broker thật vẫn bị xoá sạch.
+	if _, err := hostLoopback("RABBITMQ_MGMT_URL", mgmt); err != nil {
+		t.Fatal(err)
+	}
 	b := &brokerThu{host: host, port: port, user: user, pass: pass, mgmt: strings.TrimRight(mgmt, "/"),
 		http: &http.Client{Timeout: 10 * time.Second}}
 	b.xoaSach(t)
 	t.Cleanup(func() { b.xoaSach(t) }) // đăng ký ĐẦU ⇒ chạy CUỐI, sau khi connection của test đã đóng
 	return b
+}
+
+// hostLoopback trả host của URL raw (đọc từ biến môi trường ten) khi host đó
+// là localhost hay IP loopback (127.0.0.0/8, ::1); khác đi (kể cả thiếu host
+// hay không parse được) ⇒ lỗi. Rào chắn của moBroker: bộ test xoá mọi
+// queue/exchange/connection của vhost /, chỉ được chạm broker thử ở loopback.
+func hostLoopback(ten, raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("%s: %v", ten, err)
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return host, nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return host, nil
+	}
+	return "", fmt.Errorf("%s trỏ tới %q: bộ test xoá mọi queue/exchange/connection của vhost /, chỉ chạy trên broker thử ở loopback (localhost, 127.0.0.0/8, ::1)", ten, host)
+}
+
+// TestHostLoopback: rào chắn loopback của moBroker (unit, chạy cả khi -short).
+func TestHostLoopback(t *testing.T) {
+	duoc := []string{
+		"amqp://guest:guest@127.0.0.1:5672/",
+		"amqp://localhost",
+		"http://LOCALHOST:15672",
+		"http://guest:guest@127.0.0.1:15672",
+		"http://127.4.5.6:15672/",
+		"http://[::1]:15672",
+	}
+	for _, raw := range duoc {
+		if _, err := hostLoopback("X", raw); err != nil {
+			t.Errorf("hostLoopback(%q) = %v, muốn được", raw, err)
+		}
+	}
+	cam := []string{
+		"http://rabbit.prod.internal:15672",
+		"http://10.0.0.5:15672",
+		"http://0.0.0.0:15672",
+		"http://localhost.example.com:15672",
+		"http://127.0.0.1.nip.io:15672",
+		"http://guest:guest@[2001:db8::1]:15672",
+		"localhost:15672", // thiếu scheme ⇒ không có host
+		"",
+		"http://%zz",
+	}
+	for _, raw := range cam {
+		if host, err := hostLoopback("X", raw); err == nil {
+			t.Errorf("hostLoopback(%q) = %q, nil; muốn lỗi", raw, host)
+		}
+	}
 }
 
 func (b *brokerThu) urlAMQP() string {
@@ -425,10 +485,11 @@ func bangAMQP(m map[string]any) amqp.Table {
 
 var hanThuMQ = pg.HanTxTheoEnv("test")
 
-// consumerSP4a dựng consumer của 4 worker inbox bằng ĐÚNG các hàm dựng mà
-// cmd/api/wire_workers.go gọi (taoReviewAggregation, taoProductView,
-// taoSearchSync, taoSearchCategoryMoved). Client ES nil: handler search không
-// chạy ở đây (test nào cần handler đều thay Handler).
+// consumerSP4a dựng consumer của 4 worker inbox bằng cách CHÉP LẠI thân các
+// hàm dựng của cmd/api/wire_workers.go (taoReviewAggregation, taoProductView,
+// taoSearchSync, taoSearchCategoryMoved) — chúng ở package main, test không
+// import được. Sửa các hàm đó thì sửa theo ở đây. Client ES nil: handler
+// search không chạy ở đây (test nào cần handler đều thay Handler).
 func consumerSP4a(pool *pgxpool.Pool, log *slog.Logger) map[string][]inbox.Consumer {
 	rv := review.New(review.Deps{DB: pool, Now: clock.NowUTC, Env: "test", Logger: log})
 	g := productview.NewGhi(pool, hanThuMQ, clock.NowUTC, log)
@@ -1400,9 +1461,17 @@ func nhipBiChan(t *testing.T, p *outbox.Publisher, pool *pgxpool.Pool, soNhip in
 //     khi publish tuần tự — 2 s mỗi lần thì cửa sổ lăn 10 s chỉ có ≤ 5 lượt,
 //     dưới volumeThreshold 10 nên breaker không bao giờ mở; chặn trên thật là
 //     lúc đường thông lại hay connection chết (heartbeat).
+//     Mức "≤ 2 goroutine rò mỗi publish bị chặn" là hành vi HIỆN TẠI được
+//     chấp nhận, chờ việc tiếp theo: mq.Publisher fail nhanh theo
+//     NotifyBlocked (làm trước khi cắt outbox-publisher trên dev). Khi đó siết
+//     lại mức này (ở đây và ở connection-blocked).
 //   - connection-blocked: như treo nhưng bằng memory alarm thật của broker
 //     (rabbitmqctl set_vm_memory_high_watermark 0 ⇒ connection.blocked). Chỉ
-//     chạy khi rabbitmqctl dùng được (local); CI Skip.
+//     chạy khi rabbitmqctl dùng được (local); CI Skip. Ngưỡng được trả lại
+//     trong t.Cleanup; GIẾT tiến trình test giữa chừng (Ctrl-C hai lần, kill,
+//     timeout của go test) thì cleanup không chạy và broker local KẸT memory
+//     alarm (mọi publisher bị chặn) — gỡ bằng
+//     `rabbitmqctl set_vm_memory_high_watermark 0.4`.
 func TestPublisher_BrokerTat_TraVeNgay(t *testing.T) {
 	t.Run("cat-giua-nhip", func(t *testing.T) {
 		b := moBroker(t)
@@ -1467,6 +1536,8 @@ func TestPublisher_BrokerTat_TraVeNgay(t *testing.T) {
 		const soNhip = 3
 		ids, tang := nhipBiChan(t, p, pool, soNhip, g0)
 		t.Logf("goroutine: trước %d, sau %d nhịp bị treo +%d", g0, soNhip, tang)
+		// ≤ 2 mỗi publish: hành vi hiện tại, siết khi có NotifyBlocked
+		// fail-fast trong mq.Publisher (xem doc của test).
 		if tang > 2*soNhip+2 {
 			t.Errorf("goroutine tăng %d sau %d publish bị treo, muốn ≤ %d (≤ 2 mỗi publish)", tang, soNhip, 2*soNhip+2)
 		}
@@ -1495,6 +1566,9 @@ func TestPublisher_BrokerTat_TraVeNgay(t *testing.T) {
 		tho := b.amqpTho(t)
 		bao := tho.NotifyBlocked(make(chan amqp.Blocking, 4))
 		g0 := demGoroutine() // sau khi mở tho: goroutine của nó không tính vào phần tăng
+		// Từ đây broker ở memory alarm tới khi đặt lại ngưỡng. Process bị giết
+		// trước cleanup ⇒ broker local kẹt alarm; gỡ tay:
+		// rabbitmqctl set_vm_memory_high_watermark 0.4
 		chayCtl(t, ctl, "set_vm_memory_high_watermark", "0")
 		t.Cleanup(func() { chayCtl(t, ctl, "set_vm_memory_high_watermark", nguong) })
 		choBlocked(t, tho, bao, true)
@@ -1502,6 +1576,8 @@ func TestPublisher_BrokerTat_TraVeNgay(t *testing.T) {
 		const soNhip = 3
 		ids, tang := nhipBiChan(t, p, pool, soNhip, g0)
 		t.Logf("goroutine: trước %d, sau %d nhịp bị chặn +%d", g0, soNhip, tang)
+		// ≤ 2 mỗi publish: hành vi hiện tại, siết khi có NotifyBlocked
+		// fail-fast trong mq.Publisher (xem doc của test).
 		if tang > 2*soNhip+2 {
 			t.Errorf("goroutine tăng %d sau %d publish bị chặn, muốn ≤ %d (≤ 2 mỗi publish)", tang, soNhip, 2*soNhip+2)
 		}
@@ -1602,9 +1678,16 @@ func TestPublisher_ThuocTinhKhopNest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ch.QueueDeclare(qBat, false, false, false, false, nil); err != nil {
+	// durable (xoá trong cleanup): queue transient không exclusive là tính năng
+	// deprecated transient_nonexcl_queues của RabbitMQ 3.13+; exclusive cũng
+	// không được vì management API đọc message (/get) qua connection riêng của
+	// nó ⇒ 405 RESOURCE_LOCKED.
+	if _, err := ch.QueueDeclare(qBat, true, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		b.goi(t, http.MethodDelete, "/api/queues/%2F/"+url.PathEscape(qBat), nil, nil, true)
+	})
 	if err := ch.QueueBind(qBat, f.TinNhanOutbox.RoutingKey, f.TinNhanOutbox.Exchange, false, nil); err != nil {
 		t.Fatal(err)
 	}

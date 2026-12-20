@@ -65,13 +65,16 @@ jobs:
         image: redis:7
         ports: ['6379:6379']
       # Bộ test RabbitMQ thật của SP4a (test/integration/rabbitmq_sp4a_test.go,
-      # spec SP4 §6.3): cùng image với docker-compose.yml của Nest. User riêng
-      # `ci`, KHÔNG guest: guest chỉ nối được từ loopback BÊN TRONG container,
-      # còn job nối qua cổng map của docker (địa chỉ bridge) ⇒ ACCESS_REFUSED.
+      # spec SP4 §6.3): cùng dòng image với docker-compose.yml của Nest
+      # (rabbitmq:3-management-alpine), ghim phiên bản cụ thể để run không đổi
+      # theo tag trôi. User riêng `ci` đặt qua RABBITMQ_DEFAULT_USER/PASS: test
+      # không dựa vào user mặc định guest (image chính thức hiện mở guest cho
+      # nối từ ngoài container bằng loopback_users.guest = false, nhưng đó là
+      # mặc định của image, không phải hợp đồng mà job nên dựa vào).
       # check_port_connectivity đợi mọi listener, kể cả management 15672 mà
       # test dùng để xoá sạch broker và so topology.
       rabbitmq:
-        image: rabbitmq:3-management-alpine
+        image: rabbitmq:3.13.7-management-alpine
         env: { RABBITMQ_DEFAULT_USER: ci, RABBITMQ_DEFAULT_PASS: ci }
         ports: ['5672:5672', '15672:15672']
         options: >-
