@@ -179,6 +179,28 @@ func (q *Queries) DeleteReviewVotesOfUser(ctx context.Context, arg DeleteReviewV
 	return err
 }
 
+const docTongHopSanPham = `-- name: DocTongHopSanPham :one
+SELECT COALESCE(avg_rating::text, '')::text AS avg_rating, review_count, star_distribution
+FROM catalog.products WHERE id = $1::text::uuid
+`
+
+type DocTongHopSanPhamRow struct {
+	AvgRating        string
+	ReviewCount      int32
+	StarDistribution []byte
+}
+
+// cross-read: catalog.products (chủ: catalog/product)
+// product.findUniqueOrThrow({ select: { avgRating, reviewCount,
+// starDistribution } }): không có ⇒ ErrNoRows (P2025) ⇒ Nack. avg_rating đi
+// text, NULL ⇒ ” ('NaN' giữ được: Decimal của Prisma cũng giữ NaN).
+func (q *Queries) DocTongHopSanPham(ctx context.Context, id string) (DocTongHopSanPhamRow, error) {
+	row := q.db.QueryRow(ctx, docTongHopSanPham, id)
+	var i DocTongHopSanPhamRow
+	err := row.Scan(&i.AvgRating, &i.ReviewCount, &i.StarDistribution)
+	return i, err
+}
+
 const editReview = `-- name: EditReview :one
 UPDATE catalog.product_reviews SET
   rating = $1, comment = $2, images = $3::text::jsonb,
@@ -342,6 +364,92 @@ func (q *Queries) GetReviewVote(ctx context.Context, arg GetReviewVoteParams) ([
 	return items, nil
 }
 
+const ghiTongHopSanPham = `-- name: GhiTongHopSanPham :exec
+UPDATE catalog.products
+SET avg_rating = $1::text::numeric, review_count = $2,
+    star_distribution = $3::jsonb,
+    rating_updated_at = $4::timestamp, updated_at = $4::timestamp
+WHERE id = $5::text::uuid
+`
+
+type GhiTongHopSanPhamParams struct {
+	Avg              *string
+	ReviewCount      int32
+	StarDistribution []byte
+	Luc              time.Time
+	ID               string
+}
+
+// product.update của applyCreate/applyRemove (+ @updatedAt). avg là chuỗi
+// toFixed(2) của JS (Prisma.Decimal), NULL khi count về 0.
+func (q *Queries) GhiTongHopSanPham(ctx context.Context, arg GhiTongHopSanPhamParams) error {
+	_, err := q.db.Exec(ctx, ghiTongHopSanPham,
+		arg.Avg,
+		arg.ReviewCount,
+		arg.StarDistribution,
+		arg.Luc,
+		arg.ID,
+	)
+	return err
+}
+
+const ghiTongHopSuaSanPham = `-- name: GhiTongHopSuaSanPham :exec
+UPDATE catalog.products
+SET avg_rating = $1::text::numeric, star_distribution = $2::jsonb,
+    rating_updated_at = $3::timestamp, updated_at = $3::timestamp
+WHERE id = $4::text::uuid
+`
+
+type GhiTongHopSuaSanPhamParams struct {
+	Avg              string
+	StarDistribution []byte
+	Luc              time.Time
+	ID               string
+}
+
+// product.update của applyEdit: không đụng review_count.
+func (q *Queries) GhiTongHopSuaSanPham(ctx context.Context, arg GhiTongHopSuaSanPhamParams) error {
+	_, err := q.db.Exec(ctx, ghiTongHopSuaSanPham,
+		arg.Avg,
+		arg.StarDistribution,
+		arg.Luc,
+		arg.ID,
+	)
+	return err
+}
+
+const khoaSanPhamTongHop = `-- name: KhoaSanPhamTongHop :many
+
+SELECT id FROM catalog.products WHERE id = $1::text::uuid FOR UPDATE
+`
+
+// Consumer review.aggregation (SP4a Task 9, spec SP4 §4.3;
+// review-aggregation.consumer.ts + review-aggregation.service.ts). id đi TEXT
+// rồi ép ::uuid phía Postgres như tham số Prisma: Postgres tự phân tích (chữ
+// hoa, không gạch, ngoặc nhọn đều nhận); chuỗi hỏng ⇒ 22P02 ⇒ Nack.
+// cross-read: catalog.products (chủ: catalog/product)
+// $queryRaw`SELECT id FROM catalog.products WHERE id = ${p.productId}::uuid FOR UPDATE`:
+// productId undefined/null ⇒ NULL ⇒ 0 dòng, không lỗi.
+func (q *Queries) KhoaSanPhamTongHop(ctx context.Context, id *string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, khoaSanPhamTongHop, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const loadOrderItemContext = `-- name: LoadOrderItemContext :many
 
 SELECT
@@ -385,6 +493,7 @@ type LoadOrderItemContextRow struct {
 // cross-read: trading.refund_requests (chủ: trading/refund)
 // cross-read: catalog.shops (chủ: catalog/shop)
 // cross-read: platform.file_objects (chủ: platform/storage)
+// cross-read: catalog.products (chủ: catalog/product)
 //
 // id nhận từ path đi TEXT rồi ép ::uuid như Prisma (chuỗi hỏng ⇒ 22P02 ⇒
 // 500). Mốc thời gian (created_at, updated_at…) do app gửi: Prisma tự điền

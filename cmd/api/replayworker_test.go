@@ -18,11 +18,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/inbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
@@ -71,6 +74,15 @@ var dangKyWorker = []dongWorker{
 		ten: worker.IdempotencyCleanup, muc: "worker-idempotency-cleanup.muc.jsonl", seed: "worker-rong.sql",
 		bang: []replaydiff.Bang{{Ten: "platform.idempotency_keys", SapTheo: []string{"user_id", "endpoint", "key"}}},
 		dung: dungIdempotencyCleanup, toiThieu: 0, toiThieuBienThe: 5,
+	},
+	{ // Task 9: consumer (cổng §6.4: ≥ 100 cặp, mỗi biến thể ≥ 5).
+		ten: worker.ReviewAggregation, muc: "worker-review-aggregation.muc.jsonl", seed: "review-tonghop.sql",
+		bang: []replaydiff.Bang{
+			{Ten: "catalog.products", SapTheo: []string{"id"}},
+			{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+			{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}},
+		},
+		dung: dungReviewAggregation, toiThieu: 100, toiThieuBienThe: 5,
 	},
 }
 
@@ -126,6 +138,23 @@ func dungIdempotencyCleanup(m moiTruongWorker) replaydiff.BenWorker {
 			return err
 		},
 	}}
+}
+
+// dungReviewAggregation: 4 consumer review.ConsumerTongHop qua inbox.XuLy
+// (BenGoWorker.Consumer theo queue), đồng hồ của module = đồng hồ ảo của bên
+// Go (Nest: Date ảo cho ratingUpdatedAt, @updatedAt, outbox created_at), hạn
+// tx pg.HanTxTheoEnv("production") (phán quyết R-13).
+func dungReviewAggregation(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	mod := review.New(review.Deps{
+		DB: m.G.Pool, Env: "production", Logger: log,
+		Now: func() time.Time { return time.UnixMilli(m.Ms.Load()).UTC() },
+	})
+	cs := map[string]inbox.Consumer{}
+	for _, c := range review.ConsumerTongHop(mod) {
+		cs[c.Queue] = c
+	}
+	return &replaydiff.BenGoWorker{BenGo: m.G, Consumer: cs, Han: pg.HanTxTheoEnv("production"), Log: log}
 }
 
 func TestReplayWorker(t *testing.T) {

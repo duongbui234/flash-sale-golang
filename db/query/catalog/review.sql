@@ -8,6 +8,7 @@
 -- cross-read: trading.refund_requests (chủ: trading/refund)
 -- cross-read: catalog.shops (chủ: catalog/shop)
 -- cross-read: platform.file_objects (chủ: platform/storage)
+-- cross-read: catalog.products (chủ: catalog/product)
 --
 -- id nhận từ path đi TEXT rồi ép ::uuid như Prisma (chuỗi hỏng ⇒ 22P02 ⇒
 -- 500). Mốc thời gian (created_at, updated_at…) do app gửi: Prisma tự điền
@@ -142,3 +143,38 @@ WHERE id = sqlc.arg(id)::text::uuid;
 -- cross-read: platform.file_objects (chủ: platform/storage)
 -- attachMediaReferences: fileObject.findUnique({ where: { objectKey } }).
 SELECT id FROM platform.file_objects WHERE object_key = sqlc.arg(object_key);
+
+-- Consumer review.aggregation (SP4a Task 9, spec SP4 §4.3;
+-- review-aggregation.consumer.ts + review-aggregation.service.ts). id đi TEXT
+-- rồi ép ::uuid phía Postgres như tham số Prisma: Postgres tự phân tích (chữ
+-- hoa, không gạch, ngoặc nhọn đều nhận); chuỗi hỏng ⇒ 22P02 ⇒ Nack.
+
+-- name: KhoaSanPhamTongHop :many
+-- cross-read: catalog.products (chủ: catalog/product)
+-- $queryRaw`SELECT id FROM catalog.products WHERE id = ${p.productId}::uuid FOR UPDATE`:
+-- productId undefined/null ⇒ NULL ⇒ 0 dòng, không lỗi.
+SELECT id FROM catalog.products WHERE id = sqlc.narg(id)::text::uuid FOR UPDATE;
+
+-- name: DocTongHopSanPham :one
+-- cross-read: catalog.products (chủ: catalog/product)
+-- product.findUniqueOrThrow({ select: { avgRating, reviewCount,
+-- starDistribution } }): không có ⇒ ErrNoRows (P2025) ⇒ Nack. avg_rating đi
+-- text, NULL ⇒ '' ('NaN' giữ được: Decimal của Prisma cũng giữ NaN).
+SELECT COALESCE(avg_rating::text, '')::text AS avg_rating, review_count, star_distribution
+FROM catalog.products WHERE id = sqlc.arg(id)::text::uuid;
+
+-- name: GhiTongHopSanPham :exec
+-- product.update của applyCreate/applyRemove (+ @updatedAt). avg là chuỗi
+-- toFixed(2) của JS (Prisma.Decimal), NULL khi count về 0.
+UPDATE catalog.products
+SET avg_rating = sqlc.narg(avg)::text::numeric, review_count = sqlc.arg(review_count),
+    star_distribution = sqlc.arg(star_distribution)::jsonb,
+    rating_updated_at = sqlc.arg(luc)::timestamp, updated_at = sqlc.arg(luc)::timestamp
+WHERE id = sqlc.arg(id)::text::uuid;
+
+-- name: GhiTongHopSuaSanPham :exec
+-- product.update của applyEdit: không đụng review_count.
+UPDATE catalog.products
+SET avg_rating = sqlc.arg(avg)::text::numeric, star_distribution = sqlc.arg(star_distribution)::jsonb,
+    rating_updated_at = sqlc.arg(luc)::timestamp, updated_at = sqlc.arg(luc)::timestamp
+WHERE id = sqlc.arg(id)::text::uuid;

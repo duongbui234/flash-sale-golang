@@ -47,6 +47,7 @@ type Module struct {
 	h      *handler
 	hg     *handlerGhi
 	guards guard.Set
+	th     *tongHop // consumer review.aggregation (ConsumerTongHop)
 }
 
 // New dựng handler với hạn truy vấn động pg.TimeoutTruyVanDong (spec SP1
@@ -84,6 +85,7 @@ func New(d Deps) *Module {
 		h:      newHandler(svc, pg.TimeoutTruyVanDong),
 		hg:     &handlerGhi{svc: g, doc: svc, idem: idem, han: pg.TimeoutTruyVanDong},
 		guards: d.Guards,
+		th:     &tongHop{now: now},
 	}
 }
 

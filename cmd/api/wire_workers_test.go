@@ -127,14 +127,15 @@ func TestDungWorkers_BangThat_TenHopLeChuaCo_Loi(t *testing.T) {
 	}
 }
 
-// Dòng outbox (Task 7) và idempotency-cleanup (Task 8) của bảng thật: dựng
-// được worker đúng tên mà không chạm Postgres hay broker; publisher cần MQ
-// (khai topology), hai cron dọn không.
+// Dòng outbox (Task 7), idempotency-cleanup (Task 8) và review-aggregation
+// (Task 9) của bảng thật: dựng được worker đúng tên mà không chạm Postgres
+// hay broker; publisher và consumer cần MQ (khai topology), hai cron dọn
+// không.
 func TestBangWorker_Outbox(t *testing.T) {
 	d := testDeps()
 	d.MQ = &mq.Conn{}
 	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false,
-		worker.IdempotencyCleanup: false} {
+		worker.IdempotencyCleanup: false, worker.ReviewAggregation: true} {
 		dong, ok := bangWorker[ten]
 		if !ok {
 			t.Fatalf("bangWorker thiếu %s", ten)

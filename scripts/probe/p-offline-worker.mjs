@@ -202,6 +202,28 @@ export function moduleWorker({ dist, khongLam }) {
         bang: [{ ten: 'platform.idempotency_keys', sapTheo: ['user_id', 'endpoint', 'key'] }],
       };
     },
+    // Task 9: ReviewAggregationConsumer (4 @RabbitSubscribe, consumerName
+    // 'review.aggregation') + ReviewAggregationService + ReviewEventDispatcher
+    // + OutboxWriterService THẬT; dedup qua ProcessedEventService THẬT.
+    'worker-review-aggregation': () => {
+      const { ReviewAggregationConsumer } = dist('modules/review/consumers/review-aggregation.consumer.js');
+      const { ReviewAggregationService } = dist('modules/review/services/review-aggregation.service.js');
+      const { ReviewEventDispatcher } = dist('modules/review/dispatchers/review-event.dispatcher.js');
+      const { OutboxWriterService } = dist('modules/outbox/outbox-writer.service.js');
+      const { ProcessedEventService } = dist('modules/messaging/consumers/processed-event.service.js');
+      return {
+        worker: 'review-aggregation',
+        lop: [ReviewAggregationConsumer],
+        providers: [ReviewAggregationConsumer, ReviewAggregationService, ReviewEventDispatcher,
+          OutboxWriterService, ProcessedEventService],
+        seed: 'review-tonghop.sql',
+        bang: [
+          { ten: 'catalog.products', sapTheo: ['id'] },
+          { ten: 'platform.outbox_events', sapTheo: ['id'] },
+          { ten: 'platform.processed_events', sapTheo: ['event_id', 'consumer'] },
+        ],
+      };
+    },
     // Task 11 (lát search-popular): refreshPopular @Cron('0 2 * * *', ICT).
     'worker-search-popular': () => {
       const { SearchPopularService } = dist('modules/search/services/search-popular.service.js');

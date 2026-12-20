@@ -168,6 +168,9 @@ func ChayWorker(ctx context.Context, n, g BenWorker, st NoiTrangThai, ds []BienT
 	return b, nil
 }
 
+// khoangCachBuoc: thời gian chờ giữa hai bước của một biến thể (chayBenWorker).
+const khoangCachBuoc = 2 * time.Millisecond
+
 func chayBenWorker(ctx context.Context, ben BenWorker, pool *pgxpool.Pool, st NoiTrangThai, bt BienTheWorker) ([]KetQuaWorker, trangThai, error) {
 	var tt trangThai
 	if err := ben.Xoa(ctx); err != nil {
@@ -178,7 +181,14 @@ func chayBenWorker(ctx context.Context, ben BenWorker, pool *pgxpool.Pool, st No
 		return nil, tt, err
 	}
 	var kqs []KetQuaWorker
-	for _, b := range bt.Buoc {
+	for i, b := range bt.Buoc {
+		if i > 0 {
+			// Cột NOW() (CotNowServer) lưu timestamp(3): hai bước của bên
+			// nhanh (Go, < 1 ms mỗi message) có thể rơi cùng một ms, gộp hạng
+			// <now:k> mà bên kia tách ⇒ diff giả. Cách nhau ≥ 2 ms giữa hai
+			// bước ⇒ NOW() của mỗi tx khác ms, hạng theo đúng thứ tự bước.
+			time.Sleep(khoangCachBuoc)
+		}
 		if err := ben.DatDongHo(b.MsDongHo); err != nil {
 			return nil, tt, err
 		}

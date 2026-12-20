@@ -14,9 +14,11 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/cron"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/inbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
@@ -46,6 +48,7 @@ var bangWorker = map[string]dongBangWorker{
 	worker.OutboxPublisher:    {CanMQ: true, Tao: taoOutboxPublisher},
 	worker.OutboxCleanup:      {Tao: taoOutboxCleanup},
 	worker.IdempotencyCleanup: {Tao: taoIdempotencyCleanup},
+	worker.ReviewAggregation:  {CanMQ: true, Tao: taoReviewAggregation},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -70,6 +73,17 @@ func taoOutboxCleanup(d routerDeps) (worker.Worker, error) {
 // tx có hạn như PrismaService (pg.HanTxTheoEnv). Không cần MQ.
 func taoIdempotencyCleanup(d routerDeps) (worker.Worker, error) {
 	return cron.NewWorker(idempotency.JobDonDep(d.Pool, pg.HanTxTheoEnv(d.Cfg.Env), d.Logger), d.Drain, d.Logger), nil
+}
+
+// taoReviewAggregation: 4 consumer review.aggregation.*.q (prefetch 10, lỗi
+// ⇒ Nack sang review.events.dlx) gộp điểm đánh giá vào catalog.products và
+// ghi rating.aggregated vào outbox, mỗi message một tx có hạn như
+// PrismaService (pg.HanTxTheoEnv). Module review dựng riêng cho worker: chỉ
+// cần pool, đồng hồ và logger (không mount route).
+func taoReviewAggregation(d routerDeps) (worker.Worker, error) {
+	m := review.New(review.Deps{DB: d.Pool, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger})
+	return inbox.NewWorker(worker.ReviewAggregation, d.MQ, d.Pool, review.ConsumerTongHop(m),
+		pg.HanTxTheoEnv(d.Cfg.Env), d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm
