@@ -124,6 +124,20 @@ func (q *Queries) DeleteFileObject(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const deleteFileObjectGC = `-- name: DeleteFileObjectGC :one
+DELETE FROM platform.file_objects WHERE id = $1 RETURNING id
+`
+
+// deleteBlobAndRow (:117): prisma.fileObject.delete({ where: { id } }) — DELETE
+// … RETURNING; 0 dòng (đã mất, hay trigger bỏ xoá) ⇒ Prisma P2025 ném ⇒ Go
+// pgx.ErrNoRows. FK file_references ON DELETE CASCADE.
+func (q *Queries) DeleteFileObjectGC(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, deleteFileObjectGC, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const getFileObject = `-- name: GetFileObject :one
 SELECT id, object_key, status, size, mime_type FROM platform.file_objects WHERE id = $1::text::uuid
 `
@@ -208,6 +222,82 @@ func (q *Queries) IncFileObjectRef(ctx context.Context, id uuid.UUID) (IncFileOb
 	var i IncFileObjectRefRow
 	err := row.Scan(&i.ID, &i.ObjectKey)
 	return i, err
+}
+
+const listFileGCOrphan = `-- name: ListFileGCOrphan :many
+SELECT id, object_key FROM platform.file_objects
+WHERE status = 'COMPLETED' AND ref_count <= 0 AND created_at < $1
+ORDER BY id ASC LIMIT 200
+`
+
+type ListFileGCOrphanRow struct {
+	ID        uuid.UUID
+	ObjectKey string
+}
+
+// file-gc lượt 3 (:80-84): status COMPLETED, refCount <= 0 (kể cả âm),
+// createdAt < Date.now() − 24 giờ.
+func (q *Queries) ListFileGCOrphan(ctx context.Context, cutoff time.Time) ([]ListFileGCOrphanRow, error) {
+	rows, err := q.db.Query(ctx, listFileGCOrphan, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFileGCOrphanRow
+	for rows.Next() {
+		var i ListFileGCOrphanRow
+		if err := rows.Scan(&i.ID, &i.ObjectKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFileGCTheoTrangThai = `-- name: ListFileGCTheoTrangThai :many
+SELECT id, object_key FROM platform.file_objects
+WHERE status = $1 AND created_at < $2
+ORDER BY id ASC LIMIT 200
+`
+
+type ListFileGCTheoTrangThaiParams struct {
+	Status PlatformFileStatus
+	Cutoff time.Time
+}
+
+type ListFileGCTheoTrangThaiRow struct {
+	ID        uuid.UUID
+	ObjectKey string
+}
+
+// file-gc lượt 1 và 2 (file-garbage-collector.service.ts:54-58, :67-71):
+// findMany({ where: { status, createdAt: { lt: cutoff } }, take: 200, select:
+// { id, objectKey } }) với status PENDING (cutoff = Date.now() − 1 giờ) hay
+// FAILED (− 24 giờ). Prisma 7 thêm ORDER BY id ASC vì có take (câu chụp từ log
+// query của PrismaService, task-12-report): thứ tự tất định, nên LIMIT viết
+// hằng (200 = BATCH_LIMIT) cho cùng tập dòng với LIMIT $3 OFFSET 0 của Prisma.
+// cutoff là đồng hồ APP, không phải NOW() của Postgres.
+func (q *Queries) ListFileGCTheoTrangThai(ctx context.Context, arg ListFileGCTheoTrangThaiParams) ([]ListFileGCTheoTrangThaiRow, error) {
+	rows, err := q.db.Query(ctx, listFileGCTheoTrangThai, arg.Status, arg.Cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFileGCTheoTrangThaiRow
+	for rows.Next() {
+		var i ListFileGCTheoTrangThaiRow
+		if err := rows.Scan(&i.ID, &i.ObjectKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markFileObjectFailed = `-- name: MarkFileObjectFailed :exec

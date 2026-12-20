@@ -19,10 +19,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	amqp "github.com/rabbitmq/amqp091-go"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/inbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
@@ -491,6 +493,10 @@ type BenGoWorker struct {
 	Log      *slog.Logger
 	AMQP     *GhiAMQP // nil ⇒ worker không publish
 	ES       *GhiES   // nil ⇒ worker không gọi ES
+	// DatRedisLoi bật/tắt lỗi trả lời trên client Redis RIÊNG của worker
+	// (BuocWorker.RedisLoi; builder cài hook vào client đó). nil ⇒ worker
+	// không có client tráo được: bước RedisLoi là lỗi hạ tầng.
+	DatRedisLoi func(bool)
 }
 
 func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQuaWorker, error) {
@@ -519,6 +525,16 @@ func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQu
 			return kq, err
 		}
 		defer nha()
+	}
+	if err := DatRedisBuoc(ctx, b.Redis, s.RedisDat); err != nil {
+		return kq, err
+	}
+	if s.RedisLoi {
+		if b.DatRedisLoi == nil {
+			return kq, fmt.Errorf("replaydiff: bước redisLoi mà G không có client Redis tráo được")
+		}
+		b.DatRedisLoi(true)
+		defer b.DatRedisLoi(false)
 	}
 	switch s.Loai {
 	case "message":
@@ -550,6 +566,59 @@ func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQu
 		kq.ES = b.ES.Lay()
 	}
 	return kq, nil
+}
+
+// DatRedisBuoc: SET k v EX 600 cho mỗi key của BuocWorker.RedisDat (theo thứ
+// tự key). Bên Nest: chayBuocWorker của p-offline-worker.mjs, cùng lệnh.
+func DatRedisBuoc(ctx context.Context, rdb *goredis.Client, ds map[string]string) error {
+	ks := make([]string, 0, len(ds))
+	for k := range ds {
+		ks = append(ks, k)
+	}
+	slices.Sort(ks)
+	for _, k := range ks {
+		if err := rdb.Set(ctx, k, ds[k], 600*time.Second).Err(); err != nil {
+			return fmt.Errorf("replaydiff: đặt Redis %s: %w", k, err)
+		}
+	}
+	return nil
+}
+
+// LoiRedisGia là lỗi trả lời Redis (goredis.Error) mà HookRedisLoi trả khi
+// bật — như ReplyError của ioredis bên Nest.
+type LoiRedisGia struct{}
+
+func (LoiRedisGia) Error() string {
+	return "READONLY You can't write against a read only replica. (replaydiff)"
+}
+func (LoiRedisGia) RedisError() {}
+
+// HookRedisLoi: hook go-redis; Bat true ⇒ mọi lệnh (đơn và pipeline) trả
+// LoiRedisGia, không gửi tới Redis.
+type HookRedisLoi struct{ Bat atomic.Bool }
+
+func (h *HookRedisLoi) DialHook(next goredis.DialHook) goredis.DialHook { return next }
+
+func (h *HookRedisLoi) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
+	return func(ctx context.Context, cmd goredis.Cmder) error {
+		if h.Bat.Load() {
+			cmd.SetErr(LoiRedisGia{})
+			return LoiRedisGia{}
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h *HookRedisLoi) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []goredis.Cmder) error {
+		if h.Bat.Load() {
+			for _, c := range cmds {
+				c.SetErr(LoiRedisGia{})
+			}
+			return LoiRedisGia{}
+		}
+		return next(ctx, cmds)
+	}
 }
 
 // GiuKhoaAdvisory giữ pg_advisory_xact_lock(hashtext(ten)) trong một tx mở

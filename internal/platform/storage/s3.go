@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strconv"
@@ -75,6 +76,8 @@ type S3 struct {
 
 	mu      sync.Mutex
 	regions map[string]string // regionMap của minio-js
+
+	tre func() time.Duration // chờ trước lần thử lại (treThuLai); test tráo
 }
 
 // MoiS3 dựng client. hc nil ⇒ http.Client có timeout 30 s.
@@ -100,7 +103,51 @@ func MoiS3(c CauHinhS3, hc *http.Client) (*S3, error) {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
 	return &S3{host: h, port: p, ssl: c.SSL, access: c.AccessKey, secret: c.SecretKey, region: c.Region,
-		http: hc, regions: map[string]string{}}, nil
+		http: hc, regions: map[string]string{}, tre: treThuLai}, nil
+}
+
+// maThuLai: retryHttpCodes của minio-js 8.0.7 (internal/request.js).
+var maThuLai = map[int]bool{408: true, 429: true, 499: true, 500: true, 502: true, 503: true, 504: true, 520: true}
+
+// treThuLai: getExpBackOffDelay(1, 100, 60000) của requestWithRetry —
+// 100·2¹ + ngẫu nhiên [0, 200) ms.
+func treThuLai() time.Duration {
+	const b = 200 * time.Millisecond
+	return b + time.Duration(rand.Int64N(int64(b)))
+}
+
+// LoiHetThuLai: requestWithRetry hết lượt — `new Error('Request failed after
+// 1 retries: Error: Retryable HTTP status: <mã>')`, không qua
+// parseResponseError (không thân, không quên region).
+type LoiHetThuLai struct{ Status int }
+
+func (e *LoiHetThuLai) Error() string {
+	return fmt.Sprintf("Request failed after 1 retries: Error: Retryable HTTP status: %d", e.Status)
+}
+
+// guiThuLai là requestWithRetry với MAX_RETRIES 1 (MinioService không khai
+// retryOptions): mã trong maThuLai ⇒ chờ s.tre() rồi gửi lại ĐÚNG request đã
+// ký (minio-js dùng lại reqOptions: cùng x-amz-date, cùng chữ ký); lần hai vẫn
+// mã thử lại ⇒ *LoiHetThuLai. Lỗi mạng trả ngay, không thử lại.
+func (s *S3) guiThuLai(ctx context.Context, req *http.Request) (*http.Response, error) {
+	for lan := 0; ; lan++ {
+		res, err := s.http.Do(req.Clone(ctx))
+		if err != nil || !maThuLai[res.StatusCode] {
+			return res, err
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if lan >= 1 {
+			return nil, &LoiHetThuLai{Status: res.StatusCode}
+		}
+		t := time.NewTimer(s.tre())
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		}
+	}
 }
 
 func (s *S3) giaoThuc() string {
@@ -396,6 +443,12 @@ type LoiS3 struct {
 	Code   string `xml:"Code"`
 	Region string `xml:"Region"`
 	Msg    string `xml:"Message"`
+
+	// coThan: phản hồi có thân (minio-js khi đó dựng lỗi từ XML — parseError
+	// — bỏ message cố định theo mã). maMinio, moTaMinio: header
+	// x-minio-error-code, x-minio-error-desc. Chỉ thongDiepJS (gc.go) đọc.
+	coThan             bool
+	maMinio, moTaMinio string
 }
 
 func (e *LoiS3) Error() string { return fmt.Sprintf("storage: S3 %d %s: %s", e.Status, e.Code, e.Msg) }
@@ -450,9 +503,10 @@ func (s *S3) Region(ctx context.Context, bucket string) (string, error) {
 	return r, nil
 }
 
-// goi ký (header Authorization, SigV4) và gửi một request không thân. region
-// "" ⇒ Region(bucket). Mã trả ngoài ma ⇒ *LoiS3 (HEAD 404 ⇒ ErrKhongTimObj) và
-// quên region đã nhớ của bucket như makeRequestStreamAsync.
+// goi ký (header Authorization, SigV4) và gửi một request không thân, thử lại
+// một lần như requestWithRetry (guiThuLai). region "" ⇒ Region(bucket). Mã
+// trả ngoài ma ⇒ *LoiS3 (HEAD 404 ⇒ ErrKhongTimObj) và quên region đã nhớ của
+// bucket như makeRequestStreamAsync.
 func (s *S3) goi(ctx context.Context, method, bucket, key, query, region string, ma ...int) (*http.Response, error) {
 	if s.anDanh() {
 		return nil, ErrAnDanh
@@ -494,7 +548,7 @@ func (s *S3) goi(ctx context.Context, method, bucket, key, query, region string,
 	req.Header.Set("X-Amz-Content-Sha256", payload)
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("User-Agent", "flash-sale-golang/storage")
-	res, err := s.http.Do(req)
+	res, err := s.guiThuLai(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -510,8 +564,10 @@ func (s *S3) goi(ctx context.Context, method, bucket, key, query, region string,
 	if method == http.MethodHead && res.StatusCode == http.StatusNotFound {
 		return nil, ErrKhongTimObj
 	}
-	l := &LoiS3{Status: res.StatusCode}
+	l := &LoiS3{Status: res.StatusCode, maMinio: res.Header.Get("X-Minio-Error-Code"),
+		moTaMinio: res.Header.Get("X-Minio-Error-Desc")}
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	l.coThan = len(b) > 0
 	_ = xml.Unmarshal(b, l)
 	return nil, l
 }

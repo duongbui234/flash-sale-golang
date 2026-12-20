@@ -55,6 +55,9 @@ var bangWorker = map[string]dongBangWorker{
 	worker.ProductView:         {CanMQ: true, Tao: taoProductView},
 	worker.SearchSync:          {CanMQ: true, Tao: taoSearchSync},
 	worker.SearchCategoryMoved: {CanMQ: true, Tao: taoSearchCategoryMoved},
+	worker.SearchLogPartition:  {Tao: taoSearchLogPartition},
+	worker.SearchPopular:       {Tao: taoSearchPopular},
+	worker.FileGC:              {Tao: taoFileGC},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -140,6 +143,39 @@ func taoSearchCategoryMoved(d routerDeps) (worker.Worker, error) {
 	s := search.NewDongBo(d.ES, productview.NewReader(d.Pool), breakerESBulkIndex(d), d.Logger)
 	return inbox.NewWorker(worker.SearchCategoryMoved, d.MQ, d.Pool, []inbox.Consumer{search.ConsumerCategoryMoved(s, d.Now)},
 		pg.HanTxTheoEnv(d.Cfg.Env), d.Drain, d.Logger), nil
+}
+
+// cronSearch dựng phần chạy ngầm của module search trên pool, Redis và đồng
+// hồ của routerDeps; metric search_popular_refresh_errors_total vào registry
+// riêng của d.Obs (dùng chung collector với route popular của search.New).
+func cronSearch(d routerDeps) *search.Cron {
+	return search.NewCron(search.DepsCron{Pool: d.Pool, Redis: d.Redis, Now: d.Now, Log: d.Logger,
+		Metric: d.Obs.Registry()})
+}
+
+// taoSearchLogPartition: cron 01:00 ICT ngày 1 mỗi tháng tạo partition
+// search.search_log tháng UTC kế tiếp rồi DROP partition quá 90 ngày (NB-015
+// port nguyên). Không khoá, không MQ.
+func taoSearchLogPartition(d routerDeps) (worker.Worker, error) {
+	return cron.NewWorker(cronSearch(d).JobPartition(), d.Drain, d.Logger), nil
+}
+
+// taoSearchPopular: cron 02:00 ICT mỗi ngày ghi top 20 truy vấn 7 ngày vào
+// search:popular:v1:top20 (EX 3600). Không khoá, không MQ.
+func taoSearchPopular(d routerDeps) (worker.Worker, error) {
+	return cron.NewWorker(cronSearch(d).JobPopular(), d.Drain, d.Logger), nil
+}
+
+// taoFileGC: cron mỗi giờ dọn file mồ côi trên MinIO và platform.file_objects
+// dưới khoá Redis cron:file-garbage-collector (EX 600 NX). Thiếu
+// MINIO_ENDPOINT/MINIO_BUCKET ⇒ không boot (Nest getOrThrow MINIO_*). Không
+// MQ.
+func taoFileGC(d routerDeps) (worker.Worker, error) {
+	kho := khoFile(d)
+	if err := kho.SanSang(); err != nil {
+		return worker.Worker{}, err
+	}
+	return cron.NewWorker(kho.JobDonFile(), d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm

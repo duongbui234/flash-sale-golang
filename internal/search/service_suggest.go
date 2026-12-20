@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
@@ -32,7 +33,8 @@ type timKiemES interface {
 }
 
 // service gom Redis, ES, store popular và helper cache của module search.
-// Bốn field cuối chỉ /search dùng (service.go); New gán chúng sau newService.
+// Bốn field ngat…metric chỉ /search dùng (service.go); New gán chúng sau
+// newService.
 type service struct {
 	rdb   *goredis.Client
 	es    timKiemES
@@ -44,6 +46,10 @@ type service struct {
 	fts    khoFTS           // nhánh FTS (store_dynamic.go)
 	ghiLog boGhiLog         // search_log bất đồng bộ (search_log.go)
 	metric *metricTimKiem   // metric search_* của /search (metric.go); nil: không phát
+
+	// loiPopular: search_popular_refresh_errors_total{error_type} của
+	// lamMoiPopular (popular_cron.go); nil: không phát.
+	loiPopular *prometheus.CounterVec
 }
 
 func newService(rdb *goredis.Client, es timKiemES, kho khoPopular, log *slog.Logger) *service {

@@ -31,6 +31,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/inbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/storage"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 	"github.com/ddevtk/flash-sale-golang/internal/search"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
@@ -47,6 +48,7 @@ type moiTruongWorker struct {
 	Redis *goredis.Client     // DB 15 dùng chung
 	AMQP  *replaydiff.GhiAMQP // publisher thay thế
 	ES    *replaydiff.GhiES   // URL làm ELASTICSEARCH_NODE
+	S3    *replaydiff.S3Gia   // MinIO giả (dòng s3), nil ở dòng khác
 }
 
 // dongWorker là một dòng của bảng đăng ký replay worker.
@@ -66,6 +68,10 @@ type dongWorker struct {
 	// envNest: biến môi trường thêm cho app Nest của dòng (t.Setenv trước
 	// MoAppNest); bên Go tự đặt giá trị tương ứng trong dung.
 	envNest map[string]string
+	// s3: dòng dùng MinIO giả (file-gc) — mở S3Gia, đặt PROBE_MINIO_* cho app
+	// Nest, bọc hai bên bằng BenS3Worker (nhật ký thao tác object so mỗi bước)
+	// và đòi mọi request tới MinIO giả đúng chữ ký.
+	s3 bool
 }
 
 // dangKyWorker: mỗi task SP4a 7–12 thêm một dòng.
@@ -123,6 +129,28 @@ var dangKyWorker = []dongWorker{
 		ten: worker.SearchSync, tenCon: "search-sync-han-es", muc: "worker-search-sync-han-es.muc.jsonl", seed: "search-dongbo.sql",
 		bang: []replaydiff.Bang{{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}}},
 		dung: dungSearchSyncHanES, toiThieu: 30, toiThieuBienThe: 5, envNest: envHanESReplay,
+	},
+	{ // Task 12: cron, đủ biến thể mốc §6.2; partition so qua view zz_part.partitions.
+		ten: worker.SearchLogPartition, muc: "worker-search-log-partition.muc.jsonl", seed: "search-partition.sql",
+		bang: []replaydiff.Bang{
+			{Ten: "zz_part.partitions", SapTheo: []string{"ten"}},
+			{Ten: "search.search_log", SapTheo: []string{"id"}},
+		},
+		dung: dungSearchLogPartition, toiThieu: 0, toiThieuBienThe: 5,
+	},
+	{ // Task 12: cron, đủ biến thể mốc §6.2; so key v1 (byte, TTL) trong Redis.
+		ten: worker.SearchPopular, muc: "worker-search-popular.muc.jsonl", seed: "search-popular.sql",
+		bang: []replaydiff.Bang{{Ten: "search.search_log", SapTheo: []string{"id"}}},
+		dung: dungSearchPopular, toiThieu: 0, toiThieuBienThe: 5,
+	},
+	{ // Task 12: cron, đủ biến thể mốc §6.2; MinIO giả, so thao tác object.
+		ten: worker.FileGC, muc: "worker-file-gc.muc.jsonl", seed: "file-gc.sql",
+		bang: []replaydiff.Bang{
+			{Ten: "platform.file_objects", SapTheo: []string{"id"}},
+			{Ten: "platform.file_references", SapTheo: []string{"id"}},
+			{Ten: "zz_s3.objects", SapTheo: []string{"key"}},
+		},
+		dung: dungFileGC, toiThieu: 0, toiThieuBienThe: 5, s3: true,
 	},
 }
 
@@ -285,6 +313,63 @@ func dungSearchCategoryMoved(m moiTruongWorker) replaydiff.BenWorker {
 	})
 }
 
+// dongHoAo: đồng hồ app của bên Go = đồng hồ ảo của cặp (Nest: Date ảo).
+func dongHoAo(m moiTruongWorker) func() time.Time {
+	return func() time.Time { return time.UnixMilli(m.Ms.Load()).UTC() }
+}
+
+// redisWorker: client Redis RIÊNG của worker Go trên cùng DB 15, có
+// HookRedisLoi để bước redisLoi làm mọi lệnh của worker lỗi (Nest: tráo
+// RedisService.getClient) mà dump Redis của bộ so vẫn đọc thật.
+func redisWorker(m moiTruongWorker) (*goredis.Client, *replaydiff.HookRedisLoi) {
+	opt := *m.Redis.Options()
+	rdb := goredis.NewClient(&opt)
+	h := &replaydiff.HookRedisLoi{}
+	rdb.AddHook(h)
+	m.t.Cleanup(func() { _ = rdb.Close() })
+	return rdb, h
+}
+
+// dungSearchLogPartition: XoayPartition (R-10: lỗi ⇒ nack) trên database của
+// bên Go, đồng hồ app = đồng hồ ảo (Nest: `new Date()` ảo cho tháng đích và
+// mốc 90 ngày).
+func dungSearchLogPartition(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	c := search.NewCron(search.DepsCron{Pool: m.G.Pool, Redis: m.Redis, Now: dongHoAo(m), Log: log})
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, Job: map[string]func(context.Context) error{
+		worker.SearchLogPartition: c.XoayPartition,
+	}}
+}
+
+// dungSearchPopular: LamMoiPopular (không bao giờ lỗi — refreshPopular nuốt
+// mọi lỗi ⇒ luôn ack) trên database của bên Go, Redis qua redisWorker.
+func dungSearchPopular(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	rdb, h := redisWorker(m)
+	c := search.NewCron(search.DepsCron{Pool: m.G.Pool, Redis: rdb, Now: dongHoAo(m), Log: log})
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: h.Bat.Store,
+		Job: map[string]func(context.Context) error{
+			worker.SearchPopular: func(ctx context.Context) error { c.LamMoiPopular(ctx); return nil },
+		}}
+}
+
+// dungFileGC: DonFile (R-10: lỗi ⇒ nack) của storage.Service trỏ MinIO giả,
+// đồng hồ app = đồng hồ ảo (Nest: Date.now() ảo cho ba mốc), Redis qua
+// redisWorker (khoá cron:file-garbage-collector).
+func dungFileGC(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	rdb, h := redisWorker(m)
+	svc := storage.New(storage.Deps{
+		Pool: m.G.Pool, Redis: rdb, Now: dongHoAo(m), Logger: log, Han: pg.HanTxTheoEnv("production"),
+		CauHinh: storage.CauHinh{Endpoint: "127.0.0.1", Port: m.S3.Cong(), AccessKey: replaydiff.S3GiaAccessKey,
+			SecretKey: replaydiff.S3GiaSecretKey, Bucket: replaydiff.S3GiaBucket},
+	})
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: h.Bat.Store,
+		Job: map[string]func(context.Context) error{
+			worker.FileGC: func(ctx context.Context) error { _, err := svc.DonFile(ctx); return err },
+		}}
+}
+
 func TestReplayWorker(t *testing.T) {
 	if os.Getenv("RUN_REPLAYDIFF") != "1" {
 		t.Skip("KHÔNG CHẠY — replay worker SP4a (spec SP4 §6.1) chỉ chạy khi RUN_REPLAYDIFF=1: cần Node + dist NestJS, " +
@@ -312,7 +397,17 @@ func chayReplayWorker(t *testing.T, d dongWorker) {
 	for k, v := range d.envNest {
 		t.Setenv(k, v)
 	}
-	n := replaydiff.MoAppNest(t, "../..", "worker-"+d.ten, dbN.URL)
+	var s3 *replaydiff.S3Gia
+	if d.s3 {
+		s3 = replaydiff.MoS3Gia()
+		t.Cleanup(s3.Srv.Close)
+		t.Setenv("PROBE_MINIO_ENDPOINT", "127.0.0.1")
+		t.Setenv("PROBE_MINIO_PORT", fmt.Sprint(s3.Cong()))
+		t.Setenv("PROBE_MINIO_ACCESS_KEY", replaydiff.S3GiaAccessKey)
+		t.Setenv("PROBE_MINIO_SECRET_KEY", replaydiff.S3GiaSecretKey)
+		t.Setenv("PROBE_MINIO_BUCKET", replaydiff.S3GiaBucket)
+	}
+	var n replaydiff.BenWorker = replaydiff.MoAppNest(t, "../..", "worker-"+d.ten, dbN.URL)
 	var ms atomic.Int64
 	es := replaydiff.MoGhiES()
 	t.Cleanup(es.Close)
@@ -323,7 +418,12 @@ func chayReplayWorker(t *testing.T, d dongWorker) {
 		Redis: rdb,
 		AMQP:  &replaydiff.GhiAMQP{},
 		ES:    es,
+		S3:    s3,
 	})
+	if s3 != nil {
+		n = replaydiff.BenS3Worker{BenWorker: n, S3: s3, Pool: poolN}
+		g = replaydiff.BenS3Worker{BenWorker: g, S3: s3, Pool: poolG}
+	}
 	ds, err := replaydiff.DocMucWorker(filepath.Join(golden.OfflineDir(), d.muc))
 	if err != nil {
 		t.Fatal(err)
@@ -353,6 +453,14 @@ func chayReplayWorker(t *testing.T, d dongWorker) {
 	b.In(&bang)
 	inTheoBienThe(&bang, b)
 	t.Logf("\n%s", bang.String())
+	if s3 != nil {
+		if s3.Goi.Load() == 0 {
+			t.Fatal("MinIO giả không nhận request nào")
+		}
+		if k := s3.SaiKy.Load(); k != 0 {
+			t.Fatalf("%d request tới MinIO giả sai chữ ký: %v", k, s3.Loi())
+		}
+	}
 	if err := b.Dat(d.toiThieu, d.toiThieuBienThe); err != nil {
 		t.Fatal(err)
 	}

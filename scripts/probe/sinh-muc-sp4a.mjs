@@ -507,6 +507,85 @@ const SINH = {
       ...voBocConsumer(`worker-${w}`, w, ...Q, lo(C(3401))),
     ];
   },
+  // Task 12 (spec SP4 §4.7, §6.2 "Cron"): đồng hồ app ghim từng biến thể (Nest:
+  // `new Date()` là đồng hồ ảo) — tháng đích theo tháng UTC (NB-015): đổi
+  // tháng ở 01:00 giờ VN ngày 1 = 18:00Z hôm trước (Review Focus 3), tháng
+  // 12 sang năm sau, đầu tháng UTC; mốc 90 ngày quanh cuối partition 2026_08
+  // (2026-09-01): cutoff = cuối − 1 ngày, đúng cuối, cuối + 1 ms, cuối + 1
+  // ngày; partition tháng kế đã có; không có partition cũ; tên lạ / tháng tràn;
+  // CREATE lỗi (chồng partition khác, DEFAULT có dòng) ⇒ nack, không DROP; hai
+  // nhịp liền tháng.
+  'search-log-partition': () => {
+    const w = 'search-log-partition';
+    const utc = (s) => Date.parse(s);
+    const n = (o = {}) => nhip(w, o);
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    return [
+      bt('thang-thuong', [n()]),
+      bt('bien-mui-gio-vn', [n({ ms: utc('2026-12-31T18:00:00.000Z'), seed: 'search-partition-cu.sql' })]),
+      bt('nua-dem-vn-dau-thang', [n({ ms: utc('2026-11-30T17:00:00.000Z'), seed: 'search-partition-cu.sql' })]),
+      bt('thang-muoi-hai', [n({ ms: utc('2026-12-15T00:00:00.000Z'), seed: 'search-partition-cu.sql' })]),
+      bt('dau-thang-utc', [n({ ms: utc('2027-01-01T00:00:00.000Z'), seed: 'search-partition-cu.sql' })]),
+      bt('thang-hai-nhuan', [n({ ms: utc('2028-01-31T17:00:00.000Z') })]),
+      bt('moc-90-tru-1-ngay', [n({ ms: utc('2026-11-29T00:00:00.000Z'), seed: 'search-partition-cu.sql' })]),
+      bt('moc-90-dung', [n({ ms: utc('2026-11-30T00:00:00.000Z'), seed: 'search-partition-cu.sql' })]),
+      bt('moc-90-cong-1-ms', [n({ ms: utc('2026-11-30T00:00:00.001Z'), seed: 'search-partition-cu.sql' })]),
+      bt('moc-90-cong-1-ngay', [n({ ms: utc('2026-12-01T00:00:00.000Z'), seed: 'search-partition-cu.sql' })]),
+      bt('da-co-thang-ke', [n({ seed: 'search-partition-cu.sql' })]),
+      bt('khong-co-cu', [n({ seed: 'search-partition-khong-cu.sql' })]),
+      bt('ten-la', [n({ seed: 'search-partition-ten-la.sql' })]),
+      bt('chong-mien', [n({ seed: 'search-partition-chong.sql' })]),
+      bt('mac-dinh-co-dong', [n({ seed: 'search-partition-mac-dinh-co-dong.sql' })]),
+      bt('hai-nhip', [n(), n({ ms: MS + 31 * 86400000 })]),
+    ];
+  },
+  // Task 12 (spec SP4 §4.8, §6.2 "Cron"): mốc 7 ngày ± 1 s theo NOW() của
+  // database (seed tương đối), result_count 0, nhóm theo query nguyên văn;
+  // rỗng ⇒ "[]"; nhiều truy vấn (LIMIT 20); ký tự JSON đặc biệt; ghi đè key
+  // cũ (TTL về 3600); lỗi Redis (SET ném ⇒ nuốt, ack, không key; key cũ giữ
+  // nguyên); hai nhịp.
+  'search-popular': () => {
+    const w = 'search-popular';
+    const n = (o = {}) => nhip(w, o);
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    const K = 'search:popular:v1:top20';
+    return [
+      bt('rong', [n()]),
+      bt('mot-dong', [n({ seed: 'search-popular-mot.sql' })]),
+      bt('moc-bay-ngay', [n({ seed: 'search-popular-moc.sql' })]),
+      bt('nhieu-truy-van', [n({ seed: 'search-popular-nhieu.sql' })]),
+      bt('ky-tu-dac-biet', [n({ seed: 'search-popular-ky-tu.sql' })]),
+      bt('ghi-de-key-cu', [n({ seed: 'search-popular-mot.sql', redisDat: { [K]: '[{"query":"cu","searchCount":9}]' } })]),
+      bt('redis-loi', [n({ seed: 'search-popular-mot.sql', redisLoi: true })]),
+      bt('redis-loi-key-cu', [n({ seed: 'search-popular-mot.sql', redisDat: { [K]: 'cu' }, redisLoi: true })]),
+      bt('hai-nhip', [n({ seed: 'search-popular-mot.sql' }), n({ ms: MS + 86400000, seed: 'search-popular-ky-tu.sql' })]),
+    ];
+  },
+  // Task 12 (spec SP4 §4.9, §6.2 "Cron"): đồng hồ app MS; 0 / 1 / 200 / 201 /
+  // 650 (> 600) ứng viên; mốc PENDING 1 giờ ± 1 s (và − 1 ms), FAILED /
+  // COMPLETED 24 giờ ± 1 s, ref_count −1 / 1, reference CASCADE, object không
+  // có trên MinIO, key có ký tự lạ; khoá Redis đang bị giữ; Redis lỗi (SET NX
+  // ném ⇒ nack); MinIO lỗi (500, 404 NoSuchKey, 404 rỗng); xoá dòng lỗi
+  // (trigger RAISE / trả NULL); hai nhịp (mốc trôi theo đồng hồ).
+  'file-gc': () => {
+    const w = 'file-gc';
+    const n = (o = {}) => nhip(w, o);
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    return [
+      bt('rong', [n()]),
+      bt('mot', [n({ seed: 'file-gc-mot.sql' })]),
+      bt('moc', [n({ seed: 'file-gc-moc.sql' })]),
+      bt('hai-tram', [n({ seed: 'file-gc-hai-tram.sql' })]),
+      bt('hai-tram-le-mot', [n({ seed: 'file-gc-hai-tram-le-mot.sql' })]),
+      bt('sau-tram-nam-muoi', [n({ seed: 'file-gc-sau-tram.sql' })]),
+      bt('khoa-dang-giu', [n({ seed: 'file-gc-mot.sql', redisDat: { 'cron:file-garbage-collector': 'pod-khac' } })]),
+      bt('redis-loi', [n({ seed: 'file-gc-mot.sql', redisLoi: true })]),
+      bt('minio-loi', [n({ seed: 'file-gc-minio-loi.sql' })]),
+      bt('xoa-dong-loi', [n({ seed: 'file-gc-db-loi.sql' })]),
+      bt('hai-nhip', [n({ seed: 'file-gc-moc.sql' }), n({ ms: MS + 3600000 + 1000 })]),
+      bt('hai-nhip-sau-tram', [n({ seed: 'file-gc-sau-tram.sql' }), n({ ms: MS + 3600000 })]),
+    ];
+  },
 };
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.

@@ -10,7 +10,10 @@ package replaydiff
 // Hỗ trợ: GET /{bucket}?location (LocationConstraint rỗng ⇒ us-east-1),
 // HEAD /{bucket}/{key} (200 + Content-Length, Content-Type nếu có; 404),
 // DELETE /{bucket}/{key} (204). Dòng có content_type 'x-loi-500' ⇒ HEAD và
-// DELETE trả 500 InternalError.
+// DELETE trả 500 InternalError. Chỉ DELETE (file-gc, spec SP4 §4.9):
+// 'x-loi-404-nosuchkey' ⇒ 404 thân XML NoSuchKey có chữ NoSuchKey trong
+// Message (nhánh "coi như đã xoá" của deleteBlobAndRow); 'x-loi-404-trong'
+// ⇒ 404 không thân (minio-js: message 'Not Found', không khớp mẫu).
 
 import (
 	"context"
@@ -34,10 +37,12 @@ import (
 
 // Thông số MinIO giả (cũng là MINIO_* của hai bên).
 const (
-	S3GiaBucket    = "flashsale"
-	S3GiaAccessKey = "minio-thu"
-	S3GiaSecretKey = "minio-thu-bi-mat"
-	s3GiaLoi500    = "x-loi-500"
+	S3GiaBucket     = "flashsale"
+	S3GiaAccessKey  = "minio-thu"
+	S3GiaSecretKey  = "minio-thu-bi-mat"
+	s3GiaLoi500     = "x-loi-500"
+	s3GiaLoi404Ma   = "x-loi-404-nosuchkey"
+	s3GiaLoi404Rong = "x-loi-404-trong"
 )
 
 // ThaoTacS3 là một request mức object (có key) đã qua kiểm chữ ký — nhật ký
@@ -171,6 +176,14 @@ func (s *S3Gia) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		if loi500 {
 			loiXML(w, http.StatusInternalServerError, "InternalError", "lỗi giả")
+			return
+		}
+		if co && ct != nil && *ct == s3GiaLoi404Ma {
+			loiXML(w, http.StatusNotFound, "NoSuchKey", "NoSuchKey: object không có (giả)")
+			return
+		}
+		if co && ct != nil && *ct == s3GiaLoi404Rong {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		if _, err := pool.Exec(context.WithoutCancel(ctx), `DELETE FROM zz_s3.objects WHERE key = $1`, key); err != nil {

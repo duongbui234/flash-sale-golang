@@ -127,16 +127,18 @@ func TestDungWorkers_BangThat_TenHopLeChuaCo_Loi(t *testing.T) {
 	}
 }
 
-// Dòng outbox (Task 7), idempotency-cleanup (Task 8) và review-aggregation
-// (Task 9) của bảng thật: dựng được worker đúng tên mà không chạm Postgres
-// hay broker; publisher và consumer cần MQ (khai topology), hai cron dọn
+// Dòng outbox (Task 7), idempotency-cleanup (Task 8), review-aggregation
+// (Task 9), product-view (Task 10), hai consumer search (Task 11) và hai cron
+// search (Task 12) của bảng thật: dựng được worker đúng tên mà không chạm
+// Postgres hay broker; publisher và consumer cần MQ (khai topology), cron
 // không.
 func TestBangWorker_Outbox(t *testing.T) {
 	d := testDeps()
 	d.MQ = &mq.Conn{}
 	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false,
 		worker.IdempotencyCleanup: false, worker.ReviewAggregation: true, worker.ProductView: true,
-		worker.SearchSync: true, worker.SearchCategoryMoved: true} {
+		worker.SearchSync: true, worker.SearchCategoryMoved: true, worker.SearchLogPartition: false,
+		worker.SearchPopular: false} {
 		dong, ok := bangWorker[ten]
 		if !ok {
 			t.Fatalf("bangWorker thiếu %s", ten)
@@ -148,6 +150,27 @@ func TestBangWorker_Outbox(t *testing.T) {
 		if err != nil || w.Ten != ten || w.Chay == nil || w.Dung == nil || w.Cho == nil {
 			t.Errorf("%s: Tao = (%+v, %v)", ten, w, err)
 		}
+	}
+}
+
+// file-gc (Task 12): không MQ; thiếu MINIO_ENDPOINT/MINIO_BUCKET ⇒ Tao lỗi
+// (không boot, như getOrThrow MINIO_* của Nest); đủ ⇒ worker đúng tên.
+func TestBangWorker_FileGC(t *testing.T) {
+	dong, ok := bangWorker[worker.FileGC]
+	if !ok || dong.CanMQ {
+		t.Fatalf("bangWorker[file-gc] = (%+v, %v), muốn có dòng, CanMQ false", dong, ok)
+	}
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.MinioEndpoint, cfg.MinioBucket = "", ""
+	d.Cfg = &cfg
+	if _, err := dong.Tao(d); err == nil {
+		t.Fatal("Tao file-gc thiếu MINIO_* không lỗi")
+	}
+	cfg.MinioEndpoint, cfg.MinioPort, cfg.MinioBucket = "minio.test", 9000, "flashsale"
+	w, err := dong.Tao(d)
+	if err != nil || w.Ten != worker.FileGC || w.Chay == nil || w.Dung == nil || w.Cho == nil {
+		t.Fatalf("Tao file-gc = (%+v, %v)", w, err)
 	}
 }
 

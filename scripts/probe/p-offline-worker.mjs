@@ -13,7 +13,11 @@
 //   Mọi bước nhận thêm "giuKhoaAdvisory": chuỗi khoá — giữ
 //   pg_advisory_xact_lock(hashtext(chuỗi)) trong một tx mở trên một client
 //   riêng của poolDB (khác phiên với Prisma) suốt bước rồi ROLLBACK (Go:
-//   replaydiff.GiuKhoaAdvisory).
+//   replaydiff.GiuKhoaAdvisory); "redisDat": {key: giá trị} — SET key giá trị
+//   EX 600 (theo thứ tự key) ngay trước bước (Go: replaydiff.DatRedisBuoc);
+//   "redisLoi": true — suốt bước RedisService.getClient() của app trả client
+//   giả mà mọi lệnh reject ReplyError (Go: replaydiff.HookRedisLoi trên client
+//   riêng của worker).
 // - message: gọi method @RabbitSubscribe có queue trùng, như golevelup 9.1.2
 //   giao (connection.js setupSubscriberChannel + deserializeMessage): content
 //   luôn là Buffer (kể cả rỗng) nên payload = JSON.parse(content) luôn chạy;
@@ -299,7 +303,8 @@ export function moduleWorker({ dist, khongLam }) {
         datLai: r.datLai,
       };
     },
-    // Task 11 (lát search-popular): refreshPopular @Cron('0 2 * * *', ICT).
+    // Task 12: SearchPopularService.refreshPopular @Cron('0 2 * * *', ICT).
+    // Seed nền có partition DEFAULT để seed bước chèn dòng theo NOW() thật.
     'worker-search-popular': () => {
       const { SearchPopularService } = dist('modules/search/services/search-popular.service.js');
       const { SearchMetrics } = dist('modules/search/metrics/search-metrics.js');
@@ -307,8 +312,43 @@ export function moduleWorker({ dist, khongLam }) {
         worker: 'search-popular',
         lop: [SearchPopularService],
         providers: [SearchPopularService, { provide: SearchMetrics, useValue: metricGia() }],
-        seed: 'worker-rong.sql',
+        seed: 'search-popular.sql',
         bang: [{ ten: 'search.search_log', sapTheo: ['id'] }],
+      };
+    },
+    // Task 12: SearchLogPartitionService.rotatePartitions @Cron('0 1 1 * *',
+    // ICT). zz_part.partitions (view của seed) là danh sách partition của
+    // search.search_log kèm biên — dump như một bảng.
+    'worker-search-log-partition': () => {
+      const { SearchLogPartitionService } = dist('modules/search/services/search-log-partition.service.js');
+      return {
+        worker: 'search-log-partition',
+        lop: [SearchLogPartitionService],
+        providers: [SearchLogPartitionService],
+        seed: 'search-partition.sql',
+        bang: [
+          { ten: 'zz_part.partitions', sapTheo: ['ten'] },
+          { ten: 'search.search_log', sapTheo: ['id'] },
+        ],
+      };
+    },
+    // Task 12: FileGarbageCollectorService.sweep @Cron(EVERY_HOUR) trên
+    // MinioService THẬT trỏ MinIO giả của replaydiff (PROBE_MINIO_*; thao tác
+    // object do S3Gia phía Go ghi) và RedisService của app (khoá
+    // cron:file-garbage-collector).
+    'worker-file-gc': () => {
+      const { FileGarbageCollectorService } = dist('core/storage/file-garbage-collector.service.js');
+      const { MinioService } = dist('core/storage/minio.service.js');
+      return {
+        worker: 'file-gc',
+        lop: [FileGarbageCollectorService],
+        providers: [FileGarbageCollectorService, MinioService],
+        seed: 'file-gc.sql',
+        bang: [
+          { ten: 'platform.file_objects', sapTheo: ['id'] },
+          { ten: 'platform.file_references', sapTheo: ['id'] },
+          { ten: 'zz_s3.objects', sapTheo: ['key'] },
+        ],
       };
     },
   };
@@ -329,10 +369,26 @@ function timMethod(lop, khoa, loc) {
   return ra;
 }
 
+// clientRedisLoi: client giả mà mọi method reject lỗi trả lời READONLY (tên
+// ReplyError như redis-errors của ioredis).
+function clientRedisLoi() {
+  const loi = () => {
+    const e = new Error("READONLY You can't write against a read only replica. (p-offline)");
+    e.name = 'ReplyError';
+    return Promise.reject(e);
+  };
+  return new Proxy({}, { get: () => loi });
+}
+
 // chayBuocWorker chạy một bước trên app (đồng hồ ảo do bên gọi đặt).
-export async function chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed, boGhi, req }) {
+// RedisService: lớp provider Redis của app (useValue { getClient }).
+export async function chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed, boGhi, req, RedisService }) {
   if (buoc.worker !== MOD.worker) throw new Error(`bước của worker ${buoc.worker}, app là ${MOD.worker}`);
   if (buoc.seed) await poolDB.query(fs.readFileSync(path.join(dirSeed, buoc.seed), 'utf8'));
+  const redisSv = app.get(RedisService);
+  for (const k of Object.keys(buoc.redisDat ?? {}).sort()) {
+    await redisSv.getClient().set(k, buoc.redisDat[k], 'EX', 600);
+  }
   boGhi.amqp.ghi = [];
   boGhi.amqp.loi = [];
   boGhi.amqp.connected = !buoc.matKetNoi;
@@ -351,9 +407,15 @@ export async function chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed, boGhi, r
       throw e;
     }
   }
+  const getClientThat = redisSv.getClient;
+  if (buoc.redisLoi) {
+    const gia = clientRedisLoi();
+    redisSv.getClient = () => gia;
+  }
   try {
     return await chayBuocTrongKhoa({ app, MOD, buoc, boGhi, req });
   } finally {
+    redisSv.getClient = getClientThat;
     if (khoa) {
       await khoa.query('ROLLBACK').catch(() => {});
       khoa.release();

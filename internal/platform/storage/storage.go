@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
@@ -138,6 +139,9 @@ type Deps struct {
 	UUID    func() string    // randomUUID(); nil ⇒ uuid v4 ngẫu nhiên
 	Han     pg.HanTx         // hạn tx tương tác (deleteFileReference)
 	Logger  *slog.Logger
+	// Redis: khoá cron:file-garbage-collector của cron file-gc (gc.go). nil
+	// ⇒ DonFile lỗi; các route không dùng.
+	Redis *goredis.Client
 }
 
 // Service là MinioService.
@@ -150,6 +154,7 @@ type Service struct {
 	uuid   func() string
 	han    pg.HanTx
 	log    *slog.Logger
+	rdb    *goredis.Client
 	loiCau error
 }
 
@@ -157,7 +162,8 @@ type Service struct {
 // (Go không bắt buộc MINIO_* như Joi của Nest, để không làm hỏng boot trước
 // khi env có đủ) nhưng mọi lời gọi trả 500.
 func New(d Deps) *Service {
-	s := &Service{pool: d.Pool, q: platformdb.New(d.Pool), ch: d.CauHinh, now: d.Now, uuid: d.UUID, han: d.Han, log: d.Logger}
+	s := &Service{pool: d.Pool, q: platformdb.New(d.Pool), ch: d.CauHinh, now: d.Now, uuid: d.UUID, han: d.Han, log: d.Logger,
+		rdb: d.Redis}
 	if s.now == nil {
 		s.now = clock.NowUTC
 	}
@@ -182,6 +188,11 @@ func New(d Deps) *Service {
 }
 
 func (s *Service) luc() time.Time { return s.now().UTC().Truncate(time.Millisecond) }
+
+// SanSang: nil khi MINIO_ENDPOINT/MINIO_BUCKET đủ; ngược lại là lỗi mà mọi
+// lời gọi trả. Wiring của file-gc gọi lúc boot (Nest getOrThrow MINIO_* —
+// thiếu thì không khởi động).
+func (s *Service) SanSang() error { return s.loiCau }
 
 // URLFile là getFileUrl: endpoint và cổng nguyên như config (không viết
 // thường), giao thức theo MINIO_USE_SSL.

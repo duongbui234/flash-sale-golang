@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,5 +152,69 @@ func TestRegion_HoiLocationVaNho(t *testing.T) {
 	}
 	if !strings.Contains(auth, "/us-east-1/s3/aws4_request") {
 		t.Fatalf("auth %s", auth)
+	}
+}
+
+// s3Thu: client trỏ server h, chờ thử lại 1 ms (tất định, nhanh).
+func s3Thu(t *testing.T, h http.HandlerFunc) *S3 {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	host, cong, _ := strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")
+	var p int
+	_ = json.Unmarshal([]byte(cong), &p)
+	s, err := MoiS3(CauHinhS3{Endpoint: host, Port: p, AccessKey: "a", SecretKey: "b", Region: "us-east-1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tre = func() time.Duration { return time.Millisecond }
+	return s
+}
+
+// TestXoa_ThuLaiMotLanKhiMaThuLai: requestWithRetry của minio-js 8.0.7
+// (maximumRetryCount không khai ⇒ MAX_RETRIES 1): mã 408/429/499/500/502/
+// 503/504/520 ⇒ gửi lại ĐÚNG request đã ký (cùng x-amz-date, chữ ký) sau
+// 200–400 ms; lần hai vẫn mã đó ⇒ Error('Request failed after 1 retries:
+// Error: Retryable HTTP status: <mã>') — không qua parseResponseError, không
+// phải *LoiS3. Lần hai thành công ⇒ thành công. Mã khác (404) và lỗi mạng
+// không thử lại.
+func TestXoa_ThuLaiMotLanKhiMaThuLai(t *testing.T) {
+	for _, ma := range []int{408, 429, 499, 500, 502, 503, 504, 520} {
+		var ky []string
+		s := s3Thu(t, func(w http.ResponseWriter, r *http.Request) {
+			ky = append(ky, r.Header.Get("X-Amz-Date")+" "+r.Header.Get("Authorization"))
+			w.WriteHeader(ma)
+		})
+		err := s.Xoa(context.Background(), "flashsale", "a/b.png")
+		var l *LoiS3
+		if err == nil || errors.As(err, &l) || err.Error() != fmt.Sprintf("Request failed after 1 retries: Error: Retryable HTTP status: %d", ma) {
+			t.Fatalf("mã %d: Xoa = %v", ma, err)
+		}
+		if len(ky) != 2 || ky[0] != ky[1] {
+			t.Fatalf("mã %d: %d request %q, muốn 2 request giống hệt", ma, len(ky), ky)
+		}
+	}
+
+	lan := 0
+	s := s3Thu(t, func(w http.ResponseWriter, r *http.Request) {
+		lan++
+		if lan == 1 {
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	if err := s.Xoa(context.Background(), "flashsale", "a/b.png"); err != nil || lan != 2 {
+		t.Fatalf("500 rồi 204: Xoa = %v sau %d request, muốn nil sau 2", err, lan)
+	}
+
+	lan = 0
+	s = s3Thu(t, func(w http.ResponseWriter, r *http.Request) {
+		lan++
+		w.WriteHeader(404)
+	})
+	var l *LoiS3
+	if err := s.Xoa(context.Background(), "flashsale", "a/b.png"); !errors.As(err, &l) || l.Status != 404 || lan != 1 {
+		t.Fatalf("404: Xoa = %v sau %d request, muốn *LoiS3 404 sau 1", err, lan)
 	}
 }

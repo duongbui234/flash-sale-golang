@@ -99,25 +99,39 @@ func (s *service) docV1Popular(ctx context.Context) (json.RawMessage, error) {
 	return v, nil
 }
 
-// lamMoiPopular port refreshPopular (search-popular.service.ts:43-72, không
-// phần metric): aggregate rồi `SET v1 <JSON> EX 3600` — ghi đè, không NX; giá
-// trị luôn là mảng (rỗng là `[]`). Thành công thì log `Refreshed <n> popular
-// searches` như Nest; lỗi của DB hay của SET đều bị nuốt.
+// lamMoiPopular port refreshPopular (search-popular.service.ts:43-72):
+// aggregate rồi `SET v1 <JSON> EX 3600` — ghi đè, không NX; giá trị luôn là
+// mảng (rỗng là `[]`). Thành công thì log `Refreshed <n> popular searches` như
+// Nest; lỗi của DB hay của SET đều bị nuốt: log và tăng
+// search_popular_refresh_errors_total{error_type} (loiPopular, nil ⇒ không
+// đếm) với err.name mà Nest thấy. Dùng chung cho GET /search/popular (cache
+// trượt) và cron search-popular (popular_cron.go), như Nest.
 func (s *service) lamMoiPopular(ctx context.Context) {
 	ds, err := s.kho.topPopular(ctx)
 	if err != nil {
-		s.logLamMoiLoi(ctx, err)
+		s.loiLamMoi(ctx, err, tenLoiFTS(err))
 		return
 	}
 	v, err := mangPopular(ds)
-	if err == nil {
-		err = s.rdb.Set(ctx, appredis.Keys.SearchPopularV1(), []byte(v), ttlPopularV1).Err()
-	}
 	if err != nil {
-		s.logLamMoiLoi(ctx, err)
+		s.loiLamMoi(ctx, err, tenTypeError)
+		return
+	}
+	if err := s.rdb.Set(ctx, appredis.Keys.SearchPopularV1(), []byte(v), ttlPopularV1).Err(); err != nil {
+		s.loiLamMoi(ctx, err, tenLoiTimKiem(err))
 		return
 	}
 	s.log.InfoContext(ctx, fmt.Sprintf("Refreshed %d popular searches", len(ds)))
+}
+
+// loiLamMoi là catch của refreshPopular (:60-70): metric với nhãn ten (err.name
+// của Nest: câu $queryRaw như FTS — tenLoiFTS; SET của ioredis — ReplyError
+// hay MaxRetriesPerRequestError như tenLoiTimKiem) rồi log.
+func (s *service) loiLamMoi(ctx context.Context, err error, ten string) {
+	if s.loiPopular != nil {
+		s.loiPopular.WithLabelValues(ten).Inc()
+	}
+	s.logLamMoiLoi(ctx, err)
 }
 
 // logLamMoiLoi ghi log error như catch của refreshPopular (:63-69): event

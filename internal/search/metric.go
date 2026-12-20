@@ -19,8 +19,8 @@ import (
 // metricTimKiem là ba metric của SearchMetrics mà /search tăng. Các metric
 // còn lại của SearchMetrics (search_requests_total, search_latency_seconds) đã
 // có tương đương trong http_requests_total và http_request_duration_seconds
-// theo nhãn route của internal/platform/obs; metric của sync, DLQ và cron
-// popular thuộc phần Go chưa port.
+// theo nhãn route của internal/platform/obs; search_popular_refresh_errors_total
+// ở popular_cron.go (dangKyLoiPopular); metric của sync và DLQ chưa port.
 //
 // Không tăng khi request là bản mirror của shadowproxy: lúc route ở mode
 // shadow, Nest đã đếm chính request đó (Nest không biết mirror), và hai bên

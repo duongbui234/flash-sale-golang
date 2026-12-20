@@ -1,0 +1,9 @@
+{"id":"worker-search-popular-rong","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678}]}
+{"id":"worker-search-popular-mot-dong","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678,"seed":"search-popular-mot.sql"}]}
+{"id":"worker-search-popular-moc-bay-ngay","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678,"seed":"search-popular-moc.sql"}]}
+{"id":"worker-search-popular-nhieu-truy-van","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678,"seed":"search-popular-nhieu.sql"}]}
+{"id":"worker-search-popular-ky-tu-dac-biet","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678,"seed":"search-popular-ky-tu.sql"}]}
+{"id":"worker-search-popular-ghi-de-key-cu","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678,"seed":"search-popular-mot.sql","redisDat":{"search:popular:v1:top20":"[{\"query\":\"cu\",\"searchCount\":9}]"}}]}
+{"id":"worker-search-popular-redis-loi","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678,"seed":"search-popular-mot.sql","redisLoi":true}]}
+{"id":"worker-search-popular-redis-loi-key-cu","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678,"seed":"search-popular-mot.sql","redisDat":{"search:popular:v1:top20":"cu"},"redisLoi":true}]}
+{"id":"worker-search-popular-hai-nhip","buoc":[{"loai":"nhip","worker":"search-popular","msDongHo":1794625445678,"seed":"search-popular-mot.sql"},{"loai":"nhip","worker":"search-popular","msDongHo":1794711845678,"seed":"search-popular-ky-tu.sql"}]}

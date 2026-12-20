@@ -1,0 +1,12 @@
+{"id":"worker-file-gc-rong","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678}]}
+{"id":"worker-file-gc-mot","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-mot.sql"}]}
+{"id":"worker-file-gc-moc","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-moc.sql"}]}
+{"id":"worker-file-gc-hai-tram","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-hai-tram.sql"}]}
+{"id":"worker-file-gc-hai-tram-le-mot","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-hai-tram-le-mot.sql"}]}
+{"id":"worker-file-gc-sau-tram-nam-muoi","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-sau-tram.sql"}]}
+{"id":"worker-file-gc-khoa-dang-giu","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-mot.sql","redisDat":{"cron:file-garbage-collector":"pod-khac"}}]}
+{"id":"worker-file-gc-redis-loi","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-mot.sql","redisLoi":true}]}
+{"id":"worker-file-gc-minio-loi","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-minio-loi.sql"}]}
+{"id":"worker-file-gc-xoa-dong-loi","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-db-loi.sql"}]}
+{"id":"worker-file-gc-hai-nhip","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-moc.sql"},{"loai":"nhip","worker":"file-gc","msDongHo":1794629046678}]}
+{"id":"worker-file-gc-hai-nhip-sau-tram","buoc":[{"loai":"nhip","worker":"file-gc","msDongHo":1794625445678,"seed":"file-gc-sau-tram.sql"},{"loai":"nhip","worker":"file-gc","msDongHo":1794629045678}]}

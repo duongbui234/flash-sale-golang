@@ -1,0 +1,16 @@
+{"id":"worker-search-log-partition-thang-thuong","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1794625445678}]}
+{"id":"worker-search-log-partition-bien-mui-gio-vn","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1798740000000,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-nua-dem-vn-dau-thang","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1796058000000,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-thang-muoi-hai","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1797292800000,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-dau-thang-utc","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1798761600000,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-thang-hai-nhuan","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1832950800000}]}
+{"id":"worker-search-log-partition-moc-90-tru-1-ngay","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1795910400000,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-moc-90-dung","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1795996800000,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-moc-90-cong-1-ms","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1795996800001,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-moc-90-cong-1-ngay","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1796083200000,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-da-co-thang-ke","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1794625445678,"seed":"search-partition-cu.sql"}]}
+{"id":"worker-search-log-partition-khong-co-cu","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1794625445678,"seed":"search-partition-khong-cu.sql"}]}
+{"id":"worker-search-log-partition-ten-la","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1794625445678,"seed":"search-partition-ten-la.sql"}]}
+{"id":"worker-search-log-partition-chong-mien","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1794625445678,"seed":"search-partition-chong.sql"}]}
+{"id":"worker-search-log-partition-mac-dinh-co-dong","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1794625445678,"seed":"search-partition-mac-dinh-co-dong.sql"}]}
+{"id":"worker-search-log-partition-hai-nhip","buoc":[{"loai":"nhip","worker":"search-log-partition","msDongHo":1794625445678},{"loai":"nhip","worker":"search-log-partition","msDongHo":1797303845678}]}

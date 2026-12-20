@@ -784,7 +784,7 @@ async function chupBuocWorker(app, buoc) {
   const truoc = await dump();
   const t0 = DateThat.now();
   if (typeof buoc.msDongHo === 'number') msAo = buoc.msDongHo;
-  const kq = await chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed: DIR_SEED, boGhi, req });
+  const kq = await chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed: DIR_SEED, boGhi, req, RedisService });
   const t1 = DateThat.now();
   const redis = {};
   for (const k of (await redisApp.keys('*')).sort()) {
@@ -810,7 +810,7 @@ function cheDoPhucVu(app, congDK) {
         } else if (rq.method === 'POST' && rq.url === '/__dieu-khien/worker' && LA_WORKER) {
           const buoc = JSON.parse(Buffer.concat(m).toString('utf8'));
           if (typeof buoc.msDongHo === 'number') msAo = buoc.msDongHo;
-          const kq = await chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed: DIR_SEED, boGhi, req });
+          const kq = await chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed: DIR_SEED, boGhi, req, RedisService });
           rs.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(kq));
           return;
         } else if (rq.method === 'POST' && rq.url === '/__dieu-khien/pub') {

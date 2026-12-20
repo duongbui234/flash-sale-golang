@@ -54,3 +54,28 @@ WHERE id = sqlc.arg(id) RETURNING id;
 
 -- name: DecFileObjectRef :one
 UPDATE platform.file_objects SET ref_count = ref_count - 1 WHERE id = sqlc.arg(id) RETURNING id, ref_count, object_key;
+
+-- name: ListFileGCTheoTrangThai :many
+-- file-gc lượt 1 và 2 (file-garbage-collector.service.ts:54-58, :67-71):
+-- findMany({ where: { status, createdAt: { lt: cutoff } }, take: 200, select:
+-- { id, objectKey } }) với status PENDING (cutoff = Date.now() − 1 giờ) hay
+-- FAILED (− 24 giờ). Prisma 7 thêm ORDER BY id ASC vì có take (câu chụp từ log
+-- query của PrismaService, task-12-report): thứ tự tất định, nên LIMIT viết
+-- hằng (200 = BATCH_LIMIT) cho cùng tập dòng với LIMIT $3 OFFSET 0 của Prisma.
+-- cutoff là đồng hồ APP, không phải NOW() của Postgres.
+SELECT id, object_key FROM platform.file_objects
+WHERE status = sqlc.arg(status) AND created_at < sqlc.arg(cutoff)
+ORDER BY id ASC LIMIT 200;
+
+-- name: ListFileGCOrphan :many
+-- file-gc lượt 3 (:80-84): status COMPLETED, refCount <= 0 (kể cả âm),
+-- createdAt < Date.now() − 24 giờ.
+SELECT id, object_key FROM platform.file_objects
+WHERE status = 'COMPLETED' AND ref_count <= 0 AND created_at < sqlc.arg(cutoff)
+ORDER BY id ASC LIMIT 200;
+
+-- name: DeleteFileObjectGC :one
+-- deleteBlobAndRow (:117): prisma.fileObject.delete({ where: { id } }) — DELETE
+-- … RETURNING; 0 dòng (đã mất, hay trigger bỏ xoá) ⇒ Prisma P2025 ném ⇒ Go
+-- pgx.ErrNoRows. FK file_references ON DELETE CASCADE.
+DELETE FROM platform.file_objects WHERE id = sqlc.arg(id) RETURNING id;

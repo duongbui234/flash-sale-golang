@@ -116,4 +116,12 @@ type BuocWorker struct {
 	// RIÊNG suốt bước rồi rollback — biến thể "khoá đang bị phiên khác giữ"
 	// của cron (spec SP4 §6.2).
 	GiuKhoaAdvisory string `json:"giuKhoaAdvisory,omitempty"`
+	// RedisDat: key ⇒ giá trị bên chạy SET (EX 600) vào Redis DB 15 ngay trước
+	// bước, sau seed — vd khoá cron:file-garbage-collector "đang bị pod khác
+	// giữ" (spec SP4 §6.2).
+	RedisDat map[string]string `json:"redisDat,omitempty"`
+	// RedisLoi: suốt bước, mọi lệnh Redis mà WORKER gửi trả lỗi trả lời
+	// (ReplyError READONLY) — bên chạy tráo client Redis của worker, không
+	// chạm Redis thật; dump Redis của bộ so vẫn đọc thật.
+	RedisLoi bool `json:"redisLoi,omitempty"`
 }

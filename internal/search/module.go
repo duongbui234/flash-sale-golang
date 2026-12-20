@@ -60,6 +60,7 @@ func New(d Deps) *Module {
 	if d.Metric != nil {
 		mb = breaker.DangKyMetric(d.Metric)
 		svc.metric = dangKyMetricTimKiem(d.Metric)
+		svc.loiPopular = dangKyLoiPopular(d.Metric)
 	}
 	svc.ngat = breaker.New(breaker.CauHinhESSearch(), svc.log, mb)
 	svc.fts = newStoreFTS(d.Pool)
