@@ -2,8 +2,9 @@ package es
 
 // Lệnh GHI của worker search-sync / search-category-moved (SP4a Task 11, spec
 // SP4 §4.5–§4.6): es.index, es.delete, es.bulk của
-// search/services/search-sync.service.ts, trên cùng client (cùng lượt thử,
-// gzip, product check) với Search. Request đo từ Nest 475ac71
+// search/services/search-sync.service.ts, trên cùng transport (hạn mỗi lượt,
+// gzip, product check) với Search nhưng vòng thử lại theo @elastic/transport
+// 8.11.0 (goiGhi). Request đo từ Nest 475ac71
 // (@elastic/elasticsearch 8.19.2, p-offline --module worker-search-sync):
 //   - index({index, id, document, refresh: false}) ⇒ PUT
 //     /<index>/_doc/<encodeURIComponent(id)>?refresh=false, thân JSON;
@@ -17,50 +18,99 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"math/rand/v2"
 	"net/http"
 	"strings"
+	"time"
 
+	elastic "github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 )
 
 // Index gửi doc vào index với _id = id (PUT, ghi đè). refresh là giá trị
-// query refresh ("false" như Nest). Lỗi như Search: lỗi transport, lỗi
-// product check, hay *ResponseError khi status ≥ 300 sau hết lượt thử.
+// query refresh ("false" như Nest). Lỗi: lỗi transport, lỗi product check,
+// hay *ResponseError khi status ≥ 400 sau hết lượt thử (goiGhi).
 func (c *Client) Index(ctx context.Context, index, id string, doc []byte, refresh string) error {
-	res, err := c.raw.Index(index, bytes.NewReader(doc),
-		c.raw.Index.WithContext(ctx),
-		c.raw.Index.WithDocumentID(maHoaURIComponent(id)),
-		c.raw.Index.WithRefresh(refresh),
-	)
-	_, err = docKetQua(res, err, "index")
+	_, err := c.goiGhi(ctx, "index", func(g *elastic.Client) (*esapi.Response, error) {
+		return g.Index(index, bytes.NewReader(doc),
+			g.Index.WithContext(ctx),
+			g.Index.WithDocumentID(maHoaURIComponent(id)),
+			g.Index.WithRefresh(refresh),
+		)
+	})
 	return err
 }
 
 // Delete xoá doc _id = id khỏi index. 404 là *ResponseError như mọi status ≥
-// 300: bên gọi tự quyết (deleteProduct của Nest nuốt 404).
+// 400: bên gọi tự quyết (deleteProduct của Nest nuốt 404).
 func (c *Client) Delete(ctx context.Context, index, id string) error {
-	res, err := c.raw.Delete(index, maHoaURIComponent(id), c.raw.Delete.WithContext(ctx))
-	_, err = docKetQua(res, err, "delete")
+	_, err := c.goiGhi(ctx, "delete", func(g *elastic.Client) (*esapi.Response, error) {
+		return g.Delete(index, maHoaURIComponent(id), g.Delete.WithContext(ctx))
+	})
 	return err
 }
 
 // Bulk gửi thân NDJSON tới /_bulk và trả thân response nguyên văn (bên gọi
 // tự đọc errors/items như Nest).
 func (c *Client) Bulk(ctx context.Context, ndjson []byte, refresh string) ([]byte, error) {
-	res, err := c.raw.Bulk(bytes.NewReader(ndjson),
-		c.raw.Bulk.WithContext(ctx),
-		c.raw.Bulk.WithRefresh(refresh),
-	)
-	return docKetQua(res, err, "bulk")
+	return c.goiGhi(ctx, "bulk", func(g *elastic.Client) (*esapi.Response, error) {
+		return g.Bulk(bytes.NewReader(ndjson),
+			g.Bulk.WithContext(ctx),
+			g.Bulk.WithRefresh(refresh),
+		)
+	})
 }
 
-// docKetQua: lỗi transport giữ nguyên; status ≥ 300 ⇒ *ResponseError kèm thân
-// nguyên văn; 2xx thiếu X-Elastic-Product ⇒ lỗi product check (Nest kiểm mọi
-// response 2xx, Transport.js); còn lại trả thân.
-func docKetQua(res *esapi.Response, err error, lenh string) ([]byte, error) {
-	if err != nil {
-		return nil, err
+// goiGhi chạy một lệnh ghi theo vòng thử lại của @elastic/transport 8.11.0,
+// bản Nest 475ac71 thực sự cài (Transport.js:467-645), với maxRetries của
+// cấu hình — tối đa maxRetries+1 lượt:
+//   - 502/503/504 ⇒ thử lại NGAY (:556-566); hết lượt ⇒ *ResponseError;
+//   - TimeoutError (hết hạn chờ header, TenLoiNest) ⇒ KHÔNG thử lại:
+//     retryOnTimeout mặc định false (:254, :601-608) — RetryService của bên
+//     gọi mới thử lại;
+//   - ConnectionError (từ chối/đứt kết nối, hết hạn dial, đọc thân lỗi hay
+//     quá hạn — docThanTrongLuot) ⇒ thử lại sau luiLai(attempts) (:610-635;
+//     client một node nên luôn lùi);
+//   - lỗi khác (RequestAbortedError, ProductNotSupportedError) ⇒ ném ngay;
+//     ctx xong trong lúc lùi ⇒ lỗi ctx (đầu lượt sau của Nest kiểm
+//     signal.aborted ⇒ RequestAbortedError).
+//
+// Search KHÔNG đi qua đây: nó giữ bảng thử lại cũ của raw (ID-018).
+func (c *Client) goiGhi(ctx context.Context, lenh string, goi func(*elastic.Client) (*esapi.Response, error)) ([]byte, error) {
+	for lan := 0; ; lan++ {
+		res, err := goi(c.ghi)
+		if err != nil {
+			if lan >= c.maxRetries || ctx.Err() != nil || TenLoiNest(err) != "ConnectionError" {
+				return nil, err
+			}
+			if d := c.luiLai(lan + 1); d > 0 {
+				t := time.NewTimer(d)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return nil, fmt.Errorf("elasticsearch %s: %w", lenh, ctx.Err())
+				case <-t.C:
+				}
+			}
+			continue
+		}
+		switch res.StatusCode {
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			if lan < c.maxRetries {
+				_ = res.Body.Close() // thân đã đọc hết trong lượt (docThanTrongLuot)
+				continue
+			}
+		}
+		return docKetQua(res, lenh)
 	}
+}
+
+// docKetQua: status ≥ 400 ⇒ *ResponseError kèm thân nguyên văn (transport
+// 8.11.0 chỉ ném từ 400, Transport.js:572 — 3xx là thành công); 2xx thiếu
+// X-Elastic-Product ⇒ lỗi product check (Nest kiểm mọi response 2xx); còn lại
+// trả thân.
+func docKetQua(res *esapi.Response, lenh string) ([]byte, error) {
 	defer res.Body.Close()
 	// Thân đã được docThanTrongLuot đọc hết trong lượt thử; ở đây chỉ lấy từ
 	// bộ đệm.
@@ -68,7 +118,7 @@ func docKetQua(res *esapi.Response, err error, lenh string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("elasticsearch %s: đọc thân: %w", lenh, err)
 	}
-	if res.IsError() {
+	if res.StatusCode >= http.StatusBadRequest {
 		return nil, &ResponseError{Status: res.StatusCode, Body: than}
 	}
 	if res.StatusCode >= http.StatusOK && res.StatusCode < http.StatusMultipleChoices &&
@@ -79,7 +129,7 @@ func docKetQua(res *esapi.Response, err error, lenh string) ([]byte, error) {
 	// (Transport.js): hỏng ⇒ DeserializationError, kể cả với index/delete vốn
 	// không đọc thân.
 	if len(than) > 0 && laContentTypeJSON(res.Header.Get("Content-Type")) && !json.Valid(than) {
-		return nil, fmt.Errorf("elasticsearch %s: DeserializationError: thân 2xx không phải JSON", lenh)
+		return nil, fmt.Errorf("elasticsearch %s: DeserializationError: thân không phải JSON", lenh)
 	}
 	return than, nil
 }
@@ -108,4 +158,12 @@ func maHoaURIComponent(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// luiLaiNhuTransport = retryBackoff(0, 4, attempt) của @elastic/transport
+// 8.11.0 (Transport.js:804-807, "equal jitter", đơn vị giây): trần =
+// min(4, 2^lan)/2, chờ trần + random·trần.
+func luiLaiNhuTransport(lan int) time.Duration {
+	tran := math.Min(4, math.Pow(2, float64(lan))) / 2
+	return time.Duration((tran + rand.Float64()*tran) * float64(time.Second))
 }

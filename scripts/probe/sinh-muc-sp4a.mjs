@@ -416,6 +416,35 @@ const SINH = {
       ...voBocConsumer(`worker-${w}`, w, ...Q, sp(1)),
     ];
   },
+  // Task 11 vòng sửa 1: dòng replay phụ của search-sync, chạy với
+  // ELASTICSEARCH_REQUEST_TIMEOUT_MS=500 và breaker es-bulk-index 10000 ms
+  // ở cả hai bên (replayworker_test.go), để ES trả sau 1000 ms làm client ES
+  // hết hạn chờ header (TimeoutError) và cả ba lượt RetryService xong trước
+  // breaker. @elastic/transport 8.11.0 không tự thử lại TimeoutError; 503 vẫn
+  // thử lại ngay. Steps là của worker search-sync (WORKER_CUA).
+  'search-sync-han-es': () => {
+    const w = 'search-sync';
+    const Q = ['search.sync.product-view', 'product-view.updated'];
+    const P = (n) => `01900000-0000-7000-8000-0000006000${String(n).padStart(2, '0')}`;
+    const KHONG_CO = P(99);
+    let dem = 0;
+    const m = (payload, esTraVe) => {
+      dem += 1;
+      const id = `ev-${dem}`;
+      return message(w, Q[0], Q[1], payload, { messageId: id, headers: { 'x-event-id': id }, esTraVe });
+    };
+    const sp = (x) => ({ productId: typeof x === 'number' ? P(x) : x });
+    const TG = { status: 200, body: {}, treMs: 1000 }; // quá requestTimeout 500
+    const bt = (ca, buoc) => ({ id: `worker-search-sync-han-es-${ca}`, buoc });
+    return [
+      bt('upsert-het-gio', [m(sp(1), TG)]), // 3 lượt × 1 request ⇒ nack
+      bt('xoa-het-gio', [m(sp(KHONG_CO), TG)]), // statusCode undefined ⇒ không nuốt ⇒ nack
+      bt('upsert-503-roi-het-gio', [m(sp(1), [{ status: 503, body: {} }, TG])]), // 2 + 1 + 1
+      bt('upsert-het-gio-roi-503', [m(sp(1), [TG, { status: 503, body: {} }])]), // 1 + 3, 503 {} không thử lại
+      bt('upsert-het-gio-roi-ok', [m(sp(1), [TG, { status: 200, body: {} }])]), // 1 + 1 ⇒ ack
+      bt('xoa-het-gio-roi-404', [m(sp(KHONG_CO), [TG, { status: 404, body: { found: false } }])]), // 404 nuốt ⇒ ack
+    ];
+  },
   // Task 11 (spec SP4 §4.6, §6.2): seed search-dongbo.sql. Lô đầu/giữa/cuối
   // của cây 365 dòng, đúng 200, 201, 3 dòng, rỗng; cursor nhiều dạng
   // (decodeCursor nuốt lỗi ⇒ lô đầu; dòng cursor bị xoá vẫn làm mốc; mảng
@@ -493,10 +522,15 @@ export function dongCua(bt) {
   return s.replace(/"\\u0000tho(\d+)\\u0000"/g, (_, i) => tho[Number(i)]);
 }
 
-function kiem(worker, ds) {
+// WORKER_CUA: mục sinh của một dòng replay phụ ⇒ worker của các bước (mặc
+// định là chính tên mục).
+const WORKER_CUA = { 'search-sync-han-es': 'search-sync' };
+
+function kiem(muc, ds) {
+  const worker = WORKER_CUA[muc] ?? muc;
   const ids = new Set();
   for (const bt of ds) {
-    if (!new RegExp(`^worker-${worker}-[a-z0-9-]+$`).test(bt.id)) throw new Error(`id lạ: ${bt.id}`);
+    if (!new RegExp(`^worker-${muc}-[a-z0-9-]+$`).test(bt.id)) throw new Error(`id lạ: ${bt.id}`);
     if (ids.has(bt.id)) throw new Error(`trùng id ${bt.id}`);
     ids.add(bt.id);
     if (!bt.buoc?.length) throw new Error(`${bt.id}: không có bước`);

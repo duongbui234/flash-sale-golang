@@ -51,33 +51,39 @@ const (
 type reqES struct{ method, path, than string }
 
 // esGhiGia: ghi request (giải gzip), trả lần lượt theo traVe (hết thì lặp
-// phần tử cuối); tre là độ trễ trước khi trả.
+// phần tử cuối); tre là độ trễ trước khi trả (phanHoiGia.tre > 0 thắng).
 type esGhiGia struct {
-	srv   *httptest.Server
-	mu    sync.Mutex
-	req   []reqES
-	traVe []struct {
-		status int
-		than   string
-	}
+	srv    *httptest.Server
+	mu     sync.Mutex
+	req    []reqES
+	traVe  []phanHoiGia
 	tre    time.Duration
 	daXong atomic.Int32 // request đã trả xong (không bị huỷ)
 }
 
+// phanHoiGia: một response của esGhiGia; tre > 0 ⇒ chờ bấy nhiêu rồi trả
+// (client bỏ trước thì thôi).
+type phanHoiGia struct {
+	status int
+	than   string
+	tre    time.Duration
+}
+
+// moiESGhi: traVe là các cặp status (int), thân (string).
 func moiESGhi(t *testing.T, traVe ...any) *esGhiGia {
 	t.Helper()
-	g := &esGhiGia{}
+	var ds []phanHoiGia
 	for i := 0; i < len(traVe); i += 2 {
-		g.traVe = append(g.traVe, struct {
-			status int
-			than   string
-		}{traVe[i].(int), traVe[i+1].(string)})
+		ds = append(ds, phanHoiGia{status: traVe[i].(int), than: traVe[i+1].(string)})
 	}
+	return moiESGhiKichBan(t, ds...)
+}
+
+func moiESGhiKichBan(t *testing.T, traVe ...phanHoiGia) *esGhiGia {
+	t.Helper()
+	g := &esGhiGia{traVe: traVe}
 	if len(g.traVe) == 0 {
-		g.traVe = append(g.traVe, struct {
-			status int
-			than   string
-		}{200, `{}`})
+		g.traVe = append(g.traVe, phanHoiGia{status: 200, than: `{}`})
 	}
 	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var than io.Reader = r.Body
@@ -95,6 +101,9 @@ func moiESGhi(t *testing.T, traVe ...any) *esGhiGia {
 			g.traVe = g.traVe[1:]
 		}
 		tre := g.tre
+		if p.tre > 0 {
+			tre = p.tre
+		}
 		g.mu.Unlock()
 		if tre > 0 {
 			select {
@@ -126,9 +135,12 @@ func (g *esGhiGia) lay() []reqES {
 	return append([]reqES(nil), g.req...)
 }
 
-func clientES(t *testing.T, url string) *es.Client {
+func clientES(t *testing.T, url string) *es.Client { return clientESHan(t, url, 3000) }
+
+// clientESHan: client ES thật, maxRetries 2, requestTimeout hanMS.
+func clientESHan(t *testing.T, url string, hanMS int) *es.Client {
 	t.Helper()
-	c, err := es.New(&config.Config{ElasticsearchNode: url, ElasticsearchMaxRetries: 2, ElasticsearchRequestTimeoutMS: 3000})
+	c, err := es.New(&config.Config{ElasticsearchNode: url, ElasticsearchMaxRetries: 2, ElasticsearchRequestTimeoutMS: hanMS})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,8 +165,15 @@ func (v viewGia) FindAllCursorChoIndex(context.Context, productview.BoLocDanhSac
 
 func dongBoThu(t *testing.T, g *esGhiGia, v docView, timeoutMS float64) *DongBo {
 	t.Helper()
+	return dongBoClient(t, clientES(t, g.srv.URL), v, timeoutMS)
+}
+
+// dongBoClient: DongBo trên client c, breaker es-bulk-index timeoutMS, trễ
+// RetryService = 0 (Math.random() = 0).
+func dongBoClient(t *testing.T, c *es.Client, v docView, timeoutMS float64) *DongBo {
+	t.Helper()
 	log := slog.New(slog.DiscardHandler)
-	s := moiDongBo(clientES(t, g.srv.URL), v, breaker.New(CauHinhBreakerESBulkIndex(timeoutMS), log, nil), log)
+	s := moiDongBo(c, v, breaker.New(CauHinhBreakerESBulkIndex(timeoutMS), log, nil), log)
 	s.ngauNhien = func() float64 { return 0 }
 	return s
 }
@@ -253,6 +272,9 @@ func TestPhanLoaiLoiES_NhuNest(t *testing.T) {
 		{"Breaker is open trong type", re(500, `{"error":{"type":"Breaker is open timeout"}}`), false, false, 500},
 		{"breaker mở", breaker.ErrOpen, false, false, math.NaN()},
 		{"body timeout", es.ErrThanQuaHan, true, false, math.NaN()},
+		// TimeoutError ("Request timed out", không có chữ "timeout"): thử lại
+		// theo err.name === 'TimeoutError' của isTimeoutError.
+		{"TimeoutError chờ header", loiHetGioHeader{}, true, false, math.NaN()},
 	} {
 		thu, nem := coTheThuLaiES(tc.err)
 		if thu != tc.thu || (nem != nil) != tc.nem {
@@ -261,6 +283,55 @@ func TestPhanLoaiLoiES_NhuNest(t *testing.T) {
 		ma := maTrangThaiES(tc.err)
 		if !(ma == tc.ma || math.IsNaN(ma) && math.IsNaN(tc.ma)) {
 			t.Errorf("%s: statusCode %v, muốn %v", tc.ten, ma, tc.ma)
+		}
+	}
+}
+
+// loiHetGioHeader giả lỗi ResponseHeaderTimeout của net/http (Timeout() true
+// ⇒ es.TenLoiNest = "TimeoutError").
+type loiHetGioHeader struct{}
+
+func (loiHetGioHeader) Error() string { return "net/http: timeout awaiting response headers" }
+func (loiHetGioHeader) Timeout() bool { return true }
+
+// Hết hạn chờ header với client ES thật (requestTimeout 100 ms, ES trả sau
+// 400 ms): @elastic/transport 8.11.0 không tự thử lại TimeoutError (1 request
+// mỗi lượt RetryService), RetryService thử lại theo err.name ⇒ 3 lượt. 503 vẫn
+// được client thử lại ngay (maxRetries 2), 503 {} thì RetryService dừng.
+// Số request suy từ Transport.js 8.11.0 + RetryService (maxAttempts 3).
+func TestThuLai_HetGioChoHeader_SoRequestNhuNest(t *testing.T) {
+	tg := phanHoiGia{status: 200, than: `{}`, tre: 400 * time.Millisecond}
+	ok := phanHoiGia{status: 200, than: `{"result":"deleted"}`}
+	p503 := phanHoiGia{status: 503, than: `{}`}
+	for _, tc := range []struct {
+		ten   string
+		kb    []phanHoiGia
+		luot  int
+		coLoi bool
+	}{
+		{"chỉ hết giờ: 3 lượt × 1 request", []phanHoiGia{tg}, 3, true},
+		{"503 rồi hết giờ: 2 + 1 + 1", []phanHoiGia{p503, tg}, 4, true},
+		{"hết giờ rồi 503: 1 + 3, dừng ở 503 {}", []phanHoiGia{tg, p503}, 4, true},
+		{"hết giờ rồi 200", []phanHoiGia{tg, ok}, 2, false},
+	} {
+		for _, lenh := range []string{"delete", "upsert"} {
+			t.Run(tc.ten+"/"+lenh, func(t *testing.T) {
+				g := moiESGhiKichBan(t, tc.kb...)
+				s := dongBoClient(t, clientESHan(t, g.srv.URL, 100),
+					viewGia{theoID: map[string]productview.ViewChoIndex{"a": viewDu()}}, 5000)
+				var err error
+				if lenh == "delete" {
+					err = s.DeleteProduct(context.Background(), "a")
+				} else {
+					err = s.UpsertProduct(context.Background(), "a")
+				}
+				if (err != nil) != tc.coLoi {
+					t.Errorf("err = %v, muốn lỗi=%v", err, tc.coLoi)
+				}
+				if n := len(g.lay()); n != tc.luot {
+					t.Errorf("%d request, muốn %d", n, tc.luot)
+				}
+			})
 		}
 	}
 }

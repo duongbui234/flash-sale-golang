@@ -129,9 +129,12 @@ export function taoBoGhi({ req, dist }) {
 
   // Mặc định của env.validation.ts (ELASTICSEARCH_REQUEST_TIMEOUT_MS 3000,
   // ELASTICSEARCH_MAX_RETRIES 2) — Go đọc cùng mặc định ở config.Load.
+  // ELASTICSEARCH_REQUEST_TIMEOUT_MS của môi trường (nếu có) thắng: dòng
+  // replay phụ search-sync-han-es đặt 500 ở cả hai bên.
+  const hanES = process.env.ELASTICSEARCH_REQUEST_TIMEOUT_MS ? Number(process.env.ELASTICSEARCH_REQUEST_TIMEOUT_MS) : 3000;
   const cauHinhES = {
     getOrThrow: (k) => {
-      const v = { ELASTICSEARCH_NODE: es.url, ELASTICSEARCH_REQUEST_TIMEOUT_MS: 3000, ELASTICSEARCH_MAX_RETRIES: 2 }[k];
+      const v = { ELASTICSEARCH_NODE: es.url, ELASTICSEARCH_REQUEST_TIMEOUT_MS: hanES, ELASTICSEARCH_MAX_RETRIES: 2 }[k];
       if (v == null) throw new Error(`probe: cấu hình ES giả không có ${k}`);
       return v;
     },

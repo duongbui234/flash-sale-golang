@@ -55,6 +55,9 @@ type dongWorker struct {
 	muc  string            // file trong test/golden/offline/
 	seed string            // seed nền (test/testdb/seed), cùng seed của mục p-offline
 	bang []replaydiff.Bang // bảng dump
+	// tenCon: tên subtest khi khác ten (dòng phụ của cùng worker, chạy với
+	// cấu hình khác — vd search-sync-han-es).
+	tenCon string
 	// dung dựng bên Go (Consumer/Job) trên môi trường m.
 	dung func(m moiTruongWorker) replaydiff.BenWorker
 	// Cổng (spec SP4 §6.4): consumer/publisher toiThieu 100, mỗi biến thể 5;
@@ -112,6 +115,14 @@ var dangKyWorker = []dongWorker{
 			{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}},
 		},
 		dung: dungSearchCategoryMoved, toiThieu: 100, toiThieuBienThe: 5, envNest: envBreakerESReplay,
+	},
+	{ // Task 11 vòng sửa 1: dòng phụ của search-sync — client ES hết hạn chờ
+		// header (TimeoutError, @elastic/transport 8.11.0 không tự thử lại).
+		// Cổng ≥ 100 cặp thuộc dòng chính; dòng phụ chỉ cần đủ mọi biến thể
+		// (6 × 5).
+		ten: worker.SearchSync, tenCon: "search-sync-han-es", muc: "worker-search-sync-han-es.muc.jsonl", seed: "search-dongbo.sql",
+		bang: []replaydiff.Bang{{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}}},
+		dung: dungSearchSyncHanES, toiThieu: 30, toiThieuBienThe: 5, envNest: envHanESReplay,
 	},
 }
 
@@ -212,6 +223,20 @@ const hanBreakerESReplay = 2000
 
 var envBreakerESReplay = map[string]string{"RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS": "2000"}
 
+// Dòng phụ search-sync-han-es: requestTimeout của client ES 500 ms (ES giả
+// trả sau 1000 ms ⇒ TimeoutError), breaker es-bulk-index 10000 ms để cả ba
+// lượt RetryService (≤ 3 × 500 + 300 + 600 ms) xong trước breaker, không
+// request muộn nào lẫn sang bước sau.
+const (
+	hanESReplayHanES      = 500
+	hanBreakerReplayHanES = 10000
+)
+
+var envHanESReplay = map[string]string{
+	"RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS": "10000",
+	"ELASTICSEARCH_REQUEST_TIMEOUT_MS":    "500",
+}
+
 // dungSearch dựng bên Go của hai worker search: client ES thật trỏ vào GhiES
 // (maxRetries 2, requestTimeout 3000 như cauHinhES của p-offline-worker.mjs),
 // productview.Reader trên database của bên Go, mỗi cặp một breaker
@@ -219,15 +244,21 @@ var envBreakerESReplay = map[string]string{"RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS"
 // hanBreakerESReplay, hạn tx
 // pg.HanTxTheoEnv("production") (phán quyết R-13).
 func dungSearch(m moiTruongWorker, tao func(s *search.DongBo) inbox.Consumer) replaydiff.BenWorker {
+	return dungSearchVoi(m, tao, 3000, hanBreakerESReplay)
+}
+
+// dungSearchVoi là dungSearch với requestTimeout của client ES hanESMS và
+// timeout breaker hanBreakerMS.
+func dungSearchVoi(m moiTruongWorker, tao func(s *search.DongBo) inbox.Consumer, hanESMS int, hanBreakerMS float64) replaydiff.BenWorker {
 	log := slog.New(slog.DiscardHandler)
-	c, err := es.New(&config.Config{ElasticsearchNode: m.ES.URL, ElasticsearchMaxRetries: 2, ElasticsearchRequestTimeoutMS: 3000})
+	c, err := es.New(&config.Config{ElasticsearchNode: m.ES.URL, ElasticsearchMaxRetries: 2, ElasticsearchRequestTimeoutMS: hanESMS})
 	if err != nil {
 		m.t.Fatal(err)
 	}
 	g := &replaydiff.BenGoWorker{BenGo: m.G, Han: pg.HanTxTheoEnv("production"), Log: log, ES: m.ES}
 	moi := func() {
 		s := search.NewDongBo(c, productview.NewReader(m.G.Pool),
-			breaker.New(search.CauHinhBreakerESBulkIndex(hanBreakerESReplay), log, nil), log)
+			breaker.New(search.CauHinhBreakerESBulkIndex(hanBreakerMS), log, nil), log)
 		cs := tao(s)
 		g.Consumer = map[string]inbox.Consumer{cs.Queue: cs}
 	}
@@ -238,6 +269,11 @@ func dungSearch(m moiTruongWorker, tao func(s *search.DongBo) inbox.Consumer) re
 // dungSearchSync: consumer search.sync.product-view qua inbox.XuLy.
 func dungSearchSync(m moiTruongWorker) replaydiff.BenWorker {
 	return dungSearch(m, search.ConsumerDongBo)
+}
+
+// dungSearchSyncHanES: dungSearchSync của dòng phụ search-sync-han-es.
+func dungSearchSyncHanES(m moiTruongWorker) replaydiff.BenWorker {
+	return dungSearchVoi(m, search.ConsumerDongBo, hanESReplayHanES, hanBreakerReplayHanES)
 }
 
 // dungSearchCategoryMoved: consumer search.sync.category-moved qua inbox.XuLy;
@@ -258,7 +294,11 @@ func TestReplayWorker(t *testing.T) {
 		t.Log("bảng đăng ký replay worker còn rỗng")
 	}
 	for _, d := range dangKyWorker {
-		t.Run(d.ten, func(t *testing.T) { chayReplayWorker(t, d) })
+		ten := d.ten
+		if d.tenCon != "" {
+			ten = d.tenCon
+		}
+		t.Run(ten, func(t *testing.T) { chayReplayWorker(t, d) })
 	}
 }
 

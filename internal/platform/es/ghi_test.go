@@ -12,6 +12,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 )
 
 func TestIndex_RequestNhuNest(t *testing.T) {
@@ -152,5 +155,179 @@ func TestGhi_Than2xxKhongPhaiJSON(t *testing.T) {
 	g = moiESGia(t, traJSON(200, ``))
 	if err := clientThu(t, g.srv.URL, 2, 3000).Delete(context.Background(), "products", "a"); err != nil {
 		t.Errorf("thân rỗng: err = %v", err)
+	}
+}
+
+// ── Vòng thử lại của lệnh ghi = @elastic/transport 8.11.0 (bản Nest cài) ────
+
+// lenhGhi: ba lệnh ghi, cho test chạy cùng một ca trên cả ba.
+var lenhGhi = map[string]func(c *Client) error{
+	"index":  func(c *Client) error { return c.Index(context.Background(), "products", "a", []byte(`{}`), "false") },
+	"delete": func(c *Client) error { return c.Delete(context.Background(), "products", "a") },
+	"bulk": func(c *Client) error {
+		_, err := c.Bulk(context.Background(), []byte("{}\n{}\n"), "false")
+		return err
+	},
+}
+
+// ghiLuiLai thay luiLai của client: ghi lượt được hỏi, không chờ.
+func ghiLuiLai(c *Client) *[]int {
+	var ds []int
+	c.luiLai = func(lan int) time.Duration { ds = append(ds, lan); return 0 }
+	return &ds
+}
+
+// Hết hạn chờ header (TimeoutError): 8.11.0 có retryOnTimeout mặc định false
+// (Transport.js:254, :601-608) ⇒ ném ngay, 1 lượt, không lùi. Search vẫn thử
+// lại timeout (ID-018, chưa đổi).
+func TestGhi_HetGioChoHeader_KhongThuLai(t *testing.T) {
+	for ten, goi := range lenhGhi {
+		t.Run(ten, func(t *testing.T) {
+			g := moiESGia(t, choRoiTra(400*time.Millisecond))
+			c := clientThu(t, g.srv.URL, 2, 100)
+			lui := ghiLuiLai(c)
+			err := goi(c)
+			if err == nil || TenLoiNest(err) != "TimeoutError" {
+				t.Fatalf("err = %v (%s), muốn TimeoutError", err, TenLoiNest(err))
+			}
+			if n := g.luot.Load(); n != 1 {
+				t.Errorf("số lượt = %d, muốn 1", n)
+			}
+			if len(*lui) != 0 {
+				t.Errorf("lùi %v, muốn không lùi", *lui)
+			}
+		})
+	}
+}
+
+// 503 rồi hết hạn chờ header: 503 thử lại ngay (không lùi), lượt 2 hết hạn
+// ⇒ TimeoutError, dừng ở 2 lượt dù còn một lần thử lại.
+func TestGhi_503RoiHetGio_Dung2Luot(t *testing.T) {
+	for ten, goi := range lenhGhi {
+		t.Run(ten, func(t *testing.T) {
+			var g *esGia
+			g = moiESGia(t, func(w http.ResponseWriter, r *http.Request) {
+				if g.luot.Load() == 1 {
+					traJSON(503, `{}`)(w, r)
+					return
+				}
+				choRoiTra(400*time.Millisecond)(w, r)
+			})
+			c := clientThu(t, g.srv.URL, 2, 100)
+			lui := ghiLuiLai(c)
+			err := goi(c)
+			if TenLoiNest(err) != "TimeoutError" {
+				t.Fatalf("err = %v, muốn TimeoutError", err)
+			}
+			if n := g.luot.Load(); n != 2 || len(*lui) != 0 {
+				t.Errorf("số lượt = %d, lùi %v; muốn 2, không lùi", n, *lui)
+			}
+		})
+	}
+}
+
+// Lỗi kết nối (ConnectionError): thử lại tới maxRetries, lùi trước MỖI lần
+// thử lại với attempts sau khi tăng (pool một node ⇒ luôn lùi,
+// Transport.js:622-634).
+func TestGhi_DutKetNoi_ThuLaiCoLui(t *testing.T) {
+	for ten, goi := range lenhGhi {
+		t.Run(ten, func(t *testing.T) {
+			g := moiESGia(t, func(w http.ResponseWriter, _ *http.Request) {
+				if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+					_ = c.Close()
+				}
+			})
+			c := clientThu(t, g.srv.URL, 2, 3000)
+			lui := ghiLuiLai(c)
+			err := goi(c)
+			if err == nil || TenLoiNest(err) != "ConnectionError" {
+				t.Fatalf("err = %v, muốn ConnectionError", err)
+			}
+			if n := g.luot.Load(); n != 3 || len(*lui) != 2 || (*lui)[0] != 1 || (*lui)[1] != 2 {
+				t.Errorf("số lượt = %d, lùi %v; muốn 3, lùi [1 2]", n, *lui)
+			}
+		})
+	}
+}
+
+// Từ chối kết nối cũng là ConnectionError: 3 lượt, lùi [1 2]; maxRetries 0 ⇒
+// 1 lượt.
+func TestGhi_TuChoiKetNoi(t *testing.T) {
+	for _, tc := range []struct{ maxRetries, luot int }{{2, 3}, {0, 1}} {
+		d := &demLuot{}
+		c, err := moi(&config.Config{ElasticsearchNode: "http://" + diaChiChet(t), ElasticsearchMaxRetries: tc.maxRetries,
+			ElasticsearchRequestTimeoutMS: 3000}, func(rt http.RoundTripper) http.RoundTripper { d.next = rt; return d })
+		if err != nil {
+			t.Fatal(err)
+		}
+		lui := ghiLuiLai(c)
+		err = c.Delete(context.Background(), "products", "a")
+		if TenLoiNest(err) != "ConnectionError" {
+			t.Fatalf("maxRetries %d: err = %v, muốn ConnectionError", tc.maxRetries, err)
+		}
+		if n := int(d.n.Load()); n != tc.luot || len(*lui) != tc.luot-1 {
+			t.Errorf("maxRetries %d: số lượt = %d, lùi %v; muốn %d", tc.maxRetries, n, *lui, tc.luot)
+		}
+	}
+}
+
+// ctx bị huỷ khi đang lùi: dừng, không lượt nào nữa (vòng của Nest kiểm
+// signal.aborted ở đầu lượt ⇒ RequestAbortedError).
+func TestGhi_CtxHuyKhiLui_KhongThuNua(t *testing.T) {
+	g := moiESGia(t, func(w http.ResponseWriter, _ *http.Request) {
+		if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = c.Close()
+		}
+	})
+	c := clientThu(t, g.srv.URL, 2, 3000)
+	ctx, huy := context.WithCancel(context.Background())
+	c.luiLai = func(int) time.Duration { huy(); return time.Hour }
+	err := c.Delete(ctx, "products", "a")
+	if TenLoiNest(err) != "RequestAbortedError" {
+		t.Fatalf("err = %v, muốn RequestAbortedError", err)
+	}
+	if n := g.luot.Load(); n != 1 {
+		t.Errorf("số lượt = %d, muốn 1", n)
+	}
+}
+
+// retryBackoff(0, 4, attempt) của Transport.js 8.11.0 (equal jitter, giây):
+// trần = min(4, 2^attempt)/2, chờ ∈ [trần, 2·trần).
+func TestLuiLaiNhuTransport(t *testing.T) {
+	for lan, khoang := range map[int][2]time.Duration{
+		1: {time.Second, 2 * time.Second}, 2: {2 * time.Second, 4 * time.Second}, 3: {2 * time.Second, 4 * time.Second},
+	} {
+		for range 200 {
+			if d := luiLaiNhuTransport(lan); d < khoang[0] || d >= khoang[1] {
+				t.Fatalf("lượt %d: chờ %v, muốn trong [%v, %v)", lan, d, khoang[0], khoang[1])
+			}
+		}
+	}
+}
+
+// 3xx: transport 8.11.0 chỉ ném ResponseError khi status ≥ 400
+// (Transport.js:572), nên 3xx là thành công, thân trả nguyên văn.
+func TestGhi_3xxKhongLaLoi(t *testing.T) {
+	for _, st := range []int{300, 302, 304, 399} {
+		g := moiESGia(t, traJSON(st, `{"x":1}`))
+		if st == 304 { // 304 không có thân
+			g = moiESGia(t, traJSON(st, ``))
+		}
+		c := clientThu(t, g.srv.URL, 2, 3000)
+		than, err := c.Bulk(context.Background(), []byte("{}\n"), "false")
+		if err != nil {
+			t.Errorf("%d: err = %v, muốn nil", st, err)
+		}
+		if st != 304 && string(than) != `{"x":1}` {
+			t.Errorf("%d: thân = %q", st, than)
+		}
+		if err := c.Delete(context.Background(), "products", "a"); err != nil {
+			t.Errorf("%d delete: err = %v", st, err)
+		}
+	}
+	g := moiESGia(t, traJSON(400, `{}`))
+	var re *ResponseError
+	if err := clientThu(t, g.srv.URL, 2, 3000).Delete(context.Background(), "products", "a"); !errors.As(err, &re) || re.Status != 400 {
+		t.Errorf("400: err = %v, muốn *ResponseError", err)
 	}
 }

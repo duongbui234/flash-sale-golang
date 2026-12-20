@@ -22,11 +22,26 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 )
 
-type Client struct{ raw *elastic.Client }
+type Client struct {
+	raw *elastic.Client
+	// ghi: client cho Index/Delete/Bulk (ghi.go), chung transport với raw
+	// nhưng KHÔNG tự thử lại — goiGhi tự chạy vòng thử lại của
+	// @elastic/transport 8.11.0 (bản Nest cài), khác bảng thử lại của raw mà
+	// Search dùng (ID-018).
+	ghi        *elastic.Client
+	maxRetries int
+	// luiLai: thời gian chờ trước lần thử lại thứ lan (từ 1) sau lỗi kết nối
+	// của lệnh ghi; luiLaiNhuTransport, test thay được.
+	luiLai func(lan int) time.Duration
+}
 
 // New dựng client cấu hình như NestJS: `new Client({ node, requestTimeout,
 // maxRetries, compression: true })` trên @elastic/transport 8.4.1 (KS1d Nn
 // §3.1, Sg §3). Không dial, không ping: lỗi ở đây chỉ là lỗi cấu hình.
+//
+// Bản Nest 475ac71 thực sự cài là @elastic/transport 8.11.0 (SP4a Task 11).
+// Lệnh ghi (ghi.go) đã theo 8.11.0; bảng thử lại của Search (raw) vẫn theo
+// 8.4.1, chờ xét lại ở ID-018 (8.11.0 không thử lại TimeoutError).
 func New(c *config.Config) (*Client, error) { return moi(c, nil) }
 
 // moi là New có thêm boc: test bọc http.RoundTripper để đếm lượt thử cả khi
@@ -70,7 +85,16 @@ func moi(c *config.Config, boc func(http.RoundTripper) http.RoundTripper) (*Clie
 	if err != nil {
 		return nil, err
 	}
-	return &Client{raw: raw}, nil
+	ghi, err := elastic.NewClient(elastic.Config{
+		Addresses:           []string{c.ElasticsearchNode},
+		DisableRetry:        true,
+		CompressRequestBody: true,
+		Transport:           rt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Client{raw: raw, ghi: ghi, maxRetries: c.ElasticsearchMaxRetries, luiLai: luiLaiNhuTransport}, nil
 }
 
 // Kết nối tới ES như undici 5.29.0 dưới @elastic/transport 8.4.1 của Nest
@@ -204,8 +228,10 @@ func (d *docLamMoiHan) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// ResponseError là response ES có status >= 300 (res.IsError()), sau khi đã
-// hết lượt thử: ResponseError của @elastic/transport. Body là thân nguyên văn.
+// ResponseError là response ES lỗi sau khi đã hết lượt thử: ResponseError của
+// @elastic/transport. Search: status >= 300 (res.IsError(), bảng 8.4.1 của
+// ID-018); lệnh ghi (ghi.go): status >= 400 như transport 8.11.0. Body là thân
+// nguyên văn.
 type ResponseError struct {
 	Status int
 	Body   []byte
