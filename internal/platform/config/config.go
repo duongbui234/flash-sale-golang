@@ -159,7 +159,7 @@ func loadFrom(env map[string]string) (*Config, error) {
 		}
 		return n
 	}
-	// soJoi đọc số THROTTLER_* và BCRYPT_ROUNDS như Nest: Joi.number().min(min)
+	// soJoiKhoang và soJoi đọc số THROTTLER_*, BCRYPT_ROUNDS, RESILIENCE_* như Nest: Joi.number().min(min)
 	// của env.validation.ts:43, :95-104 kiểm lúc boot, rồi num() của
 	// throttler.config.ts:15 (hay ConfigService của auth.service.ts:54) đọc.
 	// Khác num ở trên: chuỗi RỖNG là có mặt (Joi báo "must be a number"),

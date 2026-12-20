@@ -28,7 +28,7 @@ Mỗi worker qua cổng replay mức handler (Nest `475ac71` thật so với Go,
 | 6 | `product-view` | 9 consumer | `066f98a` | 545 | 109 | 0 |
 | 7 | `search-sync` | 1 consumer | `3cddf7d`, `143443c` | 160 + 30 (hạn ES) | 32 + 6 | 0 |
 | 8 | `search-category-moved` | 1 consumer | `3cddf7d`, `143443c` | 155 | 31 | 0 |
-| 9 | `outbox-publisher` | nhịp mỗi giây | `eb03875`, `2b01eb0` | 104 | 13 | 0 |
+| 9 | `outbox-publisher` | nhịp mỗi giây | `eb03875`, `2b01eb0`, `cb3ad06` (env breaker) | 104 | 13 | 0 |
 | 10 | `file-gc` | cron mỗi giờ, khoá Redis | `d2bf254` | 60 | 12 | 0 |
 
 - Bộ test RabbitMQ thật (`e3da3e5`, sửa `d2b4d16`): topology Go khớp fixture chụp từ Nest `475ac71`, khai lại theo tham số Nest không `PRECONDITION_FAILED`, lỗi vào DLQ, gửi lại bị `processed_events` chặn, prefetch 10, đăng ký lại, broker cắt/treo/chặn giữa nhịp publisher, tắt máy chờ message đang xử lý. Xanh 3 lần liên tiếp ở local (RabbitMQ 3.12.1, 18 PASS mỗi lần) và trên CI master `d2b4d16` (image ghim `rabbitmq:3.13.7-management-alpine`).
@@ -42,7 +42,7 @@ Mỗi worker qua cổng replay mức handler (Nest `475ac71` thật so với Go,
 ```bash
 cd /home/ddevtk/code/flash-sale-golang && set -a; . ./.env; set +a
 q()  { docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5s' flashsale_postgres psql -X -q -At -U root -d flashsale -c "$1"; }
-r()  { docker exec flashsale_redis redis-cli -n "${REDIS_DB:-0}" "$@"; }
+r()  { docker exec flashsale_redis redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD" --no-auth-warning} -n "${REDIS_DB:-0}" "$@"; }
 mqget() { curl -s -u "$RABBITMQ_USER:$RABBITMQ_PASS" "http://localhost:15672/api/$1"; }
 mqq() {
   for x in "$@"; do
@@ -77,24 +77,26 @@ TEN_HOP="outbox-publisher outbox-cleanup idempotency-cleanup review-aggregation 
 kiemten() { for t in $(echo "$1" | tr ',' ' '); do case " $TEN_HOP " in *" $t "*) ;; *) echo "TEN LA: $t";; esac; done; }
 ```
 
-Nest và Go chạy trong container thì đọc env bằng `docker exec <container> env` thay cho `envcua`.
+Nest và Go chạy trong container thì đọc env bằng `docker exec <container> env` thay cho `envcua`. Câu SQL có `NOW() - interval` (file-gc, outbox) so với cột `timestamp` ghi bằng giờ UTC của app (NB-019): chỉ đúng khi TimeZone của phiên psql là UTC; kiểm bằng `q "SHOW TimeZone"`, khác UTC thì thêm `-c TimeZone=UTC` vào `PGOPTIONS` của `q`.
 
-**P1. Binary Go api phải từ master `d2b4d16` trở về sau** (commit code cuối của SP4a; có mọi worker và R1). Xem binary đang chạy, build lại nếu cũ, theo P1 của `docs/runbook-cat-3c-3g.md`:
+**P1. Binary Go api phải từ master `cb3ad06` trở về sau** (commit code cuối của SP4a: có mọi worker, R1 và đọc `RESILIENCE_RABBITMQ_PUBLISH_*`; binary cũ hơn vẫn chạy nhưng lặng lẽ dùng 2000/30 dù P4 báo khớp). Xem binary đang chạy, build lại nếu cũ, theo P1 của `docs/runbook-cat-3c-3g.md`:
 
 ```bash
 go version -m "$(readlink -f /proc/$PG/exe)" | grep -E 'vcs.revision|vcs.modified'
-git -C /home/ddevtk/code/flash-sale-golang merge-base --is-ancestor d2b4d16 <revision ở trên> && echo "đủ mới"
+git -C /home/ddevtk/code/flash-sale-golang merge-base --is-ancestor cb3ad06 <revision ở trên> && echo "đủ mới"
 ```
 
 **P2. Nest trên dev phải có commit cờ `b6ed003`** (repo `duongbui234/flash-sale`, master; cha trực tiếp là oracle `475ac71`). Không có commit này thì Nest không hiểu `NEST_WORKERS_OFF` và **không tắt được worker nào**: cắt bên Go lúc đó là hai backend cùng chạy mãi.
 
 ```bash
 cd /home/ddevtk/code/flash-sale && git merge-base --is-ancestor b6ed003 HEAD && echo "có b6ed003"
-git diff --stat b6ed003 -- backend/src/modules/{outbox,idempotency,review,product-view,search,messaging} backend/src/core/storage backend/src/common backend/src/config backend/src/resilience backend/package.json backend/pnpm-lock.yaml
+git diff --stat b6ed003 -- backend/src/modules/{outbox,idempotency,review,product-view,search,messaging} backend/src/core/storage backend/src/common backend/src/config backend/src/resilience backend/package.json pnpm-lock.yaml pnpm-workspace.yaml patches
 grep -l NEST_WORKERS_OFF backend/dist/common/workers-off.js   # Nest chạy từ dist: dist phải build sau khi pull
 ```
 
 Đạt khi có dòng `có b6ed003`, `diff --stat` rỗng và `grep` in tên file. Thiếu thì pull, build lại Nest, khởi động lại **lúc dev rảnh** (route còn ở mode `nest` gián đoạn một nhịp khởi động), rồi kiểm lại. `diff --stat` khác rỗng thì DỪNG: chạy lại cổng replay với dist Nest của dev trước khi cắt.
+
+Nest chạy bằng image container thì lưu ý: từ 2026-12-20, build image Nest (`backend/Dockerfile` chạy `pnpm audit --prod --audit-level=high`) đang **bị chặn** bởi cảnh báo mới của `cross-spawn`, `socket.io`/`engine.io`, `ws` (lockfile không đổi, CI `475ac71` còn xanh). Build `dist` trên host không bị ảnh hưởng. Lần nâng dependency để qua `audit` sẽ đổi `pnpm-lock.yaml` nên kiểm drift ở trên sẽ báo: phải chạy lại cổng replay trước khi cắt.
 
 **P3. Chỗ đặt hai cờ.**
 
@@ -102,7 +104,7 @@ grep -l NEST_WORKERS_OFF backend/dist/common/workers-off.js   # Nest chạy từ
 - Nest đọc `NEST_WORKERS_OFF` **lúc import module** (trước ConfigModule): chỉ đặt trong env của tiến trình (compose/k8s/systemd) hoặc trong `backend/.env`, **không bao giờ** trong `backend/.env.<NODE_ENV>`. Đặt ở `.env.<NODE_ENV>` thì Joi vẫn kiểm (thấy cấu hình đã gộp) nhưng cờ không có tác dụng: Nest vẫn chạy worker trong khi tưởng đã tắt. Kiểm:
 
   ```bash
-  grep -n '^NEST_WORKERS_OFF=' /home/ddevtk/code/flash-sale/backend/.env.* 2>/dev/null | grep -v '\.env\.example'   # phải rỗng
+  grep -nE '^\s*(export\s+)?NEST_WORKERS_OFF=' /home/ddevtk/code/flash-sale/backend/.env.* 2>/dev/null | grep -v '\.env\.example'   # phải rỗng
   ```
 
 - Tên lạ ở bất kỳ bên nào ⇒ bên đó **không khởi động**, kéo theo mọi route của nó. Luôn chạy `kiemten "<giá trị mới>"` trước khi khởi động lại; không in gì mới được restart.
@@ -134,7 +136,7 @@ DLQ dùng chung với consumer Nest chưa port (cùng DLX), nên theo dõi **đ�
 Thứ tự (spec §7.2, ít rủi ro trước): `search-popular` → `idempotency-cleanup` → `outbox-cleanup` → `search-log-partition` → `review-aggregation` → `product-view` → `search-sync` → `search-category-moved` → `outbox-publisher` → `file-gc`.
 
 - Mỗi lần cắt **một** worker, quan sát đủ một chu kỳ (mục 4 bước 4) rồi mới sang worker kế.
-- `search-category-moved` chỉ cắt sau R1 (Go phát `category.moved` khi move category): **đã xong** ở master `058b0dd`, `8950fdd`, có trong binary ≥ `d2b4d16` (P1).
+- `search-category-moved` chỉ cắt sau R1 (Go phát `category.moved` khi move category): **đã xong** ở master `058b0dd`, `8950fdd`, có trong binary ≥ `cb3ad06` (P1).
 - `outbox-publisher`: làm xong việc theo sau "NotifyBlocked" (mục 5.9) trước khi cắt; chưa xong thì chỉ cắt khi chủ dự án chấp nhận theo dõi alarm như mục 5.9.
 - `file-gc` cắt cuối, chỉ khi chủ dự án cho Go **xoá thật** trên MinIO dev (luật dừng 7). Không chặn SP4b.
 - QĐ4-9: chín worker còn lại (mọi worker trừ `file-gc`) phải chạy bằng Go **trước** route tiền đầu tiên của SP4b.
@@ -212,7 +214,11 @@ Sau phút 0 của giờ kế: về 0. Log Go `Outbox cleanup: deleted <n> rows o
 
 ### 5.4. `search-log-partition` (cron 01:00 giờ VN ngày 1 mỗi tháng)
 
-Port nguyên NB-015: tháng đích tính theo **tháng UTC** của lúc chạy. Nhịp 01:00 giờ VN ngày 1 = 18:00Z ngày cuối tháng trước, nên nó tạo partition của **chính tháng vừa bắt đầu** (đã có từ nhịp trước), không phải tháng sau nữa; rồi `DROP` partition hết hạn quá 90 ngày qua `pg_inherits`. Mỗi tháng chạy một lần: dựa vào cổng offline (80 cặp, có biến thể đổi tháng ở biên múi giờ), rồi kiểm vào ngày 1 kế tiếp.
+Port nguyên NB-015: tháng đích tính theo **tháng UTC** của lúc chạy, cộng một. Nhịp 01:00 giờ VN ngày 1 = 18:00Z ngày cuối tháng trước, nên tháng UTC lúc chạy là tháng vừa hết và nhịp tạo partition của **chính tháng vừa bắt đầu**, chỉ khoảng 6 giờ trước khi cần (00:00Z = 07:00 giờ VN ngày 1). Nhịp tháng trước đã tạo partition của tháng trước, không phải tháng này: lỡ một nhịp là cả tháng không có partition (ghi `search_log` lỗi). Sau đó nhịp `DROP` partition hết hạn quá 90 ngày qua `pg_inherits`.
+
+- Không cắt worker này, và không khởi động lại Go hay Nest, quanh nhịp: tối ngày cuối tháng giờ VN.
+- Kiểm `pg_inherits` (lệnh dưới) **ngay sau 01:00 giờ VN ngày 1 và trước 07:00**: còn thiếu partition tháng mới thì còn kịp tạo tay trong cửa sổ 6 giờ này.
+- Ngoài nhịp, dựa vào cổng offline (80 cặp, có biến thể đổi tháng ở biên múi giờ).
 
 ```bash
 q "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace n ON n.oid = p.relnamespace WHERE n.nspname = 'search' AND p.relname = 'search_log' ORDER BY 1"
@@ -323,6 +329,9 @@ r TTL cron:file-garbage-collector
 Sau phút 0 của giờ kế: ba số về 0 (hay giảm 200 mỗi lượt nếu tồn đọng lớn); khoá Redis không còn sau nhịp (`TTL` ra `-2`; còn TTL dương lâu sau nhịp là nhịp chết giữa chừng, khoá tự hết sau 600 s). Log Go `GC sweep done — pending:<a> failed:<b> orphan:<c> minioFailures:<d>`; `minioFailures` > 0 kèm warn `MinIO removeObject failed for …` thì xem MinIO trước nhịp sau.
 
 ## 6. Sau khi cắt đủ
+
+Việc theo sau còn treo: kiểm nhất quán cờ Nest trong `main.ts` (sau `NestFactory.create`, so tập đã cache của `workers-off.ts` với `ConfigService.get('NEST_WORKERS_OFF')`, khác thì dừng boot) để chặn trường hợp đặt cờ ở `.env.<NODE_ENV>`. Chưa làm; P3 đang thay bằng lệnh kiểm tay.
+
 
 - Chín worker trừ `file-gc` chạy bằng Go: điều kiện trước route tiền đầu tiên của SP4b (QĐ4-9).
 - Việc còn treo của SP4a: NotifyBlocked fast-fail (mục 5.9, nếu cắt publisher trước khi xong); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1); metric `cb_*` cho breaker `rabbitmq-publish`.
