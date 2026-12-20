@@ -2,7 +2,8 @@
 //
 // Wiring worker chạy ngầm của SP4a (spec SP4 §3.4; ADR-004 §5): dựng các
 // worker có tên trong GO_WORKERS_ON (config.WorkersOn) từ bangWorker, khai
-// topology RabbitMQ một lần nếu có worker cần MQ, khởi động chúng, và đăng ký
+// topology RabbitMQ lúc boot nếu có worker cần MQ (publisher và inbox khai lại
+// trên channel mới sau khi nối lại, như Golevelup), khởi động chúng, và đăng ký
 // tắt máy hai bước vào lifecycle (pha 1 Dung, pha 2 Cho; pha 3 mq-close của
 // main.go đóng channel theo connection).
 package main
@@ -63,10 +64,10 @@ var bangWorker = map[string]dongBangWorker{
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
 // confirm riêng của worker (kênh mở lười) và breaker rabbitmq-publish của
 // process, timeout và ngưỡng lỗi theo RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS /
-// _ERROR_THR_PCT. Breaker không phát metric cb_*: bộ metric cb_* đã đăng ký một lần
-// cho breaker es-search (search.New) và đăng ký lại sẽ panic.
+// _ERROR_THR_PCT. Metric cb_*{name="rabbitmq-publish"} qua bộ dùng chung
+// d.MetricBreaker (cảnh báo CircuitBreakerOpen của Nest).
 func taoOutboxPublisher(d routerDeps) (worker.Worker, error) {
-	br := breaker.New(cauHinhBreakerPublish(d), d.Logger, nil)
+	br := breaker.New(cauHinhBreakerPublish(d), d.Logger, d.MetricBreaker)
 	p := outbox.NewPublisher(d.Pool, d.MQ.NewPublisher(), br, d.Logger)
 	return cron.NewWorker(p.Job(), d.Drain, d.Logger), nil
 }
@@ -115,29 +116,29 @@ func taoProductView(d routerDeps) (worker.Worker, error) {
 // breakerESBulkIndex: MỘT breaker es-bulk-index cho cả process, chung cho hai
 // worker search (Nest: breaker dính theo tên trong CircuitBreakerService,
 // singleton của process), timeout theo RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS.
-// Không phát metric cb_*: bộ metric đã đăng ký một lần cho breaker es-search
-// (search.New), đăng ký lại sẽ panic.
-var breakerESBulkIndex = func() func(d routerDeps) *breaker.Breaker {
-	var (
-		mot sync.Once
-		br  *breaker.Breaker
-	)
-	return func(d routerDeps) *breaker.Breaker {
-		mot.Do(func() {
-			br = breaker.New(search.CauHinhBreakerESBulkIndex(d.Cfg.ResilienceESBulkIndexTimeoutMS), d.Logger, nil)
-		})
-		return br
-	}
-}()
+// Metric cb_*{name="es-bulk-index"} qua bộ dùng chung d.MetricBreaker. Dựng ở
+// lần gọi đầu (test đặt lại motBulkES/brBulkES để dựng lại với deps khác).
+func breakerESBulkIndex(d routerDeps) *breaker.Breaker {
+	motBulkES.Do(func() {
+		brBulkES = breaker.New(search.CauHinhBreakerESBulkIndex(d.Cfg.ResilienceESBulkIndexTimeoutMS), d.Logger, d.MetricBreaker)
+	})
+	return brBulkES
+}
+
+var (
+	motBulkES sync.Once
+	brBulkES  *breaker.Breaker
+)
 
 // taoSearchSync: consumer search.sync.product-view (prefetch 10, lỗi ⇒ Nack
 // sang product-view.events.dlx) đưa view vào ES (PUT hay DELETE alias
 // products) qua breaker es-bulk-index; tx dispatch chỉ giữ dòng khử trùng,
 // có hạn như PrismaService (pg.HanTxTheoEnv). Client ES dùng chung của
-// routerDeps (như provider duy nhất của Nest).
+// routerDeps (như provider duy nhất của Nest). Metric
+// search_sync_events_total{event_type,status} vào registry của d.Obs.
 func taoSearchSync(d routerDeps) (worker.Worker, error) {
 	s := search.NewDongBo(d.ES, productview.NewReader(d.Pool), breakerESBulkIndex(d), d.Logger)
-	return inbox.NewWorker(worker.SearchSync, d.MQ, d.Pool, []inbox.Consumer{search.ConsumerDongBo(s)},
+	return inbox.NewWorker(worker.SearchSync, d.MQ, d.Pool, []inbox.Consumer{search.ConsumerDongBo(s, d.Obs.Registry())},
 		pg.HanTxTheoEnv(d.Cfg.Env), d.Drain, d.Logger), nil
 }
 
@@ -185,7 +186,9 @@ func taoFileGC(d routerDeps) (worker.Worker, error) {
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm
-// rồi đóng nó. Biến gói để test tráo bản giả (không có broker cục bộ).
+// rồi đóng nó, lúc boot. Sau khi nối lại, publisher (mỗi channel confirm mới)
+// và inbox (trước khi đăng ký lại) tự khai lại. Biến gói để test tráo bản giả
+// (không có broker cục bộ).
 var khaiTopologyMQ = func(c *mq.Conn) error {
 	ch, err := c.Channel()
 	if err != nil {

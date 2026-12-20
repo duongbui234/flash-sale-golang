@@ -37,9 +37,11 @@ var errDaDung = errors.New("inbox: worker đã dừng")
 // h là hạn tx của mỗi message (XuLy), lấy từ pg.HanTxTheoEnv như mọi tx
 // Prisma của Nest.
 //
-// Chay đăng ký đồng bộ (lỗi ⇒ trả lỗi, không chạy nửa vời). Dung (pha 1)
-// basic.cancel mọi tag; Cho (pha 2) chờ vòng nhận thoát rồi chờ drain. Channel
-// đóng theo connection ở pha 3 (hook mq-close).
+// Chay đăng ký đồng bộ (lỗi ⇒ trả lỗi, không chạy nửa vời). Channel đóng
+// ngoài Dung (mất kết nối, lỗi channel, broker huỷ consumer) ⇒ đăng ký lại,
+// khai lại topology chung trước. Dung (pha 1) basic.cancel mọi tag; Cho (pha
+// 2) Dung nếu chưa, chờ vòng nhận thoát rồi chờ drain. Channel đóng theo
+// connection ở pha 3 (hook mq-close).
 func NewWorker(ten string, conn *mq.Conn, pool *pgxpool.Pool, cs []Consumer, h pg.HanTx, drain *lifecycle.DrainTracker, log *slog.Logger) worker.Worker {
 	w := &chayNgam{
 		ten: ten, nguon: "consumer:" + ten, conn: conn, pool: pool, cs: cs, han: h, drain: drain, log: log,
@@ -69,7 +71,8 @@ func (w *chayNgam) chay(ctx context.Context) error {
 	// Việc đang xử lý không bị huỷ theo ctx khởi động: tắt máy đi qua Dung/Cho.
 	ctxNen := context.WithoutCancel(ctx)
 	for _, c := range w.cs {
-		giao, err := w.dangKy(c)
+		// Lần đầu: topology đã khai lúc boot (cmd/api), không khai lại.
+		giao, err := w.dangKy(c, false)
 		if err != nil {
 			_ = w.dungNhan(ctx)
 			return fmt.Errorf("inbox %s: đăng ký queue %s: %w", w.ten, c.Queue, err)
@@ -81,13 +84,15 @@ func (w *chayNgam) chay(ctx context.Context) error {
 }
 
 // dangKy mở channel và đăng ký một consumer; channel được ghi vào kenh để
-// Dung huỷ. Đã Dung ⇒ đóng channel vừa mở, trả errDaDung.
-func (w *chayNgam) dangKy(c Consumer) (<-chan amqp.Delivery, error) {
+// Dung huỷ. Đã Dung ⇒ đóng channel vừa mở, trả errDaDung. khaiLai: khai lại
+// topology chung (mq.KhaiTopology) trên channel mới trước queue của consumer —
+// lúc đăng ký lại.
+func (w *chayNgam) dangKy(c Consumer, khaiLai bool) (<-chan amqp.Delivery, error) {
 	ch, err := w.conn.Channel()
 	if err != nil {
 		return nil, err
 	}
-	giao, err := khaiVaConsume(ch, c, w.tag(c))
+	giao, err := khaiVaConsume(ch, c, w.tag(c), khaiLai)
 	if err != nil {
 		_ = ch.Close()
 		return nil, err
@@ -109,9 +114,28 @@ func (w *chayNgam) dangKy(c Consumer) (<-chan amqp.Delivery, error) {
 	return giao, nil
 }
 
-func khaiVaConsume(ch *amqp.Channel, c Consumer, tag string) (<-chan amqp.Delivery, error) {
+// kenhConsume là phần của *amqp.Channel mà khaiVaConsume dùng (test tráo bản
+// ghi lời gọi).
+type kenhConsume interface {
+	mq.KenhKhai
+	Qos(prefetchCount, prefetchSize int, global bool) error
+	Consume(queue, consumer string, autoAck, exclusive, noLocal, noWait bool, args amqp.Table) (<-chan amqp.Delivery, error)
+}
+
+// khaiVaConsume: Qos(10), [khaiLai: mq.KhaiTopology], khai queue đúng tham số
+// Nest, bind, Consume. khaiLai theo setupInitChannel của Golevelup 9.1.2:
+// amqp-connection-manager chạy lại nó (exchange, DLQ, binding DLQ) trên
+// channel mới sau mỗi lần nối lại hay lỗi channel, TRƯỚC setup của subscriber
+// (assertQueue, bindQueue, consume). Broker mất definitions thì QueueBind cần
+// exchange nguồn đã có lại, và message Nack phải có DLQ để tới.
+func khaiVaConsume(ch kenhConsume, c Consumer, tag string, khaiLai bool) (<-chan amqp.Delivery, error) {
 	if err := ch.Qos(prefetch, 0, false); err != nil {
 		return nil, err
+	}
+	if khaiLai {
+		if err := mq.KhaiTopology(ch); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := ch.QueueDeclare(c.Queue, c.Durable, false, false, false, c.QueueArgs); err != nil {
 		return nil, err
@@ -123,7 +147,8 @@ func khaiVaConsume(ch *amqp.Channel, c Consumer, tag string) (<-chan amqp.Delive
 }
 
 // nhan nhận delivery tới khi giao đóng. Đóng do Dung ⇒ thoát; đóng vì lý do
-// khác (mất kết nối, lỗi channel) ⇒ đăng ký lại mỗi khoangDangKyLai.
+// khác (mất kết nối, lỗi channel) ⇒ đăng ký lại mỗi khoangDangKyLai, khai lại
+// topology chung trước (khaiVaConsume).
 func (w *chayNgam) nhan(ctx context.Context, c Consumer, giao <-chan amqp.Delivery) {
 	defer w.vong.Done()
 	for {
@@ -138,7 +163,7 @@ func (w *chayNgam) nhan(ctx context.Context, c Consumer, giao <-chan amqp.Delive
 			case <-time.After(khoangDangKyLai):
 			}
 			var err error
-			if giao, err = w.dangKy(c); err == nil {
+			if giao, err = w.dangKy(c, true); err == nil {
 				w.log.InfoContext(ctx, msgDangKyLai, slog.String("consumer", c.TenNest), slog.String("queue", c.Queue))
 				break
 			}
@@ -169,18 +194,25 @@ func (w *chayNgam) xuLyMot(ctx context.Context, c Consumer, d amqp.Delivery) {
 }
 
 // dungNhan (pha 1): basic.cancel mọi tag để broker ngừng giao. Gọi nhiều lần
-// được.
+// được; chỉ lần đầu cancel. Cancel chạy NGOÀI mu (trên bản chụp kenh): một
+// basic.cancel treo (connection bị broker chặn) không giữ mu, nên lần gọi sau
+// (cho) và dangKy (thấy dung đã đóng) không treo theo.
 func (w *chayNgam) dungNhan(ctx context.Context) error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	select {
 	case <-w.dung:
+		w.mu.Unlock()
 		return nil
 	default:
 	}
 	close(w.dung)
-	var loi []error
+	kenh := make(map[string]*amqp.Channel, len(w.kenh))
 	for tag, ch := range w.kenh {
+		kenh[tag] = ch
+	}
+	w.mu.Unlock()
+	var loi []error
+	for tag, ch := range kenh {
 		if err := ch.Cancel(tag, false); err != nil && !errors.Is(err, amqp.ErrClosed) {
 			loi = append(loi, fmt.Errorf("cancel %s: %w", tag, err))
 		}
@@ -188,9 +220,13 @@ func (w *chayNgam) dungNhan(ctx context.Context) error {
 	return errors.Join(loi...)
 }
 
-// cho (pha 2): chờ vòng nhận thoát (mọi delivery đã nhận đều đã Add vào
-// drain), rồi chờ drain về 0 — việc nào cũng Ack/Nack xong trước pha 3.
+// cho (pha 2): chưa Dung thì Dung trước (như cron.cho): pha 1 gọi Dung lần
+// lượt từng worker, một basic.cancel treo làm hết hạn pha 1 trước khi tới các
+// worker sau, và không có bước này thì chúng vẫn consume suốt pha 2. Rồi chờ
+// vòng nhận thoát (mọi delivery đã nhận đều đã Add vào drain), rồi chờ drain
+// về 0 — việc nào cũng Ack/Nack xong trước pha 3.
 func (w *chayNgam) cho(ctx context.Context) error {
+	_ = w.dungNhan(ctx)
 	xong := make(chan struct{})
 	go func() { w.vong.Wait(); close(xong) }()
 	select {

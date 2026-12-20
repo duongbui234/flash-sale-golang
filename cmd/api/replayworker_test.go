@@ -299,13 +299,17 @@ func dungSearchVoi(m moiTruongWorker, tao func(s *search.DongBo) inbox.Consumer,
 
 // dungSearchSync: consumer search.sync.product-view qua inbox.XuLy.
 func dungSearchSync(m moiTruongWorker) replaydiff.BenWorker {
-	return dungSearch(m, search.ConsumerDongBo)
+	return dungSearch(m, consumerDongBoKhongMetric)
 }
 
 // dungSearchSyncHanES: dungSearchSync của dòng phụ search-sync-han-es.
 func dungSearchSyncHanES(m moiTruongWorker) replaydiff.BenWorker {
-	return dungSearchVoi(m, search.ConsumerDongBo, hanESReplayHanES, hanBreakerReplayHanES)
+	return dungSearchVoi(m, consumerDongBoKhongMetric, hanESReplayHanES, hanBreakerReplayHanES)
 }
+
+// consumerDongBoKhongMetric: consumer search-sync không phát metric (replay
+// không so metric).
+func consumerDongBoKhongMetric(s *search.DongBo) inbox.Consumer { return search.ConsumerDongBo(s, nil) }
 
 // dungSearchCategoryMoved: consumer search.sync.category-moved qua inbox.XuLy;
 // created_at của dòng outbox theo đồng hồ ảo của bên Go (Nest: Date ảo cho

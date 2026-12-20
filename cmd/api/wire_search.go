@@ -18,11 +18,12 @@ import (
 // chung do buildMux dựng một lần (guards(d, ck)); route search bọc
 // g.PublicTB(tên) trong Mount. Bộ ghi search_log của module (spec SP1 §13.B)
 // được chờ ở pha 2 của lifecycle qua d.ChoPha2, trước khi pool Postgres đóng
-// ở pha 3. Metric cb_* của breaker es-search và search_* của /search vào
-// registry riêng của d.Obs, nên /api/v1/metrics của Go có chúng.
+// ở pha 3. Metric cb_* của breaker es-search (bộ d.MetricBreaker dùng chung
+// với breaker của worker) và search_* của /search vào registry riêng của
+// d.Obs, nên /api/v1/metrics của Go có chúng.
 func mountSearch(r chi.Router, d routerDeps, g guard.Set) {
 	m := search.New(search.Deps{Pool: d.Pool, Redis: d.Redis, ES: d.ES, Guards: g, Log: d.Logger,
-		Metric: d.Obs.Registry()})
+		Metric: d.Obs.Registry(), MetricBreaker: d.MetricBreaker})
 	m.Mount(r)
 	if d.ChoPha2 != nil {
 		d.ChoPha2("drain-search-log", m.ChoGhiLog)

@@ -7,13 +7,21 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 )
 
 // Ngay khi router dựng xong (lúc boot), chưa request nào: cb_state
@@ -67,4 +75,76 @@ func TestRouter_Metrics_BreakerVaSearchLucDung(t *testing.T) {
 		}
 	}()
 	_ = buildMux(d)
+}
+
+// datLaiBreakerESBulkIndex: breaker es-bulk-index dựng lại ở lần gọi kế (với
+// deps của test), khôi phục khi test xong.
+func datLaiBreakerESBulkIndex(t *testing.T) {
+	t.Helper()
+	cuBr := brBulkES
+	motBulkES, brBulkES = sync.Once{}, nil
+	t.Cleanup(func() {
+		motBulkES, brBulkES = sync.Once{}, cuBr
+		if cuBr != nil {
+			motBulkES.Do(func() {})
+		}
+	})
+}
+
+// Bộ cb_* dùng chung (routerDeps.MetricBreaker, như run()) phát chuỗi cho cả
+// ba breaker của process với đúng nhãn name của Nest — es-search (route),
+// rabbitmq-publish (outbox-publisher), es-bulk-index (hai worker search) — để
+// cảnh báo CircuitBreakerOpen (`cb_state == 2`) xét được breaker của worker;
+// đăng ký một lần, không panic. search_sync_events_total của worker
+// search-sync nằm trên CÙNG registry (đăng ký rồi: đăng ký lại báo trùng).
+func TestWorkers_MetricBreakerDungChung(t *testing.T) {
+	datLaiBreakerESBulkIndex(t)
+	d := testDeps()
+	d.MQ = &mq.Conn{}
+	d.MetricBreaker = breaker.DangKyMetric(d.Obs.Registry())
+	h := buildRouter(d)
+	for _, ten := range []string{worker.OutboxPublisher, worker.SearchSync, worker.SearchCategoryMoved} {
+		if _, err := bangWorker[ten].Tao(d); err != nil {
+			t.Fatalf("Tao %s: %v", ten, err)
+		}
+	}
+	if err := breakerESBulkIndex(d).Do(context.Background(), func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil))
+	dong := strings.Split(w.Body.String(), "\n")
+	for _, muon := range []string{
+		`cb_state{name="es-search"} 0`,
+		`cb_state{name="rabbitmq-publish"} 0`,
+		`cb_state{name="es-bulk-index"} 0`,
+		`cb_calls_total{name="es-bulk-index",outcome="success"} 1`,
+	} {
+		if !slices.Contains(dong, muon) {
+			t.Errorf("/api/v1/metrics thiếu dòng %q", muon)
+		}
+	}
+
+	trung := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "search_sync_events_total", Help: "Search sync consumer events"},
+		[]string{"event_type", "status"})
+	var da prometheus.AlreadyRegisteredError
+	if err := d.Obs.Registry().Register(trung); !errors.As(err, &da) {
+		t.Errorf("search_sync_events_total chưa đăng ký vào registry của Obs (Register = %v)", err)
+	}
+}
+
+// run() đăng ký bộ cb_* đúng một lần vào registry của Obs và đưa nó vào
+// routerDeps.MetricBreaker (run() cần hạ tầng thật nên đọc mã nguồn).
+func TestRun_MetricBreakerVaoRouterDeps(t *testing.T) {
+	raw, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	if n := strings.Count(src, "breaker.DangKyMetric("); n != 1 ||
+		!strings.Contains(src, "metricBreaker := breaker.DangKyMetric(observability.Registry())") ||
+		!strings.Contains(src, "MetricBreaker: metricBreaker") {
+		t.Errorf("main.go: muốn đúng một `metricBreaker := breaker.DangKyMetric(observability.Registry())` (có %d lời gọi) và `MetricBreaker: metricBreaker` trong routerDeps", n)
+	}
 }

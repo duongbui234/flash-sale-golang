@@ -22,6 +22,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/iam/rbac"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
@@ -48,6 +49,14 @@ type routerDeps struct {
 	Logger *slog.Logger
 	Drain  *lifecycle.DrainTracker
 	Obs    *obs.Obs
+	// MetricBreaker: bộ metric cb_* (cb_state, cb_calls_total,
+	// cb_state_transitions_total) đăng ký MỘT lần vào registry của Obs, dùng
+	// chung cho mọi breaker của process — es-search (search.New),
+	// rabbitmq-publish và es-bulk-index (wire_workers.go) — nhãn name phân biệt
+	// từng breaker, như ResilienceMetrics của Nest. run() dựng; nil (test) ⇒
+	// search.New tự đăng ký cho es-search vào Obs, breaker của worker không
+	// phát metric.
+	MetricBreaker *breaker.Metric
 
 	Pool      *pgxpool.Pool
 	Redis     *goredis.Client

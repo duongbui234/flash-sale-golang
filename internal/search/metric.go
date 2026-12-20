@@ -20,7 +20,9 @@ import (
 // còn lại của SearchMetrics (search_requests_total, search_latency_seconds) đã
 // có tương đương trong http_requests_total và http_request_duration_seconds
 // theo nhãn route của internal/platform/obs; search_popular_refresh_errors_total
-// ở popular_cron.go (dangKyLoiPopular); metric của sync và DLQ chưa port.
+// ở popular_cron.go (dangKyLoiPopular); search_sync_events_total ở
+// dongbo_consumer.go (dangKySuKienDongBo); search_sync_dlq_size không port
+// (Nest khai báo nhưng không chỗ nào tăng, nên Nest cũng không có chuỗi nào).
 //
 // Không tăng khi request là bản mirror của shadowproxy: lúc route ở mode
 // shadow, Nest đã đếm chính request đó (Nest không biết mirror), và hai bên

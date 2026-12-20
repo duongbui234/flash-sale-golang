@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/iam/auth"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
@@ -92,6 +93,9 @@ func run() error {
 	readiness := lifecycle.NewReadiness()
 	drain := lifecycle.NewDrainTracker()
 	observability := obs.New()
+	// Bộ metric cb_* đăng ký MỘT lần, chung cho mọi breaker của process
+	// (es-search, rabbitmq-publish, es-bulk-index — routerDeps.MetricBreaker).
+	metricBreaker := breaker.DangKyMetric(observability.Registry())
 	// Shutdown dựng TRƯỚC router: module đăng ký việc chờ ở pha 2 lúc mount
 	// (bộ ghi search_log — routerDeps.ChoPha2).
 	sd := lifecycle.NewShutdown(logger)
@@ -111,7 +115,7 @@ func run() error {
 	rdbPub := appredis.NewPubSub(cfg)
 
 	deps := routerDeps{
-		Cfg: cfg, Logger: logger, Drain: drain, Obs: observability,
+		Cfg: cfg, Logger: logger, Drain: drain, Obs: observability, MetricBreaker: metricBreaker,
 		Pool: pool, Redis: rdb, MQ: amqpConn, ES: esClient, Readiness: readiness,
 		ChoPha2: choSauHTTP(sd, drain), DummyBcrypt: dummy,
 		Ngat: realtime.NewBoNgat(rdbPub, logger),

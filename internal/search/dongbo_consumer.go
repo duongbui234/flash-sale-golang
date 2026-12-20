@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
@@ -66,10 +67,64 @@ var (
 	errPrismaTuChoi = errors.New("search: PrismaClientValidationError (tham số không đúng kiểu)")
 )
 
+// suKienDongBo là search_sync_events_total{event_type,status} của
+// SearchMetrics.syncEvents (search-metrics.ts:49-54), tăng ở runWithMetrics
+// của search-sync.consumer.ts:90-112. nil ⇒ không phát.
+type suKienDongBo struct{ c *prometheus.CounterVec }
+
+// dangKySuKienDongBo đăng ký search_sync_events_total vào reg (registry riêng
+// của obs, cùng registry /api/v1/metrics phục vụ); reg nil ⇒ nil. Đã đăng ký
+// (dựng worker search-sync lần hai trên cùng registry) ⇒ dùng lại collector cũ,
+// như dangKyLoiPopular. Counter có nhãn: chưa có chuỗi trước lần tăng đầu,
+// như prom-client của Nest.
+func dangKySuKienDongBo(reg prometheus.Registerer) *suKienDongBo {
+	if reg == nil {
+		return nil
+	}
+	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "search_sync_events_total",
+		Help: "Search sync consumer events",
+	}, []string{"event_type", "status"})
+	if err := reg.Register(c); err != nil {
+		var da prometheus.AlreadyRegisteredError
+		cu, ok := c, false
+		if errors.As(err, &da) {
+			cu, ok = da.ExistingCollector.(*prometheus.CounterVec)
+		}
+		if !ok {
+			panic(err)
+		}
+		c = cu
+	}
+	return &suKienDongBo{c: c}
+}
+
+// tang: một lần runWithMetrics xong; event_type luôn "upsert" (consumer chỉ
+// gọi runWithMetrics('upsert', …)), status "ok" khi hàm bọc chạy xong, "error"
+// khi nó ném.
+func (m *suKienDongBo) tang(err error) {
+	if m == nil {
+		return
+	}
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	m.c.WithLabelValues("upsert", status).Inc()
+}
+
 // ConsumerDongBo: SearchSyncConsumer.onProductViewUpdated. queueOptions {
 // durable: true, deadLetterExchange: product-view.events.dlx } — amqplib đổi
 // thành argument x-dead-letter-exchange, không thêm argument nào khác.
-func ConsumerDongBo(s *DongBo) inbox.Consumer {
+//
+// reg: registry của search_sync_events_total (nil ⇒ không phát). Nest tăng
+// metric quanh lambda `() => this.sync.upsertProduct(p.productId)` bên trong
+// dispatch (sau khử trùng, trong tx): message trùng không tăng; payload null
+// (`p.productId` ném TypeError trong lambda), productId sai kiểu (Prisma từ
+// chối trong upsertProduct) và lỗi ES đều là "error"; tx commit lỗi sau đó
+// không rút lại "ok".
+func ConsumerDongBo(s *DongBo, reg prometheus.Registerer) inbox.Consumer {
+	m := dangKySuKienDongBo(reg)
 	return inbox.Consumer{
 		TenNest:    TenNestDongBo,
 		Queue:      queueDongBo,
@@ -82,21 +137,26 @@ func ConsumerDongBo(s *DongBo) inbox.Consumer {
 			if err != nil {
 				return err
 			}
-			if p.Kieu() == jsbody.KieuNull {
-				return errPayloadNull
-			}
-			id := truong(p, "productId")
-			if id.Kieu() != jsbody.KieuChuoi {
-				// findUnique({where: {id}}): undefined ⇒ thiếu khoá unique;
-				// null, số, bool, mảng, object ⇒ sai kiểu String.
-				return errPrismaTuChoi
-			}
-			if err := s.UpsertProduct(ctx, id.ChuoiUTF8()); err != nil {
-				s.log.ErrorContext(ctx, "search.sync.failed", slog.String("eventType", "upsert"),
-					slog.String("productId", id.ChuoiUTF8()), slog.String("error", err.Error()))
-				return err
-			}
-			return nil
+			// Phần dưới là lambda Nest bọc trong runWithMetrics.
+			err = func() error {
+				if p.Kieu() == jsbody.KieuNull {
+					return errPayloadNull
+				}
+				id := truong(p, "productId")
+				if id.Kieu() != jsbody.KieuChuoi {
+					// findUnique({where: {id}}): undefined ⇒ thiếu khoá unique;
+					// null, số, bool, mảng, object ⇒ sai kiểu String.
+					return errPrismaTuChoi
+				}
+				if err := s.UpsertProduct(ctx, id.ChuoiUTF8()); err != nil {
+					s.log.ErrorContext(ctx, "search.sync.failed", slog.String("eventType", "upsert"),
+						slog.String("productId", id.ChuoiUTF8()), slog.String("error", err.Error()))
+					return err
+				}
+				return nil
+			}()
+			m.tang(err)
+			return err
 		},
 	}
 }

@@ -178,10 +178,18 @@ func (p *Publisher) Close() error {
 }
 
 // moKenhAMQP mở channel mới trên connection hiện tại (vd connection vừa được
-// supervise() nối lại) và bật confirm.
+// supervise() nối lại), khai lại topology (KhaiTopology) rồi bật confirm.
+// Khai lại ở MỌI lần mở channel như Golevelup chạy lại setupInitChannel trên
+// channel mới của amqp-connection-manager: broker mất definitions thì publish
+// đầu tiên sau khi nối lại đã có exchange, không 404. Lỗi khai ⇒ đóng channel,
+// Publish trả lỗi (event về nhánh retry), lần sau mở channel mới thử lại.
 func (p *Publisher) moKenhAMQP() (kenhPhat, error) {
 	ch, err := p.conn.Channel()
 	if err != nil {
+		return nil, err
+	}
+	if err := KhaiTopology(ch); err != nil {
+		_ = ch.Close()
 		return nil, err
 	}
 	if err := ch.Confirm(false); err != nil {

@@ -64,11 +64,27 @@ var DLQBindings = []Binding{
 	{Queue: "product-view.events.dlq", Exchange: "product-view.events.dlx", RoutingKey: "#"},
 }
 
-// KhaiTopology khai Exchanges, DLQs rồi DLQBindings trên ch, như Golevelup
-// làm lúc khởi động (assertExchange, assertQueue, bindQueue): autoDelete,
-// internal, exclusive đều false, không argument. Idempotent khi tham số khớp
-// cái đã có trên broker.
-func KhaiTopology(ch *amqp.Channel) error {
+// KenhKhai là phần của *amqp.Channel mà KhaiTopology dùng (test tráo bản
+// ghi lời gọi).
+type KenhKhai interface {
+	ExchangeDeclare(name, kind string, durable, autoDelete, internal, noWait bool, args amqp.Table) error
+	QueueDeclare(name string, durable, autoDelete, exclusive, noWait bool, args amqp.Table) (amqp.Queue, error)
+	QueueBind(name, key, exchange string, noWait bool, args amqp.Table) error
+}
+
+// KhaiTopology khai Exchanges, DLQs rồi DLQBindings trên ch, như
+// setupInitChannel của Golevelup 9.1.2 (connection.js: assertExchange,
+// assertQueue, bindQueue): autoDelete, internal, exclusive đều false, không
+// argument. Idempotent khi tham số khớp cái đã có trên broker.
+//
+// Golevelup chạy setupInitChannel qua channel.addSetup, nên
+// amqp-connection-manager chạy LẠI nó mỗi lần mở lại channel (sau khi nối lại
+// connection hay sau lỗi channel), trước setup của các subscriber trên cùng
+// channel. Go làm tương đương: lúc boot (cmd/api), mỗi lần mq.Publisher mở
+// channel confirm, và trước khi inbox đăng ký lại một consumer. Nhờ vậy broker
+// mất definitions (khởi động lại không giữ dữ liệu) thì publish không gặp 404
+// mãi và QueueBind không NOT_FOUND.
+func KhaiTopology(ch KenhKhai) error {
 	for _, e := range Exchanges {
 		if err := ch.ExchangeDeclare(e.Ten, e.Loai, e.Durable, false, false, false, nil); err != nil {
 			return fmt.Errorf("mq: khai exchange %s: %w", e.Ten, err)

@@ -2,8 +2,14 @@ package mq
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"testing"
+
+	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 // fixtureTopology là output của scripts/probe/p-topology.mjs: nguyên hai mảng
@@ -85,5 +91,63 @@ func TestTopology_KhopNest(t *testing.T) {
 		if DLQBindings[i] != wantB {
 			t.Errorf("DLQBindings[%d] = %+v, muốn %+v", i, DLQBindings[i], wantB)
 		}
+	}
+}
+
+// kenhGhi ghi lời gọi khai báo theo thứ tự; loiTai: lời gọi thứ n (từ 1) trả
+// lỗi.
+type kenhGhi struct {
+	goi    []string
+	loiTai int
+}
+
+func (k *kenhGhi) ghi(s string) error {
+	k.goi = append(k.goi, s)
+	if len(k.goi) == k.loiTai {
+		return errors.New("NOT_FOUND giả")
+	}
+	return nil
+}
+
+func (k *kenhGhi) ExchangeDeclare(name, kind string, durable, autoDelete, internal, noWait bool, args amqp.Table) error {
+	return k.ghi(fmt.Sprintf("exchange %s %s durable=%v auto=%v internal=%v nowait=%v args=%v", name, kind, durable, autoDelete, internal, noWait, args))
+}
+
+func (k *kenhGhi) QueueDeclare(name string, durable, autoDelete, exclusive, noWait bool, args amqp.Table) (amqp.Queue, error) {
+	return amqp.Queue{Name: name}, k.ghi(fmt.Sprintf("queue %s durable=%v auto=%v exclusive=%v nowait=%v args=%v", name, durable, autoDelete, exclusive, noWait, args))
+}
+
+func (k *kenhGhi) QueueBind(name, key, exchange string, noWait bool, args amqp.Table) error {
+	return k.ghi(fmt.Sprintf("bind %s %s %s nowait=%v args=%v", name, key, exchange, noWait, args))
+}
+
+// TestKhaiTopology_ThuTuVaThamSo: KhaiTopology (chạy lúc boot, mỗi lần
+// publisher mở channel và trước khi inbox đăng ký lại) khai đủ 14 exchange, 6
+// DLQ rồi 6 binding DLQ, đúng thứ tự và tham số của setupInitChannel
+// Golevelup (không autoDelete/internal/exclusive, không argument).
+func TestKhaiTopology_ThuTuVaThamSo(t *testing.T) {
+	var muon []string
+	for _, e := range Exchanges {
+		muon = append(muon, fmt.Sprintf("exchange %s topic durable=true auto=false internal=false nowait=false args=map[]", e.Ten))
+	}
+	for _, q := range DLQs {
+		muon = append(muon, fmt.Sprintf("queue %s durable=true auto=false exclusive=false nowait=false args=map[]", q.Ten))
+	}
+	for _, b := range DLQBindings {
+		muon = append(muon, fmt.Sprintf("bind %s # %s nowait=false args=map[]", b.Queue, b.Exchange))
+	}
+	k := &kenhGhi{}
+	if err := KhaiTopology(k); err != nil {
+		t.Fatal(err)
+	}
+	if len(muon) != 26 || !slices.Equal(k.goi, muon) {
+		t.Errorf("lời gọi = %q\nmuốn %q", k.goi, muon)
+	}
+
+	// Lỗi giữa chừng ⇒ dừng ngay, trả lỗi nêu tên.
+	k = &kenhGhi{loiTai: 15}
+	err := KhaiTopology(k)
+	if err == nil || !strings.Contains(err.Error(), DLQs[0].Ten) || len(k.goi) != 15 {
+		t.Errorf("lỗi ở lời gọi 15: err=%v, số lời gọi=%d, muốn lỗi nêu %s và dừng ở 15", err, len(k.goi), DLQs[0].Ten)
 	}
 }

@@ -532,7 +532,7 @@ func consumerSP4a(pool *pgxpool.Pool, log *slog.Logger) map[string][]inbox.Consu
 	return map[string][]inbox.Consumer{
 		worker.ReviewAggregation:   review.ConsumerTongHop(rv),
 		worker.ProductView:         productview.Consumers(g),
-		worker.SearchSync:          {search.ConsumerDongBo(s)},
+		worker.SearchSync:          {search.ConsumerDongBo(s, nil)},
 		worker.SearchCategoryMoved: {search.ConsumerCategoryMoved(s, clock.NowUTC)},
 	}
 }
@@ -1350,6 +1350,124 @@ func TestConsumer_DangKyLai(t *testing.T) {
 				t.Errorf("queue khai lại = %+v, Nest = %+v", q, nq)
 			}
 		}
+	})
+}
+
+// TestTopology_MatDinhNghia_PhucHoi: broker mất definitions (khởi động lại
+// không giữ dữ liệu: mọi connection đứt, mọi exchange và queue mất).
+// Golevelup chạy lại setupInitChannel (exchange, DLQ, binding DLQ) trên
+// channel mới sau mỗi lần nối lại, trước setup của subscriber; Go phải phục
+// hồi tương đương (final review I1).
+//
+//   - publisher: chỉ có outbox publisher (không consumer nào khai giùm):
+//     channel confirm mới khai lại topology, nhịp ĐẦU sau khi nối lại publish
+//     được (không 404 ⇒ nack ⇒ retry, rồi FAILED), DLQ có lại.
+//   - consumer: inbox đăng ký lại khai lại topology chung rồi queue + bind
+//     (không NOT_FOUND ở QueueBind); event outbox publish sau đó tới
+//     consumer; message handler lỗi tới review.events.dlq (DLQ khai lại và
+//     bind).
+func TestTopology_MatDinhNghia_PhucHoi(t *testing.T) {
+	// moi dựng broker sạch, proxy, mq.Conn qua proxy (đã khai topology) và
+	// outbox publisher thật.
+	moi := func(t *testing.T) (*brokerThu, *pgxpool.Pool, *proxyTCP, *mq.Conn, *outbox.Publisher) {
+		b := moBroker(t)
+		pool := poolMQ(t)
+		px := moProxy(t, net.JoinHostPort(b.host, strconv.Itoa(b.port)))
+		c := b.connMQ(t, "127.0.0.1", px.cong())
+		if err := khaiTopologyMQ(c); err != nil {
+			t.Fatal(err)
+		}
+		return b, pool, px, c, publisherThat(pool, c)
+	}
+	// seed chèn một event review.created (ProductReview ⇒ review.events).
+	seed := func(t *testing.T, pool *pgxpool.Pool, k string) int64 {
+		t.Helper()
+		var id int64
+		if err := pool.QueryRow(context.Background(), `INSERT INTO platform.outbox_events
+			(aggregate_type, aggregate_id, event_type, payload) VALUES ('ProductReview', $1, 'review.created', jsonb_build_object('k', $1::text))
+			RETURNING id`, k).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// motNhip: một nhịp publisher phải publish đúng một event.
+	motNhip := func(t *testing.T, p *outbox.Publisher, moTa string) {
+		t.Helper()
+		if daPhat, thatBai, err := p.MotNhip(context.Background()); err != nil || daPhat != 1 || thatBai != 0 {
+			t.Fatalf("nhịp %s: daPhat=%d thatBai=%d err=%v, muốn 1, 0, nil", moTa, daPhat, thatBai, err)
+		}
+	}
+	// matDinhNghia: "broker khởi động lại mất dữ liệu" — cắt đường, xoá mọi
+	// queue/exchange, cho nối lại, chờ mq.Conn nối lại.
+	matDinhNghia := func(t *testing.T, b *brokerThu, px *proxyTCP, c *mq.Conn) {
+		t.Helper()
+		px.catHet()
+		choDen(t, 5*time.Second, "mq.Conn thấy mất kết nối", func() bool { return !c.Connected() })
+		b.xoaSach(t)
+		var ex topoExchange
+		b.goi(t, http.MethodGet, "/api/exchanges/%2F/review.events", nil, &ex, true)
+		if ex.Name != "" {
+			t.Fatalf("review.events vẫn còn sau xoaSach: %+v", ex)
+		}
+		px.noiLai()
+		choDen(t, 15*time.Second, "mq.Conn nối lại", func() bool { return c.Connected() })
+	}
+
+	t.Run("publisher", func(t *testing.T) {
+		b, pool, px, c, p := moi(t)
+		seed(t, pool, "truoc")
+		motNhip(t, p, "trước khi mất definitions") // publisher đã có channel
+		matDinhNghia(t, b, px, c)
+
+		id := seed(t, pool, "sau")
+		motNhip(t, p, "đầu tiên sau khi nối lại") // channel mới khai lại exchange ⇒ không 404
+		if d := docOutbox(t, pool, id); d.Status != "PUBLISHED" || d.RetryCount != 0 {
+			t.Errorf("event sau = %+v, muốn PUBLISHED, retry 0", d)
+		}
+		tho := b.amqpTho(t)
+		for _, q := range mq.DLQs {
+			if n := demSan(t, tho, q.Ten); n != 0 {
+				t.Errorf("DLQ %s: %d message (-1 = không có), muốn có lại và rỗng", q.Ten, n)
+			}
+		}
+	})
+
+	t.Run("consumer", func(t *testing.T) {
+		b, pool, px, c, p := moi(t)
+		ten, cs := consumerTheoQueue(t, pool, "review.aggregation.created.q")
+		var dem demTheoKhoa
+		cs.Handler = func(_ context.Context, _ pgx.Tx, body []byte) error {
+			k := khoaTrongThan(t, body)
+			dem.them(k)
+			if k == "loi" {
+				return errors.New("handler lỗi giả")
+			}
+			return nil
+		}
+		var nhatKy bufLog
+		chayWorker(t, ten, c, pool, []inbox.Consumer{cs}, slog.New(slog.NewTextHandler(&nhatKy, nil)))
+
+		seed(t, pool, "truoc")
+		motNhip(t, p, "trước khi mất definitions")
+		choDen(t, 10*time.Second, "consumer nhận event trước", func() bool { return dem.lay("truoc") == 1 })
+		matDinhNghia(t, b, px, c)
+		choDen(t, 15*time.Second, "inbox khai lại topology và đăng ký lại", func() bool {
+			return strings.Contains(nhatKy.String(), "inbox: consumer re-subscribed")
+		})
+		if s := nhatKy.String(); strings.Contains(s, "NOT_FOUND") {
+			t.Errorf("đăng ký lại gặp NOT_FOUND (thiếu khai lại topology):\n%s", s)
+		}
+
+		seed(t, pool, "sau")
+		motNhip(t, p, "đầu tiên sau khi nối lại")
+		choDen(t, 10*time.Second, "consumer nhận event sau khi phục hồi", func() bool { return dem.lay("sau") == 1 })
+
+		seed(t, pool, "loi")
+		motNhip(t, p, "event handler lỗi")
+		tho := b.amqpTho(t)
+		choDen(t, 10*time.Second, "message lỗi tới review.events.dlq (DLQ khai lại và bind)", func() bool {
+			return demSan(t, tho, "review.events.dlq") == 1
+		})
 	})
 }
 

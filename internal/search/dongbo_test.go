@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	amqp "github.com/rabbitmq/amqp091-go"
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
@@ -503,7 +506,7 @@ func TestConsumer_KhaiBaoNhuNest(t *testing.T) {
 		c                       inbox.Consumer
 		ten, queue, ex, rk, dlx string
 	}{
-		{ConsumerDongBo(s), "search-sync-product", "search.sync.product-view", "product-view.events", "product-view.updated", "product-view.events.dlx"},
+		{ConsumerDongBo(s, nil), "search-sync-product", "search.sync.product-view", "product-view.events", "product-view.updated", "product-view.events.dlx"},
 		{ConsumerCategoryMoved(s, time.Now), "search-category-moved", "search.sync.category-moved", "search.events", "category.moved", "search.events.dlx"},
 	} {
 		c := tc.c
@@ -578,10 +581,73 @@ func dongBoDB(t *testing.T, pool *pgxpool.Pool, g *esGhiGia) *DongBo {
 	return s
 }
 
+// dongMetric: các dòng mẫu (không HELP/TYPE) của metric ten trong reg, ở
+// dạng text như /api/v1/metrics.
+func dongMetric(t *testing.T, reg *prometheus.Registry, ten string) []string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	var ra []string
+	for _, d := range strings.Split(w.Body.String(), "\n") {
+		if strings.HasPrefix(d, ten+"{") || strings.HasPrefix(d, ten+" ") {
+			ra = append(ra, d)
+		}
+	}
+	return ra
+}
+
+// search_sync_events_total{event_type,status} như runWithMetrics của Nest:
+// upsert/xoá xong ⇒ ok; message trùng (khử trùng, handler không chạy) ⇒ không
+// tăng; payload sai (null, productId sai kiểu, id không hợp lệ ⇒ lỗi trong
+// upsertProduct) ⇒ error. Dựng consumer lần hai trên cùng registry dùng lại
+// collector (không panic).
+func TestConsumerDongBo_MetricSuKien(t *testing.T) {
+	pool := poolDongBo(t)
+	g := moiESGhi(t)
+	reg := prometheus.NewRegistry()
+	c := ConsumerDongBo(dongBoDB(t, pool, g), reg)
+	if d := dongMetric(t, reg, "search_sync_events_total"); len(d) != 0 {
+		t.Fatalf("có chuỗi trước lần tăng đầu: %q", d)
+	}
+	for _, x := range []struct{ body, id string }{
+		{`{"productId":"` + tienToDB + `000000600001"}`, "e-1"},
+		{`{"productId":"` + tienToDB + `000000600001"}`, "e-1"}, // trùng
+		{`{"productId":"` + tienToDB + `000000600099"}`, "e-2"}, // không view ⇒ DELETE
+		{`null`, "e-3"},
+		{`{"productId":5}`, "e-4"},
+		{`{"productId":"abc"}`, "e-5"},
+	} {
+		xuLy(t, pool, c, x.body, x.id)
+	}
+	muon := []string{
+		`search_sync_events_total{event_type="upsert",status="error"} 3`,
+		`search_sync_events_total{event_type="upsert",status="ok"} 2`,
+	}
+	if d := dongMetric(t, reg, "search_sync_events_total"); !slices.Equal(d, muon) {
+		t.Errorf("metric = %q, muốn %q", d, muon)
+	}
+	c2 := ConsumerDongBo(dongBoDB(t, pool, g), reg)
+	xuLy(t, pool, c2, `{"productId":"`+tienToDB+`000000600001"}`, "e-6")
+	if d := dongMetric(t, reg, "search_sync_events_total"); len(d) != 2 || d[1] != `search_sync_events_total{event_type="upsert",status="ok"} 3` {
+		t.Errorf("consumer dựng lần hai: metric = %q", d)
+	}
+	var help string
+	w := httptest.NewRecorder()
+	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, d := range strings.Split(w.Body.String(), "\n") {
+		if strings.HasPrefix(d, "# HELP search_sync_events_total") || strings.HasPrefix(d, "# TYPE search_sync_events_total") {
+			help += d + "\n"
+		}
+	}
+	if help != "# HELP search_sync_events_total Search sync consumer events\n# TYPE search_sync_events_total counter\n" {
+		t.Errorf("HELP/TYPE = %q", help)
+	}
+}
+
 func TestConsumerDongBo_UpsertXoaVaPayloadSai(t *testing.T) {
 	pool := poolDongBo(t)
 	g := moiESGhi(t)
-	c := ConsumerDongBo(dongBoDB(t, pool, g))
+	c := ConsumerDongBo(dongBoDB(t, pool, g), nil)
 
 	if kq := xuLy(t, pool, c, `{"productId":"`+tienToDB+`000000600001"}`, "e-1"); kq != inbox.Ack {
 		t.Fatalf("upsert: %v", kq)

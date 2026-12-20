@@ -31,7 +31,7 @@ Mỗi worker qua cổng replay mức handler (Nest `475ac71` thật so với Go,
 | 9 | `outbox-publisher` | nhịp mỗi giây | `eb03875`, `2b01eb0`, `cb3ad06` (env breaker) | 104 | 13 | 0 |
 | 10 | `file-gc` | cron mỗi giờ, khoá Redis | `d2bf254` | 60 | 12 | 0 |
 
-- Bộ test RabbitMQ thật (`e3da3e5`, sửa `d2b4d16`): topology Go khớp fixture chụp từ Nest `475ac71`, khai lại theo tham số Nest không `PRECONDITION_FAILED`, lỗi vào DLQ, gửi lại bị `processed_events` chặn, prefetch 10, đăng ký lại, broker cắt/treo/chặn giữa nhịp publisher, tắt máy chờ message đang xử lý. Xanh 3 lần liên tiếp ở local (RabbitMQ 3.12.1, 18 PASS mỗi lần) và trên CI master `d2b4d16` (image ghim `rabbitmq:3.13.7-management-alpine`).
+- Bộ test RabbitMQ thật (`e3da3e5`, sửa `d2b4d16`): topology Go khớp fixture chụp từ Nest `475ac71`, khai lại theo tham số Nest không `PRECONDITION_FAILED`, lỗi vào DLQ, gửi lại bị `processed_events` chặn, prefetch 10, đăng ký lại, broker cắt/treo/chặn giữa nhịp publisher, tắt máy chờ message đang xử lý. Xanh 3 lần liên tiếp ở local (RabbitMQ 3.12.1, 18 PASS mỗi lần) và trên CI master `d2b4d16` (image ghim `rabbitmq:3.13.7-management-alpine`). Sửa sau review cuối thêm ca broker mất definitions (`TestTopology_MatDinhNghia_PhucHoi`: publisher và consumer khai lại topology sau khi nối lại); cả bộ xanh 2 lần liên tiếp ở local.
 - Hồi quy cờ Nest: `TestReplayWorker` chạy với dist build từ code của commit cờ (`b6ed003`; lần amend cuối chỉ đổi `backend/.env.example`), cờ `NEST_WORKERS_OFF` rỗng: 11/11 dòng 0 diff. Với danh sách rỗng, commit cờ không đổi hành vi.
 - Chạy lại cổng replay ở máy làm việc (không phải máy dev): `NEST_BACKEND=<backend Nest đã build> RUN_REPLAYDIFF=1 go test ./cmd/api/ -run TestReplayWorker -count=1 -timeout 50m -v`.
 
@@ -112,10 +112,11 @@ Nest chạy bằng image container thì lưu ý: từ 2026-12-20, build image Ne
 
 **P4. Hạ tầng Go đủ cho worker.**
 
-- RabbitMQ: Go api nối broker lúc boot (đã có từ SP0). Worker MQ đầu tiên khai topology (exchange, DLX, DLQ) một lần lúc khởi động; broker từ chối khai ⇒ Go không boot. Phiên bản broker: `mqget overview | python3 -c 'import json,sys; print(json.load(sys.stdin)["rabbitmq_version"])'` (CI thử 3.13.7, local 3.12.1). Không có alarm: `mqalarm` phải in `mem_alarm=False disk_free_alarm=False`.
+- RabbitMQ: Go api nối broker lúc boot (đã có từ SP0). Có worker MQ thì Go khai topology (exchange, DLX, DLQ) lúc khởi động; broker từ chối khai ⇒ Go không boot. Sau mỗi lần nối lại, Go khai lại như Golevelup chạy lại `setupInitChannel` trên channel mới: publisher khai lại mỗi lần mở channel confirm, consumer khai lại trước khi đăng ký lại. Broker khởi động lại mất definitions (không giữ volume) thì cả hai bên tự dựng lại topology; chỉ queue của consumer đang tắt ở cả hai bên là không có lại. Phiên bản broker: `mqget overview | python3 -c 'import json,sys; print(json.load(sys.stdin)["rabbitmq_version"])'` (CI thử 3.13.7, local 3.12.1). Không có alarm: `mqalarm` phải in `mem_alarm=False disk_free_alarm=False`.
 - TZ và `MINIO_*` của Go giống Nest: chạy lệnh P3 của `docs/runbook-cat-3c-3g.md` (in độ dài và `khop`/`LECH`, không in giá trị). Hai cron search dùng `Asia/Ho_Chi_Minh` nhúng trong binary nên không phụ thuộc TZ, nhưng `MINIO_*` phải `khop` trước khi cắt `file-gc` (thiếu `MINIO_ENDPOINT`/`MINIO_BUCKET` thì Go từ chối boot khi bật `file-gc`).
 - ES: `ELASTICSEARCH_NODE`, `ELASTICSEARCH_REQUEST_TIMEOUT_MS`, `ELASTICSEARCH_MAX_RETRIES`, `RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS` của Go giống Nest trước khi cắt `search-sync` và `search-category-moved` (cùng cách so `khop`/`LECH` như trên, thay danh sách biến).
 - Breaker `rabbitmq-publish`: Go đọc `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS` (≥ 100, mặc định 2000) và `RESILIENCE_RABBITMQ_PUBLISH_ERROR_THR_PCT` (1..100, mặc định 30) như Nest; giá trị sai thì Go không boot, như Joi của Nest. Hai biến của Go giống Nest trước khi cắt `outbox-publisher` (cùng cách so `khop`/`LECH` như trên; cả hai bên đều vắng cũng là `khop`).
+- `NODE_ENV` của Go giống Nest (cùng cách so `khop`/`LECH` như trên). Hạn của mọi transaction worker (tx dispatch của consumer, tx của cron ghi Postgres, tx riêng `applyRatingUpdate`/`applyStockUpdate` của `product-view`) lấy từ `pg.HanTxTheoEnv(cfg.Env)`: đúng chữ `production` ⇒ chờ kết nối 2 s, tổng 5 s (mặc định Prisma, như `PrismaService` của Nest khi `NODE_ENV=production`); giá trị khác ⇒ 10 s và 5 phút. Go thiếu biến thì `cfg.Env` là `development`, nên Go có thể chạy hạn 10 s/5 phút trong khi Nest chạy 2 s/5 s mà mọi so sánh khác vẫn `khop`. Cổng replay đo với `production` (hai bên cùng hạn). Lệch thì dưới tải DB một bên hết hạn tx (consumer Nack sang DLQ, nhịp cron rollback) trong khi bên kia vẫn xong, hoặc ngược lại một bên giữ khoá dòng lâu hơn hẳn: hành vi khác đúng lúc khó chẩn đoán nhất.
 - Postgres: Go đi qua PgBouncer `POOL_MODE: transaction` (`DATABASE_URL`). Khoá advisory của hai cron dọn là khoá **theo transaction** và DDL partition chạy trong một transaction, nên chế độ transaction dùng được. Đổi PgBouncer sang `statement` pooling là làm hỏng cả hai.
 
 **P5. Tắt máy Go phải được đủ thời gian.** Go tắt 3 pha: 2 s ngừng nhận việc, tối đa 20 s chờ việc đang chạy, 5 s đóng tài nguyên (tổng tối đa khoảng 27 s). Trong pha 2, một message của `search-sync`/`search-category-moved` đang gọi ES có thể kéo dài khoảng **6 s** (backoff khi ES từ chối kết nối: 1–2 s rồi 2–4 s, như transport 8.11.0 của Nest), cộng tới khoảng **0,9 s** ngủ của RetryService không huỷ được (như `setTimeout` của Nest). Trình quản lý tiến trình phải cho Go ít nhất **30 s** trước SIGKILL (`docker stop -t 30`, `TimeoutStopSec=30`; mặc định của `docker stop` chỉ 10 s). Bị giết sớm thì message chưa ack quay lại queue và lô outbox đang publish rollback rồi được phát lại; consumer khử trùng bằng `processed_events` nên an toàn, chỉ tốn xử lý lại.
@@ -153,7 +154,7 @@ Thay `<w>` bằng tên worker. Giá trị cờ là danh sách tích luỹ: lần
    envcua "$(ss -ltnpH 'sport = :8180' | grep -oP 'pid=\K[0-9]+' | head -1)" GO_WORKERS_ON
    ```
 
-   Quãng chạy chồng (cả hai bên cùng chạy `<w>`) an toàn: consumer khử trùng qua `processed_events` bằng **cùng** chuỗi `consumer` với Nest (`review.aggregation`, `product-view`, `search-sync-product`, `search-category-moved`); hai cron dọn dùng chung khoá `hashtext('outbox-cleanup-cron')`/`hashtext('idempotency-cleanup-cron')`; `file-gc` chung khoá Redis `cron:file-garbage-collector`; publisher chia dòng bằng `FOR UPDATE SKIP LOCKED`; hai cron search không khoá nhưng idempotent (`IF NOT EXISTS`, `SET` ghi đè). Với consumer: queue có `go=1 nest=1` (`mqq`).
+   Quãng chạy chồng (cả hai bên cùng chạy `<w>`) an toàn: consumer khử trùng qua `processed_events` bằng **cùng** chuỗi `consumer` với Nest (`review.aggregation`, `product-view`, `search-sync-product`, `search-category-moved`); hai cron dọn dùng chung khoá `hashtext('outbox-cleanup-cron')`/`hashtext('idempotency-cleanup-cron')`; `file-gc` chung khoá Redis `cron:file-garbage-collector`; publisher chia dòng bằng `FOR UPDATE SKIP LOCKED`; hai cron search không khoá: `search-popular` ghi đè bằng `SET` nên chạy trùng vô hại; `search-log-partition` thì **không** an toàn khi hai bên chạy cùng lúc (hai `CREATE TABLE IF NOT EXISTS … PARTITION OF` đồng thời có thể cùng qua bước kiểm "chưa có" và bên sau lỗi), nhưng nhịp của nó chỉ chạy 01:00 giờ VN ngày 1 mỗi tháng, nên chạy chồng an toàn trừ quanh nhịp đó (không cắt quanh tối ngày cuối tháng giờ VN, mục 5.4). Với consumer: queue có `go=1 nest=1` (`mqq`).
 
    **Luôn Go trước, Nest sau.** Tắt một consumer bên Nest thì Nest thôi khai queue của consumer đó; Go phải đang khai queue y hệt (tham số đã so với fixture topology của Nest ở bộ test RabbitMQ thật). Làm ngược lại thì có quãng không ai consume, và nếu queue chưa có thì message publish vào exchange bị bỏ.
 
@@ -169,7 +170,7 @@ Thay `<w>` bằng tên worker. Giá trị cờ là danh sách tích luỹ: lần
 4. **Quan sát ít nhất một chu kỳ đầy đủ** của worker bằng lệnh ở mục 5: độ dài queue và DLQ, số outbox `PENDING`/`FAILED`, `processed_events` theo consumer, log lỗi hai bên. Sau đó vài giờ không có lỗi lạ:
 
    ```bash
-   curl -s http://localhost:8180/api/v1/metrics | grep -E '^go_goroutines|^cb_state|^search_popular_refresh_errors_total'
+   curl -s http://localhost:8180/api/v1/metrics | grep -E '^go_goroutines|^cb_state|^search_popular_refresh_errors_total|^search_sync_events_total'
    ```
 
    Log Go: không có `"level":"ERROR"` mới của worker; với consumer thêm `inbox: consumer handler failed`, `inbox: ack/nack failed`, `inbox: consumer re-subscribe failed`. Readiness `/health/ready` 503 là chuyện cũ (runbook 3c–3g), không do lần cắt.
@@ -263,7 +264,7 @@ mqq search.sync.product-view product-view.events.dlq
 q "SELECT count(*), max(processed_at) FROM platform.processed_events WHERE consumer = 'search-sync-product' AND processed_at > NOW() - interval '1 hour'"
 ```
 
-Đạt: `go=1 nest=0`, DLQ không tăng, sửa một sản phẩm thì tài liệu ES của nó đổi (đọc qua `GET /api/v1/search` hay Kibana). ES lỗi: message Nack sang DLQ sau vòng thử lại như Nest (NB-112). Tắt máy có thể lâu thêm tới khoảng 7 s (P5).
+Đạt: `go=1 nest=0`, DLQ không tăng, sửa một sản phẩm thì tài liệu ES của nó đổi (đọc qua `GET /api/v1/search` hay Kibana). ES lỗi: message Nack sang DLQ sau vòng thử lại như Nest (NB-112). Tắt máy có thể lâu thêm tới khoảng 7 s (P5). Metric (cùng tên, nhãn như Nest): `search_sync_events_total{event_type="upsert",status="ok"|"error"}` tăng mỗi message được xử lý (message trùng không tăng; chỉ có chuỗi từ lần tăng đầu), `cb_state{name="es-bulk-index"}` cho breaker dùng chung với `search-category-moved`. `status="error"` tăng đều thì xem DLQ và log `search.sync.failed`.
 
 ### 5.8. `search-category-moved` (1 consumer)
 
@@ -294,6 +295,8 @@ Cắt khi việc trên chưa xong (chỉ khi chủ dự án chấp nhận):
   WHERE status = 'FAILED' AND last_error = 'AMQP publish returned false' AND id IN (<id đã xem>);
   ```
 
+  Một số event trong đó có thể **đã tới** consumer: publish bị chặn mà Go bỏ cuộc lúc hết breaker timeout vẫn có thể được broker nhận và confirm muộn khi bỏ alarm (channel bị bỏ nhưng frame đã gửi), trong khi dòng outbox đã đi nhánh retry rồi `FAILED`. Đưa về `PENDING` thì chúng được publish lần nữa; vô hại vì consumer khử trùng bằng `processed_events` (cùng `x-event-id` = id outbox).
+
 Quan sát:
 
 ```bash
@@ -303,7 +306,7 @@ q "SELECT id, event_type, retry_count, last_error FROM platform.outbox_events WH
 mqalarm
 ```
 
-Đạt: `PENDING` đến hạn cũ hơn 1 phút ở 0 (publisher theo kịp), `FAILED` không tăng so với mốc, consumer đầu kia vẫn nhận (queue của mục 5.5–5.8 không có `ready` dồn). Log Go có `Outbox tick: published=<n> failed=<m> duration=<ms>ms` khi có việc; sau khi tắt Nest, log Nest không còn dòng `Outbox tick` nào. Lỗi: `Outbox publish tick failed`, `AMQP publish failed for event …`, `retry_attempt` (tên `rabbitmq-publish`). Breaker này không phát metric `cb_*` (chỉ breaker `es-search` có).
+Đạt: `PENDING` đến hạn cũ hơn 1 phút ở 0 (publisher theo kịp), `FAILED` không tăng so với mốc, consumer đầu kia vẫn nhận (queue của mục 5.5–5.8 không có `ready` dồn). Log Go có `Outbox tick: published=<n> failed=<m> duration=<ms>ms` khi có việc; sau khi tắt Nest, log Nest không còn dòng `Outbox tick` nào. Lỗi: `Outbox publish tick failed`, `AMQP publish failed for event …`, `retry_attempt` (tên `rabbitmq-publish`). Metric: `cb_state{name="rabbitmq-publish"}` (0 đóng, 1 nửa mở, 2 mở; cảnh báo `CircuitBreakerOpen` của Nest xét `cb_state == 2`), `cb_calls_total{name="rabbitmq-publish",outcome=…}`, `cb_state_transitions_total{name="rabbitmq-publish",…}`, cùng tên, nhãn như Nest. Sau khi tắt Nest chỉ Go còn phát chuỗi này.
 
 Cửa sổ phát lại giữ nguyên như Nest: tiến trình chết giữa publish và commit thì cả lô (tối đa 100 event) được phát lại ở nhịp sau; consumer khử trùng nên an toàn. Ghi đè breaker bằng `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`/`_ERROR_THR_PCT` có tác dụng ở bên nào đang giữ publisher: sau khi cắt, đổi chúng ở env của Go (giữ hai bên giống nhau để rollback không đổi hành vi, P4).
 
@@ -334,4 +337,4 @@ Việc theo sau còn treo: kiểm nhất quán cờ Nest trong `main.ts` (sau `N
 
 
 - Chín worker trừ `file-gc` chạy bằng Go: điều kiện trước route tiền đầu tiên của SP4b (QĐ4-9).
-- Việc còn treo của SP4a: NotifyBlocked fast-fail (mục 5.9, nếu cắt publisher trước khi xong); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1); metric `cb_*` cho breaker `rabbitmq-publish`.
+- Việc còn treo của SP4a: NotifyBlocked fast-fail (mục 5.9, nếu cắt publisher trước khi xong); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1).

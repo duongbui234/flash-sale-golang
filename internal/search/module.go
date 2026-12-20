@@ -35,6 +35,10 @@ type Deps struct {
 	// metric cb_* của breaker es-search và search_* của /search. nil: không
 	// phát metric.
 	Metric prometheus.Registerer
+	// MetricBreaker: bộ metric cb_* dùng chung của process (cmd/api đăng ký
+	// một lần, chung với breaker rabbitmq-publish và es-bulk-index của
+	// worker). nil ⇒ New tự đăng ký bộ cb_* vào Metric (nếu Metric khác nil).
+	MetricBreaker *breaker.Metric
 }
 
 type Module struct {
@@ -49,16 +53,19 @@ type Module struct {
 //   - MỘT breaker es-search cho cả module, tức cả process (Nest bọc
 //     searchViaElasticsearch một lần ở constructor — search.service.ts:67;
 //     breaker dính theo tên). Log cb_state đi qua logger của module; metric
-//     cb_* (cb_state = 0 ngay lúc dựng) và search_* vào d.Metric;
+//     cb_* (cb_state = 0 ngay lúc dựng) qua d.MetricBreaker (nil ⇒ tự đăng
+//     ký vào d.Metric), search_* vào d.Metric;
 //   - store FTS trên Pool (newStoreFTS: lấy kết nối 10 s, câu 8 s);
 //   - bộ ghi search_log dùng CHUNG store với popular (themSearchLog).
 func New(d Deps) *Module {
 	kho := newStore(poolCoHan{pool: d.Pool, han: pg.HanLayKetNoi})
 	ghiLog := moiGhiSearchLog(kho, d.Log)
 	svc := newService(d.Redis, d.ES, kho, d.Log)
-	var mb *breaker.Metric
+	mb := d.MetricBreaker
 	if d.Metric != nil {
-		mb = breaker.DangKyMetric(d.Metric)
+		if mb == nil {
+			mb = breaker.DangKyMetric(d.Metric)
+		}
 		svc.metric = dangKyMetricTimKiem(d.Metric)
 		svc.loiPopular = dangKyLoiPopular(d.Metric)
 	}

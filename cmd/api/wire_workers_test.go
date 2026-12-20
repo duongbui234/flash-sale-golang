@@ -190,6 +190,7 @@ func TestCauHinhBreakerPublish_TheoCfg(t *testing.T) {
 // breaker dính theo tên trong CircuitBreakerService), timeout theo
 // RESILIENCE_ES_BULK_INDEX_TIMEOUT_MS.
 func TestBreakerESBulkIndex_DungChung(t *testing.T) {
+	datLaiBreakerESBulkIndex(t)
 	d := testDeps()
 	if a, b := breakerESBulkIndex(d), breakerESBulkIndex(d); a == nil || a != b {
 		t.Errorf("breakerESBulkIndex = %p, %p; muốn cùng một breaker", a, b)
