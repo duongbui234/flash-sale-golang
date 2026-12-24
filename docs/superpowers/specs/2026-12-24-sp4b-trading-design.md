@@ -164,7 +164,7 @@ Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của S
 
 ### 5.8 Cờ `NEST_WORKERS_OFF` (QĐ4b-7)
 
-Thêm 4 tên vào `WORKER_NAMES` của `common/workers-off.ts`: `stock-reservation` (consumer bị loại khỏi `providers` lúc nạp module), `order-expiry`, `payment-expiry`, `order-auto-complete` (dòng đầu mỗi nhịp `if (isWorkerOff(...)) return;`). Joi nhận tên mới. Go thêm 3 tên cron vào `internal/platform/worker`; `stock-reservation` chỉ có ở Nest tới SP5.
+Thêm 4 tên vào `WORKER_NAMES` của `common/workers-off.ts`: `stock-reservation` (consumer bị loại khỏi `providers` lúc nạp module), `order-expiry`, `payment-expiry`, `order-auto-complete` (dòng đầu mỗi nhịp `if (isWorkerOff(...)) return;`). Joi nhận tên mới. Go **không** thêm 3 tên cron ở lát 0: `payment-expiry` và `order-expiry` khai vào `internal/platform/worker` ở lát 3, `order-auto-complete` ở lát 4, cùng worker thật (§6). Lý do (quyết định khi viết plan lát 0): khai tên trước khi có worker cho phép bật `GO_WORKERS_ON` một tên không làm gì, rồi tắt Nest là mất cron. `stock-reservation` chỉ có ở Nest tới SP5.
 
 ### 5.9 Khoá Redis của cron tự hoàn tất (quyết định của luồng thiết kế)
 
@@ -339,7 +339,7 @@ Mọi thứ khác 0 diff so với Nest sau đợt sửa.
 ## 11. Plan
 
 Viết bằng superpowers:writing-plans, **mỗi lát một file** trong `docs/superpowers/plans/`:
-1. Lát 0 — đợt sửa Nest (3 commit repo Nest, test jest, cập nhật `perms:USER` và test RBAC phía Go, `nest-bugs.md`, cờ Go 3 tên cron, chặn số lẻ phía Go kèm golden và replaydiff lại các route ghi sản phẩm/voucher).
+1. Lát 0 — đợt sửa Nest (3 commit repo Nest, test jest, cập nhật `perms:USER` và test RBAC phía Go, `nest-bugs.md`, chặn số lẻ phía Go kèm golden và replaydiff lại các route ghi sản phẩm/voucher). Tên 3 cron phía Go khai ở lát 3/4 cùng worker thật, không ở lát 0 (§5.8).
 2. Lát 1 — giỏ hàng (kèm phần harness chung của SP4b ở §8.1 dùng được cho mọi lát).
 3. Lát 2 — chỉ đọc.
 4. Lát 3 — lõi tiền.

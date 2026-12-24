@@ -36,7 +36,7 @@
 CI Nest trên `b6ed003` (kiểm 2026-12-24): `audit`, `Docker build check`, `Build & push images to GHCR` đỏ vì `pnpm audit --prod --audit-level=high` (14 lỗ: 1 critical, 5 high — `cross-spawn <7.1.1`, `socket.io`/`engine.io <6.6.13`, `ws <8.23.0`, …). Không phải do commit cờ; ảnh Nest không build được trên CI nên chủ dự án không deploy được bản sửa qua đường ảnh CI.
 
 - [ ] **Step 1:** Hỏi chủ dự án (một câu, trước Task 1):
-  1. **Nâng gói trong một commit Nest riêng trước commit 1:** `pnpm.overrides` cho các gói trên tới bản vá, `pnpm install` cập nhật lockfile, chạy toàn bộ jest + build. Cần họ duyệt việc đổi lockfile (gói mới tải về) và duyệt commit đó.
+  1. **Nâng gói trong một commit Nest riêng trước commit 1:** `overrides:` trong `pnpm-workspace.yaml` cho các gói trên tới bản vá, `pnpm install` cập nhật lockfile, chạy toàn bộ jest + build. Cần họ duyệt việc đổi lockfile (gói mới tải về) và duyệt commit đó.
   2. **Để nguyên:** họ build ảnh tay (bỏ bước audit) khi deploy.
 - [ ] **Step 2:** Nếu chọn 1: làm đúng như mô tả, `pnpm --filter backend test` và `pnpm --filter backend build` xanh, commit `chore(deps): vá lỗ pnpm audit (cross-spawn, socket.io, ws, …)`, dừng chờ duyệt, push, kiểm CI Nest `audit` xanh. Nếu chọn 2: ghi một dòng vào báo cáo cuối.
 
