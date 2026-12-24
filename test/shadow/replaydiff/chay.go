@@ -1166,7 +1166,7 @@ var RouteGhi3e = []string{
 }
 
 // SoBienTheMuc3e: số dòng của product.muc.jsonl (scripts/probe/sinh-muc-3e.mjs).
-const SoBienTheMuc3e = 404
+const SoBienTheMuc3e = 421
 
 // KichBan3e: biến thể một bước của file cộng chuỗi nhiều bước (tạo rồi đọc/
 // sửa, xoá rồi khôi phục, thêm thuộc tính rồi SKU, quá cửa sổ đăng nhập gần
@@ -1251,7 +1251,7 @@ func KichBan3e(file string) ([]BienThe, error) {
 			ts("SELLER", spTrong, `{"sku":"G-40","price":5,"originalPrice":6,"attributes":{"Cỡ":"40"},"stock":2}`), doc(spTrong)}},
 		{Ten: "prod-chuoi-ts-roi-ssku", Buoc: []golden.MucOffline{
 			ts("SELLER", sp, `{"sku":"DT-A-DO-L","price":5,"originalPrice":6,"attributes":{"Màu":"Đỏ","Size":"L"},"stock":2}`),
-			ssku("SELLER", sp, "{id:0}", `{"price":7.5,"status":0}`), doc(sp)}},
+			ssku("SELLER", sp, "{id:0}", `{"price":7,"status":0}`), doc(sp)}},
 		{Ten: "prod-chuoi-ssku-doc", Buoc: []golden.MucOffline{ssku("SELLER", sp, sku1, `{"originalPrice":2000000}`), doc(sp)}},
 		{Ten: "prod-chuoi-xoa-roi-ssku", Buoc: []golden.MucOffline{xoa("SELLER", sp), ssku("SELLER", sp, sku1, `{"status":1}`)}},
 		{Ten: "prod-chuoi-xoa-roi-tt", Buoc: []golden.MucOffline{xoa("SELLER", sp), tt("SELLER", sp, `{"name":"X","values":["y"]}`)}},
@@ -1298,7 +1298,7 @@ var RouteVoucher3f = []string{
 }
 
 // SoBienTheMuc3f: số dòng của voucher.muc.jsonl (scripts/probe/sinh-muc-3f.mjs).
-const SoBienTheMuc3f = 416
+const SoBienTheMuc3f = 455
 
 // KichBan3f: biến thể một bước của voucher.muc.jsonl rồi chuỗi nhiều bước
 // (id coupon mới do uuid_generate_v7 của DB sinh — bộ đếm tất định mỗi lượt

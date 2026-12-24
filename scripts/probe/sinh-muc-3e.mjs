@@ -68,12 +68,14 @@ function caGanDay(tien, method, path, body) {
 }
 
 // ── POST /products ────────────────────────────────────────────────────────
+// Giá SKU là số nguyên đồng từ Nest 3533369 (@IsInt, QĐ4b-16): thân mẫu giá
+// nguyên để các biến thể đi tới service; giá lẻ là biến thể riêng (*-gia-le*).
 const sku = (ma, attrs, x = {}) => ({ sku: ma, price: 100000, originalPrice: 120000, attributes: attrs, stock: 10, ...x });
 const TAO = {
   name: 'Áo thun',
   categoryId: CAT,
   attributes: [{ name: 'Màu', values: ['Đỏ', 'Xanh'] }, { name: 'Size', values: ['M', 'L'], position: 1 }],
-  skus: [sku('AO-DO-M', { Màu: 'Đỏ', Size: 'M' }), sku('AO-XANH-L', { Size: 'L', Màu: 'Xanh' }, { price: 99000.5, stock: 0 })],
+  skus: [sku('AO-DO-M', { Màu: 'Đỏ', Size: 'M' }), sku('AO-XANH-L', { Size: 'L', Màu: 'Xanh' }, { price: 99000, stock: 0 })],
 };
 const tao = (x = {}) => ({ ...TAO, ...x });
 caAuth('tao', 'POST', '/products', TAO);
@@ -105,6 +107,12 @@ muc('tao-sku-trung-co-san', 'POST', '/products', { body: tao({ skus: [sku('DT-A-
 muc('tao-gia-0', 'POST', '/products', { body: tao({ skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 0, originalPrice: 0 })] }) });
 muc('tao-gia-am-khong', 'POST', '/products', { body: '{"name":"A","categoryId":"' + CAT + '","attributes":[],"skus":[{"sku":"X","price":-0,"originalPrice":-0.0,"attributes":{},"stock":-0}]}' });
 muc('tao-gia-le', 'POST', '/products', { body: tao({ skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 0.1 + 0.2, originalPrice: 12345.67895 })] }) });
+muc('tao-gia-le-nua', 'POST', '/products', { body: tao({ skus: [sku('AO-DO-M', { Màu: 'Đỏ', Size: 'M' }), sku('AO-XANH-L', { Size: 'L', Màu: 'Xanh' }, { price: 99000.5, stock: 0 })] }) });
+muc('tao-gia-goc-le', 'POST', '/products', { body: tao({ skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { originalPrice: 120000.5 })] }) });
+muc('tao-gia-le-am', 'POST', '/products', { body: tao({ skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: -0.5, originalPrice: -1.25 })] }) });
+muc('tao-gia-le-chuoi', 'POST', '/products', { body: tao({ skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: '1.5', originalPrice: '2' })] }) });
+muc('tao-gia-le-ten-rong', 'POST', '/products', { body: tao({ name: '', skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 1.5 })] }) });
+muc('tao-gia-nguyen-dang-le', 'POST', '/products', { body: '{"name":"A","categoryId":"' + CAT + '","attributes":[],"skus":[{"sku":"X","price":100.000,"originalPrice":12e3,"attributes":{},"stock":1}]}' });
 muc('tao-gia-nho', 'POST', '/products', { body: tao({ skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 1e-7, originalPrice: 5e-5 })] }) });
 muc('tao-gia-bien', 'POST', '/products', { body: tao({ skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 999999999999999.9, originalPrice: 99999999999999.99 })] }) });
 muc('tao-gia-tran', 'POST', '/products', { body: tao({ skus: [sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 1e15 })] }) });
@@ -250,6 +258,13 @@ const ss = (p, s) => `/products/${p}/skus/${s}`;
 caAuth('ssku', 'PATCH', ss(SP, SKU1), { price: 5 });
 caGanDay('ssku', 'PATCH', ss(SP, SKU1), { price: 5 });
 muc('ssku-gia', 'PATCH', ss(SP, SKU1), { body: { price: 123456.789 } });
+muc('ssku-gia-nguyen', 'PATCH', ss(SP, SKU1), { body: { price: 123456 } });
+muc('ssku-gia-goc-le', 'PATCH', ss(SP, SKU1), { body: { originalPrice: 2000000.5 } });
+muc('ssku-gia-le-ca-hai', 'PATCH', ss(SP, SKU1), { body: { price: 1.5, originalPrice: 2.5 } });
+muc('ssku-gia-le-am', 'PATCH', ss(SP, SKU1), { body: { price: -0.5 } });
+muc('ssku-gia-le-status', 'PATCH', ss(SP, SKU1), { body: { price: 7.5, status: 0 } });
+muc('ssku-gia-mu', 'PATCH', ss(SP, SKU1), { body: '{"price":1E3,"originalPrice":2.0}' });
+muc('ssku-gia-le-sku-khong-co', 'PATCH', ss(SP, SKU_KHONG_CO), { body: { price: 0.5 } });
 muc('ssku-ca-ba', 'PATCH', ss(SP, SKU2), { body: { price: 1, originalPrice: 2, status: 0 } });
 muc('ssku-status', 'PATCH', ss(SP, SKU1), { body: { status: 7 } });
 muc('ssku-status-am', 'PATCH', ss(SP, SKU1), { body: { status: -1 } });
@@ -324,7 +339,7 @@ muc('tt-sp-rac-than-sai', 'POST', tt('abc'), { body: {} });
 
 // ── POST /products/:id/skus ───────────────────────────────────────────────
 const ts = (p) => `/products/${p}/skus`;
-const TS = sku('DT-A-XANH-L', { Màu: 'Xanh', Size: 'L' }, { price: 1050000.25, stock: 3 });
+const TS = sku('DT-A-XANH-L', { Màu: 'Xanh', Size: 'L' }, { price: 1050000, stock: 3 });
 caAuth('ts', 'POST', ts(SP), TS);
 caGanDay('ts', 'POST', ts(SP), TS);
 muc('ts-du', 'POST', ts(SP), { body: TS });
@@ -336,6 +351,10 @@ muc('ts-attr-sp-trong', 'POST', ts(SP_TRONG), { body: sku('G-1', { A: 1 }) });
 muc('ts-trung-ma', 'POST', ts(SP), { body: sku('DT-A-DO-M', { Màu: 'Đỏ', Size: 'M' }) });
 muc('ts-trung-ma-sp-khac', 'POST', ts(SP), { body: sku('QUAN-L', { Màu: 'Đỏ', Size: 'M' }) });
 muc('ts-gia-tran', 'POST', ts(SP), { body: sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { originalPrice: 1e16 }) });
+muc('ts-gia-le', 'POST', ts(SP), { body: sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 1050000.25 }) });
+muc('ts-gia-goc-le', 'POST', ts(SP), { body: sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { originalPrice: 0.5 }) });
+muc('ts-gia-le-ca-hai', 'POST', ts(SP), { body: sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 99.99, originalPrice: 100.01 }) });
+muc('ts-gia-le-sp-khong-co', 'POST', ts(KHONG_CO), { body: sku('X-1', {}, { price: 1.5 }) });
 muc('ts-gia-nho', 'POST', ts(SP), { body: sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { price: 1.23456789e-5 }) });
 muc('ts-ton-lon', 'POST', ts(SP), { body: sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { stock: 3000000000 }) });
 muc('ts-ton-0', 'POST', ts(SP), { body: sku('X-1', { Màu: 'Đỏ', Size: 'M' }, { stock: 0 }) });

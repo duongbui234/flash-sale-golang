@@ -107,8 +107,12 @@ caRole('shop', 'GET', `/shops/${SHOP}/vouchers`);
   .forEach(([s, o], i) => muc(`shop-q${i}`, 'GET', q(`/shops/${s}/vouchers`, o), { auth: 'USER' }));
 
 // ── POST /dashboard/vouchers ──────────────────────────────────────────────
+// Tiền voucher là số nguyên đồng từ Nest 3533369 (QĐ4b-16): minOrderValue và
+// maxDiscount @Matches(/^\d+$/), FIXED_AMOUNT lẻ ⇒ 400 VOUCHER_AMOUNT_NOT_INTEGER
+// ở service; PERCENTAGE vẫn nhận số lẻ. Thân mẫu tiền nguyên để biến thể đi tới
+// service; tiền lẻ là biến thể riêng (*-le*, phan-tram-*).
 const TAO = { campaignName: 'Sale <b>đêm</b>', code: 'SELLER-NEW', type: 'FIXED_AMOUNT', discountValue: '15000',
-  minOrderValue: '100000', maxDiscount: '20000.25', usageLimit: 50, perUserLimit: 2,
+  minOrderValue: '100000', maxDiscount: '20000', usageLimit: 50, perUserLimit: 2,
   startDate: '2026-11-15T00:00:00.000Z', endDate: '2026-12-15T00:00:00.000Z' };
 const tao = (x = {}) => ({ ...TAO, ...x });
 caAuth('stao', 'POST', '/dashboard/vouchers', { body: TAO });
@@ -117,6 +121,8 @@ muc('stao-admin-khong-shop', 'POST', '/dashboard/vouchers', { auth: 'ADMIN', bod
 muc('stao-seller4-khong-shop', 'POST', '/dashboard/vouchers', { phien: 'seller4', body: TAO });
 muc('stao-seller4-dto-sai', 'POST', '/dashboard/vouchers', { phien: 'seller4', body: {} });
 muc('stao-seller2', 'POST', '/dashboard/vouchers', { phien: 'seller2', body: tao({ code: 'S2-NEW' }) });
+muc('stao-seller4-co-dinh-le', 'POST', '/dashboard/vouchers', { phien: 'seller4', body: tao({ discountValue: '15000.5' }) });
+muc('stao-seller2-co-dinh-le', 'POST', '/dashboard/vouchers', { phien: 'seller2', body: tao({ code: 'S2-LE', discountValue: '0.01' }) });
 const sTao = {
   ok: TAO,
   'khong-ten': tao({ campaignName: undefined }),
@@ -165,6 +171,28 @@ const sTao = {
   'gia-tri-so': tao({ discountValue: 15000 }),
   'gia-tri-mu': tao({ discountValue: '1e3' }),
   mang: '[]',
+  'co-dinh-le': tao({ discountValue: '15000.5' }),
+  'co-dinh-le-00': tao({ discountValue: '15000.00' }),
+  'co-dinh-cong': tao({ discountValue: '+15000' }),
+  'co-dinh-am-0': tao({ discountValue: '-0' }),
+  'co-dinh-le-code-trung': tao({ discountValue: '0.5', code: 'PLAT10' }),
+  'co-dinh-le-max-le': tao({ discountValue: '1.5', maxDiscount: '2.5' }),
+  'phan-tram-12-5': tao({ type: 'PERCENTAGE', discountValue: '12.5' }),
+  'phan-tram-cham': tao({ type: 'PERCENTAGE', discountValue: '.5' }),
+  'phan-tram-cong': tao({ type: 'PERCENTAGE', discountValue: '+12.34567' }),
+  'phan-tram-tran': tao({ type: 'PERCENTAGE', discountValue: '123456789012345.9999' }),
+  'phan-tram-dai': tao({ type: 'PERCENTAGE', discountValue: '0.' + '0'.repeat(30) + '1' }),
+  'phan-tram-am': tao({ type: 'PERCENTAGE', discountValue: '-5' }),
+  'max-le': tao({ maxDiscount: '20000.25' }),
+  'max-so': tao({ maxDiscount: 20000 }),
+  'max-am': tao({ maxDiscount: '-5' }),
+  'max-le-phan-tram': tao({ type: 'PERCENTAGE', discountValue: '12.5', maxDiscount: '50000.5' }),
+  'min-le': tao({ minOrderValue: '100000.5' }),
+  'min-mu': tao({ minOrderValue: '1e3' }),
+  'min-cong': tao({ minOrderValue: '+5' }),
+  'min-khoang': tao({ minOrderValue: ' 5' }),
+  'min-00': tao({ minOrderValue: '007', maxDiscount: '000' }),
+  'min-so-le': tao({ minOrderValue: 0.5 }),
 };
 for (const [k, b] of Object.entries(sTao)) muc(`stao-${k}`, 'POST', '/dashboard/vouchers', { body: b });
 muc('stao-text-plain', 'POST', '/dashboard/vouchers', { body: JSON.stringify(TAO), ct: 'text/plain' });
@@ -256,6 +284,21 @@ const aTao = {
   'kind-thieu': atao({ kind: undefined }),
   rong: {},
   'thua-key': atao({ shopId: SHOP }),
+  'co-dinh-le': atao({ type: 'FIXED_AMOUNT', discountValue: '30000.5' }),
+  'co-dinh-le-ship': atao({ kind: 'SHIPPING', type: 'FIXED_AMOUNT', discountValue: '15000.75', code: 'SHIP-LE' }),
+  'co-dinh-le-campaign-co': atao({ type: 'FIXED_AMOUNT', discountValue: '1.5', campaignId: K('0001') }),
+  'co-dinh-le-campaign-khong-co': atao({ type: 'FIXED_AMOUNT', discountValue: '1.5', campaignId: P('0000000bffff') }),
+  'co-dinh-le-code-trung': atao({ type: 'FIXED_AMOUNT', discountValue: '9.99', code: 'SHOP20' }),
+  'co-dinh-cham': atao({ type: 'FIXED_AMOUNT', discountValue: '.5' }),
+  'co-dinh-nguyen': atao({ type: 'FIXED_AMOUNT', discountValue: '30000', minOrderValue: '100000', maxDiscount: '30000' }),
+  'phan-tram-12-5': atao({ discountValue: '12.5' }),
+  'phan-tram-dai': atao({ discountValue: '33.3333333333' }),
+  'max-le': atao({ maxDiscount: '50000.5' }),
+  'max-so': atao({ maxDiscount: 1000 }),
+  'max-mu': atao({ maxDiscount: '1e3' }),
+  'min-le': atao({ minOrderValue: '0.5' }),
+  'min-am': atao({ minOrderValue: '-5' }),
+  'min-le-max-le': atao({ minOrderValue: '1.5', maxDiscount: '2.5' }),
 };
 for (const [k, b] of Object.entries(aTao)) muc(`atao-${k}`, 'POST', '/admin/vouchers', { auth: 'ADMIN', body: b });
 

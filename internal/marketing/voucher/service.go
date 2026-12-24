@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strconv"
 	"time"
+	"unicode/utf16"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -28,6 +29,7 @@ const (
 	maExhausted    = "VOUCHER_EXHAUSTED"
 	maDaClaim      = "VOUCHER_ALREADY_CLAIMED"
 	maEditConflict = "VOUCHER_EDIT_CONFLICT"
+	maTienLe       = "VOUCHER_AMOUNT_NOT_INTEGER"
 
 	msgKhongTonTai = "Voucher không tồn tại"
 	msgDaTat       = "Voucher đã bị tắt"
@@ -38,6 +40,7 @@ const (
 	msgGiamLimit   = "Không thể giảm usageLimit khi đã có người dùng"
 	msgChiGiaHan   = "Chỉ được gia hạn (extend only)"
 	msgChuaCoShop  = "Chưa có shop"
+	msgTienLe      = "discountValue phải là số nguyên đồng khi type = FIXED_AMOUNT"
 
 	// Exception Nest chỉ mang { code } (không message): HttpExceptionFilter
 	// lấy exception.message — tên lớp tách chữ.
@@ -269,6 +272,16 @@ func (s *service) taoCampaign(ctx context.Context, ten string, tv TaoVoucher) (u
 	return s.q.TaoCampaign(ctx, marketingdb.TaoCampaignParams{Name: ten, StartDate: bd, EndDate: kt})
 }
 
+// kiemTienNguyen là assertFixedAmountIsInteger của Nest 3533369 (QĐ4b-16):
+// FIXED_AMOUNT thì discountValue là tiền nên phải là số nguyên đồng
+// (/^\d+$/); PERCENTAGE vẫn nhận số lẻ ("12.5"). Gọi trước mọi lệnh ghi.
+func kiemTienNguyen(tv TaoVoucher) error {
+	if tv.Type == "FIXED_AMOUNT" && !chuSoASCII(utf16.Encode([]rune(tv.DiscountValue))) {
+		return loiMoi(httpx.ErrBadRequest, msgTienLe, maTienLe)
+	}
+	return nil
+}
+
 // CreateSeller là POST /dashboard/vouchers (controller tìm shop, rồi
 // createSellerVoucher).
 func (s *service) CreateSeller(ctx context.Context, uid uuid.UUID, tv TaoVoucher) (*Voucher, error) {
@@ -277,6 +290,9 @@ func (s *service) CreateSeller(ctx context.Context, uid uuid.UUID, tv TaoVoucher
 		return nil, loiMoi(httpx.ErrForbidden, msgChuaCoShop, "")
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := kiemTienNguyen(tv); err != nil {
 		return nil, err
 	}
 	ten := "Shop " + shopID.String() + " voucher"
@@ -293,6 +309,9 @@ func (s *service) CreateSeller(ctx context.Context, uid uuid.UUID, tv TaoVoucher
 
 // CreateAdmin là createAdminVoucher: campaignId có ⇒ KHÔNG đọc ngày.
 func (s *service) CreateAdmin(ctx context.Context, tv TaoVoucher) (*Voucher, error) {
+	if err := kiemTienNguyen(tv); err != nil {
+		return nil, err
+	}
 	var campID uuid.UUID
 	if tv.CampaignID != "" {
 		id, err := uuid.Parse(tv.CampaignID)

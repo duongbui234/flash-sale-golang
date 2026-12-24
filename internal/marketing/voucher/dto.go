@@ -136,6 +136,30 @@ func truongSoChuoi(ten string, tuyChon bool) jsquery.FieldThan {
 	}}
 }
 
+// truongTienNguyen là minOrderValue/maxDiscount từ Nest 3533369 (QĐ4b-16):
+// @IsNumberString() rồi @Matches(/^\d+$/) — tiền phải là chuỗi số nguyên đồng.
+// Matches viết dưới nên báo lỗi trước.
+func truongTienNguyen(ten string) jsquery.FieldThan {
+	return jsquery.FieldThan{Name: ten, Optional: true, Checks: []jsquery.CheckThan{
+		jsquery.MatchesThan(chuSoASCII, ten+" must be an integer number string"),
+		jsquery.IsNumberStringThan(ten + " must be a number string"),
+	}}
+}
+
+// chuSoASCII là /^\d+$/ không cờ: một hay nhiều chữ số 0-9 (\d của JS chỉ là
+// ASCII), không gì khác — kể cả "\n" cuối (không cờ m, $ chỉ khớp cuối chuỗi).
+func chuSoASCII(u []uint16) bool {
+	if len(u) == 0 {
+		return false
+	}
+	for _, c := range u {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func truongNguyen(ten string, max float64, tuyChon bool) jsquery.FieldThan {
 	return jsquery.FieldThan{Name: ten, Optional: tuyChon, Checks: []jsquery.CheckThan{
 		jsquery.MaxThan(max, ten+" must not be greater than "+soChuoi(max)),
@@ -160,8 +184,8 @@ var schemaSeller = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
 	truongCode(sanitize.PlainThan),
 	truongType,
 	truongSoChuoi("discountValue", false),
-	truongSoChuoi("minOrderValue", true),
-	truongSoChuoi("maxDiscount", true),
+	truongTienNguyen("minOrderValue"),
+	truongTienNguyen("maxDiscount"),
 	truongNguyen("usageLimit", 1_000_000, false),
 	truongNguyen("perUserLimit", 100, false),
 	truongNgay("startDate", false),
@@ -177,8 +201,8 @@ var schemaAdmin = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
 	}},
 	truongType,
 	truongSoChuoi("discountValue", false),
-	truongSoChuoi("minOrderValue", true),
-	truongSoChuoi("maxDiscount", true),
+	truongTienNguyen("minOrderValue"),
+	truongTienNguyen("maxDiscount"),
 	truongNguyen("usageLimit", 10_000_000, false),
 	truongNguyen("perUserLimit", 100, false),
 	truongNgay("startDate", false),

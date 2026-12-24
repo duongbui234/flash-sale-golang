@@ -44,11 +44,11 @@ var schemaSkuMoi = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
 	}},
 	{Name: "price", Checks: []jsquery.CheckThan{
 		jsquery.MinThan(0, "price must not be less than 0"),
-		jsquery.IsNumberThan("price must be a number conforming to the specified constraints"),
+		jsquery.IsIntThan("price must be an integer number"),
 	}},
 	{Name: "originalPrice", Checks: []jsquery.CheckThan{
 		jsquery.MinThan(0, "originalPrice must not be less than 0"),
-		jsquery.IsNumberThan("originalPrice must be a number conforming to the specified constraints"),
+		jsquery.IsIntThan("originalPrice must be an integer number"),
 	}},
 	{Name: "attributes", Checks: []jsquery.CheckThan{
 		jsquery.IsNotEmptyThan("attributes should not be empty"),
@@ -97,11 +97,11 @@ var schemaSuaSP = jsquery.SchemaThan{Fields: fieldTenMoTaDanhMuc(true)}
 var schemaSuaSku = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
 	{Name: "price", Optional: true, Checks: []jsquery.CheckThan{
 		jsquery.MinThan(0, "price must not be less than 0"),
-		jsquery.IsNumberThan("price must be a number conforming to the specified constraints"),
+		jsquery.IsIntThan("price must be an integer number"),
 	}},
 	{Name: "originalPrice", Optional: true, Checks: []jsquery.CheckThan{
 		jsquery.MinThan(0, "originalPrice must not be less than 0"),
-		jsquery.IsNumberThan("originalPrice must be a number conforming to the specified constraints"),
+		jsquery.IsIntThan("originalPrice must be an integer number"),
 	}},
 	{Name: "status", Optional: true, Checks: []jsquery.CheckThan{
 		jsquery.IsIntThan("status must be an integer number"),
