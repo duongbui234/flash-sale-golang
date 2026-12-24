@@ -2,7 +2,7 @@
 
 File này là tầng sâu nhất của bộ câu hỏi: 42 câu mức Senior cho vị trí Backend Engineer – EDR Server. Senior ở đây nghĩa là: hiểu cơ chế bên trong (runtime, giao thức, storage engine), biết hệ thống hỏng theo kiểu nào, thiết kế được khi có ràng buộc (100k agent, ngân sách 45 giây, PgBouncer transaction mode), và nói thật về giới hạn của chính mình.
 
-Khác với [file 50 tình huống](../50-cau-phong-van-backend-vsec.md) (dạng scenario, "chuyện gì xảy ra, em quyết định gì"), file này hỏi theo hướng **kiến thức sâu + thiết kế hệ thống**: "cơ chế đó chạy thế nào, vỡ ở đâu, nếu tải gấp 10 thì sao". Hai file bổ sung cho nhau; nhiều câu ở đây ghi rõ "xem thêm tình huống số N" để luyện tiếp dạng scenario.
+Khác với [file 50 tình huống](50-cau-phong-van-backend-vsec.md) (dạng scenario, "chuyện gì xảy ra, em quyết định gì"), file này hỏi theo hướng **kiến thức sâu + thiết kế hệ thống**: "cơ chế đó chạy thế nào, vỡ ở đâu, nếu tải gấp 10 thì sao". Hai file bổ sung cho nhau; nhiều câu ở đây ghi rõ "xem thêm tình huống số N" để luyện tiếp dạng scenario.
 
 ## Cách dùng
 
@@ -298,7 +298,7 @@ Trong dự án flash-sale, phần gần nhất em đã làm là giới hạn tà
 **Trả lời:** Buffer lớn làm tăng độ trễ và che giấu quá tải đến khi bộ nhớ hết. Little's law cho thấy hàng đợi dài nghĩa là thời gian chờ dài. Buffer nên đủ để hấp thụ dao động ngắn, còn quá tải kéo dài phải được báo ngược về nguồn.
 
 **Bẫy:** Chỉ nói "dùng Kafka là có backpressure". Kafka là đệm bền, không tự báo ngược cho agent; vẫn cần giới hạn ở gateway.
-**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục backpressure; [MQ và search](06-mq-search.md) mục pipeline EDR. Tình huống liên quan: câu 41 và 44 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục backpressure; [MQ và search](06-mq-search.md) mục pipeline EDR. Tình huống liên quan: câu 41 và 44 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-09. Concurrency · Load shedding và admission control khác rate limit ở đâu?
 
@@ -406,7 +406,7 @@ Bài học thiết kế lớn nhất là NB-010 trong [nest-bugs.md](../nest-bug
 **Trả lời:** Mười trạng thái độc lập, mỗi pod tự học về dependency. Điều đó chấp nhận được và đơn giản: một pod có vấn đề mạng riêng thì chỉ pod đó mở. Breaker phân tán (trạng thái trong Redis) thêm một dependency vào đường nóng, và Redis lỗi thì breaker lỗi theo. Em chỉ làm khi có bằng chứng cần đồng bộ.
 
 **Bẫy:** Mô tả breaker như "lỗi 5 lần thì mở" mà không nói cửa sổ, ngưỡng lượt tối thiểu, và loại lỗi được đếm.
-**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục circuit breaker; [MQ và search](06-mq-search.md) mục ES fallback. Tình huống liên quan: câu 31, 32 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục circuit breaker; [MQ và search](06-mq-search.md) mục ES fallback. Tình huống liên quan: câu 31, 32 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-12. Concurrency · Graceful shutdown thế nào là đúng khi còn việc đang bay?
 
@@ -432,7 +432,7 @@ Chỗ tinh tế là việc nền sinh ra từ request đang bay: ghi `search_log
 **Trả lời:** `Shutdown` của net/http không chờ kết nối hijack, và stream gRPC thì sống hàng giờ, nên không thể "chờ xong". Em sẽ: đặt health gRPC sang NOT_SERVING, gọi `GracefulStop` (gửi GOAWAY, chờ RPC xong) có timeout rồi `Stop`; agent nhận GOAWAY thì reconnect sang replica khác với jitter để không dồn cục; dùng `MaxConnectionAgeGrace` để kết nối cũ có thời gian kết thúc. Ngân sách grace period phải tính theo tốc độ reconnect chấp nhận được, và rolling update chậm (maxUnavailable nhỏ) để không đẩy cả trăm nghìn agent cùng lúc. Đây là thiết kế đề xuất; dự án sẽ gặp bài toán tương tự ở SP6 (realtime tự viết).
 
 **Bẫy:** Gọi `srv.Shutdown` rồi đóng DB ngay, hoặc dùng liveness probe kiểm DB (DB chậm làm restart dây chuyền).
-**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục graceful shutdown; [Linux, Docker, Git](08-linux-docker-git.md) mục K8s probes và termination. Tình huống liên quan: câu 14 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục graceful shutdown; [Linux, Docker, Git](08-linux-docker-git.md) mục K8s probes và termination. Tình huống liên quan: câu 14 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ---
 
@@ -542,7 +542,7 @@ Vì sự kiện có thể lạc (replica đang restart, pub/sub không bền), e
 **Trả lời:** Đó là sự cố lớn: mọi cert agent ký bởi CA đó mất tin cậy. Cần CA mới, chuyển pool tin cậy, và một quy trình re-enroll cho toàn bộ agent, nhưng phải lên kế hoạch tốc độ để không gây reconnect storm. Đây là lý do root phải offline và khoá CA nằm trong HSM.
 
 **Bẫy:** Trả lời "thêm vào CRL là xong" hoặc "kiểm trong VerifyPeerCertificate", hoặc quên stream đang mở.
-**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục mTLS trong Go và thu hồi. Tình huống liên quan: câu 43 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục mTLS trong Go và thu hồi. Tình huống liên quan: câu 43 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-16. Network · gRPC bidi stream, WebSocket hay giao thức TCP tự viết cho agent sau NAT và proxy doanh nghiệp?
 
@@ -568,7 +568,7 @@ WebSocket bắt đầu bằng `Upgrade` của HTTP/1.1 nên qua proxy HTTP dễ 
 **Trả lời:** Chỉ thêm field, không đổi số hay kiểu field (int32 sang string là wire-unsafe), field bỏ đi thì `reserved`. Enum có giá trị 0 là UNSPECIFIED. Server xử lý được zero value và unknown field. Enroll gửi kèm phiên bản và danh sách khả năng (capability) để server biết agent hỗ trợ lệnh nào.
 
 **Bẫy:** Chọn gRPC vì "nhanh hơn REST" mà không nói tới proxy, NAT, LB. Hoặc đề xuất tin CA của proxy khách hàng.
-**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục HTTP/2, WebSocket, chọn giao thức; [API, auth, OWASP](07-api-auth-owasp.md) mục gRPC và protobuf. Tình huống liên quan: câu 42 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [Concurrency, network, TLS](04-concurrency-network-tls.md) mục HTTP/2, WebSocket, chọn giao thức; [API, auth, OWASP](07-api-auth-owasp.md) mục gRPC và protobuf. Tình huống liên quan: câu 42 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-17. Network · HTTP/2 flow control hoạt động thế nào, và head-of-line blocking ở tầng TCP ảnh hưởng gì tới kênh agent?
 
@@ -731,7 +731,7 @@ Liên hệ dự án: pgx mặc định dùng named prepared statement, nhưng d�
 **Trả lời:** Thường không phải gốc. `work_mem` (mặc định 4MB) áp dụng cho mỗi node sort/hash của mỗi kết nối, 30 kết nối nhân nhiều node có thể OOM. Ở dự án, trang 2 của sort popular tràn 25MB vì Prisma kéo khoảng 50.000 dòng rồi cắt trang trong bộ nhớ Node; sửa đúng là LIMIT trong SQL và keyset, không phải tăng work_mem.
 
 **Bẫy:** Đọc `actual time` mà quên nhân `loops`, hoặc chạy `EXPLAIN ANALYZE` một câu DELETE trên production không bọc transaction.
-**Ôn thêm:** [PostgreSQL](05-postgresql.md) mục tối ưu truy vấn, statistics, prepared statement. Tình huống liên quan: câu 17, 19 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [PostgreSQL](05-postgresql.md) mục tối ưu truy vấn, statistics, prepared statement. Tình huống liên quan: câu 17, 19 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-22. PostgreSQL · Lock contention và hot row: tồn kho flash sale, vote review
 
@@ -757,7 +757,7 @@ Vote review là ví dụ em đã port: [review.sql](../../db/query/catalog/revie
 **Trả lời:** Hai transaction khoá cùng hai dòng theo thứ tự ngược nhau thì deadlock; PG phát hiện sau `deadlock_timeout` và huỷ một bên với mã 40P01. Phòng bằng khoá theo thứ tự nhất quán (sắp id trước khi `FOR UPDATE`), và app retry cả transaction khi gặp 40P01.
 
 **Bẫy:** Đề xuất Serializable để giải hot row: Serializable không làm dòng bớt nóng, chỉ đổi chờ thành abort và retry.
-**Ôn thêm:** [PostgreSQL](05-postgresql.md) mục transaction và khoá. Tình huống liên quan: câu 20, 28 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [PostgreSQL](05-postgresql.md) mục transaction và khoá. Tình huống liên quan: câu 20, 28 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-23. PostgreSQL · Serializable (SSI) hay khoá tường minh? Retry viết thế nào trong Go?
 
@@ -879,7 +879,7 @@ Bug thật em đã nghiên cứu: spec §7.5 ② ghi `AuditService.log` của Ne
 **Trả lời:** Nó cache mô tả kiểu tham số và kết quả phía client. Nếu DDL đổi kiểu cột trong khi cache còn mô tả cũ thì decode sai hoặc lỗi cho tới khi cache được làm mới. Với Prisma đổi schema trong lúc Go đang chạy, đó là lý do quy trình migration của dự án đòi build Go lại trước khi apply.
 
 **Bẫy:** Nói "PgBouncer làm truy vấn nhanh hơn", hoặc dùng `SET` cấp phiên qua transaction mode.
-**Ôn thêm:** [PostgreSQL](05-postgresql.md) mục quản lý kết nối. Tình huống liên quan: câu 16 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [PostgreSQL](05-postgresql.md) mục quản lý kết nối. Tình huống liên quan: câu 16 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-27. PostgreSQL · Quản lý partition: dự án đã học được gì từ NB-015?
 
@@ -963,7 +963,7 @@ Với EDR, idempotency đi xuyên pipeline bằng event_id do agent sinh: ES dù
 **Trả lời:** Được: lưu offset vào bảng trong cùng transaction với dữ liệu, khi khởi động consumer seek tới offset đã lưu thay vì offset commit của Kafka. Đó cũng là một dạng effectively-once. Đánh đổi là tự quản offset và rebalance phức tạp hơn.
 
 **Bẫy:** Nói "bật exactly-once của Kafka là xong" cho cả pipeline tới ES. Hoặc nhầm Idempotency-Key HTTP với inbox của consumer.
-**Ôn thêm:** [MQ và search](06-mq-search.md) mục delivery semantics, outbox, inbox. Tình huống liên quan: câu 25 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [MQ và search](06-mq-search.md) mục delivery semantics, outbox, inbox. Tình huống liên quan: câu 25 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-30. MQ · Outbox publisher giữ lock trong lúc publish. Sửa thế nào, và khi nào chuyển sang CDC?
 
@@ -1002,7 +1002,7 @@ CDC là phương án khi polling không đủ: Debezium đọc WAL qua logical d
 **Trả lời:** Về đúng sai thì an toàn nhờ SKIP LOCKED và consumer idempotent, nhưng spec vẫn quyết định cắt dứt điểm để log đọc được. Lease bằng `next_retry_at` phải được cả hai phía hiểu giống nhau nếu chạy song song, nên thay đổi thuật toán claim phải đi cùng lúc cắt publisher sang Go.
 
 **Bẫy:** Đề xuất trạng thái `PROCESSING` mà không biết enum hiện tại không có, hoặc publish trong transaction "cho chắc".
-**Ôn thêm:** [MQ và search](06-mq-search.md) mục outbox polling vs CDC; [PostgreSQL](05-postgresql.md) mục SKIP LOCKED. Tình huống liên quan: câu 22, 23 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [MQ và search](06-mq-search.md) mục outbox polling vs CDC; [PostgreSQL](05-postgresql.md) mục SKIP LOCKED. Tình huống liên quan: câu 22, 23 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-31. MQ · RabbitMQ quorum queue, poison message và replay DLQ ở quy mô lớn
 
@@ -1028,7 +1028,7 @@ Replay DLQ ở quy mô lớn (ví dụ 50.000 message sau sự cố): một, ph�
 **Trả lời:** Stream là log append-only có nhân bản, đọc theo offset, không xoá khi đọc, nên có replay và nhiều consumer đọc chung. Với team đã vận hành RabbitMQ thì đáng cân nhắc. Em không có benchmark chính chủ 2026 so trực tiếp với Kafka nên không nêu số; quyết định dựa trên hệ sinh thái (Kafka Connect, Debezium, client) và năng lực vận hành.
 
 **Bẫy:** Nói "dùng auto-ack cho nhanh" (tài liệu gọi là không an toàn), hoặc quên delivery-limit mặc định của 4.x.
-**Ôn thêm:** [MQ và search](06-mq-search.md) mục RabbitMQ 4.x. Tình huống liên quan: câu 24, 26 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [MQ và search](06-mq-search.md) mục RabbitMQ 4.x. Tình huống liên quan: câu 24, 26 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-32. Search · Thiết kế cụm Elasticsearch cho threat hunting
 
@@ -1054,7 +1054,7 @@ Truy vấn hunting phần lớn là lọc chính xác và đếm, nên đặt tr
 **Trả lời:** Mỗi tenant một data stream cho cô lập và retention theo hợp đồng dễ, nhưng nhiều tenant nhỏ thì bùng số shard. Chung index với trường tenant và lọc bắt buộc tiết kiệm shard nhưng cô lập kém, noisy neighbor dễ hơn. Thực tế lai: tenant lớn riêng, tenant nhỏ gom chung (câu S-34).
 
 **Bẫy:** Aggregation trên field `text` (lỗi fielddata), dùng from/size cho phân trang sâu, hoặc để dynamic mapping mặc định với dữ liệu agent.
-**Ôn thêm:** [MQ và search](06-mq-search.md) mục Elasticsearch/OpenSearch. Tình huống liên quan: câu 45 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [MQ và search](06-mq-search.md) mục Elasticsearch/OpenSearch. Tình huống liên quan: câu 45 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-33. Storage · Chọn Elasticsearch, OpenSearch hay ClickHouse cho telemetry, kể cả chuyện giấy phép
 
@@ -1106,7 +1106,7 @@ Về giấy phép, vì đây là sản phẩm thương mại đóng gói cho kh�
 **Trả lời:** Đó không còn là noisy neighbor mà là capacity planning: chuyển tenant sang làn riêng, tăng partition cho topic của họ, tách data stream, và cập nhật hạn mức theo hợp đồng mới. Cô lập là để bảo vệ trong lúc chờ capacity, không thay capacity.
 
 **Bẫy:** Chỉ nói "scale thêm máy" mà không có cơ chế cô lập, hoặc đưa ID có cardinality cao vào nhãn metric.
-**Ôn thêm:** [MQ và search](06-mq-search.md) mục pipeline EDR. Tình huống liên quan: câu 47 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [MQ và search](06-mq-search.md) mục pipeline EDR. Tình huống liên quan: câu 47 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ---
 
@@ -1136,7 +1136,7 @@ Hai bài học từ dự án. Một, NB-047 trong [nest-bugs.md](../nest-bugs.md
 **Trả lời:** Kiểm quyền phải fail closed: lỗi đọc quyền thì từ chối (dự án trả 500 ở Ownership khi kiểm lỗi, và kiểm phiên lỗi Redis cũng trả 500). Fail open ở phân quyền là A10:2025 Mishandling of Exceptional Conditions. Khác với rate limit, nơi dự án fail-open có chủ đích.
 
 **Bẫy:** Chỉ kiểm role ở tầng route mà không kiểm đối tượng thuộc ai, hoặc tin `tenant_id` gửi từ client.
-**Ôn thêm:** [API, auth, OWASP](07-api-auth-owasp.md) mục authorization, RLS. Tình huống liên quan: câu 35 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [API, auth, OWASP](07-api-auth-owasp.md) mục authorization, RLS. Tình huống liên quan: câu 35 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-36. Security · Bảo vệ remote command xuống agent
 
@@ -1162,7 +1162,7 @@ Lớp ba là trạng thái và dấu vết. Lệnh là máy trạng thái trong 
 **Trả lời:** Hành động hàng loạt cần trần an toàn: giới hạn số máy mỗi lệnh tự động, vượt trần thì cần người duyệt, và triển khai theo đợt để dừng được nếu IoC là false positive. Đây là tình huống 46 trong file 50 tình huống.
 
 **Bẫy:** Coi mTLS là đủ, hoặc thiết kế lệnh không có hạn và không có ID duy nhất.
-**Ôn thêm:** [API, auth, OWASP](07-api-auth-owasp.md) mục authorization, audit log, A08. Tình huống liên quan: câu 40, 46 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [API, auth, OWASP](07-api-auth-owasp.md) mục authorization, audit log, A08. Tình huống liên quan: câu 40, 46 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-37. Security · JWT hay session opaque ở quy mô lớn? Thu hồi thế nào?
 
@@ -1188,7 +1188,7 @@ Dự án là mô hình lai, và em giải thích được từng mảnh. Access 
 **Trả lời:** Mọi access token cũ mất hiệu lực ngay, người dùng phải refresh. Muốn xoay không gián đoạn thì cần nhiều khoá cùng lúc, chọn theo `kid` (sanitize `kid` theo RFC 8725), điều mà ký bất đối xứng + JWKS làm tự nhiên hơn. Trong strangler, đổi secret phải đồng thời hai backend.
 
 **Bẫy:** Nói "JWT stateless nên không cần Redis" trong khi yêu cầu đăng xuất tức thì, hoặc denylist theo chuỗi token.
-**Ôn thêm:** [API, auth, OWASP](07-api-auth-owasp.md) mục authentication, JWT, CSRF. Tình huống liên quan: câu 36, 37 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [API, auth, OWASP](07-api-auth-owasp.md) mục authentication, JWT, CSRF. Tình huống liên quan: câu 36, 37 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-38. Security · Lập threat model cho EDR server theo OWASP Top 10:2025
 
@@ -1240,7 +1240,7 @@ Rollout theo vòng: 1% canary, rồi 10%, rồi toàn bộ, có cổng tự đ�
 **Trả lời:** Không. Runner bị xâm nhập thì khoá lộ. Khoá ở HSM hoặc dịch vụ ký riêng, CI chỉ gửi yêu cầu ký kèm provenance, dịch vụ ký kiểm điều kiện (nhánh, người duyệt) trước khi ký, và mọi lần ký có audit.
 
 **Bẫy:** Coi HTTPS là đủ cho tính toàn vẹn gói cập nhật, hoặc quên chống hạ cấp.
-**Ôn thêm:** [API, auth, OWASP](07-api-auth-owasp.md) mục A03, A08; [Linux, Docker, Git](08-linux-docker-git.md) mục quy trình phát hành. Tình huống liên quan: câu 49 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [API, auth, OWASP](07-api-auth-owasp.md) mục A03, A08; [Linux, Docker, Git](08-linux-docker-git.md) mục quy trình phát hành. Tình huống liên quan: câu 49 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ---
 
@@ -1270,7 +1270,7 @@ Tầng ứng dụng: gateway và API là dịch vụ Go không trạng thái, ch
 **Trả lời:** Slot giữ WAL cho tới khi consumer đọc, slot chết làm WAL phình đầy đĩa và chặn vacuum, thậm chí dẫn tới nguy cơ wraparound (câu S-24). Giám sát `pg_replication_slots`, PG18 có thể tự drop slot idle.
 
 **Bẫy:** Nói "có replica rồi nên không cần backup": replica chép cả lỗi logic như DELETE nhầm.
-**Ôn thêm:** [PostgreSQL](05-postgresql.md) mục WAL, replication; [MQ và search](06-mq-search.md) mục Kafka replication, RabbitMQ quorum. Tình huống liên quan: câu 48 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [PostgreSQL](05-postgresql.md) mục WAL, replication; [MQ và search](06-mq-search.md) mục Kafka replication, RabbitMQ quorum. Tình huống liên quan: câu 48 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ### S-41. Ops · Chiến lược observability cho EDR backend
 
@@ -1322,7 +1322,7 @@ Quản trị sai khác là phần em thấy trưởng thành nhất: "hợp đ�
 **Trả lời:** Ba điều: thêm `-race` và pprof từ ngày đầu vì code có nhiều goroutine nền; đo hiệu năng hai backend sớm để có số thật khi thuyết phục; và chốt sớm định nghĩa hoàn thành cho GET cần đăng nhập để runbook không lệch spec. Câu 10 trong file 50 tình huống hỏi theo hướng này.
 
 **Bẫy:** Kể migration như thành công trọn vẹn và phóng đại tiến độ. Người phỏng vấn Senior đánh giá cao việc nói rõ cái chưa xong và vì sao.
-**Ôn thêm:** [Đối chiếu JD](01-doi-chieu-jd.md); [Câu hỏi dự án và hành vi](13-cau-hoi-du-an-va-hanh-vi.md). Tình huống liên quan: câu 1–10 trong [50 tình huống](../50-cau-phong-van-backend-vsec.md).
+**Ôn thêm:** [Đối chiếu JD](01-doi-chieu-jd.md); [Câu hỏi dự án và hành vi](13-cau-hoi-du-an-va-hanh-vi.md). Tình huống liên quan: câu 1–10 trong [50 tình huống](50-cau-phong-van-backend-vsec.md).
 
 ---
 

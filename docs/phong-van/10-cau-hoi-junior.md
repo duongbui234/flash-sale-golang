@@ -1113,4 +1113,4 @@ Nếu link anchor trong bảng không nhảy đúng trên trình xem của bạn
 - [ ] Giải thích SQL injection, XSS và chỉ ra NB-012, NB-047 là lỗi đã biết, port nguyên rồi sửa sau cutover.
 - [ ] Nói container là process + namespaces + cgroups, viết được Dockerfile multi-stage bằng lời (và nói thật repo chưa có), merge khác rebase, debug cổng bị chiếm.
 
-Khi đã đánh dấu hết, chuyển sang [11-cau-hoi-middle.md](11-cau-hoi-middle.md). Muốn luyện dạng tình huống dài thì xem [../50-cau-phong-van-backend-vsec.md](../50-cau-phong-van-backend-vsec.md).
+Khi đã đánh dấu hết, chuyển sang [11-cau-hoi-middle.md](11-cau-hoi-middle.md). Muốn luyện dạng tình huống dài thì xem [../50-cau-phong-van-backend-vsec.md](50-cau-phong-van-backend-vsec.md).

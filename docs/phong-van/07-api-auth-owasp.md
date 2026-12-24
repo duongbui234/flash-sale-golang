@@ -2361,7 +2361,7 @@ Nguồn:
 - **Biến quy tắc bảo mật thành test**: "Thay vì dặn nhau đừng ghép SQL, em có luật arch `L6-sql` kiểm bằng `go/types` rằng chữ SQL phải là hằng biên dịch; thêm `fmt.Sprintf` vào `Query` là CI đỏ."
 - **Chi tiết JWT**: "Keyfunc là nơi duy nhất chặn alg confusion vì golang-jwt gọi nó trước khi tin chữ ký; em còn bắt `tokenType` để refresh token 7 ngày không dùng làm access token được."
 
-Bộ câu hỏi luyện theo cấp: [Junior](10-cau-hoi-junior.md), [Middle](11-cau-hoi-middle.md), [Senior](12-cau-hoi-senior.md), câu hỏi dự án và hành vi [13](13-cau-hoi-du-an-va-hanh-vi.md), bảng đối chiếu JD [01](01-doi-chieu-jd.md). Tình huống dạng scenario: [50 câu cũ](../50-cau-phong-van-backend-vsec.md).
+Bộ câu hỏi luyện theo cấp: [Junior](10-cau-hoi-junior.md), [Middle](11-cau-hoi-middle.md), [Senior](12-cau-hoi-senior.md), câu hỏi dự án và hành vi [13](13-cau-hoi-du-an-va-hanh-vi.md), bảng đối chiếu JD [01](01-doi-chieu-jd.md). Tình huống dạng scenario: [50 câu cũ](50-cau-phong-van-backend-vsec.md).
 
 ### Câu hỏi nhanh tự kiểm (mục 7)
 

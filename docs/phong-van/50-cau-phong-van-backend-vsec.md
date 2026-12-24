@@ -1,6 +1,6 @@
 # 50 tình huống phỏng vấn Middle–Senior Backend Engineer · EDR Server
 
-> Bộ ôn mới, chi tiết hơn (đối chiếu JD, kiến thức nền, câu hỏi Junior/Middle/Senior có hỏi sâu, câu hỏi dự án và hành vi) nằm ở [phong-van/README.md](phong-van/README.md). File này giữ nguyên để luyện tình huống sau khi đã nắm kiến thức.
+> Bộ ôn mới, chi tiết hơn (đối chiếu JD, kiến thức nền, câu hỏi Junior/Middle/Senior có hỏi sâu, câu hỏi dự án và hành vi) nằm ở [phong-van/README.md](README.md). File này giữ nguyên để luyện tình huống sau khi đã nắm kiến thức.
 
 Bộ luyện tập theo [JD của VSEC](https://vsec.com.vn/backend-software-engineer-edr-server/36835/) và hai dự án Flash Sale. Câu hỏi tự biên soạn. Mã tham chiếu ở Go `777f5ec` và NestJS `475ac71`, hai repo đặt cạnh nhau. Sự cố, thời hạn và số tải trong đề là giả định trừ khi có ghi rõ nguồn đo. Các phương án xử lý trong đáp án là đề xuất của ứng viên. Liên kết mã nguồn giúp phân biệt hành vi hiện tại với thay đổi được đề xuất. Khi kể kinh nghiệm, chỉ nhận phần việc thực sự làm.
 
@@ -61,7 +61,7 @@ Nhóm có hai kỹ sư và sáu tuần. Product muốn thêm tính năng, đội
 
 **Ôn thêm** — Strangler Fig, modular monolith và ranh giới module.
 
-**Đối chiếu** — [routes.yaml](../routes.yaml) · [docs/runbook-cat-3c-3g.md](../docs/runbook-cat-3c-3g.md) · [NestJS · workers/flash-sale.processor.ts](../../flash-sale/backend/src/modules/flash-sale/workers/flash-sale.processor.ts) · [Kết quả đo phân trang](superpowers/research/2026-09-21-sp1c-khao-sat.md)
+**Đối chiếu** — [routes.yaml](../../routes.yaml) · [docs/runbook-cat-3c-3g.md](../runbook-cat-3c-3g.md) · [NestJS · workers/flash-sale.processor.ts](../../../flash-sale/backend/src/modules/flash-sale/workers/flash-sale.processor.ts) · [Kết quả đo phân trang](../superpowers/research/2026-09-21-sp1c-khao-sat.md)
 
 </details>
 
@@ -87,7 +87,7 @@ Nhật ký thử tải 5 request nặng mỗi giây ghi 160 lỗi transport và 
 
 **Ôn thêm** — Golden test, differential test và các trường biến động theo thời gian.
 
-**Đối chiếu** — [docs/cutover-log.md](../docs/cutover-log.md) · [proxy/differ.go](../internal/proxy/differ.go) · [docs/ignore-list.md](../docs/ignore-list.md)
+**Đối chiếu** — [docs/cutover-log.md](../cutover-log.md) · [proxy/differ.go](../../internal/proxy/differ.go) · [docs/ignore-list.md](../ignore-list.md)
 
 </details>
 
@@ -113,7 +113,7 @@ Khách hàng cũ gọi `/shops/ME`. Trưởng nhóm muốn chuyển hết để 
 
 **Ôn thêm** — URL encoding, thứ tự so khớp và [HTTP reverse proxy trong Go](https://pkg.go.dev/net/http/httputil#ReverseProxy).
 
-**Đối chiếu** — [proxy/proxy.go](../internal/proxy/proxy.go) · [proxy/routes.go](../internal/proxy/routes.go) · [routes.yaml](../routes.yaml) · [Hai route phải giữ ở NestJS](runbook-cat-3c-3g.md)
+**Đối chiếu** — [proxy/proxy.go](../../internal/proxy/proxy.go) · [proxy/routes.go](../../internal/proxy/routes.go) · [routes.yaml](../../routes.yaml) · [Hai route phải giữ ở NestJS](../runbook-cat-3c-3g.md)
 
 </details>
 
@@ -139,7 +139,7 @@ CI xanh nhưng bản Go đang chạy được build trước khi có các handle
 
 **Ôn thêm** — Cố định đồng hồ, chuẩn hóa UUID và kiểm soát dữ liệu thử nghiệm.
 
-**Đối chiếu** — [replaydiff/chay.go](../test/shadow/replaydiff/chay.go) · [api/replaydiff_test.go](../cmd/api/replaydiff_test.go) · [docs/runbook-cat-3c-3g.md](../docs/runbook-cat-3c-3g.md) · [Cách đánh giá canary](https://sre.google/workbook/canarying-releases/)
+**Đối chiếu** — [replaydiff/chay.go](../../test/shadow/replaydiff/chay.go) · [api/replaydiff_test.go](../../cmd/api/replaydiff_test.go) · [docs/runbook-cat-3c-3g.md](../runbook-cat-3c-3g.md) · [Cách đánh giá canary](https://sre.google/workbook/canarying-releases/)
 
 </details>
 
@@ -165,7 +165,7 @@ Elasticsearch từ chối kết nối. Thời điểm container dừng sớm hơ
 
 **Ôn thêm** — [Kubernetes probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/) và sự khác nhau giữa lỗi thô 500 với trạng thái down 503 trong dự án.
 
-**Đối chiếu** — [health/checks.go](../internal/health/checks.go) · [health/handler.go](../internal/health/handler.go) · [health/elasticsearch_ready_test.go](../internal/health/elasticsearch_ready_test.go) · [Ghi chép chẩn đoán trên máy dev, file cục bộ](superpowers/research/2026-11-16-readiness-503-diagnosis.md) · [Điều phối sự cố](https://sre.google/sre-book/managing-incidents/)
+**Đối chiếu** — [health/checks.go](../../internal/health/checks.go) · [health/handler.go](../../internal/health/handler.go) · [health/elasticsearch_ready_test.go](../../internal/health/elasticsearch_ready_test.go) · [Ghi chép chẩn đoán trên máy dev, file cục bộ](../superpowers/research/2026-11-16-readiness-503-diagnosis.md) · [Điều phối sự cố](https://sre.google/sre-book/managing-incidents/)
 
 </details>
 
@@ -191,7 +191,7 @@ Dùng chung khóa khiến backend thứ hai chỉ phát lại kết quả đã l
 
 **Ôn thêm** — Safe method, idempotency và tác dụng phụ.
 
-**Đối chiếu** — [proxy/proxy.go](../internal/proxy/proxy.go) · [search/service_test.go](../internal/search/service_test.go) · [replaydiff/chay.go](../test/shadow/replaydiff/chay.go)
+**Đối chiếu** — [proxy/proxy.go](../../internal/proxy/proxy.go) · [search/service_test.go](../../internal/search/service_test.go) · [replaydiff/chay.go](../../test/shadow/replaydiff/chay.go)
 
 </details>
 
@@ -217,7 +217,7 @@ Một worker Nest cũ có thể được khởi động lại từ image dự ph
 
 **Ôn thêm** — Schema drift và thay đổi schema theo hướng tương thích ngược.
 
-**Đối chiếu** — [sqlc.yaml](../sqlc.yaml) · [catalog/review.sql](../db/query/catalog/review.sql) · [productview/store_dynamic.go](../internal/catalog/productview/store_dynamic.go) · [workflows/ci.yml](../.github/workflows/ci.yml)
+**Đối chiếu** — [sqlc.yaml](../../sqlc.yaml) · [catalog/review.sql](../../db/query/catalog/review.sql) · [productview/store_dynamic.go](../../internal/catalog/productview/store_dynamic.go) · [workflows/ci.yml](../../.github/workflows/ci.yml)
 
 </details>
 
@@ -243,7 +243,7 @@ Mỗi proxy nhất quán khi gọi trực tiếp. Một máy báo lỗi YAML tro
 
 **Ôn thêm** — [Race detector](https://go.dev/doc/articles/race_detector), copy-on-write và lỗi logic dù không có data race.
 
-**Đối chiếu** — [proxy/routes.go](../internal/proxy/routes.go) · [pg/txhan.go](../internal/platform/pg/txhan.go) · [proxy/routes_test.go](../internal/proxy/routes_test.go) · [shadowproxy/main.go](../cmd/shadowproxy/main.go)
+**Đối chiếu** — [proxy/routes.go](../../internal/proxy/routes.go) · [pg/txhan.go](../../internal/platform/pg/txhan.go) · [proxy/routes_test.go](../../internal/proxy/routes_test.go) · [shadowproxy/main.go](../../cmd/shadowproxy/main.go)
 
 </details>
 
@@ -269,7 +269,7 @@ Thống kê tích lũy cho thấy khoảng 957 ms chờ server. Lãnh đạo mu�
 
 **Ôn thêm** — Histogram, [cardinality của nhãn Prometheus](https://prometheus.io/docs/practices/naming/) và load test với k6.
 
-**Đối chiếu** — [obs/obs.go](../internal/platform/obs/obs.go) · [docs/cutover-log.md](../docs/cutover-log.md) · [NestJS · load-test/product-listing.js](../../flash-sale/load-test/product-listing.js) · [Hậu kiểm sự cố](https://sre.google/sre-book/postmortem-culture/)
+**Đối chiếu** — [obs/obs.go](../../internal/platform/obs/obs.go) · [docs/cutover-log.md](../cutover-log.md) · [NestJS · load-test/product-listing.js](../../../flash-sale/load-test/product-listing.js) · [Hậu kiểm sự cố](https://sre.google/sre-book/postmortem-culture/)
 
 </details>
 
@@ -295,7 +295,7 @@ Thời gian thực thi riêng trong PostgreSQL của cách mới thậm chí dà
 
 **Ôn thêm** — Wall time, TotalAlloc, RSS, percentile và cách thiết kế benchmark đối chứng.
 
-**Đối chiếu** — [research/2026-09-21-sp1c-khao-sat.md](../docs/superpowers/research/2026-09-21-sp1c-khao-sat.md) · [docs/cutover-log.md](../docs/cutover-log.md)
+**Đối chiếu** — [research/2026-09-21-sp1c-khao-sat.md](../superpowers/research/2026-09-21-sp1c-khao-sat.md) · [docs/cutover-log.md](../cutover-log.md)
 
 </details>
 
@@ -327,7 +327,7 @@ Tốc độ mirror là 200 lượt/giây, thời gian phục vụ trung bình t�
 
 **Ôn thêm** — Concurrency, parallelism, backpressure và goroutine profile.
 
-**Đối chiếu** — [proxy/proxy.go](../internal/proxy/proxy.go) · [proxy/proxy_sample_test.go](../internal/proxy/proxy_sample_test.go)
+**Đối chiếu** — [proxy/proxy.go](../../internal/proxy/proxy.go) · [proxy/proxy_sample_test.go](../../internal/proxy/proxy_sample_test.go)
 
 </details>
 
@@ -353,7 +353,7 @@ Hầu hết lượt hủy do người dùng gõ tiếp từ khóa tìm kiếm. B
 
 **Ôn thêm** — [Vòng đời context](https://pkg.go.dev/context) và timeout phía client.
 
-**Đối chiếu** — [proxy/proxy.go](../internal/proxy/proxy.go) · [proxy/proxy_mirror_test.go](../internal/proxy/proxy_mirror_test.go) · [pg/timeout.go](../internal/platform/pg/timeout.go) · [search/service.go](../internal/search/service.go)
+**Đối chiếu** — [proxy/proxy.go](../../internal/proxy/proxy.go) · [proxy/proxy_mirror_test.go](../../internal/proxy/proxy_mirror_test.go) · [pg/timeout.go](../../internal/platform/pg/timeout.go) · [search/service.go](../../internal/search/service.go)
 
 </details>
 
@@ -379,7 +379,7 @@ Test có race detector chạy xanh 100 lần. Em còn yêu cầu thay đổi?
 
 **Ôn thêm** — [Go memory model](https://go.dev/ref/mem), quan hệ happens-before và goroutine leak.
 
-**Đối chiếu** — [breaker/breaker.go](../internal/platform/breaker/breaker.go) · [breaker/breaker_test.go](../internal/platform/breaker/breaker_test.go) · [search/service.go](../internal/search/service.go)
+**Đối chiếu** — [breaker/breaker.go](../../internal/platform/breaker/breaker.go) · [breaker/breaker_test.go](../../internal/platform/breaker/breaker_test.go) · [search/service.go](../../internal/search/service.go)
 
 </details>
 
@@ -405,7 +405,7 @@ Lượt chậm nhất thực ra đang đợi log tìm kiếm. Một thao tác gh
 
 **Ôn thêm** — SIGTERM, [HTTP Server.Shutdown](https://pkg.go.dev/net/http#Server.Shutdown) và thời gian chờ của Kubernetes.
 
-**Đối chiếu** — [lifecycle/shutdown.go](../internal/platform/lifecycle/shutdown.go) · [api/main.go](../cmd/api/main.go) · [proxy/proxy.go](../internal/proxy/proxy.go) · [Manifest NestJS](../../flash-sale/deploy/k8s/base/deployment.yaml) · [Ghi log tìm kiếm](../internal/search/search_log.go)
+**Đối chiếu** — [lifecycle/shutdown.go](../../internal/platform/lifecycle/shutdown.go) · [api/main.go](../../cmd/api/main.go) · [proxy/proxy.go](../../internal/proxy/proxy.go) · [Manifest NestJS](../../../flash-sale/deploy/k8s/base/deployment.yaml) · [Ghi log tìm kiếm](../../internal/search/search_log.go)
 
 </details>
 
@@ -431,7 +431,7 @@ Có pha chờ pool, gọi ES và truy vấn FTS dự phòng. Em phải đề xu�
 
 **Ôn thêm** — TCP keepalive, HTTP keep-alive, read deadline và [cấu hình http.Server](https://pkg.go.dev/net/http#Server).
 
-**Đối chiếu** — [api/main.go](../cmd/api/main.go) · [pg/timeout.go](../internal/platform/pg/timeout.go) · [es/es.go](../internal/platform/es/es.go)
+**Đối chiếu** — [api/main.go](../../cmd/api/main.go) · [pg/timeout.go](../../internal/platform/pg/timeout.go) · [es/es.go](../../internal/platform/es/es.go)
 
 </details>
 
@@ -457,7 +457,7 @@ Các lượt chậm chủ yếu đợi cùng một dòng bị khóa, trong khi s
 
 **Ôn thêm** — Pool saturation, thời hạn transaction và giới hạn tài nguyên theo replica.
 
-**Đối chiếu** — [pg/pool.go](../internal/platform/pg/pool.go) · [pg/txhan.go](../internal/platform/pg/txhan.go) · [docs/cutover-log.md](../docs/cutover-log.md) · [Khóa trong PostgreSQL](https://www.postgresql.org/docs/16/explicit-locking.html)
+**Đối chiếu** — [pg/pool.go](../../internal/platform/pg/pool.go) · [pg/txhan.go](../../internal/platform/pg/txhan.go) · [docs/cutover-log.md](../cutover-log.md) · [Khóa trong PostgreSQL](https://www.postgresql.org/docs/16/explicit-locking.html)
 
 </details>
 
@@ -483,7 +483,7 @@ Gần như toàn bộ rating trong tập dev là NULL. Sort recent nhanh, popula
 
 **Ôn thêm** — Keyset pagination, NULL ordering và tie-breaker.
 
-**Đối chiếu** — [research/2026-09-21-sp1c-khao-sat.md](../docs/superpowers/research/2026-09-21-sp1c-khao-sat.md) · [productview/store_dynamic.go](../internal/catalog/productview/store_dynamic.go)
+**Đối chiếu** — [research/2026-09-21-sp1c-khao-sat.md](../superpowers/research/2026-09-21-sp1c-khao-sat.md) · [productview/store_dynamic.go](../../internal/catalog/productview/store_dynamic.go)
 
 </details>
 
@@ -509,7 +509,7 @@ Số sản phẩm tăng gấp 100 lần. Mỗi truy vấn trả ít dòng nhưng
 
 **Ôn thêm** — Window function, materialization và [thứ tự xử lý SELECT](https://www.postgresql.org/docs/current/sql-select.html).
 
-**Đối chiếu** — [productview/store_dynamic.go](../internal/catalog/productview/store_dynamic.go) · [research/2026-09-21-sp1c-khao-sat.md](../docs/superpowers/research/2026-09-21-sp1c-khao-sat.md)
+**Đối chiếu** — [productview/store_dynamic.go](../../internal/catalog/productview/store_dynamic.go) · [research/2026-09-21-sp1c-khao-sat.md](../superpowers/research/2026-09-21-sp1c-khao-sat.md)
 
 </details>
 
@@ -535,7 +535,7 @@ Plan thử nghiệm nhanh hơn, nhưng ghi sản phẩm chậm và dung lượng
 
 **Ôn thêm** — [EXPLAIN và BUFFERS](https://www.postgresql.org/docs/current/using-explain.html), generic và custom plan.
 
-**Đối chiếu** — [productview/store_dynamic_integration_test.go](../internal/catalog/productview/store_dynamic_integration_test.go) · [research/2026-09-21-sp1c-khao-sat.md](../docs/superpowers/research/2026-09-21-sp1c-khao-sat.md) · [Index hiện hữu](../db/schema.sql) · [CREATE INDEX CONCURRENTLY](https://www.postgresql.org/docs/16/sql-createindex.html)
+**Đối chiếu** — [productview/store_dynamic_integration_test.go](../../internal/catalog/productview/store_dynamic_integration_test.go) · [research/2026-09-21-sp1c-khao-sat.md](../superpowers/research/2026-09-21-sp1c-khao-sat.md) · [Index hiện hữu](../../db/schema.sql) · [CREATE INDEX CONCURRENTLY](https://www.postgresql.org/docs/16/sql-createindex.html)
 
 </details>
 
@@ -561,7 +561,7 @@ Khách hàng gửi lại cùng lần bấm khi mất mạng. API hiện là togg
 
 **Ôn thêm** — Row lock, contention ở dòng nóng, deadlock và retry có giới hạn.
 
-**Đối chiếu** — [review/service_ghi.go](../internal/catalog/review/service_ghi.go) · [catalog/review.sql](../db/query/catalog/review.sql) · [Ràng buộc uniq_review_vote](../db/schema.sql)
+**Đối chiếu** — [review/service_ghi.go](../../internal/catalog/review/service_ghi.go) · [catalog/review.sql](../../db/query/catalog/review.sql) · [Ràng buộc uniq_review_vote](../../db/schema.sql)
 
 </details>
 
@@ -593,7 +593,7 @@ Máy A đã commit nghiệp vụ rồi chết trước khi gọi Xong. Máy B nh
 
 **Ôn thêm** — Thời hạn khóa 30 giây, TTL 24 giờ, quyền sở hữu khóa và lỗi giữa hai lần ghi.
 
-**Đối chiếu** — [idempotency/idempotency.go](../internal/platform/idempotency/idempotency.go) · [platform/idempotency.sql](../db/query/platform/idempotency.sql)
+**Đối chiếu** — [idempotency/idempotency.go](../../internal/platform/idempotency/idempotency.go) · [platform/idempotency.sql](../../db/query/platform/idempotency.sql)
 
 </details>
 
@@ -619,7 +619,7 @@ PostgreSQL còn đủ dung lượng cho khoảng 20 phút ghi ở tốc độ hi
 
 **Ôn thêm** — Dual write, transactional outbox và eventual consistency.
 
-**Đối chiếu** — [product/service_ghi.go](../internal/catalog/product/service_ghi.go) · [outbox/outbox.go](../internal/platform/outbox/outbox.go) · [mq/mq.go](../internal/platform/mq/mq.go) · [NestJS · outbox/outbox-publisher.service.ts](../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts) · [Trạng thái sẵn sàng](../internal/health/checks.go)
+**Đối chiếu** — [product/service_ghi.go](../../internal/catalog/product/service_ghi.go) · [outbox/outbox.go](../../internal/platform/outbox/outbox.go) · [mq/mq.go](../../internal/platform/mq/mq.go) · [NestJS · outbox/outbox-publisher.service.ts](../../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts) · [Trạng thái sẵn sàng](../../internal/health/checks.go)
 
 </details>
 
@@ -645,7 +645,7 @@ Worker đã nhận batch nhưng chết trước lượt gửi đầu tiên.
 
 **Ôn thêm** — [SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE), kích thước batch và thứ tự theo aggregate.
 
-**Đối chiếu** — [NestJS · outbox/outbox-publisher.service.ts](../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts)
+**Đối chiếu** — [NestJS · outbox/outbox-publisher.service.ts](../../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts)
 
 </details>
 
@@ -671,7 +671,7 @@ Có publisher confirm và không còn message trong queue. Kỹ sư trực kết
 
 **Ôn thêm** — [RabbitMQ confirms và acknowledgements](https://www.rabbitmq.com/docs/confirms), mandatory return và durable queue.
 
-**Đối chiếu** — [NestJS · outbox/outbox-publisher.service.ts](../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts) · [NestJS · consumers/base-consumer.ts](../../flash-sale/backend/src/modules/messaging/consumers/base-consumer.ts) · [Consumer của search](../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts)
+**Đối chiếu** — [NestJS · outbox/outbox-publisher.service.ts](../../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts) · [NestJS · consumers/base-consumer.ts](../../../flash-sale/backend/src/modules/messaging/consumers/base-consumer.ts) · [Consumer của search](../../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts)
 
 </details>
 
@@ -697,7 +697,7 @@ Lần đầu ES nhận ghi thành công, nhưng đường truyền đứt trư�
 
 **Ôn thêm** — Inbox pattern, at-least-once và [các tình huống giao lại message](https://www.rabbitmq.com/docs/reliability).
 
-**Đối chiếu** — [NestJS · consumers/base-consumer.ts](../../flash-sale/backend/src/modules/messaging/consumers/base-consumer.ts) · [NestJS · consumers/processed-event.service.ts](../../flash-sale/backend/src/modules/messaging/consumers/processed-event.service.ts)
+**Đối chiếu** — [NestJS · consumers/base-consumer.ts](../../../flash-sale/backend/src/modules/messaging/consumers/base-consumer.ts) · [NestJS · consumers/processed-event.service.ts](../../../flash-sale/backend/src/modules/messaging/consumers/processed-event.service.ts)
 
 </details>
 
@@ -723,7 +723,7 @@ Lô đầu đọc đi đọc lại một message JSON hỏng. Comment và lời 
 
 **Ôn thêm** — Retry budget, backoff, jitter, poison message và [phân biệt DLX với DLQ](https://www.rabbitmq.com/docs/dlx). Đối chiếu tham số thực của mã replay với phiên bản thư viện đang dùng.
 
-**Đối chiếu** — [NestJS · outbox/outbox-publisher.service.ts](../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts) · [NestJS · consumers/base-consumer.ts](../../flash-sale/backend/src/modules/messaging/consumers/base-consumer.ts) · [NestJS · consumers/search-sync.consumer.ts](../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts) · [Mã phát lại DLQ](../../flash-sale/backend/src/modules/search/services/search-dlq.service.ts)
+**Đối chiếu** — [NestJS · outbox/outbox-publisher.service.ts](../../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts) · [NestJS · consumers/base-consumer.ts](../../../flash-sale/backend/src/modules/messaging/consumers/base-consumer.ts) · [NestJS · consumers/search-sync.consumer.ts](../../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts) · [Mã phát lại DLQ](../../../flash-sale/backend/src/modules/search/services/search-dlq.service.ts)
 
 </details>
 
@@ -749,7 +749,7 @@ Worker A đọc bản cũ trước khi xóa nhưng gửi sang ES sau thao tác x
 
 **Ôn thêm** — Read model, quan hệ nhân quả và [near real-time search](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search).
 
-**Đối chiếu** — [NestJS · consumers/search-sync.consumer.ts](../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts) · [NestJS · services/search-sync.service.ts](../../flash-sale/backend/src/modules/search/services/search-sync.service.ts) · [Kiểm soát cập nhật đồng thời trong ES](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control)
+**Đối chiếu** — [NestJS · consumers/search-sync.consumer.ts](../../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts) · [NestJS · services/search-sync.service.ts](../../../flash-sale/backend/src/modules/search/services/search-sync.service.ts) · [Kiểm soát cập nhật đồng thời trong ES](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control)
 
 </details>
 
@@ -775,7 +775,7 @@ Redis hiện không âm. Số đơn thấp hơn hạn mức nhưng có đơn mua
 
 **Ôn thêm** — [Tính nguyên tử của Lua trong Redis](https://redis.io/docs/latest/develop/programmability/eval-intro/), rollback và ảnh hưởng của script chạy lâu.
 
-**Đối chiếu** — [NestJS · lua/flash_purchase.lua](../../flash-sale/backend/src/modules/flash-sale/lua/flash_purchase.lua) · [NestJS · lua/flash_purchase.spec.ts](../../flash-sale/backend/src/modules/flash-sale/lua/flash_purchase.spec.ts) · [Runbook tồn kho](../../flash-sale/docs/runbooks/flash-sale-oversell.md) · [Đối soát](../../flash-sale/backend/src/modules/flash-sale/workers/flash-sale-reconcile.service.ts)
+**Đối chiếu** — [NestJS · lua/flash_purchase.lua](../../../flash-sale/backend/src/modules/flash-sale/lua/flash_purchase.lua) · [NestJS · lua/flash_purchase.spec.ts](../../../flash-sale/backend/src/modules/flash-sale/lua/flash_purchase.spec.ts) · [Runbook tồn kho](../../../flash-sale/docs/runbooks/flash-sale-oversell.md) · [Đối soát](../../../flash-sale/backend/src/modules/flash-sale/workers/flash-sale-reconcile.service.ts)
 
 </details>
 
@@ -801,7 +801,7 @@ Lúc chuẩn bị bù thì đơn xuất hiện trên DB chính. Một sự kiệ
 
 **Ôn thêm** — Compensation, reconciliation, nguồn dữ liệu chuẩn và cách kiểm thử dừng tiến trình giữa hai lần ghi.
 
-**Đối chiếu** — [NestJS · lua/flash_compensate.lua](../../flash-sale/backend/src/modules/flash-sale/lua/flash_compensate.lua) · [NestJS · workers/flash-sale-reconcile.service.ts](../../flash-sale/backend/src/modules/flash-sale/workers/flash-sale-reconcile.service.ts) · [NestJS · saga/order-saga.orchestrator.ts](../../flash-sale/backend/src/modules/saga/order-saga.orchestrator.ts)
+**Đối chiếu** — [NestJS · lua/flash_compensate.lua](../../../flash-sale/backend/src/modules/flash-sale/lua/flash_compensate.lua) · [NestJS · workers/flash-sale-reconcile.service.ts](../../../flash-sale/backend/src/modules/flash-sale/workers/flash-sale-reconcile.service.ts) · [NestJS · saga/order-saga.orchestrator.ts](../../../flash-sale/backend/src/modules/saga/order-saga.orchestrator.ts)
 
 </details>
 
@@ -827,7 +827,7 @@ DB đã ghi version mới. Một subscriber mất kết nối lúc publish và s
 
 **Ôn thêm** — Cache nhiều tầng, [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) và kiểm thử khác kênh để loại trừ kết quả dương tính giả.
 
-**Đối chiếu** — [featureflag/invalidate.go](../internal/featureflag/invalidate.go) · [api/featureflag_xuyen_test.go](../cmd/api/featureflag_xuyen_test.go) · [docs/cutover-log.md](../docs/cutover-log.md) · [Luồng cập nhật](../internal/featureflag/service.go)
+**Đối chiếu** — [featureflag/invalidate.go](../../internal/featureflag/invalidate.go) · [api/featureflag_xuyen_test.go](../../cmd/api/featureflag_xuyen_test.go) · [docs/cutover-log.md](../cutover-log.md) · [Luồng cập nhật](../../internal/featureflag/service.go)
 
 </details>
 
@@ -859,7 +859,7 @@ Biểu đồ cho thấy thời gian chờ pool tăng, CPU DB gần trần. Readi
 
 **Ôn thêm** — Timeout budget, load shedding và phân biệt cache miss với lỗi Redis.
 
-**Đối chiếu** — [search/service.go](../internal/search/service.go) · [search/store_dynamic.go](../internal/search/store_dynamic.go) · [search/service_test.go](../internal/search/service_test.go) · [Readiness](../internal/health/checks.go) · [Lỗi lan truyền](https://sre.google/sre-book/addressing-cascading-failures/)
+**Đối chiếu** — [search/service.go](../../internal/search/service.go) · [search/store_dynamic.go](../../internal/search/store_dynamic.go) · [search/service_test.go](../../internal/search/service_test.go) · [Readiness](../../internal/health/checks.go) · [Lỗi lan truyền](https://sre.google/sre-book/addressing-cascading-failures/)
 
 </details>
 
@@ -885,7 +885,7 @@ Các lỗi tăng sau khi mobile phát hành phiên bản mới. Nhiều request 
 
 **Ôn thêm** — Rolling window, ngưỡng tối thiểu và kiểm thử bằng đồng hồ giả.
 
-**Đối chiếu** — [breaker/breaker.go](../internal/platform/breaker/breaker.go) · [breaker/opossum_test.go](../internal/platform/breaker/opossum_test.go) · [Giải mã cursor](../internal/search/cursor.go) · [Điều kiện fallback](../internal/search/service.go)
+**Đối chiếu** — [breaker/breaker.go](../../internal/platform/breaker/breaker.go) · [breaker/opossum_test.go](../../internal/platform/breaker/opossum_test.go) · [Giải mã cursor](../../internal/search/cursor.go) · [Điều kiện fallback](../../internal/search/service.go)
 
 </details>
 
@@ -911,7 +911,7 @@ Khóa sống 5 giây. Request không lấy được khóa chờ 3 lần, mỗi l
 
 **Ôn thêm** — Cache stampede, TTL jitter, singleflight và giới hạn của khóa có thời hạn.
 
-**Đối chiếu** — [search/cache.go](../internal/search/cache.go) · [search/cache_integration_test.go](../internal/search/cache_integration_test.go)
+**Đối chiếu** — [search/cache.go](../../internal/search/cache.go) · [search/cache_integration_test.go](../../internal/search/cache_integration_test.go)
 
 </details>
 
@@ -937,7 +937,7 @@ Báo cáo phải tái hiện được trong 90 ngày, trong khi người mua mu�
 
 **Ôn thêm** — [Phân trang bằng search_after và PIT](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results).
 
-**Đối chiếu** — [search/cursor.go](../internal/search/cursor.go) · [search/es_search.go](../internal/search/es_search.go) · [productview/store_dynamic.go](../internal/catalog/productview/store_dynamic.go)
+**Đối chiếu** — [search/cursor.go](../../internal/search/cursor.go) · [search/es_search.go](../../internal/search/es_search.go) · [productview/store_dynamic.go](../../internal/catalog/productview/store_dynamic.go)
 
 </details>
 
@@ -963,7 +963,7 @@ Bản ghi audit cho thấy sản phẩm được chuyển chủ giữa lúc ki�
 
 **Ôn thêm** — [OWASP Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html), BOLA và thứ tự middleware.
 
-**Đối chiếu** — [guard/guard.go](../internal/platform/guard/guard.go) · [rbac/chusohuu.go](../internal/iam/rbac/chusohuu.go) · [rbac/coquyen.go](../internal/iam/rbac/coquyen.go)
+**Đối chiếu** — [guard/guard.go](../../internal/platform/guard/guard.go) · [rbac/chusohuu.go](../../internal/iam/rbac/chusohuu.go) · [rbac/coquyen.go](../../internal/iam/rbac/coquyen.go)
 
 </details>
 
@@ -989,7 +989,7 @@ Một nguồn phát token cũ không có exp. Có nghi ngờ khóa ký của ch�
 
 **Ôn thêm** — [RFC 8725 về JWT](https://www.rfc-editor.org/rfc/rfc8725.html) và vòng đời khóa ký.
 
-**Đối chiếu** — [authn/jwt.go](../internal/platform/authn/jwt.go) · [authn/jwt_test.go](../internal/platform/authn/jwt_test.go)
+**Đối chiếu** — [authn/jwt.go](../../internal/platform/authn/jwt.go) · [authn/jwt_test.go](../../internal/platform/authn/jwt_test.go)
 
 </details>
 
@@ -1015,7 +1015,7 @@ Trong tuần tới, một nửa lượt refresh vẫn có thể vào NestJS cũ 
 
 **Ôn thêm** — Refresh token rotation, thu hồi theo phiên và [RFC 9700, mục 4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
-**Đối chiếu** — [auth/service.go](../internal/iam/auth/service.go) · [auth/dua_nb035_test.go](../internal/iam/auth/dua_nb035_test.go)
+**Đối chiếu** — [auth/service.go](../../internal/iam/auth/service.go) · [auth/dua_nb035_test.go](../../internal/iam/auth/dua_nb035_test.go)
 
 </details>
 
@@ -1041,7 +1041,7 @@ JWT hợp lệ. Trình duyệt gửi cookie phiên nhưng frontend không đọc
 
 **Ôn thêm** — [OWASP CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) và khác biệt giữa CSRF, CORS và XSS.
 
-**Đối chiếu** — [authn/csrf.go](../internal/platform/authn/csrf.go) · [api/csrf_router_test.go](../cmd/api/csrf_router_test.go)
+**Đối chiếu** — [authn/csrf.go](../../internal/platform/authn/csrf.go) · [api/csrf_router_test.go](../../cmd/api/csrf_router_test.go)
 
 </details>
 
@@ -1067,7 +1067,7 @@ Nhiều khách hàng hợp lệ dùng chung IP doanh nghiệp. Nếu giới hạ
 
 **Ôn thêm** — Burst, clock skew, trusted proxy và chọn khóa theo user hoặc IP.
 
-**Đối chiếu** — [ratelimit/ratelimit.go](../internal/platform/ratelimit/ratelimit.go) · [ratelimit/token_bucket.lua](../internal/platform/ratelimit/token_bucket.lua) · [proxy/proxy.go](../internal/proxy/proxy.go) · [mirror/mirror.go](../internal/platform/mirror/mirror.go) · [Cấu hình token bucket](../internal/platform/ratelimit/tokenbucket.go)
+**Đối chiếu** — [ratelimit/ratelimit.go](../../internal/platform/ratelimit/ratelimit.go) · [ratelimit/token_bucket.lua](../../internal/platform/ratelimit/token_bucket.lua) · [proxy/proxy.go](../../internal/proxy/proxy.go) · [mirror/mirror.go](../../internal/platform/mirror/mirror.go) · [Cấu hình token bucket](../../internal/platform/ratelimit/tokenbucket.go)
 
 </details>
 
@@ -1093,7 +1093,7 @@ Khách hàng yêu cầu mọi lần thay đổi quyền phải truy vết đư�
 
 **Ôn thêm** — [OWASP Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), retention và phân quyền truy cập audit.
 
-**Đối chiếu** — [audit/audit.go](../internal/platform/audit/audit.go) · [audit/mask.go](../internal/platform/audit/mask.go) · [auth/store.go](../internal/iam/auth/store.go)
+**Đối chiếu** — [audit/audit.go](../../internal/platform/audit/audit.go) · [audit/mask.go](../../internal/platform/audit/mask.go) · [auth/store.go](../../internal/iam/auth/store.go)
 
 </details>
 
@@ -1125,7 +1125,7 @@ Mỗi sự kiện dài 1.000 byte. Worker có thể dừng 5 phút. Khi phục h
 
 **Ôn thêm** — [gRPC flow control](https://grpc.io/docs/guides/flow-control/), hàng đợi có giới hạn, batch và chống reconnect đồng loạt.
 
-**Liên hệ dự án** — [proxy/proxy.go](../internal/proxy/proxy.go) · [NestJS · load-test/flash-sale.js](../../flash-sale/load-test/flash-sale.js)
+**Liên hệ dự án** — [proxy/proxy.go](../../internal/proxy/proxy.go) · [NestJS · load-test/flash-sale.js](../../../flash-sale/load-test/flash-sale.js)
 
 </details>
 
@@ -1151,7 +1151,7 @@ Server phải chuyển policy và nhận trạng thái từ Windows, Linux. Mộ
 
 **Ôn thêm** — [Bốn kiểu RPC](https://grpc.io/docs/what-is-grpc/core-concepts/), [deadline](https://grpc.io/docs/guides/deadlines/) và tương thích Protobuf.
 
-**Liên hệ dự án** — [NestJS · realtime/realtime-session.registry.ts](../../flash-sale/backend/src/core/realtime/realtime-session.registry.ts) · [idempotency/idempotency.go](../internal/platform/idempotency/idempotency.go)
+**Liên hệ dự án** — [NestJS · realtime/realtime-session.registry.ts](../../../flash-sale/backend/src/core/realtime/realtime-session.registry.ts) · [idempotency/idempotency.go](../../internal/platform/idempotency/idempotency.go)
 
 </details>
 
@@ -1177,7 +1177,7 @@ Hai kết nối mang cùng danh tính, một kết nối có thể là máy hợ
 
 **Ôn thêm** — [crypto/tls](https://pkg.go.dev/crypto/tls#Config), [xác thực gRPC](https://grpc.io/docs/guides/auth/), CA, SAN và thời hạn chứng thư.
 
-**Liên hệ dự án** — [NestJS · base/ingress.yaml](../../flash-sale/deploy/k8s/base/ingress.yaml) · [NestJS · realtime/realtime-session.registry.ts](../../flash-sale/backend/src/core/realtime/realtime-session.registry.ts)
+**Liên hệ dự án** — [NestJS · base/ingress.yaml](../../../flash-sale/deploy/k8s/base/ingress.yaml) · [NestJS · realtime/realtime-session.registry.ts](../../../flash-sale/backend/src/core/realtime/realtime-session.registry.ts)
 
 </details>
 
@@ -1203,7 +1203,7 @@ Một vùng hạ tầng mất hoàn toàn ngay sau ACK. Bản sao liên vùng ch
 
 **Ôn thêm** — Mốc xác nhận bền vững, replay, phân vùng dữ liệu, cách ly tenant và phục hồi từ bản sao lưu.
 
-**Liên hệ dự án** — [NestJS · consumers/processed-event.service.ts](../../flash-sale/backend/src/modules/messaging/consumers/processed-event.service.ts) · [NestJS · consumers/search-sync.consumer.ts](../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts) · [search/service.go](../internal/search/service.go)
+**Liên hệ dự án** — [NestJS · consumers/processed-event.service.ts](../../../flash-sale/backend/src/modules/messaging/consumers/processed-event.service.ts) · [NestJS · consumers/search-sync.consumer.ts](../../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts) · [search/service.go](../../internal/search/service.go)
 
 </details>
 
@@ -1229,7 +1229,7 @@ Bản cập nhật Linux đổi một trường từ số thành chuỗi. Hàng 
 
 **Ôn thêm** — [Query context và filter context](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query), aggregation và [kiểu text](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/text).
 
-**Liên hệ dự án** — [search/es_search.go](../internal/search/es_search.go) · [search/es_search_test.go](../internal/search/es_search_test.go) · [Dynamic mapping](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dynamic) · [Kiểm tra quyền](../internal/platform/guard/perm.go)
+**Liên hệ dự án** — [search/es_search.go](../../internal/search/es_search.go) · [search/es_search_test.go](../../internal/search/es_search_test.go) · [Dynamic mapping](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dynamic) · [Kiểm tra quyền](../../internal/platform/guard/perm.go)
 
 </details>
 
@@ -1255,7 +1255,7 @@ Nguồn IoC có uy tín nhưng nhiều máy chạy cùng phần mềm doanh nghi
 
 **Ôn thêm** — [RFC 9424 về IoC](https://www.rfc-editor.org/rfc/rfc9424.html), [Elasticsearch keyword](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword), false positive và event time.
 
-**Liên hệ dự án** — [search/es_search.go](../internal/search/es_search.go) · [audit/audit.go](../internal/platform/audit/audit.go)
+**Liên hệ dự án** — [search/es_search.go](../../internal/search/es_search.go) · [audit/audit.go](../../internal/platform/audit/audit.go)
 
 </details>
 
@@ -1281,7 +1281,7 @@ Hàng đợi chung giảm ngay khi tăng worker, nhưng thời gian chờ ghi ES
 
 **Ôn thêm** — Cách ly tenant, công bằng khi chia tài nguyên và cách đo độ trễ đầu cuối.
 
-**Liên hệ dự án** — [NestJS · consumers/processed-event.service.ts](../../flash-sale/backend/src/modules/messaging/consumers/processed-event.service.ts) · [NestJS · consumers/search-sync.consumer.ts](../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts) · [search/service.go](../internal/search/service.go) · [Quản lý tải trong gRPC](https://grpc.io/docs/guides/flow-control/)
+**Liên hệ dự án** — [NestJS · consumers/processed-event.service.ts](../../../flash-sale/backend/src/modules/messaging/consumers/processed-event.service.ts) · [NestJS · consumers/search-sync.consumer.ts](../../../flash-sale/backend/src/modules/search/consumers/search-sync.consumer.ts) · [search/service.go](../../internal/search/service.go) · [Quản lý tải trong gRPC](https://grpc.io/docs/guides/flow-control/)
 
 </details>
 
@@ -1307,7 +1307,7 @@ Có bản sao lưu và WAL nhưng chưa đo thời gian khôi phục. Một số
 
 **Ôn thêm** — RPO, RTO, phục hồi có chọn lọc và diễn tập khôi phục.
 
-**Liên hệ dự án** — [sqlc.yaml](../sqlc.yaml) · [catalog/review.sql](../db/query/catalog/review.sql) · [productview/store_dynamic.go](../internal/catalog/productview/store_dynamic.go) · [workflows/ci.yml](../.github/workflows/ci.yml) · [Phục hồi theo thời điểm](https://www.postgresql.org/docs/16/continuous-archiving.html) · [Outbox publisher](../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts)
+**Liên hệ dự án** — [sqlc.yaml](../../sqlc.yaml) · [catalog/review.sql](../../db/query/catalog/review.sql) · [productview/store_dynamic.go](../../internal/catalog/productview/store_dynamic.go) · [workflows/ci.yml](../../.github/workflows/ci.yml) · [Phục hồi theo thời điểm](https://www.postgresql.org/docs/16/continuous-archiving.html) · [Outbox publisher](../../../flash-sale/backend/src/modules/outbox/outbox-publisher.service.ts)
 
 </details>
 
@@ -1333,7 +1333,7 @@ Bản cũ có lỗi bảo mật quan trọng. Một số máy đã nâng định
 
 **Ôn thêm** — [The Update Framework](https://theupdateframework.github.io/specification/latest/), chống phát lại metadata cũ, canary rollout và phục hồi sau lỗi cài đặt.
 
-**Liên hệ dự án** — [featureflag/evaluator.go](../internal/featureflag/evaluator.go) · [storage/storage.go](../internal/platform/storage/storage.go) · [docs/runbook-cat-3c-3g.md](../docs/runbook-cat-3c-3g.md)
+**Liên hệ dự án** — [featureflag/evaluator.go](../../internal/featureflag/evaluator.go) · [storage/storage.go](../../internal/platform/storage/storage.go) · [docs/runbook-cat-3c-3g.md](../runbook-cat-3c-3g.md)
 
 </details>
 
@@ -1359,6 +1359,6 @@ Khách hàng nói demo có thể dùng dữ liệu giả nhưng bắt buộc ch�
 
 **Ôn thêm** — Phạm vi tối thiểu, tiêu chí nghiệm thu và rủi ro còn lại sau demo.
 
-**Liên hệ dự án** — [routes.yaml](../routes.yaml) · [docs/runbook-cat-3c-3g.md](../docs/runbook-cat-3c-3g.md) · [NestJS · workers/flash-sale.processor.ts](../../flash-sale/backend/src/modules/flash-sale/workers/flash-sale.processor.ts) · [Ghi outbox](../internal/platform/outbox/outbox.go) · [Kiểm tra quyền](../internal/platform/guard/perm.go)
+**Liên hệ dự án** — [routes.yaml](../../routes.yaml) · [docs/runbook-cat-3c-3g.md](../runbook-cat-3c-3g.md) · [NestJS · workers/flash-sale.processor.ts](../../../flash-sale/backend/src/modules/flash-sale/workers/flash-sale.processor.ts) · [Ghi outbox](../../internal/platform/outbox/outbox.go) · [Kiểm tra quyền](../../internal/platform/guard/perm.go)
 
 </details>

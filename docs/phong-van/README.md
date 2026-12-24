@@ -16,7 +16,7 @@ Làm theo thứ tự này, đừng nhảy thẳng vào câu hỏi:
 1. **Đọc đối chiếu trước**: [01-doi-chieu-jd.md](01-doi-chieu-jd.md). Biết mình đứng ở đâu so với từng dòng JD, thuộc phần "Điểm mạnh nên chủ động kể" và "Điểm yếu nên tự nhận trước".
 2. **Học kiến thức theo thứ tự** 02 → 08. Thứ tự có chủ đích: Go và so sánh với Node/PHP trước (vì đó là nền để hiểu concurrency), rồi concurrency + mạng + TLS, rồi PostgreSQL, MQ + search, API + auth, cuối cùng vận hành. Mỗi file có "Câu hỏi nhanh tự kiểm" cuối mục; làm hết trước khi sang file sau.
 3. **Luyện câu hỏi Junior → Middle → Senior** (10 → 11 → 12). Đọc câu hỏi, che phần trả lời, tự nói thành tiếng 1–2 phút, rồi mới so với "Ý chính cần nói" và "Trả lời mẫu". Sau đó đọc phần "Hỏi sâu" và trả lời tiếp như đang bị hỏi thật.
-4. **Luyện tình huống** ở file cũ [../50-cau-phong-van-backend-vsec.md](../50-cau-phong-van-backend-vsec.md): 50 tình huống dạng scenario, nặng Middle–Senior. File này được giữ nguyên và bổ sung cho bộ mới: bộ mới dạy kiến thức và câu hỏi theo cấp độ, file cũ luyện ra quyết định trong tình huống cụ thể. Chỉ nên làm sau khi đã nắm kiến thức.
+4. **Luyện tình huống** ở file cũ [../50-cau-phong-van-backend-vsec.md](50-cau-phong-van-backend-vsec.md): 50 tình huống dạng scenario, nặng Middle–Senior. File này được giữ nguyên và bổ sung cho bộ mới: bộ mới dạy kiến thức và câu hỏi theo cấp độ, file cũ luyện ra quyết định trong tình huống cụ thể. Chỉ nên làm sau khi đã nắm kiến thức.
 5. **Câu hỏi dự án và hành vi**: [13-cau-hoi-du-an-va-hanh-vi.md](13-cau-hoi-du-an-va-hanh-vi.md). Luyện kể dự án trong 2 phút, 5 phút, và trả lời câu hỏi STAR. Chuẩn bị sẵn câu hỏi ngược lại cho nhà tuyển dụng.
 
 ## Danh sách file
@@ -36,7 +36,7 @@ Làm theo thứ tự này, đừng nhảy thẳng vào câu hỏi:
 | [11-cau-hoi-middle.md](11-cau-hoi-middle.md) | Câu hỏi mức Middle (mã M-xx) | 50 |
 | [12-cau-hoi-senior.md](12-cau-hoi-senior.md) | Câu hỏi mức Senior (mã S-xx), thường có 3 lượt hỏi sâu | 42 |
 | [13-cau-hoi-du-an-va-hanh-vi.md](13-cau-hoi-du-an-va-hanh-vi.md) | Câu hỏi về dự án (D-xx) và câu hỏi hành vi (H-xx), câu hỏi ngược cho nhà tuyển dụng | 22 D + 12 H |
-| [../50-cau-phong-van-backend-vsec.md](../50-cau-phong-van-backend-vsec.md) | File cũ: 50 tình huống Middle–Senior dạng scenario | 50 |
+| [../50-cau-phong-van-backend-vsec.md](50-cau-phong-van-backend-vsec.md) | File cũ: 50 tình huống Middle–Senior dạng scenario | 50 |
 
 Định dạng mỗi câu hỏi trong file 10–13: "Ý chính cần nói" → "Trả lời mẫu" (ngôi "em") → "Hỏi sâu 1, 2, (3)" kèm trả lời → "Bẫy" → "Ôn thêm".
 
@@ -85,4 +85,4 @@ Ba lỗi trừ điểm nặng nhất khi bị hỏi sâu:
 - Phiên bản tính tới **19/12/2026**: Go mới nhất 1.27.x (repo khai `go 1.25.0`); Node 26 LTS; PHP 8.6; PostgreSQL 19 (CI dự án chạy PostgreSQL 16.15); RabbitMQ 4.x; Kafka 4.x; Elasticsearch 9.x; OpenSearch 3.x; OWASP Top 10:2025. Dữ kiện phụ thuộc phiên bản đều ghi phiên bản; khi đi phỏng vấn nên kiểm lại nếu thời điểm đã cách xa ngày trên.
 - Dữ kiện về dự án lấy từ repo flash-sale-golang (nhánh `master`, commit `2d49c5d`). Repo NestJS gốc không được mở trực tiếp khi soạn bộ này; dữ kiện về Nest lấy từ spec và tài liệu trong repo Go.
 - Tiến độ dự án tại thời điểm soạn: 80/142 route có code Go, 26 route đang chạy mode `go` trên dev; SP4, SP5, SP6 chưa làm; chưa deploy production (spec ràng buộc R4), traffic dùng để kiểm chứng là traffic tự sinh.
-- File cũ [../50-cau-phong-van-backend-vsec.md](../50-cau-phong-van-backend-vsec.md) được giữ nguyên, không sửa. Một số con số trong file đó có thể là con số tại thời điểm soạn file đó; khi lệch với bộ mới, tin con số trong bộ mới (đã kiểm lại trên repo ngày 19/12/2026).
+- File cũ [../50-cau-phong-van-backend-vsec.md](50-cau-phong-van-backend-vsec.md) được giữ nguyên, không sửa. Một số con số trong file đó có thể là con số tại thời điểm soạn file đó; khi lệch với bộ mới, tin con số trong bộ mới (đã kiểm lại trên repo ngày 19/12/2026).

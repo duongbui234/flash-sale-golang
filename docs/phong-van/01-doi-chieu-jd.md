@@ -377,5 +377,5 @@ Tự nói trước khi bị hỏi thì người phỏng vấn đánh giá là bi
 | REST, gRPC | [07-api-auth-owasp.md](07-api-auth-owasp.md) | [10](10-cau-hoi-junior.md), [11](11-cau-hoi-middle.md); D-04, D-05 |
 | AuthN, AuthZ, OWASP | [07-api-auth-owasp.md](07-api-auth-owasp.md) | [11](11-cau-hoi-middle.md), [12](12-cau-hoi-senior.md); D-13 |
 | Linux, Docker, Git, quy trình | [08-linux-docker-git.md](08-linux-docker-git.md) | [10](10-cau-hoi-junior.md), [11](11-cau-hoi-middle.md); D-15, D-16, D-17 |
-| Nhiệm vụ EDR (agent, pipeline, detection, hunting) | [04](04-concurrency-network-tls.md), [06](06-mq-search.md) | [12-cau-hoi-senior.md](12-cau-hoi-senior.md); D-21; tình huống ở [../50-cau-phong-van-backend-vsec.md](../50-cau-phong-van-backend-vsec.md) |
+| Nhiệm vụ EDR (agent, pipeline, detection, hunting) | [04](04-concurrency-network-tls.md), [06](06-mq-search.md) | [12-cau-hoi-senior.md](12-cau-hoi-senior.md); D-21; tình huống ở [../50-cau-phong-van-backend-vsec.md](50-cau-phong-van-backend-vsec.md) |
 | Hành vi, động lực, câu hỏi ngược | | H-01 đến H-12 trong [13](13-cau-hoi-du-an-va-hanh-vi.md) |
