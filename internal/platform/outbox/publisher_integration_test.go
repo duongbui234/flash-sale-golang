@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -110,16 +111,24 @@ func logIm() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 
 // noiGhi là NoiPhat giả: ghi mọi TinNhan; loi khác nil ⇒ trả lỗi đó (sau khi
 // ghi); matKetNoi ⇒ Connected false; treo ⇒ Publish chặn tới khi nha đóng,
-// bỏ qua ctx (như lệnh ghi socket khi broker chặn connection).
+// bỏ qua ctx (như lệnh ghi socket khi broker chặn connection). biChan là cờ
+// BiChan (connection.blocked); moiLuot (nếu có) được gọi với số thứ tự lượt
+// Publish (từ 1) TRƯỚC khi ghi: trả lỗi khác nil ⇒ lượt đó trả lỗi ấy và
+// không ghi tin.
 type noiGhi struct {
 	mu        sync.Mutex
 	ghi       []mq.TinNhan
 	loi       error
 	matKetNoi bool
 	treo      chan struct{}
+	biChan    atomic.Bool
+	moiLuot   func(n int) error
+	soLuot    int
 }
 
 func (n *noiGhi) Connected() bool { return !n.matKetNoi }
+
+func (n *noiGhi) BiChan() bool { return n.biChan.Load() }
 
 func (n *noiGhi) Publish(_ context.Context, m mq.TinNhan) error {
 	if n.treo != nil {
@@ -127,6 +136,12 @@ func (n *noiGhi) Publish(_ context.Context, m mq.TinNhan) error {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.soLuot++
+	if n.moiLuot != nil {
+		if err := n.moiLuot(n.soLuot); err != nil {
+			return err
+		}
+	}
 	n.ghi = append(n.ghi, m)
 	return n.loi
 }
@@ -135,6 +150,12 @@ func (n *noiGhi) lay() []mq.TinNhan {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return append([]mq.TinNhan(nil), n.ghi...)
+}
+
+func (n *noiGhi) luot() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.soLuot
 }
 
 func moiPublisher(pool *pgxpool.Pool, n NoiPhat) *Publisher {
@@ -294,37 +315,266 @@ func TestMotNhip_NoiPhatTreo_HetGioBreaker(t *testing.T) {
 	}
 }
 
-// ID-042: broker chặn connection ⇒ mq.Publisher trả mq.ErrBiChan ngay. Mỗi
-// event một lượt (không thử lại), là một failure của breaker; lỗi dồn nhanh
-// nên breaker chạm volume 10 và mở ngay trong nhịp: event thứ 11, 12 nhận
-// ErrOpen, không gọi Publish. Mọi event về nhánh retry như Nest.
-func TestMotNhip_BrokerChan_MotLuotMoiEvent_BreakerMo(t *testing.T) {
+// goiBreaker đọc cb_calls_total{name="rabbitmq-publish"} theo outcome từ reg.
+func goiBreaker(t *testing.T, reg *prometheus.Registry) map[string]float64 {
+	t.Helper()
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kq := map[string]float64{}
+	for _, mf := range mfs {
+		if mf.GetName() != "cb_calls_total" {
+			continue
+		}
+		for _, m := range mf.GetMetric() {
+			var ten, kc string
+			for _, l := range m.GetLabel() {
+				switch l.GetName() {
+				case "name":
+					ten = l.GetValue()
+				case "outcome":
+					kc = l.GetValue()
+				}
+			}
+			if ten == "rabbitmq-publish" {
+				kq[kc] += m.GetCounter().GetValue()
+			}
+		}
+	}
+	return kq
+}
+
+// logDem là slog.Handler đếm bản ghi theo (level, message).
+type logDem struct {
+	mu  sync.Mutex
+	dem map[string]int
+}
+
+func (l *logDem) Enabled(context.Context, slog.Level) bool { return true }
+func (l *logDem) Handle(_ context.Context, r slog.Record) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.dem == nil {
+		l.dem = map[string]int{}
+	}
+	l.dem[r.Level.String()+" "+r.Message]++
+	return nil
+}
+func (l *logDem) WithAttrs([]slog.Attr) slog.Handler { return l }
+func (l *logDem) WithGroup(string) slog.Handler      { return l }
+
+func (l *logDem) so(level slog.Level, tienTo string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for k, v := range l.dem {
+		if strings.HasPrefix(k, level.String()+" "+tienTo) {
+			n += v
+		}
+	}
+	return n
+}
+
+// publisherDo: publisher có breaker gắn metric trên registry riêng và log đếm.
+func publisherDo(pool *pgxpool.Pool, n NoiPhat) (*Publisher, *prometheus.Registry, *logDem) {
+	reg := prometheus.NewRegistry()
+	ld := &logDem{}
+	lg := slog.New(ld)
+	return NewPublisher(pool, n, breaker.New(CauHinhBreaker(0, 0), lg, breaker.DangKyMetric(reg)), lg), reg, ld
+}
+
+// dongNguyen: dòng chưa bị nhịp nào chạm (PENDING, retry 0, không hẹn lại,
+// không last_error, chưa publish).
+func kiemNguyen(t *testing.T, pool *pgxpool.Pool, ids ...int64) {
+	t.Helper()
+	for _, id := range ids {
+		if d := docDong(t, pool, id); d.status != "PENDING" || d.retry != 0 || d.coNextRetry || d.lastError != "" || d.coPublished {
+			t.Errorf("dòng %d = %+v, muốn nguyên (PENDING, retry 0, không next_retry_at)", id, d)
+		}
+	}
+}
+
+// ID-042 (user chọn "Bỏ qua nhịp"): broker chặn connection ⇒ nhịp không làm
+// gì: không mở tx, không chọn/khoá event, không gọi Publish, không chạm
+// breaker; event ở nguyên PENDING retry 0. Log warn MỘT lần cho cả đợt bị
+// chặn, info một lần khi chạy lại; bỏ chặn ⇒ nhịp kế publish hết.
+func TestMotNhip_BrokerChan_BoQuaNhip(t *testing.T) {
 	pool := poolTrang(t)
 	for id := int64(1); id <= 12; id++ {
 		themSuKien(t, pool, id, "Order", `{}`)
 	}
-	n := &noiGhi{loi: fmt.Errorf("mq: publish orders.events/thu.su-kien: %w (low on memory)", mq.ErrBiChan)}
-	br := breaker.New(CauHinhBreaker(0, 0), logIm(), nil)
-	p := NewPublisher(pool, n, br, logIm())
+	n := &noiGhi{}
+	n.biChan.Store(true)
+	moiCau := &demCau{tienTo: ""}
+	p, reg, ld := publisherDo(poolTheoDoi(t, pool, tracerGop{moiCau}), n)
 
-	batDau := time.Now()
+	for i := 0; i < 3; i++ {
+		batDau := time.Now()
+		daPhat, thatBai, err := p.MotNhip(context.Background())
+		if troi := time.Since(batDau); troi > 100*time.Millisecond {
+			t.Errorf("nhịp bị chặn %d mất %v, muốn trả ngay", i, troi)
+		}
+		if err != nil || daPhat != 0 || thatBai != 0 {
+			t.Fatalf("nhịp bị chặn %d: MotNhip = (%d, %d, %v), muốn (0, 0, nil)", i, daPhat, thatBai, err)
+		}
+	}
+	if c := moiCau.n.Load(); c != 0 {
+		t.Errorf("nhịp bị chặn chạy %d câu SQL, muốn 0 (không mở tx, không chọn event)", c)
+	}
+	if l := n.luot(); l != 0 {
+		t.Errorf("Publish được gọi %d lần khi bị chặn, muốn 0", l)
+	}
+	if g := goiBreaker(t, reg); len(g) != 0 {
+		t.Errorf("breaker nhận lời gọi khi bị chặn: %v, muốn không có", g)
+	}
+	kiemNguyen(t, pool, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+	if w := ld.so(slog.LevelWarn, "Outbox publish paused"); w != 1 {
+		t.Errorf("log warn tạm dừng %d lần sau 3 nhịp bị chặn, muốn 1 (một lần mỗi đợt)", w)
+	}
+	if i := ld.so(slog.LevelInfo, "Outbox publish resumed"); i != 0 {
+		t.Errorf("log info chạy lại %d lần khi còn bị chặn, muốn 0", i)
+	}
+
+	n.biChan.Store(false)
 	daPhat, thatBai, err := p.MotNhip(context.Background())
-	if troi := time.Since(batDau); troi > time.Second {
-		t.Errorf("nhịp bị chặn mất %v, muốn trả ngay (không chờ breaker timeout)", troi)
+	if err != nil || daPhat != 12 || thatBai != 0 {
+		t.Fatalf("nhịp sau bỏ chặn: MotNhip = (%d, %d, %v), muốn (12, 0, nil)", daPhat, thatBai, err)
 	}
-	if err != nil || daPhat != 0 || thatBai != 12 {
-		t.Fatalf("MotNhip = (%d, %d, %v), muốn (0, 12, nil)", daPhat, thatBai, err)
+	if i := ld.so(slog.LevelInfo, "Outbox publish resumed"); i != 1 {
+		t.Errorf("log info chạy lại %d lần, muốn 1", i)
 	}
-	if got := len(n.lay()); got != 10 {
-		t.Errorf("Publish được gọi %d lần, muốn 10 (một lượt mỗi event, breaker mở sau failure thứ 10)", got)
+	if _, _, err := p.MotNhip(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if err := br.Do(context.Background(), func(context.Context) error { return nil }); !errors.Is(err, breaker.ErrOpen) {
-		t.Errorf("breaker sau nhịp: Do = %v, muốn ErrOpen (đã mở)", err)
+	if i := ld.so(slog.LevelInfo, "Outbox publish resumed"); i != 1 {
+		t.Errorf("log info chạy lại %d lần sau hai nhịp thông, muốn 1", i)
+	}
+	if g := goiBreaker(t, reg); g["success"] != 12 || len(g) != 1 {
+		t.Errorf("breaker = %v, muốn đúng 12 success", g)
 	}
 	for id := int64(1); id <= 12; id++ {
-		if d := docDong(t, pool, id); d.status != "PENDING" || d.retry != 1 || d.lastError != "AMQP publish returned false" {
-			t.Errorf("dòng %d = %+v, muốn PENDING retry 1", id, d)
+		if d := docDong(t, pool, id); d.status != "PUBLISHED" || d.retry != 0 {
+			t.Errorf("dòng %d = %+v, muốn PUBLISHED retry 0", id, d)
 		}
+	}
+}
+
+// Mất kết nối thắng cờ chặn cũ: mq.Conn giữ BiChan của connection đã đứt tới
+// khi nối lại, nhưng mất kết nối đi nhánh của Nest (retry_count + 1), không
+// bỏ qua nhịp.
+func TestMotNhip_MatKetNoiKhiConCoChan_DiNhanhRetry(t *testing.T) {
+	pool := poolTrang(t)
+	themSuKien(t, pool, 1, "Order", `{}`)
+	n := &noiGhi{matKetNoi: true}
+	n.biChan.Store(true)
+	daPhat, thatBai, err := moiPublisher(pool, n).MotNhip(context.Background())
+	if err != nil || daPhat != 0 || thatBai != 1 || n.luot() != 0 {
+		t.Fatalf("MotNhip = (%d, %d, %v), %d lượt; muốn (0, 1, nil), 0", daPhat, thatBai, err, n.luot())
+	}
+	if d := docDong(t, pool, 1); d.status != "PENDING" || d.retry != 1 {
+		t.Errorf("dòng 1 = %+v, muốn PENDING retry 1", d)
+	}
+}
+
+// Bị chặn giữa lô: event đã được broker confirm vẫn PUBLISHED, event hỏng vì
+// lý do khác trước đó vẫn đi nhánh retry; từ event gặp chặn trở đi, lô dừng
+// và các dòng đó ở nguyên (không retry_count + 1). Nhịp sau khi bỏ chặn
+// publish phần còn lại.
+//
+//   - truoc-luot: cờ BiChan bật giữa hai event (đã thấy connection.blocked) ⇒
+//     event kế không vào breaker, breaker không có failure nào.
+//   - dang-gui: lượt đang chờ confirm thì bị chặn (mq.Publisher trả
+//     mq.ErrBiChan) ⇒ lượt đó đã ở trong breaker nên là MỘT failure (như Nest:
+//     lượt bị chặn của Nest hết giờ ở breaker), không thử lại; event đó ở
+//     nguyên PENDING retry 0.
+func TestMotNhip_ChanGiuaLo_DungLo(t *testing.T) {
+	loiChan := fmt.Errorf("mq: publish orders.events/thu.su-kien: %w: low on memory", mq.ErrBiChan)
+	for _, ca := range []struct {
+		ten      string
+		moiLuot  func(n *noiGhi) func(int) error
+		soLuot   int
+		muonBrkr map[string]float64
+	}{
+		{"truoc-luot", func(n *noiGhi) func(int) error {
+			return func(l int) error {
+				switch l {
+				case 2:
+					return errors.New("message nacked")
+				case 3:
+					n.biChan.Store(true) // tin 3 được confirm, rồi connection.blocked tới
+				}
+				return nil
+			}
+		}, 3, map[string]float64{"success": 2, "fail": 1}},
+		{"dang-gui", func(n *noiGhi) func(int) error {
+			return func(l int) error {
+				switch l {
+				case 2:
+					return errors.New("message nacked")
+				case 4:
+					n.biChan.Store(true)
+					return loiChan
+				}
+				return nil
+			}
+		}, 4, map[string]float64{"success": 2, "fail": 2}},
+	} {
+		t.Run(ca.ten, func(t *testing.T) {
+			pool := poolTrang(t)
+			for id := int64(1); id <= 7; id++ {
+				themSuKien(t, pool, id, "Order", `{}`)
+			}
+			n := &noiGhi{}
+			n.moiLuot = ca.moiLuot(n)
+			p, reg, ld := publisherDo(pool, n)
+
+			daPhat, thatBai, err := p.MotNhip(context.Background())
+			if err != nil || daPhat != 2 || thatBai != 1 {
+				t.Fatalf("MotNhip = (%d, %d, %v), muốn (2, 1, nil)", daPhat, thatBai, err)
+			}
+			if l := n.luot(); l != ca.soLuot {
+				t.Errorf("Publish được gọi %d lần, muốn %d", l, ca.soLuot)
+			}
+			if g := goiBreaker(t, reg); fmt.Sprint(g) != fmt.Sprint(ca.muonBrkr) {
+				t.Errorf("breaker = %v, muốn %v", g, ca.muonBrkr)
+			}
+			for _, id := range []int64{1, 3} {
+				if d := docDong(t, pool, id); d.status != "PUBLISHED" {
+					t.Errorf("dòng %d = %+v, muốn PUBLISHED (broker đã confirm trước khi bị chặn)", id, d)
+				}
+			}
+			if d := docDong(t, pool, 2); d.status != "PENDING" || d.retry != 1 || d.lastError != "AMQP publish returned false" {
+				t.Errorf("dòng 2 (nack trước khi bị chặn) = %+v, muốn PENDING retry 1", d)
+			}
+			kiemNguyen(t, pool, 4, 5, 6, 7)
+			if w := ld.so(slog.LevelWarn, "Outbox publish paused"); w != 1 {
+				t.Errorf("log warn tạm dừng %d lần, muốn 1", w)
+			}
+
+			// Còn bị chặn: nhịp kế bỏ qua, không log lại.
+			if _, _, err := p.MotNhip(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			kiemNguyen(t, pool, 4, 5, 6, 7)
+			if w := ld.so(slog.LevelWarn, "Outbox publish paused"); w != 1 {
+				t.Errorf("log warn tạm dừng %d lần sau nhịp bị chặn kế, muốn 1", w)
+			}
+
+			n.biChan.Store(false)
+			n.mu.Lock()
+			n.moiLuot = nil
+			n.mu.Unlock()
+			daPhat, _, err = p.MotNhip(context.Background())
+			if err != nil || daPhat != 4 {
+				t.Fatalf("nhịp sau bỏ chặn: daPhat=%d err=%v, muốn 4 (dòng 4..7; dòng 2 chờ next_retry_at)", daPhat, err)
+			}
+			for id := int64(4); id <= 7; id++ {
+				if d := docDong(t, pool, id); d.status != "PUBLISHED" || d.retry != 0 {
+					t.Errorf("dòng %d = %+v, muốn PUBLISHED retry 0", id, d)
+				}
+			}
+		})
 	}
 }
 

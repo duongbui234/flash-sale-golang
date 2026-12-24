@@ -58,6 +58,10 @@ func (c *Conn) NewPublisher() *Publisher {
 // amqp.connected trước khi gọi breaker (outbox-publisher.service.ts:203-211).
 func (p *Publisher) Connected() bool { return p.conn.Connected() }
 
+// BiChan là Conn.BiChan của connection chung: broker đang chặn
+// (connection.blocked). Outbox publisher đọc nó để bỏ qua nhịp (ID-042).
+func (p *Publisher) BiChan() bool { return p.conn.BiChan() }
+
 // ketQuaPhat là kết quả lượt gửi chạy trên goroutine riêng: ch là channel
 // còn dùng được (nil ⇒ đã bỏ và đóng).
 type ketQuaPhat struct {

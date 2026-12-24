@@ -375,8 +375,14 @@ func TestPublish_BiChan_TraLoiNgay(t *testing.T) {
 	k := &kenhGia{}
 	p, conn, m := publisherConnGia(t, func() (kenhPhat, error) { lanMo.Add(1); return k, nil })
 
+	if p.BiChan() {
+		t.Fatal("Publisher.BiChan true trước connection.blocked")
+	}
 	conn.simulateBlocked(true, "low on memory")
 	choDieuKien(t, "BiChan", m.BiChan)
+	if !p.BiChan() {
+		t.Fatal("Publisher.BiChan false khi Conn bị chặn (outbox publisher đọc cờ này để bỏ qua nhịp)")
+	}
 
 	g0 := runtime.NumGoroutine()
 	batDau := time.Now()
@@ -401,6 +407,9 @@ func TestPublish_BiChan_TraLoiNgay(t *testing.T) {
 
 	conn.simulateBlocked(false, "")
 	choDieuKien(t, "bỏ chặn", func() bool { return !m.BiChan() })
+	if p.BiChan() {
+		t.Fatal("Publisher.BiChan true sau connection.unblocked")
+	}
 	if err := p.Publish(context.Background(), TinNhan{}); err != nil {
 		t.Fatalf("publish sau khi bỏ chặn: %v", err)
 	}

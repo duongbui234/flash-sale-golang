@@ -134,6 +134,10 @@ func (a *GhiAMQP) Connected() bool {
 	return !a.matKetNoi
 }
 
+// BiChan: replay không có connection.blocked (golden Nest không có trạng
+// thái này), nên luôn false.
+func (a *GhiAMQP) BiChan() bool { return false }
+
 // Publish ghi thuộc tính mà mq.Publisher thật gửi cho m (mq.ThuocTinh), bỏ
 // Timestamp và header trace.
 func (a *GhiAMQP) Publish(_ context.Context, m mq.TinNhan) error {

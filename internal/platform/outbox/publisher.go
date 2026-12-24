@@ -17,6 +17,15 @@ package outbox
 //     next_retry_at = NOW() + retry_count² giây, last_error nguyên chuỗi Nest.
 //     Commit.
 //
+// Broker chặn connection (connection.blocked: memory/disk alarm; ID-042,
+// user chọn "Bỏ qua nhịp"): nhịp không làm gì — không mở tx, không chọn hay
+// khoá event, không publish, không chạm breaker; event ở nguyên PENDING, không
+// tăng retry_count, và tự đi tiếp khi broker bỏ chặn. Bị chặn GIỮA lô: lô dừng
+// ở event gặp chặn; event đã confirm vẫn PUBLISHED, event hỏng vì lý do khác
+// trước đó vẫn đi nhánh retry, còn event gặp chặn và mọi event sau nó ở
+// nguyên (xem MotNhip). Nest không có nhánh này (lượt bị chặn hết giờ 2 s ở
+// breaker rồi đi nhánh retry, hay tx 30 s rollback cả lô).
+//
 // Cửa sổ phát lại (ghi đúng, không phải "không phát trùng"): tiến trình chết
 // sau khi publish và trước COMMIT ⇒ mọi UPDATE của lô rollback và CẢ LÔ (tối
 // đa 100 event) được phát lại ở nhịp sau, kể cả event đã tới broker. Giữ
@@ -41,6 +50,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -63,10 +73,12 @@ const TenPublisher = "outbox-publisher"
 
 // NoiPhat là đích publish: *mq.Publisher (production) hay bộ ghi của replay.
 // Connected được kiểm trước mỗi event, như Nest kiểm amqp.connected trước
-// khi vào breaker.
+// khi vào breaker. BiChan là connection.blocked của broker (mq.Conn.BiChan;
+// replay luôn false): đầu nhịp và trước mỗi event (ID-042, bỏ qua nhịp).
 type NoiPhat interface {
 	Publish(ctx context.Context, m mq.TinNhan) error
 	Connected() bool
+	BiChan() bool
 }
 
 // Tuỳ chọn retry của publishOne (service.ts:244). last_error 'AMQP publish
@@ -122,7 +134,19 @@ type Publisher struct {
 	// full jitter. Test thay.
 	ngu       func(ctx context.Context, d time.Duration) error
 	ngauNhien func() float64
+	// dangChan: đang trong một đợt broker chặn connection — log warn một lần
+	// khi vào đợt, info một lần khi ra (không log mỗi giây).
+	dangChan atomic.Bool
 }
+
+// ketQuaPhat là kết cục publish một event trong lô.
+type ketQuaPhat uint8
+
+const (
+	daGui     ketQuaPhat = iota // broker confirm ⇒ PUBLISHED
+	hong                        // nhánh retry/FAILED như Nest
+	gapBiChan                   // broker chặn connection ⇒ dừng lô, event ở nguyên
+)
 
 // NewPublisher dựng publisher trên pool, đích p và breaker br (dựng bằng
 // CauHinhBreaker). log nil ⇒ slog.Default().
@@ -146,7 +170,15 @@ func (p *Publisher) Job() cron.Job {
 
 // MotNhip chạy một nhịp: số event đã publish, số event thất bại (về nhánh
 // retry/FAILED), và lỗi khi tx hỏng (cả lô rollback, không UPDATE nào giữ).
+//
+// Broker đang chặn connection ⇒ trả (0, 0, nil) ngay, không câu SQL nào (bỏ
+// qua nhịp, ID-042).
 func (p *Publisher) MotNhip(ctx context.Context) (daPhat, thatBai int, err error) {
+	if p.biChan() {
+		p.vaoChan(ctx)
+		return 0, 0, nil
+	}
+	p.raChan(ctx)
 	batDau := clock.NowMono()
 	tx, err := pg.BatDauTxHan(ctx, p.pool, p.han, p.log)
 	if err != nil {
@@ -160,17 +192,25 @@ func (p *Publisher) MotNhip(ctx context.Context) (daPhat, thatBai int, err error
 			return err
 		}
 		var ok []int64
-		var hong []platformdb.ChonSuKienChoRow
+		var loi []platformdb.ChonSuKienChoRow
+	lo:
 		for _, e := range ds {
 			// tx quá hạn 30 s: Nest dừng ở câu UPDATE kế (P2028) và rollback,
 			// không publish thêm.
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if p.phatMot(ctx, e) {
+			switch p.phatMot(ctx, e) {
+			case daGui:
 				ok = append(ok, e.ID)
-			} else {
-				hong = append(hong, e)
+			case hong:
+				loi = append(loi, e)
+			case gapBiChan:
+				// Broker chặn giữa lô: dừng, e và mọi event sau nó không
+				// UPDATE (vẫn PENDING, retry_count giữ nguyên; COMMIT nhả khoá
+				// dòng). Kết quả của các event trước e vẫn ghi như thường.
+				p.vaoChan(ctx)
+				break lo
 			}
 		}
 		if len(ok) > 0 {
@@ -178,7 +218,7 @@ func (p *Publisher) MotNhip(ctx context.Context) (daPhat, thatBai int, err error
 				return err
 			}
 		}
-		for _, e := range hong {
+		for _, e := range loi {
 			moi := e.RetryCount + 1
 			tt := "PENDING"
 			if moi >= e.MaxRetries {
@@ -192,7 +232,7 @@ func (p *Publisher) MotNhip(ctx context.Context) (daPhat, thatBai int, err error
 					e.ID, e.MaxRetries))
 			}
 		}
-		daPhat, thatBai = len(ok), len(hong)
+		daPhat, thatBai = len(ok), len(loi)
 		return nil
 	})
 	if err != nil {
@@ -208,11 +248,38 @@ func (p *Publisher) MotNhip(ctx context.Context) (daPhat, thatBai int, err error
 	return daPhat, thatBai, nil
 }
 
-// phatMot là publishOne của Nest: true khi broker đã confirm.
-func (p *Publisher) phatMot(ctx context.Context, e platformdb.ChonSuKienChoRow) bool {
+// biChan: broker đang chặn connection đang sống. Mất kết nối thắng cờ chặn
+// (mq.Conn giữ cờ của connection đã đứt tới khi nối lại): mất kết nối đi
+// nhánh retry của Nest.
+func (p *Publisher) biChan() bool { return p.noi.Connected() && p.noi.BiChan() }
+
+// vaoChan ghi warn khi bắt đầu một đợt bị chặn (một lần mỗi đợt).
+func (p *Publisher) vaoChan(ctx context.Context) {
+	if !p.dangChan.Swap(true) {
+		p.log.WarnContext(ctx, "Outbox publish paused: broker blocked the AMQP connection (connection.blocked) — "+
+			"skipping ticks, events stay PENDING until unblocked")
+	}
+}
+
+// raChan ghi info khi nhịp đầu tiên chạy lại sau một đợt bị chặn.
+func (p *Publisher) raChan(ctx context.Context) {
+	if p.dangChan.Swap(false) {
+		p.log.InfoContext(ctx, "Outbox publish resumed: broker unblocked the AMQP connection")
+	}
+}
+
+// phatMot là publishOne của Nest: daGui khi broker đã confirm, hong khi lỗi
+// (nhánh retry), gapBiChan khi broker chặn connection (ID-042): trước khi vào
+// breaker (cờ đã bật ⇒ không lời gọi breaker nào) hay ngay trong lượt publish
+// (mq.ErrBiChan; lượt ấy đã ở trong breaker nên là một failure, như lượt hết
+// giờ của Nest).
+func (p *Publisher) phatMot(ctx context.Context, e platformdb.ChonSuKienChoRow) ketQuaPhat {
 	if !p.noi.Connected() {
 		p.log.DebugContext(ctx, fmt.Sprintf("AMQP disconnected — skip publish event %d, will retry next tick", e.ID))
-		return false
+		return hong
+	}
+	if p.noi.BiChan() {
+		return gapBiChan
 	}
 	id := strconv.FormatInt(e.ID, 10)
 	// Breaker tự cắt ở Timeout; ctx của tx (hạn 30 s) không đi vào breaker để
@@ -238,11 +305,14 @@ func (p *Publisher) phatMot(ctx context.Context, e platformdb.ChonSuKienChoRow) 
 		}
 		return p.thuLai(ctx, func(ctx context.Context) error { return p.noi.Publish(ctx, m) })
 	})
+	if errors.Is(err, mq.ErrBiChan) {
+		return gapBiChan
+	}
 	if err != nil {
 		p.log.WarnContext(ctx, fmt.Sprintf("AMQP publish failed for event %d (%s): %s", e.ID, e.EventType, err.Error()))
-		return false
+		return hong
 	}
-	return true
+	return daGui
 }
 
 // thanNhuNest: body golevelup gửi cho payload jsonb — JSON.stringify của giá
@@ -308,9 +378,8 @@ func nguTheoCtx(ctx context.Context, d time.Duration) error {
 // (breaker hết giờ) ⇒ không: không còn ai chờ kết quả.
 //
 // mq.ErrBiChan (broker chặn connection, ID-042) ⇒ không, kể cả khi lý do của
-// broker có chữ "timeout": ở Nest lượt đầu treo tới hết breaker timeout nên
-// không bao giờ có lượt thứ hai; Go giữ đúng một lượt và một failure của
-// breaker cho mỗi event, chỉ khác là trả ngay thay vì sau 2 s.
+// broker có chữ "timeout": lượt gặp chặn dừng cả lô (MotNhip), thử lại chỉ
+// trả ErrBiChan lần nữa.
 func coTheThuLai(err error) bool {
 	if err == nil || errors.Is(err, breaker.ErrOpen) || errors.Is(err, context.Canceled) || errors.Is(err, mq.ErrBiChan) {
 		return false
