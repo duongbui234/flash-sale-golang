@@ -200,7 +200,7 @@ CI Nest trên `b6ed003` (kiểm 2026-12-24): `audit`, `Docker build check`, `Bui
   - VNPay: `vnp_CreateDate` của URL thanh toán = `formatVNDate(payment.createdAt)` (`CreatePaymentRequest` thêm `createdAt: Date`, cả lần đầu lẫn nhánh trả lại PENDING); refund gửi `vnp_TransactionDate = formatVNDate(request.originalCreatedAt)`.
 - **Danh sách từ chối rõ ràng** (spec §5.3 giao cho plan này; chỉ những mã tài liệu nói yêu cầu bị từ chối và không có tiền nào đi):
   - VNPay refund `vnp_ResponseCode`: `00` ⇒ SUCCEEDED; `02`, `03`, `91`, `95`, `97` ⇒ DECLINED; còn lại (gồm `94` đang xử lý, `99`) ⇒ UNKNOWN.
-  - MoMo refund `resultCode`: `0` ⇒ SUCCEEDED; `11`, `12`, `13`, `20`, `21`, `22`, `42`, `1080`, `1081` ⇒ DECLINED; còn lại (gồm `1000`, `7000`, `7002`, `8000`, `9000`, `40`, `41`, `99`) ⇒ UNKNOWN.
+  - MoMo refund `resultCode`: `0` ⇒ SUCCEEDED; `11`, `12`, `13`, `20`, `21`, `22`, `42`, `1080`, `1088` ⇒ DECLINED; còn lại (gồm `1081` "giao dịch gốc có thể đã được hoàn" — chủ dự án duyệt 2026-12-24 giữ PENDING để admin kiểm, `1000`, `7000`, `7002`, `8000`, `9000`, `40`, `41`, `99`) ⇒ UNKNOWN.
   - Lỗi mạng, timeout, HTTP không 2xx, thân không đọc được ⇒ UNKNOWN. Breaker mở, lỗi kiểm tra trước khi gửi ⇒ DECLINED (request chưa đi).
   - Mock: theo `MOCK_PAYMENT_FAIL_RATE` như hiện nay, thất bại ⇒ DECLINED.
 
