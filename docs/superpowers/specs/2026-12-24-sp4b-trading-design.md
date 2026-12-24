@@ -83,7 +83,7 @@ Mỗi sửa có test jest khoá lại. Ba commit, chủ dự án duyệt từng 
 - **Commit 2:** IPN trễ (§5.2), làm tròn voucher và chặn số lẻ ở đầu vào (§5.6). Kèm một commit Go cùng lát cho phần chặn số lẻ (§5.6).
 - **Commit 3:** mảng hoàn tiền (§5.3, §5.4, §5.5), route chốt PENDING và ngày giao dịch gốc khi hoàn qua VNPay (§5.3).
 
-Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của SP4b chụp từ commit cuối của đợt này.
+Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của SP4b chụp từ commit cuối của đợt này: **Oracle SP4b = Nest `e2b92af`** (§5.10). Runbook deploy: [`docs/runbook-sp4b-lat0.md`](../../runbook-sp4b-lat0.md).
 
 ### 5.1 Idempotency của checkout gắn với user
 
@@ -170,6 +170,54 @@ Thêm 4 tên vào `WORKER_NAMES` của `common/workers-off.ts`: `stock-reservati
 
 `order-auto-complete` nhả `cron:order-auto-complete` bằng `DEL` không điều kiện ⇒ có thể xoá khoá của bên kia khi chạy chồng. Sửa: giá trị khoá là token ngẫu nhiên, nhả bằng Lua so-giá-trị-rồi-xoá như `cron:payment-expire`. Go port bản đã sửa.
 
+### 5.10 Kết quả đợt sửa (để port ở lát 3-5)
+
+**Oracle SP4b = Nest `e2b92af`** (master `duongbui234/flash-sale`, 2026-12-24). Golden, replaydiff và corpus của lát 1-5 lấy từ bản này, không phải `475ac71`.
+
+| Repo | Commit | Nội dung |
+|---|---|---|
+| Nest | `3876bc3` | vá `pnpm audit` bằng `overrides:` trong `pnpm-workspace.yaml`: cross-spawn 7.1.2, domutils 4.1.2, engine.io 6.6.13, ws 8.23.4, mysql2 3.27.0 |
+| Nest | `48d6b38` | commit 1: `payment:read-all` (NB-047), `order:update` cho USER (NB-048), idempotency `<userId>:<key>_<shopId>` so khớp đúng, 4 tên worker mới, khoá auto-complete |
+| Nest | `3533369` | commit 2: kẹp hạn thanh toán theo hạn đơn, `needsRefund`, `PAYMENT_ORDER_EXPIRED`, làm tròn xuống voucher %, chặn số lẻ |
+| Nest | `e2b92af` | commit 3: mảng hoàn tiền (§5.3-§5.5) |
+| Go | `ae35344` | dữ liệu quyền và golden theo `48d6b38` |
+| Go | `ea2bc74` | chặn số lẻ ở giá SKU và tiền voucher theo `3533369` (replaydiff 3e, 3f 0 diff) |
+
+Không đổi schema, không thêm biến env (ngoài tên mới mà `NEST_WORKERS_OFF` nhận).
+
+**Hành vi thêm ngoài chữ của §5.2-§5.5.** Có test jest khoá ở Nest; lát sau port **có chủ đích**, đừng "sửa" về đúng chữ spec:
+
+- **(a) IPN thành công thua cuộc đua với `payment-expiry`** (payment đổi sang EXPIRED/FAILED giữa lúc xử lý webhook, CAS thua): đi đường IPN trễ như §5.2 (`needsRefund`, dòng WEBHOOK SUCCESS, trả `00`) thay vì `02`. Trả `02` khiến cổng ngừng gửi mà tiền đã thu không còn dấu vết để hoàn.
+- **(b) `POST /payments`:** 409 `PAYMENT_ORDER_EXPIRED` kiểm **trước** nhánh trả lại payment PENDING. URL dựng lại dùng hạn `min(payments.expired_at, hạn đơn sớm nhất)`, nên payment tạo trước bản sửa cũng bị kẹp.
+- **(c) #21 không đơn đích, payment có `needsRefund`:** payment COMPLETED (nhóm lẫn đơn còn sống và đơn đã huỷ) chỉ hoàn các đơn CANCELLED **chưa có** yêu cầu hoàn PENDING; danh sách đơn đã hoàn ghi ở `payment_transactions.raw_request.coveredOrderIds` (để #34 sau đó không hoàn lại). Payment EXPIRED/FAILED hoàn đủ số đã thu.
+- **(d) #21 (và #34, dùng chung `PaymentService.refund`):** đơn sẽ bị chuyển mà không sang REFUNDED được (ví dụ PROCESSING) ⇒ 400 `REFUND_ORDER_NOT_REFUNDABLE` kèm `orderIds`, **trước** khi giành quyền và gọi cổng. Không có kiểm này thì cổng hoàn xong mà ghi nhận hỏng, REFUND kẹt PENDING.
+- **(e) Route chốt tay** từ chối 409 `REFUND_TXN_IN_FLIGHT` (kèm `resolvableAt`, ISO) khi giao dịch hoàn còn trẻ hơn timeout HTTP refund lớn nhất của các cổng + 30 s: lượt gọi cổng có thể còn chạy.
+- **(f)** Người mua tạo được yêu cầu hoàn cho một đơn sau khi đơn khác cùng nhóm đã được hoàn (payment còn COMPLETED, `refunded_amount > 0`).
+- **(g)** Log error của IPN trễ đổi chữ `AUTO_REFUND_NEEDED` → `PAYMENT_LATE_SUCCESS` (chủ dự án sửa alert nếu có, runbook lát 0).
+
+**Mã lỗi mới.** Thân lỗi đi qua bộ lọc lỗi chung của Nest như mọi lỗi khác; dưới đây là `code`, HTTP và trường thêm ngoài `code`/`message` (lấy từ code `e2b92af`, chụp golden ở lát port để có byte chính xác).
+
+| Mã | HTTP | Ở đâu | Trường thêm |
+|---|---|---|---|
+| `PAYMENT_ORDER_EXPIRED` | 409 | `POST /payments`, nhóm có đơn đã qua hạn `created_at + 15'30"` | — |
+| `VOUCHER_AMOUNT_NOT_INTEGER` | 400 | `POST /admin/vouchers`, `POST /dashboard/vouchers`: `FIXED_AMOUNT` có `discountValue` lẻ (kiểm ở service; Go đã port ở `ea2bc74`) | — |
+| `REFUND_IN_PROGRESS` | 409 | #21, #34: đã có REFUND PENDING cho payment, hay thua CAS lúc giành quyền | — |
+| `REFUND_AMOUNT_EXCEEDED` | 400 | #21, #34: `refunded_amount + số hoàn > amount` | — |
+| `REFUND_ORDER_NOT_REFUNDABLE` | 400 | #21, #34: mục (d) | `orderIds` |
+| `REFUND_OUTCOME_UNKNOWN` | 502 | #21, #34: kết quả cổng không rõ, REFUND giữ PENDING | `refundTransactionId` |
+| `REFUND_TXN_NOT_FOUND` | 404 | route chốt tay: không có REFUND `txnId` của payment `id` | — |
+| `REFUND_TXN_NOT_PENDING` | 409 | route chốt tay (giao dịch không còn PENDING); cả khi ghi nhận kết quả mà giao dịch đã bị chốt | — |
+| `REFUND_TXN_IN_FLIGHT` | 409 | route chốt tay: mục (e) | `resolvableAt` |
+| `REFUND_REQUEST_LOCKED` | 409 | `PATCH /refund-requests/:id/cancel`: yêu cầu PENDING của đơn CANCELLED (§5.5) | — |
+| `REFUND_NOT_SENT` | — | không phải mã HTTP: `errorCode` của kết cục DECLINED khi chưa gửi được (không đọc được ngày gốc VNPay); ra 422 `REFUND_FAILED` với `providerErrorCode: "REFUND_NOT_SENT"` | — |
+
+Thông điệp validate chặn số lẻ: SKU `"<trường> must be an integer number"` (`@IsInt`), tiền voucher `"<trường> must be an integer number string"`. Route chốt tay chốt ở `PATCH /admin/payments/:id/refund-transactions/:txnId/resolve`, thân `{ "result": "SUCCESS" | "FAILED", "note": string 1-500 }`, quyền `refund:manage`, RequireRecentAuth, rate limit 5/60 s, audit `payment.refund.resolve`.
+
+**Metric và log** (registry mặc định, lộ ở `/api/v1/metrics` của Nest):
+
+- `payment_late_success_total{provider,reason}`, `reason` ∈ `order_not_pending` | `payment_expired` | `payment_failed`; log error `PAYMENT_LATE_SUCCESS — …`.
+- `refund_unknown_outcome_total{provider}`; log error `REFUND_OUTCOME_UNKNOWN — …`.
+
 ## 6. Lát và thứ tự cắt (QĐ4b-5)
 
 Trong mỗi lát cắt từng route qua cổng route ghi của SP3 §4.4. Đếm đủ 35.
@@ -227,7 +275,7 @@ Thêm `order-expiry` (mỗi phút, `SELECT … FOR UPDATE SKIP LOCKED LIMIT 100`
 
 ### 8.1 Oracle và harness
 
-Nest sau commit cuối của §5, dựng offline bằng `scripts/probe/p-offline.mjs --module …` như SP3/SP4a. Harness thêm:
+Nest sau commit cuối của §5 (`e2b92af`, §5.10), dựng offline bằng `scripts/probe/p-offline.mjs --module …` như SP3/SP4a. Harness thêm:
 - cổng VNPay, MoMo giả (HTTP), ghi lại request (đường dẫn, thân, chữ ký) để so;
 - đồng hồ tiêm cho `vnp_CreateDate`, `vnp_ExpireDate`, `expired_at`, `paidAt`, mốc cron;
 - UUID (`uuidv7`, `randomUUID`) và `randomBytes(3)` của số đơn chạy tất định;
