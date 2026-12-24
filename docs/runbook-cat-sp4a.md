@@ -86,6 +86,13 @@ go version -m "$(readlink -f /proc/$PG/exe)" | grep -E 'vcs.revision|vcs.modifie
 git -C /home/ddevtk/code/flash-sale-golang merge-base --is-ancestor cb3ad06 <revision ở trên> && echo "đủ mới"
 ```
 
+**P1b. Fast-fail khi broker chặn connection (ID-042) cần binary Go api từ master `b9f97e0` trở về sau.** Binary cũ hơn (vd `b177f97` lúc cắt `outbox-publisher`) vẫn chạy đúng nhưng mỗi publish bị chặn treo 2 s và giữ goroutine, channel id tới khi bỏ alarm (mục 5.9). Kiểm như P1, thay `cb3ad06` bằng `b9f97e0`:
+
+```bash
+REV=$(go version -m "$(readlink -f /proc/$PG/exe)" | sed -n 's/.*vcs\.revision=//p')
+git -C /home/ddevtk/code/flash-sale-golang merge-base --is-ancestor b9f97e0 "$REV" && echo "có fast-fail"
+```
+
 **P2. Nest trên dev phải có commit cờ `b6ed003`** (repo `duongbui234/flash-sale`, master; cha trực tiếp là oracle `475ac71`). Không có commit này thì Nest không hiểu `NEST_WORKERS_OFF` và **không tắt được worker nào**: cắt bên Go lúc đó là hai backend cùng chạy mãi.
 
 ```bash
@@ -138,7 +145,7 @@ Thứ tự (spec §7.2, ít rủi ro trước): `search-popular` → `idempotenc
 
 - Mỗi lần cắt **một** worker, quan sát đủ một chu kỳ (mục 4 bước 4) rồi mới sang worker kế.
 - `search-category-moved` chỉ cắt sau R1 (Go phát `category.moved` khi move category): **đã xong** ở master `058b0dd`, `8950fdd`, có trong binary ≥ `cb3ad06` (P1).
-- `outbox-publisher`: Go fail nhanh khi broker chặn connection (NotifyBlocked, ID-042) từ commit fast-fail; binary Go trên dev phải có commit đó (P1). Binary cũ hơn thì theo dõi alarm như mục 5.9 (cách đã dùng khi cắt ngày 2026-12-21).
+- `outbox-publisher`: Go fail nhanh khi broker chặn connection (NotifyBlocked, ID-042) từ master `b9f97e0`; binary Go trên dev phải có commit đó (P1b). Binary cũ hơn thì theo dõi alarm như mục 5.9 (cách đã dùng khi cắt ngày 2026-12-21).
 - `file-gc` cắt cuối, chỉ khi chủ dự án cho Go **xoá thật** trên MinIO dev (luật dừng 7). Không chặn SP4b.
 - QĐ4-9: chín worker còn lại (mọi worker trừ `file-gc`) phải chạy bằng Go **trước** route tiền đầu tiên của SP4b.
 
@@ -282,7 +289,7 @@ Chu kỳ chỉ có khi có người move category (`PATCH /api/v1/categories/{id
 
 Chọn `PENDING` đến hạn `FOR UPDATE SKIP LOCKED LIMIT 100`, publish qua channel confirm với breaker `rabbitmq-publish` (timeout 2 s mặc định theo `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`, 3 lần thử), đánh dấu `PUBLISHED` một câu cho cả lô; thất bại thì `retry_count + 1`, `next_retry_at = NOW() + n² giây`, tới `max_retries` thì `FAILED`.
 
-**Khi broker bật memory/disk alarm (`connection.blocked`): fail nhanh (ID-042).** Cần binary Go api có commit fast-fail (P1); binary cũ hơn vẫn chạy theo cách cũ (mỗi publish bị chặn treo 2 s, giữ 2 goroutine và 1 channel id tới khi bỏ alarm; khoảng 68 phút alarm thì hết `channel_max` 2047 trên connection dùng chung với consumer), lúc ấy làm theo cách theo dõi cũ: `go_goroutines` tăng đều hay alarm quá 30 phút thì khởi động lại Go api sau khi bỏ alarm.
+**Khi broker bật memory/disk alarm (`connection.blocked`): fail nhanh (ID-042).** Cần binary Go api từ `b9f97e0` trở về sau (P1b); binary cũ hơn vẫn chạy theo cách cũ (mỗi publish bị chặn treo 2 s, giữ 2 goroutine và 1 channel id tới khi bỏ alarm; khoảng 68 phút alarm thì hết `channel_max` 2047 trên connection dùng chung với consumer), lúc ấy làm theo cách theo dõi cũ: `go_goroutines` tăng đều hay alarm quá 30 phút thì khởi động lại Go api sau khi bỏ alarm.
 
 Với binary đủ mới, trong lúc alarm người vận hành thấy:
 
@@ -356,4 +363,198 @@ Việc theo sau còn treo: kiểm nhất quán cờ Nest trong `main.ts` (sau `N
 
 
 - Chín worker trừ `file-gc` chạy bằng Go: điều kiện trước route tiền đầu tiên của SP4b (QĐ4-9).
-- Việc còn treo của SP4a: đưa binary Go api trên dev lên commit có NotifyBlocked fast-fail (P1; publisher đã cắt từ 2026-12-21 với binary chưa có, mục 5.9) rồi thử một event thật end to end (mục 7); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1).
+- Việc còn treo của SP4a: đưa binary Go api trên dev lên `b9f97e0` trở về sau (P1b, NotifyBlocked fast-fail; publisher đã cắt từ 2026-12-21 với binary chưa có, mục 5.9) rồi thử một event thật end to end (mục 7); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1).
+
+## 7. Thử một event thật end to end
+
+Lúc cắt (mục 4 bước 4) các worker chỉ được quan sát trên traffic nền; chưa có event nào được tạo ra có chủ đích để đi hết chuỗi Go. Mục này cho **một** event đi hết chuỗi, từng chặng có lệnh kiểm và kết quả mong đợi:
+
+`PATCH /api/v1/products/{id}` (Go) → outbox `ProductWrite`/`product.updated` → `outbox-publisher` → exchange `product.events` → queue `product-view.product-updated.q` → consumer `product-view` → `catalog.product_view` và outbox `ProductView`/`product-view.updated` (cùng giao dịch) → `outbox-publisher` → exchange `product-view.events` → queue `search.sync.product-view` → consumer `search-sync-product` → tài liệu ES trong alias `products` → `GET /api/v1/search`.
+
+Chỉ có **một** việc ghi: đổi tên một sản phẩm (thêm một mốc vào cuối tên) rồi đổi lại. Hai lần `PATCH` đó là **GHI DEV — chỉ làm khi chủ dự án đồng ý**. Mọi lệnh khác chỉ đọc: SQL qua `q` (giao dịch read-only), RabbitMQ qua `mqget`/`mqq` (GET của management API, không lấy message nào ra khỏi queue), ES qua `GET _doc`. Không dùng `POST …/get` của management API (lấy message ra, kể cả chế độ requeue).
+
+Tác dụng phụ: `catalog.products.updated_at` của sản phẩm tiến lên (không đổi lại được), hai lượt chuỗi (sửa, sửa lại) để lại 2 dòng outbox `product.updated`, 2 dòng `product-view.updated`, 4 dòng `processed_events`; một phiên login/logout ADMIN (2 dòng audit); `GET /search` ghi `search_log` như mọi lượt tìm.
+
+### 7.1. Trước khi thử, theo thứ tự
+
+1. **Binary Go api từ `b9f97e0` trở về sau** (P1, P1b). Cũ hơn thì build lại từ master, khởi động lại Go api (P1 của runbook 3c–3g; route mode `go` gián đoạn vài giây), chạy lại khối P0 để `PG` trỏ tiến trình mới, rồi kiểm lại P1b.
+2. **Đủ 10 worker bên Go, cả 10 tắt bên Nest** (P3; giá trị hiệu lực của `NEST_WORKERS_OFF` như mục 4 bước 3), broker không alarm, hai queue của chuỗi chỉ có consumer Go:
+
+   ```bash
+   GWO=$(envcua "$PG" GO_WORKERS_ON); kiemten "$GWO"
+   if tr '\0' '\n' < "/proc/$PN/environ" | grep -q '^NEST_WORKERS_OFF='; then NWO=$(envcua "$PN" NEST_WORKERS_OFF)
+   else NWO=$(sed -n 's/^NEST_WORKERS_OFF=//p' /home/ddevtk/code/flash-sale/backend/.env | tail -1); fi
+   for t in $TEN_HOP; do
+     case ",$(printf %s "$GWO" | tr -d '[:space:]')," in *",$t,"*) ;; *) echo "GO CHUA BAT: $t" ;; esac
+     case ",$(printf %s "$NWO" | tr -d "[:space:]\"'")," in *",$t,"*) ;; *) echo "NEST CHUA TAT: $t" ;; esac
+   done
+   mqalarm
+   mqq product-view.product-updated.q search.sync.product-view
+   ```
+
+   Đạt: `kiemten` và vòng `for` không in gì, `mqalarm` ra `False/False`, hai queue `go=1 nest=0 ready=0 unacked=0`. Thiếu tên nào thì làm mục 4 cho worker đó trước, không thử.
+3. **Hàm đếm và mốc.** `mqdem` in số đếm cộng dồn của queue, `mqdemx` của exchange (chỉ đọc `message_stats`, không lấy message). Management API gom số liệu mỗi 5 s nên số đếm trễ tới khoảng 5–10 s.
+
+   ```bash
+   mqdem() { for x in "$@"; do mqget "queues/%2F/$x" | python3 -c '
+   import json, sys
+   d = json.load(sys.stdin)
+   if "name" not in d: sys.exit(print(sys.argv[1], "KHONG CO QUEUE:", d.get("reason", d)))
+   s = d.get("message_stats", {})
+   print(sys.argv[1], "publish=%s deliver_get=%s ack=%s redeliver=%s messages=%s" % (s.get("publish", 0),
+         s.get("deliver_get", 0), s.get("ack", 0), s.get("redeliver", 0), d.get("messages")))' "$x"; done; }
+   mqdemx() { for x in "$@"; do mqget "exchanges/%2F/$x" | python3 -c '
+   import json, sys
+   d = json.load(sys.stdin)
+   if "name" not in d: sys.exit(print(sys.argv[1], "KHONG CO EXCHANGE:", d.get("reason", d)))
+   s = d.get("message_stats", {})
+   print(sys.argv[1], "publish_in=%s publish_out=%s" % (s.get("publish_in", 0), s.get("publish_out", 0)))' "$x"; done; }
+   date -u +%FT%TZ
+   mqq $DLQ_ALL
+   mqdem product-view.product-updated.q search.sync.product-view
+   mqdemx product.events product-view.events
+   ```
+
+### 7.2. Chọn sản phẩm (chỉ đọc)
+
+Một sản phẩm đang bán, chưa xoá, đã có view, tên không có ký tự mà bộ lọc HTML của `name` (`@SanitizePlain`) đổi (`<`, `>`, `&`, `"`) và không có khoảng trắng đầu/cuối (bị trim): nhờ vậy đổi lại đúng tên gốc từng byte.
+
+```bash
+q "SELECT p.id, p.name FROM catalog.products p JOIN catalog.product_view v ON v.id = p.id
+   WHERE p.deleted = 0 AND p.status = 1 AND v.deleted = 0 AND p.name !~ '[<>&\"]|^\\s|\\s\$'
+   ORDER BY p.created_at LIMIT 5"
+PID_SP=<id chọn ở trên>
+TEN_GOC=$(q "SELECT name FROM catalog.products WHERE id = '$PID_SP'"); printf '%s\n' "$TEN_GOC"
+MOC=sp4athu$(date -u +%m%d%H%M)
+curl -s "$ELASTICSEARCH_NODE/products/_doc/$PID_SP" | python3 -c 'import json, sys; d = json.load(sys.stdin); s = d.get("_source", {}); print(d.get("found"), d.get("_index"), s.get("name"), s.get("status"), s.get("isDeleted"))'
+```
+
+ES phải ra `True <index> <tên gốc> ACTIVE False` (sản phẩm đã có trong ES). **Không** gọi `GET /search?q=$MOC` trước khi sửa: kết quả tìm được cache 60 s theo bộ tham số (`search:v2:result:<hash>`), gọi sớm thì kết quả rỗng bị giữ 60 s.
+
+### 7.3. Đăng nhập ADMIN và sửa tên — GHI DEV — chỉ làm khi chủ dự án đồng ý
+
+Route đi qua proxy `:8000` (`PATCH /api/v1/products/{id}` và `GET /api/v1/search` đều mode `go` trong `routes.yaml`). Guard của route: JWT, CSRF, đăng nhập gần đây, quyền `product:update`, chủ sở hữu (ADMIN bỏ qua bước chủ sở hữu). Thân chỉ có `name` (`UpdateProductDto`: `name`, `description`, `categoryId` đều tuỳ chọn), không đổi `slug`. Mật khẩu đi qua file tạm, không lên dòng lệnh, không in.
+
+```bash
+BASE=http://localhost:8000; XFF=10.150.7.1
+TMP=$(mktemp -d); chmod 700 "$TMP"; JAR="$TMP/jar"
+python3 -c 'import json, os, sys; json.dump({"email": os.environ.get("SEED_ADMIN_EMAIL") or "admin@flashsale.com",
+  "password": os.environ.get("SEED_USER_PASSWORD") or os.environ["SMOKE_USER_PASSWORD"]}, open(sys.argv[1], "w"))' "$TMP/login.json"
+curl -s -o "$TMP/login.out" -w 'login %{http_code}\n' -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -H "X-Forwarded-For: $XFF" -c "$JAR" --data-binary @"$TMP/login.json"; rm -f "$TMP/login.json"
+TOKEN=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["data"]["accessToken"])' "$TMP/login.out"); rm -f "$TMP/login.out"
+CSRF=$(awk '$6 == "XSRF-TOKEN" {print $7}' "$JAR" | tail -1)
+suaten() {  # $1 = tên mới; in status, id, tên và updatedAt trả về
+  python3 -c 'import json, sys; json.dump({"name": sys.argv[1]}, open(sys.argv[2], "w"), ensure_ascii=False)' "$1" "$TMP/sua.json"
+  date -u +%FT%TZ
+  curl -s -o "$TMP/sua.out" -w 'patch %{http_code}\n' -X PATCH "$BASE/api/v1/products/$PID_SP" \
+    -H "Authorization: Bearer $TOKEN" -H "X-XSRF-TOKEN: $CSRF" -b "$JAR" -H "X-Forwarded-For: $XFF" \
+    -H "X-Correlation-ID: thu-e2e-$MOC-$2" -H 'Content-Type: application/json' --data-binary @"$TMP/sua.json"
+  python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); x = d.get("data") or {}; print(x.get("id"), x.get("name"), x.get("updatedAt"), d.get("message"))' "$TMP/sua.out"
+}
+suaten "$TEN_GOC $MOC" sua
+```
+
+Đạt: `login 201`, `patch 200`, dòng sau in `<PID_SP> <tên gốc> sp4athu… <updatedAt>`. `login` khác 201 thì dừng (sai mật khẩu: login giới hạn 5 lần mỗi phút mỗi IP; đổi `XFF` nếu cần thử lại). `patch` 401/403 thì in `message` để biết guard nào chặn; không sửa gì đã xảy ra.
+
+### 7.4. Kiểm từng chặng (chỉ đọc)
+
+Cả chuỗi thường xong trong **dưới 10 s** (hai nhịp publisher mỗi giây và hai consumer). Chạy lần lượt; chặng nào chưa đạt sau **30 s** thì xem 7.6.
+
+1. **Outbox `product.updated`** (ghi cùng giao dịch với `PATCH`):
+
+   ```bash
+   E1=$(q "SELECT max(id) FROM platform.outbox_events WHERE aggregate_type = 'ProductWrite' AND aggregate_id = '$PID_SP' AND event_type = 'product.updated'")
+   q "SELECT id, status, retry_count, created_at, published_at, COALESCE(last_error, '') FROM platform.outbox_events WHERE id = $E1"
+   ```
+
+   Đạt: `created_at` khớp giờ `PATCH` (giờ UTC của app), `status` `PUBLISHED` với `published_at` sau `created_at` khoảng 1–2 s, `retry_count` 0, `last_error` rỗng. Exchange đích là `product.events` (`ProductWrite` ⇒ `product.events`, routing key = `event_type`).
+2. **RabbitMQ, chặng 1** (sau 10 s cho số đếm kịp gom):
+
+   ```bash
+   mqdemx product.events; mqdem product-view.product-updated.q; mqq product-view.product-updated.q product.events.dlq
+   ```
+
+   Đạt: so với mốc 7.1, `publish_in` của `product.events` và `publish`, `deliver_get`, `ack` của queue mỗi số tăng ít nhất 1 (traffic khác của dev có thể cộng thêm), `redeliver` không tăng; queue `ready=0 unacked=0`; `product.events.dlq` bằng mốc.
+3. **`processed_events` của event 1**: chỉ consumer `product-view` nghe `product.updated` (khoá khử trùng `event_id` = header `x-event-id` = id outbox).
+
+   ```bash
+   q "SELECT consumer, processed_at FROM platform.processed_events WHERE event_id = '$E1' ORDER BY consumer"
+   ```
+
+   Đạt: đúng một dòng `product-view|<processed_at>`, `processed_at` sau `published_at` của E1 khoảng dưới 1 s.
+4. **`catalog.product_view`** (dựng lại trong cùng giao dịch dispatch với dòng `processed_events`):
+
+   ```bash
+   q "SELECT v.name, v.updated_at = p.updated_at AS khop_updated_at, v.viewed_at, v.deleted FROM catalog.product_view v JOIN catalog.products p ON p.id = v.id WHERE v.id = '$PID_SP'"
+   ```
+
+   Đạt: `name` là tên mới, `khop_updated_at` `t` (view chép `updated_at` của sản phẩm), `viewed_at` xấp xỉ `processed_at` ở bước 3, `deleted` 0.
+5. **Outbox `product-view.updated`** (consumer `product-view` ghi):
+
+   ```bash
+   E2=$(q "SELECT min(id) FROM platform.outbox_events WHERE aggregate_type = 'ProductView' AND aggregate_id = '$PID_SP' AND event_type = 'product-view.updated' AND id > $E1")
+   q "SELECT id, status, retry_count, created_at, published_at, COALESCE(last_error, '') FROM platform.outbox_events WHERE id = $E2"
+   ```
+
+   Đạt: có dòng (`E2` không rỗng), `created_at` xấp xỉ `processed_at` bước 3, `PUBLISHED` sau 1–2 s, `retry_count` 0. Exchange đích `product-view.events`.
+6. **RabbitMQ, chặng 2**:
+
+   ```bash
+   mqdemx product-view.events; mqdem search.sync.product-view; mqq search.sync.product-view product-view.events.dlq
+   ```
+
+   Đạt như bước 2: số đếm tăng ít nhất 1, `ready=0 unacked=0`, `product-view.events.dlq` bằng mốc.
+7. **`processed_events` của event 2**:
+
+   ```bash
+   q "SELECT consumer, processed_at FROM platform.processed_events WHERE event_id = '$E2' ORDER BY consumer"
+   ```
+
+   Đạt: đúng một dòng `search-sync-product|<processed_at>`.
+8. **Tài liệu ES** (id tài liệu = id sản phẩm, alias `products`; `GET _doc` đọc thời gian thực, không chờ refresh):
+
+   ```bash
+   curl -s "$ELASTICSEARCH_NODE/products/_doc/$PID_SP" | python3 -c 'import json, sys; d = json.load(sys.stdin); s = d.get("_source", {}); print(d.get("found"), s.get("name"), s.get("updatedAt"), s.get("status"), s.get("isDeleted"))'
+   q "SELECT to_char(updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') FROM catalog.products WHERE id = '$PID_SP'"
+   ```
+
+   Đạt: `True <tên mới> <updatedAt> ACTIVE False`, `updatedAt` trùng chuỗi của câu SQL (cột `timestamp` ghi giờ UTC của app).
+9. **Search API** (chỉ gọi sau khi bước 8 đạt; ES refresh mặc định 1 s):
+
+   ```bash
+   curl -s "$BASE/api/v1/search?q=$MOC&limit=5" -H "X-Forwarded-For: $XFF" | python3 -c 'import json, sys; d = json.load(sys.stdin)["data"]; print(d["backend"], d["degraded"], [(i["productId"], i["name"]) for i in d["items"]])'
+   ```
+
+   Đạt: `elasticsearch False [('<PID_SP>', '<tên mới>')]`. Rỗng mà bước 8 đã đạt: có thể đã gọi trước khi ES refresh và bị cache 60 s; đổi `limit=6` (khoá cache khác) hoặc chờ 60 s rồi gọi lại.
+
+### 7.5. Đổi lại tên gốc — GHI DEV — chỉ làm khi chủ dự án đồng ý, rồi đăng xuất
+
+```bash
+suaten "$TEN_GOC" sualai
+```
+
+Rồi chạy lại 7.4 bước 1–8 (các câu tự lấy E1, E2 mới nhất): chuỗi đi lần nữa, mọi chặng đạt như trên với tên gốc. Kiểm tên đã về đúng từng byte ở cả ba nơi:
+
+```bash
+[ "$(q "SELECT name FROM catalog.products WHERE id = '$PID_SP'")" = "$TEN_GOC" ] && echo "products: ten goc"
+[ "$(q "SELECT name FROM catalog.product_view WHERE id = '$PID_SP'")" = "$TEN_GOC" ] && echo "product_view: ten goc"
+[ "$(curl -s "$ELASTICSEARCH_NODE/products/_doc/$PID_SP" | python3 -c 'import json, sys; print(json.load(sys.stdin)["_source"]["name"])')" = "$TEN_GOC" ] && echo "es: ten goc"
+curl -s -o /dev/null -w 'logout %{http_code}\n' -X POST "$BASE/api/v1/auth/logout" -H "Authorization: Bearer $TOKEN" \
+  -H "X-XSRF-TOKEN: $CSRF" -b "$JAR" -c "$JAR" -H "X-Forwarded-For: $XFF"; rm -rf "$TMP"
+```
+
+Đạt: ba dòng `ten goc`, `logout 201`. Hơn 60 s sau, `GET /search?q=$MOC&limit=5` không còn sản phẩm này (trước đó có thể còn kết quả cache). Ghi một dòng vào `docs/cutover-log.md`, mục "Worker SP4a": ngày, revision binary (P1b), `PID_SP`, E1/E2 của hai lượt, thời gian từng chặng.
+
+### 7.6. Chặng không đạt
+
+Log Go là log JSON của Go api (file `GO_LOG` như runbook 3c–3g, hay `docker logs`/`journalctl` theo cách Go api đang chạy). Tìm theo request: `grep -F 'thu-e2e-'"$MOC" <log>`; theo event: `grep -F '"event_id":"'"$E1"'"' <log>` (đổi `E2` cho chặng 2).
+
+- **Bước 1, không có dòng outbox:** `PATCH` không 200 (xem `message` ở 7.3). Có dòng mà còn `PENDING` sau vài giây: publisher không chạy bên nào (`GO_WORKERS_ON`, 7.1 bước 2; log Go `Outbox publish tick failed`). `retry_count` > 0: publish lỗi, log Go `AMQP publish failed for event <E1> (product.updated): …` cho biết lý do; có `mq: connection blocked by broker` hay `mqalarm` báo `True` thì xử lý alarm theo mục 5.9; event tự đi lại khi tới `next_retry_at`.
+- **Bước 2–3, đã `PUBLISHED` mà không có `processed_events`:** `mqq product-view.product-updated.q` có `ready` > 0 ⇒ không ai consume (`go=0`: Go chưa bật `product-view` hay consumer chết, log `inbox: consumer re-subscribe failed`). `product.events.dlq` tăng ⇒ handler lỗi, message đã sang DLQ: log `inbox: consumer handler failed` với `"consumer":"product-view"` và `event_id` E1. `redeliver` tăng đều ⇒ message quay vòng (thân không phải JSON, NB-107; log `inbox: Error processing message on handler`). Không DLQ, không log, `publish` của queue không tăng ⇒ message không tới queue: kiểm binding `mqget "exchanges/%2F/product.events/bindings/source"` có `product-view.product-updated.q` với routing key `product.updated`.
+- **Bước 4, có `processed_events` mà view chưa đổi:** log `inbox: COMMIT resulted in ROLLBACK …` với event E1 (handler nuốt lỗi SQL, message bị Ack mà không ghi gì, như Prisma).
+- **Bước 5–7:** như bước 1–3 với E2, queue `search.sync.product-view`, DLQ `product-view.events.dlq`, consumer `search-sync-product`. Thêm log Go `search.sync.failed` và metric `search_sync_events_total{event_type="upsert",status="error"}`, `cb_state{name="es-bulk-index"}` (2 = breaker mở: ES lỗi liên tiếp).
+- **Bước 8, đã có `processed_events` của E2 mà ES còn tên cũ:** alias còn trỏ index không (`curl -s "$ELASTICSEARCH_NODE/_alias/products"`), `ELASTICSEARCH_NODE` của Go có trỏ đúng cụm ES mà bạn đang đọc không (P4, `khop`).
+- **Bước 9, `backend` là `postgres` hay `degraded True`:** `/search` đang dùng đường dự phòng vì ES lỗi hay breaker `es-search` mở (`cb_state{name="es-search"}`); chuỗi ghi vẫn có thể đúng (bước 8).
+
+DLQ không được đọc bằng `POST …/get` ở đây; số message tăng thì ghi lại mốc và xử lý theo runbook của worker đó (mục 5.6, 5.7).
