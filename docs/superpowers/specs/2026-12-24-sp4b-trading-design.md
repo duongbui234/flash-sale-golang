@@ -30,6 +30,7 @@ Mục tiêu vẫn như các SP trước: Go thay Nest mà người dùng không 
 | **QĐ4b-13** | (duyệt phần 2) Mock confirm cắt **cùng `POST /payments`** (nó được hẹn trong `MockProvider.createPayment`, `mock.provider.ts:37-53`), không cùng checkout. |
 | **QĐ4b-14** | (duyệt phần 3) DoD có test: cổng hoàn tiền không trả lời rõ ⇒ REFUND giữ PENDING, số đã giữ không bị nhả, duyệt lại bị chặn và không gọi cổng lần hai; chốt "thất bại" mới nhả, chốt "thành công" thì hoàn tất. |
 | **QĐ4b-15** | (duyệt phần 4) Plan viết **theo từng lát**, mỗi lát một file; đợt sửa Nest là plan đầu tiên; lát sau viết khi lát trước đã làm và cắt xong. |
+| **QĐ4b-16** | (câu hỏi sau đọc thử) Giá SKU và tiền voucher **phải là số nguyên đồng**, số lẻ trả 400 (phần trăm của voucher vẫn nhận số lẻ); sửa ở cả Nest lẫn Go vì route ghi sản phẩm và voucher đã chạy Go (§5.6). |
 
 ## 2. Mục tiêu, không phải mục tiêu, phản mục tiêu
 
@@ -79,8 +80,8 @@ Mục tiêu vẫn như các SP trước: Go thay Nest mà người dùng không 
 Mỗi sửa có test jest khoá lại. Ba commit, chủ dự án duyệt từng cái trước khi push:
 
 - **Commit 1:** quyền (§5.7), cờ (§5.8), idempotency checkout (§5.1), khoá cron tự hoàn tất (§5.9).
-- **Commit 2:** IPN trễ (§5.2), làm tròn voucher (§5.6).
-- **Commit 3:** mảng hoàn tiền (§5.3, §5.4, §5.5) và route chốt PENDING.
+- **Commit 2:** IPN trễ (§5.2), làm tròn voucher và chặn số lẻ ở đầu vào (§5.6). Kèm một commit Go cùng lát cho phần chặn số lẻ (§5.6).
+- **Commit 3:** mảng hoàn tiền (§5.3, §5.4, §5.5), route chốt PENDING và ngày giao dịch gốc khi hoàn qua VNPay (§5.3).
 
 Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của SP4b chụp từ commit cuối của đợt này.
 
@@ -93,7 +94,7 @@ Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của S
 ### 5.2 IPN trễ (QĐ4b-2)
 
 - **Lỗi:** webhook ghi payment COMPLETED rồi bỏ qua đơn không còn PENDING (`payment.service.ts:390-391`) ⇒ thu tiền mà đơn đã bị huỷ do hết hạn.
-- **Sửa, chặn từ gốc:** `payments.expired_at` = min(bây giờ + `PAYMENT_TIMEOUT_MINUTES`, hạn sớm nhất của các đơn trong nhóm). Hạn đơn = `created_at + 15'30"` (như cron `order-expiry`). `vnp_ExpireDate` gửi VNPay lấy đúng mốc này (MoMo xem dưới). Nhóm có đơn đã hết hạn thì không tạo payment (lỗi 4xx; mã lỗi người làm chọn, có test).
+- **Sửa, chặn từ gốc:** `payments.expired_at` = min(bây giờ + `PAYMENT_TIMEOUT_MINUTES`, hạn sớm nhất của các đơn trong nhóm). Hạn đơn = `created_at + 15'30"` (như cron `order-expiry`). `vnp_ExpireDate` gửi VNPay lấy đúng mốc này (MoMo xem dưới). Hiện `vnpay.provider.ts:41-42` tự đặt hạn `now + 15'` mỗi lần dựng URL, và nhánh trả lại payment PENDING (`payment.service.ts:145-166`) dựng URL mới với hạn mới: cả hai phải dùng `payments.expired_at` đã kẹp (quyết định của luồng thiết kế), nếu không URL dựng lại sẽ vượt hạn đơn. Nhóm có đơn đã hết hạn thì không tạo payment (lỗi 4xx; mã lỗi người làm chọn, có test).
 - **Sửa, phần lọt:** IPN thành công mà có đơn trong nhóm không còn PENDING thì payment vẫn COMPLETED như cũ, thêm `metadata.needsRefund = true` (giữ các khoá `metadata` sẵn có), log mức error và tăng một metric (tên người làm chọn). Admin hoàn bằng `POST /admin/payments/:id/refund`; route này phải nhận được payment có `needsRefund` dù đơn đã CANCELLED.
 - **Sửa, phần lọt khi payment đã EXPIRED hay FAILED** (quyết định của luồng thiết kế, theo đúng QĐ4b-2): hiện nay IPN báo thành công cho payment EXPIRED/FAILED chỉ log `AUTO_REFUND_NEEDED` rồi trả `00 Already processed` (`payment.service.ts:287-296`), và #21 từ chối mọi payment không COMPLETED (`:470`) ⇒ tiền đã thu không hoàn được qua route nào. Sau khi kẹp `expired_at` theo hạn đơn, cron `payment-expiry` thường tới trước IPN nên đây là đường lọt chính. Sửa: payment giữ trạng thái EXPIRED/FAILED, ghi `metadata.needsRefund = true`, ghi một dòng `payment_transactions` WEBHOOK SUCCESS với số tiền cổng báo, log error + metric; vẫn trả `00` cho cổng như hiện nay.
 - **#21 nhận payment có `needsRefund`** dù trạng thái COMPLETED, EXPIRED hay FAILED và dù đơn đã CANCELLED; hoàn đủ số đã thu; xong thì payment sang REFUNDED và gỡ cờ (`needsRefund = false`, giữ vết trong `metadata`).
@@ -109,6 +110,7 @@ Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của S
   - cổng trả **thành công rõ ràng** ⇒ REFUND SUCCESS; đơn đích sang REFUNDED nếu đơn đang ở trạng thái cho phép (PAID, DELIVERED, COMPLETED); đơn đã CANCELLED **giữ CANCELLED** (CANCELLED là trạng thái cuối, `order-state-machine.ts:30`; không thêm chuyển CANCELLED → REFUNDED — quyết định của luồng thiết kế), tiền hoàn ghi trên payment và yêu cầu hoàn; payment sang REFUNDED nếu `refunded_amount = amount` (nhả voucher lúc đó, §5.4);
   - cổng **từ chối rõ ràng** ⇒ REFUND FAILED, trừ lại số đã giữ. "Rõ ràng" là một **danh sách cho phép** mã từ chối của từng cổng (VNPay `vnp_ResponseCode`, MoMo `resultCode`), lập trong plan lát 0 từ tài liệu cổng; mã đang xử lý (MoMo 1000, 7000, 8000, 9000…) và mọi mã ngoài danh sách là **không rõ**. Request **chưa gửi** (breaker đang mở, kiểm tra cục bộ trước khi gửi thất bại) cũng tính là FAILED vì cổng chưa nhận gì;
   - **kết quả không rõ** (timeout, mất kết nối, HTTP lỗi, trả lời không đọc được, mã ngoài danh sách cho phép, ném lỗi) ⇒ REFUND giữ PENDING, số đã giữ giữ nguyên, log error + metric; mọi yêu cầu hoàn mới cho payment có REFUND PENDING bị từ chối (409) và không gọi cổng. Hiện provider không ném mà gói timeout thành `success:false` với `NETWORK_ERROR` (`vnpay.provider.ts:136-145`) hay `HTTP_ERROR` (`momo.provider.ts:223-231`); interface provider (`payment-provider.interface.ts:97`) đổi để phân biệt ba kết cục: thành công, từ chối rõ ràng, không rõ.
+- **Ngày giao dịch gốc khi hoàn qua VNPay** (chủ dự án không phản đối đưa vào commit 3): `vnp_TransactionDate` phải là `vnp_CreateDate` của lượt `pay` gốc, Nest đang gửi lúc gọi hoàn (`vnpay.provider.ts:103`). Nest **chưa lưu** ngày đó: CHARGE chỉ ghi `groupId`, `provider`, `returnUrl` và `paymentUrl` lần đầu (`payment.service.ts:232-248`), IPN không trả `vnp_CreateDate`, và nhánh trả lại PENDING dựng URL mới với `vnp_CreateDate` mới mà không ghi gì. Sửa (quyết định của luồng thiết kế): `vnp_CreateDate` của mọi URL cho một payment = `payments.created_at` (định dạng giờ VN tới giây), cả lần đầu lẫn lúc dựng lại; khi hoàn, `vnp_TransactionDate` = `payments.created_at` cùng định dạng. Không cần cột hay khoá `metadata` mới. Payment VNPay tạo trước bản sửa: lấy `vnp_CreateDate` từ `paymentUrl` của dòng CHARGE (đúng với URL đầu, có thể sai nếu khách trả bằng URL dựng lại; chấp nhận vì VNPay trên dev chưa từng chạy thật). `RefundRequest` thêm trường ngày gốc; MoMo không dùng.
 - **Liên kết với yêu cầu hoàn:** giao dịch REFUND ghi `refundRequestId` (trong `rawRequest`) khi đi từ #34 hay từ luồng huỷ đơn đã trả. #34 gặp kết quả không rõ ⇒ trả 502 với mã lỗi riêng (người làm đặt), yêu cầu hoàn giữ PENDING. Chốt SUCCESS ⇒ yêu cầu sang APPROVED (`refundedAmount`, `providerRefundId`), ghi outbox `refund.approved` như nhánh thành công của #34; chốt FAILED ⇒ yêu cầu giữ PENDING, admin duyệt lại được (quyết định của luồng thiết kế).
 - **Route mới chốt tay** (cả Nest lẫn Go): `PATCH /admin/payments/:id/refund-transactions/:txnId/resolve` thân `{ "result": "SUCCESS" | "FAILED", "note": string }` (đường dẫn và tên trường người làm chốt trong plan lát 0). Quyền `refund:manage`, RequireRecentAuth, rate limit như #21, ghi audit. Chỉ nhận REFUND đang PENDING (khác ⇒ 409). SUCCESS ⇒ như nhánh thành công; FAILED ⇒ như nhánh từ chối. Admin xác minh trên trang merchant của cổng trước khi chốt; route không gọi cổng (`getPaymentStatus` của VNPay còn là stub).
 - **Test:** hai lượt duyệt song song ⇒ cổng bị gọi đúng một lần; cổng timeout ⇒ PENDING, duyệt lại 409 không gọi cổng, chốt FAILED nhả, chốt SUCCESS hoàn tất.
@@ -131,7 +133,25 @@ Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của S
 
 - **Lỗi:** `computeDiscountAmount` lấy `subtotal × % / 100` không làm tròn (`discount-calculator.ts:139-141`) ⇒ tổng đơn lẻ ⇒ MoMo `Math.round`, VNPay `toFixed(0)` của URL thanh toán (`vnpay.provider.ts:45`) lệch số trong DB ⇒ IPN `AMOUNT_MISMATCH`, payment kẹt.
 - **Sửa:** làm tròn xuống tới đồng (`ROUND_DOWN`, 0 chữ số lẻ) ngay sau phép tính phần trăm, trước khi so `maxDiscount`.
-- **Còn nguồn số lẻ khác:** giá SKU (`@IsNumber()`, `create-product.dto.ts:44-47`, `update-sku.dto.ts:5-9`) và `discountValue`/`maxDiscount` của voucher (`@IsNumberString()`, `create-admin-voucher.dto.ts:22, :24`, `create-seller-voucher.dto.ts:20, :22`) nhận số lẻ. Cách xử lý: **[chờ chủ dự án — câu hỏi sau đọc thử]**.
+- **Chặn số lẻ ở đầu vào (QĐ4b-16):** các nguồn số lẻ khác là giá SKU (`@IsNumber()`, `create-product.dto.ts:44-52`, `update-sku.dto.ts:5-15`) và tiền của voucher (`@IsNumberString()`, `create-admin-voucher.dto.ts:22-24`, `create-seller-voucher.dto.ts:20-22`). Mọi đơn là VND (`checkout.service.ts:223`), nên luật là **số tiền phải là số nguyên đồng**, gửi số lẻ thì 400:
+  - SKU: `price`, `originalPrice` khi tạo sản phẩm (`POST /products`, SKU con), thêm SKU (`POST /products/:id/skus`), sửa SKU (`PATCH /products/:id/skus/:skuId`);
+  - voucher (admin và seller, chỉ khi tạo; `UpdateVoucherDto` không có trường tiền): `maxDiscount`, `minOrderValue`, và `discountValue` **khi `type = FIXED_AMOUNT`**. Với `type = PERCENTAGE`, `discountValue` là phần trăm, giữ nhận số lẻ (12,5 hợp lệ); tiền giảm ra đồng chẵn nhờ làm tròn ở trên. Luật theo `type` là kiểm tra chéo trường, đặt ở service (hay `ValidateIf`); thông điệp lỗi người làm đặt, nhưng thân lỗi 400 phải giống nhau ở Nest và Go.
+  - Không thêm kiểm tra khác (ví dụ trần 100% cho phần trăm hiện không có): ngoài phạm vi.
+- **Phải sửa cả Go, trong lát 0:** các route ghi sản phẩm, SKU và voucher đã chạy Go trên dev (`routes.yaml`: `POST /products`, `POST /products/:id/skus`, `PATCH /products/:id/skus/:skuId`, `POST /admin/vouchers`, `POST /dashboard/vouchers`), nên chỉ sửa Nest thì người dùng vẫn nhập được số lẻ. Go đổi validate trong `internal/catalog/product` (`dto_ghi.go`) và `internal/marketing/voucher` (`dto.go`, service) **trong cùng lát 0, sau commit 2 của Nest**: chụp lại golden các route đó từ Nest đã sửa (thêm ca số lẻ cho từng trường), chạy lại replaydiff đủ cổng SP3 §4.4 cho các route đó, rồi chủ dự án deploy Go cùng đợt với Nest. Hai bên trả cùng thân lỗi nên thứ tự deploy không quan trọng; chừng nào Go chưa deploy thì dev vẫn nhận số lẻ.
+- **Dữ liệu lẻ có sẵn trên dev:** luật mới không sửa dữ liệu cũ. Chủ dự án chạy câu chỉ đọc dưới đây trên dev; có dòng thì xử lý riêng (sửa tay hay bỏ), không thuộc commit nào:
+  ```sql
+  SELECT 'sku' AS bang, id::text, price, original_price AS phu FROM catalog.product_skus
+   WHERE price <> trunc(price) OR original_price <> trunc(original_price)
+  UNION ALL
+  SELECT 'coupon', id::text, discount_value, coalesce(max_discount, min_order_value) FROM marketing.coupons
+   WHERE (type = 'FIXED_AMOUNT' AND discount_value <> trunc(discount_value))
+      OR max_discount <> trunc(max_discount) OR min_order_value <> trunc(min_order_value)
+  UNION ALL
+  SELECT 'cart_item', id::text, price, NULL FROM trading.cart_items
+   WHERE price <> trunc(price);
+  ```
+  (`cart_items.price` là giá chụp lúc thêm vào giỏ, nên giỏ cũ có thể còn số lẻ dù SKU đã sửa.)
+- Giá flash sale (`flashSalePrice`, `add-items.dto.ts:30`) cũng nhận số lẻ; thuộc SP5, ghi lại để SP5 áp cùng luật.
 - **Test:** 12,5% của 99.999 ⇒ 12.499; bộ ca biên dùng lại làm corpus so Node với Go (§8).
 
 ### 5.7 NB-047, NB-048 (QĐ4b-11)
@@ -234,14 +254,16 @@ Nest sau commit cuối của §5, dựng offline bằng `scripts/probe/p-offline
 - Từng route đổi `routes.yaml` sang `go`, lùi bằng cách đổi lại `nest`. Worker: bật Go (`GO_WORKERS_ON`) trước, tắt Nest (`NEST_WORKERS_OFF`) sau, như runbook SP4a. Mỗi lần cắt một dòng `docs/cutover-log.md`; runbook viết theo từng lát (plan của lát đó).
 - **Việc của chủ dự án:**
   1. Duyệt và (sau khi push) deploy 3 commit Nest của §5 lên dev trước lát 1.
-  2. Trước lát 3, chạy một lượt sandbox VNPay trên máy mình qua tunnel (ngrok vào proxy, IPN `/api/v1/webhooks/vnpay/ipn`): trả tiền, nhận IPN, hoàn một phần. Ghi lại kết quả 4 điểm:
+  2. Trước lát 3, chạy một lượt sandbox VNPay trên máy mình qua tunnel (ngrok vào proxy, IPN `/api/v1/webhooks/vnpay/ipn`): trả tiền, nhận IPN, hoàn một phần. Ghi lại kết quả 6 điểm:
      - host thanh toán mới `sandbox.vnpaytest.vn` (mặc định trong `.env.example` và `env.validation.ts` của Nest vẫn là `sandbox.vnpayment.vn`); host của API hoàn tiền chưa xác nhận;
      - hoàn một phần `vnp_TransactionType = '03'` có được nhận;
      - chữ ký khi `vnp_OrderInfo` có dấu cách (Nest mã hoá `%20`, mẫu VNPay dùng `+`);
      - `vnp_NotifyUrl` (tài liệu VNPay không có tham số này; IPN khai ở merchant) có làm sai chữ ký;
-     - hoàn tiền với `vnp_TransactionDate` = lúc gọi (`vnpay.provider.ts:103`) thay cho ngày của giao dịch gốc: VNPay nhiều khả năng đòi ngày gốc (`vnp_CreateDate`), nên lượt hoàn có thể bị từ chối vì điểm này.
+     - hoàn tiền với `vnp_TransactionDate` = `vnp_CreateDate` của lượt trả gốc (bản sửa ở §5.3) được nhận;
+     - URL dựng lại sau vài phút mà vẫn giữ `vnp_CreateDate` cũ (= `created_at` của payment, §5.3) vẫn trả được.
      Kết quả lượt này quyết định có phải sửa chữ ký hay loại hoàn tiền (sửa ở Nest trước, rồi Go, theo QĐ4b-1).
-  3. Cắt từng route theo runbook từng lát.
+  3. Chạy câu SQL chỉ đọc ở §5.6 trên dev và xử lý dòng lẻ (nếu có) trước lát 3.
+  4. Cắt từng route theo runbook từng lát.
 - Trạng thái dev lúc viết spec (theo lời chủ dự án và `cutover-log`, chưa kiểm trên dev): Go chạy binary trước `a83c480`; `NODE_ENV` của Nest trên dev chưa rõ (quyết định Mock có chạy được không).
 
 ## 10. Sai khác cố ý và lỗi port nguyên
@@ -269,7 +291,7 @@ Mọi thứ khác 0 diff so với Nest sau đợt sửa.
 ## 11. Plan
 
 Viết bằng superpowers:writing-plans, **mỗi lát một file** trong `docs/superpowers/plans/`:
-1. Lát 0 — đợt sửa Nest (3 commit repo Nest, test jest, cập nhật `perms:USER` và test RBAC phía Go, `nest-bugs.md`, cờ Go 3 tên cron).
+1. Lát 0 — đợt sửa Nest (3 commit repo Nest, test jest, cập nhật `perms:USER` và test RBAC phía Go, `nest-bugs.md`, cờ Go 3 tên cron, chặn số lẻ phía Go kèm golden và replaydiff lại các route ghi sản phẩm/voucher).
 2. Lát 1 — giỏ hàng (kèm phần harness chung của SP4b ở §8.1 dùng được cho mọi lát).
 3. Lát 2 — chỉ đọc.
 4. Lát 3 — lõi tiền.
@@ -291,8 +313,9 @@ Plan lát sau viết khi lát trước đã làm và cắt xong trên dev (QĐ4b
 | Rủi ro | Xử lý |
 |---|---|
 | Sửa ở Nest làm lệch hành vi đang chạy trên dev | test jest cho từng sửa; chủ dự án duyệt từng commit; deploy trước lát 1, quan sát trước khi cắt |
-| Sandbox VNPay khác tài liệu (host, `03`, `%20`, `vnp_NotifyUrl`) | lượt thử của chủ dự án trước lát 3; sửa ở Nest trước rồi Go |
+| Sandbox VNPay khác tài liệu (host, `03`, `%20`, `vnp_NotifyUrl`, ngày gốc khi hoàn, `vnp_CreateDate` giữ nguyên khi dựng lại URL) | lượt thử của chủ dự án trước lát 3; sửa ở Nest trước rồi Go |
 | Chạy chồng Go/Nest trên cùng bảng | CAS `version`/UPDATE có điều kiện như Nest; cùng chuỗi idempotency, cùng khoá Redis; oversell test chạy khi hai bên cùng nhận checkout |
 | Số học decimal.js khác shopspring | corpus §8.3 mục 3; sau §5.6 số ra cổng là đồng chẵn |
 | REFUND PENDING tồn đọng | metric + log error; route chốt tay; runbook lát 5 có câu SQL liệt kê |
+| Dữ liệu giá lẻ cũ trên dev (SKU, voucher, giỏ) vẫn ra tổng lẻ | câu SQL chỉ đọc ở §5.6; chủ dự án xử lý trước lát 3 |
 | Mock không chạy trên dev nếu `NODE_ENV=production` | xác định ở lát 3; khi đó kiểm luồng thanh toán bằng sandbox |
