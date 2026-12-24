@@ -2,7 +2,7 @@
 
 - **Ngày:** 2026-12-24
 - **Spec cha:** `docs/superpowers/specs/2026-12-20-sp4-trading-design.md` (§9 là khung SP4b; spec này thay chỗ "addendum chi tiết viết sau"). Spec tổng: `docs/superpowers/specs/2026-09-12-flash-sale-go-migration-design.md`.
-- **Trạng thái:** chờ chủ dự án duyệt. Plan viết theo từng lát (§11), plan đầu tiên là đợt sửa Nest.
+- **Trạng thái:** đã duyệt 2026-12-24 (chủ dự án: "Duyệt, viết plan Nest"). Plan viết theo từng lát (§11), plan đầu tiên là đợt sửa Nest.
 - **Khảo sát làm nền:** đọc code Nest `475ac71` (`backend/src/modules/{cart,checkout,order,payment,refund,saga,voucher,stock,jobs,messaging}`), `routes.yaml`, các khối Go đã có. Mọi số dòng dưới đây là của Nest `475ac71`.
 
 ## 0. Bối cảnh và lý do
