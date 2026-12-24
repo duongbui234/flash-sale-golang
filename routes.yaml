@@ -195,5 +195,117 @@
   mode: go
 - match: "GET /api/v1/feature-flags/bootstrap"
   mode: go
+# SP3 lát 3c.
+- match: "GET /api/v1/seller-application/me"
+  mode: go
+- match: "GET /api/v1/seller-application/pending"
+  mode: go
+- match: "GET /api/v1/shops/admin/list"
+  mode: go
+- match: "POST /api/v1/seller-application/apply"
+  mode: go
+- match: "PATCH /api/v1/seller-application/{id}/reject"
+  mode: go
+- match: "PATCH /api/v1/seller-application/{id}/approve"
+  mode: go
+- match: "PATCH /api/v1/shops/me"
+  mode: go
+- match: "PATCH /api/v1/shops/me/status"
+  mode: go
+- match: "PATCH /api/v1/shops/admin/{id}/ban"
+  mode: go
+- match: "PATCH /api/v1/shops/admin/{id}/unban"
+  mode: go
+# SP3 lát 3e.
+- match: "PATCH /api/v1/products/{id}/skus/{skuId}"
+  mode: go
+- match: "POST /api/v1/products/{id}/attributes"
+  mode: go
+- match: "POST /api/v1/products/{id}/skus"
+  mode: go
+- match: "PATCH /api/v1/products/{id}"
+  mode: go
+- match: "DELETE /api/v1/products/{id}"
+  mode: go
+- match: "PATCH /api/v1/products/{id}/restore"
+  mode: go
+- match: "POST /api/v1/products"
+  mode: go
+# SP3 lát 3d.1.
+- match: "POST /api/v1/products/{productId}/images"
+  mode: go
+- match: "PATCH /api/v1/products/{productId}/images/{imageId}/main"
+  mode: go
+- match: "DELETE /api/v1/products/{productId}/images/{imageId}"
+  mode: go
+# SP3 lát 3f — đọc (cắt chung một HUP).
+- match: "GET /api/v1/vouchers"
+  mode: go
+- match: "GET /api/v1/vouchers/my"
+  mode: nest
+- match: "GET /api/v1/vouchers/{code}"
+  mode: go
+- match: "GET /api/v1/shops/{id}/vouchers"
+  mode: go
+- match: "GET /api/v1/dashboard/vouchers"
+  mode: go
+- match: "GET /api/v1/dashboard/vouchers/{id}/stats"
+  mode: go
+- match: "GET /api/v1/admin/vouchers"
+  mode: go
+- match: "GET /api/v1/admin/vouchers/{id}/audit"
+  mode: go
+- match: "POST /api/v1/vouchers/claim"
+  mode: go
+- match: "POST /api/v1/dashboard/vouchers"
+  mode: go
+- match: "PATCH /api/v1/dashboard/vouchers/{id}"
+  mode: go
+- match: "DELETE /api/v1/dashboard/vouchers/{id}"
+  mode: go
+- match: "POST /api/v1/admin/vouchers"
+  mode: go
+- match: "PATCH /api/v1/admin/vouchers/{id}"
+  mode: go
+- match: "DELETE /api/v1/admin/vouchers/{id}"
+  mode: go
+# SP3 lát 3d.2.
+- match: "POST /api/v1/upload/presigned"
+  mode: go
+- match: "POST /api/v1/upload/confirm"
+  mode: go
+- match: "DELETE /api/v1/upload/{id}"
+  mode: go
+- match: "POST /api/v1/upload/review-image"
+  mode: go
+- match: "POST /api/v1/upload/review-video"
+  mode: go
+- match: "POST /api/v1/shops/me/logo/upload-url"
+  mode: go
+- match: "PATCH /api/v1/shops/me/logo/confirm"
+  mode: go
+# SP3 lát 3g — đọc (cắt chung một HUP).
+- match: "GET /api/v1/reviews/me"
+  mode: go
+- match: "GET /api/v1/seller/reviews"
+  mode: go
+- match: "GET /api/v1/admin/reviews/queue"
+  mode: go
+- match: "POST /api/v1/reviews/{id}/votes"
+  mode: go
+- match: "DELETE /api/v1/reviews/{id}/votes"
+  mode: go
+- match: "POST /api/v1/reviews/{id}/reports"
+  mode: go
+- match: "PATCH /api/v1/seller/reviews/{id}/reply"
+  mode: go
+- match: "PATCH /api/v1/admin/reviews/{id}/status"
+  mode: go
+- match: "DELETE /api/v1/reviews/{id}"
+  mode: go
+- match: "POST /api/v1/reviews"
+  mode: go
+- match: "PATCH /api/v1/reviews/{id}"
+  mode: go
 - match: "*"
   mode: nest

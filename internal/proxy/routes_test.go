@@ -634,6 +634,197 @@ func TestRoutesYAML_ShopsMeVeNest(t *testing.T) {
 	}
 }
 
+func TestRoutesYAML_SP3C(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	want := []string{
+		"GET /api/v1/seller-application/me",
+		"GET /api/v1/seller-application/pending",
+		"GET /api/v1/shops/admin/list",
+		"POST /api/v1/seller-application/apply",
+		"PATCH /api/v1/seller-application/{id}/reject",
+		"PATCH /api/v1/seller-application/{id}/approve",
+		"PATCH /api/v1/shops/me",
+		"PATCH /api/v1/shops/me/status",
+		"PATCH /api/v1/shops/admin/{id}/ban",
+		"PATCH /api/v1/shops/admin/{id}/unban",
+	}
+	got := make(map[string]Mode)
+	for _, rule := range tbl.Rules() {
+		got[rule.Match] = rule.Mode
+	}
+	for _, match := range want {
+		if mode, ok := got[match]; !ok {
+			t.Errorf("routes.yaml: thiếu rule %q", match)
+		} else if mode != ModeGo {
+			t.Errorf("routes.yaml: rule %q mode = %s, muốn go", match, mode)
+		}
+	}
+}
+
+func TestRoutesYAML_SP3E(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	want := []string{
+		"PATCH /api/v1/products/{id}/skus/{skuId}",
+		"POST /api/v1/products/{id}/attributes",
+		"POST /api/v1/products/{id}/skus",
+		"PATCH /api/v1/products/{id}",
+		"DELETE /api/v1/products/{id}",
+		"PATCH /api/v1/products/{id}/restore",
+		"POST /api/v1/products",
+	}
+	got := make(map[string]Mode)
+	for _, rule := range tbl.Rules() {
+		got[rule.Match] = rule.Mode
+	}
+	for _, match := range want {
+		t.Run(match, func(t *testing.T) {
+			if mode, ok := got[match]; !ok {
+				t.Errorf("routes.yaml: thiếu rule %q", match)
+			} else if mode != ModeGo {
+				t.Errorf("routes.yaml: rule %q mode = %s, muốn go", match, mode)
+			}
+		})
+	}
+}
+
+func TestRoutesYAML_SP3D1(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	want := []string{
+		"POST /api/v1/products/{productId}/images",
+		"PATCH /api/v1/products/{productId}/images/{imageId}/main",
+		"DELETE /api/v1/products/{productId}/images/{imageId}",
+	}
+	got := make(map[string]Mode)
+	for _, rule := range tbl.Rules() {
+		got[rule.Match] = rule.Mode
+	}
+	for _, match := range want {
+		t.Run(match, func(t *testing.T) {
+			if mode, ok := got[match]; !ok {
+				t.Errorf("routes.yaml: thiếu rule %q", match)
+			} else if mode != ModeGo {
+				t.Errorf("routes.yaml: rule %q mode = %s, muốn go", match, mode)
+			}
+		})
+	}
+}
+
+func TestRoutesYAML_SP3F(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	want := []struct {
+		match string
+		mode  Mode
+	}{
+		{"GET /api/v1/vouchers", ModeGo},
+		{"GET /api/v1/vouchers/my", ModeNest},
+		{"GET /api/v1/vouchers/{code}", ModeGo},
+		{"GET /api/v1/shops/{id}/vouchers", ModeGo},
+		{"GET /api/v1/dashboard/vouchers", ModeGo},
+		{"GET /api/v1/dashboard/vouchers/{id}/stats", ModeGo},
+		{"GET /api/v1/admin/vouchers", ModeGo},
+		{"GET /api/v1/admin/vouchers/{id}/audit", ModeGo},
+		{"POST /api/v1/vouchers/claim", ModeGo},
+		{"POST /api/v1/dashboard/vouchers", ModeGo},
+		{"PATCH /api/v1/dashboard/vouchers/{id}", ModeGo},
+		{"DELETE /api/v1/dashboard/vouchers/{id}", ModeGo},
+		{"POST /api/v1/admin/vouchers", ModeGo},
+		{"PATCH /api/v1/admin/vouchers/{id}", ModeGo},
+		{"DELETE /api/v1/admin/vouchers/{id}", ModeGo},
+	}
+	got := make(map[string]Mode)
+	for _, rule := range tbl.Rules() {
+		got[rule.Match] = rule.Mode
+	}
+	for _, tc := range want {
+		t.Run(tc.match, func(t *testing.T) {
+			if mode, ok := got[tc.match]; !ok {
+				t.Errorf("routes.yaml: thiếu rule %q", tc.match)
+			} else if mode != tc.mode {
+				t.Errorf("routes.yaml: rule %q mode = %s, muốn %s", tc.match, mode, tc.mode)
+			}
+		})
+	}
+
+	rule := tbl.Match(http.MethodGet, "/api/v1/vouchers/my")
+	if rule.Match != "GET /api/v1/vouchers/my" || rule.Mode != ModeNest {
+		t.Errorf("routes.yaml: Match(GET /vouchers/my) = %+v, muốn exception Nest cụ thể trước {code}", rule)
+	}
+}
+
+func TestRoutesYAML_SP3D2(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	want := []string{
+		"POST /api/v1/upload/presigned",
+		"POST /api/v1/upload/confirm",
+		"DELETE /api/v1/upload/{id}",
+		"POST /api/v1/upload/review-image",
+		"POST /api/v1/upload/review-video",
+		"POST /api/v1/shops/me/logo/upload-url",
+		"PATCH /api/v1/shops/me/logo/confirm",
+	}
+	got := make(map[string]Mode)
+	for _, rule := range tbl.Rules() {
+		got[rule.Match] = rule.Mode
+	}
+	for _, match := range want {
+		t.Run(match, func(t *testing.T) {
+			if mode, ok := got[match]; !ok {
+				t.Errorf("routes.yaml: thiếu rule %q", match)
+			} else if mode != ModeGo {
+				t.Errorf("routes.yaml: rule %q mode = %s, muốn go", match, mode)
+			}
+		})
+	}
+}
+
+func TestRoutesYAML_SP3G(t *testing.T) {
+	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
+	if err != nil {
+		t.Fatalf("nạp routes.yaml: %v", err)
+	}
+	want := []string{
+		"GET /api/v1/reviews/me",
+		"GET /api/v1/seller/reviews",
+		"GET /api/v1/admin/reviews/queue",
+		"POST /api/v1/reviews/{id}/votes",
+		"DELETE /api/v1/reviews/{id}/votes",
+		"POST /api/v1/reviews/{id}/reports",
+		"PATCH /api/v1/seller/reviews/{id}/reply",
+		"PATCH /api/v1/admin/reviews/{id}/status",
+		"DELETE /api/v1/reviews/{id}",
+		"POST /api/v1/reviews",
+		"PATCH /api/v1/reviews/{id}",
+	}
+	got := make(map[string]Mode)
+	for _, rule := range tbl.Rules() {
+		got[rule.Match] = rule.Mode
+	}
+	for _, match := range want {
+		t.Run(match, func(t *testing.T) {
+			if mode, ok := got[match]; !ok {
+				t.Errorf("routes.yaml: thiếu rule %q", match)
+			} else if mode != ModeGo {
+				t.Errorf("routes.yaml: rule %q mode = %s, muốn go", match, mode)
+			}
+		})
+	}
+}
+
 // muonModeBatBien kiểm mode của các rule mà mode KHÔNG đổi theo tiến độ cắt
 // route: không khớp gì ("") và "*" luôn nest (P7, P9), "GET /api/v1/shops/me"
 // luôn nest (spec §11.3). Rule của route đang cắt (shadow → go, hay rollback
@@ -786,7 +977,7 @@ func TestRoutesYAML_ProductReviews(t *testing.T) {
 		{"GET", "/api/v1/Products/" + uuid + "/reviews", bienTheHoaVeNest},
 		{"GET", "/api/v1/products/" + uuid + "/reviews/x", "*"},
 		{"POST", "/api/v1/products/" + uuid + "/reviews", "*"},
-		{"GET", "/api/v1/reviews/me", "*"},
+		{"GET", "/api/v1/reviews/me", "GET /api/v1/reviews/me"},
 		{"GET", "/api/v1/products/" + uuid + "/images", "GET /api/v1/products/{productId}/images"},
 		{"GET", "/api/v1/products/" + uuid, "GET /api/v1/products/{idOrSlug}"},
 	} {
@@ -846,7 +1037,7 @@ func TestRoutesYAML_CategoriesDescendants(t *testing.T) {
 //     nest đứng trước như /shops/me.
 //   - Rule 4 segment không nuốt danh sách /products (3), /products/skus/search,
 //     /products/{id}/reviews hay /products/{id}/images (5). PATCH/DELETE
-//     /products/{id} của Nest cùng hình dạng nhưng khác method ⇒ về "*".
+//     /products/{id} của Nest cùng hình dạng nhưng khác method ⇒ rule SP3e.
 //   - volatile phải đúng NGUYÊN VĂN danh sách của spec §11.B (KS-R18): thêm một
 //     đường là che một lệch thật, bớt một đường là phiên shadow đỏ oan.
 //
@@ -875,8 +1066,8 @@ func TestRoutesYAML_ProductsDetail(t *testing.T) {
 		{"GET", "/api/v1/products/skus/search", "*"},
 		{"GET", "/api/v1/products/" + uuid + "/reviews", "GET /api/v1/products/{productId}/reviews"},
 		{"GET", "/api/v1/products/" + uuid + "/images", "GET /api/v1/products/{productId}/images"},
-		{"PATCH", "/api/v1/products/" + uuid, "*"},
-		{"DELETE", "/api/v1/products/" + uuid, "*"},
+		{"PATCH", "/api/v1/products/" + uuid, "PATCH /api/v1/products/{id}"},
+		{"DELETE", "/api/v1/products/" + uuid, "DELETE /api/v1/products/{id}"},
 	} {
 		muonRule(t, tbl, c.method, c.path, c.rule, rule)
 	}
@@ -903,7 +1094,7 @@ func TestRoutesYAML_ProductsDetail(t *testing.T) {
 //   - Nest: @Controller('products') @Get() (product.controller.ts:38,57), không
 //     @Public ⇒ JwtAuthGuard toàn cục. Rule 3 segment không va detail (4
 //     segment), reviews, images hay skus/search (5); POST /products (tạo sản
-//     phẩm) cùng hình dạng nhưng khác method ⇒ về "*".
+//     phẩm) cùng hình dạng nhưng khác method ⇒ rule SP3e.
 //   - "/" cuối vào rule (Express strict:false; Go RoutePath); "//" có segment
 //     rỗng nên không khớp rule nào (Nest 404). Query không tham gia khớp rule.
 //   - Ở shadow/go rule so literal phân biệt hoa thường: /PRODUCTS về "*" (Nest
@@ -929,7 +1120,7 @@ func TestRoutesYAML_ProductsList(t *testing.T) {
 		{"GET", "/api/v1/products//", ""},
 		{"GET", "/api/v1/PRODUCTS", bienTheHoaVeNest},
 		{"GET", "/api/v1/Products/", bienTheHoaVeNest},
-		{"POST", "/api/v1/products", "*"},
+		{"POST", "/api/v1/products", "POST /api/v1/products"},
 		{"GET", "/api/v1/product", "*"},
 		{"GET", "/api/v1/products/" + uuid, "GET /api/v1/products/{idOrSlug}"},
 		{"GET", "/api/v1/products/skus", "GET /api/v1/products/{idOrSlug}"},
