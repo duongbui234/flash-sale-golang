@@ -138,7 +138,7 @@ Thứ tự (spec §7.2, ít rủi ro trước): `search-popular` → `idempotenc
 
 - Mỗi lần cắt **một** worker, quan sát đủ một chu kỳ (mục 4 bước 4) rồi mới sang worker kế.
 - `search-category-moved` chỉ cắt sau R1 (Go phát `category.moved` khi move category): **đã xong** ở master `058b0dd`, `8950fdd`, có trong binary ≥ `cb3ad06` (P1).
-- `outbox-publisher`: làm xong việc theo sau "NotifyBlocked" (mục 5.9) trước khi cắt; chưa xong thì chỉ cắt khi chủ dự án chấp nhận theo dõi alarm như mục 5.9.
+- `outbox-publisher`: Go fail nhanh khi broker chặn connection (NotifyBlocked, ID-042) từ commit fast-fail; binary Go trên dev phải có commit đó (P1). Binary cũ hơn thì theo dõi alarm như mục 5.9 (cách đã dùng khi cắt ngày 2026-12-21).
 - `file-gc` cắt cuối, chỉ khi chủ dự án cho Go **xoá thật** trên MinIO dev (luật dừng 7). Không chặn SP4b.
 - QĐ4-9: chín worker còn lại (mọi worker trừ `file-gc`) phải chạy bằng Go **trước** route tiền đầu tiên của SP4b.
 
@@ -282,20 +282,39 @@ Chu kỳ chỉ có khi có người move category (`PATCH /api/v1/categories/{id
 
 Chọn `PENDING` đến hạn `FOR UPDATE SKIP LOCKED LIMIT 100`, publish qua channel confirm với breaker `rabbitmq-publish` (timeout 2 s mặc định theo `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`, 3 lần thử), đánh dấu `PUBLISHED` một câu cho cả lô; thất bại thì `retry_count + 1`, `next_retry_at = NOW() + n² giây`, tới `max_retries` thì `FAILED`.
 
-**Việc theo sau phải xong trước khi cắt trên dev: NotifyBlocked fast-fail cho `mq.Publisher`.** Khi broker bật memory/disk alarm, nó chặn connection (`connection.blocked`): publish không trả lỗi ngay mà treo tới breaker timeout 2 s. Mỗi lần publish bị chặn như vậy để lại **2 goroutine và 1 channel id** cho tới khi bỏ alarm. Breaker không mở (5 lượt/10 s dưới ngưỡng volume 10). Channel id có trần `channel_max` 2047, nên alarm kéo dài khoảng **68 phút** thì hết channel id; connection đó dùng chung với consumer của Go, nên lúc ấy consumer cũng không mở lại được channel. Nest có hiện tượng tương tự (lời hứa treo), nên đây không phải sai khác hành vi, nhưng phải có cách bỏ nhanh trước khi Go một mình giữ publisher.
+**Khi broker bật memory/disk alarm (`connection.blocked`): fail nhanh (ID-042).** Cần binary Go api có commit fast-fail (P1); binary cũ hơn vẫn chạy theo cách cũ (mỗi publish bị chặn treo 2 s, giữ 2 goroutine và 1 channel id tới khi bỏ alarm; khoảng 68 phút alarm thì hết `channel_max` 2047 trên connection dùng chung với consumer), lúc ấy làm theo cách theo dõi cũ: `go_goroutines` tăng đều hay alarm quá 30 phút thì khởi động lại Go api sau khi bỏ alarm.
 
-Cắt khi việc trên chưa xong (chỉ khi chủ dự án chấp nhận):
+Với binary đủ mới, trong lúc alarm người vận hành thấy:
 
-- Trước khi bật Go và trong suốt quãng quan sát: `mqalarm` phải `False/False`.
-- Alarm bật: (1) xử lý nguyên nhân trên broker (giải phóng đĩa, bộ nhớ của `flashsale_rabbitmq`); (2) theo dõi `go_goroutines` của Go api (mỗi nhịp bị chặn +2); (3) alarm quá **30 phút** hoặc `go_goroutines` tăng đều thì rollback `outbox-publisher` về Nest (mục 4) hoặc khởi động lại Go api sau khi bỏ alarm để trả channel id. Trong lúc bị chặn, event lần lượt đi nhánh retry; event chạm `max_retries` (mặc định 5) thành `FAILED` và log `Outbox event <id> reached max retries … Manual intervention needed.` ở **cả hai** backend.
-- Đưa event `FAILED` vì alarm về `PENDING` là **GHI DEV — chỉ làm khi chủ dự án đồng ý**, sau khi bỏ alarm và xem từng dòng:
+- `mqalarm` ra `mem_alarm=True` hay `disk_free_alarm=True`.
+- Log Go: một dòng warn `mq: connection blocked by broker` kèm `"reason":"low on memory"` (hay `low on disk space`) khi connection của Go bị chặn. Broker chỉ chặn một connection khi nó publish trong lúc alarm, nên dòng này hiện ở nhịp đầu có event sau khi alarm bật, không phải đúng lúc alarm bật. Bỏ alarm thì có info `mq: connection unblocked by broker`.
+- Mỗi event tới hạn hỏng **ngay**, không chờ 2 s: warn `AMQP publish failed for event <id> (<event_type>): mq: publish <exchange>/<routing key>: mq: broker chặn connection (connection.blocked): low on memory`, rồi `Outbox tick: published=0 failed=<n> duration=<vài>ms`. Không có `retry_attempt` cho lỗi này (một lượt mỗi event).
+- Breaker `rabbitmq-publish` mở khi khoảng 10 event hỏng trong 10 s: `cb_state{name="rabbitmq-publish"} 2`, log warn `cb_state` sang `OPEN`; từ đó lỗi trong log là `Breaker is open` (`cb_calls_total{name="rabbitmq-publish",outcome="short-circuit"}` tăng thay cho `outcome="fail"`), 15 s sau sang `HALF_OPEN` và thử một lượt.
+- `go_goroutines` **không** tăng theo nhịp: chỉ lượt đang chờ đúng lúc bị chặn giữ 2 goroutine tới khi bỏ alarm; Go không mở thêm channel nào trong lúc bị chặn. Không còn lý do rollback hay khởi động lại vì goroutine/channel id.
+
+```bash
+mqalarm
+curl -s http://localhost:8180/api/v1/metrics | grep -E '^go_goroutines|^cb_state\{name="rabbitmq-publish"|^cb_calls_total\{name="rabbitmq-publish"'
+q "SELECT status, retry_count, count(*) FROM platform.outbox_events WHERE status <> 'PUBLISHED' GROUP BY 1, 2 ORDER BY 1, 2"
+```
+
+Event về sau thế nào:
+
+- Mỗi lần tới hạn, event `retry_count + 1`, `next_retry_at = NOW() + n²` giây (1, 4, 9, 16 s), `last_error = 'AMQP publish returned false'`; tới `max_retries` (mặc định 5) thì `FAILED` và log error `Outbox event <id> reached max retries (5) — marked FAILED. Manual intervention needed.` Cả lô 100 event đi nhánh này trong một nhịp, nên alarm dài hơn khoảng **30 s** (cộng thời gian breaker mở) đưa mọi event đang chờ, kể cả event mới tạo trong lúc alarm, sang `FAILED`. Đây là khác Nest về giờ tường (ID-042): Nest hỏng mỗi event sau 2 s và một nhịp chỉ kịp khoảng 15 event trước khi tx 30 s hết hạn, nên đi tới `FAILED` chậm hơn nhiều.
+- Bỏ alarm: Go tự publish tiếp event còn `PENDING` khi chúng tới hạn (breaker đang mở thì chờ `HALF_OPEN`, một lượt thành công thì đóng). Không phải khởi động lại gì.
+- Event `FAILED` vì alarm thì phải đưa về `PENDING` bằng tay. Đây là **GHI DEV — chỉ làm khi chủ dự án đồng ý**, sau khi bỏ alarm (`mqalarm` `False/False`) và xem từng dòng (`created_at`/`id` trong quãng alarm):
+
+  ```bash
+  q "SELECT id, event_type, aggregate_type, aggregate_id, retry_count, created_at FROM platform.outbox_events WHERE status = 'FAILED' AND last_error = 'AMQP publish returned false' ORDER BY id"
+  ```
 
   ```sql
   UPDATE platform.outbox_events SET status = 'PENDING', retry_count = 0, next_retry_at = NULL
   WHERE status = 'FAILED' AND last_error = 'AMQP publish returned false' AND id IN (<id đã xem>);
   ```
 
-  Một số event trong đó có thể **đã tới** consumer: publish bị chặn mà Go bỏ cuộc lúc hết breaker timeout vẫn có thể được broker nhận và confirm muộn khi bỏ alarm (channel bị bỏ nhưng frame đã gửi), trong khi dòng outbox đã đi nhánh retry rồi `FAILED`. Đưa về `PENDING` thì chúng được publish lần nữa; vô hại vì consumer khử trùng bằng `processed_events` (cùng `x-event-id` = id outbox).
+  Một event trong đó có thể **đã tới** consumer: lượt đang chờ đúng lúc connection bị chặn được Go bỏ (trả lỗi), nhưng frame đã gửi vẫn có thể được broker nhận và confirm muộn khi bỏ alarm, trong khi dòng outbox đã đi nhánh retry. Đưa về `PENDING` thì nó được publish lần nữa; vô hại vì consumer khử trùng bằng `processed_events` (cùng `x-event-id` = id outbox).
+- Mạng tới broker **treo** (không có `connection.blocked`, `mqalarm` `False/False`) thì vẫn như cũ: mỗi publish chờ trọn breaker timeout 2 s, giữ 2 goroutine tới khi đường thông. Phân biệt bằng `mqalarm` và việc có hay không dòng `mq: connection blocked by broker`.
 
 Quan sát:
 
@@ -337,4 +356,4 @@ Việc theo sau còn treo: kiểm nhất quán cờ Nest trong `main.ts` (sau `N
 
 
 - Chín worker trừ `file-gc` chạy bằng Go: điều kiện trước route tiền đầu tiên của SP4b (QĐ4-9).
-- Việc còn treo của SP4a: NotifyBlocked fast-fail (mục 5.9, nếu cắt publisher trước khi xong); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1).
+- Việc còn treo của SP4a: đưa binary Go api trên dev lên commit có NotifyBlocked fast-fail (P1; publisher đã cắt từ 2026-12-21 với binary chưa có, mục 5.9) rồi thử một event thật end to end (mục 7); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1).

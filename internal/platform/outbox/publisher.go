@@ -306,8 +306,13 @@ func nguTheoCtx(ctx context.Context, d time.Duration) error {
 // ETIMEDOUT, ENOTFOUND, ECONNREFUSED ⇒ có; lỗi hết giờ (TimeoutError hay chữ
 // "timeout") ⇒ có; còn lại (broker nack, channel đóng) ⇒ không. ctx bị huỷ
 // (breaker hết giờ) ⇒ không: không còn ai chờ kết quả.
+//
+// mq.ErrBiChan (broker chặn connection, ID-042) ⇒ không, kể cả khi lý do của
+// broker có chữ "timeout": ở Nest lượt đầu treo tới hết breaker timeout nên
+// không bao giờ có lượt thứ hai; Go giữ đúng một lượt và một failure của
+// breaker cho mỗi event, chỉ khác là trả ngay thay vì sau 2 s.
 func coTheThuLai(err error) bool {
-	if err == nil || errors.Is(err, breaker.ErrOpen) || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, breaker.ErrOpen) || errors.Is(err, context.Canceled) || errors.Is(err, mq.ErrBiChan) {
 		return false
 	}
 	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ETIMEDOUT) || errors.Is(err, syscall.ECONNREFUSED) {

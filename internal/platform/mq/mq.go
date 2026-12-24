@@ -7,6 +7,7 @@ package mq
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,12 +29,18 @@ const defaultReconnectInterval = 2 * time.Second
 // không chờ nối lại — xem Publisher.Publish.
 var ErrMatKetNoi = errors.New("mq: mất kết nối")
 
+// ErrBiChan: broker đang chặn connection (connection.blocked, do memory hay
+// disk alarm). Publisher trả lỗi bọc nó ngay, không mở channel, không chờ —
+// xem Publisher.Publish và ID-042 (docs/intentional-diffs.md).
+var ErrBiChan = errors.New("mq: broker chặn connection (connection.blocked)")
+
 // amqpConn là tập con hành vi của *amqp.Connection mà package này cần.
 // Tách ra thành interface để test tiêm được một connection giả (không cần
 // broker thật) cho goroutine supervise() — *amqp.Connection thoả interface
 // này một cách tự nhiên, không cần thay đổi gì ở phía thư viện.
 type amqpConn interface {
 	NotifyClose(receiver chan *amqp.Error) chan *amqp.Error
+	NotifyBlocked(receiver chan amqp.Blocking) chan amqp.Blocking
 	Channel() (*amqp.Channel, error)
 	Close() error
 }
@@ -53,11 +60,24 @@ type Conn struct {
 	connected atomic.Bool
 	stop      chan struct{}
 	stopOnce  sync.Once // Close() gọi nhiều lần không được close(stop) hai lần
+
+	log *slog.Logger // nil ⇒ slog.Default()
+
+	// Trạng thái connection.blocked của connection HIỆN TẠI (theoDoiChan).
+	// the tăng mỗi lần dial: báo muộn của connection cũ (khác the) bị bỏ.
+	// khiChan đóng lúc chuyển sang bị chặn (Publish đang chờ thấy ngay), tạo
+	// mới lúc bỏ chặn hay nối lại.
+	bmu     sync.Mutex
+	the     uint64
+	biChan  bool
+	lyDo    string
+	khiChan chan struct{}
 }
 
 // New dial tới RabbitMQ một lần (fail-fast lúc boot — lỗi thì không khởi
-// động), rồi khởi động goroutine giám sát để tự nối lại khi đứt.
-func New(c *config.Config) (*Conn, error) {
+// động), rồi khởi động goroutine giám sát để tự nối lại khi đứt. log nhận
+// dòng báo connection bị chặn/bỏ chặn; nil ⇒ slog.Default().
+func New(c *config.Config, log *slog.Logger) (*Conn, error) {
 	url := fmt.Sprintf("amqp://%s:%s@%s:%d",
 		c.RabbitMQUser, c.RabbitMQPass, c.RabbitMQHost, c.RabbitMQPort)
 	m := &Conn{
@@ -65,6 +85,7 @@ func New(c *config.Config) (*Conn, error) {
 		dialFunc:          dialAMQP,
 		reconnectInterval: defaultReconnectInterval,
 		stop:              make(chan struct{}),
+		log:               log,
 	}
 	if err := m.dial(); err != nil {
 		return nil, err
@@ -84,7 +105,11 @@ func dialAMQP(url string) (amqpConn, error) {
 }
 
 // dial thử mở một connection mới và cập nhật cờ connected tương ứng. Gọi lúc
-// New() (đồng bộ) và từ supervise() (nền, lúc nối lại).
+// New() (đồng bộ) và từ supervise() (nền, lúc nối lại). Connection mới coi là
+// chưa bị chặn cho tới khi chính nó báo connection.blocked (broker chỉ báo
+// khi connection publish trong lúc alarm), nên trạng thái chặn của connection
+// cũ được xoá và NotifyBlocked đăng ký lại trên connection mới — TRƯỚC khi
+// connected=true để Publish đầu tiên đã có người nghe.
 func (m *Conn) dial() error {
 	conn, err := m.dialFunc(m.url)
 	if err != nil {
@@ -94,8 +119,73 @@ func (m *Conn) dial() error {
 	m.mu.Lock()
 	m.conn = conn
 	m.mu.Unlock()
+	m.bmu.Lock()
+	m.the++
+	the := m.the
+	if m.biChan || m.khiChan == nil {
+		m.khiChan = make(chan struct{})
+	}
+	m.biChan, m.lyDo = false, ""
+	m.bmu.Unlock()
+	go m.theoDoiChan(the, conn.NotifyBlocked(make(chan amqp.Blocking, 4)))
 	m.connected.Store(true)
 	return nil
+}
+
+// theoDoiChan đọc connection.blocked/unblocked của connection thế hệ the cho
+// tới khi amqp091 đóng bao (connection đóng). amqp091 gửi tới người nghe có
+// hạn rồi bỏ, nên goroutine này chỉ đọc và cập nhật cờ, không làm gì chậm.
+func (m *Conn) theoDoiChan(the uint64, bao <-chan amqp.Blocking) {
+	for b := range bao {
+		m.bmu.Lock()
+		if the != m.the {
+			m.bmu.Unlock()
+			continue // báo muộn của connection đã thay
+		}
+		doi := b.Active != m.biChan
+		if doi && b.Active {
+			m.biChan, m.lyDo = true, b.Reason
+			close(m.khiChan)
+		} else if doi {
+			m.biChan, m.lyDo = false, ""
+			m.khiChan = make(chan struct{})
+		}
+		m.bmu.Unlock()
+		if !doi {
+			continue
+		}
+		if b.Active {
+			m.logger().Warn("mq: connection blocked by broker",
+				slog.String("reason", b.Reason))
+		} else {
+			m.logger().Info("mq: connection unblocked by broker")
+		}
+	}
+}
+
+func (m *Conn) logger() *slog.Logger {
+	if m.log == nil {
+		return slog.Default()
+	}
+	return m.log
+}
+
+// trangThaiChan: kênh đóng khi connection hiện tại chuyển sang bị chặn, cờ
+// bị chặn và lý do của broker ("low on memory", "low on disk space"...).
+func (m *Conn) trangThaiChan() (khiChan <-chan struct{}, biChan bool, lyDo string) {
+	m.bmu.Lock()
+	defer m.bmu.Unlock()
+	if m.khiChan == nil {
+		m.khiChan = make(chan struct{})
+	}
+	return m.khiChan, m.biChan, m.lyDo
+}
+
+// BiChan báo broker có đang chặn connection hiện tại không (connection.blocked
+// chưa có connection.unblocked theo sau). Connected() vẫn true khi bị chặn.
+func (m *Conn) BiChan() bool {
+	_, b, _ := m.trangThaiChan()
+	return b
 }
 
 func (m *Conn) loadConn() amqpConn {

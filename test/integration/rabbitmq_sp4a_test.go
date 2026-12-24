@@ -633,7 +633,7 @@ func poolMQ(t *testing.T) *pgxpool.Pool {
 // connMQ: mq.Conn của production tới host:port (broker hay proxyTCP).
 func (b *brokerThu) connMQ(t *testing.T, host string, port int) *mq.Conn {
 	t.Helper()
-	c, err := mq.New(&config.Config{RabbitMQHost: host, RabbitMQPort: port, RabbitMQUser: b.user, RabbitMQPass: b.pass})
+	c, err := mq.New(&config.Config{RabbitMQHost: host, RabbitMQPort: port, RabbitMQUser: b.user, RabbitMQPass: b.pass}, logImMQ())
 	if err != nil {
 		t.Fatalf("mq.New(%s:%d): %v", host, port, err)
 	}
@@ -1568,8 +1568,9 @@ func demGoroutine() int {
 
 // nhipBiChan chạy soNhip nhịp, mỗi nhịp một event mới, khi đường tới broker
 // không đi được (treo / connection.blocked): mỗi nhịp phải xong trong hanNhip,
-// event về nhánh retry; trả số goroutine tăng thêm so với g0.
-func nhipBiChan(t *testing.T, p *outbox.Publisher, pool *pgxpool.Pool, soNhip int, g0 int) (ids []int64, tang int) {
+// event về nhánh retry; trả số goroutine tăng thêm so với g0 và thời gian của
+// từng nhịp.
+func nhipBiChan(t *testing.T, p *outbox.Publisher, pool *pgxpool.Pool, soNhip int, g0 int) (ids []int64, tang int, thoiGian []time.Duration) {
 	t.Helper()
 	for i := 0; i < soNhip; i++ {
 		id := seedOutbox(t, pool, 1, fmt.Sprintf("chan-%d", i))
@@ -1583,6 +1584,7 @@ func nhipBiChan(t *testing.T, p *outbox.Publisher, pool *pgxpool.Pool, soNhip in
 			t.Errorf("nhịp %d kéo dài %v, muốn < %v (breaker timeout + 1 s)", i, dur, hanNhip)
 		}
 		t.Logf("nhịp %d bị chặn xong sau %v", i, dur.Round(time.Millisecond))
+		thoiGian = append(thoiGian, dur)
 		kiemRetryMot(t, pool, id)
 		// Hoãn event vừa hỏng để nhịp sau chỉ có đúng một event mới: mỗi event
 		// bị chặn tốn trọn breaker timeout, hạn hanNhip tính cho một publish.
@@ -1593,7 +1595,23 @@ func nhipBiChan(t *testing.T, p *outbox.Publisher, pool *pgxpool.Pool, soNhip in
 		ids = append(ids, id...)
 	}
 	tang = demGoroutine() - g0
-	return ids, tang
+	return ids, tang, thoiGian
+}
+
+// idKenhMoi mở một channel thăm trên c, đọc id mà amqp091 cấp rồi đóng nó.
+// Bộ cấp id của amqp091 (allocator.next) xoay vòng tăng dần, không lấy lại id
+// vừa trả, nên hiệu id của hai lần thăm trừ 1 là số channel id đã cấp ở giữa
+// (channel_max 2047 là trần của số này trên một connection). id là field
+// không xuất của *amqp.Channel: đọc bằng reflect (chỉ đọc).
+func idKenhMoi(t *testing.T, c *mq.Conn) int {
+	t.Helper()
+	ch, err := c.Channel()
+	if err != nil {
+		t.Fatalf("mở channel thăm: %v", err)
+	}
+	id := int(reflect.ValueOf(ch).Elem().FieldByName("id").Uint())
+	_ = ch.Close()
+	return id
 }
 
 // TestPublisher_BrokerTat_TraVeNgay: broker tắt/đơ giữa nhịp publisher ⇒
@@ -1606,20 +1624,23 @@ func nhipBiChan(t *testing.T, p *outbox.Publisher, pool *pgxpool.Pool, soNhip in
 //     trả ngay (ErrMatKetNoi, không chạm breaker); broker về ⇒ event được
 //     publish.
 //   - treo: broker nhận TCP mà không trả gì (proxy ngừng chuyển byte,
-//     connection không đóng): mỗi nhịp xong sau đúng breaker timeout (2 s)
-//     thay vì treo tới khi tx 30 s hết hạn (deferred T2 (b), T7 mục 5).
-//     Goroutine: mỗi publish bị chặn để lại ≤ 2 goroutine (lượt gửi đang
-//     chờ socket và goroutine đóng channel), và TẤT CẢ được giải phóng khi
-//     đường thông lại. Lưu ý: breaker rabbitmq-publish KHÔNG chặn trên số này
-//     khi publish tuần tự — 2 s mỗi lần thì cửa sổ lăn 10 s chỉ có ≤ 5 lượt,
-//     dưới volumeThreshold 10 nên breaker không bao giờ mở; chặn trên thật là
-//     lúc đường thông lại hay connection chết (heartbeat).
-//     Mức "≤ 2 goroutine rò mỗi publish bị chặn" là hành vi HIỆN TẠI được
-//     chấp nhận, chờ việc tiếp theo: mq.Publisher fail nhanh theo
-//     NotifyBlocked (làm trước khi cắt outbox-publisher trên dev). Khi đó siết
-//     lại mức này (ở đây và ở connection-blocked).
-//   - connection-blocked: như treo nhưng bằng memory alarm thật của broker
-//     (rabbitmqctl set_vm_memory_high_watermark 0 ⇒ connection.blocked). Chỉ
+//     connection không đóng, KHÔNG có connection.blocked): mỗi nhịp xong sau
+//     đúng breaker timeout (2 s) thay vì treo tới khi tx 30 s hết hạn
+//     (deferred T2 (b), T7 mục 5). Goroutine: mỗi publish bị treo để lại ≤ 2
+//     goroutine (lượt gửi đang chờ socket và goroutine đóng channel), và TẤT
+//     CẢ được giải phóng khi đường thông lại. Fail nhanh theo NotifyBlocked
+//     (ID-042) KHÔNG áp dụng ở đây — đường treo không phải broker chặn, nên
+//     mức "≤ 2 mỗi publish" giữ nguyên và ca này kiểm nó vẫn như cũ. Breaker
+//     rabbitmq-publish KHÔNG chặn trên số này khi publish tuần tự — 2 s mỗi
+//     lần thì cửa sổ lăn 10 s chỉ có ≤ 5 lượt, dưới volumeThreshold 10 nên
+//     breaker không bao giờ mở; chặn trên thật là lúc đường thông lại hay
+//     connection chết (heartbeat).
+//   - connection-blocked: memory alarm thật của broker (rabbitmqctl
+//     set_vm_memory_high_watermark 0 ⇒ connection.blocked). Từ ID-042
+//     mq.Publisher fail nhanh: chỉ lượt đang chờ lúc connection bị chặn để lại
+//     ≤ 2 goroutine (cả ca, không theo số nhịp), các nhịp sau trả
+//     mq.ErrBiChan ngay, không mở channel (đo bằng id channel amqp091 cấp:
+//     không tăng suốt quãng bị chặn), và bỏ chặn thì publish đi lại. Chỉ
 //     chạy khi rabbitmqctl dùng được (local); CI Skip. Ngưỡng được trả lại
 //     trong t.Cleanup; GIẾT tiến trình test giữa chừng (Ctrl-C hai lần, kill,
 //     timeout của go test) thì cleanup không chạy và broker local KẸT memory
@@ -1687,15 +1708,25 @@ func TestPublisher_BrokerTat_TraVeNgay(t *testing.T) {
 		g0 := demGoroutine()
 		px.treo()
 		const soNhip = 3
-		ids, tang := nhipBiChan(t, p, pool, soNhip, g0)
+		ids, tang, thoiGian := nhipBiChan(t, p, pool, soNhip, g0)
 		t.Logf("goroutine: trước %d, sau %d nhịp bị treo +%d", g0, soNhip, tang)
-		// ≤ 2 mỗi publish: hành vi hiện tại, siết khi có NotifyBlocked
-		// fail-fast trong mq.Publisher (xem doc của test).
+		// Treo không phải connection.blocked: ≤ 2 goroutine mỗi publish như
+		// trước ID-042 (xem doc của test), và mỗi nhịp vẫn chờ trọn breaker
+		// timeout chứ không fail nhanh.
 		if tang > 2*soNhip+2 {
 			t.Errorf("goroutine tăng %d sau %d publish bị treo, muốn ≤ %d (≤ 2 mỗi publish)", tang, soNhip, 2*soNhip+2)
 		}
+		hetGio := outbox.CauHinhBreaker(0, 0).Timeout
+		for i, d := range thoiGian {
+			if d < hetGio-100*time.Millisecond {
+				t.Errorf("nhịp treo %d xong sau %v, muốn ≈ breaker timeout %v (treo không fail nhanh)", i, d, hetGio)
+			}
+		}
 		if !c.Connected() {
 			t.Fatal("connection phải còn sống khi chỉ treo (ca này không phải mất kết nối)")
+		}
+		if c.BiChan() {
+			t.Fatal("treo bằng proxy không phải connection.blocked, mà mq.Conn báo bị chặn")
 		}
 		px.tha()
 		choDen(t, 10*time.Second, "goroutine bị treo được giải phóng khi đường thông", func() bool { return demGoroutine() <= g0+2 })
@@ -1718,6 +1749,7 @@ func TestPublisher_BrokerTat_TraVeNgay(t *testing.T) {
 		nguong := docNguongBoNho(t, ctl)
 		tho := b.amqpTho(t)
 		bao := tho.NotifyBlocked(make(chan amqp.Blocking, 4))
+		idTruoc := idKenhMoi(t, c)
 		g0 := demGoroutine() // sau khi mở tho: goroutine của nó không tính vào phần tăng
 		// Từ đây broker ở memory alarm tới khi đặt lại ngưỡng. Process bị giết
 		// trước cleanup ⇒ broker local kẹt alarm; gỡ tay:
@@ -1726,16 +1758,44 @@ func TestPublisher_BrokerTat_TraVeNgay(t *testing.T) {
 		t.Cleanup(func() { chayCtl(t, ctl, "set_vm_memory_high_watermark", nguong) })
 		choBlocked(t, tho, bao, true)
 
-		const soNhip = 3
-		ids, tang := nhipBiChan(t, p, pool, soNhip, g0)
+		// Nhịp 0: lượt publish đầu của c chạm alarm, broker chặn c và báo
+		// connection.blocked; lượt đang chờ trả mq.ErrBiChan ngay khi tin tới.
+		// Các nhịp sau: trả ngay trước khi gửi. 8 nhịp: cùng nhịp khởi động là
+		// 9 lượt trong cửa sổ 10 s, dưới volume 10, nên breaker chưa mở và
+		// phatHetSauKhiPhucHoi không phải chờ 15 s hẹn HALF_OPEN (breaker mở
+		// vì lỗi dồn nhanh: TestMotNhip_BrokerChan_MotLuotMoiEvent_BreakerMo).
+		const soNhip = 8
+		ids, tang, thoiGian := nhipBiChan(t, p, pool, soNhip, g0)
 		t.Logf("goroutine: trước %d, sau %d nhịp bị chặn +%d", g0, soNhip, tang)
-		// ≤ 2 mỗi publish: hành vi hiện tại, siết khi có NotifyBlocked
-		// fail-fast trong mq.Publisher (xem doc của test).
-		if tang > 2*soNhip+2 {
-			t.Errorf("goroutine tăng %d sau %d publish bị chặn, muốn ≤ %d (≤ 2 mỗi publish)", tang, soNhip, 2*soNhip+2)
+		if !c.BiChan() {
+			t.Fatal("mq.Conn không thấy connection.blocked sau khi publish trong alarm")
 		}
+		// Chỉ lượt đang chờ lúc bị chặn để lại goroutine (lượt gửi chờ socket
+		// và goroutine đóng channel): ≤ 2 cho cả ca, cộng 2 dư như mức cũ.
+		if tang > 2+2 {
+			t.Errorf("goroutine tăng %d sau %d nhịp bị chặn, muốn ≤ 4 (không tăng theo số publish)", tang, soNhip)
+		}
+		for i, d := range thoiGian[1:] {
+			if d >= 500*time.Millisecond {
+				t.Errorf("nhịp bị chặn %d kéo dài %v, muốn trả ngay (< 500 ms, không chờ breaker timeout)", i+1, d)
+			}
+		}
+		pt := c.NewPublisher()
+		bd := time.Now()
+		err := pt.Publish(context.Background(), mq.TinNhan{Exchange: "search.events", RoutingKey: "p-thu.broker"})
+		if !errors.Is(err, mq.ErrBiChan) || time.Since(bd) > 50*time.Millisecond {
+			t.Errorf("Publish khi bị chặn = %v sau %v, muốn mq.ErrBiChan ngay", err, time.Since(bd))
+		}
+		t.Logf("lỗi khi bị chặn: %v", err)
+
 		chayCtl(t, ctl, "set_vm_memory_high_watermark", nguong)
 		choBlocked(t, nil, bao, false)
+		choDen(t, 10*time.Second, "mq.Conn thấy connection.unblocked", func() bool { return !c.BiChan() })
+		// Không channel nào được mở trên c suốt quãng bị chặn: lượt đầu dùng
+		// channel có sẵn, các lượt sau không tới bước mở channel.
+		if soCap := idKenhMoi(t, c) - idTruoc - 1; soCap != 0 {
+			t.Errorf("amqp091 cấp %d channel id trên c trong quãng bị chặn, muốn 0", soCap)
+		}
 		choDen(t, 10*time.Second, "goroutine bị chặn được giải phóng khi bỏ chặn", func() bool { return demGoroutine() <= g0+2 })
 		phatHetSauKhiPhucHoi(t, p, pool, ids)
 	})

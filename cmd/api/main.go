@@ -69,7 +69,7 @@ func run() error {
 		return fmt.Errorf("redis: %w", err)
 	}
 
-	amqpConn, err := mq.New(cfg)
+	amqpConn, err := mq.New(cfg, logger)
 	if err != nil {
 		return fmt.Errorf("rabbitmq: %w", err)
 	}

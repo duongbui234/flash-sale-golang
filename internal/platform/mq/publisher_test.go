@@ -3,6 +3,8 @@ package mq
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -349,4 +351,91 @@ func TestPublish_KetQuaVaCtxCungSan(t *testing.T) {
 	if n := k.soLanDong(); n != 0 {
 		t.Fatalf("kênh đóng %d lần, muốn 0", n)
 	}
+}
+
+// publisherConnGia như publisherSong nhưng trả cả connection giả để test kích
+// connection.blocked.
+func publisherConnGia(t *testing.T, moKenh func() (kenhPhat, error)) (*Publisher, *fakeAmqpConn, *Conn) {
+	t.Helper()
+	conn := newFakeAmqpConn()
+	m := newTestConn(t, func(string) (amqpConn, error) { return conn, nil }, time.Hour)
+	t.Cleanup(func() { _ = m.Close() })
+	p := m.NewPublisher()
+	p.moKenh = moKenh
+	return p, conn, m
+}
+
+// TestPublish_BiChan_TraLoiNgay: broker đang chặn connection (memory/disk
+// alarm) ⇒ Publish trả ErrBiChan ngay: không chờ lượt, không mở channel,
+// không chạy goroutine gửi (runbook 5.9: trước đây mỗi lần treo tới breaker
+// timeout và giữ 2 goroutine, 1 channel id tới khi bỏ alarm). Bỏ chặn ⇒
+// publish đi lại bình thường.
+func TestPublish_BiChan_TraLoiNgay(t *testing.T) {
+	var lanMo atomic.Int32
+	k := &kenhGia{}
+	p, conn, m := publisherConnGia(t, func() (kenhPhat, error) { lanMo.Add(1); return k, nil })
+
+	conn.simulateBlocked(true, "low on memory")
+	choDieuKien(t, "BiChan", m.BiChan)
+
+	g0 := runtime.NumGoroutine()
+	batDau := time.Now()
+	for i := 0; i < 200; i++ {
+		err := p.Publish(context.Background(), TinNhan{Exchange: "product.events", RoutingKey: "product.updated"})
+		if !errors.Is(err, ErrBiChan) {
+			t.Fatalf("lần %d: Publish lỗi = %v, muốn ErrBiChan", i, err)
+		}
+		if i == 0 && !strings.Contains(err.Error(), "low on memory") {
+			t.Errorf("lỗi %q không mang lý do của broker", err)
+		}
+	}
+	if troi := time.Since(batDau); troi > 200*time.Millisecond {
+		t.Errorf("200 publish bị chặn mất %v, muốn trả ngay", troi)
+	}
+	if n := lanMo.Load(); n != 0 {
+		t.Errorf("mở channel %d lần khi bị chặn, muốn 0", n)
+	}
+	if tang := runtime.NumGoroutine() - g0; tang > 2 {
+		t.Errorf("goroutine tăng %d sau 200 publish bị chặn, muốn ≈ 0", tang)
+	}
+
+	conn.simulateBlocked(false, "")
+	choDieuKien(t, "bỏ chặn", func() bool { return !m.BiChan() })
+	if err := p.Publish(context.Background(), TinNhan{}); err != nil {
+		t.Fatalf("publish sau khi bỏ chặn: %v", err)
+	}
+	if n := lanMo.Load(); n != 1 {
+		t.Errorf("mở channel %d lần sau khi bỏ chặn, muốn 1", n)
+	}
+}
+
+// TestPublish_DangChoThiBiChan_TraLoiNgay: publish đang chờ (broker đã ngừng
+// đọc socket) thì connection.blocked tới ⇒ Publish trả ErrBiChan ngay, không
+// đợi ctx (breaker timeout), bỏ channel và đóng nó khi lệnh ghi treo về.
+func TestPublish_DangChoThiBiChan_TraLoiNgay(t *testing.T) {
+	nha := make(chan struct{})
+	vao := make(chan struct{})
+	k := &kenhGia{hamPhat: func(context.Context) (bool, error) { close(vao); <-nha; return false, nil }}
+	p, conn, _ := publisherConnGia(t, func() (kenhPhat, error) { return k, nil })
+
+	loi := make(chan error, 1)
+	go func() { loi <- p.Publish(context.Background(), TinNhan{Exchange: "e", RoutingKey: "k"}) }()
+	<-vao
+	conn.simulateBlocked(true, "low on memory")
+	select {
+	case err := <-loi:
+		if !errors.Is(err, ErrBiChan) {
+			t.Fatalf("Publish lỗi = %v, muốn ErrBiChan", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Publish không trả sau connection.blocked")
+	}
+	if p.ch != nil {
+		t.Errorf("bị chặn giữa chừng phải bỏ kênh (p.ch = nil)")
+	}
+	if n := k.soLanDong(); n != 0 {
+		t.Errorf("kênh đóng %d lần khi lệnh ghi còn treo, muốn 0", n)
+	}
+	close(nha)
+	choDieuKien(t, "kênh cũ đóng sau khi lệnh ghi về", func() bool { return k.soLanDong() == 1 })
 }

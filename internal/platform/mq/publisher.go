@@ -2,6 +2,7 @@ package mq
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -70,22 +71,35 @@ type ketQuaPhat struct {
 //     do Nest kiểm amqp.connected trước khi publish (outbox-publisher.service.ts
 //     :203-211): publish bị đệm khi mất kết nối sẽ treo transaction đang giữ
 //     khoá dòng.
+//   - Broker đang chặn connection (connection.blocked: memory/disk alarm) ⇒ lỗi
+//     bọc ErrBiChan NGAY: không chờ lượt, không mở channel, không goroutine.
+//     Publish đang chờ mà connection.blocked tới ⇒ trả lỗi đó ngay, như ctx
+//     hết hạn (bỏ channel, goroutine gửi đóng nó khi lệnh treo về). Khác Nest
+//     (lượt treo tới hết breaker timeout): ID-042.
 //   - Broker nack, hoặc channel đóng khi đang chờ confirm (amqp091 đánh dấu mọi
 //     confirm đang chờ là nack) ⇒ lỗi.
 //   - ctx hết hạn ở BẤT KỲ đâu (chờ lượt, mở channel, ghi frame, chờ confirm)
 //     ⇒ lỗi bọc ctx.Err() ngay. Lệnh ghi của amqp091 không nhìn ctx: khi
-//     broker chặn connection (connection.blocked, hết bộ nhớ/đĩa) nó ngừng đọc
-//     socket và lệnh ghi treo tới khi bỏ chặn. Vì vậy mở channel và gửi chạy
-//     trên goroutine riêng, Publish chọn giữa kết quả và ctx; hết hạn ⇒ bỏ
+//     broker ngừng đọc socket (bị chặn, hay đường mạng treo) lệnh ghi treo tới
+//     khi socket thông lại. Vì vậy mở channel và gửi chạy trên goroutine
+//     riêng, Publish chọn giữa kết quả, ctx và tin bị chặn; bỏ cuộc ⇒ bỏ
 //     channel (lần sau mở channel mới) và goroutine đóng channel cũ khi lệnh
 //     treo về. Timeout do người gọi đặt (breaker rabbitmq-publish 2 s phía
-//     outbox). Mỗi lần hết hạn khi bị chặn để lại một goroutine chờ socket,
-//     tới khi broker bỏ chặn hay connection đóng.
+//     outbox). Mỗi lần bỏ cuộc để lại một goroutine chờ socket, tới khi socket
+//     thông hay connection đóng; với connection.blocked chỉ lượt đang chờ lúc
+//     bị chặn để lại goroutine, các lượt sau trả ErrBiChan trước khi gửi.
 func (p *Publisher) Publish(ctx context.Context, m TinNhan) error {
 	if !p.conn.Connected() {
 		return ErrMatKetNoi
 	}
-	if err := p.giuLuot(ctx); err != nil {
+	khiChan, biChan, lyDo := p.conn.trangThaiChan()
+	if biChan {
+		return loiBiChan(m, lyDo)
+	}
+	if err := p.giuLuot(ctx, khiChan); err != nil {
+		if errors.Is(err, ErrBiChan) {
+			return loiBiChan(m, p.lyDoChan())
+		}
 		return fmt.Errorf("mq: chờ lượt publish %s/%s: %w", m.Exchange, m.RoutingKey, err)
 	}
 	defer p.traLuot()
@@ -107,22 +121,50 @@ func (p *Publisher) Publish(ctx context.Context, m TinNhan) error {
 		p.ch = r.ch
 		return r.err
 	case <-ctx.Done():
-		// Kết quả và ctx cùng sẵn thì select chọn ngẫu nhiên: ưu tiên kết quả
-		// đã có (publish broker đã confirm không bị báo là hỏng).
-		select {
-		case r := <-kq:
-			p.ch = r.ch
+		if r, ok := p.boCuoc(kq); ok {
 			return r.err
-		default:
 		}
-		p.ch = nil
-		go func() {
-			if r := <-kq; r.ch != nil {
-				_ = r.ch.Close()
-			}
-		}()
 		return fmt.Errorf("mq: publish %s/%s: %w", m.Exchange, m.RoutingKey, ctx.Err())
+	case <-khiChan:
+		if r, ok := p.boCuoc(kq); ok {
+			return r.err
+		}
+		return loiBiChan(m, p.lyDoChan())
 	}
+}
+
+// boCuoc chạy khi ctx hết hạn hay connection bị chặn lúc lượt gửi còn chạy.
+// Kết quả đã sẵn thì dùng nó (ok = true; select chọn ngẫu nhiên giữa các
+// nhánh sẵn, publish broker đã confirm không bị báo là hỏng). Không thì bỏ
+// channel và để goroutine đóng nó khi lệnh treo về.
+func (p *Publisher) boCuoc(kq chan ketQuaPhat) (ketQuaPhat, bool) {
+	select {
+	case r := <-kq:
+		p.ch = r.ch
+		return r, true
+	default:
+	}
+	p.ch = nil
+	go func() {
+		if r := <-kq; r.ch != nil {
+			_ = r.ch.Close()
+		}
+	}()
+	return ketQuaPhat{}, false
+}
+
+func (p *Publisher) lyDoChan() string {
+	_, _, lyDo := p.conn.trangThaiChan()
+	return lyDo
+}
+
+// loiBiChan: lỗi bọc ErrBiChan kèm lý do của broker ("low on memory"...),
+// thành chuỗi trong log "AMQP publish failed for event …" của outbox.
+func loiBiChan(m TinNhan, lyDo string) error {
+	if lyDo == "" {
+		return fmt.Errorf("mq: publish %s/%s: %w", m.Exchange, m.RoutingKey, ErrBiChan)
+	}
+	return fmt.Errorf("mq: publish %s/%s: %w: %s", m.Exchange, m.RoutingKey, ErrBiChan, lyDo)
 }
 
 // gui (goroutine riêng, không chạm field của p ngoài moKenh): mở channel nếu
@@ -151,14 +193,17 @@ func (p *Publisher) khoiTaoKhoa() {
 	p.moKhoa.Do(func() { p.khoa = make(chan struct{}, 1) })
 }
 
-// giuLuot chờ lượt dùng channel, dừng theo ctx.
-func (p *Publisher) giuLuot(ctx context.Context) error {
+// giuLuot chờ lượt dùng channel, dừng theo ctx hay khi connection bị chặn
+// (khiChan đóng ⇒ ErrBiChan).
+func (p *Publisher) giuLuot(ctx context.Context, khiChan <-chan struct{}) error {
 	p.khoiTaoKhoa()
 	select {
 	case p.khoa <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-khiChan:
+		return ErrBiChan
 	}
 }
 

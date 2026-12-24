@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 )
 
 // TestExchangeCua: mọi aggregateType của OUTBOX_AGGREGATE_TYPES (Nest
@@ -73,6 +74,11 @@ func TestCoTheThuLai(t *testing.T) {
 		{&net.DNSError{Err: "no such host", Name: "rabbit", IsNotFound: true}, true},
 		{os.ErrDeadlineExceeded, true},
 		{errors.New("Connection Timeout"), true},
+		// ID-042: broker chặn connection ⇒ một lượt, không thử lại (Nest: lượt
+		// đầu treo tới hết breaker timeout nên cũng không có lượt thứ hai),
+		// kể cả khi lý do của broker có chữ "timeout".
+		{fmt.Errorf("mq: publish e/k: %w (low on memory)", mq.ErrBiChan), false},
+		{fmt.Errorf("mq: publish e/k: %w (timeout)", mq.ErrBiChan), false},
 	}
 	for _, c := range ca {
 		if got := coTheThuLai(c.err); got != c.muon {

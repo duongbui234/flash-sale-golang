@@ -14,6 +14,7 @@ import (
 type fakeAmqpConn struct {
 	mu        sync.Mutex
 	receivers []chan *amqp.Error
+	blocks    []chan amqp.Blocking
 	closed    bool
 
 	loiChannel error // lỗi Channel() trả về; nil ⇒ errFakeKhongCoKenh
@@ -43,6 +44,39 @@ func (f *fakeAmqpConn) NotifyClose(receiver chan *amqp.Error) chan *amqp.Error {
 	return receiver
 }
 
+func (f *fakeAmqpConn) NotifyBlocked(receiver chan amqp.Blocking) chan amqp.Blocking {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		close(receiver)
+		return receiver
+	}
+	f.blocks = append(f.blocks, receiver)
+	return receiver
+}
+
+// soNguoiNgheChan: số receiver NotifyBlocked đang đăng ký trên connection.
+func (f *fakeAmqpConn) soNguoiNgheChan() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.blocks)
+}
+
+// simulateBlocked giả lập broker gửi connection.blocked (active=true, kèm lý
+// do như "low on memory") hay connection.unblocked (active=false) tới mọi
+// receiver, như dispatch0 của amqp091 (gửi chặn, có hạn).
+func (f *fakeAmqpConn) simulateBlocked(active bool, lyDo string) {
+	f.mu.Lock()
+	ds := append([]chan amqp.Blocking(nil), f.blocks...)
+	f.mu.Unlock()
+	for _, c := range ds {
+		select {
+		case c <- amqp.Blocking{Active: active, Reason: lyDo}:
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 func (f *fakeAmqpConn) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -53,6 +87,10 @@ func (f *fakeAmqpConn) Close() error {
 	for _, r := range f.receivers {
 		close(r)
 	}
+	for _, b := range f.blocks {
+		close(b)
+	}
+	f.blocks = nil
 	return nil
 }
 
@@ -174,4 +212,78 @@ func TestConn_TuNoiLaiSauKhiDut(t *testing.T) {
 	if got < 2 {
 		t.Errorf("dialCount = %d, muốn >= 2 (đã dial lại sau khi đứt)", got)
 	}
+}
+
+// choDieuKien chờ f đúng trong 1 s (bước 1 ms), không thì Fatal.
+func choDieuKien(t *testing.T, moTa string, f func() bool) {
+	t.Helper()
+	han := time.Now().Add(time.Second)
+	for !f() {
+		if time.Now().After(han) {
+			t.Fatalf("hết 1 s mà chưa: %s", moTa)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestConn_NotifyBlocked_DatVaBoCo: connection.blocked ⇒ BiChan() true kèm lý
+// do; connection.unblocked ⇒ false. Connected() không đổi (health đọc cờ
+// connected như Nest, connection bị chặn vẫn là connection sống).
+func TestConn_NotifyBlocked_DatVaBoCo(t *testing.T) {
+	conn := newFakeAmqpConn()
+	m := newTestConn(t, func(string) (amqpConn, error) { return conn, nil }, time.Hour)
+	defer m.Close()
+
+	if m.BiChan() {
+		t.Fatal("connection mới đã BiChan, muốn chưa (chưa có connection.blocked)")
+	}
+	if conn.soNguoiNgheChan() != 1 {
+		t.Fatalf("NotifyBlocked đăng ký %d lần, muốn 1", conn.soNguoiNgheChan())
+	}
+	conn.simulateBlocked(true, "low on memory")
+	choDieuKien(t, "BiChan sau connection.blocked", m.BiChan)
+	if _, _, lyDo := m.trangThaiChan(); lyDo != "low on memory" {
+		t.Errorf("lý do = %q, muốn low on memory", lyDo)
+	}
+	if !m.Connected() {
+		t.Error("Connected() = false khi chỉ bị chặn, muốn true")
+	}
+	conn.simulateBlocked(false, "")
+	choDieuKien(t, "hết BiChan sau connection.unblocked", func() bool { return !m.BiChan() })
+}
+
+// TestConn_NoiLai_DangKyLaiVaXoaChan: connection cũ đang bị chặn thì đứt;
+// connection mới coi là chưa bị chặn tới khi chính nó báo, và NotifyBlocked
+// được đăng ký lại trên connection mới.
+func TestConn_NoiLai_DangKyLaiVaXoaChan(t *testing.T) {
+	first, second := newFakeAmqpConn(), newFakeAmqpConn()
+	var mu sync.Mutex
+	lan := 0
+	m := newTestConn(t, func(string) (amqpConn, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		lan++
+		if lan == 1 {
+			return first, nil
+		}
+		return second, nil
+	}, 10*time.Millisecond)
+	defer m.Close()
+
+	first.simulateBlocked(true, "low on disk space")
+	choDieuKien(t, "BiChan trên connection đầu", m.BiChan)
+	first.simulateDrop()
+	choDieuKien(t, "nối lại", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return lan >= 2 && m.Connected()
+	})
+	if m.BiChan() {
+		t.Fatal("connection mới thừa trạng thái bị chặn của connection cũ")
+	}
+	if second.soNguoiNgheChan() != 1 {
+		t.Fatalf("NotifyBlocked trên connection mới: %d, muốn 1", second.soNguoiNgheChan())
+	}
+	second.simulateBlocked(true, "low on memory")
+	choDieuKien(t, "BiChan trên connection mới", m.BiChan)
 }

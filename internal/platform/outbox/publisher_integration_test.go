@@ -7,6 +7,7 @@ package outbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -290,6 +291,40 @@ func TestMotNhip_NoiPhatTreo_HetGioBreaker(t *testing.T) {
 	}
 	if d := docDong(t, pool, 1); d.status != "PENDING" || d.retry != 1 {
 		t.Errorf("dòng 1 = %+v", d)
+	}
+}
+
+// ID-042: broker chặn connection ⇒ mq.Publisher trả mq.ErrBiChan ngay. Mỗi
+// event một lượt (không thử lại), là một failure của breaker; lỗi dồn nhanh
+// nên breaker chạm volume 10 và mở ngay trong nhịp: event thứ 11, 12 nhận
+// ErrOpen, không gọi Publish. Mọi event về nhánh retry như Nest.
+func TestMotNhip_BrokerChan_MotLuotMoiEvent_BreakerMo(t *testing.T) {
+	pool := poolTrang(t)
+	for id := int64(1); id <= 12; id++ {
+		themSuKien(t, pool, id, "Order", `{}`)
+	}
+	n := &noiGhi{loi: fmt.Errorf("mq: publish orders.events/thu.su-kien: %w (low on memory)", mq.ErrBiChan)}
+	br := breaker.New(CauHinhBreaker(0, 0), logIm(), nil)
+	p := NewPublisher(pool, n, br, logIm())
+
+	batDau := time.Now()
+	daPhat, thatBai, err := p.MotNhip(context.Background())
+	if troi := time.Since(batDau); troi > time.Second {
+		t.Errorf("nhịp bị chặn mất %v, muốn trả ngay (không chờ breaker timeout)", troi)
+	}
+	if err != nil || daPhat != 0 || thatBai != 12 {
+		t.Fatalf("MotNhip = (%d, %d, %v), muốn (0, 12, nil)", daPhat, thatBai, err)
+	}
+	if got := len(n.lay()); got != 10 {
+		t.Errorf("Publish được gọi %d lần, muốn 10 (một lượt mỗi event, breaker mở sau failure thứ 10)", got)
+	}
+	if err := br.Do(context.Background(), func(context.Context) error { return nil }); !errors.Is(err, breaker.ErrOpen) {
+		t.Errorf("breaker sau nhịp: Do = %v, muốn ErrOpen (đã mở)", err)
+	}
+	for id := int64(1); id <= 12; id++ {
+		if d := docDong(t, pool, id); d.status != "PENDING" || d.retry != 1 || d.lastError != "AMQP publish returned false" {
+			t.Errorf("dòng %d = %+v, muốn PENDING retry 1", id, d)
+		}
 	}
 }
 
