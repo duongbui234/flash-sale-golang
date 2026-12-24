@@ -121,8 +121,8 @@ func TestNapSeed_RBAC_DuDong(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*), min(id), max(id) FROM iam.permissions`).Scan(&soP, &minP, &maxP); err != nil {
 		t.Fatal(err)
 	}
-	if soP != 62 || minP != 63 || maxP != 124 {
-		t.Errorf("iam.permissions: %d dòng, id %d…%d; muốn 62, 63…124", soP, minP, maxP)
+	if soP != 63 || minP != 63 || maxP != 125 {
+		t.Errorf("iam.permissions: %d dòng, id %d…%d; muốn 63, 63…125", soP, minP, maxP)
 	}
 	rows, err := pool.Query(ctx, `SELECT role::text, count(*)::int FROM iam.role_permissions GROUP BY role ORDER BY role`)
 	if err != nil {
@@ -193,8 +193,8 @@ func TestKhoaQuyenCuaRole_HeapSapLai_GiuThuTuRpID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rpID) != 22 || rpID[0] != 182 || rpID[21] != 181 || prisma[21] != "product:read" {
-		t.Fatalf("câu Prisma sau UPDATE: rp.id %v, khoá cuối %q; muốn 182…202 rồi 181 (product:read cuối)", rpID, prisma[len(prisma)-1])
+	if len(rpID) != 23 || rpID[0] != 182 || rpID[21] != 204 || rpID[22] != 181 || prisma[22] != "product:read" {
+		t.Fatalf("câu Prisma sau UPDATE: rp.id %v, khoá cuối %q; muốn 182…202, 204 rồi 181 (product:read cuối)", rpID, prisma[len(prisma)-1])
 	}
 	got, err := iamdb.New(pool).KhoaQuyenCuaRole(ctx, "USER")
 	if err != nil {
@@ -232,7 +232,7 @@ func TestKhoaQuyenCuaRole_RoleNgoaiEnum_22P02(t *testing.T) {
 // khoCoHan (New, lát 2a Task 9): hạn lấy kết nối pg.HanLayKetNoi chặn việc chờ
 // pool cạn dù ctx không có hạn (iam/auth gọi dưới context.WithoutCancel). Pool
 // một kết nối đang bị giữ ⇒ KhoaQuyenCuaRole trả context.DeadlineExceeded sau
-// đúng hạn; nhả kết nối thì ra đủ 22 khoá của USER theo rp.id.
+// đúng hạn; nhả kết nối thì ra đủ 23 khoá của USER theo rp.id.
 func TestKhoCoHan_HetHanLayKetNoi(t *testing.T) {
 	db := testdb.TaoDatabaseCoSchema(t)
 	testdb.NapSeed(t, db, "rbac.sql")
@@ -265,6 +265,6 @@ func TestKhoCoHan_HetHanLayKetNoi(t *testing.T) {
 	giu.Release()
 	ds, err = k.KhoaQuyenCuaRole(context.Background(), "USER")
 	if err != nil || !slices.Equal(ds, quyenNest["USER"]) {
-		t.Errorf("sau khi nhả kết nối: (%v, %v), muốn 22 khoá USER", ds, err)
+		t.Errorf("sau khi nhả kết nối: (%v, %v), muốn 23 khoá USER", ds, err)
 	}
 }

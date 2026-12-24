@@ -56,7 +56,8 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ]
     },
     "msg": "Đăng nhập thành công",
@@ -81,6 +82,7 @@
       "updatedAt": "2026-10-05T00:00:00.000Z"
     }
   ],
+  "dbSauAnDanh": [],
   "dbTruoc": [],
   "headers": {
     "access-control-allow-credentials": "true",
@@ -128,50 +130,51 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599997
+      "ttlMs": 3599994
     },
     {
       "giaTri": [
         [
-          "1791260001250-yhf0dx",
+          "1791260001250-86dca0",
           1791260001250
         ],
         [
-          "1791260003250-1hvtd8",
+          "1791260003250-qnlzwt",
           1791260003250
         ]
       ],
       "key": "rate_limit:10.121.0.30:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60944
+      "ttlMs": 60906
     },
     {
       "giaTri": "387691ede57e1a237fc49cda22aa9921d960a20989949819b6c403e3bdd57904",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b003000",
       "kieu": "string",
-      "ttlMs": 604799992
+      "ttlMs": 604799986
     },
     {
       "giaTri": "63e5d362e84b1ae5d80b3c665f5aece0caab4f99454075b6df792d4309f29c26",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b003001",
       "kieu": "string",
-      "ttlMs": 604799918
+      "ttlMs": 604799877
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049943\",\"role\":\"USER\",\"createdAt\":1791260003250,\"lastAuthAt\":1791260003250,\"lastSeenAt\":1791260003250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b003000",
       "kieu": "string",
-      "ttlMs": 604799991
+      "ttlMs": 604799984
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049944\",\"role\":\"USER\",\"createdAt\":1791260001250,\"lastAuthAt\":1791260001250,\"lastSeenAt\":1791260001250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b003001",
       "kieu": "string",
-      "ttlMs": 604799913
+      "ttlMs": 604799866
     },
     {
       "giaTri": [
@@ -186,7 +189,7 @@
       ],
       "key": "tb:login:10.121.0.30",
       "kieu": "hash",
-      "ttlMs": 120425
+      "ttlMs": 120387
     },
     {
       "giaTri": [
@@ -215,25 +218,25 @@
     {
       "giaTri": [
         [
-          "1791260001250-yhf0dx",
+          "1791260001250-86dca0",
           1791260001250
         ]
       ],
       "key": "rate_limit:10.121.0.30:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60885
+      "ttlMs": 60836
     },
     {
       "giaTri": "63e5d362e84b1ae5d80b3c665f5aece0caab4f99454075b6df792d4309f29c26",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b003001",
       "kieu": "string",
-      "ttlMs": 604799978
+      "ttlMs": 604799974
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049944\",\"role\":\"USER\",\"createdAt\":1791260001250,\"lastAuthAt\":1791260001250,\"lastSeenAt\":1791260001250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b003001",
       "kieu": "string",
-      "ttlMs": 604799973
+      "ttlMs": 604799964
     },
     {
       "giaTri": [
@@ -248,7 +251,7 @@
       ],
       "key": "tb:login:10.121.0.30",
       "kieu": "hash",
-      "ttlMs": 120367
+      "ttlMs": 120318
     },
     {
       "giaTri": [
@@ -328,7 +331,7 @@
     }
   ],
   "status": 201,
-  "thanSha256": "0dbcec87200a6d8fd478e315f21faae18d211483cf1a6b495114cd180ce63373",
+  "thanSha256": "8b56368e284c67a58e9c2cbeab65aa843ca4d4a7f86e71816ae3c32ea85d05bd",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",
@@ -344,7 +347,7 @@
       "ZADD",
       "rate_limit:10.121.0.30:/api/v1/auth/login",
       "1791260003250",
-      "1791260003250-1hvtd8"
+      "1791260003250-qnlzwt"
     ],
     [
       "EXPIRE",
@@ -430,7 +433,8 @@
       "review:vote",
       "review:report",
       "voucher:read",
-      "voucher:claim"
+      "voucher:claim",
+      "order:update"
     ],
     [
       "EXPIRE",

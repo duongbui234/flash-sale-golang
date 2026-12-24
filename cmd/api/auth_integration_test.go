@@ -85,14 +85,14 @@ const (
 	msgRLNest       = "Quá nhiều request. Vui lòng thử lại sau 60 giây."
 )
 
-// quyenUSERNest: 22 permissions của USER theo thứ tự Nest trả (spec SP2 §8.1,
-// chụp sống).
+// quyenUSERNest: 23 permissions của USER theo thứ tự Nest trả (spec SP2 §8.1,
+// chụp sống; Nest 48d6b38 thêm order:update, rp.id mới nhất nên đứng cuối).
 var quyenUSERNest = []string{
 	"product:read", "cart:read", "cart:create", "cart:update", "cart:delete", "order:read",
 	"order:create", "payment:read", "payment:create", "flash-sale:join", "flash-sale:purchase",
 	"notification:read", "notification:update", "notification_preference:manage",
 	"review:create", "review:read:own", "review:update:own", "review:delete:own",
-	"review:vote", "review:report", "voucher:read", "voucher:claim",
+	"review:vote", "review:report", "voucher:read", "voucher:claim", "order:update",
 }
 
 func msAuthCong(giay int) time.Time { return time.UnixMilli(msAuth + int64(giay)*1000).UTC() }
@@ -750,7 +750,7 @@ func TestAuthRefresh_RouterThat_NhanhLoi(t *testing.T) {
 
 // Refresh thành công khi state dùng chung bẩn hay đổi giữa chừng (Review Focus
 // 5; spec SP2 §4.3 "Đọc phiên", §8.1, §8.3; A21, A38, NB-031, NB-055): role
-// trong DB khác role của phiên ⇒ token, phiên và permissions theo DB; ADMIN 62
+// trong DB khác role của phiên ⇒ token, phiên và permissions theo DB; ADMIN 63
 // quyền; perms:USER có sẵn ⇒ trả đúng thứ tự Redis, không dựng lại; phiên là
 // JSON hỏng hay "5" ⇒ coi như chưa có (createdAt = lastAuthAt = mốc mới);
 // createdAt là chuỗi ⇒ giữ nguyên chuỗi, lastAuthAt null rơi về createdAt;
@@ -783,11 +783,11 @@ func TestAuthRefresh_RouterThat_TrangThaiBan(t *testing.T) {
 					t.Errorf("permissions SELLER có %d quyền, muốn 34 (17 SELLER + 17 USER còn thiếu)", len(ds))
 				}
 			}},
-		{ten: "admin-62-quyen", uid: uidAuthAdmin, role: "ADMIN",
+		{ten: "admin-63-quyen", uid: uidAuthAdmin, role: "ADMIN",
 			dung: func(sid, c string) { m.phienNest(t, uidAuthAdmin, "ADMIN", sid, c, msAuth-60000) },
 			kiem: func(t *testing.T, _ string, ds []string) {
-				if len(ds) != 62 {
-					t.Errorf("permissions ADMIN có %d quyền, muốn 62", len(ds))
+				if len(ds) != 63 {
+					t.Errorf("permissions ADMIN có %d quyền, muốn 63", len(ds))
 				}
 			}},
 		{ten: "perms-co-san-khong-dung-lai", uid: uidAuthUser, role: "USER",
@@ -1018,8 +1018,8 @@ func TestAuthRefresh_RouterThat_ClientNgat_VanXoay(t *testing.T) {
 	if ds := m.dongAudit(t, "auth-it-client-ngat"); len(ds) != 1 || !strings.HasPrefix(ds[0], "user.token.refreshed|") {
 		t.Errorf("audit = %q, muốn một dòng user.token.refreshed", ds)
 	}
-	if n, err := m.rdb.SCard(context.Background(), "perms:USER").Result(); err != nil || n != 22 {
-		t.Errorf("perms:USER = (%d, %v), muốn đã dựng lại 22 quyền", n, err)
+	if n, err := m.rdb.SCard(context.Background(), "perms:USER").Result(); err != nil || n != 23 {
+		t.Errorf("perms:USER = (%d, %v), muốn đã dựng lại 23 quyền", n, err)
 	}
 }
 
@@ -1779,7 +1779,7 @@ func TestAuthLogin_RouterThat_ClientNgatTruocGuard_VanDem(t *testing.T) {
 }
 
 // Role và trạng thái user lấy từ DB (spec SP2 §12.2 bước 10, A21; NB-036;
-// hợp đồng 2b §4 dòng 5): SELLER ⇒ 34 quyền, ADMIN ⇒ 62 (dựng lại perms:<role>
+// hợp đồng 2b §4 dòng 5): SELLER ⇒ 34 quyền, ADMIN ⇒ 63 (dựng lại perms:<role>
 // từ rbac.sql), user có status 0, deleted 1 vẫn 201 (login không kiểm hai cột
 // đó). Token, JSON phiên và mảng permissions mang role của DB; bất biến 2a
 // của phiên giữ.
@@ -1794,7 +1794,7 @@ func TestAuthLogin_RouterThat_RoleVaTrangThaiUser(t *testing.T) {
 	for i, c := range []struct {
 		uid, role string
 		soQuyen   int
-	}{{uidAuthSeller, "SELLER", 34}, {uidAuthAdmin, "ADMIN", 62}, {uidAuthUser, "USER", 22}} {
+	}{{uidAuthSeller, "SELLER", 34}, {uidAuthAdmin, "ADMIN", 63}, {uidAuthUser, "USER", 23}} {
 		t.Run(c.role, func(t *testing.T) {
 			sid := fmt.Sprintf("0199f9c0-0000-4000-8000-0000000006%02d", i)
 			m.sid.dat(sid)

@@ -120,7 +120,7 @@ func hangPermission(t *testing.T) [][2]string {
 	return ra
 }
 
-// 62 hằng: tên theo đường dẫn, giá trị theo khoá, đúng thứ tự PERMISSIONS;
+// 63 hằng: tên theo đường dẫn, giá trị theo khoá, đúng thứ tự PERMISSIONS;
 // TatCa cùng thứ tự đó, không trùng; _dau đúng ba khoá của hợp đồng.
 func TestPermission_KhopSharedTypes(t *testing.T) {
 	s, khoa, _ := docSnapshotQuyen(t)
@@ -136,8 +136,8 @@ func TestPermission_KhopSharedTypes(t *testing.T) {
 	if muon := []string{"_dau", "permissions", "rolePermissions", "roleHierarchy"}; !slices.Equal(khoa, muon) {
 		t.Errorf("khoá của snapshot = %v, muốn %v", khoa, muon)
 	}
-	if len(s.Permissions) != 62 {
-		t.Fatalf("snapshot có %d permission, muốn 62", len(s.Permissions))
+	if len(s.Permissions) != 63 {
+		t.Fatalf("snapshot có %d permission, muốn 63", len(s.Permissions))
 	}
 	hang := hangPermission(t)
 	if len(hang) != len(s.Permissions) || len(TatCa) != len(s.Permissions) {

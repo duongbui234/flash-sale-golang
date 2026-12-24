@@ -35,7 +35,7 @@ package integration
 //   - lát 2c, Task 2(d) (spec SP2 §13.1 M2): --vet-policies TÁI TẠO oracle vết
 //     CoQuyen internal/iam/rbac/testdata/coquyen-nest.jsonl (năm ca; mọi trường
 //     so trùng, ttlSau ±3 s), và oracle phải mang đúng hành vi NB-049 (403 dựng
-//     lại perms mỗi lần, TTL 3600; ADMIN lạnh dựng 62; ADMIN ấm một SISMEMBER).
+//     lại perms mỗi lần, TTL 3600; ADMIN lạnh dựng 63; ADMIN ấm một SISMEMBER).
 
 import (
 	"bufio"
@@ -953,12 +953,12 @@ var muonVetPolicies = []struct {
 	phanTu        int
 }{
 	{"admin-lanh", "ADMIN", "User 5b2c0000-0000-7000-8000-00000000dead not found", 404,
-		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 62},
-	{"admin-am", "ADMIN", "User 5b2c0000-0000-7000-8000-00000000dead not found", 404, []string{"SISMEMBER"}, 62},
+		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 63},
+	{"admin-am", "ADMIN", "User 5b2c0000-0000-7000-8000-00000000dead not found", 404, []string{"SISMEMBER"}, 63},
 	{"user-lanh", "USER", "Permission denied: USER lacks 'user:anonymize'", 403,
-		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 22},
+		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 23},
 	{"user-am", "USER", "Permission denied: USER lacks 'user:anonymize'", 403,
-		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 22},
+		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 23},
 	{"seller-am", "SELLER", "Permission denied: SELLER lacks 'user:anonymize'", 403,
 		[]string{"SISMEMBER", "DEL", "SADD", "EXPIRE", "SISMEMBER"}, 34},
 }

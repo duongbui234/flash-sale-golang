@@ -56,7 +56,8 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ]
     },
     "msg": "Đăng nhập thành công",
@@ -81,6 +82,7 @@
       "updatedAt": "2026-10-05T00:00:00.000Z"
     }
   ],
+  "dbSauAnDanh": [],
   "dbTruoc": [],
   "headers": {
     "access-control-allow-credentials": "true",
@@ -128,7 +130,8 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
@@ -137,25 +140,25 @@
     {
       "giaTri": [
         [
-          "1791260025250-wohvvb",
+          "1791260025250-ten16p",
           1791260025250
         ]
       ],
       "key": "rate_limit:10.121.0.52:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60870
+      "ttlMs": 60841
     },
     {
       "giaTri": "00ec7a17bdd18aed84e7dab8ff1a136c7bc53b45c0fed87e1052a8a3409b5db3",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b005200",
       "kieu": "string",
-      "ttlMs": 604799969
+      "ttlMs": 604799970
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049959\",\"role\":\"USER\",\"createdAt\":1791260025250,\"lastAuthAt\":1791260025250,\"lastSeenAt\":1791260025250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b005200",
       "kieu": "string",
-      "ttlMs": 604799962
+      "ttlMs": 604799961
     },
     {
       "giaTri": [
@@ -170,7 +173,7 @@
       ],
       "key": "tb:login:10.121.0.52",
       "kieu": "hash",
-      "ttlMs": 120351
+      "ttlMs": 120324
     },
     {
       "giaTri": [
@@ -231,7 +234,7 @@
     }
   ],
   "status": 201,
-  "thanSha256": "37474d7c194b5fe43b8153e6364b00deb0d66065a8df082559c012623b47547c",
+  "thanSha256": "1ca2dfdc4cfb2c1eec2b46e45b3730ff948bb579099751c2ab84b642ab7bff2d",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",
@@ -247,7 +250,7 @@
       "ZADD",
       "rate_limit:10.121.0.52:/api/v1/auth/login",
       "1791260025250",
-      "1791260025250-wohvvb"
+      "1791260025250-ten16p"
     ],
     [
       "EXPIRE",
@@ -333,7 +336,8 @@
       "review:vote",
       "review:report",
       "voucher:read",
-      "voucher:claim"
+      "voucher:claim",
+      "order:update"
     ],
     [
       "EXPIRE",

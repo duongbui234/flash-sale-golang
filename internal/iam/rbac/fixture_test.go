@@ -93,14 +93,14 @@ func docFixtureRBAC(t *testing.T) ([]dongPermission, []dongRolePermission) {
 // TestFixtureRBAC_KhopNest: khoá quyền trực tiếp của mỗi role theo rp.id, nối
 // theo chuỗi kế thừa của spec §8.1 (ADMIN ⇒ ADMIN, SELLER, USER; SELLER ⇒
 // SELLER, USER; USER ⇒ USER), bỏ trùng giữ lần gặp đầu ⇒ trùng quyenNest từng
-// phần tử. Cùng lúc khoá số dòng (62 permission id 63…124, 101 dòng
-// role_permissions: ADMIN 62, SELLER 17, USER 22), dòng sắp theo id tăng ngặt
+// phần tử. Cùng lúc khoá số dòng (63 permission id 63…125, 103 dòng
+// role_permissions: ADMIN 63, SELLER 17, USER 23), dòng sắp theo id tăng ngặt
 // (dump-fixture.sh sắp theo khoá chính: thứ tự chèn = thứ tự vật lý = id trên
 // bảng mới nạp, A50) và mọi permission_id trỏ tới permission có thật.
 func TestFixtureRBAC_KhopNest(t *testing.T) {
 	ps, rps := docFixtureRBAC(t)
-	if len(ps) != 62 || len(rps) != 101 {
-		t.Fatalf("fixture có %d permission, %d role_permission; muốn 62, 101", len(ps), len(rps))
+	if len(ps) != 63 || len(rps) != 103 {
+		t.Fatalf("fixture có %d permission, %d role_permission; muốn 63, 103", len(ps), len(rps))
 	}
 	khoa := map[int]string{}
 	for i, p := range ps {

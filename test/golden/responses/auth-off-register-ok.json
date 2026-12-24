@@ -56,7 +56,8 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ]
     },
     "msg": "Đăng ký thành công",
@@ -81,6 +82,7 @@
       "updatedAt": "2026-10-06T04:13:46.250Z"
     }
   ],
+  "dbSauAnDanh": [],
   "dbTruoc": [
     "idUserMoi 5b2c0000-0000-7000-8000-00002b000053"
   ],
@@ -127,57 +129,58 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599932
+      "ttlMs": 3599891
     },
     {
       "giaTri": [
         [
-          "1791260024250-tgrck3",
+          "1791260024250-zw8aie",
           1791260024250
         ]
       ],
       "key": "rate_limit:10.121.0.53:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60818
+      "ttlMs": 60726
     },
     {
       "giaTri": [
         [
-          "1791260026250-w03nze",
+          "1791260026250-kvtapc",
           1791260026250
         ]
       ],
       "key": "rate_limit:10.121.0.53:/api/v1/auth/register",
       "kieu": "zset",
-      "ttlMs": 60941
+      "ttlMs": 60907
     },
     {
       "giaTri": "2a80ca55e3a42bdd5d15e1a873d76ea8f3031f96709bfd576e64ad6e294b1b22",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b005300",
       "kieu": "string",
-      "ttlMs": 604799993
+      "ttlMs": 604799988
     },
     {
       "giaTri": "e07ce95c521103c5cd1ad0aa4f75e146dccafa47dd6f76e5f3d8f3e1db518fdd",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b005301",
       "kieu": "string",
-      "ttlMs": 604799913
+      "ttlMs": 604799874
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-00002b000053\",\"role\":\"USER\",\"createdAt\":1791260026250,\"lastAuthAt\":1791260026250,\"lastSeenAt\":1791260026250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b005300",
       "kieu": "string",
-      "ttlMs": 604799992
+      "ttlMs": 604799985
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049961\",\"role\":\"USER\",\"createdAt\":1791260024250,\"lastAuthAt\":1791260024250,\"lastSeenAt\":1791260024250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b005301",
       "kieu": "string",
-      "ttlMs": 604799907
+      "ttlMs": 604799862
     },
     {
       "giaTri": [
@@ -192,7 +195,7 @@
       ],
       "key": "tb:login:10.121.0.53",
       "kieu": "hash",
-      "ttlMs": 120298
+      "ttlMs": 120208
     },
     {
       "giaTri": [
@@ -241,34 +244,35 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599994
+      "ttlMs": 3599989
     },
     {
       "giaTri": [
         [
-          "1791260024250-tgrck3",
+          "1791260024250-zw8aie",
           1791260024250
         ]
       ],
       "key": "rate_limit:10.121.0.53:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60879
+      "ttlMs": 60823
     },
     {
       "giaTri": "e07ce95c521103c5cd1ad0aa4f75e146dccafa47dd6f76e5f3d8f3e1db518fdd",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b005301",
       "kieu": "string",
-      "ttlMs": 604799975
+      "ttlMs": 604799972
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049961\",\"role\":\"USER\",\"createdAt\":1791260024250,\"lastAuthAt\":1791260024250,\"lastSeenAt\":1791260024250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b005301",
       "kieu": "string",
-      "ttlMs": 604799970
+      "ttlMs": 604799960
     },
     {
       "giaTri": [
@@ -283,7 +287,7 @@
       ],
       "key": "tb:login:10.121.0.53",
       "kieu": "hash",
-      "ttlMs": 120360
+      "ttlMs": 120306
     },
     {
       "giaTri": [
@@ -361,7 +365,7 @@
     }
   ],
   "status": 201,
-  "thanSha256": "3b95a159b2e242357644ff0c415c1067ba7adbb9fce42220f92e4b058fb5d120",
+  "thanSha256": "3b6d9bcf44aac93658783a3e0218a8e6fdf818fb4e61b220f41a66091436208a",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",
@@ -377,7 +381,7 @@
       "ZADD",
       "rate_limit:10.121.0.53:/api/v1/auth/register",
       "1791260026250",
-      "1791260026250-w03nze"
+      "1791260026250-kvtapc"
     ],
     [
       "EXPIRE",

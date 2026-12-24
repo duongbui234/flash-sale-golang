@@ -42,7 +42,7 @@ func vetDungLaiThat(khoa string, ds []string) [][]string {
 }
 
 // TestQuyenCuaRole_RedisThat_DungLaiBaRole: perms:<role> vắng ⇒ dựng lại ra
-// đúng mảng Nest của từng role (USER 22, SELLER 34, ADMIN 62, đúng thứ tự);
+// đúng mảng Nest của từng role (USER 23, SELLER 34, ADMIN 63, đúng thứ tự);
 // trên Redis: kiểu set, mã hoá listpack (thứ tự SMEMBERS = thứ tự chèn), SCARD
 // đúng, TTL 3600 s; vết SMEMBERS, MULTI, DEL, SADD (một lệnh, đủ khoá theo
 // thứ tự), EXPIRE 3600, EXEC, SMEMBERS. Gọi lần hai: chỉ SMEMBERS, cùng mảng,

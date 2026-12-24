@@ -1,6 +1,6 @@
 // Package authz là phần cơ chế của PoliciesGuard (spec SP2 §3.1, §8.2,
 // §13.1 M1; ADR-004 §4: "auth · authz" = iam/auth · platform/authz (cơ chế)
-// + iam/rbac (dữ liệu)): kiểu Permission với 62 hằng của
+// + iam/rbac (dữ liệu)): kiểu Permission với 63 hằng của
 // @flash-sale/shared-types, RoleHopLe (enum iam."Role"), interface Checker mà
 // iam/rbac cài, và hai thông điệp 403 của PoliciesGuard. Bước guard.Perm
 // (platform/guard) dùng package này. Không SQL, không import bounded context.
@@ -20,8 +20,8 @@ import "context"
 // member của set perms:<role> trong Redis.
 type Permission string
 
-// 62 hằng, đúng thứ tự PERMISSIONS = extractKeys(PERMISSION_DEFS)
-// (permissions.ts:29-197, :217).
+// 63 hằng, đúng thứ tự PERMISSIONS = extractKeys(PERMISSION_DEFS)
+// (permissions.ts:29-200, :220).
 const (
 	ProductRead                  Permission = "product:read"
 	ProductCreate                Permission = "product:create"
@@ -54,6 +54,7 @@ const (
 	PaymentCreate                Permission = "payment:create"
 	PaymentRefund                Permission = "payment:refund"
 	PaymentAudit                 Permission = "payment:audit"
+	PaymentReadAll               Permission = "payment:read-all" // NB-047, Nest 48d6b38
 	RefundManage                 Permission = "refund:manage"
 	FlashSaleRead                Permission = "flash-sale:read"
 	FlashSaleCreate              Permission = "flash-sale:create"
@@ -84,20 +85,21 @@ const (
 	VoucherManagePlatform        Permission = "voucher:manage:platform"
 	VoucherAudit                 Permission = "voucher:audit"
 	FeatureFlagManage            Permission = "feature_flag:manage"
-	UserAnonymize                Permission = "user:anonymize" // permissions.ts:191-196
+	UserAnonymize                Permission = "user:anonymize" // permissions.ts:194-199
 )
 
-// TatCa: 62 hằng trên, đúng thứ tự PERMISSIONS (= thứ tự id của
-// iam.permissions; TestFixtureRBAC_KhopSharedTypes của iam/rbac khoá phía
-// fixture rbac.sql).
+// TatCa: 63 hằng trên, đúng thứ tự PERMISSIONS. Trên DB dựng mới đây cũng là
+// thứ tự id của iam.permissions; DB nâng cấp (dev, fixture rbac.sql) cấp id
+// cho khoá thêm sau (payment:read-all, Nest 48d6b38) sau mọi id cũ —
+// TestFixtureRBAC_KhopSharedTypes của iam/rbac khoá phía fixture.
 var TatCa = []Permission{
 	ProductRead, ProductCreate, ProductUpdate, ProductDelete, ProductManageSub, ProductImageManage,
 	OrderRead, OrderCreate, OrderUpdate, OrderDelete, CartRead, CartCreate, CartUpdate, CartDelete, ShopRead,
 	ShopCreate, ShopUpdate, ShopDelete, CategoryRead, CategoryCreate, CategoryUpdate, CategoryDelete,
 	SellerApplicationRead, SellerApplicationCreate, SellerApplicationUpdate, SellerApplicationDelete,
-	UploadCreate, PaymentRead, PaymentCreate, PaymentRefund, PaymentAudit, RefundManage, FlashSaleRead,
-	FlashSaleCreate, FlashSaleUpdate, FlashSaleDelete, FlashSaleSchedule, FlashSaleReconcile, FlashSaleJoin,
-	FlashSalePurchase, NotificationRead, NotificationUpdate, NotificationPreferenceManage,
+	UploadCreate, PaymentRead, PaymentCreate, PaymentRefund, PaymentAudit, PaymentReadAll, RefundManage,
+	FlashSaleRead, FlashSaleCreate, FlashSaleUpdate, FlashSaleDelete, FlashSaleSchedule, FlashSaleReconcile,
+	FlashSaleJoin, FlashSalePurchase, NotificationRead, NotificationUpdate, NotificationPreferenceManage,
 	ProductViewRebuild, SearchAdmin, ReviewCreate, ReviewReadOwn, ReviewUpdateOwn, ReviewDeleteOwn,
 	ReviewReport, ReviewModerate, ReviewVote, ReviewReply, VoucherRead, VoucherClaim, VoucherCreatePlatform,
 	VoucherCreateShop, VoucherManageShop, VoucherManagePlatform, VoucherAudit, FeatureFlagManage,

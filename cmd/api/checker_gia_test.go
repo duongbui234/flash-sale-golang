@@ -167,14 +167,15 @@ func (c *checkerGia) LoiGoi() []goiQuyen {
 
 var _ authz.Checker = (*checkerGia)(nil)
 
-// Bảng của checkerGia khớp snapshot: số quyền hiệu lực USER 22, SELLER 34
-// (17 trực tiếp hợp 22 của USER), ADMIN 62 (= authz.TatCa); SELLER ⊇ USER;
+// Bảng của checkerGia khớp snapshot: số quyền hiệu lực USER 23, SELLER 34
+// (17 trực tiếp hợp 23 của USER, order:update trùng), ADMIN 63 (= authz.TatCa;
+// payment:read-all chỉ ADMIN, Nest 48d6b38); SELLER ⊇ USER;
 // role lạ ⇒ lỗi. Ghi đúng mọi lời gọi theo thứ tự, mỗi bản một bộ ghi riêng.
 // Bộ dựng bảng từ chối snapshot hỏng.
 func TestCheckerGia_KhopSnapshot(t *testing.T) {
 	ck := moiCheckerGia()
 	ctx := context.Background()
-	muon := map[string]int{"USER": 22, "SELLER": 34, "ADMIN": 62}
+	muon := map[string]int{"USER": 23, "SELLER": 34, "ADMIN": 63}
 	if len(ck.bang) != len(muon) {
 		t.Errorf("bảng có %d role, muốn 3", len(ck.bang))
 	}
@@ -209,6 +210,10 @@ func TestCheckerGia_KhopSnapshot(t *testing.T) {
 		{"USER", authz.ProductRead, true},
 		{"USER", authz.ProductCreate, false},
 		{"SELLER", authz.ProductCreate, true},
+		{"USER", authz.OrderUpdate, true},
+		{"USER", authz.PaymentReadAll, false},
+		{"SELLER", authz.PaymentReadAll, false},
+		{"ADMIN", authz.PaymentReadAll, true},
 	} {
 		if co, err := ck.CoQuyen(ctx, tc.role, tc.p); err != nil || co != tc.co {
 			t.Errorf("CoQuyen(%s, %s) = (%v, %v), muốn (%v, nil)", tc.role, tc.p, co, err, tc.co)
@@ -233,8 +238,8 @@ func TestCheckerGia_KhopSnapshot(t *testing.T) {
 	if moi.LoiGoi()[0].Role != "SELLER" {
 		t.Error("LoiGoi trả slice dùng chung với bộ ghi, muốn bản sao")
 	}
-	if n := len(ck.LoiGoi()); n != 3*62+6+1 {
-		t.Errorf("bản đầu có %d lời gọi, muốn %d (bộ ghi riêng mỗi bản)", n, 3*62+6+1)
+	if n := len(ck.LoiGoi()); n != 3*63+10+1 {
+		t.Errorf("bản đầu có %d lời gọi, muốn %d (bộ ghi riêng mỗi bản)", n, 3*63+10+1)
 	}
 
 	for ten, b := range map[string]string{

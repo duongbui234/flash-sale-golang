@@ -56,7 +56,8 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ]
     },
     "msg": "Đăng nhập thành công",
@@ -81,6 +82,7 @@
       "updatedAt": "2026-10-05T00:00:00.000Z"
     }
   ],
+  "dbSauAnDanh": [],
   "dbTruoc": [
     "suaUser 5b2c0000-0000-7000-8000-000000049947 status=0 deleted=1"
   ],
@@ -130,34 +132,35 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599991
+      "ttlMs": 3599989
     },
     {
       "giaTri": [
         [
-          "1791260006250-tzn6g0",
+          "1791260006250-isik7t",
           1791260006250
         ]
       ],
       "key": "rate_limit:10.121.0.33:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60880
+      "ttlMs": 60820
     },
     {
       "giaTri": "677c902519868172741e639d32f2bdc2602936c49f70be128edbbb2ee4c77893",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b003300",
       "kieu": "string",
-      "ttlMs": 604799973
+      "ttlMs": 604799970
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049947\",\"role\":\"USER\",\"createdAt\":1791260006250,\"lastAuthAt\":1791260006250,\"lastSeenAt\":1791260006250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b003300",
       "kieu": "string",
-      "ttlMs": 604799968
+      "ttlMs": 604799959
     },
     {
       "giaTri": [
@@ -172,7 +175,7 @@
       ],
       "key": "tb:login:10.121.0.33",
       "kieu": "hash",
-      "ttlMs": 120362
+      "ttlMs": 120302
     },
     {
       "giaTri": [
@@ -241,7 +244,7 @@
     }
   ],
   "status": 201,
-  "thanSha256": "6161b43af73fba4de5d15437dead190df00c441285e235179e97087ab5dc18df",
+  "thanSha256": "9b3f607b81e53638c9c77d3d9a91d43605056faec0b0eb5b3ed33c8f6ffea2e4",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",
@@ -257,7 +260,7 @@
       "ZADD",
       "rate_limit:10.121.0.33:/api/v1/auth/login",
       "1791260006250",
-      "1791260006250-tzn6g0"
+      "1791260006250-isik7t"
     ],
     [
       "EXPIRE",
@@ -343,7 +346,8 @@
       "review:vote",
       "review:report",
       "voucher:read",
-      "voucher:claim"
+      "voucher:claim",
+      "order:update"
     ],
     [
       "EXPIRE",

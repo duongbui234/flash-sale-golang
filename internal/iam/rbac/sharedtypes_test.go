@@ -36,32 +36,42 @@ func docSnapshotSharedTypes(t *testing.T) snapshotSharedTypes {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatalf("snapshot hỏng: %v", err)
 	}
-	if len(s.Permissions) != 62 {
-		t.Fatalf("snapshot có %d permission, muốn 62", len(s.Permissions))
+	if len(s.Permissions) != 63 {
+		t.Fatalf("snapshot có %d permission, muốn 63", len(s.Permissions))
 	}
 	return s
 }
 
-// quyenTrucTiepSnapshot: ROLE_PERMISSIONS của snapshot theo thứ tự nguồn;
-// ADMIN "__ALL__" ⇒ cả 62 khoá theo thứ tự PERMISSIONS (như
-// cacheRolePermissions của Nest khi role là ADMIN: mọi permission).
+// quyenTrucTiepSnapshot: ROLE_PERMISSIONS của snapshot theo thứ tự rp.id mà
+// đồng bộ của Nest cấp trên dev: thứ tự nguồn, riêng quyền thêm sau của role
+// (quyenThemSau) xuống cuối. ADMIN "__ALL__" ⇒ cả 63 khoá theo thứ tự id của
+// iam.permissions (như syncAllRolePermissions của Nest khi role là ADMIN: mọi
+// permission theo findMany).
 func quyenTrucTiepSnapshot(t *testing.T, s snapshotSharedTypes) map[string][]string {
 	t.Helper()
 	ra := map[string][]string{}
 	for role, raw := range s.RolePermissions {
 		if bytes.Equal(raw, []byte(`"__ALL__"`)) {
-			for _, p := range s.Permissions {
-				ra[role] = append(ra[role], p[1])
-			}
+			ra[role] = khoaTheoThuTuID(s)
 			continue
 		}
 		var ds []string
 		if err := json.Unmarshal(raw, &ds); err != nil {
 			t.Fatalf("rolePermissions.%s: %v", role, err)
 		}
-		ra[role] = ds
+		ra[role] = theoThuTuNangCap(ds, quyenThemSau[role])
 	}
 	return ra
+}
+
+// khoaTheoThuTuID: khoá PERMISSIONS của snapshot theo thứ tự id của
+// iam.permissions trên dev (khoá thêm sau xuống cuối).
+func khoaTheoThuTuID(s snapshotSharedTypes) []string {
+	var ds []string
+	for _, p := range s.Permissions {
+		ds = append(ds, p[1])
+	}
+	return theoThuTuNangCap(ds, khoaThemSau)
 }
 
 // capBac = ROLE_HIERARCHY của shared-types (cùng cặp, cùng thứ tự); chuỗi kế
@@ -93,8 +103,9 @@ func TestCapBac_KhopSharedTypes(t *testing.T) {
 }
 
 // Fixture rbac.sql (dump chỉ đọc của dev, A50) trùng shared-types: thứ tự id
-// của iam.permissions = thứ tự PERMISSIONS; quyền trực tiếp của mỗi role theo
-// rp.id = ROLE_PERMISSIONS (USER 22, SELLER 17, ADMIN 62).
+// của iam.permissions = thứ tự PERMISSIONS với khoá thêm sau xuống cuối;
+// quyền trực tiếp của mỗi role theo rp.id = ROLE_PERMISSIONS với quyền thêm
+// sau xuống cuối (USER 23, SELLER 17, ADMIN 63).
 func TestFixtureRBAC_KhopSharedTypes(t *testing.T) {
 	s := docSnapshotSharedTypes(t)
 	ps, rps := docFixtureRBAC(t)
@@ -106,11 +117,9 @@ func TestFixtureRBAC_KhopSharedTypes(t *testing.T) {
 		khoaFixture = append(khoaFixture, p.Key)
 		khoa[p.ID] = p.Key
 	}
-	for _, p := range s.Permissions {
-		khoaSnapshot = append(khoaSnapshot, p[1])
-	}
+	khoaSnapshot = khoaTheoThuTuID(s)
 	if !slices.Equal(khoaFixture, khoaSnapshot) {
-		t.Errorf("thứ tự id của iam.permissions (fixture) =\n  %v\nmuốn thứ tự PERMISSIONS\n  %v", khoaFixture, khoaSnapshot)
+		t.Errorf("thứ tự id của iam.permissions (fixture) =\n  %v\nmuốn thứ tự PERMISSIONS (khoá thêm sau xuống cuối)\n  %v", khoaFixture, khoaSnapshot)
 	}
 	theoRole := map[string][]string{}
 	for _, rp := range rps {
@@ -125,7 +134,7 @@ func TestFixtureRBAC_KhopSharedTypes(t *testing.T) {
 			t.Errorf("%s: snapshot có %d quyền trực tiếp, muốn %d", role, len(muon), soQuyenTrucTiep[role])
 		}
 		if !slices.Equal(theoRole[role], muon) {
-			t.Errorf("%s: fixture theo rp.id =\n  %v\nmuốn ROLE_PERMISSIONS\n  %v", role, theoRole[role], muon)
+			t.Errorf("%s: fixture theo rp.id =\n  %v\nmuốn ROLE_PERMISSIONS (quyền thêm sau xuống cuối)\n  %v", role, theoRole[role], muon)
 		}
 	}
 }

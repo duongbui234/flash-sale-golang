@@ -26,6 +26,7 @@
   },
   "bodyRaw": null,
   "dbSau": [],
+  "dbSauAnDanh": [],
   "dbTruoc": [
     "idUserMoi 5b2c0000-0000-7000-8000-00002b000062",
     "commitLoi"
@@ -73,34 +74,35 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599991
+      "ttlMs": 3599985
     },
     {
       "giaTri": [
         [
-          "1791260035250-pos01p",
+          "1791260035250-7v9b40",
           1791260035250
         ]
       ],
       "key": "rate_limit:10.121.0.62:/api/v1/auth/register",
       "kieu": "zset",
-      "ttlMs": 60872
+      "ttlMs": 60816
     },
     {
       "giaTri": "7fa38529e28098ca576aca6b9c2c7d2eee3a8109cd23d575a71dd6670f50f12e",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b006200",
       "kieu": "string",
-      "ttlMs": 604799972
+      "ttlMs": 604799964
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-00002b000062\",\"role\":\"USER\",\"createdAt\":1791260035250,\"lastAuthAt\":1791260035250,\"lastSeenAt\":1791260035250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b006200",
       "kieu": "string",
-      "ttlMs": 604799970
+      "ttlMs": 604799961
     },
     {
       "giaTri": [
@@ -159,7 +161,7 @@
       "ZADD",
       "rate_limit:10.121.0.62:/api/v1/auth/register",
       "1791260035250",
-      "1791260035250-pos01p"
+      "1791260035250-7v9b40"
     ],
     [
       "EXPIRE",
@@ -222,7 +224,8 @@
       "review:vote",
       "review:report",
       "voucher:read",
-      "voucher:claim"
+      "voucher:claim",
+      "order:update"
     ],
     [
       "EXPIRE",

@@ -156,7 +156,7 @@ func quyenTrucTiepNest() map[string][]string {
 // d04): perm user:anonymize; ADMIN qua Policies (404 của uuid đích), USER và
 // SELLER 403 đúng chữ authz.MsgThieuQuyen; vết = vetNest (ADMIN ấm một
 // SISMEMBER; ADMIN lạnh và mọi 403 dựng lại với SADD đúng quyenNest, EXPIRE
-// 3600); SCARD sau = số quyền hiệu lực 62/22/34; TTL sau trong [3597, 3600].
+// 3600); SCARD sau = số quyền hiệu lực 63/23/34; TTL sau trong [3597, 3600].
 func TestOracleCoQuyenNest_DauVaNamCa(t *testing.T) {
 	ds := docOracleCoQuyen(t)
 	if len(ds) != len(thuTuCaCoQuyen) {

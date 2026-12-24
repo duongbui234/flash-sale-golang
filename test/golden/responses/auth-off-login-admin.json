@@ -96,7 +96,8 @@
         "voucher:manage:platform",
         "voucher:audit",
         "feature_flag:manage",
-        "user:anonymize"
+        "user:anonymize",
+        "payment:read-all"
       ]
     },
     "msg": "Đăng nhập thành công",
@@ -121,6 +122,7 @@
       "updatedAt": "2026-10-05T00:00:00.000Z"
     }
   ],
+  "dbSauAnDanh": [],
   "dbTruoc": [],
   "headers": {
     "access-control-allow-credentials": "true",
@@ -208,34 +210,35 @@
         "voucher:manage:platform",
         "voucher:audit",
         "feature_flag:manage",
-        "user:anonymize"
+        "user:anonymize",
+        "payment:read-all"
       ],
       "key": "perms:ADMIN",
       "kieu": "set",
-      "ttlMs": 3599995
+      "ttlMs": 3599987
     },
     {
       "giaTri": [
         [
-          "1791260002250-z6ztr7",
+          "1791260002250-p29z8p",
           1791260002250
         ]
       ],
       "key": "rate_limit:10.121.0.29:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60871
+      "ttlMs": 60799
     },
     {
       "giaTri": "7a07edd45c3e7e0f5ae8bfae0e101e7c03d7c5e4e76784cda104ce1ee611d0dc",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b002900",
       "kieu": "string",
-      "ttlMs": 604799969
+      "ttlMs": 604799959
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1791260002250,\"lastAuthAt\":1791260002250,\"lastSeenAt\":1791260002250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b002900",
       "kieu": "string",
-      "ttlMs": 604799962
+      "ttlMs": 604799950
     },
     {
       "giaTri": [
@@ -250,7 +253,7 @@
       ],
       "key": "tb:login:10.121.0.29",
       "kieu": "hash",
-      "ttlMs": 120352
+      "ttlMs": 120281
     },
     {
       "giaTri": [
@@ -310,7 +313,7 @@
     }
   ],
   "status": 201,
-  "thanSha256": "e7d3ba4cb9547301fdb70234f28869ac5e8dd60a514311fa00ff1fb3cb147c25",
+  "thanSha256": "f596c0c5633c4a5b75929988b04041f99ec53823f5b4908ffe9df3701d9b95fd",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",
@@ -326,7 +329,7 @@
       "ZADD",
       "rate_limit:10.121.0.29:/api/v1/auth/login",
       "1791260002250",
-      "1791260002250-z6ztr7"
+      "1791260002250-p29z8p"
     ],
     [
       "EXPIRE",
@@ -452,7 +455,8 @@
       "voucher:manage:platform",
       "voucher:audit",
       "feature_flag:manage",
-      "user:anonymize"
+      "user:anonymize",
+      "payment:read-all"
     ],
     [
       "EXPIRE",

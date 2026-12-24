@@ -139,8 +139,9 @@ const (
 	// cachPhatX: hai lượt phát cách nhau ít nhất chừng này ⇒ iat khác giây.
 	cachPhatX   = 1100 * time.Millisecond
 	dungSaiTTLX = 3 * time.Second
-	// soQuyenUSER: số quyền của USER sau khi dựng perms:USER (spec §8.1).
-	soQuyenUSER = 22
+	// soQuyenUSER: số quyền của USER sau khi dựng perms:USER (spec §8.1; 23 từ
+	// Nest 48d6b38: thêm order:update, NB-048).
+	soQuyenUSER = 23
 	hanPhienMs  = 604800000
 	hanBlockMs  = 900000
 	hanPermsMs  = 3600000
@@ -369,7 +370,7 @@ func (e *moiTruongX) x6(t *testing.T) {
 
 // X7: DEL perms:USER → refresh@G (Go dựng lại) → login@N; rồi DEL perms:USER
 // → login@N (Nest dựng lại) → refresh@G. Hai mảng permissions trùng thứ tự
-// (22 phần tử, spec §8.1); TYPE, OBJECT ENCODING, TTL như nhau. DEL
+// (23 phần tử, spec §8.1); TYPE, OBJECT ENCODING, TTL như nhau. DEL
 // perms:USER là lệnh ghi Redis dev duy nhất test được làm bằng tay (§10.7).
 // Phần thêm của lát 2b (spec §12.5.6), cùng subtest: DEL perms:USER →
 // login@G (Go dựng lại) → login@N; rồi DEL perms:USER → login@N (Nest dựng

@@ -218,7 +218,7 @@ func kichBanAnDanh() []KichBan {
 		// Hai phiên nạn nhân bị huỷ (DEL session + refresh_token, SETEX
 		// blocklist 900 anonymized, DEL zset); perms:ADMIN ấm (login dựng).
 		ghi("ok", 201, login, loginNanNhan(2), ok(`{"reason":"GDPR request"}`)),
-		// perms:ADMIN vắng ⇒ Policies dựng lại 62 quyền (Go MULTI, ID-029).
+		// perms:ADMIN vắng ⇒ Policies dựng lại 63 quyền (Go MULTI, ID-029).
 		ghi("ok-perms-lanh", 201, login, Buoc{Ten: "xoa-perms", RedisDel: "perms:ADMIN"}, ok(`{"reason":"x"}`)),
 		// zset vắng ⇒ vẫn DEL user_sessions:<id>.
 		ghi("ok-khong-phien", 201, login, ok(`{"reason":"không còn phiên"}`)),

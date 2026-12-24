@@ -56,7 +56,8 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ]
     },
     "msg": "Đăng nhập thành công",
@@ -81,6 +82,7 @@
       "updatedAt": "2026-10-05T00:00:00.000Z"
     }
   ],
+  "dbSauAnDanh": [],
   "dbTruoc": [],
   "headers": {
     "access-control-allow-credentials": "true",
@@ -128,50 +130,51 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599936
+      "ttlMs": 3599891
     },
     {
       "giaTri": [
         [
-          "1791259998250-cisoe0",
+          "1791259998250-8pt1bk",
           1791259998250
         ],
         [
-          "1791260000250-ldvsqp",
+          "1791260000250-rnz7au",
           1791260000250
         ]
       ],
       "key": "rate_limit:10.121.0.27:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60945
+      "ttlMs": 60905
     },
     {
       "giaTri": "60478aebd7d3fc7a7de3cd025947f0267c593b3e71ad204f8d8a42b0a883252c",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b002700",
       "kieu": "string",
-      "ttlMs": 604799993
+      "ttlMs": 604799992
     },
     {
       "giaTri": "88942f71a0f477eedda55bab82718dd9155a58bfe5e1496e10c01453b1a3fcc9",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b002701",
       "kieu": "string",
-      "ttlMs": 604799918
+      "ttlMs": 604799875
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049941\",\"role\":\"USER\",\"createdAt\":1791260000250,\"lastAuthAt\":1791260000250,\"lastSeenAt\":1791260000250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b002700",
       "kieu": "string",
-      "ttlMs": 604799992
+      "ttlMs": 604799991
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049942\",\"role\":\"USER\",\"createdAt\":1791259998250,\"lastAuthAt\":1791259998250,\"lastSeenAt\":1791259998250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b002701",
       "kieu": "string",
-      "ttlMs": 604799912
+      "ttlMs": 604799863
     },
     {
       "giaTri": [
@@ -186,7 +189,7 @@
       ],
       "key": "tb:login:10.121.0.27",
       "kieu": "hash",
-      "ttlMs": 120427
+      "ttlMs": 120385
     },
     {
       "giaTri": [
@@ -235,22 +238,23 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599994
+      "ttlMs": 3599992
     },
     {
       "giaTri": [
         [
-          "1791259998250-cisoe0",
+          "1791259998250-8pt1bk",
           1791259998250
         ]
       ],
       "key": "rate_limit:10.121.0.27:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60882
+      "ttlMs": 60838
     },
     {
       "giaTri": "88942f71a0f477eedda55bab82718dd9155a58bfe5e1496e10c01453b1a3fcc9",
@@ -262,7 +266,7 @@
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049942\",\"role\":\"USER\",\"createdAt\":1791259998250,\"lastAuthAt\":1791259998250,\"lastSeenAt\":1791259998250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b002701",
       "kieu": "string",
-      "ttlMs": 604799970
+      "ttlMs": 604799963
     },
     {
       "giaTri": [
@@ -277,7 +281,7 @@
       ],
       "key": "tb:login:10.121.0.27",
       "kieu": "hash",
-      "ttlMs": 120364
+      "ttlMs": 120319
     },
     {
       "giaTri": [
@@ -352,7 +356,7 @@
     }
   ],
   "status": 201,
-  "thanSha256": "9dda991537d375b712bdca3d338beacfbce3c427100189d53c2513ba321cb481",
+  "thanSha256": "4e5c189c2aed0599912b851d07372f208177f0f2885ca7f05ba6c0715e90f09f",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",
@@ -368,7 +372,7 @@
       "ZADD",
       "rate_limit:10.121.0.27:/api/v1/auth/login",
       "1791260000250",
-      "1791260000250-ldvsqp"
+      "1791260000250-rnz7au"
     ],
     [
       "EXPIRE",

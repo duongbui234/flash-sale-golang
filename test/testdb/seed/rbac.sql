@@ -67,6 +67,7 @@ INSERT INTO iam.permissions (id, key, description, created_at) SELECT id, key, d
 INSERT INTO iam.permissions (id, key, description, created_at) SELECT id, key, description, created_at FROM json_populate_record(NULL::iam.permissions, '{"id":122,"key":"voucher:audit","description":null,"created_at":"2026-06-08T15:57:56.781"}');
 INSERT INTO iam.permissions (id, key, description, created_at) SELECT id, key, description, created_at FROM json_populate_record(NULL::iam.permissions, '{"id":123,"key":"feature_flag:manage","description":null,"created_at":"2026-06-08T15:57:56.785"}');
 INSERT INTO iam.permissions (id, key, description, created_at) SELECT id, key, description, created_at FROM json_populate_record(NULL::iam.permissions, '{"id":124,"key":"user:anonymize","description":null,"created_at":"2026-06-08T15:57:56.79"}');
+INSERT INTO iam.permissions (id, key, description, created_at) SELECT id, key, description, created_at FROM json_populate_record(NULL::iam.permissions, '{"id":125,"key":"payment:read-all","description":null,"created_at":"2026-12-24T18:45:44.323"}');
 ALTER TABLE iam.permissions ENABLE TRIGGER ALL;
 
 --
@@ -175,5 +176,7 @@ INSERT INTO iam.role_permissions (id, role, permission_id, created_at) SELECT id
 INSERT INTO iam.role_permissions (id, role, permission_id, created_at) SELECT id, role, permission_id, created_at FROM json_populate_record(NULL::iam.role_permissions, '{"id":200,"role":"USER","permission_id":112,"created_at":"2026-06-08T15:57:56.832"}');
 INSERT INTO iam.role_permissions (id, role, permission_id, created_at) SELECT id, role, permission_id, created_at FROM json_populate_record(NULL::iam.role_permissions, '{"id":201,"role":"USER","permission_id":116,"created_at":"2026-06-08T15:57:56.832"}');
 INSERT INTO iam.role_permissions (id, role, permission_id, created_at) SELECT id, role, permission_id, created_at FROM json_populate_record(NULL::iam.role_permissions, '{"id":202,"role":"USER","permission_id":117,"created_at":"2026-06-08T15:57:56.832"}');
+INSERT INTO iam.role_permissions (id, role, permission_id, created_at) SELECT id, role, permission_id, created_at FROM json_populate_record(NULL::iam.role_permissions, '{"id":203,"role":"ADMIN","permission_id":125,"created_at":"2026-12-24T18:45:44.44"}');
+INSERT INTO iam.role_permissions (id, role, permission_id, created_at) SELECT id, role, permission_id, created_at FROM json_populate_record(NULL::iam.role_permissions, '{"id":204,"role":"USER","permission_id":71,"created_at":"2026-12-24T18:45:44.447"}');
 ALTER TABLE iam.role_permissions ENABLE TRIGGER ALL;
 

@@ -56,7 +56,8 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ]
     },
     "msg": "Đăng nhập thành công",
@@ -81,6 +82,7 @@
       "updatedAt": "2026-10-05T00:00:00.000Z"
     }
   ],
+  "dbSauAnDanh": [],
   "dbTruoc": [],
   "headers": {
     "access-control-allow-credentials": "true",
@@ -128,34 +130,35 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599993
+      "ttlMs": 3599990
     },
     {
       "giaTri": [
         [
-          "1791260004250-8d8eck",
+          "1791260004250-5nlwz6",
           1791260004250
         ]
       ],
       "key": "rate_limit:10.121.0.31:/api/v1/auth/login",
       "kieu": "zset",
-      "ttlMs": 60877
+      "ttlMs": 60847
     },
     {
       "giaTri": "613cedcf73c2ed6206386b697c107e6aaf7c1d8d4417fba798c725d386b84397",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b003100",
       "kieu": "string",
-      "ttlMs": 604799972
+      "ttlMs": 604799971
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049945\",\"role\":\"USER\",\"createdAt\":1791260004250,\"lastAuthAt\":1791260004250,\"lastSeenAt\":1791260004250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b003100",
       "kieu": "string",
-      "ttlMs": 604799967
+      "ttlMs": 604799961
     },
     {
       "giaTri": [
@@ -170,7 +173,7 @@
       ],
       "key": "tb:login:10.121.0.31",
       "kieu": "hash",
-      "ttlMs": 120358
+      "ttlMs": 120328
     },
     {
       "giaTri": [
@@ -189,13 +192,13 @@
       "giaTri": "3",
       "key": "login_attempts:email:user_049945@flashsale.com",
       "kieu": "string",
-      "ttlMs": 899999
+      "ttlMs": 899997
     },
     {
       "giaTri": "7",
       "key": "login_attempts:ip:10.121.0.31",
       "kieu": "string",
-      "ttlMs": 3599998
+      "ttlMs": 3599997
     }
   ],
   "request": {
@@ -263,7 +266,7 @@
     }
   ],
   "status": 201,
-  "thanSha256": "ca1d6709d5fc8add545874d9463d76110cadfff28e9b51a12b7c16aedbf1a377",
+  "thanSha256": "6bfed302faee80289d452f1b2335a08c8dff1c598be0b6b9349f32e713a1db5a",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",
@@ -279,7 +282,7 @@
       "ZADD",
       "rate_limit:10.121.0.31:/api/v1/auth/login",
       "1791260004250",
-      "1791260004250-8d8eck"
+      "1791260004250-5nlwz6"
     ],
     [
       "EXPIRE",
@@ -365,7 +368,8 @@
       "review:vote",
       "review:report",
       "voucher:read",
-      "voucher:claim"
+      "voucher:claim",
+      "order:update"
     ],
     [
       "EXPIRE",

@@ -4,7 +4,7 @@
 // SP2 lát 2c, Task 1 (spec SP2 §13.1 M1, §13.4.1 dòng "hằng permission"; D14;
 // hợp đồng soạn plan 2c §2 Task 1): @flash-sale/shared-types của NestJS khai
 // những permission nào, theo thứ tự nào, role nào có quyền trực tiếp nào, và
-// cấp bậc role ra sao? internal/platform/authz (62 hằng, TatCa) và iam/rbac
+// cấp bậc role ra sao? internal/platform/authz (63 hằng, TatCa) và iam/rbac
 // (capBac, fixture rbac.sql) đối chiếu với snapshot probe này ghi; test Go
 // không chép tay danh sách quyền.
 //
@@ -27,7 +27,7 @@
 //
 // Tự kiểm TRƯỚC khi in (sai thì exit 1, không in gì ra stdout): Node
 // v24.15.0; module nạp từ packages/shared-types/dist; PERMISSIONS phẳng ra
-// đúng thứ tự khoá của PERMISSION_DEFS, 62 khoá, không trùng; mọi khoá của
+// đúng thứ tự khoá của PERMISSION_DEFS, 63 khoá, không trùng; mọi khoá của
 // ROLE_PERMISSIONS (trừ ADMIN "__ALL__") có trong PERMISSIONS, không trùng;
 // role đúng ADMIN, SELLER, USER; mỗi cặp ROLE_HIERARCHY là hai role đó; văn
 // bản ra JSON.parse lại trùng object dựng.
@@ -85,7 +85,7 @@ const khoaDefs = [];
   }
 })(st.PERMISSION_DEFS);
 const khoa = permissions.map((p) => p[1]);
-if (khoa.length !== 62) hong(`PERMISSIONS có ${khoa.length} khoá, muốn 62`);
+if (khoa.length !== 63) hong(`PERMISSIONS có ${khoa.length} khoá, muốn 63`);
 if (new Set(khoa).size !== khoa.length) hong('PERMISSIONS có khoá trùng');
 if (!isDeepStrictEqual(khoa, khoaDefs)) hong('thứ tự PERMISSIONS khác thứ tự khoá của PERMISSION_DEFS');
 

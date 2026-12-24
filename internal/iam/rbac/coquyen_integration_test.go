@@ -104,7 +104,7 @@ func TestCoQuyen_TrungCache_MotLenh(t *testing.T) {
 }
 
 // TestCoQuyen_HutCache_DungLaiRoiHoiLai (⇔ ca admin-lanh): perms:ADMIN vắng ⇒
-// SISMEMBER, dựng lại 62 phần tử (MULTI; DEL; SADD; EXPIRE 3600; EXEC — ID-029),
+// SISMEMBER, dựng lại 63 phần tử (MULTI; DEL; SADD; EXPIRE 3600; EXEC — ID-029),
 // SISMEMBER lần hai, true. Sau đó: kiểu set, mã hoá listpack, SMEMBERS đúng
 // thứ tự SADD của Nest, TTL 3600. Lượt kế trúng cache: một SISMEMBER.
 func TestCoQuyen_HutCache_DungLaiRoiHoiLai(t *testing.T) {
@@ -127,7 +127,7 @@ func TestCoQuyen_HutCache_DungLaiRoiHoiLai(t *testing.T) {
 
 // TestCoQuyen_ThieuQuyen_DungLaiMoiLan_TTL3600 (⇔ ca user-lanh, user-am,
 // seller-am; NB-049 port nguyên): role thiếu quyền ⇒ MỖI lượt dựng lại
-// perms:<role> (22 hay 34 phần tử, đúng thứ tự Nest) và đặt TTL về 3600, rồi
+// perms:<role> (23 hay 34 phần tử, đúng thứ tự Nest) và đặt TTL về 3600, rồi
 // false (403). Lượt hai sau khi TTL đã tụt (EXPIRE 100): cùng vết, TTL lại
 // 3600 — không cache âm.
 func TestCoQuyen_ThieuQuyen_DungLaiMoiLan_TTL3600(t *testing.T) {

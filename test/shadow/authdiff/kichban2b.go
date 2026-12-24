@@ -83,7 +83,7 @@ func kichBanLogin() []KichBan {
 	return []KichBan{
 		// login dựng sẵn perms:USER (và phiên thứ nhất) cùng XFF ⇒ X-RateLimit-Remaining 3.
 		{BienThe: "ok", MuonStatus: 201, Buoc: []Buoc{login, dich(1000, dung, true)}},
-		// Redis trống ⇒ dựng lại perms:SELLER (34 quyền), perms:ADMIN (62); role lấy từ DB.
+		// Redis trống ⇒ dựng lại perms:SELLER (34 quyền), perms:ADMIN (63); role lấy từ DB.
 		{BienThe: "ok-seller", MuonStatus: 201, Email: "sp2-seller@flashsale.test", Buoc: []Buoc{dich(0, dung, true)}},
 		{BienThe: "ok-admin", MuonStatus: 201, Email: "sp2-admin@flashsale.test", Buoc: []Buoc{dich(0, dung, true)}},
 		{BienThe: "ok-perms-vang", MuonStatus: 201, Buoc: []Buoc{login, {Ten: "xoa-perms", RedisDel: "perms:USER"},

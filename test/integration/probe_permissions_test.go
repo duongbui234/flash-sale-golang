@@ -5,7 +5,7 @@ package integration
 // node_modules của backend Nest; không mạng, không DB, không Redis. Máy không
 // có repo Nest đã build shared-types (CI) thì Skip BÁO TO. Khoá: chạy lại
 // probe ra ĐÚNG từng byte snapshot đã commit; dist của shared-types đổi thì
-// đỏ, nhắc sinh lại snapshot và soát lại 62 hằng của platform/authz.
+// đỏ, nhắc sinh lại snapshot và soát lại 63 hằng của platform/authz.
 
 import (
 	"os"
@@ -54,7 +54,7 @@ func TestProbePermissions_TaiTaoSnapshot(t *testing.T) {
 	if out != string(muon) {
 		t.Fatalf("probe không tái tạo %s (dist shared-types đổi? sinh lại bằng khối sinh-permissions của plan rồi soát hằng của platform/authz):\n%s", snapshotPermissions, out)
 	}
-	if !strings.Contains(loi, "p-permissions: 62 permission; ADMIN __ALL__, SELLER 17, USER 22; roleHierarchy 2 cặp") {
+	if !strings.Contains(loi, "p-permissions: 63 permission; ADMIN __ALL__, SELLER 17, USER 23; roleHierarchy 2 cặp") {
 		t.Errorf("stderr thiếu dòng thống kê:\n%s", loi)
 	}
 }

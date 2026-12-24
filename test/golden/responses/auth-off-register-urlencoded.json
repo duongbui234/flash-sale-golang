@@ -56,7 +56,8 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ]
     },
     "msg": "Đăng ký thành công",
@@ -81,6 +82,7 @@
       "updatedAt": "2026-10-06T04:13:59.250Z"
     }
   ],
+  "dbSauAnDanh": [],
   "dbTruoc": [
     "idUserMoi 5b2c0000-0000-7000-8000-00002b000066"
   ],
@@ -127,34 +129,35 @@
         "review:vote",
         "review:report",
         "voucher:read",
-        "voucher:claim"
+        "voucher:claim",
+        "order:update"
       ],
       "key": "perms:USER",
       "kieu": "set",
-      "ttlMs": 3599991
+      "ttlMs": 3599988
     },
     {
       "giaTri": [
         [
-          "1791260039250-fijujj",
+          "1791260039250-3aqbsh",
           1791260039250
         ]
       ],
       "key": "rate_limit:10.121.0.66:/api/v1/auth/register",
       "kieu": "zset",
-      "ttlMs": 60875
+      "ttlMs": 60823
     },
     {
       "giaTri": "2adc206030686c1a56c3fee43dd30feabac387c122eb50edc2b67873845f8e3f",
       "key": "refresh_token:5b2c51d0-0000-4000-8000-00002b006600",
       "kieu": "string",
-      "ttlMs": 604799973
+      "ttlMs": 604799969
     },
     {
       "giaTri": "{\"userId\":\"5b2c0000-0000-7000-8000-00002b000066\",\"role\":\"USER\",\"createdAt\":1791260039250,\"lastAuthAt\":1791260039250,\"lastSeenAt\":1791260039250}",
       "key": "session:5b2c51d0-0000-4000-8000-00002b006600",
       "kieu": "string",
-      "ttlMs": 604799970
+      "ttlMs": 604799963
     },
     {
       "giaTri": [
@@ -220,7 +223,7 @@
     }
   ],
   "status": 201,
-  "thanSha256": "00e2dadc059d604c09d3b75b33496891c153862ff00e9b79524b7f4551b295da",
+  "thanSha256": "78aa8c6dd82aac304c452202343475a5556092de7b5b22027d766be595cd2a09",
   "vetRedis": [
     [
       "ZREMRANGEBYSCORE",
@@ -236,7 +239,7 @@
       "ZADD",
       "rate_limit:10.121.0.66:/api/v1/auth/register",
       "1791260039250",
-      "1791260039250-fijujj"
+      "1791260039250-3aqbsh"
     ],
     [
       "EXPIRE",
@@ -299,7 +302,8 @@
       "review:vote",
       "review:report",
       "voucher:read",
-      "voucher:claim"
+      "voucher:claim",
+      "order:update"
     ],
     [
       "EXPIRE",
