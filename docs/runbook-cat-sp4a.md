@@ -28,7 +28,7 @@ Mỗi worker qua cổng replay mức handler (Nest `475ac71` thật so với Go,
 | 6 | `product-view` | 9 consumer | `066f98a` | 545 | 109 | 0 |
 | 7 | `search-sync` | 1 consumer | `3cddf7d`, `143443c` | 160 + 30 (hạn ES) | 32 + 6 | 0 |
 | 8 | `search-category-moved` | 1 consumer | `3cddf7d`, `143443c` | 155 | 31 | 0 |
-| 9 | `outbox-publisher` | nhịp mỗi giây | `eb03875`, `2b01eb0`, `cb3ad06` (env breaker) | 104 | 13 | 0 |
+| 9 | `outbox-publisher` | nhịp mỗi giây | `eb03875`, `2b01eb0`, `cb3ad06` (env breaker), `8b1c7b5` (bỏ qua nhịp khi broker chặn, ID-042; replay chạy lại sau commit này) | 104 | 13 | 0 |
 | 10 | `file-gc` | cron mỗi giờ, khoá Redis | `d2bf254` | 60 | 12 | 0 |
 
 - Bộ test RabbitMQ thật (`e3da3e5`, sửa `d2b4d16`): topology Go khớp fixture chụp từ Nest `475ac71`, khai lại theo tham số Nest không `PRECONDITION_FAILED`, lỗi vào DLQ, gửi lại bị `processed_events` chặn, prefetch 10, đăng ký lại, broker cắt/treo/chặn giữa nhịp publisher, tắt máy chờ message đang xử lý. Xanh 3 lần liên tiếp ở local (RabbitMQ 3.12.1, 18 PASS mỗi lần) và trên CI master `d2b4d16` (image ghim `rabbitmq:3.13.7-management-alpine`). Sửa sau review cuối thêm ca broker mất definitions (`TestTopology_MatDinhNghia_PhucHoi`: publisher và consumer khai lại topology sau khi nối lại); cả bộ xanh 2 lần liên tiếp ở local.
@@ -86,11 +86,11 @@ go version -m "$(readlink -f /proc/$PG/exe)" | grep -E 'vcs.revision|vcs.modifie
 git -C /home/ddevtk/code/flash-sale-golang merge-base --is-ancestor cb3ad06 <revision ở trên> && echo "đủ mới"
 ```
 
-**P1b. Fast-fail khi broker chặn connection (ID-042) cần binary Go api từ master `b9f97e0` trở về sau.** Binary cũ hơn (vd `b177f97` lúc cắt `outbox-publisher`) vẫn chạy đúng nhưng mỗi publish bị chặn treo 2 s và giữ goroutine, channel id tới khi bỏ alarm (mục 5.9). Kiểm như P1, thay `cb3ad06` bằng `b9f97e0`:
+**P1b. Bỏ qua nhịp khi broker chặn connection (ID-042) cần binary Go api từ master `8b1c7b5` trở về sau.** Binary cũ hơn vẫn chạy đúng nhưng khác khi broker bật alarm (mục 5.9): từ `b9f97e0` tới trước `8b1c7b5` mỗi event bị chặn hỏng ngay và đi nhánh retry (alarm dài ⇒ `FAILED`, breaker có thể mở); cũ hơn `b9f97e0` (vd `b177f97` lúc cắt `outbox-publisher`) mỗi publish bị chặn treo 2 s và giữ goroutine, channel id tới khi bỏ alarm. Kiểm như P1, thay `cb3ad06` bằng `8b1c7b5`:
 
 ```bash
 REV=$(go version -m "$(readlink -f /proc/$PG/exe)" | sed -n 's/.*vcs\.revision=//p')
-git -C /home/ddevtk/code/flash-sale-golang merge-base --is-ancestor b9f97e0 "$REV" && echo "có fast-fail"
+git -C /home/ddevtk/code/flash-sale-golang merge-base --is-ancestor 8b1c7b5 "$REV" && echo "có bỏ qua nhịp"
 ```
 
 **P2. Nest trên dev phải có commit cờ `b6ed003`** (repo `duongbui234/flash-sale`, master; cha trực tiếp là oracle `475ac71`). Không có commit này thì Nest không hiểu `NEST_WORKERS_OFF` và **không tắt được worker nào**: cắt bên Go lúc đó là hai backend cùng chạy mãi.
@@ -145,7 +145,7 @@ Thứ tự (spec §7.2, ít rủi ro trước): `search-popular` → `idempotenc
 
 - Mỗi lần cắt **một** worker, quan sát đủ một chu kỳ (mục 4 bước 4) rồi mới sang worker kế.
 - `search-category-moved` chỉ cắt sau R1 (Go phát `category.moved` khi move category): **đã xong** ở master `058b0dd`, `8950fdd`, có trong binary ≥ `cb3ad06` (P1).
-- `outbox-publisher`: Go fail nhanh khi broker chặn connection (NotifyBlocked, ID-042) từ master `b9f97e0`; binary Go trên dev phải có commit đó (P1b). Binary cũ hơn thì theo dõi alarm như mục 5.9 (cách đã dùng khi cắt ngày 2026-12-21).
+- `outbox-publisher`: Go bỏ qua nhịp khi broker chặn connection (NotifyBlocked, ID-042) từ master `8b1c7b5`; binary Go trên dev phải có commit đó (P1b). Binary cũ hơn thì làm theo phần binary cũ của mục 5.9 (theo dõi alarm như lúc cắt ngày 2026-12-21; event `FAILED` vì alarm đưa về tay).
 - `file-gc` cắt cuối, chỉ khi chủ dự án cho Go **xoá thật** trên MinIO dev (luật dừng 7). Không chặn SP4b.
 - QĐ4-9: chín worker còn lại (mọi worker trừ `file-gc`) phải chạy bằng Go **trước** route tiền đầu tiên của SP4b.
 
@@ -289,15 +289,18 @@ Chu kỳ chỉ có khi có người move category (`PATCH /api/v1/categories/{id
 
 Chọn `PENDING` đến hạn `FOR UPDATE SKIP LOCKED LIMIT 100`, publish qua channel confirm với breaker `rabbitmq-publish` (timeout 2 s mặc định theo `RESILIENCE_RABBITMQ_PUBLISH_TIMEOUT_MS`, 3 lần thử), đánh dấu `PUBLISHED` một câu cho cả lô; thất bại thì `retry_count + 1`, `next_retry_at = NOW() + n² giây`, tới `max_retries` thì `FAILED`.
 
-**Khi broker bật memory/disk alarm (`connection.blocked`): fail nhanh (ID-042).** Cần binary Go api từ `b9f97e0` trở về sau (P1b); binary cũ hơn vẫn chạy theo cách cũ (mỗi publish bị chặn treo 2 s, giữ 2 goroutine và 1 channel id tới khi bỏ alarm; khoảng 68 phút alarm thì hết `channel_max` 2047 trên connection dùng chung với consumer), lúc ấy làm theo cách theo dõi cũ: `go_goroutines` tăng đều hay alarm quá 30 phút thì khởi động lại Go api sau khi bỏ alarm.
+**Khi broker bật memory/disk alarm (`connection.blocked`): bỏ qua nhịp (ID-042).** Cần binary Go api từ `8b1c7b5` trở về sau (P1b). Binary cũ hơn:
+
+- Từ `b9f97e0` tới trước `8b1c7b5`: mỗi event tới hạn hỏng ngay (`AMQP publish failed for event … mq: broker chặn connection …`), đi nhánh retry; alarm dài hơn khoảng 30 s đưa event sang `FAILED` (đưa về tay như dưới), breaker có thể mở.
+- Cũ hơn `b9f97e0` (vd `b177f97`, binary lúc cắt): mỗi publish bị chặn treo 2 s, giữ 2 goroutine và 1 channel id tới khi bỏ alarm; khoảng 68 phút alarm thì hết `channel_max` 2047 trên connection dùng chung với consumer. Theo dõi như lúc cắt: `go_goroutines` tăng đều hay alarm quá 30 phút thì khởi động lại Go api sau khi bỏ alarm.
 
 Với binary đủ mới, trong lúc alarm người vận hành thấy:
 
 - `mqalarm` ra `mem_alarm=True` hay `disk_free_alarm=True`.
-- Log Go: một dòng warn `mq: connection blocked by broker` kèm `"reason":"low on memory"` (hay `low on disk space`) khi connection của Go bị chặn. Broker chỉ chặn một connection khi nó publish trong lúc alarm, nên dòng này hiện ở nhịp đầu có event sau khi alarm bật, không phải đúng lúc alarm bật. Bỏ alarm thì có info `mq: connection unblocked by broker`.
-- Mỗi event tới hạn hỏng **ngay**, không chờ 2 s: warn `AMQP publish failed for event <id> (<event_type>): mq: publish <exchange>/<routing key>: mq: broker chặn connection (connection.blocked): low on memory`, rồi `Outbox tick: published=0 failed=<n> duration=<vài>ms`. Không có `retry_attempt` cho lỗi này (một lượt mỗi event).
-- Breaker `rabbitmq-publish` mở khi khoảng 10 event hỏng trong 10 s: `cb_state{name="rabbitmq-publish"} 2`, log warn `cb_state` sang `OPEN`; từ đó lỗi trong log là `Breaker is open` (`cb_calls_total{name="rabbitmq-publish",outcome="short-circuit"}` tăng thay cho `outcome="fail"`), 15 s sau sang `HALF_OPEN` và thử một lượt.
-- `go_goroutines` **không** tăng theo nhịp: chỉ lượt đang chờ đúng lúc bị chặn giữ 2 goroutine tới khi bỏ alarm; Go không mở thêm channel nào trong lúc bị chặn. Không còn lý do rollback hay khởi động lại vì goroutine/channel id.
+- Log Go: warn `mq: connection blocked by broker` kèm `"reason":"low on memory"` (hay `low on disk space`) khi connection của Go bị chặn (broker báo ngay khi alarm bật cho connection đã từng publish; connection chưa publish lần nào thì ở lượt publish đầu tiên). Ngay sau đó, **một lần** cho cả đợt: warn `Outbox publish paused: broker blocked the AMQP connection (connection.blocked) — skipping ticks, events stay PENDING until unblocked`. Trong lúc bị chặn không có `Outbox tick`, `AMQP publish failed`, `retry_attempt`.
+- Outbox: số `PENDING` đến hạn tăng dần (event mới tạo trong lúc alarm), `retry_count` không đổi, không có `FAILED` mới vì alarm.
+- Metric: `cb_calls_total{name="rabbitmq-publish"}` đứng yên (nhịp bỏ qua không gọi breaker; nhiều nhất +1 `outcome="fail"` cho lượt đang chờ đúng lúc bị chặn), `cb_state{name="rabbitmq-publish"}` ở 0. Khác Nest: Nest tăng `outcome="timeout"` mỗi event bị chặn; khi Go giữ publisher, nhận biết alarm bằng `mqalarm` và hai dòng log trên, không bằng metric breaker.
+- `go_goroutines` không tăng theo nhịp: chỉ lượt đang chờ đúng lúc bị chặn giữ ≤ 2 goroutine tới khi bỏ alarm; Go không mở channel nào trong lúc bị chặn. Không có lý do khởi động lại.
 
 ```bash
 mqalarm
@@ -305,23 +308,22 @@ curl -s http://localhost:8180/api/v1/metrics | grep -E '^go_goroutines|^cb_state
 q "SELECT status, retry_count, count(*) FROM platform.outbox_events WHERE status <> 'PUBLISHED' GROUP BY 1, 2 ORDER BY 1, 2"
 ```
 
-Event về sau thế nào:
+Bỏ alarm: info `mq: connection unblocked by broker`, nhịp kế info `Outbox publish resumed: broker unblocked the AMQP connection` rồi `Outbox tick: published=<n> failed=0 duration=<ms>ms`. Event đang chờ được publish ngay (tối đa 100 mỗi nhịp), không sửa dòng, không khởi động lại. Một event có thể tới consumer hai lần: lượt đang chờ đúng lúc bị chặn được Go bỏ (dòng outbox ở nguyên `PENDING`) nhưng frame đã gửi vẫn có thể được broker nhận khi bỏ alarm, rồi Go publish lại; vô hại vì consumer khử trùng bằng `processed_events` (cùng `x-event-id` = id outbox).
 
-- Mỗi lần tới hạn, event `retry_count + 1`, `next_retry_at = NOW() + n²` giây (1, 4, 9, 16 s), `last_error = 'AMQP publish returned false'`; tới `max_retries` (mặc định 5) thì `FAILED` và log error `Outbox event <id> reached max retries (5) — marked FAILED. Manual intervention needed.` Cả lô 100 event đi nhánh này trong một nhịp, nên alarm dài hơn khoảng **30 s** (cộng thời gian breaker mở) đưa mọi event đang chờ, kể cả event mới tạo trong lúc alarm, sang `FAILED`. Đây là khác Nest về giờ tường (ID-042): Nest hỏng mỗi event sau 2 s và một nhịp chỉ kịp khoảng 15 event trước khi tx 30 s hết hạn, nên đi tới `FAILED` chậm hơn nhiều.
-- Bỏ alarm: Go tự publish tiếp event còn `PENDING` khi chúng tới hạn (breaker đang mở thì chờ `HALF_OPEN`, một lượt thành công thì đóng). Không phải khởi động lại gì.
-- Event `FAILED` vì alarm thì phải đưa về `PENDING` bằng tay. Đây là **GHI DEV — chỉ làm khi chủ dự án đồng ý**, sau khi bỏ alarm (`mqalarm` `False/False`) và xem từng dòng (`created_at`/`id` trong quãng alarm):
+Event `FAILED` (sau `max_retries` lần hỏng: broker nack, mất kết nối kéo dài, hay alarm khi binary còn ở `b9f97e0` … trước `8b1c7b5`) phải đưa về `PENDING` bằng tay. Alarm với binary đủ mới không tạo `FAILED`. Đây là **GHI DEV — chỉ làm khi chủ dự án đồng ý**, sau khi nguyên nhân đã hết (`mqalarm` `False/False`, Go connected) và xem từng dòng:
 
-  ```bash
-  q "SELECT id, event_type, aggregate_type, aggregate_id, retry_count, created_at FROM platform.outbox_events WHERE status = 'FAILED' AND last_error = 'AMQP publish returned false' ORDER BY id"
-  ```
+```bash
+q "SELECT id, event_type, aggregate_type, aggregate_id, retry_count, created_at FROM platform.outbox_events WHERE status = 'FAILED' AND last_error = 'AMQP publish returned false' ORDER BY id"
+```
 
-  ```sql
-  UPDATE platform.outbox_events SET status = 'PENDING', retry_count = 0, next_retry_at = NULL
-  WHERE status = 'FAILED' AND last_error = 'AMQP publish returned false' AND id IN (<id đã xem>);
-  ```
+```sql
+UPDATE platform.outbox_events SET status = 'PENDING', retry_count = 0, next_retry_at = NULL
+WHERE status = 'FAILED' AND last_error = 'AMQP publish returned false' AND id IN (<id đã xem>);
+```
 
-  Một event trong đó có thể **đã tới** consumer: lượt đang chờ đúng lúc connection bị chặn được Go bỏ (trả lỗi), nhưng frame đã gửi vẫn có thể được broker nhận và confirm muộn khi bỏ alarm, trong khi dòng outbox đã đi nhánh retry. Đưa về `PENDING` thì nó được publish lần nữa; vô hại vì consumer khử trùng bằng `processed_events` (cùng `x-event-id` = id outbox).
-- Mạng tới broker **treo** (không có `connection.blocked`, `mqalarm` `False/False`) thì vẫn như cũ: mỗi publish chờ trọn breaker timeout 2 s, giữ 2 goroutine tới khi đường thông. Phân biệt bằng `mqalarm` và việc có hay không dòng `mq: connection blocked by broker`.
+Event đưa về có thể đã tới consumer (frame được confirm muộn sau khi dòng đã đi nhánh retry); publish lại vô hại vì consumer khử trùng bằng `processed_events`.
+
+Mạng tới broker **treo** (không có `connection.blocked`, `mqalarm` `False/False`) thì vẫn như cũ: mỗi publish chờ trọn breaker timeout 2 s rồi đi nhánh retry, giữ 2 goroutine tới khi đường thông. Phân biệt bằng `mqalarm` và việc có hay không dòng `mq: connection blocked by broker` / `Outbox publish paused`.
 
 Quan sát:
 
@@ -363,7 +365,7 @@ Việc theo sau còn treo: kiểm nhất quán cờ Nest trong `main.ts` (sau `N
 
 
 - Chín worker trừ `file-gc` chạy bằng Go: điều kiện trước route tiền đầu tiên của SP4b (QĐ4-9).
-- Việc còn treo của SP4a: đưa binary Go api trên dev lên `b9f97e0` trở về sau (P1b, NotifyBlocked fast-fail; publisher đã cắt từ 2026-12-21 với binary chưa có, mục 5.9) rồi thử một event thật end to end (mục 7); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1).
+- Việc còn treo của SP4a: đưa binary Go api trên dev lên `8b1c7b5` trở về sau (P1b, bỏ qua nhịp khi broker chặn; publisher đã cắt từ 2026-12-21 với binary chưa có, mục 5.9) rồi thử một event thật end to end (mục 7); đo lại ID-018 (thử lại `/search`, suggest khi ES chậm dưới transport 8.11.0 / undici 6.29.1).
 
 ## 7. Thử một event thật end to end
 
@@ -371,13 +373,13 @@ Lúc cắt (mục 4 bước 4) các worker chỉ được quan sát trên traffi
 
 `PATCH /api/v1/products/{id}` (Go) → outbox `ProductWrite`/`product.updated` → `outbox-publisher` → exchange `product.events` → queue `product-view.product-updated.q` → consumer `product-view` → `catalog.product_view` và outbox `ProductView`/`product-view.updated` (cùng giao dịch) → `outbox-publisher` → exchange `product-view.events` → queue `search.sync.product-view` → consumer `search-sync-product` → tài liệu ES trong alias `products` → `GET /api/v1/search`.
 
-Chỉ có **một** việc ghi: đổi tên một sản phẩm (thêm một mốc vào cuối tên) rồi đổi lại. Hai lần `PATCH` đó là **GHI DEV — chỉ làm khi chủ dự án đồng ý**. Mọi lệnh khác chỉ đọc: SQL qua `q` (giao dịch read-only), RabbitMQ qua `mqget`/`mqq` (GET của management API, không lấy message nào ra khỏi queue), ES qua `GET _doc`. Không dùng `POST …/get` của management API (lấy message ra, kể cả chế độ requeue).
+Việc ghi có chủ đích chỉ có **một**: đổi tên một sản phẩm (thêm một mốc vào cuối tên) rồi đổi lại. Hai lần `PATCH` đó, và bước build lại, khởi động lại Go api ở 7.1 nếu binary cũ, là **GHI DEV — chỉ làm khi chủ dự án đồng ý**. Vài lệnh khác cũng ghi, như tác dụng phụ, không đổi dữ liệu nghiệp vụ: đăng nhập ADMIN (audit `user.login.success`; Redis `session:<sid>`, `refresh_token:<sid>`, `user_sessions:<id>`), đăng xuất (audit `user.logout`; xoá phiên Redis, đặt `blocklist:sid:<sid>` tới hết hạn access token), `GET /api/v1/search` (dòng `search.search_log`, cache kết quả 60 s `search:v2:result:<hash>`). Mọi lệnh còn lại chỉ đọc: SQL qua `q` (giao dịch read-only), RabbitMQ qua `mqget`/`mqq` (GET của management API, không lấy message nào ra khỏi queue), ES qua `GET _doc`. Không dùng `POST …/get` của management API (lấy message ra, kể cả chế độ requeue).
 
-Tác dụng phụ: `catalog.products.updated_at` của sản phẩm tiến lên (không đổi lại được), hai lượt chuỗi (sửa, sửa lại) để lại 2 dòng outbox `product.updated`, 2 dòng `product-view.updated`, 4 dòng `processed_events`; một phiên login/logout ADMIN (2 dòng audit); `GET /search` ghi `search_log` như mọi lượt tìm.
+Tác dụng phụ: `catalog.products.updated_at` của sản phẩm tiến lên (không đổi lại được), hai lượt chuỗi (sửa, sửa lại) để lại 2 dòng outbox `product.updated`, 2 dòng `product-view.updated`, 4 dòng `processed_events`; cộng các ghi phụ của login/logout và `/search` nói trên.
 
 ### 7.1. Trước khi thử, theo thứ tự
 
-1. **Binary Go api từ `b9f97e0` trở về sau** (P1, P1b). Cũ hơn thì build lại từ master, khởi động lại Go api (P1 của runbook 3c–3g; route mode `go` gián đoạn vài giây), chạy lại khối P0 để `PG` trỏ tiến trình mới, rồi kiểm lại P1b.
+1. **Binary Go api từ `8b1c7b5` trở về sau** (P1, P1b). Cũ hơn thì build lại từ master và khởi động lại Go api — **GHI DEV — chỉ làm khi chủ dự án đồng ý** (thay tiến trình đang phục vụ mọi route mode `go` và mọi worker Go; route gián đoạn vài giây; P1 của runbook 3c–3g), chạy lại khối P0 để `PG` trỏ tiến trình mới, rồi kiểm lại P1b.
 2. **Đủ 10 worker bên Go, cả 10 tắt bên Nest** (P3; giá trị hiệu lực của `NEST_WORKERS_OFF` như mục 4 bước 3), broker không alarm, hai queue của chuỗi chỉ có consumer Go:
 
    ```bash
@@ -550,11 +552,11 @@ curl -s -o /dev/null -w 'logout %{http_code}\n' -X POST "$BASE/api/v1/auth/logou
 
 Log Go là log JSON của Go api (file `GO_LOG` như runbook 3c–3g, hay `docker logs`/`journalctl` theo cách Go api đang chạy). Tìm theo request: `grep -F 'thu-e2e-'"$MOC" <log>`; theo event: `grep -F '"event_id":"'"$E1"'"' <log>` (đổi `E2` cho chặng 2).
 
-- **Bước 1, không có dòng outbox:** `PATCH` không 200 (xem `message` ở 7.3). Có dòng mà còn `PENDING` sau vài giây: publisher không chạy bên nào (`GO_WORKERS_ON`, 7.1 bước 2; log Go `Outbox publish tick failed`). `retry_count` > 0: publish lỗi, log Go `AMQP publish failed for event <E1> (product.updated): …` cho biết lý do; có `mq: connection blocked by broker` hay `mqalarm` báo `True` thì xử lý alarm theo mục 5.9; event tự đi lại khi tới `next_retry_at`.
+- **Bước 1, không có dòng outbox:** `PATCH` không 200 (xem `message` ở 7.3). Có dòng mà còn `PENDING` sau vài giây: publisher không chạy bên nào (`GO_WORKERS_ON`, 7.1 bước 2; log Go `Outbox publish tick failed`). `retry_count` > 0: publish lỗi, log Go `AMQP publish failed for event <E1> (product.updated): …` cho biết lý do; event tự đi lại khi tới `next_retry_at`. Còn `PENDING` với `retry_count` 0 mà log có `Outbox publish paused` (hay `mqalarm` báo `True`): broker đang chặn, publisher bỏ qua nhịp (mục 5.9); event tự đi khi bỏ alarm, không sửa gì.
 - **Bước 2–3, đã `PUBLISHED` mà không có `processed_events`:** `mqq product-view.product-updated.q` có `ready` > 0 ⇒ không ai consume (`go=0`: Go chưa bật `product-view` hay consumer chết, log `inbox: consumer re-subscribe failed`). `product.events.dlq` tăng ⇒ handler lỗi, message đã sang DLQ: log `inbox: consumer handler failed` với `"consumer":"product-view"` và `event_id` E1. `redeliver` tăng đều ⇒ message quay vòng (thân không phải JSON, NB-107; log `inbox: Error processing message on handler`). Không DLQ, không log, `publish` của queue không tăng ⇒ message không tới queue: kiểm binding `mqget "exchanges/%2F/product.events/bindings/source"` có `product-view.product-updated.q` với routing key `product.updated`.
 - **Bước 4, có `processed_events` mà view chưa đổi:** log `inbox: COMMIT resulted in ROLLBACK …` với event E1 (handler nuốt lỗi SQL, message bị Ack mà không ghi gì, như Prisma).
 - **Bước 5–7:** như bước 1–3 với E2, queue `search.sync.product-view`, DLQ `product-view.events.dlq`, consumer `search-sync-product`. Thêm log Go `search.sync.failed` và metric `search_sync_events_total{event_type="upsert",status="error"}`, `cb_state{name="es-bulk-index"}` (2 = breaker mở: ES lỗi liên tiếp).
 - **Bước 8, đã có `processed_events` của E2 mà ES còn tên cũ:** alias còn trỏ index không (`curl -s "$ELASTICSEARCH_NODE/_alias/products"`), `ELASTICSEARCH_NODE` của Go có trỏ đúng cụm ES mà bạn đang đọc không (P4, `khop`).
-- **Bước 9, `backend` là `postgres` hay `degraded True`:** `/search` đang dùng đường dự phòng vì ES lỗi hay breaker `es-search` mở (`cb_state{name="es-search"}`); chuỗi ghi vẫn có thể đúng (bước 8).
+- **Bước 9, `backend` là `postgres-fts` hay `degraded True`:** `/search` đang dùng đường dự phòng vì ES lỗi hay breaker `es-search` mở (`cb_state{name="es-search"}`); chuỗi ghi vẫn có thể đúng (bước 8).
 
 DLQ không được đọc bằng `POST …/get` ở đây; số message tăng thì ghi lại mốc và xử lý theo runbook của worker đó (mục 5.6, 5.7).
