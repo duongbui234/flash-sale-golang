@@ -122,7 +122,7 @@ func (c *Chuyen) Chay(ctx context.Context, y YeuCauChuyen) (KetQuaChuyen, error)
 - `COMPLETED`: bỏ dòng hàng flash sale, tức `sku_info` là object có `source = "flash-sale"` **và** `campaignId` là chuỗi; phần còn lại theo SKU tăng dần (giữ thứ tự khi trùng), lý do `order.completed`, người là `NguoiDoi`.
 - `DELIVERED`: `delivered_at = luc` trong cùng câu đổi trạng thái.
 - `IDTho` đi vào: thông điệp 404, `orderId` của kết quả và của audit, `aggregate_id` và `payload.orderId` của outbox. Các cột uuid dùng `DonID`.
-- Tác dụng phụ sau khi đổi: audit `refund.requested` nếu vừa tạo yêu cầu hoàn (`entityType` `RefundRequest`, `newValue` `{orderId, reasonCode: "OTHER", source: "order.cancelled", cancelledBy}`, không kèm nguồn request), rồi xoá `stats:seller:<chủ shop>`. `Chay` làm hai việc này **sau COMMIT**, đọc chủ shop trên pool; `TrongTx` làm trước COMMIT của bên gọi như Nest. Audit trong `TrongTx` hiện không tới được (webhook và cron chỉ huỷ đơn `PENDING`), vẫn port để lát 5 dùng.
+- Tác dụng phụ sau khi đổi: audit `refund.requested` nếu vừa tạo yêu cầu hoàn (`entityType` `RefundRequest`, `newValue` `{orderId, reasonCode: "OTHER", source: "order.cancelled", cancelledBy}`, kèm IP, user agent và correlation id của request như mọi audit khác; đo bằng replay), rồi xoá `stats:seller:<chủ shop>`. `Chay` làm hai việc này **sau COMMIT**, đọc chủ shop trên pool; `TrongTx` làm trước COMMIT của bên gọi như Nest. Audit trong `TrongTx` hiện không tới được (webhook và cron chỉ huỷ đơn `PENDING`), vẫn port để lát 5 dùng.
 - `ChuyenDeps.Audit` nil ⇒ không ghi audit; `DB` nil thì chỉ `Chay` không dùng được.
 
 - [ ] **Step 1: Test hỏng** ở `catalog/stock`:
@@ -164,7 +164,7 @@ func (s *Service) Chay(w http.ResponseWriter, r *http.Request, userID, mauRoute 
 | `PATCH …/ship` | 200 `Đã giao đơn cho vận chuyển` | chủ shop, ADMIN | `SHIPPED`, `seller-ship`, metadata vận đơn |
 | `POST …/confirm-delivered` | 201 `Đã xác nhận nhận hàng` | người mua, ADMIN | `DELIVERED`, `buyer-confirm-delivered` |
 
-- Thứ tự: khoá idempotency → `ParseUUIDPipe` → thân → đọc đơn (404 `ORDER_NOT_FOUND`) → chủ (403) → chuyển. Lỗi 403: `ORDER_BUYER_ONLY` `Chỉ buyer hoặc admin được thực hiện hành động này`; `ORDER_SELLER_ONLY` `Chỉ seller của shop hoặc admin được thực hiện hành động này`. Đọc chủ shop lỗi DB cũng là 403.
+- Thứ tự (đo bằng replay): khoá idempotency → thân → `ParseUUIDPipe` → đọc đơn (404 `ORDER_NOT_FOUND`) → chủ (403) → chuyển. Lỗi 403: `ORDER_BUYER_ONLY` `Chỉ buyer hoặc admin được thực hiện hành động này`; `ORDER_SELLER_ONLY` `Chỉ seller của shop hoặc admin được thực hiện hành động này`. Đọc chủ shop lỗi DB cũng là 403.
 - Hai route không có thân vẫn đưa thân vào hash của khoá, nhưng không validate.
 - Phát lại từ khoá cũng mang `msg` của route.
 
@@ -174,7 +174,7 @@ func (s *Service) Chay(w http.ResponseWriter, r *http.Request, userID, mauRoute 
   - `TestThaoTac_SaiTrangThai`: huỷ đơn `SHIPPED` ⇒ 400 `INVALID_ORDER_TRANSITION`, không ghi gì.
   - `TestHuy_HaiNguoiCungLuc`: hai khoá khác nhau trên một đơn `PAID` ⇒ một lượt xong, lượt kia 409 hay 400; đúng một yêu cầu hoàn.
 - [ ] **Step 2: Test hỏng** qua HTTP:
-  - `TestThaoTac_HTTP`: thứ tự lỗi 401, 403 CSRF, 403 quyền, 400 thiếu khoá trước 400 id rác trước 400 thân; id viết hoa trả lại đúng chữ; status và `msg` từng route.
+  - `TestThaoTac_HTTP`: thứ tự lỗi 401, 403 CSRF, 403 quyền, 400 thiếu khoá trước 400 thân trước 400 id rác; id viết hoa trả lại đúng chữ; status và `msg` từng route.
   - `TestThaoTac_GuiLai`: cùng khoá hai lần ⇒ cùng thân, cùng status, một dòng lịch sử.
   - `TestThaoTac_ClientNgat_VanGhi`: client ngắt giữa chừng, đơn vẫn chuyển và khoá vẫn đóng.
 - [ ] **Step 3:** FAIL. **Step 4:** Viết code. **Step 5:** PASS với `-race`; `TestHopDongRouteGuard`, `TestRouter_*` xanh.
