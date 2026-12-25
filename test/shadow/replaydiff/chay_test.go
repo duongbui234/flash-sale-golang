@@ -319,3 +319,33 @@ func TestKichBan4b2(t *testing.T) {
 		ten[b.Ten] = true
 	}
 }
+
+// Bộ so ID-044 chỉ tha đúng một thứ: dòng ví chưa dùng mà N thừa.
+func TestKhacID044(t *testing.T) {
+	dong := func(uid, coupon string, dung *string) map[string]*string {
+		return map[string]*string{"user_id": &uid, "coupon_id": &coupon, "used_at": dung, "order_group_id": nil}
+	}
+	luc := "2026-11-14 03:04:05"
+	bt := BienThe{Ten: "x", KhacDaDuyet: "ID-044", Buoc: []golden.MucOffline{{}}}
+	const vi = "marketing.voucher_wallets"
+	tt := func(doi []string, ds ...map[string]*string) trangThai {
+		return trangThai{dump: Dump{vi: ds, "khac": nil}, doi: doi}
+	}
+	cu := dong("u", "cu", &luc)
+	for _, c := range []struct {
+		ten  string
+		n, g trangThai
+		khop bool
+	}{
+		{"N thừa một ví chưa dùng", tt([]string{vi}, cu, dong("u", "moi", nil)), tt(nil, cu), true},
+		{"hai bên bằng nhau", tt(nil, cu), tt(nil, cu), false},
+		{"dòng thừa đã dùng", tt([]string{vi}, cu, dong("u", "moi", &luc)), tt(nil, cu), false},
+		{"G thừa", tt(nil, cu), tt([]string{vi}, cu, dong("u", "moi", nil)), false},
+		{"N thừa ví và lệch bảng khác", tt([]string{"khac", vi}, cu, dong("u", "moi", nil)), tt(nil, cu), false},
+	} {
+		ph := []PhanHoi{{Status: 409}}
+		if s := soCap1(bt, ph, ph, c.n, c.g); (s == "") != c.khop {
+			t.Errorf("%s: diff %q, muốn khớp %v", c.ten, s, c.khop)
+		}
+	}
+}

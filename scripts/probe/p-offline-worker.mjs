@@ -378,6 +378,23 @@ export function moduleWorker({ req, dist, khongLam }) {
           'trading.refund_requests', 'platform.outbox_events'].map((ten) => ({ ten, sapTheo: ['id'] })),
       };
     },
+    // SP4b lát 3: OrderExpiryService.expirePendingOrders @Cron(EVERY_MINUTE) với
+    // OrderService và outbox thật.
+    'worker-order-expiry': () => {
+      const { OrderExpiryService } = dist('modules/order/order-expiry.service.js');
+      const rong = (lop) => ({ provide: lop, useValue: {} });
+      return {
+        worker: 'order-expiry',
+        lop: [OrderExpiryService],
+        providers: [OrderExpiryService, dist('modules/order/order.service.js').OrderService, dist('modules/order/order.repository.js').OrderRepository,
+          dist('modules/order/order-stats.service.js').OrderStatsService, dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+          { provide: req('@nestjs/cqrs').EventBus, useValue: { publish() {} } },
+          rong(dist('modules/stock/stock.service.js').StockService), rong(dist('core/audit/audit.service.js').AuditService)],
+        seed: 'trading-ks4b3.sql',
+        bang: ['trading.payments', 'trading.payment_transactions', 'trading.orders', 'trading.order_status_histories',
+          'trading.refund_requests', 'platform.outbox_events'].map((ten) => ({ ten, sapTheo: ['id'] })),
+      };
+    },
   };
 }
 

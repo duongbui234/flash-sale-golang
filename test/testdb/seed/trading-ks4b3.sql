@@ -14,6 +14,16 @@
 --         ca004 user4 049943: shop 1 giá lẻ cũ 120000.5×3; đã nhận mọi mã.
 --         ca005 user5 049948: shop 1 50000×1; ví rỗng.
 --         ca006 user6 049949: giỏ CHECKOUT (không ACTIVE).
+--         ca007 user7 049950: mỗi dòng một lý do chặn của bước kiểm giỏ, và hai
+--               dòng đổi giá.
+--         ca008 user8 049951: 5 SKU của hai shop xen kẽ, không theo thứ tự SKU, đủ
+--               kho; giá cũ, thiếu tên shop, sku_info khó.
+--         ca009 user9 049952: một dòng có sku_info NULL.
+--         ca010 user10 049953: hai dòng cùng SKU f0018 ×3 trên kho 5 (qua bước
+--               kiểm, thua lúc giữ kho), ví rỗng.
+--   SKU: f0001–f0006 đúng giá trong giỏ; f0011 tắt; f0012 sản phẩm xoá; f0013
+--         shop c0004 tắt; f0014 hết hàng; f0015 còn 3; f0016 giá tăng; f0017
+--         không có dòng kho; f0021–f0025 của user8.
 --   Mã (campaign cp0NN, coupon 0NN); USER và user4 có ví còn hạn trừ khi ghi khác:
 --     nền tảng: NT10 10% tối đa 50000; NT125 12.5%; NT33 33.3333%; NTCD 70001;
 --       NTTAT tắt; NTHET hết campaign đúng bây giờ; NTSAP bắt đầu bây giờ + 1 ms;
@@ -49,6 +59,16 @@
 -- RESTART IDENTITY: platform.outbox_events.id là dãy số. zz_hong: trigger thử của
 -- payment-expiry-hong.sql.
 DROP TRIGGER IF EXISTS zz_hong ON trading.orders;
+-- Ví voucher, saga và audit lấy id từ dãy riêng: Go và Nest ghi chúng vào lúc khác
+-- nhau (ID-044; saga và audit chạy nền ở Nest), id chung dãy sẽ làm lệch id của mọi
+-- bảng ghi sau.
+CREATE SEQUENCE IF NOT EXISTS public.thu_phu_seq;
+ALTER SEQUENCE public.thu_phu_seq RESTART;
+CREATE OR REPLACE FUNCTION public.thu_uuid_phu() RETURNS uuid LANGUAGE sql AS
+  $$ SELECT ('01b00000-0000-7000-8000-' || lpad(to_hex(nextval('public.thu_phu_seq')), 12, '0'))::uuid $$;
+ALTER TABLE marketing.voucher_wallets ALTER COLUMN id SET DEFAULT public.thu_uuid_phu();
+ALTER TABLE trading.saga_states ALTER COLUMN id SET DEFAULT public.thu_uuid_phu();
+ALTER TABLE platform.audit_logs ALTER COLUMN id SET DEFAULT public.thu_uuid_phu();
 TRUNCATE trading.refund_requests, trading.payment_transactions, trading.payments,
          trading.order_status_histories, trading.order_items, trading.orders,
          trading.cart_items, trading.carts, trading.saga_states,
@@ -64,12 +84,34 @@ INSERT INTO catalog.shops (id, owner_id, name, description, logo_url, status, de
  ('01900000-0000-7000-8000-0000000c0002', '5b2c0000-0000-7000-8000-000000049944', 'Shop <b>Hai</b> & "Đà Nẵng"', NULL, NULL, 1, 0, '2026-01-02 00:00:00', '2026-01-02 00:00:00'),
  ('01900000-0000-7000-8000-0000000c0003', '5b2c0000-0000-7000-8000-000000049946', 'Shop Ba', NULL, NULL, 1, 0, '2026-01-03 00:00:00', '2026-01-03 00:00:00');
 
+INSERT INTO catalog.shops (id, owner_id, name, description, logo_url, status, deleted, created_at, updated_at) VALUES
+ ('01900000-0000-7000-8000-0000000c0004', '5b2c0000-0000-7000-8000-000000049955', 'Shop Tắt', NULL, NULL, 0, 0, '2026-01-04 00:00:00', '2026-01-04 00:00:00');
+INSERT INTO catalog.products (id, shop_id, name, slug, status, deleted, created_at, updated_at)
+SELECT ('01900000-0000-7000-8000-0000000e000' || n)::uuid, ('01900000-0000-7000-8000-0000000c000' || shop)::uuid, 'Sản phẩm ' || n, 'sp-4b3-' || n, 1, xoa,
+       '2026-03-01 00:00:00', '2026-03-01 00:00:00' FROM (VALUES (1, 1, 0), (2, 2, 0), (3, 1, 1), (4, 4, 0)) AS v(n, shop, xoa);
+WITH sku (n, sp, gia, tt, tong, giu) AS (VALUES
+ ('01', 1, 100000::numeric, 1, 50, 0), ('02', 2, 250001, 1, 50, 3), ('03', 1, 99000, 1, 50, 0), ('04', 2, 150000, 1, 50, 0), ('05', 1, 120000.5, 1, 50, 0), ('06', 1, 50000, 1, 50, 0),
+ ('11', 1, 1000, 0, 50, 0), ('12', 3, 1000, 1, 50, 0), ('13', 4, 1000, 1, 50, 0), ('14', 1, 1000, 1, 5, 5), ('15', 1, 1000, 1, 5, 2), ('16', 1, 1500.25, 1, 50, 0), ('17', 1, 1000, 1, NULL, NULL),
+ ('18', 1, 7000, 1, 5, 0), ('21', 1, 11, 1, 50, 0), ('22', 2, 22, 1, 50, 0), ('23', 1, 33.3333, 1, 50, 0), ('24', 2, 44, 1, 4, 0), ('25', 1, 55, 1, 50, 0)
+), them AS (
+ INSERT INTO catalog.product_skus (id, product_id, sku, price, original_price, attributes, status)
+ SELECT ('01900000-0000-7000-8000-0000000f00' || n)::uuid, ('01900000-0000-7000-8000-0000000e000' || sp)::uuid, 'S' || n, gia, gia, '{}', tt FROM sku ORDER BY n
+ RETURNING id
+)
+INSERT INTO catalog.inventories (id, sku_id, total_stock, reserved_stock, created_at, updated_at)
+SELECT ('01900000-0000-7000-8000-0000000f10' || n)::uuid, ('01900000-0000-7000-8000-0000000f00' || n)::uuid, tong, giu, '2026-03-01 00:00:00', '2026-03-01 00:00:00'
+FROM sku WHERE tong IS NOT NULL ORDER BY n;
+
 INSERT INTO trading.carts (id, user_id, session_id, status, created_at, updated_at) VALUES
  ('01900000-0000-7000-8000-0000000ca001', '5b2c0000-0000-7000-8000-000000049941', NULL, 'ACTIVE',   '2026-11-01 09:00:00', '2026-11-01 09:00:00.123'),
  ('01900000-0000-7000-8000-0000000ca003', '5b2c0000-0000-7000-8000-000000049942', NULL, 'ACTIVE',   '2026-11-01 09:00:00', '2026-11-01 09:00:00'),
  ('01900000-0000-7000-8000-0000000ca004', '5b2c0000-0000-7000-8000-000000049943', NULL, 'ACTIVE',   '2026-11-01 09:00:00', '2026-11-01 09:00:00'),
  ('01900000-0000-7000-8000-0000000ca005', '5b2c0000-0000-7000-8000-000000049948', NULL, 'ACTIVE',   '2026-11-01 09:00:00', '2026-11-01 09:00:00'),
- ('01900000-0000-7000-8000-0000000ca006', '5b2c0000-0000-7000-8000-000000049949', NULL, 'CHECKOUT', '2026-11-01 09:00:00', '2026-11-01 09:00:00');
+ ('01900000-0000-7000-8000-0000000ca006', '5b2c0000-0000-7000-8000-000000049949', NULL, 'CHECKOUT', '2026-11-01 09:00:00', '2026-11-01 09:00:00'),
+ ('01900000-0000-7000-8000-0000000ca007', '5b2c0000-0000-7000-8000-000000049950', NULL, 'ACTIVE',   '2026-11-01 09:00:00', '2026-11-01 09:00:00'),
+ ('01900000-0000-7000-8000-0000000ca008', '5b2c0000-0000-7000-8000-000000049951', NULL, 'ACTIVE',   '2026-11-01 09:00:00', '2026-11-01 09:00:00'),
+ ('01900000-0000-7000-8000-0000000ca009', '5b2c0000-0000-7000-8000-000000049952', NULL, 'ACTIVE',   '2026-11-01 09:00:00', '2026-11-01 09:00:00'),
+ ('01900000-0000-7000-8000-0000000ca010', '5b2c0000-0000-7000-8000-000000049953', NULL, 'ACTIVE',   '2026-11-01 09:00:00', '2026-11-01 09:00:00');
 
 INSERT INTO trading.cart_items (id, cart_id, shop_id, shop_name, sku_id, sku_info, product_img, price, quantity, is_selected, version, created_at, updated_at)
 SELECT ('01900000-0000-7000-8000-00000000b' || b)::uuid, ('01900000-0000-7000-8000-0000000ca' || c)::uuid,
@@ -81,6 +123,20 @@ FROM (VALUES ('001', '001', 1, '01', 100000::numeric, 2, true), ('002', '001', 2
              ('041', '004', 1, '05', 120000.5, 3, true),
              ('051', '005', 1, '06', 50000, 1, true),
              ('061', '006', 1, '01', 100000, 1, true)) AS v(b, c, s, sku, gia, so, chon);
+
+INSERT INTO trading.cart_items (id, cart_id, shop_id, shop_name, sku_id, sku_info, product_img, price, quantity, is_selected, version, created_at, updated_at)
+SELECT ('01900000-0000-7000-8000-00000000b' || b)::uuid, ('01900000-0000-7000-8000-0000000ca' || c)::uuid,
+       ('01900000-0000-7000-8000-0000000c000' || s)::uuid, ten, ('01900000-0000-7000-8000-0000000f00' || sku)::uuid,
+       info::jsonb, anh, gia, so, true, 0, '2026-11-01 09:00:00', '2026-11-01 09:00:00'
+FROM (VALUES ('701', '007', 1, 'Shop 1', '11', '{}', NULL, 1000::numeric, 1), ('702', '007', 1, 'Shop 1', '99', '{}', NULL, 1000, 1), ('703', '007', 1, 'Shop 1', '12', '{}', NULL, 1000, 1),
+             ('704', '007', 4, 'Shop 4', '13', '{}', NULL, 1000, 1), ('705', '007', 1, 'Shop 1', '14', '{}', NULL, 1000, 1), ('706', '007', 1, 'Shop 1', '15', '{}', NULL, 1000, 4),
+             ('707', '007', 1, 'Shop 1', '16', '{}', NULL, 1500, 1), ('708', '007', 1, 'Shop 1', '17', '{}', NULL, 1000, 1), ('709', '007', 1, 'Shop 1', '15', '{}', NULL, 1000.5, 3),
+             ('801', '008', 2, NULL, '24', '{"10": 1, "2": 2, "n": 1.0, "lon": 12345678901234567890, "<b>": "&"}', 'http://a/"anh"?x=<1>&y=2', 44, 4),
+             ('802', '008', 1, 'Shop <b>"Một"</b>', '25', '{"Màu": "Đỏ"}', '', 50, 2), ('803', '008', 2, 'tên sau', '22', '[1, null]', NULL, 22, 1),
+             ('804', '008', 1, NULL, '21', '"chuỗi"', 'anh', 11, 3), ('805', '008', 1, 'x', '23', '{}', NULL, 33.3333, 7),
+             ('901', '009', 1, 'Shop 1', '01', NULL, NULL, 100000, 1),
+             ('a01', '010', 2, 'Shop 2', '02', '{}', NULL, 250001, 1), ('a02', '010', 1, 'Shop 1', '18', '{}', NULL, 7000, 3), ('a03', '010', 1, 'Shop 1', '18', '{}', NULL, 7000, 3)
+     ) AS v(b, c, s, ten, sku, info, anh, gia, so);
 
 -- Mã: n, code, kind, type, giá trị, mức tối thiểu, tối đa, lượt, đã dùng, shop,
 -- bật, xoá, campaign bật, bắt đầu, kết thúc, ví ('co', 'khong', 'dung', 'het').

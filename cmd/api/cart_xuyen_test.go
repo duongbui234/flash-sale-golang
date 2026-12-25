@@ -30,7 +30,7 @@ const msXuyen int64 = 1794625445678
 
 // moHaiBenChungDB dựng app Nest offline (p-offline --module) và router Go trên
 // CÙNG một database đã nạp seed, cùng Redis DB 15 (phiên đã đặt) và cùng đồng
-// hồ msXuyen. Audit của Go được chờ xong trước khi đóng pool.
+// hồ msXuyen. Audit và IPN mock của Go được chờ xong trước khi đóng pool.
 func moHaiBenChungDB(t *testing.T, module, seed string) (*replaydiff.BenNest, *replaydiff.BenGo, *pgxpool.Pool) {
 	t.Helper()
 	if testing.Short() {
@@ -58,11 +58,19 @@ func moHaiBenChungDB(t *testing.T, module, seed string) (*replaydiff.BenNest, *r
 	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, pool, rdb, nil
 	d.Now = func() time.Time { return time.UnixMilli(msXuyen).UTC() }
 	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	var cho func(context.Context) error
+	var viec []func(context.Context) error
 	d.ChoPha2 = func(name string, f func(context.Context) error) {
-		if name == "drain-audit" {
-			cho = f
+		if name == "drain-audit" || name == "drain-mock-payment" {
+			viec = append(viec, f)
 		}
+	}
+	cho := func(ctx context.Context) error {
+		for _, f := range viec {
+			if err := f(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	srv := httptest.NewServer(buildRouter(d))
 	t.Cleanup(func() {

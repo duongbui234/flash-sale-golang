@@ -159,6 +159,11 @@ var dangKyWorker = []dongWorker{
 		bang: append([]replaydiff.Bang{{Ten: "platform.outbox_events", SapTheo: []string{"id"}}}, bangTrading...),
 		dung: dungPaymentExpiry, toiThieu: 0, toiThieuBienThe: 5,
 	},
+	{ // SP4b lát 3 Task 10: cron, đủ biến thể mốc.
+		ten: worker.OrderExpiry, muc: "worker-order-expiry.muc.jsonl", seed: "trading-ks4b3.sql",
+		bang: append([]replaydiff.Bang{{Ten: "platform.outbox_events", SapTheo: []string{"id"}}}, bangTrading...),
+		dung: dungOrderExpiry, toiThieu: 0, toiThieuBienThe: 5,
+	},
 }
 
 // benWorkerDatLai: Xoa (đầu mỗi cặp) gọi datLai trước Xoa của bên bọc —
@@ -394,6 +399,19 @@ func dungPaymentExpiry(m moiTruongWorker) replaydiff.BenWorker {
 	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: h.Bat.Store,
 		Job: map[string]func(context.Context) error{
 			worker.PaymentExpiry: func(ctx context.Context) error { _, err := hh.MotNhip(ctx); return err },
+		}}
+}
+
+// dungOrderExpiry: MotNhip của order.HetHan. Nest nuốt mọi lỗi của nhịp (chỉ log)
+// nên bước luôn "ack"; lỗi thấy được qua dump: cả lô lùi lại.
+func dungOrderExpiry(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	rdb, h := redisWorker(m)
+	hh := order.NewHetHan(order.DepsHetHan{DB: m.G.Pool, Now: dongHoAo(m), Logger: log,
+		Chuyen: order.NewChuyen(order.ChuyenDeps{Redis: rdb, Now: dongHoAo(m), Logger: log})})
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: h.Bat.Store,
+		Job: map[string]func(context.Context) error{
+			worker.OrderExpiry: func(ctx context.Context) error { _, _ = hh.MotNhip(ctx); return nil },
 		}}
 }
 

@@ -1,0 +1,11 @@
+{"id":"worker-order-expiry-nen","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794625445678,"seed":"order-expiry-gio.sql"}]}
+{"id":"worker-order-expiry-truoc-han-1ms","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794625445678,"seed":"order-expiry-gio.sql"}]}
+{"id":"worker-order-expiry-dung-han","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794625445679,"seed":"order-expiry-gio.sql"}]}
+{"id":"worker-order-expiry-sau-han-1ms","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794625445680,"seed":"order-expiry-gio.sql"}]}
+{"id":"worker-order-expiry-chua-ai","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794621600000,"seed":"order-expiry-gio.sql"}]}
+{"id":"worker-order-expiry-tat-ca","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794711845678,"seed":"order-expiry-gio.sql"}]}
+{"id":"worker-order-expiry-hai-nhip","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794625445678,"seed":"order-expiry-gio.sql"},{"loai":"nhip","worker":"order-expiry","msDongHo":1794626345678}]}
+{"id":"worker-order-expiry-101","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794625445678,"seed":"order-expiry-101.sql"}]}
+{"id":"worker-order-expiry-101-hai-nhip","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794625445678,"seed":"order-expiry-101.sql"},{"loai":"nhip","worker":"order-expiry","msDongHo":1794625505678}]}
+{"id":"worker-order-expiry-mot-don-hong","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794711845678,"seed":"order-expiry-hong.sql"}]}
+{"id":"worker-order-expiry-redis-loi","buoc":[{"loai":"nhip","worker":"order-expiry","msDongHo":1794711845678,"seed":"order-expiry-gio.sql","redisLoi":true}]}

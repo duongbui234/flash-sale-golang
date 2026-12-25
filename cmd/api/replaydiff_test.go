@@ -38,6 +38,21 @@ func moDatabaseReplay(t *testing.T) (*testdb.DB, *pgxpool.Pool) {
 	for _, s := range []string{"rbac.sql", "auth-seed.sql", "category-ks3.sql"} {
 		testdb.NapSeed(t, db, s)
 	}
+	// Nhiều truy vấn của Nest (và Go, port nguyên) không ORDER BY, hay sắp theo cột
+	// có dòng trùng: thứ tự dòng tuỳ plan Postgres chọn, và plan đổi theo thống kê
+	// (autovacuum chạy giữa lượt) và theo số lần đã chạy trên từng kết nối. Để so
+	// được hai bên: tắt autovacuum, và chỉ cho quét bitmap, luôn ra theo vị trí dòng (jit
+	// tắt theo: kiểu quét bị tắt có chi phí ảo rất lớn, câu nào cũng thành JIT).
+	if _, err := db.Conn.Exec(context.Background(), `DO $$ DECLARE b regclass; t text; BEGIN
+		FOR b IN SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema') LOOP
+			EXECUTE format('ALTER TABLE %s SET (autovacuum_enabled = false, fillfactor = 50)', b);
+		END LOOP;
+		FOREACH t IN ARRAY ARRAY['enable_seqscan', 'enable_indexscan', 'enable_indexonlyscan', 'jit'] LOOP
+			EXECUTE format('ALTER DATABASE %I SET %I = off', current_database(), t);
+		END LOOP; END $$`); err != nil {
+		t.Fatal(err)
+	}
 	pool, err := pg.New(context.Background(), &config.Config{DatabaseURL: db.URL})
 	if err != nil {
 		t.Fatal(err)

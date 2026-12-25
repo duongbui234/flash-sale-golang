@@ -169,11 +169,16 @@ globalThis.Date = new Proxy(DateThat, {
 const uuidThat = crypto.randomUUID.bind(crypto);
 let demUUID = 0;
 let demUUIDCong = 0;
+let demNhom = 0;
 crypto.randomUUID = (...a) => {
   const st = new Error().stack ?? '';
   if (/minio\.service\.js/.test(st)) {
     demUUID += 1;
     return '0a000000-0000-4000-8000-' + demUUID.toString(16).padStart(12, '0');
+  }
+  if (/checkout\.service\.js/.test(st)) { // groupId của lượt đặt hàng
+    demNhom += 1;
+    return '0c' + demNhom.toString(16).padStart(6, '0') + '-0000-4000-8000-000000000000';
   }
   if (/(momo|mock)\.provider\.js/.test(st)) {
     demUUIDCong += 1;
@@ -182,7 +187,20 @@ crypto.randomUUID = (...a) => {
   return uuidThat(...a);
 };
 
-// Byte ngẫu nhiên tất định cho uuid.v7() của product.service (lát 3e): lời gọi
+// randomBytes(3) của số đơn (checkout.utils.js): bộ đếm big-endian, về 0 mỗi
+// xoa(). Phía Go: routerDeps.Ngau3.
+const rbThat = crypto.randomBytes.bind(crypto);
+let demSoDon = 0;
+crypto.randomBytes = (n, ...a) => {
+  if (n === 3 && /checkout\.utils\.js/.test(new Error().stack ?? '')) {
+    demSoDon += 1;
+    return Buffer.from([demSoDon >> 16, demSoDon >> 8, demSoDon].map((x) => x & 0xff));
+  }
+  return rbThat(n, ...a);
+};
+
+// Byte ngẫu nhiên tất định cho uuid.v7() của product.service (lát 3e) và
+// checkout.service (id đơn, 4b3): lời gọi
 // getRandomValues từ uuid/dist-node/rng.js nhận 16 byte 0 trừ byte 11..15 là
 // bộ đếm (big-endian), đếm về 0 mỗi xoa(). Trạng thái v7 (msecs, seq) của gói
 // uuid KHÔNG đặt lại được: phía Go giữ trạng thái cả lượt chạy như thế
@@ -431,13 +449,14 @@ const MODULE = {
         .map((t) => ({ ten: 'trading.' + t, sapTheo: ['id'] })),
     };
   },
-  // SP4b lát 3: lõi tiền. preview-discount với VoucherService thật; POST
-  // /payments và ba route IPN với PaymentService, OrderService, idempotency, ba
+  // SP4b lát 3: lõi tiền. Hai route checkout với CheckoutService, CartService,
+  // StockService, VoucherService và saga thật; job reservation-expiry bị bỏ
+  // (ID-043). POST /payments và ba route IPN với PaymentService, OrderService, idempotency, ba
   // cổng, breaker và axios thật trên cấu hình THỬ dưới đây (Go: datCongThu). MoMo
   // gọi cổng giả PROBE_MOMO_ENDPOINT. Hàng đợi BullMQ của MOCK là mảng: job chạy
   // bằng MockConfirmJobProcessor thật khi choAudit() (Go: ChoPha2
-  // drain-mock-payment). CheckoutService là camCham tới chặng D. bang gồm mọi
-  // bảng mà cả lát đụng tới, để thấy route đọc không ghi gì.
+  // drain-mock-payment); choAudit cũng chờ saga chạy nền. bang gồm mọi bảng mà
+  // cả lát đụng tới, để thấy route đọc không ghi gì.
   tien: () => {
     const [AuditService, ProbeAuditService] = auditProbe();
     const { EventBus } = req('@nestjs/cqrs');
@@ -448,7 +467,6 @@ const MODULE = {
     const { CircuitBreakerService } = dist('resilience/circuit-breaker.service.js');
     const { resilienceConfig } = dist('resilience/resilience.config.js');
     const cong = (f) => dist('modules/payment/providers/' + f);
-    const cam = (lop) => ({ provide: lop, useValue: camCham(lop.name) });
     const ENV = {
       PAYMENT_TIMEOUT_MINUTES: 15,
       VNPAY_TMN_CODE: 'THU4B3', VNPAY_HASH_SECRET: 'bi-mat-thu-vnpay-4b3', VNPAY_BASE_URL: 'https://vnpay.thu/pay', VNPAY_LOCALE: 'vn', VNPAY_IPN_URL: 'https://api.thu/ipn?a=1',
@@ -457,6 +475,19 @@ const MODULE = {
       FRONTEND_URL: 'http://localhost:3000', MOCK_HASH_SECRET: 'bi-mat-thu-mock-4b3', MOCK_PAYMENT_DELAY_MS: 0, MOCK_PAYMENT_FAIL_RATE: 0,
     };
     const cs = { get: (k) => ENV[k], getOrThrow(k) { if (ENV[k] === undefined) throw new TypeError(`Configuration key "${k}" does not exist`); return ENV[k]; } };
+    // Saga của @nestjs/cqrs: EventBus giả đẩy event vào orderPlaced$ thật; prisma
+    // chỉ có sau khi bảng module dựng xong nên đọc lười.
+    const { Subject } = req('rxjs');
+    const { OrderPlacedEvent } = dist('modules/order/events/order-placed.event.js');
+    const { getQueueToken } = req('@nestjs/bullmq');
+    const { RESERVATION_EXPIRY_QUEUE } = dist('modules/jobs/jobs.constants.js');
+    const sagaDangChay = [];
+    const suKien = new Subject();
+    const saga = new (dist('modules/saga/order-saga.orchestrator.js').OrderSagaOrchestrator)(
+      new (dist('modules/saga/saga-state.repository.js').SagaStateRepository)({ get sagaState() { return prisma.sagaState; } }));
+    const moSaga = saga.handleOrderPlaced.bind(saga);
+    saga.handleOrderPlaced = (e) => { const p = moSaga(e); sagaDangChay.push(p); return p; };
+    saga.orderPlaced$(suKien).subscribe();
     const hangDoi = new Map(); // jobId → data; trùng jobId thì bỏ như BullMQ
     const cb = new CircuitBreakerService(resilienceConfig(), { cbCalls: khongLam, cbStateTransitions: khongLam, cbState: khongLam });
     const cauHinhMock = new (cong('mock/mock.config.js').MockConfig)(cs);
@@ -486,12 +517,16 @@ const MODULE = {
         dist('modules/order/order.repository.js').OrderRepository,
         dist('modules/order/order-stats.service.js').OrderStatsService,
         dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
-        { provide: EventBus, useValue: { publish() {} } }, // không ai nghe event của payment
+        { provide: EventBus, useValue: { publish(e) { if (e instanceof OrderPlacedEvent) suKien.next(e); } } }, // không ai nghe event của payment
         { provide: dist('modules/payment/payment.metrics.js').PaymentMetrics, useValue: { lateSuccess: khongLam, refundUnknownOutcome: khongLam } },
-        cam(dist('modules/stock/stock.service.js').StockService),
-        cam(dist('modules/checkout/checkout.service.js').CheckoutService),
+        dist('modules/stock/stock.service.js').StockService,
+        dist('modules/cart/cart.service.js').CartService,
+        dist('modules/cart/cart-validation.service.js').CartValidationService,
+        dist('modules/checkout/checkout.service.js').CheckoutService,
+        { provide: getQueueToken(RESERVATION_EXPIRY_QUEUE), useValue: { add: async () => {} } },
         { provide: AuditService, useClass: ProbeAuditService }],
       choNen: async (app) => {
+        while (sagaDangChay.length) await sagaDangChay.shift().catch(() => {}); // orchestrator chỉ log
         const { MockConfirmJobProcessor } = cong('mock/mock-confirm.processor.js');
         for (const data of hangDoi.values()) await new MockConfirmJobProcessor(app.get(PaymentService), cauHinhMock).process({ data });
         hangDoi.clear();
@@ -709,6 +744,8 @@ async function xoa() {
   await poolDB.query('ALTER SEQUENCE public.thu_uuid_seq RESTART');
   demUUID = 0;
   demUUIDCong = 0;
+  demNhom = 0;
+  demSoDon = 0;
   demRng = 0;
   for (const [role, uid] of Object.entries(UID)) {
     await redisApp.set(`session:off-${role.toLowerCase()}`, JSON.stringify({ userId: uid, role }), 'EX', 86400);

@@ -609,6 +609,27 @@ const SINH = {
       bt('redis-loi', [n({ redisLoi: true })]),
     ];
   },
+  // SP4b lát 3, Task 10. Seed nền trading-ks4b3.sql rồi order-expiry-gio.sql (tách
+  // created_at: cron sắp theo nó, không khoá phụ). Đơn a40131 tạo 02:48:35.679 ⇒
+  // đúng hạn 15'30" lúc 03:04:05.679 = MS + 1; biên đặt bằng đồng hồ.
+  'order-expiry': () => {
+    const w = 'order-expiry', SEED = 'order-expiry-gio.sql';
+    const n = (o = {}) => nhip(w, { seed: SEED, ...o });
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    return [
+      bt('nen', [n()]),
+      bt('truoc-han-1ms', [n({ ms: MS })]),
+      bt('dung-han', [n({ ms: MS + 1 })]),
+      bt('sau-han-1ms', [n({ ms: MS + 2 })]),
+      bt('chua-ai', [n({ ms: Date.UTC(2026, 10, 14, 2, 0, 0) })]),
+      bt('tat-ca', [n({ ms: MS + 86400000 })]),
+      bt('hai-nhip', [n(), nhip(w, { ms: MS + 900000 })]),
+      bt('101', [n({ seed: 'order-expiry-101.sql' })]),
+      bt('101-hai-nhip', [n({ seed: 'order-expiry-101.sql' }), nhip(w, { ms: MS + 60000 })]),
+      bt('mot-don-hong', [n({ seed: 'order-expiry-hong.sql', ms: MS + 86400000 })]),
+      bt('redis-loi', [n({ redisLoi: true, ms: MS + 86400000 })]),
+    ];
+  },
 };
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.

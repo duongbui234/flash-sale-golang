@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -173,6 +174,9 @@ func GuiHTTP(ctx context.Context, c *http.Client, goc string, m golden.MucOfflin
 type BienThe struct {
 	Ten, Route string
 	Buoc       []golden.MucOffline
+	// KhacDaDuyet: mã ID- mà biến thể này BẮT BUỘC lệch Nest đúng như đã duyệt
+	// (khacID044); không lệch hay lệch thêm đều là diff.
+	KhacDaDuyet string
 }
 
 var reSegID = regexp.MustCompile(`^/api/v1/categories/[^/]+`)
@@ -649,14 +653,11 @@ func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, 
 			return nil, tt, err
 		}
 		phs = append(phs, ph)
-		if m.Module == "tien" { // IPN mock tự gửi chạy nền: xong rồi mới sang bước sau
-			if err := ben.ChoAudit(ctx); err != nil {
-				return nil, tt, err
-			}
+		// Việc nền (audit, saga, IPN mock) xong rồi mới sang bước sau: chúng ghi
+		// bảng và lấy id từ cùng dãy với bước sau.
+		if err := ben.ChoAudit(ctx); err != nil {
+			return nil, tt, err
 		}
-	}
-	if err := ben.ChoAudit(ctx); err != nil {
-		return nil, tt, err
 	}
 	if sub != nil {
 		if err := st.Redis.Publish(ctx, barrier, "done").Err(); err != nil {
@@ -777,6 +778,15 @@ func soCap1(bt BienThe, phN, phG []PhanHoi, ttN, ttG trangThai) string {
 			return fmt.Sprintf("bước %d: header\n N %v\n G %v", i, hn, hg)
 		}
 	}
+	switch bt.KhacDaDuyet {
+	case "":
+	case "ID-044":
+		if s := khacID044(&ttN, ttG); s != "" {
+			return s
+		}
+	default:
+		return "KhacDaDuyet lạ: " + bt.KhacDaDuyet
+	}
 	if !reflect.DeepEqual(ttN.dump, ttG.dump) {
 		bn, _ := json.Marshal(ttN.dump)
 		bg, _ := json.Marshal(ttG.dump)
@@ -794,6 +804,40 @@ func soCap1(bt BienThe, phN, phG []PhanHoi, ttN, ttG trangThai) string {
 		ttG.redis = boL2Flag(ttG.redis)
 	}
 	return SoRedis(ttN.redis, ttG.redis)
+}
+
+// khacID044: đặt hàng hỏng thì Nest còn để lại dòng ví của mã vừa tự nhận, Go thì
+// không. Đòi N thừa ít nhất một dòng, mọi dòng thừa đều chưa dùng, rồi bỏ chúng
+// khỏi ttN để phần còn lại được so như thường.
+func khacID044(ttN *trangThai, ttG trangThai) string {
+	const vi = "marketing.voucher_wallets"
+	khoa := func(m map[string]*string) string { return *m["user_id"] + " " + *m["coupon_id"] }
+	coG := map[string]bool{}
+	for _, m := range ttG.dump[vi] {
+		coG[khoa(m)] = true
+	}
+	var giu []map[string]*string
+	thua := 0
+	for _, m := range ttN.dump[vi] {
+		if coG[khoa(m)] {
+			giu = append(giu, m)
+			continue
+		}
+		if m["used_at"] != nil || m["order_group_id"] != nil {
+			return "ID-044: dòng ví thừa ở N đã dùng: " + khoa(m)
+		}
+		thua++
+	}
+	if thua == 0 {
+		return "ID-044: N không thừa dòng ví nào, biến thể không còn kiểm đúng sai khác đã duyệt"
+	}
+	d := maps.Clone(ttN.dump)
+	d[vi] = giu
+	ttN.dump = d
+	if !slices.Contains(ttG.doi, vi) {
+		ttN.doi = slices.DeleteFunc(slices.Clone(ttN.doi), func(t string) bool { return t == vi })
+	}
+	return ""
 }
 
 // Dat: mỗi route ≥ toiThieuRoute cặp, mỗi biến thể ≥ toiThieuBienThe cặp, 0

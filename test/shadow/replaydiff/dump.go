@@ -19,10 +19,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Bang là một bảng được dump: tên "schema.bảng", khoá sắp.
+// Bang là một bảng được dump: tên "schema.bảng", khoá sắp. Bo là các cột không
+// so (id của dòng ghi chạy nền, thứ tự giữa chúng không cố định).
 type Bang struct {
 	Ten     string
 	SapTheo []string
+	Bo      []string
 }
 
 // Dump: bảng ⇒ dòng theo thứ tự khoá ⇒ cột ⇒ văn bản ::text (nil = NULL).
@@ -97,6 +99,9 @@ func DumpBang(ctx context.Context, pool *pgxpool.Pool, bs []Bang) (Dump, error) 
 		cs, err := cotCua(ctx, pool, b.Ten)
 		if err != nil {
 			return nil, err
+		}
+		if len(b.Bo) > 0 {
+			cs = slices.DeleteFunc(slices.Clone(cs), func(c cot) bool { return slices.Contains(b.Bo, c.ten) })
 		}
 		id, _ := tachBang(b.Ten)
 		chon := make([]string, len(cs))

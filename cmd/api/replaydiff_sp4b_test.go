@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,7 +21,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/uuidv7"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
@@ -46,7 +50,7 @@ var bangTrading = []replaydiff.Bang{
 var bangTien = append([]replaydiff.Bang{
 	{Ten: "trading.carts", SapTheo: []string{"id"}},
 	{Ten: "trading.cart_items", SapTheo: []string{"id"}},
-	{Ten: "trading.saga_states", SapTheo: []string{"id"}},
+	{Ten: "trading.saga_states", SapTheo: []string{"aggregate_id"}, Bo: []string{"id"}},
 	{Ten: "catalog.inventories", SapTheo: []string{"id"}},
 	{Ten: "catalog.inventory_ledger", SapTheo: []string{"id"}},
 	{Ten: "marketing.coupons", SapTheo: []string{"id"}},
@@ -54,7 +58,7 @@ var bangTien = append([]replaydiff.Bang{
 	{Ten: "marketing.payment_discounts", SapTheo: []string{"id"}},
 	{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
 	{Ten: "platform.idempotency_keys", SapTheo: []string{"user_id", "endpoint", "key"}},
-	{Ten: "platform.audit_logs", SapTheo: []string{"id"}},
+	{Ten: "platform.audit_logs", SapTheo: []string{"action", "entity_id"}, Bo: []string{"id"}},
 }, bangTrading...)
 
 // TestReplaydiff_4b1: 7 route giỏ hàng — CartService và CartValidationService
@@ -73,7 +77,7 @@ func TestReplaydiff_4b2(t *testing.T) {
 	replaydiff4b(t, "trading", "trading-ks4b2.sql", bangTrading, replaydiff.KichBan4b2)
 }
 
-// TestReplaydiff_4b3: route lõi tiền (preview-discount, POST /payments, ba IPN)
+// TestReplaydiff_4b3: route lõi tiền (hai route checkout, POST /payments, ba IPN)
 // trên seed trading-ks4b3.sql (+ trading-ks4b3.redis.json), MoMo là cổng giả
 // chung cho hai bên.
 func TestReplaydiff_4b3(t *testing.T) {
@@ -95,6 +99,7 @@ func datCongThu(c *config.Config) {
 	c.MoMoEndpoint, c.MoMoIPNURL, c.MoMoRedirectURL = con(os.Getenv("PROBE_MOMO_ENDPOINT")), con("https://api.thu/momo?a=1&b=2"), con("https://fe.thu/trả về")
 	c.ResilienceMoMoChargeTimeoutMS = replaydiff.HanBreakerCongGia
 	c.MockHashSecret, c.MockPaymentDelayMS = "bi-mat-thu-mock-4b3", 0
+	c.ThrottlerCheckoutRate, c.ThrottlerCheckoutCap = 0.166, 10
 }
 
 func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang, kichBan func(string) ([]replaydiff.BienThe, error)) {
@@ -117,14 +122,21 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
 	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
 	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	// Router dựng lại ở mỗi Xoa: breaker momo-charge và bộ đếm uuid của cổng về
-	// như mới, như datLai của mục tien ở p-offline.mjs.
+	// Router dựng lại ở mỗi Xoa: breaker momo-charge và mọi bộ đếm về như mới, như
+	// xoa() của p-offline.mjs. Riêng trạng thái uuidv7 (msecs, seq) giữ cả lượt như
+	// gói uuid của Node.
 	var (
-		h    atomic.Pointer[http.Handler]
-		viec []func(context.Context) error
+		h      atomic.Pointer[http.Handler]
+		viec   []func(context.Context) error
+		demRng atomic.Uint64
 	)
+	d.SinhV7 = uuidv7.Moi(d.Now, func(b *[16]byte) {
+		*b = [16]byte{}
+		binary.BigEndian.PutUint32(b[12:], uint32(demRng.Add(1)))
+	})
 	dung := func() {
-		dd, dem := voiObsMoi(d), 0
+		dd, dem, demNhom, demSo := voiObsMoi(d), 0, 0, 0
+		demRng.Store(0)
 		viec = nil
 		dd.ChoPha2 = func(ten string, f func(context.Context) error) {
 			if ten == "drain-audit" || ten == "drain-mock-payment" {
@@ -132,6 +144,11 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 			}
 		}
 		dd.SinhUUID = func() string { dem++; return fmt.Sprintf("0b%06x-0000-4000-8000-000000000000", dem) }
+		dd.NhomDon = func() uuid.UUID {
+			demNhom++
+			return uuid.MustParse(fmt.Sprintf("0c%06x-0000-4000-8000-000000000000", demNhom))
+		}
+		dd.Ngau3 = func() [3]byte { demSo++; return [3]byte{byte(demSo >> 16), byte(demSo >> 8), byte(demSo)} }
 		x := buildRouter(dd)
 		h.Store(&x)
 	}
@@ -152,9 +169,9 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 		t.Fatal(err)
 	}
 	// REPLAYDIFF_ROUTE=<đoạn của route>: chỉ chạy các route đó, để chia một lượt
-	// dài ra nhiều process (mỗi process một Redis riêng).
+	// dài ra nhiều process (mỗi process một Redis riêng). "$" ở cuối là hết route.
 	if loc := os.Getenv("REPLAYDIFF_ROUTE"); loc != "" {
-		ds = slices.DeleteFunc(ds, func(b replaydiff.BienThe) bool { return !strings.Contains(b.Route, loc) })
+		ds = slices.DeleteFunc(ds, func(b replaydiff.BienThe) bool { return !strings.Contains(b.Route+"$", loc) })
 		if len(ds) == 0 {
 			t.Fatalf("REPLAYDIFF_ROUTE=%q không khớp route nào", loc)
 		}

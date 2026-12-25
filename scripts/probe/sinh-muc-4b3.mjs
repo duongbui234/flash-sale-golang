@@ -18,6 +18,10 @@ const PHIEN = {
   user4: [U('000000049943'), 'off-user4'], // giá lẻ cũ
   user5: [U('000000049948'), 'off-user5'], // ví rỗng
   user6: [U('000000049949'), 'off-user6'], // giỏ CHECKOUT
+  user7: [U('000000049950'), 'off-user7'], // mọi lý do chặn của bước kiểm giỏ
+  user8: [U('000000049951'), 'off-user8'], // hai shop xen kẽ, dữ liệu khó
+  user9: [U('000000049952'), 'off-user9'], // sku_info NULL
+  user10: [U('000000049953'), 'off-user10'], // hết hàng lúc giữ kho
 };
 // Phiên của USER 049941 với giờ đăng nhập khác nhau: chỉ POST /payments phân biệt.
 const PHIEN_GIO = { cu: [U('000000049941'), 'off-cu'], bien: [U('000000049941'), 'off-bien'], 'khong-gio': [U('000000049941'), 'off-khong-gio'] };
@@ -293,6 +297,81 @@ for (const v of [0, '0', '00', 9000, 1000, 7000, 7002, 1003, 99, -1]) {
   muc('vnpay-dung-moi-tao', 'GET', '/webhooks/vnpay/ipn?' + query({ ...o, vnp_SecureHash: v.ky(o) }), { auth: null, csrf: 'khong' });
   const h = { ...v.goc, ...v.hong, vnp_TxnRef: pid, vnp_TransactionNo: 'GD-MOI', vnp_Amount: '25000000' };
   muc('vnpay-hong-moi-tao', 'GET', '/webhooks/vnpay/ipn?' + query({ ...h, vnp_SecureHash: v.ky(h) }), { auth: null, csrf: 'khong' });
+}
+
+// ── POST /checkout ───────────────────────────────────────────────────────────
+{
+  const DAT = '/checkout', KHOA = 'khoa-dat-4b3';
+  const DIA_CHI = { recipientName: 'Nguyễn Văn A', recipientPhone: '0901234567', provinceCode: '01', districtCode: '001', wardCode: '00001', addressLine: '15 Lê Thánh Tông', note: 'Gọi trước' };
+  const goc = (them = {}) => ({ shippingAddress: DIA_CHI, ...them });
+  const dat = (id, body, opt = {}) => muc(`dat-${id}`, 'POST', DAT, { khoa: KHOA, ...opt, body });
+  const ten = (c) => c.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '');
+  caGuard('dat', 'POST', DAT, goc(), { khoa: KHOA });
+
+  // Mã giảm giá: từng mã, ghép, qua couponCode, cả hai trường.
+  for (const c of MOI_MA) dat(`ma-${ten(c)}`, goc(ma(c)));
+  for (const c of ['NT10', 'KHONGCO', 'NTVI', '']) dat(`ma-cu-${ten(c) || 'rong'}`, goc({ couponCode: c }));
+  dat('ma-cu-null', goc({ couponCode: null }));
+  dat('ma-hai-noi', goc({ couponCode: 'S1A', ...ma('NT125', 'VCIT') }));
+  dat('ma-hai-noi-trung', goc({ couponCode: 'NT10', ...ma('NT10') }));
+  dat('ma-du-ba-loai', goc(ma('NT33', 'S1B', 'S2P', 'VC30')));
+  dat('ma-dao', goc(ma('VC999', 'S2P', 'S1A', 'NTCD')));
+  dat('ma-chan-nhieu', goc(ma('KHONGCO', 'NTTAT', 'NTMIN1', 'S9', 'S2CAO', 'VCMIN')));
+  dat('ma-hai-nen-tang', goc(ma('NT10', 'NTCD')));
+  dat('ma-rong-xen', goc(ma('', 'NT10', '')));
+  dat('ma-toan-rong', goc(ma('')));
+  dat('ma-khong', goc(ma()));
+  dat('ma-con-mot-luot', goc(ma('NTCON')));
+  for (const c of ['NT125', 'S1A', 'VCIT']) dat(`gia-le-${ten(c)}`, goc(ma(c)), { phien: 'user4' });
+  // Ví rỗng: mã được tự nhận; đặt hỏng thì hai bên khác nhau đúng ở ví (ID-044).
+  dat('vi-rong-nhan', goc(ma('NT10', 'S1A', 'VC30')), { phien: 'user5' });
+  dat('vi-rong-mot', goc({ couponCode: 'NTCD' }), { phien: 'user5' });
+  dat('id044-ma-sai-sau', goc(ma('NT10', 'KHONGCO')), { phien: 'user5' });
+  dat('id044-ma-trung', goc({ couponCode: 'NT10', ...ma('NT10') }), { phien: 'user5' });
+  dat('id044-het-hang', goc(ma('NT10', 'S1A')), { phien: 'user10' });
+  dat('id044-chua-du-muc', goc(ma('S2CAO')), { phien: 'user10' });
+  dat('id044-thieu-dia-chi', ma('NT10'), { phien: 'user5' });
+
+  // Idempotency-Key của checkout: khoá riêng, lưu ở orders.idempotency_key.
+  dat('khoa-vang', goc(), { khoa: undefined });
+  for (const [t, khoa] of [['rong', ''], ['cach', '   '], ['cach-hai-dau', '  a b  '], ['255', 'k'.repeat(255)], ['256', 'k'.repeat(256)], ['dac-biet', `a%_\\'"<>:`], ['viet', 'khoá'], ['mot', 'x']]) dat(`khoa-${t}`, goc(), { khoa });
+  dat('khoa-vang-than-sai', {}, { khoa: undefined });
+
+  // Địa chỉ và thân (mọi kiểu giá trị ở corpus testdata/dto.jsonl).
+  const dc = (them) => ({ shippingAddress: { ...DIA_CHI, ...them } });
+  dat('dia-chi-vang', {});
+  dat('dia-chi-null', { shippingAddress: null });
+  dat('dia-chi-mang', { shippingAddress: [DIA_CHI] });
+  dat('dia-chi-mang-rong', { shippingAddress: [] });
+  dat('dia-chi-rong', { shippingAddress: {} });
+  dat('dia-chi-khoa-la', dc({ hacker: 1 }));
+  dat('dia-chi-toi-thieu', { shippingAddress: { recipientName: 'A', recipientPhone: '0901234567', provinceCode: '1', wardCode: '1', addressLine: 'a' } });
+  dat('dia-chi-null-tuy-chon', dc({ districtCode: null, note: null }));
+  dat('dia-chi-thu-tu', { shippingAddress: Object.fromEntries(Object.entries(DIA_CHI).reverse()) });
+  dat('dia-chi-bien', dc({ recipientName: 'ă'.repeat(100), addressLine: '😀'.repeat(127), note: '<b>&"\\\u2028'.padEnd(500, 'x') }));
+  dat('dia-chi-qua-bien', dc({ recipientName: 'a'.repeat(101), addressLine: 'a'.repeat(256), note: 'a'.repeat(501) }));
+  dat('dia-chi-nul', dc({ note: 'a\u0000b' }));
+  dat('dia-chi-surrogate', dc({ note: 'a\ud800b' }));
+  dat('sdt-sai', dc({ recipientPhone: '1901234567' }));
+  dat('khoa-la', goc({ hacker: 1 }));
+  dat('khoa-lap', JSON.stringify(goc()).replace('{', '{"shippingAddress":{},'));
+  dat('mang', [goc()]);
+  dat('than-rong', '');
+  dat('json-hong', '{"shippingAddress":');
+  dat('text-plain', goc(), { ct: 'text/plain' });
+  muc('dat-khong-than', 'POST', DAT, { khoa: KHOA });
+  muc('dat-gach-cuoi', 'POST', DAT + '/', { khoa: KHOA, body: goc() });
+  for (const p of ['cu', 'khong-gio']) dat(`phien-${p}`, goc(), { phien: p }); // checkout không đòi đăng nhập gần đây
+
+  // Bước sau của chuỗi: nhóm đơn đầu tiên đặt ra trong một biến thể, rồi IPN cho
+  // payment tạo từ nó (id theo dãy: ba dòng hàng của USER đứng trước).
+  const NHOM = '0c000001-0000-4000-8000-000000000000';
+  for (const c of ['VNPAY', 'MOCK']) muc(`tao-${c.toLowerCase()}-nhom-moi`, 'POST', '/payments', { khoa: 'khoa-tra-4b3', body: { groupId: NHOM, provider: c, returnUrl: 'http://localhost:3000/tra' } });
+  const v = CONG.vnpay;
+  for (const kq of ['dung', 'hong']) {
+    const o = { ...v.goc, ...v[kq], vnp_TxnRef: '01a00000-0000-7000-8000-000000000004', vnp_TransactionNo: 'GD-DAT', vnp_Amount: '66000100' };
+    muc(`vnpay-${kq}-sau-dat`, 'GET', '/webhooks/vnpay/ipn?' + query({ ...o, vnp_SecureHash: v.ky(o) }), { auth: null, csrf: 'khong' });
+  }
 }
 
 const ra = process.argv[2];
