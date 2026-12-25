@@ -307,5 +307,21 @@
   mode: go
 - match: "PATCH /api/v1/reviews/{id}"
   mode: go
+# SP4b lát 1 giỏ hàng — đọc (cắt chung một HUP).
+- match: "GET /api/v1/cart"
+  mode: go
+- match: "GET /api/v1/cart/validation"
+  mode: go
+# SP4b lát 1 giỏ hàng — ghi (từng rule).
+- match: "PATCH /api/v1/cart/items/{id}/select"
+  mode: go
+- match: "PATCH /api/v1/cart/items/{id}"
+  mode: go
+- match: "DELETE /api/v1/cart/items/{id}"
+  mode: go
+- match: "POST /api/v1/cart/items"
+  mode: go
+- match: "DELETE /api/v1/cart"
+  mode: go
 - match: "*"
   mode: nest

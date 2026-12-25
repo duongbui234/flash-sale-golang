@@ -88,7 +88,7 @@ Smoke chỉ đi tới guard và DTO (401/403/400), không chứng minh Go đọc
 
 Lỗi ở lượt nào thì lùi rule vừa cắt (mục 6). Checkout vẫn ở Nest nên bước `preview-discount` kiểm luôn Nest đọc được giỏ do Go ghi. Để lại cho `user_049991` một giỏ rỗng (dùng lại giữa các lượt) và vài dòng audit mỗi lượt.
 
-Khối lệnh dưới đã chạy thử 2026-12-25 trên api Go tạm với database thử, mọi status khớp; riêng `preview-discount` là route của Nest nên chưa chạy, kỳ vọng suy từ mã Nest.
+Đã chạy trên dev 2026-12-25 trước khi cắt và sau mỗi rule, mọi dòng khớp (`cutover-log.md`). Login giới hạn 5 lần mỗi phút cho mỗi IP: chạy nhiều lượt sát nhau thì đổi `X-Forwarded-For` trong khối lệnh, nếu không login ra 429 và mọi bước sau ra 401.
 
 ```bash
 set -a; . ./.env; set +a
