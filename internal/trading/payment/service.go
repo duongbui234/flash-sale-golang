@@ -1,7 +1,7 @@
 // internal/trading/payment/service.go
 //
-// Phần đọc của PaymentService (Nest 3ed244e). Tạo thanh toán, webhook và hoàn
-// tiền còn ở Nest (lát 3, 5).
+// Phần đọc của PaymentService (Nest 3ed244e). Webhook ở webhook.go; tạo thanh
+// toán và hoàn tiền còn ở Nest (lát 3, 5).
 package payment
 
 import (

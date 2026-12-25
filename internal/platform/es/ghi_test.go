@@ -54,19 +54,6 @@ func TestIndex_IDQuaEncodeURIComponent(t *testing.T) {
 	}
 }
 
-func TestMaHoaURIComponent(t *testing.T) {
-	for vao, ra := range map[string]string{
-		"aZ09-_.!~*'()": "aZ09-_.!~*'()",
-		"{a}/b?c#d e":   "%7Ba%7D%2Fb%3Fc%23d%20e",
-		"$&+,:;=@":      "%24%26%2B%2C%3A%3B%3D%40",
-		"Đ":             "%C4%90",
-	} {
-		if got := maHoaURIComponent(vao); got != ra {
-			t.Errorf("maHoaURIComponent(%q) = %q, muốn %q", vao, got, ra)
-		}
-	}
-}
-
 func TestDelete_RequestNhuNest(t *testing.T) {
 	g := moiESGia(t, traJSON(200, `{"result":"deleted"}`))
 	if err := clientThu(t, g.srv.URL, 2, 3000).Delete(context.Background(), "products",

@@ -68,6 +68,9 @@ var allowlistADR004 = []Canh{
 	{Tu: "trading/checkout", Den: "marketing/voucher", LyDo: "spec SP4b §7.1 (lát 3): preview-discount và đặt hàng kiểm mã, " +
 		"tính giảm giá và trừ lượt mã bằng voucher.GiamGia — CheckoutController và CheckoutService của Nest tiêm " +
 		"VoucherService. Một chiều; voucher không import trading"},
+	{Tu: "trading/payment", Den: "trading/order", LyDo: "spec SP4b §7.1 (lát 3): webhook chuyển đơn của nhóm sang PAID hay " +
+		"CANCELLED trong tx của payment bằng order.Chuyen — PaymentService của Nest tiêm OrderService " +
+		"(payment.service.ts:425). Một chiều; order không import payment"},
 }
 
 // ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,

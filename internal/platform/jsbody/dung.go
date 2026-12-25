@@ -25,6 +25,14 @@ func TaoObject(keys []string, vals []Value) Value {
 // So dựng giá trị số.
 func So(f float64) Value { return giaTriSo(f) }
 
+// Bool dựng giá trị boolean.
+func Bool(b bool) Value {
+	if b {
+		return giaTriTrue
+	}
+	return giaTriFalse
+}
+
 // JSON trả JSON.stringify(v) của V8: undefined ⇒ nil (JSON.stringify trả
 // undefined), thuộc tính có giá trị undefined bị bỏ, phần tử mảng undefined ⇒
 // null, số theo Number::toString, chuỗi WTF-8 với surrogate lẻ ⇒ \udxxx.

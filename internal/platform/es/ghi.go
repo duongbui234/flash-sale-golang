@@ -26,6 +26,8 @@ import (
 
 	elastic "github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
 // Index gửi doc vào index với _id = id (PUT, ghi đè). refresh là giá trị
@@ -35,7 +37,7 @@ func (c *Client) Index(ctx context.Context, index, id string, doc []byte, refres
 	_, err := c.goiGhi(ctx, "index", func(g *elastic.Client) (*esapi.Response, error) {
 		return g.Index(index, bytes.NewReader(doc),
 			g.Index.WithContext(ctx),
-			g.Index.WithDocumentID(maHoaURIComponent(id)),
+			g.Index.WithDocumentID(jsquery.MaHoaURIComponent(id)),
 			g.Index.WithRefresh(refresh),
 		)
 	})
@@ -46,7 +48,7 @@ func (c *Client) Index(ctx context.Context, index, id string, doc []byte, refres
 // 400: bên gọi tự quyết (deleteProduct của Nest nuốt 404).
 func (c *Client) Delete(ctx context.Context, index, id string) error {
 	_, err := c.goiGhi(ctx, "delete", func(g *elastic.Client) (*esapi.Response, error) {
-		return g.Delete(index, maHoaURIComponent(id), g.Delete.WithContext(ctx))
+		return g.Delete(index, jsquery.MaHoaURIComponent(id), g.Delete.WithContext(ctx))
 	})
 	return err
 }
@@ -137,27 +139,6 @@ func docKetQua(res *esapi.Response, lenh string) ([]byte, error) {
 // laContentTypeJSON: điều kiện deserialize của Transport.js.
 func laContentTypeJSON(ct string) bool {
 	return strings.Contains(ct, "application/json") || strings.Contains(ct, "application/vnd.elasticsearch+json")
-}
-
-// maHoaURIComponent = encodeURIComponent của JS trên chuỗi UTF-8: giữ
-// A–Z a–z 0–9 - _ . ! ~ * ' ( ), mọi byte khác thành %XX (chữ hoa). Path
-// đã mã hoá đi qua url.Parse của esapi rồi EscapedPath giữ nguyên dạng này.
-func maHoaURIComponent(s string) string {
-	const hex = "0123456789ABCDEF"
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9',
-			strings.IndexByte("-_.!~*'()", c) >= 0:
-			b.WriteByte(c)
-		default:
-			b.WriteByte('%')
-			b.WriteByte(hex[c>>4])
-			b.WriteByte(hex[c&15])
-		}
-	}
-	return b.String()
 }
 
 // luiLaiNhuTransport = retryBackoff(0, 4, attempt) của @elastic/transport

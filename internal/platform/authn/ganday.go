@@ -5,13 +5,11 @@ import (
 	"context"
 	"errors"
 	"math"
-	"strings"
 
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
-	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 )
@@ -116,37 +114,7 @@ func soJSCua(v jsbody.Value) float64 {
 	case jsbody.KieuChuoi:
 		return jsquery.ToNumber(v.ChuoiWTF8())
 	case jsbody.KieuMang:
-		return jsquery.ToNumber(chuoiJSCua(v))
+		return jsquery.ToNumber(jsbody.ChuoiJS(v))
 	}
 	return math.NaN()
-}
-
-// chuoiJSCua: String(v) của JS cho giá trị JSON (mảng ⇒ join(","), phần tử
-// null ⇒ ""; object ⇒ "[object Object]").
-func chuoiJSCua(v jsbody.Value) string {
-	switch v.Kieu() {
-	case jsbody.KieuUndefined:
-		return "undefined"
-	case jsbody.KieuNull:
-		return "null"
-	case jsbody.KieuBool:
-		if v.Bool() {
-			return "true"
-		}
-		return "false"
-	case jsbody.KieuSo:
-		return string(jsjson.AppendSo(nil, v.So()))
-	case jsbody.KieuChuoi:
-		return v.ChuoiWTF8()
-	case jsbody.KieuMang:
-		ps := v.Mang()
-		phan := make([]string, len(ps))
-		for i, p := range ps {
-			if k := p.Kieu(); k != jsbody.KieuNull && k != jsbody.KieuUndefined {
-				phan[i] = chuoiJSCua(p)
-			}
-		}
-		return strings.Join(phan, ",")
-	}
-	return "[object Object]"
 }

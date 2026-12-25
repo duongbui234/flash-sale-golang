@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 )
@@ -108,6 +109,14 @@ type Config struct {
 	ThrottlerPopularCap     float64
 	ThrottlerLoginRate      float64
 	ThrottlerLoginCap       float64
+
+	// Cổng thanh toán (env.validation.ts:51-64, SP4b lát 3), phần webhook dùng.
+	// VNPAY_HASH_SECRET vắng hay ngắn thì lỗi lúc gọi; MOMO_* Nest không khai
+	// Joi: nil là vắng (getOrThrow ném lúc gọi), chuỗi rỗng là có mặt.
+	VNPayHashSecret string
+	MoMoAccessKey   *string
+	MoMoSecretKey   *string
+	MockHashSecret  string
 
 	// WorkersOn là GO_WORKERS_ON đã qua worker.PhanTich (spec SP4 §3.4): tên
 	// worker chạy ngầm Go bật, mặc định rỗng. Tên lạ ⇒ không boot.
@@ -272,6 +281,18 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ThrottlerPopularCap:     soJoi("THROTTLER_POPULAR_CAP", 30, 1),
 		ThrottlerLoginRate:      soJoi("THROTTLER_LOGIN_RATE", 0.083, 0.001),
 		ThrottlerLoginCap:       soJoi("THROTTLER_LOGIN_CAP", 5, 1),
+
+		VNPayHashSecret: str("VNPAY_HASH_SECRET", false),
+		MoMoAccessKey:   coMat(env, "MOMO_ACCESS_KEY"),
+		MoMoSecretKey:   coMat(env, "MOMO_SECRET_KEY"),
+		MockHashSecret:  "mock-dev-secret-not-for-production",
+	}
+
+	// Joi.string().min(10): có mà ngắn hơn (kể cả rỗng) thì Nest không boot.
+	if v, co := env["MOCK_HASH_SECRET"]; co {
+		if c.MockHashSecret = v; utf8.RuneCountInString(v) < minMockHashSecret {
+			missing = append(missing, fmt.Sprintf("MOCK_HASH_SECRET (ngắn hơn %d ký tự)", minMockHashSecret))
+		}
 	}
 
 	workersOn, err := worker.PhanTich(env["GO_WORKERS_ON"])
@@ -317,6 +338,16 @@ func loadFrom(env map[string]string) (*Config, error) {
 		return nil, fmt.Errorf("thiếu biến môi trường bắt buộc: %s", strings.Join(missing, ", "))
 	}
 	return c, nil
+}
+
+const minMockHashSecret = 10
+
+// coMat: nil khi biến vắng; có mặt mà rỗng vẫn trả con trỏ tới "".
+func coMat(env map[string]string, key string) *string {
+	if v, co := env[key]; co {
+		return &v
+	}
+	return nil
 }
 
 func or(v, def string) string {

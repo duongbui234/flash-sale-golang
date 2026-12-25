@@ -97,6 +97,9 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
 	"GET /api/v1/search/popular": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :64-69 @Get('popular') @TokenBucket({ name: 'popular' }) getPopular()",
 
+	"GET /api/v1/webhooks/vnpay/ipn":    "modules/payment/webhooks/vnpay-webhook.controller.ts:19-24 @Public() @Get('ipn') @RateLimit({ max: 100, windowMs: 1_000 }) handleIPN()",
+	"POST /api/v1/webhooks/momo/ipn":    "modules/payment/webhooks/momo-webhook.controller.ts:23-28 @Public() @CsrfExempt() @Post('ipn') @RateLimit({ max: 100, windowMs: 1_000 }) handleIpn()",
+	"POST /api/v1/webhooks/mock/ipn":    "modules/payment/webhooks/mock-webhook.controller.ts:18-23 @Public() @CsrfExempt() @Post('ipn') handleIPN(); chỉ ngoài production",
 	"GET /api/v1/webhooks/vnpay/return": "modules/payment/webhooks/vnpay-webhook.controller.ts:46-51 @Public() @SkipResponseTransform() @Get('return') @RateLimit({ max: 30, windowMs: 1_000 }) handleReturn()",
 
 	"POST /api/v1/auth/refresh":  "modules/auth/auth.controller.ts:76-93 @Post('refresh') @Public() @CsrfExempt() @RateLimit({ max: 20, windowMs: 60_000 }) refreshTokens()",

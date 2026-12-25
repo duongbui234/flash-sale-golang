@@ -5,7 +5,9 @@ package payment
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
@@ -22,9 +25,15 @@ type paymentService interface {
 	GiaoDich(ctx context.Context, id string) ([]GiaoDich, error)
 }
 
+type xuLyIPN interface {
+	XuLy(ctx context.Context, cong string, than jsbody.Value) (TraLoi, error)
+}
+
 type handler struct {
 	svc  paymentService
+	wh   xuLyIPN
 	cong []Cong
+	log  *slog.Logger
 }
 
 // errThieuUser: route có guard JWT mà không có user trong ctx — lỗi nối dây.
@@ -94,4 +103,67 @@ func (h *handler) giaoDich(w http.ResponseWriter, r *http.Request) {
 // vnpayReturn: @SkipResponseTransform ⇒ JSON trần.
 func (h *handler) vnpayReturn(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteRaw(w, http.StatusOK, traVNPay(jsquery.Parse(r.URL.RawQuery)), "application/json; charset=utf-8")
+}
+
+// ── Webhook: cổng gọi server, không qua envelope ────────────────────────────
+
+// errThanVang: controller của Nest đọc thuộc tính của body undefined.
+var errThanVang = errors.New("payment: IPN không có thân JSON")
+
+// vnpayIPN: VNPay chỉ hiểu 200 với RspCode, nên mọi lỗi cũng là 200.
+func (h *handler) vnpayIPN(w http.ResponseWriter, r *http.Request) {
+	t, err := h.wh.XuLy(r.Context(), "VNPAY", thanTuQuery(jsquery.Parse(r.URL.RawQuery)))
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "IPN handler crashed", slog.Any("err", err))
+		t = traLoiTrong
+	}
+	traIPN(w, t)
+}
+
+// momoIPN: 204 là ACK, kể cả khi chữ ký sai; lỗi để MoMo gửi lại.
+func (h *handler) momoIPN(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.ipnThan(r, "MOMO"); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) mockIPN(w http.ResponseWriter, r *http.Request) {
+	t, err := h.ipnThan(r, "MOCK")
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	traIPN(w, t)
+}
+
+func (h *handler) ipnThan(r *http.Request, cong string) (TraLoi, error) {
+	than := jsbody.From(r.Context())
+	if than.Kieu() == jsbody.KieuUndefined {
+		return TraLoi{}, errThanVang
+	}
+	return h.wh.XuLy(r.Context(), cong, than)
+}
+
+func traIPN(w http.ResponseWriter, t TraLoi) {
+	b, _ := json.Marshal(struct{ RspCode, Message string }{t.Ma, t.ThongDiep}) // hai chuỗi: không lỗi được
+	httpx.WriteRaw(w, http.StatusOK, b, "application/json; charset=utf-8")
+}
+
+// thanTuQuery là req.query: khoá lặp thành mảng.
+func thanTuQuery(q jsquery.Query) jsbody.Value {
+	ds := q.Entries()
+	khoa, gt := make([]string, len(ds)), make([]jsbody.Value, len(ds))
+	for i, e := range ds {
+		khoa[i], gt[i] = e.Key, jsbody.Chuoi(e.Vals[0])
+		if e.IsArray() {
+			vs := make([]jsbody.Value, len(e.Vals))
+			for j, v := range e.Vals {
+				vs[j] = jsbody.Chuoi(v)
+			}
+			gt[i] = jsbody.TaoMang(vs)
+		}
+	}
+	return jsbody.TaoObject(khoa, gt)
 }

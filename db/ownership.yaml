@@ -306,11 +306,17 @@ tables:
     owner: trading/payment            # payment/payment.service.ts:176,210,227,323,363,556,646
     readers:
       - trading/refund                # refund/refund.service.ts:245,297,302
+      - trading/order                 # order/order.service.ts createRefundRequestForCancelledPaidOrder
 
   trading.refund_requests:
     owner: trading/refund             # refund/refund.service.ts:55,108,158,201
+    writers:
+      - module: trading/order
+        insert: true
+        why: "huỷ đơn đã trả tiền tự tạo yêu cầu hoàn PENDING trong cùng tx — order/order.service.ts createRefundRequestForCancelledPaidOrder (Nest 3ed244e, spec SP4b §5.5)"
     readers:
       - catalog/review                # review/services/review.service.ts:495
+      - trading/order                 # order/order.service.ts createRefundRequestForCancelledPaidOrder
 
   trading.saga_states:
     owner: trading/saga               # saga/saga-state.repository.ts:41,74,92,104,121

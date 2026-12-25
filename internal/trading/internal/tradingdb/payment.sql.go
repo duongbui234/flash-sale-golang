@@ -13,6 +13,115 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const chotPayment = `-- name: ChotPayment :execrows
+UPDATE trading.payments
+SET status = $1::text::trading."PaymentStatus",
+    provider_txn_id = $2::text,
+    paid_at = coalesce($3::timestamp(3), paid_at),
+    failed_at = coalesce($4::timestamp(3), failed_at),
+    failure_code = coalesce($5::text, failure_code),
+    metadata = coalesce($6::jsonb, metadata),
+    version = version + 1,
+    updated_at = $7::timestamp(3)
+WHERE id = $8::uuid AND status = 'PENDING' AND version = $9::int
+`
+
+type ChotPaymentParams struct {
+	Sang          string
+	ProviderTxnID string
+	PaidAt        *time.Time
+	FailedAt      *time.Time
+	FailureCode   *string
+	Metadata      []byte
+	Luc           time.Time
+	ID            uuid.UUID
+	Version       int32
+}
+
+// PENDING sang COMPLETED hay FAILED: 0 dòng là thua cron hết hạn hay một IPN
+// khác. Tham số NULL ⇒ giữ cột.
+func (q *Queries) ChotPayment(ctx context.Context, arg ChotPaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, chotPayment,
+		arg.Sang,
+		arg.ProviderTxnID,
+		arg.PaidAt,
+		arg.FailedAt,
+		arg.FailureCode,
+		arg.Metadata,
+		arg.Luc,
+		arg.ID,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const donCuaNhom = `-- name: DonCuaNhom :many
+
+SELECT id, status::text AS status
+FROM trading.orders
+WHERE group_id = $1::uuid
+`
+
+type DonCuaNhomRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+// ── Webhook (PaymentService.handleWebhook, SP4b lát 3) ─────────────────────
+// cross-read: trading.orders (chủ: trading/order)
+// order.findMany({ where: { groupId } }): không orderBy.
+func (q *Queries) DonCuaNhom(ctx context.Context, groupID uuid.UUID) ([]DonCuaNhomRow, error) {
+	rows, err := q.db.Query(ctx, donCuaNhom, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DonCuaNhomRow
+	for rows.Next() {
+		var i DonCuaNhomRow
+		if err := rows.Scan(&i.ID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ganCanHoan = `-- name: GanCanHoan :execrows
+UPDATE trading.payments
+SET metadata = $1::jsonb, version = version + 1, updated_at = $2::timestamp(3)
+WHERE id = $3::uuid AND status = $4::text::trading."PaymentStatus" AND version = $5::int
+`
+
+type GanCanHoanParams struct {
+	Metadata []byte
+	Luc      time.Time
+	ID       uuid.UUID
+	Status   string
+	Version  int32
+}
+
+// Tiền thu sau khi payment đã đóng: giữ status, chỉ đổi metadata.
+func (q *Queries) GanCanHoan(ctx context.Context, arg GanCanHoanParams) (int64, error) {
+	result, err := q.db.Exec(ctx, ganCanHoan,
+		arg.Metadata,
+		arg.Luc,
+		arg.ID,
+		arg.Status,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const giaoDichCuaPayment = `-- name: GiaoDichCuaPayment :many
 SELECT id, payment_id, type::text AS type, status::text AS status, amount, provider_ref, provider_code, error_message,
        raw_request, raw_response, created_at
@@ -66,6 +175,24 @@ func (q *Queries) GiaoDichCuaPayment(ctx context.Context, paymentID uuid.UUID) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const hongPaymentNhomRong = `-- name: HongPaymentNhomRong :exec
+UPDATE trading.payments
+SET status = 'FAILED', failed_at = $1::timestamp(3), failure_code = 'NO_ORDERS_FOUND',
+    updated_at = $1::timestamp(3)
+WHERE id = $2::uuid AND status = 'PENDING'
+`
+
+type HongPaymentNhomRongParams struct {
+	Luc time.Time
+	ID  uuid.UUID
+}
+
+// Không tăng version, như Nest.
+func (q *Queries) HongPaymentNhomRong(ctx context.Context, arg HongPaymentNhomRongParams) error {
+	_, err := q.db.Exec(ctx, hongPaymentNhomRong, arg.Luc, arg.ID)
+	return err
 }
 
 const paymentTheoID = `-- name: PaymentTheoID :one
@@ -126,4 +253,37 @@ func (q *Queries) PaymentTheoID(ctx context.Context, id uuid.UUID) (PaymentTheoI
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const themGiaoDichWebhook = `-- name: ThemGiaoDichWebhook :exec
+INSERT INTO trading.payment_transactions (payment_id, type, status, amount, provider_ref, provider_code, raw_request, raw_response, created_at)
+VALUES ($1::uuid, 'WEBHOOK', $2::text::trading."PaymentTransactionStatus",
+        $3::text::numeric, $4::text, $5::text,
+        $6::jsonb, $7::jsonb, $8::timestamp(3))
+`
+
+type ThemGiaoDichWebhookParams struct {
+	PaymentID    uuid.UUID
+	Status       string
+	Amount       string
+	ProviderRef  string
+	ProviderCode string
+	RawRequest   []byte
+	RawResponse  []byte
+	Luc          time.Time
+}
+
+// amount là văn bản thập phân cổng báo, Postgres làm tròn về numeric(19,4).
+func (q *Queries) ThemGiaoDichWebhook(ctx context.Context, arg ThemGiaoDichWebhookParams) error {
+	_, err := q.db.Exec(ctx, themGiaoDichWebhook,
+		arg.PaymentID,
+		arg.Status,
+		arg.Amount,
+		arg.ProviderRef,
+		arg.ProviderCode,
+		arg.RawRequest,
+		arg.RawResponse,
+		arg.Luc,
+	)
+	return err
 }

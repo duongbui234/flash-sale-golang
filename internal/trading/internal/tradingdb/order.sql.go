@@ -25,6 +25,20 @@ func (q *Queries) ChuShop(ctx context.Context, id uuid.UUID) (uuid.UUID, error) 
 	return owner_id, err
 }
 
+const coYeuCauHoanCho = `-- name: CoYeuCauHoanCho :one
+SELECT EXISTS (
+  SELECT 1 FROM trading.refund_requests WHERE order_id = $1::uuid AND status = 'PENDING'
+)::bool
+`
+
+// cross-read: trading.refund_requests (chủ: trading/refund)
+func (q *Queries) CoYeuCauHoanCho(ctx context.Context, orderID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, coYeuCauHoanCho, orderID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const demDonShop = `-- name: DemDonShop :one
 SELECT count(*) FILTER (WHERE status = 'PAID') AS paid,
        count(*) FILTER (WHERE status = 'PROCESSING') AS processing,
@@ -49,6 +63,67 @@ func (q *Queries) DemDonShop(ctx context.Context, arg DemDonShopParams) (DemDonS
 	row := q.db.QueryRow(ctx, demDonShop, arg.Moc, arg.ShopID)
 	var i DemDonShopRow
 	err := row.Scan(&i.Paid, &i.Processing, &i.Shipped7d)
+	return i, err
+}
+
+const doiTrangThaiDon = `-- name: DoiTrangThaiDon :execrows
+UPDATE trading.orders
+SET status = $1::text::trading."OrderStatus", version = version + 1, updated_at = $2::timestamp(3)
+WHERE id = $3::uuid AND version = $4::int
+`
+
+type DoiTrangThaiDonParams struct {
+	Sang    string
+	Luc     time.Time
+	ID      uuid.UUID
+	Version int32
+}
+
+// order.updateMany({ where: { id, version } }): 0 dòng là thua version.
+func (q *Queries) DoiTrangThaiDon(ctx context.Context, arg DoiTrangThaiDonParams) (int64, error) {
+	result, err := q.db.Exec(ctx, doiTrangThaiDon,
+		arg.Sang,
+		arg.Luc,
+		arg.ID,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const donDeChuyen = `-- name: DonDeChuyen :one
+
+SELECT id, order_number, group_id, user_id, shop_id, status::text AS status, version
+FROM trading.orders
+WHERE id = $1::uuid
+`
+
+type DonDeChuyenRow struct {
+	ID          uuid.UUID
+	OrderNumber string
+	GroupID     *uuid.UUID
+	UserID      *uuid.UUID
+	ShopID      uuid.UUID
+	Status      string
+	Version     int32
+}
+
+// ── Chuyển trạng thái (OrderService.transition, SP4b lát 3) ────────────────
+// findOneInTx: không khoá dòng.
+func (q *Queries) DonDeChuyen(ctx context.Context, id uuid.UUID) (DonDeChuyenRow, error) {
+	row := q.db.QueryRow(ctx, donDeChuyen, id)
+	var i DonDeChuyenRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrderNumber,
+		&i.GroupID,
+		&i.UserID,
+		&i.ShopID,
+		&i.Status,
+		&i.Version,
+	)
 	return i, err
 }
 
@@ -197,6 +272,26 @@ func (q *Queries) LichSuDon(ctx context.Context, orderID uuid.UUID) ([]LichSuDon
 	return items, nil
 }
 
+const paymentMoiNhatCuaNhom = `-- name: PaymentMoiNhatCuaNhom :one
+SELECT id FROM trading.payments
+WHERE group_id = $1::uuid AND user_id = $2::uuid
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type PaymentMoiNhatCuaNhomParams struct {
+	GroupID uuid.UUID
+	UserID  uuid.UUID
+}
+
+// cross-read: trading.payments (chủ: trading/payment)
+func (q *Queries) PaymentMoiNhatCuaNhom(ctx context.Context, arg PaymentMoiNhatCuaNhomParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, paymentMoiNhatCuaNhom, arg.GroupID, arg.UserID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const shopCuaChu = `-- name: ShopCuaChu :one
 SELECT id FROM catalog.shops WHERE owner_id = $1::uuid
 `
@@ -250,4 +345,59 @@ func (q *Queries) SkuCuaDong(ctx context.Context, skuIds []uuid.UUID) ([]SkuCuaD
 		return nil, err
 	}
 	return items, nil
+}
+
+const taoYeuCauHoanTuDong = `-- name: TaoYeuCauHoanTuDong :exec
+INSERT INTO trading.refund_requests (order_id, user_id, reason_code, reason_text, payment_id, created_at)
+VALUES ($1::uuid, $2::uuid, 'OTHER', $3::text,
+        $4::uuid, $5::timestamp(3))
+`
+
+type TaoYeuCauHoanTuDongParams struct {
+	OrderID    uuid.UUID
+	UserID     uuid.UUID
+	ReasonText string
+	PaymentID  *uuid.UUID
+	Luc        time.Time
+}
+
+// createRefundRequestForCancelledPaidOrder (order.service.ts, spec SP4b §5.5).
+func (q *Queries) TaoYeuCauHoanTuDong(ctx context.Context, arg TaoYeuCauHoanTuDongParams) error {
+	_, err := q.db.Exec(ctx, taoYeuCauHoanTuDong,
+		arg.OrderID,
+		arg.UserID,
+		arg.ReasonText,
+		arg.PaymentID,
+		arg.Luc,
+	)
+	return err
+}
+
+const themLichSuDon = `-- name: ThemLichSuDon :exec
+INSERT INTO trading.order_status_histories (order_id, from_status, to_status, reason, changed_by, metadata, created_at)
+VALUES ($1::uuid, $2::text::trading."OrderStatus", $3::text::trading."OrderStatus",
+        $4::text, $5::text, $6::jsonb, $7::timestamp(3))
+`
+
+type ThemLichSuDonParams struct {
+	OrderID   uuid.UUID
+	Tu        string
+	Sang      string
+	Reason    string
+	ChangedBy string
+	Metadata  []byte
+	Luc       time.Time
+}
+
+func (q *Queries) ThemLichSuDon(ctx context.Context, arg ThemLichSuDonParams) error {
+	_, err := q.db.Exec(ctx, themLichSuDon,
+		arg.OrderID,
+		arg.Tu,
+		arg.Sang,
+		arg.Reason,
+		arg.ChangedBy,
+		arg.Metadata,
+		arg.Luc,
+	)
+	return err
 }

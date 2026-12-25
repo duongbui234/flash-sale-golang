@@ -48,3 +48,41 @@ SELECT count(*) FILTER (WHERE status = 'PAID') AS paid,
        count(*) FILTER (WHERE status = 'SHIPPED' AND updated_at > sqlc.arg(moc)::timestamp(3)) AS shipped_7d
 FROM trading.orders
 WHERE shop_id = sqlc.arg(shop_id)::uuid AND status IN ('PAID', 'PROCESSING', 'SHIPPED');
+
+-- ── Chuyển trạng thái (OrderService.transition, SP4b lát 3) ────────────────
+
+-- name: DonDeChuyen :one
+-- findOneInTx: không khoá dòng.
+SELECT id, order_number, group_id, user_id, shop_id, status::text AS status, version
+FROM trading.orders
+WHERE id = sqlc.arg(id)::uuid;
+
+-- name: DoiTrangThaiDon :execrows
+-- order.updateMany({ where: { id, version } }): 0 dòng là thua version.
+UPDATE trading.orders
+SET status = sqlc.arg(sang)::text::trading."OrderStatus", version = version + 1, updated_at = sqlc.arg(luc)::timestamp(3)
+WHERE id = sqlc.arg(id)::uuid AND version = sqlc.arg(version)::int;
+
+-- name: ThemLichSuDon :exec
+INSERT INTO trading.order_status_histories (order_id, from_status, to_status, reason, changed_by, metadata, created_at)
+VALUES (sqlc.arg(order_id)::uuid, sqlc.arg(tu)::text::trading."OrderStatus", sqlc.arg(sang)::text::trading."OrderStatus",
+        sqlc.arg(reason)::text, sqlc.arg(changed_by)::text, sqlc.arg(metadata)::jsonb, sqlc.arg(luc)::timestamp(3));
+
+-- name: CoYeuCauHoanCho :one
+-- cross-read: trading.refund_requests (chủ: trading/refund)
+SELECT EXISTS (
+  SELECT 1 FROM trading.refund_requests WHERE order_id = sqlc.arg(order_id)::uuid AND status = 'PENDING'
+)::bool;
+
+-- name: PaymentMoiNhatCuaNhom :one
+-- cross-read: trading.payments (chủ: trading/payment)
+SELECT id FROM trading.payments
+WHERE group_id = sqlc.arg(group_id)::uuid AND user_id = sqlc.arg(user_id)::uuid
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: TaoYeuCauHoanTuDong :exec
+-- createRefundRequestForCancelledPaidOrder (order.service.ts, spec SP4b §5.5).
+INSERT INTO trading.refund_requests (order_id, user_id, reason_code, reason_text, payment_id, created_at)
+VALUES (sqlc.arg(order_id)::uuid, sqlc.arg(user_id)::uuid, 'OTHER', sqlc.arg(reason_text)::text,
+        sqlc.narg(payment_id)::uuid, sqlc.arg(luc)::timestamp(3));

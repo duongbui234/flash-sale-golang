@@ -69,9 +69,11 @@ func csrfMienNest(t *testing.T) map[string]string {
 // trong csrfMienNest (luật (d)) và phải còn route trên router thật (không để
 // mục thừa).
 var csrfMienGo = map[string]string{
-	"POST /api/v1/auth/refresh":  "internal/iam/auth/module.go Mount: guard.PublicRL(20, time.Minute) — Nest @CsrfExempt() (csrfMienNest)",
-	"POST /api/v1/auth/login":    "internal/iam/auth/module.go Mount: guard.PublicRLTB(5, time.Minute, \"login\") — Nest @CsrfExempt() (csrfMienNest)",
-	"POST /api/v1/auth/register": "internal/iam/auth/module.go Mount: guard.PublicRL(10, time.Minute) — Nest @CsrfExempt() (csrfMienNest)",
+	"POST /api/v1/auth/refresh":      "internal/iam/auth/module.go Mount: guard.PublicRL(20, time.Minute) — Nest @CsrfExempt() (csrfMienNest)",
+	"POST /api/v1/auth/login":        "internal/iam/auth/module.go Mount: guard.PublicRLTB(5, time.Minute, \"login\") — Nest @CsrfExempt() (csrfMienNest)",
+	"POST /api/v1/webhooks/momo/ipn": "internal/trading/payment/module.go mountWebhook: guard.PublicRL(100, time.Second) — Nest @CsrfExempt() (csrfMienNest)",
+	"POST /api/v1/webhooks/mock/ipn": "internal/trading/payment/module.go mountWebhook: guard.Public() — Nest @CsrfExempt() (csrfMienNest)",
+	"POST /api/v1/auth/register":     "internal/iam/auth/module.go Mount: guard.PublicRL(10, time.Minute) — Nest @CsrfExempt() (csrfMienNest)",
 }
 
 // Danh tính và đồng hồ của luật (c): token ký bằng secretLuatCSRF ở mốc
