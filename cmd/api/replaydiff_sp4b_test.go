@@ -39,6 +39,21 @@ var bangTrading = []replaydiff.Bang{
 	{Ten: "trading.refund_requests", SapTheo: []string{"id"}},
 }
 
+// bangTien là mọi bảng mà lát 3 đụng tới (mục tien của p-offline.mjs).
+var bangTien = append([]replaydiff.Bang{
+	{Ten: "trading.carts", SapTheo: []string{"id"}},
+	{Ten: "trading.cart_items", SapTheo: []string{"id"}},
+	{Ten: "trading.saga_states", SapTheo: []string{"id"}},
+	{Ten: "catalog.inventories", SapTheo: []string{"id"}},
+	{Ten: "catalog.inventory_ledger", SapTheo: []string{"id"}},
+	{Ten: "marketing.coupons", SapTheo: []string{"id"}},
+	{Ten: "marketing.voucher_wallets", SapTheo: []string{"id"}},
+	{Ten: "marketing.payment_discounts", SapTheo: []string{"id"}},
+	{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+	{Ten: "platform.idempotency_keys", SapTheo: []string{"user_id", "endpoint", "key"}},
+	{Ten: "platform.audit_logs", SapTheo: []string{"id"}},
+}, bangTrading...)
+
 // TestReplaydiff_4b1: 7 route giỏ hàng — CartService và CartValidationService
 // thật của Nest so với module trading/cart trên seed cart-ks4b1.sql (+
 // cart-ks4b1.redis.json).
@@ -53,6 +68,12 @@ func TestReplaydiff_4b1(t *testing.T) {
 // process test ⇒ Loc nil (time.Local).
 func TestReplaydiff_4b2(t *testing.T) {
 	replaydiff4b(t, "trading", "trading-ks4b2.sql", bangTrading, replaydiff.KichBan4b2)
+}
+
+// TestReplaydiff_4b3: route lõi tiền (preview-discount ở chặng A) trên seed
+// trading-ks4b3.sql (+ trading-ks4b3.redis.json).
+func TestReplaydiff_4b3(t *testing.T) {
+	replaydiff4b(t, "tien", "trading-ks4b3.sql", bangTien, replaydiff.KichBan4b3)
 }
 
 func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang, kichBan func(string) ([]replaydiff.BienThe, error)) {

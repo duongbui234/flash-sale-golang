@@ -142,6 +142,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "trading":
 		req.Header.Set("X-Correlation-ID", "ks4b2-offline")
 		req.Header.Set("User-Agent", "ks4b2-probe")
+	case "tien":
+		req.Header.Set("X-Correlation-ID", "ks4b3-offline")
+		req.Header.Set("User-Agent", "ks4b3-probe")
 	}
 	if m.IdemKey != nil {
 		req.Header["Idempotency-Key"] = []string{*m.IdemKey}
@@ -194,8 +197,8 @@ var (
 	reReviewKiemDuy = regexp.MustCompile(`^/api/v1/admin/reviews/[^/]+/status$`)
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
-	// SP4b lát 2: đơn, thanh toán, hoàn tiền.
-	reTrading   = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests|webhooks/vnpay)(/|$)`)
+	// SP4b lát 2, 3: đơn, thanh toán, hoàn tiền, đặt hàng.
+	reTrading   = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests|webhooks/vnpay|checkout)(/|$)`)
 	reTradingID = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests)/([^/]+)(/timeline|/transactions)?$`)
 )
 

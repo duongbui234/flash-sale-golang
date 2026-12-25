@@ -260,7 +260,7 @@ function camCham(ten) {
   return new Proxy({}, {
     get(_dich, k) {
       if (typeof k === 'symbol' || KEY_NEST.has(k)) return undefined;
-      return () => { throw new Error(`probe: lát 2 không được chạm ${ten}.${k}`); };
+      return () => { throw new Error(`probe: không được chạm ${ten}.${k}`); };
     },
   });
 }
@@ -422,6 +422,22 @@ const MODULE = {
         .map((t) => ({ ten: 'trading.' + t, sapTheo: ['id'] })),
     };
   },
+  // SP4b lát 3: lõi tiền. Chặng A chỉ có preview-discount: CheckoutController với
+  // VoucherService thật; CheckoutService là camCham tới chặng D. bang gồm mọi
+  // bảng mà cả lát đụng tới, để thấy route đọc không ghi gì.
+  tien: () => ({
+    controllers: [dist('modules/checkout/checkout.controller.js').CheckoutController],
+    providers: [dist('modules/voucher/voucher.service.js').VoucherService,
+      dist('modules/voucher/voucher.repository.js').VoucherRepository,
+      dist('modules/voucher/discount-calculator.js').DiscountCalculator,
+      { provide: dist('modules/checkout/checkout.service.js').CheckoutService, useValue: camCham('CheckoutService') }],
+    seed: 'trading-ks4b3.sql',
+    bang: ['trading.carts', 'trading.cart_items', 'trading.orders', 'trading.order_items', 'trading.order_status_histories',
+      'trading.payments', 'trading.payment_transactions', 'trading.refund_requests', 'trading.saga_states', 'catalog.inventories',
+      'catalog.inventory_ledger', 'marketing.coupons', 'marketing.voucher_wallets', 'marketing.payment_discounts',
+      'platform.outbox_events', 'platform.idempotency_keys', 'platform.audit_logs']
+      .map((ten) => ({ ten, sapTheo: ten === 'platform.idempotency_keys' ? ['user_id', 'endpoint', 'key'] : ['id'] })),
+  }),
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
   // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc
@@ -759,6 +775,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'trading') {
     h['x-correlation-id'] = 'ks4b2-offline';
     h['user-agent'] = 'ks4b2-probe';
+  } else if (TEN_MODULE === 'tien') {
+    h['x-correlation-id'] = 'ks4b3-offline';
+    h['user-agent'] = 'ks4b3-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

@@ -1,0 +1,8 @@
+{
+  "_ghiChu": "Phiên Redis của SP4b lát 3, đặt SAU session:off-<role> mặc định. Role USER: off-user2 049945 (không giỏ), off-user3 049942 (không chọn dòng nào), off-user4 049943 (giá lẻ cũ), off-user5 049948 (ví rỗng), off-user6 049949 (giỏ CHECKOUT).",
+  "session:off-user2": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049945\",\"role\":\"USER\"}",
+  "session:off-user3": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049942\",\"role\":\"USER\"}",
+  "session:off-user4": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049943\",\"role\":\"USER\"}",
+  "session:off-user5": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049948\",\"role\":\"USER\"}",
+  "session:off-user6": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049949\",\"role\":\"USER\"}"
+}
