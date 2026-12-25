@@ -323,5 +323,14 @@
   mode: go
 - match: "DELETE /api/v1/cart"
   mode: go
+# SP4b lát 2 đọc đơn, thanh toán, hoàn tiền — 4b2a tĩnh và công khai (cắt chung một HUP).
+- match: "GET /api/v1/orders/seller/stats"
+  mode: go
+- match: "GET /api/v1/payments/providers"
+  mode: go
+- match: "GET /api/v1/refund-requests/me"
+  mode: go
+- match: "GET /api/v1/webhooks/vnpay/return"
+  mode: go
 - match: "*"
   mode: nest

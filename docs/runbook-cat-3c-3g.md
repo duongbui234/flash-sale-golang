@@ -74,7 +74,7 @@ Sau khi Go lên lại, kiểm ba điều:
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/api/v1/categories/tree          # 200: route go cũ chạy
 curl -s -X POST http://localhost:8180/api/v1/seller-application/apply -H 'Content-Type: application/json' -d '{}'
 # Mong: 401 "Token không tồn tại". Nếu ra 404 "Cannot POST …" thì binary vẫn cũ.
-curl -s http://localhost:8180/metrics | grep -c '^http_requests_total'                         # > 0
+curl -s http://localhost:8180/api/v1/metrics | grep -c '^http_requests_total'                         # > 0
 ```
 
 **P2. Code Nest trên dev phải bằng oracle `475ac71`** ở các module liên quan (R1, 2026-12-20: oracle đổi từ `e250ac0` sang `475ac71` theo QĐ4-4 của spec SP4; Go đã bắt kịp 32 commit giữa hai bản). Replaydiff đã so với đúng bản này.
@@ -175,7 +175,7 @@ Rule ghi cắt **từng rule một** (ownership, recent-auth, outbox, idempotenc
 7. **Theo dõi sau cắt** (vài giờ đầu):
 
    ```bash
-   curl -s http://localhost:8180/metrics | grep '^http_requests_total' | grep 'status_code="5'
+   curl -s http://localhost:8180/api/v1/metrics | grep '^http_requests_total' | grep 'status_code="5'
    ```
 
    Không có dòng 5xx mới cho route vừa cắt. Có `GO_LOG` thì xem thêm `"level":"ERROR"` trong log Go. Readiness `/health/ready` 503 ở cả Nest và Go là chuyện cũ, không do lần cắt.
