@@ -350,6 +350,8 @@ Viết bằng superpowers:writing-plans, **mỗi lát một file** trong `docs/s
 5. Lát 4 — thao tác đơn.
 6. Lát 5 — hoàn tiền.
 
+Harness cổng VNPay/MoMo giả, `randomBytes(3)` của số đơn và mock confirm (§8.1) dời sang plan lát 3 và 5, nơi có code dùng tới; lát 1 chỉ làm phần nó dùng.
+
 Plan lát sau viết khi lát trước đã làm và cắt xong trên dev (QĐ4b-15).
 
 ## 12. Để người làm quyết

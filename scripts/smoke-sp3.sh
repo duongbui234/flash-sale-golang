@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g sau khi
-# cắt sang Go. Runbook: docs/runbook-cat-3c-3g.md.
+# scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g và SP4b
+# lát 1 (4b1, giỏ hàng) sau khi cắt sang Go. Runbook:
+# docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat1.md.
 #
 # Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
 # CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
-# Idempotency-Key (400). GET chỉ đọc. Không ca nào gửi thân hợp lệ tới route
+# Idempotency-Key (400). GET chỉ đọc; lát 4b1 không có ca GET kèm token vì
+# GET /cart tạo giỏ. Không ca nào gửi thân hợp lệ tới route
 # ghi, không ca nào dùng tài khoản SELLER hay ADMIN. Tác dụng phụ duy nhất:
 # một phiên login/logout của tài khoản smoke (2 dòng audit), khoá rate limit
 # Redis do chính API tạo (POST /reviews dùng 1/3 lượt mỗi giờ, báo cáo 1/5
@@ -21,7 +23,7 @@
 #   SMOKE_EMAIL    bắt buộc; tài khoản USER dự trữ (vd user_04999x). KHÔNG dùng
 #                  tài khoản SMOKE_USER, SELLER hay ADMIN.
 #   SMOKE_PASSWORD mặc định $SEED_USER_PASSWORD.
-#   SMOKE_XFF      X-Forwarded-For, mặc định 10.150.3.<1–6 theo lát>. Login giới hạn
+#   SMOKE_XFF      X-Forwarded-For, mặc định 10.150.3.<1–7 theo lát>. Login giới hạn
 #                  5 lần mỗi phút cho mỗi IP: chạy lại cùng lát nhiều lần thì cách
 #                  nhau ít nhất 15 giây, hay đổi SMOKE_XFF.
 #   GO_LOG         (tuỳ chọn) file log JSON của Go api: mỗi ca in thêm "go=có"
@@ -33,14 +35,14 @@ set -euo pipefail
 LAT=${1:-}
 LOC=${2:-}
 BASE=${BASE:-http://localhost:8000}
-case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; *) so=9 ;; esac
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; *) so=9 ;; esac
 XFF=${SMOKE_XFF:-10.150.3.$so}
 PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
 VANG=00000000-0000-4000-8000-00000000dead
 RAC=khong-phai-uuid
 
 if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
-	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
 	exit 2
 fi
 case "$SMOKE_EMAIL" in
@@ -200,6 +202,22 @@ CA=$(
 3g|POST /api/v1/reviews|POST|/api/v1/reviews|an|{}|401|Token không tồn tại
 3g|POST /api/v1/reviews|POST|/api/v1/reviews|tok|{}|403|CSRF token invalid or missing
 3g|POST /api/v1/reviews|POST|/api/v1/reviews|csrf|{}|400|Idempotency-Key
+4b1|GET /api/v1/cart|GET|/api/v1/cart|an|-|401|Token không tồn tại
+4b1|GET /api/v1/cart/validation|GET|/api/v1/cart/validation|an|-|401|Token không tồn tại
+4b1|PATCH /api/v1/cart/items/{id}/select|PATCH|/api/v1/cart/items/$VANG/select|an|{}|401|Token không tồn tại
+4b1|PATCH /api/v1/cart/items/{id}/select|PATCH|/api/v1/cart/items/$VANG/select|tok|{}|403|CSRF token invalid or missing
+4b1|PATCH /api/v1/cart/items/{id}/select|PATCH|/api/v1/cart/items/$VANG/select|csrf|{}|400|isSelected phải là boolean
+4b1|PATCH /api/v1/cart/items/{id}|PATCH|/api/v1/cart/items/$VANG|an|{}|401|Token không tồn tại
+4b1|PATCH /api/v1/cart/items/{id}|PATCH|/api/v1/cart/items/$VANG|tok|{}|403|CSRF token invalid or missing
+4b1|PATCH /api/v1/cart/items/{id}|PATCH|/api/v1/cart/items/$VANG|csrf|{}|400|quantity phải là số nguyên
+4b1|DELETE /api/v1/cart/items/{id}|DELETE|/api/v1/cart/items/$RAC|an|-|401|Token không tồn tại
+4b1|DELETE /api/v1/cart/items/{id}|DELETE|/api/v1/cart/items/$RAC|tok|-|403|CSRF token invalid or missing
+4b1|DELETE /api/v1/cart/items/{id}|DELETE|/api/v1/cart/items/$RAC|csrf|-|400|uuid is expected
+4b1|POST /api/v1/cart/items|POST|/api/v1/cart/items|an|{}|401|Token không tồn tại
+4b1|POST /api/v1/cart/items|POST|/api/v1/cart/items|tok|{}|403|CSRF token invalid or missing
+4b1|POST /api/v1/cart/items|POST|/api/v1/cart/items|csrf|{}|400|skuId phải là UUID hợp lệ
+4b1|DELETE /api/v1/cart|DELETE|/api/v1/cart|an|-|401|Token không tồn tại
+4b1|DELETE /api/v1/cart|DELETE|/api/v1/cart|tok|-|403|CSRF token invalid or missing
 EOF
 )
 
