@@ -380,5 +380,20 @@
 # Bước 4: huỷ đơn.
 - match: "POST /api/v1/orders/{id}/cancel"
   mode: go
+# SP4b lát 5 — hoàn tiền, cắt theo ba bước. Bước 1: không gọi cổng.
+- match: "POST /api/v1/orders/{id}/refund-request"
+  mode: go
+- match: "PATCH /api/v1/refund-requests/{id}/cancel"
+  mode: go
+- match: "PATCH /api/v1/admin/refund-requests/{id}/reject"
+  mode: go
+# Bước 2: duyệt, gọi cổng hoàn.
+- match: "PATCH /api/v1/admin/refund-requests/{id}/approve"
+  mode: go
+# Bước 3: hoàn cả payment và chốt tay.
+- match: "POST /api/v1/admin/payments/{id}/refund"
+  mode: go
+- match: "PATCH /api/v1/admin/payments/{id}/refund-transactions/{txnId}/resolve"
+  mode: go
 - match: "*"
   mode: nest
