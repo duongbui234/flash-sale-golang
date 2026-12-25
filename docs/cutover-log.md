@@ -983,6 +983,11 @@ Smoke trước HUP: Go `:8180` route cắt, không token ⇒ 401 `Token không t
 | 2026-12-25 | `GET /api/v1/payments/providers` | nest → go | 108 | 0 | — | — | — | — | Cùng HUP `16:39:24 +07`; smoke 2/2, `go=có`. |
 | 2026-12-25 | `GET /api/v1/refund-requests/me` | nest → go | 190 | 0 | — | — | — | — | Cùng HUP `16:39:24 +07`; smoke 2/2, `go=có`. Dev chưa có yêu cầu hoàn nào nên mới thấy danh sách rỗng. |
 | 2026-12-25 | `GET /api/v1/webhooks/vnpay/return` | nest → go | 120 | 0 | — | — | — | — | Cùng HUP `16:39:24 +07`; smoke 1/1, `go=có`. |
+| 2026-12-25 | `GET /api/v1/orders` | nest → go | 645 | 0 | — | — | — | — | SP4b lát 2, nhóm `4b2b`. Go `bf607ff`, Nest `3ed244e`, proxy cổng 8010. HUP `16:54:56 +07` chung cho cả năm route; smoke `4b2` qua proxy 27/27, XFF `10.150.7.72`: 19 ca `go=có`, 8 ca admin về Nest; `POST /orders/{id}/cancel` và `PATCH /admin/refund-requests/{id}/approve` không token vẫn về Nest. `so-doc-4b2.sh` qua proxy so với Nest: `user_000691` 451 cặp, `user_001336` 432 cặp, 0 lệch, cả 883 request vào Go. Theo dõi `16:55:17`–`17:00:17` với thêm 75 request không token: 0 lỗi 5xx, 0 ERROR ở Go, proxy và Nest; không đơn nào đổi. |
+| 2026-12-25 | `GET /api/v1/orders/{id}/timeline` | nest → go | 195 | 0 | — | — | — | — | Cùng HUP `16:54:56 +07`; smoke 2/2, `go=có`; `so-doc` 392 cặp, 0 lệch. |
+| 2026-12-25 | `GET /api/v1/orders/{id}` | nest → go | 195 | 0 | — | — | — | — | Cùng HUP `16:54:56 +07`; smoke 3/3, `go=có`; `so-doc` 392 cặp, 0 lệch. |
+| 2026-12-25 | `GET /api/v1/payments/{id}` | nest → go | 190 | 0 | — | — | — | — | Cùng HUP `16:54:56 +07`; smoke 2/2, `go=có`. Dev chưa có payment nào nên chưa gặp dữ liệu thật. |
+| 2026-12-25 | `GET /api/v1/refund-requests/{id}` | nest → go | 140 | 0 | — | — | — | — | Cùng HUP `16:54:56 +07`; smoke 2/2, `go=có`. Dev chưa có yêu cầu hoàn nào nên chưa gặp dữ liệu thật. |
 
 ## Lát 3b — feature flags admin và bootstrap
 

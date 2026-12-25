@@ -332,5 +332,16 @@
   mode: go
 - match: "GET /api/v1/webhooks/vnpay/return"
   mode: go
+# SP4b lát 2 — 4b2b người mua, người bán (cắt chung một HUP). Rule tĩnh của 4b2a đứng trước {id}.
+- match: "GET /api/v1/orders"
+  mode: go
+- match: "GET /api/v1/orders/{id}/timeline"
+  mode: go
+- match: "GET /api/v1/orders/{id}"
+  mode: go
+- match: "GET /api/v1/payments/{id}"
+  mode: go
+- match: "GET /api/v1/refund-requests/{id}"
+  mode: go
 - match: "*"
   mode: nest
