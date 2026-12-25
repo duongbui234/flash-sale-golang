@@ -343,5 +343,14 @@
   mode: go
 - match: "GET /api/v1/refund-requests/{id}"
   mode: go
+# SP4b lát 2 — 4b2c admin (cắt chung một HUP).
+- match: "GET /api/v1/admin/payments"
+  mode: go
+- match: "GET /api/v1/admin/payments/{id}/transactions"
+  mode: go
+- match: "GET /api/v1/admin/refund-requests"
+  mode: go
+- match: "GET /api/v1/admin/refund-requests/{id}"
+  mode: go
 - match: "*"
   mode: nest

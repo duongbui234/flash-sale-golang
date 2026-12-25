@@ -988,6 +988,10 @@ Smoke trước HUP: Go `:8180` route cắt, không token ⇒ 401 `Token không t
 | 2026-12-25 | `GET /api/v1/orders/{id}` | nest → go | 195 | 0 | — | — | — | — | Cùng HUP `16:54:56 +07`; smoke 3/3, `go=có`; `so-doc` 392 cặp, 0 lệch. |
 | 2026-12-25 | `GET /api/v1/payments/{id}` | nest → go | 190 | 0 | — | — | — | — | Cùng HUP `16:54:56 +07`; smoke 2/2, `go=có`. Dev chưa có payment nào nên chưa gặp dữ liệu thật. |
 | 2026-12-25 | `GET /api/v1/refund-requests/{id}` | nest → go | 140 | 0 | — | — | — | — | Cùng HUP `16:54:56 +07`; smoke 2/2, `go=có`. Dev chưa có yêu cầu hoàn nào nên chưa gặp dữ liệu thật. |
+| 2026-12-25 | `GET /api/v1/admin/payments` | nest → go | 605 | 0 | — | — | — | — | Nhóm cuối SP4b lát 2, `4b2c`. Go `bf607ff`, Nest `3ed244e`, proxy cổng 8010. HUP `17:17:28 +07` chung cho cả bốn route; smoke `4b2` qua proxy 27/27, XFF `10.150.7.75`, cả 27 ca `go=có`. Đăng nhập `admin@flashsale.com` một lần, so Go qua proxy với Nest: 20 cặp trên bốn route (200, 400, 404), 0 lệch; mọi danh sách rỗng vì dev chưa có payment hay yêu cầu hoàn. Theo dõi `17:17:53`–`17:23:00` với 60 request không token: 0 lỗi 5xx, 0 ERROR ở Go và proxy. Nest có 1 ERROR lúc `17:13:26`, trước HUP: tiến trình khựng khoảng 17 giây nên mất kết nối RabbitMQ, tự nối lại lúc `17:13:31`. Route ghi (`PATCH /admin/refund-requests/{id}/approve`, `/reject`, `POST /orders/{id}/refund-request`, `POST /orders/{id}/cancel`) không token vẫn về Nest. |
+| 2026-12-25 | `GET /api/v1/admin/payments/{id}/transactions` | nest → go | 108 | 0 | — | — | — | — | Cùng HUP `17:17:28 +07`; smoke 2/2, ADMIN 2 cặp, 0 lệch. Dev chưa có giao dịch nào. |
+| 2026-12-25 | `GET /api/v1/admin/refund-requests` | nest → go | 190 | 0 | — | — | — | — | Cùng HUP `17:17:28 +07`; smoke 2/2, ADMIN 7 cặp, 0 lệch, danh sách rỗng. |
+| 2026-12-25 | `GET /api/v1/admin/refund-requests/{id}` | nest → go | 125 | 0 | — | — | — | — | Cùng HUP `17:17:28 +07`; smoke 2/2, ADMIN 2 cặp, 0 lệch. **Lát 2 xong: đủ 13 route ở Go.** |
 
 ## Lát 3b — feature flags admin và bootstrap
 
