@@ -352,5 +352,21 @@
   mode: go
 - match: "GET /api/v1/admin/refund-requests/{id}"
   mode: go
+# SP4b lát 3 — lõi tiền, bốn bước (docs/runbook-sp4b-lat3.md). Bước 1: chỉ đọc.
+- match: "POST /api/v1/checkout/preview-discount"
+  mode: go
+# Bước 2: IPN của ba cổng.
+- match: "GET /api/v1/webhooks/vnpay/ipn"
+  mode: go
+- match: "POST /api/v1/webhooks/momo/ipn"
+  mode: go
+- match: "POST /api/v1/webhooks/mock/ipn"
+  mode: go
+# Bước 3: tạo payment (cùng cron payment-expiry).
+- match: "POST /api/v1/payments"
+  mode: go
+# Bước 4: đặt hàng (cùng cron order-expiry).
+- match: "POST /api/v1/checkout"
+  mode: go
 - match: "*"
   mode: nest
