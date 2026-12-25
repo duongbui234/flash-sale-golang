@@ -98,7 +98,8 @@ type Config struct {
 	// env và cùng mặc định với NestJS (throttler/throttler.config.ts:25-41).
 	// Số là float64 vì Joi của Nest nhận số lẻ cho cả CAP (chỉ có min(1)).
 	// Tier auth của search chưa route nào dùng (route search là @Public,
-	// §13.6); bucket login chỉ có tier anon.
+	// §13.6); bucket login chỉ có tier anon; bucket checkout có hai tier cùng một
+	// cặp env.
 	ThrottlerFailOpen       bool
 	ThrottlerSearchAnonRate float64
 	ThrottlerSearchAnonCap  float64
@@ -110,6 +111,8 @@ type Config struct {
 	ThrottlerPopularCap     float64
 	ThrottlerLoginRate      float64
 	ThrottlerLoginCap       float64
+	ThrottlerCheckoutRate   float64
+	ThrottlerCheckoutCap    float64
 
 	// Thanh toán (env.validation.ts:47-64, 81-82, SP4b lát 3).
 	// VNPAY_HASH_SECRET vắng hay ngắn thì lỗi lúc gọi. Con trỏ: nil là vắng
@@ -322,6 +325,8 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ThrottlerPopularCap:     soJoi("THROTTLER_POPULAR_CAP", 30, 1),
 		ThrottlerLoginRate:      soJoi("THROTTLER_LOGIN_RATE", 0.083, 0.001),
 		ThrottlerLoginCap:       soJoi("THROTTLER_LOGIN_CAP", 5, 1),
+		ThrottlerCheckoutRate:   soJoi("THROTTLER_CHECKOUT_RATE", 0.166, 0.001),
+		ThrottlerCheckoutCap:    soJoi("THROTTLER_CHECKOUT_CAP", 10, 1),
 
 		PaymentTimeoutMinutes:           nguyenJoi("PAYMENT_TIMEOUT_MINUTES", 15, 1, 60),
 		PaymentExpiryBatchSize:          nguyenJoi("PAYMENT_EXPIRY_BATCH_SIZE", 100, 1, 1000),

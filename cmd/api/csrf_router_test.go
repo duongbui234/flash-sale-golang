@@ -40,6 +40,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/middleware"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
 	"github.com/ddevtk/flash-sale-golang/test/testauth"
 )
 
@@ -185,6 +186,7 @@ func mienKhongThuocNest(goMien, nestMien map[string]string) []string {
 //   - GET session:<sid> ⇒ "1" (phiên còn); GET blocklist:sid:<sid> ⇒ nil;
 //   - pipeline RateLimit: ZREMRANGEBYSCORE ⇒ 0, ZCARD ⇒ 0, ZADD ⇒ 1,
 //     EXPIRE ⇒ true;
+//   - EVALSHA của Lua token bucket (đúng SHA) ⇒ cho qua, còn 1 token;
 //   - lệnh khác ⇒ lỗi, nên route chạm Redis ngoài các lệnh trên ra 500 và bị
 //     luật báo.
 //
@@ -260,6 +262,12 @@ func traLoiPhienGia(cmd goredis.Cmder) error {
 		} else {
 			err = fmt.Errorf("redisPhienGia: lệnh chưa hỗ trợ %v", cmd.Args())
 		}
+	case *goredis.Cmd:
+		if ten == "evalsha" && key == ratelimit.ShaLuaTokenBucket {
+			c.SetVal([]any{int64(1), int64(1), int64(0)}) // cho qua, còn 1 token
+		} else {
+			err = fmt.Errorf("redisPhienGia: lệnh chưa hỗ trợ %v", cmd.Args())
+		}
 	default:
 		err = fmt.Errorf("redisPhienGia: lệnh chưa hỗ trợ %v", cmd.Args())
 	}
@@ -270,7 +278,8 @@ func traLoiPhienGia(cmd goredis.Cmder) error {
 }
 
 // redisPhienGia trả lời đúng phần mà Verifier và Limiter cần, không mở kết nối
-// nào: phiên còn, blocklist vắng, pipeline RateLimit ZCARD 0; lệnh lạ thì lỗi.
+// nào: phiên còn, blocklist vắng, pipeline RateLimit ZCARD 0, token bucket cho
+// qua; lệnh hay script lạ thì lỗi.
 func TestRedisPhienGia_TraLoiSanKhongMang(t *testing.T) {
 	rdb := redisPhienGia(t)
 	ctx := context.Background()

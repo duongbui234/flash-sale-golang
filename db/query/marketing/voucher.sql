@@ -59,6 +59,27 @@ INSERT INTO marketing.voucher_wallets (user_id, coupon_id, claimed_at, expires_a
 VALUES (sqlc.arg(user_id), sqlc.arg(coupon_id), sqlc.arg(claimed_at), sqlc.arg(expires_at))
 ON CONFLICT (user_id, coupon_id) DO NOTHING;
 
+-- name: PhienBanCoupon :one
+-- VoucherService.consume đọc lại mã trong tx để lấy version.
+SELECT id, version, kind::text AS kind, shop_id FROM marketing.coupons WHERE code = sqlc.arg(code)::text;
+
+-- name: TruLuotCoupon :execrows
+-- 0 dòng: hết lượt, bị tắt, hay version đã đổi. Không đổi updated_at, như Nest.
+UPDATE marketing.coupons
+SET usage_count = usage_count + 1, version = version + 1
+WHERE id = sqlc.arg(id)::uuid AND (usage_limit = 0 OR usage_count < usage_limit) AND version = sqlc.arg(version)::int
+  AND is_active = true AND deleted = 0;
+
+-- name: DungVi :execrows
+UPDATE marketing.voucher_wallets
+SET used_at = sqlc.arg(luc)::timestamp(3), order_group_id = sqlc.arg(group_id)::uuid
+WHERE user_id = sqlc.arg(user_id)::uuid AND coupon_id = sqlc.arg(coupon_id)::uuid AND used_at IS NULL;
+
+-- name: ThemGiamGia :exec
+INSERT INTO marketing.payment_discounts (group_id, coupon_id, coupon_code, coupon_kind, shop_id, discount_amount, created_at)
+VALUES (sqlc.arg(group_id)::uuid, sqlc.arg(coupon_id)::uuid, sqlc.arg(coupon_code)::text, sqlc.arg(coupon_kind)::text::marketing."CouponKind",
+        sqlc.narg(shop_id)::uuid, sqlc.arg(discount_amount)::numeric, sqlc.arg(luc)::timestamp(3));
+
 -- name: TaoCampaign :one
 -- prisma.campaign.create({ name, startDate, endDate }).
 INSERT INTO marketing.campaigns (name, start_date, end_date)

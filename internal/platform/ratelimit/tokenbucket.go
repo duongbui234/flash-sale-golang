@@ -65,9 +65,9 @@ type TokenBucketConfig struct {
 	Buckets  map[string]Bucket
 }
 
-// CauHinhTokenBucket dựng bốn bucket từ config (throttler.config.ts:27-41):
-// search có tier auth riêng; suggest và popular có hai tier cùng một cặp env
-// nên chỉ cần Anon; login (spec SP2 §6.3, §12.1 M2) chỉ khai anon ở Nest và
+// CauHinhTokenBucket dựng năm bucket từ config (throttler.config.ts:27-45):
+// search có tier auth riêng; suggest, popular và checkout có hai tier cùng một
+// cặp env nên chỉ cần Anon; login (spec SP2 §6.3, §12.1 M2) chỉ khai anon ở Nest và
 // route login là @Public (không req.user), nên key luôn tb:login:<ip>.
 func CauHinhTokenBucket(c *config.Config) TokenBucketConfig {
 	return TokenBucketConfig{
@@ -77,9 +77,10 @@ func CauHinhTokenBucket(c *config.Config) TokenBucketConfig {
 				Anon: HanMuc{Capacity: c.ThrottlerSearchAnonCap, Rate: c.ThrottlerSearchAnonRate},
 				Auth: &HanMuc{Capacity: c.ThrottlerSearchAuthCap, Rate: c.ThrottlerSearchAuthRate},
 			},
-			"suggest": {Anon: HanMuc{Capacity: c.ThrottlerSuggestCap, Rate: c.ThrottlerSuggestRate}},
-			"popular": {Anon: HanMuc{Capacity: c.ThrottlerPopularCap, Rate: c.ThrottlerPopularRate}},
-			"login":   {Anon: HanMuc{Capacity: c.ThrottlerLoginCap, Rate: c.ThrottlerLoginRate}},
+			"suggest":  {Anon: HanMuc{Capacity: c.ThrottlerSuggestCap, Rate: c.ThrottlerSuggestRate}},
+			"popular":  {Anon: HanMuc{Capacity: c.ThrottlerPopularCap, Rate: c.ThrottlerPopularRate}},
+			"login":    {Anon: HanMuc{Capacity: c.ThrottlerLoginCap, Rate: c.ThrottlerLoginRate}},
+			"checkout": {Anon: HanMuc{Capacity: c.ThrottlerCheckoutCap, Rate: c.ThrottlerCheckoutRate}},
 		},
 	}
 }

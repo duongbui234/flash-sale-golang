@@ -28,6 +28,10 @@ func TestSchemaXemTruoc_KhopCorpusNode(t *testing.T) {
 	dtocorpus.KiemThan(t, fileCorpusDTO, "xem-truoc", schemaXemTruoc, instance("couponCodes"), 34)
 }
 
+func TestSchemaDatHang_KhopCorpusNode(t *testing.T) {
+	dtocorpus.KiemThan(t, fileCorpusDTO, "dat-hang", schemaDatHang, instance("shippingAddress", "couponCode", "couponCodes"), 282)
+}
+
 func TestTienTheoShop_GiuThuTu(t *testing.T) {
 	for _, c := range []struct {
 		ten  string

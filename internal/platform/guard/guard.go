@@ -13,7 +13,7 @@
 // Thứ tự năm APP_GUARD là hằng ThuTuToanCuc; test hợp đồng route↔guard của
 // cmd/api so nó với nest-app-guards.json chụp từ dist (spec SP2 §13.1 M5).
 //
-// Go gắn guard theo route, không toàn cục. Sáu bộ, mỗi bộ ứng với một cách
+// Go gắn guard theo route, không toàn cục. Bảy bộ, mỗi bộ ứng với một cách
 // khai của Nest:
 //   - Public(): @Public() — RateLimit mặc định.
 //   - PublicTB(tên): @Public() @TokenBucket({name}) — RateLimit → TokenBucket.
@@ -27,6 +27,8 @@
 //     guard cục bộ. Bước cục bộ: JWTLai() (@UseGuards(JwtAuthGuard)); 2c:
 //     Perm(ps…) (PoliciesGuard + @RequirePermissions(ps…), perm.go), luôn
 //     sau JWTLai.
+//   - ProtectedCSRFTB(tên, bước…): như ProtectedCSRF, thêm @TokenBucket({name})
+//     giữa RateLimit và CSRF.
 //
 // TokenBucket chỉ có ở route khai @TokenBucket; FeatureFlag là no-op ở mọi
 // route của Nest (ADR-001: chưa route nào dùng @FeatureFlag) nên chưa có
@@ -177,8 +179,13 @@ func JWTLai() Buoc {
 // GET/HEAD/OPTIONS (csrf.guard.ts:8); thiếu hay lệch cặp CSRF ⇒ 403
 // `CSRF token invalid or missing` sau ZADD, guard cục bộ không chạy.
 func (s Set) ProtectedCSRF(buoc ...Buoc) func(http.Handler) http.Handler {
+	return s.chuoiGhi(s.Limiter.Middleware(), buoc)
+}
+
+// chuoiGhi: DecodePathParams → JWT → han (các bước giới hạn lượt) → CSRF →
+// buoc[0] → … → handler.
+func (s Set) chuoiGhi(han func(http.Handler) http.Handler, buoc []Buoc) func(http.Handler) http.Handler {
 	jwt := s.Verifier.Middleware()
-	rl := s.Limiter.Middleware()
 	csrf := s.Verifier.CSRF()
 	cucBo := make([]func(http.Handler) http.Handler, len(buoc))
 	for i, b := range buoc {
@@ -189,7 +196,7 @@ func (s Set) ProtectedCSRF(buoc ...Buoc) func(http.Handler) http.Handler {
 		for i := len(cucBo) - 1; i >= 0; i-- {
 			h = cucBo[i](h)
 		}
-		return middleware.DecodePathParams(jwt(rl(csrf(h))))
+		return middleware.DecodePathParams(jwt(han(csrf(h))))
 	}
 }
 
@@ -213,18 +220,15 @@ func KhongHuyCtx(next http.Handler) http.Handler {
 // ngưỡng từ metadata của route bằng getAllAndOverride (rate-limit.guard.ts:
 // 31-37), không đổi vị trí trong chuỗi APP_GUARD.
 func (s Set) ProtectedCSRFRL(max int, window time.Duration, buoc ...Buoc) func(http.Handler) http.Handler {
-	jwt := s.Verifier.Middleware()
-	rl := s.Limiter.Voi(max, window)
-	csrf := s.Verifier.CSRF()
-	cucBo := make([]func(http.Handler) http.Handler, len(buoc))
-	for i, b := range buoc {
-		cucBo[i] = b(s)
-	}
-	return func(next http.Handler) http.Handler {
-		h := next
-		for i := len(cucBo) - 1; i >= 0; i-- {
-			h = cucBo[i](h)
-		}
-		return middleware.DecodePathParams(jwt(rl(csrf(h))))
-	}
+	return s.chuoiGhi(s.Limiter.Voi(max, window), buoc)
+}
+
+// ProtectedCSRFTB là ProtectedCSRF cho route ghi có @TokenBucket({ name: ten })
+// (SP4b lát 3: POST /checkout): RateLimit mặc định → TokenBucket(ten) → CSRF, đúng
+// thứ tự ThuTuToanCuc. Vì vậy request thiếu CSRF vẫn tiêu một token, và 429 của
+// bucket đứng trước 403 CSRF. ten phải có trong TokenBucketConfig, không thì
+// panic lúc dựng route (như PublicTB).
+func (s Set) ProtectedCSRFTB(ten string, buoc ...Buoc) func(http.Handler) http.Handler {
+	rl, tb := s.Limiter.Middleware(), s.TB.Middleware(ten)
+	return s.chuoiGhi(func(next http.Handler) http.Handler { return rl(tb(next)) }, buoc)
 }

@@ -127,6 +127,43 @@ func (q *Queries) DonDeChuyen(ctx context.Context, id uuid.UUID) (DonDeChuyenRow
 	return i, err
 }
 
+const donQuaHan = `-- name: DonQuaHan :many
+
+SELECT id FROM trading.orders
+WHERE status = 'PENDING' AND created_at < $1::timestamp(3)
+ORDER BY created_at
+LIMIT $2::int
+FOR UPDATE SKIP LOCKED
+`
+
+type DonQuaHanParams struct {
+	Moc time.Time
+	Lay int32
+}
+
+// ── Hết hạn (OrderExpiryService, SP4b lát 3) ───────────────────────────────
+// Khoá các đơn PENDING quá hạn, cũ trước; bỏ qua đơn bên khác (Nest, pod khác,
+// webhook) đang khoá.
+func (q *Queries) DonQuaHan(ctx context.Context, arg DonQuaHanParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, donQuaHan, arg.Moc, arg.Lay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const donTheoID = `-- name: DonTheoID :one
 
 SELECT id, order_number, group_id, user_id, shop_id, shop_name, sub_total, shipping_fee, discount, total_price,

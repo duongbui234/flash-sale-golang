@@ -235,6 +235,32 @@ func (q *Queries) DoiEndDateCampaign(ctx context.Context, arg DoiEndDateCampaign
 	return result.RowsAffected(), nil
 }
 
+const dungVi = `-- name: DungVi :execrows
+UPDATE marketing.voucher_wallets
+SET used_at = $1::timestamp(3), order_group_id = $2::uuid
+WHERE user_id = $3::uuid AND coupon_id = $4::uuid AND used_at IS NULL
+`
+
+type DungViParams struct {
+	Luc      time.Time
+	GroupID  uuid.UUID
+	UserID   uuid.UUID
+	CouponID uuid.UUID
+}
+
+func (q *Queries) DungVi(ctx context.Context, arg DungViParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dungVi,
+		arg.Luc,
+		arg.GroupID,
+		arg.UserID,
+		arg.CouponID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const nhanViTrongTx = `-- name: NhanViTrongTx :execrows
 INSERT INTO marketing.voucher_wallets (user_id, coupon_id, claimed_at, expires_at)
 VALUES ($1, $2, $3, $4)
@@ -261,6 +287,30 @@ func (q *Queries) NhanViTrongTx(ctx context.Context, arg NhanViTrongTxParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const phienBanCoupon = `-- name: PhienBanCoupon :one
+SELECT id, version, kind::text AS kind, shop_id FROM marketing.coupons WHERE code = $1::text
+`
+
+type PhienBanCouponRow struct {
+	ID      uuid.UUID
+	Version int32
+	Kind    string
+	ShopID  *uuid.UUID
+}
+
+// VoucherService.consume đọc lại mã trong tx để lấy version.
+func (q *Queries) PhienBanCoupon(ctx context.Context, code string) (PhienBanCouponRow, error) {
+	row := q.db.QueryRow(ctx, phienBanCoupon, code)
+	var i PhienBanCouponRow
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.Kind,
+		&i.ShopID,
+	)
+	return i, err
 }
 
 const shopCuaChu = `-- name: ShopCuaChu :one
@@ -377,6 +427,35 @@ func (q *Queries) TaoCoupon(ctx context.Context, arg TaoCouponParams) (uuid.UUID
 	return id, err
 }
 
+const themGiamGia = `-- name: ThemGiamGia :exec
+INSERT INTO marketing.payment_discounts (group_id, coupon_id, coupon_code, coupon_kind, shop_id, discount_amount, created_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text::marketing."CouponKind",
+        $5::uuid, $6::numeric, $7::timestamp(3))
+`
+
+type ThemGiamGiaParams struct {
+	GroupID        uuid.UUID
+	CouponID       uuid.UUID
+	CouponCode     string
+	CouponKind     string
+	ShopID         *uuid.UUID
+	DiscountAmount decimal.Decimal
+	Luc            time.Time
+}
+
+func (q *Queries) ThemGiamGia(ctx context.Context, arg ThemGiamGiaParams) error {
+	_, err := q.db.Exec(ctx, themGiamGia,
+		arg.GroupID,
+		arg.CouponID,
+		arg.CouponCode,
+		arg.CouponKind,
+		arg.ShopID,
+		arg.DiscountAmount,
+		arg.Luc,
+	)
+	return err
+}
+
 const themVaoVi = `-- name: ThemVaoVi :one
 INSERT INTO marketing.voucher_wallets (user_id, coupon_id, claimed_at, expires_at)
 VALUES ($1, $2, $3, $4)
@@ -433,6 +512,27 @@ func (q *Queries) ThongKeCoupon(ctx context.Context, couponID uuid.UUID) (ThongK
 	var i ThongKeCouponRow
 	err := row.Scan(&i.Claimed, &i.Used, &i.Total)
 	return i, err
+}
+
+const truLuotCoupon = `-- name: TruLuotCoupon :execrows
+UPDATE marketing.coupons
+SET usage_count = usage_count + 1, version = version + 1
+WHERE id = $1::uuid AND (usage_limit = 0 OR usage_count < usage_limit) AND version = $2::int
+  AND is_active = true AND deleted = 0
+`
+
+type TruLuotCouponParams struct {
+	ID      uuid.UUID
+	Version int32
+}
+
+// 0 dòng: hết lượt, bị tắt, hay version đã đổi. Không đổi updated_at, như Nest.
+func (q *Queries) TruLuotCoupon(ctx context.Context, arg TruLuotCouponParams) (int64, error) {
+	result, err := q.db.Exec(ctx, truLuotCoupon, arg.ID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const viCuaMa = `-- name: ViCuaMa :one

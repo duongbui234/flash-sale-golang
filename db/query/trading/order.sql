@@ -86,3 +86,14 @@ LIMIT 1;
 INSERT INTO trading.refund_requests (order_id, user_id, reason_code, reason_text, payment_id, created_at)
 VALUES (sqlc.arg(order_id)::uuid, sqlc.arg(user_id)::uuid, 'OTHER', sqlc.arg(reason_text)::text,
         sqlc.narg(payment_id)::uuid, sqlc.arg(luc)::timestamp(3));
+
+-- ── Hết hạn (OrderExpiryService, SP4b lát 3) ───────────────────────────────
+
+-- name: DonQuaHan :many
+-- Khoá các đơn PENDING quá hạn, cũ trước; bỏ qua đơn bên khác (Nest, pod khác,
+-- webhook) đang khoá.
+SELECT id FROM trading.orders
+WHERE status = 'PENDING' AND created_at < sqlc.arg(moc)::timestamp(3)
+ORDER BY created_at
+LIMIT sqlc.arg(lay)::int
+FOR UPDATE SKIP LOCKED;

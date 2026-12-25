@@ -6,16 +6,17 @@ package checkout
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/ddevtk/flash-sale-golang/internal/marketing/voucher"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
-	"github.com/ddevtk/flash-sale-golang/internal/trading/internal/tradingdb"
+	"github.com/ddevtk/flash-sale-golang/internal/trading/cart"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
 )
 
@@ -24,7 +25,14 @@ var dongHoThu = func() time.Time { return time.UnixMilli(1794625445678).UTC() }
 type kho struct {
 	t    *testing.T
 	pool *pgxpool.Pool
+	au   *audit.Bo
 	s    *service
+}
+
+var logRong = slog.New(slog.DiscardHandler)
+
+func (k *kho) deps() Deps {
+	return Deps{DB: k.pool, Now: dongHoThu, Env: "development", Logger: logRong, Audit: k.au, Gio: cart.NewMuaHang(k.pool, dongHoThu)}
 }
 
 func moKho(t *testing.T) *kho {
@@ -35,7 +43,14 @@ func moKho(t *testing.T) *kho {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return &kho{t: t, pool: pool, s: &service{pool: pool, q: tradingdb.New(pool), gg: voucher.NewGiamGia(dongHoThu)}}
+	k := &kho{t: t, pool: pool, au: audit.New(pool, dongHoThu, logRong)}
+	t.Cleanup(func() { // chạy trước pool.Close: chờ goroutine audit
+		if err := k.au.Cho(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	k.s = newService(k.deps())
+	return k
 }
 
 func (k *kho) chay(sql string, args ...any) {

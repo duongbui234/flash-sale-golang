@@ -68,6 +68,15 @@ var allowlistADR004 = []Canh{
 	{Tu: "trading/checkout", Den: "marketing/voucher", LyDo: "spec SP4b §7.1 (lát 3): preview-discount và đặt hàng kiểm mã, " +
 		"tính giảm giá và trừ lượt mã bằng voucher.GiamGia — CheckoutController và CheckoutService của Nest tiêm " +
 		"VoucherService. Một chiều; voucher không import trading"},
+	{Tu: "trading/checkout", Den: "trading/cart", LyDo: "spec SP4b §7.1 (lát 3): đặt hàng lấy hay tạo giỏ, đọc dòng đã chọn " +
+		"và kiểm lại giỏ bằng cart.MuaHang — CheckoutService của Nest tiêm CartService và CartValidationService. " +
+		"Một chiều; cart không import checkout"},
+	{Tu: "trading/checkout", Den: "trading/order", LyDo: "SP4b lát 3: POST /checkout trả đơn thô của Prisma, cùng dạng JSON với " +
+		"GET /orders — dùng order.Don và order.DungDon thay vì chép lại. Một chiều; order không import checkout"},
+	{Tu: "trading/checkout", Den: "trading/saga", LyDo: "spec SP4b §7.1 (lát 3): đặt hàng xong mở dòng saga_states bằng saga.Bat — " +
+		"OrderSagaOrchestrator của Nest nghe OrderPlacedEvent mà CheckoutService phát. Một chiều; saga không import checkout"},
+	{Tu: "trading/checkout", Den: "catalog/stock", LyDo: "spec SP4b §7.1 (lát 3): giữ kho trong tx tạo đơn bằng stock.Giu — " +
+		"CheckoutService của Nest tiêm StockService. Một chiều; stock không import trading"},
 	{Tu: "trading/payment", Den: "trading/order", LyDo: "spec SP4b §7.1 (lát 3): webhook chuyển đơn của nhóm sang PAID hay " +
 		"CANCELLED trong tx của payment bằng order.Chuyen — PaymentService của Nest tiêm OrderService " +
 		"(payment.service.ts:425). Một chiều; order không import payment"},

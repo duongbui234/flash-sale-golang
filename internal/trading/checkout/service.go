@@ -3,21 +3,35 @@ package checkout
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/marketing/voucher"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/uuidv7"
+	"github.com/ddevtk/flash-sale-golang/internal/trading/cart"
 	"github.com/ddevtk/flash-sale-golang/internal/trading/internal/tradingdb"
 )
 
 const msgGioTrong = "Cart trống"
 
 type service struct {
-	pool *pgxpool.Pool
-	q    *tradingdb.Queries
-	gg   *voucher.GiamGia
+	pool  *pgxpool.Pool
+	q     *tradingdb.Queries
+	gg    *voucher.GiamGia
+	gio   *cart.MuaHang
+	au    *audit.Bo
+	han   pg.HanTx
+	now   func() time.Time
+	log   *slog.Logger
+	v7    *uuidv7.Sinh
+	uuid  func() uuid.UUID
+	ngau3 func() [3]byte
 }
 
 // XemTruoc port previewDiscount (checkout.controller.ts:84-157): tính giảm giá

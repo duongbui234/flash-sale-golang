@@ -23,6 +23,7 @@ const (
 	SearchPopular       = "search-popular"
 	FileGC              = "file-gc"
 	PaymentExpiry       = "payment-expiry"
+	OrderExpiry         = "order-expiry"
 )
 
 // TatCa là mọi tên trên theo thứ tự cắt trên dev: SP4a (spec SP4 §7.2, ít rủi ro
@@ -30,7 +31,7 @@ const (
 var TatCa = []string{
 	SearchPopular, IdempotencyCleanup, OutboxCleanup, SearchLogPartition,
 	ReviewAggregation, ProductView, SearchSync, SearchCategoryMoved,
-	OutboxPublisher, FileGC, PaymentExpiry,
+	OutboxPublisher, FileGC, PaymentExpiry, OrderExpiry,
 }
 
 // PhanTich đọc giá trị GO_WORKERS_ON: tách theo dấu phẩy, cắt khoảng trắng

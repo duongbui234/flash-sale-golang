@@ -21,7 +21,8 @@ import (
 
 func mountTrading(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo) {
 	cart.New(cart.Deps{DB: d.Pool, Guards: g, Audit: au, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
-	checkout.New(checkout.Deps{DB: d.Pool, Guards: g, Now: d.Now}).Mount(r)
+	checkout.New(checkout.Deps{DB: d.Pool, Guards: g, Gio: cart.NewMuaHang(d.Pool, d.Now), Audit: au, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger,
+		SinhV7: d.SinhV7, UUID: d.NhomDon, Ngau3: d.Ngau3}).Mount(r)
 	order.New(order.Deps{DB: d.Pool, Redis: d.Redis, Guards: g, Now: d.Now, Loc: d.Loc}).Mount(r)
 	chuyen := order.NewChuyen(order.ChuyenDeps{Redis: d.Redis, Now: d.Now, Logger: d.Logger})
 	pay := payment.New(depsPayment(d, g, chuyen))

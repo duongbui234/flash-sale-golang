@@ -321,8 +321,8 @@ func TestLua_Sha1KhopNest(t *testing.T) {
 	}
 }
 
-// Bốn bucket lấy từ config (throttler.config.ts:27-41): search có tier auth
-// riêng, suggest, popular và login chỉ Anon (login: TestCauHinhTokenBucket_Login).
+// Năm bucket lấy từ config (throttler.config.ts:27-45): search có tier auth
+// riêng, bucket khác chỉ Anon (login: TestCauHinhTokenBucket_Login).
 func TestCauHinhTokenBucket_TuConfig(t *testing.T) {
 	c := &config.Config{
 		ThrottlerFailOpen:       true,
@@ -330,12 +330,13 @@ func TestCauHinhTokenBucket_TuConfig(t *testing.T) {
 		ThrottlerSearchAuthRate: 2, ThrottlerSearchAuthCap: 120,
 		ThrottlerSuggestRate: 5, ThrottlerSuggestCap: 300,
 		ThrottlerPopularRate: 0.5, ThrottlerPopularCap: 30,
+		ThrottlerCheckoutRate: 0.166, ThrottlerCheckoutCap: 10,
 	}
 	got := CauHinhTokenBucket(c)
-	if !got.FailOpen || len(got.Buckets) != 4 {
-		t.Fatalf("FailOpen=%v, %d bucket; muốn true và 4", got.FailOpen, len(got.Buckets))
+	if !got.FailOpen || len(got.Buckets) != 5 {
+		t.Fatalf("FailOpen=%v, %d bucket; muốn true và 5", got.FailOpen, len(got.Buckets))
 	}
-	for name, want := range map[string]HanMuc{"search": {60, 1}, "suggest": {300, 5}, "popular": {30, 0.5}} {
+	for name, want := range map[string]HanMuc{"search": {60, 1}, "suggest": {300, 5}, "popular": {30, 0.5}, "checkout": {10, 0.166}} {
 		if b := got.Buckets[name]; b.Anon != want {
 			t.Errorf("%s.Anon = %+v, muốn %+v", name, b.Anon, want)
 		}
@@ -343,8 +344,8 @@ func TestCauHinhTokenBucket_TuConfig(t *testing.T) {
 	if a := got.Buckets["search"].Auth; a == nil || *a != (HanMuc{120, 2}) {
 		t.Errorf("search.Auth = %+v, muốn {120 2}", a)
 	}
-	if got.Buckets["suggest"].Auth != nil || got.Buckets["popular"].Auth != nil {
-		t.Error("suggest/popular không có tier auth riêng")
+	if got.Buckets["suggest"].Auth != nil || got.Buckets["popular"].Auth != nil || got.Buckets["checkout"].Auth != nil {
+		t.Error("suggest/popular/checkout không có tier auth riêng")
 	}
 }
 

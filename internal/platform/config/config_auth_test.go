@@ -110,3 +110,23 @@ func TestConfig_ThrottlerLogin_NhuJoi(t *testing.T) {
 		}
 	}
 }
+
+// Bucket checkout (env.validation.ts:103-104).
+func TestConfig_ThrottlerCheckout_NhuJoi(t *testing.T) {
+	c, err := loadFrom(envDayDu())
+	if err != nil || c.ThrottlerCheckoutRate != 0.166 || c.ThrottlerCheckoutCap != 10 {
+		t.Fatalf("mặc định %+v, %v", c, err)
+	}
+	env := envDayDu()
+	env["THROTTLER_CHECKOUT_RATE"], env["THROTTLER_CHECKOUT_CAP"] = "0.001", "1"
+	if c, err = loadFrom(env); err != nil || c.ThrottlerCheckoutRate != 0.001 || c.ThrottlerCheckoutCap != 1 {
+		t.Fatalf("từ env %+v, %v", c, err)
+	}
+	for k, v := range map[string]string{"THROTTLER_CHECKOUT_RATE": "0.0009", "THROTTLER_CHECKOUT_CAP": "0"} {
+		env := envDayDu()
+		env[k] = v
+		if _, err := loadFrom(env); err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("%s=%s: %v", k, v, err)
+		}
+	}
+}

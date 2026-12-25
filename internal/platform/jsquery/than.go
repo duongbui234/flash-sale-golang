@@ -284,6 +284,9 @@ type FieldThan struct {
 	// nested property <Name> must be either object or array`
 	// (class-validator ValidationExecutor.nestedValidations). nil ⇒ không lồng.
 	Nested *SchemaThan
+	// NestedDon: @ValidateNested() không each. class-validator vẫn nhận mảng,
+	// chỉ thông điệp bỏ tiền tố "each value in".
+	NestedDon bool
 }
 
 // SchemaThan là một DTO thân: field theo thứ tự class-validator chạy (thứ tự
@@ -339,7 +342,8 @@ func (e loiThan) DanhSachLoi() []string { return e.tatCa }
 // (UserMessage() = msg[0]); ErrEmailURI, ErrThanQuaSau không phải sentinel nào
 // nên httpx.StatusFor ra 500 `Internal server error`.
 //
-// Field không có CheckThan nào hay có CheckThan rỗng là schema sai ⇒ panic.
+// Field không có CheckThan nào (mà cũng không Nested) hay có CheckThan rỗng là
+// schema sai ⇒ panic.
 func (s SchemaThan) Validate(v jsbody.Value) (Than, error) {
 	s.kiemSchema()
 	if DoSau(v) >= DoSauToiDa {
@@ -368,7 +372,7 @@ func (s SchemaThan) Validate(v jsbody.Value) (Than, error) {
 
 func (s SchemaThan) kiemSchema() {
 	for _, f := range s.Fields {
-		if len(f.Checks) == 0 || slices.ContainsFunc(f.Checks, func(c CheckThan) bool { return c.kiem == nil }) {
+		if len(f.Checks) == 0 && f.Nested == nil || slices.ContainsFunc(f.Checks, func(c CheckThan) bool { return c.kiem == nil }) {
 			panic(fmt.Sprintf("jsquery: schema thân sai: field %q không có CheckThan hoặc có CheckThan rỗng", f.Name))
 		}
 		if f.Nested != nil {
@@ -476,7 +480,11 @@ func (f FieldThan) longNhau(gt jsbody.Value, nut *nutLoi) error {
 		nut.con = append(nut.con, con...)
 		return nil
 	}
-	nut.msgs = append(nut.msgs, "each value in nested property "+f.Name+" must be either object or array")
+	msg := "nested property " + f.Name + " must be either object or array"
+	if !f.NestedDon {
+		msg = "each value in " + msg
+	}
+	nut.msgs = append(nut.msgs, msg)
 	return nil
 }
 

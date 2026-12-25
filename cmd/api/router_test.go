@@ -141,7 +141,7 @@ func testDeps() routerDeps {
 	return routerDeps{
 		Cfg: &config.Config{FeatureFlagsPubSubChannel: "ks3b-router-test", Env: "test", FrontendURL: "http://localhost:3000",
 			RateLimitMax: 100, RateLimitWindowMS: 60000,
-			ThrottlerLoginRate: 0.083, ThrottlerLoginCap: 5, BcryptRounds: 4},
+			ThrottlerLoginRate: 0.083, ThrottlerLoginCap: 5, ThrottlerCheckoutRate: 0.166, ThrottlerCheckoutCap: 10, BcryptRounds: 4},
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Drain:       lifecycle.NewDrainTracker(),
 		Obs:         obs.New(),

@@ -95,27 +95,43 @@ func (s *service) XemGio(ctx context.Context, uid uuid.UUID) (*Gio, error) {
 
 // KiemGio port validateCart không preload: chỉ dòng đã chọn, SKU đọc một lô.
 func (s *service) KiemGio(ctx context.Context, uid uuid.UUID) (*KetQuaKiem, error) {
-	g, err := s.layHayTaoGio(ctx, s.q, uid)
+	_, ds, err := s.dongDaChon(ctx, uid)
 	if err != nil {
 		return nil, err
+	}
+	return kiemDong(ctx, s.q, ds)
+}
+
+// dongDaChon lấy (hay tạo) giỏ ACTIVE và các dòng đã chọn.
+func (s *service) dongDaChon(ctx context.Context, uid uuid.UUID) (uuid.UUID, []dongGio, error) {
+	g, err := s.layHayTaoGio(ctx, s.q, uid)
+	if err != nil {
+		return uuid.UUID{}, nil, err
 	}
 	rows, err := s.q.DongDaChon(ctx, g.ID)
 	if err != nil {
-		return nil, err
+		return uuid.UUID{}, nil, err
 	}
 	ds := make([]dongGio, len(rows))
+	for i, r := range rows {
+		ds[i] = dongTu(tradingdb.DongCuaGioRow(r))
+	}
+	return g.ID, ds, nil
+}
+
+// kiemDong đọc SKU của ds một lô rồi kiểm từng dòng.
+func kiemDong(ctx context.Context, q *tradingdb.Queries, ds []dongGio) (*KetQuaKiem, error) {
 	theoID := map[uuid.UUID]skuBan{}
 	var ids []uuid.UUID
 	coSKU := map[uuid.UUID]bool{}
-	for i, r := range rows {
-		ds[i] = dongTu(tradingdb.DongCuaGioRow(r))
-		if !coSKU[r.SkuID] {
-			coSKU[r.SkuID] = true
-			ids = append(ids, r.SkuID)
+	for _, d := range ds {
+		if !coSKU[d.SkuID] {
+			coSKU[d.SkuID] = true
+			ids = append(ids, d.SkuID)
 		}
 	}
 	if len(ids) > 0 {
-		skus, err := s.q.SkuDeBanTheoLo(ctx, ids)
+		skus, err := q.SkuDeBanTheoLo(ctx, ids)
 		if err != nil {
 			return nil, err
 		}

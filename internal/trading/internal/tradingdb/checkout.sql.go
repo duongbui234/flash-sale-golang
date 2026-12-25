@@ -7,10 +7,121 @@ package tradingdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
+
+const donTheoTienToKhoa = `-- name: DonTheoTienToKhoa :many
+
+SELECT id, order_number, group_id, user_id, shop_id, shop_name, sub_total, shipping_fee, discount, total_price,
+       currency_code, shipping_address, status::text AS status, applied_coupon, idempotency_key, version,
+       created_at, updated_at, delivered_at
+FROM trading.orders
+WHERE idempotency_key LIKE $1::text
+`
+
+type DonTheoTienToKhoaRow struct {
+	ID              uuid.UUID
+	OrderNumber     string
+	GroupID         *uuid.UUID
+	UserID          *uuid.UUID
+	ShopID          uuid.UUID
+	ShopName        string
+	SubTotal        decimal.Decimal
+	ShippingFee     decimal.Decimal
+	Discount        decimal.Decimal
+	TotalPrice      decimal.Decimal
+	CurrencyCode    string
+	ShippingAddress []byte
+	Status          string
+	AppliedCoupon   *string
+	IdempotencyKey  *string
+	Version         int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DeliveredAt     *time.Time
+}
+
+// ── Đặt hàng (CheckoutService.checkout, SP4b lát 3) ────────────────────────
+// cross-read: trading.orders (chủ: trading/order)
+// order.findMany({ where: { idempotencyKey: { startsWith } } }): Prisma không
+// thoát "%", "_" trong khoá; bên gọi lọc lại cho đúng cả chuỗi. Không orderBy.
+func (q *Queries) DonTheoTienToKhoa(ctx context.Context, mau string) ([]DonTheoTienToKhoaRow, error) {
+	rows, err := q.db.Query(ctx, donTheoTienToKhoa, mau)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DonTheoTienToKhoaRow
+	for rows.Next() {
+		var i DonTheoTienToKhoaRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderNumber,
+			&i.GroupID,
+			&i.UserID,
+			&i.ShopID,
+			&i.ShopName,
+			&i.SubTotal,
+			&i.ShippingFee,
+			&i.Discount,
+			&i.TotalPrice,
+			&i.CurrencyCode,
+			&i.ShippingAddress,
+			&i.Status,
+			&i.AppliedCoupon,
+			&i.IdempotencyKey,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeliveredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const dongCuaCacDon = `-- name: DongCuaCacDon :many
+SELECT id, order_id, sku_id, sku_info, product_img, price, quantity
+FROM trading.order_items
+WHERE order_id = ANY($1::uuid[])
+`
+
+// cross-read: trading.order_items (chủ: trading/order)
+func (q *Queries) DongCuaCacDon(ctx context.Context, orderIds []uuid.UUID) ([]TradingOrderItem, error) {
+	rows, err := q.db.Query(ctx, dongCuaCacDon, orderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TradingOrderItem
+	for rows.Next() {
+		var i TradingOrderItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.SkuID,
+			&i.SkuInfo,
+			&i.ProductImg,
+			&i.Price,
+			&i.Quantity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const dongDeTinhTien = `-- name: DongDeTinhTien :many
 SELECT shop_id, price, quantity FROM trading.cart_items
@@ -61,4 +172,161 @@ func (q *Queries) GioDangDung(ctx context.Context, userID uuid.UUID) (uuid.UUID,
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const themDon = `-- name: ThemDon :one
+INSERT INTO trading.orders (id, order_number, group_id, user_id, shop_id, shop_name, sub_total, shipping_fee, discount, total_price,
+                            shipping_address, applied_coupon, idempotency_key, created_at, updated_at)
+VALUES ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::uuid,
+        $6::text, $7::numeric, $8::numeric, $9::numeric,
+        $10::numeric, $11::jsonb, $12::text,
+        $13::text, $14::timestamp(3), $14::timestamp(3))
+RETURNING id, order_number, group_id, user_id, shop_id, shop_name, sub_total, shipping_fee, discount, total_price,
+          currency_code, shipping_address, status::text AS status, applied_coupon, idempotency_key, version,
+          created_at, updated_at, delivered_at
+`
+
+type ThemDonParams struct {
+	ID              uuid.UUID
+	OrderNumber     string
+	GroupID         uuid.UUID
+	UserID          uuid.UUID
+	ShopID          uuid.UUID
+	ShopName        string
+	SubTotal        decimal.Decimal
+	ShippingFee     decimal.Decimal
+	Discount        decimal.Decimal
+	TotalPrice      decimal.Decimal
+	ShippingAddress []byte
+	AppliedCoupon   *string
+	IdempotencyKey  string
+	Luc             time.Time
+}
+
+type ThemDonRow struct {
+	ID              uuid.UUID
+	OrderNumber     string
+	GroupID         *uuid.UUID
+	UserID          *uuid.UUID
+	ShopID          uuid.UUID
+	ShopName        string
+	SubTotal        decimal.Decimal
+	ShippingFee     decimal.Decimal
+	Discount        decimal.Decimal
+	TotalPrice      decimal.Decimal
+	CurrencyCode    string
+	ShippingAddress []byte
+	Status          string
+	AppliedCoupon   *string
+	IdempotencyKey  *string
+	Version         int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DeliveredAt     *time.Time
+}
+
+func (q *Queries) ThemDon(ctx context.Context, arg ThemDonParams) (ThemDonRow, error) {
+	row := q.db.QueryRow(ctx, themDon,
+		arg.ID,
+		arg.OrderNumber,
+		arg.GroupID,
+		arg.UserID,
+		arg.ShopID,
+		arg.ShopName,
+		arg.SubTotal,
+		arg.ShippingFee,
+		arg.Discount,
+		arg.TotalPrice,
+		arg.ShippingAddress,
+		arg.AppliedCoupon,
+		arg.IdempotencyKey,
+		arg.Luc,
+	)
+	var i ThemDonRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrderNumber,
+		&i.GroupID,
+		&i.UserID,
+		&i.ShopID,
+		&i.ShopName,
+		&i.SubTotal,
+		&i.ShippingFee,
+		&i.Discount,
+		&i.TotalPrice,
+		&i.CurrencyCode,
+		&i.ShippingAddress,
+		&i.Status,
+		&i.AppliedCoupon,
+		&i.IdempotencyKey,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeliveredAt,
+	)
+	return i, err
+}
+
+const themDongDon = `-- name: ThemDongDon :many
+INSERT INTO trading.order_items (order_id, sku_id, sku_info, product_img, price, quantity)
+SELECT $1::uuid, d.sku_id, d.sku_info::jsonb, d.product_img::jsonb #>> '{}', d.price, d.quantity
+FROM (SELECT unnest($2::uuid[]) AS sku_id, unnest($3::text[]) AS sku_info,
+             unnest($4::text[]) AS product_img, unnest($5::numeric[]) AS price,
+             unnest($6::int[]) AS quantity) AS d
+RETURNING id, order_id, sku_id, sku_info, product_img, price, quantity
+`
+
+type ThemDongDonParams struct {
+	OrderID     uuid.UUID
+	SkuIds      []uuid.UUID
+	SkuInfos    []string
+	ProductImgs []string
+	Prices      []decimal.Decimal
+	Quantities  []int32
+}
+
+// Các mảng cùng độ dài, mỗi vị trí một dòng hàng. product_imgs là văn bản JSON
+// (chuỗi hay null) vì mảng text không mang được NULL.
+func (q *Queries) ThemDongDon(ctx context.Context, arg ThemDongDonParams) ([]TradingOrderItem, error) {
+	rows, err := q.db.Query(ctx, themDongDon,
+		arg.OrderID,
+		arg.SkuIds,
+		arg.SkuInfos,
+		arg.ProductImgs,
+		arg.Prices,
+		arg.Quantities,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TradingOrderItem
+	for rows.Next() {
+		var i TradingOrderItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.SkuID,
+			&i.SkuInfo,
+			&i.ProductImg,
+			&i.Price,
+			&i.Quantity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const xoaDongDaDat = `-- name: XoaDongDaDat :exec
+DELETE FROM trading.cart_items WHERE cart_id = $1::uuid AND is_selected = true
+`
+
+func (q *Queries) XoaDongDaDat(ctx context.Context, cartID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, xoaDongDaDat, cartID)
+	return err
 }

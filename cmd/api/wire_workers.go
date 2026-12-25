@@ -63,6 +63,7 @@ var bangWorker = map[string]dongBangWorker{
 	worker.SearchPopular:       {Tao: taoSearchPopular},
 	worker.FileGC:              {Tao: taoFileGC},
 	worker.PaymentExpiry:       {Tao: taoPaymentExpiry},
+	worker.OrderExpiry:         {Tao: taoOrderExpiry},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -197,6 +198,15 @@ func taoPaymentExpiry(d routerDeps) (worker.Worker, error) {
 		Chuyen:  order.NewChuyen(order.ChuyenDeps{Redis: d.Redis, Now: d.Now, Logger: d.Logger}),
 		PhutHan: d.Cfg.PaymentTimeoutMinutes, LoToiDa: d.Cfg.PaymentExpiryBatchSize,
 		GiuKhoa: time.Duration(d.Cfg.PaymentExpiryLockTTLSeconds) * time.Second})
+	return cron.NewWorker(h.Job(), d.Drain, d.Logger), nil
+}
+
+// taoOrderExpiry: cron mỗi phút huỷ đơn PENDING quá 15'30". Không khoá Redis:
+// SKIP LOCKED chia đơn giữa Go, Nest và các pod. Không MQ: consumer của Nest trả
+// kho khi nhận order.cancelled từ outbox.
+func taoOrderExpiry(d routerDeps) (worker.Worker, error) {
+	h := order.NewHetHan(order.DepsHetHan{DB: d.Pool, Now: d.Now, Logger: d.Logger,
+		Chuyen: order.NewChuyen(order.ChuyenDeps{Redis: d.Redis, Now: d.Now, Logger: d.Logger})})
 	return cron.NewWorker(h.Job(), d.Drain, d.Logger), nil
 }
 

@@ -14,8 +14,9 @@
 //
 // Chạy (gốc repo Go):
 //   NEST_BACKEND=/đường/dẫn/backend node scripts/probe/p-dto.mjs <cấu-hình.json> > <ra.jsonl>
-// Mục query có thể thêm "them": [["id","chuỗi query"], …], nối sau các ca tự
-// sinh (vắng thì đầu ra không đổi).
+// Mục có thể thêm "them": [["id", chuỗi query hay thân JSON], …], nối sau các ca
+// tự sinh; "mau": giá trị hợp lệ thay mẫu tự đoán; "long": {field: "Lớp lồng"}
+// (@ValidateNested) để sinh cả biến thể theo field của lớp lồng.
 // cấu hình: [{"dto":"apply","file":"modules/x/dto/a.dto.js","lop":"ApplyDto","loai":"body"}, …]
 'use strict';
 
@@ -86,6 +87,68 @@ function mau(x) {
 
 const URL_HOP_LE = 'http://localhost:9000/flashsale/a.png';
 
+const SAI = { so: 123, le: 1.5, am: -1, khong: 0, amKhong: -0, bool: true, mangRong: [], obj: {}, chuoiRong: '', chuoiSo: '1', khoangTrang: '   ' };
+const HTML = {
+  the: '<b>đậm</b> x', script: '<script>alert(1)</script>y', chiThe: '<b></b>', trimDau: '  x  ', ky: 'Tom & "J" <x>',
+  link: '<a href="javascript:x" onclick="y">l</a><a href="https://a.vn">m</a>', entity: '&amp;&lt;&notin;&#0;',
+  viet: 'Cửa hàng Điện Máy', p: '<p>a<p>b<ul><li>c</ul>', nbsp: ' x ',
+};
+
+// bienTheField: biến thể của từng field; G dựng thân gốc từ object mang field
+// (thân gốc, hay lớp lồng bọc trong thân gốc), tien là tiền tố id.
+function bienTheField(meta, hopLe, them, tien, G) {
+  for (const k of Object.keys(meta)) {
+    const x = meta[k];
+    const bo = { ...hopLe }; delete bo[k];
+    them(`${tien}${k}-vang`, G(bo));
+    them(`${tien}${k}-null`, G({ ...hopLe, [k]: null }));
+    for (const [tenSai, gt] of Object.entries(SAI)) them(`${tien}${k}-${tenSai}`, G({ ...hopLe, [k]: gt }));
+    for (const [tenH, gt] of Object.entries(HTML)) them(`${tien}${k}-${tenH}`, G({ ...hopLe, [k]: gt }));
+    for (const n of [x.maxLen, x.minLen].filter((n) => n !== undefined)) {
+      for (const d of [n - 1, n, n + 1]) if (d >= 0) them(`${tien}${k}-dai${d}`, G({ ...hopLe, [k]: 'a'.repeat(d) }));
+      them(`${tien}${k}-dai${n}-emoji`, G({ ...hopLe, [k]: '😀'.repeat(Math.ceil(n / 2)) }));
+      them(`${tien}${k}-dai${n + 1}-the`, G({ ...hopLe, [k]: '<b>' + 'a'.repeat(n) + '</b>' }));
+    }
+    if (x.isIn) for (const v of [...x.isIn, 2, -2, 99, String(x.isIn[0])]) them(`${tien}${k}-in-${J(v)}`, G({ ...hopLe, [k]: v }));
+    if (x.rang.has('isUrl')) {
+      const URL = ['http://localhost:9000/b/a.png', 'https://cdn.vn/a.jpg', 'javascript:alert(1)', 'ftp://a.vn/x',
+        'ws://a.vn', '//a.vn/x', 'a.vn', 'http://a_b.vn', 'http://[::1]:80/x', 'http://a.vn:99999', 'mailto:a@b.vn',
+        'http://a.vn/<x>', 'http://a.vn/ x', 'u:p@a.vn', 'data:image/png;base64,AA', 'http://' + 'a'.repeat(64) + '.vn',
+        'https://a.vn/' + 'x'.repeat(2071), 'https://a.vn/' + 'x'.repeat(2072), 'HTTPS://A.VN/X?Y#Z', 'http://1.2.3.4'];
+      URL.forEach((v, i) => them(`${tien}${k}-url${i}`, G({ ...hopLe, [k]: v })));
+    }
+    if (x.rang.has('isNumberString')) {
+      const SO = ['+1', '-1', '.5', '1.', '1e3', ' 1', '1 ', '001', '-0', '1.2.3', '\u0663', '1,5', '0.0001',
+        '99999999999999999999.9999', '-.5', '+', '.', '١'];
+      SO.forEach((v, i) => them(`${tien}${k}-numstr${i}`, G({ ...hopLe, [k]: v })));
+    }
+    if (x.rang.has('isDateString')) {
+      const NGAY = ['2026-12-01', '2026-12-01T00:00:00Z', '2026-12-12 10:00', '2026-W51', '2026-346', '2026-12-12T10:00+07',
+        '2026-12-12T10:00:00+0700', '0000-01-01', '2026-02-31', '2026-13-01', '2026-12-12T24:00', '12/12/2026', 'x',
+        '2026', '+2026-12-12', '2026-12-12T10:00:00.123456Z', '2026-12-12t10:00z', '2026-12-12T10:00:00,5Z'];
+      NGAY.forEach((v, i) => them(`${tien}${k}-date${i}`, G({ ...hopLe, [k]: v })));
+    }
+    // Lát 3g: @Type(() => Number) + @IsInt, @Length, @ArrayMaxSize, @IsUrl each.
+    if (x.rang.has('isInt')) {
+      const EP = ['5', ' 3 ', '0x3', '3e0', '', 'abc', [3], ['3'], [[3]], [null], [true], { a: 1 }, false, '1.5'];
+      EP.forEach((v, i) => them(`${tien}${k}-ep${i}`, G({ ...hopLe, [k]: v })));
+    }
+    if (x.length) {
+      const LE = ['\uFE0F', 'a\uFE0F', '😀', { length: x.maxLen + 1 }, { length: String(x.maxLen + 1) }, { length: -1 },
+        { length: null }, Array(x.maxLen + 1).fill(1), [], 0, false];
+      LE.forEach((v, i) => them(`${tien}${k}-len${i}`, G({ ...hopLe, [k]: v })));
+      if (x.maxLen > 2) them(`${tien}${k}-len-selector`, G({ ...hopLe, [k]: 'a'.repeat(x.maxLen) + '\uFE0F' }));
+    }
+    if (x.arrMax !== undefined) for (const d of [x.arrMax, x.arrMax + 1]) them(`${tien}${k}-arr${d}`, G({ ...hopLe, [k]: Array(d).fill(URL_HOP_LE) }));
+    if (x.each && x.rang.has('isUrl')) {
+      const EA = [[], ['abc'], [URL_HOP_LE, 'abc'], [1], [[URL_HOP_LE]], [null], URL_HOP_LE, 'abc', ['javascript:x'], ['a.vn']];
+      EA.forEach((v, i) => them(`${tien}${k}-each${i}`, G({ ...hopLe, [k]: v })));
+    }
+    if (x.max !== undefined) for (const d of [x.max, x.max + 1]) them(`${tien}${k}-max${d}`, G({ ...hopLe, [k]: d }));
+    if (x.min !== undefined) for (const d of [x.min, x.min - 1]) them(`${tien}${k}-min${d}`, G({ ...hopLe, [k]: d }));
+  }
+}
+
 const ra = [];
 for (const c of cauHinh) {
   // c.thamSo = "Controller.phuongThuc#i": lớp không export, lấy từ
@@ -101,6 +164,12 @@ for (const c of cauHinh) {
   const meta = docMeta(lop);
   const ten = Object.keys(meta);
   const hopLe = Object.fromEntries(ten.map((k) => [k, mau(meta[k])]));
+  Object.assign(hopLe, c.mau);
+  // c.long: field @ValidateNested ⇒ lớp lồng (cùng file), mẫu của nó ở c.mau.
+  const long = Object.fromEntries(Object.entries(c.long ?? {}).map(([k, l]) => {
+    const m = docMeta(reqNest(path.join(NEST_BACKEND, 'dist', c.file))[l]);
+    return [k, { meta: m, hopLe: hopLe[k] }];
+  }));
   const ca = [];
   const them = (id, dauVao) => ca.push({ id: `${c.dto}-${id}`, dauVao });
 
@@ -114,64 +183,11 @@ for (const c of cauHinh) {
     them('thua-key', J({ ...hopLe, hacker: 1 }));
     them('thua-key-truoc', J({ hacker: 1, ...hopLe }));
     them('proto', '{"__proto__":{"x":1},' + J(hopLe).slice(1));
-    const SAI = { so: 123, le: 1.5, am: -1, khong: 0, amKhong: -0, bool: true, mangRong: [], obj: {}, chuoiRong: '', chuoiSo: '1', khoangTrang: '   ' };
-    const HTML = {
-      the: '<b>đậm</b> x', script: '<script>alert(1)</script>y', chiThe: '<b></b>', trimDau: '  x  ', ky: 'Tom & "J" <x>',
-      link: '<a href="javascript:x" onclick="y">l</a><a href="https://a.vn">m</a>', entity: '&amp;&lt;&notin;&#0;',
-      viet: 'Cửa hàng Điện Máy', p: '<p>a<p>b<ul><li>c</ul>', nbsp: ' x ',
-    };
-    for (const k of ten) {
-      const x = meta[k];
-      const bo = { ...hopLe }; delete bo[k];
-      them(`${k}-vang`, J(bo));
-      them(`${k}-null`, J({ ...hopLe, [k]: null }));
-      for (const [tenSai, gt] of Object.entries(SAI)) them(`${k}-${tenSai}`, J({ ...hopLe, [k]: gt }));
-      for (const [tenH, gt] of Object.entries(HTML)) them(`${k}-${tenH}`, J({ ...hopLe, [k]: gt }));
-      for (const n of [x.maxLen, x.minLen].filter((n) => n !== undefined)) {
-        for (const d of [n - 1, n, n + 1]) if (d >= 0) them(`${k}-dai${d}`, J({ ...hopLe, [k]: 'a'.repeat(d) }));
-        them(`${k}-dai${n}-emoji`, J({ ...hopLe, [k]: '😀'.repeat(Math.ceil(n / 2)) }));
-        them(`${k}-dai${n + 1}-the`, J({ ...hopLe, [k]: '<b>' + 'a'.repeat(n) + '</b>' }));
-      }
-      if (x.isIn) for (const v of [...x.isIn, 2, -2, 99, String(x.isIn[0])]) them(`${k}-in-${J(v)}`, J({ ...hopLe, [k]: v }));
-      if (x.rang.has('isUrl')) {
-        const URL = ['http://localhost:9000/b/a.png', 'https://cdn.vn/a.jpg', 'javascript:alert(1)', 'ftp://a.vn/x',
-          'ws://a.vn', '//a.vn/x', 'a.vn', 'http://a_b.vn', 'http://[::1]:80/x', 'http://a.vn:99999', 'mailto:a@b.vn',
-          'http://a.vn/<x>', 'http://a.vn/ x', 'u:p@a.vn', 'data:image/png;base64,AA', 'http://' + 'a'.repeat(64) + '.vn',
-          'https://a.vn/' + 'x'.repeat(2071), 'https://a.vn/' + 'x'.repeat(2072), 'HTTPS://A.VN/X?Y#Z', 'http://1.2.3.4'];
-        URL.forEach((v, i) => them(`${k}-url${i}`, J({ ...hopLe, [k]: v })));
-      }
-      if (x.rang.has('isNumberString')) {
-        const SO = ['+1', '-1', '.5', '1.', '1e3', ' 1', '1 ', '001', '-0', '1.2.3', '\u0663', '1,5', '0.0001',
-          '99999999999999999999.9999', '-.5', '+', '.', '١'];
-        SO.forEach((v, i) => them(`${k}-numstr${i}`, J({ ...hopLe, [k]: v })));
-      }
-      if (x.rang.has('isDateString')) {
-        const NGAY = ['2026-12-01', '2026-12-01T00:00:00Z', '2026-12-12 10:00', '2026-W51', '2026-346', '2026-12-12T10:00+07',
-          '2026-12-12T10:00:00+0700', '0000-01-01', '2026-02-31', '2026-13-01', '2026-12-12T24:00', '12/12/2026', 'x',
-          '2026', '+2026-12-12', '2026-12-12T10:00:00.123456Z', '2026-12-12t10:00z', '2026-12-12T10:00:00,5Z'];
-        NGAY.forEach((v, i) => them(`${k}-date${i}`, J({ ...hopLe, [k]: v })));
-      }
-      // Lát 3g: @Type(() => Number) + @IsInt, @Length, @ArrayMaxSize, @IsUrl each.
-      if (x.rang.has('isInt')) {
-        const EP = ['5', ' 3 ', '0x3', '3e0', '', 'abc', [3], ['3'], [[3]], [null], [true], { a: 1 }, false, '1.5'];
-        EP.forEach((v, i) => them(`${k}-ep${i}`, J({ ...hopLe, [k]: v })));
-      }
-      if (x.length) {
-        const LE = ['\uFE0F', 'a\uFE0F', '😀', { length: x.maxLen + 1 }, { length: String(x.maxLen + 1) }, { length: -1 },
-          { length: null }, Array(x.maxLen + 1).fill(1), [], 0, false];
-        LE.forEach((v, i) => them(`${k}-len${i}`, J({ ...hopLe, [k]: v })));
-        if (x.maxLen > 2) them(`${k}-len-selector`, J({ ...hopLe, [k]: 'a'.repeat(x.maxLen) + '\uFE0F' }));
-      }
-      if (x.arrMax !== undefined) for (const d of [x.arrMax, x.arrMax + 1]) them(`${k}-arr${d}`, J({ ...hopLe, [k]: Array(d).fill(URL_HOP_LE) }));
-      if (x.each && x.rang.has('isUrl')) {
-        const EA = [[], ['abc'], [URL_HOP_LE, 'abc'], [1], [[URL_HOP_LE]], [null], URL_HOP_LE, 'abc', ['javascript:x'], ['a.vn']];
-        EA.forEach((v, i) => them(`${k}-each${i}`, J({ ...hopLe, [k]: v })));
-      }
-      if (x.max !== undefined) for (const d of [x.max, x.max + 1]) them(`${k}-max${d}`, J({ ...hopLe, [k]: d }));
-      if (x.min !== undefined) for (const d of [x.min, x.min - 1]) them(`${k}-min${d}`, J({ ...hopLe, [k]: d }));
-    }
+    bienTheField(meta, hopLe, them, '', J);
+    for (const [k, l] of Object.entries(long)) bienTheField(l.meta, l.hopLe, them, `${k}.`, (o) => J({ ...hopLe, [k]: o }));
     // Hai field cùng sai: thứ tự báo lỗi giữa các field.
     if (ten.length >= 2) them('hai-sai', J(Object.fromEntries(ten.map((k) => [k, 12345]))));
+    for (const [id, dauVao] of c.them ?? []) them(id, J(dauVao));
   } else {
     const q = (o) => qs.stringify(o);
     them('rong', '');

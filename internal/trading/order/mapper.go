@@ -91,6 +91,25 @@ func dungDon[D any](d dongDon, items []D) (Don[D], error) {
 	}, nil
 }
 
+// DonTho, DongTho là dòng đọc thẳng từ trading.orders, trading.order_items.
+type (
+	DonTho  = dongDon
+	DongTho = dongHang
+)
+
+// DungDon dựng JSON của một đơn kèm dòng hàng cho module khác (POST /checkout
+// trả đơn thô của Prisma, cùng dạng với GET /orders).
+func DungDon(d DonTho, hs []DongTho) (Don[Dong], error) {
+	items := make([]Dong, len(hs))
+	for i, h := range hs {
+		var err error
+		if items[i], err = dongTu(h); err != nil {
+			return Don[Dong]{}, err
+		}
+	}
+	return dungDon(d, items)
+}
+
 func dongTu(h dongHang) (Dong, error) {
 	info, err := cotJSON(h.SkuInfo)
 	if err != nil {

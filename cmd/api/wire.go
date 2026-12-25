@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
@@ -89,9 +90,14 @@ type routerDeps struct {
 	// vào S3 giả). nil ⇒ mặc định của từng module.
 	SinhUUID func() string
 	S3HTTP   *http.Client
-	// SinhV7 là uuidv7() của product.service (id sản phẩm mới, lát 3e);
-	// replaydiff đặt rng tất định. nil ⇒ uuidv7.Moi(Now, nil) trong product.New.
+	// SinhV7 là uuidv7() của product.service (id sản phẩm mới, lát 3e) và
+	// checkout.service (id đơn, SP4b lát 3); replaydiff đặt rng tất định. nil ⇒
+	// uuidv7.Moi(Now, nil) trong từng module.
 	SinhV7 *uuidv7.Sinh
+	// NhomDon, Ngau3 là randomUUID() (groupId) và randomBytes(3) (số đơn) của
+	// checkout; nil ⇒ ngẫu nhiên.
+	NhomDon func() uuid.UUID
+	Ngau3   func() [3]byte
 	// Loc là múi giờ dùng cho `new Date(chuỗi không offset)` của voucher (lát
 	// 3f); nil ⇒ time.Local (cùng TZ container với Nest). Replaydiff đặt UTC
 	// như Node chạy với TZ=UTC.
