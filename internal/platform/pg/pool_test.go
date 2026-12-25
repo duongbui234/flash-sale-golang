@@ -120,3 +120,14 @@ func TestBuildPoolConfig_HanMoKetNoi(t *testing.T) {
 		}
 	}
 }
+
+// Mọi pool của ứng dụng chờ lấy kết nối tối đa 10 s, như Nest.
+func TestBuildPoolConfig_HanLayKetNoi(t *testing.T) {
+	cfg, err := buildPoolConfig("postgres://u:p@localhost:6432/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ConnConfig.Tracer != (hanLay{10 * time.Second}) {
+		t.Errorf("Tracer = %#v, muốn hanLay 10 s", cfg.ConnConfig.Tracer)
+	}
+}

@@ -2,7 +2,9 @@ package payment
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -66,15 +68,28 @@ func (m *mockTuDong) gui(id uuid.UUID, soTien, maGD string) {
 		if lan > 0 {
 			time.Sleep(choThuLai << (lan - 1))
 		}
-		than, err := m.cong.IPNTuDong(id.String(), maGD, soTien, m.tyLeHong, m.ngauNhien, m.now())
-		if err == nil {
-			_, err = m.wh.XuLy(ctx, congMock, than)
-		}
+		err := m.motLuot(ctx, id, soTien, maGD)
 		if err == nil {
 			return
 		}
 		m.log.ErrorContext(ctx, "Mock confirm failed", slog.String("paymentId", id.String()), slog.Int("lan", lan+1), slog.Any("err", err))
 	}
+}
+
+// motLuot dựng một IPN rồi đưa cho webhook. Hẹn giờ chạy ngoài mọi request nên
+// không có middleware nào bắt panic: panic ở đây là một lượt hỏng.
+func (m *mockTuDong) motLuot(ctx context.Context, id uuid.UUID, soTien, maGD string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("payment: panic %T khi tự xác nhận: %s", r, debug.Stack())
+		}
+	}()
+	than, err := m.cong.IPNTuDong(id.String(), maGD, soTien, m.tyLeHong, m.ngauNhien, m.now())
+	if err != nil {
+		return err
+	}
+	_, err = m.wh.XuLy(ctx, congMock, than)
+	return err
 }
 
 // Cho huỷ các hẹn chưa tới và chờ lượt đang chạy. Gọi ở pha 2 của lifecycle,

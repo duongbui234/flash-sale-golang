@@ -93,6 +93,8 @@ func buildPoolConfig(databaseURL string) (*pgxpool.Config, error) {
 	if cfg.ConnConfig.ConnectTimeout == 0 {
 		cfg.ConnConfig.ConnectTimeout = HanLayKetNoi
 	}
+	// Và hạn chờ lấy một kết nối từ pool, cho mọi nơi dùng pool.
+	cfg.ConnConfig.Tracer = hanLay{HanLayKetNoi}
 
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		pgxdecimal.Register(conn.TypeMap())

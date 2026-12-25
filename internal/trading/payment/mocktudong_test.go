@@ -137,3 +137,34 @@ func TestMockTuDong_Cho(t *testing.T) {
 		}
 	})
 }
+
+// panicRoiXong panic ở lượt đầu, lượt sau xử lý được.
+type panicRoiXong struct{ ipnGia }
+
+func (g *panicRoiXong) XuLy(ctx context.Context, cong string, than jsbody.Value) (TraLoi, error) {
+	tl, err := g.ipnGia.XuLy(ctx, cong, than)
+	if len(g.luc) == 1 {
+		panic("hỏng thử")
+	}
+	return tl, err
+}
+
+// Panic trong hẹn giờ là một lượt hỏng: thử lại, không làm sập tiến trình, và
+// tắt máy không chờ mãi.
+func TestMockTuDong_Panic_ThuLai(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &panicRoiXong{}
+		m := tuDongThu(&g.ipnGia, 0, 0)
+		m.wh = g
+		m.Hen(uuid.New(), "1", "MOCK-1")
+		if err := m.Cho(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !soGiay(g.luc, 0, 1) {
+			t.Errorf("gọi lúc %v, muốn 0 s rồi 1 s", g.luc)
+		}
+		if len(m.hen) != 0 {
+			t.Errorf("còn %d hẹn", len(m.hen))
+		}
+	})
+}
