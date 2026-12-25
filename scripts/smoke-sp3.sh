@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g và SP4b
-# lát 1 (4b1, giỏ hàng) sau khi cắt sang Go. Runbook:
-# docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat1.md.
+# lát 1 (4b1, giỏ hàng), lát 2 (4b2, chỉ đọc) sau khi cắt sang Go. Runbook:
+# docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat1.md, docs/runbook-sp4b-lat2.md.
 #
 # Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
 # CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
@@ -23,7 +23,7 @@
 #   SMOKE_EMAIL    bắt buộc; tài khoản USER dự trữ (vd user_04999x). KHÔNG dùng
 #                  tài khoản SMOKE_USER, SELLER hay ADMIN.
 #   SMOKE_PASSWORD mặc định $SEED_USER_PASSWORD.
-#   SMOKE_XFF      X-Forwarded-For, mặc định 10.150.3.<1–7 theo lát>. Login giới hạn
+#   SMOKE_XFF      X-Forwarded-For, mặc định 10.150.3.<1–8 theo lát>. Login giới hạn
 #                  5 lần mỗi phút cho mỗi IP: chạy lại cùng lát nhiều lần thì cách
 #                  nhau ít nhất 15 giây, hay đổi SMOKE_XFF.
 #   GO_LOG         (tuỳ chọn) file log JSON của Go api: mỗi ca in thêm "go=có"
@@ -35,14 +35,14 @@ set -euo pipefail
 LAT=${1:-}
 LOC=${2:-}
 BASE=${BASE:-http://localhost:8000}
-case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; *) so=9 ;; esac
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; *) so=9 ;; esac
 XFF=${SMOKE_XFF:-10.150.3.$so}
 PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
 VANG=00000000-0000-4000-8000-00000000dead
 RAC=khong-phai-uuid
 
 if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
-	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
 	exit 2
 fi
 case "$SMOKE_EMAIL" in
@@ -218,6 +218,33 @@ CA=$(
 4b1|POST /api/v1/cart/items|POST|/api/v1/cart/items|csrf|{}|400|skuId phải là UUID hợp lệ
 4b1|DELETE /api/v1/cart|DELETE|/api/v1/cart|an|-|401|Token không tồn tại
 4b1|DELETE /api/v1/cart|DELETE|/api/v1/cart|tok|-|403|CSRF token invalid or missing
+4b2|GET /api/v1/orders/seller/stats|GET|/api/v1/orders/seller/stats|an|-|401|Token không tồn tại
+4b2|GET /api/v1/orders/seller/stats|GET|/api/v1/orders/seller/stats|tok|-|403|Chỉ seller được truy cập stats
+4b2|GET /api/v1/payments/providers|GET|/api/v1/payments/providers|an|-|401|Token không tồn tại
+4b2|GET /api/v1/payments/providers|GET|/api/v1/payments/providers|tok|-|200|
+4b2|GET /api/v1/refund-requests/me|GET|/api/v1/refund-requests/me|an|-|401|Token không tồn tại
+4b2|GET /api/v1/refund-requests/me|GET|/api/v1/refund-requests/me|tok|-|200|
+4b2|GET /api/v1/webhooks/vnpay/return|GET|/api/v1/webhooks/vnpay/return|an|-|200|"success":false
+4b2|GET /api/v1/orders|GET|/api/v1/orders|an|-|401|Token không tồn tại
+4b2|GET /api/v1/orders|GET|/api/v1/orders|tok|-|200|
+4b2|GET /api/v1/orders|GET|/api/v1/orders?limit=0|tok|-|400|limit must not be less than 1
+4b2|GET /api/v1/orders/{id}/timeline|GET|/api/v1/orders/$VANG/timeline|an|-|401|Token không tồn tại
+4b2|GET /api/v1/orders/{id}/timeline|GET|/api/v1/orders/$VANG/timeline|tok|-|404|không tồn tại
+4b2|GET /api/v1/orders/{id}|GET|/api/v1/orders/$VANG|an|-|401|Token không tồn tại
+4b2|GET /api/v1/orders/{id}|GET|/api/v1/orders/$RAC|tok|-|400|uuid is expected
+4b2|GET /api/v1/orders/{id}|GET|/api/v1/orders/$VANG|tok|-|404|không tồn tại
+4b2|GET /api/v1/payments/{id}|GET|/api/v1/payments/$VANG|an|-|401|Token không tồn tại
+4b2|GET /api/v1/payments/{id}|GET|/api/v1/payments/$VANG|tok|-|404|not found
+4b2|GET /api/v1/refund-requests/{id}|GET|/api/v1/refund-requests/$VANG|an|-|401|Token không tồn tại
+4b2|GET /api/v1/refund-requests/{id}|GET|/api/v1/refund-requests/$VANG|tok|-|404|Refund request not found
+4b2|GET /api/v1/admin/payments|GET|/api/v1/admin/payments|an|-|401|Token không tồn tại
+4b2|GET /api/v1/admin/payments|GET|/api/v1/admin/payments|tok|-|403|lacks 'payment:read-all'
+4b2|GET /api/v1/admin/payments/{id}/transactions|GET|/api/v1/admin/payments/$VANG/transactions|an|-|401|Token không tồn tại
+4b2|GET /api/v1/admin/payments/{id}/transactions|GET|/api/v1/admin/payments/$VANG/transactions|tok|-|403|lacks 'payment:read-all'
+4b2|GET /api/v1/admin/refund-requests|GET|/api/v1/admin/refund-requests|an|-|401|Token không tồn tại
+4b2|GET /api/v1/admin/refund-requests|GET|/api/v1/admin/refund-requests|tok|-|403|lacks 'refund:manage'
+4b2|GET /api/v1/admin/refund-requests/{id}|GET|/api/v1/admin/refund-requests/$VANG|an|-|401|Token không tồn tại
+4b2|GET /api/v1/admin/refund-requests/{id}|GET|/api/v1/admin/refund-requests/$VANG|tok|-|403|lacks 'refund:manage'
 EOF
 )
 
