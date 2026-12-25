@@ -166,13 +166,16 @@ func TestConn_TuNoiLaiSauKhiDut(t *testing.T) {
 	second := newFakeAmqpConn()
 	var mu sync.Mutex
 	dialCount := 0
+	daThayDut := make(chan struct{}) // giữ lần nối lại tới khi test đọc được "đứt"
 	dialFunc := func(string) (amqpConn, error) {
 		mu.Lock()
-		defer mu.Unlock()
 		dialCount++
-		if dialCount == 1 {
+		lan := dialCount
+		mu.Unlock()
+		if lan == 1 {
 			return first, nil
 		}
+		<-daThayDut
 		return second, nil
 	}
 
@@ -191,10 +194,13 @@ func TestConn_TuNoiLaiSauKhiDut(t *testing.T) {
 	for m.Connected() {
 		select {
 		case <-deadline:
+			close(daThayDut) // m.Close chờ supervise
 			t.Fatal("Connected() vẫn true sau 1s kể từ khi đứt, muốn false")
 		case <-time.After(time.Millisecond):
 		}
 	}
+
+	close(daThayDut)
 
 	// redial mỗi 20ms — 1s là dư dả nhiều lần cho lần dial thứ hai thành công.
 	deadline = time.After(time.Second)

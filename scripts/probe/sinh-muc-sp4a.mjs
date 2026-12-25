@@ -630,6 +630,28 @@ const SINH = {
       bt('redis-loi', [n({ redisLoi: true, ms: MS + 86400000 })]),
     ];
   },
+  // SP4b lát 4, Task 5. Seed nền trading-ks4b4.sql rồi order-auto-complete-nen.sql.
+  // Đơn a7001 quá mốc 7 ngày 1 ms, a7002 vừa đúng, a7003 còn 1 ms.
+  'order-auto-complete': () => {
+    const w = 'order-auto-complete', SEED = 'order-auto-complete-nen.sql';
+    const n = (o = {}) => nhip(w, { seed: SEED, ...o });
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    return [
+      bt('nen', [n()]),
+      bt('truoc-1ms', [n({ ms: MS - 1 })]),
+      bt('sau-1ms', [n({ ms: MS + 1 })]),
+      bt('sau-2ms', [n({ ms: MS + 2 })]),
+      bt('chua-ai', [n({ ms: Date.UTC(2026, 10, 7, 0, 0, 0) })]),
+      bt('tat-ca', [n({ ms: MS + 10 * 86400000 })]),
+      bt('hai-nhip', [n(), nhip(w, { ms: MS + 3600000 })]),
+      bt('101', [n({ seed: 'order-auto-complete-101.sql' })]),
+      bt('101-hai-nhip', [n({ seed: 'order-auto-complete-101.sql' }), nhip(w, { ms: MS + 3600000 })]),
+      bt('mot-don-hong', [n({ seed: 'order-auto-complete-hong.sql' })]),
+      bt('hong-hai-nhip', [n({ seed: 'order-auto-complete-hong.sql' }), nhip(w, { ms: MS + 3600000 })]),
+      bt('khoa-dang-giu', [n({ redisDat: { 'cron:order-auto-complete': 'pod-khac' } })]),
+      bt('redis-loi', [n({ redisLoi: true })]),
+    ];
+  },
 };
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.

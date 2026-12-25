@@ -89,6 +89,21 @@ func TestReplaydiff_4b3(t *testing.T) {
 	replaydiff4b(t, "tien", "trading-ks4b3.sql", bangTien, replaydiff.KichBan4b3)
 }
 
+// bangDon thêm các bảng mà thao tác đơn ghi hay không được đụng tới.
+var bangDon = append([]replaydiff.Bang{
+	{Ten: "catalog.inventories", SapTheo: []string{"id"}},
+	{Ten: "catalog.inventory_ledger", SapTheo: []string{"id"}},
+	{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+	{Ten: "platform.idempotency_keys", SapTheo: []string{"user_id", "endpoint", "key"}},
+	{Ten: "platform.audit_logs", SapTheo: []string{"action", "entity_id"}, Bo: []string{"id"}},
+}, bangTrading...)
+
+// TestReplaydiff_4b4: bốn thao tác đơn trên seed trading-ks4b4.sql
+// (+ trading-ks4b4.redis.json).
+func TestReplaydiff_4b4(t *testing.T) {
+	replaydiff4b(t, "don", "trading-ks4b4.sql", bangDon, replaydiff.KichBan4b4)
+}
+
 // datCongThu đặt cấu hình thử của ba cổng (ENV của mục tien ở p-offline.mjs).
 func datCongThu(c *config.Config) {
 	con := func(s string) *string { return &s }

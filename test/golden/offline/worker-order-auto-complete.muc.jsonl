@@ -1,0 +1,13 @@
+{"id":"worker-order-auto-complete-nen","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445678,"seed":"order-auto-complete-nen.sql"}]}
+{"id":"worker-order-auto-complete-truoc-1ms","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445677,"seed":"order-auto-complete-nen.sql"}]}
+{"id":"worker-order-auto-complete-sau-1ms","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445679,"seed":"order-auto-complete-nen.sql"}]}
+{"id":"worker-order-auto-complete-sau-2ms","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445680,"seed":"order-auto-complete-nen.sql"}]}
+{"id":"worker-order-auto-complete-chua-ai","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794009600000,"seed":"order-auto-complete-nen.sql"}]}
+{"id":"worker-order-auto-complete-tat-ca","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1795489445678,"seed":"order-auto-complete-nen.sql"}]}
+{"id":"worker-order-auto-complete-hai-nhip","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445678,"seed":"order-auto-complete-nen.sql"},{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794629045678}]}
+{"id":"worker-order-auto-complete-101","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445678,"seed":"order-auto-complete-101.sql"}]}
+{"id":"worker-order-auto-complete-101-hai-nhip","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445678,"seed":"order-auto-complete-101.sql"},{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794629045678}]}
+{"id":"worker-order-auto-complete-mot-don-hong","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445678,"seed":"order-auto-complete-hong.sql"}]}
+{"id":"worker-order-auto-complete-hong-hai-nhip","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445678,"seed":"order-auto-complete-hong.sql"},{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794629045678}]}
+{"id":"worker-order-auto-complete-khoa-dang-giu","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445678,"seed":"order-auto-complete-nen.sql","redisDat":{"cron:order-auto-complete":"pod-khac"}}]}
+{"id":"worker-order-auto-complete-redis-loi","buoc":[{"loai":"nhip","worker":"order-auto-complete","msDongHo":1794625445678,"seed":"order-auto-complete-nen.sql","redisLoi":true}]}

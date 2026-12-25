@@ -395,6 +395,23 @@ export function moduleWorker({ req, dist, khongLam }) {
           'trading.refund_requests', 'platform.outbox_events'].map((ten) => ({ ten, sapTheo: ['id'] })),
       };
     },
+    // SP4b lát 4: OrderAutoCompleteService.processBatch @Cron(EVERY_HOUR) với
+    // OrderService, StockService và outbox thật.
+    'worker-order-auto-complete': () => {
+      const { OrderAutoCompleteService } = dist('modules/order/order-auto-complete.service.js');
+      return {
+        worker: 'order-auto-complete',
+        lop: [OrderAutoCompleteService],
+        providers: [OrderAutoCompleteService, dist('modules/order/order.service.js').OrderService, dist('modules/order/order.repository.js').OrderRepository,
+          dist('modules/order/order-stats.service.js').OrderStatsService, dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+          dist('modules/stock/stock.service.js').StockService,
+          { provide: req('@nestjs/cqrs').EventBus, useValue: { publish() {} } },
+          { provide: dist('core/audit/audit.service.js').AuditService, useValue: {} }],
+        seed: 'trading-ks4b4.sql',
+        bang: ['trading.orders', 'trading.order_status_histories', 'trading.refund_requests', 'catalog.inventories', 'catalog.inventory_ledger',
+          'catalog.product_skus', 'catalog.products', 'platform.outbox_events'].map((ten) => ({ ten, sapTheo: ['id'] })),
+      };
+    },
   };
 }
 

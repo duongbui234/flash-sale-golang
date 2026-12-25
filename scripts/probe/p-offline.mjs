@@ -502,7 +502,8 @@ const MODULE = {
         dist('modules/payment/payment.controller.js').PaymentController,
         dist('modules/payment/webhooks/vnpay-webhook.controller.js').VNPayWebhookController,
         dist('modules/payment/webhooks/momo-webhook.controller.js').MoMoWebhookController,
-        dist('modules/payment/webhooks/mock-webhook.controller.js').MockWebhookController],
+        dist('modules/payment/webhooks/mock-webhook.controller.js').MockWebhookController,
+        dist('modules/order/order.controller.js').OrderController], // cho cmd/api/don_xuyen_test.go
       providers: [dist('modules/voucher/voucher.service.js').VoucherService,
         dist('modules/voucher/voucher.repository.js').VoucherRepository,
         dist('modules/voucher/discount-calculator.js').DiscountCalculator,
@@ -541,6 +542,29 @@ const MODULE = {
         'trading.payments', 'trading.payment_transactions', 'trading.refund_requests', 'trading.saga_states', 'catalog.inventories',
         'catalog.inventory_ledger', 'marketing.coupons', 'marketing.voucher_wallets', 'marketing.payment_discounts',
         'platform.outbox_events', 'platform.idempotency_keys', 'platform.audit_logs']
+        .map((ten) => ({ ten, sapTheo: ten === 'platform.idempotency_keys' ? ['user_id', 'endpoint', 'key'] : ['id'] })),
+    };
+  },
+  // SP4b lát 4: bốn thao tác đơn (và route đọc của OrderController cho chuỗi) với
+  // OrderService, idempotency, outbox và audit thật. EventBus rỗng: không ai nghe
+  // OrderTransitionedEvent. StockService chỉ cron tự hoàn tất chạm tới.
+  don: () => {
+    const [AuditService, ProbeAuditService] = auditProbe();
+    const { EventBus } = req('@nestjs/cqrs');
+    return {
+      controllers: [dist('modules/order/order.controller.js').OrderController],
+      providers: [dist('modules/order/order.service.js').OrderService,
+        dist('modules/order/order-stats.service.js').OrderStatsService,
+        dist('modules/order/order.repository.js').OrderRepository,
+        dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+        dist('modules/idempotency/idempotency.service.js').IdempotencyService,
+        dist('modules/idempotency/idempotency.interceptor.js').IdempotencyInterceptor,
+        { provide: EventBus, useValue: { publish() {} } },
+        { provide: dist('modules/stock/stock.service.js').StockService, useValue: camCham('StockService') },
+        { provide: AuditService, useClass: ProbeAuditService }],
+      seed: 'trading-ks4b4.sql',
+      bang: ['trading.orders', 'trading.order_items', 'trading.order_status_histories', 'trading.payments', 'trading.payment_transactions',
+        'trading.refund_requests', 'catalog.inventories', 'catalog.inventory_ledger', 'platform.outbox_events', 'platform.idempotency_keys', 'platform.audit_logs']
         .map((ten) => ({ ten, sapTheo: ten === 'platform.idempotency_keys' ? ['user_id', 'endpoint', 'key'] : ['id'] })),
     };
   },
@@ -887,6 +911,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'tien') {
     h['x-correlation-id'] = 'ks4b3-offline';
     h['user-agent'] = 'ks4b3-probe';
+  } else if (TEN_MODULE === 'don') {
+    h['x-correlation-id'] = 'ks4b4-offline';
+    h['user-agent'] = 'ks4b4-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

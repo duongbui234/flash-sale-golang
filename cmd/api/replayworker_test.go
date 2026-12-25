@@ -164,6 +164,15 @@ var dangKyWorker = []dongWorker{
 		bang: append([]replaydiff.Bang{{Ten: "platform.outbox_events", SapTheo: []string{"id"}}}, bangTrading...),
 		dung: dungOrderExpiry, toiThieu: 0, toiThieuBienThe: 5,
 	},
+	{ // SP4b lát 4 Task 5: cron, đủ biến thể mốc; so cả kho và sold_count.
+		ten: worker.OrderAutoComplete, muc: "worker-order-auto-complete.muc.jsonl", seed: "trading-ks4b4.sql",
+		bang: append([]replaydiff.Bang{
+			{Ten: "platform.outbox_events", SapTheo: []string{"id"}}, {Ten: "catalog.inventories", SapTheo: []string{"id"}},
+			{Ten: "catalog.inventory_ledger", SapTheo: []string{"id"}}, {Ten: "catalog.product_skus", SapTheo: []string{"id"}},
+			{Ten: "catalog.products", SapTheo: []string{"id"}},
+		}, bangTrading...),
+		dung: dungOrderAutoComplete, toiThieu: 0, toiThieuBienThe: 5,
+	},
 }
 
 // benWorkerDatLai: Xoa (đầu mỗi cặp) gọi datLai trước Xoa của bên bọc —
@@ -412,6 +421,19 @@ func dungOrderExpiry(m moiTruongWorker) replaydiff.BenWorker {
 	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: h.Bat.Store,
 		Job: map[string]func(context.Context) error{
 			worker.OrderExpiry: func(ctx context.Context) error { _, _ = hh.MotNhip(ctx); return nil },
+		}}
+}
+
+// dungOrderAutoComplete: MotNhip của order.HoanTat; lỗi chỉ khi không hỏi được khoá
+// hay không đọc được lô.
+func dungOrderAutoComplete(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	rdb, h := redisWorker(m)
+	ht := order.NewHoanTat(order.DepsHoanTat{DB: m.G.Pool, Redis: rdb, Now: dongHoAo(m), Logger: log,
+		Chuyen: order.NewChuyen(order.ChuyenDeps{DB: m.G.Pool, Redis: rdb, Env: "production", Now: dongHoAo(m), Logger: log})})
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: h.Bat.Store,
+		Job: map[string]func(context.Context) error{
+			worker.OrderAutoComplete: func(ctx context.Context) error { _, err := ht.MotNhip(ctx); return err },
 		}}
 }
 
