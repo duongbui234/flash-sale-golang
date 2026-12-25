@@ -131,6 +131,9 @@ func (s *service) ngay(v string) (*time.Time, error) {
 		return nil, fmt.Errorf("%w: ngày %q", errGiaTriHong, v)
 	}
 	t := time.UnixMilli(ms).UTC()
+	if t.Year() <= 0 { // Prisma gửi năm <= 0 thành chuỗi Postgres từ chối ⇒ 500
+		return nil, fmt.Errorf("%w: ngày %q", errGiaTriHong, v)
+	}
 	return &t, nil
 }
 

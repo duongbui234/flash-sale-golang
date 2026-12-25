@@ -51,6 +51,10 @@ func giaiConTro(s string, loc *time.Location) (*conTro, error) {
 		return ct, nil
 	}
 	ct.Luc = time.UnixMilli(ms).UTC()
+	if ct.Luc.Year() <= 0 { // Prisma gửi năm <= 0 thành chuỗi Postgres từ chối ⇒ 500
+		ct.Hong = fmt.Errorf("%w: createdAt năm %d", errConTroHong, ct.Luc.Year())
+		return ct, nil
+	}
 	switch id, _ := v.Lay("id"); id.Kieu() {
 	case jsbody.KieuUndefined:
 	case jsbody.KieuChuoi:

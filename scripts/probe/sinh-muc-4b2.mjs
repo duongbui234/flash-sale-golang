@@ -109,6 +109,8 @@ const conTro = {
   'ngay-qua-lon': b64(JSON.stringify({ id: KHAC, createdAt: 8640000000000001 })),
   'ngay-lon-nhat': b64(JSON.stringify({ id: KHAC, createdAt: 8640000000000000 })),
   'ngay-am-lon': b64(JSON.stringify({ id: KHAC, createdAt: -8640000000000000 })),
+  'ngay-nam-0': b64(JSON.stringify({ id: KHAC, createdAt: '0000-12-31T23:59:59.999Z' })),
+  'ngay-nam-1': b64(JSON.stringify({ id: KHAC, createdAt: '0001-01-01T00:00:00.000Z' })),
   'ngay-nam-9999': b64(JSON.stringify({ id: KHAC, createdAt: '+010000-01-01T00:00:00.000Z' })),
   'ngay-null': b64(JSON.stringify({ id: KHAC, createdAt: null })),
   'ngay-0': b64(JSON.stringify({ id: KHAC, createdAt: 0 })),
@@ -132,7 +134,7 @@ const conTro = {
   'rong-hoan-toan': '',
 };
 for (const [ten, c] of Object.entries(conTro)) muc(`don-cursor-${ten}`, '/orders' + q({ limit: 3, cursor: c }));
-for (const ten of ['du', 'rong', 'ngay-x', 'id-khong-uuid', 'chu', 'id-vang']) {
+for (const ten of ['du', 'rong', 'ngay-x', 'ngay-nam-0', 'id-khong-uuid', 'chu', 'id-vang']) {
   muc(`don-shop-cursor-${ten}`, '/orders' + q({ scope: 'seller', cursor: conTro[ten] }), { auth: 'SELLER' });
   muc(`don-shop-user2-cursor-${ten}`, '/orders' + q({ scope: 'seller', cursor: conTro[ten] }), { phien: 'user2' });
 }
@@ -199,7 +201,7 @@ ad('tien-nguoc', { minAmount: '10', maxAmount: '1' });
 ad('tien-lap', '?minAmount=1&minAmount=2');
 ad('tien-den-lap', '?maxAmount=1&maxAmount=');
 for (const [ten, v] of Object.entries({ ngay: '2026-11-10', iso: '2026-11-10T08:00:00.000Z', 'dia-phuong': '2026-11-10T08:00:00', 'mui-gio': '2026-11-10T10:00+07',
-  tuan: '2026-W45', 'khong-co': '2026-02-31', my: '11/10/2026', rong: '', chu: 'abc', nam: '2026', thang: '2026-11', 'ms-dai': '2026-11-10T08:00:00.0009Z' })) {
+  tuan: '2026-W45', 'khong-co': '2026-02-31', my: '11/10/2026', rong: '', chu: 'abc', nam: '2026', 'nam-0': '0000-01-01', 'nam-1': '0001-01-01', thang: '2026-11', 'ms-dai': '2026-11-10T08:00:00.0009Z' })) {
   ad(`tu-ngay-${ten}`, { fromDate: v });
   ad(`den-ngay-${ten}`, { toDate: v });
 }

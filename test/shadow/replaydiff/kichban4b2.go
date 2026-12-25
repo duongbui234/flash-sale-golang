@@ -25,7 +25,7 @@ var RouteTrading4b2 = []string{
 }
 
 // SoBienTheMuc4b2: số dòng của trading.muc.jsonl (scripts/probe/sinh-muc-4b2.mjs).
-const SoBienTheMuc4b2 = 543
+const SoBienTheMuc4b2 = 551
 
 // KichBan4b2: biến thể một bước của trading.muc.jsonl rồi chuỗi nhiều bước:
 // lật hết trang bằng nextCursor của chính bên đang chạy, thống kê đọc lại từ

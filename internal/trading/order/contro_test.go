@@ -43,6 +43,10 @@ func TestGiaiConTro(t *testing.T) {
 		{ten: "ngay-object", cursor: b64(`{"id":"` + uuidThu + `","createdAt":{}}`), hong: true},
 		{ten: "ngay-mang-rong", cursor: b64(`{"id":"` + uuidThu + `","createdAt":[]}`), hong: true},
 		{ten: "ngay-qua-lon", cursor: b64(`{"id":"` + uuidThu + `","createdAt":8640000000000001}`), hong: true},
+		// Năm <= 0: Prisma gửi chuỗi Postgres không đọc được ⇒ 500.
+		{ten: "ngay-nam-0", cursor: b64(`{"id":"` + uuidThu + `","createdAt":"0000-12-31T23:59:59.999Z"}`), hong: true},
+		{ten: "ngay-truoc-cong-nguyen", cursor: b64(`{"id":"` + uuidThu + `","createdAt":-62200000000000}`), hong: true},
+		{ten: "ngay-nam-1", cursor: b64(`{"id":"` + uuidThu + `","createdAt":"0001-01-01T00:00:00.000Z"}`), luc: ngay("0001-01-01T00:00:00Z"), id: uuidThu},
 		{ten: "ngay-null", cursor: b64(`{"id":"` + uuidThu + `","createdAt":null}`), luc: time.UnixMilli(0), id: uuidThu},
 		{ten: "ngay-0", cursor: b64(`{"id":"` + uuidThu + `","createdAt":0}`), luc: time.UnixMilli(0), id: uuidThu},
 		{ten: "ngay-true", cursor: b64(`{"id":"` + uuidThu + `","createdAt":true}`), luc: time.UnixMilli(1), id: uuidThu},

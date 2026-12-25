@@ -198,6 +198,9 @@ func TestAdminDanhSach_Ngay(t *testing.T) {
 	k.muon("fromDate=2026-12-01T07:00:00", sau, dung) // không múi giờ ⇒ Loc (+07)
 	k.muon("fromDate=2026-12-01&toDate=2026-12-01", dung)
 	k.muon500("fromDate=2026-W51")
+	k.muon("fromDate=0001-01-01", sau, dung, truoc)
+	k.muon500("fromDate=0000-12-31") // năm <= 0: Postgres từ chối chuỗi của Prisma
+	k.muon500("toDate=0000-01-01")
 }
 
 func TestAdminDanhSach_Loc(t *testing.T) {
