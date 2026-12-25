@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g và SP4b
 # lát 1 (4b1, giỏ hàng), lát 2 (4b2, chỉ đọc), lát 3 (4b3, lõi tiền), lát 4 (4b4, thao
-# tác đơn) sau khi cắt sang Go. Runbook: docs/runbook-cat-3c-3g.md,
-# docs/runbook-sp4b-lat{1,2,3,4}.md.
+# tác đơn), lát 5 (4b5, hoàn tiền) sau khi cắt sang Go. Runbook:
+# docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md.
 #
 # Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
 # CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
@@ -38,14 +38,14 @@ set -euo pipefail
 LAT=${1:-}
 LOC=${2:-}
 BASE=${BASE:-http://localhost:8000}
-case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; *) so=9 ;; esac
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; *) so=9 ;; esac
 XFF=${SMOKE_XFF:-10.150.3.$so}
 PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
 VANG=00000000-0000-4000-8000-00000000dead
 RAC=khong-phai-uuid
 
 if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
-	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
 	exit 2
 fi
 case "$SMOKE_EMAIL" in
@@ -273,6 +273,18 @@ CA=$(
 4b4|POST /api/v1/orders/{id}/cancel|POST|/api/v1/orders/$VANG/cancel|an|{}|401|Token không tồn tại
 4b4|POST /api/v1/orders/{id}/cancel|POST|/api/v1/orders/$VANG/cancel|tok|{}|403|CSRF token invalid or missing
 4b4|POST /api/v1/orders/{id}/cancel|POST|/api/v1/orders/$VANG/cancel|csrf|{}|400|IDEMPOTENCY_KEY_MISSING
+4b5|POST /api/v1/orders/{id}/refund-request|POST|/api/v1/orders/$VANG/refund-request|an|{}|401|Token không tồn tại
+4b5|POST /api/v1/orders/{id}/refund-request|POST|/api/v1/orders/$VANG/refund-request|tok|{}|403|CSRF token invalid or missing
+4b5|PATCH /api/v1/refund-requests/{id}/cancel|PATCH|/api/v1/refund-requests/$VANG/cancel|an|{}|401|Token không tồn tại
+4b5|PATCH /api/v1/refund-requests/{id}/cancel|PATCH|/api/v1/refund-requests/$VANG/cancel|tok|{}|403|CSRF token invalid or missing
+4b5|PATCH /api/v1/admin/refund-requests/{id}/reject|PATCH|/api/v1/admin/refund-requests/$VANG/reject|an|{}|401|Token không tồn tại
+4b5|PATCH /api/v1/admin/refund-requests/{id}/reject|PATCH|/api/v1/admin/refund-requests/$VANG/reject|csrf|{}|403|lacks 'refund:manage'
+4b5|PATCH /api/v1/admin/refund-requests/{id}/approve|PATCH|/api/v1/admin/refund-requests/$VANG/approve|an|{}|401|Token không tồn tại
+4b5|PATCH /api/v1/admin/refund-requests/{id}/approve|PATCH|/api/v1/admin/refund-requests/$VANG/approve|csrf|{}|403|lacks 'refund:manage'
+4b5|POST /api/v1/admin/payments/{id}/refund|POST|/api/v1/admin/payments/$VANG/refund|an|{}|401|Token không tồn tại
+4b5|POST /api/v1/admin/payments/{id}/refund|POST|/api/v1/admin/payments/$VANG/refund|csrf|{}|403|lacks 'payment:refund'
+4b5|PATCH /api/v1/admin/payments/{id}/refund-transactions/{txnId}/resolve|PATCH|/api/v1/admin/payments/$VANG/refund-transactions/$VANG/resolve|an|{}|401|Token không tồn tại
+4b5|PATCH /api/v1/admin/payments/{id}/refund-transactions/{txnId}/resolve|PATCH|/api/v1/admin/payments/$VANG/refund-transactions/$VANG/resolve|csrf|{}|403|lacks 'refund:manage'
 EOF
 )
 
