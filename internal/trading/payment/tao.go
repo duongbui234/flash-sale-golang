@@ -180,11 +180,16 @@ func (s *taoPayment) traLai(ctx context.Context, cu tradingdb.PaymentChoCuaNhomR
 func (s *taoPayment) goiCong(ctx context.Context, ten string, yc provider.YeuCauTao) (provider.KetQuaTao, error) {
 	c, co := s.cong[ten]
 	if !co {
-		return provider.KetQuaTao{}, loiMa{loiHTTP: loiHTTP{loai: httpx.ErrBadRequest,
-			msg: `Provider "` + ten + `" không được hỗ trợ. Available: ` + strings.Join(s.tenCac, ", ")}, ma: "UNSUPPORTED_PROVIDER",
-			chiTiet: []httpx.CapKV{{Key: "requestedProvider", GiaTri: jsjson.AppendChuoi(nil, ten)}, {Key: "availableProviders", GiaTri: mangChuoi(s.tenCac)}}}
+		return provider.KetQuaTao{}, loiCongLa(ten, s.tenCac)
 	}
 	return c.Tao(ctx, yc)
+}
+
+// loiCongLa là UnsupportedPaymentProviderException.
+func loiCongLa(ten string, tenCac []string) error {
+	return loiMa{loiHTTP: loiHTTP{loai: httpx.ErrBadRequest,
+		msg: `Provider "` + ten + `" không được hỗ trợ. Available: ` + strings.Join(tenCac, ", ")}, ma: "UNSUPPORTED_PROVIDER",
+		chiTiet: []httpx.CapKV{{Key: "requestedProvider", GiaTri: jsjson.AppendChuoi(nil, ten)}, {Key: "availableProviders", GiaTri: mangChuoi(tenCac)}}}
 }
 
 // ghiCharge ghi mã giao dịch cổng cấp (nếu có) và dòng CHARGE trong một tx.

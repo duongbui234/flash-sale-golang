@@ -85,7 +85,7 @@ func (k *kho) deps(g *momoThu) Deps {
 		Idem:  idempotency.New(idempotency.Deps{Pool: k.pool, Han: pg.HanTxTheoEnv("development"), Logger: logRong, Now: dongHoThu})}
 	if g != nil {
 		d.MoMo = provider.MoMo{MaDoiTac: con("MOMOTHU"), KhoaTruyCap: con(khoaMoMo), BiMat: con(bmMoMo), Endpoint: &g.srv.URL, IPNURL: con("http://ipn"), RedirectURL: con("http://fe"),
-			HTTP: g.srv.Client(), CB: breaker.New(provider.CauHinhBreaker(0, 0), logRong, nil)}
+			HTTP: g.srv.Client(), CB: breaker.New(provider.CauHinhBreaker("momo-charge", 0, 0), logRong, nil)}
 	}
 	return d
 }
@@ -339,7 +339,7 @@ func TestTao_ThieuCauHinhCong(t *testing.T) {
 	k := moKho(t)
 	d := k.deps(nil)
 	d.VNPay.BiMat = ""
-	d.MoMo.CB = breaker.New(provider.CauHinhBreaker(0, 0), logRong, nil)
+	d.MoMo.CB = breaker.New(provider.CauHinhBreaker("momo-charge", 0, 0), logRong, nil)
 	m := New(d)
 	for _, cong := range []string{"VNPAY", "MOMO"} {
 		mua, nhom := k.nguoi(), uuid.New()

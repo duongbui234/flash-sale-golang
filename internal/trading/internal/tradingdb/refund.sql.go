@@ -13,6 +13,18 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const daCoYeuCau = `-- name: DaCoYeuCau :one
+SELECT EXISTS (SELECT 1 FROM trading.refund_requests
+               WHERE order_id = $1::uuid AND status IN ('PENDING', 'APPROVED', 'REJECTED'))
+`
+
+func (q *Queries) DaCoYeuCau(ctx context.Context, orderID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, daCoYeuCau, orderID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const donCuaYeuCau = `-- name: DonCuaYeuCau :many
 SELECT id, order_number, group_id, status::text AS status, delivered_at, total_price
 FROM trading.orders
@@ -56,6 +68,32 @@ func (q *Queries) DonCuaYeuCau(ctx context.Context, ids []uuid.UUID) ([]DonCuaYe
 	return items, nil
 }
 
+const donDeXinHoan = `-- name: DonDeXinHoan :one
+
+SELECT user_id, group_id, status::text AS status, delivered_at FROM trading.orders WHERE id = $1::uuid
+`
+
+type DonDeXinHoanRow struct {
+	UserID      *uuid.UUID
+	GroupID     *uuid.UUID
+	Status      string
+	DeliveredAt *time.Time
+}
+
+// ── Tạo, huỷ, duyệt, từ chối (SP4b lát 5) ──────────────────────────────────
+// cross-read: trading.orders (chủ: trading/order)
+func (q *Queries) DonDeXinHoan(ctx context.Context, id uuid.UUID) (DonDeXinHoanRow, error) {
+	row := q.db.QueryRow(ctx, donDeXinHoan, id)
+	var i DonDeXinHoanRow
+	err := row.Scan(
+		&i.UserID,
+		&i.GroupID,
+		&i.Status,
+		&i.DeliveredAt,
+	)
+	return i, err
+}
+
 const dongHangCuaDon = `-- name: DongHangCuaDon :many
 SELECT id, order_id, sku_id, sku_info, product_img, price, quantity
 FROM trading.order_items
@@ -90,6 +128,123 @@ func (q *Queries) DongHangCuaDon(ctx context.Context, orderIds []uuid.UUID) ([]T
 		return nil, err
 	}
 	return items, nil
+}
+
+const duyetYeuCau = `-- name: DuyetYeuCau :one
+UPDATE trading.refund_requests
+SET status = 'APPROVED', admin_user_id = $1::uuid, admin_note = coalesce($2::text, admin_note),
+    payment_id = $3::uuid, refunded_amount = $4::numeric,
+    provider_refund_id = $5::text, processed_at = $6::timestamp(3)
+WHERE id = $7::uuid
+RETURNING id, order_id, user_id, reason_code::text AS reason_code, reason_text, evidence_urls, status::text AS status,
+          admin_note, payment_id, refunded_amount, provider_refund_id, created_at, processed_at
+`
+
+type DuyetYeuCauParams struct {
+	AdminUserID      uuid.UUID
+	AdminNote        *string
+	PaymentID        uuid.UUID
+	RefundedAmount   decimal.Decimal
+	ProviderRefundID *string
+	Luc              time.Time
+	ID               uuid.UUID
+}
+
+type DuyetYeuCauRow struct {
+	ID               uuid.UUID
+	OrderID          uuid.UUID
+	UserID           uuid.UUID
+	ReasonCode       string
+	ReasonText       string
+	EvidenceUrls     []string
+	Status           string
+	AdminNote        *string
+	PaymentID        *uuid.UUID
+	RefundedAmount   decimal.NullDecimal
+	ProviderRefundID *string
+	CreatedAt        time.Time
+	ProcessedAt      *time.Time
+}
+
+// Không kiểm lại PENDING, như Nest. admin_note NULL ⇒ giữ cột.
+func (q *Queries) DuyetYeuCau(ctx context.Context, arg DuyetYeuCauParams) (DuyetYeuCauRow, error) {
+	row := q.db.QueryRow(ctx, duyetYeuCau,
+		arg.AdminUserID,
+		arg.AdminNote,
+		arg.PaymentID,
+		arg.RefundedAmount,
+		arg.ProviderRefundID,
+		arg.Luc,
+		arg.ID,
+	)
+	var i DuyetYeuCauRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.UserID,
+		&i.ReasonCode,
+		&i.ReasonText,
+		&i.EvidenceUrls,
+		&i.Status,
+		&i.AdminNote,
+		&i.PaymentID,
+		&i.RefundedAmount,
+		&i.ProviderRefundID,
+		&i.CreatedAt,
+		&i.ProcessedAt,
+	)
+	return i, err
+}
+
+const huyYeuCau = `-- name: HuyYeuCau :one
+UPDATE trading.refund_requests
+SET status = 'CANCELLED', processed_at = $1::timestamp(3)
+WHERE id = $2::uuid AND user_id = $3::uuid AND status = 'PENDING'
+RETURNING id, order_id, user_id, reason_code::text AS reason_code, reason_text, evidence_urls, status::text AS status,
+          admin_note, payment_id, refunded_amount, provider_refund_id, created_at, processed_at
+`
+
+type HuyYeuCauParams struct {
+	Luc    time.Time
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+type HuyYeuCauRow struct {
+	ID               uuid.UUID
+	OrderID          uuid.UUID
+	UserID           uuid.UUID
+	ReasonCode       string
+	ReasonText       string
+	EvidenceUrls     []string
+	Status           string
+	AdminNote        *string
+	PaymentID        *uuid.UUID
+	RefundedAmount   decimal.NullDecimal
+	ProviderRefundID *string
+	CreatedAt        time.Time
+	ProcessedAt      *time.Time
+}
+
+func (q *Queries) HuyYeuCau(ctx context.Context, arg HuyYeuCauParams) (HuyYeuCauRow, error) {
+	row := q.db.QueryRow(ctx, huyYeuCau, arg.Luc, arg.ID, arg.UserID)
+	var i HuyYeuCauRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.UserID,
+		&i.ReasonCode,
+		&i.ReasonText,
+		&i.EvidenceUrls,
+		&i.Status,
+		&i.AdminNote,
+		&i.PaymentID,
+		&i.RefundedAmount,
+		&i.ProviderRefundID,
+		&i.CreatedAt,
+		&i.ProcessedAt,
+	)
+	return i, err
 }
 
 const nguoiYeuCau = `-- name: NguoiYeuCau :many
@@ -153,6 +308,32 @@ func (q *Queries) PaymentCuoiCuaNhom(ctx context.Context, groupID uuid.UUID) (Pa
 	return i, err
 }
 
+const paymentDeHoan = `-- name: PaymentDeHoan :one
+SELECT id, status::text AS status
+FROM trading.payments
+WHERE group_id = $1::uuid AND user_id = $2::uuid
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type PaymentDeHoanParams struct {
+	GroupID uuid.UUID
+	UserID  uuid.UUID
+}
+
+type PaymentDeHoanRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+// cross-read: trading.payments (chủ: trading/payment)
+func (q *Queries) PaymentDeHoan(ctx context.Context, arg PaymentDeHoanParams) (PaymentDeHoanRow, error) {
+	row := q.db.QueryRow(ctx, paymentDeHoan, arg.GroupID, arg.UserID)
+	var i PaymentDeHoanRow
+	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}
+
 const paymentTheoLo = `-- name: PaymentTheoLo :many
 SELECT id, provider::text AS provider, amount, status::text AS status
 FROM trading.payments
@@ -192,6 +373,151 @@ func (q *Queries) PaymentTheoLo(ctx context.Context, ids []uuid.UUID) ([]Payment
 	return items, nil
 }
 
+const themYeuCau = `-- name: ThemYeuCau :one
+INSERT INTO trading.refund_requests (order_id, user_id, reason_code, reason_text, evidence_urls, payment_id, created_at)
+VALUES ($1::uuid, $2::uuid, $3::text::trading."RefundReasonCode",
+        $4::text, $5::text[], $6::uuid, $7::timestamp(3))
+RETURNING id, order_id, user_id, reason_code::text AS reason_code, reason_text, evidence_urls, status::text AS status,
+          admin_note, payment_id, refunded_amount, provider_refund_id, created_at, processed_at
+`
+
+type ThemYeuCauParams struct {
+	OrderID      uuid.UUID
+	UserID       uuid.UUID
+	ReasonCode   string
+	ReasonText   string
+	EvidenceUrls []string
+	PaymentID    uuid.UUID
+	Luc          time.Time
+}
+
+type ThemYeuCauRow struct {
+	ID               uuid.UUID
+	OrderID          uuid.UUID
+	UserID           uuid.UUID
+	ReasonCode       string
+	ReasonText       string
+	EvidenceUrls     []string
+	Status           string
+	AdminNote        *string
+	PaymentID        *uuid.UUID
+	RefundedAmount   decimal.NullDecimal
+	ProviderRefundID *string
+	CreatedAt        time.Time
+	ProcessedAt      *time.Time
+}
+
+func (q *Queries) ThemYeuCau(ctx context.Context, arg ThemYeuCauParams) (ThemYeuCauRow, error) {
+	row := q.db.QueryRow(ctx, themYeuCau,
+		arg.OrderID,
+		arg.UserID,
+		arg.ReasonCode,
+		arg.ReasonText,
+		arg.EvidenceUrls,
+		arg.PaymentID,
+		arg.Luc,
+	)
+	var i ThemYeuCauRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.UserID,
+		&i.ReasonCode,
+		&i.ReasonText,
+		&i.EvidenceUrls,
+		&i.Status,
+		&i.AdminNote,
+		&i.PaymentID,
+		&i.RefundedAmount,
+		&i.ProviderRefundID,
+		&i.CreatedAt,
+		&i.ProcessedAt,
+	)
+	return i, err
+}
+
+const trangThaiDeHuy = `-- name: TrangThaiDeHuy :one
+SELECT r.status::text AS status, o.status::text AS don
+FROM trading.refund_requests r JOIN trading.orders o ON o.id = r.order_id
+WHERE r.id = $1::uuid AND r.user_id = $2::uuid
+`
+
+type TrangThaiDeHuyParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+type TrangThaiDeHuyRow struct {
+	Status string
+	Don    string
+}
+
+// cross-read: trading.orders (chủ: trading/order)
+func (q *Queries) TrangThaiDeHuy(ctx context.Context, arg TrangThaiDeHuyParams) (TrangThaiDeHuyRow, error) {
+	row := q.db.QueryRow(ctx, trangThaiDeHuy, arg.ID, arg.UserID)
+	var i TrangThaiDeHuyRow
+	err := row.Scan(&i.Status, &i.Don)
+	return i, err
+}
+
+const tuChoiYeuCau = `-- name: TuChoiYeuCau :one
+UPDATE trading.refund_requests
+SET status = 'REJECTED', admin_user_id = $1::uuid, admin_note = $2::text,
+    processed_at = $3::timestamp(3)
+WHERE id = $4::uuid AND status = 'PENDING'
+RETURNING id, order_id, user_id, reason_code::text AS reason_code, reason_text, evidence_urls, status::text AS status,
+          admin_note, payment_id, refunded_amount, provider_refund_id, created_at, processed_at
+`
+
+type TuChoiYeuCauParams struct {
+	AdminUserID uuid.UUID
+	AdminNote   string
+	Luc         time.Time
+	ID          uuid.UUID
+}
+
+type TuChoiYeuCauRow struct {
+	ID               uuid.UUID
+	OrderID          uuid.UUID
+	UserID           uuid.UUID
+	ReasonCode       string
+	ReasonText       string
+	EvidenceUrls     []string
+	Status           string
+	AdminNote        *string
+	PaymentID        *uuid.UUID
+	RefundedAmount   decimal.NullDecimal
+	ProviderRefundID *string
+	CreatedAt        time.Time
+	ProcessedAt      *time.Time
+}
+
+func (q *Queries) TuChoiYeuCau(ctx context.Context, arg TuChoiYeuCauParams) (TuChoiYeuCauRow, error) {
+	row := q.db.QueryRow(ctx, tuChoiYeuCau,
+		arg.AdminUserID,
+		arg.AdminNote,
+		arg.Luc,
+		arg.ID,
+	)
+	var i TuChoiYeuCauRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.UserID,
+		&i.ReasonCode,
+		&i.ReasonText,
+		&i.EvidenceUrls,
+		&i.Status,
+		&i.AdminNote,
+		&i.PaymentID,
+		&i.RefundedAmount,
+		&i.ProviderRefundID,
+		&i.CreatedAt,
+		&i.ProcessedAt,
+	)
+	return i, err
+}
+
 const yeuCauTheoID = `-- name: YeuCauTheoID :one
 
 SELECT id, order_id, user_id, reason_code::text AS reason_code, reason_text, evidence_urls, status::text AS status,
@@ -216,7 +542,7 @@ type YeuCauTheoIDRow struct {
 	ProcessedAt      *time.Time
 }
 
-// Module trading/refund, phần đọc: port RefundService của Nest
+// Module trading/refund: port RefundService của Nest
 // (backend/src/modules/refund, 3ed244e). Danh sách có filter nằm ở
 // internal/trading/refund/store_dynamic.go; include của Prisma là truy vấn
 // riêng theo lô.

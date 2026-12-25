@@ -170,7 +170,7 @@ func TestTao_KhopCorpusNode(t *testing.T) {
 			}
 			c = v
 		case "MOMO":
-			m := momoThu(g.srv.URL, CauHinhBreaker(0, 0))
+			m := momoThu(g.srv.URL, CauHinhBreaker("momo-charge", 0, 0))
 			for k, gt := range d.CauHinh {
 				*map[string]**string{"MOMO_PARTNER_CODE": &m.MaDoiTac, "MOMO_ACCESS_KEY": &m.KhoaTruyCap, "MOMO_SECRET_KEY": &m.BiMat,
 					"MOMO_ENDPOINT": &m.Endpoint, "MOMO_IPN_URL": &m.IPNURL, "MOMO_REDIRECT_URL": &m.RedirectURL}[k] = gt
@@ -249,7 +249,7 @@ func TestMoMo_LoiMang(t *testing.T) {
 			c.sua(g)
 			c.url = g.srv.URL
 		}
-		_, err := momoThu(c.url, CauHinhBreaker(200, 50)).Tao(context.Background(), y.yeuCau(t))
+		_, err := momoThu(c.url, CauHinhBreaker("momo-charge", 200, 50)).Tao(context.Background(), y.yeuCau(t))
 		if st, msg := httpx.StatusFor(err); st != http.StatusBadGateway || msg != "MoMo createPayment failed: "+c.muon {
 			t.Errorf("%s: %d %q, muốn 502 %q (%v)", c.ten, st, msg, c.muon, err)
 		}
@@ -270,7 +270,7 @@ func TestLoiMang(t *testing.T) {
 		{quay(os.ErrDeadlineExceeded), "timeout of 10000ms exceeded"},
 		{quay(errors.New("tls hỏng")), "Network Error"},
 	} {
-		if co := loiMang(c.err); co != c.muon {
+		if co := loiMang(c.err, HanHTTPMoMo); co != c.muon {
 			t.Errorf("%v: %q, muốn %q", c.err, co, c.muon)
 		}
 	}
@@ -288,7 +288,7 @@ func TestMoMo_HetGio_HuyRequest(t *testing.T) {
 	defer srv.Close()
 	y := dongTao{}
 	y.Vao.SoTien, y.Vao.TraVe = "1", json.RawMessage(`""`)
-	if _, err := momoThu(srv.URL, CauHinhBreaker(100, 50)).Tao(context.Background(), y.yeuCau(t)); !errors.Is(err, breaker.ErrTimeout) {
+	if _, err := momoThu(srv.URL, CauHinhBreaker("momo-charge", 100, 50)).Tao(context.Background(), y.yeuCau(t)); !errors.Is(err, breaker.ErrTimeout) {
 		t.Fatalf("lỗi %v, muốn hết giờ breaker", err)
 	}
 	select {
@@ -304,7 +304,7 @@ func TestMoMo_BreakerMo(t *testing.T) {
 	g.st = 503
 	y := dongTao{}
 	y.Vao.SoTien, y.Vao.TraVe = "1", json.RawMessage(`""`)
-	m := momoThu(g.srv.URL, CauHinhBreaker(0, 0))
+	m := momoThu(g.srv.URL, CauHinhBreaker("momo-charge", 0, 0))
 	for range 5 {
 		if _, err := m.Tao(context.Background(), y.yeuCau(t)); err == nil || errors.Is(err, breaker.ErrOpen) {
 			t.Fatalf("lượt đầu: %v", err)
@@ -318,11 +318,11 @@ func TestMoMo_BreakerMo(t *testing.T) {
 
 func TestCauHinhBreaker(t *testing.T) {
 	muon := breaker.Config{Ten: "momo-charge", Timeout: 5 * time.Second, NguongLoiPhanTram: 50, NguongLuot: 5, CuaSo: 10 * time.Second, SoBucket: 10, ThoiGianMo: 30 * time.Second}
-	if co := CauHinhBreaker(0, 0); co != muon {
+	if co := CauHinhBreaker("momo-charge", 0, 0); co != muon {
 		t.Errorf("mặc định %+v, muốn %+v", co, muon)
 	}
 	muon.Timeout, muon.NguongLoiPhanTram = 1500*time.Millisecond, 80
-	if co := CauHinhBreaker(1500, 80); co != muon {
+	if co := CauHinhBreaker("momo-charge", 1500, 80); co != muon {
 		t.Errorf("%+v, muốn %+v", co, muon)
 	}
 }
@@ -332,7 +332,7 @@ func TestTao_KhongLotBiMat(t *testing.T) {
 	g.tra = []byte(`{"resultCode":4001}`)
 	y := dongTao{}
 	y.Vao.SoTien, y.Vao.TraVe = "1", json.RawMessage(`""`)
-	m := momoThu(g.srv.URL, CauHinhBreaker(0, 0))
+	m := momoThu(g.srv.URL, CauHinhBreaker("momo-charge", 0, 0))
 	_, err := m.Tao(context.Background(), y.yeuCau(t))
 	for _, s := range []string{err.Error(), fmt.Sprintf("%+v %#v", m, m), fmt.Sprintf("%+v", vnpayThu())} {
 		for _, bm := range []string{bmVNPay, bmMoMo, khoaMoMo} {

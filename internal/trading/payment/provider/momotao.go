@@ -1,16 +1,11 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"math"
-	"net"
-	"net/http"
-	"syscall"
 	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
@@ -19,14 +14,14 @@ import (
 
 const (
 	// HanHTTPMoMo là CREATE_TIMEOUT_MS; breaker mặc định (5 s) thường tới trước.
-	HanHTTPMoMo  = 10 * time.Second
-	tranThanMoMo = 1 << 20
-	dauLoiMoMo   = "MoMo createPayment failed: "
+	HanHTTPMoMo = 10 * time.Second
+	dauLoiMoMo  = "MoMo createPayment failed: "
 )
 
-// CauHinhBreaker là targets['momo-charge'] của resilience.config.ts. Tham số
-// ≤ 0 (chỉ gặp khi test dựng config bằng literal) là mặc định 5000 / 50.
-func CauHinhBreaker(timeoutMS, nguongLoiPhanTram float64) breaker.Config {
+// CauHinhBreaker là targets[ten] ("momo-charge", "vnpay-charge") của
+// resilience.config.ts. Tham số ≤ 0 (chỉ gặp khi test dựng config bằng literal)
+// là mặc định 5000 / 50.
+func CauHinhBreaker(ten string, timeoutMS, nguongLoiPhanTram float64) breaker.Config {
 	if timeoutMS <= 0 {
 		timeoutMS = 5000
 	}
@@ -34,7 +29,7 @@ func CauHinhBreaker(timeoutMS, nguongLoiPhanTram float64) breaker.Config {
 		nguongLoiPhanTram = 50
 	}
 	return breaker.Config{
-		Ten:               "momo-charge",
+		Ten:               ten,
 		Timeout:           time.Duration(timeoutMS * float64(time.Millisecond)),
 		NguongLoiPhanTram: nguongLoiPhanTram,
 		NguongLuot:        5,
@@ -74,10 +69,10 @@ func (c MoMo) Tao(ctx context.Context, y YeuCauTao) (KetQuaTao, error) {
 
 	var tra jsbody.Value
 	if err := c.CB.Do(ctx, func(ctx context.Context) (err error) {
-		tra, err = c.gui(ctx, than)
+		tra, err = goiCong(ctx, c.HTTP, c.Endpoint, "MOMO_ENDPOINT", than, HanHTTPMoMo)
 		return err
 	}); err != nil {
-		return KetQuaTao{}, loiCong{msg: dauLoiMoMo + loiMang(err), goc: err}
+		return KetQuaTao{}, loiCong{msg: dauLoiMoMo + loiMang(err, HanHTTPMoMo), goc: err}
 	}
 	if tra.Kieu() == jsbody.KieuNull {
 		return KetQuaTao{}, errors.New("provider: MoMo trả thân null") // TypeError của Nest
@@ -96,65 +91,6 @@ func (c MoMo) Tao(ctx context.Context, y YeuCauTao) (KetQuaTao, error) {
 		k.MaGD = &s
 	}
 	return k, nil
-}
-
-// loiAxios mang nguyên văn thông điệp mà axios đưa cho Nest.
-type loiAxios string
-
-func (e loiAxios) Error() string { return string(e) }
-
-// gui gửi than và đọc thân trả lời như axios: 2xx là thành công, thân không
-// phải JSON là chuỗi.
-func (c MoMo) gui(ctx context.Context, than []byte) (jsbody.Value, error) {
-	if c.Endpoint == nil { // getOrThrow nằm trong hàm được breaker bọc
-		return jsbody.Value{}, loiAxios(`Configuration key "MOMO_ENDPOINT" does not exist`)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *c.Endpoint, bytes.NewReader(than))
-	if err != nil {
-		return jsbody.Value{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := c.HTTP.Do(req)
-	if err != nil {
-		return jsbody.Value{}, err
-	}
-	defer func() { _ = res.Body.Close() }()
-	b, err := io.ReadAll(io.LimitReader(res.Body, tranThanMoMo))
-	if err != nil {
-		return jsbody.Value{}, err
-	}
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return jsbody.Value{}, loiAxios(fmt.Sprintf("Request failed with status code %d", res.StatusCode))
-	}
-	v, err := jsbody.Parse(b)
-	if err != nil {
-		return jsbody.Chuoi(string(b)), nil //nolint:nilerr // axios bỏ qua lỗi JSON.parse
-	}
-	return v, nil
-}
-
-// loiMang dịch lỗi mạng của Go sang câu của Node: Nest đưa câu đó cho client.
-// Lỗi không có câu tương ứng thì chỉ nói "Network Error"; nguyên nhân ở log.
-func loiMang(err error) string {
-	var (
-		ax  loiAxios
-		dns *net.DNSError
-		op  *net.OpError
-		ne  net.Error
-	)
-	switch {
-	case errors.Is(err, breaker.ErrOpen), errors.Is(err, breaker.ErrTimeout), errors.As(err, &ax):
-		return err.Error()
-	case errors.As(err, &dns):
-		return "getaddrinfo ENOTFOUND " + dns.Name
-	case errors.Is(err, syscall.ECONNREFUSED) && errors.As(err, &op) && op.Addr != nil:
-		return "connect ECONNREFUSED " + op.Addr.String()
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET):
-		return "socket hang up"
-	case errors.As(err, &ne) && ne.Timeout():
-		return fmt.Sprintf("timeout of %dms exceeded", HanHTTPMoMo.Milliseconds())
-	}
-	return "Network Error"
 }
 
 // maMoMo là MOMO_RESPONSE_CODE_MAP (momo-response-codes.ts).

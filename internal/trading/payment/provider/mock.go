@@ -14,7 +14,8 @@ import (
 type Mock struct {
 	BiMat       BiMat
 	FrontendURL string
-	UUID        func() string // nil ⇒ uuid v4 ngẫu nhiên
+	UUID        func() string    // nil ⇒ uuid v4 ngẫu nhiên
+	Now         func() time.Time // nil ⇒ clock.NowUTC
 }
 
 // Tao trả trang chờ của frontend; bên gọi hẹn IPN tự xác nhận (IPNTuDong).

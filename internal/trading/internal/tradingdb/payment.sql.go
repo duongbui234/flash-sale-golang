@@ -13,6 +13,53 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const chargeDau = `-- name: ChargeDau :one
+SELECT raw_response FROM trading.payment_transactions
+WHERE payment_id = $1::uuid AND type = 'CHARGE'
+ORDER BY created_at ASC
+LIMIT 1
+`
+
+func (q *Queries) ChargeDau(ctx context.Context, paymentID uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, chargeDau, paymentID)
+	var raw_response []byte
+	err := row.Scan(&raw_response)
+	return raw_response, err
+}
+
+const chotHoanPayment = `-- name: ChotHoanPayment :execrows
+UPDATE trading.payments
+SET status = CASE WHEN $1::bool THEN 'REFUNDED' ELSE status END,
+    refunded_at = CASE WHEN $1::bool THEN $2::timestamp(3) ELSE refunded_at END,
+    metadata = coalesce($3::jsonb, metadata),
+    version = version + 1,
+    updated_at = $2::timestamp(3)
+WHERE id = $4::uuid AND version = $5::int
+`
+
+type ChotHoanPaymentParams struct {
+	DaDu     bool
+	Luc      time.Time
+	Metadata []byte
+	ID       uuid.UUID
+	Version  int32
+}
+
+// da_du: cả payment đã hoàn. 0 dòng là payment vừa đổi.
+func (q *Queries) ChotHoanPayment(ctx context.Context, arg ChotHoanPaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, chotHoanPayment,
+		arg.DaDu,
+		arg.Luc,
+		arg.Metadata,
+		arg.ID,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const chotPayment = `-- name: ChotPayment :execrows
 UPDATE trading.payments
 SET status = $1::text::trading."PaymentStatus",
@@ -56,6 +103,20 @@ func (q *Queries) ChotPayment(ctx context.Context, arg ChotPaymentParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const coLuotHoanCho = `-- name: CoLuotHoanCho :one
+
+SELECT EXISTS (SELECT 1 FROM trading.payment_transactions
+               WHERE payment_id = $1::uuid AND type = 'REFUND' AND status = 'PENDING')
+`
+
+// ── Hoàn tiền (PaymentService.refund, resolveRefundTransaction, SP4b lát 5) ─
+func (q *Queries) CoLuotHoanCho(ctx context.Context, paymentID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, coLuotHoanCho, paymentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const donChoCuaNhom = `-- name: DonChoCuaNhom :many
@@ -118,6 +179,66 @@ func (q *Queries) DonCuaNhom(ctx context.Context, groupID uuid.UUID) ([]DonCuaNh
 	return items, nil
 }
 
+const donDangXinHoan = `-- name: DonDangXinHoan :many
+SELECT order_id FROM trading.refund_requests
+WHERE order_id = ANY($1::uuid[]) AND status = 'PENDING'
+`
+
+// cross-read: trading.refund_requests (chủ: trading/refund)
+func (q *Queries) DonDangXinHoan(ctx context.Context, orderIds []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, donDangXinHoan, orderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var order_id uuid.UUID
+		if err := rows.Scan(&order_id); err != nil {
+			return nil, err
+		}
+		items = append(items, order_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const donDeHoan = `-- name: DonDeHoan :many
+SELECT id, status::text AS status, total_price
+FROM trading.orders
+WHERE group_id = $1::uuid
+`
+
+type DonDeHoanRow struct {
+	ID         uuid.UUID
+	Status     string
+	TotalPrice decimal.Decimal
+}
+
+// cross-read: trading.orders (chủ: trading/order)
+// order.findMany({ where: { groupId } }): không orderBy, thứ tự đi vào thông điệp lỗi.
+func (q *Queries) DonDeHoan(ctx context.Context, groupID uuid.UUID) ([]DonDeHoanRow, error) {
+	rows, err := q.db.Query(ctx, donDeHoan, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DonDeHoanRow
+	for rows.Next() {
+		var i DonDeHoanRow
+		if err := rows.Scan(&i.ID, &i.Status, &i.TotalPrice); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const donDeThanhToan = `-- name: DonDeThanhToan :many
 
 SELECT status::text AS status, total_price, currency_code, order_number, created_at
@@ -168,6 +289,45 @@ func (q *Queries) DonDeThanhToan(ctx context.Context, arg DonDeThanhToanParams) 
 	return items, nil
 }
 
+const duyetYeuCauKhiChot = `-- name: DuyetYeuCauKhiChot :one
+UPDATE trading.refund_requests
+SET status = 'APPROVED', admin_user_id = $1::uuid, admin_note = $2::text,
+    payment_id = $3::uuid, refunded_amount = $4::numeric, provider_refund_id = NULL,
+    processed_at = $5::timestamp(3)
+WHERE id = $6::uuid AND status = 'PENDING'
+RETURNING order_id, user_id
+`
+
+type DuyetYeuCauKhiChotParams struct {
+	AdminUserID    uuid.UUID
+	AdminNote      string
+	PaymentID      uuid.UUID
+	RefundedAmount decimal.Decimal
+	Luc            time.Time
+	ID             uuid.UUID
+}
+
+type DuyetYeuCauKhiChotRow struct {
+	OrderID uuid.UUID
+	UserID  uuid.UUID
+}
+
+// cross-write: trading.refund_requests (chủ: trading/refund)
+// Chốt tay SUCCESS duyệt luôn yêu cầu còn PENDING; không dòng nào là yêu cầu đã xử lý.
+func (q *Queries) DuyetYeuCauKhiChot(ctx context.Context, arg DuyetYeuCauKhiChotParams) (DuyetYeuCauKhiChotRow, error) {
+	row := q.db.QueryRow(ctx, duyetYeuCauKhiChot,
+		arg.AdminUserID,
+		arg.AdminNote,
+		arg.PaymentID,
+		arg.RefundedAmount,
+		arg.Luc,
+		arg.ID,
+	)
+	var i DuyetYeuCauKhiChotRow
+	err := row.Scan(&i.OrderID, &i.UserID)
+	return i, err
+}
+
 const ganCanHoan = `-- name: GanCanHoan :execrows
 UPDATE trading.payments
 SET metadata = $1::jsonb, version = version + 1, updated_at = $2::timestamp(3)
@@ -190,6 +350,41 @@ func (q *Queries) GanCanHoan(ctx context.Context, arg GanCanHoanParams) (int64, 
 		arg.ID,
 		arg.Status,
 		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const ghiKetQuaHoan = `-- name: GhiKetQuaHoan :execrows
+UPDATE trading.payment_transactions
+SET status = $1::text::trading."PaymentTransactionStatus",
+    provider_ref = coalesce($2::text, provider_ref),
+    provider_code = coalesce($3::text, provider_code),
+    error_message = coalesce($4::text, error_message),
+    raw_response = $5::jsonb
+WHERE id = $6::uuid AND status = 'PENDING'
+`
+
+type GhiKetQuaHoanParams struct {
+	Sang         string
+	ProviderRef  *string
+	ProviderCode *string
+	ErrorMessage *string
+	RawResponse  []byte
+	ID           uuid.UUID
+}
+
+// 0 dòng là lượt hoàn đã được chốt. Tham số NULL ⇒ giữ cột.
+func (q *Queries) GhiKetQuaHoan(ctx context.Context, arg GhiKetQuaHoanParams) (int64, error) {
+	result, err := q.db.Exec(ctx, ghiKetQuaHoan,
+		arg.Sang,
+		arg.ProviderRef,
+		arg.ProviderCode,
+		arg.ErrorMessage,
+		arg.RawResponse,
+		arg.ID,
 	)
 	if err != nil {
 		return 0, err
@@ -269,6 +464,35 @@ func (q *Queries) GiaoDichCuaPayment(ctx context.Context, paymentID uuid.UUID) (
 	return items, nil
 }
 
+const giuTienHoan = `-- name: GiuTienHoan :execrows
+UPDATE trading.payments
+SET refunded_amount = refunded_amount + $1::numeric, version = version + 1, updated_at = $2::timestamp(3)
+WHERE id = $3::uuid AND version = $4::int AND status = $5::text::trading."PaymentStatus"
+`
+
+type GiuTienHoanParams struct {
+	SoTien  decimal.Decimal
+	Luc     time.Time
+	ID      uuid.UUID
+	Version int32
+	Status  string
+}
+
+// Giành quyền: cộng trước số định hoàn. 0 dòng là thua một lượt khác.
+func (q *Queries) GiuTienHoan(ctx context.Context, arg GiuTienHoanParams) (int64, error) {
+	result, err := q.db.Exec(ctx, giuTienHoan,
+		arg.SoTien,
+		arg.Luc,
+		arg.ID,
+		arg.Version,
+		arg.Status,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const hetHanPayment = `-- name: HetHanPayment :execrows
 UPDATE trading.payments
 SET status = 'EXPIRED', failed_at = $1::timestamp(3), failure_code = 'TIMEOUT', version = version + 1,
@@ -323,6 +547,98 @@ type HongPaymentNhomRongParams struct {
 // Không tăng version, như Nest.
 func (q *Queries) HongPaymentNhomRong(ctx context.Context, arg HongPaymentNhomRongParams) error {
 	_, err := q.db.Exec(ctx, hongPaymentNhomRong, arg.Luc, arg.ID)
+	return err
+}
+
+const luotHoanDaGiu = `-- name: LuotHoanDaGiu :many
+SELECT raw_request FROM trading.payment_transactions
+WHERE payment_id = $1::uuid AND type = 'REFUND' AND status IN ('SUCCESS', 'PENDING')
+`
+
+// raw_request của các lượt hoàn đã xong hay đang chờ.
+func (q *Queries) LuotHoanDaGiu(ctx context.Context, paymentID uuid.UUID) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, luotHoanDaGiu, paymentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var raw_request []byte
+		if err := rows.Scan(&raw_request); err != nil {
+			return nil, err
+		}
+		items = append(items, raw_request)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const luotHoanTheoID = `-- name: LuotHoanTheoID :one
+SELECT id, status::text AS status, amount, raw_request, raw_response, created_at
+FROM trading.payment_transactions
+WHERE id = $1::uuid AND payment_id = $2::uuid AND type = 'REFUND'
+`
+
+type LuotHoanTheoIDParams struct {
+	ID        uuid.UUID
+	PaymentID uuid.UUID
+}
+
+type LuotHoanTheoIDRow struct {
+	ID          uuid.UUID
+	Status      string
+	Amount      decimal.Decimal
+	RawRequest  []byte
+	RawResponse []byte
+	CreatedAt   time.Time
+}
+
+func (q *Queries) LuotHoanTheoID(ctx context.Context, arg LuotHoanTheoIDParams) (LuotHoanTheoIDRow, error) {
+	row := q.db.QueryRow(ctx, luotHoanTheoID, arg.ID, arg.PaymentID)
+	var i LuotHoanTheoIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.Amount,
+		&i.RawRequest,
+		&i.RawResponse,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const maGiaoDichThuMuon = `-- name: MaGiaoDichThuMuon :one
+SELECT provider_ref FROM trading.payment_transactions
+WHERE payment_id = $1::uuid AND type = 'WEBHOOK' AND status = 'SUCCESS'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+// findLateChargeProviderRef: payment EXPIRED, FAILED không giữ provider_txn_id.
+func (q *Queries) MaGiaoDichThuMuon(ctx context.Context, paymentID uuid.UUID) (*string, error) {
+	row := q.db.QueryRow(ctx, maGiaoDichThuMuon, paymentID)
+	var provider_ref *string
+	err := row.Scan(&provider_ref)
+	return provider_ref, err
+}
+
+const nhaTienHoan = `-- name: NhaTienHoan :exec
+UPDATE trading.payments
+SET refunded_amount = refunded_amount - $1::numeric, version = version + 1, updated_at = $2::timestamp(3)
+WHERE id = $3::uuid
+`
+
+type NhaTienHoanParams struct {
+	SoTien decimal.Decimal
+	Luc    time.Time
+	ID     uuid.UUID
+}
+
+func (q *Queries) NhaTienHoan(ctx context.Context, arg NhaTienHoanParams) error {
+	_, err := q.db.Exec(ctx, nhaTienHoan, arg.SoTien, arg.Luc, arg.ID)
 	return err
 }
 
@@ -524,6 +840,31 @@ func (q *Queries) ThemGiaoDichWebhook(ctx context.Context, arg ThemGiaoDichWebho
 		arg.Luc,
 	)
 	return err
+}
+
+const themLuotHoan = `-- name: ThemLuotHoan :one
+INSERT INTO trading.payment_transactions (payment_id, type, status, amount, raw_request, created_at)
+VALUES ($1::uuid, 'REFUND', 'PENDING', $2::numeric, $3::jsonb, $4::timestamp(3))
+RETURNING id
+`
+
+type ThemLuotHoanParams struct {
+	PaymentID  uuid.UUID
+	Amount     decimal.Decimal
+	RawRequest []byte
+	Luc        time.Time
+}
+
+func (q *Queries) ThemLuotHoan(ctx context.Context, arg ThemLuotHoanParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, themLuotHoan,
+		arg.PaymentID,
+		arg.Amount,
+		arg.RawRequest,
+		arg.Luc,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const themPayment = `-- name: ThemPayment :one

@@ -149,6 +149,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "don":
 		req.Header.Set("X-Correlation-ID", "ks4b4-offline")
 		req.Header.Set("User-Agent", "ks4b4-probe")
+	case "hoan":
+		req.Header.Set("X-Correlation-ID", "ks4b5-offline")
+		req.Header.Set("User-Agent", "ks4b5-probe")
 	}
 	if m.IdemKey != nil {
 		req.Header["Idempotency-Key"] = []string{*m.IdemKey}
@@ -204,9 +207,9 @@ var (
 	reReviewKiemDuy = regexp.MustCompile(`^/api/v1/admin/reviews/[^/]+/status$`)
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
-	// SP4b lát 2, 3: đơn, thanh toán, hoàn tiền, đặt hàng.
+	// SP4b lát 2–5: đơn, thanh toán, hoàn tiền, đặt hàng.
 	reTrading   = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests|webhooks/(?:vnpay|momo|mock)|checkout)(/|$)`)
-	reTradingID = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests)/([^/]+)(/timeline|/transactions|/cancel|/confirm|/ship|/confirm-delivered)?$`)
+	reTradingID = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests)/([^/]+)(/timeline|/transactions|/cancel|/confirm|/ship|/confirm-delivered|/refund|/refund-request|/approve|/reject|/refund-transactions/[^/]+/resolve)?$`)
 )
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
@@ -220,6 +223,9 @@ func RouteCua(method, path string) string {
 		m := reTradingID.FindStringSubmatch(path)
 		if m == nil || m[1] == "payments" && m[2] == "providers" || m[1] == "refund-requests" && m[2] == "me" {
 			return method + " " + path
+		}
+		if strings.HasPrefix(m[3], "/refund-transactions/") {
+			m[3] = "/refund-transactions/{txnId}/resolve"
 		}
 		return method + " /api/v1/" + m[1] + "/{id}" + m[3]
 	}
@@ -488,6 +494,7 @@ type trangThai struct {
 	dump  Dump
 	doi   []string
 	redis []KhoaRedisChuan
+	lau   time.Duration // từ lúc đặt lại trạng thái tới lúc chụp xong
 }
 
 // KhoaRedisChuan là authdiff.KhoaRedis sau ChuanRedis.
@@ -537,8 +544,10 @@ func ChuanRedis(ds []KhoaRedisChuan) []KhoaRedisChuan {
 }
 
 // SoRedis: cùng tập key, kiểu, giá trị; TTL trong ±3 s (đồng hồ thật trôi giữa
-// N và G).
-func SoRedis(n, g []KhoaRedisChuan) string {
+// N và G). TTL đọc được là TTL lúc đặt trừ thời gian đã trôi, nên máy tải nặng thì
+// dung sai là lau: lượt chạy lâu hơn trong hai lượt.
+func SoRedis(n, g []KhoaRedisChuan, lau time.Duration) string {
+	dungSai := float64(max(3*time.Second, lau).Milliseconds())
 	if len(n) != len(g) {
 		return fmt.Sprintf("Redis: %d key ở N, %d ở G", len(n), len(g))
 	}
@@ -547,7 +556,7 @@ func SoRedis(n, g []KhoaRedisChuan) string {
 		if a.Key != b.Key || a.Kieu != b.Kieu || !reflect.DeepEqual(a.GiaTri, b.GiaTri) {
 			return fmt.Sprintf("Redis key %s: N %v, G %v", a.Key, a, b)
 		}
-		if (a.TTLMs < 0) != (b.TTLMs < 0) || math.Abs(float64(a.TTLMs-b.TTLMs)) > 3000 {
+		if (a.TTLMs < 0) != (b.TTLMs < 0) || math.Abs(float64(a.TTLMs-b.TTLMs)) > dungSai {
 			return fmt.Sprintf("Redis key %s: TTL N %d, G %d", a.Key, a.TTLMs, b.TTLMs)
 		}
 	}
@@ -582,6 +591,16 @@ type KetQuaCap struct {
 	Route, BienThe string
 	Khop           bool
 	Diff           string
+	Ma             string // status và code của Nest ở bước cuối
+}
+
+// maTraLoi là "<status> <code>" của ph.
+func maTraLoi(ph PhanHoi) string {
+	var t struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(ph.Than, &t) // thân không phải JSON: chỉ có status
+	return strings.TrimSpace(fmt.Sprintf("%d %s", ph.Status, t.Code))
 }
 
 // BangKetQua là mọi cặp của một lượt.
@@ -616,7 +635,7 @@ func Chay(ctx context.Context, n, g Ben, st NoiTrangThai, ds []BienThe, toiThieu
 				return b, fmt.Errorf("%s ở G: %w", bt.Ten, err)
 			}
 			d := soCap1(bt, phN, phG, ttN, ttG)
-			b.Cap = append(b.Cap, KetQuaCap{Route: bt.Route, BienThe: bt.Ten, Khop: d == "", Diff: d})
+			b.Cap = append(b.Cap, KetQuaCap{Route: bt.Route, BienThe: bt.Ten, Khop: d == "", Diff: d, Ma: maTraLoi(phN[len(phN)-1])})
 		}
 	}
 	return b, nil
@@ -624,6 +643,7 @@ func Chay(ctx context.Context, n, g Ben, st NoiTrangThai, ds []BienThe, toiThieu
 
 func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, bt BienThe, kenh string) ([]PhanHoi, trangThai, error) {
 	var tt trangThai
+	dau := time.Now()
 	if err := ben.Xoa(ctx); err != nil {
 		return nil, tt, err
 	}
@@ -680,6 +700,7 @@ func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, 
 	if err := moc.chupSau(ctx, pool, st, time.UnixMilli(bt.Buoc[len(bt.Buoc)-1].MsDongHo), nil, &tt); err != nil {
 		return nil, tt, err
 	}
+	tt.lau = time.Since(dau)
 	return phs, tt, nil
 }
 
@@ -806,7 +827,7 @@ func soCap1(bt BienThe, phN, phG []PhanHoi, ttN, ttG trangThai) string {
 		ttN.redis = boL2Flag(ttN.redis)
 		ttG.redis = boL2Flag(ttG.redis)
 	}
-	return SoRedis(ttN.redis, ttG.redis)
+	return SoRedis(ttN.redis, ttG.redis, max(ttN.lau, ttG.lau))
 }
 
 // khacID044: đặt hàng hỏng thì Nest còn để lại dòng ví của mã vừa tự nhận, Go thì
@@ -871,21 +892,25 @@ func (b BangKetQua) Dat(toiThieuRoute, toiThieuBienThe int) error {
 	return nil
 }
 
-// In: bảng theo route (cặp, khớp, diff, số biến thể) rồi diff đầu tiên của
-// mỗi biến thể lệch — bảng dán vào PR cắt.
+// In: bảng theo route (cặp, khớp, diff, số biến thể), số biến thể theo mã trả lời
+// (khớp mà toàn 401 là chưa thử gì), rồi diff đầu tiên của mỗi biến thể lệch — bảng
+// dán vào PR cắt.
 func (b BangKetQua) In(w io.Writer) {
 	type dong struct{ cap, khop, bt int }
 	route := map[string]*dong{}
 	btCua := map[string]map[string]bool{}
-	diffDau := map[string]string{}
+	diffDau, ma := map[string]string{}, map[string]map[string]int{}
 	for _, c := range b.Cap {
 		d := route[c.Route]
 		if d == nil {
 			d = &dong{}
 			route[c.Route] = d
-			btCua[c.Route] = map[string]bool{}
+			btCua[c.Route], ma[c.Route] = map[string]bool{}, map[string]int{}
 		}
 		d.cap++
+		if !btCua[c.Route][c.BienThe] {
+			ma[c.Route][c.Ma]++
+		}
 		btCua[c.Route][c.BienThe] = true
 		if c.Khop {
 			d.khop++
@@ -904,6 +929,17 @@ func (b BangKetQua) In(w io.Writer) {
 	}) {
 		d := route[r]
 		fmt.Fprintf(w, "| `%s` | %d | %d | %d | %d |\n", r, len(btCua[r]), d.cap, d.khop, d.cap-d.khop)
+	}
+	for _, r := range slices.Sorted(maps.Keys(ma)) {
+		var ds []string
+		for _, m := range slices.Sorted(maps.Keys(ma[r])) {
+			if m != "" {
+				ds = append(ds, fmt.Sprintf("%s ×%d", m, ma[r][m]))
+			}
+		}
+		if len(ds) > 0 {
+			fmt.Fprintf(w, "\nNest trả ở `%s`, số biến thể: %s\n", r, strings.Join(ds, "; "))
+		}
 	}
 	for _, t := range slices.Sorted(func(yield func(string) bool) {
 		for k := range diffDau {

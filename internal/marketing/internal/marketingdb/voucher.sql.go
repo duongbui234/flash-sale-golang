@@ -261,6 +261,31 @@ func (q *Queries) DungVi(ctx context.Context, arg DungViParams) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const maCuaNhom = `-- name: MaCuaNhom :many
+SELECT coupon_id FROM marketing.payment_discounts WHERE group_id = $1::uuid
+`
+
+// VoucherService.release (SP4b lát 5): không orderBy; một mã nhiều dòng thì trả nhiều lượt.
+func (q *Queries) MaCuaNhom(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, maCuaNhom, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var coupon_id uuid.UUID
+		if err := rows.Scan(&coupon_id); err != nil {
+			return nil, err
+		}
+		items = append(items, coupon_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nhanViTrongTx = `-- name: NhanViTrongTx :execrows
 INSERT INTO marketing.voucher_wallets (user_id, coupon_id, claimed_at, expires_at)
 VALUES ($1, $2, $3, $4)
@@ -512,6 +537,40 @@ func (q *Queries) ThongKeCoupon(ctx context.Context, couponID uuid.UUID) (ThongK
 	var i ThongKeCouponRow
 	err := row.Scan(&i.Claimed, &i.Used, &i.Total)
 	return i, err
+}
+
+const traLuotCoupon = `-- name: TraLuotCoupon :execrows
+UPDATE marketing.coupons
+SET usage_count = usage_count - 1, updated_at = $1::timestamp(3)
+WHERE id = $2::uuid
+`
+
+type TraLuotCouponParams struct {
+	Luc time.Time
+	ID  uuid.UUID
+}
+
+func (q *Queries) TraLuotCoupon(ctx context.Context, arg TraLuotCouponParams) (int64, error) {
+	result, err := q.db.Exec(ctx, traLuotCoupon, arg.Luc, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const traVi = `-- name: TraVi :exec
+UPDATE marketing.voucher_wallets SET used_at = NULL, order_group_id = NULL
+WHERE user_id = $1::uuid AND coupon_id = $2::uuid
+`
+
+type TraViParams struct {
+	UserID   uuid.UUID
+	CouponID uuid.UUID
+}
+
+func (q *Queries) TraVi(ctx context.Context, arg TraViParams) error {
+	_, err := q.db.Exec(ctx, traVi, arg.UserID, arg.CouponID)
+	return err
 }
 
 const truLuotCoupon = `-- name: TruLuotCoupon :execrows

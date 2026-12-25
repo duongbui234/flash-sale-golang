@@ -41,6 +41,13 @@ var (
 // class-validator sinh ra ra tới client, thay vì một câu chung chung.
 type UserMessager interface{ UserMessage() string }
 
+// NguyenVan là UserMessager mà chuỗi rỗng cũng là thông điệp thật, không phải "dùng
+// câu mặc định" (vd câu do cổng thanh toán trả).
+type NguyenVan interface {
+	UserMessager
+	NguyenVan()
+}
+
 // classify quyết định status HTTP + thông báo mặc định cho một lỗi.
 //
 // MẶC ĐỊNH LÀ 500 "Internal server error" — CÓ CHỦ ĐÍCH, và đây là thay đổi
@@ -138,7 +145,8 @@ func StatusFor(err error) (int, string) {
 
 	var um UserMessager
 	if errors.As(err, &um) {
-		if custom := um.UserMessage(); custom != "" {
+		_, nguyenVan := um.(NguyenVan)
+		if custom := um.UserMessage(); custom != "" || nguyenVan {
 			msg = custom
 		}
 	}

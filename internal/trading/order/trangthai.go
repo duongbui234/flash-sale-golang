@@ -41,6 +41,9 @@ var chuyenDuoc = map[string][]string{
 	daHoan:       {},
 }
 
+// DuocChuyen port canTransition.
+func DuocChuyen(tu, sang string) bool { return slices.Contains(chuyenDuoc[tu], sang) }
+
 // kiemChuyen port assertTransition.
 func kiemChuyen(tu, sang string) error {
 	duoc := chuyenDuoc[tu]

@@ -11,8 +11,8 @@ func TestLoad_ThanhToan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.VNPayHashSecret != "" || c.MoMoAccessKey != nil || c.MoMoSecretKey != nil || c.MockHashSecret != "mock-dev-secret-not-for-production" {
-		t.Errorf("mặc định: %q %v %v %q", c.VNPayHashSecret, c.MoMoAccessKey, c.MoMoSecretKey, c.MockHashSecret)
+	if c.VNPayHashSecret != nil || c.MoMoAccessKey != nil || c.MoMoSecretKey != nil || c.MockHashSecret != "mock-dev-secret-not-for-production" {
+		t.Errorf("mặc định: %v %v %v %q", c.VNPayHashSecret, c.MoMoAccessKey, c.MoMoSecretKey, c.MockHashSecret)
 	}
 
 	env := envDayDu()
@@ -21,8 +21,8 @@ func TestLoad_ThanhToan(t *testing.T) {
 		t.Fatal(err)
 	}
 	// MOMO_* không qua Joi: có mặt mà rỗng vẫn là có mặt (getOrThrow chỉ ném khi undefined).
-	if c.VNPayHashSecret != "v" || c.MoMoAccessKey == nil || *c.MoMoAccessKey != "" || *c.MoMoSecretKey != "s" || c.MockHashSecret != "0123456789" {
-		t.Errorf("từ env: %q %v %v %q", c.VNPayHashSecret, c.MoMoAccessKey, c.MoMoSecretKey, c.MockHashSecret)
+	if c.VNPayHashSecret == nil || *c.VNPayHashSecret != "v" || c.MoMoAccessKey == nil || *c.MoMoAccessKey != "" || *c.MoMoSecretKey != "s" || c.MockHashSecret != "0123456789" {
+		t.Errorf("từ env: %v %v %v %q", c.VNPayHashSecret, c.MoMoAccessKey, c.MoMoSecretKey, c.MockHashSecret)
 	}
 
 	for _, ngan := range []string{"012345678", ""} {
@@ -72,6 +72,42 @@ func TestLoad_TaoThanhToan(t *testing.T) {
 		"VNPAY_BASE_URL": {"", "khong-phai-uri", "/a"}, "VNPAY_IPN_URL": {"a b"}, "VNPAY_LOCALE": {"", "vi"}, "MOCK_PAYMENT_DELAY_MS": {"-1", "60001"},
 		"MOCK_PAYMENT_FAIL_RATE": {"1.1", "-0.1"}, "RESILIENCE_MOMO_CHARGE_TIMEOUT_MS": {"99"}, "RESILIENCE_MOMO_CHARGE_ERROR_THR_PCT": {"0", "101"},
 	} {
+		for _, v := range vs {
+			env := envDayDu()
+			env[k] = v
+			if _, err := loadFrom(env); err == nil || !strings.Contains(err.Error(), k) {
+				t.Errorf("%s=%q: lỗi = %v, muốn nêu tên biến", k, v, err)
+			}
+		}
+	}
+}
+
+// env.validation.ts:55, 58, 83-84; MOMO_REFUND_ENDPOINT không qua Joi.
+func TestConfig_HoanTien_NhuJoi(t *testing.T) {
+	c, err := loadFrom(envDayDu())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.VNPayAPIURL != "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction" || c.VNPayAPITimeoutMS != 30000 || c.MoMoRefundEndpoint != nil ||
+		c.ResilienceVNPayChargeTimeoutMS != 5000 || c.ResilienceVNPayChargeErrorThrPct != 50 {
+		t.Errorf("mặc định: %+v", c)
+	}
+
+	env := envDayDu()
+	for k, v := range map[string]string{"VNPAY_API_URL": "http://a/b", "VNPAY_API_TIMEOUT_MS": "5000", "MOMO_REFUND_ENDPOINT": "",
+		"RESILIENCE_VNPAY_CHARGE_TIMEOUT_MS": "100", "RESILIENCE_VNPAY_CHARGE_ERROR_THR_PCT": "99.5"} {
+		env[k] = v
+	}
+	if c, err = loadFrom(env); err != nil {
+		t.Fatal(err)
+	}
+	if c.VNPayAPIURL != "http://a/b" || c.VNPayAPITimeoutMS != 5000 || c.MoMoRefundEndpoint == nil || *c.MoMoRefundEndpoint != "" ||
+		c.ResilienceVNPayChargeTimeoutMS != 100 || c.ResilienceVNPayChargeErrorThrPct != 99.5 {
+		t.Errorf("từ env: %+v", c)
+	}
+
+	for k, vs := range map[string][]string{"VNPAY_API_URL": {"", "/a"}, "VNPAY_API_TIMEOUT_MS": {"4999", "60001", "5000.5", ""},
+		"RESILIENCE_VNPAY_CHARGE_TIMEOUT_MS": {"99", "x"}, "RESILIENCE_VNPAY_CHARGE_ERROR_THR_PCT": {"0.5", "100.5"}} {
 		for _, v := range vs {
 			env := envDayDu()
 			env[k] = v

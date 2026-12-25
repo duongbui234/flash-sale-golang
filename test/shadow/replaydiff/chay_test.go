@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx/httpxtest"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
@@ -69,12 +70,15 @@ func TestChuanRedis_RateLimit(t *testing.T) {
 	}
 	a := []KhoaRedisChuan{{Key: "k", Kieu: "string", GiaTri: "v", TTLMs: 86400000}}
 	b := []KhoaRedisChuan{{Key: "k", Kieu: "string", GiaTri: "v", TTLMs: 86397500}}
-	if d := SoRedis(a, b); d != "" {
+	if d := SoRedis(a, b, 0); d != "" {
 		t.Errorf("TTL lệch 2,5 s phải khớp: %s", d)
 	}
 	b[0].TTLMs = 86390000
-	if d := SoRedis(a, b); d == "" {
-		t.Error("TTL lệch 10 s phải lệch")
+	if d := SoRedis(a, b, 9*time.Second); d == "" {
+		t.Error("TTL lệch 10 s mà lượt chạy 9 s phải lệch")
+	}
+	if d := SoRedis(a, b, 11*time.Second); d != "" {
+		t.Errorf("TTL lệch 10 s trong lượt chạy 11 s phải khớp: %s", d)
 	}
 }
 

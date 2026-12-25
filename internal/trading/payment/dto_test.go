@@ -58,6 +58,20 @@ func TestSchemaTao_KhopCorpusNode(t *testing.T) {
 	}, 133)
 }
 
+func TestSchemaHoan_KhopCorpusNode(t *testing.T) {
+	truong := func(ten ...string) func(jsquery.Than) map[string]any {
+		return func(t jsquery.Than) map[string]any {
+			m := map[string]any{}
+			for _, f := range ten {
+				m[f] = dtocorpus.GiaTri(t.Lay(f))
+			}
+			return m
+		}
+	}
+	dtocorpus.KiemThan(t, fileCorpusDTO, "hoan", schemaHoan, truong("reason"), 48)
+	dtocorpus.KiemThan(t, fileCorpusDTO, "chot", schemaChot, truong("result", "note"), 74)
+}
+
 func TestSchema_LimitVang(t *testing.T) {
 	v, err := schemaAdmin.Validate(jsquery.Parse(""))
 	if err != nil {

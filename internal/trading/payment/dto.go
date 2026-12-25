@@ -86,6 +86,24 @@ type PaymentMoi struct {
 	ExpiredAt    httpx.Time `json:"expiredAt"`
 }
 
+// KetQuaHoan là RefundResponseDto.
+type KetQuaHoan struct {
+	Success             bool       `json:"success"`
+	RefundTransactionID uuid.UUID  `json:"refundTransactionId"`
+	ProviderRefundID    *string    `json:"providerRefundId"`
+	Amount              string     `json:"amount"`
+	RefundedAt          httpx.Time `json:"refundedAt"`
+}
+
+// KetQuaChot là thân PATCH /admin/payments/{id}/refund-transactions/{txnId}/resolve.
+type KetQuaChot struct {
+	RefundTransactionID uuid.UUID `json:"refundTransactionId"`
+	Result              string    `json:"result"`
+	Amount              string    `json:"amount"`
+	PaymentStatus       string    `json:"paymentStatus"`
+	RefundRequestID     *string   `json:"refundRequestId"`
+}
+
 // ── DTO ─────────────────────────────────────────────────────────────────────
 
 const limitMacDinh = 20 // `filter.limit ?? 20`
@@ -127,6 +145,27 @@ var schemaTao = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
 		jsquery.IsEnumThan("locale must be one of the following values: vn, en", "vn", "en"),
 	}},
 }}
+
+// schemaHoan là RefundPaymentDto, schemaChot là ResolveRefundDto.
+var (
+	schemaHoan = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
+		{Name: "reason", Checks: []jsquery.CheckThan{
+			jsquery.MaxLengthThan(500, "reason must be shorter than or equal to 500 characters"),
+			jsquery.MinLengthThan(10, "Lý do tối thiểu 10 ký tự"),
+			jsquery.IsStringThan("reason must be a string"),
+		}},
+	}}
+	schemaChot = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
+		{Name: "result", Checks: []jsquery.CheckThan{
+			jsquery.IsEnumThan("result must be one of the following values: SUCCESS, FAILED", gdXong, gdHong),
+		}},
+		{Name: "note", Checks: []jsquery.CheckThan{
+			jsquery.MaxLengthThan(500, "note must be shorter than or equal to 500 characters"),
+			jsquery.MinLengthThan(1, "note must be longer than or equal to 1 characters"),
+			jsquery.IsStringThan("note must be a string"),
+		}},
+	}}
+)
 
 // yeuCauTao là CreatePaymentDto. Locale phân biệt null với vắng: metadata ghi
 // null như Nest.

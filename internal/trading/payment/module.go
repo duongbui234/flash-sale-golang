@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/ddevtk/flash-sale-golang/internal/marketing/voucher"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
@@ -43,15 +45,20 @@ type Deps struct {
 	HanThanhToan time.Duration
 	// Idem là IdempotencyService dùng chung (POST /payments).
 	Idem *idempotency.Service
+	// Voucher trả lượt mã khi một payment đã hoàn đủ.
+	Voucher *voucher.GiamGia
+	// Audit nil ⇒ hoàn tiền không ghi audit.
+	Audit *audit.Bo
 	// Now nil ⇒ clock.NowUTC; Logger nil ⇒ slog.Default().
 	Now    func() time.Time
 	Logger *slog.Logger
-	// Metric nhận payment_late_success_total; nil ⇒ không phát.
+	// Metric nhận payment_late_success_total, refund_unknown_outcome_total; nil ⇒ không phát.
 	Metric prometheus.Registerer
 }
 
 type Module struct {
 	h      *handler
+	hoan   *HoanTien
 	tuDong *mockTuDong
 	guards guard.Set
 	env    string
@@ -78,19 +85,27 @@ func New(d Deps) *Module {
 		hen: map[uuid.UUID]*time.Timer{}}
 	tao := &taoPayment{pool: d.DB, q: s.q, cong: map[string]provider.CongTao{"VNPAY": d.VNPay, "MOMO": d.MoMo}, tenCac: []string{"VNPAY", "MOMO"},
 		tuDong: tuDong, env: d.Env, hanTra: d.HanThanhToan, han: hanMacDinh, now: now, log: log}
+	hoan := &HoanTien{pool: d.DB, q: s.q, cong: map[string]provider.CongHoan{"VNPAY": d.VNPay, "MOMO": d.MoMo}, chuyen: d.Chuyen, voucher: d.Voucher,
+		au: d.Audit, han: pg.HanTx{Cho: hanMacDinh.Cho, Tong: hanTxHoan}, now: now, log: log, khongRo: metricKhongRo(d.Metric)}
 	if d.Env != envProduction {
 		tao.cong[congMock], tao.tenCac = d.Mock, append(tao.tenCac, congMock)
+		hoan.cong[congMock] = d.Mock
 	}
-	return &Module{h: &handler{svc: s, tao: tao, idem: d.Idem, wh: wh, cong: congTheoEnv(d.Env), log: log}, tuDong: tuDong, guards: d.Guards, env: d.Env}
+	hoan.tenCac = tao.tenCac
+	return &Module{h: &handler{svc: s, tao: tao, hoan: hoan, idem: d.Idem, wh: wh, cong: congTheoEnv(d.Env), log: log}, hoan: hoan, tuDong: tuDong,
+		guards: d.Guards, env: d.Env}
 }
+
+// HoanTien là phần hoàn tiền mà module refund gọi khi duyệt yêu cầu.
+func (m *Module) HoanTien() *HoanTien { return m.hoan }
 
 // ChoMock huỷ IPN mock chưa tới hẹn và chờ lượt đang chạy; gọi khi tắt máy, sau
 // khi mọi request đã xong.
 func (m *Module) ChoMock(ctx context.Context) error { return m.tuDong.Cho(ctx) }
 
-// Mount gắn POST /payments, ba route IPN và 5 route đọc của payment.controller.ts, admin/refund.controller.ts
-// (@Controller('admin/payments')) và vnpay-webhook.controller.ts. Ngưỡng
-// @RateLimit theo từng route.
+// Mount gắn route của payment.controller.ts, admin/refund.controller.ts
+// (@Controller('admin/payments')) và ba webhook controller. Ngưỡng @RateLimit theo
+// từng route.
 func (m *Module) Mount(r chi.Router) {
 	doc := r.With(m.guards.ProtectedCSRFRL(60, time.Minute, guard.JWTLai(), guard.Perm(authz.PaymentRead)))
 	doc.Get("/payments/providers", m.h.cacCong)
@@ -98,6 +113,11 @@ func (m *Module) Mount(r chi.Router) {
 
 	r.With(guard.KhongHuyCtx, m.guards.ProtectedCSRFRL(10, time.Minute, guard.JWTLai(), guard.Perm(authz.PaymentCreate), guard.RecentAuth())).
 		Post("/payments", m.h.taoPayment)
+
+	r.With(guard.KhongHuyCtx, m.guards.ProtectedCSRFRL(5, time.Minute, guard.JWTLai(), guard.Perm(authz.PaymentRefund), guard.RecentAuth())).
+		Post("/admin/payments/{id}/refund", m.h.hoanTien)
+	r.With(guard.KhongHuyCtx, m.guards.ProtectedCSRFRL(5, time.Minute, guard.JWTLai(), guard.Perm(authz.RefundManage), guard.RecentAuth())).
+		Patch("/admin/payments/{id}/refund-transactions/{txnId}/resolve", m.h.chotHoan)
 
 	r.With(m.guards.ProtectedCSRFRL(30, time.Minute, guard.JWTLai(), guard.Perm(authz.PaymentReadAll))).
 		Get("/admin/payments", m.h.danhSachAdmin)

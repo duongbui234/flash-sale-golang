@@ -80,6 +80,19 @@ INSERT INTO marketing.payment_discounts (group_id, coupon_id, coupon_code, coupo
 VALUES (sqlc.arg(group_id)::uuid, sqlc.arg(coupon_id)::uuid, sqlc.arg(coupon_code)::text, sqlc.arg(coupon_kind)::text::marketing."CouponKind",
         sqlc.narg(shop_id)::uuid, sqlc.arg(discount_amount)::numeric, sqlc.arg(luc)::timestamp(3));
 
+-- name: MaCuaNhom :many
+-- VoucherService.release (SP4b lát 5): không orderBy; một mã nhiều dòng thì trả nhiều lượt.
+SELECT coupon_id FROM marketing.payment_discounts WHERE group_id = sqlc.arg(group_id)::uuid;
+
+-- name: TraLuotCoupon :execrows
+UPDATE marketing.coupons
+SET usage_count = usage_count - 1, updated_at = sqlc.arg(luc)::timestamp(3)
+WHERE id = sqlc.arg(id)::uuid;
+
+-- name: TraVi :exec
+UPDATE marketing.voucher_wallets SET used_at = NULL, order_group_id = NULL
+WHERE user_id = sqlc.arg(user_id)::uuid AND coupon_id = sqlc.arg(coupon_id)::uuid;
+
 -- name: TaoCampaign :one
 -- prisma.campaign.create({ name, startDate, endDate }).
 INSERT INTO marketing.campaigns (name, start_date, end_date)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -298,18 +299,23 @@ func themGiaoDich(ctx context.Context, q *tradingdb.Queries, tb thongBao, id uui
 // ganCanHoan port withNeedsRefund: giữ khoá cũ của metadata; metadata không
 // phải object thì thay bằng object mới.
 func ganCanHoan(metadata []byte) ([]byte, error) {
-	var khoa []string
-	var gt []jsbody.Value
-	if metadata != nil {
-		v, err := jsbody.Parse(metadata)
-		if err != nil {
-			return nil, fmt.Errorf("payment: metadata: %w", err)
-		}
-		for k, x := range v.CacCap() {
-			khoa, gt = append(khoa, k), append(gt, x)
+	v, err := docJSON(metadata)
+	if err != nil {
+		return nil, err
+	}
+	return ghepMetadata(v, []string{"needsRefund"}, []jsbody.Value{jsbody.Bool(true)}), nil
+}
+
+// ghepMetadata là { ...cu, khoa: gt }; cu không phải object thì bỏ.
+func ghepMetadata(cu jsbody.Value, khoa []string, gt []jsbody.Value) []byte {
+	var ks []string
+	var vs []jsbody.Value
+	for k, x := range cu.CacCap() {
+		if !slices.Contains(khoa, k) {
+			ks, vs = append(ks, k), append(vs, x)
 		}
 	}
-	return jsbody.TaoObject(append(khoa, "needsRefund"), append(gt, jsbody.Bool(true))).JSON(), nil
+	return jsbody.TaoObject(append(ks, khoa...), append(vs, gt...)).JSON()
 }
 
 func daDong(status string) bool { return status == daHetHan || status == daHong }

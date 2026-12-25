@@ -175,6 +175,7 @@ const khoangCachBuoc = 2 * time.Millisecond
 
 func chayBenWorker(ctx context.Context, ben BenWorker, pool *pgxpool.Pool, st NoiTrangThai, bt BienTheWorker) ([]KetQuaWorker, trangThai, error) {
 	var tt trangThai
+	dau := time.Now()
 	if err := ben.Xoa(ctx); err != nil {
 		return nil, tt, err
 	}
@@ -212,6 +213,7 @@ func chayBenWorker(ctx context.Context, ben BenWorker, pool *pgxpool.Pool, st No
 	if err := moc.chupSau(ctx, pool, st, ao, chuan, &tt); err != nil {
 		return nil, tt, err
 	}
+	tt.lau = time.Since(dau)
 	return kqs, tt, nil
 }
 
@@ -281,7 +283,7 @@ func soTrangThai(n, g trangThai) string {
 	if !slices.Equal(n.doi, g.doi) {
 		return fmt.Sprintf("bảng đổi số dòng: N %v, G %v", n.doi, g.doi)
 	}
-	return SoRedis(n.redis, g.redis)
+	return SoRedis(n.redis, g.redis, max(n.lau, g.lau))
 }
 
 func soDump(n, g Dump) string {

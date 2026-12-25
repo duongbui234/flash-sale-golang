@@ -4,5 +4,30 @@
     ["status-lap","status=PENDING&status=PENDING"],
     ["limit-50","limit=50"],
     ["limit-51","limit=51"]
+  ]},
+  {"dto":"taoyc","file":"modules/refund/dto/create-refund-request.dto.js","lop":"CreateRefundRequestDto","loai":"body","mau":{"reasonCode":"WRONG_ITEM","reasonText":"Giao sai cỡ áo","evidenceUrls":["https://a.vn/1.png"]},"them":[
+    ["du", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": ["https://a.vn/1.png"]}],
+    ["5-url", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": ["https://a.vn/0", "https://a.vn/1", "https://a.vn/2", "https://a.vn/3", "https://a.vn/4"]}],
+    ["6-url", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": ["https://a.vn/0", "https://a.vn/1", "https://a.vn/2", "https://a.vn/3", "https://a.vn/4", "https://a.vn/5"]}],
+    ["url-hong", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": ["https://a.vn/1", "khong"]}],
+    ["url-khong-tld", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": ["http://localhost/a"]}],
+    ["url-khong-scheme", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": ["a.vn/x"]}],
+    ["url-ftp", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": ["ftp://a.vn/x"]}],
+    ["url-chuoi", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": "https://a.vn/1"}],
+    ["url-so", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": [1]}],
+    ["url-null", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": [null]}],
+    ["url-rong", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": []}],
+    ["url-null-ca", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": null}],
+    ["url-6-hong", {"reasonCode": "OTHER", "reasonText": "lý do đủ dài", "evidenceUrls": ["x", "x", "x", "x", "x", "x"]}],
+    ["ma-thuong", {"reasonCode": "other", "reasonText": "lý do đủ dài"}],
+    ["chu-9", {"reasonCode": "DAMAGED", "reasonText": "123456789"}],
+    ["chu-10", {"reasonCode": "DAMAGED", "reasonText": "1234567890"}],
+    ["chu-500", {"reasonCode": "DAMAGED", "reasonText": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
+    ["chu-501", {"reasonCode": "DAMAGED", "reasonText": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
+  ]},
+  {"dto":"duyet","file":"modules/refund/dto/approve-refund-request.dto.js","lop":"ApproveRefundRequestDto","loai":"body","mau":{"adminNote":"Đồng ý"}},
+  {"dto":"tuchoi","file":"modules/refund/dto/reject-refund-request.dto.js","lop":"RejectRefundRequestDto","loai":"body","mau":{"adminNote":"Không đủ bằng chứng"},"them":[
+    ["9", {"adminNote": "123456789"}],
+    ["10", {"adminNote": "1234567890"}]
   ]}
 ]

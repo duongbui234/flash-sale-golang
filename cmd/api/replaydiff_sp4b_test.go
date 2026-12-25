@@ -104,15 +104,30 @@ func TestReplaydiff_4b4(t *testing.T) {
 	replaydiff4b(t, "don", "trading-ks4b4.sql", bangDon, replaydiff.KichBan4b4)
 }
 
+// TestReplaydiff_4b5: sáu route hoàn tiền trên seed trading-ks4b5.sql
+// (+ trading-ks4b5.redis.json); API hoàn của VNPay và MoMo là cổng giả chung.
+func TestReplaydiff_4b5(t *testing.T) {
+	hoan := replaydiff.MoCongHoanGia()
+	t.Cleanup(hoan.Close)
+	t.Setenv("PROBE_HOAN_ENDPOINT", hoan.URL)
+	for _, c := range []string{"MOMO", "VNPAY"} {
+		t.Setenv("RESILIENCE_"+c+"_CHARGE_TIMEOUT_MS", fmt.Sprint(replaydiff.HanBreakerCongGia))
+		t.Setenv("RESILIENCE_"+c+"_CHARGE_ERROR_THR_PCT", "50")
+	}
+	replaydiff4b(t, "hoan", "trading-ks4b5.sql", bangTien, replaydiff.KichBan4b5)
+}
+
 // datCongThu đặt cấu hình thử của ba cổng (ENV của mục tien ở p-offline.mjs).
 func datCongThu(c *config.Config) {
 	con := func(s string) *string { return &s }
 	c.PaymentTimeoutMinutes = 15
-	c.VNPayTmnCode, c.VNPayHashSecret, c.VNPayBaseURL = con("THU4B3"), "bi-mat-thu-vnpay-4b3", "https://vnpay.thu/pay"
+	c.VNPayTmnCode, c.VNPayHashSecret, c.VNPayBaseURL = con("THU4B3"), con("bi-mat-thu-vnpay-4b3"), "https://vnpay.thu/pay"
 	c.VNPayLocale, c.VNPayIPNURL = "vn", "https://api.thu/ipn?a=1"
 	c.MoMoPartnerCode, c.MoMoAccessKey, c.MoMoSecretKey = con("MOMOTHU"), con("khoa-truy-cap-thu"), con("bi-mat-thu-momo-4b3")
 	c.MoMoEndpoint, c.MoMoIPNURL, c.MoMoRedirectURL = con(os.Getenv("PROBE_MOMO_ENDPOINT")), con("https://api.thu/momo?a=1&b=2"), con("https://fe.thu/trả về")
-	c.ResilienceMoMoChargeTimeoutMS = replaydiff.HanBreakerCongGia
+	hoan := os.Getenv("PROBE_HOAN_ENDPOINT")
+	c.VNPayAPIURL, c.VNPayAPITimeoutMS, c.MoMoRefundEndpoint = hoan+"/vnpay/hoan", 30000, con(hoan+"/momo/hoan")
+	c.ResilienceMoMoChargeTimeoutMS, c.ResilienceVNPayChargeTimeoutMS = replaydiff.HanBreakerCongGia, replaydiff.HanBreakerCongGia
 	c.MockHashSecret, c.MockPaymentDelayMS = "bi-mat-thu-mock-4b3", 0
 	c.ThrottlerCheckoutRate, c.ThrottlerCheckoutCap = 0.166, 10
 }

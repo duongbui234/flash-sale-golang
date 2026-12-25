@@ -122,7 +122,7 @@ type Config struct {
 	PaymentExpiryBatchSize          int
 	PaymentExpiryLockTTLSeconds     int
 	VNPayTmnCode                    *string
-	VNPayHashSecret                 string
+	VNPayHashSecret                 *string
 	VNPayBaseURL                    string
 	VNPayIPNURL                     string
 	VNPayLocale                     string
@@ -137,6 +137,14 @@ type Config struct {
 	MockHashSecret                  string
 	ResilienceMoMoChargeTimeoutMS   float64
 	ResilienceMoMoChargeErrorThrPct float64
+
+	// Hoàn tiền (env.validation.ts:55, 58, 83-84, SP4b lát 5). MOMO_REFUND_ENDPOINT
+	// Nest không khai trong Joi.
+	VNPayAPIURL                      string
+	VNPayAPITimeoutMS                int
+	MoMoRefundEndpoint               *string
+	ResilienceVNPayChargeTimeoutMS   float64
+	ResilienceVNPayChargeErrorThrPct float64
 
 	// WorkersOn là GO_WORKERS_ON đã qua worker.PhanTich (spec SP4 §3.4): tên
 	// worker chạy ngầm Go bật, mặc định rỗng. Tên lạ ⇒ không boot.
@@ -332,7 +340,7 @@ func loadFrom(env map[string]string) (*Config, error) {
 		PaymentExpiryBatchSize:          nguyenJoi("PAYMENT_EXPIRY_BATCH_SIZE", 100, 1, 1000),
 		PaymentExpiryLockTTLSeconds:     nguyenJoi("PAYMENT_EXPIRY_LOCK_TTL_SECONDS", 50, 10, 300),
 		VNPayTmnCode:                    coMat(env, "VNPAY_TMN_CODE"),
-		VNPayHashSecret:                 str("VNPAY_HASH_SECRET", false),
+		VNPayHashSecret:                 coMat(env, "VNPAY_HASH_SECRET"),
 		VNPayBaseURL:                    uriJoi("VNPAY_BASE_URL", "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html", false),
 		VNPayIPNURL:                     uriJoi("VNPAY_IPN_URL", "", true),
 		VNPayLocale:                     "vn",
@@ -347,6 +355,12 @@ func loadFrom(env map[string]string) (*Config, error) {
 		MockHashSecret:                  "mock-dev-secret-not-for-production",
 		ResilienceMoMoChargeTimeoutMS:   soJoi("RESILIENCE_MOMO_CHARGE_TIMEOUT_MS", 5000, 100),
 		ResilienceMoMoChargeErrorThrPct: soJoiKhoang("RESILIENCE_MOMO_CHARGE_ERROR_THR_PCT", 50, 1, 100),
+
+		VNPayAPIURL:                      uriJoi("VNPAY_API_URL", "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction", false),
+		VNPayAPITimeoutMS:                nguyenJoi("VNPAY_API_TIMEOUT_MS", 30000, 5000, 60000),
+		MoMoRefundEndpoint:               coMat(env, "MOMO_REFUND_ENDPOINT"),
+		ResilienceVNPayChargeTimeoutMS:   soJoi("RESILIENCE_VNPAY_CHARGE_TIMEOUT_MS", 5000, 100),
+		ResilienceVNPayChargeErrorThrPct: soJoiKhoang("RESILIENCE_VNPAY_CHARGE_ERROR_THR_PCT", 50, 1, 100),
 	}
 
 	if v, co := env["VNPAY_LOCALE"]; co {

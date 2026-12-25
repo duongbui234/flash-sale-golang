@@ -169,3 +169,48 @@ func TestTieuThu_ViDungGiuaChung(t *testing.T) {
 		t.Errorf("rollback mà còn trừ lượt: %s", co)
 	}
 }
+
+// Trả lượt theo từng dòng payment_discounts; ví của người khác và của nhóm khác giữ
+// nguyên. Version của mã không đổi.
+func TestNha(t *testing.T) {
+	k, ctx := moKhoMa(t), context.Background()
+	for _, ma := range []string{"A", "B", "NGOAI"} {
+		k.ma(ma, maTuy{vi: "co"})
+	}
+	nhom, khac := uuid.New(), uuid.New()
+	if _, err := k.tieuThu(k.uid, nhom, "A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.tieuThu(k.uid, khac, "NGOAI"); err != nil {
+		t.Fatal(err)
+	}
+	k.chay(`UPDATE marketing.coupons SET usage_count = 7 WHERE code = 'B'`)
+	k.chay(`UPDATE marketing.voucher_wallets w SET used_at = now(), order_group_id = $1 FROM marketing.coupons c WHERE c.id = w.coupon_id AND c.code = 'B'`, nhom)
+	k.chay(`INSERT INTO marketing.payment_discounts (group_id, coupon_id, coupon_code, coupon_kind, discount_amount)
+		SELECT $1, id, code, 'DISCOUNT', 1 FROM marketing.coupons, generate_series(1, 2) WHERE code = 'B'`, nhom)
+	ban := uuid.New()
+	k.chay(`INSERT INTO iam.users (id, email, password, updated_at) VALUES ($1, 'ban@test', '!', now())`, ban)
+	k.chay(`INSERT INTO marketing.voucher_wallets (user_id, coupon_id, used_at, order_group_id, expires_at) SELECT $1, id, now(), $2, now() FROM marketing.coupons WHERE code = 'A'`, ban, nhom)
+
+	nha := func(n uuid.UUID) error {
+		return pgx.BeginFunc(ctx, k.pool, func(tx pgx.Tx) error { return k.g.Nha(ctx, tx, n, k.uid) })
+	}
+	if err := nha(nhom); err != nil {
+		t.Fatal(err)
+	}
+	if err := nha(uuid.New()); err != nil {
+		t.Errorf("nhóm không mã: %v", err)
+	}
+	for code, muon := range map[string]string{"A": "0 1", "B": "5 0", "NGOAI": "1 1"} {
+		if co := k.coupon(code); co != muon {
+			t.Errorf("%s: lượt, version = %s, muốn %s", code, co, muon)
+		}
+	}
+	if co := k.doc(`SELECT string_agg(concat_ws(' ', c.code, w.user_id = $1, w.used_at IS NULL, w.order_group_id IS NULL), '|' ORDER BY c.code, w.user_id = $1)
+		FROM marketing.voucher_wallets w JOIN marketing.coupons c ON c.id = w.coupon_id`, k.uid); co != "A f f f|A t t t|B t t t|NGOAI t f f" {
+		t.Errorf("ví: %s", co)
+	}
+	if co := k.doc(`SELECT (updated_at = $1)::text FROM marketing.coupons WHERE code = 'A'`, dongHoThu()); co != "true" {
+		t.Error("updated_at của mã không theo đồng hồ app")
+	}
+}

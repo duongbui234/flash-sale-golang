@@ -15,5 +15,19 @@
     ["ngay-my","toDate=12/12/2026"],
     ["ngay-lap","toDate=2026-12-01&toDate=2026-12-02"]
   ]},
-  {"dto":"tao","file":"modules/payment/dto/create-payment.dto.js","lop":"CreatePaymentDto","loai":"body"}
+  {"dto":"tao","file":"modules/payment/dto/create-payment.dto.js","lop":"CreatePaymentDto","loai":"body"},
+  {"dto":"hoan","file":"modules/payment/dto/refund-payment.dto.js","lop":"RefundPaymentDto","loai":"body","mau":{"reason":"Khách trả hàng"},"them":[
+    ["9", {"reason": "123456789"}],
+    ["10", {"reason": "1234567890"}],
+    ["10-khoang-trang", {"reason": "          "}],
+    ["emoji-9", {"reason": "12345678😀"}],
+    ["vs16", {"reason": "123456789️"}],
+    ["html", {"reason": "<b>đậm</b> và & dấu"}]
+  ]},
+  {"dto":"chot","file":"modules/payment/dto/resolve-refund.dto.js","lop":"ResolveRefundDto","loai":"body","mau":{"result":"SUCCESS","note":"Đã đối chiếu"},"them":[
+    ["failed", {"result": "FAILED", "note": "x"}],
+    ["thuong", {"result": "success", "note": "x"}],
+    ["mang", {"result": ["SUCCESS"], "note": "x"}],
+    ["note-khoang-trang", {"result": "SUCCESS", "note": " "}]
+  ]}
 ]

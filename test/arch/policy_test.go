@@ -82,6 +82,11 @@ var allowlistADR004 = []Canh{
 	{Tu: "trading/payment", Den: "trading/order", LyDo: "spec SP4b §7.1 (lát 3): webhook chuyển đơn của nhóm sang PAID hay " +
 		"CANCELLED trong tx của payment bằng order.Chuyen — PaymentService của Nest tiêm OrderService " +
 		"(payment.service.ts:425). Một chiều; order không import payment"},
+	{Tu: "trading/payment", Den: "marketing/voucher", LyDo: "spec SP4b §7.1 (lát 5): hoàn đủ cả payment thì trả lại lượt mã bằng " +
+		"voucher.GiamGia.Nha trong tx của payment — PaymentService của Nest tiêm VoucherService " +
+		"(payment.service.ts:1005). Một chiều; voucher không import trading"},
+	{Tu: "trading/refund", Den: "trading/payment", LyDo: "spec SP4b §7.1 (lát 5): duyệt yêu cầu hoàn gọi payment.HoanTien — " +
+		"RefundService của Nest tiêm PaymentService (refund.service.ts:27). Một chiều; payment không import refund"},
 }
 
 // ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,

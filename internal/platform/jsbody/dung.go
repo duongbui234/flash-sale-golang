@@ -25,6 +25,12 @@ func TaoObject(keys []string, vals []Value) Value {
 // So dựng giá trị số.
 func So(f float64) Value { return giaTriSo(f) }
 
+// ChuoiTuByte là Buffer.toString('utf8') của Node: byte hỏng thành U+FFFD.
+func ChuoiTuByte(b []byte) Value { return giaTriChuoi(wtf8(giaiUTF8(b))) }
+
+// Null là giá trị null.
+func Null() Value { return giaTriNull }
+
 // Bool dựng giá trị boolean.
 func Bool(b bool) Value {
 	if b {

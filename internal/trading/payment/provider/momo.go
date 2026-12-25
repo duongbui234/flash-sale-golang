@@ -16,8 +16,9 @@ import (
 type MoMo struct {
 	KhoaTruyCap, BiMat                      *string
 	MaDoiTac, Endpoint, IPNURL, RedirectURL *string
+	RefundEndpoint                          *string
 	UUID                                    func() string // nil ⇒ uuid v4 ngẫu nhiên
-	HTTP                                    *http.Client
+	HTTP                                    *http.Client  // nil ⇒ khachCong
 	CB                                      *breaker.Breaker
 }
 

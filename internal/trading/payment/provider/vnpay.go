@@ -3,10 +3,12 @@ package provider
 import (
 	"context"
 	"crypto/sha512"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf16"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
@@ -15,8 +17,17 @@ import (
 type VNPay struct {
 	MaMay       *string // VNPAY_TMN_CODE, nil là vắng
 	BiMat       BiMat
+	VangBiMat   bool // không có VNPAY_HASH_SECRET, khác với có mà rỗng ở câu lỗi hoàn tiền
 	URL, Locale string
 	IPNURL      string // rỗng ⇒ không gửi vnp_NotifyUrl
+
+	// Hoàn tiền: API riêng, hạn HTTP VNPAY_API_TIMEOUT_MS, breaker "vnpay-charge".
+	APIURL *string
+	HanAPI time.Duration
+	HTTP   *http.Client // nil ⇒ khachCong
+	CB     *breaker.Breaker
+	UUID   func() string    // nil ⇒ uuid v4 ngẫu nhiên
+	Now    func() time.Time // nil ⇒ clock.NowUTC
 }
 
 func (c VNPay) thieuBiMat() error {

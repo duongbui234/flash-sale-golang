@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
@@ -35,9 +36,15 @@ type taoService interface {
 	Tao(ctx context.Context, uid uuid.UUID, y yeuCauTao, khoa string, kh khach) (*PaymentMoi, error)
 }
 
+type hoanService interface {
+	HoanChoAdmin(ctx context.Context, l LenhHoan, ng audit.Nguon) (*KetQuaHoan, error)
+	Chot(ctx context.Context, l LenhChot) (*KetQuaChot, error)
+}
+
 type handler struct {
 	svc  paymentService
 	tao  taoService
+	hoan hoanService
 	idem *idempotency.Service
 	wh   xuLyIPN
 	cong []Cong
@@ -58,8 +65,10 @@ func tra[T any](w http.ResponseWriter, r *http.Request, v T, err error) {
 }
 
 // pathID là ParseUUIDPipe trên {id}: trả chuỗi nguyên văn (Nest in lại nó).
-func pathID(r *http.Request) (string, error) {
-	s := chi.URLParam(r, "id")
+func pathID(r *http.Request) (string, error) { return pathUUID(r, "id") }
+
+func pathUUID(r *http.Request, ten string) (string, error) {
+	s := chi.URLParam(r, ten)
 	if !jsquery.PathUUID(s) {
 		return "", loiHTTP{loai: httpx.ErrBadRequest, msg: jsquery.MsgPathUUID}
 	}
@@ -117,6 +126,57 @@ func (h *handler) taoPayment(w http.ResponseWriter, r *http.Request) {
 		}
 		return h.tao.Tao(r.Context(), uid, yeuCauTaoTu(t), khoa, kh)
 	})
+}
+
+// hoanTien: POST /admin/payments/{id}/refund (201). Thân sai báo trước id sai, như
+// các pipe của Nest.
+func (h *handler) hoanTien(w http.ResponseWriter, r *http.Request) {
+	uid, err := nguoiGoi(r)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	t, err := schemaHoan.Validate(jsbody.From(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	kq, err := h.hoan.HoanChoAdmin(r.Context(), LenhHoan{PaymentID: id, NguoiGoi: uid.String(), IP: httpx.ChuoiHeaderNode(httpx.ClientIP(r)), LyDo: t.Lay("reason")},
+		audit.NguonTu(r))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.WriteCreated(w, kq, "")
+}
+
+// chotHoan: PATCH /admin/payments/{id}/refund-transactions/{txnId}/resolve.
+func (h *handler) chotHoan(w http.ResponseWriter, r *http.Request) {
+	uid, err := nguoiGoi(r)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	t, err := schemaChot.Validate(jsbody.From(r.Context()))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	l := LenhChot{KetQua: t.Lay("result").ChuoiUTF8(), GhiChu: t.Lay("note"), NguoiGoi: uid.String(), Nguon: audit.NguonTu(r)}
+	if l.PaymentID, err = pathID(r); err == nil {
+		l.TxnID, err = pathUUID(r, "txnId")
+	}
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	kq, err := h.hoan.Chot(r.Context(), l)
+	tra(w, r, kq, err)
 }
 
 func (h *handler) danhSachAdmin(w http.ResponseWriter, r *http.Request) {

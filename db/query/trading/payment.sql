@@ -120,3 +120,90 @@ WHERE id = sqlc.arg(id)::uuid AND status = 'PENDING' AND version = sqlc.arg(vers
 -- name: DonChoCuaNhom :many
 -- cross-read: trading.orders (chủ: trading/order)
 SELECT id FROM trading.orders WHERE group_id = sqlc.arg(group_id)::uuid AND status = 'PENDING';
+
+-- ── Hoàn tiền (PaymentService.refund, resolveRefundTransaction, SP4b lát 5) ─
+
+-- name: CoLuotHoanCho :one
+SELECT EXISTS (SELECT 1 FROM trading.payment_transactions
+               WHERE payment_id = sqlc.arg(payment_id)::uuid AND type = 'REFUND' AND status = 'PENDING');
+
+-- name: MaGiaoDichThuMuon :one
+-- findLateChargeProviderRef: payment EXPIRED, FAILED không giữ provider_txn_id.
+SELECT provider_ref FROM trading.payment_transactions
+WHERE payment_id = sqlc.arg(payment_id)::uuid AND type = 'WEBHOOK' AND status = 'SUCCESS'
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: DonDeHoan :many
+-- cross-read: trading.orders (chủ: trading/order)
+-- order.findMany({ where: { groupId } }): không orderBy, thứ tự đi vào thông điệp lỗi.
+SELECT id, status::text AS status, total_price
+FROM trading.orders
+WHERE group_id = sqlc.arg(group_id)::uuid;
+
+-- name: LuotHoanDaGiu :many
+-- raw_request của các lượt hoàn đã xong hay đang chờ.
+SELECT raw_request FROM trading.payment_transactions
+WHERE payment_id = sqlc.arg(payment_id)::uuid AND type = 'REFUND' AND status IN ('SUCCESS', 'PENDING');
+
+-- name: DonDangXinHoan :many
+-- cross-read: trading.refund_requests (chủ: trading/refund)
+SELECT order_id FROM trading.refund_requests
+WHERE order_id = ANY(sqlc.arg(order_ids)::uuid[]) AND status = 'PENDING';
+
+-- name: GiuTienHoan :execrows
+-- Giành quyền: cộng trước số định hoàn. 0 dòng là thua một lượt khác.
+UPDATE trading.payments
+SET refunded_amount = refunded_amount + sqlc.arg(so_tien)::numeric, version = version + 1, updated_at = sqlc.arg(luc)::timestamp(3)
+WHERE id = sqlc.arg(id)::uuid AND version = sqlc.arg(version)::int AND status = sqlc.arg(status)::text::trading."PaymentStatus";
+
+-- name: ThemLuotHoan :one
+INSERT INTO trading.payment_transactions (payment_id, type, status, amount, raw_request, created_at)
+VALUES (sqlc.arg(payment_id)::uuid, 'REFUND', 'PENDING', sqlc.arg(amount)::numeric, sqlc.arg(raw_request)::jsonb, sqlc.arg(luc)::timestamp(3))
+RETURNING id;
+
+-- name: ChargeDau :one
+SELECT raw_response FROM trading.payment_transactions
+WHERE payment_id = sqlc.arg(payment_id)::uuid AND type = 'CHARGE'
+ORDER BY created_at ASC
+LIMIT 1;
+
+-- name: GhiKetQuaHoan :execrows
+-- 0 dòng là lượt hoàn đã được chốt. Tham số NULL ⇒ giữ cột.
+UPDATE trading.payment_transactions
+SET status = sqlc.arg(sang)::text::trading."PaymentTransactionStatus",
+    provider_ref = coalesce(sqlc.narg(provider_ref)::text, provider_ref),
+    provider_code = coalesce(sqlc.narg(provider_code)::text, provider_code),
+    error_message = coalesce(sqlc.narg(error_message)::text, error_message),
+    raw_response = sqlc.arg(raw_response)::jsonb
+WHERE id = sqlc.arg(id)::uuid AND status = 'PENDING';
+
+-- name: NhaTienHoan :exec
+UPDATE trading.payments
+SET refunded_amount = refunded_amount - sqlc.arg(so_tien)::numeric, version = version + 1, updated_at = sqlc.arg(luc)::timestamp(3)
+WHERE id = sqlc.arg(id)::uuid;
+
+-- name: ChotHoanPayment :execrows
+-- da_du: cả payment đã hoàn. 0 dòng là payment vừa đổi.
+UPDATE trading.payments
+SET status = CASE WHEN sqlc.arg(da_du)::bool THEN 'REFUNDED' ELSE status END,
+    refunded_at = CASE WHEN sqlc.arg(da_du)::bool THEN sqlc.arg(luc)::timestamp(3) ELSE refunded_at END,
+    metadata = coalesce(sqlc.narg(metadata)::jsonb, metadata),
+    version = version + 1,
+    updated_at = sqlc.arg(luc)::timestamp(3)
+WHERE id = sqlc.arg(id)::uuid AND version = sqlc.arg(version)::int;
+
+-- name: LuotHoanTheoID :one
+SELECT id, status::text AS status, amount, raw_request, raw_response, created_at
+FROM trading.payment_transactions
+WHERE id = sqlc.arg(id)::uuid AND payment_id = sqlc.arg(payment_id)::uuid AND type = 'REFUND';
+
+-- name: DuyetYeuCauKhiChot :one
+-- cross-write: trading.refund_requests (chủ: trading/refund)
+-- Chốt tay SUCCESS duyệt luôn yêu cầu còn PENDING; không dòng nào là yêu cầu đã xử lý.
+UPDATE trading.refund_requests
+SET status = 'APPROVED', admin_user_id = sqlc.arg(admin_user_id)::uuid, admin_note = sqlc.arg(admin_note)::text,
+    payment_id = sqlc.arg(payment_id)::uuid, refunded_amount = sqlc.arg(refunded_amount)::numeric, provider_refund_id = NULL,
+    processed_at = sqlc.arg(luc)::timestamp(3)
+WHERE id = sqlc.arg(id)::uuid AND status = 'PENDING'
+RETURNING order_id, user_id;

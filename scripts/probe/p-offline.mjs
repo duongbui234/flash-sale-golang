@@ -164,7 +164,7 @@ globalThis.Date = new Proxy(DateThat, {
 // randomUUID tất định cho object key của MinioService (lát 3d.2): lời gọi từ
 // minio.service.js lấy 0a000000-0000-4000-8000-<đếm 12 hex>, đếm về 0 mỗi
 // xoa(); mọi lời gọi khác dùng bản thật. Phía Go: routerDeps.SinhUUID.
-// Cổng MoMo (requestId) và MOCK (8 ký tự đầu thành mã giao dịch, lát 4b3): đếm
+// Cổng MoMo, VNPay (requestId) và MOCK (8 ký tự đầu thành mã giao dịch, lát 4b3): đếm
 // ở nhóm đầu, 0b<đếm 6 hex>-0000-4000-8000-000000000000, cũng về 0 mỗi xoa().
 const uuidThat = crypto.randomUUID.bind(crypto);
 let demUUID = 0;
@@ -180,7 +180,7 @@ crypto.randomUUID = (...a) => {
     demNhom += 1;
     return '0c' + demNhom.toString(16).padStart(6, '0') + '-0000-4000-8000-000000000000';
   }
-  if (/(momo|mock)\.provider\.js/.test(st)) {
+  if (/(momo|mock|vnpay)\.provider\.js/.test(st)) {
     demUUIDCong += 1;
     return '0b' + demUUIDCong.toString(16).padStart(6, '0') + '-0000-4000-8000-000000000000';
   }
@@ -471,6 +471,8 @@ const MODULE = {
       PAYMENT_TIMEOUT_MINUTES: 15,
       VNPAY_TMN_CODE: 'THU4B3', VNPAY_HASH_SECRET: 'bi-mat-thu-vnpay-4b3', VNPAY_BASE_URL: 'https://vnpay.thu/pay', VNPAY_LOCALE: 'vn', VNPAY_IPN_URL: 'https://api.thu/ipn?a=1',
       MOMO_PARTNER_CODE: 'MOMOTHU', MOMO_ACCESS_KEY: 'khoa-truy-cap-thu', MOMO_SECRET_KEY: 'bi-mat-thu-momo-4b3', MOMO_ENDPOINT: process.env.PROBE_MOMO_ENDPOINT ?? 'http://127.0.0.1:9/tao',
+      VNPAY_API_URL: (process.env.PROBE_HOAN_ENDPOINT ?? 'http://127.0.0.1:9') + '/vnpay/hoan', VNPAY_API_TIMEOUT_MS: 30000,
+      MOMO_REFUND_ENDPOINT: (process.env.PROBE_HOAN_ENDPOINT ?? 'http://127.0.0.1:9') + '/momo/hoan',
       MOMO_IPN_URL: 'https://api.thu/momo?a=1&b=2', MOMO_REDIRECT_URL: 'https://fe.thu/trả về',
       FRONTEND_URL: 'http://localhost:3000', MOCK_HASH_SECRET: 'bi-mat-thu-mock-4b3', MOCK_PAYMENT_DELAY_MS: 0, MOCK_PAYMENT_FAIL_RATE: 0,
     };
@@ -567,6 +569,17 @@ const MODULE = {
         'trading.refund_requests', 'catalog.inventories', 'catalog.inventory_ledger', 'platform.outbox_events', 'platform.idempotency_keys', 'platform.audit_logs']
         .map((ten) => ({ ten, sapTheo: ten === 'platform.idempotency_keys' ? ['user_id', 'endpoint', 'key'] : ['id'] })),
     };
+  },
+  // SP4b lát 5: sáu route hoàn tiền (và route đọc của ba controller) trên đúng dàn
+  // của mục tien; hai API hoàn là cổng giả PROBE_HOAN_ENDPOINT.
+  hoan: () => {
+    const m = MODULE.tien();
+    return { ...m,
+      controllers: [...m.controllers, dist('modules/payment/admin/refund.controller.js').RefundController,
+        dist('modules/refund/refund.controller.js').RefundController,
+        dist('modules/refund/refund-admin.controller.js').RefundAdminController],
+      providers: [...m.providers, dist('modules/refund/refund.service.js').RefundService],
+      seed: 'trading-ks4b5.sql' };
   },
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
@@ -914,6 +927,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'don') {
     h['x-correlation-id'] = 'ks4b4-offline';
     h['user-agent'] = 'ks4b4-probe';
+  } else if (TEN_MODULE === 'hoan') {
+    h['x-correlation-id'] = 'ks4b5-offline';
+    h['user-agent'] = 'ks4b5-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

@@ -1,7 +1,6 @@
 // internal/trading/refund/service.go
 //
-// Phần đọc của RefundService (Nest 3ed244e). Tạo, huỷ, duyệt, từ chối còn ở
-// Nest (lát 5).
+// Phần đọc của RefundService (Nest 3ed244e); phần ghi ở ghi.go.
 package refund
 
 import (

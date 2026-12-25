@@ -1,0 +1,14 @@
+{
+  "_ghiChu": "Phiên Redis của SP4b lát 5, đặt SAU session:off-<role> mặc định; mọi phiên có lastAuthAt trong 15 phút (cả sáu route đòi). off-user3 049942 (USER, người lạ), off-admin2 (ADMIN thứ hai). off-<role>-cu: 15 phút + 1 ms; -bien: đúng 15 phút; -khong-gio: không có giờ đăng nhập.",
+  "session:off-admin": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-seller": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a02\",\"role\":\"SELLER\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-user": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049941\",\"role\":\"USER\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-user3": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049942\",\"role\":\"USER\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-admin2": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a03\",\"role\":\"ADMIN\",\"createdAt\":1794625000000,\"lastAuthAt\":1794625400000}",
+  "session:off-user-cu": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049941\",\"role\":\"USER\",\"createdAt\":1794620000000,\"lastAuthAt\":1794624545677}",
+  "session:off-user-bien": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049941\",\"role\":\"USER\",\"createdAt\":1794620000000,\"lastAuthAt\":1794624545678}",
+  "session:off-user-khong-gio": "{\"userId\":\"5b2c0000-0000-7000-8000-000000049941\",\"role\":\"USER\"}",
+  "session:off-admin-cu": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1794620000000,\"lastAuthAt\":1794624545677}",
+  "session:off-admin-bien": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\",\"createdAt\":1794620000000,\"lastAuthAt\":1794624545678}",
+  "session:off-admin-khong-gio": "{\"userId\":\"5b2c0000-0000-7000-8000-000000000a01\",\"role\":\"ADMIN\"}"
+}
