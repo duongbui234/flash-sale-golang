@@ -368,5 +368,17 @@
 # Bước 4: đặt hàng (cùng cron order-expiry).
 - match: "POST /api/v1/checkout"
   mode: go
+# SP4b lát 4 — thao tác đơn, bốn bước (docs/runbook-sp4b-lat4.md).
+- match: "PATCH /api/v1/orders/{id}/confirm"
+  mode: go
+# Bước 2: giao hàng.
+- match: "PATCH /api/v1/orders/{id}/ship"
+  mode: go
+# Bước 3: nhận hàng (cùng cron order-auto-complete).
+- match: "POST /api/v1/orders/{id}/confirm-delivered"
+  mode: go
+# Bước 4: huỷ đơn.
+- match: "POST /api/v1/orders/{id}/cancel"
+  mode: go
 - match: "*"
   mode: nest
