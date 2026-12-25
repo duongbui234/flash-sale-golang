@@ -164,3 +164,15 @@ sql:
         <<: *go_chung
         package: marketingdb
         out: internal/marketing/internal/marketingdb
+
+  # trading (spec SP4b §7.1, lát 1): context nhiều module, query đầu tiên là
+  # db/query/trading/cart.sql (module trading/cart). Thêm CÙNG commit với query
+  # đó (xem ghi chú đầu danh sách sql:).
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query/trading
+    gen:
+      go:
+        <<: *go_chung
+        package: tradingdb
+        out: internal/trading/internal/tradingdb

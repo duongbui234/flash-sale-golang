@@ -41,9 +41,7 @@ var notServedYet = map[string]string{
 	"health-ready-shutting-down":      "probe đang shutdown (503) — replay cần cho server Go đang chạy vào shutdown; khoá ở internal/health",
 
 	"products-list-401-no-token": "Go chưa mount /api/v1/products (SP1 — module catalog)",
-	"cart-401-no-token":          "Go chưa mount /api/v1/cart/items (SP1 — module trading)",
-	"authn-401-bad-token":        "Go chưa mount /api/v1/cart (SP1 — module trading)",
-	"authn-401-session-revoked": "Go chưa mount /api/v1/cart (SP1), VÀ bản chụp này là special " +
+	"authn-401-session-revoked": "bản chụp này là special " +
 		"`login-logout-reuse` — không replay lại được bằng một lệnh gọi HTTP đơn " +
 		"(cần login/logout thật trên NestJS để lấy một token đã bị thu hồi)",
 	// validation-key-la, validation-missing-required, validation-bad-format:
@@ -210,8 +208,23 @@ func soSanhBody(t *testing.T, rec golden.Record, raw []byte) {
 		t.Errorf("body Go không phải JSON hợp lệ (%v) nhưng golden NestJS là JSON; raw=%q", err, raw)
 		return
 	}
+	chuanCorrelationID(got, rec.Body)
 	for _, d := range deepDiff("$", got, rec.Body) {
 		t.Error(d)
+	}
+}
+
+// chuanCorrelationID: thân lỗi golden đã nâng mang golden.CorrelationIDGolden
+// (id thật lúc chụp không lưu) — luật của golden.ChuanHoaCorrelationID: id
+// ngẫu nhiên của request replay được thay, còn "unknown" vẫn phải khớp đúng.
+func chuanCorrelationID(got, muon any) {
+	g, ok1 := got.(map[string]any)
+	m, ok2 := muon.(map[string]any)
+	if !ok1 || !ok2 || m["correlationId"] != golden.CorrelationIDGolden {
+		return
+	}
+	if id, ok := g["correlationId"].(string); ok && id != "" && id != "unknown" {
+		g["correlationId"] = golden.CorrelationIDGolden
 	}
 }
 
