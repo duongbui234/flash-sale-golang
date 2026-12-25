@@ -336,8 +336,9 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 
 // corpusReplaydiffPhuRule là module có corpus test/golden/offline/<m>.muc.jsonl
 // được tính là bằng chứng phủ rule thay cho golden JSON (lát 3c–3g):
-// shop 3c, product-image 3d.1, upload 3d.2, product 3e, voucher 3f, review 3g.
-var corpusReplaydiffPhuRule = []string{"shop", "product-image", "upload", "product", "voucher", "review"}
+// shop 3c, product-image 3d.1, upload 3d.2, product 3e, voucher 3f, review 3g,
+// cart SP4b lát 1.
+var corpusReplaydiffPhuRule = []string{"shop", "product-image", "upload", "product", "voucher", "review", "cart"}
 
 // ruleThieuGoldenFixture trả vi phạm: rule mode shadow/go của tbl mà không
 // request nào trong reqs khớp. "Khớp" là CHÍNH tbl.Match trên (method, path

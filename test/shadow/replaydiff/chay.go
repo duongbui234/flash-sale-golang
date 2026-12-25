@@ -135,6 +135,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "review":
 		req.Header.Set("X-Correlation-ID", "ks3g-offline")
 		req.Header.Set("User-Agent", "ks3g-probe")
+	case "cart":
+		req.Header.Set("X-Correlation-ID", "ks4b1-offline")
+		req.Header.Set("User-Agent", "ks4b1-probe")
 	}
 	if m.IdemKey != nil {
 		req.Header["Idempotency-Key"] = []string{*m.IdemKey}
@@ -185,11 +188,16 @@ var (
 	reReviewID      = regexp.MustCompile(`^/api/v1/reviews/([^/]+)(/reports|/votes)?$`)
 	reReviewSeller  = regexp.MustCompile(`^/api/v1/seller/reviews/[^/]+/reply$`)
 	reReviewKiemDuy = regexp.MustCompile(`^/api/v1/admin/reviews/[^/]+/status$`)
+	// SP4b lát 1: dòng giỏ hàng.
+	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
 )
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
 func RouteCua(method, path string) string {
 	path, _, _ = strings.Cut(path, "?")
+	if path == "/api/v1/cart/" { // gạch cuối là cùng route
+		path = "/api/v1/cart"
+	}
 	if strings.HasPrefix(path, "/api/v1/admin/feature-flags/") {
 		name := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/admin/feature-flags/"), "/")
 		if name != "" {
@@ -236,6 +244,9 @@ func RouteCua(method, path string) string {
 	if reReviewKiemDuy.MatchString(path) {
 		return method + " /api/v1/admin/reviews/{id}/status"
 	}
+	if m := reDongGio.FindStringSubmatch(path); m != nil {
+		return method + " /api/v1/cart/items/{id}" + m[1]
+	}
 	if method == http.MethodDelete && reUploadID.MatchString(path) {
 		return method + " /api/v1/upload/{id}"
 	}
@@ -255,7 +266,7 @@ var reIDBuoc = regexp.MustCompile(`\{id:(\d+)\}`)
 // thái đơn điệu cả tiến trình — không biết trước được). Bước N không có
 // data.id ⇒ "khong-co-id" (hai bên cùng nhận 404/400 nếu cùng lệch).
 func ThayIDBuoc(path string, phs []PhanHoi) string {
-	return reIDBuoc.ReplaceAllStringFunc(path, func(s string) string {
+	return reIDBuoc.ReplaceAllStringFunc(thayDongGio(path, phs), func(s string) string {
 		var n int
 		fmt.Sscan(reIDBuoc.FindStringSubmatch(s)[1], &n)
 		if n < len(phs) {
@@ -267,6 +278,42 @@ func ThayIDBuoc(path string, phs []PhanHoi) string {
 			if json.Unmarshal(phs[n].Than, &v) == nil {
 				if id, ok := v.Data.ID.(string); ok {
 					return id
+				}
+			}
+		}
+		return "khong-co-id"
+	})
+}
+
+var reDongBuoc = regexp.MustCompile(`\{dong:(\d+):([0-9a-f]+)\}`)
+
+// thayDongGio thay "{dong:N:đuôi}" bằng id của dòng giỏ đầu tiên trong
+// response bước N có skuId kết thúc bằng đuôi (SP4b lát 1: response giỏ hàng
+// không có data.id). Không thấy ⇒ "khong-co-id".
+func thayDongGio(path string, phs []PhanHoi) string {
+	return reDongBuoc.ReplaceAllStringFunc(path, func(s string) string {
+		m := reDongBuoc.FindStringSubmatch(s)
+		var n int
+		fmt.Sscan(m[1], &n)
+		if n >= len(phs) {
+			return "khong-co-id"
+		}
+		var v struct {
+			Data struct {
+				Shops []struct {
+					Items []struct {
+						ID    string `json:"id"`
+						SkuID string `json:"skuId"`
+					} `json:"items"`
+				} `json:"shops"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(phs[n].Than, &v) == nil {
+			for _, shop := range v.Data.Shops {
+				for _, d := range shop.Items {
+					if strings.HasSuffix(d.SkuID, m[2]) {
+						return d.ID
+					}
 				}
 			}
 		}

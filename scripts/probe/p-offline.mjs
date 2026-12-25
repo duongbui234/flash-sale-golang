@@ -355,6 +355,23 @@ const MODULE = {
       { ten: 'marketing.payment_discounts', sapTheo: ['id'] },
     ],
   }),
+  // SP4b lát 1: CartController với CartService, CartValidationService thật
+  // (spec SP4b §6 lát 1). Seed có .redis.json cho năm user thử.
+  cart: () => {
+    const [AuditService, ProbeAuditService] = auditProbe();
+    return {
+      controllers: [dist('modules/cart/cart.controller.js').CartController],
+      providers: [dist('modules/cart/cart.service.js').CartService,
+        dist('modules/cart/cart-validation.service.js').CartValidationService,
+        { provide: AuditService, useClass: ProbeAuditService }],
+      seed: 'cart-ks4b1.sql',
+      bang: [
+        { ten: 'trading.carts', sapTheo: ['id'] },
+        { ten: 'trading.cart_items', sapTheo: ['id'] },
+        { ten: 'platform.audit_logs', sapTheo: ['created_at', 'id'] },
+      ],
+    };
+  },
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
   // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc
@@ -686,6 +703,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'review') {
     h['x-correlation-id'] = 'ks3g-offline';
     h['user-agent'] = 'ks3g-probe';
+  } else if (TEN_MODULE === 'cart') {
+    h['x-correlation-id'] = 'ks4b1-offline';
+    h['user-agent'] = 'ks4b1-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

@@ -221,3 +221,37 @@ func TestChuanRedis_SapSet(t *testing.T) {
 		t.Fatalf("set chưa sắp: %s", got)
 	}
 }
+
+// SP4b lát 1: dòng giỏ mới không có data.id; "{dong:N:đuôi}" lấy id dòng đầu
+// tiên của response bước N có skuId kết thúc bằng đuôi.
+func TestThayIDBuoc_DongGio(t *testing.T) {
+	phs := []PhanHoi{{Than: []byte(`{"data":{"shops":[{"items":[{"id":"d-1","skuId":"x-f0002"}]},` +
+		`{"items":[{"id":"d-2","skuId":"x-f0001"},{"id":"d-3","skuId":"x-f0001"}]}]}}`)}}
+	for vao, muon := range map[string]string{
+		"/api/v1/cart/items/{dong:0:f0001}":        "/api/v1/cart/items/d-2",
+		"/api/v1/cart/items/{dong:0:f0002}/select": "/api/v1/cart/items/d-1/select",
+		"/api/v1/cart/items/{dong:0:f0009}":        "/api/v1/cart/items/khong-co-id",
+		"/api/v1/cart/items/{dong:5:f0001}":        "/api/v1/cart/items/khong-co-id",
+	} {
+		if got := ThayIDBuoc(vao, phs); got != muon {
+			t.Errorf("ThayIDBuoc(%q) = %q, muốn %q", vao, got, muon)
+		}
+	}
+}
+
+func TestRouteCua_GioHang(t *testing.T) {
+	for path, muon := range map[string]string{
+		"/api/v1/cart":                      "GET /api/v1/cart",
+		"/api/v1/cart/":                     "GET /api/v1/cart",
+		"/api/v1/cart?hacker=1":             "GET /api/v1/cart",
+		"/api/v1/cart/validation":           "GET /api/v1/cart/validation",
+		"/api/v1/cart/items":                "GET /api/v1/cart/items",
+		"/api/v1/cart/items/abc":            "GET /api/v1/cart/items/{id}",
+		"/api/v1/cart/items/abc/select":     "GET /api/v1/cart/items/{id}/select",
+		"/api/v1/cart/items/{dong:0:f0001}": "GET /api/v1/cart/items/{id}",
+	} {
+		if got := RouteCua("GET", path); got != muon {
+			t.Errorf("RouteCua(%q) = %q, muốn %q", path, got, muon)
+		}
+	}
+}
