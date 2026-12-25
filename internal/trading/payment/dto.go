@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
@@ -75,6 +76,16 @@ type GiaoDich struct {
 	CreatedAt    httpx.Time      `json:"createdAt"`
 }
 
+// PaymentMoi là CreatePaymentResponseDto.
+type PaymentMoi struct {
+	PaymentID    uuid.UUID  `json:"paymentId"`
+	PaymentURL   string     `json:"paymentUrl"`
+	Amount       string     `json:"amount"`
+	CurrencyCode string     `json:"currencyCode"`
+	Provider     string     `json:"provider"`
+	ExpiredAt    httpx.Time `json:"expiredAt"`
+}
+
 // ── DTO ─────────────────────────────────────────────────────────────────────
 
 const limitMacDinh = 20 // `filter.limit ?? 20`
@@ -104,6 +115,29 @@ var schemaAdmin = jsquery.Schema{Fields: []jsquery.Field{
 		jsquery.IsInt("limit must be an integer number"),
 	}},
 }}
+
+// schemaTao là CreatePaymentDto.
+var schemaTao = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
+	{Name: "groupId", Checks: []jsquery.CheckThan{jsquery.IsUUIDAllThan("groupId must be a UUID")}},
+	{Name: "provider", Checks: []jsquery.CheckThan{
+		jsquery.IsEnumThan("provider must be one of the following values: VNPAY, MOCK, MOMO", "VNPAY", "MOCK", "MOMO"),
+	}},
+	{Name: "returnUrl", Checks: []jsquery.CheckThan{jsquery.IsUrlThan(jsquery.TuyChonURL{RequireTLD: false}, "returnUrl must be a URL address")}},
+	{Name: "locale", Optional: true, Checks: []jsquery.CheckThan{
+		jsquery.IsEnumThan("locale must be one of the following values: vn, en", "vn", "en"),
+	}},
+}}
+
+// yeuCauTao là CreatePaymentDto. Locale phân biệt null với vắng: metadata ghi
+// null như Nest.
+type yeuCauTao struct {
+	GroupID, Provider string
+	ReturnURL, Locale jsbody.Value
+}
+
+func yeuCauTaoTu(t jsquery.Than) yeuCauTao {
+	return yeuCauTao{GroupID: t.Lay("groupId").ChuoiUTF8(), Provider: t.Lay("provider").ChuoiUTF8(), ReturnURL: t.Lay("returnUrl"), Locale: t.Lay("locale")}
+}
 
 // boLoc là query của GET /admin/payments sau ValidationPipe; "" và nil ⇒ vắng.
 // Ba field mảng: nhiều phần tử ⇒ key lặp (giá trị JS là mảng).

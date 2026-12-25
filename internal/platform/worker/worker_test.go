@@ -39,13 +39,13 @@ func TestPhanTich(t *testing.T) {
 	})
 }
 
-// TatCa đủ 10 tên của Global Constraints, theo thứ tự cắt spec §7.2, và
+// TatCa: 10 tên của SP4a theo thứ tự cắt spec §7.2, rồi các cron của SP4b;
 // PhanTich nhận từng tên.
 func TestTatCa(t *testing.T) {
 	muon := []string{
 		"search-popular", "idempotency-cleanup", "outbox-cleanup", "search-log-partition",
 		"review-aggregation", "product-view", "search-sync", "search-category-moved",
-		"outbox-publisher", "file-gc",
+		"outbox-publisher", "file-gc", "payment-expiry",
 	}
 	if !reflect.DeepEqual(TatCa, muon) {
 		t.Fatalf("TatCa = %#v, muốn %#v", TatCa, muon)

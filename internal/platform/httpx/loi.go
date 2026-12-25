@@ -117,7 +117,7 @@ var tenTrangThai = map[int]string{
 func ThanLoiTu(err error) ThanLoi {
 	status, msg := StatusFor(err)
 	t := ThanLoi{Status: status, Msg: msg}
-	if status >= http.StatusInternalServerError {
+	if status == http.StatusInternalServerError {
 		return t
 	}
 	var ml MaLoier

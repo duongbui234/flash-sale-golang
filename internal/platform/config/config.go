@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -110,13 +111,29 @@ type Config struct {
 	ThrottlerLoginRate      float64
 	ThrottlerLoginCap       float64
 
-	// Cổng thanh toán (env.validation.ts:51-64, SP4b lát 3), phần webhook dùng.
-	// VNPAY_HASH_SECRET vắng hay ngắn thì lỗi lúc gọi; MOMO_* Nest không khai
-	// Joi: nil là vắng (getOrThrow ném lúc gọi), chuỗi rỗng là có mặt.
-	VNPayHashSecret string
-	MoMoAccessKey   *string
-	MoMoSecretKey   *string
-	MockHashSecret  string
+	// Thanh toán (env.validation.ts:47-64, 81-82, SP4b lát 3).
+	// VNPAY_HASH_SECRET vắng hay ngắn thì lỗi lúc gọi. Con trỏ: nil là vắng
+	// (getOrThrow của Nest ném lúc gọi), chuỗi rỗng là có mặt; MOMO_* Nest không
+	// khai trong Joi.
+	PaymentTimeoutMinutes           int
+	PaymentExpiryBatchSize          int
+	PaymentExpiryLockTTLSeconds     int
+	VNPayTmnCode                    *string
+	VNPayHashSecret                 string
+	VNPayBaseURL                    string
+	VNPayIPNURL                     string
+	VNPayLocale                     string
+	MoMoPartnerCode                 *string
+	MoMoAccessKey                   *string
+	MoMoSecretKey                   *string
+	MoMoEndpoint                    *string
+	MoMoIPNURL                      *string
+	MoMoRedirectURL                 *string
+	MockPaymentDelayMS              int
+	MockPaymentFailRate             float64
+	MockHashSecret                  string
+	ResilienceMoMoChargeTimeoutMS   float64
+	ResilienceMoMoChargeErrorThrPct float64
 
 	// WorkersOn là GO_WORKERS_ON đã qua worker.PhanTich (spec SP4 §3.4): tên
 	// worker chạy ngầm Go bật, mặc định rỗng. Tên lạ ⇒ không boot.
@@ -197,6 +214,30 @@ func loadFrom(env map[string]string) (*Config, error) {
 	}
 	soJoi := func(key string, def, min float64) float64 {
 		return soJoiKhoang(key, def, min, math.Inf(1))
+	}
+	// nguyenJoi thêm .integer().
+	nguyenJoi := func(key string, def, min, max int) int {
+		f := soJoiKhoang(key, float64(def), float64(min), float64(max))
+		if f != math.Trunc(f) {
+			missing = append(missing, key+" (không phải số nguyên)")
+			return def
+		}
+		return int(f)
+	}
+	// uriJoi là Joi.string().uri(): có scheme. rong: .allow('').
+	uriJoi := func(key, def string, rong bool) string {
+		v, co := env[key]
+		if !co {
+			return def
+		}
+		if v == "" && rong {
+			return v
+		}
+		if u, err := url.Parse(v); err != nil || u.Scheme == "" {
+			missing = append(missing, key+" (không phải URI)")
+			return def
+		}
+		return v
 	}
 	// boolJoi đọc THROTTLER_FAIL_OPEN như Nest: Joi.boolean() chỉ nhận
 	// "true"/"false" (cắt khoảng trắng hai đầu, không phân biệt hoa thường),
@@ -282,10 +323,31 @@ func loadFrom(env map[string]string) (*Config, error) {
 		ThrottlerLoginRate:      soJoi("THROTTLER_LOGIN_RATE", 0.083, 0.001),
 		ThrottlerLoginCap:       soJoi("THROTTLER_LOGIN_CAP", 5, 1),
 
-		VNPayHashSecret: str("VNPAY_HASH_SECRET", false),
-		MoMoAccessKey:   coMat(env, "MOMO_ACCESS_KEY"),
-		MoMoSecretKey:   coMat(env, "MOMO_SECRET_KEY"),
-		MockHashSecret:  "mock-dev-secret-not-for-production",
+		PaymentTimeoutMinutes:           nguyenJoi("PAYMENT_TIMEOUT_MINUTES", 15, 1, 60),
+		PaymentExpiryBatchSize:          nguyenJoi("PAYMENT_EXPIRY_BATCH_SIZE", 100, 1, 1000),
+		PaymentExpiryLockTTLSeconds:     nguyenJoi("PAYMENT_EXPIRY_LOCK_TTL_SECONDS", 50, 10, 300),
+		VNPayTmnCode:                    coMat(env, "VNPAY_TMN_CODE"),
+		VNPayHashSecret:                 str("VNPAY_HASH_SECRET", false),
+		VNPayBaseURL:                    uriJoi("VNPAY_BASE_URL", "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html", false),
+		VNPayIPNURL:                     uriJoi("VNPAY_IPN_URL", "", true),
+		VNPayLocale:                     "vn",
+		MoMoPartnerCode:                 coMat(env, "MOMO_PARTNER_CODE"),
+		MoMoAccessKey:                   coMat(env, "MOMO_ACCESS_KEY"),
+		MoMoSecretKey:                   coMat(env, "MOMO_SECRET_KEY"),
+		MoMoEndpoint:                    coMat(env, "MOMO_ENDPOINT"),
+		MoMoIPNURL:                      coMat(env, "MOMO_IPN_URL"),
+		MoMoRedirectURL:                 coMat(env, "MOMO_REDIRECT_URL"),
+		MockPaymentDelayMS:              nguyenJoi("MOCK_PAYMENT_DELAY_MS", 3000, 0, 60000),
+		MockPaymentFailRate:             soJoiKhoang("MOCK_PAYMENT_FAIL_RATE", 0, 0, 1),
+		MockHashSecret:                  "mock-dev-secret-not-for-production",
+		ResilienceMoMoChargeTimeoutMS:   soJoi("RESILIENCE_MOMO_CHARGE_TIMEOUT_MS", 5000, 100),
+		ResilienceMoMoChargeErrorThrPct: soJoiKhoang("RESILIENCE_MOMO_CHARGE_ERROR_THR_PCT", 50, 1, 100),
+	}
+
+	if v, co := env["VNPAY_LOCALE"]; co {
+		if c.VNPayLocale = v; v != "vn" && v != "en" {
+			missing = append(missing, "VNPAY_LOCALE (không phải vn hay en)")
+		}
 	}
 
 	// Joi.string().min(10): có mà ngắn hơn (kể cả rỗng) thì Nest không boot.

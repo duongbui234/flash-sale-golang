@@ -121,7 +121,7 @@ func TestDungWorkers_BangThat_TenHopLeChuaCo_Loi(t *testing.T) {
 		}
 	}
 	if chuaCo == "" {
-		t.Skip("bangWorker đã đủ 10 worker")
+		t.Skip("bangWorker đã đủ mọi worker")
 	}
 	if _, err := dungWorkers(testDeps(), []string{chuaCo}); err == nil {
 		t.Fatalf("dungWorkers với %s (chưa có dòng) không lỗi", chuaCo)
@@ -137,7 +137,7 @@ func TestBangWorker_Outbox(t *testing.T) {
 	d := testDeps()
 	d.MQ = &mq.Conn{}
 	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false,
-		worker.IdempotencyCleanup: false, worker.ReviewAggregation: true, worker.ProductView: true,
+		worker.IdempotencyCleanup: false, worker.PaymentExpiry: false, worker.ReviewAggregation: true, worker.ProductView: true,
 		worker.SearchSync: true, worker.SearchCategoryMoved: true, worker.SearchLogPartition: false,
 		worker.SearchPopular: false} {
 		dong, ok := bangWorker[ten]

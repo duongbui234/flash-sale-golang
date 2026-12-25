@@ -3,6 +3,7 @@ package payment
 import (
 	"testing"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 	"github.com/ddevtk/flash-sale-golang/test/dtocorpus"
 )
@@ -43,6 +44,18 @@ func instanceAdmin(v jsquery.Values) map[string]any {
 
 func TestSchema_KhopCorpusNode(t *testing.T) {
 	dtocorpus.KiemQuery(t, fileCorpusDTO, "admin", schemaAdmin, instanceAdmin, 205)
+}
+
+func TestSchemaTao_KhopCorpusNode(t *testing.T) {
+	dtocorpus.KiemThan(t, fileCorpusDTO, "tao", schemaTao, func(t jsquery.Than) map[string]any {
+		m := map[string]any{}
+		for _, f := range []string{"groupId", "provider", "returnUrl", "locale"} {
+			if v := t.Lay(f); v.Kieu() != jsbody.KieuUndefined {
+				m[f] = dtocorpus.GiaTri(v)
+			}
+		}
+		return m
+	}, 133)
 }
 
 func TestSchema_LimitVang(t *testing.T) {

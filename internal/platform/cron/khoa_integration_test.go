@@ -126,3 +126,40 @@ func TestKhoaRedis_NX(t *testing.T) {
 		t.Fatalf("lệnh SET trên dây = %q, muốn hai lần %q", set, muon)
 	}
 }
+
+// TestKhoaRedisToken_KhongXoaKhoaNguoiKhac: hết hạn rồi bên khác giữ thì lượt
+// nhả muộn không đụng khoá của họ.
+func TestKhoaRedisToken_KhongXoaKhoaNguoiKhac(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration: cần Redis")
+	}
+	ctx := context.Background()
+	rdb := testredis.DB15(t)
+	const key = "cron:payment-expire"
+	con := func() string { v, _ := rdb.Get(ctx, key).Result(); return v }
+
+	nha, ok, err := KhoaRedisToken(ctx, rdb, key, "pod-a", 50*time.Second)
+	if err != nil || !ok || con() != "pod-a" {
+		t.Fatalf("giữ khoá: %v, %v, giá trị %q", ok, err, con())
+	}
+	if ttl, err := rdb.TTL(ctx, key).Result(); err != nil || ttl < 45*time.Second || ttl > 50*time.Second {
+		t.Errorf("TTL = %v, %v", ttl, err)
+	}
+	if _, ok, err := KhoaRedisToken(ctx, rdb, key, "pod-b", 50*time.Second); err != nil || ok || con() != "pod-a" {
+		t.Errorf("pod-b khi pod-a giữ: %v, %v, giá trị %q", ok, err, con())
+	}
+	if err := rdb.Set(ctx, key, "pod-b", 50*time.Second).Err(); err != nil { // khoá của pod-a hết hạn, pod-b giữ
+		t.Fatal(err)
+	}
+	if err := nha(ctx); err != nil || con() != "pod-b" {
+		t.Errorf("pod-a nhả muộn: %v, giá trị %q, muốn pod-b", err, con())
+	}
+
+	nha, ok, err = KhoaRedisToken(ctx, rdb, key+":2", "pod-a", time.Second)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := nha(ctx); err != nil || rdb.Exists(ctx, key+":2").Val() != 0 {
+		t.Errorf("nhả khoá của mình: %v", err)
+	}
+}

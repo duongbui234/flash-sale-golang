@@ -14,5 +14,6 @@
     ["ngay-khong-co","toDate=2026-02-31"],
     ["ngay-my","toDate=12/12/2026"],
     ["ngay-lap","toDate=2026-12-01&toDate=2026-12-02"]
-  ]}
+  ]},
+  {"dto":"tao","file":"modules/payment/dto/create-payment.dto.js","lop":"CreatePaymentDto","loai":"body"}
 ]

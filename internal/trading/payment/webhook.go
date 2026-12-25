@@ -332,7 +332,12 @@ func paymentCuaIPN(v jsbody.Value) (uuid.UUID, error) {
 func (w *webhook) luc() time.Time { return w.now().UTC().Truncate(time.Millisecond) }
 
 func (w *webhook) trongTx(ctx context.Context, f func(context.Context, pgx.Tx) error) error {
-	tx, err := pg.BatDauTxHan(ctx, w.pool, w.han, w.log)
+	return trongTx(ctx, w.pool, w.han, w.log, f)
+}
+
+// trongTx chạy f trong một transaction có hạn han.
+func trongTx(ctx context.Context, pool *pgxpool.Pool, han pg.HanTx, log *slog.Logger, f func(context.Context, pgx.Tx) error) error {
+	tx, err := pg.BatDauTxHan(ctx, pool, han, log)
 	if err != nil {
 		return err
 	}

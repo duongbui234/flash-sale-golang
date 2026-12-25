@@ -66,8 +66,9 @@ type routerDeps struct {
 
 	// ChoPha2 nhận việc mà một module cần chờ ở pha 2 (drain) của lifecycle
 	// khi shutdown: bộ ghi search_log (spec SP1 §13.B, wire_search.go,
-	// "drain-search-log") và bộ ghi audit (spec SP2 A36, wire_iam.go,
-	// "drain-audit"), theo thứ tự mount. run() truyền choSauHTTP; nil
+	// "drain-search-log"), bộ ghi audit (spec SP2 A36, wire_iam.go,
+	// "drain-audit") và IPN mock tự gửi (wire_trading.go, "drain-mock-payment"),
+	// theo thứ tự mount. run() truyền choSauHTTP; nil
 	// (router_test) ⇒ không đăng ký.
 	ChoPha2 func(ten string, cho func(context.Context) error)
 
@@ -83,8 +84,9 @@ type routerDeps struct {
 	Now       func() time.Time // nil ⇒ clock.NowUTC
 	SinhSID   func() string    // nil ⇒ authn.SIDNgauNhien
 	SinhHex32 func() string    // nil ⇒ authn.Hex32NgauNhien
-	// SinhUUID là randomUUID() của MinioService (object key); S3HTTP là client
-	// gọi MinIO (replaydiff trỏ vào S3 giả). nil ⇒ mặc định của storage.New.
+	// SinhUUID là randomUUID() của MinioService (object key) và của cổng MoMo,
+	// MOCK (requestId, mã giao dịch); S3HTTP là client gọi MinIO (replaydiff trỏ
+	// vào S3 giả). nil ⇒ mặc định của từng module.
 	SinhUUID func() string
 	S3HTTP   *http.Client
 	// SinhV7 là uuidv7() của product.service (id sản phẩm mới, lát 3e);

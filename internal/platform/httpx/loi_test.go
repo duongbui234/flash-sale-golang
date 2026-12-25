@@ -25,6 +25,13 @@ func (loiMa) ChiTietLoi() []CapKV {
 	return []CapKV{{"voucherId", json.RawMessage(`"v1"`)}, {"limit", json.RawMessage(`3`)}}
 }
 
+type loi503 struct{}
+
+func (loi503) Error() string       { return "x" }
+func (loi503) Is(t error) bool     { return t == ErrUnavailable }
+func (loi503) UserMessage() string { return "Bảo trì" }
+func (loi503) MaLoi() string       { return "PROVIDER_UNAVAILABLE" }
+
 // Thân lỗi buildErrorBody (Nest 475ac71, 19055f1): thứ tự key, code theo
 // exception / VALIDATION_FAILED / tên HttpStatus, errors đủ mảng, details,
 // correlationId lấy từ ngữ cảnh.
@@ -47,6 +54,10 @@ func TestWriteLoi_ThuTuKeyVaCode(t *testing.T) {
 			`{"success":false,"data":null,"msg":"Voucher không tồn tại","message":"Voucher không tồn tại","code":"VOUCHER_NOT_FOUND","statusCode":404,"details":{"voucherId":"v1","limit":3},"correlationId":"unknown"}`},
 		{"500 không mang code/errors", voiID(), ThanLoiTu(fmt.Errorf("bọc: %w", loiDayDu{})),
 			`{"success":false,"data":null,"msg":"a must be a string","message":"a must be a string","code":"VALIDATION_FAILED","statusCode":400,"errors":["a must be a string","b must be an integer"],"correlationId":"cid-1"}`},
+		{"503 mang code của exception", voiID(), ThanLoiTu(fmt.Errorf("bọc: %w", loi503{})),
+			`{"success":false,"data":null,"msg":"Bảo trì","message":"Bảo trì","code":"PROVIDER_UNAVAILABLE","statusCode":503,"correlationId":"cid-1"}`},
+		{"502 tên HttpStatus", nil, ThanLoiTu(ErrBadGateway),
+			`{"success":false,"data":null,"msg":"Bad Gateway","message":"Bad Gateway","code":"BAD_GATEWAY","statusCode":502,"correlationId":"unknown"}`},
 		{"lỗi lạ ⇒ 500 INTERNAL_SERVER_ERROR", voiID(), ThanLoiTu(fmt.Errorf("pg sập")),
 			`{"success":false,"data":null,"msg":"Internal server error","message":"Internal server error","code":"INTERNAL_SERVER_ERROR","statusCode":500,"correlationId":"cid-1"}`},
 		{"ngoài ngữ cảnh ⇒ unknown dù có id", voiID(), ThanLoi{Status: 400, Msg: "Unexpected end of JSON input", NgoaiNguCanh: true},

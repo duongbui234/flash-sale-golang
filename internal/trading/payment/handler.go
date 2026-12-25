@@ -9,12 +9,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
@@ -29,8 +31,14 @@ type xuLyIPN interface {
 	XuLy(ctx context.Context, cong string, than jsbody.Value) (TraLoi, error)
 }
 
+type taoService interface {
+	Tao(ctx context.Context, uid uuid.UUID, y yeuCauTao, khoa string, kh khach) (*PaymentMoi, error)
+}
+
 type handler struct {
 	svc  paymentService
+	tao  taoService
+	idem *idempotency.Service
 	wh   xuLyIPN
 	cong []Cong
 	log  *slog.Logger
@@ -66,18 +74,49 @@ func (h *handler) chiTiet(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, err)
 		return
 	}
-	u, ok := authn.UserFrom(r.Context())
-	if !ok || u == nil {
-		httpx.Fail(w, r, errThieuUser)
-		return
-	}
-	uid, err := uuid.Parse(u.ID)
+	uid, err := nguoiGoi(r)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
 	t, err := h.svc.CuaNguoi(r.Context(), id, uid)
 	tra(w, r, t, err)
+}
+
+func nguoiGoi(r *http.Request) (uuid.UUID, error) {
+	u, ok := authn.UserFrom(r.Context())
+	if !ok || u == nil {
+		return uuid.UUID{}, errThieuUser
+	}
+	return uuid.Parse(u.ID)
+}
+
+// khoaToiThieu: controller đòi Idempotency-Key ít nhất 10 ký tự.
+const khoaToiThieu = 10
+
+// taoPayment: POST /payments (201, @UseIdempotency bắt buộc). Khoá được giữ
+// trước khi kiểm thân, rồi mới kiểm độ dài khoá, như Nest.
+func (h *handler) taoPayment(w http.ResponseWriter, r *http.Request) {
+	uid, err := nguoiGoi(r)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	h.idem.Chay(w, r, uid.String(), "/api/v1/payments", true, http.StatusCreated, func() (any, error) {
+		t, err := schemaTao.Validate(jsbody.From(r.Context()))
+		if err != nil {
+			return nil, err
+		}
+		khoa, _ := httpx.HeaderNode(r, "Idempotency-Key")
+		if utf8.RuneCountInString(khoa) < khoaToiThieu {
+			return nil, loiMa{loiHTTP: loiHTTP{loai: httpx.ErrBadRequest, msg: "Header Idempotency-Key required (min 10 chars)"}, ma: "MISSING_IDEMPOTENCY_KEY"}
+		}
+		kh := khach{IP: httpx.ChuoiHeaderNode(httpx.ClientIP(r))}
+		if ua, co := httpx.HeaderNode(r, "User-Agent"); co {
+			kh.UserAgent = &ua
+		}
+		return h.tao.Tao(r.Context(), uid, yeuCauTaoTu(t), khoa, kh)
+	})
 }
 
 func (h *handler) danhSachAdmin(w http.ResponseWriter, r *http.Request) {

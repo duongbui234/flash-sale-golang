@@ -29,6 +29,11 @@ var (
 	// (UnprocessableEntityException; lát 3g: Idempotency-Key dùng lại với
 	// body khác). Dịch vụ kèm UserMessager mang chuỗi đã chụp.
 	ErrUnprocessable = errors.New("không xử lý được")
+	// ErrBadGateway ⇒ 502 (BadGatewayException), ErrUnavailable ⇒ 503
+	// (ServiceUnavailableException): cổng thanh toán lỗi (SP4b lát 3). Khác 500,
+	// chúng là HttpException nên giữ code và thông điệp của dịch vụ.
+	ErrBadGateway  = errors.New("dịch vụ ngoài trả lỗi")
+	ErrUnavailable = errors.New("dịch vụ tạm ngưng")
 )
 
 // UserMessager là lỗi mang sẵn thông báo dành cho người dùng cuối.
@@ -102,6 +107,10 @@ func classify(err error) (int, string) {
 		return http.StatusGone, "Gone"
 	case errors.Is(err, ErrUnprocessable):
 		return http.StatusUnprocessableEntity, "Unprocessable Entity"
+	case errors.Is(err, ErrBadGateway):
+		return http.StatusBadGateway, "Bad Gateway"
+	case errors.Is(err, ErrUnavailable):
+		return http.StatusServiceUnavailable, "Service Unavailable"
 	}
 
 	// Không bao giờ lộ chi tiết lỗi nội bộ — khớp HttpExceptionFilter.

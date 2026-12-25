@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
@@ -23,6 +24,10 @@ const (
 	daHuy        = "CANCELLED"
 	daHoan       = "REFUNDED"
 )
+
+// HanGiuDon là ORDER_PENDING_HOLD_MS (order-hold.ts): đơn PENDING quá hạn này
+// bị cron order-expiry huỷ, và hạn thanh toán không vượt created_at + nó.
+const HanGiuDon = 15*time.Minute + 30*time.Second
 
 // chuyenDuoc là ORDER_TRANSITIONS; thứ tự đích vào thông điệp lỗi.
 var chuyenDuoc = map[string][]string{

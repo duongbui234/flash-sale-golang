@@ -2,15 +2,24 @@ package provider
 
 import (
 	"crypto/sha256"
+	"net/http"
 	"strings"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
 // MoMo: HMAC-SHA256 trên chuỗi thô thứ tự khoá cố định, không mã hoá URL
-// (momo.signer.ts). nil là biến env vắng.
-type MoMo struct{ KhoaTruyCap, BiMat *string }
+// (momo.signer.ts). nil là biến env vắng: Nest không kiểm lúc boot mà ném lúc
+// gọi.
+type MoMo struct {
+	KhoaTruyCap, BiMat                      *string
+	MaDoiTac, Endpoint, IPNURL, RedirectURL *string
+	UUID                                    func() string // nil ⇒ uuid v4 ngẫu nhiên
+	HTTP                                    *http.Client
+	CB                                      *breaker.Breaker
+}
 
 // khoaKyMoMo: các khoá sau accessKey, đúng thứ tự ký của IPN.
 var khoaKyMoMo = [...]string{"amount", "extraData", "message", "orderId", "orderInfo", "orderType", "partnerCode",

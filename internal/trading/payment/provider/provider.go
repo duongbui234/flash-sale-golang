@@ -1,7 +1,8 @@
-// Package provider đọc và kiểm thông báo thanh toán (IPN) của ba cổng: port
-// verifyWebhook của VNPayProvider, MoMoProvider, MockProvider
-// (backend/src/modules/payment/providers, Nest 3ed244e). Thuần, không I/O.
-// Corpus testdata/ipn.jsonl khoá từng ca với provider thật.
+// Package provider là ba cổng thanh toán: đọc và kiểm thông báo (IPN), tạo lượt
+// thanh toán. Port verifyWebhook và createPayment của VNPayProvider,
+// MoMoProvider, MockProvider (backend/src/modules/payment/providers, Nest
+// 3ed244e). Chỉ MoMo.Tao gọi mạng. Corpus testdata/{ipn,taocong}.jsonl khoá
+// từng ca với provider thật.
 package provider
 
 import (

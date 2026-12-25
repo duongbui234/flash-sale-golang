@@ -1,6 +1,6 @@
 // cmd/api/wire_workers.go
 //
-// Wiring worker chạy ngầm của SP4a (spec SP4 §3.4; ADR-004 §5): dựng các
+// Wiring worker chạy ngầm của SP4a, SP4b (spec SP4 §3.4; ADR-004 §5): dựng các
 // worker có tên trong GO_WORKERS_ON (config.WorkersOn) từ bangWorker, khai
 // topology RabbitMQ lúc boot nếu có worker cần MQ (publisher và inbox khai lại
 // trên channel mới sau khi nối lại, như Golevelup), khởi động chúng, và đăng ký
@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
@@ -28,6 +29,8 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 	"github.com/ddevtk/flash-sale-golang/internal/search"
+	"github.com/ddevtk/flash-sale-golang/internal/trading/order"
+	"github.com/ddevtk/flash-sale-golang/internal/trading/payment"
 )
 
 // dongBangWorker là một dòng của bangWorker.
@@ -59,6 +62,7 @@ var bangWorker = map[string]dongBangWorker{
 	worker.SearchLogPartition:  {Tao: taoSearchLogPartition},
 	worker.SearchPopular:       {Tao: taoSearchPopular},
 	worker.FileGC:              {Tao: taoFileGC},
+	worker.PaymentExpiry:       {Tao: taoPaymentExpiry},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -183,6 +187,17 @@ func taoFileGC(d routerDeps) (worker.Worker, error) {
 		return worker.Worker{}, err
 	}
 	return cron.NewWorker(kho.JobDonFile(), d.Drain, d.Logger), nil
+}
+
+// taoPaymentExpiry: cron mỗi phút đóng payment PENDING quá hạn và huỷ đơn của
+// nhóm dưới khoá Redis cron:payment-expire (chung với Nest). Không MQ: sự kiện
+// order.cancelled đi qua outbox.
+func taoPaymentExpiry(d routerDeps) (worker.Worker, error) {
+	h := payment.NewHetHan(payment.DepsHetHan{DB: d.Pool, Redis: d.Redis, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger,
+		Chuyen:  order.NewChuyen(order.ChuyenDeps{Redis: d.Redis, Now: d.Now, Logger: d.Logger}),
+		PhutHan: d.Cfg.PaymentTimeoutMinutes, LoToiDa: d.Cfg.PaymentExpiryBatchSize,
+		GiuKhoa: time.Duration(d.Cfg.PaymentExpiryLockTTLSeconds) * time.Second})
+	return cron.NewWorker(h.Job(), d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm

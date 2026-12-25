@@ -1,5 +1,5 @@
-// Package worker giữ tên 10 worker chạy ngầm của SP4a và bật tắt chúng qua
-// biến env GO_WORKERS_ON (spec SP4 §3.4). Tên dùng chung với cờ
+// Package worker giữ tên các worker chạy ngầm (10 của SP4a, cron của SP4b) và
+// bật tắt chúng qua biến env GO_WORKERS_ON (spec SP4 §3.4). Tên dùng chung với cờ
 // NEST_WORKERS_OFF bên Nest (§7.1) để một tên chỉ một worker ở cả hai bên.
 package worker
 
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Tên worker, dùng chung hai bên (Global Constraints của plan SP4a).
+// Tên worker, dùng chung hai bên (Global Constraints của plan SP4a, SP4b lát 3).
 const (
 	OutboxPublisher     = "outbox-publisher"
 	OutboxCleanup       = "outbox-cleanup"
@@ -22,14 +22,15 @@ const (
 	SearchLogPartition  = "search-log-partition"
 	SearchPopular       = "search-popular"
 	FileGC              = "file-gc"
+	PaymentExpiry       = "payment-expiry"
 )
 
-// TatCa là 10 tên trên theo thứ tự cắt trên dev (spec SP4 §7.2, ít rủi ro
-// trước). Không sửa slice này lúc chạy.
+// TatCa là mọi tên trên theo thứ tự cắt trên dev: SP4a (spec SP4 §7.2, ít rủi ro
+// trước) rồi SP4b. Không sửa slice này lúc chạy.
 var TatCa = []string{
 	SearchPopular, IdempotencyCleanup, OutboxCleanup, SearchLogPartition,
 	ReviewAggregation, ProductView, SearchSync, SearchCategoryMoved,
-	OutboxPublisher, FileGC,
+	OutboxPublisher, FileGC, PaymentExpiry,
 }
 
 // PhanTich đọc giá trị GO_WORKERS_ON: tách theo dấu phẩy, cắt khoảng trắng

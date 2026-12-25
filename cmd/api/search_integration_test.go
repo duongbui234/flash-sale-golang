@@ -184,9 +184,9 @@ func moTimKiem(t *testing.T, vcr *golden.VCR) *moiTruongTimKiem {
 		switch ten {
 		case "drain-search-log":
 			m.cho = append(m.cho, cho)
-		case "drain-audit": // bộ ghi audit của iam (wire_iam.go): route search không ghi audit
+		case "drain-audit", "drain-mock-payment": // của iam và trading/payment: route search không dùng
 		default:
-			t.Errorf("ChoPha2 nhận %q, muốn drain-search-log hay drain-audit", ten)
+			t.Errorf("ChoPha2 nhận việc lạ %q", ten)
 		}
 	}
 	m.ip = ipRieng(t, rdb, "/api/v1/search", "/api/v1/search/")

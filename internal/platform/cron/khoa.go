@@ -28,3 +28,15 @@ func KhoaAdvisoryTx(ctx context.Context, tx pgx.Tx, ten string) (bool, error) {
 func KhoaRedis(ctx context.Context, rdb *goredis.Client, key string, ttl time.Duration) (bool, error) {
 	return rdb.SetNX(ctx, key, "1", ttl).Result()
 }
+
+// luaNha xoá khoá chỉ khi giá trị còn là token của mình.
+var luaNha = goredis.NewScript(`if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0`)
+
+// KhoaRedisToken thử giữ khoá key bằng `SET key token EX ttl NX`, như
+// payment-expiry.service.ts của Nest. ok false ⇒ bên khác đang giữ, bỏ nhịp.
+// nha chỉ xoá khoá còn mang token: nhịp chạy quá ttl không xoá nhầm khoá mà bên
+// khác vừa giữ. ttl phải là số giây nguyên (xem KhoaRedis).
+func KhoaRedisToken(ctx context.Context, rdb *goredis.Client, key, token string, ttl time.Duration) (nha func(context.Context) error, ok bool, err error) {
+	ok, err = rdb.SetNX(ctx, key, token, ttl).Result()
+	return func(ctx context.Context) error { return luaNha.Run(ctx, rdb, []string{key}, token).Err() }, ok, err
+}
