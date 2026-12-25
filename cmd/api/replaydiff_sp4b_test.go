@@ -30,10 +30,33 @@ var bangGio = []replaydiff.Bang{
 	{Ten: "platform.audit_logs", SapTheo: []string{"created_at", "id"}},
 }
 
+var bangTrading = []replaydiff.Bang{
+	{Ten: "trading.orders", SapTheo: []string{"id"}},
+	{Ten: "trading.order_items", SapTheo: []string{"id"}},
+	{Ten: "trading.order_status_histories", SapTheo: []string{"id"}},
+	{Ten: "trading.payments", SapTheo: []string{"id"}},
+	{Ten: "trading.payment_transactions", SapTheo: []string{"id"}},
+	{Ten: "trading.refund_requests", SapTheo: []string{"id"}},
+}
+
 // TestReplaydiff_4b1: 7 route giỏ hàng — CartService và CartValidationService
 // thật của Nest so với module trading/cart trên seed cart-ks4b1.sql (+
 // cart-ks4b1.redis.json).
 func TestReplaydiff_4b1(t *testing.T) {
+	replaydiff4b(t, "cart", "cart-ks4b1.sql", bangGio, replaydiff.KichBan4b1)
+}
+
+// TestReplaydiff_4b2: 13 route chỉ đọc của đơn, thanh toán, hoàn tiền — service
+// thật của ba module Nest so với trading/{order,payment,refund} trên seed
+// trading-ks4b2.sql (+ trading-ks4b2.redis.json). bangTrading chứng minh không
+// bên nào ghi; cache thống kê nằm trong phần so Redis. Node chạy cùng TZ với
+// process test ⇒ Loc nil (time.Local).
+func TestReplaydiff_4b2(t *testing.T) {
+	replaydiff4b(t, "trading", "trading-ks4b2.sql", bangTrading, replaydiff.KichBan4b2)
+}
+
+func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang, kichBan func(string) ([]replaydiff.BienThe, error)) {
+	t.Helper()
 	if os.Getenv("RUN_REPLAYDIFF") != "1" {
 		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
 	}
@@ -41,9 +64,9 @@ func TestReplaydiff_4b1(t *testing.T) {
 	rdb := testredis.DB15(t)
 	dbN, poolN := moDatabaseReplay(t)
 	dbG, poolG := moDatabaseReplay(t)
-	testdb.NapSeed(t, dbN, "cart-ks4b1.sql")
-	testdb.NapSeed(t, dbG, "cart-ks4b1.sql")
-	n := replaydiff.MoAppNest(t, "../..", "cart", dbN.URL)
+	testdb.NapSeed(t, dbN, seed)
+	testdb.NapSeed(t, dbG, seed)
+	n := replaydiff.MoAppNest(t, "../..", module, dbN.URL)
 	var ms atomic.Int64
 	d := testDeps()
 	cfg := *d.Cfg
@@ -59,8 +82,8 @@ func TestReplaydiff_4b1(t *testing.T) {
 	}
 	srv := httptest.NewServer(buildRouter(d))
 	t.Cleanup(srv.Close)
-	g := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: "cart-ks4b1.sql", DatNow: ms.Store, Cho: cho}
-	ds, err := replaydiff.KichBan4b1(filepath.Join(golden.OfflineDir(), "cart.muc.jsonl"))
+	g := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: seed, DatNow: ms.Store, Cho: cho}
+	ds, err := kichBan(filepath.Join(golden.OfflineDir(), module+".muc.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +95,7 @@ func TestReplaydiff_4b1(t *testing.T) {
 	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_BIEN_THE"); s != "" {
 		fmt.Sscan(s, &moiBienThe)
 	}
-	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangGio}
+	st := replaydiff.NoiTrangThai{PoolN: poolN, PoolG: poolG, Redis: rdb, Bang: bangDump}
 	b, err := replaydiff.Chay(ctx, n, g, st, ds, toiThieu, moiBienThe)
 	if err != nil {
 		t.Fatal(err)

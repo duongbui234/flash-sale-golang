@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,7 +44,28 @@ type cot struct {
 	thoiGian bool
 }
 
+// khoCot nhớ cột theo (pool, bảng): schema của database thử không đổi giữa hai
+// lần dump, mà information_schema.columns chiếm phần lớn thời gian dump.
+var khoCot sync.Map
+
+type khoaCot struct {
+	pool *pgxpool.Pool
+	ten  string
+}
+
 func cotCua(ctx context.Context, pool *pgxpool.Pool, ten string) ([]cot, error) {
+	khoa := khoaCot{pool, ten}
+	if v, ok := khoCot.Load(khoa); ok {
+		return v.([]cot), nil
+	}
+	ra, err := docCot(ctx, pool, ten)
+	if err == nil {
+		khoCot.Store(khoa, ra)
+	}
+	return ra, err
+}
+
+func docCot(ctx context.Context, pool *pgxpool.Pool, ten string) ([]cot, error) {
 	id, err := tachBang(ten)
 	if err != nil {
 		return nil, err

@@ -252,6 +252,18 @@ function auditProbe() {
   }
   return [AuditService, ProbeAuditService];
 }
+// camCham: đồ giả ném khi bị gọi. Nest đọc then, constructor, symbol và hook
+// vòng đời của mọi provider lúc dựng app, nên các key đó là undefined.
+const KEY_NEST = new Set(['then', 'constructor', 'onModuleInit', 'onApplicationBootstrap', 'onModuleDestroy',
+  'beforeApplicationShutdown', 'onApplicationShutdown']);
+function camCham(ten) {
+  return new Proxy({}, {
+    get(_dich, k) {
+      if (typeof k === 'symbol' || KEY_NEST.has(k)) return undefined;
+      return () => { throw new Error(`probe: lát 2 không được chạm ${ten}.${k}`); };
+    },
+  });
+}
 const MODULE = {
   'feature-flags': () => {
     const { FeatureFlagsRepository } = dist('core/feature-flags/feature-flags.repository.js');
@@ -370,6 +382,44 @@ const MODULE = {
         { ten: 'trading.cart_items', sapTheo: ['id'] },
         { ten: 'platform.audit_logs', sapTheo: ['created_at', 'id'] },
       ],
+    };
+  },
+  // SP4b lát 2: 13 route chỉ đọc của đơn, thanh toán, hoàn tiền. Ba module Nest
+  // chung một app vì RefundService gọi PaymentService, PaymentService gọi
+  // OrderService. Thứ chỉ route ghi mới chạm tới là camCham: chạm là ném, để
+  // lát 3–5 thay từng cái bằng đồ thật.
+  trading: () => {
+    const [AuditService, ProbeAuditService] = auditProbe();
+    const { EventBus } = req('@nestjs/cqrs');
+    const { PAYMENT_PROVIDER } = dist('modules/payment/providers/payment-provider.token.js');
+    const cam = (lop) => ({ provide: lop, useValue: camCham(lop.name) });
+    return {
+      controllers: [dist('modules/order/order.controller.js').OrderController,
+        dist('modules/payment/payment.controller.js').PaymentController,
+        dist('modules/payment/webhooks/vnpay-webhook.controller.js').VNPayWebhookController,
+        dist('modules/payment/admin/refund.controller.js').RefundController,
+        dist('modules/refund/refund.controller.js').RefundController,
+        dist('modules/refund/refund-admin.controller.js').RefundAdminController],
+      providers: [dist('modules/order/order.service.js').OrderService,
+        dist('modules/order/order-stats.service.js').OrderStatsService,
+        dist('modules/order/order.repository.js').OrderRepository,
+        dist('modules/payment/payment.service.js').PaymentService,
+        dist('modules/payment/payment.repository.js').PaymentRepository,
+        dist('modules/payment/providers/payment-provider.registry.js').PaymentProviderRegistry,
+        dist('modules/refund/refund.service.js').RefundService,
+        dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+        dist('modules/idempotency/idempotency.service.js').IdempotencyService,
+        dist('modules/idempotency/idempotency.interceptor.js').IdempotencyInterceptor,
+        // Thứ tự cổng của payment.module.ts:48-50 (ngoài production).
+        { provide: PAYMENT_PROVIDER, useValue: ['VNPAY', 'MOMO', 'MOCK'].map((name) => ({ name })) },
+        cam(dist('modules/stock/stock.service.js').StockService), cam(EventBus),
+        cam(dist('modules/voucher/voucher.service.js').VoucherService),
+        cam(dist('modules/payment/payment.config.js').PaymentConfig),
+        cam(dist('modules/payment/payment.metrics.js').PaymentMetrics),
+        { provide: AuditService, useClass: ProbeAuditService }],
+      seed: 'trading-ks4b2.sql',
+      bang: ['orders', 'order_items', 'order_status_histories', 'payments', 'payment_transactions', 'refund_requests']
+        .map((t) => ({ ten: 'trading.' + t, sapTheo: ['id'] })),
     };
   },
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
@@ -706,6 +756,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'cart') {
     h['x-correlation-id'] = 'ks4b1-offline';
     h['user-agent'] = 'ks4b1-probe';
+  } else if (TEN_MODULE === 'trading') {
+    h['x-correlation-id'] = 'ks4b2-offline';
+    h['user-agent'] = 'ks4b2-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

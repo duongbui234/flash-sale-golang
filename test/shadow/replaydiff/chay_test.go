@@ -255,3 +255,64 @@ func TestRouteCua_GioHang(t *testing.T) {
 		}
 	}
 }
+
+// SP4b lát 2: "{nextCursor:N}" là data.nextCursor của bước N, thoát cho query;
+// hết trang (null) hay thân lỗi ⇒ "het-trang", hai bên cùng nhận 400.
+func TestThayIDBuoc_NextCursor(t *testing.T) {
+	phs := []PhanHoi{
+		{Than: []byte(`{"data":{"items":[],"hasMore":true,"nextCursor":"eyJ+/="}}`)},
+		{Than: []byte(`{"data":{"items":[],"hasMore":false,"nextCursor":null}}`)},
+		{Than: []byte(`{"code":"X"}`)},
+	}
+	for vao, muon := range map[string]string{
+		"/api/v1/orders?limit=3&cursor={nextCursor:0}": "/api/v1/orders?limit=3&cursor=eyJ%2B%2F%3D",
+		"/api/v1/orders?cursor={nextCursor:1}":         "/api/v1/orders?cursor=het-trang",
+		"/api/v1/orders?cursor={nextCursor:2}":         "/api/v1/orders?cursor=het-trang",
+		"/api/v1/orders?cursor={nextCursor:9}":         "/api/v1/orders?cursor=het-trang",
+	} {
+		if got := ThayIDBuoc(vao, phs); got != muon {
+			t.Errorf("ThayIDBuoc(%q) = %q, muốn %q", vao, got, muon)
+		}
+	}
+}
+
+func TestRouteCua_Trading4b2(t *testing.T) {
+	for path, muon := range map[string]string{
+		"/api/v1/orders":                             "GET /api/v1/orders",
+		"/api/v1/orders/":                            "GET /api/v1/orders",
+		"/api/v1/orders?limit=3":                     "GET /api/v1/orders",
+		"/api/v1/orders/seller/stats":                "GET /api/v1/orders/seller/stats",
+		"/api/v1/orders/seller/stats/":               "GET /api/v1/orders/seller/stats",
+		"/api/v1/orders/abc":                         "GET /api/v1/orders/{id}",
+		"/api/v1/orders/abc/":                        "GET /api/v1/orders/{id}",
+		"/api/v1/orders/abc/timeline":                "GET /api/v1/orders/{id}/timeline",
+		"/api/v1/payments/providers":                 "GET /api/v1/payments/providers",
+		"/api/v1/payments/providers/":                "GET /api/v1/payments/providers",
+		"/api/v1/payments/PROVIDERS":                 "GET /api/v1/payments/{id}",
+		"/api/v1/admin/payments/":                    "GET /api/v1/admin/payments",
+		"/api/v1/admin/payments/abc/transactions":    "GET /api/v1/admin/payments/{id}/transactions",
+		"/api/v1/refund-requests/me":                 "GET /api/v1/refund-requests/me",
+		"/api/v1/refund-requests/abc":                "GET /api/v1/refund-requests/{id}",
+		"/api/v1/admin/refund-requests":              "GET /api/v1/admin/refund-requests",
+		"/api/v1/admin/refund-requests/abc":          "GET /api/v1/admin/refund-requests/{id}",
+		"/api/v1/webhooks/vnpay/return/?vnp_TxnRef=": "GET /api/v1/webhooks/vnpay/return",
+	} {
+		if got := RouteCua("GET", path); got != muon {
+			t.Errorf("RouteCua(%q) = %q, muốn %q", path, got, muon)
+		}
+	}
+}
+
+func TestKichBan4b2(t *testing.T) {
+	ds, err := KichBan4b2(filepath.Join(golden.OfflineDir(), "trading.muc.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ten := map[string]bool{}
+	for _, b := range ds {
+		if ten[b.Ten] {
+			t.Errorf("biến thể trùng tên %s", b.Ten)
+		}
+		ten[b.Ten] = true
+	}
+}

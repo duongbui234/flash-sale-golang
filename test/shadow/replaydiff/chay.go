@@ -15,6 +15,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"regexp"
@@ -138,6 +139,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "cart":
 		req.Header.Set("X-Correlation-ID", "ks4b1-offline")
 		req.Header.Set("User-Agent", "ks4b1-probe")
+	case "trading":
+		req.Header.Set("X-Correlation-ID", "ks4b2-offline")
+		req.Header.Set("User-Agent", "ks4b2-probe")
 	}
 	if m.IdemKey != nil {
 		req.Header["Idempotency-Key"] = []string{*m.IdemKey}
@@ -190,6 +194,9 @@ var (
 	reReviewKiemDuy = regexp.MustCompile(`^/api/v1/admin/reviews/[^/]+/status$`)
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
+	// SP4b lát 2: đơn, thanh toán, hoàn tiền.
+	reTrading   = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests|webhooks/vnpay)(/|$)`)
+	reTradingID = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests)/([^/]+)(/timeline|/transactions)?$`)
 )
 
 // RouteCua: "METHOD path mẫu" — segment id thay {id}.
@@ -197,6 +204,14 @@ func RouteCua(method, path string) string {
 	path, _, _ = strings.Cut(path, "?")
 	if path == "/api/v1/cart/" { // gạch cuối là cùng route
 		path = "/api/v1/cart"
+	}
+	if reTrading.MatchString(path) {
+		path = strings.TrimSuffix(path, "/")
+		m := reTradingID.FindStringSubmatch(path)
+		if m == nil || m[1] == "payments" && m[2] == "providers" || m[1] == "refund-requests" && m[2] == "me" {
+			return method + " " + path
+		}
+		return method + " /api/v1/" + m[1] + "/{id}" + m[3]
 	}
 	if strings.HasPrefix(path, "/api/v1/admin/feature-flags/") {
 		name := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/admin/feature-flags/"), "/")
@@ -266,7 +281,7 @@ var reIDBuoc = regexp.MustCompile(`\{id:(\d+)\}`)
 // thái đơn điệu cả tiến trình — không biết trước được). Bước N không có
 // data.id ⇒ "khong-co-id" (hai bên cùng nhận 404/400 nếu cùng lệch).
 func ThayIDBuoc(path string, phs []PhanHoi) string {
-	return reIDBuoc.ReplaceAllStringFunc(thayDongGio(path, phs), func(s string) string {
+	return reIDBuoc.ReplaceAllStringFunc(thayConTro(thayDongGio(path, phs), phs), func(s string) string {
 		var n int
 		fmt.Sscan(reIDBuoc.FindStringSubmatch(s)[1], &n)
 		if n < len(phs) {
@@ -282,6 +297,29 @@ func ThayIDBuoc(path string, phs []PhanHoi) string {
 			}
 		}
 		return "khong-co-id"
+	})
+}
+
+var reConTroBuoc = regexp.MustCompile(`\{nextCursor:(\d+)\}`)
+
+// thayConTro thay "{nextCursor:N}" bằng data.nextCursor (thoát cho query) của
+// response bước N (SP4b lát 2: lật trang bằng con trỏ của chính bên đang
+// chạy). Bước N không có con trỏ ⇒ "het-trang".
+func thayConTro(path string, phs []PhanHoi) string {
+	return reConTroBuoc.ReplaceAllStringFunc(path, func(s string) string {
+		var n int
+		fmt.Sscan(reConTroBuoc.FindStringSubmatch(s)[1], &n)
+		if n < len(phs) {
+			var v struct {
+				Data struct {
+					NextCursor string `json:"nextCursor"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(phs[n].Than, &v) == nil && v.Data.NextCursor != "" {
+				return url.QueryEscape(v.Data.NextCursor)
+			}
+		}
+		return "het-trang"
 	})
 }
 

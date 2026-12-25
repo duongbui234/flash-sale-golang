@@ -40,7 +40,7 @@ func moHaiBenChungDB(t *testing.T, module, seed string) (*replaydiff.BenNest, *r
 	if be == "" {
 		be = "/home/ddevtk/code/flash-sale/backend"
 	}
-	if _, err := os.Stat(filepath.Join(be, "dist", "modules", module, module+".controller.js")); err != nil {
+	if _, err := os.Stat(filepath.Join(be, "dist", "modules")); err != nil {
 		if os.Getenv("RUN_REPLAYDIFF") == "1" {
 			t.Fatal(err)
 		}
