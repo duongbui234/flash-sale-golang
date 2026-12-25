@@ -72,6 +72,8 @@ def doi(ten, dung, chi_tiet=""):
 def dat(ten):
     st, r = gui("POST", "/cart/items", {"skuId": SKU, "quantity": 1})
     doi(f"{ten}: thêm vào giỏ", st in (200, 201), f"{st}" if st < 300 else f"{st} {r}")
+    st, r = gui("POST", "/checkout/preview-discount", {"couponCodes": []})
+    doi(f"{ten}: xem trước giảm giá", st == 201, f"{st}" if st == 201 else f"{st} {r}")
     khoa = f"vong-4b3-{uuid.uuid4()}"
     than = {"shippingAddress": {"recipientName": "Người Mua Thử", "recipientPhone": "0900000000", "provinceCode": "01",
                                 "districtCode": "001", "wardCode": "00001", "addressLine": "Đơn thử của vong-tien-4b3"}}
@@ -87,7 +89,7 @@ if st != 201:
 token = r["data"]["accessToken"]
 
 st, r = gui("GET", "/cart")
-doi("giỏ trống trước khi bắt đầu", st == 200 and not r["data"]["items"], f"{st}, {len(r['data']['items']) if st == 200 else r} dòng")
+doi("giỏ trống trước khi bắt đầu", st == 200 and r["data"]["totalItemCount"] == 0, f"{st}, {r['data']['totalItemCount'] if st == 200 else r} dòng")
 
 khoa, than, a = dat("đơn 1")
 nhom, don = a["groupId"], a["orders"][0]
@@ -95,7 +97,7 @@ print(f"      nhóm {nhom}, đơn {don['orderNumber']} {don['id']}, tổng {a['t
 st, r = gui("POST", "/checkout", than, khoa)
 doi("đơn 1: gửi lại cùng khoá ra đúng nhóm cũ", st == 201 and r["data"]["groupId"] == nhom and len(r["data"]["orders"]) == len(a["orders"]), str(st))
 st, r = gui("GET", "/cart")
-doi("đơn 1: giỏ đã trống", st == 200 and not r["data"]["items"], str(st))
+doi("đơn 1: giỏ đã trống", st == 200 and r["data"]["totalItemCount"] == 0, str(st))
 
 st, r = gui("POST", "/payments", {"groupId": nhom, "provider": "MOCK", "returnUrl": os.environ["VONG_FE"] + "/checkout/return"}, f"vong-4b3-{uuid.uuid4()}")
 doi("đơn 1: tạo payment MOCK", st == 201, f"{st}" if st == 201 else f"{st} {r}")
@@ -108,7 +110,7 @@ for _ in range(40):
     time.sleep(1)
 doi("đơn 1: cổng MOCK tự xác nhận, đơn sang PAID", tt == "PAID", f"payment {pid}, đơn {tt}")
 st, r = gui("GET", f"/payments/{pid}")
-doi("đơn 1: payment SUCCESS", st == 200 and r["data"]["status"] == "SUCCESS", str(r["data"].get("status") if st == 200 else r))
+doi("đơn 1: payment COMPLETED", st == 200 and r["data"]["status"] == "COMPLETED", str(r["data"].get("status") if st == 200 else r))
 
 _, _, b = dat("đơn 2")
 print(f"      đơn 2 KHÔNG trả: nhóm {b['groupId']}, đơn {b['orders'][0]['id']}; order-expiry phải huỷ sau 15'30\"")

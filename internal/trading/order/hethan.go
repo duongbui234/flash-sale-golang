@@ -1,8 +1,8 @@
 // internal/trading/order/hethan.go
 //
 // Port OrderExpiryService (order-expiry.service.ts, Nest 3ed244e): cron mỗi phút
-// huỷ đơn PENDING quá HanGiuDon. Kho và voucher không trả ở đây: consumer của Nest
-// làm khi nhận order.cancelled từ outbox.
+// huỷ đơn PENDING quá HanGiuDon. Kho không trả ở đây: consumer của Nest làm khi
+// nhận order.cancelled từ outbox. Voucher thì không ai trả lượt (NB-141).
 package order
 
 import (

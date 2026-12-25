@@ -20,29 +20,29 @@ Mọi bước trên dev là của chủ dự án. Đây là lát đầu tiên gh
   | worker `payment-expiry` | 60 |
   | worker `order-expiry` | 55 |
 
-- **Lượt sandbox VNPay** (spec SP4b §9 mục 2) kiểm điều replay không kiểm được: VNPay thật có nhận URL và chữ ký hay không. Go ký giống Nest từng byte, nên cắt trước lượt này không làm dev tệ hơn; nhưng chưa có lượt này thì không coi cổng VNPay là chạy được, ở cả hai bên.
+- **Lượt sandbox VNPay** (spec SP4b §9 mục 2, QĐ4b-9) là điều kiện của năm route ghi. Ngày 2026-12-26 chủ dự án yêu cầu cắt toàn bộ lát 3 khi lượt này **chưa chạy**. Go ký giống Nest từng byte nên dev không tệ hơn trước, nhưng chưa có lượt này thì chưa biết VNPay thật có nhận URL và chữ ký hay không, ở cả hai bên (rủi ro chính: `vnp_OrderInfo` có dấu cách, code ký `%20`, mẫu của VNPay dùng `+`).
 - **SKU giá lẻ** `5b1b0000-0000-7000-8000-000000000304` (`120000.5`) để nguyên: đó là dòng seed cố ý của `scripts/seed-sp1b.sql`, nhiều golden đọc đúng giá này và file seed cấm `UPDATE`. Đơn có SKU này ra tổng lẻ ở cả hai bên như nhau (`tien-off-dat-gia-le-*`); đừng dùng nó cho vòng thật ở mục 4.
 
 ## 2. Biến cổng thanh toán
 
-Hai `.env` phải khớp từng byte: payment do Nest tạo thì IPN về Go và ngược lại. Lệnh dưới chỉ in độ dài và `khop`/`LECH`. File của Nest dùng CRLF nên phải bỏ ký tự CR.
+Hai `.env` phải khớp từng byte: payment do Nest tạo thì IPN về Go và ngược lại. File của Nest dùng CRLF, còn Go nhận giá trị qua `. ./.env` của shell, nên ký tự CR chép nhầm sẽ nằm trong khoá ký: mọi IPN thành sai chữ ký, và MoMo nhận 204 nên không gửi lại. Vì vậy lệnh dưới so **giá trị sau khi nạp bằng shell**, chỉ in độ dài và `khop`/`LECH`.
 
 ```bash
-python3 - <<'PY'
-def doc(p):
-    d = {}
-    for l in open(p, encoding='utf-8', newline=''):
-        l = l.rstrip('\r\n')
-        if '=' in l and not l.lstrip().startswith('#'):
-            k, v = l.split('=', 1)
-            d[k.strip()] = v.strip().strip('"\'')
-    return d
-g, n = doc('.env'), doc('../flash-sale/backend/.env')
+(set -a; . ./.env; set +a; python3 - <<'PY'
+import os
+n = {}
+for l in open('../flash-sale/backend/.env', encoding='utf-8', newline=''):
+    l = l.rstrip('\r\n')
+    if '=' in l and not l.lstrip().startswith('#'):
+        k, v = l.split('=', 1)
+        n[k.strip()] = v.strip().strip('"\'')
 for k in '''VNPAY_TMN_CODE VNPAY_HASH_SECRET VNPAY_BASE_URL VNPAY_IPN_URL VNPAY_LOCALE MOMO_PARTNER_CODE MOMO_ACCESS_KEY
 MOMO_SECRET_KEY MOMO_ENDPOINT MOMO_IPN_URL MOMO_REDIRECT_URL MOCK_PAYMENT_DELAY_MS MOCK_PAYMENT_FAIL_RATE MOCK_HASH_SECRET
 PAYMENT_TIMEOUT_MINUTES PAYMENT_EXPIRY_BATCH_SIZE PAYMENT_EXPIRY_LOCK_TTL_SECONDS NODE_ENV FRONTEND_URL'''.split():
-    print(f'{k:34} nest={len(n.get(k, ""))} go={len(g.get(k, ""))}', 'khop' if g.get(k) == n.get(k) else 'LECH')
+    g = os.environ.get(k)
+    print(f'{k:34} nest={len(n.get(k, ""))} go={len(g or "")}', 'khop' if g == n.get(k) else 'LECH')
 PY
+)
 ```
 
 Mọi dòng phải `khop`. Cổng proxy từ 2026-12-25 là **8010**: `VNPAY_IPN_URL` và `MOMO_IPN_URL` (tunnel) phải trỏ về cổng proxy đang chạy, không phải 8000.
@@ -71,6 +71,7 @@ Bốn bước, mỗi bước một HUP, chốt chỉ đọc ở mục 5 xong m�
   mode: go
 ```
 
+- **Không để `GET /webhooks/vnpay/ipn` ở `mode: shadow`:** proxy cho phép vì là GET, nhưng route này ghi dữ liệu ở cả hai bên.
 - **IPN cắt trước `POST /payments`:** Go xử lý được payment do Nest tạo, vì chung DB và chung khoá ký.
 - **Cron:** `payment-expiry` đi cùng bước 3, `order-expiry` đi cùng bước 4. Thêm tên vào `GO_WORKERS_ON` rồi khởi động lại Go, sau đó thêm vào `NEST_WORKERS_OFF` rồi khởi động lại Nest. Hai bên cùng chạy trong lúc chuyển thì vẫn an toàn: `payment-expiry` có khoá Redis chung, `order-expiry` dùng `SKIP LOCKED`. **Không** để cả hai bên cùng tắt.
 - `stock-reservation` và `order-auto-complete` ở lại Nest (SP5, lát 4). Đơn bị Go huỷ vẫn được trả kho: Go ghi `order.cancelled` vào outbox, consumer của Nest nhận.
@@ -109,6 +110,7 @@ q "SELECT count(*) FROM trading.orders WHERE status = 'PENDING' AND created_at <
 q "SELECT id, group_id, provider FROM trading.payments WHERE metadata->>'needsRefund' = 'true'"                                         # xử lý tay
 q "SELECT count(*) FROM platform.outbox_events WHERE status <> 'PUBLISHED' AND created_at < now() - interval '1 minute'"                # 0
 curl -s http://localhost:8180/api/v1/metrics | grep '^http_requests_total' | grep 'status_code="5'                                      # không có dòng mới
+grep -c 'Invalid webhook signature' bin/logs/go-api.log                                                                                # chỉ tăng đúng số ca IPN của smoke (3 mỗi lượt 4b3)
 ```
 
 ## 6. Lùi
@@ -124,4 +126,4 @@ Lùi worker: bật lại ở Nest trước, rồi mới bỏ khỏi `GO_WORKERS_
 ## 7. Khác Nest đã biết
 
 - Cố ý: ID-043 (không có job BullMQ), ID-044 (ví voucher), ID-045 (hai IPN chồng nhau), ID-046 (MoMo hết giờ, hẹn giờ mock).
-- Lỗi của Nest được giữ nguyên: `nest-bugs.md` NB-127 đến NB-140.
+- Lỗi của Nest được giữ nguyên: `nest-bugs.md` NB-127 đến NB-144.
