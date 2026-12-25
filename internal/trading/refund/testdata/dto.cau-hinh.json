@@ -1,0 +1,8 @@
+[
+  {"dto":"list","file":"modules/refund/dto/refund-request-filter.dto.js","lop":"RefundRequestFilterDto","loai":"query","them":[
+    ["status-thuong","status=pending"],
+    ["status-lap","status=PENDING&status=PENDING"],
+    ["limit-50","limit=50"],
+    ["limit-51","limit=51"]
+  ]}
+]

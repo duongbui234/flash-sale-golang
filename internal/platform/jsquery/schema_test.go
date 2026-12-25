@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -319,4 +320,98 @@ func FuzzParseValidate(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Ba trường của Field cho DTO lát SP4b 2: @Transform trên chuỗi, @Transform
+// tách CSV thành mảng, và field chỉ có @IsOptional.
+
+func schemaTrangThai() Schema {
+	return Schema{Fields: []Field{
+		{Name: "status", BienDoi: strings.ToUpper, Checks: []Check{IsEnum("status sai", "PAID", "SHIPPED")}},
+		{Name: "statuses", TachCSV: true, BienDoi: strings.ToUpper, Checks: []Check{
+			EachIsEnum("statuses sai", "PAID", "SHIPPED"), IsArray("statuses phải là mảng"),
+		}},
+		{Name: "minAmount", KhongKiem: true},
+		{Name: "tu", Checks: []Check{IsDateString("tu sai")}},
+	}}
+}
+
+func TestSchema_TachCSV(t *testing.T) {
+	for _, c := range []struct {
+		q    string
+		muon []string // nil ⇒ 400 "statuses sai"
+	}{
+		{"statuses=paid,%20shipped", []string{"PAID", "SHIPPED"}},
+		{"statuses=paid&statuses=SHIPPED", []string{"PAID", "SHIPPED"}},
+		{"statuses=%20paid%20", []string{"PAID"}},
+		{"statuses=paid&statuses=%20paid", nil}, // key lặp: không trim
+		{"statuses=", nil},
+		{"statuses=PAID,", nil},
+		{"statuses=PAID,xyz", nil},
+	} {
+		v, err := schemaTrangThai().Validate(Parse(c.q))
+		if c.muon == nil {
+			var um httpx.UserMessager
+			if !errors.As(err, &um) || um.UserMessage() != "statuses sai" {
+				t.Errorf("%s: lỗi %v, muốn \"statuses sai\"", c.q, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", c.q, err)
+			continue
+		}
+		if got := v.Mang("statuses"); !slices.Equal(got, c.muon) {
+			t.Errorf("%s: %q, muốn %q", c.q, got, c.muon)
+		}
+	}
+	v, err := schemaTrangThai().Validate(Parse(""))
+	if err != nil || v.Has("statuses") {
+		t.Errorf("vắng: Has %v, lỗi %v", v.Has("statuses"), err)
+	}
+}
+
+func TestSchema_KhongKiem(t *testing.T) {
+	for q, muon := range map[string][]string{
+		"minAmount=abc":             {"abc"},
+		"minAmount=1&minAmount=2":   {"1", "2"},
+		"minAmount=":                {""},
+		"minAmount=&minAmount=%20x": {"", " x"},
+	} {
+		v, err := schemaTrangThai().Validate(Parse(q))
+		if err != nil {
+			t.Errorf("%s: %v", q, err)
+			continue
+		}
+		if got := v.Mang("minAmount"); !slices.Equal(got, muon) {
+			t.Errorf("%s: %q, muốn %q", q, got, muon)
+		}
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("KhongKiem kèm Checks phải panic")
+		}
+	}()
+	_, _ = Schema{Fields: []Field{{Name: "a", KhongKiem: true, Checks: []Check{IsString("x")}}}}.Validate(Parse("a=1"))
+}
+
+func TestSchema_BienDoi(t *testing.T) {
+	v, err := schemaTrangThai().Validate(Parse("status=paid"))
+	if err != nil || v.String("status") != "PAID" {
+		t.Errorf("status=paid: %v, lỗi %v", v, err)
+	}
+	if _, err := schemaTrangThai().Validate(Parse("status=paid&status=paid")); err == nil {
+		t.Error("key lặp phải trượt IsEnum")
+	}
+}
+
+func TestSchema_IsDateString(t *testing.T) {
+	for q, dat := range map[string]bool{
+		"tu=2026-12-01": true, "tu=2026-W51": true, "tu=2026-12-12T10:00%2B07": true,
+		"tu=12/12/2026": false, "tu=": false, "tu=2026-12-01&tu=2026-12-01": false,
+	} {
+		if _, err := schemaTrangThai().Validate(Parse(q)); (err == nil) != dat {
+			t.Errorf("%s: lỗi %v, muốn đạt = %v", q, err, dat)
+		}
+	}
 }

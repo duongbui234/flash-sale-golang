@@ -1,0 +1,15 @@
+[
+  {"dto":"list","file":"modules/order/dto/order-list-query.dto.js","lop":"OrderListQueryDto","loai":"query","them":[
+    ["status-thuong","status=paid"],
+    ["status-lap","status=Paid&status=PAID"],
+    ["scope-hoa","scope=SELLER"],
+    ["scope-lap","scope=seller&scope=buyer"],
+    ["statuses-hai","statuses=PAID,PROCESSING"],
+    ["statuses-trim","statuses=%20paid%20,shipped"],
+    ["statuses-phay-cuoi","statuses=PAID,"],
+    ["statuses-la","statuses=PAID,xyz"],
+    ["statuses-lap","statuses=PAID&statuses=shipped"],
+    ["statuses-lap-khong-trim","statuses=PAID&statuses=%20PAID"],
+    ["tat-ca","cursor=abc&limit=5&status=paid&statuses=paid,shipped&groupId=0192a4c4-7c5e-7d10-8a3b-1f2e3d4c5b6a&scope=Seller"]
+  ]}
+]

@@ -46,6 +46,11 @@ func (keyBuilder) SearchV2SuggestQueries(lc string) string { return "search:v2:s
 // của internal/search).
 func (keyBuilder) SearchV2Result(h string) string { return "search:v2:result:" + h }
 
+// StatsSeller là cache thống kê đơn của chủ shop, CHUNG với NestJS
+// (order-stats.service.ts:36, TTL 60 s): Nest DEL key này khi đơn đổi trạng
+// thái, nên Go đọc và ghi đúng key và đúng JSON của Nest.
+func (keyBuilder) StatsSeller(ownerID string) string { return "stats:seller:" + ownerID }
+
 // Lock là khoá chống stampede của cache search: "lock:" + key
 // (search-cache.service.ts:71).
 func (keyBuilder) Lock(key string) string { return "lock:" + key }

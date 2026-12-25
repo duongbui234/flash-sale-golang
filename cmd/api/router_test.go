@@ -97,6 +97,8 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
 	"GET /api/v1/search/popular": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :64-69 @Get('popular') @TokenBucket({ name: 'popular' }) getPopular()",
 
+	"GET /api/v1/webhooks/vnpay/return": "modules/payment/webhooks/vnpay-webhook.controller.ts:46-51 @Public() @SkipResponseTransform() @Get('return') @RateLimit({ max: 30, windowMs: 1_000 }) handleReturn()",
+
 	"POST /api/v1/auth/refresh":  "modules/auth/auth.controller.ts:76-93 @Post('refresh') @Public() @CsrfExempt() @RateLimit({ max: 20, windowMs: 60_000 }) refreshTokens()",
 	"POST /api/v1/auth/login":    "modules/auth/auth.controller.ts:60-74 @Post('login') @Public() @CsrfExempt() @RateLimit({ max: 5, windowMs: 60_000 }) @TokenBucket({ name: 'login' }) login()",
 	"POST /api/v1/auth/register": "modules/auth/auth.controller.ts:45-58 @Post('register') @Public() @CsrfExempt() @RateLimit({ max: 10, windowMs: 60_000 }) register()",
@@ -422,12 +424,12 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 			yaml: `
 - match: "GET /api/v1/health/live"
   mode: go
-- match: "GET /api/v1/orders/{id}"
+- match: "GET /api/v1/khong-bao-gio-mount/{id}"
   mode: go
 - match: "*"
   mode: nest
 `,
-			want: []string{`"GET /api/v1/orders/{id}" mode go`},
+			want: []string{`"GET /api/v1/khong-bao-gio-mount/{id}" mode go`},
 		},
 		{
 			name: "sai method so với route đã mount",

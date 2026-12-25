@@ -3,3 +3,18 @@
 //   sqlc v1.31.1
 
 package tradingdb
+
+import (
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+)
+
+type TradingOrderItem struct {
+	ID         uuid.UUID
+	OrderID    uuid.UUID
+	SkuID      uuid.UUID
+	SkuInfo    []byte
+	ProductImg *string
+	Price      decimal.Decimal
+	Quantity   int32
+}

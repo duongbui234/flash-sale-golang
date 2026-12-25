@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
 )
@@ -40,6 +41,7 @@ type giaTri struct {
 	chuoi string
 	so    float64
 	bool  bool
+	mang  []string // phần tử của kieuMang, chuỗi thô (chưa ép @Type)
 }
 
 // Check là một decorator ràng buộc của class-validator kèm thông điệp của nó.
@@ -61,8 +63,20 @@ type Field struct {
 	// EmptyToUndefined là @Transform(({value}) => value === '' ? undefined :
 	// value): áp SAU @Type, nên chỉ chuỗi rỗng (ConvNone) thành vắng.
 	EmptyToUndefined bool
+	// BienDoi là @Transform chỉ chạm chuỗi (`typeof value === 'string' ?
+	// value.toUpperCase() : value`): sau @Type, trước Checks. Mảng (key lặp)
+	// giữ nguyên, trừ khi TachCSV. Chỉ dùng với ConvNone.
+	BienDoi func(string) string
+	// TachCSV là @Transform của `statuses` (order-list-query.dto.ts): chuỗi ⇒
+	// split(',') rồi trim từng phần; key lặp ⇒ giữ từng phần, KHÔNG trim; rồi
+	// BienDoi từng phần. Giá trị luôn là mảng, đọc bằng Values.Mang.
+	TachCSV bool
+	// KhongKiem: property chỉ có @IsOptional, class-validator cho qua mọi giá
+	// trị kể cả mảng. Checks phải rỗng; đọc bằng Values.Mang.
+	KhongKiem bool
 	// Checks theo thứ tự BÁO LỖI: decorator viết DƯỚI báo trước (TS áp
-	// decorator từ dưới lên); bỏ @Type, @IsOptional, @Transform. Ít nhất một.
+	// decorator từ dưới lên); bỏ @Type, @IsOptional, @Transform. Ít nhất một,
+	// trừ field KhongKiem.
 	Checks []Check
 }
 
@@ -103,14 +117,15 @@ func (e loiQuery) DanhSachLoi() []string { return e.tatCa }
 //     chuỗi rỗng ⇒ undefined; undefined (kể cả field vắng) ⇒ bỏ qua nếu field
 //     không BatBuoc (handler đặt mặc định của lớp), còn BatBuoc thì vẫn chạy
 //     Checks (mọi check trượt với undefined); mảng trượt MỌI check; còn lại
-//     chạy Checks theo thứ tự, mỗi check trượt góp một thông điệp.
+//     chạy Checks theo thứ tự, mỗi check trượt góp một thông điệp. BienDoi,
+//     TachCSV áp trước Checks; KhongKiem bỏ qua Checks.
 //
 // Lỗi thoả errors.Is(err, httpx.ErrBadRequest), httpx.UserMessager
 // (UserMessage() = msg[0]) và httpx.DanhSachLoier (mọi thông điệp), nên
 // httpx.Fail ghi đúng thân lỗi 400.
 //
-// Field không có Check nào là schema sai ⇒ panic (DTO của Nest luôn có ít
-// nhất một validator ngoài @IsOptional; không có thì mảng lọt qua như chuỗi).
+// Field không có Check nào mà không khai KhongKiem là schema sai ⇒ panic
+// (mảng sẽ lọt qua như chuỗi).
 func (s Schema) Validate(q Query) (Values, error) {
 	var tatCa []string
 	for _, e := range q.entries {
@@ -120,12 +135,15 @@ func (s Schema) Validate(q Query) (Values, error) {
 	}
 	m := make(map[string]giaTri, len(s.Fields))
 	for _, f := range s.Fields {
-		if len(f.Checks) == 0 || slices.ContainsFunc(f.Checks, func(c Check) bool { return c.dat == nil }) {
-			panic(fmt.Sprintf("jsquery: schema sai: field %q không có Check hoặc có Check rỗng", f.Name))
+		if (len(f.Checks) == 0) != f.KhongKiem || slices.ContainsFunc(f.Checks, func(c Check) bool { return c.dat == nil }) {
+			panic(fmt.Sprintf("jsquery: schema sai: field %q không có Check hoặc có Check rỗng (hay KhongKiem kèm Checks)", f.Name))
 		}
 		var g giaTri // giá trị 0: kieuVang (undefined)
 		if e, co := q.Get(f.Name); co {
 			g = epKieu(f.Conv, e)
+		}
+		if g.kieu != kieuVang {
+			g = f.transform(g)
 		}
 		if f.EmptyToUndefined && g.kieu == kieuChuoi && g.chuoi == "" {
 			g = giaTri{}
@@ -150,9 +168,34 @@ func (s Schema) Validate(q Query) (Values, error) {
 	return Values{m: m}, nil
 }
 
+// transform áp TachCSV rồi BienDoi.
+func (f Field) transform(g giaTri) giaTri {
+	if f.TachCSV && g.kieu == kieuChuoi {
+		ps := strings.Split(g.chuoi, ",")
+		for i := range ps {
+			ps[i] = TrimJS(ps[i])
+		}
+		g = giaTri{kieu: kieuMang, mang: ps}
+	}
+	if f.BienDoi == nil {
+		return g
+	}
+	switch {
+	case g.kieu == kieuChuoi:
+		g.chuoi = f.BienDoi(g.chuoi)
+	case g.kieu == kieuMang && f.TachCSV:
+		ps := make([]string, len(g.mang))
+		for i, p := range g.mang {
+			ps[i] = f.BienDoi(p)
+		}
+		g.mang = ps
+	}
+	return g
+}
+
 func epKieu(c Conv, e Entry) giaTri {
 	if e.IsArray() {
-		return giaTri{kieu: kieuMang}
+		return giaTri{kieu: kieuMang, mang: e.Vals}
 	}
 	s := e.Vals[0]
 	switch c {
@@ -183,6 +226,15 @@ func (v Values) Has(name string) bool {
 func (v Values) Number(name string) float64 { return v.lay(name, kieuSo).so }
 func (v Values) Bool(name string) bool      { return v.lay(name, kieuBool).bool }
 func (v Values) String(name string) string  { return v.lay(name, kieuChuoi).chuoi }
+
+// Mang đọc field TachCSV hay KhongKiem: các phần tử, một phần tử khi key không
+// lặp.
+func (v Values) Mang(name string) []string {
+	if g, co := v.m[name]; co && g.kieu == kieuChuoi {
+		return []string{g.chuoi}
+	}
+	return v.lay(name, kieuMang).mang
+}
 
 func (v Values) lay(name string, k kieu) giaTri {
 	g, co := v.m[name]
@@ -235,6 +287,24 @@ func IsString(msg string) Check {
 // IsEnum: chuỗi nằm trong vals (giá trị của enum TS, so đúng từng byte).
 func IsEnum(msg string, vals ...string) Check {
 	return Check{func(g giaTri) bool { return g.kieu == kieuChuoi && slices.Contains(vals, g.chuoi) }, msg}
+}
+
+// IsArray: @IsArray() — chỉ field TachCSV có thể đạt.
+func IsArray(msg string) Check {
+	return Check{func(g giaTri) bool { return g.kieu == kieuMang }, msg}
+}
+
+// EachIsEnum: @IsEnum(enum, { each: true }) — mảng mà mọi phần tử thuộc vals.
+// Giá trị không phải mảng trượt.
+func EachIsEnum(msg string, vals ...string) Check {
+	return Check{func(g giaTri) bool {
+		return g.kieu == kieuMang && !slices.ContainsFunc(g.mang, func(p string) bool { return !slices.Contains(vals, p) })
+	}, msg}
+}
+
+// IsDateString: @IsDateString() — như IsDateStringThan. Mảng trượt.
+func IsDateString(msg string) Check {
+	return Check{func(g giaTri) bool { return g.kieu == kieuChuoi && LaISO8601(donViUTF16(g.chuoi)) }, msg}
 }
 
 // MinLength: @MinLength(n) — typeof string và DoDaiIsLength >= n. Mảng, số

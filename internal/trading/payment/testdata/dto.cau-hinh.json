@@ -1,0 +1,18 @@
+[
+  {"dto":"admin","file":"modules/payment/dto/admin-payment-filter.dto.js","lop":"AdminPaymentFilterDto","loai":"query","them":[
+    ["status-thuong","status=paid"],
+    ["status-lap","status=PENDING&status=PENDING"],
+    ["provider-momo","provider=MOMO"],
+    ["provider-lap","provider=VNPAY&provider=MOCK"],
+    ["min-lap","minAmount=1&minAmount=2"],
+    ["max-lap","maxAmount=1&maxAmount="],
+    ["cursor-lap","cursor=a&cursor=b"],
+    ["ngay","fromDate=2026-12-01"],
+    ["ngay-mui-gio","fromDate=2026-12-12T10:00%2B07"],
+    ["ngay-mui-gio-cach","fromDate=2026-12-12T10:00+07"],
+    ["ngay-tuan","fromDate=2026-W51"],
+    ["ngay-khong-co","toDate=2026-02-31"],
+    ["ngay-my","toDate=12/12/2026"],
+    ["ngay-lap","toDate=2026-12-01&toDate=2026-12-02"]
+  ]}
+]

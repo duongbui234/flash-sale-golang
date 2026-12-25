@@ -14,6 +14,8 @@
 //
 // Chạy (gốc repo Go):
 //   NEST_BACKEND=/đường/dẫn/backend node scripts/probe/p-dto.mjs <cấu-hình.json> > <ra.jsonl>
+// Mục query có thể thêm "them": [["id","chuỗi query"], …], nối sau các ca tự
+// sinh (vắng thì đầu ra không đổi).
 // cấu hình: [{"dto":"apply","file":"modules/x/dto/a.dto.js","lop":"ApplyDto","loai":"body"}, …]
 'use strict';
 
@@ -185,6 +187,7 @@ for (const c of cauHinh) {
       if (x.isIn) for (const v of x.isIn) them(`${k}-in-${v}`, q({ [k]: String(v) }));
     }
     if (ten.length >= 2) them('hai-sai', ten.map((k) => `${k}=xyz`).join('&'));
+    for (const [id, dauVao] of c.them ?? []) them(id, dauVao);
   }
 
   const daCo = new Set();
