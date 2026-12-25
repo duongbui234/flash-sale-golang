@@ -13,7 +13,9 @@ Lát 0 không cắt route hay worker nào: chỉ đưa bản Nest đã sửa (or
 | Nest | `3876bc3` | vá `pnpm audit` (cross-spawn 7.1.2, domutils 4.1.2, engine.io 6.6.13, ws 8.23.4, mysql2 3.27.0 qua `overrides:` trong `pnpm-workspace.yaml`): lockfile đổi |
 | Nest | `48d6b38` | quyền `payment:read-all` (NB-047), `order:update` cho USER (NB-048), idempotency checkout theo user, 4 tên worker mới, khoá auto-complete |
 | Nest | `3533369` | kẹp hạn thanh toán, `needsRefund` cho IPN trễ, làm tròn xuống voucher %, chặn số lẻ |
-| Nest | `e2b92af` | mảng hoàn tiền. **Oracle SP4b** |
+| Nest | `e2b92af` | mảng hoàn tiền |
+| Nest | `ac2302d` | tra cổng trước khi giữ tiền hoàn, test guard |
+| Nest | `3ed244e` | registry nhận đủ VNPAY, MOMO (và MOCK ngoài production). **Oracle SP4b** |
 | Go | `ae35344` | dữ liệu quyền và golden theo Nest `48d6b38` |
 | Go | `ea2bc74` | chặn số lẻ ở giá SKU và tiền voucher theo Nest `3533369` |
 
@@ -59,13 +61,13 @@ cd /home/ddevtk/code/flash-sale && git log -1 --format='%h %ci %s'; cd - >/dev/n
 
 ## 3. Các bước, theo thứ tự
 
-### 3.1. Deploy Nest `e2b92af` và Go master cùng một đợt — GHI DEV — chỉ làm khi chủ dự án đồng ý
+### 3.1. Deploy Nest `3ed244e` và Go master cùng một đợt — GHI DEV — chỉ làm khi chủ dự án đồng ý
 
 Làm lúc dev rảnh: khởi động lại làm route đang chạy trên mỗi bên gián đoạn vài giây. Hai bên trả cùng thân lỗi cho số lẻ nên thứ tự Nest/Go không quan trọng, nhưng chừng nào Go chưa lên thì dev vẫn nhận giá SKU, tiền voucher lẻ qua các route đã cắt sang Go.
 
 ```bash
-# Nest: dùng image CI của e2b92af, hoặc build từ nguồn (lockfile đổi ở 3876bc3 ⇒ phải cài lại gói theo lockfile)
-cd /home/ddevtk/code/flash-sale && git pull --ff-only && git log -1 --format='%h %s'   # phải là e2b92af
+# Nest: dùng image CI của 3ed244e, hoặc build từ nguồn (lockfile đổi ở 3876bc3 ⇒ phải cài lại gói theo lockfile)
+cd /home/ddevtk/code/flash-sale && git pull --ff-only && git log -1 --format='%h %s'   # phải là 3ed244e
 pnpm install --frozen-lockfile && pnpm build:shared && pnpm --filter backend build   # build:shared trước: backend dùng dist của @flash-sale/shared-types (khoá quyền mới nằm ở đó), như Dockerfile và CI
 # dừng Nest cũ và chạy lại theo đúng cách bạn vẫn chạy (cùng .env, cùng NEST_WORKERS_OFF, cổng :8100)
 
@@ -107,8 +109,9 @@ Route này còn ở Nest (lát 2 mới cắt), đi qua proxy. Dùng tài khoản
 dangnhap user_049991@flashsale.com
 curl -s -w '\n%{http_code}\n' "$BASE/api/v1/admin/payments" -H "Authorization: Bearer $TOKEN" | tail -c 300
 #   Mong 403, thân có "lacks 'payment:read-all'"
-curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/v1/payments/providers" -H "Authorization: Bearer $TOKEN"
-#   Mong 200 (người mua vẫn giữ payment:read)
+curl -s -w '\n%{http_code}\n' "$BASE/api/v1/payments/providers" -H "Authorization: Bearer $TOKEN" | tail -c 300
+#   Mong 200 (người mua vẫn giữ payment:read); từ 3ed244e danh sách có đủ VNPAY, MOMO và MOCK
+#   (MOCK chỉ khi NODE_ENV khác production). Chỉ thấy một cổng ⇒ Nest chưa chạy bản 3ed244e.
 curl -s -w '\n%{http_code}\n' -X POST "$BASE/api/v1/orders/$VANG/cancel" -H "Authorization: Bearer $TOKEN" \
   -H "X-XSRF-TOKEN: $CSRF" -b "$JAR" -H 'Content-Type: application/json' -d '{}' | tail -c 300
 #   Mong: KHÔNG còn 403 "lacks 'order:update'" (thường 400 thiếu Idempotency-Key, hay 404 vì đơn không tồn tại; không ghi gì)
@@ -168,7 +171,7 @@ Mong mọi lát `n/n ca đạt`. Mỗi lát dùng `SMOKE_XFF` riêng nên không
 
 ### 3.8. Ghi `docs/cutover-log.md` — việc của chủ dự án
 
-Một dòng "lát 0 deploy": ngày giờ, Nest `e2b92af`, revision Go đã build, kết quả 3.2–3.7 (kể cả số dòng lẻ ở 3.5). Lát 0 không cắt route nên không cần dòng rollback.
+Một dòng "lát 0 deploy": ngày giờ, Nest `3ed244e`, revision Go đã build, kết quả 3.2–3.7 (kể cả số dòng lẻ ở 3.5). Lát 0 không cắt route nên không cần dòng rollback.
 
 ## 4. Lùi
 

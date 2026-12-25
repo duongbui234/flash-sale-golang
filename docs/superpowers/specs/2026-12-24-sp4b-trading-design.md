@@ -83,7 +83,7 @@ Mỗi sửa có test jest khoá lại. Ba commit, chủ dự án duyệt từng 
 - **Commit 2:** IPN trễ (§5.2), làm tròn voucher và chặn số lẻ ở đầu vào (§5.6). Kèm một commit Go cùng lát cho phần chặn số lẻ (§5.6).
 - **Commit 3:** mảng hoàn tiền (§5.3, §5.4, §5.5), route chốt PENDING và ngày giao dịch gốc khi hoàn qua VNPay (§5.3).
 
-Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của SP4b chụp từ commit cuối của đợt này: **Oracle SP4b = Nest `e2b92af`** (§5.10). Runbook deploy: [`docs/runbook-sp4b-lat0.md`](../../runbook-sp4b-lat0.md).
+Sau khi push, chủ dự án deploy lên dev **trước lát 1**. Golden của SP4b chụp từ commit cuối của đợt này: **Oracle SP4b = Nest `3ed244e`** (§5.10). Runbook deploy: [`docs/runbook-sp4b-lat0.md`](../../runbook-sp4b-lat0.md).
 
 ### 5.1 Idempotency của checkout gắn với user
 
@@ -172,7 +172,7 @@ Thêm 4 tên vào `WORKER_NAMES` của `common/workers-off.ts`: `stock-reservati
 
 ### 5.10 Kết quả đợt sửa (để port ở lát 3-5)
 
-**Oracle SP4b = Nest `e2b92af`** (master `duongbui234/flash-sale`, 2026-12-24). Golden, replaydiff và corpus của lát 1-5 lấy từ bản này, không phải `475ac71`.
+**Oracle SP4b = Nest `3ed244e`** (master `duongbui234/flash-sale`, 2026-12-25). Golden, replaydiff và corpus của lát 1-5 lấy từ bản này, không phải `475ac71`.
 
 | Repo | Commit | Nội dung |
 |---|---|---|
@@ -180,8 +180,11 @@ Thêm 4 tên vào `WORKER_NAMES` của `common/workers-off.ts`: `stock-reservati
 | Nest | `48d6b38` | commit 1: `payment:read-all` (NB-047), `order:update` cho USER (NB-048), idempotency `<userId>:<key>_<shopId>` so khớp đúng, 4 tên worker mới, khoá auto-complete |
 | Nest | `3533369` | commit 2: kẹp hạn thanh toán theo hạn đơn, `needsRefund`, `PAYMENT_ORDER_EXPIRED`, làm tròn xuống voucher %, chặn số lẻ |
 | Nest | `e2b92af` | commit 3: mảng hoàn tiền (§5.3-§5.5) |
+| Nest | `ac2302d` | sau soát cuối: tra cổng trước khi giữ tiền hoàn (cổng không đăng ký ⇒ 400 `UNSUPPORTED_PROVIDER`, không giữ tiền, không ghi REFUND) |
+| Nest | `3ed244e` | registry nhận đủ mọi provider (Nest bỏ qua `multi: true`, trước đây chỉ giữ provider khai cuối: dev chỉ MOCK, production chỉ MOMO). Chủ dự án duyệt 2026-12-25 |
 | Go | `ae35344` | dữ liệu quyền và golden theo `48d6b38` |
 | Go | `ea2bc74` | chặn số lẻ ở giá SKU và tiền voucher theo `3533369` (replaydiff 3e, 3f 0 diff) |
+| Go | `257916d` | test bảng cho luật FIXED_AMOUNT số nguyên |
 
 Không đổi schema, không thêm biến env (ngoài tên mới mà `NEST_WORKERS_OFF` nhận).
 
@@ -193,6 +196,7 @@ Không đổi schema, không thêm biến env (ngoài tên mới mà `NEST_WORKE
 - **(d) #21 (và #34, dùng chung `PaymentService.refund`):** đơn sẽ bị chuyển mà không sang REFUNDED được (ví dụ PROCESSING) ⇒ 400 `REFUND_ORDER_NOT_REFUNDABLE` kèm `orderIds`, **trước** khi giành quyền và gọi cổng. Không có kiểm này thì cổng hoàn xong mà ghi nhận hỏng, REFUND kẹt PENDING.
 - **(e) Route chốt tay** từ chối 409 `REFUND_TXN_IN_FLIGHT` (kèm `resolvableAt`, ISO) khi giao dịch hoàn còn trẻ hơn timeout HTTP refund lớn nhất của các cổng + 30 s: lượt gọi cổng có thể còn chạy.
 - **(f)** Người mua tạo được yêu cầu hoàn cho một đơn sau khi đơn khác cùng nhóm đã được hoàn (payment còn COMPLETED, `refunded_amount > 0`).
+- **(h) `GET /payments/providers`** (từ `3ed244e`): ngoài production trả `VNPAY`, `MOMO`, `MOCK`; production trả `VNPAY`, `MOMO` (trước đó chỉ một cổng). Cửa sổ `REFUND_TXN_IN_FLIGHT` ở (e) tính trên mọi cổng đăng ký: mặc định 30 s + 30 s = 60 s. Golden lát 2 của route này chụp từ `3ed244e`.
 - **(g)** Log error của IPN trễ đổi chữ `AUTO_REFUND_NEEDED` → `PAYMENT_LATE_SUCCESS` (chủ dự án sửa alert nếu có, runbook lát 0).
 
 **Mã lỗi mới.** Thân lỗi đi qua bộ lọc lỗi chung của Nest như mọi lỗi khác; dưới đây là `code`, HTTP và trường thêm ngoài `code`/`message` (lấy từ code `e2b92af`, chụp golden ở lát port để có byte chính xác).
@@ -275,7 +279,7 @@ Thêm `order-expiry` (mỗi phút, `SELECT … FOR UPDATE SKIP LOCKED LIMIT 100`
 
 ### 8.1 Oracle và harness
 
-Nest sau commit cuối của §5 (`e2b92af`, §5.10), dựng offline bằng `scripts/probe/p-offline.mjs --module …` như SP3/SP4a. Harness thêm:
+Nest sau commit cuối của §5 (`3ed244e`, §5.10), dựng offline bằng `scripts/probe/p-offline.mjs --module …` như SP3/SP4a. Harness thêm:
 - cổng VNPay, MoMo giả (HTTP), ghi lại request (đường dẫn, thân, chữ ký) để so;
 - đồng hồ tiêm cho `vnp_CreateDate`, `vnp_ExpireDate`, `expired_at`, `paidAt`, mốc cron;
 - UUID (`uuidv7`, `randomUUID`) và `randomBytes(3)` của số đơn chạy tất định;
