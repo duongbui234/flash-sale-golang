@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -72,17 +73,28 @@ func TestReplaydiff_4b2(t *testing.T) {
 	replaydiff4b(t, "trading", "trading-ks4b2.sql", bangTrading, replaydiff.KichBan4b2)
 }
 
-// TestReplaydiff_4b3: route lõi tiền (preview-discount, ba IPN) trên seed
-// trading-ks4b3.sql (+ trading-ks4b3.redis.json).
+// TestReplaydiff_4b3: route lõi tiền (preview-discount, POST /payments, ba IPN)
+// trên seed trading-ks4b3.sql (+ trading-ks4b3.redis.json), MoMo là cổng giả
+// chung cho hai bên.
 func TestReplaydiff_4b3(t *testing.T) {
+	momo := replaydiff.MoCongGia()
+	t.Cleanup(momo.Close)
+	t.Setenv("PROBE_MOMO_ENDPOINT", momo.URL+"/v2/gateway/api/create")
+	t.Setenv("RESILIENCE_MOMO_CHARGE_TIMEOUT_MS", fmt.Sprint(replaydiff.HanBreakerCongGia))
+	t.Setenv("RESILIENCE_MOMO_CHARGE_ERROR_THR_PCT", "50")
 	replaydiff4b(t, "tien", "trading-ks4b3.sql", bangTien, replaydiff.KichBan4b3)
 }
 
-// datBiMatCongThu đặt bí mật thử của ba cổng (mục tien của p-offline.mjs).
-func datBiMatCongThu(c *config.Config) {
-	khoa, biMat := "khoa-truy-cap-thu", "bi-mat-thu-momo-4b3"
-	c.VNPayHashSecret, c.MockHashSecret = "bi-mat-thu-vnpay-4b3", "bi-mat-thu-mock-4b3"
-	c.MoMoAccessKey, c.MoMoSecretKey = &khoa, &biMat
+// datCongThu đặt cấu hình thử của ba cổng (ENV của mục tien ở p-offline.mjs).
+func datCongThu(c *config.Config) {
+	con := func(s string) *string { return &s }
+	c.PaymentTimeoutMinutes = 15
+	c.VNPayTmnCode, c.VNPayHashSecret, c.VNPayBaseURL = con("THU4B3"), "bi-mat-thu-vnpay-4b3", "https://vnpay.thu/pay"
+	c.VNPayLocale, c.VNPayIPNURL = "vn", "https://api.thu/ipn?a=1"
+	c.MoMoPartnerCode, c.MoMoAccessKey, c.MoMoSecretKey = con("MOMOTHU"), con("khoa-truy-cap-thu"), con("bi-mat-thu-momo-4b3")
+	c.MoMoEndpoint, c.MoMoIPNURL, c.MoMoRedirectURL = con(os.Getenv("PROBE_MOMO_ENDPOINT")), con("https://api.thu/momo?a=1&b=2"), con("https://fe.thu/trả về")
+	c.ResilienceMoMoChargeTimeoutMS = replaydiff.HanBreakerCongGia
+	c.MockHashSecret, c.MockPaymentDelayMS = "bi-mat-thu-mock-4b3", 0
 }
 
 func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang, kichBan func(string) ([]replaydiff.BienThe, error)) {
@@ -101,19 +113,40 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 	d := testDeps()
 	cfg := *d.Cfg
 	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
-	datBiMatCongThu(&cfg)
+	datCongThu(&cfg)
 	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
 	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
 	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	var cho func(context.Context) error
-	d.ChoPha2 = func(name string, f func(context.Context) error) {
-		if name == "drain-audit" {
-			cho = f
+	// Router dựng lại ở mỗi Xoa: breaker momo-charge và bộ đếm uuid của cổng về
+	// như mới, như datLai của mục tien ở p-offline.mjs.
+	var (
+		h    atomic.Pointer[http.Handler]
+		viec []func(context.Context) error
+	)
+	dung := func() {
+		dd, dem := voiObsMoi(d), 0
+		viec = nil
+		dd.ChoPha2 = func(ten string, f func(context.Context) error) {
+			if ten == "drain-audit" || ten == "drain-mock-payment" {
+				viec = append(viec, f)
+			}
 		}
+		dd.SinhUUID = func() string { dem++; return fmt.Sprintf("0b%06x-0000-4000-8000-000000000000", dem) }
+		x := buildRouter(dd)
+		h.Store(&x)
 	}
-	srv := httptest.NewServer(buildRouter(d))
+	dung()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*h.Load()).ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
-	g := &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: seed, DatNow: ms.Store, Cho: cho}
+	g := benDatLai{datLai: dung, Ben: &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: seed, DatNow: ms.Store,
+		Cho: func(ctx context.Context) error {
+			for _, f := range viec {
+				if err := f(ctx); err != nil {
+					return err
+				}
+			}
+			return nil
+		}}}
 	ds, err := kichBan(filepath.Join(golden.OfflineDir(), module+".muc.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +158,19 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 		if len(ds) == 0 {
 			t.Fatalf("REPLAYDIFF_ROUTE=%q không khớp route nào", loc)
 		}
+	}
+	// REPLAYDIFF_PHAN=<i>/<n>: phần i (từ 0) khi chia tiếp các biến thể đó làm n;
+	// mỗi phần vẫn tự đạt ngưỡng số cặp.
+	if s := os.Getenv("REPLAYDIFF_PHAN"); s != "" {
+		var i, n int
+		if _, err := fmt.Sscanf(s, "%d/%d", &i, &n); err != nil || n < 1 || i < 0 || i >= n {
+			t.Fatalf("REPLAYDIFF_PHAN=%q", s)
+		}
+		var con []replaydiff.BienThe
+		for j := i; j < len(ds); j += n {
+			con = append(con, ds[j])
+		}
+		ds = con
 	}
 	toiThieu := 100
 	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_ROUTE"); s != "" { // chạy thử nhanh khi dò lệch

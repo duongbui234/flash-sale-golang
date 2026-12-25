@@ -31,9 +31,24 @@
 --     008 PENDING, mọi đơn CANCELLED; metadata NULL.  009 EXPIRED, metadata mảng.
 --     010 PENDING, 250000.5 đồng, không người mua.    011 FAILED, needsRefund đã gỡ.
 --     012 PENDING, một đơn (ca trùng mã giao dịch).   013 PENDING đã quá expired_at.
+--   Nhóm 94<k>, đơn a4<k><số>: POST /payments. Tổng tiền 1000xx là kịch bản của
+--   cổng MoMo giả (replaydiff.MoCongGia). Đơn tạo lúc: m 03:04:00; c 03:00:00;
+--   n đúng bây giờ - 30 s (hai hạn bằng nhau); h đúng hạn 15'30"; i hạn + 1 ms.
+--     001 một đơn; 002 hai đơn lẻ tiền; 004 bốn đơn; 005 mã đơn có dấu.
+--     010..015 các lỗi theo thứ tự kiểm; 016 có đơn của người khác; 017 USD.
+--     1xx đơn cho cổng giả; 2xx payment MOMO PENDING cho cổng giả.
+--     301 payment FAILED; 302 EXPIRED; 303 PENDING hạn vượt hạn đơn, returnUrl là
+--     số; 304 PENDING đã quá hạn, metadata NULL; 305 MOCK PENDING; 306 returnUrl null.
+--   Khoá idempotency của USER trên nhóm 94001: dang-chay-moi (giữ 29,999 s),
+--   dang-chay-cu (30 s), da-xong.
+--   expired_at không trùng nhau (payment d01001 hết hạn đúng 03:14:05.678, cái khác
+--   sớm hơn): cron sắp theo expired_at không khoá phụ, dòng trùng giờ ra theo plan
+--   mà Postgres chọn.
 -- TRUNCATE (không DELETE) các bảng được dump: truy vấn không ORDER BY đi theo vị
 -- trí vật lý trên heap; DELETE để lại chỗ trống mà hai database tái dùng khác nhau.
--- RESTART IDENTITY: platform.outbox_events.id là dãy số.
+-- RESTART IDENTITY: platform.outbox_events.id là dãy số. zz_hong: trigger thử của
+-- payment-expiry-hong.sql.
+DROP TRIGGER IF EXISTS zz_hong ON trading.orders;
 TRUNCATE trading.refund_requests, trading.payment_transactions, trading.payments,
          trading.order_status_histories, trading.order_items, trading.orders,
          trading.cart_items, trading.carts, trading.saga_states,
@@ -134,8 +149,8 @@ WITH tinh (k, tt, don, tien, meta, het_han) AS (VALUES
  SELECT ('01900000-0000-7000-8000-000000d0' || c || k)::uuid, ('01900000-0000-7000-8000-00000009' || c || k)::uuid,
         CASE k WHEN '010' THEN NULL ELSE '5b2c0000-0000-7000-8000-000000049941'::uuid END, tien,
         CASE tt WHEN 'REFUNDED' THEN tien ELSE 0 END, cong::trading."PaymentProvider",
-        CASE WHEN tt IN ('COMPLETED', 'REFUNDED') THEN 'CU-' || c || k END, tt::trading."PaymentStatus", het_han::timestamp(3), meta::jsonb,
-        3, '2026-11-14 03:00:00', '2026-11-14 03:00:00'
+        CASE WHEN tt IN ('COMPLETED', 'REFUNDED') THEN 'CU-' || c || k END, tt::trading."PaymentStatus",
+        het_han::timestamp(3) - (c * 100 + k::int - 101) * interval '1 second', meta::jsonb, 3, '2026-11-14 03:00:00', '2026-11-14 03:00:00'
  FROM tinh CROSS JOIN (VALUES (1, 'VNPAY'), (2, 'MOMO'), (3, 'MOCK')) AS g(c, cong) ORDER BY c, k
 ), don AS (
  SELECT c, k, o, st, ('01900000-0000-7000-8000-000000a' || c || k || o)::uuid AS id
@@ -150,3 +165,59 @@ WITH tinh (k, tt, don, tien, meta, het_han) AS (VALUES
 INSERT INTO trading.order_items (id, order_id, sku_id, sku_info, price, quantity)
 SELECT ('01900000-0000-7000-8000-00000b' || c || k || o || n)::uuid, id, ('01900000-0000-7000-8000-0000000f000' || n)::uuid, '{"name": "Áo"}', 50000, n
 FROM don CROSS JOIN generate_series(1, 2) AS n ORDER BY 1;
+
+WITH nhom (k, don) AS (VALUES
+ ('001', 'PENDING:250000:VND:m'),
+ ('002', 'PENDING:100000.5:VND:c,PENDING:99999.25:VND:m'),
+ ('004', 'PENDING:1:VND:m,PENDING:2:VND:n,PENDING:3:VND:m,PENDING:4:VND:m'),
+ ('005', 'PENDING:12345678901234.5678:VND:n'),
+ ('010', 'PENDING:1:VND:h,CANCELLED:1:USD:m'),
+ ('011', 'PENDING:1:USD:h,PENDING:1:VND:m,PENDING:1:USD:m'),
+ ('012', 'PENDING:1:VND:h,PENDING:1:VND:m'),
+ ('013', 'PENDING:1:VND:i'),
+ ('014', 'PENDING:0:VND:m'),
+ ('015', 'PENDING:1:VND:m:khac'),
+ ('016', 'PENDING:7:VND:m,PENDING:9:USD:h:khac'),
+ ('017', 'PENDING:12.5:USD:m'),
+ ('101', 'PENDING:100001:VND:m'), ('102', 'PENDING:100002:VND:m'), ('103', 'PENDING:100003:VND:m'), ('104', 'PENDING:100004:VND:m'),
+ ('105', 'PENDING:100005:VND:m'), ('106', 'PENDING:100006:VND:m'), ('107', 'PENDING:100007:VND:m'), ('108', 'PENDING:100008:VND:m'),
+ ('141', 'PENDING:100041:VND:m'), ('142', 'PENDING:100042:VND:m'), ('143', 'PENDING:100043:VND:m'), ('150', 'PENDING:100500:VND:m'),
+ ('201', 'PENDING:1:VND:m'), ('202', 'PENDING:1:VND:m'), ('203', 'PENDING:1:VND:m'), ('204', 'PENDING:1:VND:m'), ('205', 'PENDING:1:VND:m'),
+ ('241', 'PENDING:1:VND:m'), ('242', 'PENDING:1:VND:m'), ('243', 'PENDING:1:VND:m'), ('250', 'PENDING:1:VND:m'),
+ ('301', 'PENDING:5:VND:m'), ('302', 'PENDING:5:VND:m'), ('303', 'PENDING:5:VND:c'), ('304', 'PENDING:5:VND:m'), ('305', 'PENDING:5:VND:m'), ('306', 'PENDING:5:VND:m')
+), pay (k, cong, tt, tien, te, het_han, meta) AS (VALUES
+ ('201', 'MOMO', 'PENDING', 100001::numeric, 'VND', '2026-11-14 03:19:00', NULL), ('202', 'MOMO', 'PENDING', 100002, 'VND', '2026-11-14 03:19:00', NULL),
+ ('203', 'MOMO', 'PENDING', 100003, 'VND', '2026-11-14 03:19:00', NULL), ('204', 'MOMO', 'PENDING', 100004, 'VND', '2026-11-14 03:19:00', NULL),
+ ('205', 'MOMO', 'PENDING', 100005, 'VND', '2026-11-14 03:19:00', NULL), ('241', 'MOMO', 'PENDING', 100041, 'VND', '2026-11-14 03:19:00', NULL),
+ ('242', 'MOMO', 'PENDING', 100042, 'VND', '2026-11-14 03:19:00', NULL), ('243', 'MOMO', 'PENDING', 100043, 'VND', '2026-11-14 03:19:00', NULL),
+ ('250', 'MOMO', 'PENDING', 100500, 'VND', '2026-11-14 03:19:00', NULL),
+ ('301', 'VNPAY', 'FAILED', 5, 'VND', '2026-11-14 03:19:00', NULL), ('302', 'MOMO', 'EXPIRED', 5, 'VND', '2026-11-14 03:03:00', NULL),
+ ('303', 'VNPAY', 'PENDING', 5, 'VND', '2026-11-14 04:00:00', '{"returnUrl": 5}'), ('304', 'VNPAY', 'PENDING', 5, 'VND', '2026-11-14 03:03:00', NULL),
+ ('305', 'MOCK', 'PENDING', 6.5, 'VND', '2026-11-14 03:19:00', '{"returnUrl": "http://cu/x"}'), ('306', 'VNPAY', 'PENDING', 5, 'USD', '2026-11-14 03:19:00', '{"returnUrl": null}')
+), them_pay AS (
+ INSERT INTO trading.payments (id, group_id, user_id, amount, currency_code, provider, status, expired_at, metadata, version, created_at, updated_at)
+ SELECT ('01900000-0000-7000-8000-000000d04' || k)::uuid, ('01900000-0000-7000-8000-000000094' || k)::uuid, '5b2c0000-0000-7000-8000-000000049941', tien, te,
+        cong::trading."PaymentProvider", tt::trading."PaymentStatus", het_han::timestamp(3) - k::int * interval '1 millisecond', meta::jsonb, 0, '2026-11-14 03:02:03.004', '2026-11-14 03:02:03.004'
+ FROM pay ORDER BY k
+)
+INSERT INTO trading.orders (id, order_number, group_id, user_id, shop_id, shop_name, sub_total, total_price, currency_code, shipping_address, status, version, created_at, updated_at)
+SELECT ('01900000-0000-7000-8000-000000a4' || k || o)::uuid, CASE k WHEN '005' THEN 'ĐƠN <b>"4B3"</b> & 50% +1' ELSE 'ORD-4B3-4' || k || o END,
+       ('01900000-0000-7000-8000-000000094' || k)::uuid,
+       CASE split_part(d, ':', 5) WHEN 'khac' THEN '5b2c0000-0000-7000-8000-000000049945' ELSE '5b2c0000-0000-7000-8000-000000049941' END::uuid,
+       ('01900000-0000-7000-8000-0000000c000' || (1 + o % 2))::uuid, 'Shop', 1, split_part(d, ':', 2)::numeric, split_part(d, ':', 3), '{}',
+       split_part(d, ':', 1)::trading."OrderStatus", 0, t, t
+FROM nhom CROSS JOIN LATERAL unnest(string_to_array(don, ',')) WITH ORDINALITY AS u(d, o)
+CROSS JOIN LATERAL (SELECT ('2026-11-14 ' || CASE split_part(d, ':', 4) WHEN 'm' THEN '03:04:00' WHEN 'c' THEN '03:00:00' WHEN 'n' THEN '03:03:35.678'
+                            WHEN 'h' THEN '02:48:35.678' WHEN 'i' THEN '02:48:35.679' END)::timestamp(3) AS t) AS g
+ORDER BY k, o;
+
+INSERT INTO trading.order_items (id, order_id, sku_id, sku_info, price, quantity)
+SELECT ('01900000-0000-7000-8000-00000b' || substr(id::text, 32) || '1')::uuid, id, '01900000-0000-7000-8000-0000000f0001', '{"name": "Áo"}', 1, 1
+FROM trading.orders WHERE id::text LIKE '01900000-0000-7000-8000-000000a4%' ORDER BY id;
+
+INSERT INTO platform.idempotency_keys (key, user_id, endpoint, method, request_hash, status, status_code, response_body, locked_at, completed_at, expires_at, created_at)
+SELECT khoa, '5b2c0000-0000-7000-8000-000000049941', 'POST /api/v1/payments', 'POST',
+       sha256(convert_to('{"groupId":"01900000-0000-7000-8000-000000094001","provider":"VNPAY","returnUrl":"http://localhost:3000/tra"}', 'UTF8')),
+       tt::platform."IdempotencyStatus", ma, than::jsonb, giu::timestamp(3), xong::timestamp(3), '2026-11-15 03:00:00', '2026-11-14 03:00:00'
+FROM (VALUES ('dang-chay-moi', 'IN_PROGRESS', NULL::int, NULL, '2026-11-14 03:03:35.679', NULL), ('dang-chay-cu', 'IN_PROGRESS', NULL, NULL, '2026-11-14 03:03:35.678', NULL),
+             ('da-xong-4b3', 'COMPLETED', 201, '{"paymentId": "cu", "amount": "1"}', NULL, '2026-11-14 03:00:00')) AS v(khoa, tt, ma, than, giu, xong);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // scripts/probe/sinh-muc-sp4a.mjs — sinh test/golden/offline/worker-<tên>.muc.jsonl
-// cho replay worker SP4a (spec SP4 §6.1–§6.2; plan SP4a Task 5): mỗi dòng
+// cho replay worker SP4a, SP4b (spec SP4 §6.1–§6.2; plan SP4a Task 5): mỗi dòng
 // {"id","buoc":[golden.BuocWorker…]} là một biến thể (replaydiff.DocMucWorker).
 //
 //   node scripts/probe/sinh-muc-sp4a.mjs <worker> [file]
@@ -584,6 +584,29 @@ const SINH = {
       bt('xoa-dong-loi', [n({ seed: 'file-gc-db-loi.sql' })]),
       bt('hai-nhip', [n({ seed: 'file-gc-moc.sql' }), n({ ms: MS + 3600000 + 1000 })]),
       bt('hai-nhip-sau-tram', [n({ seed: 'file-gc-sau-tram.sql' }), n({ ms: MS + 3600000 })]),
+    ];
+  },
+  // SP4b lát 3, Task 7. Seed nền trading-ks4b3.sql: lúc MS có 013 của ba cổng
+  // và 304 quá hạn; d01001 hết hạn đúng 03:14:05.678 ⇒ biên đặt bằng đồng hồ. Nhóm có 0, 1, 2 đơn, đơn CANCELLED và PAID lẫn PENDING,
+  // không người mua (010). 101: payment-expiry-101.sql, hai nhịp mới hết.
+  'payment-expiry': () => {
+    const w = 'payment-expiry', HAN = Date.UTC(2026, 10, 14, 3, 14, 5, 678);
+    const n = (o = {}) => nhip(w, o);
+    const bt = (ca, buoc) => ({ id: `worker-${w}-${ca}`, buoc });
+    const K = { 'cron:payment-expire': 'pod-khac' };
+    return [
+      bt('nen', [n()]),
+      bt('truoc-han-1ms', [n({ ms: HAN - 1 })]),
+      bt('dung-han', [n({ ms: HAN })]),
+      bt('sau-han-1ms', [n({ ms: HAN + 1 })]),
+      bt('chua-ai', [n({ ms: Date.UTC(2026, 10, 14, 2, 0, 0) })]),
+      bt('tat-ca', [n({ ms: MS + 86400000 })]),
+      bt('hai-nhip', [n(), n({ ms: HAN + 60000 }), n({ ms: HAN + 120000 })]),
+      bt('101', [n({ seed: 'payment-expiry-101.sql' })]),
+      bt('101-hai-nhip', [n({ seed: 'payment-expiry-101.sql' }), n({ ms: MS + 60000 })]),
+      bt('mot-cai-hong', [n({ seed: 'payment-expiry-hong.sql' })]),
+      bt('khoa-dang-giu', [n({ redisDat: K })]),
+      bt('redis-loi', [n({ redisLoi: true })]),
     ];
   },
 };

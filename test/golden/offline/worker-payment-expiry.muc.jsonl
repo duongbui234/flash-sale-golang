@@ -1,0 +1,12 @@
+{"id":"worker-payment-expiry-nen","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794625445678}]}
+{"id":"worker-payment-expiry-truoc-han-1ms","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794626045677}]}
+{"id":"worker-payment-expiry-dung-han","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794626045678}]}
+{"id":"worker-payment-expiry-sau-han-1ms","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794626045679}]}
+{"id":"worker-payment-expiry-chua-ai","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794621600000}]}
+{"id":"worker-payment-expiry-tat-ca","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794711845678}]}
+{"id":"worker-payment-expiry-hai-nhip","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794625445678},{"loai":"nhip","worker":"payment-expiry","msDongHo":1794626105678},{"loai":"nhip","worker":"payment-expiry","msDongHo":1794626165678}]}
+{"id":"worker-payment-expiry-101","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794625445678,"seed":"payment-expiry-101.sql"}]}
+{"id":"worker-payment-expiry-101-hai-nhip","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794625445678,"seed":"payment-expiry-101.sql"},{"loai":"nhip","worker":"payment-expiry","msDongHo":1794625505678}]}
+{"id":"worker-payment-expiry-mot-cai-hong","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794625445678,"seed":"payment-expiry-hong.sql"}]}
+{"id":"worker-payment-expiry-khoa-dang-giu","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794625445678,"redisDat":{"cron:payment-expire":"pod-khac"}}]}
+{"id":"worker-payment-expiry-redis-loi","buoc":[{"loai":"nhip","worker":"payment-expiry","msDongHo":1794625445678,"redisLoi":true}]}

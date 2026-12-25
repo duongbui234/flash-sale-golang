@@ -1,7 +1,7 @@
 // cmd/api/replayworker_test.go
 //
-// Replay mức handler của 10 worker SP4a (spec SP4 §6.1, §6.4; plan SP4a Task
-// 5): app Nest offline (p-offline.mjs --module worker-<tên>: consumer/service
+// Replay mức handler của 10 worker SP4a và cron của SP4b (spec SP4 §6.1, §6.4;
+// plan SP4a Task 5): app Nest offline (p-offline.mjs --module worker-<tên>: consumer/service
 // THẬT, AmqpConnection và ES giả) và worker Go (replaydiff.BenGoWorker:
 // inbox.XuLy / hàm job của platform/cron) chạy cùng biến thể của
 // test/golden/offline/worker-<tên>.muc.jsonl (scripts/probe/sinh-muc-sp4a.mjs),
@@ -34,6 +34,8 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/storage"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 	"github.com/ddevtk/flash-sale-golang/internal/search"
+	"github.com/ddevtk/flash-sale-golang/internal/trading/order"
+	"github.com/ddevtk/flash-sale-golang/internal/trading/payment"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
@@ -151,6 +153,11 @@ var dangKyWorker = []dongWorker{
 			{Ten: "zz_s3.objects", SapTheo: []string{"key"}},
 		},
 		dung: dungFileGC, toiThieu: 0, toiThieuBienThe: 5, s3: true,
+	},
+	{ // SP4b lát 3 Task 7: cron, đủ biến thể mốc.
+		ten: worker.PaymentExpiry, muc: "worker-payment-expiry.muc.jsonl", seed: "trading-ks4b3.sql",
+		bang: append([]replaydiff.Bang{{Ten: "platform.outbox_events", SapTheo: []string{"id"}}}, bangTrading...),
+		dung: dungPaymentExpiry, toiThieu: 0, toiThieuBienThe: 5,
 	},
 }
 
@@ -374,6 +381,19 @@ func dungFileGC(m moiTruongWorker) replaydiff.BenWorker {
 	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: h.Bat.Store,
 		Job: map[string]func(context.Context) error{
 			worker.FileGC: func(ctx context.Context) error { _, err := svc.DonFile(ctx); return err },
+		}}
+}
+
+// dungPaymentExpiry: MotNhip của payment.HetHan trên database của bên Go, đồng
+// hồ ảo, Redis qua redisWorker (khoá cron:payment-expire, cache thống kê shop).
+func dungPaymentExpiry(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	rdb, h := redisWorker(m)
+	hh := payment.NewHetHan(payment.DepsHetHan{DB: m.G.Pool, Redis: rdb, Env: "production", Now: dongHoAo(m), Logger: log,
+		Chuyen: order.NewChuyen(order.ChuyenDeps{Redis: rdb, Now: dongHoAo(m), Logger: log}), PhutHan: 15, LoToiDa: 100, GiuKhoa: 50 * time.Second})
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: h.Bat.Store,
+		Job: map[string]func(context.Context) error{
+			worker.PaymentExpiry: func(ctx context.Context) error { _, err := hh.MotNhip(ctx); return err },
 		}}
 }
 

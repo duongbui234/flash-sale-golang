@@ -649,6 +649,11 @@ func chayBen(ctx context.Context, ben Ben, pool *pgxpool.Pool, st NoiTrangThai, 
 			return nil, tt, err
 		}
 		phs = append(phs, ph)
+		if m.Module == "tien" { // IPN mock tự gửi chạy nền: xong rồi mới sang bước sau
+			if err := ben.ChoAudit(ctx); err != nil {
+				return nil, tt, err
+			}
+		}
 	}
 	if err := ben.ChoAudit(ctx); err != nil {
 		return nil, tt, err

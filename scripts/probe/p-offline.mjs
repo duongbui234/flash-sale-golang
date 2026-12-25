@@ -164,12 +164,20 @@ globalThis.Date = new Proxy(DateThat, {
 // randomUUID tất định cho object key của MinioService (lát 3d.2): lời gọi từ
 // minio.service.js lấy 0a000000-0000-4000-8000-<đếm 12 hex>, đếm về 0 mỗi
 // xoa(); mọi lời gọi khác dùng bản thật. Phía Go: routerDeps.SinhUUID.
+// Cổng MoMo (requestId) và MOCK (8 ký tự đầu thành mã giao dịch, lát 4b3): đếm
+// ở nhóm đầu, 0b<đếm 6 hex>-0000-4000-8000-000000000000, cũng về 0 mỗi xoa().
 const uuidThat = crypto.randomUUID.bind(crypto);
 let demUUID = 0;
+let demUUIDCong = 0;
 crypto.randomUUID = (...a) => {
-  if (/minio\.service\.js/.test(new Error().stack ?? '')) {
+  const st = new Error().stack ?? '';
+  if (/minio\.service\.js/.test(st)) {
     demUUID += 1;
     return '0a000000-0000-4000-8000-' + demUUID.toString(16).padStart(12, '0');
+  }
+  if (/(momo|mock)\.provider\.js/.test(st)) {
+    demUUIDCong += 1;
+    return '0b' + demUUIDCong.toString(16).padStart(6, '0') + '-0000-4000-8000-000000000000';
   }
   return uuidThat(...a);
 };
@@ -234,6 +242,7 @@ const { HttpMetricsMiddleware } = dist('observability/http-metrics.middleware.js
 const khongLam = { inc() {}, observe() {}, set() {}, startTimer: () => () => {} };
 const auditDangChay = new Set();
 async function choAudit() {
+  if (MOD.choNen && appDangChay) await MOD.choNen(appDangChay); // việc nền của module (job mock của 4b3)
   while (auditDangChay.size) await Promise.all([...auditDangChay]);
 }
 // auditProbe: AuditService thật, ghi qua prisma; mỗi lần ghi được theo dõi để
@@ -422,43 +431,76 @@ const MODULE = {
         .map((t) => ({ ten: 'trading.' + t, sapTheo: ['id'] })),
     };
   },
-  // SP4b lát 3: lõi tiền. preview-discount với VoucherService thật; ba route IPN
-  // với PaymentService, OrderService và ba cổng thật, ký bằng bí mật thử của
-  // p-chuky.mjs. CheckoutService là camCham tới chặng D. bang gồm mọi bảng mà cả
-  // lát đụng tới, để thấy route đọc không ghi gì.
+  // SP4b lát 3: lõi tiền. preview-discount với VoucherService thật; POST
+  // /payments và ba route IPN với PaymentService, OrderService, idempotency, ba
+  // cổng, breaker và axios thật trên cấu hình THỬ dưới đây (Go: datCongThu). MoMo
+  // gọi cổng giả PROBE_MOMO_ENDPOINT. Hàng đợi BullMQ của MOCK là mảng: job chạy
+  // bằng MockConfirmJobProcessor thật khi choAudit() (Go: ChoPha2
+  // drain-mock-payment). CheckoutService là camCham tới chặng D. bang gồm mọi
+  // bảng mà cả lát đụng tới, để thấy route đọc không ghi gì.
   tien: () => {
     const [AuditService, ProbeAuditService] = auditProbe();
     const { EventBus } = req('@nestjs/cqrs');
+    const { HttpService } = req('@nestjs/axios');
     const { PAYMENT_PROVIDER } = dist('modules/payment/providers/payment-provider.token.js');
+    const { PaymentService } = dist('modules/payment/payment.service.js');
+    const { PaymentConfig } = dist('modules/payment/payment.config.js');
+    const { CircuitBreakerService } = dist('resilience/circuit-breaker.service.js');
+    const { resilienceConfig } = dist('resilience/resilience.config.js');
     const cong = (f) => dist('modules/payment/providers/' + f);
     const cam = (lop) => ({ provide: lop, useValue: camCham(lop.name) });
+    const ENV = {
+      PAYMENT_TIMEOUT_MINUTES: 15,
+      VNPAY_TMN_CODE: 'THU4B3', VNPAY_HASH_SECRET: 'bi-mat-thu-vnpay-4b3', VNPAY_BASE_URL: 'https://vnpay.thu/pay', VNPAY_LOCALE: 'vn', VNPAY_IPN_URL: 'https://api.thu/ipn?a=1',
+      MOMO_PARTNER_CODE: 'MOMOTHU', MOMO_ACCESS_KEY: 'khoa-truy-cap-thu', MOMO_SECRET_KEY: 'bi-mat-thu-momo-4b3', MOMO_ENDPOINT: process.env.PROBE_MOMO_ENDPOINT ?? 'http://127.0.0.1:9/tao',
+      MOMO_IPN_URL: 'https://api.thu/momo?a=1&b=2', MOMO_REDIRECT_URL: 'https://fe.thu/trả về',
+      FRONTEND_URL: 'http://localhost:3000', MOCK_HASH_SECRET: 'bi-mat-thu-mock-4b3', MOCK_PAYMENT_DELAY_MS: 0, MOCK_PAYMENT_FAIL_RATE: 0,
+    };
+    const cs = { get: (k) => ENV[k], getOrThrow(k) { if (ENV[k] === undefined) throw new TypeError(`Configuration key "${k}" does not exist`); return ENV[k]; } };
+    const hangDoi = new Map(); // jobId → data; trùng jobId thì bỏ như BullMQ
+    const cb = new CircuitBreakerService(resilienceConfig(), { cbCalls: khongLam, cbStateTransitions: khongLam, cbState: khongLam });
+    const cauHinhMock = new (cong('mock/mock.config.js').MockConfig)(cs);
+    const http = new HttpService();
     const cacCong = [
-      new (cong('vnpay/vnpay.provider.js').VNPayProvider)({ hashSecret: 'bi-mat-thu-vnpay-4b3' }, null, null),
-      new (cong('momo/momo.provider.js').MoMoProvider)({ accessKey: 'khoa-truy-cap-thu', secretKey: 'bi-mat-thu-momo-4b3' },
-        new (cong('momo/momo.signer.js').MoMoSigner)(), null, null),
-      new (cong('mock/mock.provider.js').MockProvider)({ hashSecret: 'bi-mat-thu-mock-4b3' }, null),
+      new (cong('vnpay/vnpay.provider.js').VNPayProvider)(new (cong('vnpay/vnpay.config.js').VNPayConfig)(cs), http, cb),
+      new (cong('momo/momo.provider.js').MoMoProvider)(new (cong('momo/momo.config.js').MoMoConfig)(cs), new (cong('momo/momo.signer.js').MoMoSigner)(), http, cb),
+      new (cong('mock/mock.provider.js').MockProvider)(cauHinhMock, { add: async (_ten, data, { jobId }) => { if (!hangDoi.has(jobId)) hangDoi.set(jobId, data); } }),
     ];
     return {
       controllers: [dist('modules/checkout/checkout.controller.js').CheckoutController,
+        dist('modules/payment/payment.controller.js').PaymentController,
         dist('modules/payment/webhooks/vnpay-webhook.controller.js').VNPayWebhookController,
         dist('modules/payment/webhooks/momo-webhook.controller.js').MoMoWebhookController,
         dist('modules/payment/webhooks/mock-webhook.controller.js').MockWebhookController],
       providers: [dist('modules/voucher/voucher.service.js').VoucherService,
         dist('modules/voucher/voucher.repository.js').VoucherRepository,
         dist('modules/voucher/discount-calculator.js').DiscountCalculator,
-        dist('modules/payment/payment.service.js').PaymentService,
+        PaymentService,
         dist('modules/payment/payment.repository.js').PaymentRepository,
         dist('modules/payment/providers/payment-provider.registry.js').PaymentProviderRegistry,
         { provide: PAYMENT_PROVIDER, useValue: cacCong },
+        { provide: PaymentConfig, useValue: new PaymentConfig(cs) },
+        dist('modules/idempotency/idempotency.service.js').IdempotencyService,
+        dist('modules/idempotency/idempotency.interceptor.js').IdempotencyInterceptor,
         dist('modules/order/order.service.js').OrderService,
         dist('modules/order/order.repository.js').OrderRepository,
         dist('modules/order/order-stats.service.js').OrderStatsService,
         dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
-        { provide: EventBus, useValue: { publish() {} } }, // không ai nghe hai event của payment
+        { provide: EventBus, useValue: { publish() {} } }, // không ai nghe event của payment
         { provide: dist('modules/payment/payment.metrics.js').PaymentMetrics, useValue: { lateSuccess: khongLam, refundUnknownOutcome: khongLam } },
-        cam(dist('modules/stock/stock.service.js').StockService), cam(dist('modules/payment/payment.config.js').PaymentConfig),
+        cam(dist('modules/stock/stock.service.js').StockService),
         cam(dist('modules/checkout/checkout.service.js').CheckoutService),
         { provide: AuditService, useClass: ProbeAuditService }],
+      choNen: async (app) => {
+        const { MockConfirmJobProcessor } = cong('mock/mock-confirm.processor.js');
+        for (const data of hangDoi.values()) await new MockConfirmJobProcessor(app.get(PaymentService), cauHinhMock).process({ data });
+        hangDoi.clear();
+      },
+      datLai: async () => {
+        hangDoi.clear();
+        for (const b of cb.breakers.values()) b.shutdown();
+        cb.breakers.clear();
+      },
       seed: 'trading-ks4b3.sql',
       bang: ['trading.carts', 'trading.cart_items', 'trading.orders', 'trading.order_items', 'trading.order_status_histories',
         'trading.payments', 'trading.payment_transactions', 'trading.refund_requests', 'trading.saga_states', 'catalog.inventories',
@@ -529,7 +571,7 @@ const MODULE = {
     ],
   }),
 };
-Object.assign(MODULE, moduleWorker({ dist, khongLam }));
+Object.assign(MODULE, moduleWorker({ req, dist, khongLam }));
 if (!MODULE[TEN_MODULE]) sai(`module lạ ${TEN_MODULE}; có: ${Object.keys(MODULE).join(', ')}`);
 const MOD = MODULE[TEN_MODULE]();
 // Module worker: không controller; AmqpConnection và client ES là bộ ghi lệnh.
@@ -666,6 +708,7 @@ async function xoa() {
   await poolDB.query(fs.readFileSync(path.join(DIR_SEED, MOD.seed), 'utf8'));
   await poolDB.query('ALTER SEQUENCE public.thu_uuid_seq RESTART');
   demUUID = 0;
+  demUUIDCong = 0;
   demRng = 0;
   for (const [role, uid] of Object.entries(UID)) {
     await redisApp.set(`session:off-${role.toLowerCase()}`, JSON.stringify({ userId: uid, role }), 'EX', 86400);

@@ -19,11 +19,14 @@ const PHIEN = {
   user5: [U('000000049948'), 'off-user5'], // ví rỗng
   user6: [U('000000049949'), 'off-user6'], // giỏ CHECKOUT
 };
+// Phiên của USER 049941 với giờ đăng nhập khác nhau: chỉ POST /payments phân biệt.
+const PHIEN_GIO = { cu: [U('000000049941'), 'off-cu'], bien: [U('000000049941'), 'off-bien'], 'khong-gio': [U('000000049941'), 'off-khong-gio'] };
 
 const dong = [];
-function muc(id, method, path, { auth = 'USER', csrf = 'co', body, ct = JSON_CT, phien } = {}) {
+function muc(id, method, path, { auth = 'USER', csrf = 'co', body, ct = JSON_CT, phien, khoa } = {}) {
   const m = { module: 'tien', method, path: '/api/v1' + path, auth, csrf, msDongHo: MS };
-  if (phien) [m.sub, m.sid] = PHIEN[phien];
+  if (phien) [m.sub, m.sid] = PHIEN[phien] ?? PHIEN_GIO[phien];
+  if (khoa !== undefined) m.idemKey = khoa;
   if (body !== undefined) {
     m.body = typeof body === 'string' ? body : JSON.stringify(body);
     if (ct) m.contentType = ct;
@@ -31,14 +34,14 @@ function muc(id, method, path, { auth = 'USER', csrf = 'co', body, ct = JSON_CT,
   dong.push({ id: 'tien-off-' + id, muc: m });
 }
 // Không token, token rác, CSRF lệch hay thiếu, ba role và mọi phiên thêm.
-function caGuard(tien, method, path, body) {
-  muc(`${tien}-khong-token`, method, path, { auth: null, body });
-  muc(`${tien}-token-rac`, method, path, { auth: null, body });
+function caGuard(tien, method, path, body, them = {}) {
+  muc(`${tien}-khong-token`, method, path, { auth: null, body, ...them });
+  muc(`${tien}-token-rac`, method, path, { auth: null, body, ...them });
   dong[dong.length - 1].muc.authorization = 'Bearer abc.def.ghi';
-  muc(`${tien}-csrf-lech`, method, path, { csrf: 'lech', body });
-  muc(`${tien}-csrf-thieu`, method, path, { csrf: 'khong', body });
-  for (const r of ['USER', 'SELLER', 'ADMIN']) muc(`${tien}-role-${r.toLowerCase()}`, method, path, { auth: r, body });
-  for (const p of Object.keys(PHIEN)) muc(`${tien}-${p}`, method, path, { phien: p, body });
+  muc(`${tien}-csrf-lech`, method, path, { csrf: 'lech', body, ...them });
+  muc(`${tien}-csrf-thieu`, method, path, { csrf: 'khong', body, ...them });
+  for (const r of ['USER', 'SELLER', 'ADMIN']) muc(`${tien}-role-${r.toLowerCase()}`, method, path, { auth: r, body, ...them });
+  for (const p of Object.keys(PHIEN)) muc(`${tien}-${p}`, method, path, { phien: p, body, ...them });
 }
 
 // ── POST /checkout/preview-discount ───────────────────────────────────────
@@ -229,6 +232,67 @@ for (const cong of ['momo', 'mock']) {
 for (const v of [0, '0', '00', 9000, 1000, 7000, 7002, 1003, 99, -1]) {
   const C = CONG.momo, o = { ...C.goc, orderId: PAY(2, '001'), transId: 88, amount: 250000, resultCode: v };
   muc(`momo-ma-${typeof v === 'string' ? 's' : 'n'}${String(v).replace('-', 'am')}`, 'POST', '/webhooks/momo/ipn', { auth: null, csrf: 'khong', body: { ...o, signature: C.ky(o) } });
+}
+
+// ── POST /payments ───────────────────────────────────────────────────────────
+{
+  const TAO = '/payments', KHOA = 'khoa-4b3-01', TRA = 'http://localhost:3000/tra';
+  const nhom = (k, c = 4) => `01900000-0000-7000-8000-00000009${c}${k}`;
+  const goc = (k, provider = 'VNPAY', them = {}) => ({ groupId: nhom(k), provider, returnUrl: TRA, ...them });
+  const tao = (id, body, opt = {}) => muc(`tao-${id}`, 'POST', TAO, { khoa: KHOA, ...opt, body });
+  const bo = (o, k) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+  caGuard('tao', 'POST', TAO, goc('001'), { khoa: KHOA });
+  for (const p of Object.keys(PHIEN_GIO)) tao(`phien-${p}`, goc('001'), { phien: p });
+
+  // Ba cổng × số đơn, tiền lẻ, tiền lớn, mã đơn có dấu, ngoại tệ, locale.
+  for (const c of ['VNPAY', 'MOMO', 'MOCK']) {
+    const t = c.toLowerCase();
+    for (const k of ['001', '002', '004', '005', '016', '017', '301', '302']) tao(`${t}-${k}`, goc(k, c));
+    for (const locale of ['vn', 'en', null]) tao(`${t}-locale-${locale}`, goc('001', c, { locale }));
+    // Còn payment PENDING: của cổng nào cũng dựng lại bằng cổng đó.
+    for (const [k, v] of [['001', 1], ['001', 2], ['001', 3], ['012', 1], ['013', 1], ['013', 2]]) tao(`${t}-con-${v}${k}`, { ...goc(k, c), groupId: nhom(k, v) });
+    for (const k of ['303', '304', '305', '306']) tao(`${t}-con-4${k}`, goc(k, c, { locale: 'en' }));
+  }
+  // Lỗi theo thứ tự kiểm.
+  for (const k of ['010', '011', '012', '013', '014', '015', '999']) for (const c of ['VNPAY', 'MOCK']) tao(`loi-${k}-${c.toLowerCase()}`, goc(k, c));
+  for (const [k, v] of [['002', 1], ['003', 2], ['005', 3], ['006', 1], ['007', 1], ['008', 2], ['010', 1]]) tao(`loi-${v}${k}`, { ...goc(k), groupId: nhom(k, v) });
+  tao('nhom-hoa', { ...goc('001'), groupId: nhom('001').toUpperCase() });
+  tao('nhom-hoa-khong-co', { ...goc('001'), groupId: nhom('9ab').toUpperCase() });
+  tao('nguoi-khac-nhom-015', goc('015'), { phien: 'user2' });
+
+  // Cổng MoMo giả: đơn mới (503) và payment PENDING (502, 500 ra thẳng).
+  for (const k of ['101', '102', '103', '104', '105', '106', '107', '108', '141', '142', '143', '150', '201', '202', '203', '204', '205', '241', '242', '243', '250']) tao(`momo-gia-${k}`, goc(k, 'MOMO'));
+
+  // Idempotency-Key.
+  tao('khoa-vang', goc('001'), { khoa: undefined });
+  for (const [t, khoa] of [['rong', ''], ['9', 'a'.repeat(9)], ['10', 'a'.repeat(10)], ['300', 'k'.repeat(300)], ['chua-xong', 'dang-chay-moi'], ['cu-30s', 'dang-chay-cu'], ['da-xong', 'da-xong-4b3']]) tao(`khoa-${t}`, goc('001'), { khoa });
+  for (const [t, khoa] of [['chua-xong', 'dang-chay-moi'], ['da-xong', 'da-xong-4b3']]) tao(`khoa-${t}-khac-than`, goc('001', 'MOCK'), { khoa });
+  tao('khoa-da-xong-dao-thu-tu', { returnUrl: TRA, provider: 'VNPAY', groupId: nhom('001') }, { khoa: 'da-xong-4b3' });
+  tao('khoa-9-than-sai', {}, { khoa: 'a'.repeat(9) });
+  tao('khoa-vang-than-sai', {}, { khoa: undefined });
+
+  // DTO (đủ mọi kiểu ở corpus testdata/dto.jsonl).
+  for (const k of ['groupId', 'provider', 'returnUrl']) {
+    tao(`thieu-${k.toLowerCase()}`, bo(goc('001'), k));
+    for (const [t, v] of [['null', null], ['so', 5], ['rong', ''], ['mang', [goc('001')[k]]]]) tao(`${k.toLowerCase()}-${t}`, goc('001', 'VNPAY', { [k]: v }));
+  }
+  for (const [t, v] of [['vi', 'vi'], ['hoa', 'VN'], ['rong', ''], ['so', 1]]) tao(`locale-${t}`, goc('001', 'VNPAY', { locale: v }));
+  tao('provider-thuong', goc('001', 'vnpay'));
+  for (const [t, v] of [['query', 'http://localhost:3000/tra?x=1&y=<2>'.replace('<2>', '%3C2%3E') + '#z'], ['khong-scheme', 'a.vn/x'], ['viet', 'https://đà-nẵng.vn/trả?về=1'], ['ftp', 'ftp://a.vn/x'], ['js', 'javascript:alert(1)'],
+    ['cach', 'http://a.vn/ x'], ['nhay', `http://a.vn/"'\\`], ['nul', 'http://a.vn/\u0000'], ['surrogate', 'http://a.vn/\ud800'], ['emoji', 'http://a.vn/😀']]) for (const c of ['VNPAY', 'MOCK']) tao(`url-${t}-${c.toLowerCase()}`, goc('001', c, { returnUrl: v }));
+  tao('khoa-la', goc('001', 'VNPAY', { hacker: 1 }));
+  tao('khoa-lap', `{"provider":"MOMO","provider":"VNPAY","groupId":"${nhom('001')}","returnUrl":"${TRA}"}`);
+  tao('mang', [goc('001')]);
+  tao('than-rong', '');
+  tao('json-hong', '{"groupId":');
+  tao('text-plain', goc('001'), { ct: 'text/plain' });
+  muc('tao-khong-than', 'POST', TAO, { khoa: KHOA });
+  muc('tao-gach-cuoi', 'POST', TAO + '/', { khoa: KHOA, body: goc('001') });
+  // IPN cho payment đầu tiên tạo ra trong một biến thể (id tất định): chuỗi tạo → trả tiền.
+  const pid = '01a00000-0000-7000-8000-000000000001', v = CONG.vnpay, o = { ...v.goc, ...v.dung, vnp_TxnRef: pid, vnp_TransactionNo: 'GD-MOI', vnp_Amount: '25000000' };
+  muc('vnpay-dung-moi-tao', 'GET', '/webhooks/vnpay/ipn?' + query({ ...o, vnp_SecureHash: v.ky(o) }), { auth: null, csrf: 'khong' });
+  const h = { ...v.goc, ...v.hong, vnp_TxnRef: pid, vnp_TransactionNo: 'GD-MOI', vnp_Amount: '25000000' };
+  muc('vnpay-hong-moi-tao', 'GET', '/webhooks/vnpay/ipn?' + query({ ...h, vnp_SecureHash: v.ky(h) }), { auth: null, csrf: 'khong' });
 }
 
 const ra = process.argv[2];

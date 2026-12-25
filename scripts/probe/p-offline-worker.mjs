@@ -1,6 +1,6 @@
 // scripts/probe/p-offline-worker.mjs
 //
-// Phần worker SP4a của p-offline.mjs (spec SP4 §6.1; plan SP4a Task 5): bảng
+// Phần worker SP4a, SP4b của p-offline.mjs (spec SP4 §6.1; plan SP4a Task 5): bảng
 // mục `worker-<tên>` (consumer/service THẬT của Nest 475ac71), bộ ghi lệnh gửi
 // ra (AmqpConnection giả, Elasticsearch giả) và chạy một bước worker.
 //
@@ -155,7 +155,7 @@ export function taoBoGhi({ req, dist }) {
 // (tuỳ chọn): p-offline.mjs gọi ở mỗi xoa() để trạng thái trong tiến trình
 // của mục (vd breaker) không lan sang cặp sau. Mỗi task SP4a (7–12) thêm một
 // mục.
-export function moduleWorker({ dist, khongLam }) {
+export function moduleWorker({ req, dist, khongLam }) {
   // Metric giả: mọi thuộc tính là counter/histogram không làm gì.
   const metricGia = () => new Proxy({}, { get: () => khongLam });
   // ResilientCallService THẬT (CircuitBreakerService opossum + RetryService +
@@ -349,6 +349,33 @@ export function moduleWorker({ dist, khongLam }) {
           { ten: 'platform.file_references', sapTheo: ['id'] },
           { ten: 'zz_s3.objects', sapTheo: ['key'] },
         ],
+      };
+    },
+    // SP4b lát 3: PaymentExpiryService.tick @Cron(EVERY_MINUTE) với
+    // PaymentService, OrderService và outbox thật. Cổng thanh toán, voucher,
+    // audit không dùng tới ở đường này.
+    'worker-payment-expiry': () => {
+      const { PaymentExpiryService } = dist('modules/payment/payment-expiry.service.js');
+      const { PaymentConfig } = dist('modules/payment/payment.config.js');
+      const { EventBus } = req('@nestjs/cqrs');
+      const ENV = { PAYMENT_TIMEOUT_MINUTES: 15, PAYMENT_EXPIRY_BATCH_SIZE: 100, PAYMENT_EXPIRY_LOCK_TTL_SECONDS: 50 };
+      const rong = (lop) => ({ provide: lop, useValue: {} });
+      return {
+        worker: 'payment-expiry',
+        lop: [PaymentExpiryService],
+        providers: [PaymentExpiryService, dist('modules/payment/payment.service.js').PaymentService,
+          dist('modules/payment/payment.repository.js').PaymentRepository,
+          { provide: PaymentConfig, useValue: new PaymentConfig({ getOrThrow: (k) => ENV[k] }) },
+          dist('modules/order/order.service.js').OrderService, dist('modules/order/order.repository.js').OrderRepository,
+          dist('modules/order/order-stats.service.js').OrderStatsService,
+          dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+          { provide: EventBus, useValue: { publish() {} } }, // không ai nghe PaymentExpiredEvent
+          rong(dist('modules/payment/providers/payment-provider.registry.js').PaymentProviderRegistry),
+          rong(dist('modules/payment/payment.metrics.js').PaymentMetrics), rong(dist('modules/voucher/voucher.service.js').VoucherService),
+          rong(dist('modules/stock/stock.service.js').StockService), rong(dist('core/audit/audit.service.js').AuditService)],
+        seed: 'trading-ks4b3.sql',
+        bang: ['trading.payments', 'trading.payment_transactions', 'trading.orders', 'trading.order_status_histories',
+          'trading.refund_requests', 'platform.outbox_events'].map((ten) => ({ ten, sapTheo: ['id'] })),
       };
     },
   };
