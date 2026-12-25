@@ -9,7 +9,8 @@ package integration
 // Khoá:
 //   - chạy lại ra ĐÚNG từng byte hai file đã commit (dist đổi ⇒ đỏ: sinh lại
 //     bằng lệnh của plan rồi chạy TestHopDongRouteGuard_KhopNest);
-//   - hai file mang đúng điều addendum đã đo (Node offline mục 4): 142 route,
+//   - hai file mang đúng điều addendum đã đo (Node offline mục 4), cộng route chốt tay
+//     hoàn tiền của Nest e2b92af: 143 route,
 //     route anonymize có JwtAuthGuard + PoliciesGuard cục bộ, user:anonymize,
 //     không public, không csrfExempt, không rateLimit; năm APP_GUARD theo thứ tự
 //     ADR-001;
@@ -83,8 +84,8 @@ func kiemRouteGuardNhuAddendum(t *testing.T, dir string) {
 	if string(r.Dau) != dauRouteGuard {
 		t.Errorf("nest-route-guards.json: _dau = %s, muốn %s", r.Dau, dauRouteGuard)
 	}
-	if len(r.Routes) != 142 {
-		t.Errorf("nest-route-guards.json: %d route, muốn 142", len(r.Routes))
+	if len(r.Routes) != 143 {
+		t.Errorf("nest-route-guards.json: %d route, muốn 143", len(r.Routes))
 	}
 	var anon []routeNest
 	daCo := map[string]bool{}

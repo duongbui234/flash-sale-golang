@@ -4,7 +4,7 @@
 // 1), chạy trong `go test ./... -short` (không DB, không Redis thật). Nguồn
 // Nest là hai JSON do scripts/probe/p-route-guard.cjs chụp từ dist
 // (DependenciesScanner của @nestjs/core 11.2.10, Task 2(a) của lát 2c):
-// test/contract/testdata/nest-route-guards.json (142 route: method, path
+// test/contract/testdata/nest-route-guards.json (143 route: method, path
 // Express, public, csrfExempt, guards cục bộ, permissions…) và
 // nest-app-guards.json (thứ tự năm APP_GUARD). Go gắn guard theo route nên
 // mọi lệch giữa hai bên phải lộ ở đây, không đợi golden hay authdiff:
