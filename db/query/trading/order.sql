@@ -58,9 +58,11 @@ FROM trading.orders
 WHERE id = sqlc.arg(id)::uuid;
 
 -- name: DoiTrangThaiDon :execrows
--- order.updateMany({ where: { id, version } }): 0 dòng là thua version.
+-- order.updateMany({ where: { id, version } }): 0 dòng là thua version. Nest ghi
+-- delivered_at bằng một câu nữa cùng tx; gộp lại không ai thấy khác.
 UPDATE trading.orders
-SET status = sqlc.arg(sang)::text::trading."OrderStatus", version = version + 1, updated_at = sqlc.arg(luc)::timestamp(3)
+SET status = sqlc.arg(sang)::text::trading."OrderStatus", version = version + 1, updated_at = sqlc.arg(luc)::timestamp(3),
+    delivered_at = CASE WHEN sqlc.arg(sang)::text = 'DELIVERED' THEN sqlc.arg(luc)::timestamp(3) ELSE delivered_at END
 WHERE id = sqlc.arg(id)::uuid AND version = sqlc.arg(version)::int;
 
 -- name: ThemLichSuDon :exec
@@ -81,11 +83,12 @@ WHERE group_id = sqlc.arg(group_id)::uuid AND user_id = sqlc.arg(user_id)::uuid
 ORDER BY created_at DESC
 LIMIT 1;
 
--- name: TaoYeuCauHoanTuDong :exec
+-- name: TaoYeuCauHoanTuDong :one
 -- createRefundRequestForCancelledPaidOrder (order.service.ts, spec SP4b §5.5).
 INSERT INTO trading.refund_requests (order_id, user_id, reason_code, reason_text, payment_id, created_at)
 VALUES (sqlc.arg(order_id)::uuid, sqlc.arg(user_id)::uuid, 'OTHER', sqlc.arg(reason_text)::text,
-        sqlc.narg(payment_id)::uuid, sqlc.arg(luc)::timestamp(3));
+        sqlc.narg(payment_id)::uuid, sqlc.arg(luc)::timestamp(3))
+RETURNING id;
 
 -- ── Hết hạn (OrderExpiryService, SP4b lát 3) ───────────────────────────────
 
@@ -97,3 +100,12 @@ WHERE status = 'PENDING' AND created_at < sqlc.arg(moc)::timestamp(3)
 ORDER BY created_at
 LIMIT sqlc.arg(lay)::int
 FOR UPDATE SKIP LOCKED;
+
+-- ── Tự hoàn tất (OrderAutoCompleteService, SP4b lát 4) ─────────────────────
+
+-- name: DonDaGiaoQua :many
+-- Đơn delivered_at NULL không bao giờ vào đây (NB-148).
+SELECT id FROM trading.orders
+WHERE status = 'DELIVERED' AND delivered_at < sqlc.arg(moc)::timestamp(3)
+ORDER BY delivered_at
+LIMIT sqlc.arg(lay)::int;

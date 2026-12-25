@@ -64,6 +64,7 @@ var bangWorker = map[string]dongBangWorker{
 	worker.FileGC:              {Tao: taoFileGC},
 	worker.PaymentExpiry:       {Tao: taoPaymentExpiry},
 	worker.OrderExpiry:         {Tao: taoOrderExpiry},
+	worker.OrderAutoComplete:   {Tao: taoOrderAutoComplete},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -207,6 +208,14 @@ func taoPaymentExpiry(d routerDeps) (worker.Worker, error) {
 func taoOrderExpiry(d routerDeps) (worker.Worker, error) {
 	h := order.NewHetHan(order.DepsHetHan{DB: d.Pool, Now: d.Now, Logger: d.Logger,
 		Chuyen: order.NewChuyen(order.ChuyenDeps{Redis: d.Redis, Now: d.Now, Logger: d.Logger})})
+	return cron.NewWorker(h.Job(), d.Drain, d.Logger), nil
+}
+
+// taoOrderAutoComplete: cron mỗi giờ hoàn tất đơn DELIVERED quá 7 ngày, dưới khoá
+// Redis cron:order-auto-complete chung với Nest. Mỗi đơn một transaction.
+func taoOrderAutoComplete(d routerDeps) (worker.Worker, error) {
+	h := order.NewHoanTat(order.DepsHoanTat{DB: d.Pool, Redis: d.Redis, Now: d.Now, Logger: d.Logger,
+		Chuyen: order.NewChuyen(order.ChuyenDeps{DB: d.Pool, Redis: d.Redis, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger})})
 	return cron.NewWorker(h.Job(), d.Drain, d.Logger), nil
 }
 

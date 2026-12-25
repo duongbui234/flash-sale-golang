@@ -77,6 +77,8 @@ var allowlistADR004 = []Canh{
 		"OrderSagaOrchestrator của Nest nghe OrderPlacedEvent mà CheckoutService phát. Một chiều; saga không import checkout"},
 	{Tu: "trading/checkout", Den: "catalog/stock", LyDo: "spec SP4b §7.1 (lát 3): giữ kho trong tx tạo đơn bằng stock.Giu — " +
 		"CheckoutService của Nest tiêm StockService. Một chiều; stock không import trading"},
+	{Tu: "trading/order", Den: "catalog/stock", LyDo: "spec SP4b §7.1 (lát 4): đơn COMPLETED chốt kho đã bán bằng stock.BanXong trong " +
+		"tx chuyển trạng thái — OrderService của Nest tiêm StockService (order.service.ts:128). Một chiều; stock không import trading"},
 	{Tu: "trading/payment", Den: "trading/order", LyDo: "spec SP4b §7.1 (lát 3): webhook chuyển đơn của nhóm sang PAID hay " +
 		"CANCELLED trong tx của payment bằng order.Chuyen — PaymentService của Nest tiêm OrderService " +
 		"(payment.service.ts:425). Một chiều; order không import payment"},

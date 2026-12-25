@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
@@ -117,6 +118,53 @@ var schemaList = jsquery.Schema{Fields: []jsquery.Field{
 		jsquery.IsEnum("scope must be one of the following values: buyer, seller", scopeBuyer, scopeSeller),
 	}},
 }}
+
+// schemaHuy là CancelOrderDto.
+var schemaHuy = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
+	{Name: "reason", Optional: true, Checks: []jsquery.CheckThan{
+		jsquery.MaxLengthThan(500, "reason tối đa 500 ký tự"),
+		jsquery.IsStringThan("reason phải là chuỗi"),
+	}},
+}}
+
+// schemaGiao là ShipOrderDto.
+var schemaGiao = jsquery.SchemaThan{Fields: []jsquery.FieldThan{
+	{Name: "trackingNumber", Checks: []jsquery.CheckThan{
+		jsquery.MaxLengthThan(100, "trackingNumber tối đa 100 ký tự"),
+		jsquery.IsNotEmptyThan("trackingNumber không được rỗng"),
+		jsquery.IsStringThan("trackingNumber phải là chuỗi"),
+	}},
+	{Name: "provider", Checks: []jsquery.CheckThan{
+		jsquery.MaxLengthThan(50, "provider must be shorter than or equal to 50 characters"),
+		jsquery.IsNotEmptyThan("provider should not be empty"),
+		jsquery.IsStringThan("provider must be a string"),
+	}},
+	{Name: "note", Optional: true, Checks: []jsquery.CheckThan{
+		jsquery.MaxLengthThan(500, "note must be shorter than or equal to 500 characters"),
+		jsquery.IsStringThan("note must be a string"),
+	}},
+}}
+
+// lyDoHuy là `dto.reason ?? 'user-cancel'`: chuỗi rỗng là một lý do.
+func lyDoHuy(t jsquery.Than) jsbody.Value {
+	if v := t.Lay("reason"); v.Kieu() == jsbody.KieuChuoi {
+		return v
+	}
+	return jsbody.Chuoi("user-cancel")
+}
+
+// metadataGiao là metadata của lần giao; note vắng thì không có khoá note.
+func metadataGiao(t jsquery.Than) json.RawMessage {
+	ten := []string{"trackingNumber", "provider"}
+	if t.Lay("note").Kieu() != jsbody.KieuUndefined {
+		ten = append(ten, "note")
+	}
+	vs := make([]jsbody.Value, len(ten))
+	for i, k := range ten {
+		vs[i] = t.Lay(k)
+	}
+	return jsbody.TaoObject(ten, vs).JSON()
+}
 
 // boLoc là query của GET /orders sau ValidationPipe; "" và nil ⇒ vắng.
 type boLoc struct {

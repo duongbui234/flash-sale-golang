@@ -68,7 +68,8 @@ func (q *Queries) DemDonShop(ctx context.Context, arg DemDonShopParams) (DemDonS
 
 const doiTrangThaiDon = `-- name: DoiTrangThaiDon :execrows
 UPDATE trading.orders
-SET status = $1::text::trading."OrderStatus", version = version + 1, updated_at = $2::timestamp(3)
+SET status = $1::text::trading."OrderStatus", version = version + 1, updated_at = $2::timestamp(3),
+    delivered_at = CASE WHEN $1::text = 'DELIVERED' THEN $2::timestamp(3) ELSE delivered_at END
 WHERE id = $3::uuid AND version = $4::int
 `
 
@@ -79,7 +80,8 @@ type DoiTrangThaiDonParams struct {
 	Version int32
 }
 
-// order.updateMany({ where: { id, version } }): 0 dòng là thua version.
+// order.updateMany({ where: { id, version } }): 0 dòng là thua version. Nest ghi
+// delivered_at bằng một câu nữa cùng tx; gộp lại không ai thấy khác.
 func (q *Queries) DoiTrangThaiDon(ctx context.Context, arg DoiTrangThaiDonParams) (int64, error) {
 	result, err := q.db.Exec(ctx, doiTrangThaiDon,
 		arg.Sang,
@@ -91,6 +93,41 @@ func (q *Queries) DoiTrangThaiDon(ctx context.Context, arg DoiTrangThaiDonParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const donDaGiaoQua = `-- name: DonDaGiaoQua :many
+
+SELECT id FROM trading.orders
+WHERE status = 'DELIVERED' AND delivered_at < $1::timestamp(3)
+ORDER BY delivered_at
+LIMIT $2::int
+`
+
+type DonDaGiaoQuaParams struct {
+	Moc time.Time
+	Lay int32
+}
+
+// ── Tự hoàn tất (OrderAutoCompleteService, SP4b lát 4) ─────────────────────
+// Đơn delivered_at NULL không bao giờ vào đây (NB-148).
+func (q *Queries) DonDaGiaoQua(ctx context.Context, arg DonDaGiaoQuaParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, donDaGiaoQua, arg.Moc, arg.Lay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const donDeChuyen = `-- name: DonDeChuyen :one
@@ -384,10 +421,11 @@ func (q *Queries) SkuCuaDong(ctx context.Context, skuIds []uuid.UUID) ([]SkuCuaD
 	return items, nil
 }
 
-const taoYeuCauHoanTuDong = `-- name: TaoYeuCauHoanTuDong :exec
+const taoYeuCauHoanTuDong = `-- name: TaoYeuCauHoanTuDong :one
 INSERT INTO trading.refund_requests (order_id, user_id, reason_code, reason_text, payment_id, created_at)
 VALUES ($1::uuid, $2::uuid, 'OTHER', $3::text,
         $4::uuid, $5::timestamp(3))
+RETURNING id
 `
 
 type TaoYeuCauHoanTuDongParams struct {
@@ -399,15 +437,17 @@ type TaoYeuCauHoanTuDongParams struct {
 }
 
 // createRefundRequestForCancelledPaidOrder (order.service.ts, spec SP4b §5.5).
-func (q *Queries) TaoYeuCauHoanTuDong(ctx context.Context, arg TaoYeuCauHoanTuDongParams) error {
-	_, err := q.db.Exec(ctx, taoYeuCauHoanTuDong,
+func (q *Queries) TaoYeuCauHoanTuDong(ctx context.Context, arg TaoYeuCauHoanTuDongParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, taoYeuCauHoanTuDong,
 		arg.OrderID,
 		arg.UserID,
 		arg.ReasonText,
 		arg.PaymentID,
 		arg.Luc,
 	)
-	return err
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const themLichSuDon = `-- name: ThemLichSuDon :exec

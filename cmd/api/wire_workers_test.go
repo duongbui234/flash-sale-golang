@@ -137,7 +137,7 @@ func TestBangWorker_Outbox(t *testing.T) {
 	d := testDeps()
 	d.MQ = &mq.Conn{}
 	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false,
-		worker.IdempotencyCleanup: false, worker.PaymentExpiry: false, worker.OrderExpiry: false, worker.ReviewAggregation: true, worker.ProductView: true,
+		worker.IdempotencyCleanup: false, worker.PaymentExpiry: false, worker.OrderExpiry: false, worker.OrderAutoComplete: false, worker.ReviewAggregation: true, worker.ProductView: true,
 		worker.SearchSync: true, worker.SearchCategoryMoved: true, worker.SearchLogPartition: false,
 		worker.SearchPopular: false} {
 		dong, ok := bangWorker[ten]

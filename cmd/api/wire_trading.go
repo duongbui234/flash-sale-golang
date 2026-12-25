@@ -23,9 +23,10 @@ func mountTrading(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo) {
 	cart.New(cart.Deps{DB: d.Pool, Guards: g, Audit: au, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger}).Mount(r)
 	checkout.New(checkout.Deps{DB: d.Pool, Guards: g, Gio: cart.NewMuaHang(d.Pool, d.Now), Audit: au, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger,
 		SinhV7: d.SinhV7, UUID: d.NhomDon, Ngau3: d.Ngau3}).Mount(r)
-	order.New(order.Deps{DB: d.Pool, Redis: d.Redis, Guards: g, Now: d.Now, Loc: d.Loc}).Mount(r)
-	chuyen := order.NewChuyen(order.ChuyenDeps{Redis: d.Redis, Now: d.Now, Logger: d.Logger})
-	pay := payment.New(depsPayment(d, g, chuyen))
+	idem := idempotency.New(idempotency.Deps{Pool: d.Pool, Han: pg.HanTxTheoEnv(d.Cfg.Env), Logger: d.Logger, Now: d.Now})
+	chuyen := order.NewChuyen(order.ChuyenDeps{DB: d.Pool, Redis: d.Redis, Audit: au, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger})
+	order.New(order.Deps{DB: d.Pool, Redis: d.Redis, Guards: g, Now: d.Now, Loc: d.Loc, Chuyen: chuyen, Idem: idem}).Mount(r)
+	pay := payment.New(depsPayment(d, g, chuyen, idem))
 	pay.Mount(r)
 	if d.ChoPha2 != nil {
 		d.ChoPha2("drain-mock-payment", pay.ChoMock)
@@ -35,7 +36,7 @@ func mountTrading(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo) {
 
 // depsPayment: cấu hình ba cổng từ env. Breaker momo-charge là một cho cả
 // process, metric cb_*{name="momo-charge"} qua bộ dùng chung d.MetricBreaker.
-func depsPayment(d routerDeps, g guard.Set, chuyen *order.Chuyen) payment.Deps {
+func depsPayment(d routerDeps, g guard.Set, chuyen *order.Chuyen, idem *idempotency.Service) payment.Deps {
 	c := d.Cfg
 	return payment.Deps{DB: d.Pool, Guards: g, Env: c.Env, Loc: d.Loc, Chuyen: chuyen,
 		VNPay: provider.VNPay{MaMay: c.VNPayTmnCode, BiMat: provider.BiMat(c.VNPayHashSecret), URL: c.VNPayBaseURL, Locale: c.VNPayLocale, IPNURL: c.VNPayIPNURL},
@@ -45,6 +46,5 @@ func depsPayment(d routerDeps, g guard.Set, chuyen *order.Chuyen) payment.Deps {
 		Mock:    provider.Mock{BiMat: provider.BiMat(c.MockHashSecret), FrontendURL: c.FrontendURL, UUID: d.SinhUUID},
 		MockTre: time.Duration(c.MockPaymentDelayMS) * time.Millisecond, MockTyLeHong: c.MockPaymentFailRate,
 		HanThanhToan: time.Duration(c.PaymentTimeoutMinutes) * time.Minute,
-		Idem:         idempotency.New(idempotency.Deps{Pool: d.Pool, Han: pg.HanTxTheoEnv(c.Env), Logger: d.Logger, Now: d.Now}),
-		Now:          d.Now, Logger: d.Logger, Metric: d.Obs.Registry()}
+		Idem:         idem, Now: d.Now, Logger: d.Logger, Metric: d.Obs.Registry()}
 }

@@ -7,11 +7,66 @@ package catalogdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
-const ghiSoKho = `-- name: GhiSoKho :exec
+const banKho = `-- name: BanKho :one
+UPDATE catalog.inventories
+SET total_stock = total_stock - $1::int, reserved_stock = reserved_stock - $1::int, updated_at = NOW()
+WHERE sku_id = $2::uuid AND reserved_stock >= $1::int
+RETURNING (total_stock - reserved_stock)::int AS con_lai
+`
+
+type BanKhoParams struct {
+	SoLuong int32
+	SkuID   uuid.UUID
+}
+
+// 0 dòng: đang giữ ít hơn số bán, hay không có dòng kho.
+func (q *Queries) BanKho(ctx context.Context, arg BanKhoParams) (int32, error) {
+	row := q.db.QueryRow(ctx, banKho, arg.SoLuong, arg.SkuID)
+	var con_lai int32
+	err := row.Scan(&con_lai)
+	return con_lai, err
+}
+
+const congDaBanSKU = `-- name: CongDaBanSKU :one
+UPDATE catalog.product_skus SET sold_count = sold_count + $1::int
+WHERE id = $2::uuid
+RETURNING product_id
+`
+
+type CongDaBanSKUParams struct {
+	SoLuong int32
+	SkuID   uuid.UUID
+}
+
+func (q *Queries) CongDaBanSKU(ctx context.Context, arg CongDaBanSKUParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, congDaBanSKU, arg.SoLuong, arg.SkuID)
+	var product_id uuid.UUID
+	err := row.Scan(&product_id)
+	return product_id, err
+}
+
+const congDaBanSanPham = `-- name: CongDaBanSanPham :exec
+UPDATE catalog.products SET sold_count = sold_count + $1::int, updated_at = $2::timestamp(3)
+WHERE id = $3::uuid
+`
+
+type CongDaBanSanPhamParams struct {
+	SoLuong   int32
+	Luc       time.Time
+	ProductID uuid.UUID
+}
+
+func (q *Queries) CongDaBanSanPham(ctx context.Context, arg CongDaBanSanPhamParams) error {
+	_, err := q.db.Exec(ctx, congDaBanSanPham, arg.SoLuong, arg.Luc, arg.ProductID)
+	return err
+}
+
+const ghiSoKho = `-- name: GhiSoKho :execrows
 INSERT INTO catalog.inventory_ledger (sku_id, change_type, delta, balance_after, order_id, actor_id, reason, idempotency_key)
 VALUES ($1::uuid, $2::text::catalog."LedgerChangeType", $3::int, $4::int,
         $5::uuid, $6::text, $7::text, $8::text)
@@ -29,8 +84,9 @@ type GhiSoKhoParams struct {
 	IdempotencyKey string
 }
 
-func (q *Queries) GhiSoKho(ctx context.Context, arg GhiSoKhoParams) error {
-	_, err := q.db.Exec(ctx, ghiSoKho,
+// 0 dòng: đơn, SKU và loại này đã ghi sổ rồi.
+func (q *Queries) GhiSoKho(ctx context.Context, arg GhiSoKhoParams) (int64, error) {
+	result, err := q.db.Exec(ctx, ghiSoKho,
 		arg.SkuID,
 		arg.Loai,
 		arg.Delta,
@@ -40,7 +96,10 @@ func (q *Queries) GhiSoKho(ctx context.Context, arg GhiSoKhoParams) error {
 		arg.Reason,
 		arg.IdempotencyKey,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const giuKho = `-- name: GiuKho :one
@@ -57,8 +116,8 @@ type GiuKhoParams struct {
 }
 
 // db/query/catalog/stock.sql — module catalog/stock (SP4b lát 3): giữ kho khi
-// đặt hàng (StockService.reserveStock của Nest, 3ed244e). Trả kho và chốt đã bán
-// còn ở Nest (consumer stock-reservation, tới SP5).
+// đặt hàng (StockService.reserveStock của Nest, 3ed244e), chốt đã bán khi đơn hoàn
+// tất (confirmSold, lát 4). Trả kho còn ở Nest (consumer stock-reservation, tới SP5).
 // 0 dòng: hết hàng hay không có dòng kho. updated_at là giờ của DB như Nest.
 func (q *Queries) GiuKho(ctx context.Context, arg GiuKhoParams) (int32, error) {
 	row := q.db.QueryRow(ctx, giuKho, arg.SoLuong, arg.SkuID)

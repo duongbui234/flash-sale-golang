@@ -24,6 +24,7 @@ const (
 	FileGC              = "file-gc"
 	PaymentExpiry       = "payment-expiry"
 	OrderExpiry         = "order-expiry"
+	OrderAutoComplete   = "order-auto-complete"
 )
 
 // TatCa là mọi tên trên theo thứ tự cắt trên dev: SP4a (spec SP4 §7.2, ít rủi ro
@@ -32,6 +33,7 @@ var TatCa = []string{
 	SearchPopular, IdempotencyCleanup, OutboxCleanup, SearchLogPartition,
 	ReviewAggregation, ProductView, SearchSync, SearchCategoryMoved,
 	OutboxPublisher, FileGC, PaymentExpiry, OrderExpiry,
+	OrderAutoComplete,
 }
 
 // PhanTich đọc giá trị GO_WORKERS_ON: tách theo dấu phẩy, cắt khoảng trắng

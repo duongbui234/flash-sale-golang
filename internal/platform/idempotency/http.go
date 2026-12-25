@@ -11,8 +11,9 @@ import (
 // Chay bọc phần sau guard của một route @UseIdempotency: giữ khoá, chạy chay
 // (pipe rồi handler của Nest), ghi kết quả rồi trả lời. Khoá đã xong ⇒ phát lại
 // status và data cũ; chay lỗi, hay không ghi được kết quả ⇒ nhả khoá rồi trả
-// lỗi. ctx của r phải không bị huỷ khi client ngắt (guard.KhongHuyCtx).
-func (s *Service) Chay(w http.ResponseWriter, r *http.Request, userID, mauRoute string, batBuoc bool, status int, chay func() (any, error)) {
+// lỗi. msg là @ResponseMessage của route, "" ⇒ httpx.DefaultOKMessage. ctx của r
+// phải không bị huỷ khi client ngắt (guard.KhongHuyCtx).
+func (s *Service) Chay(w http.ResponseWriter, r *http.Request, userID, mauRoute string, batBuoc bool, status int, msg string, chay func() (any, error)) {
 	ctx := r.Context()
 	ph, rep, err := s.Bat(ctx, r, userID, mauRoute, batBuoc)
 	if err != nil {
@@ -20,11 +21,23 @@ func (s *Service) Chay(w http.ResponseWriter, r *http.Request, userID, mauRoute 
 		return
 	}
 	if rep != nil {
-		ghi(w, rep.Status, rep.Data)
+		ghi(w, rep.Status, msg, rep.Data)
 		return
 	}
+	nha := func() {
+		if ph != nil {
+			ph.Nha(ctx)
+		}
+	}
+	panicked := true
+	defer func() { // nhả khoá rồi để panic đi tiếp tới middleware Recover
+		if panicked {
+			nha()
+		}
+	}()
 	var b []byte
 	v, err := chay()
+	panicked = false
 	if err == nil {
 		b, err = json.Marshal(v)
 	}
@@ -32,21 +45,22 @@ func (s *Service) Chay(w http.ResponseWriter, r *http.Request, userID, mauRoute 
 		err = ph.Xong(ctx, status, b)
 	}
 	if err != nil {
-		if ph != nil {
-			ph.Nha(ctx)
-		}
+		nha() // trước khi trả lời: client gửi lại ngay không được gặp 409
 		httpx.Fail(w, r, err)
 		return
 	}
-	ghi(w, status, b)
+	ghi(w, status, msg, b)
 }
 
 // ghi là ResponseDto.success(data) của TransformInterceptor; data nil ⇒ null.
-func ghi(w http.ResponseWriter, status int, data []byte) {
+func ghi(w http.ResponseWriter, status int, msg string, data []byte) {
 	if data == nil {
 		data = []byte("null")
 	}
-	msg, _ := json.Marshal(httpx.DefaultOKMessage) // hằng: không lỗi được
-	httpx.WriteRaw(w, status, bytes.Join([][]byte{[]byte(`{"success":true,"data":`), data, []byte(`,"msg":`), msg, []byte(`}`)}, nil),
+	if msg == "" {
+		msg = httpx.DefaultOKMessage
+	}
+	m, _ := json.Marshal(msg) // hằng của route: không lỗi được
+	httpx.WriteRaw(w, status, bytes.Join([][]byte{[]byte(`{"success":true,"data":`), data, []byte(`,"msg":`), m, []byte(`}`)}, nil),
 		"application/json; charset=utf-8")
 }

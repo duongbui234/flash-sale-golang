@@ -9,11 +9,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -135,5 +138,89 @@ func TestGiu_DongThoi(t *testing.T) {
 	co := k.doc(`SELECT concat_ws(' ', reserved_stock, (SELECT count(*) FROM catalog.inventory_ledger), (SELECT min(balance_after) FROM catalog.inventory_ledger)) FROM catalog.inventories`)
 	if duoc.Load() != 10 || co != "10 10 0" {
 		t.Errorf("%d lượt được, kho %s; muốn 10 và \"10 10 0\"", duoc.Load(), co)
+	}
+}
+
+var lucBan = time.Date(2026, 11, 14, 3, 4, 5, 678e6, time.UTC)
+
+func (k *kho) ban(sku, don uuid.UUID, n int32) error {
+	return pgx.BeginFunc(context.Background(), k.pool, func(tx pgx.Tx) error {
+		return BanXong(context.Background(), tx, sku, n, don, "SYSTEM", "order.completed", lucBan)
+	})
+}
+
+// so đọc "total reserved | sold SKU, sold sản phẩm, updated_at sản phẩm | số dòng ledger".
+func (k *kho) so(sku uuid.UUID) string {
+	return k.doc(`SELECT concat_ws(' | ', concat_ws(' ', i.total_stock, i.reserved_stock), concat_ws(' ', s.sold_count, p.sold_count, p.updated_at),
+			(SELECT count(*) FROM catalog.inventory_ledger))
+		FROM catalog.inventories i JOIN catalog.product_skus s ON s.id = i.sku_id JOIN catalog.products p ON p.id = s.product_id WHERE i.sku_id = $1`, sku)
+}
+
+func TestBanXong(t *testing.T) {
+	k := moKho(t)
+	sku, khac, don := k.sku(10, 3), k.sku(5, 5), uuid.New()
+	if err := k.ban(sku, don, 2); err != nil {
+		t.Fatal(err)
+	}
+	if co := k.so(sku); co != "8 1 | 2 2 2026-11-14 03:04:05.678 | 1" {
+		t.Errorf("sau khi bán: %s", co)
+	}
+	if co := k.so(khac); !strings.HasPrefix(co, "5 5 | 0 ") {
+		t.Errorf("SKU khác bị đổi: %s", co)
+	}
+	h := sha256.Sum256([]byte(don.String() + ":" + sku.String() + ":COMMIT"))
+	muon := fmt.Sprintf("COMMIT -2 7 %s SYSTEM order.completed %s", don, hex.EncodeToString(h[:]))
+	if co := k.doc(`SELECT concat_ws(' ', change_type, delta, balance_after, order_id, actor_id, reason, idempotency_key) FROM catalog.inventory_ledger`); co != muon {
+		t.Errorf("ledger\n co   %s\n muốn %s", co, muon)
+	}
+	if co := k.doc(`SELECT (updated_at > '2026-01-01' AND updated_at <> '2026-11-14 03:04:05.678')::text FROM catalog.inventories WHERE sku_id = $1`, sku); co != "true" {
+		t.Error("inventories.updated_at phải là giờ của DB")
+	}
+}
+
+func TestBanXong_ThieuGiu(t *testing.T) {
+	k := moKho(t)
+	sku := k.sku(10, 1)
+	truoc := k.so(sku)
+	for ten, s := range map[string]uuid.UUID{"giữ thiếu": sku, "không có dòng kho": uuid.New()} {
+		if err := k.ban(s, uuid.New(), 2); !errors.Is(err, ErrThieuGiu) {
+			t.Errorf("%s: %v, muốn ErrThieuGiu", ten, err)
+		}
+	}
+	if co := k.so(sku); co != truoc {
+		t.Errorf("hỏng mà vẫn ghi: %s, trước %s", co, truoc)
+	}
+}
+
+// Đơn có hai dòng cùng SKU: kho trừ cả hai, ledger và sold_count chỉ tính dòng
+// đầu (NB-146).
+func TestBanXong_GoiLai(t *testing.T) {
+	k := moKho(t)
+	sku, don := k.sku(10, 5), uuid.New()
+	for range 2 {
+		if err := k.ban(sku, don, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if co := k.so(sku); !strings.HasPrefix(co, "6 1 | 2 2 ") || !strings.HasSuffix(co, "| 1") {
+		t.Errorf("%s, muốn kho 6 1, sold 2 2, một dòng ledger", co)
+	}
+}
+
+// Số lượng 0 hay âm là lỗi của bên gọi: không được cộng ngược vào kho.
+func TestSoLuongKhongDuong(t *testing.T) {
+	k := moKho(t)
+	sku := k.sku(10, 5)
+	truoc := k.so(sku)
+	for _, n := range []int32{0, -1} {
+		if err := k.giu(sku, uuid.New(), n); err == nil {
+			t.Errorf("Giu %d không báo lỗi", n)
+		}
+		if err := k.ban(sku, uuid.New(), n); err == nil {
+			t.Errorf("BanXong %d không báo lỗi", n)
+		}
+	}
+	if co := k.so(sku); co != truoc {
+		t.Errorf("kho đổi: %s, trước %s", co, truoc)
 	}
 }

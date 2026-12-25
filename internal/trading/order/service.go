@@ -40,6 +40,8 @@ type service struct {
 	rdb  *goredis.Client
 	now  func() time.Time
 	loc  *time.Location
+
+	chuyen *Chuyen
 }
 
 // DanhSach port getMyOrders. scope=seller chỉ chuyển con trỏ, limit và status:
@@ -125,9 +127,8 @@ func (s *service) kemDong(ctx context.Context, ds []dongDon) ([]Don[Dong], error
 	return ra, nil
 }
 
-// donXemDuoc port getOrder rồi assertCanRead: ADMIN, người mua, hay chủ shop
-// của đơn.
-func (s *service) donXemDuoc(ctx context.Context, id string, u nguoi) (dongDon, error) {
+// docDon đọc đơn theo id của path; không có ⇒ 404 mang đúng chữ id đó.
+func (s *service) docDon(ctx context.Context, id string) (dongDon, error) {
 	uid, err := uuid.Parse(id)
 	if err != nil {
 		return dongDon{}, fmt.Errorf("order: id %q: %w", id, err)
@@ -139,7 +140,16 @@ func (s *service) donXemDuoc(ctx context.Context, id string, u nguoi) (dongDon, 
 	if err != nil {
 		return dongDon{}, err
 	}
-	d := dongDon(r)
+	return dongDon(r), nil
+}
+
+// donXemDuoc port getOrder rồi assertCanRead: ADMIN, người mua, hay chủ shop
+// của đơn.
+func (s *service) donXemDuoc(ctx context.Context, id string, u nguoi) (dongDon, error) {
+	d, err := s.docDon(ctx, id)
+	if err != nil {
+		return dongDon{}, err
+	}
 	if u.Role == vaiTroAdmin || d.UserID != nil && *d.UserID == u.ID {
 		return d, nil
 	}

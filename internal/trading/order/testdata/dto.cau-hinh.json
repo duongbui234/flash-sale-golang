@@ -11,5 +11,7 @@
     ["statuses-lap","statuses=PAID&statuses=shipped"],
     ["statuses-lap-khong-trim","statuses=PAID&statuses=%20PAID"],
     ["tat-ca","cursor=abc&limit=5&status=paid&statuses=paid,shipped&groupId=0192a4c4-7c5e-7d10-8a3b-1f2e3d4c5b6a&scope=Seller"]
-  ]}
+  ]},
+  {"dto":"huy-don","file":"modules/order/dto/cancel-order.dto.js","lop":"CancelOrderDto","loai":"body","mau":{"reason":"Đổi ý không mua nữa"},"them":[["khoa-lap-kieu",{"reason":{"a":1}}],["dai-xuong-dong",{"reason":"a\nb"}]]},
+  {"dto":"giao-don","file":"modules/order/dto/ship-order.dto.js","lop":"ShipOrderDto","loai":"body","mau":{"trackingNumber":"GHN-VN12345678","provider":"GHN","note":"Giao trong 3-5 ngày"},"them":[["thu-tu-khoa",{"note":"n","provider":"GHTK","trackingNumber":"T1"}],["ca-ba-rong",{"trackingNumber":"","provider":"","note":""}],["ca-ba-dai",{"trackingNumber":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","provider":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","note":"ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]]}
 ]

@@ -42,6 +42,14 @@ func loiKhongQuyenXem() error {
 	return loiDon{loai: httpx.ErrForbidden, ma: "ORDER_ACCESS_DENIED", msg: "Bạn không có quyền xem order này"}
 }
 
+func loiChiNguoiMua() error {
+	return loiDon{loai: httpx.ErrForbidden, ma: "ORDER_BUYER_ONLY", msg: "Chỉ buyer hoặc admin được thực hiện hành động này"}
+}
+
+func loiChiNguoiBan() error {
+	return loiDon{loai: httpx.ErrForbidden, ma: "ORDER_SELLER_ONLY", msg: "Chỉ seller của shop hoặc admin được thực hiện hành động này"}
+}
+
 func loiChiSeller() error {
 	return loiDon{loai: httpx.ErrForbidden, ma: "SELLER_ONLY", msg: "Chỉ seller được truy cập stats"}
 }
