@@ -65,6 +65,9 @@ var allowlistADR004 = []Canh{
 		"trả permissions — AuthService gọi AuthzService.getPermissionsForRole (auth.service.ts:247), nên " +
 		"iam/auth import rbac.Module (QuyenCuaRole) và giữ nó qua interface nhỏ quyen ở phía dùng. Một chiều; " +
 		"rbac không import auth"},
+	{Tu: "trading/checkout", Den: "marketing/voucher", LyDo: "spec SP4b §7.1 (lát 3): preview-discount và đặt hàng kiểm mã, " +
+		"tính giảm giá và trừ lượt mã bằng voucher.GiamGia — CheckoutController và CheckoutService của Nest tiêm " +
+		"VoucherService. Một chiều; voucher không import trading"},
 }
 
 // ngoaiLeADR004: chỗ vi phạm một luật mà có chủ đích. Khoá là cặp (Luat,

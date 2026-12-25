@@ -1,7 +1,7 @@
 // internal/marketing/voucher/service.go
 //
-// SP3 lát 3f: port voucher.service.ts (phần dùng bởi 15 route; validate/
-// consume của checkout để SP4). Không transaction ở đâu cả — như Nest:
+// SP3 lát 3f: port voucher.service.ts, phần dùng bởi 15 route (kiểm mã cho
+// checkout ở dungma.go). Không transaction ở đâu cả — như Nest:
 // createSellerVoucher tạo campaign rồi coupon bằng hai lệnh rời (code trùng ⇒
 // campaign ở lại, 500), update đổi end_date campaign trước rồi mới sửa coupon.
 package voucher
@@ -218,15 +218,19 @@ func (s *service) Claim(ctx context.Context, uid uuid.UUID, code string) (*ViEnt
 	if co {
 		return nil, loiMoi(httpx.ErrConflict, msgDaCoTrongVi, maDaClaim)
 	}
-	het := min(c.CampaignEnd.UnixMilli(), now.UnixMilli()+ngayViMs)
 	w, err := s.q.ThemVaoVi(ctx, marketingdb.ThemVaoViParams{UserID: uid, CouponID: c.ID,
-		ClaimedAt: s.now(), ExpiresAt: time.UnixMilli(het).UTC()})
+		ClaimedAt: s.now(), ExpiresAt: hanVi(c.CampaignEnd, now)})
 	if err != nil {
 		return nil, err
 	}
 	e := viTu(dongVi{ID: w.ID, ClaimedAt: w.ClaimedAt, UsedAt: w.UsedAt, ExpiresAt: w.ExpiresAt})
 	e.Coupon = voucherTuCode(c)
 	return &e, nil
+}
+
+// hanVi: hạn dòng ví = min(hết campaign, bây giờ + 30 ngày), cắt mili giây.
+func hanVi(hetCampaign, now time.Time) time.Time {
+	return time.UnixMilli(min(hetCampaign.UnixMilli(), now.UnixMilli()+ngayViMs)).UTC()
 }
 
 // taoCoupon là coupon.create + include {campaign{name,endDate}, shop}.

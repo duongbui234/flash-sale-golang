@@ -235,6 +235,34 @@ func (q *Queries) DoiEndDateCampaign(ctx context.Context, arg DoiEndDateCampaign
 	return result.RowsAffected(), nil
 }
 
+const nhanViTrongTx = `-- name: NhanViTrongTx :execrows
+INSERT INTO marketing.voucher_wallets (user_id, coupon_id, claimed_at, expires_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id, coupon_id) DO NOTHING
+`
+
+type NhanViTrongTxParams struct {
+	UserID    uuid.UUID
+	CouponID  uuid.UUID
+	ClaimedAt time.Time
+	ExpiresAt time.Time
+}
+
+// Tự nhận mã trong tx của checkout (ID-044). Đua với lượt nhận khác ⇒ 0 dòng,
+// không làm hỏng tx như lỗi unique.
+func (q *Queries) NhanViTrongTx(ctx context.Context, arg NhanViTrongTxParams) (int64, error) {
+	result, err := q.db.Exec(ctx, nhanViTrongTx,
+		arg.UserID,
+		arg.CouponID,
+		arg.ClaimedAt,
+		arg.ExpiresAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const shopCuaChu = `-- name: ShopCuaChu :one
 
 SELECT id FROM catalog.shops WHERE owner_id = $1 LIMIT 1
@@ -404,6 +432,29 @@ func (q *Queries) ThongKeCoupon(ctx context.Context, couponID uuid.UUID) (ThongK
 	row := q.db.QueryRow(ctx, thongKeCoupon, couponID)
 	var i ThongKeCouponRow
 	err := row.Scan(&i.Claimed, &i.Used, &i.Total)
+	return i, err
+}
+
+const viCuaMa = `-- name: ViCuaMa :one
+SELECT used_at, expires_at FROM marketing.voucher_wallets
+WHERE user_id = $1 AND coupon_id = $2
+`
+
+type ViCuaMaParams struct {
+	UserID   uuid.UUID
+	CouponID uuid.UUID
+}
+
+type ViCuaMaRow struct {
+	UsedAt    *time.Time
+	ExpiresAt time.Time
+}
+
+// VoucherRepository.findWalletEntry, phần checkout cần (SP4b lát 3).
+func (q *Queries) ViCuaMa(ctx context.Context, arg ViCuaMaParams) (ViCuaMaRow, error) {
+	row := q.db.QueryRow(ctx, viCuaMa, arg.UserID, arg.CouponID)
+	var i ViCuaMaRow
+	err := row.Scan(&i.UsedAt, &i.ExpiresAt)
 	return i, err
 }
 

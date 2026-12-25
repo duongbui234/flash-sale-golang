@@ -47,6 +47,18 @@ INSERT INTO marketing.voucher_wallets (user_id, coupon_id, claimed_at, expires_a
 VALUES (sqlc.arg(user_id), sqlc.arg(coupon_id), sqlc.arg(claimed_at), sqlc.arg(expires_at))
 RETURNING id, claimed_at, used_at, expires_at;
 
+-- name: ViCuaMa :one
+-- VoucherRepository.findWalletEntry, phần checkout cần (SP4b lát 3).
+SELECT used_at, expires_at FROM marketing.voucher_wallets
+WHERE user_id = sqlc.arg(user_id) AND coupon_id = sqlc.arg(coupon_id);
+
+-- name: NhanViTrongTx :execrows
+-- Tự nhận mã trong tx của checkout (ID-044). Đua với lượt nhận khác ⇒ 0 dòng,
+-- không làm hỏng tx như lỗi unique.
+INSERT INTO marketing.voucher_wallets (user_id, coupon_id, claimed_at, expires_at)
+VALUES (sqlc.arg(user_id), sqlc.arg(coupon_id), sqlc.arg(claimed_at), sqlc.arg(expires_at))
+ON CONFLICT (user_id, coupon_id) DO NOTHING;
+
 -- name: TaoCampaign :one
 -- prisma.campaign.create({ name, startDate, endDate }).
 INSERT INTO marketing.campaigns (name, start_date, end_date)
