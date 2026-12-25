@@ -54,6 +54,7 @@ func moHaiBenChungDB(t *testing.T, module, seed string) (*replaydiff.BenNest, *r
 	d := testDeps()
 	cfg := *d.Cfg
 	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	datBiMatCongThu(&cfg)
 	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, pool, rdb, nil
 	d.Now = func() time.Time { return time.UnixMilli(msXuyen).UTC() }
 	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))

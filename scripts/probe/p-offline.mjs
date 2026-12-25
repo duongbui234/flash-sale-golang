@@ -422,22 +422,51 @@ const MODULE = {
         .map((t) => ({ ten: 'trading.' + t, sapTheo: ['id'] })),
     };
   },
-  // SP4b lát 3: lõi tiền. Chặng A chỉ có preview-discount: CheckoutController với
-  // VoucherService thật; CheckoutService là camCham tới chặng D. bang gồm mọi
-  // bảng mà cả lát đụng tới, để thấy route đọc không ghi gì.
-  tien: () => ({
-    controllers: [dist('modules/checkout/checkout.controller.js').CheckoutController],
-    providers: [dist('modules/voucher/voucher.service.js').VoucherService,
-      dist('modules/voucher/voucher.repository.js').VoucherRepository,
-      dist('modules/voucher/discount-calculator.js').DiscountCalculator,
-      { provide: dist('modules/checkout/checkout.service.js').CheckoutService, useValue: camCham('CheckoutService') }],
-    seed: 'trading-ks4b3.sql',
-    bang: ['trading.carts', 'trading.cart_items', 'trading.orders', 'trading.order_items', 'trading.order_status_histories',
-      'trading.payments', 'trading.payment_transactions', 'trading.refund_requests', 'trading.saga_states', 'catalog.inventories',
-      'catalog.inventory_ledger', 'marketing.coupons', 'marketing.voucher_wallets', 'marketing.payment_discounts',
-      'platform.outbox_events', 'platform.idempotency_keys', 'platform.audit_logs']
-      .map((ten) => ({ ten, sapTheo: ten === 'platform.idempotency_keys' ? ['user_id', 'endpoint', 'key'] : ['id'] })),
-  }),
+  // SP4b lát 3: lõi tiền. preview-discount với VoucherService thật; ba route IPN
+  // với PaymentService, OrderService và ba cổng thật, ký bằng bí mật thử của
+  // p-chuky.mjs. CheckoutService là camCham tới chặng D. bang gồm mọi bảng mà cả
+  // lát đụng tới, để thấy route đọc không ghi gì.
+  tien: () => {
+    const [AuditService, ProbeAuditService] = auditProbe();
+    const { EventBus } = req('@nestjs/cqrs');
+    const { PAYMENT_PROVIDER } = dist('modules/payment/providers/payment-provider.token.js');
+    const cong = (f) => dist('modules/payment/providers/' + f);
+    const cam = (lop) => ({ provide: lop, useValue: camCham(lop.name) });
+    const cacCong = [
+      new (cong('vnpay/vnpay.provider.js').VNPayProvider)({ hashSecret: 'bi-mat-thu-vnpay-4b3' }, null, null),
+      new (cong('momo/momo.provider.js').MoMoProvider)({ accessKey: 'khoa-truy-cap-thu', secretKey: 'bi-mat-thu-momo-4b3' },
+        new (cong('momo/momo.signer.js').MoMoSigner)(), null, null),
+      new (cong('mock/mock.provider.js').MockProvider)({ hashSecret: 'bi-mat-thu-mock-4b3' }, null),
+    ];
+    return {
+      controllers: [dist('modules/checkout/checkout.controller.js').CheckoutController,
+        dist('modules/payment/webhooks/vnpay-webhook.controller.js').VNPayWebhookController,
+        dist('modules/payment/webhooks/momo-webhook.controller.js').MoMoWebhookController,
+        dist('modules/payment/webhooks/mock-webhook.controller.js').MockWebhookController],
+      providers: [dist('modules/voucher/voucher.service.js').VoucherService,
+        dist('modules/voucher/voucher.repository.js').VoucherRepository,
+        dist('modules/voucher/discount-calculator.js').DiscountCalculator,
+        dist('modules/payment/payment.service.js').PaymentService,
+        dist('modules/payment/payment.repository.js').PaymentRepository,
+        dist('modules/payment/providers/payment-provider.registry.js').PaymentProviderRegistry,
+        { provide: PAYMENT_PROVIDER, useValue: cacCong },
+        dist('modules/order/order.service.js').OrderService,
+        dist('modules/order/order.repository.js').OrderRepository,
+        dist('modules/order/order-stats.service.js').OrderStatsService,
+        dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+        { provide: EventBus, useValue: { publish() {} } }, // không ai nghe hai event của payment
+        { provide: dist('modules/payment/payment.metrics.js').PaymentMetrics, useValue: { lateSuccess: khongLam, refundUnknownOutcome: khongLam } },
+        cam(dist('modules/stock/stock.service.js').StockService), cam(dist('modules/payment/payment.config.js').PaymentConfig),
+        cam(dist('modules/checkout/checkout.service.js').CheckoutService),
+        { provide: AuditService, useClass: ProbeAuditService }],
+      seed: 'trading-ks4b3.sql',
+      bang: ['trading.carts', 'trading.cart_items', 'trading.orders', 'trading.order_items', 'trading.order_status_histories',
+        'trading.payments', 'trading.payment_transactions', 'trading.refund_requests', 'trading.saga_states', 'catalog.inventories',
+        'catalog.inventory_ledger', 'marketing.coupons', 'marketing.voucher_wallets', 'marketing.payment_discounts',
+        'platform.outbox_events', 'platform.idempotency_keys', 'platform.audit_logs']
+        .map((ten) => ({ ten, sapTheo: ten === 'platform.idempotency_keys' ? ['user_id', 'endpoint', 'key'] : ['id'] })),
+    };
+  },
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
   // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc

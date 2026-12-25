@@ -296,6 +296,9 @@ func TestRouteCua_Trading4b2(t *testing.T) {
 		"/api/v1/admin/refund-requests":              "GET /api/v1/admin/refund-requests",
 		"/api/v1/admin/refund-requests/abc":          "GET /api/v1/admin/refund-requests/{id}",
 		"/api/v1/webhooks/vnpay/return/?vnp_TxnRef=": "GET /api/v1/webhooks/vnpay/return",
+		"/api/v1/webhooks/vnpay/ipn?vnp_TxnRef=":     "GET /api/v1/webhooks/vnpay/ipn",
+		"/api/v1/webhooks/momo/ipn/":                 "GET /api/v1/webhooks/momo/ipn",
+		"/api/v1/webhooks/mock/ipn":                  "GET /api/v1/webhooks/mock/ipn",
 	} {
 		if got := RouteCua("GET", path); got != muon {
 			t.Errorf("RouteCua(%q) = %q, muốn %q", path, got, muon)

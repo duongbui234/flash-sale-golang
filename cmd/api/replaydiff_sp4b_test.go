@@ -13,11 +13,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
 	"github.com/ddevtk/flash-sale-golang/test/testdb"
@@ -70,10 +72,17 @@ func TestReplaydiff_4b2(t *testing.T) {
 	replaydiff4b(t, "trading", "trading-ks4b2.sql", bangTrading, replaydiff.KichBan4b2)
 }
 
-// TestReplaydiff_4b3: route lõi tiền (preview-discount ở chặng A) trên seed
+// TestReplaydiff_4b3: route lõi tiền (preview-discount, ba IPN) trên seed
 // trading-ks4b3.sql (+ trading-ks4b3.redis.json).
 func TestReplaydiff_4b3(t *testing.T) {
 	replaydiff4b(t, "tien", "trading-ks4b3.sql", bangTien, replaydiff.KichBan4b3)
+}
+
+// datBiMatCongThu đặt bí mật thử của ba cổng (mục tien của p-offline.mjs).
+func datBiMatCongThu(c *config.Config) {
+	khoa, biMat := "khoa-truy-cap-thu", "bi-mat-thu-momo-4b3"
+	c.VNPayHashSecret, c.MockHashSecret = "bi-mat-thu-vnpay-4b3", "bi-mat-thu-mock-4b3"
+	c.MoMoAccessKey, c.MoMoSecretKey = &khoa, &biMat
 }
 
 func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang, kichBan func(string) ([]replaydiff.BienThe, error)) {
@@ -92,6 +101,7 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 	d := testDeps()
 	cfg := *d.Cfg
 	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
+	datBiMatCongThu(&cfg)
 	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
 	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
 	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -107,6 +117,14 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 	ds, err := kichBan(filepath.Join(golden.OfflineDir(), module+".muc.jsonl"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// REPLAYDIFF_ROUTE=<đoạn của route>: chỉ chạy các route đó, để chia một lượt
+	// dài ra nhiều process (mỗi process một Redis riêng).
+	if loc := os.Getenv("REPLAYDIFF_ROUTE"); loc != "" {
+		ds = slices.DeleteFunc(ds, func(b replaydiff.BienThe) bool { return !strings.Contains(b.Route, loc) })
+		if len(ds) == 0 {
+			t.Fatalf("REPLAYDIFF_ROUTE=%q không khớp route nào", loc)
+		}
 	}
 	toiThieu := 100
 	if s := os.Getenv("REPLAYDIFF_TOI_THIEU_ROUTE"); s != "" { // chạy thử nhanh khi dò lệch

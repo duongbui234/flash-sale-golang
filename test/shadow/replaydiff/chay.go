@@ -198,7 +198,7 @@ var (
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
 	// SP4b lát 2, 3: đơn, thanh toán, hoàn tiền, đặt hàng.
-	reTrading   = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests|webhooks/vnpay|checkout)(/|$)`)
+	reTrading   = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests|webhooks/(?:vnpay|momo|mock)|checkout)(/|$)`)
 	reTradingID = regexp.MustCompile(`^/api/v1/(orders|payments|refund-requests|admin/payments|admin/refund-requests)/([^/]+)(/timeline|/transactions)?$`)
 )
 

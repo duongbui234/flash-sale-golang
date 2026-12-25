@@ -23,13 +23,22 @@
 --     shop: S1A 1000, S1B 2000 (c0001); S2P 7.77% (c0002); S2CAO mức 400002;
 --       S9 (c0003).
 --     ship: VC30 30000; VC999 999000; VCIT 10001; VCPT "50%"; VCMIN mức 600002.
+--   Payment d0<cổng><tình huống>, cổng 1 VNPAY, 2 MOMO, 3 MOCK; 250000 đồng của
+--   USER; mỗi payment một nhóm đơn (đơn a<cổng><tình huống><số>):
+--     001 PENDING, hai đơn PENDING; metadata object.  002 COMPLETED.
+--     003 FAILED, metadata NULL.   004 EXPIRED, metadata object.  005 REFUNDED.
+--     006 PENDING, nhóm rỗng.      007 PENDING, đơn CANCELLED + PENDING + PAID; metadata mảng.
+--     008 PENDING, mọi đơn CANCELLED; metadata NULL.  009 EXPIRED, metadata mảng.
+--     010 PENDING, 250000.5 đồng, không người mua.    011 FAILED, needsRefund đã gỡ.
+--     012 PENDING, một đơn (ca trùng mã giao dịch).   013 PENDING đã quá expired_at.
 -- TRUNCATE (không DELETE) các bảng được dump: truy vấn không ORDER BY đi theo vị
 -- trí vật lý trên heap; DELETE để lại chỗ trống mà hai database tái dùng khác nhau.
+-- RESTART IDENTITY: platform.outbox_events.id là dãy số.
 TRUNCATE trading.refund_requests, trading.payment_transactions, trading.payments,
          trading.order_status_histories, trading.order_items, trading.orders,
          trading.cart_items, trading.carts, trading.saga_states,
          marketing.payment_discounts, marketing.voucher_wallets, marketing.coupons, marketing.campaigns,
-         catalog.inventory_ledger, platform.outbox_events, platform.idempotency_keys, platform.audit_logs;
+         catalog.inventory_ledger, platform.outbox_events, platform.idempotency_keys, platform.audit_logs RESTART IDENTITY;
 DELETE FROM catalog.inventories;
 DELETE FROM catalog.product_skus;
 DELETE FROM catalog.products;
@@ -104,3 +113,40 @@ SELECT ('01900000-0000-7000-8000-000' || u.dau || n)::uuid, u.id::uuid, ('019000
        CASE vi WHEN 'het' THEN '2026-11-14 03:04:05.678'::timestamp ELSE '2026-12-31 00:00:00' END
 FROM ma CROSS JOIN (VALUES ('0000a1', '5b2c0000-0000-7000-8000-000000049941'), ('0000a4', '5b2c0000-0000-7000-8000-000000049943')) AS u(dau, id)
 WHERE vi <> 'khong' ORDER BY u.dau, n;
+
+-- Đơn và payment cho webhook. don: trạng thái từng đơn của nhóm.
+WITH tinh (k, tt, don, tien, meta, het_han) AS (VALUES
+ ('001', 'PENDING',   'PENDING,PENDING',        250000::numeric, '{"returnUrl": "http://localhost:3000/tra?x=1&y=<2>", "n": 1.0, "lon": 12345678901234567890, "2": 1, "10": null}', '2026-11-14 03:14:05.678'),
+ ('002', 'COMPLETED', 'PAID',                   250000,   '{"returnUrl": "u"}', '2026-11-14 03:14:05.678'),
+ ('003', 'FAILED',    'CANCELLED',              250000,   NULL,                 '2026-11-14 03:14:05.678'),
+ ('004', 'EXPIRED',   'CANCELLED,CANCELLED',    250000,   '{"returnUrl": "u", "khoá": "Đà Nẵng"}', '2026-11-14 02:00:00'),
+ ('005', 'REFUNDED',  'REFUNDED',               250000,   '{}',                 '2026-11-14 02:00:00'),
+ ('006', 'PENDING',   '',                       250000,   NULL,                 '2026-11-14 03:14:05.678'),
+ ('007', 'PENDING',   'CANCELLED,PENDING,PAID', 250000,   '[1, {"a": 2}]',      '2026-11-14 03:14:05.678'),
+ ('008', 'PENDING',   'CANCELLED',              250000,   NULL,                 '2026-11-14 03:14:05.678'),
+ ('009', 'EXPIRED',   'CANCELLED',              250000,   '["x"]',              '2026-11-14 02:00:00'),
+ ('010', 'PENDING',   'PENDING',                250000.5, 'null',               '2026-11-14 03:14:05.678'),
+ ('011', 'FAILED',    'CANCELLED',              250000,   '{"needsRefund": false, "needsRefundClearedAt": "2026-11-13T00:00:00.000Z"}', '2026-11-14 02:00:00'),
+ ('012', 'PENDING',   'PENDING',                250000,   '{}',                 '2026-11-14 03:14:05.678'),
+ ('013', 'PENDING',   'PENDING',                250000,   '"chuỗi"',            '2026-11-14 03:00:00')
+), pay AS (
+ INSERT INTO trading.payments (id, group_id, user_id, amount, refunded_amount, provider, provider_txn_id, status, expired_at, metadata, version, created_at, updated_at)
+ SELECT ('01900000-0000-7000-8000-000000d0' || c || k)::uuid, ('01900000-0000-7000-8000-00000009' || c || k)::uuid,
+        CASE k WHEN '010' THEN NULL ELSE '5b2c0000-0000-7000-8000-000000049941'::uuid END, tien,
+        CASE tt WHEN 'REFUNDED' THEN tien ELSE 0 END, cong::trading."PaymentProvider",
+        CASE WHEN tt IN ('COMPLETED', 'REFUNDED') THEN 'CU-' || c || k END, tt::trading."PaymentStatus", het_han::timestamp(3), meta::jsonb,
+        3, '2026-11-14 03:00:00', '2026-11-14 03:00:00'
+ FROM tinh CROSS JOIN (VALUES (1, 'VNPAY'), (2, 'MOMO'), (3, 'MOCK')) AS g(c, cong) ORDER BY c, k
+), don AS (
+ SELECT c, k, o, st, ('01900000-0000-7000-8000-000000a' || c || k || o)::uuid AS id
+ FROM tinh CROSS JOIN generate_series(1, 3) AS c CROSS JOIN LATERAL unnest(string_to_array(nullif(don, ''), ',')) WITH ORDINALITY AS u(st, o)
+), them_don AS (
+ INSERT INTO trading.orders (id, order_number, group_id, user_id, shop_id, shop_name, sub_total, total_price, shipping_address, status, version, created_at, updated_at)
+ SELECT id, 'ORD-4B3-' || c || k || o, ('01900000-0000-7000-8000-00000009' || c || k)::uuid,
+        CASE k WHEN '010' THEN NULL ELSE '5b2c0000-0000-7000-8000-000000049941'::uuid END,
+        ('01900000-0000-7000-8000-0000000c000' || (1 + o % 2))::uuid, 'Shop', 100000, 100000, '{}', st::trading."OrderStatus", o,
+        '2026-11-14 03:00:00', '2026-11-14 03:00:00' FROM don ORDER BY id
+)
+INSERT INTO trading.order_items (id, order_id, sku_id, sku_info, price, quantity)
+SELECT ('01900000-0000-7000-8000-00000b' || c || k || o || n)::uuid, id, ('01900000-0000-7000-8000-0000000f000' || n)::uuid, '{"name": "Áo"}', 50000, n
+FROM don CROSS JOIN generate_series(1, 2) AS n ORDER BY 1;
