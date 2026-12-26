@@ -15,6 +15,11 @@ var (
 	//go:embed lua/flash_compensate.lua
 	vanBanHoan string
 
+	//go:embed lua/phat_ve.lua
+	vanBanPhatVe string
+
 	luaMua  = goredis.NewScript(vanBanMua)  // lát 4
 	luaHoan = goredis.NewScript(vanBanHoan) // KEYS suất, hạn mức; ARGV số lượng
+
+	luaPhatVe = goredis.NewScript(vanBanPhatVe) // của riêng Go
 )

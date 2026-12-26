@@ -140,7 +140,7 @@ func TestBangWorker_Outbox(t *testing.T) {
 	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false,
 		worker.IdempotencyCleanup: false, worker.PaymentExpiry: false, worker.OrderExpiry: false, worker.OrderAutoComplete: false, worker.ReviewAggregation: true, worker.ProductView: true,
 		worker.SearchSync: true, worker.SearchCategoryMoved: true, worker.SearchLogPartition: false,
-		worker.SearchPopular: false, worker.StockReservation: true} {
+		worker.SearchPopular: false, worker.StockReservation: true, worker.FlashSale: false, worker.FlashSaleMetrics: false} {
 		dong, ok := bangWorker[ten]
 		if !ok {
 			t.Fatalf("bangWorker thiếu %s", ten)

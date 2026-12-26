@@ -46,7 +46,7 @@ func TestTatCa(t *testing.T) {
 		"search-popular", "idempotency-cleanup", "outbox-cleanup", "search-log-partition",
 		"review-aggregation", "product-view", "search-sync", "search-category-moved",
 		"outbox-publisher", "file-gc", "payment-expiry", "order-expiry",
-		"order-auto-complete", "stock-reservation",
+		"order-auto-complete", "stock-reservation", "flash-sale", "flash-sale-metrics",
 	}
 	if !reflect.DeepEqual(TatCa, muon) {
 		t.Fatalf("TatCa = %#v, muốn %#v", TatCa, muon)

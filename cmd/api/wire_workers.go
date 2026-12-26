@@ -67,6 +67,8 @@ var bangWorker = map[string]dongBangWorker{
 	worker.OrderExpiry:         {Tao: taoOrderExpiry},
 	worker.OrderAutoComplete:   {Tao: taoOrderAutoComplete},
 	worker.StockReservation:    {CanMQ: true, Tao: taoStockReservation},
+	worker.FlashSale:           {Tao: taoFlashSale},
+	worker.FlashSaleMetrics:    {Tao: taoFlashSaleMetrics},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -221,7 +223,7 @@ func taoOrderAutoComplete(d routerDeps) (worker.Worker, error) {
 	return cron.NewWorker(h.Job(), d.Drain, d.Logger), nil
 }
 
-// depsFlashNgam là hạ tầng của việc chạy ngầm flash sale (SP5 lát 2).
+// depsFlashNgam là hạ tầng của ba worker flash sale (SP5 lát 2).
 func depsFlashNgam(d routerDeps) flashsale.DepsNgam {
 	return flashsale.DepsNgam{DB: d.Pool, Redis: d.RedisNgam, Phat: d.PhatSuKien, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger, Registry: d.Obs.Registry()}
 }
@@ -231,6 +233,18 @@ func depsFlashNgam(d routerDeps) flashsale.DepsNgam {
 func taoStockReservation(d routerDeps) (worker.Worker, error) {
 	return inbox.NewWorker(worker.StockReservation, d.MQ, d.Pool, []inbox.Consumer{flashsale.ConsumerTraKho(depsFlashNgam(d))},
 		pg.HanTxTheoEnv(d.Cfg.Env), d.Drain, d.Logger), nil
+}
+
+// taoFlashSale: vòng lặp đưa chiến dịch qua vòng đời, lịch đọc từ DB (ID-047). Chỉ bật khi
+// Nest đã tắt worker cùng tên: hai bên cùng chạy là phát vé gấp đôi.
+func taoFlashSale(d routerDeps) (worker.Worker, error) {
+	return flashsale.NewLich(depsFlashNgam(d)).Worker(d.Drain), nil
+}
+
+// taoFlashSaleMetrics: cron mỗi 30 giây đặt flash_sale_stock_remaining và
+// flash_sale_queue_depth vào registry của d.Obs.
+func taoFlashSaleMetrics(d routerDeps) (worker.Worker, error) {
+	return cron.NewWorker(flashsale.JobSoDo(depsFlashNgam(d)), d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm
