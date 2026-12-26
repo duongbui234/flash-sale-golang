@@ -58,7 +58,8 @@ func chiCoDurable(t *testing.T, ten string, opts map[string]interface{}) bool {
 }
 
 // TestTopology_KhopNest: bảng Exchanges/DLQs/DLQBindings khớp từng phần tử,
-// đúng thứ tự, với messaging/topology.ts của Nest 475ac71.
+// đúng thứ tự, với messaging/topology.ts của Nest 475ac71; sau đó chỉ thêm orders.dlq
+// (ID-048).
 func TestTopology_KhopNest(t *testing.T) {
 	f := docFixtureTopology(t)
 
@@ -75,9 +76,16 @@ func TestTopology_KhopNest(t *testing.T) {
 		}
 	}
 
-	if len(DLQs) != len(f.Queues) || len(DLQBindings) != len(f.Queues) {
-		t.Fatalf("len(DLQs) = %d, len(DLQBindings) = %d, Nest có %d queue",
-			len(DLQs), len(DLQBindings), len(f.Queues))
+	n := len(f.Queues)
+	if len(DLQs) != n+1 || len(DLQBindings) != n+1 {
+		t.Fatalf("len(DLQs) = %d, len(DLQBindings) = %d, muốn %d queue của Nest và orders.dlq",
+			len(DLQs), len(DLQBindings), n)
+	}
+	if q := DLQs[n]; q.Ten != "orders.dlq" || !q.Durable || len(q.Args) != 0 {
+		t.Errorf("DLQs[%d] = %+v, muốn orders.dlq durable", n, q)
+	}
+	if b := DLQBindings[n]; b != (Binding{Queue: "orders.dlq", Exchange: "orders.dlx", RoutingKey: "#"}) {
+		t.Errorf("DLQBindings[%d] = %+v", n, b)
 	}
 	for i, n := range f.Queues {
 		if !n.CreateQueueIfNotExists {
@@ -122,8 +130,8 @@ func (k *kenhGhi) QueueBind(name, key, exchange string, noWait bool, args amqp.T
 }
 
 // TestKhaiTopology_ThuTuVaThamSo: KhaiTopology (chạy lúc boot, mỗi lần
-// publisher mở channel và trước khi inbox đăng ký lại) khai đủ 14 exchange, 6
-// DLQ rồi 6 binding DLQ, đúng thứ tự và tham số của setupInitChannel
+// publisher mở channel và trước khi inbox đăng ký lại) khai đủ 14 exchange, 7
+// DLQ rồi 7 binding DLQ, đúng thứ tự và tham số của setupInitChannel
 // Golevelup (không autoDelete/internal/exclusive, không argument).
 func TestKhaiTopology_ThuTuVaThamSo(t *testing.T) {
 	var muon []string
@@ -140,7 +148,7 @@ func TestKhaiTopology_ThuTuVaThamSo(t *testing.T) {
 	if err := KhaiTopology(k); err != nil {
 		t.Fatal(err)
 	}
-	if len(muon) != 26 || !slices.Equal(k.goi, muon) {
+	if len(muon) != 28 || !slices.Equal(k.goi, muon) {
 		t.Errorf("lời gọi = %q\nmuốn %q", k.goi, muon)
 	}
 

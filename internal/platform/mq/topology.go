@@ -42,7 +42,9 @@ var Exchanges = []Exchange{
 	{Ten: "product-view.events.dlx", Loai: "topic", Durable: true},
 }
 
-// DLQs chép các queue của RABBITMQ_QUEUES (Nest không truyền argument nào).
+// DLQs chép các queue của RABBITMQ_QUEUES (Nest không truyền argument nào), rồi thêm
+// orders.dlq (ID-048): Nest khai orders.dlx mà không gắn queue nào, nên tin đơn hàng lỗi một
+// lần là broker bỏ luôn, và hàng của đơn huỷ không bao giờ được trả.
 // Queue của consumer KHÔNG ở đây: mỗi consumer tự khai (platform/inbox).
 var DLQs = []Queue{
 	{Ten: "review.events.dlq", Durable: true},
@@ -51,6 +53,7 @@ var DLQs = []Queue{
 	{Ten: "flash_sale.events.dlq", Durable: true},
 	{Ten: "search.sync.product.dlq", Durable: true},
 	{Ten: "product-view.events.dlq", Durable: true},
+	{Ten: "orders.dlq", Durable: true},
 }
 
 // DLQBindings: mỗi DLQ bind "#" vào DLX của nó để message Nack(requeue=false)
@@ -62,6 +65,7 @@ var DLQBindings = []Binding{
 	{Queue: "flash_sale.events.dlq", Exchange: "flash_sale.events.dlx", RoutingKey: "#"},
 	{Queue: "search.sync.product.dlq", Exchange: "search.events.dlx", RoutingKey: "#"},
 	{Queue: "product-view.events.dlq", Exchange: "product-view.events.dlx", RoutingKey: "#"},
+	{Queue: "orders.dlq", Exchange: "orders.dlx", RoutingKey: "#"},
 }
 
 // KenhKhai là phần của *amqp.Channel mà KhaiTopology dùng (test tráo bản
