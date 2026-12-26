@@ -199,4 +199,5 @@ Một nhịp: đọc chiến dịch `SCHEDULED`, `PRE_WARMING`, `ACTIVE`, và `E
   Câu chốt: đơn `CANCELLED` trong cửa sổ cắt mà không có dòng ledger `RELEASE` (đơn thường) = 0; bất biến ba số kho; `flash_sale_reserved` = 0 khi không có chiến dịch nào từ `DRAFT` tới `ACTIVE`, trừ SKU seed `5b1b0000-0000-7000-8000-000000000304` luôn giữ 2; DLQ không tăng. Đo trên dev 2026-12-26 trước khi cắt: 33.403 đơn đã huỷ, 0 đơn thiếu `RELEASE`, 0 số âm.
   Lùi: `stock-reservation` lùi lúc nào cũng được (bật Nest trước, tắt Go sau). `flash-sale` chỉ lùi khi không còn chiến dịch đang hẹn hay đang mở.
   Cảnh báo `FlashSaleOversell`, `FlashSaleQueueDepthHigh` đọc hai metric này: Prometheus phải scrape Go (ID-022).
-- [ ] **Step 5:** **DỪNG**, xin duyệt commit docs và push. Cắt trên dev, kể cả tạo chiến dịch thử, xin duyệt riêng.
+- [x] **Step 5:** **DỪNG**, xin duyệt commit docs và push. Cắt trên dev xin duyệt riêng. (Cắt 2026-12-26, `docs/cutover-log.md`.)
+- [ ] **Step 6:** Chiến dịch thử trên dev bằng ADMIN, xin duyệt riêng.

@@ -68,7 +68,7 @@ mqq orders.dlq   # messages=0
 
 ## 3. Cắt: GHI DEV
 
-Ba bước theo đúng thứ tự này. Nest chỉ khởi động lại một lần. Trước mỗi bước chạy `kiemten "<danh sách mới>"`; tên lạ thì bên đó không boot. Số của `mqq` trễ tới khoảng 10 giây sau khi khởi động lại: thấy `go=0` thì chờ rồi hỏi lại.
+Ba bước theo đúng thứ tự này. Nest chỉ khởi động lại một lần. Trước mỗi bước chạy `kiemten "<danh sách mới>"`; tên lạ thì bên đó không boot. `backend/.env` của Nest kết thúc dòng bằng CRLF: thêm tên **trước** `\r`, sai chỗ là thành tên lạ (`sed -i '/^NEST_WORKERS_OFF=/s/\r\?$/,<tên>&/' $N/.env`). Số của `mqq` trễ tới khoảng 10 giây sau khi khởi động lại: thấy `go=0` thì chờ rồi hỏi lại.
 
 1. **Go nhận thêm `stock-reservation`.** Thêm tên vào `GO_WORKERS_ON` trong `.env`, `batgo`. Hai bên cùng nhận tin trên một hàng đợi, khử trùng chung bằng `processed_events`.
 
@@ -137,7 +137,7 @@ Mốc trên dev trước khi cắt, 2026-12-26: 33.403 đơn đã huỷ, không 
 
 Hai cảnh báo `FlashSaleOversell` và `FlashSaleQueueDepthHigh` đọc số đo của worker mới: Prometheus phải scrape thẳng Go `:8180` (ID-022), không qua proxy.
 
-Xong thì ghi ba dòng vào `docs/cutover-log.md`, mục "SP5".
+Xong thì ghi vào `docs/cutover-log.md`: ba dòng ở mục "Worker SP4a", một dòng deploy ở mục "SP5". Câu đầu bỏ qua phút vừa rồi: phải thấy số trước ít nhất là 1, `0|0` là chạy sớm quá.
 
 ## 7. Khi `orders.dlq` có tin
 
