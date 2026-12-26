@@ -395,5 +395,12 @@
   mode: go
 - match: "PATCH /api/v1/admin/payments/{id}/refund-transactions/{txnId}/resolve"
   mode: go
+# SP5 lát 1 — đọc flash sale (docs/runbook-sp5-lat1.md).
+- match: "GET /api/v1/flash-sale/campaigns"
+  mode: go
+- match: "GET /api/v1/flash-sale/campaigns/{idOrSlug}"
+  mode: go
+- match: "GET /api/v1/products/skus/search"
+  mode: go
 - match: "*"
   mode: nest

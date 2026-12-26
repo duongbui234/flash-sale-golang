@@ -1063,7 +1063,7 @@ func TestRoutesYAML_ProductsDetail(t *testing.T) {
 		{"GET", "/api/v1/Products/" + uuid, bienTheHoaVeNest},
 		{"GET", "/api/v1/products", "GET /api/v1/products"},
 		{"GET", "/api/v1/products/", "GET /api/v1/products"},
-		{"GET", "/api/v1/products/skus/search", "*"},
+		{"GET", "/api/v1/products/skus/search", "GET /api/v1/products/skus/search"},
 		{"GET", "/api/v1/products/" + uuid + "/reviews", "GET /api/v1/products/{productId}/reviews"},
 		{"GET", "/api/v1/products/" + uuid + "/images", "GET /api/v1/products/{productId}/images"},
 		{"PATCH", "/api/v1/products/" + uuid, "PATCH /api/v1/products/{id}"},
@@ -1124,7 +1124,7 @@ func TestRoutesYAML_ProductsList(t *testing.T) {
 		{"GET", "/api/v1/product", "*"},
 		{"GET", "/api/v1/products/" + uuid, "GET /api/v1/products/{idOrSlug}"},
 		{"GET", "/api/v1/products/skus", "GET /api/v1/products/{idOrSlug}"},
-		{"GET", "/api/v1/products/skus/search", "*"},
+		{"GET", "/api/v1/products/skus/search", "GET /api/v1/products/skus/search"},
 		{"GET", "/api/v1/products/" + uuid + "/reviews", "GET /api/v1/products/{productId}/reviews"},
 		{"GET", "/api/v1/products/" + uuid + "/images", "GET /api/v1/products/{productId}/images"},
 	} {
