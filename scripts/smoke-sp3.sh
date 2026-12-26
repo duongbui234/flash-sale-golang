@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g và SP4b
 # lát 1 (4b1, giỏ hàng), lát 2 (4b2, chỉ đọc), lát 3 (4b3, lõi tiền), lát 4 (4b4, thao
-# tác đơn), lát 5 (4b5, hoàn tiền) sau khi cắt sang Go. Runbook:
-# docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md.
+# tác đơn), lát 5 (4b5, hoàn tiền), SP5 lát 1 (5l1, đọc flash sale) sau khi cắt sang
+# Go. Runbook: docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md,
+# docs/runbook-sp5-lat1.md.
 #
 # Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
 # CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
@@ -38,14 +39,14 @@ set -euo pipefail
 LAT=${1:-}
 LOC=${2:-}
 BASE=${BASE:-http://localhost:8000}
-case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; *) so=9 ;; esac
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; *) so=9 ;; esac
 XFF=${SMOKE_XFF:-10.150.3.$so}
 PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
 VANG=00000000-0000-4000-8000-00000000dead
 RAC=khong-phai-uuid
 
 if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
-	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
 	exit 2
 fi
 case "$SMOKE_EMAIL" in
@@ -285,6 +286,13 @@ CA=$(
 4b5|POST /api/v1/admin/payments/{id}/refund|POST|/api/v1/admin/payments/$VANG/refund|csrf|{}|403|lacks 'payment:refund'
 4b5|PATCH /api/v1/admin/payments/{id}/refund-transactions/{txnId}/resolve|PATCH|/api/v1/admin/payments/$VANG/refund-transactions/$VANG/resolve|an|{}|401|Token không tồn tại
 4b5|PATCH /api/v1/admin/payments/{id}/refund-transactions/{txnId}/resolve|PATCH|/api/v1/admin/payments/$VANG/refund-transactions/$VANG/resolve|csrf|{}|403|lacks 'refund:manage'
+5l1|GET /api/v1/flash-sale/campaigns|GET|/api/v1/flash-sale/campaigns|an|-|200|Thao tác thành công
+5l1|GET /api/v1/flash-sale/campaigns|GET|/api/v1/flash-sale/campaigns?status=xyz|an|-|400|Status không hợp lệ
+5l1|GET /api/v1/flash-sale/campaigns|GET|/api/v1/flash-sale/campaigns?limit=0|an|-|400|limit must not be less than 1
+5l1|GET /api/v1/flash-sale/campaigns/{idOrSlug}|GET|/api/v1/flash-sale/campaigns/khong-co-chien-dich|an|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+5l1|GET /api/v1/flash-sale/campaigns/{idOrSlug}|GET|/api/v1/flash-sale/campaigns/$VANG|an|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+5l1|GET /api/v1/products/skus/search|GET|/api/v1/products/skus/search|an|-|401|Token không tồn tại
+5l1|GET /api/v1/products/skus/search|GET|/api/v1/products/skus/search?limit=1|tok|-|200|Tìm SKU thành công
 EOF
 )
 
