@@ -607,6 +607,27 @@ const MODULE = {
       bang: ['marketing.flash_sale_campaigns', 'marketing.flash_sale_items'].map((ten) => ({ ten, sapTheo: ['id'] })),
     };
   },
+  // SP5 lát 3: sáu route quản trị chiến dịch với FlashSaleInventorySyncService, outbox và
+  // audit thật. Hàng đợi BullMQ là đồ giả rỗng (Go không có job, ID-047): ba delay của
+  // nó nằm nguyên trong new_value của dòng audit scheduled nên vẫn được so.
+  'flash-quantri': () => {
+    const f = (x) => dist('modules/flash-sale/' + x);
+    const { getQueueToken } = req('@nestjs/bullmq');
+    const [AuditService, ProbeAuditService] = auditProbe();
+    return {
+      controllers: [f('campaign/flash-sale-campaign.controller.js').FlashSaleCampaignController],
+      providers: [f('campaign/flash-sale-campaign.service.js').FlashSaleCampaignService,
+        f('campaign/flash-sale-campaign.repository.js').FlashSaleCampaignRepository,
+        f('order/flash-sale-inventory-sync.service.js').FlashSaleInventorySyncService,
+        { provide: f('helpers/flash-sale-lua-loader.js').FlashSaleLuaLoader, useValue: camCham('FlashSaleLuaLoader') },
+        dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+        { provide: getQueueToken(f('flash-sale.constants.js').FLASH_SALE_QUEUE), useValue: { add: async () => {}, getJob: async () => undefined } },
+        { provide: AuditService, useClass: ProbeAuditService }],
+      seed: 'flash-quantri.sql',
+      bang: ['marketing.flash_sale_campaigns', 'marketing.flash_sale_items', 'catalog.inventories', 'platform.outbox_events', 'platform.audit_logs']
+        .map((ten) => ({ ten, sapTheo: ['id'] })),
+    };
+  },
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
   // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc
@@ -959,6 +980,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'flash-doc') {
     h['x-correlation-id'] = 'ks5l1-offline';
     h['user-agent'] = 'ks5l1-probe';
+  } else if (TEN_MODULE === 'flash-quantri') {
+    h['x-correlation-id'] = 'ks5l3-offline';
+    h['user-agent'] = 'ks5l3-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

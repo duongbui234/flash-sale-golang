@@ -5,6 +5,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
@@ -21,4 +22,15 @@ var bangFlashSale = []replaydiff.Bang{
 // (+ flash-doc.redis.json).
 func TestReplaydiff_5l1(t *testing.T) {
 	replaydiff4b(t, "flash-doc", "flash-doc.sql", bangFlashSale, replaydiff.KichBan5l1)
+}
+
+// bangQuanTri: mọi bảng sáu route quản trị ghi.
+var bangQuanTri = append(slices.Clone(bangFlashSale),
+	replaydiff.Bang{Ten: "catalog.inventories", SapTheo: []string{"id"}},
+	replaydiff.Bang{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+	replaydiff.Bang{Ten: "platform.audit_logs", SapTheo: []string{"id"}})
+
+// TestReplaydiff_5l3: sáu route quản trị chiến dịch trên seed flash-quantri.sql.
+func TestReplaydiff_5l3(t *testing.T) {
+	replaydiff4b(t, "flash-quantri", "flash-quantri.sql", bangQuanTri, replaydiff.KichBan5l3)
 }

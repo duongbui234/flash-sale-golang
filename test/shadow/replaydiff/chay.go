@@ -152,6 +152,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "hoan":
 		req.Header.Set("X-Correlation-ID", "ks4b5-offline")
 		req.Header.Set("User-Agent", "ks4b5-probe")
+	case "flash-quantri":
+		req.Header.Set("X-Correlation-ID", "ks5l3-offline")
+		req.Header.Set("User-Agent", "ks5l3-probe")
 	case "flash-doc":
 		req.Header.Set("X-Correlation-ID", "ks5l1-offline")
 		req.Header.Set("User-Agent", "ks5l1-probe")
@@ -210,6 +213,8 @@ var (
 	reReviewKiemDuy = regexp.MustCompile(`^/api/v1/admin/reviews/[^/]+/status$`)
 	// SP5 lát 1: hai route đọc chiến dịch và tìm SKU, kể cả gạch cuối.
 	reFlashDoc = regexp.MustCompile(`^/api/v1/(products/skus/search|flash-sale/campaigns)(?:/([^/]+))?/?$`)
+	// SP5 lát 3: sáu route quản trị.
+	reFlashQuanTri = regexp.MustCompile(`^/api/v1/flash-sale/campaigns(?:/([^/]+)(?:/(schedule|cancel)|/items/([^/]+)|/(items))?)?/?$`)
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
 	// SP4b lát 2–5: đơn, thanh toán, hoàn tiền, đặt hàng.
@@ -222,6 +227,20 @@ func RouteCua(method, path string) string {
 	path, _, _ = strings.Cut(path, "?")
 	if path == "/api/v1/cart/" { // gạch cuối là cùng route
 		path = "/api/v1/cart"
+	}
+	if m := reFlashQuanTri.FindStringSubmatch(path); m != nil && method != http.MethodGet { // SP5 lát 3
+		goc := method + " /api/v1/flash-sale/campaigns"
+		switch {
+		case m[2] != "":
+			return goc + "/{id}/" + m[2]
+		case m[3] != "":
+			return goc + "/{id}/items/{itemId}"
+		case m[4] != "":
+			return goc + "/{id}/items"
+		case m[1] != "":
+			return goc + "/{id}"
+		}
+		return goc
 	}
 	if m := reFlashDoc.FindStringSubmatch(path); m != nil && method == http.MethodGet { // SP5 lát 1
 		if m[2] != "" {
