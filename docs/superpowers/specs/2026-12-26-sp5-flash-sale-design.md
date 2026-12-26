@@ -74,7 +74,7 @@ Sau SP4b, Go phục vụ 114/143 route. 29 route còn ở Nest gồm 11 route fl
 
 **1. Mua đúng lúc đối soát.** Transaction tạo đơn không khoá hay kiểm chiến dịch. Đơn vào trước giờ kết thúc nhưng ghi DB sau khi đối soát đã khoá dòng item thì phải chờ, rồi ghi tiếp sau khi mọi suất đã được trả.
 - *Tái hiện:* 10 suất, 1 đơn ⇒ `stock=10, reserved=-1, sold=1`. Ngân sách dư 1 suất không có thật, đợt sau bán quá.
-- *Sửa:* câu đầu của transaction tạo đơn khoá dòng chiến dịch `FOR SHARE` và kiểm lại `ACTIVE`; không còn `ACTIVE` ⇒ 400 `FLASH_SALE_CAMPAIGN_NOT_ACTIVE`.
+- *Sửa:* câu đầu của transaction tạo đơn khoá dòng chiến dịch `FOR SHARE` và kiểm lại `ACTIVE`; không còn `ACTIVE` ⇒ 400 `FLASH_SALE_CAMPAIGN_NOT_ACTIVE`, và `order_result` báo "Chiến dịch đã kết thúc".
 - *Sửa kèm:* đơn hỏng vì bất cứ lý do gì thì chỉ cộng lại Redis khi khoá cấu hình của chiến dịch còn đó. Nếu không, lượt cộng tạo ra khoá mồ côi không hạn sau khi đối soát đã dọn.
 
 **2. Hai admin cùng lấy một ngân sách.** `addItems` đọc ngân sách, kiểm trong code, rồi trừ không điều kiện (`flash-sale/campaign/flash-sale-campaign.service.ts:249-258`).
@@ -87,9 +87,11 @@ Sau SP4b, Go phục vụ 114/143 route. 29 route còn ở Nest gồm 11 route fl
 - *Huỷ đúng lúc nạp sẵn:* bước nạp sẵn ghi `PRE_WARMING` không điều kiện (`flash-sale/workers/flash-sale.processor.ts:139`) nên đè lên `CANCELLED`. Gỡ job đang chạy thì ném lỗi và bỏ dở, nên hai job sau còn nguyên: chiến dịch đã huỷ vẫn mở bán.
 - *Job kết thúc còn sót:* đối soát chỉ bỏ qua `ENDED`, không bỏ qua `CANCELLED` (`flash-sale/workers/flash-sale-reconcile.service.ts:150`). *Tái hiện:* 10 suất đã trả ⇒ `stock=20, reserved=-10`.
 - *Sửa:*
-  - `update`, `addItems`, `removeItem`, `schedule`, `cancel` khoá dòng chiến dịch `FOR UPDATE` trong transaction, rồi đọc lại **cả trạng thái lẫn danh sách item**. Mã lỗi giữ nguyên.
-  - Nạp sẵn và mở bán ghi có điều kiện theo trạng thái cũ; 0 dòng ⇒ bỏ qua.
-  - Đối soát gặp `CANCELLED` thì dừng, không ghi gì.
+  - `update`, `addItems`, `removeItem`, `schedule`, `cancel` khoá dòng chiến dịch `FOR UPDATE` trong transaction, rồi đọc lại **cả trạng thái lẫn danh sách item**. Mã lỗi giữ nguyên. Chiến dịch đã rời `DRAFT`/`SCHEDULED` thì từ chối luôn, không khoá: lúc đang bán, khoá đó phải xếp sau mọi lượt mua.
+  - `schedule` gỡ job cũ trùng id trước khi xếp job mới, vì Redis đứng giữa chừng có thể để lại job của lượt hỏng.
+  - Nạp sẵn và mở bán ghi có điều kiện theo trạng thái cũ; 0 dòng ⇒ bỏ qua. Lệnh Redis nào lỗi lúc nạp sẵn thì trạng thái lùi lại.
+  - Đối soát gặp `CANCELLED` hay `DRAFT` thì dừng, không ghi gì. `DRAFT` vì job kết thúc mồ côi vẫn đóng được chiến dịch mà admin đang sửa item.
+  - Dọn Redis xoá khoá cấu hình trước khi quét, để lượt mua chen vào không tạo thêm khoá hạn mức (không có hạn).
 
 **4. Đơn không trả tiền được** (QĐ5-4).
 - *Sửa:* đơn flash sale nhận một `group_id` mới. Không đổi gì khác: hạn thanh toán, IPN, huỷ, hoàn đã đi theo nhóm.
@@ -100,7 +102,9 @@ Sau SP4b, Go phục vụ 114/143 route. 29 route còn ở Nest gồm 11 route fl
 
 Thứ tự khoá chung của mọi luồng: chiến dịch → item → kho. Mua và trả kho dùng `FOR SHARE`, còn lại dùng `FOR UPDATE`.
 
-Chia ba commit: kho (1–3), `group_id` (4), cờ. Mỗi sửa có test jest. Oracle của SP5 là commit cuối của đợt này; ghi SHA vào đây khi có.
+Ba commit: kho (1–3) `6322865`, `group_id` (4) `4fbf1ee`, cờ `b3212fc`. Mỗi sửa có test jest.
+
+**Oracle SP5 = Nest `b3212fc`** (master `duongbui234/flash-sale`, 2026-12-26). Golden và replaydiff của lát 1–4 lấy từ bản này, không phải `3ed244e`.
 
 ## 6. Lát và thứ tự cắt
 
@@ -137,7 +141,7 @@ Mỗi nhịp tìm chiến dịch tới hạn trong DB. Bộ chạy ngủ tới m
 | Mở bán | `PRE_WARMING`, đã tới giờ mở | sửa trạng thái trong Redis **trước khi COMMIT** `ACTIVE`; outbox `flash_sale.campaign.activated` |
 | Phát vé | `ACTIVE`, mỗi `queue_interval_ms` | lấy một lô khỏi phòng chờ, phát vé 300 giây. Có lấy được người thì phát `checkout_ready`, `queue_position`, `stock_update` |
 | Kết thúc | `SCHEDULED`, `PRE_WARMING` hay `ACTIVE`, đã tới giờ kết thúc | đối soát và trả suất, sang `ENDED`; outbox `inventory.changed` cho từng SKU và `flash_sale.campaign.ended` |
-| Dọn | `ENDED` mà khoá cấu hình trong Redis còn | xoá khoá Redis, phát `campaign_ended`. Khoá cấu hình xoá **sau cùng**, làm dấu "đã dọn xong" |
+| Dọn | `ENDED` mà khoá cấu hình trong Redis còn | sửa cấu hình trong Redis sang `ENDED` trước, để lượt mua chen vào không tạo thêm khoá; xoá các khoá khác; phát `campaign_ended`. Khoá cấu hình xoá **sau cùng**, làm dấu "đã dọn xong" |
 
 - Mỗi lần chuyển trạng thái là một transaction khoá dòng chiến dịch `FOR UPDATE SKIP LOCKED` rồi kiểm lại trạng thái, nên nhiều process chạy cùng lúc vẫn chỉ làm một lần.
 - Bước nào hỏng thì trạng thái giữ nguyên, nhịp sau làm lại, không giới hạn số lần. Lệnh Redis nào trong lô nạp sẵn lỗi cũng tính là hỏng.
