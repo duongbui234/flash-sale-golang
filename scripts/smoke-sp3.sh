@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g và SP4b
 # lát 1 (4b1, giỏ hàng), lát 2 (4b2, chỉ đọc), lát 3 (4b3, lõi tiền), lát 4 (4b4, thao
-# tác đơn), lát 5 (4b5, hoàn tiền), SP5 lát 1 (5l1, đọc flash sale) sau khi cắt sang
-# Go. Runbook: docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md,
-# docs/runbook-sp5-lat1.md.
+# tác đơn), lát 5 (4b5, hoàn tiền), SP5 lát 1 (5l1, đọc flash sale), lát 3 (5l3, quản
+# trị chiến dịch) sau khi cắt sang Go. Runbook: docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md,
+# docs/runbook-sp5-lat{1,3}.md.
 #
 # Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
 # CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
 # Idempotency-Key (400). GET chỉ đọc; lát 4b1 không có ca GET kèm token vì
 # GET /cart tạo giỏ. Không ca nào gửi thân hợp lệ tới route
-# ghi, không ca nào dùng tài khoản SELLER hay ADMIN. Tác dụng phụ duy nhất:
+# ghi, không ca nào dùng tài khoản SELLER. ADMIN chỉ dùng ở lát 5l3 (kiểu adm), và chỉ
+# cho ca dừng ở 400 hay 404: thêm một phiên login/logout của ADMIN. Tác dụng phụ duy nhất:
 # một phiên login/logout của tài khoản smoke (2 dòng audit), khoá rate limit
 # Redis do chính API tạo (POST /reviews dùng 1/3 lượt mỗi giờ, báo cáo 1/5
 # lượt mỗi ngày của tài khoản smoke; lát 4b3 dùng 3 trong 10 token của bucket
@@ -27,6 +28,8 @@
 #   SMOKE_EMAIL    bắt buộc; tài khoản USER dự trữ (vd user_04999x). KHÔNG dùng
 #                  tài khoản SMOKE_USER, SELLER hay ADMIN.
 #   SMOKE_PASSWORD mặc định $SEED_USER_PASSWORD.
+#   ADMIN_EMAIL    chỉ lát 5l3; mặc định admin@flashsale.com.
+#   ADMIN_PASSWORD mặc định $SEED_USER_PASSWORD.
 #   SMOKE_XFF      X-Forwarded-For, mặc định 10.150.3.<số theo lát>. Login giới hạn
 #                  5 lần mỗi phút cho mỗi IP: chạy lại cùng lát nhiều lần thì cách
 #                  nhau ít nhất 15 giây, hay đổi SMOKE_XFF.
@@ -39,14 +42,14 @@ set -euo pipefail
 LAT=${1:-}
 LOC=${2:-}
 BASE=${BASE:-http://localhost:8000}
-case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; *) so=9 ;; esac
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; 5l3) so=14 ;; *) so=9 ;; esac
 XFF=${SMOKE_XFF:-10.150.3.$so}
 PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
 VANG=00000000-0000-4000-8000-00000000dead
 RAC=khong-phai-uuid
 
 if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
-	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1|5l3>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
 	exit 2
 fi
 case "$SMOKE_EMAIL" in
@@ -57,7 +60,8 @@ case "$SMOKE_EMAIL" in
 esac
 
 # Ca: lát | rule (mẫu routes.yaml) | method | path thật | kiểu | thân | status | đoạn msg
-# kiểu: an = không token; tok = token USER, không CSRF; csrf = token USER + CSRF.
+# kiểu: an = không token; tok = token USER, không CSRF; csrf = token USER + CSRF;
+# adm = token ADMIN + CSRF.
 # Thân "-" = không gửi thân.
 CA=$(
 	cat <<EOF
@@ -293,6 +297,29 @@ CA=$(
 5l1|GET /api/v1/flash-sale/campaigns/{idOrSlug}|GET|/api/v1/flash-sale/campaigns/$VANG|an|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
 5l1|GET /api/v1/products/skus/search|GET|/api/v1/products/skus/search|an|-|401|Token không tồn tại
 5l1|GET /api/v1/products/skus/search|GET|/api/v1/products/skus/search?limit=1|tok|-|200|Tìm SKU thành công
+5l3|POST /api/v1/flash-sale/campaigns|POST|/api/v1/flash-sale/campaigns|an|{}|401|Token không tồn tại
+5l3|POST /api/v1/flash-sale/campaigns|POST|/api/v1/flash-sale/campaigns|csrf|{}|403|lacks 'flash-sale:create'
+5l3|PATCH /api/v1/flash-sale/campaigns/{id}|PATCH|/api/v1/flash-sale/campaigns/$VANG|an|{}|401|Token không tồn tại
+5l3|PATCH /api/v1/flash-sale/campaigns/{id}|PATCH|/api/v1/flash-sale/campaigns/$VANG|csrf|{}|403|lacks 'flash-sale:update'
+5l3|POST /api/v1/flash-sale/campaigns/{id}/items|POST|/api/v1/flash-sale/campaigns/$VANG/items|an|{}|401|Token không tồn tại
+5l3|POST /api/v1/flash-sale/campaigns/{id}/items|POST|/api/v1/flash-sale/campaigns/$VANG/items|csrf|{}|403|lacks 'flash-sale:update'
+5l3|DELETE /api/v1/flash-sale/campaigns/{id}/items/{itemId}|DELETE|/api/v1/flash-sale/campaigns/$VANG/items/$VANG|an|-|401|Token không tồn tại
+5l3|DELETE /api/v1/flash-sale/campaigns/{id}/items/{itemId}|DELETE|/api/v1/flash-sale/campaigns/$VANG/items/$VANG|csrf|-|403|lacks 'flash-sale:update'
+5l3|POST /api/v1/flash-sale/campaigns/{id}/schedule|POST|/api/v1/flash-sale/campaigns/$VANG/schedule|an|-|401|Token không tồn tại
+5l3|POST /api/v1/flash-sale/campaigns/{id}/schedule|POST|/api/v1/flash-sale/campaigns/$VANG/schedule|csrf|-|403|lacks 'flash-sale:schedule'
+5l3|POST /api/v1/flash-sale/campaigns/{id}/cancel|POST|/api/v1/flash-sale/campaigns/$VANG/cancel|an|-|401|Token không tồn tại
+5l3|POST /api/v1/flash-sale/campaigns/{id}/cancel|POST|/api/v1/flash-sale/campaigns/$VANG/cancel|csrf|-|403|lacks 'flash-sale:schedule'
+5l3|POST /api/v1/flash-sale/campaigns|POST|/api/v1/flash-sale/campaigns|adm|{}|400|VALIDATION_FAILED
+5l3|PATCH /api/v1/flash-sale/campaigns/{id}|PATCH|/api/v1/flash-sale/campaigns/$VANG|adm|{"name":5}|400|VALIDATION_FAILED
+5l3|PATCH /api/v1/flash-sale/campaigns/{id}|PATCH|/api/v1/flash-sale/campaigns/$VANG|adm|{}|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+5l3|POST /api/v1/flash-sale/campaigns/{id}/items|POST|/api/v1/flash-sale/campaigns/$VANG/items|adm|{}|400|VALIDATION_FAILED
+5l3|POST /api/v1/flash-sale/campaigns/{id}/items|POST|/api/v1/flash-sale/campaigns/$VANG/items|adm|{"items":[{"skuId":"$VANG","flashSalePrice":"1","allocatedStock":1}]}|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+5l3|DELETE /api/v1/flash-sale/campaigns/{id}/items/{itemId}|DELETE|/api/v1/flash-sale/campaigns/$RAC/items/$VANG|adm|-|400|uuid is expected
+5l3|DELETE /api/v1/flash-sale/campaigns/{id}/items/{itemId}|DELETE|/api/v1/flash-sale/campaigns/$VANG/items/$VANG|adm|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+5l3|POST /api/v1/flash-sale/campaigns/{id}/schedule|POST|/api/v1/flash-sale/campaigns/$RAC/schedule|adm|-|400|uuid is expected
+5l3|POST /api/v1/flash-sale/campaigns/{id}/schedule|POST|/api/v1/flash-sale/campaigns/$VANG/schedule|adm|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+5l3|POST /api/v1/flash-sale/campaigns/{id}/cancel|POST|/api/v1/flash-sale/campaigns/$RAC/cancel|adm|-|400|uuid is expected
+5l3|POST /api/v1/flash-sale/campaigns/{id}/cancel|POST|/api/v1/flash-sale/campaigns/$VANG/cancel|adm|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
 EOF
 )
 
@@ -303,39 +330,53 @@ if [[ -z "$CHON" ]]; then
 fi
 
 TMP=$(mktemp -d)
-JAR="$TMP/jar"
 chmod 700 "$TMP"
 TOKEN=""
 CSRF=""
+AD_TOKEN=""
+AD_CSRF=""
+dang_xuat_mot() { # <token> <csrf> <jar>
+	[[ -n "$1" ]] || return 0
+	local s
+	s=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/auth/logout" \
+		-H "Authorization: Bearer $1" -H "X-XSRF-TOKEN: $2" -H "X-Forwarded-For: $XFF" \
+		-b "$3" -c "$3") || s=lỗi
+	echo "logout: $s"
+}
 dang_xuat() {
-	if [[ -n "$TOKEN" ]]; then
-		local s
-		s=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/auth/logout" \
-			-H "Authorization: Bearer $TOKEN" -H "X-XSRF-TOKEN: $CSRF" -H "X-Forwarded-For: $XFF" \
-			-b "$JAR" -c "$JAR") || s=lỗi
-		echo "logout: $s"
-	fi
+	dang_xuat_mot "$TOKEN" "$CSRF" "$TMP/jar"
+	dang_xuat_mot "$AD_TOKEN" "$AD_CSRF" "$TMP/jar-adm"
 	rm -rf "$TMP"
 }
 trap dang_xuat EXIT
 
-# Login: mật khẩu đi qua stdin của curl, không nằm trên dòng lệnh.
-printf '{"email":"%s","password":"%s"}' "$SMOKE_EMAIL" "$PW" >"$TMP/login.json"
-s=$(curl -s -o "$TMP/login.out" -w '%{http_code}' -X POST "$BASE/api/v1/auth/login" \
-	-H 'Content-Type: application/json' -H "X-Forwarded-For: $XFF" -c "$JAR" --data-binary @"$TMP/login.json")
-rm -f "$TMP/login.json"
-if [[ "$s" != 201 ]]; then
-	echo "login $SMOKE_EMAIL: $s (cần 201)" >&2
-	exit 2
+# dang_nhap <email> <mật khẩu> <jar>: đặt T, C là token và CSRF. Mật khẩu đi qua stdin
+# của curl, không nằm trên dòng lệnh.
+dang_nhap() {
+	local s
+	printf '{"email":"%s","password":"%s"}' "$1" "$2" >"$TMP/login.json"
+	s=$(curl -s -o "$TMP/login.out" -w '%{http_code}' -X POST "$BASE/api/v1/auth/login" \
+		-H 'Content-Type: application/json' -H "X-Forwarded-For: $XFF" -c "$3" --data-binary @"$TMP/login.json")
+	rm -f "$TMP/login.json"
+	if [[ "$s" != 201 ]]; then
+		echo "login $1: $s (cần 201)" >&2
+		exit 2
+	fi
+	T=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["accessToken"])' "$TMP/login.out")
+	C=$(awk '$6 == "XSRF-TOKEN" {print $7}' "$3" | tail -1)
+	rm -f "$TMP/login.out"
+	if [[ -z "$T" || -z "$C" ]]; then
+		echo "login không có accessToken hay cookie XSRF-TOKEN" >&2
+		exit 2
+	fi
+	echo "login $1: 201"
+}
+dang_nhap "$SMOKE_EMAIL" "$PW" "$TMP/jar"
+TOKEN=$T CSRF=$C
+if grep -q '|adm|' <<<"$CHON"; then
+	dang_nhap "${ADMIN_EMAIL:-admin@flashsale.com}" "${ADMIN_PASSWORD:-$PW}" "$TMP/jar-adm"
+	AD_TOKEN=$T AD_CSRF=$C
 fi
-TOKEN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["accessToken"])' "$TMP/login.out")
-CSRF=$(awk '$6 == "XSRF-TOKEN" {print $7}' "$JAR" | tail -1)
-rm -f "$TMP/login.out"
-if [[ -z "$TOKEN" || -z "$CSRF" ]]; then
-	echo "login không có accessToken hay cookie XSRF-TOKEN" >&2
-	exit 2
-fi
-echo "login $SMOKE_EMAIL: 201"
 
 PHIEN=$(date -u +%H%M%S)
 n=0
@@ -347,7 +388,8 @@ while IFS='|' read -r lat rule method path kieu than st msg; do
 		-H "X-Correlation-ID: $cid" -H "X-Forwarded-For: $XFF")
 	case "$kieu" in
 		tok) args+=(-H "Authorization: Bearer $TOKEN") ;;
-		csrf) args+=(-H "Authorization: Bearer $TOKEN" -H "X-XSRF-TOKEN: $CSRF" -b "$JAR") ;;
+		csrf) args+=(-H "Authorization: Bearer $TOKEN" -H "X-XSRF-TOKEN: $CSRF" -b "$TMP/jar") ;;
+		adm) args+=(-H "Authorization: Bearer $AD_TOKEN" -H "X-XSRF-TOKEN: $AD_CSRF" -b "$TMP/jar-adm") ;;
 	esac
 	if [[ "$than" != - ]]; then
 		args+=(-H 'Content-Type: application/json' --data-binary "$than")

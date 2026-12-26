@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// scripts/vong-chien-dich-5l2.mjs — hai vòng THẬT của SP5 lát 2, GHI DEV. Chỉ chạy khi chủ
-// dự án đồng ý. Runbook: docs/runbook-sp5-lat2.md.
+// scripts/vong-chien-dich-5l2.mjs — ba vòng THẬT của SP5, GHI DEV. Chỉ chạy khi chủ dự án
+// đồng ý. Runbook: docs/runbook-sp5-lat2.md (don, chien-dich), runbook-sp5-lat3.md (quan-tri).
 //
 //   don <skuId> <người 1>
 //       đặt một đơn thường rồi huỷ: hàng phải về kệ đúng một lần. Khoảng 10 giây.
@@ -9,9 +9,13 @@
 //       ADMIN tạo, thêm SKU, lên lịch → nạp sẵn → mở bán → ba người vào phòng chờ, mỗi người
 //       được gọi đúng một lần → người 1 mua rồi huỷ lúc đang bán (suất về kệ) → người 2 mua →
 //       kết thúc (suất thừa về ngân sách) → người 2 huỷ (suất về ngân sách).
+//   quan-tri <skuId>
+//       sáu route quản trị của lát 3, dưới một phút: tạo → sửa → thêm SKU 5 suất → xoá →
+//       thêm lại → lên lịch → huỷ. Không ai mua được: giờ mở hẹn sau một giờ, huỷ ngay.
 //
 // Kho của SKU xong việc phải bằng lúc đầu. Để lại trên dev: một chiến dịch ENDED, các đơn
-// CANCELLED (đơn thường 1, chiến dịch 2), dòng audit, outbox, thông báo của chúng.
+// CANCELLED (đơn thường 1, chiến dịch 2), dòng audit, outbox, thông báo của chúng. Vòng
+// quan-tri để lại một chiến dịch CANCELLED, ba dòng audit và outbox của nó.
 //
 // Hỏng giữa chừng hay Ctrl-C thì script tự huỷ đơn còn treo, và huỷ chiến dịch nếu chưa nạp
 // sẵn. Đã nạp sẵn thì không ai huỷ được nữa: để nó tự kết thúc, suất tự về ngân sách.
@@ -43,8 +47,9 @@ const doiSo = process.argv.slice(2);
 const thu = doiSo[0] === '--thu' && !!doiSo.shift();
 const [che, sku, ...emails] = doiSo;
 const dungLai = (s) => { console.error(s); process.exit(2); };
-if (!{ don: 1, 'chien-dich': 3 }[che] || !UUID.test(sku ?? '') || emails.length !== { don: 1, 'chien-dich': 3 }[che] || new Set(emails).size !== emails.length || !MK || !MK_ADMIN)
-  dungLai('cần: [--thu] don <skuId> <email>, hay [--thu] chien-dich <skuId> <email> <email> <email>; và SEED_USER_PASSWORD');
+const SO_NGUOI = { don: 1, 'chien-dich': 3, 'quan-tri': 0 };
+if (!Object.hasOwn(SO_NGUOI, che ?? '') || !UUID.test(sku ?? '') || emails.length !== SO_NGUOI[che] || new Set(emails).size !== emails.length || !MK || !MK_ADMIN)
+  dungLai('cần: [--thu] don <skuId> <email>, [--thu] chien-dich <skuId> <email> <email> <email>, hay [--thu] quan-tri <skuId>; và SEED_USER_PASSWORD');
 if (emails.some((x) => /admin|seller/i.test(x))) dungLai('người mua phải là tài khoản USER dự trữ');
 
 // ── Đọc DB và Redis ─────────────────────────────────────────────────────────
@@ -59,6 +64,8 @@ const redis = (...a) => lenh([REDIS_CT, 'redis-cli', '-n', e.REDIS_DB || '0', ..
 const khoaCua = (id) => redis('--scan', '--pattern', `flash:*:${id}*`).split('\n').filter(Boolean).sort();
 const kho = () => sql(`SELECT total_stock ton, reserved_stock giu, flash_sale_stock ngan_sach, flash_sale_reserved fs_giu, flash_sale_sold fs_ban FROM catalog.inventories WHERE sku_id = '${sku}'`);
 const gon = (k) => `ngân sách ${k.ngan_sach}, giữ ${k.fs_giu}, đã bán ${k.fs_ban}`;
+/** Kho so với lúc đầu: giữ thêm `giu`, bán thêm `ban`, ngân sách bớt tổng hai số. */
+const kiemKho = (dau, ten, giu, ban) => { const k = kho(); return doi(ten, k.fs_giu === dau.fs_giu + giu && k.fs_ban === dau.fs_ban + ban && k.ngan_sach === dau.ngan_sach - giu - ban, gon(k)); };
 
 // ── Báo kết quả ─────────────────────────────────────────────────────────────
 
@@ -125,7 +132,7 @@ async function don() {
   if (tt && ['DRAFT', 'SCHEDULED'].includes(tt.status)) {
     const r = await admin.gui('POST', `/flash-sale/campaigns/${cd}/cancel`);
     console.log(r.st < 300 ? 'dọn: đã huỷ chiến dịch, suất về ngân sách' : `CẦN HUỶ TAY chiến dịch ${cd}: ${r.st} ${r.ma}`);
-  } else if (tt && tt.status !== 'ENDED') console.log(`chiến dịch ${cd} đang ${tt.status}: tự kết thúc lúc ${tt.end_time} UTC, suất tự về ngân sách`);
+  } else if (tt && !['ENDED', 'CANCELLED'].includes(tt.status)) console.log(`chiến dịch ${cd} đang ${tt.status}: tự kết thúc lúc ${tt.end_time} UTC, suất tự về ngân sách`);
   for (const n of dangNhap) { n.ws?.disconnect(); await n.gui('POST', '/auth/logout').catch(() => {}); }
 }
 for (const s of ['SIGINT', 'SIGTERM']) process.once(s, () => { console.log('\nbị ngắt, đang dọn'); don().finally(() => process.exit(1)); });
@@ -155,7 +162,7 @@ async function vongDon(dau) {
 
 async function vongChienDich(dau, gia) {
   const { io } = createRequire((e.FRONTEND ?? '/home/ddevtk/code/flash-sale/frontend') + '/package.json')('socket.io-client');
-  const doiKho = (ten, giu, ban) => { const k = kho(); return doi(ten, k.fs_giu === dau.fs_giu + giu && k.fs_ban === dau.fs_ban + ban && k.ngan_sach === dau.ngan_sach - giu - ban, gon(k)); };
+  const doiKho = (ten, giu, ban) => kiemKho(dau, ten, giu, ban);
   const chienDich = () => sql(`SELECT status, extract(epoch FROM start_time)::float8 * 1000 mo, extract(epoch FROM end_time)::float8 * 1000 ket FROM marketing.flash_sale_campaigns WHERE id = '${cd}'`);
   // Trễ bao lâu so với giờ hẹn: lúc ghi outbox trừ giờ mở hay giờ kết thúc.
   const tre = (loai, cot) => sql(`SELECT round(extract(epoch FROM o.created_at - c.${cot})::numeric, 2)::float8 s FROM platform.outbox_events o JOIN marketing.flash_sale_campaigns c ON c.id::text = o.aggregate_id
@@ -234,6 +241,36 @@ async function vongChienDich(dau, gia) {
     mua.map((n) => `${n.dem('checkout_ready')}/${n.dem('campaign_ended')}`).join(' '));
 }
 
+// ── Vòng 3: sáu route quản trị ──────────────────────────────────────────────
+
+async function vongQuanTri(dau, gia) {
+  admin = await vao(e.ADMIN_EMAIL ?? 'admin@flashsale.com', MK_ADMIN);
+  const luc = Date.now();
+  const gio = (s) => new Date(luc + s * 1000).toISOString();
+  const c = await admin.lam('tạo chiến dịch', 'POST', '/flash-sale/campaigns', {
+    name: 'Chiến dịch thử SP5 lát 3', slug: `thu-sp5-lat-3-${luc}`, startTime: gio(3600), endTime: gio(3780) });
+  cd = c.id;
+  console.log(`        chiến dịch ${cd}, slug ${c.slug}`);
+  const s = await admin.lam('sửa tên và hạn mức', 'PATCH', `/flash-sale/campaigns/${cd}`, { name: 'Chiến dịch thử SP5 lát 3 (đã sửa)', maxUserPerSku: 2 });
+  doi('sửa trả đúng giá trị mới', s.name.endsWith('(đã sửa)') && s.maxUserPerSku === 2, `${s.maxUserPerSku}`);
+  const them = () => admin.lam(`thêm SKU, ${SUAT} suất giá ${gia}`, 'POST', `/flash-sale/campaigns/${cd}/items`, { items: [{ skuId: sku, flashSalePrice: gia, allocatedStock: SUAT }] });
+  const [it] = await them();
+  kiemKho(dau, 'mượn suất từ ngân sách', SUAT, 0);
+  await admin.lam('xoá item', 'DELETE', `/flash-sale/campaigns/${cd}/items/${it.id}`);
+  kiemKho(dau, 'xoá item trả suất về', 0, 0);
+  await them();
+  kiemKho(dau, 'thêm lại', SUAT, 0);
+  const l = await admin.lam('lên lịch', 'POST', `/flash-sale/campaigns/${cd}/schedule`);
+  doi('đã hẹn', l.status === 'SCHEDULED', l.status);
+  const h = await admin.lam('huỷ', 'POST', `/flash-sale/campaigns/${cd}/cancel`);
+  doi('đã huỷ', h.status === 'CANCELLED', h.status);
+  doi('kho của SKU bằng lúc đầu', isDeepStrictEqual(kho(), dau), gon(kho()));
+  doi('không có khoá Redis của chiến dịch', khoaCua(cd).length === 0, khoaCua(cd).join(' '));
+  await cho('nhật ký có đủ tạo, lên lịch, huỷ', 10,
+    () => sql(`SELECT string_agg(action, ',' ORDER BY action) a FROM platform.audit_logs WHERE entity_type = 'FlashSaleCampaign' AND entity_id = '${cd}'`).a
+      === 'flash_sale.campaign.cancelled,flash_sale.campaign.created,flash_sale.campaign.scheduled');
+}
+
 // ── Chạy ────────────────────────────────────────────────────────────────────
 
 const dau = kho();
@@ -241,9 +278,9 @@ const gia = sql(`SELECT price::float8 g, status, (SELECT count(*) FROM marketing
 const vuong = [];
 if (!dau) vuong.push('SKU không có dòng kho');
 else if (che === 'don' && dau.ton - dau.giu < 1) vuong.push('SKU hết hàng thường');
-else if (che === 'chien-dich' && dau.ngan_sach < SUAT) vuong.push(`SKU chỉ còn ${dau.ngan_sach} suất ngân sách, cần ${SUAT}`);
+else if (che !== 'don' && dau.ngan_sach < SUAT) vuong.push(`SKU chỉ còn ${dau.ngan_sach} suất ngân sách, cần ${SUAT}`);
 if (che === 'chien-dich' && gia?.dang) vuong.push(`đang có ${gia.dang} chiến dịch hẹn hay mở`);
-if (che === 'chien-dich' && !(gia?.g >= 2)) vuong.push('giá SKU quá thấp');
+if (che !== 'don' && !(gia?.g >= 2)) vuong.push('giá SKU quá thấp');
 if (che === 'don' && sql(`SELECT count(*) so FROM trading.cart_items i JOIN trading.carts c ON c.id = i.cart_id JOIN iam.users u ON u.id = c.user_id WHERE u.email = '${emails[0]}'`).so) vuong.push('giỏ của người mua phải trống');
 for (const [ten, goc] of [['proxy', BASE], ['Go', GO], ['Nest', NEST]])
   if (!(await fetch(goc + '/api/v1/flash-sale/campaigns', { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false))) vuong.push(`${ten} (${goc}) không trả lời`);
@@ -252,7 +289,8 @@ console.log(`SKU ${sku}: tồn ${dau.ton}, đang giữ ${dau.giu}; flash sale ${
 if (thu) { console.log('đủ điều kiện; --thu nên không ghi gì'); process.exit(0); }
 
 try {
-  await (che === 'don' ? vongDon(dau) : vongChienDich(dau, String(Math.floor(gia.g / 2))));
+  const nua = () => String(Math.floor(gia.g / 2));
+  await (che === 'don' ? vongDon(dau) : che === 'quan-tri' ? vongQuanTri(dau, nua()) : vongChienDich(dau, nua()));
 } catch (x) {
   truot++;
   console.log(x.message);
