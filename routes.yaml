@@ -402,5 +402,18 @@
   mode: go
 - match: "GET /api/v1/products/skus/search"
   mode: go
+# SP5 lát 3 — quản trị chiến dịch flash sale (docs/runbook-sp5-lat3.md).
+- match: "POST /api/v1/flash-sale/campaigns"
+  mode: go
+- match: "PATCH /api/v1/flash-sale/campaigns/{id}"
+  mode: go
+- match: "POST /api/v1/flash-sale/campaigns/{id}/items"
+  mode: go
+- match: "DELETE /api/v1/flash-sale/campaigns/{id}/items/{itemId}"
+  mode: go
+- match: "POST /api/v1/flash-sale/campaigns/{id}/schedule"
+  mode: go
+- match: "POST /api/v1/flash-sale/campaigns/{id}/cancel"
+  mode: go
 - match: "*"
   mode: nest
