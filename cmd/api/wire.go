@@ -34,6 +34,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/obs"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/ratelimit"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/realtime"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/uuidv7"
 )
 
@@ -77,6 +78,12 @@ type routerDeps struct {
 	// các pod Nest (Nest 475ac71, 4c6c34b). run() dựng trên client Pub/Sub
 	// riêng; nil (test) ⇒ không ngắt.
 	Ngat authn.NgatPhien
+	// RedisNgam là client của ba worker flash sale (appredis.NewNgam): không gửi lại
+	// lệnh. Không dùng Redis thay cho nó.
+	RedisNgam *goredis.Client
+	// PhatSuKien gửi sự kiện flash sale tới client Socket.IO qua các pod Nest (SP5 lát
+	// 2), cùng client Pub/Sub với Ngat; nil (test) ⇒ không gửi.
+	PhatSuKien *realtime.BoPhat
 
 	// Đồng hồ và bộ sinh tiêm được (spec SP2 A34): golden offline, authdiff và
 	// test vết lệnh đặt giá trị cố định. nil ⇒ mặc định, do CONSTRUCTOR nhận

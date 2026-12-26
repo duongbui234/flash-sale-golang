@@ -1,6 +1,9 @@
 package redis
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+)
 
 type keyBuilder struct{}
 
@@ -55,6 +58,22 @@ func (keyBuilder) StatsSeller(ownerID string) string { return "stats:seller:" + 
 // NestJS (flash-sale/helpers/flash-sale-redis-keys.ts).
 func (keyBuilder) FlashStock(campaignID, skuID string) string {
 	return "flash:stock:" + campaignID + ":" + skuID
+}
+
+// Các khoá flash sale còn lại, CHUNG với NestJS như FlashStock.
+func (keyBuilder) FlashCampaign(campaignID string) string { return "flash:campaign:" + campaignID }
+func (keyBuilder) FlashQueue(campaignID string) string    { return "flash:queue:" + campaignID }
+func (keyBuilder) FlashCheckout(campaignID, userID string) string {
+	return "flash:checkout:" + campaignID + ":" + userID
+}
+func (keyBuilder) FlashUserLimit(campaignID, userID, skuID string) string {
+	return "flash:user_limit:" + campaignID + ":" + userID + ":" + skuID
+}
+
+// FlashNhip giữ một lượt phát vé cho đúng một process Go (Nest không dùng). Cùng mẫu
+// flash:*:{campaignID}* nên lượt dọn của Nest hay Go đều xoá.
+func (keyBuilder) FlashNhip(campaignID string, luot int64) string {
+	return "flash:nhip:" + campaignID + ":" + strconv.FormatInt(luot, 10)
 }
 
 // Lock là khoá chống stampede của cache search: "lock:" + key

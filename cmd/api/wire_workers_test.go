@@ -17,6 +17,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
+	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 )
 
@@ -139,7 +140,7 @@ func TestBangWorker_Outbox(t *testing.T) {
 	for ten, canMQ := range map[string]bool{worker.OutboxPublisher: true, worker.OutboxCleanup: false,
 		worker.IdempotencyCleanup: false, worker.PaymentExpiry: false, worker.OrderExpiry: false, worker.OrderAutoComplete: false, worker.ReviewAggregation: true, worker.ProductView: true,
 		worker.SearchSync: true, worker.SearchCategoryMoved: true, worker.SearchLogPartition: false,
-		worker.SearchPopular: false} {
+		worker.SearchPopular: false, worker.StockReservation: true} {
 		dong, ok := bangWorker[ten]
 		if !ok {
 			t.Fatalf("bangWorker thiếu %s", ten)
@@ -151,6 +152,17 @@ func TestBangWorker_Outbox(t *testing.T) {
 		if err != nil || w.Ten != ten || w.Chay == nil || w.Dung == nil || w.Cho == nil {
 			t.Errorf("%s: Tao = (%+v, %v)", ten, w, err)
 		}
+	}
+}
+
+// Ba worker flash sale phải dùng client không gửi lại lệnh: gửi lại một lần cộng suất là
+// bán quá.
+func TestDepsFlashNgam_ClientKhongGuiLai(t *testing.T) {
+	d := testDeps()
+	d.Redis, d.RedisNgam = appredis.New(d.Cfg), appredis.NewNgam(d.Cfg)
+	defer func() { _, _ = d.Redis.Close(), d.RedisNgam.Close() }()
+	if got := depsFlashNgam(d).Redis; got != d.RedisNgam || got.Options().MaxRetries != 0 {
+		t.Errorf("client gửi lại %d lần", got.Options().MaxRetries)
 	}
 }
 

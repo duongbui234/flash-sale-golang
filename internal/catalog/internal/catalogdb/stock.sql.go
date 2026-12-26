@@ -117,10 +117,31 @@ type GiuKhoParams struct {
 
 // db/query/catalog/stock.sql — module catalog/stock (SP4b lát 3): giữ kho khi
 // đặt hàng (StockService.reserveStock của Nest, 3ed244e), chốt đã bán khi đơn hoàn
-// tất (confirmSold, lát 4). Trả kho còn ở Nest (consumer stock-reservation, tới SP5).
+// tất (confirmSold, lát 4), trả kho khi huỷ đơn (releaseStock, SP5 lát 2).
 // 0 dòng: hết hàng hay không có dòng kho. updated_at là giờ của DB như Nest.
 func (q *Queries) GiuKho(ctx context.Context, arg GiuKhoParams) (int32, error) {
 	row := q.db.QueryRow(ctx, giuKho, arg.SoLuong, arg.SkuID)
+	var con_lai int32
+	err := row.Scan(&con_lai)
+	return con_lai, err
+}
+
+const traKho = `-- name: TraKho :one
+UPDATE catalog.inventories
+SET reserved_stock = GREATEST(reserved_stock - $1::int, 0), updated_at = NOW()
+WHERE sku_id = $2::uuid
+RETURNING (total_stock - reserved_stock)::int AS con_lai
+`
+
+type TraKhoParams struct {
+	SoLuong int32
+	SkuID   uuid.UUID
+}
+
+// Trả hàng của đơn bị huỷ (StockService.releaseStock, SP5 lát 2). 0 dòng: không có
+// dòng kho.
+func (q *Queries) TraKho(ctx context.Context, arg TraKhoParams) (int32, error) {
+	row := q.db.QueryRow(ctx, traKho, arg.SoLuong, arg.SkuID)
 	var con_lai int32
 	err := row.Scan(&con_lai)
 	return con_lai, err

@@ -79,6 +79,9 @@ var allowlistADR004 = []Canh{
 		"CheckoutService của Nest tiêm StockService. Một chiều; stock không import trading"},
 	{Tu: "trading/order", Den: "catalog/stock", LyDo: "spec SP4b §7.1 (lát 4): đơn COMPLETED chốt kho đã bán bằng stock.BanXong trong " +
 		"tx chuyển trạng thái — OrderService của Nest tiêm StockService (order.service.ts:128). Một chiều; stock không import trading"},
+	{Tu: "flashsale", Den: "catalog/stock", LyDo: "spec SP5 §4, §7.1 (lát 2): consumer order.cancelled trả kho của đơn thường bằng " +
+		"stock.Tra trong tx khử trùng — StockReservationConsumer của Nest tiêm cả StockService lẫn " +
+		"FlashSaleInventorySyncService. Một chiều; stock không import flashsale"},
 	{Tu: "trading/payment", Den: "trading/order", LyDo: "spec SP4b §7.1 (lát 3): webhook chuyển đơn của nhóm sang PAID hay " +
 		"CANCELLED trong tx của payment bằng order.Chuyen — PaymentService của Nest tiêm OrderService " +
 		"(payment.service.ts:425). Một chiều; order không import payment"},

@@ -39,14 +39,14 @@ func TestPhanTich(t *testing.T) {
 	})
 }
 
-// TatCa: 10 tên của SP4a theo thứ tự cắt spec §7.2, rồi các cron của SP4b;
+// TatCa: 10 tên của SP4a theo thứ tự cắt spec §7.2, các cron của SP4b, rồi SP5;
 // PhanTich nhận từng tên.
 func TestTatCa(t *testing.T) {
 	muon := []string{
 		"search-popular", "idempotency-cleanup", "outbox-cleanup", "search-log-partition",
 		"review-aggregation", "product-view", "search-sync", "search-category-moved",
 		"outbox-publisher", "file-gc", "payment-expiry", "order-expiry",
-		"order-auto-complete",
+		"order-auto-complete", "stock-reservation",
 	}
 	if !reflect.DeepEqual(TatCa, muon) {
 		t.Fatalf("TatCa = %#v, muốn %#v", TatCa, muon)

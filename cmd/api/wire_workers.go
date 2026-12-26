@@ -1,6 +1,6 @@
 // cmd/api/wire_workers.go
 //
-// Wiring worker chạy ngầm của SP4a, SP4b (spec SP4 §3.4; ADR-004 §5): dựng các
+// Wiring worker chạy ngầm của SP4a, SP4b, SP5 (spec SP4 §3.4; ADR-004 §5): dựng các
 // worker có tên trong GO_WORKERS_ON (config.WorkersOn) từ bangWorker, khai
 // topology RabbitMQ lúc boot nếu có worker cần MQ (publisher và inbox khai lại
 // trên channel mới sau khi nối lại, như Golevelup), khởi động chúng, và đăng ký
@@ -19,6 +19,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
+	"github.com/ddevtk/flash-sale-golang/internal/flashsale"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/cron"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
@@ -65,6 +66,7 @@ var bangWorker = map[string]dongBangWorker{
 	worker.PaymentExpiry:       {Tao: taoPaymentExpiry},
 	worker.OrderExpiry:         {Tao: taoOrderExpiry},
 	worker.OrderAutoComplete:   {Tao: taoOrderAutoComplete},
+	worker.StockReservation:    {CanMQ: true, Tao: taoStockReservation},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher
@@ -217,6 +219,18 @@ func taoOrderAutoComplete(d routerDeps) (worker.Worker, error) {
 	h := order.NewHoanTat(order.DepsHoanTat{DB: d.Pool, Redis: d.Redis, Now: d.Now, Logger: d.Logger,
 		Chuyen: order.NewChuyen(order.ChuyenDeps{DB: d.Pool, Redis: d.Redis, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger})})
 	return cron.NewWorker(h.Job(), d.Drain, d.Logger), nil
+}
+
+// depsFlashNgam là hạ tầng của việc chạy ngầm flash sale (SP5 lát 2).
+func depsFlashNgam(d routerDeps) flashsale.DepsNgam {
+	return flashsale.DepsNgam{DB: d.Pool, Redis: d.RedisNgam, Phat: d.PhatSuKien, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger, Registry: d.Obs.Registry()}
+}
+
+// taoStockReservation: consumer orders.stock-reservation.q (prefetch 10, lỗi ⇒ Nack sang
+// orders.dlx) trả kho cho MỌI đơn bị huỷ, kể cả đơn thường.
+func taoStockReservation(d routerDeps) (worker.Worker, error) {
+	return inbox.NewWorker(worker.StockReservation, d.MQ, d.Pool, []inbox.Consumer{flashsale.ConsumerTraKho(depsFlashNgam(d))},
+		pg.HanTxTheoEnv(d.Cfg.Env), d.Drain, d.Logger), nil
 }
 
 // khaiTopologyMQ khai topology Nest (mq.KhaiTopology) trên một channel tạm

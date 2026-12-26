@@ -58,6 +58,7 @@ import (
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
+	"github.com/ddevtk/flash-sale-golang/internal/flashsale"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -73,14 +74,13 @@ import (
 
 const fixtureTopologyRabbit = "../golden/rabbitmq-topology-475ac71.json"
 
-// queueNgoaiSP4a: queue Nest khai lúc khởi động mà SP4a không port (consumer
-// của SP4b: NotificationDispatchConsumer, StockReservationConsumer). Bỏ khỏi
+// queueNgoaiSP4a: queue Nest khai lúc khởi động mà Go chưa port (consumer của
+// SP6: NotificationDispatchConsumer). Bỏ khỏi
 // fixture (cùng binding của chúng) khi so với topology Go. Tên nào ở đây mà
 // fixture không có ⇒ Fatal, để danh sách không mục theo Nest.
 var queueNgoaiSP4a = []string{
 	"notifications.dispatch.q",
 	"notifications.dispatch.review.q",
-	"orders.stock-reservation.q",
 }
 
 // ---------------------------------------------------------------------------
@@ -520,9 +520,10 @@ func bangAMQP(m map[string]any) amqp.Table {
 
 var hanThuMQ = pg.HanTxTheoEnv("test")
 
-// consumerSP4a dựng consumer của 4 worker inbox bằng cách CHÉP LẠI thân các
-// hàm dựng của cmd/api/wire_workers.go (taoReviewAggregation, taoProductView,
-// taoSearchSync, taoSearchCategoryMoved) — chúng ở package main, test không
+// consumerSP4a dựng consumer của 5 worker inbox (4 của SP4a, stock-reservation của
+// SP5) bằng cách CHÉP LẠI thân các hàm dựng của cmd/api/wire_workers.go
+// (taoReviewAggregation, taoProductView, taoSearchSync, taoSearchCategoryMoved,
+// taoStockReservation) — chúng ở package main, test không
 // import được. Sửa các hàm đó thì sửa theo ở đây. Client ES nil: handler
 // search không chạy ở đây (test nào cần handler đều thay Handler).
 func consumerSP4a(pool *pgxpool.Pool, log *slog.Logger) map[string][]inbox.Consumer {
@@ -534,6 +535,7 @@ func consumerSP4a(pool *pgxpool.Pool, log *slog.Logger) map[string][]inbox.Consu
 		worker.ProductView:         productview.Consumers(g),
 		worker.SearchSync:          {search.ConsumerDongBo(s, nil)},
 		worker.SearchCategoryMoved: {search.ConsumerCategoryMoved(s, clock.NowUTC)},
+		worker.StockReservation:    {flashsale.ConsumerTraKho(flashsale.DepsNgam{DB: pool, Env: "test", Logger: log})},
 	}
 }
 
@@ -998,6 +1000,25 @@ func TestConsumer_LoiVaoDLQ(t *testing.T) {
 		}
 	}
 
+	// NB-166: Nest khai orders.dlx mà không gắn queue nào, nên order.cancelled hỏng một lần
+	// là RabbitMQ bỏ luôn. Gắn queue tạm để thấy tin có tới DLX.
+	if q, co := dlqCuaDLX["orders.dlx"]; co {
+		t.Fatalf("fixture đã có %s sau orders.dlx: bỏ queue tạm này và NB-166", q)
+	}
+	chTam, err := tho.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = chTam.Close() }()
+	tam, err := chTam.QueueDeclare("", false, true, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chTam.QueueBind(tam.Name, "#", "orders.dlx", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	dlqCuaDLX["orders.dlx"] = tam.Name
+
 	loi := errors.New("handler lỗi cố ý")
 	muon := map[string][]string{} // DLQ → queue nguồn
 	m := consumerSP4a(pool, logImMQ())
@@ -1005,7 +1026,7 @@ func TestConsumer_LoiVaoDLQ(t *testing.T) {
 	for _, ten := range tenSap(m) {
 		cs := m[ten]
 		for i := range cs {
-			cs[i].Handler = func(context.Context, pgx.Tx, []byte) error { return loi }
+			cs[i].Handler, cs[i].HandlerSau = func(context.Context, pgx.Tx, []byte) error { return loi }, nil
 			dlx, ok := dlxCuaQueue[cs[i].Queue]
 			if !ok {
 				t.Fatalf("queue %s: fixture Nest không có x-dead-letter-exchange", cs[i].Queue)

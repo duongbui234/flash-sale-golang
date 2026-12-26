@@ -224,3 +224,43 @@ func TestSoLuongKhongDuong(t *testing.T) {
 		t.Errorf("kho đổi: %s, trước %s", co, truoc)
 	}
 }
+
+// Trả kho: reserved không xuống dưới 0; gọi lại thì ledger giữ một dòng nhưng kho trừ
+// nữa (NB-169); SKU không có dòng kho thì bỏ qua.
+func TestTra(t *testing.T) {
+	k := moKho(t)
+	ctx := context.Background()
+	sku, don := k.sku(20, 5), uuid.New()
+	doc := func() (giu, dong int) {
+		t.Helper()
+		if err := k.pool.QueryRow(ctx, `SELECT reserved_stock, (SELECT count(*) FROM catalog.inventory_ledger) FROM catalog.inventories WHERE sku_id = $1`, sku).Scan(&giu, &dong); err != nil {
+			t.Fatal(err)
+		}
+		return giu, dong
+	}
+	co, err := Tra(ctx, k.pool, sku, 3, don, "khach", "huỷ")
+	if giu, dong := doc(); err != nil || !co || giu != 2 || dong != 1 {
+		t.Fatalf("lần đầu: %v, %v, giữ %d, %d dòng ledger", co, err, giu, dong)
+	}
+	var loai, nguoi, lyDo, khoa string
+	var delta, con int
+	if err := k.pool.QueryRow(ctx, `SELECT change_type::text, delta, balance_after, actor_id, reason, idempotency_key FROM catalog.inventory_ledger`).Scan(&loai, &delta, &con, &nguoi, &lyDo, &khoa); err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256([]byte(don.String() + ":" + sku.String() + ":RELEASE"))
+	if loai != "RELEASE" || delta != 3 || con != 18 || nguoi != "khach" || lyDo != "huỷ" || khoa != hex.EncodeToString(h[:]) {
+		t.Errorf("ledger = %s %d %d %s %s %s", loai, delta, con, nguoi, lyDo, khoa)
+	}
+	if _, err := Tra(ctx, k.pool, sku, 3, don, "khach", "huỷ"); err != nil {
+		t.Fatal(err)
+	}
+	if giu, dong := doc(); giu != 0 || dong != 1 {
+		t.Errorf("lần hai: giữ %d, %d dòng ledger; muốn 0, 1", giu, dong)
+	}
+	if co, err := Tra(ctx, k.pool, uuid.New(), 1, don, "khach", "huỷ"); err != nil || co {
+		t.Errorf("SKU không có dòng kho ⇒ %v, %v; muốn false, nil", co, err)
+	}
+	if _, err := Tra(ctx, k.pool, sku, 0, don, "khach", "huỷ"); err == nil {
+		t.Error("số lượng 0 phải lỗi")
+	}
+}

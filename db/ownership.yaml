@@ -295,6 +295,7 @@ tables:
         why: "flash-sale tạo order PENDING — flash-sale/order/flash-sale-order.service.ts:255"
     readers:
       - catalog/review                # review/services/review.service.ts:500 (kiểm "đã mua")
+      - flashsale                     # flash-sale/order/flash-sale-inventory-sync.service.ts (đếm đơn chưa huỷ); messaging/consumers/stock-reservation.consumer.ts
       - trading/checkout              # checkout/checkout.service.ts:316
       - trading/payment               # payment/payment.service.ts:100,307,488,659
       - trading/refund                # refund/refund.service.ts:31,132,272,286

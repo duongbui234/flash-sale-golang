@@ -2,6 +2,7 @@ package redis
 
 import (
 	"fmt"
+	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
@@ -17,6 +18,26 @@ func NewPubSub(c *config.Config) *Client {
 	return goredis.NewClient(&goredis.Options{
 		Addr:     fmt.Sprintf("%s:%d", c.RedisHost, c.RedisPort),
 		Password: c.RedisPassword,
+		// Hạn gửi của bên gọi (realtime.HanGui) phải cắt được cả lúc chờ trả lời.
+		ContextTimeoutEnabled: true,
+	})
+}
+
+// NewNgam là client của việc chạy ngầm flash sale, khác New ở hai chỗ:
+//   - Mỗi lệnh gửi đúng một lần. Các lệnh ở đó không gửi lại được: cộng suất hai lần là bán
+//     quá, gọi một lô hai lần là bỏ rơi lô đầu. Go-redis mặc định gửi lại 3 lần khi mất trả lời.
+//   - Hỏng nhanh: Redis treo thì lỗi sau vài giây, vòng lặp nhịp sau thử lại.
+func NewNgam(c *config.Config) *Client {
+	return goredis.NewClient(&goredis.Options{
+		Addr:                  fmt.Sprintf("%s:%d", c.RedisHost, c.RedisPort),
+		Password:              c.RedisPassword,
+		DB:                    c.RedisDB,
+		MaxRetries:            -1,
+		DialerRetries:         1,
+		DialTimeout:           2 * time.Second,
+		ReadTimeout:           3 * time.Second,
+		WriteTimeout:          3 * time.Second,
+		ContextTimeoutEnabled: true,
 	})
 }
 

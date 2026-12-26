@@ -34,6 +34,12 @@ func TestKeys_KhopNestJS(t *testing.T) {
 		{Keys.Perms("ADMIN"), "perms:ADMIN"},
 		// Flash sale (flash-sale/helpers/flash-sale-redis-keys.ts).
 		{Keys.FlashStock("c1", "s1"), "flash:stock:c1:s1"},
+		{Keys.FlashCampaign("c1"), "flash:campaign:c1"},
+		{Keys.FlashQueue("c1"), "flash:queue:c1"},
+		{Keys.FlashCheckout("c1", "u1"), "flash:checkout:c1:u1"},
+		{Keys.FlashUserLimit("c1", "u1", "s1"), "flash:user_limit:c1:u1:s1"},
+		// Chỉ Go dùng; khớp mẫu dọn flash:*:{cid}* của cả hai bên.
+		{Keys.FlashNhip("c1", 7), "flash:nhip:c1:7"},
 	}
 	for _, tc := range tests {
 		if tc.got != tc.want {

@@ -60,6 +60,10 @@ type Consumer struct {
 	Durable    bool       // queueOptions.durable của Nest
 	// Handler chạy trong tx của dòng khử trùng; trả lỗi ⇒ rollback, Nack.
 	Handler func(ctx context.Context, tx pgx.Tx, body []byte) error
+	// HandlerSau thay Handler khi còn việc phải làm SAU COMMIT (vd cộng lại Redis:
+	// rollback mà Redis đã cộng thì bán quá). sau chạy một lần, trước Ack; nil ⇒
+	// không có gì. Process chết ở giữa thì mất phần đó, như Nest.
+	HandlerSau func(ctx context.Context, tx pgx.Tx, body []byte) (sau func(context.Context), err error)
 }
 
 // EventID lấy khoá khử trùng như base-consumer.ts:75-80: header x-event-id
@@ -106,6 +110,7 @@ func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, h p
 	if !coID {
 		log.WarnContext(ctx, msgThieuEventID, slog.String("consumer", c.TenNest))
 	}
+	var sau func(context.Context)
 	if err := chayTx(ctx, pool, h, log, func(ctx context.Context, tx pgx.Tx) error {
 		if coID {
 			_, err := platformdb.New(tx).DanhDauDaXuLy(ctx, platformdb.DanhDauDaXuLyParams{EventID: eventID, Consumer: c.TenNest})
@@ -115,6 +120,12 @@ func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, h p
 			if err != nil {
 				return err
 			}
+		}
+		if c.HandlerSau != nil {
+			return goiHandler(ctx, func(ctx context.Context, tx pgx.Tx, body []byte) (err error) {
+				sau, err = c.HandlerSau(ctx, tx, body)
+				return err
+			}, tx, m.Body)
 		}
 		return goiHandler(ctx, c.Handler, tx, m.Body)
 	}); err != nil {
@@ -129,7 +140,20 @@ func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, h p
 		log.ErrorContext(ctx, msgHandlerLoi, thuocTinhLoi(c.TenNest, eventID, coID, err)...)
 		return Nack
 	}
+	if sau != nil {
+		goiSau(ctx, sau, c, log)
+	}
 	return Ack
+}
+
+// goiSau chạy phần sau COMMIT; panic chỉ log, vì DB đã ghi xong.
+func goiSau(ctx context.Context, sau func(context.Context), c Consumer, log *slog.Logger) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.ErrorContext(ctx, msgSauCommitPanic, slog.String("consumer", c.TenNest), slog.String("panic", fmt.Sprint(r)))
+		}
+	}()
+	sau(ctx)
 }
 
 // chayTx: BEGIN có hạn, f, COMMIT; lỗi ở bất kỳ bước nào ⇒ ROLLBACK (defer,
@@ -169,6 +193,7 @@ const (
 	msgThanKhongPhaiJSON = "inbox: Error processing message on handler (body is not JSON)"
 	msgThieuEventID      = "inbox: message missing eventId — proceeding without dedup"
 	msgHandlerLoi        = "inbox: consumer handler failed"
+	msgSauCommitPanic    = "inbox: after-commit step panicked (message already committed)"
 	// msgCommitThanhRollback: Prisma không log gì ở ca này; Go ghi warning để
 	// thấy được message bị Ack mà không ghi gì.
 	msgCommitThanhRollback = "inbox: COMMIT resulted in ROLLBACK (handler swallowed a SQL error) — acked like Prisma"

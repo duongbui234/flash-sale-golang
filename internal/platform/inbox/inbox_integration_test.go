@@ -350,3 +350,52 @@ func TestXuLy_ThanKhongPhaiJSON_NackRequeue(t *testing.T) {
 	kiemThanHong(t, []byte(`khong phai json`))
 	kiemThanHong(t, []byte(`{"a":1`))
 }
+
+// HandlerSau: phần "sau" chạy đúng một lần, SAU khi COMMIT xong và trước Ack; handler
+// lỗi, tin trùng hay COMMIT thành ROLLBACK thì không chạy; nó panic thì vẫn Ack.
+func TestXuLy_SauCommit(t *testing.T) {
+	pool := poolTrang(t)
+	taoBangThu(t, pool)
+	ctx := context.Background()
+	var nhat bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&nhat, nil))
+	lan, thayDong := 0, 0
+	c := func(loi error, hong, no bool) Consumer {
+		return Consumer{TenNest: "stock-reservation", HandlerSau: func(ctx context.Context, tx pgx.Tx, _ []byte) (func(context.Context), error) {
+			if _, err := tx.Exec(ctx, `INSERT INTO public.inbox_thu VALUES (1)`); err != nil {
+				return nil, err
+			}
+			if hong {
+				_, _ = tx.Exec(ctx, `SELECT 1/0`)
+			}
+			return func(ctx context.Context) {
+				lan++
+				thayDong = demDong(t, pool, `SELECT count(*) FROM public.inbox_thu`) // pool khác tx: chỉ thấy khi đã COMMIT
+				if no {
+					panic("sau commit nổ")
+				}
+			}, loi
+		}}
+	}
+	chay := func(id string, c Consumer) KetQua {
+		return XuLy(ctx, pool, c, TinNhanDen{Body: thanJSON, MessageID: id}, hanThu, log)
+	}
+	if kq := chay("s1", c(nil, false, false)); kq != Ack || lan != 1 || thayDong != 1 {
+		t.Fatalf("lần đầu: %v, sau chạy %d lần, thấy %d dòng", kq, lan, thayDong)
+	}
+	if kq := chay("s1", c(nil, false, false)); kq != Ack || lan != 1 {
+		t.Errorf("tin trùng: %v, sau chạy tổng %d lần", kq, lan)
+	}
+	if kq := chay("s2", c(errors.New("hỏng"), false, false)); kq != Nack || lan != 1 {
+		t.Errorf("handler lỗi: %v, sau chạy tổng %d lần", kq, lan)
+	}
+	if kq := chay("s3", c(nil, true, false)); kq != Ack || lan != 1 {
+		t.Errorf("COMMIT thành ROLLBACK: %v, sau chạy tổng %d lần", kq, lan)
+	}
+	if kq := chay("s4", c(nil, false, true)); kq != Ack || lan != 2 {
+		t.Errorf("sau panic: %v, sau chạy tổng %d lần", kq, lan)
+	}
+	if !strings.Contains(nhat.String(), msgSauCommitPanic) {
+		t.Errorf("panic sau COMMIT phải có log:\n%s", nhat.String())
+	}
+}

@@ -1,5 +1,6 @@
-// Package stock giữ kho cho đơn hàng và chốt đã bán: port StockService.reserveStock,
-// confirmSold (backend/src/modules/stock/stock.service.ts, Nest 3ed244e).
+// Package stock giữ kho cho đơn hàng, chốt đã bán và trả kho: port
+// StockService.reserveStock, confirmSold, releaseStock
+// (backend/src/modules/stock/stock.service.ts, Nest 3ed244e).
 package stock
 
 import (
@@ -30,6 +31,7 @@ var (
 const (
 	giuCho = "RESERVE"
 	daBan  = "COMMIT"
+	traLai = "RELEASE"
 )
 
 // errSoLuong: số không dương sẽ cộng ngược vào kho.
@@ -53,7 +55,7 @@ func Giu(ctx context.Context, tx DB, skuID uuid.UUID, soLuong int32, donID uuid.
 	if err != nil {
 		return err
 	}
-	_, err = ghiSo(ctx, q, giuCho, skuID, soLuong, con, donID, nguoi, lyDo)
+	_, err = ghiSo(ctx, q, giuCho, skuID, -soLuong, con, donID, nguoi, lyDo)
 	return err
 }
 
@@ -75,7 +77,7 @@ func BanXong(ctx context.Context, tx DB, skuID uuid.UUID, soLuong int32, donID u
 	if err != nil {
 		return err
 	}
-	n, err := ghiSo(ctx, q, daBan, skuID, soLuong, con, donID, nguoi, lyDo)
+	n, err := ghiSo(ctx, q, daBan, skuID, -soLuong, con, donID, nguoi, lyDo)
 	if err != nil || n == 0 {
 		return err
 	}
@@ -86,9 +88,32 @@ func BanXong(ctx context.Context, tx DB, skuID uuid.UUID, soLuong int32, donID u
 	return q.CongDaBanSanPham(ctx, catalogdb.CongDaBanSanPhamParams{ProductID: sp, SoLuong: soLuong, Luc: luc})
 }
 
-// ghiSo thêm một dòng ledger, mỗi (đơn, SKU, loại) một lần; trả số dòng đã thêm.
-func ghiSo(ctx context.Context, q *catalogdb.Queries, loai string, skuID uuid.UUID, soLuong, con int32, donID uuid.UUID, nguoi, lyDo string) (int64, error) {
+// Tra trả soLuong SKU mà đơn đang giữ về kho và ghi ledger. Số đang giữ không xuống
+// dưới 0. co false: SKU không có dòng kho, không ghi gì và không phải lỗi, để một SKU đã
+// xoá không chặn việc trả các SKU khác của đơn.
+//
+// Gọi lại cho cùng đơn và SKU vẫn trừ số đang giữ lần nữa: khoá idempotency chỉ chặn
+// dòng ledger (NB-169). Consumer khử trùng theo id tin nên không gặp.
+func Tra(ctx context.Context, tx DB, skuID uuid.UUID, soLuong int32, donID uuid.UUID, nguoi, lyDo string) (co bool, err error) {
+	if soLuong <= 0 {
+		return false, errSoLuong(soLuong)
+	}
+	q := catalogdb.New(tx)
+	con, err := q.TraKho(ctx, catalogdb.TraKhoParams{SkuID: skuID, SoLuong: soLuong})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = ghiSo(ctx, q, traLai, skuID, soLuong, con, donID, nguoi, lyDo)
+	return err == nil, err
+}
+
+// ghiSo thêm một dòng ledger, mỗi (đơn, SKU, loại) một lần; trả số dòng đã thêm. delta
+// là thay đổi của số còn bán được: âm khi giữ hay bán, dương khi trả.
+func ghiSo(ctx context.Context, q *catalogdb.Queries, loai string, skuID uuid.UUID, delta, con int32, donID uuid.UUID, nguoi, lyDo string) (int64, error) {
 	h := sha256.Sum256([]byte(donID.String() + ":" + skuID.String() + ":" + loai))
-	return q.GhiSoKho(ctx, catalogdb.GhiSoKhoParams{SkuID: skuID, Loai: loai, Delta: -soLuong, ConLai: con, OrderID: donID,
+	return q.GhiSoKho(ctx, catalogdb.GhiSoKhoParams{SkuID: skuID, Loai: loai, Delta: delta, ConLai: con, OrderID: donID,
 		ActorID: nguoi, Reason: lyDo, IdempotencyKey: hex.EncodeToString(h[:])})
 }

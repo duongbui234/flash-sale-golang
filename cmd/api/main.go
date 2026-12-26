@@ -113,12 +113,14 @@ func run() error {
 	// Client Pub/Sub riêng cho request ngắt socket của redis-adapter (Nest
 	// 475ac71): như pubClient của RedisIoAdapter, không đụng vết lệnh phiên.
 	rdbPub := appredis.NewPubSub(cfg)
+	rdbNgam := appredis.NewNgam(cfg)
 
 	deps := routerDeps{
 		Cfg: cfg, Logger: logger, Drain: drain, Obs: observability, MetricBreaker: metricBreaker,
-		Pool: pool, Redis: rdb, MQ: amqpConn, ES: esClient, Readiness: readiness,
+		Pool: pool, Redis: rdb, RedisNgam: rdbNgam, MQ: amqpConn, ES: esClient, Readiness: readiness,
 		ChoPha2: choSauHTTP(sd, drain), DummyBcrypt: dummy,
-		Ngat: realtime.NewBoNgat(rdbPub, logger),
+		Ngat:       realtime.NewBoNgat(rdbPub, logger),
+		PhatSuKien: realtime.NewBoPhat(rdbPub, "", observability.Registry(), logger),
 	}
 	handler := buildRouter(deps)
 
@@ -152,6 +154,7 @@ func run() error {
 	sd.RegisterPhase3("pg-close", func(context.Context) error { pool.Close(); return nil })
 	sd.RegisterPhase3("redis-close", func(context.Context) error { return rdb.Close() })
 	sd.RegisterPhase3("redis-pub-close", func(context.Context) error { return rdbPub.Close() })
+	sd.RegisterPhase3("redis-ngam-close", func(context.Context) error { return rdbNgam.Close() })
 	sd.RegisterPhase3("mq-close", func(context.Context) error { return amqpConn.Close() })
 
 	// Khởi động worker sau khi đã đăng ký tắt máy, trước khi nhận HTTP. ctx
