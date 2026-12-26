@@ -652,6 +652,108 @@ const SINH = {
       bt('redis-loi', [n({ redisLoi: true })]),
     ];
   },
+  // SP5 lát 2: trả kho khi huỷ đơn. Seed flash-ngam.sql; đơn a00NN ghi ở đầu file đó.
+  'stock-reservation': () => {
+    const w = 'stock-reservation';
+    const q = 'orders.stock-reservation.q';
+    const rk = 'order.cancelled';
+    const D = (n) => '01900000-0000-7000-8000-000000a000' + String(n).padStart(2, '0');
+    const S = (n) => '01900000-0000-7000-8000-0000000f000' + n;
+    const C1 = 'flash:campaign:01900000-0000-7000-8000-000000060001';
+    const h = (...ds) => ds.map(([s, qty]) => ({ skuId: S(s), qty }));
+    const tin = (don, items, them = {}) => ({ orderId: D(don), actorId: 'khach', reason: 'đổi ý', items, ...them });
+    let so = 0;
+    const m = (p, o = {}) => message(w, q, rk, p, { messageId: 'e-' + ++so, ...o });
+    const bt = (id, ...buoc) => ({ id: `worker-${w}-${id}`, buoc });
+    const mot = (id, p, o) => bt(id, m(p, o));
+    const chu = (id, s) => mot(id, tho(s)); // thân viết sẵn, cho giá trị JSON lạ
+    const than = (items, don = D(1)) => `{"orderId":${JSON.stringify(don)},"actorId":"khach","reason":"x","items":${items}}`;
+    return [
+      ...voBocConsumer(`worker-${w}`, w, q, rk, tin(1, h([8, 3]))),
+      mot('thuong-ba-sku', tin(1, h([8, 3], [1, 1], [4, 2]))),
+      mot('thuong-qua-so-giu', tin(1, h([8, 25]))),
+      mot('thuong-trung-sku', tin(1, h([8, 3], [8, 2]))),
+      mot('khong-actor-ly-do', { orderId: D(1), items: h([8, 3]) }),
+      mot('actor-ly-do-null', tin(1, h([8, 3]), { actorId: null, reason: null })),
+      mot('ly-do-rong', tin(1, h([8, 3]), { actorId: '', reason: '' })),
+      mot('system', tin(1, h([8, 3]), { actorId: 'SYSTEM', reason: 'Hết hạn thanh toán' })),
+      mot('qty-0', tin(1, h([8, 0], [1, 1]))),
+      mot('qty-am', tin(1, h([8, -3], [1, 1]))),
+      mot('sku-khong-co-kho', tin(1, [{ skuId: '01900000-0000-7000-8000-0000000fffff', qty: 1 }, ...h([1, 1])])),
+      mot('don-khong-co', tin(99, h([8, 3]))),
+      mot('flash-dang-ban', tin(2, h([1, 2]))),
+      bt('flash-hai-tin', m(tin(2, h([1, 2]))), m(tin(2, h([1, 2])))),
+      bt('flash-roi-thuong', m(tin(2, h([1, 2]))), m(tin(1, h([8, 3], [1, 1])))),
+      mot('flash-khong-nguoi', tin(3, h([1, 1]))),
+      mot('flash-da-het', tin(4, h([1, 1]))),
+      mot('flash-da-nap', tin(5, h([2, 1]))),
+      mot('flash-chien-dich-mat', tin(6, h([1, 1]))),
+      mot('sku-info-la', tin(7, h([1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1]))),
+      mot('campaign-id-rac', tin(8, h([1, 1]))),
+      mot('lan-lon', tin(9, h([1, 1], [8, 1]))),
+      mot('lech-bo-dem', tin(24, h([8, 1]))),
+      mot('redis-chua-mo', tin(2, h([1, 2])), { redisDat: { [C1]: '{"status":"PRE_WARMING"}' } }),
+      mot('redis-khong-status', tin(2, h([1, 2])), { redisDat: { [C1]: '{}' } }),
+      mot('redis-hong', tin(2, h([1, 2])), { redisDat: { [C1]: '{hỏng' } }),
+      mot('redis-loi', tin(2, h([1, 2])), { redisLoi: true }),
+      // Không có ca skuId viết HOA: khoá idempotency của ledger băm nguyên chữ trong tin nên
+      // Go (id đã chuẩn hoá) ra khoá khác. Không bên nào gửi được tin như vậy: id lấy từ DB.
+      mot('don-hoa', { ...tin(2, h([1, 2])), orderId: D(2).toUpperCase() }),
+      // Thân hỏng: không producer nào của hai bên gửi, nhưng cách từ chối phải giống.
+      chu('than-null', 'null'), chu('than-rong', '{}'), chu('than-so', '5'), chu('than-mang', '[]'),
+      chu('khong-don', `{"items":[{"skuId":"${S(1)}","qty":1}]}`),
+      chu('don-rong', than(`[{"skuId":"${S(1)}","qty":1}]`, '')),
+      chu('don-rac', than(`[{"skuId":"${S(1)}","qty":1}]`, 'rác')),
+      chu('don-so', `{"orderId":5,"items":[{"skuId":"${S(1)}","qty":1}]}`),
+      chu('items-thieu', `{"orderId":"${D(1)}"}`), chu('items-rong', than('[]')), chu('items-object', than('{"0":1}')), chu('items-chuoi', than('"abc"')),
+      chu('item-null', than('[null]')), chu('item-so', than('[5]')), chu('item-rong', than('[{}]')),
+      chu('sku-null', than('[{"skuId":null,"qty":1}]')), chu('sku-rong', than('[{"skuId":"","qty":1}]')), chu('sku-so', than('[{"skuId":5,"qty":1}]')),
+      chu('sku-rac', than('[{"skuId":"rác","qty":1}]')),
+      chu('sku-rac-sau-dong-tot', than(`[{"skuId":"${S(1)}","qty":1},{"skuId":"zz","qty":1}]`)),
+      chu('qty-thieu', than(`[{"skuId":"${S(1)}"}]`)), chu('qty-null', than(`[{"skuId":"${S(1)}","qty":null}]`)),
+      chu('qty-chuoi', than(`[{"skuId":"${S(1)}","qty":"2"}]`)), chu('qty-le', than(`[{"skuId":"${S(1)}","qty":1.5}]`)),
+      chu('qty-1-0', than(`[{"skuId":"${S(1)}","qty":1.0}]`)), chu('qty-lon', than(`[{"skuId":"${S(1)}","qty":3000000000}]`)),
+      chu('qty-true', than(`[{"skuId":"${S(1)}","qty":true}]`)),
+      // Đơn flash sale đếm lại từ đơn thật nên qty lạ không chặn việc trả suất.
+      chu('flash-qty-thieu', than(`[{"skuId":"${S(1)}"}]`, D(2))), chu('flash-qty-le', than(`[{"skuId":"${S(1)}","qty":1.5}]`, D(2))),
+      chu('flash-qty-true', than(`[{"skuId":"${S(1)}","qty":true}]`, D(2))), chu('flash-qty-chuoi', than(`[{"skuId":"${S(1)}","qty":"2"}]`, D(2))),
+      chu('flash-qty-null', than(`[{"skuId":"${S(1)}","qty":null}]`, D(2))),
+      chu('actor-so', `{"orderId":"${D(1)}","actorId":5,"reason":"x","items":[{"skuId":"${S(1)}","qty":1}]}`),
+      chu('ly-do-so', `{"orderId":"${D(1)}","actorId":"a","reason":5,"items":[{"skuId":"${S(1)}","qty":1}]}`),
+    ];
+  },
+  // SP5 lát 2: bốn job của FlashSaleProcessor trên seed flash-ngam.sql; chiến dịch 1–9 ghi ở
+  // đầu file đó (đủ sáu trạng thái). Không có ca Redis hỏng hay mất cấu hình lúc mở bán,
+  // Redis hỏng lúc kết thúc: Go cố ý khác (ID-047), khoá bằng TestMoBan_MatCauHinh và
+  // TestKetThuc_RedisChet.
+  'flash-sale': () => {
+    const w = 'flash-sale';
+    const C = (n) => '01900000-0000-7000-8000-00000006000' + n;
+    const NAP = 'prewarm-campaign', MO = 'activate-campaign', VE = 'process-queue-batch', HET = 'end-campaign';
+    const v = (viec, n, o = {}) => nhip(w, { viec, chienDich: typeof n === 'number' ? C(n) : n, ...o });
+    const hang = (n, ...ds) => ({ redisHang: { ['flash:queue:' + C(n)]: ds } });
+    const bt = (id, ...buoc) => ({ id: `worker-${w}-${id}`, buoc });
+    const ra = [];
+    for (const [ten, viec] of [['nap', NAP], ['mo', MO], ['ve', VE], ['het', HET]]) {
+      for (let n = 1; n <= 9; n++) ra.push(bt(`${ten}-c${n}`, v(viec, n, viec === VE ? hang(n, 'u1', 'u2') : {})));
+      ra.push(bt(`${ten}-khong-co`, v(viec, '01900000-0000-7000-8000-0000000fffff')));
+    }
+    ra.push(
+      bt('ve-redis-loi', v(VE, 1, { redisLoi: true })),
+      bt('nap-ttl-truoc-1ms', v(NAP, 2, { ms: MS - 1 })), bt('nap-ttl-sau-1ms', v(NAP, 2, { ms: MS + 1 })), bt('nap-hai-lan', v(NAP, 2), v(NAP, 2, { ms: MS + 5000 })),
+      bt('mo-hai-lan', v(MO, 3), v(MO, 3, { ms: MS + 5000 })),
+      bt('ve-rong', v(VE, 1)), bt('ve-du-lo', v(VE, 1, hang(1, 'a', 'b', 'c'))), bt('ve-hon-lo', v(VE, 1, hang(1, 'a', 'b', 'c', 'd', 'e')), v(VE, 1), v(VE, 1)),
+      bt('ve-uuid', v(VE, 8, hang(8, '5b2c0000-0000-7000-8000-000000049941', '5b2c0000-0000-7000-8000-000000049942'))),
+      bt('ve-dau-tieng-viet', v(VE, 1, hang(1, 'người dùng 😀'))),
+      bt('ve-ngoai-lo-50', v(VE, 8, hang(8, ...Array.from({ length: 60 }, (_, i) => 'u' + i)))),
+      bt('het-con-nguoi-cho', v(HET, 1, hang(1, 'a', 'b'))), bt('het-hai-lan', v(HET, 1), v(HET, 1, { ms: MS + 1000 })),
+      bt('het-hai-chien-dich', v(HET, 1), v(HET, 8)),
+      bt('ve-sau-het', v(HET, 1), v(VE, 1, hang(1, 'a'))),
+      bt('tron-vong-doi', v(NAP, 2), v(MO, 2, { ms: MS + 300000 }), v(VE, 2, { ms: MS + 305000, ...hang(2, 'a', 'b') }), v(HET, 2, { ms: MS + 7000000 })),
+      bt('job-la', nhip(w, { viec: 'job-la', chienDich: C(1) })),
+    );
+    return ra;
+  },
 };
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.

@@ -46,6 +46,8 @@ type KetQuaWorker struct {
 	AMQP   []BanGhiAMQP `json:"amqp"`
 	ES     []BanGhiES   `json:"es"`
 	S3     []ThaoTacS3  `json:"s3"`
+	// SuKien: gói Socket.IO phát trong bước (BenSuKien), "phòng gói" theo thứ tự.
+	SuKien []string `json:"-"`
 }
 
 // Giá trị KetQuaWorker.KetQua, cùng chuỗi phía p-offline-worker.mjs.
@@ -231,6 +233,9 @@ func soCapWorker(kqN, kqG []KetQuaWorker, ttN, ttG trangThai) string {
 		}
 		if !slices.Equal(n.S3, g.S3) {
 			return fmt.Sprintf("bước %d: MinIO N %v, G %v", i, n.S3, g.S3)
+		}
+		if !slices.Equal(n.SuKien, g.SuKien) {
+			return fmt.Sprintf("bước %d: sự kiện Socket.IO\n N %s\n G %s", i, strings.Join(n.SuKien, "\n   "), strings.Join(g.SuKien, "\n   "))
 		}
 	}
 	return soTrangThai(ttN, ttG)
@@ -499,6 +504,8 @@ type BenGoWorker struct {
 	// (BuocWorker.RedisLoi; builder cài hook vào client đó). nil ⇒ worker
 	// không có client tráo được: bước RedisLoi là lỗi hạ tầng.
 	DatRedisLoi func(bool)
+	// Viec chạy một việc của worker flash-sale (bước nhip có viec, chienDich).
+	Viec func(ctx context.Context, viec, chienDich string) error
 }
 
 func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQuaWorker, error) {
@@ -531,6 +538,13 @@ func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQu
 	if err := DatRedisBuoc(ctx, b.Redis, s.RedisDat); err != nil {
 		return kq, err
 	}
+	for k, ds := range s.RedisHang {
+		for i, m := range ds {
+			if err := b.Redis.ZAdd(ctx, k, goredis.Z{Score: float64(i + 1), Member: m}).Err(); err != nil {
+				return kq, err
+			}
+		}
+	}
 	if s.RedisLoi {
 		if b.DatRedisLoi == nil {
 			return kq, fmt.Errorf("replaydiff: bước redisLoi mà G không có client Redis tráo được")
@@ -551,6 +565,9 @@ func (b *BenGoWorker) GuiWorker(ctx context.Context, s golden.BuocWorker) (KetQu
 		kq.KetQua = KetQuaCuaInbox(inbox.XuLy(ctx, b.Pool, c, TinNhanDenCua(s), b.Han, log))
 	case "nhip":
 		f, ok := b.Job[s.Worker]
+		if s.Viec != "" {
+			f, ok = func(ctx context.Context) error { return b.Viec(ctx, s.Viec, s.ChienDich) }, b.Viec != nil
+		}
 		if !ok {
 			return kq, fmt.Errorf("replaydiff: G không có job cho worker %q", s.Worker)
 		}

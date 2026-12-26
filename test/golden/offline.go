@@ -124,4 +124,10 @@ type BuocWorker struct {
 	// (ReplyError READONLY) — bên chạy tráo client Redis của worker, không
 	// chạm Redis thật; dump Redis của bộ so vẫn đọc thật.
 	RedisLoi bool `json:"redisLoi,omitempty"`
+	// RedisHang: key ⇒ các phần tử, ZADD theo thứ tự (điểm 1, 2, …) ngay trước bước —
+	// phòng chờ của flash sale (SP5 lát 2).
+	RedisHang map[string][]string `json:"redisHang,omitempty"`
+	// Viec, ChienDich: tên job BullMQ và campaignId của bước "nhip" worker flash-sale.
+	Viec      string `json:"viec,omitempty"`
+	ChienDich string `json:"chienDich,omitempty"`
 }

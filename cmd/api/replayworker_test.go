@@ -20,10 +20,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
+	"github.com/ddevtk/flash-sale-golang/internal/flashsale"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
@@ -31,6 +33,8 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/inbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/outbox"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/realtime"
+	appredis "github.com/ddevtk/flash-sale-golang/internal/platform/redis"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/storage"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/worker"
 	"github.com/ddevtk/flash-sale-golang/internal/search"
@@ -51,6 +55,8 @@ type moiTruongWorker struct {
 	AMQP  *replaydiff.GhiAMQP // publisher thay thế
 	ES    *replaydiff.GhiES   // URL làm ELASTICSEARCH_NODE
 	S3    *replaydiff.S3Gia   // MinIO giả (dòng s3), nil ở dòng khác
+	// TienTo: tiền tố kênh Socket.IO của lượt (dòng suKien).
+	TienTo string
 }
 
 // dongWorker là một dòng của bảng đăng ký replay worker.
@@ -74,6 +80,8 @@ type dongWorker struct {
 	// Nest, bọc hai bên bằng BenS3Worker (nhật ký thao tác object so mỗi bước)
 	// và đòi mọi request tới MinIO giả đúng chữ ký.
 	s3 bool
+	// suKien: bắt và so gói Socket.IO hai bên phát, trên tiền tố kênh riêng của lượt.
+	suKien bool
 }
 
 // dangKyWorker: mỗi task SP4a 7–12 thêm một dòng.
@@ -173,6 +181,25 @@ var dangKyWorker = []dongWorker{
 		}, bangTrading...),
 		dung: dungOrderAutoComplete, toiThieu: 0, toiThieuBienThe: 5,
 	},
+	{ // SP5 lát 2: consumer trả kho; so cả Redis (suất, hạn mức).
+		ten: worker.StockReservation, muc: "worker-stock-reservation.muc.jsonl", seed: "flash-ngam.sql",
+		bang: bangFlashNgam, dung: dungTraKho, toiThieu: 100, toiThieuBienThe: 5,
+	},
+	{ // SP5 lát 2: bốn job của bộ chạy lịch; so cả Redis và từng byte gói Socket.IO.
+		ten: worker.FlashSale, muc: "worker-flash-sale.muc.jsonl", seed: "flash-ngam.sql",
+		bang: bangFlashNgam, dung: dungLichFlash, toiThieu: 100, toiThieuBienThe: 5, suKien: true,
+	},
+}
+
+// bangFlashNgam: mọi bảng mà việc chạy ngầm của flash sale đụng tới.
+var bangFlashNgam = []replaydiff.Bang{
+	{Ten: "catalog.inventories", SapTheo: []string{"id"}},
+	// Bỏ id: giao dịch rollback của hai bên tiêu số thứ tự khác nhau.
+	{Ten: "catalog.inventory_ledger", SapTheo: []string{"order_id", "sku_id", "change_type"}, Bo: []string{"id"}},
+	{Ten: "marketing.flash_sale_campaigns", SapTheo: []string{"id"}},
+	{Ten: "marketing.flash_sale_items", SapTheo: []string{"id"}},
+	{Ten: "platform.outbox_events", SapTheo: []string{"id"}},
+	{Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}},
 }
 
 // benWorkerDatLai: Xoa (đầu mỗi cặp) gọi datLai trước Xoa của bên bọc —
@@ -437,6 +464,41 @@ func dungOrderAutoComplete(m moiTruongWorker) replaydiff.BenWorker {
 		}}
 }
 
+// dungTraKho: consumer stock-reservation trên client Redis riêng, để bước redisLoi tráo
+// được.
+func dungTraKho(m moiTruongWorker) replaydiff.BenWorker {
+	rdb, hook := redisWorker(m)
+	log := slog.New(slog.DiscardHandler)
+	c := flashsale.ConsumerTraKho(flashsale.DepsNgam{DB: m.G.Pool, Redis: rdb, Env: "production", Now: dongHoAo(m), Logger: log})
+	return &replaydiff.BenGoWorker{BenGo: m.G, Consumer: map[string]inbox.Consumer{c.Queue: c}, Han: pg.HanTxTheoEnv("production"), Log: log,
+		DatRedisLoi: hook.Bat.Store}
+}
+
+// dungLichFlash: năm việc của flashsale.Lich theo tên job BullMQ; sự kiện đi qua BoPhat
+// thật trên tiền tố của lượt. Khoá flash:nhip chỉ Go dùng nên xoá trước khi so Redis.
+func dungLichFlash(m moiTruongWorker) replaydiff.BenWorker {
+	rdb, hook := redisWorker(m)
+	log := slog.New(slog.DiscardHandler)
+	l := flashsale.NewLich(flashsale.DepsNgam{DB: m.G.Pool, Redis: rdb, Env: "production", Now: dongHoAo(m), Logger: log,
+		Phat: realtime.NewBoPhat(m.Redis, m.TienTo, nil, log)})
+	bo := func(f func(context.Context, uuid.UUID) (bool, error)) func(context.Context, uuid.UUID) error {
+		return func(ctx context.Context, id uuid.UUID) error { _, err := f(ctx, id); return err }
+	}
+	luot := int64(0)
+	viec := map[string]func(context.Context, uuid.UUID) error{
+		"prewarm-campaign": bo(l.NapSan), "activate-campaign": bo(l.MoBan), "end-campaign": bo(l.KetThuc),
+		"process-queue-batch": func(ctx context.Context, id uuid.UUID) error {
+			luot++
+			_, err := l.PhatVe(ctx, id, luot)
+			m.Redis.Del(ctx, appredis.Keys.FlashNhip(id.String(), luot))
+			return err
+		},
+		"job-la": func(context.Context, uuid.UUID) error { return nil },
+	}
+	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: hook.Bat.Store,
+		Viec: func(ctx context.Context, ten, cd string) error { return viec[ten](ctx, uuid.MustParse(cd)) }}
+}
+
 func TestReplayWorker(t *testing.T) {
 	if os.Getenv("RUN_REPLAYDIFF") != "1" {
 		t.Skip("KHÔNG CHẠY — replay worker SP4a (spec SP4 §6.1) chỉ chạy khi RUN_REPLAYDIFF=1: cần Node + dist NestJS, " +
@@ -474,6 +536,8 @@ func chayReplayWorker(t *testing.T, d dongWorker) {
 		t.Setenv("PROBE_MINIO_SECRET_KEY", replaydiff.S3GiaSecretKey)
 		t.Setenv("PROBE_MINIO_BUCKET", replaydiff.S3GiaBucket)
 	}
+	tienTo := "ks5l2-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	t.Setenv("PROBE_TIEN_TO_SOCKET", tienTo)
 	var n replaydiff.BenWorker = replaydiff.MoAppNest(t, "../..", "worker-"+d.ten, dbN.URL)
 	var ms atomic.Int64
 	es := replaydiff.MoGhiES()
@@ -485,8 +549,17 @@ func chayReplayWorker(t *testing.T, d dongWorker) {
 		Redis: rdb,
 		AMQP:  &replaydiff.GhiAMQP{},
 		ES:    es,
-		S3:    s3,
+		S3:    s3, TienTo: tienTo,
 	})
+	if d.suKien {
+		sub, err := replaydiff.MoSuKien(ctx, rdb, tienTo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = sub.Close() })
+		n = replaydiff.BenSuKien{BenWorker: n, Redis: rdb, TienTo: tienTo, Sub: sub}
+		g = replaydiff.BenSuKien{BenWorker: g, Redis: rdb, TienTo: tienTo, Sub: sub}
+	}
 	if s3 != nil {
 		n = replaydiff.BenS3Worker{BenWorker: n, S3: s3, Pool: poolN}
 		g = replaydiff.BenS3Worker{BenWorker: g, S3: s3, Pool: poolG}

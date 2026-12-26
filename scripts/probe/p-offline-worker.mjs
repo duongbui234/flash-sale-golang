@@ -158,6 +158,15 @@ export function taoBoGhi({ req, dist }) {
 export function moduleWorker({ req, dist, khongLam }) {
   // Metric giả: mọi thuộc tính là counter/histogram không làm gì.
   const metricGia = () => new Proxy({}, { get: () => khongLam });
+  // Mọi bảng mà việc chạy ngầm của flash sale đụng tới (SP5 lát 2).
+  const bangFlash = [
+    { ten: 'catalog.inventories', sapTheo: ['id'] },
+    { ten: 'catalog.inventory_ledger', sapTheo: ['id'] },
+    { ten: 'marketing.flash_sale_campaigns', sapTheo: ['id'] },
+    { ten: 'marketing.flash_sale_items', sapTheo: ['id'] },
+    { ten: 'platform.outbox_events', sapTheo: ['id'] },
+    { ten: 'platform.processed_events', sapTheo: ['event_id', 'consumer'] },
+  ];
   // ResilientCallService THẬT (CircuitBreakerService opossum + RetryService +
   // resilience.config.ts) cho mục gọi qua breaker; metric giả.
   const resilience = () => {
@@ -412,6 +421,68 @@ export function moduleWorker({ req, dist, khongLam }) {
           'catalog.product_skus', 'catalog.products', 'platform.outbox_events'].map((ten) => ({ ten, sapTheo: ['id'] })),
       };
     },
+    // SP5 lát 2: StockReservationConsumer với StockService, FlashSaleInventorySyncService
+    // và hai script Lua thật; dedup qua ProcessedEventService thật.
+    'worker-stock-reservation': () => {
+      const { StockReservationConsumer } = dist('modules/messaging/consumers/stock-reservation.consumer.js');
+      return {
+        worker: 'stock-reservation',
+        lop: [StockReservationConsumer],
+        providers: [StockReservationConsumer, dist('modules/stock/stock.service.js').StockService,
+          dist('modules/flash-sale/order/flash-sale-inventory-sync.service.js').FlashSaleInventorySyncService,
+          dist('modules/flash-sale/helpers/flash-sale-lua-loader.js').FlashSaleLuaLoader,
+          dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+          dist('modules/messaging/consumers/processed-event.service.js').ProcessedEventService],
+        seed: 'flash-ngam.sql',
+        bang: bangFlash,
+      };
+    },
+    // SP5 lát 2: FlashSaleProcessor với FlashSaleQueueService, FlashSaleReconcileService và
+    // FlashSaleGateway thật. Bước nhip có viec (tên job BullMQ) và chienDich. Gateway phát
+    // qua Socket.IO và redis-adapter thật với tiền tố kênh PROBE_TIEN_TO_SOCKET (không
+    // bao giờ "socket.io": Pub/Sub không theo DB). Hàng đợi BullMQ là đồ giả im lặng.
+    'worker-flash-sale': () => {
+      const f = (x) => dist('modules/flash-sale/' + x);
+      const { getQueueToken } = req('@nestjs/bullmq');
+      const { FlashSaleGateway } = f('realtime/flash-sale.gateway.js');
+      const { FlashSaleProcessor } = f('workers/flash-sale.processor.js');
+      const tienTo = process.env.PROBE_TIEN_TO_SOCKET;
+      if (!tienTo || tienTo === 'socket.io') throw new Error('thiếu PROBE_TIEN_TO_SOCKET (tiền tố kênh riêng của lượt thử)');
+      const gateway = new FlashSaleGateway({}, {});
+      let pub;
+      return {
+        worker: 'flash-sale',
+        lop: [FlashSaleProcessor],
+        providers: [FlashSaleProcessor, f('queue/flash-sale-queue.service.js').FlashSaleQueueService,
+          f('workers/flash-sale-reconcile.service.js').FlashSaleReconcileService,
+          f('campaign/flash-sale-campaign.repository.js').FlashSaleCampaignRepository,
+          f('order/flash-sale-inventory-sync.service.js').FlashSaleInventorySyncService,
+          f('helpers/flash-sale-lua-loader.js').FlashSaleLuaLoader,
+          dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+          { provide: FlashSaleGateway, useValue: gateway },
+          { provide: getQueueToken(f('flash-sale.constants.js').FLASH_SALE_QUEUE), useValue: { upsertJobScheduler: async () => {}, removeJobScheduler: async () => true } }],
+        chayViec: async (app, buoc) => {
+          if (!pub) {
+            const { createClient } = req('redis');
+            const { createAdapter } = req('@socket.io/redis-adapter');
+            const { Server } = req('socket.io');
+            pub = createClient({ socket: { host: process.env.REDIS_HOST, port: Number(process.env.REDIS_PORT || 6379) }, password: process.env.REDIS_PASSWORD || undefined });
+            const sub = pub.duplicate();
+            await Promise.all([pub.connect(), sub.connect()]);
+            const io = new Server();
+            io.adapter(createAdapter(pub, sub, { key: tienTo }));
+            gateway.server = io.of('/flash-sale');
+          }
+          try {
+            await app.get(FlashSaleProcessor).process({ name: buoc.viec, data: { campaignId: buoc.chienDich } });
+          } finally {
+            await pub.ping(); // mọi PUBLISH trước đó trên kết nối này đã tới Redis
+          }
+        },
+        seed: 'flash-ngam.sql',
+        bang: bangFlash,
+      };
+    },
   };
 }
 
@@ -449,6 +520,9 @@ export async function chayBuocWorker({ app, MOD, buoc, poolDB, dirSeed, boGhi, r
   const redisSv = app.get(RedisService);
   for (const k of Object.keys(buoc.redisDat ?? {}).sort()) {
     await redisSv.getClient().set(k, buoc.redisDat[k], 'EX', 600);
+  }
+  for (const [k, ds] of Object.entries(buoc.redisHang ?? {})) {
+    for (let i = 0; i < ds.length; i++) await redisSv.getClient().zadd(k, i + 1, ds[i]);
   }
   boGhi.amqp.ghi = [];
   boGhi.amqp.loi = [];
@@ -511,6 +585,13 @@ async function chayBuocTrongKhoa({ app, MOD, buoc, boGhi, req }) {
       ketQua = r instanceof Nack ? (r.requeue ? 'nack-requeue' : 'nack') : 'ack';
     } catch {
       ketQua = 'nack-requeue';
+    }
+  } else if (buoc.loai === 'nhip' && buoc.viec) {
+    try {
+      await MOD.chayViec(app, buoc);
+      ketQua = 'ack';
+    } catch {
+      ketQua = 'nack';
     }
   } else if (buoc.loai === 'nhip') {
     const ms = timMethod(MOD.lop, 'SCHEDULE_CRON_OPTIONS', (_m, ten) => MOD.nhip == null || ten === MOD.nhip);
