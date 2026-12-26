@@ -1,5 +1,16 @@
 [
   {"dto":"list","file":"modules/flash-sale/dto/create-campaign.dto.js","lop":"ListCampaignsQueryDto","loai":"query",
    "them":[["status-rong","status="],["status-phay","status=,"],["status-lap","status=ENDED&status=DRAFT"],["status-ngoac","status[]=ENDED"],["status-obj","status[a]=ENDED"],
-           ["limit-lap","limit=1&limit=2"],["limit-mu","limit=1e1"],["limit-cach","limit=%205"],["ca-hai-sai","limit=0&hacker=1"]]}
+           ["limit-lap","limit=1&limit=2"],["limit-mu","limit=1e1"],["limit-cach","limit=%205"],["ca-hai-sai","limit=0&hacker=1"]]},
+  {"dto":"tao","file":"modules/flash-sale/dto/create-campaign.dto.js","lop":"CreateCampaignDto","loai":"body","mau":{"slug":"sale-12-12"},
+   "them":[["slug-hoa",{"name":"abc","slug":"Sale-1","startTime":1,"endTime":2}],["slug-gach-doi",{"name":"abc","slug":"a--b","startTime":1,"endTime":2}],["slug-gach-dau",{"name":"abc","slug":"-ab","startTime":1,"endTime":2}],
+           ["slug-gach-cuoi",{"name":"abc","slug":"ab-","startTime":1,"endTime":2}],["slug-xuong-dong",{"name":"abc","slug":"abc\nabc","startTime":1,"endTime":2}],["slug-dau",{"name":"abc","slug":"áo-dep","startTime":1,"endTime":2}],
+           ["ten-nul",{"name":"a\u0000bc","slug":"abc","startTime":1,"endTime":2}],["ngay-nem-de-len-400",{"hacker":1,"name":5,"startTime":{"toString":1}}]]},
+  {"dto":"sua","file":"modules/flash-sale/dto/create-campaign.dto.js","lop":"UpdateCampaignDto","loai":"body"},
+  {"dto":"them","file":"modules/flash-sale/dto/add-items.dto.js","lop":"AddItemsDto","loai":"body","mau":{"items":[{"skuId":"01900000-0000-7000-8000-0000000F0001","flashSalePrice":"5000","allocatedStock":3}]},
+   "long":{"items":"FlashSaleItemInputDto"},
+   "them":[["mang-rong",{"items":[]}],["hai-phan-tu",{"items":[{"skuId":"01900000-0000-7000-8000-0000000F0001","flashSalePrice":"5000","allocatedStock":3},{"skuId":"01900000-0000-7000-8000-0000000F0001","flashSalePrice":"5000","allocatedStock":3}]}],["mang-long",{"items":[[{"skuId":"01900000-0000-7000-8000-0000000F0001","flashSalePrice":"5000","allocatedStock":3}]]}],["mang-long-rong",{"items":[[]]}],["mang-long-sai",{"items":[[{"skuId":"x"}]]}],
+           ["phan-tu-null",{"items":[null]}],["phan-tu-so",{"items":[{"skuId":"01900000-0000-7000-8000-0000000F0001","flashSalePrice":"5000","allocatedStock":3},5]}],["phan-tu-rong",{"items":[{}]}],["phan-tu-khoa-la",{"items":[{"x":1,"skuId":"y"}]}],["ngoai-khoa-la",{"items":[{"skuId":"y"}],"hacker":1}],
+           ["gia-40-so",{"items":[{"skuId":"01900000-0000-9000-c000-0000000f0001","flashSalePrice":"0123456789012345678901234567890123456789","allocatedStock":1}]}],
+           ["so-lon",{"items":[{"skuId":"01900000-0000-7000-8000-0000000f0001","flashSalePrice":"1","allocatedStock":3000000000}]}]]}
 ]

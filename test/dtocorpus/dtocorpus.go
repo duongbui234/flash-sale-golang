@@ -86,6 +86,10 @@ func kiemLoi(t *testing.T, d Dong, err error) bool {
 			t.Errorf("dòng %d (%s): msg Go %s, Nest %s", d.So, d.ID, got, *d.MsgJSON)
 		}
 		KiemTatCa(t, d.So, d.ID, err, d.TatCaJSON)
+	case "500": // pipe ném lỗi không phải HttpException
+		if err == nil || errors.Is(err, httpx.ErrBadRequest) {
+			t.Errorf("dòng %d (%s): Nest 500 (%s), Go %v", d.So, d.ID, d.Nem, err)
+		}
 	default:
 		t.Errorf("dòng %d (%s): kết quả %q chưa hỗ trợ", d.So, d.ID, d.KetQua)
 	}

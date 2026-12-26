@@ -50,6 +50,14 @@ func WriteCreatedKhongData(w http.ResponseWriter, msg string) {
 	writeJSON(w, http.StatusCreated, envelopeKhongData{Success: true, Msg: msg})
 }
 
+// WriteOKKhongData là bản 200 của WriteCreatedKhongData (@Delete trả void).
+func WriteOKKhongData(w http.ResponseWriter, msg string) {
+	if msg == "" {
+		msg = DefaultOKMessage
+	}
+	writeJSON(w, http.StatusOK, envelopeKhongData{Success: true, Msg: msg})
+}
+
 // WriteErr ghi thân lỗi (loi.go) cho một HttpException của Nest chỉ có
 // status và message chuỗi (code là tên HttpStatus, không errors, không
 // details). correlationId lấy từ r.

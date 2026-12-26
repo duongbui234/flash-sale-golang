@@ -126,10 +126,14 @@ func (s *service) conLai(ctx context.Context, id uuid.UUID, items []Item) []soJS
 	return ra
 }
 
-func dungChienDich[I any](c flashsaledb.MarketingFlashSaleCampaign, items []I) ChienDich[I] {
-	return ChienDich[I]{ID: c.ID, Name: c.Name, Slug: c.Slug, StartTime: httpx.NewTime(c.StartTime), EndTime: httpx.NewTime(c.EndTime),
+func dungTran(c flashsaledb.MarketingFlashSaleCampaign) ChienDichTran {
+	return ChienDichTran{ID: c.ID, Name: c.Name, Slug: c.Slug, StartTime: ngayPrisma{httpx.NewTime(c.StartTime)}, EndTime: ngayPrisma{httpx.NewTime(c.EndTime)},
 		Status: string(c.Status), MaxUserPerSku: c.MaxUserPerSku, QueueBatchSize: c.QueueBatchSize, QueueIntervalMs: c.QueueIntervalMs,
-		CreatedBy: c.CreatedBy, CreatedAt: httpx.NewTime(c.CreatedAt), UpdatedAt: httpx.NewTime(c.UpdatedAt), Items: items}
+		CreatedBy: c.CreatedBy, CreatedAt: httpx.NewTime(c.CreatedAt), UpdatedAt: httpx.NewTime(c.UpdatedAt)}
+}
+
+func dungChienDich[I any](c flashsaledb.MarketingFlashSaleCampaign, items []I) ChienDich[I] {
+	return ChienDich[I]{ChienDichTran: dungTran(c), Items: items}
 }
 
 func dungItem(r flashsaledb.MarketingFlashSaleItem) Item {

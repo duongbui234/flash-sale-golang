@@ -81,7 +81,7 @@ function mau(x) {
   if (x.rang.has('isBoolean')) return true;
   if (x.rang.has('isUuid')) return '5b2c0000-0000-7000-8000-000000000001';
   if (x.rang.has('isNumberString')) return '100';
-  if (x.rang.has('isDateString')) return '2026-12-01T00:00:00.000Z';
+  if (x.rang.has('isDateString') || x.rang.has('isDate')) return '2026-12-01T00:00:00.000Z';
   return 'abc';
 }
 
@@ -127,6 +127,14 @@ function bienTheField(meta, hopLe, them, tien, G) {
         '2026-12-12T10:00:00+0700', '0000-01-01', '2026-02-31', '2026-13-01', '2026-12-12T24:00', '12/12/2026', 'x',
         '2026', '+2026-12-12', '2026-12-12T10:00:00.123456Z', '2026-12-12t10:00z', '2026-12-12T10:00:00,5Z'];
       NGAY.forEach((v, i) => them(`${tien}${k}-date${i}`, G({ ...hopLe, [k]: v })));
+    }
+    // SP5 lát 3: @Type(() => Date) + @IsDate. Chuỗi không ghi múi giờ theo TZ của tiến
+    // trình này, nên corpus có field như thế phải sinh với TZ cố định.
+    if (x.rang.has('isDate')) {
+      const NG = ['2026-12-01', '2026-12-01T00:00:00', '2026-12-01T10:00:00.123456Z', '2026-12-12T10:00:00+0700', '2026-W51', '2026-02-31', '2026-13-01', '12/12/2026',
+        'Dec 12 2026 10:00', 'Sat, 12 Dec 2026 10:00:00 GMT', '0000-01-01T00:00:00Z', '-000001-01-01T00:00:00Z', '+275760-09-13T00:00:00Z', '+275760-09-13T00:00:00.001Z',
+        0, -0, 1797008400000.9, -1.5, 8.64e15, 8.64e15 + 1, -8.64e15, 1e300, ['2026-12-01'], [1], [[null]], [{ toString: 1 }], { a: 1 }, { valueOf: 1 }, { toString: null }, { toString: 1, valueOf: 5 }, '2026-12-01\ud800'];
+      NG.forEach((v, i) => them(`${tien}${k}-ngay${i}`, G({ ...hopLe, [k]: v })));
     }
     // Lát 3g: @Type(() => Number) + @IsInt, @Length, @ArrayMaxSize, @IsUrl each.
     if (x.rang.has('isInt')) {

@@ -1,5 +1,5 @@
-// Package flashsale port module flash-sale của Nest b3212fc (spec SP5). Lát 1: hai
-// route đọc công khai.
+// Package flashsale port module flash-sale của Nest b3212fc (spec SP5): hai route đọc
+// công khai, sáu route quản trị chiến dịch và ba việc chạy ngầm.
 package flashsale
 
 import (
@@ -16,13 +16,13 @@ import (
 
 // ── Response ────────────────────────────────────────────────────────────────
 
-// ChienDich là object Prisma thô của FlashSaleCampaign kèm items, đúng thứ tự khoá.
-type ChienDich[I any] struct {
+// ChienDichTran là object Prisma thô của FlashSaleCampaign, đúng thứ tự khoá.
+type ChienDichTran struct {
 	ID              uuid.UUID  `json:"id"`
 	Name            string     `json:"name"`
 	Slug            string     `json:"slug"`
-	StartTime       httpx.Time `json:"startTime"`
-	EndTime         httpx.Time `json:"endTime"`
+	StartTime       ngayPrisma `json:"startTime"`
+	EndTime         ngayPrisma `json:"endTime"`
 	Status          string     `json:"status"`
 	MaxUserPerSku   int32      `json:"maxUserPerSku"`
 	QueueBatchSize  int32      `json:"queueBatchSize"`
@@ -30,7 +30,23 @@ type ChienDich[I any] struct {
 	CreatedBy       *uuid.UUID `json:"createdBy"`
 	CreatedAt       httpx.Time `json:"createdAt"`
 	UpdatedAt       httpx.Time `json:"updatedAt"`
-	Items           []I        `json:"items"` // luôn non-nil ⇒ []
+}
+
+// ChienDich là ChienDichTran kèm items.
+type ChienDich[I any] struct {
+	ChienDichTran
+	Items []I `json:"items"` // luôn non-nil ⇒ []
+}
+
+// ngayPrisma là một DateTime Prisma đọc từ DB: từ năm 10000 trở đi Prisma ra Invalid
+// Date, JSON.stringify in null.
+type ngayPrisma struct{ httpx.Time }
+
+func (n ngayPrisma) MarshalJSON() ([]byte, error) {
+	if n.Time.Time().Year() > 9999 {
+		return []byte("null"), nil
+	}
+	return n.Time.MarshalJSON()
 }
 
 type Item struct {
