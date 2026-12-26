@@ -108,4 +108,4 @@
 - [x] `jest`, `tsc --noEmit`, `eslint` (không `--fix`) trên bản clone ở **từng** commit; test tích hợp flash sale ở commit cuối.
 - [x] Ba file patch và diff gọn cho chủ dự án. Commit nào được duyệt thì áp vào repo thật rồi push, chờ CI xanh.
 - [x] Ghi SHA cuối vào spec §5 làm oracle của SP5: `b3212fc`.
-- [ ] Soạn `docs/runbook-sp5-lat0.md` cho lượt deploy.
+- [x] Soạn `docs/runbook-sp5-lat0.md` cho lượt deploy.
