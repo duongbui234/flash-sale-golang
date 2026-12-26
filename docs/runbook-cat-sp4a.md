@@ -72,7 +72,7 @@ envcua() { tr '\0' '\n' < "/proc/$1/environ" | sed -n "s/^$2=//p" | tail -1; }
 # Queue của từng worker (tên lấy từ code Go, trùng Nest 475ac71)
 Q_REVIEW="review.aggregation.created.q review.aggregation.edited.q review.aggregation.removed.q review.aggregation.status.q"
 Q_PV="product-view.product-created.q product-view.product-updated.q product-view.product-deleted.q product-view.inventory-changed.q product-view.rating-aggregated.q product-view.flash-item-added.q product-view.flash-item-removed.q product-view.flash-campaign-activated.q product-view.flash-campaign-ended.q"
-DLQ_ALL="review.events.dlq product.events.dlq inventory.events.dlq flash_sale.events.dlq search.sync.product.dlq product-view.events.dlq"
+DLQ_ALL="review.events.dlq product.events.dlq inventory.events.dlq flash_sale.events.dlq search.sync.product.dlq product-view.events.dlq orders.dlq"   # orders.dlq có từ SP5 lát 2 (ID-048)
 TEN_HOP="outbox-publisher outbox-cleanup idempotency-cleanup review-aggregation product-view search-sync search-category-moved search-log-partition search-popular file-gc"
 kiemten() { for t in $(echo "$1" | tr ',' ' '); do case " $TEN_HOP " in *" $t "*) ;; *) echo "TEN LA: $t";; esac; done; }
 ```

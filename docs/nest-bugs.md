@@ -273,3 +273,13 @@ Port nguyên. Nguồn: Nest `3ed244e`, module `payment`, `refund`, `voucher`. Bi
 | NB-163 | `%`, `_` và `\` trong ô tìm SKU là ký tự đại diện của `ILIKE`, nên gõ `s_2` ra cả `sx2` | `TestTimSku_KyTuDaiDien` |
 | NB-164 | `GET /products/skus/search` là ô chọn của trang quản trị nhưng ai đăng nhập cũng gọi được, và trả cả SKU của sản phẩm đang tắt lẫn shop đã xoá mềm | `TestTimSku_Loc`; `fd-off-sku-role-user` |
 | NB-165 | Thứ tự item trong chiến dịch, và thứ tự các chiến dịch cùng giờ mở, không xác định: câu đọc của Prisma không có khoá phụ | `TestDanhSach_ThuTu` |
+
+### Việc chạy ngầm của flash sale — SP5 lát 2
+
+Port nguyên. Nguồn: Nest `b3212fc`, module `flash-sale` (`workers`, `queue`, metric) và `StockReservationConsumer`. Hai worker `stock-reservation` và `flash-sale` qua `TestReplayWorker` với 605 cặp, 0 diff. Mã NB-166 không cấp: hai chỗ định ghi ở đó Go đã sửa, xem ID-047 và ID-048.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-167 | Redis mất dữ liệu khi chiến dịch **đang bán**: không ai được gọi khỏi phòng chờ, không ai mua được, tới giờ kết thúc. Kho không sai: kết thúc chốt theo đơn thật. Go không nạp lại, vì số suất đúng lúc đó phải dựng từ các đơn đang ghi dở; Go ghi một cảnh báo mỗi lượt | `TestPhatVe` (mất cấu hình), `TestKetThuc_KhongConCauHinh` |
+| NB-168 | Số đo của chiến dịch đã kết thúc còn nguyên trên `/metrics` tới khi khởi động lại. Chiến dịch từng bán quá (số âm) thì `FlashSaleOversell` kêu mãi | `TestSoDo` |
+| NB-169 | Trả kho lần hai cho cùng đơn và SKU vẫn trừ `reserved_stock`: khoá idempotency chỉ chặn dòng ledger. Chỉ gặp khi tin không có id sự kiện, vì có id thì `processed_events` đã chặn | `TestTra` |

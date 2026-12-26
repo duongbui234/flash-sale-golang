@@ -193,14 +193,14 @@ Mỗi nhịp tìm chiến dịch tới hạn trong DB. Bộ chạy ngủ tới m
 
 ### 10.1 Sai khác cố ý, ghi `docs/intentional-diffs.md` khi tới lát
 
-- **ID-047 (lát 2):** lịch chạy đọc từ DB thay cho job BullMQ. Khác thấy được: bước hỏng được làm lại tới khi xong thay vì bỏ cuộc sau 3 lần; Redis mất dữ liệu trước giờ mở thì nạp lại thay vì mở một chiến dịch không ai vào được; dọn Redis hỏng thì nhịp sau dọn nốt.
+- **ID-047 (lát 2):** lịch chạy đọc từ DB thay cho job BullMQ. Khác thấy được: bước hỏng được làm lại tới khi xong thay vì bỏ cuộc sau 3 lần; Redis mất dữ liệu trước giờ mở thì nạp lại thay vì mở một chiến dịch không ai vào được; dọn Redis hỏng thì nhịp sau dọn nốt; gọi người khỏi phòng chờ và phát vé là một lệnh nên process chết giữa chừng không làm ai mất chỗ.
+- **ID-048 (lát 2):** Go khai thêm `orders.dlq` để giữ tin đơn hàng hỏng; Nest để broker bỏ.
 
 ### 10.2 Lỗi Nest giữ nguyên, ghi `docs/nest-bugs.md` ở lát có test khoá
 
 - Sửa giờ sao cho bắt đầu ≥ kết thúc: DB chặn trước, nên ra 500 thay vì 400 như code định.
 - Vé không bị tiêu nguyên tử: hai lượt mua song song khác khoá idempotency cùng dùng một vé (vẫn bị hạn mức chặn).
 - Mua với SKU ngoài chiến dịch để lại một khoá `flash:stock:*` bằng 0 không có hạn, tới khi chiến dịch kết thúc.
-- Process chết giữa lúc lấy người khỏi phòng chờ và phát vé: người đó mất chỗ.
 - Process chết giữa Lua và transaction: suất bị giữ tới khi đối soát (bán hụt, không bán quá).
 - Redis mất dữ liệu khi chiến dịch đang mở: chiến dịch ngừng bán tới giờ kết thúc.
 - Số đo của chiến dịch đã kết thúc còn lại trên `/metrics` tới khi khởi động lại.
