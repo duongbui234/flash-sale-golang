@@ -175,6 +175,24 @@ func TestLenLich_Bien5Phut(t *testing.T) {
 	}
 }
 
+// Giờ mở hay giờ đóng từ năm 10000: Prisma đọc ra Invalid Date, BullMQ không nhận delay
+// NaN, nên Nest ra 500 và chiến dịch còn DRAFT (đã gọi Nest b3212fc thật, 2026-12-26).
+func TestLenLich_Nam10000_500(t *testing.T) {
+	b := moBo(t)
+	q := b.quanTri(nil, func() time.Time { return gioThu })
+	xa := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	for ten, g := range map[string][2]time.Time{"giờ đóng": {gioThu.Add(time.Hour), xa}, "cả hai": {xa, xa.Add(time.Hour)}} {
+		cd := b.chienDich("DRAFT", g[0], g[1], 1, b.sku(5))
+		truoc := b.anhGhi()
+		if _, err := q.LenLich(t.Context(), cd, cd.String(), audit.Nguon{}); !strings.HasPrefix(ma(err), "500") {
+			t.Errorf("%s: %q, muốn 500", ten, ma(err))
+		}
+		if b.anhGhi() != truoc {
+			t.Errorf("%s: lượt hỏng vẫn ghi", ten)
+		}
+	}
+}
+
 // Sửa chờ lượt đang giữ khoá rồi thấy trạng thái mới; chiến dịch đang bán thì trả lời ngay,
 // không xếp hàng sau lượt mua đang giữ FOR SHARE.
 func TestSua_KhoaChienDich(t *testing.T) {

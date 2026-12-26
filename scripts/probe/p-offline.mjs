@@ -621,7 +621,10 @@ const MODULE = {
         f('order/flash-sale-inventory-sync.service.js').FlashSaleInventorySyncService,
         { provide: f('helpers/flash-sale-lua-loader.js').FlashSaleLuaLoader, useValue: camCham('FlashSaleLuaLoader') },
         dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
-        { provide: getQueueToken(f('flash-sale.constants.js').FLASH_SALE_QUEUE), useValue: { add: async () => {}, getJob: async () => undefined } },
+        // BullMQ thật đưa delay vào script Lua: NaN (giờ từ năm 10000) thì Redis từ chối.
+        { provide: getQueueToken(f('flash-sale.constants.js').FLASH_SALE_QUEUE), useValue: {
+          add: async (_ten, _data, { delay }) => { if (!Number.isFinite(delay)) throw new Error('Cannot serialise number: must not be NaN or Inf'); },
+          getJob: async () => undefined } },
         { provide: AuditService, useClass: ProbeAuditService }],
       seed: 'flash-quantri.sql',
       bang: ['marketing.flash_sale_campaigns', 'marketing.flash_sale_items', 'catalog.inventories', 'platform.outbox_events', 'platform.audit_logs']

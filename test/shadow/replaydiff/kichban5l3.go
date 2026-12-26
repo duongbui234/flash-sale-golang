@@ -66,6 +66,8 @@ func KichBan5l3(file string) ([]BienThe, error) {
 	chuoi("xoa-het-roi-hen", xoa, "xoa-dung", "xoa-item-1", "xoa-item-1", "hen-dung", "huy-dung")
 	chuoi("sua-sat-gio", sua, "sua-mo-sau-4-phut", "hen-dung")
 	chuoi("sua-hai-lan", sua, "sua-dung", "sua-du", "sua-than-object-rong", "hen-dung")
+	// NB-176: giờ từ năm 10000 đọc ra Invalid Date, lên lịch ra 500 vì delay là NaN.
+	chuoi("nam-10000", tao, "tao-ngay-ca-hai-xa", "them-moi-1", "hen-moi-1", "huy-moi-1")
 
 	// Vượt giới hạn tần suất: cùng một lời gọi 101 lần.
 	for _, ten := range []string{"tao", "sua", "them", "xoa", "hen", "huy"} {

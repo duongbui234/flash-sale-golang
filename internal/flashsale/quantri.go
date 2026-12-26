@@ -41,6 +41,9 @@ var errThanHong = errors.New("flashsale: thân qua DTO nhưng Prisma từ chối
 // nhận được một phần khoảng đó.
 var errNamTruocCN = errors.New("flashsale: ngày từ năm 0 trở về trước, Prisma không ghi được")
 
+// errDelayNaN: BullMQ đưa delay NaN vào script Lua và Redis từ chối ⇒ Nest ra 500.
+var errDelayNaN = errors.New("flashsale: giờ từ năm 10000, BullMQ không nhận delay NaN")
+
 func ghiDuoc(ds ...*time.Time) error {
 	for _, t := range ds {
 		if t != nil && t.Year() < 1 {
@@ -340,7 +343,11 @@ func (q *quanTri) LenLich(ctx context.Context, id uuid.UUID, chuID string, ng au
 			return loi400("FLASH_SALE_SCHEDULE_TOO_SOON",
 				"Phải schedule trước thời điểm bắt đầu ít nhất 5 phút", kvSo("minLeadMinutes", int64(napTruoc/time.Minute)))
 		}
-		tre.PreWarm, tre.Activate, tre.End = soJS(bat-float64(napTruoc.Milliseconds())), soJS(bat), soJS(ms(c.EndTime))
+		ket := ms(c.EndTime)
+		if math.IsNaN(bat) || math.IsNaN(ket) {
+			return errDelayNaN
+		}
+		tre.PreWarm, tre.Activate, tre.End = soJS(bat-float64(napTruoc.Milliseconds())), soJS(bat), soJS(ket)
 		return sq.DatTrangThai(ctx, flashsaledb.DatTrangThaiParams{Status: ttHen, Luc: luc, ID: id})
 	})
 	if err != nil {
