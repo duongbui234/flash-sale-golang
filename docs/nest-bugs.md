@@ -284,3 +284,19 @@ Port nguyên. Nguồn: Nest `b3212fc`, module `flash-sale` (`workers`, `queue`, 
 | NB-168 | Số đo của chiến dịch đã kết thúc còn nguyên trên `/metrics` tới khi khởi động lại. Chiến dịch từng bán quá (số âm) thì `FlashSaleOversell` kêu mãi | `TestSoDo` |
 | NB-169 | Trả kho lần hai cho cùng đơn và SKU vẫn trừ `reserved_stock`: khoá idempotency chỉ chặn dòng ledger. Chỉ gặp khi tin không có id sự kiện, vì có id thì `processed_events` đã chặn | `TestTra` |
 | NB-170 | Người mua không bao giờ nhận thông báo đơn đã trả tiền, đang giao, đã giao hay đã huỷ. Consumer thông báo tìm người nhận ở `buyerId`, còn sự kiện `order.*` của `OrderService` không có trường đó; Nest chỉ ghi cảnh báo `resolved 0 valid recipients`. Chủ shop cũng không được báo đơn mới, vì `order.placed` không có `sellerIds` (Nest biết, ghi trong mã). Go phát sự kiện giống Nest từ SP4b; consumer còn ở Nest tới SP6. Thấy trên dev 2026-12-26. Đề xuất: SP6 tra người mua và chủ shop từ id đơn | `TestChuyen_PendingSangPaid` (nội dung sự kiện) |
+
+### Quản trị chiến dịch flash sale — SP5 lát 3
+
+Port nguyên. Nguồn: Nest `b3212fc`, `flash-sale/{campaign,dto}`. Sáu route qua `TestReplaydiff_5l3`, 0 diff; biến thể ghi dưới đây bỏ tiền tố `flash-quantri-off-`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-171 | `PATCH` làm `startTime` không còn trước `endTime` thì ra 500 thay vì 400 `FLASH_SALE_INVALID_TIME_RANGE`: code không kiểm, chỉ CHECK của DB chặn | `sua-ca-hai-gio-nguoc` |
+| NB-172 | DTO cho qua mà Prisma từ chối thì ra 500 thay vì 400: `null` ở bất kỳ trường nào của `PATCH`, item là mảng lồng, `allocatedStock` vượt int32 | `sua-name-02`, `sua-starttime-04`, `them-hai-loi-so-lon`; `TestThemItem_LoiOItemThuHai` |
+| NB-173 | `flashSalePrice` chỉ nhận chuỗi chữ số: `99000.00`, chính ví dụ trong Swagger, bị 400 | `them-gia-11`; `TestSchemaQuanTri_KhopCorpusNode` |
+| NB-174 | Nhật ký không ghi ai lên lịch, ai huỷ chiến dịch. Sửa chiến dịch, thêm và xoá item không có dòng nhật ký nào | `fq-chuoi-tron-vong` (so `audit_logs`) |
+| NB-175 | SKU đã ngừng bán, hay SKU của sản phẩm đã xoá mềm, vẫn thêm được vào chiến dịch | `them-sku-ngung-ban`, `them-san-pham-xoa` |
+| NB-176 | Giờ từ năm 10000 ghi được nhưng đọc ra `null`. Lên lịch chiến dịch có giờ mở hay giờ đóng như thế ra 500, vì BullMQ không nhận `delay` là `NaN`; chiến dịch còn `DRAFT` | `TestLenLich_Nam10000_500`, `TestNgayPrisma_Nam10000`; `fq-chuoi-nam-10000` |
+| NB-177 | Giờ từ năm 0 trở về trước qua được DTO rồi ra 500 | `tao-ngay-am` |
+| NB-178 | `DELETE …/items/{itemId}` so `itemId` đúng từng chữ, trong khi id chiến dịch nhận cả chữ hoa: `itemId` viết hoa ra 400 `FLASH_SALE_ITEM_NOT_FOUND` | `xoa-item-hoa` |
+| NB-179 | `inventories.is_flash_sale` đặt `true` khi giữ suất và không bao giờ về `false`: SKU đã rời mọi chiến dịch vẫn mang cờ. Trang sản phẩm không bị ảnh hưởng, vì product-view tính cờ từ chiến dịch | `fq-chuoi-tron-vong` (so `inventories`) |

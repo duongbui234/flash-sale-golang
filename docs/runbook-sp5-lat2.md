@@ -171,7 +171,7 @@ WHERE id IN (<id đã xem>) AND event_type = 'order.cancelled' AND status = 'PUB
 Bỏ tên khỏi `NEST_WORKERS_OFF`, `batnest`; rồi bỏ khỏi `GO_WORKERS_ON`, `batgo`.
 
 - **`stock-reservation`:** lúc nào cũng được.
-- **`flash-sale`, `flash-sale-metrics`:** chỉ khi không còn chiến dịch hẹn hay đang mở. Lùi giữa lúc đang bán thì Nest không gọi ai khỏi phòng chờ nữa, vì nhịp gọi người của Nest chỉ được tạo khi chính Nest mở bán.
+- **`flash-sale`, `flash-sale-metrics`:** chỉ khi không còn chiến dịch hẹn hay đang mở. Lùi giữa lúc đang bán thì Nest không gọi ai khỏi phòng chờ nữa, vì nhịp gọi người của Nest chỉ được tạo khi chính Nest mở bán. Sau khi [cắt lát 3](runbook-sp5-lat3.md), lùi route `schedule` về Nest **trước**, rồi mới chờ hết chiến dịch: chiến dịch do Go lên lịch không có job BullMQ, Nest sẽ không bao giờ mở nó. Chiến dịch Go hẹn còn xa thì huỷ, rồi tạo lại và lên lịch qua Nest (`CANCELLED` không lên lịch lại được).
 - **Lùi binary về `bin/api.7524107`:** bỏ cả ba tên khỏi `GO_WORKERS_ON` trước, bản cũ không biết tên này nên không boot. `orders.dlq` ở lại trên broker, vô hại.
 
 Không có dữ liệu phải dọn. Mỗi lần lên lịch, Nest vẫn đưa ba job vào Redis (`bull:flash-sale:*`) dù worker của nó đã tắt. Khi bật lại, Nest bỏ qua job của chiến dịch đã kết thúc: log `status=ENDED (expected SCHEDULED) → skip`.

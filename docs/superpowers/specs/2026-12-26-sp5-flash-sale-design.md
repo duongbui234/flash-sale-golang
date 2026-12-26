@@ -195,6 +195,7 @@ Mỗi nhịp tìm chiến dịch tới hạn trong DB. Bộ chạy ngủ tới m
 
 - **ID-047 (lát 2):** lịch chạy đọc từ DB thay cho job BullMQ. Khác thấy được: bước hỏng được làm lại tới khi xong thay vì bỏ cuộc sau 3 lần; Redis mất dữ liệu trước giờ mở thì nạp lại thay vì mở một chiến dịch không ai vào được; dọn Redis hỏng thì nhịp sau dọn nốt; gọi người khỏi phòng chờ và phát vé là một lệnh nên process chết giữa chừng không làm ai mất chỗ.
 - **ID-048 (lát 2):** Go khai thêm `orders.dlq` để giữ tin đơn hàng hỏng; Nest để broker bỏ.
+- **ID-049 (lát 3):** thêm item và huỷ chiến dịch khoá dòng kho theo `sku_id` trước khi ghi, để không khoá chéo với đặt hàng.
 
 ### 10.2 Lỗi Nest giữ nguyên, ghi `docs/nest-bugs.md` ở lát có test khoá
 
@@ -205,7 +206,7 @@ Mỗi nhịp tìm chiến dịch tới hạn trong DB. Bộ chạy ngủ tới m
 - Redis mất dữ liệu khi chiến dịch đang mở: chiến dịch ngừng bán tới giờ kết thúc.
 - Số đo của chiến dịch đã kết thúc còn lại trên `/metrics` tới khi khởi động lại.
 - Đơn flash sale có địa chỉ giao hàng rỗng.
-- Thao tác quản trị và đối soát khoá nhiều dòng kho không theo thứ tự SKU, nên có thể khoá chéo với nhau hay với checkout; Postgres huỷ một bên (500). Bộ chạy lịch của Go tự làm lại ở nhịp sau.
+- Đối soát khoá nhiều dòng kho không theo thứ tự SKU, nên có thể khoá chéo với checkout; Postgres huỷ một bên. Bộ chạy lịch của Go tự làm lại ở nhịp sau. Thao tác quản trị thì Go khoá theo thứ tự (ID-049).
 
 Job BullMQ trùng id bị bỏ qua chứ không thay job cũ như comment của Nest (`flash-sale-campaign.service.ts:428-430`); ở Go lỗi này mất theo BullMQ.
 
