@@ -86,12 +86,14 @@ var publicRoutes = map[string]string{
 	"GET /api/v1/health":                  "health/health.controller.ts:81 @Public() legacy()",
 	"GET /api/v1/metrics":                 "observability/metrics.controller.ts:22 @Public() — Prometheus scraper không có JWT",
 
-	"GET /api/v1/categories/tree":              "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
-	"GET /api/v1/categories/{id}/breadcrumb":   "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
-	"GET /api/v1/shops/{id}":                   "modules/shop/shop.controller.ts:107-113 @Get(':id') @Public() getPublicShop()",
-	"GET /api/v1/products/{productId}/images":  "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
-	"GET /api/v1/categories/{id}/descendants":  "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
-	"GET /api/v1/products/{productId}/reviews": "modules/review/controllers/review.controller.ts:114-127 @Controller({ path: 'products' }) @Get(':productId/reviews') @Public() listByProduct()",
+	"GET /api/v1/categories/tree":                 "modules/category/category.controller.ts:19-25 @Get('tree') @Public() getTree()",
+	"GET /api/v1/categories/{id}/breadcrumb":      "modules/category/category.controller.ts:35-41 @Get(':id/breadcrumb') @Public() getBreadcrumb()",
+	"GET /api/v1/shops/{id}":                      "modules/shop/shop.controller.ts:107-113 @Get(':id') @Public() getPublicShop()",
+	"GET /api/v1/products/{productId}/images":     "modules/product-image/product-image.controller.ts:25-37 @Controller('products/:productId/images') @Get() @Public() list()",
+	"GET /api/v1/categories/{id}/descendants":     "modules/category/category.controller.ts:27-33 @Get(':id/descendants') @Public() getDescendants()",
+	"GET /api/v1/flash-sale/campaigns":            "modules/flash-sale/campaign/flash-sale-campaign.controller.ts @Get() @Public() list()",
+	"GET /api/v1/flash-sale/campaigns/{idOrSlug}": "modules/flash-sale/campaign/flash-sale-campaign.controller.ts @Get(':idOrSlug') @Public() detail()",
+	"GET /api/v1/products/{productId}/reviews":    "modules/review/controllers/review.controller.ts:114-127 @Controller({ path: 'products' }) @Get(':productId/reviews') @Public() listByProduct()",
 
 	"GET /api/v1/search":         "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :47-55 @Get() @TokenBucket({ name: 'search' }) doSearch()",
 	"GET /api/v1/search/suggest": "modules/search/controllers/search.controller.ts:38-39 @Controller('search') @Public() CẤP LỚP; :57-62 @Get('suggest') @TokenBucket({ name: 'suggest' }) doSuggest()",
@@ -1168,8 +1170,8 @@ func TestRouter_Descendants_KhopRouteVaParam(t *testing.T) {
 // (guard chạy trước handler), golden Task 8 chụp lại từng ca có token.
 //   - {idOrSlug} nhận mọi segment đơn, kể cả "skus"; cùng vị trí với
 //     {productId} của route images mà không đụng nhau (chi giữ tên param theo
-//     từng endpoint). /products/skus/search và /products/a/b không phải route
-//     của Go.
+//     từng endpoint). /products/skus/search là route riêng (SP5 lát 1);
+//     /products/a/b không phải route của Go.
 //   - "%FF" ⇒ 400 của DecodeSegments và param rỗng ⇒ 404 của DecodePathParams,
 //     cả hai TRƯỚC authn: request không token mà không ra 401.
 //   - không token / token rác ⇒ 401 TRƯỚC Limiter: Redis ở đây đã đóng, Limiter
@@ -1186,7 +1188,7 @@ func TestRouter_ProductDetail_KhopRouteVaParam(t *testing.T) {
 		"/api/v1/products/skus":                                        "/api/v1/products/{idOrSlug}",
 		"/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387":        "/api/v1/products/{idOrSlug}",
 		"/api/v1/products/019ea7e7-736c-753f-a134-600cdf4d7387/images": "/api/v1/products/{productId}/images",
-		"/api/v1/products/skus/search":                                 "",
+		"/api/v1/products/skus/search":                                 "/api/v1/products/skus/search",
 		"/api/v1/products/a/b":                                         "",
 	} {
 		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
@@ -1308,6 +1310,55 @@ func TestRouter_ProductReviews_KhopRouteVaParam(t *testing.T) {
 	}
 }
 
+// Trang flash sale công khai: không token hay token hỏng đều phải tới handler. Query
+// sai để handler trả 400 trước khi chạm DB.
+func TestRouter_FlashSaleCongKhai(t *testing.T) {
+	d := testDeps()
+	d.Cfg.JWTSecret = "test-secret"
+	d.Redis = redisDaDong(t)
+	mux := buildMux(d)
+	for _, path := range []string{"/api/v1/flash-sale/campaigns?limit=0", "/api/v1/flash-sale/campaigns?status=xyz"} {
+		for _, au := range []string{"", "Bearer rac", "Bearer a.b.c"} {
+			r := httptest.NewRequest(http.MethodGet, path, nil)
+			if au != "" {
+				r.Header.Set("Authorization", au)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("GET %s (Authorization %q) ⇒ %d, muốn 400 của handler", path, au, w.Code)
+			}
+		}
+	}
+	for path, want := range map[string]string{
+		"/api/v1/flash-sale/campaigns":              "/api/v1/flash-sale/campaigns",
+		"/api/v1/flash-sale/campaigns/abc":          "/api/v1/flash-sale/campaigns/{idOrSlug}",
+		"/api/v1/flash-sale/campaigns/abc/items":    "",
+		"/api/v1/flash-sale/campaigns/abc/queue/me": "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+}
+
+// Route tĩnh skus/search không cướp "skus" của ba route cùng tiền tố đã cắt: ở đó
+// "skus" vẫn là {idOrSlug} hay {productId}.
+func TestRouter_ProductsCungTienTo(t *testing.T) {
+	mux := buildMux(testDeps())
+	for path, want := range map[string]string{
+		"/api/v1/products/skus/search":  "/api/v1/products/skus/search",
+		"/api/v1/products/skus":         "/api/v1/products/{idOrSlug}",
+		"/api/v1/products/skus/images":  "/api/v1/products/{productId}/images",
+		"/api/v1/products/skus/reviews": "/api/v1/products/{productId}/reviews",
+		"/api/v1/products/abc/search":   "",
+	} {
+		if got := mux.Find(chi.NewRouteContext(), http.MethodGet, path); got != want {
+			t.Errorf("GET %s khớp pattern %q, muốn %q", path, got, want)
+		}
+	}
+}
+
 // Route GET /api/v1/products (listing, JWT) trên router THẬT, không hạ tầng
 // (spec SP1 §12.B; KS1c mảng listing §6, đã probe trên Nest :8100). Guard toàn
 // cục JwtAuthGuard → RateLimitGuard chạy TRƯỚC ValidationPipe, nên thiếu
@@ -1315,9 +1366,9 @@ func TestRouter_ProductReviews_KhopRouteVaParam(t *testing.T) {
 // chưa chạy (Redis ở đây đã đóng: Limiter chạm Redis là log "rate limit:
 // Redis lỗi").
 //   - "/api/v1/products" là route một segment dưới products: không đụng
-//     {idOrSlug} (một segment sau /products), images/reviews (hai segment) hay
-//     skus/search (chưa có ở Go ⇒ 404). "/PRODUCTS" không khớp route Go (qua
-//     proxy về Nest theo rule `*`, ID-003).
+//     {idOrSlug} (một segment sau /products), images/reviews hay skus/search (hai
+//     segment). "/PRODUCTS" không khớp route Go (qua proxy về Nest theo rule
+//     `*`, ID-003).
 //   - "/" cuối và HEAD đi cùng route; "//" ⇒ 404 như Nest (`Cannot GET
 //     /api/v1/products//`).
 func TestRouter_ProductList_KhopRouteVaParam(t *testing.T) {
@@ -1330,7 +1381,7 @@ func TestRouter_ProductList_KhopRouteVaParam(t *testing.T) {
 		sp:                             "/api/v1/products/{idOrSlug}",
 		sp + "/images":                 "/api/v1/products/{productId}/images",
 		sp + "/reviews":                "/api/v1/products/{productId}/reviews",
-		"/api/v1/products/skus/search": "",
+		"/api/v1/products/skus/search": "/api/v1/products/skus/search",
 		"/api/v1/PRODUCTS":             "",
 		"/api/v1/product":              "",
 	} {

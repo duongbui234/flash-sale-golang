@@ -201,3 +201,18 @@ SELECT id, product_id, name, "position"
 FROM catalog.product_attributes
 WHERE id = sqlc.arg(id)
 LIMIT 1;
+
+-- name: TimSku :many
+-- cross-read: catalog.shops (chủ: catalog/shop)
+-- GET /products/skus/search (SP5 lát 1): searchSkus của product.repository.ts.
+-- Không lọc products.status và shops.deleted, như Nest (NB-164). tu đi thẳng vào
+-- ILIKE nên %, _, \ là ký tự đại diện (NB-163). sku là UNIQUE nên thứ tự xác định.
+SELECT s.id, s.sku, s.price, s.original_price, s.attributes, p.id AS product_id, p.name AS product_name
+FROM catalog.product_skus s
+JOIN catalog.products p ON p.id = s.product_id
+JOIN catalog.shops h ON h.id = p.shop_id
+WHERE s.status = 1 AND p.deleted = 0 AND h.status = 1
+  AND (sqlc.narg(tu)::text IS NULL OR s.sku ILIKE '%' || sqlc.narg(tu)::text || '%'
+       OR p.name ILIKE '%' || sqlc.narg(tu)::text || '%')
+ORDER BY p.name ASC, s.sku ASC
+LIMIT sqlc.arg(gioi_han)::int;

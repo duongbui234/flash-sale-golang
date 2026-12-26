@@ -51,6 +51,12 @@ func (keyBuilder) SearchV2Result(h string) string { return "search:v2:result:" +
 // thái, nên Go đọc và ghi đúng key và đúng JSON của Nest.
 func (keyBuilder) StatsSeller(ownerID string) string { return "stats:seller:" + ownerID }
 
+// FlashStock là số suất còn lại của một SKU trong chiến dịch đang bán, CHUNG với
+// NestJS (flash-sale/helpers/flash-sale-redis-keys.ts).
+func (keyBuilder) FlashStock(campaignID, skuID string) string {
+	return "flash:stock:" + campaignID + ":" + skuID
+}
+
 // Lock là khoá chống stampede của cache search: "lock:" + key
 // (search-cache.service.ts:71).
 func (keyBuilder) Lock(key string) string { return "lock:" + key }

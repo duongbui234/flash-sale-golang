@@ -1,0 +1,50 @@
+{"_dau":{"script":"scripts/probe/p-dto.mjs","node":"v24.15.0","ghiChu":"Sinh từ Node — KHÔNG sửa tay"}}
+{"id":"list-rong","dto":"list","loai":"query","dauVao":"","ketQua":"qua","giaTri":"{}"}
+{"id":"list-hop-le","dto":"list","loai":"query","dauVao":"status=abc&limit=1","ketQua":"qua","giaTri":"{\"status\":\"abc\",\"limit\":1}"}
+{"id":"list-thua-key","dto":"list","loai":"query","dauVao":"status=abc&limit=1&hacker=1","ketQua":"400","msgJSON":"\"property hacker should not exist\"","tatCaJSON":"[\"property hacker should not exist\"]"}
+{"id":"list-status-\"\"","dto":"list","loai":"query","dauVao":"status=","ketQua":"qua","giaTri":"{\"status\":\"\"}"}
+{"id":"list-status-\"abc\"","dto":"list","loai":"query","dauVao":"status=abc","ketQua":"qua","giaTri":"{\"status\":\"abc\"}"}
+{"id":"list-status-\"1\"","dto":"list","loai":"query","dauVao":"status=1","ketQua":"qua","giaTri":"{\"status\":\"1\"}"}
+{"id":"list-status-\"0\"","dto":"list","loai":"query","dauVao":"status=0","ketQua":"qua","giaTri":"{\"status\":\"0\"}"}
+{"id":"list-status-\"-1\"","dto":"list","loai":"query","dauVao":"status=-1","ketQua":"qua","giaTri":"{\"status\":\"-1\"}"}
+{"id":"list-status-\"2\"","dto":"list","loai":"query","dauVao":"status=2","ketQua":"qua","giaTri":"{\"status\":\"2\"}"}
+{"id":"list-status-\"-0\"","dto":"list","loai":"query","dauVao":"status=-0","ketQua":"qua","giaTri":"{\"status\":\"-0\"}"}
+{"id":"list-status-\"1.5\"","dto":"list","loai":"query","dauVao":"status=1.5","ketQua":"qua","giaTri":"{\"status\":\"1.5\"}"}
+{"id":"list-status-\"1e2\"","dto":"list","loai":"query","dauVao":"status=1e2","ketQua":"qua","giaTri":"{\"status\":\"1e2\"}"}
+{"id":"list-status-\" 1\"","dto":"list","loai":"query","dauVao":"status=%201","ketQua":"qua","giaTri":"{\"status\":\" 1\"}"}
+{"id":"list-status-\"0x10\"","dto":"list","loai":"query","dauVao":"status=0x10","ketQua":"qua","giaTri":"{\"status\":\"0x10\"}"}
+{"id":"list-status-\"101\"","dto":"list","loai":"query","dauVao":"status=101","ketQua":"qua","giaTri":"{\"status\":\"101\"}"}
+{"id":"list-status-\"100\"","dto":"list","loai":"query","dauVao":"status=100","ketQua":"qua","giaTri":"{\"status\":\"100\"}"}
+{"id":"list-status-\"true\"","dto":"list","loai":"query","dauVao":"status=true","ketQua":"qua","giaTri":"{\"status\":\"true\"}"}
+{"id":"list-status-\"NaN\"","dto":"list","loai":"query","dauVao":"status=NaN","ketQua":"qua","giaTri":"{\"status\":\"NaN\"}"}
+{"id":"list-status-\"Infinity\"","dto":"list","loai":"query","dauVao":"status=Infinity","ketQua":"qua","giaTri":"{\"status\":\"Infinity\"}"}
+{"id":"list-status-mang","dto":"list","loai":"query","dauVao":"status=1&status=2","ketQua":"qua","giaTri":"{}"}
+{"id":"list-status-uuid","dto":"list","loai":"query","dauVao":"status=5b2c0000-0000-7000-8000-000000000a02","ketQua":"qua","giaTri":"{\"status\":\"5b2c0000-0000-7000-8000-000000000a02\"}"}
+{"id":"list-limit-\"\"","dto":"list","loai":"query","dauVao":"limit=","ketQua":"400","msgJSON":"\"limit must not be less than 1\"","tatCaJSON":"[\"limit must not be less than 1\"]"}
+{"id":"list-limit-\"abc\"","dto":"list","loai":"query","dauVao":"limit=abc","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\",\"limit must not be less than 1\",\"limit must be an integer number\"]"}
+{"id":"list-limit-\"1\"","dto":"list","loai":"query","dauVao":"limit=1","ketQua":"qua","giaTri":"{\"limit\":1}"}
+{"id":"list-limit-\"0\"","dto":"list","loai":"query","dauVao":"limit=0","ketQua":"400","msgJSON":"\"limit must not be less than 1\"","tatCaJSON":"[\"limit must not be less than 1\"]"}
+{"id":"list-limit-\"-1\"","dto":"list","loai":"query","dauVao":"limit=-1","ketQua":"400","msgJSON":"\"limit must not be less than 1\"","tatCaJSON":"[\"limit must not be less than 1\"]"}
+{"id":"list-limit-\"2\"","dto":"list","loai":"query","dauVao":"limit=2","ketQua":"qua","giaTri":"{\"limit\":2}"}
+{"id":"list-limit-\"-0\"","dto":"list","loai":"query","dauVao":"limit=-0","ketQua":"400","msgJSON":"\"limit must not be less than 1\"","tatCaJSON":"[\"limit must not be less than 1\"]"}
+{"id":"list-limit-\"1.5\"","dto":"list","loai":"query","dauVao":"limit=1.5","ketQua":"400","msgJSON":"\"limit must be an integer number\"","tatCaJSON":"[\"limit must be an integer number\"]"}
+{"id":"list-limit-\"1e2\"","dto":"list","loai":"query","dauVao":"limit=1e2","ketQua":"qua","giaTri":"{\"limit\":100}"}
+{"id":"list-limit-\" 1\"","dto":"list","loai":"query","dauVao":"limit=%201","ketQua":"qua","giaTri":"{\"limit\":1}"}
+{"id":"list-limit-\"0x10\"","dto":"list","loai":"query","dauVao":"limit=0x10","ketQua":"qua","giaTri":"{\"limit\":16}"}
+{"id":"list-limit-\"101\"","dto":"list","loai":"query","dauVao":"limit=101","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\"]"}
+{"id":"list-limit-\"100\"","dto":"list","loai":"query","dauVao":"limit=100","ketQua":"qua","giaTri":"{\"limit\":100}"}
+{"id":"list-limit-\"true\"","dto":"list","loai":"query","dauVao":"limit=true","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\",\"limit must not be less than 1\",\"limit must be an integer number\"]"}
+{"id":"list-limit-\"NaN\"","dto":"list","loai":"query","dauVao":"limit=NaN","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\",\"limit must not be less than 1\",\"limit must be an integer number\"]"}
+{"id":"list-limit-\"Infinity\"","dto":"list","loai":"query","dauVao":"limit=Infinity","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\",\"limit must be an integer number\"]"}
+{"id":"list-limit-mang","dto":"list","loai":"query","dauVao":"limit=1&limit=2","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\",\"limit must not be less than 1\",\"limit must be an integer number\"]"}
+{"id":"list-limit-uuid","dto":"list","loai":"query","dauVao":"limit=5b2c0000-0000-7000-8000-000000000a02","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\",\"limit must not be less than 1\",\"limit must be an integer number\"]"}
+{"id":"list-hai-sai","dto":"list","loai":"query","dauVao":"status=xyz&limit=xyz","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\",\"limit must not be less than 1\",\"limit must be an integer number\"]"}
+{"id":"list-status-rong","dto":"list","loai":"query","dauVao":"status=","ketQua":"qua","giaTri":"{\"status\":\"\"}"}
+{"id":"list-status-phay","dto":"list","loai":"query","dauVao":"status=,","ketQua":"qua","giaTri":"{\"status\":\",\"}"}
+{"id":"list-status-lap","dto":"list","loai":"query","dauVao":"status=ENDED&status=DRAFT","ketQua":"qua","giaTri":"{}"}
+{"id":"list-status-ngoac","dto":"list","loai":"query","dauVao":"status[]=ENDED","ketQua":"400","msgJSON":"\"property status[] should not exist\"","tatCaJSON":"[\"property status[] should not exist\"]"}
+{"id":"list-status-obj","dto":"list","loai":"query","dauVao":"status[a]=ENDED","ketQua":"400","msgJSON":"\"property status[a] should not exist\"","tatCaJSON":"[\"property status[a] should not exist\"]"}
+{"id":"list-limit-lap","dto":"list","loai":"query","dauVao":"limit=1&limit=2","ketQua":"400","msgJSON":"\"limit must not be greater than 100\"","tatCaJSON":"[\"limit must not be greater than 100\",\"limit must not be less than 1\",\"limit must be an integer number\"]"}
+{"id":"list-limit-mu","dto":"list","loai":"query","dauVao":"limit=1e1","ketQua":"qua","giaTri":"{\"limit\":10}"}
+{"id":"list-limit-cach","dto":"list","loai":"query","dauVao":"limit=%205","ketQua":"qua","giaTri":"{\"limit\":5}"}
+{"id":"list-ca-hai-sai","dto":"list","loai":"query","dauVao":"limit=0&hacker=1","ketQua":"400","msgJSON":"\"property hacker should not exist\"","tatCaJSON":"[\"property hacker should not exist\",\"limit must not be less than 1\"]"}

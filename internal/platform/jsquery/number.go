@@ -122,6 +122,26 @@ func soNguyenCoSo(s string, coSo int) float64 {
 	return f
 }
 
+// ParseInt10 là parseInt(s, 10) của JS: bỏ khoảng trắng JS ở đầu, một dấu, rồi
+// các chữ số ASCII liền nhau; phần sau chữ số cuối bị bỏ qua ("2abc" ⇒ 2, "1.9"
+// ⇒ 1, "0x1f" ⇒ 0). Không có chữ số nào ⇒ NaN, kể cả "Infinity".
+func ParseInt10(s string) float64 {
+	s = strings.TrimLeftFunc(s, KhoangTrangJS)
+	i := 0
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		i++
+	}
+	dau := i
+	for i < len(s) && '0' <= s[i] && s[i] <= '9' {
+		i++
+	}
+	if i == dau {
+		return math.NaN()
+	}
+	f, _ := strconv.ParseFloat(s[:i], 64) // tràn ⇒ ±Inf như JS
+	return f
+}
+
 func giaTriChuSo(c byte) int {
 	switch {
 	case '0' <= c && c <= '9':

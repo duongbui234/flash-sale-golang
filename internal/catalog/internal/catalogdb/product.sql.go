@@ -893,3 +893,62 @@ func (q *Queries) ThemTonKhoSku(ctx context.Context, arg ThemTonKhoSkuParams) (u
 	err := row.Scan(&id)
 	return id, err
 }
+
+const timSku = `-- name: TimSku :many
+SELECT s.id, s.sku, s.price, s.original_price, s.attributes, p.id AS product_id, p.name AS product_name
+FROM catalog.product_skus s
+JOIN catalog.products p ON p.id = s.product_id
+JOIN catalog.shops h ON h.id = p.shop_id
+WHERE s.status = 1 AND p.deleted = 0 AND h.status = 1
+  AND ($1::text IS NULL OR s.sku ILIKE '%' || $1::text || '%'
+       OR p.name ILIKE '%' || $1::text || '%')
+ORDER BY p.name ASC, s.sku ASC
+LIMIT $2::int
+`
+
+type TimSkuParams struct {
+	Tu      *string
+	GioiHan int32
+}
+
+type TimSkuRow struct {
+	ID            uuid.UUID
+	Sku           string
+	Price         decimal.Decimal
+	OriginalPrice decimal.Decimal
+	Attributes    []byte
+	ProductID     uuid.UUID
+	ProductName   string
+}
+
+// cross-read: catalog.shops (chủ: catalog/shop)
+// GET /products/skus/search (SP5 lát 1): searchSkus của product.repository.ts.
+// Không lọc products.status và shops.deleted, như Nest (NB-164). tu đi thẳng vào
+// ILIKE nên %, _, \ là ký tự đại diện (NB-163). sku là UNIQUE nên thứ tự xác định.
+func (q *Queries) TimSku(ctx context.Context, arg TimSkuParams) ([]TimSkuRow, error) {
+	rows, err := q.db.Query(ctx, timSku, arg.Tu, arg.GioiHan)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TimSkuRow
+	for rows.Next() {
+		var i TimSkuRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Sku,
+			&i.Price,
+			&i.OriginalPrice,
+			&i.Attributes,
+			&i.ProductID,
+			&i.ProductName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

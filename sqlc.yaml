@@ -138,6 +138,17 @@ sql:
         package: featureflagdb
         out: internal/featureflag/internal/featureflagdb
 
+  # flashsale (spec SP5 §7.1, lát 1): context một module, chủ hai bảng
+  # marketing.flash_sale_campaigns, marketing.flash_sale_items.
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query/flashsale
+    gen:
+      go:
+        <<: *go_chung
+        package: flashsaledb
+        out: internal/flashsale/internal/flashsaledb
+
   # iam (spec SP2 §3.1, §4.4; lát 2a Task 8): context nhiều module, query đầu
   # tiên là KhoaQuyenCuaRole (db/query/iam/rbac.sql, module iam/rbac). Thêm
   # CÙNG commit với query đó (xem ghi chú đầu danh sách sql:). Module khác của

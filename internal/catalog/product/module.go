@@ -43,6 +43,7 @@ type Deps struct {
 type Module struct {
 	h      *handler
 	hg     *handlerGhi
+	ht     *handlerTimSku
 	guards guard.Set
 }
 
@@ -66,6 +67,7 @@ func New(d Deps) *Module {
 	return &Module{
 		h:      newHandler(newService(d.Views, q), pg.TimeoutTruyVanDong),
 		hg:     &handlerGhi{svc: &ghi{pool: d.DB, q: q, now: now, han: pg.HanTxTheoEnv(d.Env), log: log, v7: v7}},
+		ht:     &handlerTimSku{svc: &timSku{q: q}, han: pg.TimeoutTruyVanDong},
 		guards: d.Guards,
 	}
 }
@@ -78,9 +80,8 @@ func New(d Deps) *Module {
 // query sai vẫn là 401.
 //
 // /products (listing) không có segment sau products; {idOrSlug} nhận mọi
-// segment đơn. Nest khai @Get('skus/search') trước @Get(':idOrSlug'), nhưng
-// đó là route HAI segment nên không đụng; router Go chưa có nó (404). "/" cuối
-// và HEAD đi theo RoutePath và GetHead của buildMux.
+// segment đơn, nên skus/search (hai segment, SP5 lát 1) không đụng nó. "/" cuối và
+// HEAD đi theo RoutePath và GetHead của buildMux.
 //
 // Lát 3e, bảy route ghi: guard toàn cục (JWT, RateLimit, CSRF) rồi guard cục
 // bộ theo thứ tự @UseGuards: JwtAuthGuard (JWTLai), RequireRecentAuthGuard,
@@ -89,6 +90,7 @@ func New(d Deps) *Module {
 func (m *Module) Mount(r chi.Router) {
 	r.With(m.guards.Protected()).Get("/products", m.h.list)
 	r.With(m.guards.Protected()).Get("/products/{idOrSlug}", m.h.detail)
+	r.With(m.guards.ProtectedCSRF(guard.JWTLai())).Get("/products/skus/search", m.ht.tim)
 
 	g := m.guards
 	cuc := func(p authz.Permission, chu bool) func(http.Handler) http.Handler {

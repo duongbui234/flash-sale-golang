@@ -1,0 +1,5 @@
+[
+  {"dto":"list","file":"modules/flash-sale/dto/create-campaign.dto.js","lop":"ListCampaignsQueryDto","loai":"query",
+   "them":[["status-rong","status="],["status-phay","status=,"],["status-lap","status=ENDED&status=DRAFT"],["status-ngoac","status[]=ENDED"],["status-obj","status[a]=ENDED"],
+           ["limit-lap","limit=1&limit=2"],["limit-mu","limit=1e1"],["limit-cach","limit=%205"],["ca-hai-sai","limit=0&hacker=1"]]}
+]

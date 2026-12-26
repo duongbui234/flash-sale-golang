@@ -3,6 +3,7 @@ package jsquery
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"math/big"
 	"strings"
 	"testing"
@@ -176,5 +177,22 @@ func TestValidate_LimitSoDai_TranThoiGian(t *testing.T) {
 	}
 	if d > tranSoDai {
 		t.Errorf("Parse + Validate mất %v, trần %v", d, tranSoDai)
+	}
+}
+
+// parseInt(s, 10) của Node v24.15.0, đo từng ca.
+func TestParseInt10(t *testing.T) {
+	for s, want := range map[string]float64{
+		"12": 12, "2abc": 2, " \u00a02": 2, "\ufeff7": 7, "+3": 3, "-5": -5, "1.9": 1, "1e9": 1, "0x1f": 0, "010": 10,
+		"999999999999999999999999": 1e24, "3 4": 3,
+	} {
+		if got := ParseInt10(s); got != want {
+			t.Errorf("ParseInt10(%q) = %v, muốn %v", s, got, want)
+		}
+	}
+	for _, s := range []string{"", " ", "abc", "-", "+", "+-1", "Infinity", "NaN", "１２", ".5"} {
+		if got := ParseInt10(s); !math.IsNaN(got) {
+			t.Errorf("ParseInt10(%q) = %v, muốn NaN", s, got)
+		}
 	}
 }

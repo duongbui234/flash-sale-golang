@@ -32,6 +32,8 @@ func TestKeys_KhopNestJS(t *testing.T) {
 		{Keys.Perms("USER"), "perms:USER"},
 		{Keys.Perms("SELLER"), "perms:SELLER"},
 		{Keys.Perms("ADMIN"), "perms:ADMIN"},
+		// Flash sale (flash-sale/helpers/flash-sale-redis-keys.ts).
+		{Keys.FlashStock("c1", "s1"), "flash:stock:c1:s1"},
 	}
 	for _, tc := range tests {
 		if tc.got != tc.want {
