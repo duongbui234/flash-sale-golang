@@ -581,6 +581,32 @@ const MODULE = {
       providers: [...m.providers, dist('modules/refund/refund.service.js').RefundService],
       seed: 'trading-ks4b5.sql' };
   },
+  // SP5 lát 1: ba route đọc của flash sale. FlashSaleCampaignController và
+  // ProductController thật; thứ chỉ route quản trị chạm tới là camCham, để lát 3–4
+  // thay từng cái bằng đồ thật.
+  'flash-doc': () => {
+    const f = (x) => dist('modules/flash-sale/' + x);
+    const { getQueueToken } = req('@nestjs/bullmq');
+    const cam = (lop) => ({ provide: lop, useValue: camCham(lop.name) });
+    return {
+      controllers: [f('campaign/flash-sale-campaign.controller.js').FlashSaleCampaignController,
+        dist('modules/product/product.controller.js').ProductController],
+      providers: [f('campaign/flash-sale-campaign.service.js').FlashSaleCampaignService,
+        f('campaign/flash-sale-campaign.repository.js').FlashSaleCampaignRepository,
+        cam(f('order/flash-sale-inventory-sync.service.js').FlashSaleInventorySyncService),
+        cam(dist('core/audit/audit.service.js').AuditService),
+        { provide: getQueueToken(f('flash-sale.constants.js').FLASH_SALE_QUEUE), useValue: camCham('flashSaleQueue') },
+        dist('modules/product/product.service.js').ProductService,
+        dist('modules/product/product.repository.js').ProductRepository,
+        dist('modules/shop/shop.repository.js').ShopRepository,
+        dist('modules/category/category.service.js').CategoryService,
+        dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+        dist('modules/product-view/product-view.repository.js').ProductViewRepository,
+        dist('modules/authz/strategies/ownership/product-ownership.strategy.js').ProductOwnershipStrategy],
+      seed: 'flash-doc.sql',
+      bang: ['marketing.flash_sale_campaigns', 'marketing.flash_sale_items'].map((ten) => ({ ten, sapTheo: ['id'] })),
+    };
+  },
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
   // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc
@@ -930,6 +956,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'hoan') {
     h['x-correlation-id'] = 'ks4b5-offline';
     h['user-agent'] = 'ks4b5-probe';
+  } else if (TEN_MODULE === 'flash-doc') {
+    h['x-correlation-id'] = 'ks5l1-offline';
+    h['user-agent'] = 'ks5l1-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

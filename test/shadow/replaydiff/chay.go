@@ -152,6 +152,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "hoan":
 		req.Header.Set("X-Correlation-ID", "ks4b5-offline")
 		req.Header.Set("User-Agent", "ks4b5-probe")
+	case "flash-doc":
+		req.Header.Set("X-Correlation-ID", "ks5l1-offline")
+		req.Header.Set("User-Agent", "ks5l1-probe")
 	}
 	if m.IdemKey != nil {
 		req.Header["Idempotency-Key"] = []string{*m.IdemKey}
@@ -205,6 +208,8 @@ var (
 	reReviewID      = regexp.MustCompile(`^/api/v1/reviews/([^/]+)(/reports|/votes)?$`)
 	reReviewSeller  = regexp.MustCompile(`^/api/v1/seller/reviews/[^/]+/reply$`)
 	reReviewKiemDuy = regexp.MustCompile(`^/api/v1/admin/reviews/[^/]+/status$`)
+	// SP5 lát 1: hai route đọc chiến dịch và tìm SKU, kể cả gạch cuối.
+	reFlashDoc = regexp.MustCompile(`^/api/v1/(products/skus/search|flash-sale/campaigns)(?:/([^/]+))?/?$`)
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
 	// SP4b lát 2–5: đơn, thanh toán, hoàn tiền, đặt hàng.
@@ -217,6 +222,12 @@ func RouteCua(method, path string) string {
 	path, _, _ = strings.Cut(path, "?")
 	if path == "/api/v1/cart/" { // gạch cuối là cùng route
 		path = "/api/v1/cart"
+	}
+	if m := reFlashDoc.FindStringSubmatch(path); m != nil && method == http.MethodGet { // SP5 lát 1
+		if m[2] != "" {
+			return "GET /api/v1/flash-sale/campaigns/{idOrSlug}"
+		}
+		return "GET /api/v1/" + m[1]
 	}
 	if reTrading.MatchString(path) {
 		path = strings.TrimSuffix(path, "/")
