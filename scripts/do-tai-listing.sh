@@ -25,7 +25,8 @@
 #     file, hoặc thiếu số đo để kết luận (kể cả "không đo đủ").
 #
 # Cột của .tsv:
-#   t_ms        epoch, mili giây;
+#   t_ms        epoch, mili giây, bước 10 ms. Đồng hồ hệ thống chỉ đọc một lần
+#               lúc đầu, sau đó đếm theo /proc/uptime (xem bay_gio);
 #   cl_active, cl_waiting, sv_active, sv_idle, maxwait_us
 #               SHOW POOLS của PgBouncer, cộng mọi dòng của database PG_DB;
 #               maxwait_us = max của maxwait·10⁶ + maxwait_us;
@@ -158,6 +159,21 @@ rss() {
   echo "$v"
 }
 
+# bay_gio: đặt GIO_MS = epoch mili giây. Đồng hồ hệ thống có thể bị chỉnh giữa
+# chừng (NTP, máy ảo CI), làm vòng lấy mẫu ngủ sai nhịp và mẫu rơi ra ngoài mốc.
+# Nên chỉ hỏi `date` lần đầu để lấy GOC_MS; từ đó đếm theo /proc/uptime, đồng hồ
+# không bao giờ bị chỉnh. Gọi lần đầu trước khi tách tiến trình con, để vòng lấy
+# mẫu và mốc của lệnh dùng chung một gốc.
+GOC_MS=
+GIO_MS=
+bay_gio() {
+  local up
+  read -r up _ </proc/uptime
+  up=$((10#${up/./} * 10))
+  [ -n "$GOC_MS" ] || GOC_MS=$(($(date +%s%3N) - up))
+  GIO_MS=$((GOC_MS + up))
+}
+
 # lay_mau <tsv> <pid|-> <file-dừng> <thư-mục-tạm>: mỗi giây một mẫu, tới khi
 # <file-dừng> xuất hiện. Mẫu k được ghi vào <tsv> khi CPU của nó đã về, đúng
 # thứ tự k; có file dừng thì không lấy mẫu mới, ghi nốt các mẫu còn chờ rồi
@@ -167,7 +183,8 @@ lay_mau() {
   printf '%s\n' "$COT" >"$tsv"
   while :; do
     if [ ! -e "$dung" ]; then
-      t0=$(date +%s%3N)
+      bay_gio
+      t0=$GIO_MS
       k=$((k + 1))
       cpu "$tam/cpu.$k" &
       printf '%s\t%s\t%s' "$t0" "$(pools)" "$(tam_bytes)" >"$tam/mau.$k"
@@ -184,7 +201,8 @@ lay_mau() {
       [ "$ra" -gt "$k" ] && break
       sleep 0.2
     else
-      con=$((t0 + 1000 - $(date +%s%3N)))
+      bay_gio
+      con=$((t0 + 1000 - GIO_MS))
       if [ "$con" -gt 0 ]; then
         sleep "$(printf '%d.%03d' $((con / 1000)) $((con % 1000)))"
       fi
@@ -236,16 +254,19 @@ cmd_do() {
   TAM=$(mktemp -d)
   DUNG=$TAM/dung
   trap dung_lay_mau EXIT
+  bay_gio
   lay_mau "$dir/$buoc.tsv" "$pid" "$DUNG" "$TAM" &
   MAU_PID=$!
   sleep "$DO_TAI_DEM"
 
-  bd_ms=$(date +%s%3N)
+  bay_gio
+  bd_ms=$GIO_MS
   set +e
   "$@" 2>&1 | tee "$dir/$buoc.out"
   ma=${PIPESTATUS[0]}
   set -e
-  kt_ms=$(date +%s%3N)
+  bay_gio
+  kt_ms=$GIO_MS
   bd=$(date -u -d "@$((bd_ms / 1000))" +%Y-%m-%dT%H:%M:%SZ)
   kt=$(date -u -d "@$((kt_ms / 1000))" +%Y-%m-%dT%H:%M:%SZ)
   printf 'bat_dau\t%s\t%s\nket_thuc\t%s\t%s\nexit\t%s\n' "$bd" "$bd_ms" "$kt" "$kt_ms" "$ma" >"$dir/$buoc.moc"

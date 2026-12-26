@@ -558,8 +558,8 @@ func TestDoTaiListing_Do_LayMauQuaDockerGia(t *testing.T) {
 	}
 	bdMs, _ := strconv.ParseInt(strings.Split(dongMoc[0], "\t")[2], 10, 64)
 	ktMs, _ := strconv.ParseInt(strings.Split(dongMoc[1], "\t")[2], 10, 64)
-	// Mốc dùng wall clock có thể được chỉnh trên CI; không dùng để đo sleep.
-	if ktMs <= bdMs || strings.Split(dongMoc[0], "\t")[1] != dtIso(bdMs) ||
+	// Mốc đếm theo đồng hồ đơn điệu, bước 10 ms: hiệu hai mốc hụt nhiều nhất 10 ms.
+	if ktMs-bdMs < 1990 || strings.Split(dongMoc[0], "\t")[1] != dtIso(bdMs) ||
 		strings.Split(dongMoc[1], "\t")[1] != dtIso(ktMs) {
 		t.Errorf("mốc sai: %v", dongMoc)
 	}
@@ -647,6 +647,61 @@ func TestDoTaiListing_Do_LayMauQuaDockerGia(t *testing.T) {
 	}
 	if code != 3 {
 		t.Errorf("tom-tat exit=%d, muốn 3:\n%s", code, tt)
+	}
+}
+
+// Đồng hồ hệ thống lùi 3 giây giữa lúc lệnh chạy (máy CI bị chỉnh giờ): vòng lấy
+// mẫu vẫn mỗi giây một mẫu, và mốc vẫn đo đúng thời gian lệnh chạy.
+func TestDoTaiListing_Do_DongHoHeThongLui_VanDuMau(t *testing.T) {
+	g := taoDtGia(t)
+	that, err := exec.LookPath("date")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dateGia := `#!/usr/bin/env bash
+if [ "$*" = "+%s%3N" ] && [ -e "$FAKE_DIR/lui" ]; then
+  echo $(($(` + that + ` +%s%3N) - 3000))
+  exit
+fi
+exec ` + that + ` "$@"
+`
+	if err := os.WriteFile(filepath.Join(g.bin, "date"), []byte(dateGia), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, code := chayDoTai(t, g.env, "do", g.out, "lui", "-", "--", "bash", "-c",
+		`sleep 1; touch "$FAKE_DIR/lui"; sleep 2`)
+	if code != 0 {
+		t.Fatalf("exit=%d, muốn 0; output:\n%s", code, out)
+	}
+	moc, err := os.ReadFile(filepath.Join(g.out, "lui.moc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dongMoc := strings.Split(strings.TrimSuffix(string(moc), "\n"), "\n")
+	bdMs, _ := strconv.ParseInt(strings.Split(dongMoc[0], "\t")[2], 10, 64)
+	ktMs, _ := strconv.ParseInt(strings.Split(dongMoc[1], "\t")[2], 10, 64)
+	// Bước 10 ms của đồng hồ đơn điệu: hiệu hai mốc hụt nhiều nhất 10 ms.
+	if ktMs-bdMs < 2990 {
+		t.Errorf("mốc cách nhau %d ms, muốn ≥ 2990 (lệnh chạy 3 s)", ktMs-bdMs)
+	}
+	tsv, err := os.ReadFile(filepath.Join(g.out, "lui.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var truoc int64
+	trongKhoang := 0
+	for _, d := range strings.Split(strings.TrimSuffix(string(tsv), "\n"), "\n")[1:] {
+		ms, _ := strconv.ParseInt(strings.Split(d, "\t")[0], 10, 64)
+		if truoc != 0 && ms-truoc < 990 {
+			t.Errorf("hai mẫu liền nhau cách %d ms, muốn ≥ 990", ms-truoc)
+		}
+		truoc = ms
+		if ms >= bdMs && ms <= ktMs {
+			trongKhoang++
+		}
+	}
+	if trongKhoang < 2 {
+		t.Errorf("chỉ %d mẫu trong khoảng lệnh chạy 3 s:\n%s", trongKhoang, tsv)
 	}
 }
 
