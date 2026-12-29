@@ -345,3 +345,20 @@ func TestShutdown_WorkerDungTruocHTTP(t *testing.T) {
 		t.Errorf("Dung/Cho không theo thứ tự worker: %v", su)
 	}
 }
+
+func TestTaoNotificationEmail_ThieuHost_KhongBoot(t *testing.T) {
+	d := testDeps()
+	cfg := *d.Cfg
+	cfg.MailFrom, cfg.SMTPHost, cfg.SMTPPort = "no-reply@fs.test", "", 1025
+	d.Cfg = &cfg
+	if _, err := dungWorkers(d, []string{worker.NotificationEmail}); err == nil || !strings.Contains(err.Error(), "SMTP_HOST") {
+		t.Fatalf("thiếu SMTP_HOST: %v", err)
+	}
+	cfg.SMTPHost = "smtp.test"
+	if ws, err := dungWorkers(d, []string{worker.NotificationEmail}); err != nil || len(ws) != 1 {
+		t.Fatalf("đủ cấu hình: %v", err)
+	}
+	if bangWorker[worker.NotificationEmail].CanMQ {
+		t.Error("worker email không cần RabbitMQ")
+	}
+}

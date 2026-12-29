@@ -390,3 +390,19 @@ func TestLoad_GoWorkersOn_DocDanhSach(t *testing.T) {
 		t.Errorf("WorkersOn = %#v, muốn [search-popular file-gc]", cfg.WorkersOn)
 	}
 }
+
+func TestLoad_Email(t *testing.T) {
+	env := envDayDu()
+	c, err := loadFrom(env)
+	if err != nil || c.MailFrom != "no-reply@flash-sale.local" || c.SMTPHost != "" || c.SMTPPort != 1025 || c.SMTPUser != "" || c.SMTPPass != "" {
+		t.Errorf("mặc định: %q %q %d, %v", c.MailFrom, c.SMTPHost, c.SMTPPort, err)
+	}
+	env["MAIL_FROM"], env["SMTP_HOST"], env["SMTP_PORT"], env["SMTP_USER"], env["SMTP_PASS"] = "a@b.test", "smtp.test", "587", "u", "p"
+	if c, err = loadFrom(env); err != nil || c.MailFrom != "a@b.test" || c.SMTPHost != "smtp.test" || c.SMTPPort != 587 || c.SMTPUser != "u" || c.SMTPPass != "p" {
+		t.Errorf("đọc env: %q %q %d, %v", c.MailFrom, c.SMTPHost, c.SMTPPort, err)
+	}
+	env["SMTP_PORT"] = "abc"
+	if _, err = loadFrom(env); err == nil || !strings.Contains(err.Error(), "SMTP_PORT") {
+		t.Errorf("cổng hỏng: %v", err)
+	}
+}

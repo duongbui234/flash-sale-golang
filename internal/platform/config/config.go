@@ -149,6 +149,14 @@ type Config struct {
 	// WorkersOn là GO_WORKERS_ON đã qua worker.PhanTich (spec SP4 §3.4): tên
 	// worker chạy ngầm Go bật, mặc định rỗng. Tên lạ ⇒ không boot.
 	WorkersOn []string
+
+	// Email của worker notification-email, cùng tên env và mặc định với Nest, trừ SMTP_HOST:
+	// không có mặc định, bật worker mà thiếu nó thì không boot.
+	MailFrom string
+	SMTPHost string
+	SMTPPort int
+	SMTPUser string
+	SMTPPass string
 }
 
 // MinShadowMirrorSecretLen là độ dài tối thiểu (byte) của SHADOW_MIRROR_SECRET,
@@ -381,6 +389,12 @@ func loadFrom(env map[string]string) (*Config, error) {
 		missing = append(missing, fmt.Sprintf("GO_WORKERS_ON (%v)", err))
 	}
 	c.WorkersOn = workersOn
+
+	if c.MailFrom = str("MAIL_FROM", false); c.MailFrom == "" {
+		c.MailFrom = "no-reply@flash-sale.local"
+	}
+	c.SMTPHost, c.SMTPPort = str("SMTP_HOST", false), num("SMTP_PORT", 1025, false)
+	c.SMTPUser, c.SMTPPass = str("SMTP_USER", false), str("SMTP_PASS", false)
 
 	// BCRYPT_ROUNDS còn có max(14) (env.validation.ts:43): lớn hơn thì Nest
 	// không boot, Go cũng vậy. Giá trị lỗi ở soJoi đã về mặc định 12 nên

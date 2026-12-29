@@ -70,6 +70,7 @@ var bangWorker = map[string]dongBangWorker{
 	worker.FlashSale:           {Tao: taoFlashSale},
 	worker.FlashSaleMetrics:    {Tao: taoFlashSaleMetrics},
 
+	worker.NotificationEmail:    {Tao: taoNotificationEmail},
 	worker.NotificationDispatch: {CanMQ: true, Tao: taoNotificationDispatch},
 }
 
