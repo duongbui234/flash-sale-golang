@@ -923,6 +923,79 @@ func TestRouter_SegmentKhongDecodeDuoc_400TruocKhiSoRoute(t *testing.T) {
 	}
 }
 
+// TestRouter_404NgoaiApiV1_KhongCorrelation (ID-011, SP6 lát 4): middleware
+// correlation của Nest chỉ phủ '/api/v1/{*path}' (không phân biệt hoa thường, kể
+// cả "/api/v1" trần). 404 ngoài đó không có X-Correlation-ID và thân mang
+// correlationId "unknown", dù client gửi id. Đo trên Nest 7919b98 bằng socket thô.
+func TestRouter_404NgoaiApiV1_KhongCorrelation(t *testing.T) {
+	h := buildRouter(testDeps())
+	for _, c := range []struct {
+		path string
+		co   bool
+	}{
+		{"/", false}, {"/zzz", false}, {"/zzz/%FF", false}, {"/api", false}, {"//", false}, {"/api//v1/products", false},
+		{"//api/v1/health/live", false}, {"/favicon.ico", false}, {"/api/v1%FF", false}, {"/api/v12/x", false}, {"/api/docs", false},
+		{"/api/v1", true}, {"/api/v1/", true}, {"/api/v1//products", true}, {"/api/v1/nope", true}, {"/API/V1/nope", true},
+		{"/api/v1/nope?x=/zzz", true},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodPost, "PROPFIND"} {
+			req := httptest.NewRequest(method, c.path, nil)
+			req.Header.Set("X-Correlation-ID", "khach-gui")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			var than struct {
+				CorrelationID string `json:"correlationId"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &than); err != nil {
+				t.Fatalf("%s %s: %v: %s", method, c.path, err, rec.Body.String())
+			}
+			muonHeader, muonThan := []string(nil), "unknown"
+			if c.co {
+				muonHeader, muonThan = []string{"khach-gui"}, "khach-gui"
+			}
+			if got := rec.Header().Values("X-Correlation-ID"); rec.Code != http.StatusNotFound || !slices.Equal(got, muonHeader) || than.CorrelationID != muonThan {
+				t.Errorf("%s %s = %d, X-Correlation-ID %q, correlationId %q; muốn 404, %q, %q", method, c.path, rec.Code, got, than.CorrelationID, muonHeader, muonThan)
+			}
+		}
+	}
+}
+
+// TestRouter_Preflight_MoiPath (ID-004, SP6 lát 4): "*" sang go thì preflight của
+// mọi path tới Go. OPTIONS tới route có, route không có, path ngoài /api/v1, path
+// có segment rỗng hay %FF, có hay không có Origin đều ra 204 với đúng bộ header
+// CORS mà Nest 7919b98 trả (đo bằng socket thô).
+func TestRouter_Preflight_MoiPath(t *testing.T) {
+	d := testDeps()
+	h := buildRouter(d)
+	for _, path := range []string{"/", "/zzz", "//x", "*", "/api/v1/products", "/api/v1/nope", "/API/V1/x", "/api/v1/%FF", "/api/docs", "/api/v1/admin/feature-flags"} {
+		for _, origin := range []string{"", d.Cfg.FrontendURL, "http://evil.example"} {
+			req := httptest.NewRequest(http.MethodOptions, path, nil)
+			if origin != "" {
+				req.Header.Set("Origin", origin)
+				req.Header.Set("Access-Control-Request-Method", "POST")
+				req.Header.Set("Access-Control-Request-Headers", "x-csrf-token,content-type")
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			muon := map[string]string{
+				"Access-Control-Allow-Origin": d.Cfg.FrontendURL, "Access-Control-Allow-Credentials": "true",
+				"Access-Control-Allow-Methods": "GET,HEAD,PUT,PATCH,POST,DELETE", "Vary": "Origin, Access-Control-Request-Headers",
+			}
+			if origin != "" {
+				muon["Access-Control-Allow-Headers"] = "x-csrf-token,content-type"
+			}
+			if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+				t.Errorf("OPTIONS %s (origin %q) = %d %q, muốn 204 rỗng", path, origin, rec.Code, rec.Body.String())
+			}
+			for k, v := range muon {
+				if got := rec.Header().Get(k); got != v {
+					t.Errorf("OPTIONS %s (origin %q): %s = %q, muốn %q", path, origin, k, got, v)
+				}
+			}
+		}
+	}
+}
+
 // subrouterAPI trả sub-router "/api/v1" của mux THẬT (buildMux). Lát này chưa
 // có route Go nào có param, nên test gắn route TỔNG HỢP vào đúng sub-router
 // đó: request đi qua đúng chuỗi middleware cấp mux (DecodeSegments,

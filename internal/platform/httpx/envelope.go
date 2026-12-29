@@ -4,6 +4,7 @@ package httpx
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
 // DefaultOKMessage khớp giá trị mặc định của TransformInterceptor bên NestJS
@@ -74,8 +75,22 @@ func WriteErr(w http.ResponseWriter, r *http.Request, status int, msg string) {
 // `GET /api/v1/nope?x=1&y=2` → "Cannot GET /api/v1/nope?x=1&y=2";
 // `GET /api/v1/nope/%3Cscript%3E` giữ nguyên "%3Cscript%3E". r.URL.RequestURI()
 // cho đúng chuỗi đó (EscapedPath + RawQuery), khác r.URL.Path (đã decode).
+//
+// Ngoài '/api/v1/{*path}' thì correlation middleware của Nest không chạy: không
+// có X-Correlation-ID, correlationId là "unknown" (ID-011).
 func WriteRouteNotFound(w http.ResponseWriter, r *http.Request) {
-	WriteErr(w, r, http.StatusNotFound, "Cannot "+r.Method+" "+r.URL.RequestURI())
+	ngoai := !trongAPIV1(r.URL.EscapedPath())
+	if ngoai {
+		w.Header().Del("X-Correlation-ID")
+	}
+	WriteLoi(w, r, ThanLoi{Status: http.StatusNotFound, Msg: "Cannot " + r.Method + " " + r.URL.RequestURI(), NgoaiNguCanh: ngoai})
+}
+
+// trongAPIV1: path (dạng escape) thuộc '/api/v1/{*path}' của Express, tức
+// "/api/v1" hay "/api/v1/…", không phân biệt hoa thường.
+func trongAPIV1(p string) bool {
+	const goc = "/api/v1"
+	return len(p) >= len(goc) && strings.EqualFold(p[:len(goc)], goc) && (len(p) == len(goc) || p[len(goc)] == '/')
 }
 
 // WriteRaw bỏ qua envelope — dùng cho webhook (tương đương @SkipResponseTransform)
