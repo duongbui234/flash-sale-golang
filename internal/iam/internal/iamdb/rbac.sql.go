@@ -7,6 +7,7 @@ package iamdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -83,4 +84,80 @@ func (q *Queries) KhoaQuyenCuaRole(ctx context.Context, role string) ([]string, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const themMoiQuyenChoAdmin = `-- name: ThemMoiQuyenChoAdmin :execrows
+INSERT INTO iam.role_permissions (role, permission_id, created_at)
+SELECT 'ADMIN'::iam."Role", p.id, $1::timestamp
+FROM iam.permissions p
+WHERE NOT EXISTS (SELECT 1 FROM iam.role_permissions rp WHERE rp.role = 'ADMIN' AND rp.permission_id = p.id)
+ORDER BY p.id
+ON CONFLICT (role, permission_id) DO NOTHING
+`
+
+// ROLE_PERMISSIONS.ADMIN = '__ALL__': mọi quyền đang có trong DB, kể cả khoá
+// không còn trong code.
+func (q *Queries) ThemMoiQuyenChoAdmin(ctx context.Context, luc time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, themMoiQuyenChoAdmin, luc)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const themQuyenChoVaiTro = `-- name: ThemQuyenChoVaiTro :execrows
+INSERT INTO iam.role_permissions (role, permission_id, created_at)
+SELECT $1::text::iam."Role", p.id, $2::timestamp
+FROM unnest($3::text[]) WITH ORDINALITY AS k(khoa, tt)
+JOIN iam.permissions p ON p.key = k.khoa
+WHERE NOT EXISTS (SELECT 1 FROM iam.role_permissions rp
+                  WHERE rp.role = $1::text::iam."Role" AND rp.permission_id = p.id)
+ORDER BY k.tt
+ON CONFLICT (role, permission_id) DO NOTHING
+`
+
+type ThemQuyenChoVaiTroParams struct {
+	Role string
+	Luc  time.Time
+	Khoa []string
+}
+
+// createMany({ data, skipDuplicates: true }) cho SELLER, USER, theo thứ tự khai
+// trong ROLE_PERMISSIONS (thứ tự id là thứ tự mảng permissions của refresh).
+func (q *Queries) ThemQuyenChoVaiTro(ctx context.Context, arg ThemQuyenChoVaiTroParams) (int64, error) {
+	result, err := q.db.Exec(ctx, themQuyenChoVaiTro, arg.Role, arg.Luc, arg.Khoa)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const themQuyenConThieu = `-- name: ThemQuyenConThieu :execrows
+
+INSERT INTO iam.permissions (key, created_at)
+SELECT k.khoa, $1::timestamp
+FROM unnest($2::text[]) WITH ORDINALITY AS k(khoa, tt)
+WHERE NOT EXISTS (SELECT 1 FROM iam.permissions p WHERE p.key = k.khoa)
+ORDER BY k.tt
+ON CONFLICT (key) DO NOTHING
+`
+
+type ThemQuyenConThieuParams struct {
+	Luc  time.Time
+	Khoa []string
+}
+
+// Đồng bộ quyền lúc boot (SP6 lát 4, spec SP6 §7.5): ba câu dưới chỉ THÊM dòng
+// còn thiếu, không sửa, không xoá, và không đụng sequence khi đã đủ. Chạy trong
+// một tx giữ khoá advisory 'boot-dong-bo-quyen' (rbac.Module.DongBo, ID-070);
+// ON CONFLICT để Nest boot cùng lúc (không giữ khoá đó) không làm hỏng lượt này.
+// permission.upsert({ where: { key }, create: { key }, update: {} }) cho từng
+// khoá của PERMISSION_DEFS (authz.service.ts, syncPermissions): id cấp theo thứ
+// tự khai, description để NULL.
+func (q *Queries) ThemQuyenConThieu(ctx context.Context, arg ThemQuyenConThieuParams) (int64, error) {
+	result, err := q.db.Exec(ctx, themQuyenConThieu, arg.Luc, arg.Khoa)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

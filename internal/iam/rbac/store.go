@@ -3,8 +3,8 @@
 // Module iam/rbac là phần DỮ LIỆU của phân quyền (ADR-004 §4: authz →
 // platform/authz cơ chế + iam/rbac dữ liệu): chủ iam.permissions,
 // iam.role_permissions (db/ownership.yaml) và cache Redis perms:<role> dùng
-// CHUNG với NestJS (AuthzService, authz.service.ts). Go chỉ đọc RBAC, không
-// đồng bộ (spec SP2 A28): Nest vẫn ghi hai bảng và warm cache lúc boot.
+// CHUNG với NestJS (AuthzService, authz.service.ts). Từ SP6 lát 4 Go tự đồng bộ
+// hai bảng và làm nóng cache lúc boot (dongbo.go), thay spec SP2 A28.
 //
 // Lát 2a: QuyenCuaRole (= getPermissionsForRole; spec SP2 §8.1, A25, A29)
 // cho mảng permissions của refresh. Phần kiểm quyền (CoQuyen, PoliciesGuard)
