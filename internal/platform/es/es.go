@@ -26,9 +26,12 @@ type Client struct {
 	raw *elastic.Client
 	// ghi: client cho Index/Delete/Bulk (ghi.go), chung transport với raw
 	// nhưng KHÔNG tự thử lại — goiGhi tự chạy vòng thử lại của
-	// @elastic/transport 8.11.0 (bản Nest cài), khác bảng thử lại của raw mà
-	// Search dùng (ID-018).
-	ghi        *elastic.Client
+	// @elastic/transport 8.11.0 (bản Nest cài); raw của Search khác ở chỗ thử
+	// lại lỗi kết nối ngay, không lùi (ID-018).
+	ghi *elastic.Client
+	// chep: như ghi, hạn mỗi lượt là hanChepIndex (quanly.go). Hạn chờ header
+	// nằm ở transport nên cần transport riêng.
+	chep       *elastic.Client
 	maxRetries int
 	// luiLai: thời gian chờ trước lần thử lại thứ lan (từ 1) sau lỗi kết nối
 	// của lệnh ghi; luiLaiNhuTransport, test thay được.
@@ -36,12 +39,9 @@ type Client struct {
 }
 
 // New dựng client cấu hình như NestJS: `new Client({ node, requestTimeout,
-// maxRetries, compression: true })` trên @elastic/transport 8.4.1 (KS1d Nn
-// §3.1, Sg §3). Không dial, không ping: lỗi ở đây chỉ là lỗi cấu hình.
-//
-// Bản Nest 475ac71 thực sự cài là @elastic/transport 8.11.0 (SP4a Task 11).
-// Lệnh ghi (ghi.go) đã theo 8.11.0; bảng thử lại của Search (raw) vẫn theo
-// 8.4.1, chờ xét lại ở ID-018 (8.11.0 không thử lại TimeoutError).
+// maxRetries, compression: true })` trên @elastic/transport 8.11.0, bản Nest
+// cài. Số dòng Transport.js, UndiciConnection.js trong file này lấy từ 8.4.1
+// (KS1d Nn §3.1, Sg §3). Không dial, không ping: lỗi ở đây chỉ là lỗi cấu hình.
 func New(c *config.Config) (*Client, error) { return moi(c, nil) }
 
 // moi là New có thêm boc: test bọc http.RoundTripper để đếm lượt thử cả khi
@@ -85,16 +85,26 @@ func moi(c *config.Config, boc func(http.RoundTripper) http.RoundTripper) (*Clie
 	if err != nil {
 		return nil, err
 	}
-	ghi, err := elastic.NewClient(elastic.Config{
+	ghi, err := khongThuLai(c, rt)
+	if err != nil {
+		return nil, err
+	}
+	trChep, _ := taoTransport(hanChepIndex)
+	chep, err := khongThuLai(c, docThanTrongLuot{next: trChep, han: hanChepIndex})
+	if err != nil {
+		return nil, err
+	}
+	return &Client{raw: raw, ghi: ghi, chep: chep, maxRetries: c.ElasticsearchMaxRetries, luiLai: luiLaiNhuTransport}, nil
+}
+
+// khongThuLai dựng client không tự thử lại: goiLai chạy vòng thử lại.
+func khongThuLai(c *config.Config, rt http.RoundTripper) (*elastic.Client, error) {
+	return elastic.NewClient(elastic.Config{
 		Addresses:           []string{c.ElasticsearchNode},
 		DisableRetry:        true,
 		CompressRequestBody: true,
 		Transport:           rt,
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &Client{raw: raw, ghi: ghi, maxRetries: c.ElasticsearchMaxRetries, luiLai: luiLaiNhuTransport}, nil
 }
 
 // Kết nối tới ES như undici 5.29.0 dưới @elastic/transport 8.4.1 của Nest
@@ -137,17 +147,11 @@ func taoTransport(han time.Duration) (*http.Transport, *net.Dialer) {
 	return tr, d
 }
 
-// thuLaiKhiLoi: Nest retry TimeoutError và ConnectionError, không retry khi
-// chính người gọi huỷ (RequestAbortedError). Mặc định nil của go-elasticsearch
-// retry MỌI lỗi, kể cả lỗi context của người gọi.
-//
-// Xét ctx của REQUEST, KHÔNG xét errors.Is(err, context.DeadlineExceeded):
-// lỗi ResponseHeaderTimeout của net/http ("timeout awaiting response
-// headers") trả true cho errors.Is(err, context.DeadlineExceeded)
-// (net/http/transport.go:2720), nên xét lỗi sẽ bỏ luôn retry-on-timeout của
-// Nest (ES treo ⇒ 3 lượt).
-func thuLaiKhiLoi(req *http.Request, _ error) bool {
-	return req.Context().Err() == nil
+// thuLaiKhiLoi: Nest thử lại ConnectionError; không thử lại TimeoutError
+// (retryOnTimeout mặc định false ở 8.11.0) và RequestAbortedError (chính người
+// gọi huỷ). Mặc định nil của go-elasticsearch thử lại MỌI lỗi.
+func thuLaiKhiLoi(req *http.Request, err error) bool {
+	return req.Context().Err() == nil && TenLoiNest(err) != "TimeoutError"
 }
 
 // docThanTrongLuot đọc HẾT thân response ngay trong RoundTrip của mỗi lượt

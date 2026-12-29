@@ -165,8 +165,7 @@ func ghiLuiLai(c *Client) *[]int {
 }
 
 // Hết hạn chờ header (TimeoutError): 8.11.0 có retryOnTimeout mặc định false
-// (Transport.js:254, :601-608) ⇒ ném ngay, 1 lượt, không lùi. Search vẫn thử
-// lại timeout (ID-018, chưa đổi).
+// (Transport.js:254, :601-608) ⇒ ném ngay, 1 lượt, không lùi.
 func TestGhi_HetGioChoHeader_KhongThuLai(t *testing.T) {
 	for ten, goi := range lenhGhi {
 		t.Run(ten, func(t *testing.T) {

@@ -78,10 +78,15 @@ func (c *Client) Bulk(ctx context.Context, ndjson []byte, refresh string) ([]byt
 //     ctx xong trong lúc lùi ⇒ lỗi ctx (đầu lượt sau của Nest kiểm
 //     signal.aborted ⇒ RequestAbortedError).
 //
-// Search KHÔNG đi qua đây: nó giữ bảng thử lại cũ của raw (ID-018).
+// Search KHÔNG đi qua đây: lỗi kết nối của nó thử lại ngay, không lùi (ID-018).
 func (c *Client) goiGhi(ctx context.Context, lenh string, goi func(*elastic.Client) (*esapi.Response, error)) ([]byte, error) {
+	return c.goiLai(ctx, c.ghi, lenh, goi)
+}
+
+// goiLai là goiGhi trên client cl (ChepIndex dùng client có hạn riêng).
+func (c *Client) goiLai(ctx context.Context, cl *elastic.Client, lenh string, goi func(*elastic.Client) (*esapi.Response, error)) ([]byte, error) {
 	for lan := 0; ; lan++ {
-		res, err := goi(c.ghi)
+		res, err := goi(cl)
 		if err != nil {
 			if lan >= c.maxRetries || ctx.Err() != nil || TenLoiNest(err) != "ConnectionError" {
 				return nil, err

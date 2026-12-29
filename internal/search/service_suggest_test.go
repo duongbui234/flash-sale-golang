@@ -534,8 +534,8 @@ func TestSongSong_PanicGiuGiaTriVaStack(t *testing.T) {
 
 // Suggest với client ES THẬT (es.New như binary, MaxRetries 2, timeout mỗi
 // lượt 500 ms) trỏ vào httptest (Review Focus (5)): 400, 404, 429, 500 ⇒ 1
-// lượt; 502, 503, 504 ⇒ 3 lượt; đứt kết nối ⇒ 3 lượt; chậm quá timeout ⇒ 3
-// lượt; mọi ca đều là lỗi của Suggest (500), không fallback.
+// lượt; 502, 503, 504 ⇒ 3 lượt; đứt kết nối ⇒ 3 lượt; chậm quá timeout ⇒ 1
+// lượt (ID-018); mọi ca đều là lỗi của Suggest (500), không fallback.
 func TestSuggest_ClientESThat_LuotThuVaLoi(t *testing.T) {
 	type ca struct {
 		ten    string
@@ -571,7 +571,7 @@ func TestSuggest_ClientESThat_LuotThuVaLoi(t *testing.T) {
 			case <-r.Context().Done():
 			}
 			traStatus(200)(w, r)
-		}, 3, 0},
+		}, 1, 0},
 		ca{"200 mà hit thiếu _source", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-Elastic-Product", "Elasticsearch")
 			_, _ = w.Write([]byte(`{"hits":{"hits":[{"_id":"a"}]}}`))

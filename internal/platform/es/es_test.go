@@ -338,11 +338,9 @@ func TestSearch_ThieuXElasticProduct_Loi(t *testing.T) {
 	}
 }
 
-// ES chậm quá timeout mỗi lượt: timeout VẪN được retry (TimeoutError của
-// Nest), 3 lượt liền nhau. Khoá quyết định xét ctx của request thay vì
-// errors.Is(err, DeadlineExceeded) — lỗi timeout của net/http khớp
-// DeadlineExceeded, xét lỗi thì chỉ còn 1 lượt.
-func TestSearch_ChamQuaTimeout_VanThu3Luot(t *testing.T) {
+// ES chậm quá timeout: không thử lại, như retryOnTimeout mặc định false của
+// @elastic/transport 8.11.0 (ID-018).
+func TestSearch_ChamQuaTimeout_KhongThuLai(t *testing.T) {
 	g := moiESGia(t, choRoiTra(450*time.Millisecond))
 	batDau := time.Now()
 	_, err := clientThu(t, g.srv.URL, 2, 300).Search(context.Background(), "products", thanSuggest)
@@ -350,33 +348,11 @@ func TestSearch_ChamQuaTimeout_VanThu3Luot(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "timeout awaiting response headers") {
 		t.Errorf("lỗi = %v, muốn timeout awaiting response headers", err)
 	}
-	if n := g.luot.Load(); n != 3 {
-		t.Errorf("số lượt = %d, muốn 3", n)
+	if n := g.luot.Load(); n != 1 {
+		t.Errorf("số lượt = %d, muốn 1", n)
 	}
-	if troi < 900*time.Millisecond || troi > 2*time.Second {
-		t.Errorf("thời gian = %v, muốn khoảng 3 × 300 ms", troi)
-	}
-}
-
-// Đúng số của Nest dev (timeout 3000 ms, 2 lần thử lại): ES trả sau 3,5 s ⇒
-// 3 lượt, khoảng 9 s (Nest hiệu dụng ~4 s/lượt, ~12 s: ID-018).
-func TestSearch_ChamQuaMacDinh3s_Thu3LuotKhoang9s(t *testing.T) {
-	if testing.Short() {
-		t.Skip("mất khoảng 9 s — chạy ở make test-int")
-	}
-	t.Parallel()
-	g := moiESGia(t, choRoiTra(3500*time.Millisecond))
-	batDau := time.Now()
-	_, err := clientThu(t, g.srv.URL, 2, 3000).Search(context.Background(), "products", thanSuggest)
-	troi := time.Since(batDau)
-	if err == nil {
-		t.Fatal("muốn lỗi timeout, nhận nil")
-	}
-	if n := g.luot.Load(); n != 3 {
-		t.Errorf("số lượt = %d, muốn 3", n)
-	}
-	if troi < 9*time.Second || troi > 10500*time.Millisecond {
-		t.Errorf("thời gian = %v, muốn khoảng 9 s", troi)
+	if troi < 300*time.Millisecond || troi > 800*time.Millisecond {
+		t.Errorf("thời gian = %v, muốn khoảng 300 ms", troi)
 	}
 }
 
