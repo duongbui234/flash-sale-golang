@@ -16,7 +16,7 @@
 //   mua <skuId> <người 1> <người 2> <người 3>
 //       ba route người mua, khoảng 24 phút. Socket nối QUA PROXY như trang web: vào phòng chờ →
 //       được gọi → người 1 mua 1 suất rồi trả tiền qua cổng MOCK, người 2 mua 2 suất rồi bỏ đó →
-//       người 3 đòi quá hạn mức → đơn 2 tự huỷ sau 15–16 phút, suất về chiến dịch → kết thúc.
+//       người 3 đòi quá hạn mức → đơn 2 tự huỷ sau 15,5–16,5 phút, suất về chiến dịch → kết thúc.
 //
 // Kho của SKU xong việc phải bằng lúc đầu. Để lại trên dev: một chiến dịch ENDED, các đơn
 // CANCELLED (đơn thường 1, chiến dịch 2), dòng audit, outbox, thông báo của chúng. Vòng
@@ -48,7 +48,7 @@ const BASE = e.BASE ?? 'http://localhost:8010', GO = e.GO ?? 'http://localhost:8
 const PG_CT = e.PG_CT ?? 'flashsale_postgres', REDIS_CT = e.REDIS_CT ?? 'flashsale_redis', RABBIT_CT = e.RABBIT_CT ?? 'flashsale_rabbitmq';
 const MK = e.VONG_PASSWORD ?? e.SEED_USER_PASSWORD, MK_ADMIN = e.ADMIN_PASSWORD ?? e.SEED_USER_PASSWORD;
 const SUAT = 5, TRUOC = 330, BAN = 180; // suất; giây tới giờ mở (Nest đòi hơn 5 phút); giây bán
-const BAN_MUA = 1080; // vòng mua: đơn bỏ đó phải tự huỷ (cron mỗi phút, 15–16 phút) khi còn đang bán
+const BAN_MUA = 1080; // vòng mua: đơn bỏ đó phải tự huỷ (hạn giữ 15 phút 30 giây, cron mỗi phút) khi còn đang bán
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const doiSo = process.argv.slice(2);

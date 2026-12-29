@@ -136,7 +136,7 @@ cd /home/ddevtk/code/flash-sale/frontend && NEXT_PUBLIC_API_URL=http://localhost
 3. Phải thấy hộp mua hiện ra mà không tải lại trang (sự kiện `checkout_ready` đi qua proxy), rồi mua được hai đơn, mỗi đơn 1 suất.
 4. Đơn thấy ở trang đơn hàng. Địa chỉ rỗng và không có nút thanh toán là đã biết (NB-186).
 
-Để tự hết hạn: hai đơn `CANCELLED` sau 15 đến 16 phút (cron `order-expiry` chạy mỗi phút), suất về chiến dịch.
+Để tự hết hạn: hai đơn `CANCELLED` sau 15,5 đến 16,5 phút (hạn giữ 15 phút 30 giây, cron `order-expiry` chạy mỗi phút), suất về chiến dịch.
 
 ## 6. Chốt chỉ đọc
 
