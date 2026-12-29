@@ -338,6 +338,13 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 		return
 	}
 
+	// Xin nâng cấp lên WebSocket: kết nối sống không mirror được, và recorder của shadow
+	// không Hijack được nên client sẽ nhận 502. Đi thẳng Nest như mode nest.
+	if r.Header.Get("Upgrade") != "" {
+		p.nest.ServeHTTP(w, r)
+		return
+	}
+
 	// Trường sample (spec §12.B): rule khai sample s < 1 thì chỉ mirror khoảng
 	// s phần request. Quyết định ở ĐÂY, trước khi đọc body, trước khi gỡ header
 	// điều kiện và sinh correlation id: request không được chọn đi đúng như
@@ -414,17 +421,8 @@ func (p *Proxy) serveShadow(w http.ResponseWriter, r *http.Request, rule Rule) {
 		r.Header.Del(h)
 	}
 
-	// GIỚI HẠN ĐÃ BIẾT, CHƯA SỬA (sẽ cắn ở SP6 — realtime/Engine.IO):
-	// httptest.ResponseRecorder KHÔNG triển khai http.Hijacker (và cũng
-	// không Flusher theo nghĩa streaming tới client). Chế độ shadow vì thế
-	// KHÔNG phục vụ được WebSocket upgrade hay long-polling/SSE: upstream
-	// gọi Hijack() sẽ nhận http.ErrNotSupported, và một response streaming
-	// bị gom trọn vào bộ nhớ rồi mới ghi ra một lần.
-	//
-	// Không sửa trong SP0 là CÓ CHỦ Ý: route realtime hiện đi thẳng chế độ
-	// "nest" (không shadow) theo routes.yaml, nên chưa có gì hỏng. SP6 nếu
-	// muốn shadow chúng thì phải thay recorder này bằng một ResponseWriter
-	// vừa ghi thẳng ra w vừa tee sang buffer, và tự forward Hijack/Flush.
+	// httptest.ResponseRecorder gom trọn phản hồi rồi mới ghi ra một lần, nên shadow không
+	// hợp với SSE hay long-polling. Request nâng cấp đã đi thẳng Nest ở trên.
 	var loiN loiMirror
 	nestRec := httptest.NewRecorder()
 	p.goiNestShadow(w, nestRec, r.WithContext(context.WithValue(r.Context(), loiNestKey{}, &loiN)), rule)

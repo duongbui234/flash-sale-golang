@@ -441,5 +441,9 @@
   mode: go
 - match: "GET /api/v1/metrics"
   mode: go
+# SP6 lát 3 — máy chủ Socket.IO (docs/runbook-sp6-lat3.md). Cắt, lùi: đổi mode rồi kill -HUP;
+# kết nối đang mở ở lại bên cũ. Không để shadow: mirror một kết nối sống là vô nghĩa.
+- match: "GET /socket.io/"
+  mode: nest
 - match: "*"
   mode: nest
