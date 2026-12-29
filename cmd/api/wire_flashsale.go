@@ -26,7 +26,7 @@ func phatCua(d routerDeps) interface {
 
 func mountFlashSale(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo) {
 	flashsale.New(flashsale.Deps{DB: d.Pool, Redis: d.Redis, Guards: g, Logger: d.Logger, Audit: au, Env: d.Cfg.Env, Now: d.Now, Loc: d.Loc,
-		RedisMua: d.RedisNgam, Phat: phatCua(d), Co: featureflag.NewDanhGia(d.Pool, d.Logger),
+		RedisMua: d.RedisNgam, Phat: phatCua(d), Co: featureflag.NewDanhGia(d.Pool, d.Logger, d.Obs.Registry()),
 		Idem:    idempotency.New(idempotency.Deps{Pool: d.Pool, Han: pg.HanTxTheoEnv(d.Cfg.Env), Logger: d.Logger, Now: d.Now}),
 		NhomDon: d.NhomDon, Ngau3: d.Ngau3}).Mount(r)
 }

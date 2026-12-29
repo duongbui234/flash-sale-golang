@@ -3,8 +3,13 @@ package lifecycle
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 )
 
 // Budget khớp ShutdownService của NestJS. K8s manifest đặt
@@ -24,6 +29,7 @@ type hook struct {
 type Shutdown struct {
 	logger     *slog.Logger
 	p1, p2, p3 []hook
+	doPha      *prometheus.HistogramVec // nil: không đo
 }
 
 func NewShutdown(logger *slog.Logger) *Shutdown { return &Shutdown{logger: logger} }
@@ -54,6 +60,12 @@ func (s *Shutdown) Run(ctx context.Context, signal string) error {
 // thể là không bao giờ) — chấp nhận được vì runPhase chỉ được gọi một lần khi
 // tiến trình đang thoát, không phải một vòng lặp tái sử dụng.
 func (s *Shutdown) runPhase(parent context.Context, num int, hooks []hook, budget time.Duration) {
+	if s.doPha != nil {
+		dau := clock.NowMono()
+		defer func() {
+			s.doPha.WithLabelValues(strconv.Itoa(num)).Observe(clock.NowMono().Sub(dau).Seconds())
+		}()
+	}
 	if len(hooks) == 0 {
 		return
 	}

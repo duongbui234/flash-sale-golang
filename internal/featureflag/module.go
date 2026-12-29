@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
@@ -21,6 +22,7 @@ type Deps struct {
 	Logger          *slog.Logger
 	Audit           *audit.Bo
 	Kenh, JWTSecret string
+	Metric          prometheus.Registerer // nil: không phát metric
 }
 
 type Module struct {
@@ -30,6 +32,7 @@ type Module struct {
 
 func New(d Deps) *Module {
 	s := NewService(d.DB, NewInvalidator(d.Redis, d.Kenh, d.Logger), d.Audit, d.Now, d.Logger)
+	s.dem = dangKyMetric(d.Metric)
 	return &Module{h: &handler{s: s, secret: d.JWTSecret}, guards: d.Guards}
 }
 

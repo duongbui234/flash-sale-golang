@@ -100,6 +100,7 @@ type Service struct {
 	au  *audit.Bo
 	now func() time.Time
 	log *slog.Logger
+	dem *boDem // nil: không đếm
 }
 
 // NewService: now nil ⇒ clock.NowUTC; log nil ⇒ slog.Default().
@@ -136,6 +137,7 @@ func (s *Service) Get(ctx context.Context, name string) (*Flag, error) {
 		return nil, nil
 	}
 	if err != nil {
+		s.dem.docLoi()
 		s.log.ErrorContext(ctx, "PG read failed", slog.String("flag", name))
 		return nil, nil
 	}
@@ -188,6 +190,9 @@ func (s *Service) Create(ctx context.Context, user string, in TaoFlag, ng audit.
 	f := flagTu(d)
 	s.au.Ghi(ctx, audit.Muc{UserID: user, Action: "feature_flag.created", EntityType: "FeatureFlag",
 		EntityID: f.ID.String(), NewValue: giaTriAudit(f), Nguon: ng})
+	if f.KillSwitch {
+		s.dem.moCongTac(f.Name)
+	}
 	if err := s.iv.Xoa(ctx, f.Name, int64(f.Version), "updated"); err != nil {
 		return Flag{}, err
 	}
@@ -254,7 +259,11 @@ func (s *Service) Update(ctx context.Context, name, user string, in SuaFlag, ng 
 		m.OldValue = giaTriAudit(*before)
 	}
 	s.au.Ghi(ctx, m)
+	if after.KillSwitch {
+		s.dem.moCongTac(after.Name)
+	}
 	if after.KillSwitch && before != nil && before.Enabled != after.Enabled {
+		s.dem.doiCongTac(after.Name, after.Enabled)
 		s.log.WarnContext(ctx, fmt.Sprintf("Kill switch flag %q toggled to %t by user %s", after.Name, after.Enabled, user))
 	}
 	if err := s.iv.Xoa(ctx, after.Name, int64(after.Version), "updated"); err != nil {

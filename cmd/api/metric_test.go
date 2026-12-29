@@ -134,6 +134,33 @@ func TestWorkers_MetricBreakerDungChung(t *testing.T) {
 	}
 }
 
+// Hai counter feature_flag_* mà rule cảnh báo đọc nằm trên registry của Obs ngay khi router
+// dựng xong, và run() mở sẵn chuỗi của chúng cùng số đo pha tắt máy (SP6 lát 1).
+func TestRouter_MetricCanhBaoFeatureFlagVaTatMay(t *testing.T) {
+	d := testDeps()
+	_ = buildRouter(d)
+	for ten, nhan := range map[string][]string{
+		"feature_flag_kill_switch_toggles_total": {"flag", "new_state"},
+		"feature_flag_eval_errors_total":         {"source"},
+	} {
+		help := map[string]string{"feature_flag_kill_switch_toggles_total": "Kill switch flag toggle events",
+			"feature_flag_eval_errors_total": "Feature flag evaluation errors"}[ten]
+		var da prometheus.AlreadyRegisteredError
+		if err := d.Obs.Registry().Register(prometheus.NewCounterVec(prometheus.CounterOpts{Name: ten, Help: help}, nhan)); !errors.As(err, &da) {
+			t.Errorf("%s chưa đăng ký vào registry của Obs (Register = %v)", ten, err)
+		}
+	}
+	raw, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dong := range []string{"sd.DangKyMetric(observability.Registry())", "featureflag.MoMetric(ctx, pool, observability.Registry(), logger)"} {
+		if strings.Count(string(raw), dong) != 1 {
+			t.Errorf("main.go: muốn đúng một `%s`", dong)
+		}
+	}
+}
+
 // run() đăng ký bộ cb_* đúng một lần vào registry của Obs và đưa nó vào
 // routerDeps.MetricBreaker (run() cần hạ tầng thật nên đọc mã nguồn).
 func TestRun_MetricBreakerVaoRouterDeps(t *testing.T) {

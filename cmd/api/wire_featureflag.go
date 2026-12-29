@@ -13,5 +13,5 @@ func mountFeatureFlag(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo) {
 		kenh = "feature-flags:invalidate"
 	}
 	featureflag.New(featureflag.Deps{DB: d.Pool, Redis: d.Redis, Guards: g, Now: d.Now,
-		Logger: d.Logger, Audit: au, Kenh: kenh, JWTSecret: d.Cfg.JWTSecret}).Mount(r)
+		Logger: d.Logger, Audit: au, Kenh: kenh, JWTSecret: d.Cfg.JWTSecret, Metric: d.Obs.Registry()}).Mount(r)
 }

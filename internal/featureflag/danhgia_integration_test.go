@@ -23,7 +23,7 @@ func TestDanhGia_KhopNest(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	ctx := context.Background()
-	d := NewDanhGia(pool, slog.New(slog.DiscardHandler))
+	d := NewDanhGia(pool, slog.New(slog.DiscardHandler), nil)
 
 	const ten = "flash_sale_kill_switch"
 	var u []string

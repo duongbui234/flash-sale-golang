@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ddevtk/flash-sale-golang/internal/featureflag"
 	"github.com/ddevtk/flash-sale-golang/internal/iam/auth"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -99,6 +100,8 @@ func run() error {
 	// Shutdown dựng TRƯỚC router: module đăng ký việc chờ ở pha 2 lúc mount
 	// (bộ ghi search_log — routerDeps.ChoPha2).
 	sd := lifecycle.NewShutdown(logger)
+	sd.DangKyMetric(observability.Registry())
+	featureflag.MoMetric(ctx, pool, observability.Registry(), logger)
 
 	// Hash dummy của login (spec SP2 §12.1 M7, NB-040): bcrypt cost 12 hợp lệ
 	// của 32 byte ngẫu nhiên, sinh MỘT lần trước khi dựng router (khoảng
