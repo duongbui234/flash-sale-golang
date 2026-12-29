@@ -151,6 +151,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $PROXY/api/docs                        
 curl -s -w ' %{http_code}\n' $PROXY/khong-co                                              # 404, thân có "Cannot GET /khong-co"
 curl -s -w ' %{http_code}\n' --path-as-is $PROXY//api/v1/products                         # 404
 curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS -H "Origin: $FRONTEND_URL" -H 'Access-Control-Request-Method: POST' $PROXY/api/v1/cart   # 204
+# chạy lần lượt: mỗi tài khoản chỉ giữ 5 phiên, chạy cùng lúc quá 5 lát thì lát đăng nhập trước bị đá và trượt 401
 smoke 3c 30; smoke 3e 31; smoke 4b1 32; smoke 4b3 33; smoke 5l4 34      # năm dòng "n/n ca đạt", không dòng nào khác
 for u in notifications notifications/unread-count me/notification-preferences; do curl -s -o /dev/null -w "$u %{http_code}\n" $PROXY/api/v1/$u; done   # 401 cả ba
 SMOKE_XFF=10.150.7.35 MONG=go BASE=$PROXY node scripts/smoke-socket.mjs | tail -1      # mọi ca đạt
