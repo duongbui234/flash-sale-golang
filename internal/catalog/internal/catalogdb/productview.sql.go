@@ -283,6 +283,40 @@ func (q *Queries) KiemDiemProductView(ctx context.Context, avg *string) error {
 	return err
 }
 
+const loIDProductDungLai = `-- name: LoIDProductDungLai :many
+SELECT p.id::text FROM catalog.products p
+WHERE p.deleted = 0 AND ($1::text IS NULL OR p.id > $1::text::uuid)
+ORDER BY p.id ASC LIMIT $2::text::bigint
+`
+
+type LoIDProductDungLaiParams struct {
+	Sau *string
+	Lo  *string
+}
+
+// rebuildAll (product-view.service.ts:86-96): một lô id theo con trỏ. sau NULL ⇒ lô đầu. lo là
+// batchSize của khách dưới dạng văn bản, để Postgres ép như với tham số của Prisma: "1_0" và
+// "0x10" chạy, "2.5" và "abc" lỗi, NULL là không giới hạn.
+func (q *Queries) LoIDProductDungLai(ctx context.Context, arg LoIDProductDungLaiParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, loIDProductDungLai, arg.Sau, arg.Lo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var p_id string
+		if err := rows.Scan(&p_id); err != nil {
+			return nil, err
+		}
+		items = append(items, p_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const rebuildProductView = `-- name: RebuildProductView :exec
 
 INSERT INTO catalog.product_view (

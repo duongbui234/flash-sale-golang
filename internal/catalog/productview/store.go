@@ -9,8 +9,8 @@
 // thêm FindAllCursor cho route listing (SQL động, store_dynamic.go, spec
 // §12.B). Phần GHI (ghi.go) và 9 consumer dựng view (consumer.go) là worker
 // product-view của SP4a (spec SP4 §4.4). SP4a Task 11 thêm phần đọc cho
-// worker search (ChoIndexTheoID, FindAllCursorChoIndex: ViewChoIndex). Module chưa có route HTTP nên chưa
-// có module.go/Mount: route admin rebuild thuộc SP sau.
+// worker search (ChoIndexTheoID, FindAllCursorChoIndex: ViewChoIndex). Hai
+// route quản trị dựng lại view (module.go, dunglai.go) có từ SP6 lát 1.
 //
 // store.go bọc sqlc (ADR-004 §5). Luật (c) của test/arch cấm module khác gọi
 // method sinh từ productview.sql, nên họ đọc view qua Reader và nhận View —

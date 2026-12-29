@@ -211,3 +211,11 @@ WHERE ps.product_id = sqlc.narg(product_id)::text::uuid AND ps.status = 1;
 UPDATE catalog.product_view
 SET total_stock = sqlc.arg(total_stock), viewed_at = sqlc.arg(luc), updated_at = sqlc.arg(luc)
 WHERE id = sqlc.arg(id)::text::uuid;
+
+-- name: LoIDProductDungLai :many
+-- rebuildAll (product-view.service.ts:86-96): một lô id theo con trỏ. sau NULL ⇒ lô đầu. lo là
+-- batchSize của khách dưới dạng văn bản, để Postgres ép như với tham số của Prisma: "1_0" và
+-- "0x10" chạy, "2.5" và "abc" lỗi, NULL là không giới hạn.
+SELECT p.id::text FROM catalog.products p
+WHERE p.deleted = 0 AND (sqlc.narg(sau)::text IS NULL OR p.id > sqlc.narg(sau)::text::uuid)
+ORDER BY p.id ASC LIMIT sqlc.narg(lo)::text::bigint;

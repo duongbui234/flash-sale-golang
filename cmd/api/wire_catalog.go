@@ -35,8 +35,8 @@ func mountCatalog(r chi.Router, d routerDeps, g guard.Set, au *audit.Bo, kho *st
 		MinioHost: d.Cfg.MinioHostReview, MinioBucket: d.Cfg.MinioBucket, Idem: idem,
 	}).Mount(r)
 
-	// catalog/productview chưa có route: chỉ dựng Reader MỘT lần, truyền cho
-	// module cần đọc catalog.product_view (S23; lát 1c và search dùng lại).
+	productview.New(productview.Deps{DB: d.Pool, Guards: g, Logger: d.Logger}).Mount(r)
+	// Reader dựng MỘT lần, truyền cho module cần đọc catalog.product_view (S23).
 	views := productview.NewReader(d.Pool)
 	product.New(product.Deps{DB: d.Pool, Guards: g, Views: views, Now: d.Now, Env: d.Cfg.Env, Logger: d.Logger, SinhV7: d.SinhV7}).Mount(r)
 }

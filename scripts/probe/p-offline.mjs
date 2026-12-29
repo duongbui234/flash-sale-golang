@@ -662,6 +662,14 @@ const MODULE = {
         .map((ten) => ({ ten, sapTheo: ten === 'platform.idempotency_keys' ? ['user_id', 'endpoint', 'key'] : ['id'] })),
     };
   },
+  // SP6 lát 1: hai route dựng lại catalog.product_view. Seed product-view.sql có sẵn một sản
+  // phẩm dựng lại là hỏng (slug trùng view mồ côi), một sản phẩm đã xoá mềm và một thiếu view.
+  'pv-quantri': () => ({
+    controllers: [dist('modules/product-view/controllers/product-view-admin.controller.js').ProductViewAdminController],
+    providers: [dist('modules/product-view/product-view.service.js').ProductViewService],
+    seed: 'product-view.sql',
+    bang: [{ ten: 'catalog.product_view', sapTheo: ['id'] }, { ten: 'platform.outbox_events', sapTheo: ['id'] }],
+  }),
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
   // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc
@@ -1023,6 +1031,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'flash-mua') {
     h['x-correlation-id'] = 'ks5l4-offline';
     h['user-agent'] = 'ks5l4-probe';
+  } else if (TEN_MODULE === 'pv-quantri' || TEN_MODULE === 'search-quantri') {
+    h['x-correlation-id'] = 'ks6l1-offline';
+    h['user-agent'] = 'ks6l1-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {
