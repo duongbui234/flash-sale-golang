@@ -343,8 +343,8 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 // shop 3c, product-image 3d.1, upload 3d.2, product 3e, voucher 3f, review 3g,
 // cart SP4b lát 1, trading SP4b lát 2, tien SP4b lát 3, don SP4b lát 4, hoan SP4b lát 5,
 // flash-doc SP5 lát 1, flash-quantri SP5 lát 3, flash-mua SP5 lát 4,
-// pv-quantri và search-quantri SP6 lát 1.
-var corpusReplaydiffPhuRule = []string{"shop", "product-image", "upload", "product", "voucher", "review", "cart", "trading", "tien", "don", "hoan", "flash-doc", "flash-quantri", "flash-mua", "pv-quantri", "search-quantri"}
+// pv-quantri và search-quantri SP6 lát 1, thong-bao SP6 lát 2.
+var corpusReplaydiffPhuRule = []string{"shop", "product-image", "upload", "product", "voucher", "review", "cart", "trading", "tien", "don", "hoan", "flash-doc", "flash-quantri", "flash-mua", "pv-quantri", "search-quantri", "thong-bao"}
 
 // ruleSoCachKhac là các route không so theo cặp request (spec SP6 §8): thân của
 // health tuỳ hạ tầng đang sống, thân của /metrics là số đo của chính process.

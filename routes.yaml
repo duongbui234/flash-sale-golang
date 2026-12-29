@@ -445,5 +445,18 @@
 # kết nối đang mở ở lại bên cũ. Không để shadow: mirror một kết nối sống là vô nghĩa.
 - match: "GET /socket.io/"
   mode: go
+# SP6 lát 2 — thông báo (docs/runbook-sp6-lat2.md).
+- match: "GET /api/v1/notifications"
+  mode: go
+- match: "GET /api/v1/notifications/unread-count"
+  mode: go
+- match: "PATCH /api/v1/notifications/read-all"
+  mode: go
+- match: "PATCH /api/v1/notifications/{id}/read"
+  mode: go
+- match: "GET /api/v1/me/notification-preferences"
+  mode: go
+- match: "PATCH /api/v1/me/notification-preferences"
+  mode: go
 - match: "*"
   mode: nest
