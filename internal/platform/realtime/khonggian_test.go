@@ -25,15 +25,19 @@ const (
 // vao nối rồi vào các namespace bằng cùng một token.
 func (m *mayThu) vao(t testing.TB, token string, ds ...string) *khach {
 	t.Helper()
+	uid, _, _ := strings.Cut(token, ":")
+	truoc := map[string]int{} // người khác của cùng user có thể đã ở trong phòng
+	for _, ns := range ds {
+		truoc[ns] = demPhong(m.nsp[ns], "user:"+uid)
+	}
 	k := m.noi(t, nil)
 	k.nhan(khungMoChuan)
 	for _, ns := range ds {
 		k.gui(`40` + ns + `,{"token":"` + token + `"}`)
 		k.nhan(`40` + ns + `,{"sid":"S"}`)
 	}
-	uid, _, _ := strings.Cut(token, ":")
 	for _, ns := range ds {
-		choToi(t, "vào phòng "+ns, func() bool { return demPhong(m.nsp[ns], "user:"+uid) > 0 })
+		choToi(t, "vào phòng "+ns, func() bool { return demPhong(m.nsp[ns], "user:"+uid) > truoc[ns] })
 	}
 	return k
 }
