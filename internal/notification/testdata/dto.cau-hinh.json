@@ -1,0 +1,10 @@
+[
+  {"dto":"ds","file":"modules/notification/dto/notification.dto.js","lop":"ListNotificationsQueryDto","loai":"query",
+   "them":[["cursor-lap","cursor=01900000-0000-7000-8000-004100000001&cursor=01900000-0000-7000-8000-004100000001"],["cursor-hoa","cursor=0190000A-0000-7000-8000-00410000000A"],["cursor-nil","cursor=00000000-0000-0000-0000-000000000000"],["cursor-max","cursor=ffffffff-ffff-ffff-ffff-ffffffffffff"],
+           ["limit-lap","limit=1&limit=2"],["limit-mu","limit=1e1"],["limit-hex","limit=0x10"],["limit-cach","limit=%205"],["limit-51","limit=51"],["filter-lap","filter=all&filter=unread"],["filter-hoa","filter=ALL"],["ba-cai-sai","cursor=x&limit=0&filter=z"],["ca-khoa-la","limit=0&hacker=1"]]},
+  {"dto":"sua","file":"modules/notification/dto/notification-preference.dto.js","lop":"UpdatePreferencesDto","loai":"body","mau":{"items":[{"type":"ORDER_PAID","channel":"EMAIL","enabled":false}]},
+   "long":{"items":"PreferenceItemDto"},
+   "them":[["mang-rong",{"items":[]}],["hai-phan-tu",{"items":[{"type":"ORDER_PAID","channel":"EMAIL","enabled":false},{"type":"REVIEW_FLAGGED_ADMIN","channel":"SOCKET","enabled":true}]}],["mang-long",{"items":[[{"type":"ORDER_PAID","channel":"EMAIL","enabled":false}]]}],["mang-long-rong",{"items":[[]]}],["mang-long-sai",{"items":[[{"type":"x"}]]}],
+           ["phan-tu-null",{"items":[null]}],["phan-tu-so",{"items":[{"type":"ORDER_PAID","channel":"EMAIL","enabled":false},5]}],["phan-tu-chuoi",{"items":["x"]}],["phan-tu-rong",{"items":[{}]}],["phan-tu-khoa-la",{"items":[{"x":1,"type":"y"}]}],["ngoai-khoa-la",{"items":[{"type":"y"}],"hacker":1}],
+           ["ba-cai-sai",{"items":[{"type":"x","channel":"y","enabled":1}]}],["loai-mang",{"items":[{"type":["ORDER_PAID"],"channel":"EMAIL","enabled":true}]}],["loai-nguyen-mau",{"items":[{"type":"constructor","channel":"toString","enabled":true}]}],["bat-chuoi",{"items":[{"type":"ORDER_PAID","channel":"EMAIL","enabled":"true"}]}],["items-object",{"items":{"0":{"type":"ORDER_PAID","channel":"EMAIL","enabled":true}}}]]}
+]

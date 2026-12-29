@@ -123,6 +123,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "flash-mua":
 		req.Header.Set("X-Correlation-ID", "ks5l4-offline")
 		req.Header.Set("User-Agent", "ks5l4-probe")
+	case "thong-bao":
+		req.Header.Set("X-Correlation-ID", "ks6l2-offline")
+		req.Header.Set("User-Agent", "ks6l2-probe")
 	case "product-image":
 		// Nest 475ac71: thân lỗi mang correlationId; proxy shadow gửi cùng id
 		// cho hai bên, nên replay cũng gửi một id hằng.
@@ -226,6 +229,8 @@ var (
 	// SP6 lát 1: dựng lại một product view, và route quản trị kèm gạch cuối.
 	reDungLaiView = regexp.MustCompile(`^/api/v1/admin/product-view/[^/]+/rebuild/?$`)
 	reQuanTri6l1  = regexp.MustCompile(`^(/api/v1/admin/(?:product-view/_rebuild-all|search/reindex|search/dlq/(?:replay|size)))/$`)
+	// SP6 lát 2: sáu route thông báo; read-all, unread-count là route tĩnh.
+	reThongBao = regexp.MustCompile(`^/api/v1/(me/notification-preferences|notifications(?:/unread-count|/read-all|/([^/]+)/read)?)/?$`)
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
 	// SP4b lát 2–5: đơn, thanh toán, hoàn tiền, đặt hàng.
@@ -244,6 +249,12 @@ func RouteCua(method, path string) string {
 	}
 	if m := reQuanTri6l1.FindStringSubmatch(path); m != nil {
 		return method + " " + m[1]
+	}
+	if m := reThongBao.FindStringSubmatch(path); m != nil { // SP6 lát 2
+		if m[2] != "" {
+			return method + " /api/v1/notifications/{id}/read"
+		}
+		return method + " /api/v1/" + m[1]
 	}
 	if m := reFlashMua.FindStringSubmatch(path); m != nil { // SP5 lát 4
 		return method + " /api/v1/flash-sale/campaigns/{id}/" + m[1]

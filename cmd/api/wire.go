@@ -284,6 +284,7 @@ func buildMux(d routerDeps) *chi.Mux {
 		mountMarketing(r, d, g)
 		mountTrading(r, d, g, au)
 		mountFlashSale(r, d, g, au)
+		mountNotification(r, d, g)
 	})
 	return r
 }

@@ -670,6 +670,26 @@ const MODULE = {
     seed: 'product-view.sql',
     bang: [{ ten: 'catalog.product_view', sapTheo: ['id'] }, { ten: 'platform.outbox_events', sapTheo: ['id'] }],
   }),
+  // SP6 lát 2: sáu route thông báo. Gateway là class thật, server là bộ ghi như flash-mua.
+  'thong-bao': () => {
+    const f = (x) => dist('modules/notification/' + x);
+    const { NotificationGateway } = f('realtime/notification.gateway.js');
+    const gateway = Object.assign(Object.create(NotificationGateway.prototype), {
+      logger: { debug() {}, log() {}, warn() {}, error() {} },
+      server: { to: (phong) => ({ emit: (ten, than) => { redisApp.rpush('kich:pub', JSON.stringify([phong, ten, than])); } }) },
+    });
+    return {
+      controllers: [f('controllers/notification.controller.js').NotificationController,
+        f('controllers/notification-preference.controller.js').NotificationPreferenceController],
+      providers: [f('services/notification.service.js').NotificationService,
+        f('services/notification-preference.service.js').NotificationPreferenceService,
+        f('dispatchers/socket.dispatcher.js').SocketDispatcher,
+        { provide: NotificationGateway, useValue: gateway }],
+      seed: 'thong-bao.sql',
+      bang: [{ ten: 'platform.notifications', sapTheo: ['id'] },
+        { ten: 'platform.notification_preferences', sapTheo: ['user_id', 'type', 'channel'] }],
+    };
+  },
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
   // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc
@@ -1034,6 +1054,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'pv-quantri' || TEN_MODULE === 'search-quantri') {
     h['x-correlation-id'] = 'ks6l1-offline';
     h['user-agent'] = 'ks6l1-probe';
+  } else if (TEN_MODULE === 'thong-bao') {
+    h['x-correlation-id'] = 'ks6l2-offline';
+    h['user-agent'] = 'ks6l2-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

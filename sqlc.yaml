@@ -149,6 +149,17 @@ sql:
         package: flashsaledb
         out: internal/flashsale/internal/flashsaledb
 
+  # notification (spec SP6 §7.1, lát 2): context một module, chủ ba bảng
+  # platform.notifications, notification_preferences, email_delivery_logs.
+  - engine: postgresql
+    schema: db/schema.sql
+    queries: db/query/notification
+    gen:
+      go:
+        <<: *go_chung
+        package: notificationdb
+        out: internal/notification/internal/notificationdb
+
   # iam (spec SP2 §3.1, §4.4; lát 2a Task 8): context nhiều module, query đầu
   # tiên là KhoaQuyenCuaRole (db/query/iam/rbac.sql, module iam/rbac). Thêm
   # CÙNG commit với query đó (xem ghi chú đầu danh sách sql:). Module khác của
