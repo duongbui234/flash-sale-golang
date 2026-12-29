@@ -72,7 +72,8 @@ import (
 )
 
 // routesYAML là routes.yaml THẬT ở gốc repo — đúng file shadowproxy nạp.
-const routesYAML = "../../routes.yaml"
+// Biến, vì TestCatRealtime_BaCongVanXanh chạy lại ba cổng trên bản đã cắt.
+var routesYAML = "../../routes.yaml"
 
 // publicRoutes: route Go được phép KHÔNG gắn authn, khoá theo "METHOD
 // pattern" đúng như chi.Walk in ra. Mỗi dòng PHẢI có bằng chứng @Public()
@@ -226,6 +227,11 @@ func shapeOf(path string) string {
 	return strings.Join(segs, "/")
 }
 
+// ngoaiChi là các rule mà Go phục vụ ngoài router chi (handlerAPI): chi.Walk không thấy, không
+// có golden kèm fixture và không có trong nest-route-guards.json. Ba cổng đọc routes.yaml bỏ
+// qua đúng các rule này; bằng chứng thay thế là TestHandlerAPI_* và TestKichBanSocket.
+var ngoaiChi = []string{"GET /socket.io/"}
+
 // uncoveredRules trả mỗi rule mode shadow/go mà router KHÔNG có route cùng
 // method và cùng hình dạng path (shapeOf). So khớp CHẶT: placeholder chỉ
 // khớp placeholder — rule "GET /x/{id}" không được coi là phủ bởi route
@@ -237,7 +243,7 @@ func uncoveredRules(rules []proxy.Rule, walked []walkedRoute) []string {
 	}
 	var bad []string
 	for _, r := range rules {
-		if r.Mode == proxy.ModeNest {
+		if r.Mode == proxy.ModeNest || slices.Contains(ngoaiChi, r.Match) {
 			continue // Go không cần có route này
 		}
 		if r.Match == "*" {

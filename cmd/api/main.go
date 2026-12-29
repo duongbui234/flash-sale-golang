@@ -134,7 +134,13 @@ func run() error {
 		return err
 	}
 
-	srv := serverAPI(fmt.Sprintf(":%d", cfg.Port), handler)
+	// Nghe Redis xong mới nhận HTTP: client vào được là không lỡ sự kiện nào.
+	rt := dungRealtime(deps, rdbPub)
+	if err := rt.BatDau(ctx); err != nil {
+		return err
+	}
+
+	srv := serverAPI(fmt.Sprintf(":%d", cfg.Port), handlerAPI(cfg, handler, rt))
 
 	// Shutdown 3 pha — thứ tự hook khớp main.ts:98-124 của NestJS.
 	sd.RegisterPhase1("readiness-flip", func(context.Context) error {
@@ -144,6 +150,8 @@ func run() error {
 	sd.RegisterPhase1("http-stop-accepting", func(c context.Context) error {
 		return srv.Shutdown(c)
 	})
+	// srv.Shutdown không đụng tới kết nối đã nâng cấp, nên socket đóng ở đây.
+	sd.RegisterPhase1("realtime-close", rt.Tat)
 	// Pha 1 "workers-stop" (Dung: ngừng nhận việc mới) và pha 2
 	// "workers-drain" (Cho), đăng ký trước drain-http.
 	dangKyTatWorkers(sd, workers)
@@ -156,7 +164,10 @@ func run() error {
 	})
 	sd.RegisterPhase3("pg-close", func(context.Context) error { pool.Close(); return nil })
 	sd.RegisterPhase3("redis-close", func(context.Context) error { return rdb.Close() })
-	sd.RegisterPhase3("redis-pub-close", func(context.Context) error { return rdbPub.Close() })
+	sd.RegisterPhase3("redis-pub-close", func(context.Context) error {
+		rt.DungNghe()
+		return rdbPub.Close()
+	})
 	sd.RegisterPhase3("redis-ngam-close", func(context.Context) error { return rdbNgam.Close() })
 	sd.RegisterPhase3("mq-close", func(context.Context) error { return amqpConn.Close() })
 

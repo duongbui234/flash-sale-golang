@@ -323,7 +323,7 @@ func kiemHopDongRouteGuard(t *testing.T, mt moiTruongHD, rules []proxy.Rule, ban
 
 	// (e)
 	for _, r := range rules {
-		if r.Mode == proxy.ModeNest || r.Match == "*" {
+		if r.Mode == proxy.ModeNest || r.Match == "*" || slices.Contains(ngoaiChi, r.Match) {
 			continue
 		}
 		so.e++

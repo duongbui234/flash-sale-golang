@@ -376,7 +376,7 @@ func ruleThieuGoldenFixture(tbl *proxy.Table, reqs []golden.Request) []string {
 		phu[tbl.Match(r.Method, u.EscapedPath())] = true
 	}
 	for _, rule := range tbl.Rules() {
-		if rule.Mode == proxy.ModeNest || phu[rule] {
+		if rule.Mode == proxy.ModeNest || phu[rule] || slices.Contains(ngoaiChi, rule.Match) {
 			continue
 		}
 		bad = append(bad, fmt.Sprintf(
