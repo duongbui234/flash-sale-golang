@@ -66,18 +66,8 @@ var errBadToken = errors.New("token không hợp lệ")
 // exp và nbf so với đồng hồ của Verifier (jwt.WithTimeFunc, spec SP2 A34),
 // không với đồng hồ máy.
 func (v *Verifier) parseAccessToken(raw string) (*User, error) {
-	now := v.now
-	if now == nil {
-		now = clock.NowUTC
-	}
 	var c claims
-	tok, err := jwt.ParseWithClaims(raw, &c, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("thuật toán ký không mong đợi: %v", t.Header["alg"])
-		}
-		return []byte(v.secret), nil
-	}, jwt.WithTimeFunc(now))
-	if err != nil || !tok.Valid {
+	if err := v.kiemToken(raw, &c); err != nil {
 		return nil, errBadToken
 	}
 	if c.TokenType != "access" {
@@ -91,6 +81,28 @@ func (v *Verifier) parseAccessToken(raw string) (*User, error) {
 		return nil, errBadToken
 	}
 	return &User{ID: c.Subject, Role: c.Role, SID: c.SID, Exp: exp}, nil
+}
+
+// kiemToken kiểm chữ ký, thuật toán, exp và nbf của raw rồi giải payload vào c. Đường
+// chung của HTTP (parseAccessToken) và socket (XacThucSocket).
+func (v *Verifier) kiemToken(raw string, c jwt.Claims) error {
+	now := v.now
+	if now == nil {
+		now = clock.NowUTC
+	}
+	tok, err := jwt.ParseWithClaims(raw, c, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("thuật toán ký không mong đợi: %v", t.Header["alg"])
+		}
+		return []byte(v.secret), nil
+	}, jwt.WithTimeFunc(now))
+	if err != nil {
+		return err
+	}
+	if !tok.Valid {
+		return errBadToken
+	}
+	return nil
 }
 
 // expTrongPayload đọc payload thô của token đã qua chữ ký và kiểm hạn: exp và
