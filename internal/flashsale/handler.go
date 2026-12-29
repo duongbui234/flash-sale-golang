@@ -12,13 +12,17 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/platform/audit"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/authn"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/httpx"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/idempotency"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsbody"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/jsquery"
 )
 
 type handler struct {
 	qt  *quanTri
-	svc interface {
+	mua *muaHang
+	// idem là IdempotencyInterceptor của route mua.
+	idem *idempotency.Service
+	svc  interface {
 		DanhSach(ctx context.Context, b boLoc) ([]ChienDich[Item], error)
 		ChiTiet(ctx context.Context, idHaySlug string) (any, error)
 	}

@@ -78,12 +78,15 @@ type routerDeps struct {
 	// các pod Nest (Nest 475ac71, 4c6c34b). run() dựng trên client Pub/Sub
 	// riêng; nil (test) ⇒ không ngắt.
 	Ngat authn.NgatPhien
-	// RedisNgam là client của ba worker flash sale (appredis.NewNgam): không gửi lại
-	// lệnh. Không dùng Redis thay cho nó.
+	// RedisNgam là client của ba worker flash sale và của đường mua (appredis.NewNgam):
+	// không gửi lại lệnh. Không dùng Redis thay cho nó.
 	RedisNgam *goredis.Client
 	// PhatSuKien gửi sự kiện flash sale tới client Socket.IO qua các pod Nest (SP5 lát
-	// 2), cùng client Pub/Sub với Ngat; nil (test) ⇒ không gửi.
-	PhatSuKien *realtime.BoPhat
+	// 2), cùng client Pub/Sub với Ngat (realtime.BoPhat; replaydiff ghi lại để so);
+	// nil (test) ⇒ không gửi.
+	PhatSuKien interface {
+		Phat(ctx context.Context, nsp string, ds ...realtime.SuKien)
+	}
 
 	// Đồng hồ và bộ sinh tiêm được (spec SP2 A34): golden offline, authdiff và
 	// test vết lệnh đặt giá trị cố định. nil ⇒ mặc định, do CONSTRUCTOR nhận

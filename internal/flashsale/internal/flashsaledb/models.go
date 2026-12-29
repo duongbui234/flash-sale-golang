@@ -84,3 +84,13 @@ type MarketingFlashSaleItem struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }
+
+type TradingOrderItem struct {
+	ID         uuid.UUID
+	OrderID    uuid.UUID
+	SkuID      uuid.UUID
+	SkuInfo    []byte
+	ProductImg *string
+	Price      decimal.Decimal
+	Quantity   int32
+}

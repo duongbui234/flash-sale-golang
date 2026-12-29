@@ -82,6 +82,9 @@ var allowlistADR004 = []Canh{
 	{Tu: "flashsale", Den: "catalog/stock", LyDo: "spec SP5 §4, §7.1 (lát 2): consumer order.cancelled trả kho của đơn thường bằng " +
 		"stock.Tra trong tx khử trùng — StockReservationConsumer của Nest tiêm cả StockService lẫn " +
 		"FlashSaleInventorySyncService. Một chiều; stock không import flashsale"},
+	{Tu: "flashsale", Den: "trading/order", LyDo: "spec SP5 §4, §7.1 (lát 4): POST purchase trả đơn thô của Prisma kèm items, " +
+		"cùng dạng JSON với GET /orders — dùng order.Don và order.DungDon thay vì chép lại (FlashSaleOrderService của Nest " +
+		"trả thẳng kết quả order.create). Một chiều; order không import flashsale"},
 	{Tu: "trading/payment", Den: "trading/order", LyDo: "spec SP4b §7.1 (lát 3): webhook chuyển đơn của nhóm sang PAID hay " +
 		"CANCELLED trong tx của payment bằng order.Chuyen — PaymentService của Nest tiêm OrderService " +
 		"(payment.service.ts:425). Một chiều; order không import payment"},

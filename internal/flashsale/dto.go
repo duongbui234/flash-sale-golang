@@ -165,6 +165,9 @@ func (e loi) UserMessage() string       { return e.msg }
 func (e loi) MaLoi() string             { return e.ma }
 func (e loi) ChiTietLoi() []httpx.CapKV { return e.chiTiet }
 
+// MaLoi500: mọi loi là một HttpException của Nest, nên 500 cũng giữ code.
+func (e loi) MaLoi500() string { return e.ma }
+
 // errKhongThay là CampaignNotFoundException; thamSo là id hay slug người gọi gửi.
 func errKhongThay(thamSo string) error {
 	return loi{loai: httpx.ErrNotFound, ma: "FLASH_SALE_CAMPAIGN_NOT_FOUND", msg: "Không tìm thấy chiến dịch " + thamSo,

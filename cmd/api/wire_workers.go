@@ -225,7 +225,7 @@ func taoOrderAutoComplete(d routerDeps) (worker.Worker, error) {
 
 // depsFlashNgam là hạ tầng của ba worker flash sale (SP5 lát 2).
 func depsFlashNgam(d routerDeps) flashsale.DepsNgam {
-	return flashsale.DepsNgam{DB: d.Pool, Redis: d.RedisNgam, Phat: d.PhatSuKien, Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger, Registry: d.Obs.Registry()}
+	return flashsale.DepsNgam{DB: d.Pool, Redis: d.RedisNgam, Phat: phatCua(d), Env: d.Cfg.Env, Now: d.Now, Logger: d.Logger, Registry: d.Obs.Registry()}
 }
 
 // taoStockReservation: consumer orders.stock-reservation.q (prefetch 10, lỗi ⇒ Nack sang

@@ -77,6 +77,10 @@ type ThanLoi struct {
 // MaLoier là lỗi mang code của exception Nest (`{ code, message }`).
 type MaLoier interface{ MaLoi() string }
 
+// Ma500Loier là InternalServerErrorException mang code: một HttpException của
+// Nest, nên thân 500 giữ code. MaLoier không đủ: lỗi 500 thường không lộ code.
+type Ma500Loier interface{ MaLoi500() string }
+
 // DanhSachLoier là lỗi 400 của ValidationPipe: mọi thông điệp đã làm phẳng,
 // theo thứ tự (UserMessage là phần tử đầu).
 type DanhSachLoier interface{ DanhSachLoi() []string }
@@ -113,11 +117,16 @@ var tenTrangThai = map[int]string{
 
 // ThanLoiTu dịch err thành ThanLoi: status và msg như StatusFor, cộng code,
 // errors, details từ các interface MaLoier, DanhSachLoier, ChiTietLoier của
-// err. Lỗi 500 (không phải HttpException của Nest) không mang các phần đó.
+// err. Lỗi 500 (không phải HttpException của Nest) không mang các phần đó, trừ
+// code của Ma500Loier.
 func ThanLoiTu(err error) ThanLoi {
 	status, msg := StatusFor(err)
 	t := ThanLoi{Status: status, Msg: msg}
 	if status == http.StatusInternalServerError {
+		var m Ma500Loier
+		if errors.As(err, &m) {
+			t.Code = m.MaLoi500()
+		}
 		return t
 	}
 	var ml MaLoier

@@ -32,6 +32,14 @@ func (loi503) Is(t error) bool     { return t == ErrUnavailable }
 func (loi503) UserMessage() string { return "Bảo trì" }
 func (loi503) MaLoi() string       { return "PROVIDER_UNAVAILABLE" }
 
+// loi500Ma là InternalServerErrorException({ code, message }).
+type loi500Ma struct{}
+
+func (loi500Ma) Error() string       { return "x" }
+func (loi500Ma) UserMessage() string { return "Hỏng lúc tạo" }
+func (loi500Ma) MaLoi() string       { return "KHONG_DUNG" }
+func (loi500Ma) MaLoi500() string    { return "ORDER_DB_FAIL" }
+
 // Thân lỗi buildErrorBody (Nest 475ac71, 19055f1): thứ tự key, code theo
 // exception / VALIDATION_FAILED / tên HttpStatus, errors đủ mảng, details,
 // correlationId lấy từ ngữ cảnh.
@@ -60,6 +68,8 @@ func TestWriteLoi_ThuTuKeyVaCode(t *testing.T) {
 			`{"success":false,"data":null,"msg":"Bad Gateway","message":"Bad Gateway","code":"BAD_GATEWAY","statusCode":502,"correlationId":"unknown"}`},
 		{"lỗi lạ ⇒ 500 INTERNAL_SERVER_ERROR", voiID(), ThanLoiTu(fmt.Errorf("pg sập")),
 			`{"success":false,"data":null,"msg":"Internal server error","message":"Internal server error","code":"INTERNAL_SERVER_ERROR","statusCode":500,"correlationId":"cid-1"}`},
+		{"500 của HttpException giữ code", voiID(), ThanLoiTu(fmt.Errorf("bọc: %w", loi500Ma{})),
+			`{"success":false,"data":null,"msg":"Hỏng lúc tạo","message":"Hỏng lúc tạo","code":"ORDER_DB_FAIL","statusCode":500,"correlationId":"cid-1"}`},
 		{"ngoài ngữ cảnh ⇒ unknown dù có id", voiID(), ThanLoi{Status: 400, Msg: "Unexpected end of JSON input", NgoaiNguCanh: true},
 			`{"success":false,"data":null,"msg":"Unexpected end of JSON input","message":"Unexpected end of JSON input","code":"BAD_REQUEST","statusCode":400,"correlationId":"unknown"}`},
 		{"mảng errors rỗng vẫn ghi", nil, ThanLoi{Status: 400, Msg: "Bad Request", CoErrors: true},
