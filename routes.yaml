@@ -415,5 +415,10 @@
   mode: go
 - match: "POST /api/v1/flash-sale/campaigns/{id}/cancel"
   mode: go
+# SP5 lát 4 — người mua flash sale (docs/runbook-sp5-lat4.md).
+- match: "POST /api/v1/flash-sale/campaigns/{id}/queue/join"
+  mode: go
+- match: "GET /api/v1/flash-sale/campaigns/{id}/queue/position"
+  mode: go
 - match: "*"
   mode: nest
