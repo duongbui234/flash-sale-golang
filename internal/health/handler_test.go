@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/lifecycle"
@@ -204,4 +205,27 @@ func chuanHoaThanLoi(body any) map[string]any {
 		es["message"] = "<lỗi client ES>"
 	}
 	return es
+}
+
+// Golden JSON không giữ thứ tự khoá, nên thứ tự trong thân 200 khoá riêng bằng
+// bytes chụp từ Nest 7919b98 chạy thật (diễn tập cắt SP6 lát 1): indicator theo
+// thứ tự kiểm, status đứng đầu mỗi entry.
+func TestReady_200_TungByteNhuNest(t *testing.T) {
+	const muon = `{"success":true,"data":{"status":"ok","info":{"database":{"status":"up"},"redis":{"status":"up"},"rabbitmq":{"status":"up","connected":true},"elasticsearch":{"status":"up","cluster":"green"}},"error":{},"details":{"database":{"status":"up"},"redis":{"status":"up"},"rabbitmq":{"status":"up","connected":true},"elasticsearch":{"status":"up","cluster":"green"}}},"msg":"Thao tác thành công"}`
+	entry := map[string]map[string]any{
+		"database":      {"status": "up"},
+		"redis":         {"status": "up"},
+		"rabbitmq":      {"status": "up", "connected": true},
+		"elasticsearch": {"status": "up", "cluster": "green"},
+	}
+	var checks []check
+	for _, c := range readyChecks(Deps{}) {
+		checks = append(checks, check{name: c.name, fn: func(context.Context) (map[string]any, error) { return entry[c.name], nil }})
+	}
+	h := &Handler{d: Deps{Readiness: lifecycle.NewReadiness()}, checks: checks}
+	w := httptest.NewRecorder()
+	h.Ready(w, httptest.NewRequest(http.MethodGet, "/api/v1/health/ready", nil))
+	if got := strings.TrimSuffix(w.Body.String(), "\n"); w.Code != http.StatusOK || got != muon {
+		t.Errorf("%d\n  Go   = %s\n  Nest = %s", w.Code, got, muon)
+	}
 }

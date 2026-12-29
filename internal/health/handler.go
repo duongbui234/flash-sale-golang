@@ -89,12 +89,18 @@ type Handler struct {
 
 func NewHandler(d Deps) *Handler { return &Handler{d: d, checks: readyChecks(d)} }
 
-// result khớp HealthCheckResult của @nestjs/terminus.
+// result khớp HealthCheckResult của @nestjs/terminus; ba object giữ thứ tự
+// indicator chạy (objectTheoThuTu).
 type result struct {
-	Status  string         `json:"status"`
-	Info    map[string]any `json:"info"`
-	Error   map[string]any `json:"error"`
-	Details map[string]any `json:"details"`
+	Status  string          `json:"status"`
+	Info    json.RawMessage `json:"info"`
+	Error   json.RawMessage `json:"error"`
+	Details json.RawMessage `json:"details"`
+}
+
+func ketQuaOK(ds []tenEntry) result {
+	up := objectTheoThuTu(ds)
+	return result{Status: "ok", Info: up, Error: json.RawMessage("{}"), Details: up}
 }
 
 // Live khớp checkHeap('memory_heap', 512MB) của NestJS.
@@ -124,27 +130,12 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 
-	res := result{Info: map[string]any{}, Error: map[string]any{}, Details: map[string]any{}}
-	if ms.HeapAlloc < heapThreshold {
-		res.Status = "ok"
-		res.Info["memory_heap"] = map[string]any{"status": "up"}
-	} else {
-		res.Status = "error"
+	if ms.HeapAlloc >= heapThreshold {
 		// check.down(STORAGE_EXCEEDED('heap')) của terminus 11.1.1.
-		res.Error["memory_heap"] = map[string]any{"status": "down", "message": "Used heap exceeded the set threshold"}
-	}
-	for k, v := range res.Info {
-		res.Details[k] = v
-	}
-	for k, v := range res.Error {
-		res.Details[k] = v
-	}
-
-	if res.Status != "ok" {
-		ghi503(w, r, nil, []tenEntry{{"memory_heap", res.Error["memory_heap"].(map[string]any)}})
+		ghi503(w, r, nil, []tenEntry{{"memory_heap", map[string]any{"status": "down", "message": "Used heap exceeded the set threshold"}}})
 		return
 	}
-	httpx.WriteOK(w, res, "")
+	httpx.WriteOK(w, ketQuaOK([]tenEntry{{"memory_heap", map[string]any{"status": "up"}}}), "")
 }
 
 // tenEntry là một indicator theo thứ tự chạy (thứ tự key của info/details).
@@ -219,7 +210,6 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	res := result{Status: "ok", Info: map[string]any{}, Error: map[string]any{}, Details: map[string]any{}}
 	var info, details []tenEntry
 	for _, c := range h.checks {
 		entry, err := c.fn(ctx)
@@ -234,20 +224,15 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		res.Details[c.name] = entry
 		details = append(details, tenEntry{c.name, entry})
 		if entry["status"] == "up" {
-			res.Info[c.name] = entry
 			info = append(info, tenEntry{c.name, entry})
-		} else {
-			res.Status = "error"
-			res.Error[c.name] = entry
 		}
 	}
 
-	if res.Status != "ok" {
+	if len(info) < len(details) {
 		ghi503(w, r, info, details)
 		return
 	}
-	httpx.WriteOK(w, res, "")
+	httpx.WriteOK(w, ketQuaOK(info), "")
 }
