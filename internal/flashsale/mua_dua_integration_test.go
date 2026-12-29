@@ -111,7 +111,13 @@ func TestMua_DungGioKetThuc(t *testing.T) {
 		nguoi[i] = m.b.nguoi()
 	}
 	tong := map[string]int{}
+	// Người mua tới rải trong khoảng này. Máy chậm thì lệnh đóng luôn tới sau khi đã bán hết, nên
+	// giãn dần cho tới khi thấy có người tới sau lúc đóng.
+	rong := 25
 	for vong := range 100 {
+		if tong["FLASH_SALE_CAMPAIGN_NOT_FOUND"]+tong["FLASH_SALE_CAMPAIGN_NOT_ACTIVE"] == 0 {
+			rong += 5
+		}
 		sku := m.b.sku(100)
 		ket := gioThu.Add(time.Second)
 		cd := m.b.chienDich("ACTIVE", gioThu.Add(-time.Hour), ket, soSuat, sku)
@@ -141,7 +147,7 @@ func TestMua_DungGioKetThuc(t *testing.T) {
 			donLucDong = m.donCua(cd)
 		})
 		dongThoi(nguoi, func(u uuid.UUID) {
-			time.Sleep(time.Duration(rand.IntN(25)) * time.Millisecond)
+			time.Sleep(time.Duration(rand.IntN(rong)) * time.Millisecond)
 			_, err := m.s.Mua(ctx, cd.String(), u, Mua{SkuID: sku.String(), SoLuong: 1})
 			mu.Lock()
 			defer mu.Unlock()
@@ -164,7 +170,7 @@ func TestMua_DungGioKetThuc(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("cộng 100 vòng: %v", tong)
+	t.Logf("cộng 100 vòng, rải tới %d ms: %v", rong, tong)
 	// Phải thấy cả hai phía của mốc đóng, không thì ca không đua gì.
 	if tong["ok"] == 0 || tong["FLASH_SALE_CAMPAIGN_NOT_FOUND"]+tong["FLASH_SALE_CAMPAIGN_NOT_ACTIVE"] == 0 {
 		t.Errorf("không đua: %v", tong)
