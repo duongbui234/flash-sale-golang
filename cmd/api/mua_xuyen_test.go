@@ -207,6 +207,30 @@ func TestMua_BamDup(t *testing.T) {
 	}
 }
 
+// Khoá idempotency không gắn với chiến dịch (NB-184): cùng khoá, cùng thân mà gọi sang
+// chiến dịch khác thì nhận lại đơn cũ, không mua gì thêm.
+func TestMua_CungKhoaChienDichKhac(t *testing.T) {
+	m := moMuaQuaRouter(t)
+	gui := func(cd string) string {
+		t.Helper()
+		muc := mucMua("chung")
+		muc.Path = "/api/v1/flash-sale/campaigns/" + cd + "/purchase"
+		ph, err := m.g.Gui(context.Background(), muc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kq struct{ Data struct{ ID string } }
+		if err := json.Unmarshal(ph.Than, &kq); err != nil || ph.Status != http.StatusCreated || kq.Data.ID == "" {
+			t.Fatalf("%s: %d %s", cd, ph.Status, ph.Than)
+		}
+		return kq.Data.ID
+	}
+	don := gui(cdMua)
+	if lai := gui("01900000-0000-7000-8000-0000000cb005"); lai != don || m.so(demDon) != 1 || m.suat() != "9" {
+		t.Errorf("đơn %s rồi %s, %d đơn, suất %s", don, lai, m.so(demDon), m.suat())
+	}
+}
+
 // Đơn đã tạo mà lưu kết quả idempotency hỏng: nhả khoá, và gửi lại không ra đơn thứ
 // hai vì vé đã bị xoá.
 func TestMua_XongHongThiNha(t *testing.T) {

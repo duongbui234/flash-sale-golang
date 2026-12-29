@@ -265,6 +265,27 @@ func TestMua_ThuTuKiem(t *testing.T) {
 	}
 }
 
+// Vé không bị tiêu nguyên tử (NB-180): lượt chạy khi lượt kia đã qua Lua mà chưa xoá
+// vé vẫn mua được. Chỉ hạn mức chặn lại.
+func TestMua_MotVeHaiLuot(t *testing.T) {
+	m := moMua(t)
+	// Nạp sẵn: script chưa nạp thì EVALSHA đầu lỗi NOSCRIPT, hook chạy trước khi trừ.
+	if err := luaMua.Load(context.Background(), m.b.rdb).Err(); err != nil {
+		t.Fatal(err)
+	}
+	var so atomic.Int32 // ngau3 cố định thì hai đơn trùng order_number
+	m.s.ngau3 = func() [3]byte { return [3]byte{0, 0, byte(so.Add(1))} }
+	var trong error
+	m.s.rdbMua.AddHook(&sauLenh{ten: "evalsha", n: 1, lam: func(context.Context) error {
+		trong = m.mua(1)
+		return nil
+	}})
+	if ngoai := m.mua(1); ngoai != nil || trong != nil {
+		t.Fatalf("lượt ngoài %v, lượt trong %v", ngoai, trong)
+	}
+	m.muonAnh("một vé hai lượt", "8|2|-|2")
+}
+
 // SKU ngoài chiến dịch trả "hết hàng" và để lại khoá suất 0 không hạn (hành vi của Nest).
 func TestMua_SkuNgoaiChienDich(t *testing.T) {
 	m := moMua(t)

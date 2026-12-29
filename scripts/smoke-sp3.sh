@@ -2,14 +2,15 @@
 # scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g và SP4b
 # lát 1 (4b1, giỏ hàng), lát 2 (4b2, chỉ đọc), lát 3 (4b3, lõi tiền), lát 4 (4b4, thao
 # tác đơn), lát 5 (4b5, hoàn tiền), SP5 lát 1 (5l1, đọc flash sale), lát 3 (5l3, quản
-# trị chiến dịch) sau khi cắt sang Go. Runbook: docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md,
-# docs/runbook-sp5-lat{1,3}.md.
+# trị chiến dịch), lát 4 (5l4, người mua flash sale) sau khi cắt sang Go. Runbook:
+# docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md, docs/runbook-sp5-lat{1,3,4}.md.
 #
 # Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
 # CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
 # Idempotency-Key (400). GET chỉ đọc; lát 4b1 không có ca GET kèm token vì
-# GET /cart tạo giỏ. Không ca nào gửi thân hợp lệ tới route
-# ghi, không ca nào dùng tài khoản SELLER. ADMIN chỉ dùng ở lát 5l3 (kiểu adm), và chỉ
+# GET /cart tạo giỏ. Không ca nào gửi thân hợp lệ tới route ghi, trừ một ca purchase
+# của lát 5l4 vào chiến dịch không tồn tại (404, ghi rồi xoá một dòng idempotency_keys).
+# Không ca nào dùng tài khoản SELLER. ADMIN chỉ dùng ở lát 5l3 (kiểu adm), và chỉ
 # cho ca dừng ở 400 hay 404: thêm một phiên login/logout của ADMIN. Tác dụng phụ duy nhất:
 # một phiên login/logout của tài khoản smoke (2 dòng audit), khoá rate limit
 # Redis do chính API tạo (POST /reviews dùng 1/3 lượt mỗi giờ, báo cáo 1/5
@@ -42,14 +43,17 @@ set -euo pipefail
 LAT=${1:-}
 LOC=${2:-}
 BASE=${BASE:-http://localhost:8000}
-case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; 5l3) so=14 ;; *) so=9 ;; esac
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; 5l3) so=14 ;; 5l4) so=15 ;; *) so=9 ;; esac
 XFF=${SMOKE_XFF:-10.150.3.$so}
 PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
 VANG=00000000-0000-4000-8000-00000000dead
+# Lát 5l4: join và purchase chỉ 5 lượt mỗi 10 giây cho một user và một path. Id đổi mỗi lần
+# chạy thì smoke thẳng Go, thẳng Nest, qua proxy liền nhau không dính 429.
+MOI=00000000-0000-4000-8000-$(date +%H%M%S%N | cut -c1-12)
 RAC=khong-phai-uuid
 
 if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
-	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1|5l3>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1|5l3|5l4>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
 	exit 2
 fi
 case "$SMOKE_EMAIL" in
@@ -61,7 +65,7 @@ esac
 
 # Ca: lát | rule (mẫu routes.yaml) | method | path thật | kiểu | thân | status | đoạn msg
 # kiểu: an = không token; tok = token USER, không CSRF; csrf = token USER + CSRF;
-# adm = token ADMIN + CSRF.
+# adm = token ADMIN + CSRF; khoa = như csrf, thêm Idempotency-Key.
 # Thân "-" = không gửi thân.
 CA=$(
 	cat <<EOF
@@ -320,6 +324,18 @@ CA=$(
 5l3|POST /api/v1/flash-sale/campaigns/{id}/schedule|POST|/api/v1/flash-sale/campaigns/$VANG/schedule|adm|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
 5l3|POST /api/v1/flash-sale/campaigns/{id}/cancel|POST|/api/v1/flash-sale/campaigns/$RAC/cancel|adm|-|400|uuid is expected
 5l3|POST /api/v1/flash-sale/campaigns/{id}/cancel|POST|/api/v1/flash-sale/campaigns/$VANG/cancel|adm|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+5l4|POST /api/v1/flash-sale/campaigns/{id}/queue/join|POST|/api/v1/flash-sale/campaigns/$MOI/queue/join|an|-|401|Token không tồn tại
+5l4|POST /api/v1/flash-sale/campaigns/{id}/queue/join|POST|/api/v1/flash-sale/campaigns/$MOI/queue/join|tok|-|403|CSRF token invalid or missing
+5l4|POST /api/v1/flash-sale/campaigns/{id}/queue/join|POST|/api/v1/flash-sale/campaigns/$MOI/queue/join|csrf|-|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+5l4|POST /api/v1/flash-sale/campaigns/{id}/queue/join|POST|/api/v1/flash-sale/campaigns/$RAC/queue/join|csrf|-|400|uuid is expected
+5l4|GET /api/v1/flash-sale/campaigns/{id}/queue/position|GET|/api/v1/flash-sale/campaigns/$MOI/queue/position|an|-|401|Token không tồn tại
+5l4|GET /api/v1/flash-sale/campaigns/{id}/queue/position|GET|/api/v1/flash-sale/campaigns/$MOI/queue/position|tok|-|200|NOT_IN_QUEUE
+5l4|GET /api/v1/flash-sale/campaigns/{id}/queue/position|GET|/api/v1/flash-sale/campaigns/$RAC/queue/position|tok|-|400|uuid is expected
+5l4|POST /api/v1/flash-sale/campaigns/{id}/purchase|POST|/api/v1/flash-sale/campaigns/$MOI/purchase|an|{}|401|Token không tồn tại
+5l4|POST /api/v1/flash-sale/campaigns/{id}/purchase|POST|/api/v1/flash-sale/campaigns/$MOI/purchase|tok|{}|403|CSRF token invalid or missing
+5l4|POST /api/v1/flash-sale/campaigns/{id}/purchase|POST|/api/v1/flash-sale/campaigns/$MOI/purchase|csrf|{}|400|Idempotency-Key
+5l4|POST /api/v1/flash-sale/campaigns/{id}/purchase|POST|/api/v1/flash-sale/campaigns/$MOI/purchase|khoa|{}|400|VALIDATION_FAILED
+5l4|POST /api/v1/flash-sale/campaigns/{id}/purchase|POST|/api/v1/flash-sale/campaigns/$MOI/purchase|khoa|{"skuId":"$VANG","quantity":1}|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
 EOF
 )
 
@@ -389,6 +405,7 @@ while IFS='|' read -r lat rule method path kieu than st msg; do
 	case "$kieu" in
 		tok) args+=(-H "Authorization: Bearer $TOKEN") ;;
 		csrf) args+=(-H "Authorization: Bearer $TOKEN" -H "X-XSRF-TOKEN: $CSRF" -b "$TMP/jar") ;;
+		khoa) args+=(-H "Authorization: Bearer $TOKEN" -H "X-XSRF-TOKEN: $CSRF" -b "$TMP/jar" -H "Idempotency-Key: $cid") ;;
 		adm) args+=(-H "Authorization: Bearer $AD_TOKEN" -H "X-XSRF-TOKEN: $AD_CSRF" -b "$TMP/jar-adm") ;;
 	esac
 	if [[ "$than" != - ]]; then

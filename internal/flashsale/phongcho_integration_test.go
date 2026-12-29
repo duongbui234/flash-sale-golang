@@ -189,6 +189,25 @@ func TestUocCho_KhopNode(t *testing.T) {
 }
 
 // Người vào hàng bằng VaoHang được lịch thật phát vé: cùng khoá hàng, cùng khoá vé.
+// Đang giữ vé vẫn vào lại phòng chờ được và được phát thêm vé (NB-181).
+func TestVaoHang_DangGiuVe(t *testing.T) {
+	b, ctx := moBo(t), context.Background()
+	s := b.hang(func() time.Time { return gioThu })
+	cd, uid := uuid.New(), uuid.New()
+	b.cauHinhHang(cd.String(), "ACTIVE", gioThu.Add(-time.Hour), gioThu.Add(time.Hour))
+	for luot := int64(1); luot <= 2; luot++ {
+		if v, err := s.VaoHang(ctx, cd.String(), uid); err != nil || v != (ViTri{1, 1}) {
+			t.Fatalf("lượt %d: %+v, %v", luot, v, err)
+		}
+		if n, err := b.lich().PhatVe(ctx, cd, luot); err != nil || n != 1 {
+			t.Fatalf("lượt %d: phát %d vé, %v", luot, n, err)
+		}
+	}
+	if n := b.phat.dem("user:" + uid.String() + " checkout_ready "); n != 2 {
+		t.Errorf("checkout_ready: %v", b.phat.lay())
+	}
+}
+
 func TestHang_GoVaNhipPhatVe(t *testing.T) {
 	b, ctx := moBo(t), context.Background()
 	s := b.hang(func() time.Time { return gioThu })
