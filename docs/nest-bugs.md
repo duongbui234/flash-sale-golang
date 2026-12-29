@@ -314,3 +314,15 @@ Port nguyên. Nguồn: Nest `b3212fc`, `flash-sale/{order,queue}` và `modules/i
 | NB-184 | Khoá idempotency không gắn với chiến dịch (endpoint giữ nguyên chữ `:id`): cùng khoá, cùng thân mà gọi sang chiến dịch khác thì nhận lại đơn cũ | `TestMua_CungKhoaChienDichKhac` |
 | NB-185 | Suất và hạn mức trừ ở Redis trước, đơn ghi sau. Process chết ở giữa, hay trả suất hỏng, thì suất bị giữ tới khi đối soát (bán hụt) và người mua mất lượt đó | `TestMua_TraSuatHong` |
 | NB-186 | Đơn flash sale có địa chỉ giao hàng rỗng `{}`: route không nhận địa chỉ. Frontend là việc riêng sau cutover (spec SP5 §9 mục 3) | `TestMua_ThanhCong`, `TestMua_TraTienDuoc` |
+
+### Quản trị tìm kiếm, product view và metric — SP6 lát 1
+
+Port nguyên. Nguồn: Nest `7919b98`, `modules/search`, `modules/product/product-view` và `lifecycle`. Năm route qua `TestReplaydiff_6l1Search`, `TestReplaydiff_6l1ProductView`, 948 cặp, 0 diff; biến thể ghi dưới đây bỏ tiền tố `search-quantri-off-`, `pv-quantri-off-`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-187 | Alias `products` chưa có thì reindex ra 500: thân 404 của Elasticsearch bị đọc thành hai index cũ tên `error` và `status`. Index mới đã tạo nằm lại, phải xoá tay | `TestReindex_AliasChuaCo_ChepTuErrorVaStatus`; `reindex-dung`, `reindex-nap-lai-khong-alias` |
+| NB-188 | Tin không phải JSON ở đầu DLQ được trả về đúng đầu hàng, nên một lần phát lại lấy đi lấy lại nó 100 lần, trả `{replayed: 0, failed: 100}`, và mọi tin đứng sau không bao giờ tới lượt cho tới khi có người bỏ tin đó | `TestPhatLai_TinHongODau_ChanTinSau`; `phatlai-tin-hong@dlq-tin-hong` |
+| NB-189 | `batchSize` của `_rebuild-all` không qua DTO, đi thẳng vào `LIMIT`: `"5"` và `"0x10"` chạy, `0` trả `{rebuilt: 0, failed: 0}`, còn `2.5`, `-1`, `"abc"`, `{}` ra 500 | `tatca-lo-00` đến `tatca-lo-37` |
+| NB-190 | Reindex thường mất những sản phẩm đổi giữa lúc chép và lúc chuyển alias: worker vẫn ghi vào index cũ. `fullBackfill` nạp lại từ DB sau khi chuyển nên không mất | `TestReindex_Thuong_ChuoiLenhNhuNest` (không có lượt nạp lại), `TestReindex_FullBackfill_NapTheoLoSauKhiDoiAlias` |
+| NB-191 | `shutdown_phase_duration_seconds` có số khi process đã ngừng nghe từ pha 1, nên Prometheus không kịp đọc và cảnh báo `ShutdownPhaseExceeded` không bao giờ kêu. Chỗ xem thật là log của lúc tắt | `TestShutdown_DoThoiGianTungPha` |

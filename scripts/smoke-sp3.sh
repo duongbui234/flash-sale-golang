@@ -2,16 +2,19 @@
 # scripts/smoke-sp3.sh — smoke KHÔNG GHI DB cho các route SP3 lát 3c–3g và SP4b
 # lát 1 (4b1, giỏ hàng), lát 2 (4b2, chỉ đọc), lát 3 (4b3, lõi tiền), lát 4 (4b4, thao
 # tác đơn), lát 5 (4b5, hoàn tiền), SP5 lát 1 (5l1, đọc flash sale), lát 3 (5l3, quản
-# trị chiến dịch), lát 4 (5l4, người mua flash sale) sau khi cắt sang Go. Runbook:
-# docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md, docs/runbook-sp5-lat{1,3,4}.md.
+# trị chiến dịch), lát 4 (5l4, người mua flash sale), SP6 lát 1 (6l1, health, metrics,
+# hai route đọc của người dùng, quản trị tìm kiếm và product view) sau khi cắt sang Go.
+# Runbook: docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md,
+# docs/runbook-sp5-lat{1,3,4}.md, docs/runbook-sp6-lat1.md.
 #
 # Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
 # CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
 # Idempotency-Key (400). GET chỉ đọc; lát 4b1 không có ca GET kèm token vì
 # GET /cart tạo giỏ. Không ca nào gửi thân hợp lệ tới route ghi, trừ một ca purchase
 # của lát 5l4 vào chiến dịch không tồn tại (404, ghi rồi xoá một dòng idempotency_keys).
-# Không ca nào dùng tài khoản SELLER. ADMIN chỉ dùng ở lát 5l3 (kiểu adm), và chỉ
-# cho ca dừng ở 400 hay 404: thêm một phiên login/logout của ADMIN. Tác dụng phụ duy nhất:
+# Không ca nào dùng tài khoản SELLER. ADMIN chỉ dùng ở lát 5l3 và 6l1 (kiểu adm): ca
+# dừng ở 400 hay 404, ca đếm DLQ, và ca dựng lại product view với batchSize 0 (không đụng
+# sản phẩm nào). Thêm một phiên login/logout của ADMIN. Tác dụng phụ duy nhất:
 # một phiên login/logout của tài khoản smoke (2 dòng audit), khoá rate limit
 # Redis do chính API tạo (POST /reviews dùng 1/3 lượt mỗi giờ, báo cáo 1/5
 # lượt mỗi ngày của tài khoản smoke; lát 4b3 dùng 3 trong 10 token của bucket
@@ -29,7 +32,7 @@
 #   SMOKE_EMAIL    bắt buộc; tài khoản USER dự trữ (vd user_04999x). KHÔNG dùng
 #                  tài khoản SMOKE_USER, SELLER hay ADMIN.
 #   SMOKE_PASSWORD mặc định $SEED_USER_PASSWORD.
-#   ADMIN_EMAIL    chỉ lát 5l3; mặc định admin@flashsale.com.
+#   ADMIN_EMAIL    chỉ lát 5l3, 6l1; mặc định admin@flashsale.com.
 #   ADMIN_PASSWORD mặc định $SEED_USER_PASSWORD.
 #   SMOKE_XFF      X-Forwarded-For, mặc định 10.150.3.<số theo lát>. Login giới hạn
 #                  5 lần mỗi phút cho mỗi IP: chạy lại cùng lát nhiều lần thì cách
@@ -43,7 +46,7 @@ set -euo pipefail
 LAT=${1:-}
 LOC=${2:-}
 BASE=${BASE:-http://localhost:8000}
-case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; 5l3) so=14 ;; 5l4) so=15 ;; *) so=9 ;; esac
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; 5l3) so=14 ;; 5l4) so=15 ;; 6l1) so=16 ;; *) so=9 ;; esac
 XFF=${SMOKE_XFF:-10.150.3.$so}
 PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
 VANG=00000000-0000-4000-8000-00000000dead
@@ -53,7 +56,7 @@ MOI=00000000-0000-4000-8000-$(date +%H%M%S%N | cut -c1-12)
 RAC=khong-phai-uuid
 
 if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
-	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1|5l3|5l4>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1|5l3|5l4|6l1>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
 	exit 2
 fi
 case "$SMOKE_EMAIL" in
@@ -336,6 +339,32 @@ CA=$(
 5l4|POST /api/v1/flash-sale/campaigns/{id}/purchase|POST|/api/v1/flash-sale/campaigns/$MOI/purchase|csrf|{}|400|Idempotency-Key
 5l4|POST /api/v1/flash-sale/campaigns/{id}/purchase|POST|/api/v1/flash-sale/campaigns/$MOI/purchase|khoa|{}|400|VALIDATION_FAILED
 5l4|POST /api/v1/flash-sale/campaigns/{id}/purchase|POST|/api/v1/flash-sale/campaigns/$MOI/purchase|khoa|{"skuId":"$VANG","quantity":1}|404|FLASH_SALE_CAMPAIGN_NOT_FOUND
+6l1|GET /api/v1/health/live|GET|/api/v1/health/live|an|-|200|"memory_heap":{"status":"up"}
+6l1|GET /api/v1/health/ready|GET|/api/v1/health/ready|an|-|200|"elasticsearch":{"status":"up"
+6l1|GET /api/v1/health|GET|/api/v1/health|an|-|200|"elasticsearch":{"status":"up"
+6l1|GET /api/v1/shops/me|GET|/api/v1/shops/me|an|-|401|Token không tồn tại
+6l1|GET /api/v1/shops/me|GET|/api/v1/shops/me|tok|-|403|lacks 'shop:read'
+6l1|GET /api/v1/vouchers/my|GET|/api/v1/vouchers/my|an|-|401|Token không tồn tại
+6l1|GET /api/v1/vouchers/my|GET|/api/v1/vouchers/my?limit=2|tok|-|200|Thao tác thành công
+6l1|GET /api/v1/vouchers/my|GET|/api/v1/vouchers/my?status=xyz|tok|-|400|VALIDATION_FAILED
+6l1|GET /api/v1/admin/search/dlq/size|GET|/api/v1/admin/search/dlq/size|an|-|401|Token không tồn tại
+6l1|GET /api/v1/admin/search/dlq/size|GET|/api/v1/admin/search/dlq/size|tok|-|403|lacks 'search:admin'
+6l1|GET /api/v1/admin/search/dlq/size|GET|/api/v1/admin/search/dlq/size|adm|-|200|"size":
+6l1|POST /api/v1/admin/search/dlq/replay|POST|/api/v1/admin/search/dlq/replay|an|{}|401|Token không tồn tại
+6l1|POST /api/v1/admin/search/dlq/replay|POST|/api/v1/admin/search/dlq/replay|tok|{}|403|CSRF token invalid or missing
+6l1|POST /api/v1/admin/search/dlq/replay|POST|/api/v1/admin/search/dlq/replay|csrf|{}|403|lacks 'search:admin'
+6l1|POST /api/v1/admin/search/reindex|POST|/api/v1/admin/search/reindex|an|{}|401|Token không tồn tại
+6l1|POST /api/v1/admin/search/reindex|POST|/api/v1/admin/search/reindex|tok|{}|403|CSRF token invalid or missing
+6l1|POST /api/v1/admin/search/reindex|POST|/api/v1/admin/search/reindex|csrf|{}|403|lacks 'search:admin'
+6l1|POST /api/v1/admin/search/reindex|POST|/api/v1/admin/search/reindex|adm|{"fullBackfill":"co"}|400|VALIDATION_FAILED
+6l1|POST /api/v1/admin/product-view/{id}/rebuild|POST|/api/v1/admin/product-view/$VANG/rebuild|an|{}|401|Token không tồn tại
+6l1|POST /api/v1/admin/product-view/{id}/rebuild|POST|/api/v1/admin/product-view/$VANG/rebuild|tok|{}|403|CSRF token invalid or missing
+6l1|POST /api/v1/admin/product-view/{id}/rebuild|POST|/api/v1/admin/product-view/$VANG/rebuild|csrf|{}|403|lacks 'product-view:rebuild'
+6l1|POST /api/v1/admin/product-view/_rebuild-all|POST|/api/v1/admin/product-view/_rebuild-all|an|{}|401|Token không tồn tại
+6l1|POST /api/v1/admin/product-view/_rebuild-all|POST|/api/v1/admin/product-view/_rebuild-all|tok|{}|403|CSRF token invalid or missing
+6l1|POST /api/v1/admin/product-view/_rebuild-all|POST|/api/v1/admin/product-view/_rebuild-all|csrf|{}|403|lacks 'product-view:rebuild'
+6l1|POST /api/v1/admin/product-view/_rebuild-all|POST|/api/v1/admin/product-view/_rebuild-all|adm|{"batchSize":0}|201|"rebuilt":0
+6l1|GET /api/v1/metrics|GET|/api/v1/metrics|an|-|200|http_requests_total{
 EOF
 )
 

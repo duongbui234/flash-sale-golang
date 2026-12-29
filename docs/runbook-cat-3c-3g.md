@@ -405,6 +405,8 @@ q "SELECT count(*) FROM platform.idempotency_keys WHERE status = 'IN_PROGRESS' A
 
 ## 6. Hai route giữ `nest`, chờ chủ dự án quyết
 
+**Đã quyết ở SP6 (2026-12-30):** chấp nhận khác biệt, ghi ở ID-054. Cắt theo [runbook SP6 lát 1](runbook-sp6-lat1.md). Phần dưới giữ lại để hiểu lý do.
+
 - `GET /api/v1/shops/me` (rule `nest` đã có).
 - `GET /api/v1/vouchers/my` (rule `nest` thêm ở 3f).
 
