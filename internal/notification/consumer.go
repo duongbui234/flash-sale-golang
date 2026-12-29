@@ -30,6 +30,7 @@ func laKhoaBiet(khoa string) bool {
 // Consumers là worker notification-dispatch, port notification-dispatch.consumer.ts: hai
 // hàng đợi, một handler, chung tên khử trùng với Nest nên hai bên chạy chồng được.
 func Consumers(d DepsPhanPhat) []inbox.Consumer {
+	d.Now, d.Logger = macDinh(d.Now, d.Logger)
 	p := &phanPhat{db: d.DB, phat: d.Phat, frontend: d.FrontendURL, now: d.Now, log: d.Logger}
 	tao := func(hang, exchange, dlx string, khoa []string) inbox.Consumer {
 		return inbox.Consumer{TenNest: "notification-dispatch", Queue: hang, Exchange: exchange, RoutingKeys: khoa, Durable: true,

@@ -24,8 +24,8 @@ import (
 type DepsPhanPhat struct {
 	DB          *pgxpool.Pool
 	Phat        phat
-	FrontendURL string // gốc của link trong email
-	Now         func() time.Time
+	FrontendURL string           // gốc của link trong email
+	Now         func() time.Time // nil ⇒ clock.NowUTC
 	Logger      *slog.Logger
 }
 

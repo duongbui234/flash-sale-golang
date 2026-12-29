@@ -30,14 +30,20 @@ type Module struct {
 }
 
 func New(d Deps) *Module {
+	d.Now, d.Logger = macDinh(d.Now, d.Logger)
 	s := &dichVu{db: d.DB, phat: d.Phat, han: pg.HanTxTheoEnv(d.Env), now: d.Now, log: d.Logger}
-	if s.now == nil {
-		s.now = clock.NowUTC
-	}
-	if s.log == nil {
-		s.log = slog.Default()
-	}
 	return &Module{h: &handler{svc: s}, guards: d.Guards}
+}
+
+// macDinh: nil ⇒ đồng hồ thật và slog.Default(). cmd/api không đặt Now.
+func macDinh(now func() time.Time, log *slog.Logger) (func() time.Time, *slog.Logger) {
+	if now == nil {
+		now = clock.NowUTC
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return now, log
 }
 
 // Mount: cả sáu route là @UseGuards(JwtAuthGuard, PoliciesGuard), rate limit mặc định.

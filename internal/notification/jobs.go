@@ -61,6 +61,7 @@ func NewGuiThu(d DepsThu) (*GuiThu, error) {
 	if err != nil {
 		return nil, fmt.Errorf("notification-email: %w", err)
 	}
+	d.Now, d.Logger = macDinh(d.Now, d.Logger)
 	if d.Han == 0 {
 		d.Han = thuHan
 	}
