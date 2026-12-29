@@ -1,7 +1,6 @@
-# routes.yaml — bảng route của shadowproxy. SP0 để mọi thứ về NestJS;
-# SP1 bắt đầu đổi từng route sang shadow rồi go, xếp rule cụ thể TRƯỚC
-# wildcard "*" (rule cuối cùng — LoadRoutes/Reload từ chối nạp nếu "*"
-# không phải rule cuối, vì mọi rule sau nó sẽ không bao giờ được khớp).
+# routes.yaml — bảng route của shadowproxy: route nào đi Nest, route nào đi Go.
+# Rule cụ thể xếp TRƯỚC wildcard "*" (rule cuối cùng — LoadRoutes/Reload từ chối
+# nạp nếu "*" không phải rule cuối, vì mọi rule sau nó sẽ không bao giờ được khớp).
 #
 # Áp dụng thay đổi không cần restart proxy: sửa file này rồi
 #   kill -HUP <pid shadowproxy>
@@ -9,8 +8,10 @@
 # và ghi log lỗi — routing đang hoạt động không bao giờ bị gián đoạn bởi
 # một lần sửa file hỏng.
 #
-# Allowlist TỪNG route (spec SP1 §1.2): cấm "*" ở mode shadow/go. HEAD tự đi
-# theo rule GET (P5).
+# "*" nhận mọi request không rule nào khớp, kể cả path có segment rỗng ("//x") và
+# preflight OPTIONS. Nó ở nest khi còn route chỉ Nest có; đổi sang go là bước 1
+# của việc tắt Nest (docs/runbook-sp6-lat4.md), và test của cmd/api chỉ xanh khi
+# Go đã có đủ route của Nest. Cấm "*" ở shadow. HEAD tự đi theo rule GET (P5).
 #
 # Mode shadow chỉ nhận method GET (spec SP2 A46): proxy không bao giờ mirror
 # request khác GET/HEAD, nên rule shadow cho POST/PUT/… (và HEAD) bị từ chối

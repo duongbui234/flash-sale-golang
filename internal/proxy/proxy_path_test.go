@@ -75,3 +75,30 @@ func TestProxy_UpstreamNhanEscapedPath(t *testing.T) {
 		}
 	}
 }
+
+// TestProxy_WildcardGo_NestChet (SP6 §7.5): "*" ở go và Nest đã tắt (cổng chết)
+// thì mọi request vẫn được Go trả lời, không request nào ra 502 vì còn gửi sang
+// Nest.
+func TestProxy_WildcardGo_NestChet(t *testing.T) {
+	goSrv := httptest.NewServer(newRecordingUpstream("go-response").handler())
+	t.Cleanup(goSrv.Close)
+	p, err := New(tableWithMode(t, `- match: "GET /api/v1/categories/tree"
+  mode: go
+- match: "*"
+  mode: go
+`), "http://127.0.0.1:9", goSrv.URL, testMirrorSecret, nil, silentLogger())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/v1/categories/tree"}, {"GET", "/api/v1/categories/TREE"}, {"GET", "/api/v1/categories/tree//"},
+		{"GET", "/"}, {"GET", "//"}, {"GET", "/api//v1/x"}, {"GET", "/api/docs"}, {"OPTIONS", "/api/v1/cart"},
+		{"OPTIONS", "*"}, {"POST", "/api/v1/nope"}, {"PROPFIND", "/zzz"},
+	} {
+		rec := httptest.NewRecorder()
+		p.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, nil))
+		if rec.Code != http.StatusOK || rec.Body.String() != "go-response" {
+			t.Errorf("%s %s: %d %q, muốn 200 từ Go", c.method, c.path, rec.Code, rec.Body.String())
+		}
+	}
+}

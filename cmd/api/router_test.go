@@ -236,7 +236,11 @@ var ngoaiChi = []string{"GET /socket.io/"}
 // method và cùng hình dạng path (shapeOf). So khớp CHẶT: placeholder chỉ
 // khớp placeholder — rule "GET /x/{id}" không được coi là phủ bởi route
 // literal "GET /x/live", vì proxy sẽ đẩy mọi /x/<bất kỳ> sang Go.
-func uncoveredRules(rules []proxy.Rule, walked []walkedRoute) []string {
+//
+// "*" ở mode go là tắt Nest (SP6 lát 4): router phải có đủ mọi route của Nest
+// (nest, test/contract/testdata/nest-route-guards.json), thiếu route nào là một
+// vi phạm. Nhờ vậy lần đổi "*" chỉ xanh khi không còn route nào chỉ Nest có.
+func uncoveredRules(rules []proxy.Rule, walked []walkedRoute, nest []mucNest) []string {
 	have := make(map[string]bool, len(walked))
 	for _, w := range walked {
 		have[w.method+" "+shapeOf(w.pattern)] = true
@@ -247,12 +251,11 @@ func uncoveredRules(rules []proxy.Rule, walked []walkedRoute) []string {
 			continue // Go không cần có route này
 		}
 		if r.Match == "*" {
-			// Judgement call: "*" → shadow/go đẩy MỌI path sang Go, Walk không
-			// chứng minh được router phủ "mọi path". Báo đỏ thay vì bỏ qua im
-			// lặng — ai tới trạng thái đó phải sửa luật này có chủ đích.
-			bad = append(bad, fmt.Sprintf(
-				"rule %q mode %s: wildcard đẩy MỌI path sang Go, chi.Walk không đối chiếu được — liệt kê rule cụ thể",
-				r.Match, r.Mode))
+			for _, m := range nest {
+				if !have[khoaHinh(m.Method, patternChiNest(m.Path))] {
+					bad = append(bad, fmt.Sprintf("rule \"*\" mode %s: Nest có %s %s mà router Go chưa có", r.Mode, m.Method, m.Path))
+				}
+			}
 			continue
 		}
 		if !have[r.Method+" "+shapeOf(r.Path)] {
@@ -401,7 +404,7 @@ func TestRouter_WalkThayMoiRuleShadowGo(t *testing.T) {
 	}
 	t.Logf("%s: %d rule shadow/go được đối chiếu với %d route chi", routesYAML, n, len(walked))
 
-	for _, v := range uncoveredRules(tbl.Rules(), walked) {
+	for _, v := range uncoveredRules(tbl.Rules(), walked, docBangNest(t)) {
 		t.Error(v)
 	}
 }
@@ -469,25 +472,29 @@ func TestRouter_WalkThayMoiRuleShadowGo_BatDuocRuleChuaMount(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LoadRoutes: %v", err)
 			}
-			assertViolations(t, uncoveredRules(tbl.Rules(), walked), tc.want)
+			assertViolations(t, uncoveredRules(tbl.Rules(), walked, nil), tc.want)
 		})
 	}
 }
 
-// "*" ở mode go: proxy.LoadRoutes đã từ chối nạp (P9, spec §11.3), nên
-// routes.yaml không bao giờ tới được luật (a) với rule đó. Nhánh wildcard của
-// uncoveredRules vẫn giữ làm lớp phòng thủ thứ hai, kiểm bằng Rule dựng tay.
+// "*" ở mode go: luật (a) đòi router có đủ route của Nest, so cả method lẫn
+// hình dạng path.
 func TestRouter_WalkThayMoiRuleShadowGo_WildcardGo(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "routes.yaml")
 	if err := os.WriteFile(p, []byte("- match: \"*\"\n  mode: go\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := proxy.LoadRoutes(p); err == nil {
-		t.Error(`LoadRoutes nạp được "*" mode go, muốn lỗi (P9)`)
+	tbl, err := proxy.LoadRoutes(p)
+	if err != nil {
+		t.Fatal(err)
 	}
 	walked := walkRoutes(t, buildMux(testDeps()))
-	assertViolations(t, uncoveredRules([]proxy.Rule{{Match: "*", Mode: proxy.ModeGo}}, walked),
-		[]string{`"*" mode go`})
+	assertViolations(t, uncoveredRules(tbl.Rules(), walked, []mucNest{
+		{Method: "GET", Path: "/api/v1/health/live"},
+		{Method: "GET", Path: "/api/v1/shops/:shopId"},
+		{Method: "PUT", Path: "/api/v1/health/live"},
+		{Method: "GET", Path: "/api/v1/khong-bao-gio-mount/:id"},
+	}), []string{"PUT /api/v1/health/live", "GET /api/v1/khong-bao-gio-mount/:id"})
 }
 
 // ---------------------------------------------------------------------------

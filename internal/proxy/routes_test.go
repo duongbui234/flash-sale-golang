@@ -419,7 +419,7 @@ func TestTable_RuleHEADRiengDatTruocThang(t *testing.T) {
 //   - segment escape không được decode: tre%65 không phải tree;
 //   - chỉ bỏ đúng MỘT "/" cuối;
 //   - segment rỗng ("//" ở đầu, giữa hay cuối) và path không bắt đầu bằng "/"
-//     không khớp rule nào, kể cả "*": trả Rule{Mode: ModeNest};
+//     không khớp rule cụ thể nào: đi theo "*" (SP6 lát 4);
 //   - vì vậy placeholder không bao giờ khớp segment rỗng.
 func TestTable_Match_TrenEscapedPath(t *testing.T) {
 	tbl, err := LoadRoutes(writeTemp(t, `
@@ -437,7 +437,7 @@ func TestTable_Match_TrenEscapedPath(t *testing.T) {
 	}
 	tests := []struct {
 		path string
-		want string // Rule.Match muốn nhận; "" nghĩa là Rule{Mode: ModeNest}
+		want string // Rule.Match muốn nhận
 	}{
 		{"/api/v1/products/7c9e6679/images", "GET /api/v1/products/{productId}/images"},
 		{"/api/v1/products/x%2Fimages", "GET /api/v1/products/{id}"},
@@ -446,21 +446,15 @@ func TestTable_Match_TrenEscapedPath(t *testing.T) {
 		{"/api/v1/categories/tree/", "GET /api/v1/categories/tree"},
 		{"/api/v1/categories/tre%65", "*"},
 		{"/api/v1/categories%2Ftree", "*"},
-		{"/api/v1/categories/tree//", ""},
-		{"//api/v1/categories/tree", ""},
-		{"api/v1/categories/tree", ""},
-		{"/api/v1/products//images", ""},
-		{"/", ""},
-		{"", ""},
+		{"/api/v1/categories/tree//", "*"},
+		{"//api/v1/categories/tree", "*"},
+		{"api/v1/categories/tree", "*"},
+		{"/api/v1/products//images", "*"},
+		{"/", "*"},
+		{"", "*"},
 	}
 	for _, tc := range tests {
 		got := tbl.Match(http.MethodGet, tc.path)
-		if tc.want == "" {
-			if got != (Rule{Mode: ModeNest}) {
-				t.Errorf("Match(GET %q) = %+v, muốn Rule{Mode: ModeNest}", tc.path, got)
-			}
-			continue
-		}
 		if got.Match != tc.want {
 			t.Errorf("Match(GET %q) = %+v, muốn rule %q", tc.path, got, tc.want)
 		}
@@ -520,32 +514,64 @@ func TestTable_RuleNestKhongPhanBietHoaThuong(t *testing.T) {
 	}
 }
 
-// TestTable_WildcardChiDuocModeNest (P9, spec §1.2): "*" ở mode shadow/go
-// đẩy MỌI path sang Go. parseRules từ chối, nên cả LoadRoutes lẫn Reload
-// (SIGHUP) đều không nạp được; Reload lỗi thì giữ bảng cũ.
-func TestTable_WildcardChiDuocModeNest(t *testing.T) {
-	for _, mode := range []Mode{ModeShadow, ModeGo} {
-		t.Run(string(mode), func(t *testing.T) {
-			yaml := `
+// TestTable_WildcardShadowBiTuChoi (P9, spec §1.2; SP6 §7.5): "*" nhận nest hay
+// go, không nhận shadow: mirror mọi path, kể cả path Go chưa có, chỉ sinh nhiễu
+// và nhân đôi tải đọc. LoadRoutes lẫn Reload (SIGHUP) đều từ chối; Reload lỗi thì
+// giữ bảng cũ.
+func TestTable_WildcardShadowBiTuChoi(t *testing.T) {
+	const yaml = `
 - match: "GET /api/v1/categories/tree"
   mode: go
 - match: "*"
-  mode: ` + string(mode) + "\n"
-			_, err := LoadRoutes(writeTemp(t, yaml))
-			if err == nil || !strings.Contains(err.Error(), `"*"`) || !strings.Contains(err.Error(), string(mode)) {
-				t.Fatalf("LoadRoutes \"*\" mode %s: err = %v, muốn lỗi nêu \"*\" và mode", mode, err)
-			}
+  mode: shadow
+`
+	_, err := LoadRoutes(writeTemp(t, yaml))
+	if err == nil || !strings.Contains(err.Error(), `"*"`) || !strings.Contains(err.Error(), "shadow") {
+		t.Fatalf("LoadRoutes \"*\" mode shadow: err = %v, muốn lỗi nêu \"*\" và mode", err)
+	}
+	for _, cu := range []Mode{ModeNest, ModeGo} {
+		tbl := tableWithMode(t, "- match: \"*\"\n  mode: "+string(cu)+"\n")
+		if err := tbl.Reload(writeTemp(t, yaml)); err == nil {
+			t.Fatal("Reload \"*\" mode shadow: err = nil, muốn lỗi")
+		}
+		if got := tbl.Match("GET", "/api/v1/cart"); got != (Rule{Match: "*", Mode: cu}) {
+			t.Errorf("sau Reload lỗi: Match = %+v, muốn bảng cũ (\"*\" %s)", got, cu)
+		}
+	}
+}
 
-			tbl := tableWithMode(t, `- match: "*"
+// TestTable_WildcardGo_NhanMoiThuConLai (SP6 §7.5): "*" ở go thì mọi request
+// không khớp rule cụ thể đi Go: route lạ, method lạ, preflight, biến thể hoa
+// thường, và path mà tachPath từ chối (segment rỗng, "/", "*" của OPTIONS *,
+// chuỗi rỗng). Rule nest cụ thể còn lại vẫn thắng. Lùi là đổi lại một dòng.
+func TestTable_WildcardGo_NhanMoiThuConLai(t *testing.T) {
+	for _, mode := range []Mode{ModeGo, ModeNest} {
+		tbl := tableWithMode(t, `- match: "GET /api/v1/shops/me"
   mode: nest
-`)
-			if err := tbl.Reload(writeTemp(t, yaml)); err == nil {
-				t.Fatalf("Reload \"*\" mode %s: err = nil, muốn lỗi", mode)
+- match: "GET /api/v1/shops/{id}"
+  mode: go
+- match: "*"
+  mode: `+string(mode)+"\n")
+		for _, c := range []struct{ method, path string }{
+			{"GET", "/"}, {"GET", ""}, {"GET", "//"}, {"GET", "///"}, {"OPTIONS", "*"}, {"GET", "/zzz"},
+			{"GET", "/api//v1/shops/x"}, {"GET", "//api/v1/shops/x"}, {"GET", "/api/v1/shops//"}, {"GET", "/api/v1/shops/x//"},
+			{"GET", "/API/v1/shops/x"}, {"OPTIONS", "/api/v1/shops/x"}, {"DELETE", "/api/v1/shops/x"}, {"PROPFIND", "/api/v1/shops/x"},
+			{"GET", "/socket.io/"}, {"GET", "/api/docs"},
+		} {
+			if got := tbl.Match(c.method, c.path); got != (Rule{Match: "*", Mode: mode}) {
+				t.Errorf("\"*\" %s: Match(%s %q) = %+v, muốn rule \"*\"", mode, c.method, c.path, got)
 			}
-			if got := tbl.Match("GET", "/api/v1/cart"); got != (Rule{Match: "*", Mode: ModeNest}) {
-				t.Errorf("sau Reload lỗi: Match = %+v, muốn bảng cũ (\"*\" nest)", got)
-			}
-		})
+		}
+		if got := tbl.Match("GET", "/api/v1/shops/me"); got.Mode != ModeNest || got.Match == "*" {
+			t.Errorf("\"*\" %s: rule nest cụ thể không thắng: %+v", mode, got)
+		}
+	}
+	// Không có "*" thì path lạ vẫn về Nest, như thiếu cấu hình.
+	khong := tableWithMode(t, "- match: \"GET /x\"\n  mode: go\n")
+	for _, path := range []string{"/", "//x", "/y", ""} {
+		if got := khong.Match("GET", path); got != (Rule{Mode: ModeNest}) {
+			t.Errorf("không có \"*\": Match(GET %q) = %+v, muốn Rule{Mode: ModeNest}", path, got)
+		}
 	}
 }
 
@@ -833,16 +859,17 @@ func TestRoutesYAML_SP3G(t *testing.T) {
 }
 
 // muonModeBatBien kiểm mode của các rule mà mode KHÔNG đổi theo tiến độ cắt
-// route: không khớp gì ("") và "*" luôn nest (P7, P9). Rule của route đang cắt
-// (shadow → go, hay rollback về nest) KHÔNG bị ghim mode: PR cắt route là PR
-// MỘT DÒNG trên routes.yaml (spec §10.4, §11.A) và PR rollback cũng vậy — cả
-// hai phải xanh CI mà không sửa test. Phần còn lại do máy khác lo: rule shadow/go nào cũng phải có golden
+// route: không khớp gì ("") luôn nest (P7). "*" không bị ghim: SP6 lát 4 đổi nó
+// sang go. Rule của route đang cắt (shadow → go, hay rollback về nest) KHÔNG bị
+// ghim mode: PR cắt route là PR MỘT DÒNG trên routes.yaml (spec §10.4, §11.A) và
+// PR rollback cũng vậy — cả hai phải xanh CI mà không sửa test. Phần còn lại do
+// máy khác lo: rule shadow/go nào cũng phải có golden
 // (cmd/api TestGoldenFixture_MoiRuleShadowGoCoGolden) và có route chi
 // (cmd/api router_test luật (a)).
 func muonModeBatBien(t *testing.T, method, path string, got Rule) {
 	t.Helper()
 	switch got.Match {
-	case "", "*":
+	case "":
 		if got.Mode != ModeNest {
 			t.Errorf("routes.yaml: Match(%s %s) = %+v, rule %q phải luôn mode nest", method, path, got, got.Match)
 		}
@@ -850,20 +877,19 @@ func muonModeBatBien(t *testing.T, method, path string, got Rule) {
 }
 
 // bienTheHoaVeNest là giá trị "rule muốn nhận" cho biến thể hoa/thường của
-// một route (vd /API/…, /Products/…/Images): bất biến là nó VỀ NEST, còn qua
-// rule nào thì tuỳ mode của rule route — shadow/go so literal phân biệt hoa
-// thường nên rơi xuống "*" (ID-003); nest so không phân biệt (P8) nên chính
-// rule route khớp. Cả hai đều mode nest.
-const bienTheHoaVeNest = "(biến thể hoa/thường → Nest)"
+// một route (vd /API/…, /Products/…/Images): rule shadow/go so literal phân biệt
+// hoa thường nên nó rơi xuống "*" (ID-003), tức về Nest cho tới khi "*" sang go;
+// rule nest so không phân biệt (P8) nên chính rule route khớp.
+const bienTheHoaVeNest = "(biến thể hoa/thường → \"*\")"
 
 // muonRule kiểm Match(method, path) ra rule muon; muon là bienTheHoaVeNest thì
-// chấp nhận "*" hoặc ruleRoute, miễn mode nest. Sau đó kiểm mode bất biến.
+// chấp nhận "*", hoặc ruleRoute khi nó còn mode nest. Sau đó kiểm mode bất biến.
 func muonRule(t *testing.T, tbl *Table, method, path, muon, ruleRoute string) {
 	t.Helper()
 	got := tbl.Match(method, path)
 	if muon == bienTheHoaVeNest {
-		if got.Mode != ModeNest || (got.Match != "*" && got.Match != ruleRoute) {
-			t.Errorf("routes.yaml: Match(%s %s) = %+v, muốn về Nest qua \"*\" hoặc %q (mode nest)", method, path, got, ruleRoute)
+		if got.Match != "*" && (got.Match != ruleRoute || got.Mode != ModeNest) {
+			t.Errorf("routes.yaml: Match(%s %s) = %+v, muốn \"*\" hoặc %q (mode nest)", method, path, got, ruleRoute)
 		}
 		return
 	}
@@ -894,9 +920,9 @@ func TestRoutesYAML_ShopsID(t *testing.T) {
 		{"GET", "/api/v1/shops/admin", rule},
 		{"GET", "/api/v1/shops/m%65", rule},
 		{"GET", "/api/v1/shops/me", "GET /api/v1/shops/me"},
-		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
-		{"GET", "/api/v1/shops//", ""},
-		{"GET", "/api/v1/shops/" + uuid + "//", ""},
+		// Segment rỗng không khớp rule cụ thể nào (P7): theo "*".
+		{"GET", "/api/v1/shops//", "*"},
+		{"GET", "/api/v1/shops/" + uuid + "//", "*"},
 		{"GET", "/API/v1/shops/" + uuid, bienTheHoaVeNest},
 	} {
 		muonRule(t, tbl, c.method, c.path, c.rule, rule)
@@ -928,9 +954,9 @@ func TestRoutesYAML_ProductImages(t *testing.T) {
 		{"GET", "/api/v1/products/abc/images", rule},
 		{"GET", "/api/v1/products/skus/images", rule},
 		{"GET", "/api/v1/products/%FF/images", rule},
-		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
-		{"GET", "/api/v1/products//images", ""},
-		{"GET", "/api/v1/products/" + uuid + "/images//", ""},
+		// Segment rỗng không khớp rule cụ thể nào (P7): theo "*".
+		{"GET", "/api/v1/products//images", "*"},
+		{"GET", "/api/v1/products/" + uuid + "/images//", "*"},
 		{"GET", "/api/v1/Products/" + uuid + "/Images", bienTheHoaVeNest},
 		{"GET", "/api/v1/products/" + uuid, "GET /api/v1/products/{idOrSlug}"},
 		{"GET", "/api/v1/products/" + uuid + "/reviews", "GET /api/v1/products/{productId}/reviews"},
@@ -976,9 +1002,9 @@ func TestRoutesYAML_ProductReviews(t *testing.T) {
 		{"GET", "/api/v1/products/abc/reviews", rule},
 		{"GET", "/api/v1/products/skus/reviews", rule},
 		{"GET", "/api/v1/products/%FF/reviews", rule},
-		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
-		{"GET", "/api/v1/products//reviews", ""},
-		{"GET", "/api/v1/products/" + uuid + "/reviews//", ""},
+		// Segment rỗng không khớp rule cụ thể nào (P7): theo "*".
+		{"GET", "/api/v1/products//reviews", "*"},
+		{"GET", "/api/v1/products/" + uuid + "/reviews//", "*"},
 		{"GET", "/api/v1/products/" + uuid + "/Reviews", bienTheHoaVeNest},
 		{"GET", "/api/v1/Products/" + uuid + "/reviews", bienTheHoaVeNest},
 		{"GET", "/api/v1/products/" + uuid + "/reviews/x", "*"},
@@ -1014,9 +1040,9 @@ func TestRoutesYAML_CategoriesDescendants(t *testing.T) {
 		{"GET", "/api/v1/categories/tree/descendants", rule},
 		{"GET", "/api/v1/categories/abc/descendants", rule},
 		{"GET", "/api/v1/categories/%FF/descendants", rule},
-		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
-		{"GET", "/api/v1/categories//descendants", ""},
-		{"GET", "/api/v1/categories/" + uuid + "/descendants//", ""},
+		// Segment rỗng không khớp rule cụ thể nào (P7): theo "*".
+		{"GET", "/api/v1/categories//descendants", "*"},
+		{"GET", "/api/v1/categories/" + uuid + "/descendants//", "*"},
 		{"GET", "/api/v1/Categories/" + uuid + "/Descendants", bienTheHoaVeNest},
 		{"GET", "/api/v1/categories/" + uuid + "/descendants/x", "*"},
 		{"GET", "/api/v1/categories/" + uuid + "/breadcrumb", "GET /api/v1/categories/{id}/breadcrumb"},
@@ -1063,9 +1089,9 @@ func TestRoutesYAML_ProductsDetail(t *testing.T) {
 		{"GET", "/api/v1/products/skus", rule},
 		{"GET", "/api/v1/products/%FF", rule},
 		{"GET", "/api/v1/products/a%2Fb", rule},
-		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
-		{"GET", "/api/v1/products//", ""},
-		{"GET", "/api/v1/products/" + uuid + "//", ""},
+		// Segment rỗng không khớp rule cụ thể nào (P7): theo "*".
+		{"GET", "/api/v1/products//", "*"},
+		{"GET", "/api/v1/products/" + uuid + "//", "*"},
 		{"GET", "/api/v1/Products/" + uuid, bienTheHoaVeNest},
 		{"GET", "/api/v1/products", "GET /api/v1/products"},
 		{"GET", "/api/v1/products/", "GET /api/v1/products"},
@@ -1122,8 +1148,8 @@ func TestRoutesYAML_ProductsList(t *testing.T) {
 		{"GET", "/api/v1/products/", rule},
 		{"HEAD", "/api/v1/products", rule},
 		{"HEAD", "/api/v1/products/", rule},
-		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
-		{"GET", "/api/v1/products//", ""},
+		// Segment rỗng không khớp rule cụ thể nào (P7): theo "*".
+		{"GET", "/api/v1/products//", "*"},
 		{"GET", "/api/v1/PRODUCTS", bienTheHoaVeNest},
 		{"GET", "/api/v1/Products/", bienTheHoaVeNest},
 		{"POST", "/api/v1/products", "POST /api/v1/products"},
@@ -1173,9 +1199,9 @@ func TestRoutesYAML_SearchSuggest(t *testing.T) {
 		{"GET", "/api/v1/search/suggest/", rule},
 		{"HEAD", "/api/v1/search/suggest", rule},
 		{"HEAD", "/api/v1/search/suggest/", rule},
-		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
-		{"GET", "/api/v1/search/suggest//", ""},
-		{"GET", "/api/v1/search//suggest", ""},
+		// Segment rỗng không khớp rule cụ thể nào (P7): theo "*".
+		{"GET", "/api/v1/search/suggest//", "*"},
+		{"GET", "/api/v1/search//suggest", "*"},
 		{"GET", "/api/v1/search/Suggest", bienTheHoaVeNest},
 		{"GET", "/api/v1/Search/Suggest/", bienTheHoaVeNest},
 		{"POST", "/api/v1/search/suggest", "*"},
@@ -1217,8 +1243,8 @@ func TestRoutesYAML_SearchPopular(t *testing.T) {
 		{"GET", "/api/v1/search/popular/", rule},
 		{"HEAD", "/api/v1/search/popular", rule},
 		{"HEAD", "/api/v1/search/popular/", rule},
-		{"GET", "/api/v1/search/popular//", ""},
-		{"GET", "/api/v1/search//popular", ""},
+		{"GET", "/api/v1/search/popular//", "*"},
+		{"GET", "/api/v1/search//popular", "*"},
 		{"GET", "/api/v1/search/Popular", bienTheHoaVeNest},
 		{"GET", "/api/v1/SEARCH/POPULAR", bienTheHoaVeNest},
 		{"GET", "/api/v1/search/popular%00", "*"},
@@ -1262,8 +1288,8 @@ func TestRoutesYAML_Search(t *testing.T) {
 		{"GET", "/api/v1/search/", rule},
 		{"HEAD", "/api/v1/search", rule},
 		{"HEAD", "/api/v1/search/", rule},
-		{"GET", "/api/v1/search//", ""},
-		{"GET", "/api/v1//search", ""},
+		{"GET", "/api/v1/search//", "*"},
+		{"GET", "/api/v1//search", "*"},
 		{"GET", "/api/v1/Search", bienTheHoaVeNest},
 		{"GET", "/API/v1/search/", bienTheHoaVeNest},
 		{"POST", "/api/v1/search", "*"},

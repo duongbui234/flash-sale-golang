@@ -159,11 +159,12 @@ func parseRules(raw []byte) ([]rule, error) {
 			return nil, fmt.Errorf("rule %q: %w", r.Match, err)
 		}
 		if r.Match == "*" {
-			// P9 (spec §1.2, §11.3): allowlist TỪNG route — "*" ở mode
-			// shadow/go đẩy MỌI path sang Go. Chặn ngay khi parse nên cả
-			// LoadRoutes lẫn Reload (SIGHUP) đều từ chối, giữ bảng cũ.
-			if r.Mode != ModeNest {
-				return nil, fmt.Errorf("rule \"*\" mode %s: wildcard chỉ được ở mode nest — liệt kê từng route shadow/go", r.Mode)
+			// "*" nhận nest hay go: go là bước tắt Nest (spec SP6 §7.5). Cấm
+			// shadow (P9, spec SP1 §1.2): nó mirror MỌI path, kể cả path Go
+			// chưa có. Chặn ngay khi parse nên cả LoadRoutes lẫn Reload
+			// (SIGHUP) đều từ chối, giữ bảng cũ.
+			if r.Mode == ModeShadow {
+				return nil, fmt.Errorf("rule \"*\" mode %s: wildcard chỉ được ở mode nest hay go — liệt kê từng route shadow", r.Mode)
 			}
 			r.wildAll = true
 			// Judgement call (task-19): Match() trả rule ĐẦU TIÊN khớp, nên
@@ -257,14 +258,14 @@ func (t *Table) Mode(method, path string) Mode {
 
 // Match trả rule ĐẦU TIÊN khớp — rule cụ thể phải xếp trước wildcard trong
 // routes.yaml (và LoadRoutes/Reload từ chối nạp nếu "*" không phải rule
-// cuối, xem parseRules). Không rule nào khớp, hoặc bảng chưa nạp, thì trả
-// Rule{Mode: ModeNest}: mặc định an toàn về NestJS, không phải Go.
+// cuối, xem parseRules). Không rule nào khớp thì theo duPhong; bảng chưa nạp
+// thì Rule{Mode: ModeNest}.
 //
 // path phải ở dạng ESCAPE — r.URL.EscapedPath(), không phải r.URL.Path đã
 // decode (spec §11.3 P7, KS-R7). Express so route trên pathname thô và chi
 // (sau middleware.RoutePath) cũng vậy: "x%2Fimages" là MỘT segment, "tre%65"
 // không phải "tree". Tách path theo tachPath: mỗi segment so nguyên văn.
-// Path có segment rỗng không khớp rule nào, kể cả "*".
+// Path có segment rỗng không khớp rule cụ thể nào, đi thẳng theo duPhong.
 //
 // Proxy dùng Rule.Match (mẫu, vd "GET /api/v1/products/{id}") làm khoá
 // thống kê của differ, để báo cáo đếm theo route chứ không theo URL cụ thể
@@ -276,7 +277,7 @@ func (t *Table) Match(method, path string) Rule {
 	}
 	got, ok := tachPath(path)
 	if !ok {
-		return Rule{Mode: ModeNest}
+		return duPhong(*rules)
 	}
 	for i := range *rules {
 		r := &(*rules)[i]
@@ -299,6 +300,17 @@ func (t *Table) Match(method, path string) Rule {
 		if ok {
 			return r.snapshot()
 		}
+	}
+	return duPhong(*rules)
+}
+
+// duPhong là kết cục của request không rule cụ thể nào nhận, kể cả path mà
+// tachPath từ chối ("//x", "/", "*" của OPTIONS *): theo "*" (parseRules bảo đảm
+// nó là rule cuối), nên sau khi "*" sang go không request nào còn tới Nest.
+// Không có "*" thì về Nest, an toàn khi thiếu cấu hình.
+func duPhong(rules []rule) Rule {
+	if n := len(rules); n > 0 && rules[n-1].wildAll {
+		return rules[n-1].snapshot()
 	}
 	return Rule{Mode: ModeNest}
 }
