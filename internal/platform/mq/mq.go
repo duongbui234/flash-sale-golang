@@ -78,8 +78,12 @@ type Conn struct {
 // động), rồi khởi động goroutine giám sát để tự nối lại khi đứt. log nhận
 // dòng báo connection bị chặn/bỏ chặn; nil ⇒ slog.Default().
 func New(c *config.Config, log *slog.Logger) (*Conn, error) {
-	url := fmt.Sprintf("amqp://%s:%s@%s:%d",
-		c.RabbitMQUser, c.RabbitMQPass, c.RabbitMQHost, c.RabbitMQPort)
+	return NoiURL(fmt.Sprintf("amqp://%s:%s@%s:%d",
+		c.RabbitMQUser, c.RabbitMQPass, c.RabbitMQHost, c.RabbitMQPort), log)
+}
+
+// NoiURL là New trên một URL AMQP đủ (test dùng vhost riêng).
+func NoiURL(url string, log *slog.Logger) (*Conn, error) {
 	m := &Conn{
 		url:               url,
 		dialFunc:          dialAMQP,

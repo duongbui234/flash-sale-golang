@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
@@ -111,29 +112,40 @@ func TestModule_ChoGhiLog(t *testing.T) {
 	}
 }
 
-// Mount gắn đúng ba route bên dưới /api/v1 — GET /search bọc
+type quyenHet struct{}
+
+func (quyenHet) CoQuyen(context.Context, string, authz.Permission) (bool, error) { return true, nil }
+
+// Mount gắn đúng sáu route bên dưới /api/v1: ba route quản trị bọc
+// ProtectedCSRF (hai route ghi thêm KhongHuyCtx), và GET /search bọc
 // PublicTB("search"), GET /search/popular bọc PublicTB("popular"), GET
-// /search/suggest bọc PublicTB("suggest") — mỗi route một middleware. Tên
+// /search/suggest bọc PublicTB("suggest"). Tên
 // bucket lạ thì panic lúc dựng, nên cấu hình thiếu bucket nào của ba route
 // cũng làm Mount panic.
-func TestMount_BaRouteSearch(t *testing.T) {
+func TestMount_SauRouteSearch(t *testing.T) {
 	l := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g := guard.Set{
 		Limiter: ratelimit.New(nil, 100, time.Minute, l, nil),
 		TB:      ratelimit.NewTokenBucket(nil, ratelimit.CauHinhTokenBucket(&config.Config{}), l, nil),
+		Quyen:   quyenHet{},
 	}
 	r := chi.NewRouter()
 	New(Deps{Guards: g}).Mount(r)
 	var routes []string
 	_ = chi.Walk(r, func(method, route string, _ http.Handler, mws ...func(http.Handler) http.Handler) error {
 		routes = append(routes, method+" "+route)
-		if len(mws) != 1 {
-			t.Errorf("%s %s có %d middleware, muốn 1 (PublicTB)", method, route, len(mws))
+		muon := 1
+		if method == http.MethodPost {
+			muon = 2
+		}
+		if len(mws) != muon {
+			t.Errorf("%s %s có %d middleware, muốn %d", method, route, len(mws), muon)
 		}
 		return nil
 	})
 	slices.Sort(routes)
-	if muon := []string{"GET /search", "GET /search/popular", "GET /search/suggest"}; !slices.Equal(routes, muon) {
+	if muon := []string{"GET /admin/search/dlq/size", "GET /search", "GET /search/popular", "GET /search/suggest",
+		"POST /admin/search/dlq/replay", "POST /admin/search/reindex"}; !slices.Equal(routes, muon) {
 		t.Errorf("route = %q, muốn %q", routes, muon)
 	}
 
@@ -146,7 +158,7 @@ func TestMount_BaRouteSearch(t *testing.T) {
 					t.Errorf("Mount với TokenBucket không có bucket %s không panic", thieu)
 				}
 			}()
-			New(Deps{Guards: guard.Set{Limiter: g.Limiter, TB: ratelimit.NewTokenBucket(nil, cfg, l, nil)}}).Mount(chi.NewRouter())
+			New(Deps{Guards: guard.Set{Limiter: g.Limiter, TB: ratelimit.NewTokenBucket(nil, cfg, l, nil), Quyen: g.Quyen}}).Mount(chi.NewRouter())
 		}()
 	}
 }

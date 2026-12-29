@@ -4,6 +4,7 @@ package search
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -11,9 +12,12 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/authz"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/mq"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/pg"
 )
 
@@ -39,10 +43,18 @@ type Deps struct {
 	// một lần, chung với breaker rabbitmq-publish và es-bulk-index của
 	// worker). nil ⇒ New tự đăng ký bộ cb_* vào Metric (nếu Metric khác nil).
 	MetricBreaker *breaker.Metric
+	// Bốn trường của ba route quản trị (SP6 lát 1). MQ: phát lại DLQ. NgatBulk
+	// trả breaker es-bulk-index chung của process, gọi khi fullBackfill chạy
+	// lần đầu. Env: production tạo index có một bản sao. Now nil ⇒ clock.NowUTC.
+	MQ       *mq.Conn
+	NgatBulk func() *breaker.Breaker
+	Env      string
+	Now      func() time.Time
 }
 
 type Module struct {
 	h      *handler
+	admin  *handlerAdmin
 	guards guard.Set
 	ghiLog *ghiSearchLog
 }
@@ -72,7 +84,19 @@ func New(d Deps) *Module {
 	svc.ngat = breaker.New(breaker.CauHinhESSearch(), svc.log, mb)
 	svc.fts = newStoreFTS(d.Pool)
 	svc.ghiLog = ghiLog
-	return &Module{h: newHandler(svc), guards: d.Guards, ghiLog: ghiLog}
+	return &Module{h: newHandler(svc), admin: moiAdmin(d, svc.log), guards: d.Guards, ghiLog: ghiLog}
+}
+
+func moiAdmin(d Deps, log *slog.Logger) *handlerAdmin {
+	now := d.Now
+	if now == nil {
+		now = clock.NowUTC
+	}
+	return &handlerAdmin{
+		reindex: &reindexer{es: d.ES, now: now, env: d.Env, log: log,
+			dongBo: func() *DongBo { return NewDongBo(d.ES, productview.NewReader(d.Pool), d.NgatBulk(), log) }},
+		dlq: moiDLQ(d.MQ, now, log),
+	}
 }
 
 // NewDongBo dựng phía ghi ES của worker search-sync / search-category-moved
@@ -95,6 +119,13 @@ func (m *Module) Mount(r chi.Router) {
 	r.With(m.guards.PublicTB("search")).Get("/search", m.h.search)
 	r.With(m.guards.PublicTB("suggest")).Get("/search/suggest", m.h.suggest)
 	r.With(m.guards.PublicTB("popular")).Get("/search/popular", m.h.popular)
+
+	// SearchAdminController: chỉ PoliciesGuard cục bộ, search:admin. Route ghi
+	// chạy tới cùng dù khách bỏ đi, như Nest.
+	quyen := m.guards.ProtectedCSRF(guard.Perm(authz.SearchAdmin))
+	r.With(quyen).Get("/admin/search/dlq/size", m.admin.soTinDLQ)
+	r.With(guard.KhongHuyCtx, quyen).Post("/admin/search/dlq/replay", m.admin.phatLaiDLQ)
+	r.With(guard.KhongHuyCtx, quyen).Post("/admin/search/reindex", m.admin.taoLaiChiMuc)
 }
 
 // ChoGhiLog chờ mọi lần ghi search_log đang chạy xong, kể cả lần bắt đầu

@@ -10,6 +10,7 @@ package main
 import (
 	"github.com/go-chi/chi/v5"
 
+	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/guard"
 	"github.com/ddevtk/flash-sale-golang/internal/search"
 )
@@ -23,7 +24,8 @@ import (
 // d.Obs, nên /api/v1/metrics của Go có chúng.
 func mountSearch(r chi.Router, d routerDeps, g guard.Set) {
 	m := search.New(search.Deps{Pool: d.Pool, Redis: d.Redis, ES: d.ES, Guards: g, Log: d.Logger,
-		Metric: d.Obs.Registry(), MetricBreaker: d.MetricBreaker})
+		Metric: d.Obs.Registry(), MetricBreaker: d.MetricBreaker,
+		MQ: d.MQ, NgatBulk: func() *breaker.Breaker { return breakerESBulkIndex(d) }, Env: d.Cfg.Env, Now: d.Now})
 	m.Mount(r)
 	if d.ChoPha2 != nil {
 		d.ChoPha2("drain-search-log", m.ChoGhiLog)

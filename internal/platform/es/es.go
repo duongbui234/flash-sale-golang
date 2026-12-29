@@ -1,8 +1,9 @@
 // Package es cung cấp MỘT Elasticsearch client dùng chung cho /health/ready
 // và các route search (spec SP1 §13.2), như provider duy nhất của NestJS
 // (modules/search/infrastructure/elasticsearch-client.provider.ts:12-26).
-// Route chỉ đọc alias products (Search); lệnh ghi (Index, Delete, Bulk ở
-// ghi.go) chỉ dành cho worker search-sync / search-category-moved của SP4a.
+// Lệnh ghi (Index, Delete, Bulk ở ghi.go) dành cho hai worker search và việc
+// nạp lại index; lệnh quản lý index (quanly.go) dành cho POST
+// /admin/search/reindex.
 package es
 
 import (
