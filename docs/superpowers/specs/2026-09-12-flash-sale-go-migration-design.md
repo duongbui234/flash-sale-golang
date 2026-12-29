@@ -1,7 +1,7 @@
 # Flash Sale — Thiết kế migrate backend NestJS → Go
 
 - **Ngày**: 2026-09-12
-- **Trạng thái**: Đã chốt thiết kế, chờ viết implementation plan
+- **Trạng thái**: SP0 đến SP5 đã xong và cắt trên dev; SP6 là sub-project cuối ([spec SP6](2026-12-30-sp6-tat-nest-design.md)). Chỗ nào spec của một SP khác bản này thì theo spec của SP đó. Đang cắt tới đâu: `routes.yaml` và `docs/cutover-log.md`
 - **Repo nguồn**: `/home/ddevtk/code/flash-sale` (NestJS + Prisma)
 - **Repo đích**: `/home/ddevtk/code/flash-sale-golang` (Go)
 
@@ -246,6 +246,8 @@ Cookie khớp từng thuộc tính **và thứ tự thuộc tính** của cookie
   mode: nest
 ```
 
+`*` ở `nest` suốt cửa sổ strangler; SP6 lát 4 chuyển nó sang `go` (§6.7). `*` không bao giờ ở `shadow`.
+
 Ba chế độ: `nest` (mặc định), `shadow` (Nest trả cho client; bản sao bắn sang Go, response Go chỉ dùng để diff), `go` (đã cắt). Rollback = sửa một dòng. Canary theo % bị cắt bỏ (YAGNI — shadow đã trả lời câu hỏi trước khi có request thật nào chạm Go).
 
 ### 6.2 Hai cơ chế kiểm chứng
@@ -291,6 +293,16 @@ Không so byte thô: thứ tự key JSON khác nhau là đương nhiên (Go theo
 **Một route**: (1) golden contract test xanh → (2) ở `shadow` đủ **≥200 request thật, 0 diff** (hoặc diff đã giải trình trong ignore list) — chỉ cho route GET; route POST không shadow được (proxy không mirror method khác GET/HEAD) và qua cổng QĐ7 thay bước này: authdiff ≥ 100 cặp/route, mỗi biến thể ≥ 5, 0 diff, ma trận X xanh 3 lần liên tiếp, golden CI xanh ([spec SP2](2026-10-05-sp2-auth-design.md) §10.6) → (3) với mutation: parallel replay khớp response + dump DB → (4) đổi `routes.yaml` sang `go`, ghi ngày cắt + tỉ lệ diff vào bảng theo dõi → (5) quan sát; có vấn đề đổi về `nest`. **Không gộp nhiều route trong một lần cắt.**
 
 **Một queue**: Nest ngừng enqueue qua feature flag → chờ hết cửa sổ delay lớn nhất (`reservation-expiry` = **15 phút**; email ≈ 75s cho 5 attempt) → xác nhận `bull:{queue}:{delayed,wait,active}` rỗng → bật Go enqueue + consume.
+
+### 6.7 Kết thúc strangler
+
+Mọi route và worker ở Go rồi thì tắt Nest theo ba bước, mỗi bước lùi được ([runbook SP6 lát 4](../../runbook-sp6-lat4.md)): `*` về Go và chờ ít nhất 24 giờ; dừng Nest, giữ bản lùi 7 ngày; dọn. Sau đó:
+
+- **Go tự đứng được trên hạ tầng trống.** Lúc boot, Go làm ba việc trước đây của Nest: đồng bộ quyền, gieo 5 cờ mặc định, tạo index và alias `products`. Nhiều process boot cùng lúc vẫn đúng (ID-070). `TestBootTrong_*` kiểm việc này bằng binary thật.
+- **Repo Nest còn sống, tiến trình Nest thì không.** Repo đó giữ Prisma (chủ của DDL, `db/schema.sql` vẫn sinh từ đó), frontend, và `dist` làm oracle chạy offline cho replay và probe.
+- **Hai sổ `ID-` và `NB-` vẫn là hợp đồng.** Sửa một lỗi `NB-` là đổi hành vi có chủ đích, làm sau khi tắt Nest và phải được duyệt.
+- **Không còn `/api/docs`** (ID-071).
+- Mode `shadow`, bí mật mirror và `spike/` hết việc; xoá chúng là một task riêng.
 
 ---
 
@@ -439,7 +451,7 @@ Mỗi sub-project có spec → plan → implement riêng.
 | **3. Mutation CRUD** | shop, seller-application, product write, product-image, upload/MinIO presigned, category write, voucher, review write, admin; ownership strategy và require-recent-auth (dời từ SP2, cùng lát với route đầu tiên dùng). Idempotency interceptor xong ở đây | Parallel replay khớp **cả response lẫn dump DB** |
 | **4. Trading core** | `platform/jobs` (asynq) — consumer đầu tiên xuất hiện ở đây; `mq` publisher + consumer base; cart, checkout, order, payment (VNPay/MoMo signer + webhook), refund, saga, outbox, idempotency, stock. Cắt queue `reservation-expiry` + mock payment confirm | Oversell test; saga compensation test; **VNPay signer khớp byte**; parallel replay xanh |
 | **5. Flash-sale engine** | Lua atomic, queue, worker, reconcile, metrics, prewarm, kill switch. **Hai file `.lua` dùng lại nguyên xi** (không phụ thuộc ngôn ngữ; port = copy + giữ load theo SHA) | 200 buyer đồng thời, stock = 50 → `sold == 50`, `remaining == 0`, không bao giờ âm |
-| **6. Realtime & phần còn lại** | Engine.IO/Socket.IO server, notification (in-app/socket/email), feature flags, expose `/metrics`, deploy | Conformance test dùng **chính `socket.io-client` thật**: 2 namespace, 8 event, room `campaign:{id}`, reconnect, ping/pong timeout, ack |
+| **6. Realtime & phần còn lại** | Engine.IO/Socket.IO server, notification (in-app/socket/email), feature flags, expose `/metrics`, ba việc lúc boot, rồi tắt Nest (§6.7). Chi tiết: [spec SP6](2026-12-30-sp6-tat-nest-design.md) | Conformance test dùng **chính `socket.io-client` thật**: 2 namespace, 8 event, room `campaign:{id}`, reconnect, ping/pong timeout, ack |
 
 ---
 
