@@ -38,12 +38,16 @@ func moiClient() *http.Client {
 type BenNest struct {
 	URL, URLDieuKhien string
 	client            *http.Client
+	moi               sync.Once
 }
 
+// layClient: Gui được gọi song song (ca đua), nên khởi tạo một lần.
 func (b *BenNest) layClient() *http.Client {
-	if b.client == nil {
-		b.client = moiClient()
-	}
+	b.moi.Do(func() {
+		if b.client == nil {
+			b.client = moiClient()
+		}
+	})
 	return b.client
 }
 
@@ -156,6 +160,7 @@ type BenGo struct {
 	Cho    func(context.Context) error
 	DatNow func(ms int64)
 	client *http.Client
+	moi    sync.Once
 }
 
 var reDB15 = regexp.MustCompile(`(^| )db=15( |$)`)
@@ -196,7 +201,7 @@ func DatPhienThem(ctx context.Context, rdb *goredis.Client, seed string) error {
 	if err != nil {
 		return err
 	}
-	var m map[string]string
+	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return fmt.Errorf("%s: %w", f, err)
 	}
@@ -204,11 +209,33 @@ func DatPhienThem(ctx context.Context, rdb *goredis.Client, seed string) error {
 		if strings.HasPrefix(k, "_") {
 			continue
 		}
-		if err := rdb.Set(ctx, k, v, 86400*time.Second).Err(); err != nil {
-			return err
+		if err := datKhoaThu(ctx, rdb, k, v); err != nil {
+			return fmt.Errorf("%s: khoá %s: %w", f, k, err)
 		}
 	}
 	return nil
+}
+
+// datKhoaThu: chuỗi đặt hạn một ngày; mảng [member, score] là ZSET không hạn (phòng chờ
+// của flash sale). Cùng luật với xoa() của p-offline.mjs.
+func datKhoaThu(ctx context.Context, rdb *goredis.Client, k string, v json.RawMessage) error {
+	var chuoi string
+	if err := json.Unmarshal(v, &chuoi); err == nil {
+		return rdb.Set(ctx, k, chuoi, 86400*time.Second).Err()
+	}
+	var cap [][2]any
+	if err := json.Unmarshal(v, &cap); err != nil {
+		return err
+	}
+	zs := make([]goredis.Z, len(cap))
+	for i, c := range cap {
+		diem, ok := c[1].(float64)
+		if !ok {
+			return fmt.Errorf("phần tử %d không có score số", i)
+		}
+		zs[i] = goredis.Z{Member: c[0], Score: diem}
+	}
+	return rdb.ZAdd(ctx, k, zs...).Err()
 }
 
 func (b *BenGo) Xoa(ctx context.Context) error {
@@ -234,9 +261,11 @@ func (b *BenGo) Xoa(ctx context.Context) error {
 func (b *BenGo) DatDongHo(ms int64) error { b.DatNow(ms); return nil }
 
 func (b *BenGo) Gui(ctx context.Context, m golden.MucOffline) (PhanHoi, error) {
-	if b.client == nil {
-		b.client = moiClient()
-	}
+	b.moi.Do(func() { // Gui được gọi song song (ca đua)
+		if b.client == nil {
+			b.client = moiClient()
+		}
+	})
 	return GuiHTTP(ctx, b.client, b.URL, m)
 }
 

@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,8 +23,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/jsjson"
+	"github.com/ddevtk/flash-sale-golang/internal/platform/realtime"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/uuidv7"
 	"github.com/ddevtk/flash-sale-golang/test/golden"
 	"github.com/ddevtk/flash-sale-golang/test/shadow/replaydiff"
@@ -150,6 +154,12 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 	cfg.Env, cfg.JWTSecret, cfg.JWTRefreshSecret = "development", secretCIAccess, secretCIRefresh
 	datCongThu(&cfg)
 	d.Cfg, d.Pool, d.Redis, d.Quyen = &cfg, poolG, rdb, nil
+	// Đường mua flash sale: client không gửi lại, sự kiện ghi vào kich:pub để so với Nest.
+	ngam := *rdb.Options()
+	ngam.MaxRetries = -1
+	d.RedisNgam = goredis.NewClient(&ngam)
+	t.Cleanup(func() { _ = d.RedisNgam.Close() })
+	d.PhatSuKien = ghiPhat{rdb}
 	d.Now = func() time.Time { return time.UnixMilli(ms.Load()).UTC() }
 	d.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	// Router dựng lại ở mỗi Xoa: breaker momo-charge và mọi bộ đếm về như mới, như
@@ -237,5 +247,33 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 	t.Logf("\n%s", bang.String())
 	if err := b.Dat(100, 5); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// ghiPhat thay BoPhat trong replay: mỗi sự kiện là một phần tử
+// JSON.stringify([phòng, tên, thân]) của danh sách kich:pub, như gateway giả của p-offline.
+type ghiPhat struct{ rdb *goredis.Client }
+
+func (g ghiPhat) Phat(ctx context.Context, _ string, ds ...realtime.SuKien) {
+	for _, s := range ds {
+		b := jsjson.AppendChuoi([]byte{'['}, s.Phong)
+		b = jsjson.AppendChuoi(append(b, ','), s.Ten)
+		b = append(b, ',', '{')
+		for i, c := range s.DuLieu {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = append(jsjson.AppendChuoi(b, c.Khoa), ':')
+			if chu, ok := c.GiaTri.(string); ok {
+				b = jsjson.AppendChuoi(b, chu)
+				continue
+			}
+			v, err := json.Marshal(c.GiaTri)
+			if err != nil {
+				panic(err)
+			}
+			b = append(b, v...)
+		}
+		g.rdb.RPush(ctx, "kich:pub", append(b, '}', ']'))
 	}
 }

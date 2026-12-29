@@ -176,7 +176,8 @@ crypto.randomUUID = (...a) => {
     demUUID += 1;
     return '0a000000-0000-4000-8000-' + demUUID.toString(16).padStart(12, '0');
   }
-  if (/checkout\.service\.js/.test(st)) { // groupId của lượt đặt hàng
+  // groupId của lượt đặt hàng; đơn flash sale lấy thêm idempotencyKey sau groupId.
+  if (/(checkout|flash-sale-order)\.service\.js/.test(st)) {
     demNhom += 1;
     return '0c' + demNhom.toString(16).padStart(6, '0') + '-0000-4000-8000-000000000000';
   }
@@ -192,7 +193,7 @@ crypto.randomUUID = (...a) => {
 const rbThat = crypto.randomBytes.bind(crypto);
 let demSoDon = 0;
 crypto.randomBytes = (n, ...a) => {
-  if (n === 3 && /checkout\.utils\.js/.test(new Error().stack ?? '')) {
+  if (n === 3 && /(checkout\.utils|flash-sale-order\.service)\.js/.test(new Error().stack ?? '')) {
     demSoDon += 1;
     return Buffer.from([demSoDon >> 16, demSoDon >> 8, demSoDon].map((x) => x & 0xff));
   }
@@ -631,6 +632,36 @@ const MODULE = {
         .map((ten) => ({ ten, sapTheo: ['id'] })),
     };
   },
+  // SP5 lát 4: ba route người mua với service, hai script Lua, idempotency và outbox thật.
+  // Công tắc đánh giá bằng evaluateFlag thật trên dòng đọc từ DB. Gateway là class thật, chỉ
+  // server của nó là bộ ghi: mỗi emit thành một phần tử [phòng, sự kiện, thân] của danh sách
+  // kich:pub trong Redis DB 15, được so cùng các khoá khác.
+  'flash-mua': () => {
+    const f = (x) => dist('modules/flash-sale/' + x);
+    const { evaluateFlag } = dist('core/feature-flags/feature-flags.evaluator.js');
+    const { FlashSaleGateway } = f('realtime/flash-sale.gateway.js');
+    const gateway = Object.assign(Object.create(FlashSaleGateway.prototype), {
+      logger: { debug() {}, log() {}, warn() {}, error() {} },
+      server: { to: (phong) => ({ emit: (ten, than) => { redisApp.rpush('kich:pub', JSON.stringify([phong, ten, than])); } }) },
+    });
+    return {
+      coCo: true,
+      controllers: [f('queue/flash-sale-queue.controller.js').FlashSaleQueueController, f('order/flash-sale-order.controller.js').FlashSaleOrderController],
+      providers: [f('queue/flash-sale-queue.service.js').FlashSaleQueueService,
+        f('order/flash-sale-order.service.js').FlashSaleOrderService,
+        f('order/flash-sale-inventory-sync.service.js').FlashSaleInventorySyncService,
+        f('helpers/flash-sale-lua-loader.js').FlashSaleLuaLoader,
+        dist('modules/outbox/outbox-writer.service.js').OutboxWriterService,
+        dist('modules/idempotency/idempotency.service.js').IdempotencyService,
+        dist('modules/idempotency/idempotency.interceptor.js').IdempotencyInterceptor,
+        { provide: FlashSaleGateway, useValue: gateway },
+        { provide: FeatureFlagsService, useValue: { isEnabled: async (name, ctx) => evaluateFlag(await prisma.featureFlag.findUnique({ where: { name } }), ctx) } }],
+      seed: 'flash-mua.sql',
+      bang: ['trading.orders', 'trading.order_items', 'trading.order_status_histories', 'marketing.flash_sale_items', 'catalog.inventories',
+        'platform.outbox_events', 'platform.idempotency_keys', 'platform.audit_logs']
+        .map((ten) => ({ ten, sapTheo: ten === 'platform.idempotency_keys' ? ['user_id', 'endpoint', 'key'] : ['id'] })),
+    };
+  },
   // Lát 3g: năm controller review (route ghi + GET danh sách) với
   // IdempotencyInterceptor thật (@UseIdempotency), OutboxWriterService thật và
   // MinioService THẬT trỏ MinIO giả (confirmUpload). review.service.ts đọc
@@ -842,7 +873,10 @@ async function xoa() {
   const fileRedis = path.join(DIR_SEED, MOD.seed.replace(/\.sql$/, '.redis.json'));
   if (fs.existsSync(fileRedis)) {
     for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(fileRedis, 'utf8')))) {
-      if (!k.startsWith('_')) await redisApp.set(k, v, 'EX', 86400);
+      if (k.startsWith('_')) continue;
+      // Mảng [member, score] là ZSET không hạn (phòng chờ của flash sale).
+      if (Array.isArray(v)) await redisApp.zadd(k, ...v.flatMap(([m, d]) => [d, m]));
+      else await redisApp.set(k, v, 'EX', 86400);
     }
   }
   if (cacheFlag) await cacheFlag.warmL1();
@@ -894,7 +928,7 @@ async function dungApp(cong) {
       TokenBucketRedisStore,
       { provide: ThrottlerMetrics, useValue: { decisions: khongLam, redisFailures: khongLam, redisLatency: khongLam } },
       { provide: throttlerConfig.KEY, useValue: throttlerConfig() },
-      ...(TEN_MODULE === 'feature-flags' ? [] : [{ provide: FeatureFlagsService, useValue: { isEnabled: async () => { throw new Error('probe: route không có @FeatureFlag'); } } }]),
+      ...(TEN_MODULE === 'feature-flags' || MOD.coCo ? [] : [{ provide: FeatureFlagsService, useValue: { isEnabled: async () => { throw new Error('probe: route không có @FeatureFlag'); } } }]),
       DrainTracker,
       LifecycleMetrics,
       { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -986,6 +1020,9 @@ function headersCua(muc, i) {
   } else if (TEN_MODULE === 'flash-quantri') {
     h['x-correlation-id'] = 'ks5l3-offline';
     h['user-agent'] = 'ks5l3-probe';
+  } else if (TEN_MODULE === 'flash-mua') {
+    h['x-correlation-id'] = 'ks5l4-offline';
+    h['user-agent'] = 'ks5l4-probe';
   }
   if (muc.idemKey != null) h['idempotency-key'] = muc.idemKey;
   if (muc.auth) {

@@ -120,6 +120,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "shop":
 		req.Header.Set("X-Correlation-ID", "ks3c-offline")
 		req.Header.Set("User-Agent", "ks3c-probe")
+	case "flash-mua":
+		req.Header.Set("X-Correlation-ID", "ks5l4-offline")
+		req.Header.Set("User-Agent", "ks5l4-probe")
 	case "product-image":
 		// Nest 475ac71: thân lỗi mang correlationId; proxy shadow gửi cùng id
 		// cho hai bên, nên replay cũng gửi một id hằng.
@@ -215,6 +218,8 @@ var (
 	reFlashDoc = regexp.MustCompile(`^/api/v1/(products/skus/search|flash-sale/campaigns)(?:/([^/]+))?/?$`)
 	// SP5 lát 3: sáu route quản trị.
 	reFlashQuanTri = regexp.MustCompile(`^/api/v1/flash-sale/campaigns(?:/([^/]+)(?:/(schedule|cancel)|/items/([^/]+)|/(items))?)?/?$`)
+	// SP5 lát 4: ba route người mua.
+	reFlashMua = regexp.MustCompile(`^/api/v1/flash-sale/campaigns/[^/]+/(queue/join|queue/position|purchase)/?$`)
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
 	// SP4b lát 2–5: đơn, thanh toán, hoàn tiền, đặt hàng.
@@ -227,6 +232,9 @@ func RouteCua(method, path string) string {
 	path, _, _ = strings.Cut(path, "?")
 	if path == "/api/v1/cart/" { // gạch cuối là cùng route
 		path = "/api/v1/cart"
+	}
+	if m := reFlashMua.FindStringSubmatch(path); m != nil { // SP5 lát 4
+		return method + " /api/v1/flash-sale/campaigns/{id}/" + m[1]
 	}
 	if m := reFlashQuanTri.FindStringSubmatch(path); m != nil && method != http.MethodGet { // SP5 lát 3
 		goc := method + " /api/v1/flash-sale/campaigns"
