@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,8 @@ type xacThucGia struct {
 	mu    sync.Mutex
 	song  map[string]bool
 	exp   float64
-	loi   error
+	loi   error              // lỗi của XacThucSocket, như Redis hỏng
+	loiKL error              // lỗi của PhienConSong
 	truoc func(token string) // chạy trước khi xác thực trả về
 	kiem  func(sid string)   // chạy trước khi kiểm lại phiên trả về
 }
@@ -63,7 +65,14 @@ func (x *xacThucGia) PhienConSong(_ context.Context, sid string) (bool, error) {
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	return x.song[sid], nil
+	return x.song[sid], x.loiKL
+}
+
+// redis đặt hay gỡ lỗi Redis của cả hai bước.
+func (x *xacThucGia) redis(err error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.loi, x.loiKL = err, err
 }
 
 func (x *xacThucGia) thuHoi(sid string) {
@@ -254,6 +263,66 @@ func choToi(t testing.TB, viec string, xong func() bool) {
 			t.Fatalf("chờ mãi: %s", viec)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// noiTho nâng cấp bằng tay, để gửi được khung dở mà thư viện client không cho gửi.
+func (m *mayThu) noiTho(t testing.TB) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", strings.TrimPrefix(m.srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	_, _ = io.WriteString(c, "GET "+DuongDan+"?EIO=4&transport=websocket HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+	b := make([]byte, 0, 1024)
+	for !strings.Contains(string(b), "\r\n\r\n") {
+		n, err := c.Read(b[len(b):cap(b)])
+		if err != nil {
+			t.Fatalf("bắt tay: %v (%q)", err, b)
+		}
+		b = b[:len(b)+n]
+	}
+	return c
+}
+
+// Client gửi khung dở rồi im. Bước đóng của thư viện đọc bỏ phần thân còn thiếu mà không có
+// hạn, nên chỉ cắt TCP mới thoát được: thiếu bước đó thì ai cũng giữ được kết nối vô hạn,
+// không cần token.
+func TestKhungDo_VanDongDungHan(t *testing.T) {
+	khongMat := []byte{0, 0, 0, 0} // mặt nạ 0: thân gửi nguyên văn
+	saiGiaoThuc := slices.Concat([]byte{0x81, 0x80 | 1}, khongMat, []byte("9"), []byte{0x81, 0x80 | 100}, khongMat, []byte("abc"))
+	quaLon := slices.Concat([]byte{0x81, 0x80 | 127, 0, 0, 0, 0, 0, 0x20, 0, 0}, khongMat, make([]byte, maxPayload+100))
+	for ten, than := range map[string][]byte{"sai giao thức rồi khung dở": saiGiaoThuc, "khung quá lớn gửi dở": quaLon} {
+		t.Run(ten, func(t *testing.T) {
+			m := moMayThu(t, moiXacThucGia(), nhip{ghi: 200 * time.Millisecond})
+			if _, err := m.noiTho(t).Write(than); err != nil {
+				t.Fatal(err)
+			}
+			choToi(t, "kết nối đóng", func() bool { return m.metric(t, "realtime_connections_open") == 0 })
+		})
+		t.Run(ten+", tắt máy", func(t *testing.T) {
+			m := moMayThu(t, moiXacThucGia(), nhip{tat: 100 * time.Millisecond})
+			if _, err := m.noiTho(t).Write(than); err != nil {
+				t.Fatal(err)
+			}
+			choToi(t, "máy chủ đang đóng kết nối", func() bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				for k := range m.kn {
+					k.mu.Lock()
+					dong := k.dong
+					k.mu.Unlock()
+					return dong
+				}
+				return false
+			})
+			ctx, huy := context.WithTimeout(t.Context(), 2*time.Second)
+			defer huy()
+			if err := m.Tat(ctx); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 

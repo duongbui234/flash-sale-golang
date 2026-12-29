@@ -1,11 +1,14 @@
 package realtime
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -194,8 +197,15 @@ func TestVao_RoiLucDangXacThuc(t *testing.T) {
 // chỉ lần kiểm lại cứu được (ID-065).
 func TestVao_KiemLaiPhienSauKhiVaoPhong(t *testing.T) {
 	xt := moiXacThucGia("s1")
-	xt.kiem = func(sid string) { xt.thuHoi(sid) }
-	m := moMayThu(t, xt, nhip{})
+	var m *mayThu
+	xt.kiem = func(sid string) {
+		// Kiểm trước khi vào phòng thì khe vẫn còn nguyên: lệnh ngắt tới ngay sau đó không thấy ai.
+		if n := demPhong(m.nsp["/flash-sale"], PhongPhien(sid)); n != 1 {
+			t.Errorf("lúc kiểm lại có %d ổ trong phòng của phiên, muốn 1", n)
+		}
+		xt.thuHoi(sid)
+	}
+	m = moMayThu(t, xt, nhip{})
 	k := m.noi(t, nil)
 	k.gui(`40/flash-sale,{"token":"u1:s1"}`)
 	k.nhan(khungMoChuan, voFS, "41/flash-sale,")
@@ -203,13 +213,86 @@ func TestVao_KiemLaiPhienSauKhiVaoPhong(t *testing.T) {
 	m.khongCon(t)
 }
 
+// Redis hỏng hết hạn xác thực: không ai được ở lại mà chưa kiểm được phiên.
 func TestVao_RedisHong_BiNgat(t *testing.T) {
+	hong := errors.New("redis chết")
+	for _, tc := range []struct {
+		ten      string
+		dat      func(*xacThucGia)
+		nsp      string
+		dongLuon bool
+	}{
+		{"xác thực, flash-sale chỉ rời namespace", func(x *xacThucGia) { x.loi = hong }, "/flash-sale", false},
+		{"xác thực, notifications đóng kết nối", func(x *xacThucGia) { x.loi = hong }, "/notifications", true},
+		{"kiểm lại, flash-sale", func(x *xacThucGia) { x.loiKL = hong }, "/flash-sale", true},
+		{"kiểm lại, notifications", func(x *xacThucGia) { x.loiKL = hong }, "/notifications", true},
+	} {
+		t.Run(tc.ten, func(t *testing.T) {
+			xt := moiXacThucGia("s1")
+			tc.dat(xt)
+			m := moMayThu(t, xt, nhip{xacThuc: 250 * time.Millisecond})
+			k := m.noi(t, nil)
+			k.gui(`40` + tc.nsp + `,{"token":"u1:s1"}`)
+			k.nhan(khungMoChuan, `40`+tc.nsp+`,{"sid":"S"}`, "41"+tc.nsp+",")
+			if tc.dongLuon {
+				k.biDong()
+			} else {
+				k.im(30 * time.Millisecond)
+			}
+			m.khongCon(t)
+		})
+	}
+}
+
+// Redis chớp tắt trong hạn thì client không thấy gì, như Nest (ioredis giữ lệnh chờ nối lại).
+// Gửi "41" ngay thì frontend đi làm mới token, cũng hỏng vì Redis, rồi đăng xuất người dùng.
+func TestVao_RedisChopTat_VanVao(t *testing.T) {
+	for _, nsp := range []string{"/flash-sale", "/notifications"} {
+		t.Run(nsp, func(t *testing.T) {
+			xt := moiXacThucGia("s1")
+			xt.redis(errors.New("redis chớp tắt"))
+			m := moMayThu(t, xt, nhip{})
+			k := m.noi(t, nil)
+			k.gui(`40` + nsp + `,{"token":"u1:s1"}`)
+			k.nhan(khungMoChuan, `40`+nsp+`,{"sid":"S"}`)
+			k.im(400 * time.Millisecond)
+			xt.redis(nil)
+			choToi(t, "vào phòng", func() bool { return demPhong(m.nsp[nsp], "user:u1") == 1 })
+			m.nsp[nsp].phat([]string{"user:u1"}, nil, []byte("còn nghe"))
+			k.nhan("còn nghe")
+		})
+	}
+}
+
+// Token và địa chỉ người dùng không được vào log, kể cả khi hỏng.
+func TestVao_LogKhongCoToken(t *testing.T) {
+	var b bytes.Buffer
+	var mu sync.Mutex
 	xt := moiXacThucGia("s1")
-	xt.loi = errors.New("redis chết")
-	m := moMayThu(t, xt, nhip{})
+	m := moMayThu(t, xt, nhip{xacThuc: 100 * time.Millisecond})
+	m.log = slog.New(slog.NewTextHandler(khoaGhi{&mu, &b}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	k := m.noi(t, nil)
-	k.gui(`40/flash-sale,{"token":"u1:s1"}`)
+	k.gui(`40/flash-sale,{"token":"bi-mat:s9"}`)
 	k.nhan(khungMoChuan, voFS, "41/flash-sale,")
+	xt.redis(errors.New("redis chết"))
+	k.gui(`40/flash-sale,{"token":"bi-mat:s1"}`)
+	k.nhan(voFS, "41/flash-sale,")
+	mu.Lock()
+	defer mu.Unlock()
+	if s := b.String(); strings.Contains(s, "bi-mat") || strings.Count(s, "\n") != 2 {
+		t.Errorf("muốn hai dòng log không có token:\n%s", s)
+	}
+}
+
+type khoaGhi struct {
+	mu *sync.Mutex
+	b  *bytes.Buffer
+}
+
+func (k khoaGhi) Write(p []byte) (int, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.b.Write(p)
 }
 
 // Token hết hạn đóng cả kết nối, ở namespace nào cũng vậy.

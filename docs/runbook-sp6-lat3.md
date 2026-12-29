@@ -29,10 +29,12 @@ Khai các hàm `bat`, `batgo`, `batproxy` ở [mục 2 của runbook SP5 lát 2]
 ```bash
 cd /home/ddevtk/code/flash-sale-golang
 CU=$(go version -m bin/api | sed -n 's/.*vcs\.revision=//p' | cut -c1-7); echo "$CU"   # 474ea59 nếu chưa ai thay
+echo "$CU" > bin/logs/cu.sp6-lat3                                                       # mục 6 đọc lại, vì $CU mất khi mở shell mới
 cp bin/api "bin/api.$CU" && cp bin/logs/go-api.log "bin/logs/go-api.$CU.log"            # bản để lùi
 T=$(mktemp -d) && git clone -q . "$T/go" && ( cd "$T/go" && go build -o "$OLDPWD/bin/api.moi" ./cmd/api )
 go version -m bin/api.moi | grep vcs                                                    # revision đúng commit cần, modified=false
 batgo
+echo "$T"; rm -rf "$T"                                                                   # bản clone tạm, chỉ dùng để build
 ```
 
 Không có biến env mới. Go nghe Redis ngay lúc boot, không nghe được thì không lên. Lúc này chưa client nào tới Go.
@@ -64,8 +66,8 @@ Commit `cut(realtime): socket.io sang go (SP6 lát 3)`, push, chờ CI xanh, r�
 
 ```bash
 git pull --ff-only
-kill -HUP "$(ss -ltnpH 'sport = :8010' | grep -oP 'pid=\K[0-9]+' | head -1)"
-tail -1 bin/logs/proxy.log   # "đã nạp lại routes.yaml"
+date +%T; kill -HUP "$(ss -ltnpH 'sport = :8010' | grep -oP 'pid=\K[0-9]+' | head -1)"; sleep 1
+tail -1 bin/logs/proxy.log   # "đã nạp lại routes.yaml", giờ của dòng phải bằng hoặc sau giờ vừa in
 ```
 
 Không phải khai golden cho rule này: nó nằm ngoài router chi, và `TestCatRealtime_BaCongVanXanh` đã chạy các cổng của `cmd/api` với cả `nest` lẫn `go`.
@@ -101,7 +103,7 @@ Xong thì ghi một dòng vào `docs/cutover-log.md`.
 
 Client đang nối Go ở lại Go và vẫn nhận đủ. Nếu lùi vì chính máy chủ socket của Go hỏng thì đẩy chúng về Nest bằng `batgo` sau khi HUP: Go tắt, client nối lại và rơi vào Nest.
 
-Lùi binary: đổi rule và HUP **trước**, rồi `cp "bin/api.$CU" bin/api.moi && batgo`. Bản cũ không có `/socket.io/`, trả 404.
+Lùi binary: đổi rule và HUP **trước**, rồi `CU=$(cat bin/logs/cu.sp6-lat3); cp "bin/api.$CU" bin/api.moi && batgo`. Bản cũ không có `/socket.io/`, trả 404.
 
 ## 7. Đã kiểm và chưa kiểm
 
@@ -109,6 +111,8 @@ Trên hạ tầng tạm, ngày 2026-12-30:
 
 - `TestKichBanSocket`: 17 ca và ca tắt máy, bốn tổ hợp máy chủ Nest hay Go với bên phát Nest hay Go, kết quả giống nhau trừ ID-064 và ID-068. Một lượt chạy với Nest `7919b98` nguyên vẹn.
 - `TestTaiSocket`: 2.000 kết nối nhận đủ 687 sự kiện, trễ nhất 350 ms; 50 client không đọc bị ngắt sau 14 giây; tắt máy 1,04 giây; bộ nhớ về gần mức đầu.
+- `TestKhungDo_VanDongDungHan`: client gửi khung dở rồi im vẫn bị cắt đúng hạn, tắt máy không bị nó giữ lại.
+- `TestVao_RedisChopTat_VanVao`: Redis lỗi vài lần lúc client đang nối thì thử lại trong hạn 10 giây, không gửi `41`.
 - `smoke-socket.mjs` với binary Go, Nest và proxy thật khi rule là `nest`: cả ba lệnh mục 3 đạt đủ 8 ca.
 - `TestProxyWS_CatVaLui`: đổi bảng thì kết nối mới theo bảng mới, kết nối đang mở ở lại.
 

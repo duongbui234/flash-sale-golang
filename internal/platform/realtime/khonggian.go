@@ -49,7 +49,7 @@ type oCam struct {
 
 	// ns.mu giữ:
 	roi   bool
-	trong []string // các phòng đang ở
+	trong map[string]struct{} // các phòng đang ở
 }
 
 func newKhongGian(ten string, kieu kieuNsp) *khongGian {
@@ -65,16 +65,17 @@ func (ns *khongGian) vaoPhong(o *oCam, ds ...string) bool {
 		return false
 	}
 	ns.oDay[o] = struct{}{}
+	if o.trong == nil {
+		o.trong = map[string]struct{}{}
+	}
 	for _, p := range ds {
 		ng := ns.phong[p]
 		if ng == nil {
 			ng = map[*oCam]struct{}{}
 			ns.phong[p] = ng
 		}
-		if _, co := ng[o]; !co {
-			ng[o] = struct{}{}
-			o.trong = append(o.trong, p)
-		}
+		ng[o] = struct{}{}
+		o.trong[p] = struct{}{}
 	}
 	return true
 }
@@ -82,12 +83,9 @@ func (ns *khongGian) vaoPhong(o *oCam, ds ...string) bool {
 func (ns *khongGian) roiPhong(o *oCam, p string) {
 	ns.mu.Lock()
 	defer ns.mu.Unlock()
-	for i, x := range o.trong {
-		if x == p {
-			o.trong = append(o.trong[:i], o.trong[i+1:]...)
-			ns.boKhoi(o, p)
-			return
-		}
+	if _, co := o.trong[p]; co {
+		delete(o.trong, p)
+		ns.boKhoi(o, p)
 	}
 }
 
@@ -113,7 +111,7 @@ func roiHet(ds []*oCam) {
 		o.ns.mu.Lock()
 		o.roi = true
 		delete(o.ns.oDay, o)
-		for _, p := range o.trong {
+		for p := range o.trong {
 			o.ns.boKhoi(o, p)
 		}
 		o.trong = nil
@@ -216,7 +214,7 @@ func (o *oCam) vaoCua(token string) {
 	m := o.k.m
 	p, err := authn.PhienSocket{}, authn.ErrTokenSocket
 	if token != "" {
-		p, err = m.ch.XacThuc.XacThucSocket(ctx, token)
+		p, err = thuLai(ctx, func() (authn.PhienSocket, error) { return m.ch.XacThuc.XacThucSocket(ctx, token) })
 	}
 	if err != nil {
 		m.logXacThuc(o, err)
@@ -233,7 +231,8 @@ func (o *oCam) vaoCua(token string) {
 	}
 	// Kiểm lại sau khi đã ở trong phòng (ID-065): đăng xuất rơi vào giữa hai bước trên thì
 	// lệnh ngắt tới lúc phòng còn trống, và socket sẽ sống tới khi token hết hạn.
-	if song, err := m.ch.XacThuc.PhienConSong(ctx, p.SID); err != nil || !song {
+	song, err := thuLai(ctx, func() (bool, error) { return m.ch.XacThuc.PhienConSong(ctx, p.SID) })
+	if err != nil || !song {
 		if err == nil {
 			err = authn.ErrTokenSocket
 		}
@@ -268,6 +267,24 @@ func (o *oCam) vaoCua(token string) {
 		}
 		for _, x := range ds {
 			o.lamTin(x)
+		}
+	}
+}
+
+// thuLai gọi f tới khi được, tới khi token bị từ chối, hay tới khi hết hạn xác thực. Redis chớp
+// tắt vài giây thì ioredis của Nest giữ lệnh chờ nối lại nên client không thấy gì. go-redis bỏ
+// cuộc sớm hơn; báo "41" lúc đó thì frontend đi làm mới token, cũng hỏng vì Redis, rồi đăng xuất
+// người dùng.
+func thuLai[T any](ctx context.Context, f func() (T, error)) (T, error) {
+	for nghi := 100 * time.Millisecond; ; nghi = min(nghi*2, time.Second) {
+		v, err := f()
+		if err == nil || errors.Is(err, authn.ErrTokenSocket) {
+			return v, err
+		}
+		select {
+		case <-ctx.Done():
+			return v, err
+		case <-time.After(nghi):
 		}
 	}
 }

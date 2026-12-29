@@ -1,11 +1,13 @@
 package realtime
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -175,12 +177,13 @@ func (m *MayChu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Nest không kiểm Origin ở lớp này: token trong gói CONNECT mới là thứ cho vào.
-	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	g := &giuTCP{ResponseWriter: w}
+	ws, err := websocket.Accept(g, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return // Accept đã trả lỗi cho client
 	}
 	ws.SetReadLimit(maxPayload)
-	k := newKetNoi(m, ws, r.Header.Get("Authorization"))
+	k := newKetNoi(m, ws, g.tcp, r.Header.Get("Authorization"))
 	if !m.them(k) {
 		k.huy()
 		_ = ws.CloseNow()
@@ -188,6 +191,18 @@ func (m *MayChu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer m.bot(k)
 	k.chay()
+}
+
+// giuTCP giữ lại net.Conn lúc thư viện chiếm kết nối; thư viện không cho lấy ra.
+type giuTCP struct {
+	http.ResponseWriter
+	tcp net.Conn
+}
+
+func (g *giuTCP) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c, rw, err := http.NewResponseController(g.ResponseWriter).Hijack()
+	g.tcp = c
+	return c, rw, err
 }
 
 // LaNangCap: request xin nâng cấp lên WebSocket.

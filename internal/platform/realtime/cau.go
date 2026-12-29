@@ -177,7 +177,15 @@ func (m *MayChu) nhanSuKien(ns *khongGian, duoi string, b []byte) error {
 	if goi.lay("type") != float64(goiSuKien) || !laMang {
 		return fmt.Errorf("%w: không phải sự kiện", errGoiHong)
 	}
-	ns.phat(dsPhong(opts.lay("rooms")), dsPhong(opts.lay("except")), khungGoi(goiSuKien, ns.ten, ghiJSON(nil, duLieu)))
+	phong, err := dsPhong(opts.lay("rooms"))
+	if err != nil {
+		return err
+	}
+	tru, err := dsPhong(opts.lay("except"))
+	if err != nil {
+		return err
+	}
+	ns.phat(phong, tru, khungGoi(goiSuKien, ns.ten, ghiJSON(nil, duLieu)))
 	return nil
 }
 
@@ -218,13 +226,23 @@ func (d Doi) lay(khoa string) any {
 	return khongCo{}
 }
 
-func dsPhong(v any) []string {
-	ds, _ := v.([]any)
+// dsPhong đọc rooms hay except; vắng hay null là rỗng. Phần tử không phải chuỗi thì cả gói
+// hỏng: bỏ riêng nó đi có thể làm danh sách thành rỗng, tức gửi cho cả namespace.
+func dsPhong(v any) ([]string, error) {
+	if v == nil || v == (khongCo{}) {
+		return nil, nil
+	}
+	ds, la := v.([]any)
+	if !la {
+		return nil, fmt.Errorf("%w: danh sách phòng không phải mảng", errGoiHong)
+	}
 	ra := make([]string, 0, len(ds))
 	for _, x := range ds {
-		if s, la := x.(string); la {
-			ra = append(ra, s)
+		s, la := x.(string)
+		if !la {
+			return nil, fmt.Errorf("%w: tên phòng không phải chuỗi", errGoiHong)
 		}
+		ra = append(ra, s)
 	}
-	return ra
+	return ra, nil
 }

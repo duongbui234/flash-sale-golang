@@ -107,6 +107,10 @@ func TestCau_GoiHong_BoQua(t *testing.T) {
 		sk("", nil), sk("user:a#", goiTot[:len(goiTot)-3]), sk("", []byte("{}")), sk("", maHoa(nil, []any{"u"})), sk("", maHoa(nil, []any{"u", "x", opts})),
 		sk("", maHoa(nil, []any{"u", Doi{{"type", int64(2)}, {"nsp", "/flash-sale"}}, opts})),
 		sk("", maHoa(nil, []any{"u", Doi{{"type", int64(3)}, {"data", []any{"x"}}, {"nsp", "/flash-sale"}}, opts})),
+		// Tên phòng không phải chuỗi: bỏ cả gói. Bỏ riêng tên đó thì danh sách rỗng, tức gửi cho mọi người.
+		sk("", maHoa(nil, []any{"u", Doi{{"type", int64(2)}, {"data", []any{"x"}}, {"nsp", "/flash-sale"}}, Doi{{"rooms", []any{int64(123)}}, {"except", []any{}}}})),
+		sk("", maHoa(nil, []any{"u", Doi{{"type", int64(2)}, {"data", []any{"x"}}, {"nsp", "/flash-sale"}}, Doi{{"rooms", []any{}}, {"except", []any{int64(123)}}}})),
+		sk("", maHoa(nil, []any{"u", Doi{{"type", int64(2)}, {"data", []any{"x"}}, {"nsp", "/flash-sale"}}, Doi{{"rooms", "user:a"}, {"except", []any{}}}})),
 		yc(""), yc("{"), yc(`{"type":4,"opts":{"rooms":"x"}}`),
 	}
 	boQua := []*goredis.Message{

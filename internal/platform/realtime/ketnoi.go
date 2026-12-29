@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -25,7 +26,8 @@ type ketNoi struct {
 	ws *websocket.Conn
 	// quyen là header Authorization lúc bắt tay, chỗ lấy token dự phòng.
 	quyen string
-	// ctx chết là TCP bị cắt ngay: cả Read và Write đang chờ đều dừng.
+	// ctx chết là TCP bị cắt ngay, dù thư viện đang làm gì: cả Read, Write và Close đang chờ
+	// đều dừng.
 	ctx context.Context
 	huy context.CancelFunc
 	bao chan struct{} // gọi vongGhi dậy
@@ -44,9 +46,12 @@ type ketNoi struct {
 	hanVao  time.Time // chưa vào namespace nào thì đóng ở mốc này; zero ⇒ đã từng vào
 }
 
-func newKetNoi(m *MayChu, ws *websocket.Conn, quyen string) *ketNoi {
+func newKetNoi(m *MayChu, ws *websocket.Conn, tcp net.Conn, quyen string) *ketNoi {
 	k := &ketNoi{m: m, ws: ws, quyen: quyen, bao: make(chan struct{}, 1)}
 	k.ctx, k.huy = context.WithCancel(context.Background())
+	// ws.Close đọc bỏ phần thân còn thiếu của khung dở mà không theo ctx nào, nên client gửi
+	// khung dở rồi im sẽ giữ kết nối mãi nếu không tự đóng TCP ở đây.
+	context.AfterFunc(k.ctx, func() { _ = tcp.Close() })
 	luc := clock.NowMono()
 	k.mocPing, k.hanVao = luc.Add(m.nhip.ping), luc.Add(m.nhip.vaoNsp)
 	k.hang = [][]byte{m.khungMo(sidNgauNhien())}
