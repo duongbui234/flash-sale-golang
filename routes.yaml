@@ -439,5 +439,7 @@
   mode: go
 - match: "POST /api/v1/admin/product-view/_rebuild-all"
   mode: go
+- match: "GET /api/v1/metrics"
+  mode: go
 - match: "*"
   mode: nest
