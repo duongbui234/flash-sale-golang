@@ -41,7 +41,7 @@
 | `ORDER_PLACED` | Đơn hàng #… đã đặt thành công | Cảm ơn bạn! Tổng tiền: … ₫. | [FlashSale] Đơn #… đã đặt | `/orders/{id}` |
 | `SELLER_NEW_ORDER` | Đơn hàng mới #… | Tổng giá trị: … ₫ | không | `/dashboard/orders/{id}` |
 | `ORDER_PAID` | Đã thanh toán đơn #… | Tổng tiền: … ₫ | [FlashSale] Đã thanh toán đơn #… | `/orders/{id}` |
-| `ORDER_SHIPPED` | Đơn #… đang được giao | Mã vận đơn: … (không có mã thì trống) | [FlashSale] Đơn #… đang được giao | `/orders/{id}` |
+| `ORDER_SHIPPED` | Đơn #… đang được giao | Mã vận đơn: …. (không có mã thì trống) | [FlashSale] Đơn #… đang được giao | `/orders/{id}` |
 | `ORDER_DELIVERED` | Đơn #… đã giao | Cảm ơn bạn đã mua sắm! Nếu hài lòng, để lại đánh giá. | không | `/orders/{id}` |
 | `ORDER_CANCELLED` | Đơn #… đã hủy | Lý do: … (không có lý do thì trống) | [FlashSale] Đơn #… đã hủy | `/orders/{id}` |
 | `REFUND_APPROVED` | Hoàn tiền đơn #… | Số tiền: … ₫ đã được hoàn. | [FlashSale] Hoàn tiền đơn #… thành công | `/orders/{id}` |

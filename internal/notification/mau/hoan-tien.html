@@ -1,0 +1,3 @@
+{{define "than"}}<p>Yêu cầu hoàn tiền cho đơn hàng <strong>#{{.SoDon}}</strong> đã được duyệt.</p>
+{{if .Tien}}<p>Số tiền <strong>{{.Tien}}</strong> đã được hoàn vào tài khoản của bạn.</p>
+{{end}}<p><a href="{{.FrontendURL}}/orders/{{.ID}}" style="color:#0066cc">Xem chi tiết →</a></p>{{end}}
