@@ -420,5 +420,7 @@
   mode: go
 - match: "GET /api/v1/flash-sale/campaigns/{id}/queue/position"
   mode: go
+- match: "POST /api/v1/flash-sale/campaigns/{id}/purchase"
+  mode: go
 - match: "*"
   mode: nest
