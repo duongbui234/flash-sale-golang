@@ -171,7 +171,7 @@ advao
    Đo trên stack tạm: 50.001 sản phẩm mất 12 giây, bản thường 6 giây.
 
    - 400 `already exists`: tên index tính theo phút, đợi sang phút sau.
-   - 500: tìm kiếm vẫn chạy trên index cũ, vì alias chỉ đổi ở bước cuối. Có một index mới dở dang phải dọn. Xem `chimuc` rồi mới chạy lại.
+   - 500: xem `chimuc` trước khi làm gì tiếp. Alias còn trỏ index cũ thì tìm kiếm không bị ảnh hưởng, chỉ có một index mới dở dang phải dọn. Alias đã sang index mới thì bản chép đã xong, chỉ bước nạp lại từ DB hỏng: chạy lại `fullBackfill` sang phút sau.
    - Chép quá 60 giây cũng ra 500, còn Elasticsearch vẫn chép tiếp: `curl -s "$ES/_tasks?actions=*reindex"`.
 
    **Dọn index thừa.** Mỗi lần reindex để lại index cũ. Giữ nó một ngày để lùi, rồi xoá đúng tên, không dùng `*`:
