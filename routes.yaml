@@ -460,4 +460,4 @@
 - match: "PATCH /api/v1/me/notification-preferences"
   mode: go
 - match: "*"
-  mode: nest
+  mode: go
