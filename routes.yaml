@@ -431,5 +431,13 @@
   mode: go
 - match: "GET /api/v1/admin/search/dlq/size"
   mode: go
+- match: "POST /api/v1/admin/search/dlq/replay"
+  mode: go
+- match: "POST /api/v1/admin/search/reindex"
+  mode: go
+- match: "POST /api/v1/admin/product-view/{id}/rebuild"
+  mode: go
+- match: "POST /api/v1/admin/product-view/_rebuild-all"
+  mode: go
 - match: "*"
   mode: nest
