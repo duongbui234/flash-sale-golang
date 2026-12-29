@@ -305,7 +305,7 @@ func (t *Table) Match(method, path string) Rule {
 }
 
 // duPhong là kết cục của request không rule cụ thể nào nhận, kể cả path mà
-// tachPath từ chối ("//x", "/", "*" của OPTIONS *): theo "*" (parseRules bảo đảm
+// tachPath từ chối ("//x", "/"): theo "*" (parseRules bảo đảm
 // nó là rule cuối), nên sau khi "*" sang go không request nào còn tới Nest.
 // Không có "*" thì về Nest, an toàn khi thiếu cấu hình.
 func duPhong(rules []rule) Rule {

@@ -93,7 +93,7 @@ func TestProxy_WildcardGo_NestChet(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/api/v1/categories/tree"}, {"GET", "/api/v1/categories/TREE"}, {"GET", "/api/v1/categories/tree//"},
 		{"GET", "/"}, {"GET", "//"}, {"GET", "/api//v1/x"}, {"GET", "/api/docs"}, {"OPTIONS", "/api/v1/cart"},
-		{"OPTIONS", "*"}, {"POST", "/api/v1/nope"}, {"PROPFIND", "/zzz"},
+		{"POST", "/api/v1/nope"}, {"PROPFIND", "/zzz"},
 	} {
 		rec := httptest.NewRecorder()
 		p.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, nil))

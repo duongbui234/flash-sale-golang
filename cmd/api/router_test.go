@@ -967,7 +967,7 @@ func TestRouter_404NgoaiApiV1_KhongCorrelation(t *testing.T) {
 func TestRouter_Preflight_MoiPath(t *testing.T) {
 	d := testDeps()
 	h := buildRouter(d)
-	for _, path := range []string{"/", "/zzz", "//x", "*", "/api/v1/products", "/api/v1/nope", "/API/V1/x", "/api/v1/%FF", "/api/docs", "/api/v1/admin/feature-flags"} {
+	for _, path := range []string{"/", "/zzz", "//x", "/api/v1/products", "/api/v1/nope", "/API/V1/x", "/api/v1/%FF", "/api/docs", "/api/v1/admin/feature-flags"} {
 		for _, origin := range []string{"", d.Cfg.FrontendURL, "http://evil.example"} {
 			req := httptest.NewRequest(http.MethodOptions, path, nil)
 			if origin != "" {

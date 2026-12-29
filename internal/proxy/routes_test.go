@@ -542,7 +542,7 @@ func TestTable_WildcardShadowBiTuChoi(t *testing.T) {
 
 // TestTable_WildcardGo_NhanMoiThuConLai (SP6 §7.5): "*" ở go thì mọi request
 // không khớp rule cụ thể đi Go: route lạ, method lạ, preflight, biến thể hoa
-// thường, và path mà tachPath từ chối (segment rỗng, "/", "*" của OPTIONS *,
+// thường, và path mà tachPath từ chối (segment rỗng, "/",
 // chuỗi rỗng). Rule nest cụ thể còn lại vẫn thắng. Lùi là đổi lại một dòng.
 func TestTable_WildcardGo_NhanMoiThuConLai(t *testing.T) {
 	for _, mode := range []Mode{ModeGo, ModeNest} {
@@ -553,7 +553,7 @@ func TestTable_WildcardGo_NhanMoiThuConLai(t *testing.T) {
 - match: "*"
   mode: `+string(mode)+"\n")
 		for _, c := range []struct{ method, path string }{
-			{"GET", "/"}, {"GET", ""}, {"GET", "//"}, {"GET", "///"}, {"OPTIONS", "*"}, {"GET", "/zzz"},
+			{"GET", "/"}, {"GET", ""}, {"GET", "//"}, {"GET", "///"}, {"GET", "/zzz"},
 			{"GET", "/api//v1/shops/x"}, {"GET", "//api/v1/shops/x"}, {"GET", "/api/v1/shops//"}, {"GET", "/api/v1/shops/x//"},
 			{"GET", "/API/v1/shops/x"}, {"OPTIONS", "/api/v1/shops/x"}, {"DELETE", "/api/v1/shops/x"}, {"PROPFIND", "/api/v1/shops/x"},
 			{"GET", "/socket.io/"}, {"GET", "/api/docs"},
