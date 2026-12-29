@@ -26,6 +26,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
 	"github.com/ddevtk/flash-sale-golang/internal/flashsale"
+	"github.com/ddevtk/flash-sale-golang/internal/notification"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/es"
@@ -188,6 +189,14 @@ var dangKyWorker = []dongWorker{
 	{ // SP5 lát 2: bốn job của bộ chạy lịch; so cả Redis và từng byte gói Socket.IO.
 		ten: worker.FlashSale, muc: "worker-flash-sale.muc.jsonl", seed: "flash-ngam.sql",
 		bang: bangFlashNgam, dung: dungLichFlash, toiThieu: 100, toiThieuBienThe: 5, suKien: true,
+	},
+	{ // SP6 lát 2: loại port nguyên, tuỳ chọn, khử trùng; so cả từng byte gói Socket.IO.
+		ten: worker.NotificationDispatch, muc: "worker-notification-dispatch.muc.jsonl", seed: "thong-bao-phat.sql",
+		bang: []replaydiff.Bang{
+			{Ten: "platform.notifications", SapTheo: []string{"id"}}, {Ten: "platform.notification_preferences", SapTheo: []string{"user_id", "type", "channel"}},
+			{Ten: "platform.email_delivery_logs", SapTheo: []string{"id"}}, {Ten: "platform.processed_events", SapTheo: []string{"event_id", "consumer"}},
+		},
+		dung: dungPhanPhatThongBao, toiThieu: 100, toiThieuBienThe: 5, suKien: true,
 	},
 }
 
@@ -497,6 +506,16 @@ func dungLichFlash(m moiTruongWorker) replaydiff.BenWorker {
 	}
 	return &replaydiff.BenGoWorker{BenGo: m.G, Log: log, DatRedisLoi: hook.Bat.Store,
 		Viec: func(ctx context.Context, ten, cd string) error { return viec[ten](ctx, uuid.MustParse(cd)) }}
+}
+
+// dungPhanPhatThongBao: hai consumer notification-dispatch, phát qua BoPhat thật.
+func dungPhanPhatThongBao(m moiTruongWorker) replaydiff.BenWorker {
+	log := slog.New(slog.DiscardHandler)
+	cs := map[string]inbox.Consumer{}
+	for _, c := range notification.Consumers(notification.DepsPhanPhat{DB: m.G.Pool, Phat: realtime.NewBoPhat(m.Redis, m.TienTo, nil, log), Now: dongHoAo(m), Logger: log}) {
+		cs[c.Queue] = c
+	}
+	return &replaydiff.BenGoWorker{BenGo: m.G, Consumer: cs, Han: pg.HanTxTheoEnv("production"), Log: log}
 }
 
 func TestReplayWorker(t *testing.T) {

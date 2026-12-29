@@ -69,6 +69,8 @@ var bangWorker = map[string]dongBangWorker{
 	worker.StockReservation:    {CanMQ: true, Tao: taoStockReservation},
 	worker.FlashSale:           {Tao: taoFlashSale},
 	worker.FlashSaleMetrics:    {Tao: taoFlashSaleMetrics},
+
+	worker.NotificationDispatch: {CanMQ: true, Tao: taoNotificationDispatch},
 }
 
 // taoOutboxPublisher: cron mỗi giây publish outbox PENDING qua publisher

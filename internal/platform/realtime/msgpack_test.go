@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Ba gói bắt từ @socket.io/redis-adapter 8.3.0 thật của Nest (2026-12-26, uid WHLSXf).
@@ -75,12 +76,22 @@ func TestMaHoa_KhopNotepack(t *testing.T) {
 				ds[i] = Cap{"k" + strconv.Itoa(i), int64(i)}
 			}
 			v = ds
+		case "ngay":
+			ms, err := strconv.ParseInt(d.GT, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v = time.UnixMilli(ms)
+		case "dung", "sai":
+			v = d.Loai == "dung"
+		case "null":
+			v = nil
 		default:
 			t.Fatalf("loại lạ %q", d.Loai)
 		}
 		kiemMaHoa(t, d.Loai+" "+d.GT+strconv.Itoa(d.N), maHoa(nil, v), d.Dai, d.Sha256)
 	}
-	if n < 46 {
+	if n < 66 {
 		t.Fatalf("corpus chỉ có %d dòng", n)
 	}
 }

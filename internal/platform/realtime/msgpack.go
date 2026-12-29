@@ -4,21 +4,22 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"time"
 )
 
 // Doi là object JS giữ thứ tự khoá.
 type Doi []Cap
 
 // Cap là một thuộc tính. GiaTri: string, int64, float64 (số JS: nguyên thì mã hoá như số
-// nguyên), Doi, []any.
+// nguyên), bool, nil, time.Time (Date của JS, cắt ở mili giây), Doi, []any.
 type Cap struct {
 	Khoa   string
 	GiaTri any
 }
 
 // maHoa nối v vào b theo MessagePack, đúng từng byte của notepack.io (parser mặc định
-// của @socket.io/redis-adapter 8.3.0). Chỉ gồm các kiểu mà gói Socket.IO của flash sale
-// dùng; kiểu khác là lỗi lập trình nên panic.
+// của @socket.io/redis-adapter 8.3.0). Chỉ gồm các kiểu mà gói Socket.IO của
+// flash sale và thông báo dùng; kiểu khác là lỗi lập trình nên panic.
 func maHoa(b []byte, v any) []byte {
 	switch v := v.(type) {
 	case string:
@@ -44,6 +45,15 @@ func maHoa(b []byte, v any) []byte {
 			bit = 0x7ff8000000000000 // NaN của V8; math.NaN() của Go khác bit cuối
 		}
 		return binary.BigEndian.AppendUint64(append(b, 0xcb), bit)
+	case nil:
+		return append(b, 0xc0)
+	case bool:
+		if v {
+			return append(b, 0xc3)
+		}
+		return append(b, 0xc2)
+	case time.Time:
+		return maHoaNgay(b, v)
 	case []any:
 		b = maHoaCo(b, len(v), 0x90, 0xdc)
 		for _, x := range v {
@@ -58,6 +68,25 @@ func maHoa(b []byte, v any) []byte {
 		return b
 	}
 	panic(fmt.Sprintf("realtime: không mã hoá được kiểu %T", v))
+}
+
+// maHoaNgay ghi timestamp của MessagePack (ext -1): 32 bit khi tròn giây, 64 bit khi có phần
+// lẻ, 96 bit khi trước 1970 hay quá 34 bit giây.
+func maHoaNgay(b []byte, t time.Time) []byte {
+	ms := t.UnixMilli()
+	s := ms / 1000
+	if ms%1000 < 0 {
+		s--
+	}
+	ns := uint32(ms-s*1000) * 1_000_000
+	switch {
+	case s < 0 || s >= 1<<34:
+		b = binary.BigEndian.AppendUint32(append(b, 0xc7, 12, 0xff), ns)
+		return binary.BigEndian.AppendUint64(b, uint64(s))
+	case ns == 0 && s < 1<<32:
+		return binary.BigEndian.AppendUint32(append(b, 0xd6, 0xff), uint32(s))
+	}
+	return binary.BigEndian.AppendUint64(append(b, 0xd7, 0xff), uint64(ns)<<34|uint64(s))
 }
 
 // maHoaCo ghi cỡ của mảng (0x90, 0xdc) hay object (0x80, 0xde).

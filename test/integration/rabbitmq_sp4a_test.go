@@ -60,6 +60,7 @@ import (
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/productview"
 	"github.com/ddevtk/flash-sale-golang/internal/catalog/review"
 	"github.com/ddevtk/flash-sale-golang/internal/flashsale"
+	"github.com/ddevtk/flash-sale-golang/internal/notification"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/breaker"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/clock"
 	"github.com/ddevtk/flash-sale-golang/internal/platform/config"
@@ -74,15 +75,6 @@ import (
 )
 
 const fixtureTopologyRabbit = "../golden/rabbitmq-topology-475ac71.json"
-
-// queueNgoaiSP4a: queue Nest khai lúc khởi động mà Go chưa port (consumer của
-// SP6: NotificationDispatchConsumer). Bỏ khỏi
-// fixture (cùng binding của chúng) khi so với topology Go. Tên nào ở đây mà
-// fixture không có ⇒ Fatal, để danh sách không mục theo Nest.
-var queueNgoaiSP4a = []string{
-	"notifications.dispatch.q",
-	"notifications.dispatch.review.q",
-}
 
 // ---------------------------------------------------------------------------
 // Broker thử và management API
@@ -397,8 +389,9 @@ func (b *brokerThu) chupTopology(t *testing.T) topologyRabbit {
 	return x
 }
 
-// themID048 thêm orders.dlq mà chỉ Go khai (ID-048) vào topology Nest.
-func themID048(t *testing.T, f topologyRabbit) topologyRabbit {
+// themRiengGo thêm vào topology Nest phần chỉ Go khai: orders.dlq (ID-048) và binding
+// flash-sale.order.placed của hàng đợi thông báo (ID-056).
+func themRiengGo(t *testing.T, f topologyRabbit) topologyRabbit {
 	t.Helper()
 	const q, dlx = "orders.dlq", "orders.dlx"
 	for _, bd := range f.Bindings {
@@ -408,39 +401,9 @@ func themID048(t *testing.T, f topologyRabbit) topologyRabbit {
 	}
 	out := topologyRabbit{Exchanges: f.Exchanges, Queues: slices.Clone(f.Queues), Bindings: slices.Clone(f.Bindings)}
 	out.Queues = append(out.Queues, topoQueue{Name: q, Durable: true, Arguments: map[string]any{}})
-	out.Bindings = append(out.Bindings, topoBinding{Source: dlx, Destination: q, DestinationType: "queue", RoutingKey: "#", Arguments: map[string]any{}})
+	out.Bindings = append(out.Bindings, topoBinding{Source: dlx, Destination: q, DestinationType: "queue", RoutingKey: "#", Arguments: map[string]any{}},
+		topoBinding{Source: "orders.events", Destination: "notifications.dispatch.q", DestinationType: "queue", RoutingKey: "flash-sale.order.placed", Arguments: map[string]any{}})
 	out.sap()
-	return out
-}
-
-// boNgoaiSP4a bỏ queueNgoaiSP4a (và binding tới chúng) khỏi topology Nest.
-func boNgoaiSP4a(t *testing.T, f topologyRabbit) topologyRabbit {
-	t.Helper()
-	bo := map[string]bool{}
-	for _, q := range queueNgoaiSP4a {
-		bo[q] = true
-	}
-	var out topologyRabbit
-	out.Exchanges = f.Exchanges
-	thay := map[string]bool{}
-	for _, q := range f.Queues {
-		if bo[q.Name] {
-			thay[q.Name] = true
-			continue
-		}
-		out.Queues = append(out.Queues, q)
-	}
-	for _, q := range queueNgoaiSP4a {
-		if !thay[q] {
-			t.Fatalf("queueNgoaiSP4a có %s nhưng fixture Nest không có — cập nhật danh sách", q)
-		}
-	}
-	for _, bd := range f.Bindings {
-		if bd.DestinationType == "queue" && bo[bd.Destination] {
-			continue
-		}
-		out.Bindings = append(out.Bindings, bd)
-	}
 	return out
 }
 
@@ -537,10 +500,10 @@ func bangAMQP(m map[string]any) amqp.Table {
 
 var hanThuMQ = pg.HanTxTheoEnv("test")
 
-// consumerSP4a dựng consumer của 5 worker inbox (4 của SP4a, stock-reservation của
-// SP5) bằng cách CHÉP LẠI thân các hàm dựng của cmd/api/wire_workers.go
+// consumerSP4a dựng consumer của 6 worker inbox (4 của SP4a, stock-reservation của SP5,
+// notification-dispatch của SP6) bằng cách CHÉP LẠI thân các hàm dựng của cmd/api/wire_workers.go
 // (taoReviewAggregation, taoProductView, taoSearchSync, taoSearchCategoryMoved,
-// taoStockReservation) — chúng ở package main, test không
+// taoStockReservation, taoNotificationDispatch) — chúng ở package main, test không
 // import được. Sửa các hàm đó thì sửa theo ở đây. Client ES nil: handler
 // search không chạy ở đây (test nào cần handler đều thay Handler).
 func consumerSP4a(pool *pgxpool.Pool, log *slog.Logger) map[string][]inbox.Consumer {
@@ -548,11 +511,12 @@ func consumerSP4a(pool *pgxpool.Pool, log *slog.Logger) map[string][]inbox.Consu
 	g := productview.NewGhi(pool, hanThuMQ, clock.NowUTC, log)
 	s := search.NewDongBo(nil, productview.NewReader(pool), breaker.New(search.CauHinhBreakerESBulkIndex(0), log, nil), log)
 	return map[string][]inbox.Consumer{
-		worker.ReviewAggregation:   review.ConsumerTongHop(rv),
-		worker.ProductView:         productview.Consumers(g),
-		worker.SearchSync:          {search.ConsumerDongBo(s, nil)},
-		worker.SearchCategoryMoved: {search.ConsumerCategoryMoved(s, clock.NowUTC)},
-		worker.StockReservation:    {flashsale.ConsumerTraKho(flashsale.DepsNgam{DB: pool, Env: "test", Logger: log})},
+		worker.ReviewAggregation:    review.ConsumerTongHop(rv),
+		worker.ProductView:          productview.Consumers(g),
+		worker.SearchSync:           {search.ConsumerDongBo(s, nil)},
+		worker.SearchCategoryMoved:  {search.ConsumerCategoryMoved(s, clock.NowUTC)},
+		worker.StockReservation:     {flashsale.ConsumerTraKho(flashsale.DepsNgam{DB: pool, Env: "test", Logger: log})},
+		worker.NotificationDispatch: notification.Consumers(notification.DepsPhanPhat{DB: pool, Now: clock.NowUTC, Logger: log}),
 	}
 }
 
@@ -914,7 +878,7 @@ func (p *proxyTCP) noiLai() {
 // TestTopology_GoKhopNest: Go khai trên broker trắng mọi exchange, DLX, DLQ,
 // queue consumer và binding của consumerSP4a (như cmd/api), đọc lại qua
 // management API và so từng phần tử, từng argument với topology Nest 475ac71
-// chụp từ broker thật (trừ queueNgoaiSP4a, thêm orders.dlq của ID-048).
+// chụp từ broker thật, cộng phần chỉ Go khai (themRiengGo).
 func TestTopology_GoKhopNest(t *testing.T) {
 	b := moBroker(t)
 	pool := poolMQ(t)
@@ -925,7 +889,7 @@ func TestTopology_GoKhopNest(t *testing.T) {
 		t.Fatalf("khai topology Go: %v", err)
 	}
 	co := b.chupTopology(t)
-	soTopology(t, boNgoaiSP4a(t, themID048(t, f.topologyRabbit)), co)
+	soTopology(t, themRiengGo(t, f.topologyRabbit), co)
 	if !t.Failed() {
 		t.Logf("khớp Nest: %d exchange, %d queue, %d binding", len(co.Exchanges), len(co.Queues), len(co.Bindings))
 	}
@@ -934,8 +898,8 @@ func TestTopology_GoKhopNest(t *testing.T) {
 // TestTopology_KhaiLaiThamSoNest_KhongPreconditionFailed: trong quãng chạy
 // chồng, hai backend khai cùng tên trên một broker theo thứ tự bất kỳ. Khai
 // topology Go chồng lên topology Nest (tham số fixture) và ngược lại: không
-// PRECONDITION_FAILED, và topology sau cùng đúng bằng topology Nest cộng orders.dlq
-// (ID-048). Xác nhận ruling R-7 (durable true) trên broker thật.
+// PRECONDITION_FAILED, và topology sau cùng đúng bằng topology Nest cộng phần chỉ Go
+// khai (themRiengGo). Xác nhận ruling R-7 (durable true) trên broker thật.
 // Ca đối chứng: khai lại một queue với durable lật thì broker báo 406 —
 // phép thử bắt được sai tham số.
 func TestTopology_KhaiLaiThamSoNest_KhongPreconditionFailed(t *testing.T) {
@@ -952,7 +916,7 @@ func TestTopology_KhaiLaiThamSoNest_KhongPreconditionFailed(t *testing.T) {
 		if err := khaiGo(ctx, b.connMQ(t, b.host, b.port), pool); err != nil {
 			t.Fatalf("Go khai sau Nest: %v", err)
 		}
-		soTopology(t, themID048(t, f.topologyRabbit), b.chupTopology(t))
+		soTopology(t, themRiengGo(t, f.topologyRabbit), b.chupTopology(t))
 	})
 
 	t.Run("nest-sau-go", func(t *testing.T) {
@@ -963,7 +927,7 @@ func TestTopology_KhaiLaiThamSoNest_KhongPreconditionFailed(t *testing.T) {
 		if err := khaiTheoFixture(b.amqpTho(t), f.topologyRabbit); err != nil {
 			t.Fatalf("khai theo fixture Nest sau Go: %v", err)
 		}
-		soTopology(t, themID048(t, f.topologyRabbit), b.chupTopology(t))
+		soTopology(t, themRiengGo(t, f.topologyRabbit), b.chupTopology(t))
 	})
 
 	t.Run("doi-chung-durable-lat-bi-406", func(t *testing.T) {
@@ -1012,7 +976,7 @@ func TestConsumer_LoiVaoDLQ(t *testing.T) {
 		}
 	}
 	dlqCuaDLX := map[string]string{}
-	for _, bd := range themID048(t, f.topologyRabbit).Bindings {
+	for _, bd := range themRiengGo(t, f.topologyRabbit).Bindings {
 		if bd.RoutingKey == "#" && bd.DestinationType == "queue" {
 			dlqCuaDLX[bd.Source] = bd.Destination
 		}
@@ -1025,7 +989,7 @@ func TestConsumer_LoiVaoDLQ(t *testing.T) {
 	for _, ten := range tenSap(m) {
 		cs := m[ten]
 		for i := range cs {
-			cs[i].Handler, cs[i].HandlerSau = func(context.Context, pgx.Tx, []byte) error { return loi }, nil
+			cs[i].Handler, cs[i].HandlerSau, cs[i].HandlerTin = func(context.Context, pgx.Tx, []byte) error { return loi }, nil, nil
 			dlx, ok := dlxCuaQueue[cs[i].Queue]
 			if !ok {
 				t.Fatalf("queue %s: fixture Nest không có x-dead-letter-exchange", cs[i].Queue)
@@ -1041,7 +1005,8 @@ func TestConsumer_LoiVaoDLQ(t *testing.T) {
 	}
 	for _, ten := range tenSap(m) {
 		for _, cs := range m[ten] {
-			gui(t, tho, cs.Exchange, cs.RoutingKey, "dlq-"+cs.Queue, "dlq-"+cs.Queue, []byte(`{"productId":"x"}`))
+			// Thẳng vào hàng đợi: một khoá có thể tới nhiều hàng đợi (review.created).
+			gui(t, tho, "", cs.Queue, "dlq-"+cs.Queue, "dlq-"+cs.Queue, []byte(`{"productId":"x"}`))
 		}
 	}
 

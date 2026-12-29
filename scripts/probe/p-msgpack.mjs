@@ -21,3 +21,7 @@ for (const n of [0, 1, 31, 32, 255, 256, 65535, 65536]) ghi({ loai: 'chuoi', n }
 ghi({ loai: 'chuoiViet', n: 1 }, 'Đến lượt bạn! 😀');
 for (const n of [0, 1, 15, 16, 65535, 65536]) ghi({ loai: 'mang', n }, Array.from({ length: n }, () => 7));
 for (const n of [0, 1, 15, 16, 300]) ghi({ loai: 'doi', n }, Object.fromEntries(Array.from({ length: n }, (_, i) => ['k' + i, i])));
+for (const ms of [0, 1, 999, 1000, 1794625445678, 1794625445000, 4294967295000, 4294967295999, 4294967296000, 17179869183999, 17179869184000, 17179869184001, 253402300799999, -1, -1000, -62135596800000, -1794625445678]) ghi({ loai: 'ngay', gt: String(ms) }, new Date(ms));
+ghi({ loai: 'dung' }, true);
+ghi({ loai: 'sai' }, false);
+ghi({ loai: 'null' }, null);

@@ -754,6 +754,67 @@ const SINH = {
     );
     return ra;
   },
+  // SP6 lát 2: loại port nguyên (review.replied) và mọi tin không ra người nhận nào. Nhóm đơn
+  // hàng có đơn thật thì Go cố ý khác (ID-056), khoá bằng TestPhanPhat_*. Seed thong-bao-phat.sql.
+  'notification-dispatch': () => {
+    const w = 'notification-dispatch';
+    const Q = 'notifications.dispatch.q', QR = 'notifications.dispatch.review.q', RK = 'review.replied';
+    const U = (n) => '5b2c0000-0000-7000-8000-00000000' + n;
+    const R = '01900000-0000-7000-8000-0000000e0001', P = '01900000-0000-7000-8000-0000000e0002';
+    const tin = (u, them = {}) => ({ reviewId: R, productId: P, userId: U(u), sellerId: U(6140), shopId: 's', ...them });
+    let so = 0;
+    const m = (p, { q = QR, rk = RK, ...o } = {}) => message(w, q, rk, p, { messageId: 'e-' + ++so, ...o });
+    const bt = (id, ...buoc) => ({ id: `worker-${w}-${id}`, buoc });
+    const mot = (id, p, o) => bt(id, m(p, o));
+    const ra = [
+      ...voBocConsumer(`worker-${w}`, w, QR, RK, tin(6120)),
+      mot('hai-khoa-khac-nhau', tin(6120), { headers: { 'x-event-id': 'h-1' } }),
+      mot('event-id-khong-phai-chuoi', tin(6120), { headers: { 'x-event-id': 5 } }),
+      bt('hai-tin-mot-nguoi', m(tin(6120)), m(tin(6120), { ms: MS + 1000 })),
+      bt('hai-nguoi', m(tin(6120)), m(tin(6128))),
+      mot('co-chua-doc', tin(6130)),
+      bt('dong-co-san', m(tin(6130), { messageId: 'co-san' })),
+      bt('dong-co-san-socket-tat', m(tin(6122), { messageId: 'lap' }), m(tin(6122), { messageId: 'lap' })),
+      mot('tat-loai-khac', tin(6129)),
+      // Khoá: header x-routing-key thắng khoá của delivery khi là chuỗi.
+      mot('khoa-tu-header', tin(6120), { rk: 'gi-do', headers: { 'x-routing-key': RK } }),
+      mot('khoa-header-la', tin(6120), { headers: { 'x-routing-key': 'khoa.la' } }),
+      mot('khoa-header-so', tin(6120), { headers: { 'x-routing-key': 7 } }),
+      mot('khoa-header-rong', tin(6120), { headers: { 'x-routing-key': '' } }),
+      mot('khoa-rong', tin(6120), { rk: '' }), mot('khoa-la', tin(6120), { rk: 'review.hidden' }),
+      mot('khac-hang-doi', tin(6120), { q: Q }),
+      // Nội dung.
+      mot('ten-san-pham', tin(6120, { productName: 'Áo thun 😀' })),
+      mot('ten-ky-tu-html', tin(6120, { productName: `<b>"A" & 'B'</b> x=1 \`c\` / \\` })),
+      mot('ten-rong', tin(6120, { productName: '' })), mot('ten-trang', tin(6120, { productName: '  ' })), mot('ten-xuong-dong', tin(6120, { productName: 'a\n b\t' })),
+      mot('ten-so', tin(6120, { productName: 5 })), mot('ten-null', tin(6120, { productName: null })), mot('ten-dai', tin(6120, { productName: 'Á'.repeat(3000) })),
+      mot('ten-nul', tin(6120, { productName: 'a\u0000b' })),
+      mot('ten-html-tin-tam', tin(6121, { productName: '<i>&' })),
+      mot('thieu-review', { productId: P, userId: U(6120) }), mot('thieu-san-pham', { reviewId: R, userId: U(6120) }), mot('chi-co-nguoi', { userId: U(6120) }),
+      mot('chi-co-nguoi-tin-tam', { userId: U(6121) }),
+      mot('review-so', tin(6120, { reviewId: 5, productId: true })), mot('review-rong', tin(6120, { reviewId: '', productId: '' })),
+      mot('review-ky-tu-la', tin(6120, { reviewId: 'a/"b"\\ \u2028 é' })), mot('review-nul', tin(6120, { reviewId: '\u0000' })),
+      // Người nhận.
+      mot('nguoi-thieu', { reviewId: R, productId: P }), mot('nguoi-rong', { reviewId: R, userId: '' }), mot('nguoi-so', { reviewId: R, userId: 5 }),
+      mot('nguoi-null', { reviewId: R, userId: null }), mot('nguoi-mang', { reviewId: R, userId: [U(6120)] }),
+      mot('nguoi-rac', { reviewId: R, userId: 'rác' }), mot('nguoi-hoa', { reviewId: R, userId: U(6121).toUpperCase() }),
+      mot('nguoi-hoa-co-dong', { reviewId: R, userId: U(6120).toUpperCase() }),
+    ];
+    for (let i = 0; i < 8; i++) ra.push(mot('tuy-chon-' + i, tin('612' + i)));
+    for (const [ten, s] of [['null', 'null'], ['rong', '{}'], ['so', '5'], ['chuoi', '"x"'], ['mang', '[]'], ['bool', 'true']]) {
+      ra.push(mot('than-' + ten, tho(s)));
+      if (ten !== 'bool') ra.push(mot('don-than-' + ten, tho(s), { q: Q, rk: 'order.paid' }), mot('co-than-' + ten, tho(s), { rk: 'review.flagged' }));
+    }
+    // Đúng hình thân mà bên phát gửi: thiếu người nhận nên cả hai chỉ ghi dòng khử trùng.
+    for (const [k, p] of [['payment.failed', { orderId: R, paymentId: 'p' }], ['refund.requested', { refundRequestId: 'r', orderId: R }],
+      ['seller.application.approved', { applicationId: 'a' }], ['seller.application.rejected', { applicationId: 'a', reason: 'x' }],
+      ['flash_sale.checkout_ready', { campaignId: 'c' }], ['flash_sale.reminder', { campaignId: 'c' }],
+      ['order.placed', { orderId: R, shopId: 's' }], ['order.cancelled', { orderId: R, orderNumber: 'X', actorId: U(6120), reason: 'y' }], ['refund.approved', { orderId: R }]]) {
+      ra.push(mot(k.replaceAll(/[._]/g, '-'), p, { q: Q, rk: k }), mot(k.replaceAll(/[._]/g, '-') + '-null', null, { q: Q, rk: k }));
+    }
+    ra.push(mot('review-created', { reviewId: R, productId: P, userId: U(6120), rating: 5 }, { rk: 'review.created' }), mot('review-created-null', null, { rk: 'review.created' }));
+    return ra;
+  },
 };
 
 // dongCua tuần tự hoá một biến thể; payload Tho chép nguyên văn bản.

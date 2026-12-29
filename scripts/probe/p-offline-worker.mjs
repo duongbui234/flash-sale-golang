@@ -167,6 +167,28 @@ export function moduleWorker({ req, dist, khongLam }) {
     { ten: 'platform.outbox_events', sapTheo: ['id'] },
     { ten: 'platform.processed_events', sapTheo: ['event_id', 'consumer'] },
   ];
+  // moSocket: namespace Socket.IO qua redis-adapter thật; tiền tố kênh PROBE_TIEN_TO_SOCKET không
+  // bao giờ là "socket.io" (Pub/Sub không theo DB). xong() trả khi mọi PUBLISH đã tới Redis.
+  const moSocket = (nsp) => {
+    let pub, server;
+    return {
+      mo: async () => {
+        if (server) return server;
+        const tienTo = process.env.PROBE_TIEN_TO_SOCKET;
+        if (!tienTo || tienTo === 'socket.io') throw new Error('thiếu PROBE_TIEN_TO_SOCKET (tiền tố kênh riêng của lượt thử)');
+        const { createClient } = req('redis');
+        const { createAdapter } = req('@socket.io/redis-adapter');
+        const { Server } = req('socket.io');
+        pub = createClient({ socket: { host: process.env.REDIS_HOST, port: Number(process.env.REDIS_PORT || 6379) }, password: process.env.REDIS_PASSWORD || undefined });
+        const sub = pub.duplicate();
+        await Promise.all([pub.connect(), sub.connect()]);
+        const io = new Server();
+        io.adapter(createAdapter(pub, sub, { key: tienTo }));
+        return (server = io.of(nsp));
+      },
+      xong: () => pub.ping(),
+    };
+  };
   // ResilientCallService THẬT (CircuitBreakerService opossum + RetryService +
   // resilience.config.ts) cho mục gọi qua breaker; metric giả.
   const resilience = () => {
@@ -476,17 +498,14 @@ export function moduleWorker({ req, dist, khongLam }) {
     },
     // SP5 lát 2: FlashSaleProcessor với FlashSaleQueueService, FlashSaleReconcileService và
     // FlashSaleGateway thật. Bước nhip có viec (tên job BullMQ) và chienDich. Gateway phát
-    // qua Socket.IO và redis-adapter thật với tiền tố kênh PROBE_TIEN_TO_SOCKET (không
-    // bao giờ "socket.io": Pub/Sub không theo DB). Hàng đợi BullMQ là đồ giả im lặng.
+    // qua moSocket. Hàng đợi BullMQ là đồ giả im lặng.
     'worker-flash-sale': () => {
       const f = (x) => dist('modules/flash-sale/' + x);
       const { getQueueToken } = req('@nestjs/bullmq');
       const { FlashSaleGateway } = f('realtime/flash-sale.gateway.js');
       const { FlashSaleProcessor } = f('workers/flash-sale.processor.js');
-      const tienTo = process.env.PROBE_TIEN_TO_SOCKET;
-      if (!tienTo || tienTo === 'socket.io') throw new Error('thiếu PROBE_TIEN_TO_SOCKET (tiền tố kênh riêng của lượt thử)');
       const gateway = new FlashSaleGateway({}, {});
-      let pub;
+      const phat = moSocket('/flash-sale');
       return {
         worker: 'flash-sale',
         lop: [FlashSaleProcessor],
@@ -499,25 +518,39 @@ export function moduleWorker({ req, dist, khongLam }) {
           { provide: FlashSaleGateway, useValue: gateway },
           { provide: getQueueToken(f('flash-sale.constants.js').FLASH_SALE_QUEUE), useValue: { upsertJobScheduler: async () => {}, removeJobScheduler: async () => true } }],
         chayViec: async (app, buoc) => {
-          if (!pub) {
-            const { createClient } = req('redis');
-            const { createAdapter } = req('@socket.io/redis-adapter');
-            const { Server } = req('socket.io');
-            pub = createClient({ socket: { host: process.env.REDIS_HOST, port: Number(process.env.REDIS_PORT || 6379) }, password: process.env.REDIS_PASSWORD || undefined });
-            const sub = pub.duplicate();
-            await Promise.all([pub.connect(), sub.connect()]);
-            const io = new Server();
-            io.adapter(createAdapter(pub, sub, { key: tienTo }));
-            gateway.server = io.of('/flash-sale');
-          }
+          gateway.server = await phat.mo();
           try {
             await app.get(FlashSaleProcessor).process({ name: buoc.viec, data: { campaignId: buoc.chienDich } });
           } finally {
-            await pub.ping(); // mọi PUBLISH trước đó trên kết nối này đã tới Redis
+            await phat.xong();
           }
         },
         seed: 'flash-ngam.sql',
         bang: bangFlash,
+      };
+    },
+    // SP6 lát 2: NotificationDispatchConsumer với template, tuỳ chọn, dispatcher trong app và
+    // gateway thật, phát qua redis-adapter thật. Loại port nguyên không có email nên
+    // EmailDispatcher là đồ giả ném lỗi.
+    'worker-notification-dispatch': () => {
+      const f = (x) => dist('modules/notification/' + x);
+      const { NotificationDispatchConsumer } = f('consumers/notification-dispatch.consumer.js');
+      const { NotificationGateway } = f('realtime/notification.gateway.js');
+      const gateway = new NotificationGateway({}, {});
+      const phat = moSocket('/notifications');
+      return {
+        worker: 'notification-dispatch',
+        lop: [NotificationDispatchConsumer],
+        providers: [NotificationDispatchConsumer, f('dispatchers/in-app.dispatcher.js').InAppDispatcher, f('dispatchers/socket.dispatcher.js').SocketDispatcher,
+          f('services/notification-template.service.js').NotificationTemplateService, f('services/notification-preference.service.js').NotificationPreferenceService,
+          dist('modules/messaging/consumers/processed-event.service.js').ProcessedEventService,
+          { provide: NotificationGateway, useValue: gateway },
+          { provide: f('dispatchers/email.dispatcher.js').EmailDispatcher, useValue: { send() { throw new Error('probe: không loại nào ở đây có email'); } } }],
+        truocMessage: async () => { gateway.server = await phat.mo(); },
+        sauMessage: () => phat.xong(),
+        seed: 'thong-bao-phat.sql',
+        bang: [{ ten: 'platform.notifications', sapTheo: ['id'] }, { ten: 'platform.notification_preferences', sapTheo: ['user_id', 'type', 'channel'] },
+          { ten: 'platform.email_delivery_logs', sapTheo: ['id'] }, { ten: 'platform.processed_events', sapTheo: ['event_id', 'consumer'] }],
       };
     },
   };
@@ -616,6 +649,7 @@ async function chayBuocTrongKhoa({ app, MOD, buoc, boGhi, req }) {
     // Ném (thân rỗng hay không phải JSON) hay lỗi thoát handler ⇒ khối catch
     // của setupSubscriberChannel ⇒ errorHandler theo
     // defaultSubscribeErrorBehavior = REQUEUE (Nest không đổi) ⇒ nack requeue.
+    await MOD.truocMessage?.();
     try {
       const payload = JSON.parse(content.toString());
       const r = await inst[ms[0].ten](payload, msg, headers);
@@ -623,6 +657,7 @@ async function chayBuocTrongKhoa({ app, MOD, buoc, boGhi, req }) {
     } catch {
       ketQua = 'nack-requeue';
     }
+    await MOD.sauMessage?.();
   } else if (buoc.loai === 'nhip' && buoc.viec) {
     try {
       await MOD.chayViec(app, buoc);

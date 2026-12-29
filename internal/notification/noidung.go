@@ -100,6 +100,29 @@ func soanDon(khoa string, than jsbody.Value, d donHang) []noiDung {
 	return co
 }
 
+// boThoat là escapeExpression của Handlebars. Tên sản phẩm trong thông báo bị thoát HTML dù
+// giao diện hiện chữ thô: port nguyên Nest.
+var boThoat = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#x27;", "`", "&#x60;", "=", "&#x3D;")
+
+// soanTraLoi: review.replied → REVIEW_REPLIED_BUYER, port nguyên Nest kể cả link tới trang
+// không có (NB-195).
+func soanTraLoi(than jsbody.Value) []noiDung {
+	d := noiDung{Loai: "REVIEW_REPLIED_BUYER", NguoiNhan: chuoiTu(than, "userId"), TieuDe: "Shop đã phản hồi đánh giá của bạn", NoiDung: "Shop đã trả lời đánh giá của bạn."}
+	if d.NguoiNhan == "" {
+		return nil
+	}
+	if ten := chuoiTu(than, "productName"); ten != "" {
+		d.NoiDung = `Shop đã trả lời đánh giá của bạn về sản phẩm "` + boThoat.Replace(ten) + `".`
+	}
+	for _, k := range []string{"reviewId", "productId"} {
+		if x, _ := than.Lay(k); x.Kieu() == jsbody.KieuChuoi {
+			d.Metadata = append(d.Metadata, realtime.Cap{Khoa: k, GiaTri: x.ChuoiUTF8()})
+		}
+	}
+	d.Metadata = append(d.Metadata, realtime.Cap{Khoa: "link", GiaTri: "/reviews/" + chuoiTu(than, "reviewId")})
+	return []noiDung{d}
+}
+
 // chuoiTu: giá trị chuỗi của khoá k; v không phải object hay k không phải chuỗi ⇒ "".
 func chuoiTu(v jsbody.Value, k string) string {
 	if x, _ := v.Lay(k); x.Kieu() == jsbody.KieuChuoi {

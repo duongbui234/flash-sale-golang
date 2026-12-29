@@ -1,4 +1,4 @@
-// Package worker giữ tên các worker chạy ngầm (10 của SP4a, cron của SP4b, 3 của SP5) và
+// Package worker giữ tên các worker chạy ngầm (10 của SP4a, cron của SP4b, 3 của SP5, SP6) và
 // bật tắt chúng qua biến env GO_WORKERS_ON (spec SP4 §3.4). Tên dùng chung với cờ
 // NEST_WORKERS_OFF bên Nest (§7.1) để một tên chỉ một worker ở cả hai bên.
 package worker
@@ -28,15 +28,19 @@ const (
 	StockReservation    = "stock-reservation"
 	FlashSale           = "flash-sale"
 	FlashSaleMetrics    = "flash-sale-metrics"
+
+	NotificationEmail    = "notification-email"
+	NotificationDispatch = "notification-dispatch"
 )
 
 // TatCa là mọi tên trên theo thứ tự cắt trên dev: SP4a (spec SP4 §7.2, ít rủi ro
-// trước), SP4b rồi SP5. Không sửa slice này lúc chạy.
+// trước), SP4b, SP5 rồi SP6. Không sửa slice này lúc chạy.
 var TatCa = []string{
 	SearchPopular, IdempotencyCleanup, OutboxCleanup, SearchLogPartition,
 	ReviewAggregation, ProductView, SearchSync, SearchCategoryMoved,
 	OutboxPublisher, FileGC, PaymentExpiry, OrderExpiry,
 	OrderAutoComplete, StockReservation, FlashSale, FlashSaleMetrics,
+	NotificationEmail, NotificationDispatch,
 }
 
 // PhanTich đọc giá trị GO_WORKERS_ON: tách theo dấu phẩy, cắt khoảng trắng

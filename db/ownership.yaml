@@ -163,6 +163,7 @@ tables:
       - flashsale                     # flash-sale/order/flash-sale-order.service.ts:249
       - iam/rbac                      # authz/strategies/ownership/shop-ownership.strategy.ts:10; authz/strategies/ownership/product-ownership.strategy.ts:13
       - marketing/voucher             # voucher/seller-voucher.controller.ts:43,52; voucher/voucher.repository.ts:31,117
+      - notification                  # người bán của đơn (ID-056)
       - trading/cart                  # cart/cart-validation.service.ts:69; cart/cart.service.ts:92
       - trading/order                 # order/order-stats.service.ts:45; order/order.repository.ts:164; order/order.service.ts:276
 
@@ -296,6 +297,7 @@ tables:
     readers:
       - catalog/review                # review/services/review.service.ts:500 (kiểm "đã mua")
       - flashsale                     # flash-sale/order/flash-sale-inventory-sync.service.ts (đếm đơn chưa huỷ); messaging/consumers/stock-reservation.consumer.ts
+      - notification                  # số đơn, người mua, tổng tiền (ID-056)
       - trading/checkout              # checkout/checkout.service.ts:316
       - trading/payment               # payment/payment.service.ts:100,307,488,659
       - trading/refund                # refund/refund.service.ts:31,132,272,286
