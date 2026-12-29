@@ -352,3 +352,11 @@ Port nguyên. Nguồn: Nest `7919b98`, `core/realtime`, hai gateway, và `socket
 | NB-207 | `campaignId` viết hoa được nhận và giữ nguyên chữ, nên client vào một phòng không ai phát tới: thấy `subscribed` mà không nhận sự kiện nào | `TestChienDich` (`dang-ky`) |
 | NB-208 | Token hỏng ở `/flash-sale` chỉ ngắt namespace đó, nhưng gói client gửi tiếp vào đó bị coi là sai trạng thái và đóng cả kết nối, kéo theo `/notifications` đang tốt. Client tự nối lại | `TestVao_FlashSaleHong_ThongBaoConNguyen` (`token-hong-dong-gi`) |
 | NB-209 | `subscribe_campaign` có thêm tham số sau thân thì handler nhận cả mảng và trả `INVALID_CAMPAIGN_ID` dù id đúng | `TestChienDich` (`dang-ky`) |
+
+### Việc lúc boot — SP6 lát 4
+
+Port nguyên. Nguồn: Nest `7919b98`, `search-index.bootstrap`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-213 | Index `products` chỉ được tạo lúc boot. Elasticsearch chết đúng lúc đó thì Nest ghi một dòng log rồi thôi: tin đồng bộ đầu tiên làm Elasticsearch tự tạo một index tên `products` với mapping tự đoán (đo trên Elasticsearch 8), và từ đó không gắn được alias `products` nữa. Tìm kiếm tiếng Việt và gợi ý hỏng cho tới khi có người xoá index đó rồi khởi động lại | `TestTaoIndexNeuThieu_Loi_ChiGhiLog`; cách gỡ ở `docs/runbook-sp6-lat4.md` mục 6 |

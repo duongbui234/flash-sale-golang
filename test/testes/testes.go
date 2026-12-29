@@ -33,6 +33,7 @@ func Mo(t *testing.T) *ES {
 	if err := kiemURL(dc, os.Getenv("ELASTICSEARCH_NODE")); err != nil {
 		t.Fatal(err)
 	}
+	giuKhoa(t, dc)
 	e := &ES{URL: strings.TrimSuffix(dc, "/")}
 	xoa := func() {
 		if err := e.XoaSach(); err != nil {
