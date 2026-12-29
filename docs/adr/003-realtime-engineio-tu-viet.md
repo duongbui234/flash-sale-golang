@@ -724,3 +724,14 @@ FRONTEND_SCOPED_DIRTY=0
 Không một file nào dưới `frontend/` bị chạm tới. Server NestJS ở `:8100` vẫn
 chạy sau khi probe xong; các container hạ tầng không bị đụng tới; spike ở `:8300`
 đã dừng.
+
+**Cập nhật (SP6 lát 3, 2026-12-30):** bản thật nằm ở `internal/platform/realtime`, và
+`coder/websocket` v1.8.15 trở lại `go.mod` gốc (v1.8.16 trở lên đòi Go 1.26). Khác với lúc
+viết spike:
+
+- Frontend giờ dùng `transports: ['websocket']` cho cả hai namespace, nên polling, nâng cấp và
+  sticky session (hạng mục 13, 15) bỏ hẳn: polling nhận 400 (ID-064).
+- Hạng mục 16 đã đóng: Go nghe và phát đúng kênh của `@socket.io/redis-adapter` 8.3.0, đo hai
+  chiều bằng `TestKichBanSocket`.
+- Hạng mục 14: không sự kiện nào là nhị phân; gói nhị phân từ client bị từ chối (ID-068).
+- Khoá ghi thay bằng một goroutine ghi và một hàng đợi có trần cho mỗi kết nối (ID-067).

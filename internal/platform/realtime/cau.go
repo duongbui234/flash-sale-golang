@@ -126,7 +126,8 @@ func (m *MayChu) docCau(ctx context.Context, ps *goredis.PubSub) error {
 	}
 }
 
-// nhanTuRedis xử lý một tin. Gói hỏng thì ghi log rồi bỏ: Nest sẽ ném lỗi ra ngoài tiến trình.
+// nhanTuRedis xử lý một tin. Gói hỏng thì ghi log rồi bỏ; onmessage của adapter không bắt lỗi
+// giải mã.
 func (m *MayChu) nhanTuRedis(tin any) {
 	x, la := tin.(*goredis.Message)
 	if !la {

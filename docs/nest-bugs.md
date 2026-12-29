@@ -327,3 +327,14 @@ Port nguyên. Nguồn: Nest `7919b98`, `modules/search`, `modules/product/produc
 | NB-190 | Reindex thường mất những sản phẩm đổi giữa lúc chép và lúc chuyển alias: worker vẫn ghi vào index cũ. `fullBackfill` nạp lại từ DB sau khi chuyển nên không mất thay đổi, nhưng nó chỉ thêm và sửa: sản phẩm bị **xoá** giữa lúc chép vẫn còn trong index mới, ở trạng thái `ACTIVE`, dù kết quả báo `errors: 0`. Dấu hiệu là `products/_count` lớn hơn `total`; chữa bằng cách xoá đúng id thừa | `TestReindex_Thuong_ChuoiLenhNhuNest` (không có lượt nạp lại), `TestReindex_FullBackfill_NapTheoLoSauKhiDoiAlias` |
 | NB-191 | `shutdown_phase_duration_seconds` có số khi process đã ngừng nghe từ pha 1, nên Prometheus không kịp đọc và cảnh báo `ShutdownPhaseExceeded` không bao giờ kêu. Chỗ xem thật là log của lúc tắt | `TestShutdown_DoThoiGianTungPha` |
 | NB-192 | Hai lượt reindex chồng nhau (gọi lại khi lượt đầu còn chép, hay hai quản trị viên cùng bấm) đều báo thành công, nhưng alias `products` trỏ hai index. Từ đó mọi lệnh ghi và xoá qua alias trả 400 `no write index is defined`, tìm kiếm ra sản phẩm trùng. Chạy thêm một lượt `fullBackfill` khi không còn lượt nào đang chạy thì về một index | `TestReindex_HaiLuotChongNhau_AliasTroHaiIndex`; đã thử trên Elasticsearch thật |
+### Máy chủ socket — SP6 lát 3
+
+Port nguyên. Nguồn: Nest `7919b98`, `core/realtime`, hai gateway, và `socket.io` 4.8 trong `node_modules`. So bằng `TestKichBanSocket`; tên trong ngoặc là ca của nó.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-205 | Namespace `/` do thư viện tự tạo mở cho mọi người, không cần token. Vào được nhưng không nhận gì và không làm được gì; chỉ giữ một kết nối | `TestVao_NamespaceGoc` (`namespace`) |
+| NB-206 | `subscribe_campaign`, `unsubscribe_campaign` gửi kèm hàm ack thì ack không bao giờ được gọi; trả lời luôn là sự kiện `subscribed`, `unsubscribed`, `error`. JSDoc của gateway nói ngược lại | `TestChienDich` (`dang-ky`) |
+| NB-207 | `campaignId` viết hoa được nhận và giữ nguyên chữ, nên client vào một phòng không ai phát tới: thấy `subscribed` mà không nhận sự kiện nào | `TestChienDich` (`dang-ky`) |
+| NB-208 | Token hỏng ở `/flash-sale` chỉ ngắt namespace đó, nhưng gói client gửi tiếp vào đó bị coi là sai trạng thái và đóng cả kết nối, kéo theo `/notifications` đang tốt. Client tự nối lại | `TestVao_FlashSaleHong_ThongBaoConNguyen` (`token-hong-dong-gi`) |
+| NB-209 | `subscribe_campaign` có thêm tham số sau thân thì handler nhận cả mảng và trả `INVALID_CAMPAIGN_ID` dù id đúng | `TestChienDich` (`dang-ky`) |

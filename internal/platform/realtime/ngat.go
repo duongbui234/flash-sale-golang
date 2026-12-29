@@ -1,22 +1,19 @@
-// Package realtime là phần Go của RealtimeSessionRegistry (Nest 475ac71,
-// commit 4c6c34b, core/realtime/realtime-session.registry.ts): khi một phiên
-// đăng nhập bị thu hồi, ngắt mọi socket Socket.IO của phiên đó ở mọi pod Nest.
+// Package realtime là phần Socket.IO của Go, nói đúng giao thức của Nest để hai bên chạy song
+// song sau cùng một proxy (ADR-003, spec SP6 §7.4).
 //
-// Go không phục vụ Socket.IO; socket nằm ở các pod Nest, nối với nhau qua
-// @socket.io/redis-adapter 8.3.0. disconnectSockets() của adapter (không cờ
-// local) chỉ PUBLISH một request JSON lên kênh request của namespace; mọi pod
-// (kể cả pod gửi) nhận ở onrequest và gọi disconnectSockets cục bộ. Go gửi
-// đúng request đó nên pod Nest không phân biệt được ai gửi:
+//   - maychu.go, ketnoi.go: Engine.IO 4 trên WebSocket. goi.go: gói Socket.IO 5.
+//   - khonggian.go: hai namespace, phòng, xác thực, hai lệnh của client.
+//   - cau.go: nghe sự kiện và yêu cầu ngắt phiên từ Redis. giaima.go: đọc MessagePack.
+//   - phat.go: phát sự kiện. ngat.go: ngắt socket của phiên bị thu hồi. msgpack.go: ghi MessagePack.
+//
+// Các pod Nest và Go nối với nhau qua kênh Pub/Sub của @socket.io/redis-adapter 8.3.0, nên
+// bên phát không cần biết client đang nối vào bên nào. Pub/Sub không theo DB: test phải dùng
+// tiền tố kênh riêng hay một Redis tạm.
+//
+// Ngắt phiên là disconnectSockets(true) của adapter, một request JSON mà mọi pod tự thi hành:
 //
 //	PUBLISH socket.io-request#<nsp># {"uid":<6 ký tự>,"type":4,
 //	  "opts":{"rooms":["session:<sid>"],"except":[]},"close":true}
-//
-// (redis-adapter dist/index.js: requestChannel = key + "-request#" + nsp +
-// "#", key mặc định "socket.io" vì RedisIoAdapter gọi createAdapter không
-// opts; RequestType.REMOTE_DISCONNECT = 4; thân bắt đầu bằng "{" nên onrequest
-// JSON.parse.) Namespace là hai gateway đăng ký với registry: /notifications
-// và /flash-sale. Kênh Pub/Sub của Redis không theo DB, nên client nào trên
-// cùng server Redis cũng được.
 package realtime
 
 import (
