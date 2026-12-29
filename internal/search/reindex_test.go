@@ -4,9 +4,11 @@ package search
 // ProductIndexMigrator của Nest 7919b98; Elasticsearch giả là httptest.
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -166,6 +168,54 @@ func TestReindex_AliasChuaCo_ChepTuErrorVaStatus(t *testing.T) {
 	req := g.lay()
 	if len(req) != 3 || req[2].than != `{"source":{"index":["error","status"],"size":500},"dest":{"index":"products_v7"}}` {
 		t.Errorf("request = %+v, muốn chép từ error và status như Nest", req)
+	}
+}
+
+// Lượt hai bắt đầu khi lượt đầu đang chép (NB-192): cả hai cùng đọc alias cũ, mỗi lượt chỉ gỡ
+// index cũ rồi gắn index của mình, nên cuối cùng alias trỏ hai index. Cả hai đều báo thành công.
+func TestReindex_HaiLuotChongNhau_AliasTroHaiIndex(t *testing.T) {
+	var (
+		g    *httptest.Server
+		doi  []string
+		long = true
+		chay = func(ten string) {
+			x := &reindexer{es: clientES(t, g.URL), now: dongHoTang(), env: "development", log: slog.New(slog.DiscardHandler)}
+			if _, err := x.Reindex(context.Background(), &ten, false); err != nil {
+				t.Errorf("lượt %s: %v", ten, err)
+			}
+		}
+	)
+	g = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Elastic-Product", "Elasticsearch")
+		than := esOK
+		switch {
+		case r.Method == http.MethodGet:
+			than = aliasMotIndex
+		case r.URL.Path == "/_reindex":
+			if long {
+				long = false
+				chay("9")
+			}
+			than = `{"total":1}`
+		case r.URL.Path == "/_aliases":
+			zr, err := gzip.NewReader(r.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			b, _ := io.ReadAll(zr)
+			doi = append(doi, string(b))
+		}
+		_, _ = io.WriteString(w, than)
+	}))
+	t.Cleanup(g.Close)
+	chay("8")
+	lenh := func(ten string) string {
+		return `{"actions":[{"remove":{"index":"products_v1_1","alias":"products"}},{"add":{"index":"products_v` + ten + `","alias":"products"}}]}`
+	}
+	if !slices.Equal(doi, []string{lenh("9"), lenh("8")}) {
+		t.Errorf("đổi alias = %q", doi)
 	}
 }
 
