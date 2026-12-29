@@ -283,7 +283,7 @@ Port nguyên. Nguồn: Nest `b3212fc`, module `flash-sale` (`workers`, `queue`, 
 | NB-167 | Redis mất dữ liệu khi chiến dịch **đang bán**: không ai được gọi khỏi phòng chờ, không ai mua được, tới giờ kết thúc. Kho không sai: kết thúc chốt theo đơn thật. Go không nạp lại, vì số suất đúng lúc đó phải dựng từ các đơn đang ghi dở; Go ghi một cảnh báo mỗi lượt | `TestPhatVe` (mất cấu hình), `TestKetThuc_KhongConCauHinh` |
 | NB-168 | Số đo của chiến dịch đã kết thúc còn nguyên trên `/metrics` tới khi khởi động lại. Chiến dịch từng bán quá (số âm) thì `FlashSaleOversell` kêu mãi | `TestSoDo` |
 | NB-169 | Trả kho lần hai cho cùng đơn và SKU vẫn trừ `reserved_stock`: khoá idempotency chỉ chặn dòng ledger. Chỉ gặp khi tin không có id sự kiện, vì có id thì `processed_events` đã chặn | `TestTra` |
-| NB-170 | Người mua không bao giờ nhận thông báo đơn đã trả tiền, đang giao, đã giao hay đã huỷ. Consumer thông báo tìm người nhận ở `buyerId`, còn sự kiện `order.*` của `OrderService` không có trường đó; Nest chỉ ghi cảnh báo `resolved 0 valid recipients`. Chủ shop cũng không được báo đơn mới, vì `order.placed` không có `sellerIds` (Nest biết, ghi trong mã). Go phát sự kiện giống Nest từ SP4b; consumer còn ở Nest tới SP6. Thấy trên dev 2026-12-26. Đề xuất: SP6 tra người mua và chủ shop từ id đơn | `TestChuyen_PendingSangPaid` (nội dung sự kiện) |
+| NB-170 | **ĐÃ ĐÓNG 2026-12-30 (SP6 lát 2):** Go tra người mua và chủ shop từ id đơn, xem ID-056. Nest vẫn thế; hết hẳn khi worker `notification-dispatch` cắt sang Go. Người mua không bao giờ nhận thông báo đơn đã trả tiền, đang giao, đã giao hay đã huỷ. Consumer thông báo tìm người nhận ở `buyerId`, còn sự kiện `order.*` của `OrderService` không có trường đó; Nest chỉ ghi cảnh báo `resolved 0 valid recipients`. Chủ shop cũng không được báo đơn mới, vì `order.placed` không có `sellerIds` (Nest biết, ghi trong mã). Go phát sự kiện giống Nest từ SP4b; consumer còn ở Nest tới SP6. Thấy trên dev 2026-12-26. Đề xuất: SP6 tra người mua và chủ shop từ id đơn | `TestChuyen_PendingSangPaid` (nội dung sự kiện), `TestPhanPhat_BayLoai` (Go gửi đủ) |
 
 ### Quản trị chiến dịch flash sale — SP5 lát 3
 
@@ -327,6 +327,20 @@ Port nguyên. Nguồn: Nest `7919b98`, `modules/search`, `modules/product/produc
 | NB-190 | Reindex thường mất những sản phẩm đổi giữa lúc chép và lúc chuyển alias: worker vẫn ghi vào index cũ. `fullBackfill` nạp lại từ DB sau khi chuyển nên không mất thay đổi, nhưng nó chỉ thêm và sửa: sản phẩm bị **xoá** giữa lúc chép vẫn còn trong index mới, ở trạng thái `ACTIVE`, dù kết quả báo `errors: 0`. Dấu hiệu là `products/_count` lớn hơn `total`; chữa bằng cách xoá đúng id thừa | `TestReindex_Thuong_ChuoiLenhNhuNest` (không có lượt nạp lại), `TestReindex_FullBackfill_NapTheoLoSauKhiDoiAlias` |
 | NB-191 | `shutdown_phase_duration_seconds` có số khi process đã ngừng nghe từ pha 1, nên Prometheus không kịp đọc và cảnh báo `ShutdownPhaseExceeded` không bao giờ kêu. Chỗ xem thật là log của lúc tắt | `TestShutdown_DoThoiGianTungPha` |
 | NB-192 | Hai lượt reindex chồng nhau (gọi lại khi lượt đầu còn chép, hay hai quản trị viên cùng bấm) đều báo thành công, nhưng alias `products` trỏ hai index. Từ đó mọi lệnh ghi và xoá qua alias trả 400 `no write index is defined`, tìm kiếm ra sản phẩm trùng. Chạy thêm một lượt `fullBackfill` khi không còn lượt nào đang chạy thì về một index | `TestReindex_HaiLuotChongNhau_AliasTroHaiIndex`; đã thử trên Elasticsearch thật |
+
+### Thông báo — SP6 lát 2
+
+Port nguyên. Nguồn: Nest `7919b98`, `modules/notification`. Sáu route qua `TestReplaydiff_6l2`, 2190 cặp, 0 diff (biến thể bỏ tiền tố `thong-bao-off-`, chuỗi bắt đầu bằng `tb-chuoi-`); consumer qua `TestReplayWorker/notification-dispatch`, 440 cặp, 0 diff (biến thể bỏ tiền tố `worker-notification-dispatch-`). Bảy loại của nhóm đơn hàng không port nguyên: ID-056.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-195 | `REVIEW_REPLIED_BUYER` (shop trả lời đánh giá): link `/reviews/{id}` là trang không tồn tại; tên sản phẩm không bao giờ hiện vì `review.replied` không mang tên. Nếu có tên thì trong app hiện cả mã HTML (`&#x27;` thay dấu nháy) | `TestPhanPhat_NgoaiNhomDon`; `ten-san-pham`, `ten-ky-tu-html`, `thieu-san-pham` |
+| NB-196 | Sáu loại có trong trang cài đặt mà không ai nhận được, vì không nơi nào phát sự kiện đúng tên: `PAYMENT_FAILED`, `REFUND_REQUESTED`, `SELLER_APPLICATION_APPROVED`, `SELLER_APPLICATION_REJECTED`, `FLASH_SALE_REMINDER`, `FLASH_SALE_CHECKOUT_READY`. Go nhận tin rồi Ack, ghi một cảnh báo; sau này có nơi phát thì phải viết thêm loại đó | `TestPhanPhat_NgoaiNhomDon`; `payment-failed`, `refund-requested`, `seller-application-*`, `flash-sale-*` |
+| NB-197 | `REVIEW_REMINDER` có trong trang cài đặt mà không có cả sự kiện lẫn code gửi | `TestMacDinhBat`; `tcxem-dung` |
+| NB-198 | `REVIEW_CREATED_SELLER`, `REVIEW_FLAGGED_ADMIN` không tới được ai: sự kiện có phát nhưng không mang người nhận. Go nhận rồi Ack | `TestPhanPhat_NgoaiNhomDon`; `review-created`, `co-than-null` |
+| NB-199 | Danh sách chỉ-chưa-đọc bỏ sót một dòng khi dòng làm con trỏ đã được đọc giữa hai trang: Prisma bỏ qua một dòng sau con trỏ kể cả khi con trỏ không nằm trong bộ lọc. Con trỏ là thông báo của người khác cũng vậy | `TestDanhSach_ConTroDaDoc_BoSotMotDong`; `tb-chuoi-doc-giua-hai-trang` |
+| NB-200 | `PATCH /me/notification-preferences` có phần tử là mảng (`{"items":[[]]}`) ra 500 thay vì 400: DTO cho qua, Prisma từ chối | `tcsua-phan-tu-04`, `tcsua-phan-tu-05` |
+
 ### Máy chủ socket — SP6 lát 3
 
 Port nguyên. Nguồn: Nest `7919b98`, `core/realtime`, hai gateway, và `socket.io` 4.8 trong `node_modules`. So bằng `TestKichBanSocket`; tên trong ngoặc là ca của nó.

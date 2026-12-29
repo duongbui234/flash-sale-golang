@@ -3,9 +3,10 @@
 # lát 1 (4b1, giỏ hàng), lát 2 (4b2, chỉ đọc), lát 3 (4b3, lõi tiền), lát 4 (4b4, thao
 # tác đơn), lát 5 (4b5, hoàn tiền), SP5 lát 1 (5l1, đọc flash sale), lát 3 (5l3, quản
 # trị chiến dịch), lát 4 (5l4, người mua flash sale), SP6 lát 1 (6l1, health, metrics,
-# hai route đọc của người dùng, quản trị tìm kiếm và product view) sau khi cắt sang Go.
+# hai route đọc của người dùng, quản trị tìm kiếm và product view), SP6 lát 2 (6l2, thông
+# báo) sau khi cắt sang Go.
 # Runbook: docs/runbook-cat-3c-3g.md, docs/runbook-sp4b-lat{1,2,3,4,5}.md,
-# docs/runbook-sp5-lat{1,3,4}.md, docs/runbook-sp6-lat1.md.
+# docs/runbook-sp5-lat{1,3,4}.md, docs/runbook-sp6-lat{1,2}.md.
 #
 # Mọi ca chỉ đi đường dừng TRƯỚC khi chạm dữ liệu: không token (401), thiếu
 # CSRF (403), thiếu quyền (403), hay lỗi validate / ParseUUIDPipe / thiếu
@@ -46,7 +47,7 @@ set -euo pipefail
 LAT=${1:-}
 LOC=${2:-}
 BASE=${BASE:-http://localhost:8000}
-case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; 5l3) so=14 ;; 5l4) so=15 ;; 6l1) so=16 ;; *) so=9 ;; esac
+case "$LAT" in 3c) so=1 ;; 3d1) so=2 ;; 3d2) so=3 ;; 3e) so=4 ;; 3f) so=5 ;; 3g) so=6 ;; 4b1) so=7 ;; 4b2) so=8 ;; 4b3) so=10 ;; 4b4) so=11 ;; 4b5) so=12 ;; 5l1) so=13 ;; 5l3) so=14 ;; 5l4) so=15 ;; 6l1) so=16 ;; 6l2) so=17 ;; *) so=9 ;; esac
 XFF=${SMOKE_XFF:-10.150.3.$so}
 PW=${SMOKE_PASSWORD:-${SEED_USER_PASSWORD:-}}
 VANG=00000000-0000-4000-8000-00000000dead
@@ -56,7 +57,7 @@ MOI=00000000-0000-4000-8000-$(date +%H%M%S%N | cut -c1-12)
 RAC=khong-phai-uuid
 
 if [[ -z "$LAT" || -z "${SMOKE_EMAIL:-}" || -z "$PW" ]]; then
-	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1|5l3|5l4|6l1>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
+	echo "cần: <lát 3c|3d1|3d2|3e|3f|3g|4b1|4b2|4b3|4b4|4b5|5l1|5l3|5l4|6l1|6l2>, SMOKE_EMAIL và SMOKE_PASSWORD (hay SEED_USER_PASSWORD)" >&2
 	exit 2
 fi
 case "$SMOKE_EMAIL" in
@@ -365,6 +366,22 @@ CA=$(
 6l1|POST /api/v1/admin/product-view/_rebuild-all|POST|/api/v1/admin/product-view/_rebuild-all|csrf|{}|403|lacks 'product-view:rebuild'
 6l1|POST /api/v1/admin/product-view/_rebuild-all|POST|/api/v1/admin/product-view/_rebuild-all|adm|{"batchSize":0}|201|"rebuilt":0
 6l1|GET /api/v1/metrics|GET|/api/v1/metrics|an|-|200|http_requests_total{
+6l2|GET /api/v1/notifications|GET|/api/v1/notifications|an|-|401|Token không tồn tại
+6l2|GET /api/v1/notifications|GET|/api/v1/notifications?limit=1&filter=unread|tok|-|200|"nextCursor":
+6l2|GET /api/v1/notifications|GET|/api/v1/notifications?limit=0|tok|-|400|VALIDATION_FAILED
+6l2|GET /api/v1/notifications/unread-count|GET|/api/v1/notifications/unread-count|an|-|401|Token không tồn tại
+6l2|GET /api/v1/notifications/unread-count|GET|/api/v1/notifications/unread-count|tok|-|200|"count":
+6l2|PATCH /api/v1/notifications/read-all|PATCH|/api/v1/notifications/read-all|an|-|401|Token không tồn tại
+6l2|PATCH /api/v1/notifications/read-all|PATCH|/api/v1/notifications/read-all|tok|-|403|CSRF token invalid or missing
+6l2|PATCH /api/v1/notifications/{id}/read|PATCH|/api/v1/notifications/$VANG/read|an|-|401|Token không tồn tại
+6l2|PATCH /api/v1/notifications/{id}/read|PATCH|/api/v1/notifications/$VANG/read|tok|-|403|CSRF token invalid or missing
+6l2|PATCH /api/v1/notifications/{id}/read|PATCH|/api/v1/notifications/$RAC/read|csrf|-|400|uuid is expected
+6l2|PATCH /api/v1/notifications/{id}/read|PATCH|/api/v1/notifications/$VANG/read|csrf|-|404|Notification not found
+6l2|GET /api/v1/me/notification-preferences|GET|/api/v1/me/notification-preferences|an|-|401|Token không tồn tại
+6l2|GET /api/v1/me/notification-preferences|GET|/api/v1/me/notification-preferences|tok|-|200|"ORDER_PLACED"
+6l2|PATCH /api/v1/me/notification-preferences|PATCH|/api/v1/me/notification-preferences|an|{}|401|Token không tồn tại
+6l2|PATCH /api/v1/me/notification-preferences|PATCH|/api/v1/me/notification-preferences|tok|{}|403|CSRF token invalid or missing
+6l2|PATCH /api/v1/me/notification-preferences|PATCH|/api/v1/me/notification-preferences|csrf|{}|400|VALIDATION_FAILED
 EOF
 )
 
