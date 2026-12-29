@@ -353,7 +353,7 @@ func (h *haTangTrong) chupES() ([]string, map[string]testes.Anh) {
 // muonTopology là topology của Nest (fixture) mà Go phải tự khai trên broker trắng.
 func muonTopology(t *testing.T) topologyRabbit {
 	t.Helper()
-	return themID048(t, boNgoaiSP4a(t, docFixtureRabbit(t).topologyRabbit))
+	return themRiengGo(t, docFixtureRabbit(t).topologyRabbit)
 }
 
 // TestBootTrong_DungDuoc: hạ tầng trống, một process Go, không có Nest ⇒ khách
