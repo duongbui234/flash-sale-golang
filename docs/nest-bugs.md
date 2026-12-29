@@ -300,3 +300,17 @@ Port nguyên. Nguồn: Nest `b3212fc`, `flash-sale/{campaign,dto}`. Sáu route q
 | NB-177 | Giờ từ năm 0 trở về trước qua được DTO rồi ra 500 | `tao-ngay-am` |
 | NB-178 | `DELETE …/items/{itemId}` so `itemId` đúng từng chữ, trong khi id chiến dịch nhận cả chữ hoa: `itemId` viết hoa ra 400 `FLASH_SALE_ITEM_NOT_FOUND` | `xoa-item-hoa` |
 | NB-179 | `inventories.is_flash_sale` đặt `true` khi giữ suất và không bao giờ về `false`: SKU đã rời mọi chiến dịch vẫn mang cờ. Trang sản phẩm không bị ảnh hưởng, vì product-view tính cờ từ chiến dịch | `fq-chuoi-tron-vong` (so `inventories`) |
+
+### Người mua flash sale — SP5 lát 4
+
+Port nguyên. Nguồn: Nest `b3212fc`, `flash-sale/{order,queue}` và `modules/idempotency`. Ba route qua `TestReplaydiff_5l4`, 1075 cặp, 0 diff; biến thể ghi dưới đây bỏ tiền tố `flash-mua-off-`, chuỗi bắt đầu bằng `fm-chuoi-`.
+
+| Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
+|---|---|---|
+| NB-180 | Vé không bị tiêu nguyên tử: hai lượt mua song song khác `Idempotency-Key` cùng dùng một vé và cùng ra đơn. Chỉ hạn mức mỗi người chặn lại | `TestMua_MotVeHaiLuot` |
+| NB-181 | Đang giữ vé vẫn vào lại phòng chờ được, và được phát thêm vé | `TestVaoHang_DangGiuVe`; `fm-chuoi-ve-roi-vao-lai`, `fm-chuoi-mua-roi-vao-lai` |
+| NB-182 | SKU ngoài chiến dịch, kể cả `skuId` viết hoa, trả 409 "hết hàng" thay vì lỗi không tìm thấy, và để lại trong Redis một khoá suất bằng 0 không có hạn | `TestMua_SkuNgoaiChienDich`; `mua-sku-ngoai-chien-dich`, `mua-sku-chu-00` |
+| NB-183 | Chiến dịch đóng giữa lượt đọc cấu hình và lúc trừ suất thì câu lỗi là "đang ở trạng thái ACTIVE, không thể thực hiện thao tác này": câu dùng trạng thái đã đọc trước đó | `TestMua_ThuTuKiem` (ca "Lua thấy đã đóng") |
+| NB-184 | Khoá idempotency không gắn với chiến dịch (endpoint giữ nguyên chữ `:id`): cùng khoá, cùng thân mà gọi sang chiến dịch khác thì nhận lại đơn cũ | `TestMua_CungKhoaChienDichKhac` |
+| NB-185 | Suất và hạn mức trừ ở Redis trước, đơn ghi sau. Process chết ở giữa, hay trả suất hỏng, thì suất bị giữ tới khi đối soát (bán hụt) và người mua mất lượt đó | `TestMua_TraSuatHong` |
+| NB-186 | Đơn flash sale có địa chỉ giao hàng rỗng `{}`: route không nhận địa chỉ. Frontend là việc riêng sau cutover (spec SP5 §9 mục 3) | `TestMua_ThanhCong`, `TestMua_TraTienDuoc` |
