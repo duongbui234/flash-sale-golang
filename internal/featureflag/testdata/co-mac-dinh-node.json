@@ -1,0 +1,66 @@
+{
+  "_dau": {
+    "node": "v24.15.0",
+    "script": "scripts/probe/p-co-mac-dinh.mjs",
+    "ghiChu": "Sinh từ Node — KHÔNG sửa tay"
+  },
+  "co": [
+    {
+      "name": "flash_sale_kill_switch",
+      "description": "Kill switch — set enabled=false khi phát hiện oversell",
+      "enabled": true,
+      "rolloutPercentage": 100,
+      "allowedUserIds": [],
+      "allowedRoles": [],
+      "clientVisible": false,
+      "killSwitch": true,
+      "systemUserId": "00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "name": "new_search_algorithm",
+      "description": "Elasticsearch v2 ranking (canary)",
+      "enabled": false,
+      "rolloutPercentage": 0,
+      "allowedUserIds": [],
+      "allowedRoles": [],
+      "clientVisible": false,
+      "killSwitch": false,
+      "systemUserId": "00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "name": "loyalty_program",
+      "description": "Loyalty cho seller (role-gated)",
+      "enabled": true,
+      "rolloutPercentage": 0,
+      "allowedUserIds": [],
+      "allowedRoles": [
+        "SELLER"
+      ],
+      "clientVisible": true,
+      "killSwitch": false,
+      "systemUserId": "00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "name": "enable_review_images",
+      "description": "Upload ảnh review (gradual rollout)",
+      "enabled": true,
+      "rolloutPercentage": 50,
+      "allowedUserIds": [],
+      "allowedRoles": [],
+      "clientVisible": true,
+      "killSwitch": false,
+      "systemUserId": "00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "name": "new_checkout_flow",
+      "description": "A/B test checkout flow mới",
+      "enabled": true,
+      "rolloutPercentage": 50,
+      "allowedUserIds": [],
+      "allowedRoles": [],
+      "clientVisible": true,
+      "killSwitch": false,
+      "systemUserId": "00000000-0000-0000-0000-000000000000"
+    }
+  ]
+}

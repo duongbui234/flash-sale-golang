@@ -127,6 +127,12 @@ func run() error {
 	}
 	handler := buildRouter(deps)
 
+	// Việc boot của Nest (wire_boot.go): đồng bộ quyền, gieo cờ. Trước worker và
+	// trước khi nhận HTTP.
+	if err := viecBoot(ctx, deps); err != nil {
+		return err
+	}
+
 	// Worker chạy ngầm bật theo GO_WORKERS_ON (spec SP4 §3.4,
 	// wire_workers.go): tên chưa port hay topology RabbitMQ lỗi ⇒ không boot.
 	workers, err := dungWorkers(deps, cfg.WorkersOn)

@@ -50,3 +50,16 @@ WHERE name = sqlc.arg(name)::text AND version = sqlc.arg(expected)::bigint::int4
 -- name: DeleteFlagByName :execrows
 -- deleteMany({ where: { name } }).
 DELETE FROM platform.feature_flags WHERE name = sqlc.arg(name)::text;
+
+-- name: SeedFlag :exec
+-- upsertSeed() lúc boot: chưa có cờ thì tạo (id do DB sinh, version 1); có rồi
+-- thì chỉ đổi description và updated_at (@updatedAt), mọi thứ admin đã chỉnh ở
+-- nguyên. Một câu nên nhiều process boot cùng lúc không đua nhau (Prisma cũng
+-- gửi INSERT … ON CONFLICT cho upsert này).
+INSERT INTO platform.feature_flags (name, description, enabled, rollout_percentage, allowed_user_ids,
+    allowed_roles, client_visible, kill_switch, created_at, updated_at, created_by_id, updated_by_id)
+VALUES (sqlc.arg(name)::text, sqlc.arg(description)::text, sqlc.arg(enabled)::bool,
+        sqlc.arg(rollout_percentage)::bigint, sqlc.arg(allowed_user_ids)::text[], sqlc.arg(allowed_roles)::text[],
+        sqlc.arg(client_visible)::bool, sqlc.arg(kill_switch)::bool, sqlc.arg(luc)::timestamp,
+        sqlc.arg(luc)::timestamp, sqlc.arg(user_id)::text::uuid, sqlc.arg(user_id)::text::uuid)
+ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description, updated_at = EXCLUDED.updated_at;

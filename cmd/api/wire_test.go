@@ -196,8 +196,8 @@ func TestGuards_SetQuyenLaChecker(t *testing.T) {
 }
 
 // buildMux dựng iam/rbac ĐÚNG MỘT lần (spec SP2 §13.1 M4): trong mã không phải
-// test của package main có đúng một lời gọi rbac.New, nằm trong func buildMux,
-// và buildMux nối: q := rbac.New(…); ck := d.Quyen; nil ⇒ ck = q;
+// test của package main chỉ có hai lời gọi rbac.New, một ở func buildMux cho
+// router, một ở viecBoot để đồng bộ lúc boot; và buildMux nối: q := rbac.New(…); ck := d.Quyen; nil ⇒ ck = q;
 // g := guards(d, ck); mountIAM(r, d, g, q). run() (main.go) để Quyen nil. Đọc
 // cây cú pháp vì testDeps đặt checkerGia: hai rbac.Module (một cho Perm, một
 // cho auth.Deps.Quyen) không lộ ra ở test hành vi nào không có hạ tầng.
@@ -243,8 +243,8 @@ func TestBuildMux_MotRbacModule(t *testing.T) {
 			})
 		}
 	}
-	if !slices.Equal(goi, []string{"wire.go: buildMux"}) {
-		t.Errorf("lời gọi rbac.New (file: hàm) = %q, muốn đúng [wire.go: buildMux]", goi)
+	if !slices.Equal(goi, []string{"wire.go: buildMux", "wire_boot.go: viecBoot"}) {
+		t.Errorf("lời gọi rbac.New (file: hàm) = %q, muốn đúng [wire.go: buildMux, wire_boot.go: viecBoot]", goi)
 	}
 	if buildMux == nil || run == nil {
 		t.Fatal("không thấy func buildMux hay func run")

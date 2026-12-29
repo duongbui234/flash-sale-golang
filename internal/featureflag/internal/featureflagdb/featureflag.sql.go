@@ -161,6 +161,49 @@ func (q *Queries) ListFlags(ctx context.Context) ([]PlatformFeatureFlag, error) 
 	return items, nil
 }
 
+const seedFlag = `-- name: SeedFlag :exec
+INSERT INTO platform.feature_flags (name, description, enabled, rollout_percentage, allowed_user_ids,
+    allowed_roles, client_visible, kill_switch, created_at, updated_at, created_by_id, updated_by_id)
+VALUES ($1::text, $2::text, $3::bool,
+        $4::bigint, $5::text[], $6::text[],
+        $7::bool, $8::bool, $9::timestamp,
+        $9::timestamp, $10::text::uuid, $10::text::uuid)
+ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description, updated_at = EXCLUDED.updated_at
+`
+
+type SeedFlagParams struct {
+	Name              string
+	Description       string
+	Enabled           bool
+	RolloutPercentage int64
+	AllowedUserIds    []string
+	AllowedRoles      []string
+	ClientVisible     bool
+	KillSwitch        bool
+	Luc               time.Time
+	UserID            string
+}
+
+// upsertSeed() lúc boot: chưa có cờ thì tạo (id do DB sinh, version 1); có rồi
+// thì chỉ đổi description và updated_at (@updatedAt), mọi thứ admin đã chỉnh ở
+// nguyên. Một câu nên nhiều process boot cùng lúc không đua nhau (Prisma cũng
+// gửi INSERT … ON CONFLICT cho upsert này).
+func (q *Queries) SeedFlag(ctx context.Context, arg SeedFlagParams) error {
+	_, err := q.db.Exec(ctx, seedFlag,
+		arg.Name,
+		arg.Description,
+		arg.Enabled,
+		arg.RolloutPercentage,
+		arg.AllowedUserIds,
+		arg.AllowedRoles,
+		arg.ClientVisible,
+		arg.KillSwitch,
+		arg.Luc,
+		arg.UserID,
+	)
+	return err
+}
+
 const updateFlagVersioned = `-- name: UpdateFlagVersioned :execrows
 UPDATE platform.feature_flags SET
   description        = CASE WHEN $1::bool    THEN $2::text      ELSE description END,
