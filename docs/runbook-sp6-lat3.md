@@ -112,7 +112,10 @@ Trên hạ tầng tạm, ngày 2026-12-30:
 - `smoke-socket.mjs` với binary Go, Nest và proxy thật khi rule là `nest`: cả ba lệnh mục 3 đạt đủ 8 ca.
 - `TestProxyWS_CatVaLui`: đổi bảng thì kết nối mới theo bảng mới, kết nối đang mở ở lại.
 
-**Chưa chạy với tiến trình thật:** HUP cắt rồi lùi trong lúc có socket mở, `GIU=60`, và tắt Go api khi còn client nối. Ba việc này mới có test trong process. Lần cắt trên dev là lần đầu, nên làm khi có người ngồi xem.
+- Diễn tập với tiến trình thật (Nest `7919b98`, api, `shadowproxy`), có socket mở:
+  - HUP `nest` → `go`: client nối từ trước ở lại Nest và vẫn nhận đủ sự kiện; client mới vào Go và nhận đúng sự kiện Nest phát.
+  - `GIU=55` qua proxy: đủ 8 ca. HUP lùi về `nest` khi còn client ở Go: client đó vẫn nhận sự kiện, smoke `MONG=nest` đạt.
+  - Tắt Go api khi còn client nối: process thoát sau 52 ms, client thấy `transport close` và nối lại sang Nest sau 0,3 giây.
 
 ## 8. Khác Nest đã biết
 
