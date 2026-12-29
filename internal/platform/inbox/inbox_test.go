@@ -174,3 +174,39 @@ func TestCho_ChuaDung_DungTruoc(t *testing.T) {
 		t.Fatalf("Dung sau Cho = %v, muốn nil (gọi lại được)", err)
 	}
 }
+
+// RoutingKeyCua: header x-routing-key là chuỗi thì thắng (kể cả chuỗi rỗng, vì
+// `??` của Nest chỉ rơi xuống khi vắng), không thì lấy khoá của delivery.
+func TestRoutingKeyCua(t *testing.T) {
+	for _, c := range []struct {
+		ten  string
+		m    TinNhanDen
+		want string
+	}{
+		{"không header", TinNhanDen{RoutingKey: "order.paid"}, "order.paid"},
+		{"header chuỗi thắng", TinNhanDen{RoutingKey: "order.paid", Headers: amqp.Table{"x-routing-key": "order.shipped"}}, "order.shipped"},
+		{"header chuỗi rỗng vẫn thắng", TinNhanDen{RoutingKey: "order.paid", Headers: amqp.Table{"x-routing-key": ""}}, ""},
+		{"header số thì bỏ", TinNhanDen{RoutingKey: "order.paid", Headers: amqp.Table{"x-routing-key": int64(1)}}, "order.paid"},
+		{"không gì cả", TinNhanDen{}, ""},
+	} {
+		t.Run(c.ten, func(t *testing.T) {
+			if got := RoutingKeyCua(c.m); got != c.want {
+				t.Errorf("RoutingKeyCua = %q, muốn %q", got, c.want)
+			}
+		})
+	}
+}
+
+// RoutingKeys khác rỗng ⇒ bind từng khoá theo thứ tự, trước Consume, thay
+// RoutingKey.
+func TestKhaiVaConsume_NhieuKhoa(t *testing.T) {
+	k := &kenhGhi{}
+	c := Consumer{Queue: "q", Exchange: "orders.events", RoutingKeys: []string{"order.placed", "order.paid"}}
+	if _, err := khaiVaConsume(k, c, "tag", false); err != nil {
+		t.Fatal(err)
+	}
+	muon := []string{"qos 10", "queue q", "bind q order.placed orders.events", "bind q order.paid orders.events", "consume q tag"}
+	if !slices.Equal(k.goi, muon) {
+		t.Errorf("%q, muốn %q", k.goi, muon)
+	}
+}

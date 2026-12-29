@@ -24,9 +24,17 @@ import (
 
 // TinNhanDen là phần của một delivery AMQP mà XuLy cần.
 type TinNhanDen struct {
-	Body      []byte
-	MessageID string
-	Headers   amqp.Table
+	Body       []byte
+	MessageID  string
+	Headers    amqp.Table
+	RoutingKey string // khoá của delivery; đọc qua RoutingKeyCua
+}
+
+// Tin là một message giao cho HandlerTin.
+type Tin struct {
+	EventID    string // rỗng ⇒ message không có event id, không khử trùng
+	RoutingKey string // RoutingKeyCua
+	Body       []byte
 }
 
 // KetQua là cách trả lời broker sau khi xử lý.
@@ -52,18 +60,32 @@ func (k KetQua) String() string {
 
 // Consumer mô tả một subscription kiểu @RabbitSubscribe của Nest.
 type Consumer struct {
-	TenNest    string     // processed_events.consumer = consumerName Nest, vd "review.aggregation"
-	Queue      string     // tên queue
-	Exchange   string     // exchange để bind
-	RoutingKey string     // routing key để bind
-	QueueArgs  amqp.Table // đúng queueOptions Nest (x-dead-letter-exchange, …)
-	Durable    bool       // queueOptions.durable của Nest
+	TenNest    string // processed_events.consumer = consumerName Nest, vd "review.aggregation"
+	Queue      string // tên queue
+	Exchange   string // exchange để bind
+	RoutingKey string // routing key để bind
+	// RoutingKeys khác rỗng ⇒ bind từng khoá theo thứ tự, thay RoutingKey.
+	RoutingKeys []string
+	QueueArgs   amqp.Table // đúng queueOptions Nest (x-dead-letter-exchange, …)
+	Durable     bool       // queueOptions.durable của Nest
 	// Handler chạy trong tx của dòng khử trùng; trả lỗi ⇒ rollback, Nack.
 	Handler func(ctx context.Context, tx pgx.Tx, body []byte) error
 	// HandlerSau thay Handler khi còn việc phải làm SAU COMMIT (vd cộng lại Redis:
 	// rollback mà Redis đã cộng thì bán quá). sau chạy một lần, trước Ack; nil ⇒
 	// không có gì. Process chết ở giữa thì mất phần đó, như Nest.
 	HandlerSau func(ctx context.Context, tx pgx.Tx, body []byte) (sau func(context.Context), err error)
+	// HandlerTin thay cả hai khi handler cần event id hay routing key; sau như
+	// HandlerSau.
+	HandlerTin func(ctx context.Context, tx pgx.Tx, t Tin) (sau func(context.Context), err error)
+}
+
+// RoutingKeyCua: header x-routing-key nếu là chuỗi (kể cả rỗng), không thì khoá
+// của delivery, như notification-dispatch.consumer.ts.
+func RoutingKeyCua(m TinNhanDen) string {
+	if h, ok := m.Headers["x-routing-key"].(string); ok {
+		return h
+	}
+	return m.RoutingKey
 }
 
 // EventID lấy khoá khử trùng như base-consumer.ts:75-80: header x-event-id
@@ -121,13 +143,20 @@ func XuLy(ctx context.Context, pool *pgxpool.Pool, c Consumer, m TinNhanDen, h p
 				return err
 			}
 		}
-		if c.HandlerSau != nil {
-			return goiHandler(ctx, func(ctx context.Context, tx pgx.Tx, body []byte) (err error) {
+		h := c.Handler
+		switch {
+		case c.HandlerTin != nil:
+			h = func(ctx context.Context, tx pgx.Tx, body []byte) (err error) {
+				sau, err = c.HandlerTin(ctx, tx, Tin{EventID: eventID, RoutingKey: RoutingKeyCua(m), Body: body})
+				return err
+			}
+		case c.HandlerSau != nil:
+			h = func(ctx context.Context, tx pgx.Tx, body []byte) (err error) {
 				sau, err = c.HandlerSau(ctx, tx, body)
 				return err
-			}, tx, m.Body)
+			}
 		}
-		return goiHandler(ctx, c.Handler, tx, m.Body)
+		return goiHandler(ctx, h, tx, m.Body)
 	}); err != nil {
 		if errors.Is(err, pgx.ErrTxCommitRollback) {
 			// Handler nuốt lỗi SQL (tx hỏng) rồi trả nil: COMMIT thành ROLLBACK

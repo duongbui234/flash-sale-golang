@@ -473,9 +473,9 @@ func soThoiGian(a, b string) int {
 // ── Bên Go ──────────────────────────────────────────────────────────────────
 
 // TinNhanDenCua dựng delivery của bước message như broker giao: thân đúng
-// byte Payload, messageId, headers (số JSON là float64).
+// byte Payload, messageId, routing key, headers (số JSON là float64).
 func TinNhanDenCua(b golden.BuocWorker) inbox.TinNhanDen {
-	m := inbox.TinNhanDen{Body: b.Payload}
+	m := inbox.TinNhanDen{Body: b.Payload, RoutingKey: b.RoutingKey}
 	if b.MessageID != nil {
 		m.MessageID = *b.MessageID
 	}

@@ -1240,6 +1240,56 @@ func TestConsumer_Prefetch10(t *testing.T) {
 	choDen(t, 5*time.Second, "queue hết message", func() bool { return demSan(t, tho, cs.Queue) == 0 })
 }
 
+// TestConsumer_NhieuKhoa: một consumer bind nhiều khoá nhận đủ tin của từng
+// khoá trên một queue, handler biết khoá của delivery, và khoá không bind thì
+// không tới.
+func TestConsumer_NhieuKhoa(t *testing.T) {
+	b := moBroker(t)
+	pool := poolMQ(t)
+	c := b.connMQ(t, b.host, b.port)
+	tho := b.amqpTho(t)
+	if err := khaiTopologyMQ(c); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	nhan := map[string]string{}
+	cs := inbox.Consumer{TenNest: "thu-nhieu-khoa", Queue: "thu.nhieu-khoa.q", Exchange: "orders.events",
+		RoutingKeys: []string{"order.placed", "order.paid"}, Durable: true,
+		HandlerTin: func(_ context.Context, _ pgx.Tx, tin inbox.Tin) (func(context.Context), error) {
+			return func(context.Context) {
+				mu.Lock()
+				defer mu.Unlock()
+				nhan[tin.EventID] = tin.RoutingKey
+			}, nil
+		}}
+	chayWorker(t, "thu", c, pool, []inbox.Consumer{cs}, logImMQ())
+	muon := map[string]string{"nk-1": "order.placed", "nk-2": "order.paid"}
+	for id, k := range muon {
+		gui(t, tho, cs.Exchange, k, id, id, []byte(`{}`))
+	}
+	choDen(t, 10*time.Second, "đủ hai tin", func() bool { mu.Lock(); defer mu.Unlock(); return len(nhan) == 2 })
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(nhan, muon) {
+		t.Errorf("nhận %v, muốn %v", nhan, muon)
+	}
+	var bind []struct {
+		RoutingKey string `json:"routing_key"`
+		Source     string `json:"source"`
+	}
+	b.goi(t, http.MethodGet, "/api/queues/%2F/"+cs.Queue+"/bindings", nil, &bind, false)
+	var khoa []string
+	for _, x := range bind {
+		if x.Source == cs.Exchange {
+			khoa = append(khoa, x.RoutingKey)
+		}
+	}
+	slices.Sort(khoa)
+	if !slices.Equal(khoa, []string{"order.paid", "order.placed"}) {
+		t.Errorf("binding %q", khoa)
+	}
+}
+
 // TestConsumer_DangKyLai: đăng ký lại của inbox trên broker thật (deferred
 // Task 3).
 //

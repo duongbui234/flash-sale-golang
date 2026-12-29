@@ -140,8 +140,14 @@ func khaiVaConsume(ch kenhConsume, c Consumer, tag string, khaiLai bool) (<-chan
 	if _, err := ch.QueueDeclare(c.Queue, c.Durable, false, false, false, c.QueueArgs); err != nil {
 		return nil, err
 	}
-	if err := ch.QueueBind(c.Queue, c.RoutingKey, c.Exchange, false, nil); err != nil {
-		return nil, err
+	khoa := c.RoutingKeys
+	if len(khoa) == 0 {
+		khoa = []string{c.RoutingKey}
+	}
+	for _, k := range khoa {
+		if err := ch.QueueBind(c.Queue, k, c.Exchange, false, nil); err != nil {
+			return nil, err
+		}
 	}
 	return ch.Consume(c.Queue, tag, false, false, false, false, nil)
 }
@@ -177,7 +183,7 @@ func (w *chayNgam) nhan(ctx context.Context, c Consumer, giao <-chan amqp.Delive
 
 func (w *chayNgam) xuLyMot(ctx context.Context, c Consumer, d amqp.Delivery) {
 	defer w.drain.Done(w.nguon)
-	kq := XuLy(ctx, w.pool, c, TinNhanDen{Body: d.Body, MessageID: d.MessageId, Headers: d.Headers}, w.han, w.log)
+	kq := XuLy(ctx, w.pool, c, TinNhanDen{Body: d.Body, MessageID: d.MessageId, Headers: d.Headers, RoutingKey: d.RoutingKey}, w.han, w.log)
 	var err error
 	switch kq {
 	case Ack:

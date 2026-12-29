@@ -399,3 +399,45 @@ func TestXuLy_SauCommit(t *testing.T) {
 		t.Errorf("panic sau COMMIT phải có log:\n%s", nhat.String())
 	}
 }
+
+// HandlerTin nhận EventID và routing key của tin; sau của nó theo cùng luật với
+// HandlerSau. Tin không có event id thì EventID rỗng, handler vẫn chạy.
+func TestXuLy_HandlerTin(t *testing.T) {
+	pool := poolTrang(t)
+	taoBangThu(t, pool)
+	ctx := context.Background()
+	var nhan []Tin
+	lan, thayDong := 0, 0
+	c := Consumer{TenNest: "notification-dispatch", HandlerTin: func(ctx context.Context, tx pgx.Tx, tin Tin) (func(context.Context), error) {
+		nhan = append(nhan, tin)
+		if _, err := tx.Exec(ctx, `INSERT INTO public.inbox_thu VALUES (1)`); err != nil {
+			return nil, err
+		}
+		var loi error
+		if tin.RoutingKey == "hong" {
+			loi = errors.New("hỏng")
+		}
+		return func(context.Context) {
+			lan++
+			thayDong = demDong(t, pool, `SELECT count(*) FROM public.inbox_thu`)
+		}, loi
+	}}
+	if kq := XuLy(ctx, pool, c, TinNhanDen{Body: []byte(`{"a":1}`), MessageID: "t1", RoutingKey: "order.paid"}, hanThu, logIm()); kq != Ack {
+		t.Fatalf("lần đầu %v, muốn Ack", kq)
+	}
+	if len(nhan) != 1 || nhan[0].EventID != "t1" || nhan[0].RoutingKey != "order.paid" || string(nhan[0].Body) != `{"a":1}` {
+		t.Fatalf("handler nhận %+v", nhan)
+	}
+	if lan != 1 || thayDong != 1 {
+		t.Errorf("sau chạy %d lần, thấy %d dòng; muốn 1, 1", lan, thayDong)
+	}
+	if kq := XuLy(ctx, pool, c, TinNhanDen{Body: thanJSON, MessageID: "t1", RoutingKey: "order.paid"}, hanThu, logIm()); kq != Ack || len(nhan) != 1 || lan != 1 {
+		t.Errorf("tin trùng: %v, handler %d lần, sau %d lần", kq, len(nhan), lan)
+	}
+	if kq := XuLy(ctx, pool, c, TinNhanDen{Body: thanJSON, MessageID: "t2", RoutingKey: "hong"}, hanThu, logIm()); kq != Nack || lan != 1 {
+		t.Errorf("handler lỗi: %v, sau chạy tổng %d lần", kq, lan)
+	}
+	if kq := XuLy(ctx, pool, c, TinNhanDen{Body: thanJSON, RoutingKey: "order.paid"}, hanThu, logIm()); kq != Ack || len(nhan) != 3 || nhan[2].EventID != "" {
+		t.Errorf("tin không event id: %v, handler nhận %+v", kq, nhan)
+	}
+}
