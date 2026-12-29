@@ -36,7 +36,7 @@
 # là route "me" cần JWT, không phải shop id. Rule này phải đứng TRƯỚC
 # GET /api/v1/shops/{id} khi route đó lên shadow/go (spec §11.3).
 - match: "GET /api/v1/shops/me"
-  mode: nest
+  mode: go
 # shops/{id}: một dòng theo khoá chính, tất định — không khai unordered.
 - match: "GET /api/v1/shops/{id}"
   mode: go
@@ -242,7 +242,7 @@
 - match: "GET /api/v1/vouchers"
   mode: go
 - match: "GET /api/v1/vouchers/my"
-  mode: nest
+  mode: go
 - match: "GET /api/v1/vouchers/{code}"
   mode: go
 - match: "GET /api/v1/shops/{id}/vouchers"
@@ -421,6 +421,15 @@
 - match: "GET /api/v1/flash-sale/campaigns/{id}/queue/position"
   mode: go
 - match: "POST /api/v1/flash-sale/campaigns/{id}/purchase"
+  mode: go
+# SP6 lát 1 — phần lẻ (docs/runbook-sp6-lat1.md).
+- match: "GET /api/v1/health"
+  mode: go
+- match: "GET /api/v1/health/live"
+  mode: go
+- match: "GET /api/v1/health/ready"
+  mode: go
+- match: "GET /api/v1/admin/search/dlq/size"
   mode: go
 - match: "*"
   mode: nest
