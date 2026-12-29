@@ -355,7 +355,7 @@ Port nguyên. Nguồn: Nest `7919b98`, `core/realtime`, hai gateway, và `socket
 
 ### Việc lúc boot — SP6 lát 4
 
-Port nguyên. Nguồn: Nest `7919b98`, `search-index.bootstrap`.
+Port nguyên. Nguồn: Nest `7919b98`, `modules/search/infrastructure/product-index.bootstrap.ts`.
 
 | Mã | Hành vi Nest giữ lại | Test khoá / golden / biến thể replaydiff |
 |---|---|---|
