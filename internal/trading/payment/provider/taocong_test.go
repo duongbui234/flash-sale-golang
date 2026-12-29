@@ -228,12 +228,9 @@ func TestIPNTuDong_KhopCorpusNode(t *testing.T) {
 func TestMoMo_LoiMang(t *testing.T) {
 	y := dongTao{}
 	y.Vao.SoTien, y.Vao.TraVe = "1", json.RawMessage(`""`)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dong := ln.Addr().String()
-	ln.Close()
+	// Cổng 9 không ai nghe. Mở rồi đóng một cổng ngẫu nhiên thì máy chủ giả kế tiếp có thể
+	// được cấp lại đúng cổng đó.
+	const dong = "127.0.0.1:9"
 	for _, c := range []struct {
 		ten, url, muon string
 		sua            func(*momoGia)
