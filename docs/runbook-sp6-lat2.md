@@ -108,19 +108,21 @@ Lúc này thông báo mới vẫn do Nest ghi; Go đọc cùng bảng.
 
 ## 5. Cắt worker: GHI DEV
 
-Làm lúc không ai đặt đơn. Từ bước 1 tới hết bước 2 hai bên chia nhau tin. Tin rơi vào Nest thì "đã đặt đơn" ra kiểu cũ, còn trả tiền, giao, huỷ và đơn flash sale thì không ai được báo. Diễn tập với 60 sự kiện bắn vào đúng lúc này: 10 thông báo kiểu cũ, 2 đơn flash sale mất thông báo. Bước 3 tìm và gửi bù phần bị mất.
+Thứ tự: **Nest nhả trước, Go nhận sau.** Khoảng trống chừng 10 đến 30 giây, tin nằm chờ trong hàng đợi bền rồi Go đọc hết. Diễn tập đúng các bước dưới: mất 0 trên 155 sự kiện. Thứ tự ngược lại (spec §6 bản đầu) để hai bên chia nhau tin, và Nest làm rơi thông báo của phần nó nhận.
 
-1. **Go nhận.** Ghi mốc giờ, thêm hai tên vào cuối `GO_WORKERS_ON` trong `.env`, bật lại:
+Làm lúc không ai đặt đơn. Dán cả khối của từng bước; bước nào in `DỪNG` thì không làm bước sau.
+
+1. **Chuẩn bị.** Binding `flash-sale.order.placed` chỉ có từ khi Go bật worker lần đầu. Thiếu nó thì broker bỏ luôn tin của đơn flash sale trong khoảng trống, không để lại dấu vết. Khai trước:
 
    ```bash
-   GIO=$(date -u '+%F %T'); echo "$GIO"
-   sed -i '/^GO_WORKERS_ON=/s/\r\?$/,notification-email,notification-dispatch&/' .env && grep '^GO_WORKERS_ON=' .env
-   batgo
-   grep 'worker chạy ngầm đã bật' bin/logs/go-api.log | tail -2   # có notification-dispatch và notification-email
-   hang '^notifications'                                          # mỗi hàng đợi 2 consumer
+   docker exec flashsale_rabbitmq rabbitmqadmin -u "$RABBITMQ_USER" -p "$RABBITMQ_PASS" declare binding source=orders.events destination=notifications.dispatch.q routing_key=flash-sale.order.placed
+   docker exec flashsale_rabbitmq rabbitmqctl -q list_bindings source_name destination_name routing_key | grep 'notifications.dispatch.q.*flash-sale.order.placed'   # một dòng
+   GIO=$(date -u '+%F %T'); echo "$GIO" | tee bin/logs/gio.6l2      # mốc của bước 4; phải lấy TRƯỚC khi tắt Nest
+   can() { [ "$(hang '^notifications' | awk '{n+=$2} END {print n+0}')" = 0 ] && [ "$(q "SELECT count(*) FROM platform.outbox_events WHERE status <> 'PUBLISHED'")" = 0 ]; }
+   can && echo "cạn" || echo "DỪNG: còn tin chờ, để Nest đọc hết đã"
    ```
 
-   Go không lên: xem dòng cuối của log. `SMTP_HOST` trống là không boot.
+   Phải cạn rồi mới tắt Nest: tin đang xử lý dở lúc Nest tắt có thể mất hẳn. Nest báo lỗi bằng `Nack`, nhưng `TransformInterceptor` bọc mất giá trị đó nên thư viện vẫn Ack. Vì vậy `orders.dlq` rỗng **không** chứng minh Nest không làm rơi tin (ID-048).
 
 2. **Nest nhả.** `backend/.env` kết thúc dòng bằng CRLF nên phải thêm tên **trước** `\r`:
 
@@ -129,20 +131,32 @@ Làm lúc không ai đặt đơn. Từ bước 1 tới hết bước 2 hai bên 
    sed -i '/^NEST_WORKERS_OFF=/s/\r\?$/,notification-dispatch&/' $N/.env
    grep '^NEST_WORKERS_OFF=' $N/.env | cut -d= -f2 | tr -d '\r' | tr ',' '\n' | grep -c .   # 17
    batnest
+   hang '^notifications'                                          # mỗi hàng đợi 0 consumer
+   ```
+
+3. **Go nhận.** Thêm hai tên vào cuối `GO_WORKERS_ON` trong `.env`, bật lại:
+
+   ```bash
+   sed -i '/^GO_WORKERS_ON=/s/\r\?$/,notification-email,notification-dispatch&/' .env && grep '^GO_WORKERS_ON=' .env
+   batgo
+   grep 'worker chạy ngầm đã bật' bin/logs/go-api.log | tail -2   # có notification-dispatch và notification-email
    hang '^notifications'                                          # mỗi hàng đợi 1 consumer, 0 tin
    ```
+
+   Go không lên: xem dòng cuối của log. `SMTP_HOST` trống là không boot. Chưa sửa được ngay thì lùi (mục 8); tin vẫn nằm chờ.
 
    Để Nest chạy tiếp ít nhất 2 phút cho email nó đã nhận cạn. Lệnh dưới phải ra `0`:
 
    ```bash
-   docker exec -e REDISCLI_AUTH="$REDIS_PASSWORD" flashsale_redis redis-cli -n "${REDIS_DB:-0}" EXISTS bull:notifications.email:wait bull:notifications.email:active bull:notifications.email:delayed
+   docker exec -e REDISCLI_AUTH="$REDIS_PASSWORD" flashsale_redis redis-cli -n 0 EXISTS bull:notifications.email:wait bull:notifications.email:active bull:notifications.email:delayed
    ```
 
-3. **Tìm tin đơn hàng rơi vào Nest mà không ai được báo.** Mong rỗng:
+4. **Tìm sự kiện đơn hàng không ai được báo.** Chạy khi `can` in ra cạn. Mong rỗng:
 
    ```bash
-   SOT="SELECT x.id FROM platform.outbox_events x JOIN platform.processed_events e ON e.event_id = x.id::text AND e.consumer = 'notification-dispatch' WHERE x.created_at >= '$GIO' AND x.event_type IN ('order.placed','flash-sale.order.placed','order.paid','order.shipped','order.delivered','order.cancelled','refund.approved') AND NOT EXISTS (SELECT 1 FROM platform.notifications n WHERE n.event_id = x.id::text)"
-   q "$SOT"
+   LOAI="'order.placed','flash-sale.order.placed','order.paid','order.shipped','order.delivered','order.cancelled','refund.approved'"
+   SOT="SELECT x.id, x.event_type FROM platform.outbox_events x WHERE x.created_at >= '$GIO' AND x.event_type IN ($LOAI) AND NOT EXISTS (SELECT 1 FROM platform.notifications n WHERE n.event_id = x.id::text)"
+   can && q "$SOT"
    ```
 
    Có id thì gửi bù. **GHI DEV**, thay `<id…>`:
@@ -155,8 +169,6 @@ Làm lúc không ai đặt đơn. Từ bước 1 tới hết bước 2 hai bên 
    ```
 
    Consumer khác đã xử lý thì không làm lại, vì mỗi consumer có dòng khử trùng riêng. Người dùng tắt cả kênh trong app của loại đó thì sự kiện cũng hiện ở đây dù không mất gì.
-
-**Đề xuất, chờ chủ dự án chọn:** đảo bước 1 và 2 (Nest nhả trước, Go nhận sau). Tin nằm chờ vài giây trong hàng đợi bền rồi Go đọc hết. Diễn tập: 60/60 sự kiện ra đủ thông báo kiểu mới, không cần bước 3. Spec §6 đang ghi thứ tự ở trên.
 
 ## 6. Thử một vòng đơn thật: GHI DEV, duyệt riêng
 
@@ -187,7 +199,7 @@ Mailpit (`http://localhost:8025`) có thêm 11 thư. Mở trang thông báo bằ
 
 ## 7. Chốt chỉ đọc
 
-Sau mục 5, sau mục 6, và một ngày sau. Shell mới thì khai lại mục 1, `GIO` (đúng giờ đã in ở mục 5) và `SOT`.
+Sau mục 5, sau mục 6, và một ngày sau. Shell mới thì khai lại mục 1, `GIO=$(cat bin/logs/gio.6l2)`, `LOAI` và `SOT`.
 
 ```bash
 hang '^notifications'                                              # 0 tin, 1 consumer
@@ -205,7 +217,26 @@ curl -s http://localhost:8180/api/v1/metrics | grep '^http_requests_total' | gre
   WHERE status = 'FAILED' AND html IS NOT NULL AND created_at >= '<GIO>';
   ```
 
-- **Tin hỏng vào `orders.dlq`** mang header `x-first-death-queue: notifications.dispatch.q`; xem và gửi lại theo [runbook SP5 lát 2 mục 7](runbook-sp5-lat2.md).
+- **Tin hỏng** của `notifications.dispatch.q` vào `orders.dlq`, của `notifications.dispatch.review.q` vào `review.events.dlq`; cả hai mang header `x-first-death-queue`. DB đứt giữa chừng thì các tin đang xử lý cũng vào đây và không tự thử lại. Xem mà không lấy ra:
+
+  ```bash
+  for d in orders.dlq review.events.dlq; do curl -s -u "$RABBITMQ_USER:$RABBITMQ_PASS" http://localhost:15672/api/queues/%2F/$d/get -X POST -H 'Content-Type: application/json' \
+    -d '{"count":50,"ackmode":"ack_requeue_true","encoding":"auto"}' | python3 -c '
+  import json, sys
+  for m in json.load(sys.stdin):
+      h = m["properties"].get("headers", {})
+      if str(h.get("x-first-death-queue")).startswith("notifications."): print(h.get("x-event-id"), m["routing_key"], h.get("x-first-death-queue"))'; done
+  ```
+
+  Sửa nguyên nhân trước, rồi cho outbox gửi lại đúng các id đó, **GHI DEV**. Consumer đã xử lý thì bỏ qua, nên không ai nhận hai lần. Làm trong 7 ngày, sau đó outbox xoá dòng:
+
+  ```sql
+  UPDATE platform.outbox_events SET status = 'PENDING', retry_count = 0, next_retry_at = NULL, published_at = NULL, last_error = NULL
+  WHERE id IN (<id đã xem>) AND status = 'PUBLISHED'
+    AND event_type IN ('order.placed','flash-sale.order.placed','order.paid','order.shipped','order.delivered','order.cancelled','refund.approved','review.replied');
+  ```
+
+  Kiểm thông báo đã có rồi mới bỏ tin khỏi DLQ, theo gạch đầu dòng cuối của [runbook SP5 lát 2 mục 7](runbook-sp5-lat2.md).
 
 Xong thì ghi `docs/cutover-log.md`: sáu route, hai worker, giờ, commit.
 
@@ -223,13 +254,13 @@ sed -i '/^NEST_WORKERS_OFF=/s/,notification-dispatch//' $N/.env && batnest
 hang '^notifications'                                                      # 1 consumer, tin chờ về 0
 ```
 
-Nest nhận lại thì thông báo đơn hàng trở về như trước: chỉ "đã đặt đơn", không số đơn. Binding `flash-sale.order.placed` ở lại, Nest gặp thì bỏ qua (đã diễn tập, DLQ rỗng).
+Nest nhận lại thì thông báo đơn hàng trở về như trước: chỉ "đã đặt đơn", không số đơn. Binding `flash-sale.order.placed` ở lại, Nest gặp thì bỏ qua (đã diễn tập).
 
 **Binary:** lùi route và worker trước, rồi `cp bin/api.$CU bin/api.moi && batgo` (`batgo` tự đổi `api.moi` thành `api`). Bản cũ không biết hai tên worker nên không boot, và không có sáu route.
 
 ## 9. Đã diễn tập
 
-2026-12-30 trên hạ tầng tạm, Nest `7919b98`, Go và proxy thật: smoke 16/16 thẳng Go, thẳng Nest, qua proxy trước và sau HUP; cắt worker, lùi worker, gửi bù như mục 5 và 8. Vòng đời năm đơn, `kill -9` chín lần và máy chủ thư sập rồi sống lại: `scripts/vong-thong-bao-6l2.mjs`.
+2026-12-30 trên hạ tầng tạm, Nest `7919b98`, Go và proxy thật: smoke 16/16 thẳng Go, thẳng Nest, qua proxy trước và sau HUP; cắt worker, lùi worker, gửi bù như mục 5 và 8. Lượt review độc lập cắt lại theo đúng thứ tự mục 5, có binding khai trước: mất 0 (26 đơn flash sale, 25 "đã đặt đơn", 104 loại khác); không khai trước thì mất 33 trên 35 đơn flash sale. Vòng đời năm đơn, `kill -9` chín lần và máy chủ thư sập rồi sống lại: `scripts/vong-thong-bao-6l2.mjs`.
 
 ## 10. Khác Nest đã biết
 

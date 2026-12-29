@@ -98,7 +98,7 @@ Hai commit, chủ dự án duyệt từng cái rồi deploy:
 
 - **Lát 1 trước** vì rủi ro thấp nhất, và trả lại cảnh báo công tắc khẩn cấp sớm nhất.
 - **Lát 2 trước lát 3:** Go phát sự kiện thông báo lên Redis như đang làm với flash sale, nên không cần chờ máy chủ socket.
-- **Cắt lát 2:** route trước, worker sau. Với worker: bật `notification-email` rồi `notification-dispatch` ở Go, thêm `notification-dispatch` vào `NEST_WORKERS_OFF`, khởi động lại Nest. Trong lúc chồng nhau, mỗi tin chỉ một bên xử lý (cùng hàng đợi, cùng bảng khử trùng). Tin rơi vào Nest thì ra thông báo kiểu cũ; chấp nhận được trong vài phút. Để Nest chạy thêm 2 phút cho hàng đợi BullMQ cạn (5 lần thử hết khoảng 75 giây).
+- **Cắt lát 2:** route trước, worker sau. **Thứ tự worker đã đảo (2026-12-30, sau diễn tập):** khai binding flash sale, Nest nhả trước, Go bật sau; tin chờ trong hàng đợi bền, không mất tin nào, còn thứ tự ghi dưới đây làm rơi vài thông báo. Xem `docs/runbook-sp6-lat2.md` mục 5. Bản đầu của spec: bật `notification-email` rồi `notification-dispatch` ở Go, thêm `notification-dispatch` vào `NEST_WORKERS_OFF`, khởi động lại Nest. Trong lúc chồng nhau, mỗi tin chỉ một bên xử lý (cùng hàng đợi, cùng bảng khử trùng). Tin rơi vào Nest thì ra thông báo kiểu cũ; chấp nhận được trong vài phút. Để Nest chạy thêm 2 phút cho hàng đợi BullMQ cạn (5 lần thử hết khoảng 75 giây).
 - **Lùi lát 2:** bỏ hai tên khỏi `GO_WORKERS_ON`, gỡ cờ ở Nest. Email Go chưa gửi xong nằm lại trong bảng và không ai gửi tới khi Go quay lại, nên chờ hết dòng `QUEUED` có `next_attempt_at` trước khi lùi.
 - **Cắt và lùi lát 3** là một dòng `routes.yaml`. Kết nối đang mở ở lại bên cũ tới khi đứt và vẫn nhận đủ sự kiện.
 - **Lát 4** theo ba bước, §7.5.
