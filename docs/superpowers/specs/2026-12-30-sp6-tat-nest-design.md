@@ -81,10 +81,10 @@ Mọi cron và consumer khác đã sang Go. Hai bộ xử lý BullMQ `reservatio
 
 Hai commit, chủ dự án duyệt từng cái rồi deploy:
 
-1. **Migration** thêm hai cột cho `platform.email_delivery_logs`, đều nullable, không index: `html text` và `next_attempt_at timestamp(3)`. Nest không đọc hai cột này nên hành vi không đổi. Sau đó `make schema` ở repo Go.
+1. **Migration** thêm hai cột cho `platform.email_delivery_logs`, đều nullable, không index: `html text` và `next_attempt_at timestamp(3)`. Nest không dùng hai cột này nên hành vi không đổi, nhưng mỗi lần `update` Prisma trả về cả dòng, nên migration phải chạy trước khi Nest mới lên. Sau đó `make schema` ở repo Go.
 2. **Cờ `notification-dispatch`** trong `WORKER_NAMES` (`common/workers-off.ts`): bật thì Nest không đăng ký hai consumer thông báo. Worker email của Nest không cần cờ: không có consumer thì không ai đưa việc cho nó.
 
-**Oracle SP6 = commit thứ hai.** Ghi mã commit vào đây khi có.
+**Oracle SP6 = commit thứ hai, `7919b98`.**
 
 ## 6. Lát và thứ tự cắt
 

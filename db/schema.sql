@@ -971,7 +971,9 @@ CREATE TABLE platform.email_delivery_logs (
     error_message text,
     attempts integer DEFAULT 0 NOT NULL,
     created_at timestamp(3) without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp(3) without time zone NOT NULL
+    updated_at timestamp(3) without time zone NOT NULL,
+    html text,
+    next_attempt_at timestamp(3) without time zone
 );
 
 
