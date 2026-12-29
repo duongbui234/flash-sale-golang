@@ -613,23 +613,36 @@ func TestParseRules_ShadowChiNhanGET(t *testing.T) {
 	})
 }
 
-// TestRoutesYAML_ShopsMeVeNest: routes.yaml THẬT phải đưa /shops/me (mọi
-// hoa/thường, "/" cuối, HEAD) về Nest bằng rule riêng, để khi
-// GET /api/v1/shops/{id} lên shadow/go thì /shops/me không bị nuốt.
-func TestRoutesYAML_ShopsMeVeNest(t *testing.T) {
+// TestRoutesYAML_RuleMeDungTruocThamSo: trên routes.yaml THẬT, /shops/me và
+// /vouchers/my (cả "/" cuối, HEAD) có rule riêng đứng trước GET /shops/{id} và
+// GET /vouchers/{code}, nên không bị nuốt. Mode không ghim: SP6 lát 1 đưa hai
+// rule này sang go. Biến thể hoa thì tuỳ mode: nest so không phân biệt (P8) nên
+// vẫn vào rule riêng, go so literal nên vào rule tham số (ID-054).
+func TestRoutesYAML_RuleMeDungTruocThamSo(t *testing.T) {
 	tbl, err := LoadRoutes(filepath.Join("..", "..", "routes.yaml"))
 	if err != nil {
 		t.Fatalf("nạp routes.yaml: %v", err)
 	}
-	for _, c := range []struct{ method, path string }{
-		{"GET", "/api/v1/shops/me"},
-		{"GET", "/api/v1/shops/ME"},
-		{"GET", "/api/v1/shops/me/"},
-		{"HEAD", "/api/v1/shops/me"},
+	for _, c := range []struct{ path, hoa, rule, thamSo string }{
+		{"/api/v1/shops/me", "/api/v1/shops/ME", "GET /api/v1/shops/me", "GET /api/v1/shops/{id}"},
+		{"/api/v1/vouchers/my", "/api/v1/vouchers/My", "GET /api/v1/vouchers/my", "GET /api/v1/vouchers/{code}"},
 	} {
-		got := tbl.Match(c.method, c.path)
-		if got.Match != "GET /api/v1/shops/me" || got.Mode != ModeNest {
-			t.Errorf("routes.yaml: Match(%s %s) = %+v, muốn rule \"GET /api/v1/shops/me\" mode nest", c.method, c.path, got)
+		var mode Mode
+		for _, r := range []struct{ method, path string }{
+			{"GET", c.path}, {"GET", c.path + "/"}, {"HEAD", c.path},
+		} {
+			got := tbl.Match(r.method, r.path)
+			if got.Match != c.rule {
+				t.Errorf("routes.yaml: Match(%s %s) = %+v, muốn rule %q", r.method, r.path, got, c.rule)
+			}
+			mode = got.Mode
+		}
+		muon := c.rule
+		if mode != ModeNest {
+			muon = c.thamSo
+		}
+		if got := tbl.Match("GET", c.hoa); got.Match != muon {
+			t.Errorf("routes.yaml: Match(GET %s) = %+v, muốn rule %q khi %q ở mode %s", c.hoa, got, muon, c.rule, mode)
 		}
 	}
 }
@@ -728,7 +741,6 @@ func TestRoutesYAML_SP3F(t *testing.T) {
 		mode  Mode
 	}{
 		{"GET /api/v1/vouchers", ModeGo},
-		{"GET /api/v1/vouchers/my", ModeNest},
 		{"GET /api/v1/vouchers/{code}", ModeGo},
 		{"GET /api/v1/shops/{id}/vouchers", ModeGo},
 		{"GET /api/v1/dashboard/vouchers", ModeGo},
@@ -755,11 +767,6 @@ func TestRoutesYAML_SP3F(t *testing.T) {
 				t.Errorf("routes.yaml: rule %q mode = %s, muốn %s", tc.match, mode, tc.mode)
 			}
 		})
-	}
-
-	rule := tbl.Match(http.MethodGet, "/api/v1/vouchers/my")
-	if rule.Match != "GET /api/v1/vouchers/my" || rule.Mode != ModeNest {
-		t.Errorf("routes.yaml: Match(GET /vouchers/my) = %+v, muốn exception Nest cụ thể trước {code}", rule)
 	}
 }
 
@@ -826,17 +833,16 @@ func TestRoutesYAML_SP3G(t *testing.T) {
 }
 
 // muonModeBatBien kiểm mode của các rule mà mode KHÔNG đổi theo tiến độ cắt
-// route: không khớp gì ("") và "*" luôn nest (P7, P9), "GET /api/v1/shops/me"
-// luôn nest (spec §11.3). Rule của route đang cắt (shadow → go, hay rollback
-// về nest) KHÔNG bị ghim mode: PR cắt route là PR MỘT DÒNG trên routes.yaml
-// (spec §10.4, §11.A) và PR rollback cũng vậy — cả hai phải xanh CI mà không
-// sửa test. Phần còn lại do máy khác lo: rule shadow/go nào cũng phải có golden
+// route: không khớp gì ("") và "*" luôn nest (P7, P9). Rule của route đang cắt
+// (shadow → go, hay rollback về nest) KHÔNG bị ghim mode: PR cắt route là PR
+// MỘT DÒNG trên routes.yaml (spec §10.4, §11.A) và PR rollback cũng vậy — cả
+// hai phải xanh CI mà không sửa test. Phần còn lại do máy khác lo: rule shadow/go nào cũng phải có golden
 // (cmd/api TestGoldenFixture_MoiRuleShadowGoCoGolden) và có route chi
 // (cmd/api router_test luật (a)).
 func muonModeBatBien(t *testing.T, method, path string, got Rule) {
 	t.Helper()
 	switch got.Match {
-	case "", "*", "GET /api/v1/shops/me":
+	case "", "*":
 		if got.Mode != ModeNest {
 			t.Errorf("routes.yaml: Match(%s %s) = %+v, rule %q phải luôn mode nest", method, path, got, got.Match)
 		}
@@ -868,9 +874,9 @@ func muonRule(t *testing.T, tbl *Table, method, path, muon, ruleRoute string) {
 }
 
 // TestRoutesYAML_ShopsID: rule GET /api/v1/shops/{id} trên routes.yaml THẬT
-// (spec §11.A) KHÔNG nuốt /shops/me: mọi segment đơn khác "me" (không phân
-// biệt hoa thường) vào rule {id}, kể cả "m%65" — Express so trên path thô nên
-// Nest cũng coi đó là :id (KS1b mảng shops, C6). Rule {id} so literal phân
+// (spec §11.A) KHÔNG nuốt /shops/me (TestRoutesYAML_RuleMeDungTruocThamSo):
+// mọi segment đơn khác "me" vào rule {id}, kể cả "m%65" — Express so trên path
+// thô nên Nest cũng coi đó là :id (KS1b mảng shops, C6). Rule {id} so literal phân
 // biệt hoa thường khi ở shadow/go: /API/... về "*" (ID-003) — bất biến là về
 // Nest (bienTheHoaVeNest). Một dòng theo khoá chính, tất định ⇒ không khai
 // spec. Mode của rule {id} KHÔNG bị ghim (muonModeBatBien).
@@ -887,7 +893,7 @@ func TestRoutesYAML_ShopsID(t *testing.T) {
 		{"GET", "/api/v1/shops/abc", rule},
 		{"GET", "/api/v1/shops/admin", rule},
 		{"GET", "/api/v1/shops/m%65", rule},
-		{"GET", "/api/v1/shops/Me", "GET /api/v1/shops/me"},
+		{"GET", "/api/v1/shops/me", "GET /api/v1/shops/me"},
 		// Segment rỗng không khớp rule nào, kể cả "*" (P7): Rule rỗng, mode nest.
 		{"GET", "/api/v1/shops//", ""},
 		{"GET", "/api/v1/shops/" + uuid + "//", ""},

@@ -321,6 +321,10 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 			}
 		}
 	}
+	for rule := range ruleSoCachKhac {
+		method, path, _ := strings.Cut(rule, " ")
+		reqs = append(reqs, golden.Request{ID: "so cách khác", Method: method, Path: path})
+	}
 	n := 0
 	for _, r := range tbl.Rules() {
 		if r.Mode != proxy.ModeNest {
@@ -338,8 +342,20 @@ func TestGoldenFixture_MoiRuleShadowGoCoGolden(t *testing.T) {
 // được tính là bằng chứng phủ rule thay cho golden JSON (lát 3c–3g):
 // shop 3c, product-image 3d.1, upload 3d.2, product 3e, voucher 3f, review 3g,
 // cart SP4b lát 1, trading SP4b lát 2, tien SP4b lát 3, don SP4b lát 4, hoan SP4b lát 5,
-// flash-doc SP5 lát 1, flash-quantri SP5 lát 3, flash-mua SP5 lát 4.
-var corpusReplaydiffPhuRule = []string{"shop", "product-image", "upload", "product", "voucher", "review", "cart", "trading", "tien", "don", "hoan", "flash-doc", "flash-quantri", "flash-mua"}
+// flash-doc SP5 lát 1, flash-quantri SP5 lát 3, flash-mua SP5 lát 4,
+// pv-quantri và search-quantri SP6 lát 1.
+var corpusReplaydiffPhuRule = []string{"shop", "product-image", "upload", "product", "voucher", "review", "cart", "trading", "tien", "don", "hoan", "flash-doc", "flash-quantri", "flash-mua", "pv-quantri", "search-quantri"}
+
+// ruleSoCachKhac là các route không so theo cặp request (spec SP6 §8): thân của
+// health tuỳ hạ tầng đang sống, thân của /metrics là số đo của chính process.
+// Mỗi route kèm test đang khoá nó; trỏ thẳng vào hàm để xoá hay đổi tên test là
+// lỗi biên dịch.
+var ruleSoCachKhac = map[string][]func(*testing.T){
+	"GET /api/v1/health":       {TestRouter_HealthReadyKhopGoldenProbe_KhongCanHaTang},
+	"GET /api/v1/health/live":  {TestRouter_KhopGoldenNestJS_KhongCanHaTang},
+	"GET /api/v1/health/ready": {TestRouter_HealthReadyKhopGoldenProbe_KhongCanHaTang},
+	"GET /api/v1/metrics":      {TestRouter_Metrics_BreakerVaSearchLucDung, TestRouter_MetricCanhBaoFeatureFlagVaTatMay},
+}
 
 // ruleThieuGoldenFixture trả vi phạm: rule mode shadow/go của tbl mà không
 // request nào trong reqs khớp. "Khớp" là CHÍNH tbl.Match trên (method, path

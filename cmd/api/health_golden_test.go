@@ -87,28 +87,33 @@ func TestRouter_HealthReadyKhopGoldenProbe_KhongCanHaTang(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			w := httptest.NewRecorder()
-			req := httptest.NewRequest(rec.Request.Method, rec.Request.Path, nil)
-			// Probe p-health-down gửi X-Correlation-ID cố định (thân lỗi Nest
-			// 475ac71 mang nó).
-			req.Header.Set("X-Correlation-ID", "p-health-down")
-			buildRouter(tc.deps(t)).ServeHTTP(w, req)
-			body := w.Body.Bytes()
+			h := buildRouter(tc.deps(t))
+			// /health là bản cũ của /health/ready: legacy() gọi thẳng ready()
+			// (health.controller.ts:80-85), nên dùng chung golden.
+			for _, path := range []string{rec.Request.Path, "/api/v1/health"} {
+				w := httptest.NewRecorder()
+				req := httptest.NewRequest(rec.Request.Method, path, nil)
+				// Probe p-health-down gửi X-Correlation-ID cố định (thân lỗi Nest
+				// 475ac71 mang nó).
+				req.Header.Set("X-Correlation-ID", "p-health-down")
+				h.ServeHTTP(w, req)
+				body := w.Body.Bytes()
 
-			if w.Code != rec.Status {
-				t.Errorf("status = %d, golden NestJS = %d; body Go: %s", w.Code, rec.Status, body)
-			}
-			if _, coDetails := rec.Body.(map[string]any)["details"]; coDetails {
-				// details lồng: thứ tự key của Nest không còn trong golden ⇒ so
-				// có cấu trúc (thứ tự do internal/health khoá).
-				var got any
-				if err := json.Unmarshal(body, &got); err != nil || !reflect.DeepEqual(got, rec.Body) {
-					t.Errorf("body khác golden:\n  Go     = %s\n  golden = %#v", body, rec.Body)
+				if w.Code != rec.Status {
+					t.Errorf("%s: status = %d, golden NestJS = %d; body Go: %s", path, w.Code, rec.Status, body)
 				}
-			} else if want := byteNestJS(t, rec); !bytes.Equal(body, want) {
-				t.Errorf("body khác byte NestJS:\n  Go     = %q\n  NestJS = %q", body, want)
+				if _, coDetails := rec.Body.(map[string]any)["details"]; coDetails {
+					// details lồng: thứ tự key của Nest không còn trong golden ⇒ so
+					// có cấu trúc (thứ tự do internal/health khoá).
+					var got any
+					if err := json.Unmarshal(body, &got); err != nil || !reflect.DeepEqual(got, rec.Body) {
+						t.Errorf("%s: body khác golden:\n  Go     = %s\n  golden = %#v", path, body, rec.Body)
+					}
+				} else if want := byteNestJS(t, rec); !bytes.Equal(body, want) {
+					t.Errorf("%s: body khác byte NestJS:\n  Go     = %q\n  NestJS = %q", path, body, want)
+				}
+				soSanhHeaderGolden(t, rec, w.Header())
 			}
-			soSanhHeaderGolden(t, rec, w.Header())
 		})
 	}
 }

@@ -161,6 +161,9 @@ func DungYeuCau(goc string, m golden.MucOffline) (*http.Request, error) {
 	case "flash-doc":
 		req.Header.Set("X-Correlation-ID", "ks5l1-offline")
 		req.Header.Set("User-Agent", "ks5l1-probe")
+	case "pv-quantri", "search-quantri":
+		req.Header.Set("X-Correlation-ID", "ks6l1-offline")
+		req.Header.Set("User-Agent", "ks6l1-probe")
 	}
 	if m.IdemKey != nil {
 		req.Header["Idempotency-Key"] = []string{*m.IdemKey}
@@ -220,6 +223,9 @@ var (
 	reFlashQuanTri = regexp.MustCompile(`^/api/v1/flash-sale/campaigns(?:/([^/]+)(?:/(schedule|cancel)|/items/([^/]+)|/(items))?)?/?$`)
 	// SP5 lát 4: ba route người mua.
 	reFlashMua = regexp.MustCompile(`^/api/v1/flash-sale/campaigns/[^/]+/(queue/join|queue/position|purchase)/?$`)
+	// SP6 lát 1: dựng lại một product view, và route quản trị kèm gạch cuối.
+	reDungLaiView = regexp.MustCompile(`^/api/v1/admin/product-view/[^/]+/rebuild/?$`)
+	reQuanTri6l1  = regexp.MustCompile(`^(/api/v1/admin/(?:product-view/_rebuild-all|search/reindex|search/dlq/(?:replay|size)))/$`)
 	// SP4b lát 1: dòng giỏ hàng.
 	reDongGio = regexp.MustCompile(`^/api/v1/cart/items/[^/]+(/select)?$`)
 	// SP4b lát 2–5: đơn, thanh toán, hoàn tiền, đặt hàng.
@@ -232,6 +238,12 @@ func RouteCua(method, path string) string {
 	path, _, _ = strings.Cut(path, "?")
 	if path == "/api/v1/cart/" { // gạch cuối là cùng route
 		path = "/api/v1/cart"
+	}
+	if reDungLaiView.MatchString(path) { // SP6 lát 1
+		return method + " /api/v1/admin/product-view/{id}/rebuild"
+	}
+	if m := reQuanTri6l1.FindStringSubmatch(path); m != nil {
+		return method + " " + m[1]
 	}
 	if m := reFlashMua.FindStringSubmatch(path); m != nil { // SP5 lát 4
 		return method + " /api/v1/flash-sale/campaigns/{id}/" + m[1]

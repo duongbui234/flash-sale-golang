@@ -136,7 +136,14 @@ func datCongThu(c *config.Config) {
 	c.ThrottlerCheckoutRate, c.ThrottlerCheckoutCap = 0.166, 10
 }
 
-func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang, kichBan func(string) ([]replaydiff.BienThe, error)) {
+// themReplay là phần riêng của một lượt replay cần hạ tầng ngoài Postgres và Redis.
+type themReplay struct {
+	deps   func(*routerDeps)                                    // sửa deps trước khi dựng router
+	datLai func()                                               // trạng thái cấp process, mỗi lần dựng lại router
+	boc    func(replaydiff.Ben, *goredis.Client) replaydiff.Ben // bọc cả hai bên
+}
+
+func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang, kichBan func(string) ([]replaydiff.BienThe, error), them ...themReplay) {
 	t.Helper()
 	if os.Getenv("RUN_REPLAYDIFF") != "1" {
 		t.Skip("cần RUN_REPLAYDIFF=1, Node dist, PG, Redis DB15")
@@ -147,7 +154,7 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 	dbG, poolG := moDatabaseReplay(t)
 	testdb.NapSeed(t, dbN, seed)
 	testdb.NapSeed(t, dbG, seed)
-	n := replaydiff.MoAppNest(t, "../..", module, dbN.URL)
+	var n replaydiff.Ben = replaydiff.MoAppNest(t, "../..", module, dbN.URL)
 	var ms atomic.Int64
 	d := testDeps()
 	cfg := *d.Cfg
@@ -174,7 +181,13 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 		*b = [16]byte{}
 		binary.BigEndian.PutUint32(b[12:], uint32(demRng.Add(1)))
 	})
+	for _, x := range them {
+		x.deps(&d)
+	}
 	dung := func() {
+		for _, x := range them {
+			x.datLai()
+		}
 		dd, dem, demNhom, demSo := voiObsMoi(d), 0, 0, 0
 		demRng.Store(0)
 		viec = nil
@@ -195,7 +208,7 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 	dung()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*h.Load()).ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
-	g := benDatLai{datLai: dung, Ben: &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: seed, DatNow: ms.Store,
+	var g replaydiff.Ben = benDatLai{datLai: dung, Ben: &replaydiff.BenGo{URL: srv.URL, Pool: poolG, Redis: rdb, Seed: seed, DatNow: ms.Store,
 		Cho: func(ctx context.Context) error {
 			for _, f := range viec {
 				if err := f(ctx); err != nil {
@@ -204,6 +217,9 @@ func replaydiff4b(t *testing.T, module, seed string, bangDump []replaydiff.Bang,
 			}
 			return nil
 		}}}
+	for _, x := range them {
+		n, g = x.boc(n, rdb), x.boc(g, rdb)
+	}
 	ds, err := kichBan(filepath.Join(golden.OfflineDir(), module+".muc.jsonl"))
 	if err != nil {
 		t.Fatal(err)

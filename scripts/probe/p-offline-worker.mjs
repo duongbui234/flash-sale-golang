@@ -288,6 +288,43 @@ export function moduleWorker({ req, dist, khongLam }) {
         datLai: r.datLai,
       };
     },
+    // SP6 lát 1, không phải worker (có controller, chạy như module route); nằm ở đây để dùng
+    // chung resilience(). Ba route quản trị tìm kiếm trên Elasticsearch và RabbitMQ THẬT của
+    // PROBE_ES_NODE, PROBE_RABBITMQ_URL: bên gọi đặt trạng thái đầu và chụp lại sau mỗi bước.
+    'search-quantri': () => {
+      const { ProductIndexMigrator } = dist('modules/search/infrastructure/product-index.migrator.js');
+      const { SearchAdminController } = dist('modules/search/controllers/search-admin.controller.js');
+      const { SearchBackfillService } = dist('modules/search/services/search-backfill.service.js');
+      const { SearchDlqService } = dist('modules/search/services/search-dlq.service.js');
+      const { SearchSyncService } = dist('modules/search/services/search-sync.service.js');
+      const { ProductViewRepository } = dist('modules/product-view/product-view.repository.js');
+      const { ELASTICSEARCH_CLIENT, elasticsearchClientProvider } = dist('modules/search/infrastructure/elasticsearch-client.provider.js');
+      const { RABBITMQ_EXCHANGES, RABBITMQ_QUEUES } = dist('modules/messaging/topology.js');
+      const { AmqpConnection } = req('@golevelup/nestjs-rabbitmq');
+      const diaChi = (ten, cam) => {
+        const u = new URL(process.env[ten] ?? '');
+        if (u.hostname !== '127.0.0.1' || !u.port || u.port === cam) throw new Error(`probe: ${ten} phải là 127.0.0.1 với cổng khác ${cam}`);
+        return u.href;
+      };
+      const [es, mq] = [diaChi('PROBE_ES_NODE', '9200'), diaChi('PROBE_RABBITMQ_URL', '5672')];
+      const cauHinhES = { getOrThrow: (k) => ({ ELASTICSEARCH_NODE: es, ELASTICSEARCH_REQUEST_TIMEOUT_MS: 3000, ELASTICSEARCH_MAX_RETRIES: 2 })[k] };
+      const r = resilience();
+      return {
+        controllers: [SearchAdminController],
+        providers: [ProductIndexMigrator, SearchBackfillService, SearchDlqService, SearchSyncService, ProductViewRepository,
+          { provide: ELASTICSEARCH_CLIENT, useFactory: () => elasticsearchClientProvider.useFactory(cauHinhES) },
+          { provide: AmqpConnection, useFactory: async () => {
+            const c = new AmqpConnection({ name: 'default', uri: mq, exchanges: RABBITMQ_EXCHANGES, queues: RABBITMQ_QUEUES,
+              connectionInitOptions: { wait: true, timeout: 20000 }, channels: { default: { prefetchCount: 10, default: true } } });
+            await c.init();
+            return c;
+          } },
+          ...r.providers],
+        seed: 'search-dongbo.sql',
+        bang: [{ ten: 'catalog.product_view', sapTheo: ['id'] }, { ten: 'platform.outbox_events', sapTheo: ['id'] }],
+        datLai: r.datLai,
+      };
+    },
     // Task 11: SearchCategoryMovedConsumer (consumerName
     // 'search-category-moved', queue search.sync.category-moved) +
     // SearchBackfillService + SearchSyncService + OutboxWriterService THẬT.
