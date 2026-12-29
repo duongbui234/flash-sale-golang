@@ -3,7 +3,9 @@ package realtime
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +36,7 @@ func TestNgatPhien_RedisThat(t *testing.T) {
 	if testing.Short() || os.Getenv("REDIS_HOST") == "" {
 		t.Skip("cần REDIS_HOST (không chạy ở -short)")
 	}
-	rdb := goredis.NewClient(&goredis.Options{Addr: os.Getenv("REDIS_HOST") + ":6379"})
+	rdb := goredis.NewClient(&goredis.Options{Addr: diaChiRedis()})
 	t.Cleanup(func() { _ = rdb.Close() })
 	ctx := context.Background()
 	var kenh []string
@@ -80,6 +82,12 @@ func TestNgatPhien_NilKhongLamGi(t *testing.T) {
 	(&BoNgat{}).NgatPhien(context.Background(), "x")
 }
 
+// diaChiRedis: REDIS_HOST cùng REDIS_PORT (vắng thì 6379), như testredis và
+// p-socket-ngat.mjs. Gắn cứng 6379 thì Go và pod Node nói hai Redis khác nhau.
+func diaChiRedis() string {
+	return net.JoinHostPort(os.Getenv("REDIS_HOST"), cmp.Or(os.Getenv("REDIS_PORT"), "6379"))
+}
+
 // Bộ ngắt của Go ngắt được socket của một pod Socket.IO THẬT (socket.io 4.8.4
 // + @socket.io/redis-adapter 8.3.0 của repo Nest, scripts/probe/p-socket-
 // ngat.mjs): hai socket của phiên ở hai namespace bị ngắt, socket của phiên
@@ -109,7 +117,7 @@ func TestNgatPhien_PodSocketIOThat(t *testing.T) {
 	if !sc.Scan() || sc.Text() != `{"sanSang":true}` {
 		t.Fatalf("pod không sẵn sàng: %q, stderr %s", sc.Text(), loi.String())
 	}
-	rdb := goredis.NewClient(&goredis.Options{Addr: os.Getenv("REDIS_HOST") + ":6379"})
+	rdb := goredis.NewClient(&goredis.Options{Addr: diaChiRedis()})
 	t.Cleanup(func() { _ = rdb.Close() })
 	NewBoNgat(rdb, nil).NgatPhien(context.Background(), sidNgat)
 	if !sc.Scan() {
