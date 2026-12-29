@@ -14,6 +14,7 @@ export PATH=$(dirname $NODE):$PATH; cd $G; set -a; . ./.env; set +a
 NEST=http://localhost:8100; GO=http://localhost:8180; PROXY=http://localhost:8010
 q() { docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5s' flashsale_postgres psql -X -q -At -U root -d flashsale -c "$1" </dev/null; }
 rd() { docker exec ${REDIS_PASSWORD:+-e "REDISCLI_AUTH=$REDIS_PASSWORD"} flashsale_redis redis-cli -n "${REDIS_DB:-0}" "$@" </dev/null; }
+rb() { docker exec ${REDIS_PASSWORD:+-e "REDISCLI_AUTH=$REDIS_PASSWORD"} flashsale_redis redis-cli -n 0 "$@" </dev/null; }   # BullMQ của Nest luôn ở DB 0, không theo REDIS_DB
 mqq() { docker exec flashsale_rabbitmq rabbitmqctl -q list_queues name messages consumers </dev/null; }
 bat() {   # bat <unit> <cổng> <thư mục> <log> <lệnh>: dừng tiến trình đang giữ cổng, chạy lệnh thành unit riêng, chờ sẵn sàng
   local p i; systemctl --user stop "$1" 2>/dev/null
@@ -44,8 +45,8 @@ dembull() {
   local h l z
   for h in $HANGDOI; do
     printf '%s' "$h"
-    for l in wait active paused; do printf ' %s=%s' $l "$(rd LLEN bull:$h:$l)"; done
-    for z in prioritized delayed failed completed; do printf ' %s=%s' $z "$(rd ZCARD bull:$h:$z)"; done
+    for l in wait active paused; do printf ' %s=%s' $l "$(rb LLEN bull:$h:$l)"; done
+    for z in prioritized delayed failed completed; do printf ' %s=%s' $z "$(rb ZCARD bull:$h:$z)"; done
     echo
   done
 }
@@ -53,16 +54,48 @@ dembull() {
 
 ## 2. Kiểm trước, dùng cho cả bước 1 và bước 2
 
+Khai một lần, rồi gọi `kiemcat`. Hàm này kiểm từng route và từng worker theo tên, vì route chưa có rule riêng thì đi theo `*` và không hiện ra khi chỉ tìm chữ `nest`.
+
 ```bash
-grep -B1 'mode: \(nest\|shadow\)' routes.yaml | grep match      # bước 1 mong đúng một dòng: "*". Còn dòng khác là còn lát chưa cắt: dừng
-diff <(grep '^GO_WORKERS_ON=' .env | tr -d '\r' | cut -d= -f2 | tr ',' '\n' | sort) \
-     <(grep '^NEST_WORKERS_OFF=' $N/.env | tr -d '\r' | cut -d= -f2 | tr ',' '\n' | sort) && echo "worker khớp"
+kiemcat() {
+  local r loi=0
+  while read -r r; do
+    awk -v m="- match: \"$r\"" 'index($0, m) == 1 { getline; if ($2 == "go") ok = 1 } END { exit !ok }' routes.yaml || { echo "CHƯA CẮT: $r"; loi=1; }
+  done <<'R'
+GET /api/v1/health
+GET /api/v1/health/live
+GET /api/v1/health/ready
+GET /api/v1/metrics
+GET /api/v1/shops/me
+GET /api/v1/vouchers/my
+GET /api/v1/admin/search/dlq/size
+POST /api/v1/admin/search/dlq/replay
+POST /api/v1/admin/search/reindex
+POST /api/v1/admin/product-view/{id}/rebuild
+POST /api/v1/admin/product-view/_rebuild-all
+GET /api/v1/me/notification-preferences
+PATCH /api/v1/me/notification-preferences
+GET /api/v1/notifications
+GET /api/v1/notifications/unread-count
+PATCH /api/v1/notifications/read-all
+PATCH /api/v1/notifications/{id}/read
+GET /socket.io/
+R
+  grep -A1 '^- match:' routes.yaml | grep -B1 'mode: \(nest\|shadow\)' | grep match | grep -v '"\*"' && { echo "CÒN RULE CHƯA VỀ GO"; loi=1; }
+  tenw() { tr -d '\r' | cut -d= -f2 | tr ',' '\n' | grep . | sort; }
+  # mọi tên worker mà Go biết đều phải đang bật
+  comm -23 <(sed -n '/^const (/,/^)/p' internal/platform/worker/worker.go | grep -oP '= "\K[^"]+' | sort) <(grep '^GO_WORKERS_ON=' .env | tenw) | grep . && { echo "WORKER TRÊN CHƯA BẬT Ở GO"; loi=1; }
+  # Nest phải tắt mọi thứ Go đang chạy; chỉ notification-email là Nest không có cờ
+  comm -23 <(grep '^GO_WORKERS_ON=' .env | tenw) <(grep '^NEST_WORKERS_OFF=' $N/.env | tenw) | grep -vx notification-email && { echo "WORKER TRÊN CHƯA TẮT Ở NEST"; loi=1; }
+  [ $loi = 0 ] && echo "đã cắt hết"; return $loi
+}
+kiemcat                                                               # mong đúng một dòng "đã cắt hết"; khác thì dừng
 q "SELECT status, count(*) FROM marketing.flash_sale_campaigns WHERE status IN ('SCHEDULED','PRE_WARMING','ACTIVE') GROUP BY 1"   # mong rỗng
 curl -s "http://localhost:9200/_cat/aliases/products?h=alias,index"   # mong một dòng
 curl -s $GO/api/v1/health/ready | head -c 300; echo                   # mong "status":"ok"
 ```
 
-`GO_WORKERS_ON` phải có cả tên worker thông báo của lát 2 (`notification-dispatch` và tên worker email, nếu lát 2 đặt riêng). `diff` chỉ được lệch ở tên mà Nest không có cờ.
+Prometheus đang chạy thì target `flash-sale-api-go` (scrape thẳng `:8180`) phải UP và job `flash-sale-api` cũ đã gỡ: mục đợt 3 của [runbook lát 1](runbook-sp6-lat1.md).
 
 ## 3. Bước 1: `*` về Go
 
@@ -76,10 +109,15 @@ q "SELECT name, enabled, rollout_percentage, kill_switch, version FROM platform.
 
 CU=$(go version -m bin/api | grep -oP 'vcs.revision=\K.{7}')
 echo "bản đang chạy: $CU"                                                           # mong 7 ký tự; rỗng thì tự đặt CU
-cp bin/api bin/api.$CU && cp bin/shadowproxy bin/shadowproxy.truoc-tat-nest       # bản để lùi
+[ -n "$CU" ] && cp bin/api bin/api.$CU && cp bin/shadowproxy bin/shadowproxy.truoc-tat-nest && echo $CU > bin/logs/cu.truoc-tat-nest   # bản để lùi, và tên của nó
 T=$(mktemp -d) && git clone -q . "$T/go" && ( cd "$T/go" && go build -o "$G/bin/api.moi" ./cmd/api && go build -o "$G/bin/shadowproxy.moi" ./cmd/shadowproxy )
 go version -m bin/api.moi | grep vcs; go version -m bin/shadowproxy.moi | grep vcs  # đúng commit cần, modified=false
-batgo && batproxy
+```
+
+Đúng commit rồi mới chạy khối này. Thiếu một trong hai bản mới hay bản lùi thì nó không làm gì:
+
+```bash
+[ -f bin/api.moi ] && [ -f bin/shadowproxy.moi ] && [ -s bin/logs/cu.truoc-tat-nest ] && batgo && batproxy || echo "DỪNG: thiếu bản build, thiếu bản lùi, hay một bên không lên"
 ```
 
 Từ bản này Go làm ba việc lúc boot như Nest: đồng bộ quyền, gieo cờ, tạo index `products`. Dev đã đủ cả ba nên chỉ mô tả cờ, `updated_at` của cờ và cache `perms:*` được ghi. Kiểm:
@@ -114,6 +152,8 @@ curl -s -w ' %{http_code}\n' $PROXY/khong-co                                    
 curl -s -w ' %{http_code}\n' --path-as-is $PROXY//api/v1/products                         # 404
 curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS -H "Origin: $FRONTEND_URL" -H 'Access-Control-Request-Method: POST' $PROXY/api/v1/cart   # 204
 smoke 3c 30; smoke 3e 31; smoke 4b1 32; smoke 4b3 33; smoke 5l4 34      # năm dòng "n/n ca đạt", không dòng nào khác
+for u in notifications notifications/unread-count me/notification-preferences; do curl -s -o /dev/null -w "$u %{http_code}\n" $PROXY/api/v1/$u; done   # 401 cả ba
+SMOKE_XFF=10.150.7.35 MONG=go BASE=$PROXY node scripts/smoke-socket.mjs | tail -1      # mọi ca đạt
 ```
 
 ### 3.4 Chờ ít nhất 24 giờ
@@ -132,7 +172,11 @@ ss -tnH state established '( sport = :8100 )'                    # mong rỗng
 
 ### 3.5 Lùi: GHI DEV
 
-Đổi `*` về `nest`, `hup`. Nest vẫn sống nên có hiệu lực ngay, không có dữ liệu phải dọn. Lùi binary: đổi `*` **trước**, rồi `mv bin/api.$CU bin/api.moi && batgo`, `mv bin/shadowproxy.truoc-tat-nest bin/shadowproxy.moi && batproxy`.
+Đổi `*` về `nest`, `hup`. Nest vẫn sống nên có hiệu lực ngay, không có dữ liệu phải dọn. Lùi binary: đổi `*` **trước**, rồi:
+
+```bash
+CU=$(cat bin/logs/cu.truoc-tat-nest) && cp bin/api.$CU bin/api.moi && batgo && cp bin/shadowproxy.truoc-tat-nest bin/shadowproxy.moi && batproxy
+```
 
 ## 4. Bước 2: dừng Nest
 
@@ -141,11 +185,12 @@ ss -tnH state established '( sport = :8100 )'                    # mong rỗng
 Mục 2 và mục 3.4 đều đạt, rồi:
 
 ```bash
-dembull                                                         # wait, active, paused, prioritized, delayed đều 0. failed, completed khác 0 thì được
+dembull                                                         # wait, active, paused, prioritized, delayed đều 0, trừ "flash-sale delayed" nói ở dưới. failed, completed khác 0 thì được
 mqq | awk '$1 ~ /\.dlq$/ || $3 == 0'                            # ghi lại: các DLQ, và hàng đợi không ai đọc
 q "SELECT status, count(*) FROM platform.outbox_events WHERE status <> 'PUBLISHED' GROUP BY 1"
 ```
 
+- Lúc này `mqq` đếm cả consumer của Nest, nên nó không chứng minh Go đang đọc hàng đợi nào. `kiemcat` ở mục 2 và mục 4.3 mới là chỗ kiểm việc đó.
 - `notifications.email` còn việc chờ: email Nest nhận trước khi cắt lát 2 mà chưa gửi. Để Nest gửi nốt rồi mới dừng.
 - `flash-sale delayed` khác 0: job hẹn giờ của chiến dịch Nest lên lịch trước 2026-12-26. Mọi chiến dịch đã kết thúc (mục 2 rỗng) thì bỏ được, vì Nest cũng chỉ bỏ qua chúng.
 
@@ -154,11 +199,12 @@ q "SELECT status, count(*) FROM platform.outbox_events WHERE status <> 'PUBLISHE
 `flashsale-nest` là unit tạm: dừng là mất khai báo. Lệnh dựng lại là `batnest` ở mục 1. Giữ bản lùi trước:
 
 ```bash
-CN=$(git -C $N log -1 --format=%h)
+CN=$(git -C $N log -1 --format=%h)                               # commit của dist đang chạy; ai đã pull repo Nest sau khi build thì tự đặt CN
 [ -e bin/nest-dist.$CN ] || cp -a $N/dist bin/nest-dist.$CN
-test -f bin/nest-dist.$CN/main.js && cp $N/.env bin/nest-env.truoc-tat-nest && echo "có bản lùi $CN"   # không thấy câu này thì dừng
-systemctl --user stop flashsale-nest; date '+dừng %F %T'
-sed -i 's/^RUN_CROSS_BACKEND=1/RUN_CROSS_BACKEND=0/' .env        # ma trận xuyên backend cần Nest sống
+if diff -rq $N/dist bin/nest-dist.$CN && cp $N/.env bin/nest-env.truoc-tat-nest && echo $CN > bin/logs/cn.truoc-tat-nest; then
+  echo "có bản lùi $CN"; systemctl --user stop flashsale-nest; date '+dừng %F %T'
+  sed -i 's/^RUN_CROSS_BACKEND=1/RUN_CROSS_BACKEND=0/' .env      # ma trận xuyên backend cần Nest sống
+else echo "DỪNG: chưa có bản lùi đúng, Nest vẫn chạy"; fi
 ```
 
 ### 4.3 Kiểm sau
@@ -168,6 +214,8 @@ ss -ltnH 'sport = :8100'                                         # rỗng
 mqq | awk '$1 !~ /\.dlq$/ && $3 == 0'                            # rỗng: mọi hàng đợi, trừ DLQ, vẫn có người đọc (là Go)
 curl -s $PROXY/api/v1/health/ready | head -c 300; echo           # "status":"ok"
 smoke 3c 40; smoke 3e 41; smoke 4b1 42; smoke 4b3 43; smoke 5l4 44     # như mục 3.3
+for u in notifications notifications/unread-count me/notification-preferences; do curl -s -o /dev/null -w "$u %{http_code}\n" $PROXY/api/v1/$u; done   # 401 cả ba
+SMOKE_XFF=10.150.7.45 MONG=go BASE=$PROXY node scripts/smoke-socket.mjs | tail -1      # mọi ca đạt
 ```
 
 `mqq` có một hàng đợi không ai đọc: tên worker tương ứng thiếu trong `GO_WORKERS_ON`. Lùi (mục 4.4) trước, tìm nguyên nhân sau.
@@ -190,11 +238,13 @@ Hai script còn mặc định gọi Nest. Từ đây chạy với địa chỉ c
 ### 4.4 Lùi: GHI DEV
 
 ```bash
-test -f $N/dist/main.js || cp -a bin/nest-dist.$CN $N/dist
-batnest                                                          # chờ thấy "sẵn sàng" rồi mới đổi rule
+CN=$(cat bin/logs/cn.truoc-tat-nest) && test -f bin/nest-dist.$CN/main.js && {
+  diff -rq $N/dist bin/nest-dist.$CN >/dev/null || { mv $N/dist $N/dist.thay-$(date +%s); cp -a bin/nest-dist.$CN $N/dist; }   # luôn chạy đúng bản đã dừng
+  diff $N/.env bin/nest-env.truoc-tat-nest >/dev/null || echo "CHÚ Ý: .env của Nest đã đổi từ lúc dừng, xem lại trước khi chạy tiếp"
+  batnest; }                                                     # chờ thấy "sẵn sàng" rồi mới đổi rule
 ```
 
-Rồi đổi về `nest` những rule cần lùi, `hup`. Nest boot lại không ghi gì ngoài mô tả cờ, cache quyền và khoá `test`. `NEST_WORKERS_OFF` giữ nguyên thì không worker nào chạy đôi. Lùi cả worker thì theo runbook của lát đã cắt nó, tắt ở Go trước.
+Rồi đổi về `nest` những rule cần lùi, `hup`. Nest boot lại không ghi gì ngoài mô tả cờ, cache quyền và khoá `test`. `NEST_WORKERS_OFF` giữ nguyên thì không worker nào chạy đôi. Lùi cả worker thì theo runbook của lát đã cắt nó, tắt ở Go trước. Nest chạy lại rồi thì đặt lại `RUN_CROSS_BACKEND=1` trong `.env` của Go.
 
 ## 5. Bước 3: dọn, sau 7 ngày
 
@@ -205,20 +255,21 @@ Từ đây không còn lùi về Nest bằng một lệnh. Kiểm Nest đã dừ
 Xem trước:
 
 ```bash
-dembull                                                                                          # wait, active, paused, prioritized, delayed vẫn 0
-rd --scan --pattern 'bull:*' | cut -d: -f1,2 | sort | uniq -c                                    # chỉ được có bốn tên trong HANGDOI
-for h in $HANGDOI; do rd --scan --pattern "bull:$h:*"; done | sort -u > bin/logs/bull-se-xoa.txt; wc -l < bin/logs/bull-se-xoa.txt; head bin/logs/bull-se-xoa.txt
-for j in $(rd ZRANGE bull:notifications.email:failed 0 4); do rd HGET "bull:notifications.email:$j" failedReason; done   # năm email hỏng cũ nhất, nếu có
+dembull                                                                                          # wait, active, paused, prioritized, delayed vẫn 0, trừ "flash-sale delayed" đã xét ở mục 4.1
+rb --scan --pattern 'bull:*' | cut -d: -f1,2 | sort | uniq -c                                    # chỉ được có bốn tên trong HANGDOI
+for h in $HANGDOI; do rb --scan --pattern "bull:$h:*"; done | sort -u > bin/logs/bull-se-xoa.txt; wc -l < bin/logs/bull-se-xoa.txt; head bin/logs/bull-se-xoa.txt
+for j in $(rb ZRANGE bull:notifications.email:failed 0 4); do rb HGET "bull:notifications.email:$j" failedReason; done   # năm email hỏng cũ nhất, nếu có
 rd GET test                                                                                      # connected: khoá thử kết nối của Nest
 ```
 
-Có tên hàng đợi lạ, hay hàng nào còn việc chờ, thì dừng. **GHI DEV: chỉ làm khi chủ dự án đồng ý:**
+Có tên hàng đợi lạ, hay hàng nào còn việc chờ ngoài ngoại lệ trên, thì dừng. **GHI DEV: chỉ làm khi chủ dự án đồng ý:**
 
 ```bash
-grep -vcE '^bull:(flash-sale|reservation-expiry|mock-payment-confirm|notifications\.email):' bin/logs/bull-se-xoa.txt    # phải là 0
-xargs -r -a bin/logs/bull-se-xoa.txt -n 200 docker exec ${REDIS_PASSWORD:+-e "REDISCLI_AUTH=$REDIS_PASSWORD"} flashsale_redis redis-cli -n "${REDIS_DB:-0}" UNLINK
+if [ -s bin/logs/bull-se-xoa.txt ] && ! grep -qvE '^bull:(flash-sale|reservation-expiry|mock-payment-confirm|notifications\.email):' bin/logs/bull-se-xoa.txt; then
+  xargs -r -a bin/logs/bull-se-xoa.txt -n 200 docker exec ${REDIS_PASSWORD:+-e "REDISCLI_AUTH=$REDIS_PASSWORD"} flashsale_redis redis-cli -n 0 UNLINK
+else echo "DỪNG: danh sách rỗng hay có khoá lạ, không xoá gì"; fi
 [ "$(rd GET test)" = connected ] && rd DEL test
-rd --scan --pattern 'bull:*' | wc -l                                                             # 0
+rb --scan --pattern 'bull:*' | wc -l                                                             # 0
 ```
 
 Không lùi được. Các khoá này chỉ BullMQ của Nest đọc; Go không đọc khoá nào.
@@ -254,7 +305,8 @@ Một commit riêng, xin duyệt riêng. Xem trước bằng `git rm -rn --dry-r
 
 - **Quản trị viên đầu tiên:** `UPDATE iam.users SET role = 'ADMIN' WHERE email = '…'`, rồi đăng nhập lại. Nest cũng vậy.
 - **Phân vùng `search_log`:** schema chỉ có tháng 05 và 06/2026, cron chỉ tạo tháng kế tiếp (NB-015). Tháng đầu tiên, từ khoá tìm kiếm không được ghi lại cho tới khi tạo phân vùng bằng tay. Tìm kiếm vẫn chạy.
-- **Elasticsearch chết đúng lúc Go boot (NB-213):** log có `Failed to bootstrap product index`. Bật Elasticsearch rồi khởi động lại Go **trước** khi có ai sửa sản phẩm. Lỡ muộn thì `curl -s localhost:9200/_cat/indices/products?h=index` in ra `products`, tức một index tự sinh đang chiếm tên của alias. Gỡ, GHI DEV: `curl -XDELETE localhost:9200/products`, khởi động lại Go, rồi gọi `POST /api/v1/admin/search/reindex` bằng tài khoản quản trị.
+- **Elasticsearch chết đúng lúc Go boot (NB-213):** log có `Failed to bootstrap product index`. Bật Elasticsearch rồi khởi động lại Go **trước** khi có ai sửa sản phẩm. Lỡ muộn thì `curl -s localhost:9200/_cat/indices/products?h=index` in ra `products`, tức một index tự sinh đang chiếm tên của alias. Gỡ, GHI DEV: `curl -XDELETE localhost:9200/products`, khởi động lại Go, rồi gọi `POST /api/v1/admin/search/reindex` với thân `{"fullBackfill":true}` bằng tài khoản quản trị. Thiếu thân đó thì reindex chỉ chép index cũ đang rỗng, và tìm kiếm trả rỗng thay vì rơi về Postgres.
+- **Elasticsearch mới trên DB đã có sản phẩm:** Go chỉ tạo index rỗng. Cũng gọi reindex với `{"fullBackfill":true}` một lần.
 
 ## 7. Ghi lại
 

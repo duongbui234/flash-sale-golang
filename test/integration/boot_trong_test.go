@@ -618,24 +618,31 @@ func TestBootTrong_ESChet_VanBoot(t *testing.T) {
 	k.goi(http.StatusOK, http.MethodGet, "/search?q=ao", nil, nil)
 }
 
-// TestBootTrong_LoiQuyen_KhongNgheHTTP: không ghi được bảng quyền ⇒ process thoát
-// với mã khác 0 và chưa từng nghe HTTP.
-func TestBootTrong_LoiQuyen_KhongNgheHTTP(t *testing.T) {
-	h := moHaTangTrong(t)
-	if _, err := h.db.Conn.Exec(context.Background(), `ALTER TABLE iam.role_permissions ADD CONSTRAINT hong CHECK (role <> 'USER')`); err != nil {
-		t.Fatal(err)
-	}
-	p := h.chayGo(batMoiWorker())
-	select {
-	case <-p.het:
-	case <-time.After(30 * time.Second):
-		t.Fatalf("process vẫn sống sau 30 giây:\n%s", p.log)
-	}
-	log := p.log.String()
-	if p.loi == nil || !strings.Contains(log, "đồng bộ quyền") {
-		t.Errorf("thoát với %v, log phải nêu \"đồng bộ quyền\":\n%s", p.loi, log)
-	}
-	if strings.Contains(log, "api đang lắng nghe") {
-		t.Errorf("process đã nghe HTTP dù đồng bộ quyền hỏng:\n%s", log)
+// TestBootTrong_LoiGhi_KhongNgheHTTP: không ghi được bảng quyền hay bảng cờ ⇒
+// process thoát với mã khác 0, log nêu đúng việc hỏng, và chưa từng nghe HTTP.
+func TestBootTrong_LoiGhi_KhongNgheHTTP(t *testing.T) {
+	for _, ca := range []struct{ ten, sql, muonLog string }{
+		{"quyen", `ALTER TABLE iam.role_permissions ADD CONSTRAINT hong CHECK (role <> 'USER')`, "đồng bộ quyền"},
+		{"co", `ALTER TABLE platform.feature_flags ADD CONSTRAINT hong CHECK (name = '')`, "gieo cờ mặc định"},
+	} {
+		t.Run(ca.ten, func(t *testing.T) {
+			h := moHaTangTrong(t)
+			if _, err := h.db.Conn.Exec(context.Background(), ca.sql); err != nil {
+				t.Fatal(err)
+			}
+			p := h.chayGo(batMoiWorker())
+			select {
+			case <-p.het:
+			case <-time.After(30 * time.Second):
+				t.Fatalf("process vẫn sống sau 30 giây:\n%s", p.log)
+			}
+			log := p.log.String()
+			if p.loi == nil || !strings.Contains(log, ca.muonLog) {
+				t.Errorf("thoát với %v, log phải nêu %q:\n%s", p.loi, ca.muonLog, log)
+			}
+			if strings.Contains(log, "api đang lắng nghe") {
+				t.Errorf("process đã nghe HTTP dù %s hỏng:\n%s", ca.muonLog, log)
+			}
+		})
 	}
 }

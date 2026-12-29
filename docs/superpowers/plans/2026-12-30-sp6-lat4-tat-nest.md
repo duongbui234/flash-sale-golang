@@ -151,7 +151,7 @@ func duPhong(rules []rule) Rule {
 
 - [ ] **Step 1:** Khung: build `cmd/api` ra `t.TempDir()`, chạy với môi trường tự dựng (không thừa hưởng biến lạ), DB mới từ `db/schema.sql`, Redis DB 15, broker đã xoá sạch, Elasticsearch đã xoá `products*`, `GO_WORKERS_ON` là mọi tên của `worker.TatCa`.
 - [ ] **Step 2:** `TestBootTrong_DungDuoc`: đăng ký, đăng nhập, người mua bị 403 ở trang quản trị và admin vào được, 3 cờ cho client, exchange và queue đủ, người bán đăng sản phẩm qua API rồi `GET /search` tìm ra nó.
-- [ ] **Step 3:** `TestBootTrong_LanHaiKhongGhi`: so `xmin` mọi bảng, sequence, khoá Redis. `TestBootTrong_NhieuProcess`: 8 process cùng lúc. `TestBootTrong_ESChet_VanBoot`, `TestBootTrong_LoiQuyen_KhongNgheHTTP`.
+- [ ] **Step 3:** `TestBootTrong_LanHaiKhongGhi`: so `xmin` mọi bảng, sequence, khoá Redis. `TestBootTrong_NhieuProcess`: 8 process cùng lúc. `TestBootTrong_ESChet_VanBoot`, `TestBootTrong_LoiGhi_KhongNgheHTTP`.
 - [ ] **Step 4:** `TestBootTrong_KhopNest`: Nest `dist/main` và Go boot trên hai DB trống, so quyền, quyền-của-vai-trò, cờ, khoá Redis cùng TTL, mapping và settings.
 - [ ] **Step 5:** Commit `test(sp6): boot trên hạ tầng trống`.
 

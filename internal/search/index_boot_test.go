@@ -27,6 +27,14 @@ func moiIndexBoot(t *testing.T, url, env string) (indexBoot, *bytes.Buffer, *int
 		}}, log, soKhoa
 }
 
+// cmd/api cho cả chuỗi boot 30 giây (bootTimeout). Elasticsearch treo chỉ được ăn một
+// phần, nếu không process không lên dù bước này vốn được phép hỏng.
+func TestHanIndexBoot_ConChoChoPhanConLaiCuaBoot(t *testing.T) {
+	if hanIndexBoot > 10*time.Second {
+		t.Errorf("hanIndexBoot = %s, tối đa 10s", hanIndexBoot)
+	}
+}
+
 func TestTaoIndexNeuThieu_DaCoAlias_KhongLamGi(t *testing.T) {
 	g := moiESGhi(t, 200, "")
 	b, log, soKhoa := moiIndexBoot(t, g.srv.URL, "development")
