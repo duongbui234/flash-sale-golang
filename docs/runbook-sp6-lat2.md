@@ -187,7 +187,7 @@ Mailpit (`http://localhost:8025`) có thêm 11 thư. Mở trang thông báo bằ
 
 ## 7. Chốt chỉ đọc
 
-Sau mục 5, sau mục 6, và một ngày sau.
+Sau mục 5, sau mục 6, và một ngày sau. Shell mới thì khai lại mục 1, `GIO` (đúng giờ đã in ở mục 5) và `SOT`.
 
 ```bash
 hang '^notifications'                                              # 0 tin, 1 consumer
